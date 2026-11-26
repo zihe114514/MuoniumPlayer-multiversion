@@ -42,6 +42,21 @@ class PlayerUiStyleStaticTest {
         assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicHomePanel.java"))));
     }
 
+    @Test
+    @DisplayName("两种主界面的歌单详情共用紧凑且对称的曲目列表边距")
+    void playlistRowsUseCompactSharedInsets() throws IOException {
+        String playlist = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "PlaylistPanel.java")
+                .replace("\r\n", "\n");
+        String row = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "MusicWidget.java");
+        assertTrue(playlist.contains("TRACK_LIST_SIDE_INSET = 8.0"));
+        assertTrue(playlist.contains("this.getWidth() - TRACK_LIST_SIDE_INSET * 2"));
+        assertTrue(playlist.contains("setPosition(TRACK_LIST_SIDE_INSET, offsetY)"));
+        assertTrue(playlist.contains("TRACK_ROW_COVER_LEFT_INSET = 20.0"));
+        assertTrue(playlist.contains("this.playList, index,\n                        TRACK_ROW_COVER_LEFT_INSET"));
+        assertTrue(row.contains("DEFAULT_COVER_LEFT_INSET = 30.0"));
+        assertTrue(row.contains("cover.setPosition(this.coverLeftInset, cover.getRelativeY())"));
+    }
+
     private static String read(String... parts) throws IOException {
         Path relative = Paths.get(parts[0]);
         for (int index = 1; index < parts.length; index++) relative = relative.resolve(parts[index]);

@@ -68,6 +68,8 @@ public class PlaylistPanel extends NCMPanel {
     /** 头部按钮（SPlayer SButton 默认档：{@code h-9 px-4 rounded-full}）。宽度统一，链式折行按它算。 */
     private static final double HEADER_BUTTON_W = SPlayerStyle.px(104);
     private static final double HEADER_BUTTON_H = SPlayerStyle.px(36);
+    private static final double TRACK_LIST_SIDE_INSET = 8.0;
+    private static final double TRACK_ROW_COVER_LEFT_INSET = 20.0;
 
     /** 左上角那张大封面。返回时要问它现在在屏幕上的哪儿，好把接力交回主页卡片。 */
     private RoundedImageWidget heroCover;
@@ -681,11 +683,10 @@ public class PlaylistPanel extends NCMPanel {
             // 搜索模式恒 18。
             double offsetY = searchLayout ? 18.0 : headerHeight[0];
             rwMusicsContainer.setBounds(
-                    Math.max(0.0, this.getWidth() - 36),
+                    Math.max(0.0, this.getWidth() - TRACK_LIST_SIDE_INSET * 2),
                     Math.max(0.0, this.getHeight() - offsetY - bottomSafeInset)
             );
-            rwMusicsContainer.centerHorizontally();
-            rwMusicsContainer.setPosition(rwMusicsContainer.getRelativeX(), offsetY);
+            rwMusicsContainer.setPosition(TRACK_LIST_SIDE_INSET, offsetY);
         });
 
         final ScrollPanel musicsPanel = new ScrollPanel();
@@ -759,7 +760,8 @@ public class PlaylistPanel extends NCMPanel {
             List<AbstractWidget<?>> batch = new ArrayList<>(end - this.pendingMusicIndex);
             while (this.pendingMusicIndex < end) {
                 int index = this.pendingMusicIndex++;
-                MusicWidget musicWidget = new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index);
+                MusicWidget musicWidget = new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,
+                        TRACK_ROW_COVER_LEFT_INSET);
                 musicWidget.setShouldOverrideMouseCursor(true);
                 musicWidget.setEntranceAnimation(this.revealQueue);
                 if (!this.musicFilterText.isEmpty()) {

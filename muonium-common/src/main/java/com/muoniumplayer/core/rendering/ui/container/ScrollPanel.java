@@ -89,15 +89,10 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
 
     /** 指示条宽（布局单位）。 */
     private static final double INDICATOR_WIDTH = 2.5;
-    /**
-     * 指示条中心离视口右缘的距离（正值 = 落在视口右侧的留白里，负值 = 视口内侧）。
-     *
-     * <p>为什么默认画在<b>外侧</b>：主页网格、热搜列表的内容都是精确填满视口宽度的，
-     * 指示条一旦画在视口内侧，就必然压在最右一列卡片/文字上（240 张卡的列表尤其明显）。
-     * 而内容区两侧本来就有 12L 页面边距，这条 2.5L 的细条正好住在那条留白里，
-     * 既贴着自己的内容，又不和任何控件抢像素。</p>
-     */
-    private static final double INDICATOR_INSET_RIGHT = -4.0;
+    /** 有页面留白时把指示条放在视口外侧 10L。 */
+    private static final double INDICATOR_OUTSIDE_CENTER_OFFSET = 10.0;
+    /** 容器没有侧边留白时保留原有偏移，避免把所有列表挤进边界。 */
+    private static final double INDICATOR_OUTSIDE_FALLBACK_OFFSET = 4.0;
     /** 显式要求画在视口内侧时的内缩量（浮层用，见 {@link #setIndicatorInsideViewport()}）。 */
     private static final double INDICATOR_INSET_INSIDE = 4.0;
     /** 内容极长时滑块的最小长度，保证还能看见。 */
@@ -210,6 +205,16 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     public ScrollPanel setIndicatorInsideViewport() {
         this.indicatorInsideViewport = true;
         return this;
+    }
+
+    static double indicatorOutsideOffset(double parentWidth, double relativeX, double width) {
+        if (!Double.isFinite(parentWidth) || !Double.isFinite(relativeX) || !Double.isFinite(width)) {
+            return INDICATOR_OUTSIDE_FALLBACK_OFFSET;
+        }
+        double rightSpace = Math.max(0.0, parentWidth - relativeX - width);
+        double maxCenterOffset = rightSpace - INDICATOR_WIDTH * .5;
+        if (maxCenterOffset < INDICATOR_OUTSIDE_FALLBACK_OFFSET) return INDICATOR_OUTSIDE_FALLBACK_OFFSET;
+        return Math.min(INDICATOR_OUTSIDE_CENTER_OFFSET, maxCenterOffset);
     }
 
     /**
@@ -1025,9 +1030,10 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private void drawScrollIndicator() {
         if (this.indicatorAlpha <= .015f || this.indicatorMaximumOffset <= .5) return;
         final int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        // 以「中心线」定位：正值向内、负值向外，换方向时不用同时改宽度与内缩两处。
         final double centerX = this.getX() + this.getWidth()
-                + (this.indicatorInsideViewport ? -INDICATOR_INSET_INSIDE : INDICATOR_INSET_RIGHT);
+                + (this.indicatorInsideViewport
+                ? -INDICATOR_INSET_INSIDE
+                : indicatorOutsideOffset(this.getParentWidth(), this.getRelativeX(), this.getWidth()));
         final double x = centerX - INDICATOR_WIDTH * .5;
         this.roundedRect(x, this.indicatorThumbTop, INDICATOR_WIDTH, this.indicatorThumbLength,
                 INDICATOR_WIDTH * .5, RenderSystem.reAlpha(color, this.indicatorAlpha * .55f));

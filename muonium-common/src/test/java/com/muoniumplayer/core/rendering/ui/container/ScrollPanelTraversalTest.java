@@ -14,6 +14,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScrollPanelTraversalTest {
 
+    @Test
+    void scrollIndicatorUsesAvailableParentGutterWithoutCoveringContent() {
+        assertEquals(10.0, ScrollPanel.indicatorOutsideOffset(500.0, 24.0, 452.0));
+        assertEquals(10.0, ScrollPanel.indicatorOutsideOffset(500.0, 12.0, 476.0));
+        assertEquals(6.75, ScrollPanel.indicatorOutsideOffset(500.0, 8.0, 484.0));
+        assertEquals(4.0, ScrollPanel.indicatorOutsideOffset(500.0, 0.0, 500.0));
+        assertEquals(4.0, ScrollPanel.indicatorOutsideOffset(Double.NaN, 0.0, 500.0));
+    }
+
     private static final class ProbeRow extends AbstractWidget<ProbeRow> {
         final int index;
         final List<Integer> rendered;

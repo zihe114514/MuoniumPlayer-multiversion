@@ -41,6 +41,8 @@ import java.awt.*;
  */
 public class MusicWidget extends RoundedRectWidget {
 
+    private static final double DEFAULT_COVER_LEFT_INSET = 30.0;
+
     /** 时长文本与行右边缘之间的留白。 */
     private static final double DURATION_RIGHT_MARGIN = 8.0;
     /** 右侧每一枚操作图标的边长。 */
@@ -64,11 +66,17 @@ public class MusicWidget extends RoundedRectWidget {
     private double entranceEased = 1.0;
     /** 第一次被渲染时向它领一个错峰号；{@code null} 表示这一行不做进场。 */
     private PanelItemEntrance.RevealQueue entranceQueue;
+    private final double coverLeftInset;
 
     public MusicWidget(Music music, PlayList playList, int index) {
+        this(music, playList, index, DEFAULT_COVER_LEFT_INSET);
+    }
+
+    MusicWidget(Music music, PlayList playList, int index, double coverLeftInset) {
         super(0, 0, 0, 30);
         this.music = music;
         this.playList = playList;
+        this.coverLeftInset = Math.max(0.0, coverLeftInset);
 
         RoundedRectWidget rrHoverIndicator = new RoundedRectWidget();
         this.addChild(rrHoverIndicator);
@@ -191,7 +199,7 @@ public class MusicWidget extends RoundedRectWidget {
             cover.setRadius(SPlayerStyle.RADIUS_MD);
             cover.setBounds(24, 24);
             cover.centerVertically();
-            cover.setPosition(30, cover.getRelativeY());
+            cover.setPosition(this.coverLeftInset, cover.getRelativeY());
         });
         cover.setClickable(false);
 
