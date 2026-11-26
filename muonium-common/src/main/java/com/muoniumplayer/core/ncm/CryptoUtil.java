@@ -187,7 +187,8 @@ public class CryptoUtil {
      */
     public static Object eapiResDecrypt(String encryptedParams) {
         String decryptedData = aesDecrypt(encryptedParams, EAPI_KEY, "", "hex");
-        return JsonUtils.parse(decryptedData, Object.class);
+        // 与 RequestUtil 的响应体解析保持同一种数字策略，避免 eapi 路径的 id 变成 "6452.0"。
+        return JsonUtils.parseTree(decryptedData);
     }
     
     /**

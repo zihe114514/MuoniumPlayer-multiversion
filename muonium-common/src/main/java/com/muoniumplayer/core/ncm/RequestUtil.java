@@ -477,15 +477,17 @@ public class RequestUtil {
                     .build();
 
             if (!responseBody.isEmpty()) {
+                // 解析成 Object 树时必须保留整数精度：Gson 默认把数字读成 double，
+                // 歌手/专辑/歌曲 id 会变成 "6452.0"，大整数 id 直接丢位，后续按 id 拼路径全部失效。
                 if (Boolean.TRUE.equals(options.getEncryptedResponse()) && "eapi".equals(crypto)) {
                     try {
                         answer.setBody(CryptoUtil.eapiResDecrypt(responseBody));
                     } catch (Exception e) {
-                        answer.setBody(JsonUtils.parse(responseBody, Object.class));
+                        answer.setBody(JsonUtils.parseTree(responseBody));
                     }
                 } else {
                     try {
-                        answer.setBody(JsonUtils.parse(responseBody, Object.class));
+                        answer.setBody(JsonUtils.parseTree(responseBody));
                     } catch (Exception e) {
                         answer.setBody(responseBody);
                     }
