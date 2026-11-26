@@ -53,6 +53,145 @@ public final class MuQQApi {
 
     public boolean getLoggedIn() { return !musicid.isEmpty() && !musicKey.isEmpty(); }
 
+    /** Search result from QQ Music's singer category. The MID is the provider's real singer key. */
+    public static final class ArtistSearchItem {
+        public final String mid;
+        public final String name;
+        public final String coverUrl;
+        public final int songCount;
+        public final int albumCount;
+
+        private ArtistSearchItem(String mid, String name, String coverUrl, int songCount, int albumCount) {
+            this.mid = mid;
+            this.name = name;
+            this.coverUrl = coverUrl;
+            this.songCount = songCount;
+            this.albumCount = albumCount;
+        }
+    }
+
+    public static final class ArtistAlbum {
+        public final String mid;
+        public final String name;
+        public final String artist;
+        public final int trackCount;
+
+        private ArtistAlbum(String mid, String name, String artist, int trackCount) {
+            this.mid = mid;
+            this.name = name;
+            this.artist = artist;
+            this.trackCount = trackCount;
+        }
+    }
+
+    public static final class ArtistPage {
+        public final String mid;
+        public final String name;
+        public final int songCount;
+        public final int albumCount;
+        public final List<Track> songs;
+        public final List<ArtistAlbum> albums;
+
+        private ArtistPage(String mid, String name, int songCount, int albumCount,
+                           List<Track> songs, List<ArtistAlbum> albums) {
+            this.mid = mid;
+            this.name = name;
+            this.songCount = songCount;
+            this.albumCount = albumCount;
+            this.songs = songs;
+            this.albums = albums;
+        }
+    }
+
+    /** Search singer entities with QQ Music's signed mobile search RPC (search_type=1). */
+    public List<ArtistSearchItem> searchArtists(String keyword, int page, int limit) {
+        String query = keyword == null ? "" : keyword.trim();
+        if (query.isEmpty()) return new ArrayList<>();
+        int safePage = Math.max(1, page);
+        int safeLimit = Math.max(1, Math.min(30, limit));
+        Map<String, Object> param = linked(
+                "search_id", Long.toUnsignedString(System.nanoTime()),
+                "remoteplace", "search.android.keyboard",
+                "query", query,
+                "page_num", safePage,
+                "num_per_page", safeLimit,
+                "search_type", 1,
+                "highlight", 0,
+                "nqc_flag", 0,
+                "page_id", 1,
+                "grp", 1);
+        Map<String, Object> mobileComm = linked("ct", "24", "cv", "1003006", "v", "1003006",
+                "tmeAppID", "qqmusiclight");
+        JsonObject data = musicu("music.search.SearchCgiService", "DoSearchForQQMusicLite",
+                param, true, mobileComm, "req", null);
+        JsonObject body = JsonExt.objOrNull(data, "body");
+        JsonArray singers = body == null ? null : JsonExt.arrOrNull(body, "singer");
+        List<ArtistSearchItem> result = new ArrayList<>();
+        if (singers == null) return result;
+        for (JsonElement element : singers) {
+            if (element == null || !element.isJsonObject()) continue;
+            JsonObject singer = element.getAsJsonObject();
+            String mid = textOrEmpty(singer, "singerMID");
+            String name = textOrEmpty(singer, "singerName");
+            if (mid.isEmpty() || name.isEmpty()) continue;
+            String cover = textOrEmpty(singer, "singerPic");
+            if (cover.isEmpty()) cover = textOrEmpty(singer, "iconurl");
+            result.add(new ArtistSearchItem(mid, name, cover,
+                    intOr(singer, "songNum", 0), intOr(singer, "albumNum", 0)));
+        }
+        return result;
+    }
+
+    /** Read QQ singer songs and albums using the verified musicu artist RPCs. */
+    public ArtistPage artistPage(String mid, int offset, int limit, int albumLimit) {
+        String singerMid = mid == null ? "" : mid.trim();
+        if (singerMid.isEmpty()) throw new IllegalArgumentException("QQ singer MID required");
+        int start = Math.max(0, offset);
+        int pageSize = Math.max(1, Math.min(50, limit));
+        Map<String, Object> songParam = linked("singerMid", singerMid, "order", 1, "begin", start, "num", pageSize);
+        JsonObject songsData = musicu("musichall.song_list_server", "GetSingerSongList",
+                songParam, false, null, "req", null);
+        JsonArray songRows = JsonExt.arrOrNull(songsData, "songList");
+        List<Track> songs = new ArrayList<>();
+        if (songRows != null) {
+            for (JsonElement element : songRows) {
+                JsonObject row = element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
+                JsonObject info = row == null ? null : JsonExt.objOrNull(row, "songInfo");
+                if (info == null) continue;
+                try {
+                    Track track = parseTrack(info);
+                    if (track != null && track.getMid() != null && !track.getMid().isEmpty()) songs.add(track);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+
+        int safeAlbumLimit = Math.max(1, Math.min(200, albumLimit));
+        JsonObject albumData = musicu("music.web_singer_info_svr", "get_singer_album",
+                linked("singermid", singerMid, "order", "time", "begin", 0,
+                        "num", safeAlbumLimit, "exstatus", 1),
+                false, null, "req", null);
+        JsonArray albumRows = JsonExt.arrOrNull(albumData, "list");
+        List<ArtistAlbum> albums = new ArrayList<>();
+        if (albumRows != null) {
+            for (JsonElement element : albumRows) {
+                if (element == null || !element.isJsonObject()) continue;
+                JsonObject album = element.getAsJsonObject();
+                String albumMid = textOrEmpty(album, "album_mid");
+                String albumName = textOrEmpty(album, "album_name");
+                if (albumMid.isEmpty() || albumName.isEmpty()) continue;
+                JsonObject latest = JsonExt.objOrNull(album, "latest_song");
+                albums.add(new ArtistAlbum(albumMid, albumName, textOrEmpty(album, "singer_name"),
+                        latest == null ? 0 : intOr(latest, "song_count", 0)));
+            }
+        }
+        JsonObject singerInfo = JsonExt.objOrNull(songsData, "singer");
+        String name = singerInfo == null ? "" : textOrEmpty(singerInfo, "name");
+        int songCount = intOr(songsData, "totalNum", start + songs.size());
+        int albumCount = intOr(albumData, "total", albums.size());
+        return new ArtistPage(singerMid, name, songCount, albumCount, songs, albums);
+    }
+
     public void clearLogin() {
         musicid = "";
         musicKey = "";
@@ -175,7 +314,31 @@ public final class MuQQApi {
         }
     }
 
-    // ── 搜索 / 歌单 / 榜单 ─────────────────────────────────────────────────
+    /** Load one QQ album using the official album-song-list RPC. */
+    public List<Track> albumTracks(String albumMid, int offset, int limit) {
+        String mid = albumMid == null ? "" : albumMid.trim();
+        if (mid.isEmpty()) throw new IllegalArgumentException("QQ album MID required");
+        JsonObject data = musicu("music.musichallAlbum.AlbumSongList", "GetAlbumSongList",
+                linked("albumMid", mid, "albumID", 0, "begin", Math.max(0, offset),
+                        "num", Math.max(1, Math.min(999, limit)), "order", 2),
+                false, null, "req", null);
+        JsonArray rows = JsonExt.arrOrNull(data, "songList");
+        List<Track> result = new ArrayList<>();
+        if (rows == null) return result;
+        for (JsonElement element : rows) {
+            JsonObject row = element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
+            JsonObject info = row == null ? null : JsonExt.objOrNull(row, "songInfo");
+            if (info == null) continue;
+            try {
+                Track track = parseTrack(info);
+                if (track != null && track.getMid() != null && !track.getMid().isEmpty()) result.add(track);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return result;
+    }
+
+    /** QQ login态的搜索/歌单/榜单 */
 
     public List<Track> search(String keyword, int limit, int page) {
         Map<String, Object> param = linked(

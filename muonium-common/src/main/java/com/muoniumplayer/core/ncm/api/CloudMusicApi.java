@@ -277,6 +277,49 @@ public class CloudMusicApi {
         return RequestUtil.createRequest("/api/v1/cloud/get", data, OptionsUtil.createOptions("weapi"));
     }
 
+    /** SPlayer artist search contract: cloudsearch type 100 with bounded paging. */
+    public RequestUtil.RequestAnswer searchArtists(String keyword, int offset, int limit) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("s", keyword == null ? "" : keyword.trim());
+        data.put("type", SearchType.Singer.getId());
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/cloudsearch/pc", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** Artist detail plus the provider's hot-song preview. */
+    public RequestUtil.RequestAnswer artistInfo(String artistId) {
+        String id = artistId == null ? "" : artistId.trim();
+        if (!id.matches("[0-9]+")) throw new IllegalArgumentException("网易云歌手 ID 无效");
+        return RequestUtil.createRequest("/api/v1/artist/" + id, new HashMap<>(), OptionsUtil.createOptions("weapi"));
+    }
+
+    /** Artist albums with a bounded page size. */
+    public RequestUtil.RequestAnswer artistAlbums(String artistId, int offset, int limit) {
+        String id = artistId == null ? "" : artistId.trim();
+        if (!id.matches("[0-9]+")) throw new IllegalArgumentException("网易云歌手 ID 无效");
+        Map<String, Object> data = new HashMap<>();
+        data.put("limit", Math.max(1, Math.min(200, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/artist/albums/" + id, data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** Paged artist songs. */
+    public RequestUtil.RequestAnswer artistSongs(String artistId, String order, int offset, int limit) {
+        String id = artistId == null ? "" : artistId.trim();
+        if (!id.matches("[0-9]+")) throw new IllegalArgumentException("网易云歌手 ID 无效");
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", id);
+        data.put("private_cloud", "true");
+        data.put("work_type", 1);
+        data.put("order", "time".equals(order) ? "time" : "hot");
+        data.put("offset", Math.max(0, offset));
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        return RequestUtil.createRequest("/api/v1/artist/songs", data, OptionsUtil.createOptions("weapi"));
+    }
+
     public enum SearchType {
 
         Single(1),

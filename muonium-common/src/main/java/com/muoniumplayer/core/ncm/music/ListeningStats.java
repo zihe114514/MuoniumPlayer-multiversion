@@ -13,24 +13,28 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import java.io.File;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 本机收听统计：主页「本周时长 / 新增收藏 / 连续收听」三个数和「反复聆听」那一栏的数据源。
+ * 本机收听统计：主页摘要、SPlayer 统计页和「反复聆听」的数据源。
  *
  * <p>计时挂在 {@link CloudMusic} 的播放会话上，口径与 {@link NeteasePlaybackHistoryReporter} 相同：
  * 会话从音频真正起播开始，每次采样只累计未暂停的那段，单步最多 1.5 秒（客户端卡住的一帧不能算成
  * 收听）。一首歌在一次会话里听满 30 秒或一半时长（取小者）才算播放了一次。</p>
  *
  * <p>只落在本机 {@link ConfigPaths#LISTENING_STATS}，不上传。写盘在后台线程，内容是锁内拍的快照；
- * 日期只留最近 {@link #MAX_DAYS} 天，曲目只留 {@link #MAX_TRACKS} 首（按次数、最近播放排序后截断）。</p>
+ * 最多留 {@link #MAX_DAYS} 个有记录的日期键，曲目只留 {@link #MAX_TRACKS} 首（按次数、最近播放排序后截断）。</p>
  */
 public final class ListeningStats {
 
@@ -40,6 +44,7 @@ public final class ListeningStats {
     private static final long STREAK_DAY_SECONDS = 60L;
     private static final int MAX_DAYS = 120;
     private static final int MAX_TRACKS = 300;
+    private static final int HOURS_PER_DAY = 24;
 
     private static final Object LOCK = new Object();
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -52,12 +57,15 @@ public final class ListeningStats {
     /** 磁盘上的记录已经读进内存。volatile：主页读数先在锁外看它，没读完就不进锁（不等磁盘）。 */
     private static volatile boolean loaded;
     private static volatile boolean loading;
+    private static final List<Runnable> LOAD_CALLBACKS = new ArrayList<>();
     /** 日期（ISO）→ 当天实际收听秒数。 */
     private static final TreeMap<String, Long> LISTEN_SECONDS = new TreeMap<>();
     /** 日期（ISO）→ 当天新增收藏数。 */
     private static final TreeMap<String, Integer> NEW_LIKES = new TreeMap<>();
     /** 曲目稳定键 → 播放记录。 */
     private static final LinkedHashMap<String, TrackRecord> TRACKS = new LinkedHashMap<>();
+    /** 合格播放会话开始时的本地小时；旧统计文件没有这组历史数据。 */
+    private static final int[] PLAY_COUNTS_BY_HOUR = new int[HOURS_PER_DAY];
     private static Session session;
 
     private ListeningStats() {
@@ -82,18 +90,83 @@ public final class ListeningStats {
         public int getCount() {
             return this.count;
         }
+
+        public long getLastPlayed() {
+            return this.lastPlayed;
+        }
+    }
+
+    /** 一天的实际收听秒数；日期使用本地时区的 ISO YYYY-MM-DD。 */
+    public static final class DailyListen {
+        public final String day;
+        public final long listenedSeconds;
+
+        private DailyListen(String day, long listenedSeconds) {
+            this.day = day;
+            this.listenedSeconds = listenedSeconds;
+        }
+    }
+
+    /** 统计页榜单项。album/artist 行的 music 是用于封面与来源上下文的代表曲目。 */
+    public static final class RankedItem {
+        public final Music music;
+        public final String title;
+        public final String subtitle;
+        public final long playCount;
+        public final long lastPlayed;
+
+        private RankedItem(Music music, String title, String subtitle, long playCount, long lastPlayed) {
+            this.music = music;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.playCount = playCount;
+            this.lastPlayed = lastPlayed;
+        }
+    }
+
+    /** 单次绘制使用的内存快照；底层记录最多保留 300 首曲目。 */
+    public static final class StatisticsSnapshot {
+        public final int retainedTrackCount;
+        public final int retainedAlbumCount;
+        public final int retainedArtistCount;
+        public final long retainedPlayCount;
+        public final long retainedListenSeconds;
+        public final List<DailyListen> daily;
+        public final int[] hourlyPlayCounts;
+        public final List<RankedItem> topSongs;
+        public final List<RankedItem> topAlbums;
+        public final List<RankedItem> topArtists;
+
+        private StatisticsSnapshot(int retainedTrackCount, int retainedAlbumCount, int retainedArtistCount,
+                                   long retainedPlayCount, long retainedListenSeconds,
+                                   List<DailyListen> daily, int[] hourlyPlayCounts,
+                                   List<RankedItem> topSongs, List<RankedItem> topAlbums,
+                                   List<RankedItem> topArtists) {
+            this.retainedTrackCount = retainedTrackCount;
+            this.retainedAlbumCount = retainedAlbumCount;
+            this.retainedArtistCount = retainedArtistCount;
+            this.retainedPlayCount = retainedPlayCount;
+            this.retainedListenSeconds = retainedListenSeconds;
+            this.daily = Collections.unmodifiableList(new ArrayList<>(daily));
+            this.hourlyPlayCounts = hourlyPlayCounts.clone();
+            this.topSongs = Collections.unmodifiableList(new ArrayList<>(topSongs));
+            this.topAlbums = Collections.unmodifiableList(new ArrayList<>(topAlbums));
+            this.topArtists = Collections.unmodifiableList(new ArrayList<>(topArtists));
+        }
     }
 
     private static final class Session {
         private final Music song;
         private final AudioPlayer player;
+        private final int startedHour;
         private long lastObservedNanos;
         private long playedNanos;
 
-        private Session(Music song, AudioPlayer player, long now) {
+        private Session(Music song, AudioPlayer player, long now, int startedHour) {
             this.song = song;
             this.player = player;
             this.lastObservedNanos = now;
+            this.startedHour = startedHour;
         }
     }
 
@@ -106,7 +179,7 @@ public final class ListeningStats {
         if (song == null || player == null) return;
         synchronized (LOCK) {
             finishLocked(null);
-            session = new Session(song, player, System.nanoTime());
+            session = new Session(song, player, System.nanoTime(), LocalTime.now().getHour());
         }
     }
 
@@ -149,27 +222,37 @@ public final class ListeningStats {
         });
     }
 
-    /**
-     * 主页读数的前置：记录还没读进内存就在后台读一次，这一帧先给空读数。
-     * 主页是在渲染线程上每帧读的，不能在那里等磁盘。
-     *
-     * @return 记录是否已经可读
-     */
+    /** Starts the first disk read off-thread; callbacks are published on the client thread. */
+    public static void requestLoad(Runnable onReady) {
+        if (loaded) {
+            if (onReady != null) MultiThreadingUtil.runOnMainThread(onReady);
+            return;
+        }
+        synchronized (LOCK) {
+            if (loaded) {
+                if (onReady != null) MultiThreadingUtil.runOnMainThread(onReady);
+                return;
+            }
+            if (onReady != null) LOAD_CALLBACKS.add(onReady);
+            if (loading) return;
+            loading = true;
+        }
+        MultiThreadingUtil.runAsync(() -> {
+            List<Runnable> callbacks;
+            synchronized (LOCK) {
+                loadLocked();
+                loading = false;
+                callbacks = new ArrayList<>(LOAD_CALLBACKS);
+                LOAD_CALLBACKS.clear();
+            }
+            for (Runnable callback : callbacks) MultiThreadingUtil.runOnMainThread(callback);
+        });
+    }
+
     private static boolean readyForReading() {
         if (loaded) return true;
-        if (!loading) {
-            loading = true;
-            MultiThreadingUtil.runAsync(() -> {
-                try {
-                    synchronized (LOCK) {
-                        loadLocked();
-                    }
-                } finally {
-                    loading = false;
-                }
-            });
-        }
-        return false;
+        requestLoad(null);
+        return loaded;
     }
 
     private static void sampleLocked(Session active, long now) {
@@ -196,6 +279,7 @@ public final class ListeningStats {
         long duration = active.song.getDuration();
         long threshold = duration > 0 ? Math.min(COUNT_THRESHOLD_MILLIS, duration / 2) : COUNT_THRESHOLD_MILLIS;
         if (playedMillis >= threshold) {
+            PLAY_COUNTS_BY_HOUR[active.startedHour]++;
             String key = active.song.getStableKey();
             if (key != null && !key.isEmpty()) {
                 TrackRecord record = TRACKS.remove(key);
@@ -207,6 +291,123 @@ public final class ListeningStats {
             }
         }
         if (saveAsync) scheduleSaveLocked();
+    }
+
+    /** A null result means the existing off-thread file read has not completed yet. */
+    public static StatisticsSnapshot snapshot(int days) {
+        if (!readyForReading()) return null;
+        int dayCount = Math.max(1, Math.min(MAX_DAYS, days));
+        synchronized (LOCK) {
+            return snapshotLocked(dayCount);
+        }
+    }
+
+    private static StatisticsSnapshot snapshotLocked(int days) {
+        List<TrackRecord> records = new ArrayList<>(TRACKS.values());
+        records.sort(Comparator.comparingInt((TrackRecord record) -> record.count).reversed()
+                .thenComparing(Comparator.comparingLong((TrackRecord record) -> record.lastPlayed).reversed()));
+
+        Map<String, RankAggregate> albums = new HashMap<>();
+        Map<String, RankAggregate> artists = new HashMap<>();
+        long retainedPlays = 0L;
+        for (TrackRecord record : records) {
+            Music music = record.music;
+            retainedPlays += Math.max(0, record.count);
+            if (music == null) continue;
+            if (music.getAlbum() != null && music.getAlbum().getName() != null
+                    && !music.getAlbum().getName().trim().isEmpty()) {
+                String artistName = music.getArtistsName();
+                String albumName = music.getAlbum().getName().trim();
+                String key = sourceKey(music) + ":album:" + normalize(albumName) + ":" + normalize(artistName);
+                addRank(albums, key, music, albumName, artistName, record);
+            }
+            if (music.getArtists() != null) {
+                for (com.muoniumplayer.core.ncm.music.dto.Artist artist : music.getArtists()) {
+                    if (artist == null || artist.getName() == null || artist.getName().trim().isEmpty()) continue;
+                    String name = artist.getName().trim();
+                    String key = sourceKey(music) + ":artist:" + normalize(name);
+                    addRank(artists, key, music, name, "", record);
+                }
+            }
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate firstDay = today.minusDays(days - 1L);
+        List<DailyListen> daily = new ArrayList<>(days);
+        for (int index = 0; index < days; index++) {
+            LocalDate day = firstDay.plusDays(index);
+            daily.add(new DailyListen(day.toString(), secondsOn(day)));
+        }
+
+        long retainedSeconds = 0L;
+        for (long seconds : LISTEN_SECONDS.values()) retainedSeconds += Math.max(0L, seconds);
+        if (session != null) retainedSeconds += session.playedNanos / 1_000_000_000L;
+
+        return new StatisticsSnapshot(records.size(), albums.size(), artists.size(), retainedPlays,
+                retainedSeconds, daily, PLAY_COUNTS_BY_HOUR,
+                trackRankings(records, 10), rankList(albums, 10), rankList(artists, 10));
+    }
+
+    private static String sourceKey(Music music) {
+        return music.getSource() == null ? "unknown" : music.getSource().name();
+    }
+
+    private static String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static void addRank(Map<String, RankAggregate> target, String key, Music music,
+                                String title, String subtitle, TrackRecord record) {
+        RankAggregate aggregate = target.get(key);
+        if (aggregate == null) {
+            target.put(key, new RankAggregate(music, title, subtitle, record.count, record.lastPlayed));
+            return;
+        }
+        aggregate.playCount += Math.max(0, record.count);
+        if (record.lastPlayed >= aggregate.lastPlayed) {
+            aggregate.music = music;
+            aggregate.lastPlayed = record.lastPlayed;
+        }
+    }
+
+    private static List<RankedItem> trackRankings(List<TrackRecord> records, int limit) {
+        List<RankedItem> result = new ArrayList<>();
+        for (TrackRecord record : records) {
+            Music music = record.music;
+            if (music == null) continue;
+            result.add(new RankedItem(music, music.getName(), music.getArtistsName(),
+                    Math.max(0, record.count), record.lastPlayed));
+            if (result.size() >= limit) break;
+        }
+        return result;
+    }
+
+    private static List<RankedItem> rankList(Map<String, RankAggregate> source, int limit) {
+        List<RankAggregate> sorted = new ArrayList<>(source.values());
+        sorted.sort(Comparator.comparingLong((RankAggregate item) -> item.playCount).reversed()
+                .thenComparing(Comparator.comparingLong((RankAggregate item) -> item.lastPlayed).reversed()));
+        List<RankedItem> result = new ArrayList<>(Math.min(limit, sorted.size()));
+        for (int index = 0; index < Math.min(limit, sorted.size()); index++) {
+            RankAggregate item = sorted.get(index);
+            result.add(new RankedItem(item.music, item.title, item.subtitle, item.playCount, item.lastPlayed));
+        }
+        return result;
+    }
+
+    private static final class RankAggregate {
+        private Music music;
+        private final String title;
+        private final String subtitle;
+        private long playCount;
+        private long lastPlayed;
+
+        private RankAggregate(Music music, String title, String subtitle, long playCount, long lastPlayed) {
+            this.music = music;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.playCount = Math.max(0, playCount);
+            this.lastPlayed = lastPlayed;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -337,12 +538,22 @@ public final class ListeningStats {
                     TRACKS.put(music.getStableKey(), new TrackRecord(music, count, last));
                 }
             }
+            if (root.has("hours") && root.get("hours").isJsonArray()) {
+                JsonArray hours = root.getAsJsonArray("hours");
+                for (int index = 0; index < Math.min(HOURS_PER_DAY, hours.size()); index++) {
+                    JsonElement value = hours.get(index);
+                    if (value != null && value.isJsonPrimitive()) {
+                        PLAY_COUNTS_BY_HOUR[index] = Math.max(0, value.getAsInt());
+                    }
+                }
+            }
         } catch (Exception malformed) {
             // 统计文件坏了不影响播放：从空记录重新开始，并在日志里留下原因。旧文件下次保存时被覆盖。
             System.err.println("[MuoniumPlayer] 收听统计读取失败，将从空记录开始: " + malformed);
             LISTEN_SECONDS.clear();
             NEW_LIKES.clear();
             TRACKS.clear();
+            Arrays.fill(PLAY_COUNTS_BY_HOUR, 0);
         }
     }
 
@@ -386,7 +597,7 @@ public final class ListeningStats {
 
     private static JsonObject snapshotLocked() {
         JsonObject root = new JsonObject();
-        root.addProperty("version", 1);
+        root.addProperty("version", 2);
         JsonObject listen = new JsonObject();
         for (Map.Entry<String, Long> entry : LISTEN_SECONDS.entrySet()) listen.addProperty(entry.getKey(), entry.getValue());
         root.add("listen", listen);
@@ -402,6 +613,9 @@ public final class ListeningStats {
             tracks.add(item);
         }
         root.add("tracks", tracks);
+        JsonArray hours = new JsonArray();
+        for (int count : PLAY_COUNTS_BY_HOUR) hours.add(Math.max(0, count));
+        root.add("hours", hours);
         return root;
     }
 
@@ -413,6 +627,7 @@ public final class ListeningStats {
             LISTEN_SECONDS.clear();
             NEW_LIKES.clear();
             TRACKS.clear();
+            Arrays.fill(PLAY_COUNTS_BY_HOUR, 0);
         }
     }
 
@@ -426,6 +641,7 @@ public final class ListeningStats {
             record.count++;
             record.lastPlayed = System.currentTimeMillis();
             TRACKS.put(song.getStableKey(), record);
+            PLAY_COUNTS_BY_HOUR[LocalTime.now().getHour()]++;
         }
     }
 

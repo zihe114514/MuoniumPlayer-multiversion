@@ -247,6 +247,11 @@ public final class KuGouMusicService {
         return adaptTracks(KuGouMusicApi.artistSongs(authorId, limit));
     }
 
+    /** 歌手单曲分页；页码从 1 开始。 */
+    public static List<Music> artistSongs(String authorId, int page, int limit) {
+        return adaptTracks(KuGouMusicApi.artistSongs(authorId, page, limit));
+    }
+
     /** 专辑曲目。 */
     public static List<Music> albumSongs(String albumId, int limit) {
         return adaptTracks(KuGouMusicApi.albumSongs(albumId, limit));

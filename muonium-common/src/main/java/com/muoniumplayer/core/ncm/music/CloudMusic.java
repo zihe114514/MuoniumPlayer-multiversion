@@ -5105,6 +5105,7 @@ public class CloudMusic implements SharedConstants {
                     KuGouPlaybackReporter.finish(outgoing, KuGouPlaybackReporter.EndReason.COMPLETED);
                 } catch (Throwable ignored) {
                 }
+                ListeningStats.finish(outgoing);
                 if (!dontAdd && playedFrom != null && curIdx >= 0 && curIdx < playList.size()) {
                     try {
                         playList.get(curIdx).updPlayCount(playedFrom, outgoing.getCurrentTimeSeconds());
@@ -5179,6 +5180,7 @@ public class CloudMusic implements SharedConstants {
             NeteasePlaybackHistoryReporter.start(track.song, currentPlaylistContext, incoming);
             KuGouPlaybackReporter.start(track.song, incoming);
             QishuiPlaybackReporter.start(track.song, currentPlaylistContext);
+            ListeningStats.start(track.song, incoming);
             // 无缝交接同样是"一首 FM 曲目开始出声"，面板与预备标记都要跟着走。
             if (personalFmActive) PersonalFmManager.noteFmTrackStarted(track.song);
             return true;

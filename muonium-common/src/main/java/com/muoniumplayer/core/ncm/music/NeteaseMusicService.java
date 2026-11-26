@@ -479,6 +479,62 @@ public final class NeteaseMusicService {
         }
     }
 
+    /** Search QQ singer entities through the authenticated QQ client wrapper. */
+    public static List<ArtistCatalogService.ArtistRef> searchQQArtists(String keyword, int offset, int limit) {
+        initialize(OptionsUtil.getCookie());
+        int pageSize = Math.max(1, Math.min(30, limit));
+        try {
+            List<com.muoniumplayer.core.music.source.MuQQApi.ArtistSearchItem> found =
+                    SERVICE.getQq().searchArtists(keyword, offset / pageSize + 1, pageSize);
+            List<ArtistCatalogService.ArtistRef> result = new ArrayList<>(found.size());
+            for (com.muoniumplayer.core.music.source.MuQQApi.ArtistSearchItem item : found) {
+                String cover = item.coverUrl;
+                if (isBlank(cover)) cover = "https://y.gtimg.cn/music/photo_new/T001R300x300M000" + item.mid + ".jpg";
+                result.add(new ArtistCatalogService.ArtistRef(MusicPlatform.QQ, item.mid, item.name,
+                        cover, item.songCount, item.albumCount));
+            }
+            return result;
+        } catch (Throwable failure) {
+            System.err.println("[Music/QQ] artist search failed: " + failure.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    public static ArtistCatalogService.ArtistPage loadQQArtist(ArtistCatalogService.ArtistRef ref,
+                                                                 int offset, int limit) {
+        if (ref == null) return null;
+        initialize(OptionsUtil.getCookie());
+        try {
+            com.muoniumplayer.core.music.source.MuQQApi.ArtistPage page =
+                    SERVICE.getQq().artistPage(ref.id, offset, limit, 100);
+            List<Music> tracks = adaptTracks(page.songs);
+            List<ArtistCatalogService.ArtistAlbum> albums = new ArrayList<>(page.albums.size());
+            for (com.muoniumplayer.core.music.source.MuQQApi.ArtistAlbum album : page.albums) {
+                String cover = "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + album.mid + ".jpg";
+                albums.add(new ArtistCatalogService.ArtistAlbum(album.mid, album.name, cover, album.trackCount));
+            }
+            ArtistCatalogService.ArtistRef artist = new ArtistCatalogService.ArtistRef(MusicPlatform.QQ,
+                    page.mid, isBlank(page.name) ? ref.name : page.name,
+                    isBlank(ref.cover) ? "https://y.gtimg.cn/music/photo_new/T001R300x300M000" + page.mid + ".jpg" : ref.cover,
+                    page.songCount, page.albumCount);
+            return new ArtistCatalogService.ArtistPage(artist, tracks, albums,
+                    offset + tracks.size() < page.songCount);
+        } catch (Throwable failure) {
+            System.err.println("[Music/QQ] artist detail failed: " + failure.getMessage());
+            return null;
+        }
+    }
+
+    public static List<Music> loadQQAlbum(String albumMid, int limit) {
+        initialize(OptionsUtil.getCookie());
+        try {
+            return adaptTracks(SERVICE.getQq().albumTracks(albumMid, 0, Math.max(1, Math.min(999, limit))));
+        } catch (Throwable failure) {
+            System.err.println("[Music/QQ] album request failed: " + failure.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
     /**
      * 按 QQ 原始 dissid/tid 读取歌单曲目。
      *

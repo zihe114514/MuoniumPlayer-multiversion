@@ -45,7 +45,7 @@ final class SidebarLayoutMotion {
 
     /** 主页/本地歌单跨音源不变；发现、账户、状态行必须归当前内容源。 */
     static String rowKey(String key, String source) {
-        if (key.equals("nav:home") || key.startsWith("local:") || key.startsWith("imported:")
+        if (key.equals("nav:home") || key.equals("nav:stats") || key.startsWith("local:") || key.startsWith("imported:")
                 || key.equals("section:local") || key.equals("hint:local-empty")) return key;
         return source + ':' + key;
     }

@@ -1335,13 +1335,18 @@ public final class KuGouMusicApi {
 
     /** 歌手单曲。这个端点直接连 {@code openapi.kugou.com}，不经过主网关。 */
     public static List<Track> artistSongs(String authorId, int limit) {
+        return artistSongs(authorId, 1, limit);
+    }
+
+    /** 分页读取酷狗歌手单曲；页码从 1 开始。 */
+    public static List<Track> artistSongs(String authorId, int page, int limit) {
         List<Track> result = new ArrayList<Track>();
         if (KuGouSign.isBlank(authorId)) return result;
 
         Map<String, String> params = KuGouHttp.deviceParams();
         params.put("author_id", authorId.trim());
         params.put("pagesize", String.valueOf(clampPageSize(limit)));
-        params.put("page", "1");
+        params.put("page", String.valueOf(Math.max(1, page)));
         // sort=2 是按热度，比默认的时间序更符合「歌手页」的期待。
         params.put("sort", "2");
         params.put("area_code", "all");

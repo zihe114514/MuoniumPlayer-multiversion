@@ -64,7 +64,7 @@ class SidebarLayoutMotionTest {
                 SidebarLayoutMotion.rowKey("nav:hot", "KUGOU"));
         assertNotEquals(SidebarLayoutMotion.rowKey("section:discovery", "GD:netease"),
                 SidebarLayoutMotion.rowKey("section:discovery", "GD:qq"));
-        for (String key : new String[]{"nav:home", "section:local", "hint:local-empty",
+        for (String key : new String[]{"nav:home", "nav:stats", "section:local", "hint:local-empty",
                 "local:123:mix", "imported:123:mix"}) {
             assertEquals(SidebarLayoutMotion.rowKey(key, "NETEASE"), SidebarLayoutMotion.rowKey(key, "KUGOU"));
         }

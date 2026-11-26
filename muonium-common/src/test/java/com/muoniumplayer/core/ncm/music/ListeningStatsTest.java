@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -32,6 +33,15 @@ class ListeningStatsTest {
 
     private static Music song(long id, String name) {
         Music music = JsonUtils.parse("{\"id\":" + id + ",\"name\":\"" + name + "\"}", Music.class);
+        music.setSource(MusicPlatform.NETEASE);
+        return music;
+    }
+
+    private static Music song(long id, String name, long artistId, String artist, long albumId, String album) {
+        String json = "{\"id\":" + id + ",\"name\":\"" + name + "\","
+                + "\"ar\":[{\"id\":" + artistId + ",\"name\":\"" + artist + "\"}],"
+                + "\"al\":{\"id\":" + albumId + ",\"name\":\"" + album + "\"}}";
+        Music music = JsonUtils.parse(json, Music.class);
         music.setSource(MusicPlatform.NETEASE);
         return music;
     }
@@ -68,6 +78,32 @@ class ListeningStatsTest {
         assertEquals(2, recent.size());
         assertEquals("second", recent.get(0).getMusic().getName());
         assertEquals("first", recent.get(1).getMusic().getName());
+    }
+
+    @Test
+    @DisplayName("统计快照按留存曲目聚合专辑、歌手和播放次数，并补齐 90 天热力图日期")
+    void snapshotAggregatesRetainedRecordsAndZeroFillsDays() {
+        String today = LocalDate.now().toString();
+        ListeningStats.recordForTest(song(1L, "first", 11L, "artist", 21L, "album"), 40_000L, today);
+        ListeningStats.recordForTest(song(1L, "first", 11L, "artist", 21L, "album"), 40_000L, today);
+        ListeningStats.recordForTest(song(2L, "second", 11L, "artist", 21L, "album"), 50_000L, today);
+
+        ListeningStats.StatisticsSnapshot snapshot = ListeningStats.snapshot(90);
+        assertNotNull(snapshot);
+        assertEquals(2, snapshot.retainedTrackCount);
+        assertEquals(1, snapshot.retainedAlbumCount);
+        assertEquals(1, snapshot.retainedArtistCount);
+        assertEquals(3L, snapshot.retainedPlayCount);
+        assertEquals(90, snapshot.daily.size());
+        assertEquals(today, snapshot.daily.get(89).day);
+        assertEquals(130L, snapshot.daily.get(89).listenedSeconds);
+        assertEquals("first", snapshot.topSongs.get(0).title);
+        assertEquals(3L, snapshot.topAlbums.get(0).playCount);
+        assertEquals(3L, snapshot.topArtists.get(0).playCount);
+
+        int hourlyTotal = 0;
+        for (int count : snapshot.hourlyPlayCounts) hourlyTotal += count;
+        assertEquals(3, hourlyTotal);
     }
 
     @Test

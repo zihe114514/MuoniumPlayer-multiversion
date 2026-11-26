@@ -103,6 +103,7 @@ public class NavigateBar extends NCMPanel {
      * 网易云搜索同时支持单曲和歌单；QQ 内置音源层 目前只提供单曲。
      */
     private boolean playlistSearchMode;
+    private boolean artistSearchMode;
     ScrollPanel playlistPanel = new ScrollPanel();
 
     /**
@@ -117,6 +118,10 @@ public class NavigateBar extends NCMPanel {
         return platform == MusicPlatform.NETEASE || platform == MusicPlatform.KUGOU
                 || platform == MusicPlatform.QISHUI || platform == MusicPlatform.BILIBILI
                 || platform == MusicPlatform.SPOTIFY || platform == MusicPlatform.APPLE;
+    }
+
+    private static boolean supportsArtistSearch(final MusicPlatform platform) {
+        return platform == MusicPlatform.NETEASE || platform == MusicPlatform.QQ || platform == MusicPlatform.KUGOU;
     }
 
     /**
@@ -355,6 +360,8 @@ public class NavigateBar extends NCMPanel {
         this.searchField = previous == null ? new TextFieldWidget(FontManager.pf16) : previous.searchField;
         this.headerLayer = new HeaderLayer(previous == null ? null : previous.headerLayer);
         this.playlistSearchMode = previous != null && previous.playlistSearchMode;
+        this.artistSearchMode = previous != null && previous.artistSearchMode
+                && supportsArtistSearch(NeteaseMusicService.getCurrentPlatform());
         this.previousGeometry = previous == null ? Collections.emptyMap() : previous.captureGeometry();
         this.previousSections = previous == null ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(previous.sidebarSections);
@@ -847,6 +854,17 @@ public class NavigateBar extends NCMPanel {
             item.setShouldOverrideMouseCursor(true);
 
             this.addSidebarRow("nav:home", item);
+        }
+
+        {
+            PlaylistItem stats = PlaylistItem.withLucideIcon(SPlayerIcons.CHART_PIE,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "统计", () -> {
+                        NCMPanel current = NCMScreen.getInstance().getCurrentPanel();
+                        if (current instanceof StatisticsPanel) return;
+                        NCMScreen.getInstance().setCurrentPanel(new StatisticsPanel());
+                    });
+            this.addSidebarRow("nav:stats", stats);
         }
 
         boolean qqMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ;
@@ -1887,6 +1905,12 @@ public class NavigateBar extends NCMPanel {
         NeteaseSearchSuggestService.Suggestion suggestion = current.get(index);
         String keyword = suggestion == null || suggestion.text == null ? "" : suggestion.text.trim();
         if (keyword.isEmpty()) return;
+        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        if ("歌手".equals(suggestion.kind) && supportsArtistSearch(platform)) {
+            this.headerLayer.selectSearchMode(2);
+        } else if ("歌单".equals(suggestion.kind) && supportsPlaylistSearch(platform)) {
+            this.headerLayer.selectSearchMode(1);
+        }
         this.searchField.setText(keyword);
         this.searchField.getTextField().setCursorPositionEnd();
         this.submitSearch(keyword);
@@ -1940,6 +1964,7 @@ public class NavigateBar extends NCMPanel {
         final NCMScreen screen = NCMScreen.getInstance();
         final MusicPlatform searchPlatform = NeteaseMusicService.getCurrentPlatform();
         final boolean searchPlaylistMode = this.playlistSearchMode;
+        final boolean searchArtistMode = this.artistSearchMode;
         this.dismissSuggestions();
         this.searchField.setFocused(false);
 
@@ -1954,11 +1979,14 @@ public class NavigateBar extends NCMPanel {
         final boolean bodianSearch = searchPlatform == MusicPlatform.BODIAN;
         final boolean spotifySearch = searchPlatform == MusicPlatform.SPOTIFY;
         final boolean appleSearch = searchPlatform == MusicPlatform.APPLE;
+        final boolean searchArtists = searchArtistMode && supportsArtistSearch(searchPlatform);
         final boolean searchPlaylists = searchPlaylistMode
                 && (searchPlatform == MusicPlatform.NETEASE || searchPlatform == MusicPlatform.KUGOU
                 || searchPlatform == MusicPlatform.QISHUI || bilibiliSearch || bodianSearch || spotifySearch
                 || appleSearch);
-        if (searchPlaylists) {
+        if (searchArtists) {
+            screen.setCurrentPanel(new ArtistSearchPanel(searchPlatform, query));
+        } else if (searchPlaylists) {
             final long ticket = screen.beginContentRequest();
             final boolean kugouSearch = searchPlatform == MusicPlatform.KUGOU;
             final boolean qishuiSearch = searchPlatform == MusicPlatform.QISHUI;
@@ -2395,6 +2423,7 @@ public class NavigateBar extends NCMPanel {
         private double lastMouseX = -1e6;
         private double lastMouseY = -1e6;
         private SPlayerButton settingsButton;
+        private SearchBox searchBox;
         private final List<MenuEntry> menuEntries = new ArrayList<>();
 
         private HeaderLayer(HeaderLayer previous) {
@@ -2415,6 +2444,10 @@ public class NavigateBar extends NCMPanel {
 
         void setSpinning(boolean spinning) {
             refreshSpinning = spinning;
+        }
+
+        void selectSearchMode(int mode) {
+            if (this.searchBox != null) this.searchBox.selectMode(mode);
         }
 
         private void build() {
@@ -2441,7 +2474,8 @@ public class NavigateBar extends NCMPanel {
                     this.buttonSize(), this.buttonSize()));
             this.addChild(forward);
 
-            final SearchBox searchBox = new SearchBox();
+            this.searchBox = new SearchBox();
+            final SearchBox searchBox = this.searchBox;
             searchBox.setBeforeRenderCallback(() -> {
                 double left = forward.getRelativeX() + forward.getWidth() + gap;
                 double available = this.getWidth() - left - this.rightClusterWidth() - this.sourcePillWidth()
@@ -2717,22 +2751,74 @@ public class NavigateBar extends NCMPanel {
         /**
          * 搜索框（SPlayer {@code NavSearch}）：{@code h-10 rounded-full}，静止 {@code bg-on-surface/3 +
          * border-on-surface/15}，悬停底色 /10、边 /25；聚焦时边变主色并外扩一圈 {@code ring-primary/20}。
-         * 里面装的是侧栏那份跨重建复用的输入框和「歌曲/歌单」切换。
+         * 里面装的是侧栏那份跨重建复用的输入框和「歌曲/歌单/歌手」切换。
          */
         private final class SearchBox extends Panel {
             private float hover;
             private float focus;
             private SegmentControl searchMode;
             private double modeWidth;
+            private int placeholderFrom;
+            private int placeholderTarget;
+            private int[] searchModes = {0, 1, 2};
+
+            private int selectedSearchMode() {
+                return artistSearchMode ? 2 : playlistSearchMode ? 1 : 0;
+            }
+
+            private int indexForMode(int mode) {
+                for (int index = 0; index < searchModes.length; index++) {
+                    if (searchModes[index] == mode) return index;
+                }
+                return 0;
+            }
+
+            void selectMode(int mode) {
+                MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+                if (mode == 1 && !supportsPlaylistSearch(platform)
+                        || mode == 2 && !supportsArtistSearch(platform)) return;
+                this.placeholderFrom = (int) Math.round(this.searchMode.progress());
+                this.placeholderTarget = this.indexForMode(mode);
+                playlistSearchMode = mode == 1;
+                artistSearchMode = mode == 2;
+            }
+
+            /** Keep the placeholder on the visible side until the sliding knob crosses the midpoint. */
+            private int placeholderSearchMode() {
+                if (this.searchMode == null) return this.selectedSearchMode();
+                int index = placeholderFrom;
+                if (placeholderFrom != placeholderTarget) {
+                    double midpoint = (placeholderFrom + placeholderTarget) * .5;
+                    double progress = this.searchMode.progress();
+                    if (placeholderTarget > placeholderFrom ? progress > midpoint : progress < midpoint) {
+                        index = placeholderTarget;
+                    }
+                }
+                return searchModes[Math.max(0, Math.min(searchModes.length - 1, index))];
+            }
 
             private void build() {
                 final SegmentControl.Spec spec = new SegmentControl.Spec();
                 spec.inset = SPlayerStyle.px(3);
                 spec.durationMs = 240.0;
                 spec.font = FontManager.pf12bold;
-                final double label = Math.max(FontManager.pf12bold.getStringWidthD("歌曲"),
-                        FontManager.pf12bold.getStringWidthD("歌单"));
-                this.modeWidth = 2 * (label + SPlayerStyle.px(14)) + spec.inset * 2;
+                MusicPlatform source = NeteaseMusicService.getCurrentPlatform();
+                boolean supportsPlaylists = supportsPlaylistSearch(source);
+                boolean supportsArtists = supportsArtistSearch(source);
+                String[] labels;
+                if (supportsPlaylists && supportsArtists) {
+                    this.searchModes = new int[]{0, 1, 2};
+                    labels = new String[]{"歌曲", "歌单", "歌手"};
+                } else if (supportsArtists) {
+                    this.searchModes = new int[]{0, 2};
+                    labels = new String[]{"歌曲", "歌手"};
+                } else {
+                    this.searchModes = new int[]{0, 1};
+                    labels = new String[]{"歌曲", "歌单"};
+                }
+                double label = 0.0;
+                for (String item : labels) label = Math.max(label, FontManager.pf12bold.getStringWidthD(item));
+                this.modeWidth = labels.length * (label + SPlayerStyle.px(14)) + spec.inset * 2;
                 this.searchMode = SegmentControl.attach(this, () -> {
                     spec.height = Math.max(1, this.getHeight() - SPlayerStyle.px(10));
                     spec.radius = spec.height * .5;
@@ -2740,24 +2826,38 @@ public class NavigateBar extends NCMPanel {
                     spec.y = (this.getHeight() - spec.height) * .5;
                     spec.x = Math.max(0, this.getWidth() - this.modeWidth - SPlayerStyle.px(5));
                     return spec;
-                }, () -> playlistSearchMode ? 1 : 0,
+                }, () -> this.indexForMode(this.selectedSearchMode()),
                         () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                         () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        new String[]{"", ""}, new String[]{"歌曲", "歌单"},
+                        new String[]{"", "", ""}, labels,
                         index -> {
-                            playlistSearchMode = index == 1;
+                            int mode = this.searchModes[index];
+                            MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+                            if (mode == 1 && !supportsPlaylistSearch(platform)) return false;
+                            if (mode == 2 && !supportsArtistSearch(platform)) return false;
+                            this.placeholderFrom = (int) Math.round(this.searchMode.progress());
+                            this.placeholderTarget = index;
+                            playlistSearchMode = mode == 1;
+                            artistSearchMode = mode == 2;
                             return true;
                         });
+                this.placeholderFrom = this.indexForMode(this.selectedSearchMode());
+                this.placeholderTarget = this.placeholderFrom;
 
                 this.addChild(searchField);
                 searchField.setBeforeRenderCallback(() -> {
                     searchField.drawUnderline(false);
-                    this.searchMode.setEnabled(supportsPlaylistSearch(NeteaseMusicService.getCurrentPlatform()));
+                    MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+                    boolean hasSearchType = supportsPlaylistSearch(platform) || supportsArtistSearch(platform);
+                    this.searchMode.setEnabled(hasSearchType);
                     double left = SPlayerStyle.px(16) + SPlayerStyle.px(16) + SPlayerStyle.px(8);
                     double reserve = this.modeWidth * this.searchMode.presence() + SPlayerStyle.px(8);
                     searchField.setBounds(left, 0, Math.max(1.0, this.getWidth() - left - reserve), this.getHeight());
-                    searchField.setPlaceholder(supportsPlaylistSearch(NeteaseMusicService.getCurrentPlatform())
-                            && this.searchMode.progress() > .5 ? "搜索歌单…" : "搜索歌曲、歌手或专辑");
+                    int placeholderMode = this.placeholderSearchMode();
+                    searchField.setPlaceholder(placeholderMode == 2 && supportsArtistSearch(platform)
+                            ? "搜索歌手…"
+                            : placeholderMode == 1 && supportsPlaylistSearch(platform) ? "搜索歌单…"
+                            : "搜索歌曲、歌手或专辑");
                     searchField.setColor(SPlayerStyle.onSurface());
                     searchField.setDisabledTextColor(SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40));
                 });
