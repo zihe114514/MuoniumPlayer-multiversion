@@ -1510,6 +1510,8 @@ public final class KuGouMusicService {
         userPlaylistsLoaded = false;
         userPlaylistsLoading = false;
         userPlaylistsLastAttempt = 0L;
+        // 搜索结果缓存也跟账号走：换号/登出后不能把上个账号搜到的结果再端出来。
+        UnifiedMusicSearchService.clearCache();
     }
 
     // ── 模型转换 ────────────────────────────────────────────────────────────

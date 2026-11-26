@@ -9,7 +9,6 @@ import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
-import com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 
 import java.util.ArrayList;
@@ -81,16 +80,76 @@ public final class UnifiedMusicSearchService {
                 || platform == MusicPlatform.KUGOU;
     }
 
+    /** 缓存保留多久。与 SPlayer 一致（2 分钟）：够覆盖来回切分类/平台的重复请求，又不会让结果明显过期。 */
+    static final long CACHE_TTL_MILLIS = 2 * 60 * 1000L;
+    /** 缓存条目上限（LRU）。与 SPlayer 一致。 */
+    static final int CACHE_MAX_ENTRIES = 200;
+    private static final java.util.LinkedHashMap<String, CacheEntry> CACHE =
+            new java.util.LinkedHashMap<String, CacheEntry>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, CacheEntry> eldest) {
+                    return size() > CACHE_MAX_ENTRIES;
+                }
+            };
+
+    private static final class CacheEntry {
+        final Page page;
+        final long expiresAt;
+
+        CacheEntry(Page page, long expiresAt) {
+            this.page = page;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    /**
+     * 清空搜索结果缓存。登录态变化（切账号、登出）后应调用，避免把旧账号可见的结果给新账号。
+     * 测试也会用它来保证用例之间互不影响。
+     */
+    public static void clearCache() {
+        synchronized (CACHE) {
+            CACHE.clear();
+        }
+    }
+
+    /** 当前缓存里的条目数；仅供测试与诊断。 */
+    static int cacheSize() {
+        synchronized (CACHE) {
+            return CACHE.size();
+        }
+    }
+
     public static Page search(MusicPlatform platform, Category category, String keyword, int offset, int limit) {
         if (!supports(platform) || category == null || keyword == null || keyword.trim().isEmpty()) {
             return emptyPage();
         }
         int start = Math.max(0, offset);
         int pageSize = Math.max(1, Math.min(50, limit));
-        int page = start / pageSize + 1;
         String query = keyword.trim();
+        String key = platform.name() + '|' + category.name() + '|' + start + '|' + pageSize + '|' + query;
+        long now = System.currentTimeMillis();
+        synchronized (CACHE) {
+            CacheEntry hit = CACHE.get(key);
+            if (hit != null) {
+                if (hit.expiresAt > now) return hit.page;
+                CACHE.remove(key);
+            }
+        }
+        Page page = searchUncached(platform, category, query, start, pageSize);
+        // 空结果不缓存：上游被风控时回的也是空，缓存它会把一次瞬时失败固化成两分钟内「搜不到」。
+        if (!page.items.isEmpty()) {
+            synchronized (CACHE) {
+                CACHE.put(key, new CacheEntry(page, now + CACHE_TTL_MILLIS));
+            }
+        }
+        return page;
+    }
+
+    private static Page searchUncached(MusicPlatform platform, Category category, String query,
+                                       int start, int pageSize) {
+        int page = start / pageSize + 1;
         // QQ 歌手搜索接口单页上限 30；统一层若按更大的页取，适配层会按 30 换页造成重叠。
-        // 这里只对 QQ 歌手把页大小夹到 30，其余分类/平台的分页契约保持不变。
+        // 这里只对 QQ 歌手把页大小夹到 30，其余分类平台的分页契约保持不变。
         int artistPageSize = platform == MusicPlatform.QQ ? Math.min(QQ_ARTIST_PAGE_SIZE, pageSize) : pageSize;
         if (category == Category.ARTIST) {
             ArtistCatalogService.SearchPage artistPage = ArtistCatalogService.searchPage(platform, query, start, artistPageSize);
@@ -160,8 +219,10 @@ public final class UnifiedMusicSearchService {
 
     private static Page searchSongs(MusicPlatform platform, String query, int offset, int page, int limit) {
         if (platform == MusicPlatform.QQ) {
-            List<Music> songs = NeteaseMusicService.searchQQTracks(query, page, limit);
-            return songPage(songs, offset, limit);
+            // 用带总数的版本：总数来自上游 meta.sum，不再是「已取到的条数」这种估算值——
+            // 估算值会让末尾多出一个永远点不出内容的「加载更多」。
+            MuQQApi.SearchPage<Music> found = NeteaseMusicService.searchQQTracksPage(query, page, limit);
+            return new Page(songItems(found.items), found.total, offset + found.items.size() < found.total);
         }
         if (platform == MusicPlatform.KUGOU) {
             List<Music> songs = KuGouMusicService.search(query, limit, page);
@@ -260,13 +321,19 @@ public final class UnifiedMusicSearchService {
         return new Page(items, total, items.size() == limit || offset + items.size() < total);
     }
 
-    private static Page songPage(List<Music> songs, int offset, int limit) {
+    private static List<Item> songItems(List<Music> songs) {
         List<Item> items = new ArrayList<>(songs.size());
         for (Music song : songs) {
             if (song == null) continue;
             items.add(new Item(Category.SONG, song.getSourceId(), song.getName(), song.getArtistsName(),
                     song.getCoverUrl(500), 0, 0L, song, null, null));
         }
+        return items;
+    }
+
+    /** 上游不给总数的平台用这个：总数按「已取到的条数」估算，满页就认为可能还有。 */
+    private static Page songPage(List<Music> songs, int offset, int limit) {
+        List<Item> items = songItems(songs);
         return new Page(items, offset + items.size(), items.size() == limit);
     }
 

@@ -68,4 +68,39 @@ class MusicSearchContractTest {
         assertTrue(UnifiedMusicSearchService.QQ_ARTIST_PAGE_SIZE == 30,
                 "QQ 歌手页大小必须与 MuQQApi.searchArtists 的单页上限一致");
     }
+
+    @Test
+    void resultCacheMatchesSPlayerAndStartsEmpty() {
+        // 2026-11 实测：短时间内连续打几十个搜索请求会触发 QQ / 酷狗的上游风控
+        // （QQ 持续回 code=2001，酷狗回 error_code=20028「本次请求需要验证」）。
+        // 结果页每切一次分类或平台都会重发同一批请求，所以加一层短缓存，参数与 SPlayer 一致。
+        UnifiedMusicSearchService.clearCache();
+        assertEquals(0, UnifiedMusicSearchService.cacheSize(), "clearCache 之后缓存应为空");
+        assertEquals(2 * 60 * 1000L, UnifiedMusicSearchService.CACHE_TTL_MILLIS, "缓存保留 2 分钟");
+        assertEquals(200, UnifiedMusicSearchService.CACHE_MAX_ENTRIES, "最多 200 条");
+    }
+
+    @Test
+    void emptyResultsAreNeverCached() {
+        // 空结果不缓存：上游被风控时回的也是空，缓存它会把一次瞬时失败固化成两分钟内「搜不到」。
+        // 这些调用都在联网之前就返回空页，所以本用例不触网。
+        UnifiedMusicSearchService.clearCache();
+        assertTrue(UnifiedMusicSearchService.search(MusicPlatform.NETEASE,
+                UnifiedMusicSearchService.Category.SONG, "   ", 0, 30).items.isEmpty());
+        assertTrue(UnifiedMusicSearchService.search(MusicPlatform.LOCAL,
+                UnifiedMusicSearchService.Category.ALBUM, "keyword", 0, 30).items.isEmpty());
+        assertTrue(UnifiedMusicSearchService.search(MusicPlatform.NETEASE,
+                null, "keyword", 0, 30).items.isEmpty());
+        assertEquals(0, UnifiedMusicSearchService.cacheSize(), "空结果不得进入缓存");
+    }
+
+    @Test
+    void blankInputIsNormalisedBeforeTheCacheIsConsulted() {
+        // 不支持的平台 / 空分类 / 空关键词都走同一条空页路径，与缓存无关；重复调用不应抛异常。
+        for (int i = 0; i < 3; i++) {
+            assertFalse(UnifiedMusicSearchService.search(MusicPlatform.LOCAL,
+                    UnifiedMusicSearchService.Category.PLAYLIST, "x", 0, 30).hasMore);
+        }
+        assertEquals(0, UnifiedMusicSearchService.cacheSize());
+    }
 }

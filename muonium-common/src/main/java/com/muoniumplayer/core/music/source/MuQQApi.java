@@ -29,6 +29,12 @@ import java.nio.charset.StandardCharsets;
 public final class MuQQApi {
     private static final Gson GSON = new Gson();
 
+    /**
+     * QQ 音乐 Android 客户端 UA（SPlayer {@code qqmusic/core/config.ts} 的 {@code QM_HEADERS}）。
+     * 必须与默认 comm 的 {@code cv=14090008} 配套：上游靠两者一起识别客户端。
+     */
+    static final String QQ_CLIENT_USER_AGENT = "QQMusic 14090008(android 15)";
+
     private static final Pattern PTUI_CB = Pattern.compile("ptuiCB\\((.*?)\\)");
     private static final Pattern PTUI_ARG = Pattern.compile("'((?:\\\\.|[^'])*)'");
     private static final Pattern SIGX_RE = Pattern.compile("[?&]ptsigx=([^&]+)");
@@ -101,6 +107,17 @@ public final class MuQQApi {
         }
     }
 
+    /** 一页搜索结果连同上游给的总数。{@code total} 在上游没给时等于 {@code items.size()}。 */
+    public static final class SearchPage<T> {
+        public final List<T> items;
+        public final int total;
+
+        public SearchPage(List<T> items, int total) {
+            this.items = items;
+            this.total = Math.max(0, total);
+        }
+    }
+
     public static final class ArtistAlbum {
         public final String mid;
         public final String name;
@@ -134,27 +151,66 @@ public final class MuQQApi {
         }
     }
 
-    /** Search singer entities with QQ Music's signed mobile search RPC (search_type=1). */
-    public List<ArtistSearchItem> searchArtists(String keyword, int page, int limit) {
-        String query = keyword == null ? "" : keyword.trim();
-        if (query.isEmpty()) return new ArrayList<>();
-        int safePage = Math.max(1, page);
-        int safeLimit = Math.max(1, Math.min(30, limit));
-        Map<String, Object> param = linked(
-                "search_id", Long.toUnsignedString(System.nanoTime()),
+    /**
+     * 桌面端 comm（与 {@link #search} 的单曲搜索同一套）。目录搜索必须用它：
+     * 实测 {@code DoSearchForQQMusicLite} 配精简 comm（ct=24/qqmusiclight）时上游返回
+     * {@code code=0} 但 singer/item_album/item_songlist 全空，不报错也不出数据。
+     */
+    /**
+     * 搜索专用的 comm 覆盖（SPlayer {@code modules/search.ts} 的 {@code options.comm}），叠加在
+     * {@link #buildComm} 的 Android 身份之上。
+     *
+     * <p>注意要和基础 comm 一起用：只发这三个字段、不带设备字段和配套 UA 时，上游会返回
+     * {@code code=0} 但歌手/专辑/歌单数组全空——这是「QQ 搜索不可用且不报错」的直接原因。</p>
+     */
+    private static Map<String, Object> searchComm() {
+        return linked("tmeAppID", "qqmusiclight", "cv", "1003006", "v", "1003006");
+    }
+
+    /** 目录搜索单页上限。实测 {@code num_per_page} 超过 50 时上游同样静默返回空。 */
+    private static final int CATALOG_SEARCH_MAX_PAGE_SIZE = 50;
+
+    /** QQ 歌手搜索单页上限；超过会直接返回空（SPlayer 同样按 30 换算分页）。 */
+    private static final int ARTIST_SEARCH_MAX_PAGE_SIZE = 30;
+
+    /** 签名请求的请求键。SPlayer 用 {@code request}，与签名基准和响应读取保持一致。 */
+    private static final String SIGNED_REQ_KEY = "request";
+
+    private static final java.util.Random SEARCH_ID_RANDOM = new java.util.Random();
+
+    /**
+     * 移动端搜索请求的会话 ID（SPlayer {@code createSearchId} 同算法）：高 5 位是 1..20 的组号，
+     * 中间是随机数，低 32 位是当天已过毫秒数。不是随便的随机串。
+     */
+    private static String createSearchId() {
+        long group = SEARCH_ID_RANDOM.nextInt(20) + 1L;
+        long random = SEARCH_ID_RANDOM.nextInt(4194305);
+        long todayMs = System.currentTimeMillis() % 86_400_000L;
+        // group * 2^54 + random * 2^32 + todayMs
+        return Long.toString((group << 54) | (random << 32) | todayMs);
+    }
+
+    private static Map<String, Object> searchParam(String query, int page, int limit, int searchType) {
+        return linked(
+                "search_id", createSearchId(),
                 "remoteplace", "search.android.keyboard",
                 "query", query,
-                "page_num", safePage,
-                "num_per_page", safeLimit,
-                "search_type", 1,
+                "page_num", page,
+                "num_per_page", limit,
+                "search_type", searchType,
                 "highlight", 0,
                 "nqc_flag", 0,
                 "page_id", 1,
                 "grp", 1);
-        Map<String, Object> mobileComm = linked("ct", "24", "cv", "1003006", "v", "1003006",
-                "tmeAppID", "qqmusiclight");
+    }
+
+    /** Search singer entities with QQ Music's search RPC (search_type=1). */
+    public List<ArtistSearchItem> searchArtists(String keyword, int page, int limit) {
+        String query = keyword == null ? "" : keyword.trim();
+        if (query.isEmpty()) return new ArrayList<>();
         JsonObject data = musicu("music.search.SearchCgiService", "DoSearchForQQMusicLite",
-                param, true, mobileComm, "req", null);
+                searchParam(query, Math.max(1, page), Math.max(1, Math.min(ARTIST_SEARCH_MAX_PAGE_SIZE, limit)), 1),
+                true, searchComm(), SIGNED_REQ_KEY, null);
         JsonObject body = JsonExt.objOrNull(data, "body");
         JsonArray singers = body == null ? null : JsonExt.arrOrNull(body, "singer");
         List<ArtistSearchItem> result = new ArrayList<>();
@@ -167,7 +223,7 @@ public final class MuQQApi {
             if (mid.isEmpty() || name.isEmpty()) continue;
             String cover = textOrEmpty(singer, "singerPic");
             if (cover.isEmpty()) cover = textOrEmpty(singer, "iconurl");
-            result.add(new ArtistSearchItem(mid, name, cover,
+            result.add(new ArtistSearchItem(mid, name, secureCover(cover),
                     intOr(singer, "songNum", 0), intOr(singer, "albumNum", 0)));
         }
         return result;
@@ -184,23 +240,10 @@ public final class MuQQApi {
     private SearchCatalogPage searchCatalog(String keyword, int page, int limit, int type) {
         String query = keyword == null ? "" : keyword.trim();
         if (query.isEmpty()) return new SearchCatalogPage(new ArrayList<>(), 0);
-        int safePage = Math.max(1, page);
-        int safeLimit = Math.max(1, Math.min(50, limit));
-        Map<String, Object> param = linked(
-                "search_id", Long.toUnsignedString(System.nanoTime()),
-                "remoteplace", "search.android.keyboard",
-                "query", query,
-                "page_num", safePage,
-                "num_per_page", safeLimit,
-                "search_type", type,
-                "highlight", 0,
-                "nqc_flag", 0,
-                "page_id", 1,
-                "grp", 1);
-        Map<String, Object> mobileComm = linked("ct", "24", "cv", "1003006", "v", "1003006",
-                "tmeAppID", "qqmusiclight");
         JsonObject data = musicu("music.search.SearchCgiService", "DoSearchForQQMusicLite",
-                param, true, mobileComm, "req", null);
+                searchParam(query, Math.max(1, page),
+                        Math.max(1, Math.min(CATALOG_SEARCH_MAX_PAGE_SIZE, limit)), type),
+                true, searchComm(), SIGNED_REQ_KEY, null);
         return parseSearchCatalog(data, type);
     }
 
@@ -230,7 +273,9 @@ public final class MuQQApi {
                 }
             }
         }
-        return new SearchCatalogPage(items, Math.max(items.size(), intOr(meta, "sum", items.size())));
+        // meta.sum 在实测响应里存在（专辑/歌单都带）；它缺失时退化为本页条数，由上层按「满页即可能还有」处理。
+        return new SearchCatalogPage(items, meta == null ? items.size()
+                : Math.max(items.size(), intOr(meta, "sum", items.size())));
     }
 
     private static String searchText(JsonObject object, String... keys) {
@@ -255,6 +300,7 @@ public final class MuQQApi {
         if (singerMid.isEmpty()) throw new IllegalArgumentException("QQ singer MID required");
         int start = Math.max(0, offset);
         int pageSize = Math.max(1, Math.min(50, limit));
+        // 页大小参数必须是 num，不是 number。2026-11 实测：num=10 回 10 条；number=10 被忽略、固定回 30 条。
         Map<String, Object> songParam = linked("singerMid", singerMid, "order", 1, "begin", start, "num", pageSize);
         JsonObject songsData = musicu("musichall.song_list_server", "GetSingerSongList",
                 songParam, false, null, "req", null);
@@ -294,6 +340,8 @@ public final class MuQQApi {
         }
         JsonObject singerInfo = JsonExt.objOrNull(songsData, "singer");
         String name = singerInfo == null ? "" : textOrEmpty(singerInfo, "name");
+        // GetSingerSongList 的响应里实测没有 singer.name；歌手名只在专辑列表里带（SPlayer 同样取 albums[0]）。
+        if (name.isEmpty() && !albums.isEmpty()) name = albums.get(0).artist;
         int songCount = intOr(songsData, "totalNum", start + songs.size());
         int albumCount = intOr(albumData, "total", albums.size());
         return new ArtistPage(singerMid, name, songCount, albumCount, songs, albums);
@@ -445,22 +493,43 @@ public final class MuQQApi {
         return result;
     }
 
-    /** QQ login态的搜索/歌单/榜单 */
+    /** QQ 登录态的搜索/歌单/榜单 */
 
+    /**
+     * 单曲搜索。与专辑/歌手/歌单走同一个签名接口（{@code DoSearchForQQMusicLite}，{@code search_type=0}），
+     * 读 {@code body.item_song}。
+     *
+     * <p>原先走的是 {@code DoSearchForQQMusicDesktop} + 桌面 comm + 浏览器 UA：那条路会间歇性
+     * 返回 {@code code=2001}，且在被风控后持续失败，表现为 QQ 单曲搜不出任何结果。</p>
+     *
+     * <p>{@code search_type} 保持 0。2026-11 实测（游客态 + 本客户端身份）：0 与 7 都能返回结果，
+     * 0 的总数更全（同一关键词 1085 对 996）。有资料称「不登录发 0 一律回 2001」，那是另一套
+     * 匿名身份下的现象，不适用于这里。</p>
+     */
     public List<Track> search(String keyword, int limit, int page) {
-        Map<String, Object> param = linked(
-                "num_per_page", limit, "page_num", page,
-                "search_type", 0, "query", keyword, "grp", 1);
-        Map<String, Object> overrideComm = linked("ct", "6", "cv", "80600", "tmeAppID", "qqmusic");
-        JsonObject data = musicu("music.search.SearchCgiService", "DoSearchForQQMusicDesktop",
-                param, false, null, "music.search.SearchCgiService.DoSearchForQQMusicDesktop",
-                overrideComm);
+        return searchPage(keyword, page, limit).items;
+    }
+
+    /**
+     * 单曲搜索，连同上游给的总数一起返回。
+     *
+     * <p>总数取 {@code data.meta.sum}（2026-11 实测单曲搜索带这个字段）。{@code meta} 缺失时
+     * 退化为本页条数，由上层按「满页即可能还有」处理——与专辑/歌单的 {@link #searchAlbums} 一致。</p>
+     */
+    public SearchPage<Track> searchPage(String keyword, int page, int limit) {
+        String query = keyword == null ? "" : keyword.trim();
+        if (query.isEmpty()) return new SearchPage<Track>(new ArrayList<Track>(), 0);
+        JsonObject data = musicu("music.search.SearchCgiService", "DoSearchForQQMusicLite",
+                searchParam(query, Math.max(1, page), Math.max(1, Math.min(CATALOG_SEARCH_MAX_PAGE_SIZE, limit)), 0),
+                true, searchComm(), SIGNED_REQ_KEY, null);
         JsonObject body = JsonExt.objOrNull(data, "body");
-        JsonObject song = body == null ? null : JsonExt.objOrNull(body, "song");
-        JsonArray list = song == null ? null : JsonExt.arrOrNull(song, "list");
+        JsonArray list = body == null ? null : JsonExt.arrOrNull(body, "item_song");
         List<Track> out = new ArrayList<>();
-        if (list == null) return out;
-        MuLog.info("QQ search '" + keyword + "': got " + list.size() + " 首");
+        if (list == null) {
+            MuLog.warn("QQ search '" + query + "': 响应里没有 body.item_song");
+            return new SearchPage<Track>(out, 0);
+        }
+        MuLog.info("QQ search '" + query + "': got " + list.size() + " 首");
         for (JsonElement element : list) {
             try {
                 Track track = parseTrack(element.getAsJsonObject());
@@ -469,7 +538,9 @@ public final class MuQQApi {
                 // 单行解析失败跳过，不拖垮整个结果
             }
         }
-        return out;
+        JsonObject meta = JsonExt.objOrNull(data, "meta");
+        int total = meta == null ? out.size() : Math.max(out.size(), intOr(meta, "sum", out.size()));
+        return new SearchPage<Track>(out, total);
     }
 
     public List<MusicPlaylist> getRecommendPlaylists(int size) {
@@ -1388,18 +1459,20 @@ public final class MuQQApi {
         request.addProperty("method", method);
         request.add("param", GSON.toJsonTree(param));
         body.add(reqKey, request);
+        // 签名必须基于实际发送的那串字节（与 SPlayer request.ts 同理）：先序列化，再对同一串签名。
         String payload = GSON.toJson(body);
         Map<String, String> query = new LinkedHashMap<>();
         String url;
         if (sign) {
-            query.put("_", loginNonce());
+            // SPlayer 的签名请求只带 sign，不带时间戳；带多余参数会改变风控判定，保持一致。
             query.put("sign", MuSign.sign(payload));
             url = "https://u.y.qq.com/cgi-bin/musics.fcg";
         } else {
             url = "https://u.y.qq.com/cgi-bin/musicu.fcg";
         }
-        MuHttp.Response resp = http.postJson(url, payload, query,
-                linkedStr("Referer", "https://y.qq.com/"), credentialCookies());
+        Map<String, String> headers = linkedStr("Referer", "https://y.qq.com/");
+        headers.put("User-Agent", QQ_CLIENT_USER_AGENT);
+        MuHttp.Response resp = http.postJson(url, payload, query, headers, credentialCookies());
         JsonObject json;
         try {
             json = JsonParser.parseString(resp.getBody()).getAsJsonObject();
@@ -1409,13 +1482,18 @@ public final class MuQQApi {
         if (json == null) {
             throw new MusicApiException("QQ：响应解析失败 (" + module + '.' + method + ')', null);
         }
-        JsonObject reqObj = json.getAsJsonObject(reqKey);
+        // 外层 code 与内层 code 都要看（SPlayer 同样两层都查）：外层非 0 时内层可能缺失或语义不同。
+        int outerCode = intOr(json, "code", 0);
+        JsonObject reqObj = JsonExt.objOrNull(json, reqKey);
         if (reqObj == null) {
-            throw new MusicApiException("QQ：响应缺少 " + reqKey, null);
+            throw new MusicApiException("QQ：响应缺少 " + reqKey + " (outer=" + outerCode + ", "
+                    + module + '.' + method + ')', null);
         }
         int code = reqObj.get("code") != null ? reqObj.get("code").getAsInt() : -1;
-        if (code != 0) {
-            throw new MusicApiException("QQ：接口返回 code=" + code + " (" + module + '.' + method + ')', null);
+        if (outerCode != 0 || code != 0) {
+            MuLog.warn("QQ RPC 被拒绝: outer=" + outerCode + " inner=" + code + " (" + module + '.' + method + ')');
+            throw new MusicApiException("QQ：接口返回 outer=" + outerCode + " inner=" + code
+                    + " (" + module + '.' + method + ')', null);
         }
         JsonObject data = JsonExt.objOrNull(reqObj, "data");
         return data != null ? data : new JsonObject();
@@ -1444,15 +1522,27 @@ public final class MuQQApi {
         }
     }
 
+    /**
+     * 默认 comm：伪装 Android 客户端（与 SPlayer {@code qqmusic/core/config.ts} 的
+     * {@code getCommonParams()} 逐字段一致）。
+     *
+     * <p>为什么要带设备字段：上游按 {@code User-Agent + cv} 认客户端。原先的 {@code cv=12080008}
+     * 配桌面浏览器 UA，搜索类接口会被静默拒绝（{@code code=0} 但结果数组全空）或返回
+     * {@code 2001}/{@code 104403}。签名算法本身与 SPlayer 黄金基准逐位一致，问题只在身份。</p>
+     */
     private Map<String, Object> buildComm(Map<String, Object> extra) {
         Map<String, Object> comm = new LinkedHashMap<>();
-        comm.put("ct", "11");
-        comm.put("cv", "12080008");
-        comm.put("v", "12080008");
+        comm.put("ct", 11);
+        comm.put("cv", 14090008);
+        comm.put("v", 14090008);
+        comm.put("chid", "10003505");
+        comm.put("os_ver", "15");
+        comm.put("phonetype", "24122RKC7C");
         comm.put("tmeAppID", "qqmusic");
-        comm.put("format", "json");
-        comm.put("inCharset", "utf-8");
-        comm.put("outCharset", "utf-8");
+        comm.put("nettype", "NETWORK_WIFI");
+        comm.put("udid", "0");
+        comm.put("OpenUDID", "0");
+        comm.put("QIMEI36", "0");
         comm.put("uin", musicid.isEmpty() ? "0" : musicid);
         if (getLoggedIn()) {
             comm.put("qq", musicid);

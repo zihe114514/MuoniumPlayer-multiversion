@@ -480,12 +480,20 @@ public final class NeteaseMusicService {
     }
 
     public static List<Music> searchQQTracks(String keyword, int page, int limit) {
+        return searchQQTracksPage(keyword, page, limit).items;
+    }
+
+    /** 单曲搜索，连同上游给的总数。总数缺失时 {@code total} 等于本页条数。 */
+    public static com.muoniumplayer.core.music.source.MuQQApi.SearchPage<Music> searchQQTracksPage(
+            String keyword, int page, int limit) {
         initialize(OptionsUtil.getCookie());
         try {
-            return adaptTracks(SERVICE.getQq().search(keyword, Math.max(1, Math.min(50, limit)), Math.max(1, page)));
+            com.muoniumplayer.core.music.source.MuQQApi.SearchPage<com.muoniumplayer.core.music.source.Track> found =
+                    SERVICE.getQq().searchPage(keyword, Math.max(1, page), Math.max(1, Math.min(50, limit)));
+            return new com.muoniumplayer.core.music.source.MuQQApi.SearchPage<Music>(adaptTracks(found.items), found.total);
         } catch (Throwable failure) {
             System.err.println("[Music/QQ] song search failed: " + failure.getMessage());
-            return Collections.emptyList();
+            return new com.muoniumplayer.core.music.source.MuQQApi.SearchPage<Music>(Collections.<Music>emptyList(), 0);
         }
     }
 
@@ -1086,6 +1094,8 @@ public final class NeteaseMusicService {
     }
 
     public static synchronized void logout(MusicPlatform platform) {
+        // 搜索结果缓存跟账号走：任何平台登出都清掉，不能把上个账号搜到的结果再端出来。
+        UnifiedMusicSearchService.clearCache();
         if (platform == MusicPlatform.YOUTUBE) {
             // 用户主动退出才清凭据；上游判定过期走的是 markReauthRequired，只打标记。
             YouTubeSessionStore.clear();
@@ -1597,6 +1607,8 @@ public final class NeteaseMusicService {
         qqUserPlaylistsLoaded = false;
         qqUserPlaylistsLoading = false;
         qqUserPlaylistsLastAttempt = 0L;
+        // 搜索结果缓存也跟账号走：换号/登出后不能把上个账号搜到的结果再端出来。
+        UnifiedMusicSearchService.clearCache();
     }
     private static void ensureCurrentPlatformLoaded() {
         if (currentPlatformLoaded) return;

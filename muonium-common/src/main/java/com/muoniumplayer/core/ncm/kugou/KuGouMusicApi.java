@@ -191,6 +191,8 @@ public final class KuGouMusicApi {
         public int songCount;
         /** 歌手搜索独有的专辑数。 */
         public int albumCount;
+        /** 歌手搜索的粉丝数；只有歌手搜索提供。 */
+        public long fanCount;
     }
 
     public static final String KIND_PLAYLIST = "playlist";
@@ -423,6 +425,17 @@ public final class KuGouMusicApi {
 
         JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, type.path(), params,
                 KuGouHttp.Sign.ANDROID, router("complexsearch.kugou.com"));
+        return parseSearchPage(root, type);
+    }
+
+    /**
+     * 解析搜索响应（{@code data.lists[]}），不碰网络。抽成纯函数是为了能用真实响应结构做单测：
+     * 搜索类故障几乎都是「上游回了数据、解析没对上」，而那种失败在上游不报错、在日志里也没痕迹。
+     *
+     * @param root 网关返回的整个 JSON 对象；{@code null} 视同空响应
+     */
+    static SearchPage<Playlist> parseSearchPage(JsonObject root, SearchType type) {
+        List<Playlist> result = new ArrayList<Playlist>();
         JsonObject data = object(root, "data");
         JsonArray lists = array(data, "lists", "info");
         int total = integer(data, "total", "count", "percount");
@@ -440,12 +453,16 @@ public final class KuGouMusicApi {
                 playlist.trackCount = integer(item, "songcount", "song_count", "total");
                 playlist.description = firstText(item, "intro", "desc");
             } else if (type == SearchType.ARTIST) {
-                playlist.id = firstText(item, "authorid", "author_id", "singerid", "id");
+                // 2026-11 实测 /v1/search/author 的行键是首字母大写的
+                // AuthorId / AuthorName / Avatar / AlbumCount / AudioCount / FansNum。
+                // 原先只读全小写键，上游明明回了 30 条，一条都解析不出来（页面表现为「搜不到歌手」）。
+                playlist.id = firstText(item, "AuthorId", "authorid", "author_id", "singerid", "id");
                 playlist.kind = KIND_ARTIST;
-                playlist.name = firstText(item, "authorname", "author_name", "singername", "name");
-                playlist.coverTemplate = firstText(item, "authorpic", "img", "sizable_avatar", "avatar", "cover");
-                playlist.songCount = integer(item, "song_count", "audio_count");
-                playlist.albumCount = integer(item, "album_count");
+                playlist.name = firstText(item, "AuthorName", "authorname", "author_name", "singername", "name");
+                playlist.coverTemplate = firstText(item, "Avatar", "authorpic", "img", "sizable_avatar", "avatar", "cover");
+                playlist.songCount = integer(item, "AudioCount", "song_count", "audio_count");
+                playlist.albumCount = integer(item, "AlbumCount", "album_count");
+                playlist.fanCount = longValue(item, "FansNum", "fans_count", "fansnums");
                 playlist.trackCount = playlist.songCount;
                 playlist.description = firstText(item, "intro", "desc");
             } else {
@@ -1296,35 +1313,67 @@ public final class KuGouMusicApi {
     // ── 专辑 / 歌手 ─────────────────────────────────────────────────────────
 
     /**
-     * 专辑曲目。
+     * {@code /v1/album_audio/lite} 的单页上限。2026-11 实测：{@code pagesize} 传 20、50 正常返回，
+     * 传 300 直接回 {@code error_code=20010 invalid param}——不报「页太大」，只说参数非法。
+     * 原先这里用 {@link #clampPageSize} 夹到 300，于是每张专辑的曲目都取不到，页面表现为空专辑。
+     */
+    private static final int ALBUM_SONG_PAGE_SIZE = 50;
+
+    /** 专辑曲目最多取多少页，防止上游对越界页返回重复内容时无限翻下去。 */
+    private static final int ALBUM_SONG_MAX_PAGES = 200;
+
+    /**
+     * 专辑曲目，<b>分页取全</b>（每页 {@value #ALBUM_SONG_PAGE_SIZE} 首）。
      *
      * <p>响应分三层：{@code base}（歌名/歌手）、{@code audio_info}（三个 hash 与时长）、
      * {@code album_info}（专辑名与封面）。<b>没有任何一层是扁平的</b>，直接按搜索的字段名读会全部落空。</p>
+     *
+     * <p>停止条件不依赖响应里的 {@code total}（上游不保证回它）：空页即停、整页与上一页相同即停、
+     * 到 {@code limit} 即停。{@code limit} 是载入总量上限，传 0 取全。</p>
+     *
+     * @param limit 要载入的最大曲目数；0 表示不设上限
      */
     public static List<Track> albumSongs(String albumId, int limit) {
         List<Track> result = new ArrayList<Track>();
         if (KuGouSign.isBlank(albumId)) return result;
 
-        JsonObject body = new JsonObject();
-        body.addProperty("album_id", albumId.trim());
-        body.addProperty("is_buy", "");
-        body.addProperty("page", 1);
-        body.addProperty("pagesize", clampPageSize(limit));
+        List<String> previousHashes = null;
+        for (int page = 1; page <= ALBUM_SONG_MAX_PAGES; page++) {
+            JsonObject body = new JsonObject();
+            body.addProperty("album_id", albumId.trim());
+            body.addProperty("is_buy", "");
+            body.addProperty("page", page);
+            body.addProperty("pagesize", ALBUM_SONG_PAGE_SIZE);
 
-        Map<String, String> headers = router("openapi.kugou.com");
-        headers.put("kg-tid", "255");
-        JsonObject root = KuGouHttp.postJson(KuGouHttp.GATEWAY, "/v1/album_audio/lite",
-                KuGouHttp.deviceParams(), body.toString(), KuGouHttp.Sign.ANDROID, headers);
-        if (!isOk(root)) return result;
+            Map<String, String> headers = router("openapi.kugou.com");
+            headers.put("kg-tid", "255");
+            JsonObject root = KuGouHttp.postJson(KuGouHttp.GATEWAY, "/v1/album_audio/lite",
+                    KuGouHttp.deviceParams(), body.toString(), KuGouHttp.Sign.ANDROID, headers);
+            // 中途某页失败：已经取到的部分照常交付，不把「没取全」伪装成报错。
+            if (!isOk(root)) break;
 
-        JsonArray songs = array(object(root, "data"), "songs");
-        if (songs == null) return result;
-        for (JsonElement element : songs) {
-            if (element == null || !element.isJsonObject()) continue;
-            Track track = parseLayeredTrack(element.getAsJsonObject());
-            if (track != null) result.add(track);
+            JsonArray songs = array(object(root, "data"), "songs");
+            int rawCount = songs == null ? 0 : songs.size();
+            if (rawCount == 0) break;
+
+            List<String> pageHashes = new ArrayList<String>(rawCount);
+            for (JsonElement element : songs) {
+                if (element == null || !element.isJsonObject()) continue;
+                JsonObject row = element.getAsJsonObject();
+                pageHashes.add(text(object(row, "audio_info"), "hash"));
+                Track track = parseLayeredTrack(row);
+                if (track != null) result.add(track);
+            }
+            // 上游对越界页的行为没有承诺，可能把最后一页原样再交一遍。
+            if (pageHashes.equals(previousHashes)) break;
+            previousHashes = pageHashes;
+
+            if (limit > 0 && result.size() >= limit) break;
+            // 页没取满说明已经是最后一页。
+            if (rawCount < ALBUM_SONG_PAGE_SIZE) break;
         }
-        return result;
+        return limit > 0 && result.size() > limit
+                ? new ArrayList<Track>(result.subList(0, limit)) : result;
     }
 
     /** 专辑信息（免签）。 */
@@ -1353,7 +1402,18 @@ public final class KuGouMusicApi {
         return artistSongs(authorId, 1, limit);
     }
 
-    /** 分页读取酷狗歌手单曲；页码从 1 开始。 */
+    /**
+     * 分页读取酷狗歌手单曲；页码从 1 开始。
+     *
+     * <p><b>保持 GET</b>（参数放查询串）：2026-11 实测这个写法正常返回（同请求另见
+     * {@link #artistInfo}/{@link #artistAlbums}，那两个才是只注册了 POST 的）。</p>
+     *
+     * <p><b>{@code error_code=20028} 的含义是「本次请求需要验证」</b>——上游的风控拦截，不是
+     * 参数错误，也不是「不支持 POST」：同一时间 GET 直接 HTTP 失败、POST 回 20028，
+     * {@code sort}/{@code pagesize}/{@code page} 怎么组合都一样，而同一后端的歌手资料与专辑
+     * 接口照常可用。短时间内对酷狗连续发几十个请求就会触发；触发后不要换请求方式去绕，
+     * 那只会延长拦截。</p>
+     */
     public static List<Track> artistSongs(String authorId, int page, int limit) {
         List<Track> result = new ArrayList<Track>();
         if (KuGouSign.isBlank(authorId)) return result;
