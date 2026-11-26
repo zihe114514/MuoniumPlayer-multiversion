@@ -1454,7 +1454,7 @@ public class NavigateBar extends NCMPanel {
     /**
      * 当前是不是「网易云 + 已登录 + 会员」。
      *
-     * <p>三个条件缺一不可：QQ 与酷狗没有对应的会员字段，而 {@code CloudMusic.profile} 在切到别的
+     * <p>三个条件缺一不可：QQ 没有对应的会员字段，而 {@code CloudMusic.profile} 在切到别的
      * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 来源下也挂着一枚网易云会员标。</p>
      */
     private static boolean isNeteaseVip() {
@@ -1466,14 +1466,19 @@ public class NavigateBar extends NCMPanel {
      * 账号行右端会员徽标的文案；当前平台没有会员身份时返回 {@code null}（徽标不亮）。
      *
      * <p>网易云沿用 {@link #isNeteaseVip()}；汽水按账号权益取「SVIP」（vip_stage 含 svip）
-     * 与「VIP」（其余会员档），免费账号与未登录不亮——普通用户挂一枚「普通」标是噪音，
-     * 账号身份这件事没有信息可说就不说。三个数据源全是 volatile 快照，每帧调用安全。</p>
+     * 与「VIP」（其余会员档）；酷狗按四条产品线取最高的一级（超级 → 豪华 → 概念 → 畅听），
+     * 判据在 {@link KuGouMusicService#membershipBadgeText()}。免费账号与未登录不亮——普通用户
+     * 挂一枚「普通」标是噪音，账号身份这件事没有信息可说就不说。数据源全是 volatile 快照，
+     * 每帧调用安全、不发请求。</p>
      */
     private static String membershipBadgeText() {
         MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
         if (platform == MusicPlatform.NETEASE) return isNeteaseVip() ? "VIP" : null;
         if (platform == MusicPlatform.QISHUI) {
             return QishuiMusicService.membershipBadgeText();
+        }
+        if (platform == MusicPlatform.KUGOU) {
+            return KuGouMusicService.membershipBadgeText();
         }
         if (platform == MusicPlatform.BODIAN && BodianMusicService.isVipAccount()) return "VIP";
         return null;

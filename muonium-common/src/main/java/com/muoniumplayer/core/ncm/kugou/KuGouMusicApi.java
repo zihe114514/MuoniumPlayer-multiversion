@@ -139,6 +139,14 @@ public final class KuGouMusicApi {
         public final Map<String, Boolean> vipLockedByQuality = new LinkedHashMap<String, Boolean>();
 
         /**
+         * 概念版「免费听」可用的标准档 hash（{@code trans_param.ogg_128_hash}）。
+         *
+         * <p>由 {@link KuGouMusicService} 的档位探测从 {@link Privilege#freeListenOggHash} 合并进来；
+         * 没探测过或上游不给时为空串，取流阶梯据此判断有没有这条权益可走。</p>
+         */
+        public String freeListenOggHash = "";
+
+        /**
          * 取流时该传的 {@code album_audio_id}。
          *
          * <p>只认 {@code MixSongID} 那一套 ID 空间，取不到就返回空串、由调用方传 {@code 0}。
@@ -1581,7 +1589,19 @@ public final class KuGouMusicApi {
         for (KuGouQuality quality : KuGouQuality.ladderFrom(requested)) {
             String hash = hashFor(track, quality);
             if (KuGouSign.isBlank(hash)) continue;
+            // 概念版「免费听」：付费/会员曲的标准档对非会员也开放，但上游交的是另一个文件
+            // （trans_param.ogg_128_hash），所以要拿那个 hash 走 auth 链路，而不是被下面的
+            // 跳档逻辑直接略过。只有概念版身份才有这条权益，标准版身份照旧跳过。
+            if (quality == KuGouQuality.STANDARD && authFirst
+                    && !KuGouSign.isBlank(track.freeListenOggHash)) {
+                Stream free = KuGouAuth.resolveViaAuth(track, track.freeListenOggHash,
+                        KuGouQuality.STANDARD.key(), true);
+                if (free != null) return free;
+            }
             if (isVipLockedForCurrentAccount(track, quality)) continue;
+            // 蝰蛇三档要超级VIP，豪华与概念VIP 都不够：权益已就绪且不够时提前跳过，
+            // 省一次注定被拒的请求；未就绪时不下结论，照常让上游裁决。
+            if (isViper(quality) && KuGouMembership.isReady() && !KuGouMembership.unlocksViper()) continue;
             String lower = KuGouSign.lower(hash);
             if (authFirst) {
                 Stream stream = KuGouAuth.resolveViaAuth(track, lower, quality.key());
@@ -1598,7 +1618,41 @@ public final class KuGouMusicApi {
             Stream stream = KuGouAuth.resolveViaAuth(track, lower, KuGouQuality.STANDARD.key());
             if (stream != null) return stream;
         }
-        return resolveViaGateway(track, lower, "128");
+        // 标准版身份：/v5/url 全档都拿不到时，再让 auth 链路逐档试一遍（见 resolveAuthLadder）。
+        // 概念版的 auth 主路径在上面已经优先试过，不再重复。
+        Stream last = resolveViaGateway(track, lower, "128");
+        if (last != null) return last;
+        if (authFirst) return null;
+        return resolveAuthLadder(track, requested);
+    }
+
+    /**
+     * 标准版身份下 {@code /v5/url} 全档失败后的 auth 链路二次兜底。
+     *
+     * <p>概念版在 {@link #songUrl(Track, KuGouQuality)} 的主循环里已经 auth 优先，所以这里只补
+     * 「标准版身份 + {@code /v5/url} 全档都拿不到」那一种情况。auth 三个端点的 {@code key}、盐值与
+     * {@code appid} 本来就跟随 {@link KuGouProfile}（见 {@link KuGouAuth}），协议形态与概念版一致，
+     * 不需要另写一套。</p>
+     *
+     * <p><b>排序理由</b>：标准版身份下这条链路<b>没有实测结论</b>，所以它排在所有已验证路径
+     * （auth 主路径、{@code /v5/url} 阶梯）之后。{@code user_verify} 对标准版 token 是否回
+     * {@code valid=1} 未确认；回不到时 {@link KuGouAuth#resolveViaAuth} 返回 {@code null}，
+     * 整条链路静默结束，对已有行为没有影响。</p>
+     *
+     * @return 拿不到返回 {@code null}
+     */
+    private static Stream resolveAuthLadder(Track track, KuGouQuality requested) {
+        if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isKuGouAuthStreamEnabled()) return null;
+        if (!KuGouDevice.isLoggedIn()) return null;
+        for (KuGouQuality quality : KuGouQuality.ladderFrom(requested)) {
+            // 二次兜底不再跳「非会员的会员档」：能走到这里说明常规链路已经全败，
+            // 让 auth 链路对每一档都问一次，由上游裁决——这一步本来就是「死马当活马医」。
+            String hash = hashFor(track, quality);
+            if (KuGouSign.isBlank(hash)) continue;
+            Stream stream = KuGouAuth.resolveViaAuth(track, KuGouSign.lower(hash), quality.key());
+            if (stream != null) return stream;
+        }
+        return null;
     }
 
     /**
@@ -1612,9 +1666,18 @@ public final class KuGouMusicApi {
     private static boolean isVipLockedForCurrentAccount(Track track, KuGouQuality quality) {
         Boolean locked = track.vipLockedByQuality.get(quality.key());
         if (locked == null || !locked || KuGouDevice.isVip()) return false;
+        // 上面的布尔判据认的是顶层 vip_type。权益快照就绪时以它为准：有的账号 vip_type 不是
+        // 常见会员值、但 busi_vip[] 里有生效的概念VIP/畅听VIP，那种账号对会员曲是有授权的。
+        if (KuGouMembership.isReady() && KuGouMembership.unlocksCatalog()) return false;
         System.err.println("[Music/KuGou] 跳过 " + quality.label() + "（" + quality.key()
                 + "）：探测到该档需要会员，当前账号非会员");
         return true;
+    }
+
+    /** 这一档是不是蝰蛇系列（臻品全景声 / 超清 / 母带）：只有超级VIP 能播。 */
+    static boolean isViper(KuGouQuality quality) {
+        return quality == KuGouQuality.ATMOS || quality == KuGouQuality.CLEAR
+                || quality == KuGouQuality.TAPE;
     }
 
     /**
@@ -1742,6 +1805,26 @@ public final class KuGouMusicApi {
          */
         public final Map<String, Boolean> vipLockedByQuality = new LinkedHashMap<String, Boolean>();
 
+        /**
+         * 概念版「免费听」可用的标准档 hash（{@code trans_param.ogg_128_hash}）。
+         *
+         * <p>概念版客户端对付费/会员曲放的就是这个 ogg 文件：非会员也能拿到标准音质。
+         * 它与 128 档的 mp3 hash <b>不是同一个文件</b>，取流时要配 {@code need_ogg=1} 的 auth 链路。
+         * 上游不给（非概念版资源、或老曲库）时为空串。</p>
+         */
+        public String freeListenOggHash = "";
+
+        /** 概念版 320 档的 ogg hash（{@code trans_param.ogg_320_hash}）；与 {@link #freeListenOggHash} 同理。 */
+        public String ogg320Hash = "";
+
+        /** 资源级错误码：{@code 6} 表示 mediastore 已下架该资源的索引（tracker 仍可能映射得到文件）。 */
+        public int resourceErrno = -1;
+
+        /** 这一首在概念版口径下是否有「免费听」可用的标准档。 */
+        public boolean hasFreeListen() {
+            return !KuGouSign.isBlank(freeListenOggHash);
+        }
+
         /** 这份结果里最高的可用档位；一个 hash 都没探到时返回 {@link KuGouQuality#STANDARD}。 */
         public KuGouQuality bestQuality() {
             KuGouQuality best = KuGouQuality.STANDARD;
@@ -1793,6 +1876,8 @@ public final class KuGouMusicApi {
         privilege.privilege = privilegeFromDownload(node);
         privilege.vip = privilege.privilege == 10;
         parseRelateGoods(node, privilege);
+        parseFreeListenHashes(node, privilege);
+        privilege.resourceErrno = integer(node, "_errno");
         collectQualityFields(node, privilege, 0);
         if (privilege.hash.isEmpty() && privilege.name.isEmpty()) return null;
         return privilege;
@@ -1822,6 +1907,26 @@ public final class KuGouMusicApi {
             if (quality == null) continue;
             privilege.vipLockedByQuality.put(quality.key(), integer(item, "privilege") != 0);
         }
+    }
+
+    /**
+     * 读 {@code trans_param} 里概念版「免费听」用的 ogg hash。
+     *
+     * <p>对照参考实现 {@code privilege_lite.js} 的 {@code oggOf}：128 取
+     * {@code ogg_128_hash}、320 取 {@code ogg_320_hash}，无损及以上没有 ogg 版本。
+     * 这两个值只在<b>概念版身份</b>下由 auth 链路核销；标准版身份读到了也不用
+     * （那边的取流端点不认 ogg 档）。</p>
+     *
+     * <p>包级可见只为了单测。</p>
+     */
+    static void parseFreeListenHashes(JsonObject node, Privilege privilege) {
+        if (node == null || privilege == null) return;
+        JsonObject transParam = object(node, "trans_param");
+        if (transParam == null) return;
+        String ogg128 = text(transParam, "ogg_128_hash");
+        String ogg320 = text(transParam, "ogg_320_hash");
+        if (isHashValue(ogg128)) privilege.freeListenOggHash = KuGouSign.lower(ogg128);
+        if (isHashValue(ogg320)) privilege.ogg320Hash = KuGouSign.lower(ogg320);
     }
 
     private static void collectQualityFields(JsonObject node, Privilege privilege, int depth) {

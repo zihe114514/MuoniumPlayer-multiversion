@@ -118,6 +118,17 @@ final class KuGouCrypto {
     }
 
     /**
+     * 用标准版公钥做 RSA 加密，返回<b>大写十六进制</b>。
+     *
+     * <p>账号资料接口（{@code /v3/get_my_info}）的 {@code p} 用这把钥匙而不是概念版那把
+     * （对照参考实现 {@code user_detail.js}：它直接用项目默认的 {@code cryptoRSAEncrypt}，
+     * 没有切到 lite 公钥）。输出大写是上游要求，与歌单删除那条链路一致。</p>
+     */
+    static String rsaEncryptHexUpper(String plain) {
+        return rsaEncrypt(plain, PUBLIC_KEY_BASE64).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
      * 用概念版公钥做 RSA 加密，返回<b>base64</b>（CSCC 的 {@code gen} 要求 base64 而不是十六进制）。
      */
     static String rsaEncryptLiteBase64(String plain) {
@@ -131,6 +142,41 @@ final class KuGouCrypto {
             return Base64.getEncoder().encodeToString(encrypted);
         } catch (Throwable throwable) {
             System.err.println("[Music/KuGou] 概念版 RSA 加密失败: " + throwable.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 用概念版公钥做 RSA 加密，返回<b>大写十六进制</b>。
+     *
+     * <p>听歌等级接口（{@code /v2/get_grade_info}）的 {@code p} 信封要这个形态：明文是 JSON、
+     * 用 {@link #LITE_PUBLIC_KEY_BASE64} 加密、输出大写十六进制（对照参考实现
+     * {@code user_grade_info.js} 的 {@code cryptoRSAEncrypt(...).toUpperCase()}）。与
+     * {@link #rsaEncryptLiteBase64} 是同一把钥匙的两种编码，不能互换——编码错了加密不会报错，
+     * 只有服务端解不开。</p>
+     */
+    static String rsaEncryptLiteHexUpper(String plain) {
+        return rsaEncrypt(plain, LITE_PUBLIC_KEY_BASE64).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * AES-128-CBC，密钥与 IV 都是 16 字符的 ASCII（PKCS#5 填充），输出 base64。
+     *
+     * <p>与 {@link #aesEncrypt} 的区别只有密钥长度：这里传进来的 key/iv 本身就是 16 字节，
+     * 不再是 32 字节的十六进制串。AES-128 与 AES-256 对同一前缀的结果不同，所以不能复用。</p>
+     *
+     * @return 失败返回空串，调用方应判空后放弃本次请求
+     */
+    static String aes128Encrypt(String plain, String key16, String iv16) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.ENCRYPT_MODE,
+                    new SecretKeySpec(key16.getBytes(StandardCharsets.UTF_8), "AES"),
+                    new IvParameterSpec(iv16.getBytes(StandardCharsets.UTF_8)));
+            return Base64.getEncoder().encodeToString(
+                    cipher.doFinal(KuGouSign.nonNull(plain).getBytes(StandardCharsets.UTF_8)));
+        } catch (Throwable throwable) {
+            System.err.println("[Music/KuGou] AES-128 加密失败: " + throwable.getMessage());
             return "";
         }
     }

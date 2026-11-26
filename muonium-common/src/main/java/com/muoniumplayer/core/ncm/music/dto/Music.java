@@ -1976,6 +1976,9 @@ public class Music {
         if ("x-wav".equals(type) || "wave".equals(type)) type = "wav";
         if ("adts".equals(type) || "x-aac".equals(type)) type = "aac";
         if ("mp4a".equals(type) || "m4a".equals(type)) type = "m4a";
+        // 酷狗概念版的 128/320 档交付 Ogg Vorbis（need_ogg=1 是它的原生行为）。
+        // 上游有时报 "ogg"、有时报 "audio/ogg"，地址后缀则是 .ogg；统一成 ogg。
+        if ("x-ogg".equals(type) || "vorbis".equals(type)) type = "ogg";
 
         if (!isSupportedFormat(type)) {
             type = inferFormat(url);
@@ -1986,8 +1989,12 @@ public class Music {
     private static boolean isSupportedFormat(String type) {
         // 下载字节在播放前仍由 CloudMusic 校验。AAC/M4A 到达
         //既有的解码器；通用 MP4 到达文件头拒绝/通知路径。
+        // ogg/opus：解码能力由 AudioContainerSupport 的白名单与下载后的 native 探测共同背书
+        //（那里早就含 ogg/opus，扩展名只是缓存命名别名）；这里不放行的话，概念版免费听
+        // 交回的 ogg 流会在 normalizePlayUrl 被整条丢弃，表现为「取到了地址却播不出」。
         return "mp3".equals(type) || "flac".equals(type) || "wav".equals(type)
-                || "aac".equals(type) || "m4a".equals(type) || "mp4".equals(type);
+                || "aac".equals(type) || "m4a".equals(type) || "mp4".equals(type)
+                || "ogg".equals(type) || "opus".equals(type);
     }
 
     private static String inferFormat(String url) {

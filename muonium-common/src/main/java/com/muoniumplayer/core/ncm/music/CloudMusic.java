@@ -2928,6 +2928,11 @@ public class CloudMusic implements SharedConstants {
          * （键原样不变的话，点歌直接命中缓存，重新解析出的完整流 URL 会被丢弃）。其它音源
          * 没有这个问题，名字保持原样，不牵连它们的缓存。</p>
          *
+         * <p>酷狗在世代标记之后再带一段<b>权益世代</b>（{@link KuGouMembership#audioCacheEpoch()}）：
+         * 概念版下同一个「标准档」可能是 mp3，也可能是免费听的 ogg——两者是不同的文件。
+         * 键不加这一段的话，非会员时落盘的 ogg 会在开通会员后继续被命中，重新解析出的 mp3 被丢弃。
+         * 「身份 + 能否解锁常规档」一翻，键就换一代，理由与汽水那段相同。</p>
+         *
          * <p>Apple 的「试听兜底」也走键位隔离：preview 是 30 秒文件，落进完整版键位后，
          * 用户哪天换了账号重新导入 cookies，点歌却还命中那份半首的缓存。{@code pv_}
          * 标记让两代文件互不相认；标记在行上（{@code applePreviewOnly}），完整版
@@ -2935,7 +2940,8 @@ public class CloudMusic implements SharedConstants {
          */
         private static String audioCachePrefix(Music song) {
             return song.getStableKey() + "_"
-                    + (song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH : "")
+                    + (song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH
+                            + "e" + com.muoniumplayer.core.ncm.kugou.KuGouMembership.audioCacheEpoch() + "_" : "")
                     + (song.isQishui() ? QishuiMusicService.audioCacheEpoch() + "_" : "")
                     + (song.isApple() && song.isApplePreviewOnly() ? "pv_" : "");
         }
