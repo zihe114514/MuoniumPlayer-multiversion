@@ -42,6 +42,8 @@ import java.awt.*;
 public class MusicWidget extends RoundedRectWidget {
 
     private static final double DEFAULT_COVER_LEFT_INSET = 30.0;
+    private static final double PLAYING_WAVE_WIDTH = 9.0;
+    private static final double PLAYING_WAVE_COVER_GAP = 5.0;
 
     /** 时长文本与行右边缘之间的留白。 */
     private static final double DURATION_RIGHT_MARGIN = 8.0;
@@ -113,10 +115,12 @@ public class MusicWidget extends RoundedRectWidget {
                 }
                 // 序号位让给状态动画：准备中为三颗呼吸点，起播后为三根均衡器音柱。
                 boolean moving = CloudMusic.isAudibleNow();
+                double waveLeft = Math.max(0.0,
+                        coverLeftInset - PLAYING_WAVE_COVER_GAP - PLAYING_WAVE_WIDTH);
                 for (int bar = 0; bar < 3; bar++) {
                     double wave = selectionMotion.pulse(bar);
                     double height = presentation.preparing ? 2.5 : moving ? 3 + wave * 7 : 3;
-                    roundedRect(getX() + 16 + bar * 3.5, getY() + (getHeight() - height) * .5,
+                    roundedRect(getX() + waveLeft + bar * 3.5, getY() + (getHeight() - height) * .5,
                             2, height, 1, reAlpha(accent,
                             (float) (opacity * (presentation.preparing ? .4 + wave * .6 : 1))));
                 }

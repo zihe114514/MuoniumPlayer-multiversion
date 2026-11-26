@@ -41,6 +41,9 @@ class TrackSelectionFeedbackStaticTest {
         assertFalse(row.contains("else if (this.isHovering())"));
         assertTrue(row.contains("selectionMotion.sweep()"));
         assertTrue(row.contains("selectionMotion.pulse(bar)"));
+        assertTrue(row.contains("coverLeftInset - PLAYING_WAVE_COVER_GAP - PLAYING_WAVE_WIDTH"),
+                "播放波浪要跟随封面左边缘，不能固定留在旧序号列坐标");
+        assertTrue(row.contains("getX() + waveLeft + bar * 3.5"));
         assertFalse(row.contains("selectionBadge"), "播放行不再显示独立的正在播放标签");
         assertFalse(row.contains("CloudMusic.currentlyPlaying.equals(music)"));
     }
