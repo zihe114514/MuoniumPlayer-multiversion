@@ -189,6 +189,9 @@ class SharedLayoutStaticTest {
             // 用户的 26.3 Windows raster 探针用 Unsafe 注入本树 Minecraft/Screen 夹具。
             // 归属登记不代表已执行，也不证明 configskija.ui.ConfigView 或其他车道渲染通过。
             "com/muoniumplayer/core/screens/hud/MConfigHudRenderProbeTest.java",
+            // SPlayer 全局设置弹层的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
+            // 只验证首帧行布局与版式，登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/SPlayerSettingsRenderProbeTest.java",
             "com/muoniumplayer/render/skija/RasterFrames.java"));
 
     // 仅铺设 Kotlin 源根，不迁移既有 Java 留守类；未来新增差异类需同步登记工具与本表。

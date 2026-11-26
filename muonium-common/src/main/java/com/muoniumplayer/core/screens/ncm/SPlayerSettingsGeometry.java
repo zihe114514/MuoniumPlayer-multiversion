@@ -9,6 +9,8 @@ package com.muoniumplayer.core.screens.ncm;
  */
 final class SPlayerSettingsGeometry {
 
+    /** SPlayer 对话框的设计宽度：{@code min(1024px, 100vw - 40px)} 里的那个 1024。 */
+    static final double DESIGN_WIDTH = 1024;
     static final double SIDEBAR = 280;
     static final double PAD = 20;
     static final double MENU_ROW = 42;
@@ -34,19 +36,32 @@ final class SPlayerSettingsGeometry {
     static final double SMALL = 14;
     static final double TINY = 12;
 
-    /** 分区头总高：标题一行 + {@code mb-3} + 与上一分区之间的 {@code mb-8}。 */
-    static double sectionHeight() {
-        return SECTION_GAP + SECTION_TITLE + SECTION_TITLE_GAP;
+    /**
+     * 这一层自己的 CSS 像素 → 逻辑单位系数。
+     *
+     * <p>不能用 {@link SPlayerStyle#px}：那个 0.6 是给「900 逻辑单位宽的播放器主界面」定的折算，
+     * 用到对话框上会把整层缩成 0.6 倍——窗口变小、控件列变窄、字也变小，而留白仍按逻辑单位给，
+     * 于是读起来就是「缩进比例很怪」。对话框按 SPlayer 的规则自己定尺寸：放得下就 1:1，
+     * 放不下才整体等比缩小。</p>
+     */
+    static double unit(double hostWidth) {
+        double width = dialogWidth(hostWidth);
+        return width >= DESIGN_WIDTH ? 1.0 : Math.max(.35, width / DESIGN_WIDTH);
     }
 
-    /** 对话框 {@code width=min(1024px, 100vw-40px)}。 */
+    /** 对话框宽度（逻辑单位）：{@code min(1024px, 100vw - 40px)}，再保证至少 1。 */
     static double dialogWidth(double hostWidth) {
-        return Math.max(1, Math.min(1024, Math.min(hostWidth - 40, hostWidth - 24)));
+        return Math.max(1, Math.min(DESIGN_WIDTH, hostWidth - 40));
+    }
+
+    /** 分区头自身高度：标题一行 + 到第一张卡的 {@code mb-3}。 */
+    static double sectionHeight() {
+        return SECTION_TITLE + SECTION_TITLE_GAP;
     }
 
     /** 对话框 {@code height=75vh}。 */
     static double dialogHeight(double hostHeight) {
-        return Math.max(1, Math.min(hostHeight * .75, Math.min(hostHeight - 40, hostHeight - 24)));
+        return Math.max(1, Math.min(hostHeight * .75, hostHeight - 40));
     }
 
     /** 右栏宽度：总宽减去左栏，再扣掉 {@code px-8} 两侧。 */
@@ -54,9 +69,15 @@ final class SPlayerSettingsGeometry {
         return Math.max(1, dialogWidth - SIDEBAR - CONTENT_X * 2);
     }
 
-    /** 条目卡片的高度：取「标签块」与「控件」里较高的那个，再上下各加 {@code py-3.5}。 */
+    /**
+     * 条目卡片的高度：取「标签块」与「控件」里较高的那个，再上下各加 {@code py-3.5}。
+     *
+     * <p>入参和返回值都是<b>逻辑单位</b>，{@code pad} 由调用方按本层缩放算好传入。
+     * 不要在这里除以主界面的 {@code SPlayerStyle.UNIT} 再乘回来：那是另一把尺子（0.6），
+     * 混用会把标签块放大 1.67 倍，卡片于是比 SPlayer 原版高出一大截。</p>
+     */
     static double rowHeight(double labelHeight, double controlHeight) {
-        return Math.max(ROW_MIN_HEIGHT, Math.max(labelHeight, controlHeight) + ROW_PAD_Y * 2);
+        return Math.max(labelHeight, controlHeight) + ROW_PAD_Y * 2;
     }
 
     private SPlayerSettingsGeometry() {
