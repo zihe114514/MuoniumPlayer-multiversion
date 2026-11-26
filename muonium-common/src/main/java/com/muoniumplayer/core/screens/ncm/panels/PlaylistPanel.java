@@ -203,7 +203,7 @@ public class PlaylistPanel extends NCMPanel {
         // 阈值 400：按钮链四颗 57×4 + 3×8 + 起点 164 = 424，内容区 < 400 时必然折行，
         // 与其让按钮跳到第二行占掉列表，不如整头一起收。
 
-        if (!playList.isSearchMode()) {
+        if (!playList.isSearchResultList()) {
             RoundedImageWidget cover = new RoundedImageWidget(this.playList.getCoverLocation(), 0, 0, 0, 0);
 
             cover.setPosition(SPlayerStyle.px(20), SPlayerStyle.px(16));
@@ -554,7 +554,7 @@ public class PlaylistPanel extends NCMPanel {
             // "locate-fixed" 这个字符串，fontello 里没有这个字形，画出来是空白。
             // 正确画法（NavigateBar 的 SidebarActionButton 同款）：按钮只当圆角底，
             // lucide 路径由 FoliaLucideIcons.draw 在回调里按中心点手画。
-            if (!playList.isSearchMode()) {
+            if (!playList.isSearchResultList()) {
                 btnLocate = new RoundedButtonWidget("", FontManager.pf12);
                 this.addChild(btnLocate);
                 final RoundedButtonWidget btnLocateRef = btnLocate;
@@ -618,9 +618,13 @@ public class PlaylistPanel extends NCMPanel {
             if (playList.isLocalPlaylist()) {
                 creatorName = "Mu本地";
             } else {
-                creatorName = creator == null || creator.getName() == null || creator.getName().trim().isEmpty()
-                        ? playList.getPlatform().getDisplayName()
-                        : creator.getName();
+                String creatorText = creator == null ? "" : creator.getName();
+                if ((creatorText == null || creatorText.trim().isEmpty())
+                        && playList.isSearchCollection() && playList.getDescription() != null) {
+                    creatorText = playList.getDescription().trim();
+                }
+                creatorName = creatorText == null || creatorText.trim().isEmpty()
+                        ? playList.getPlatform().getDisplayName() : creatorText;
             }
             LabelWidget lblCreator = new LabelWidget(creatorName, SPlayerStyle.textSm(false));
             this.addChild(lblCreator);
@@ -672,7 +676,7 @@ public class PlaylistPanel extends NCMPanel {
 
         Panel rwMusicsContainer = new Panel();
         final double bottomSafeInset = 8.0;
-        final boolean searchLayout = playList.isSearchMode();
+        final boolean searchLayout = playList.isSearchResultList();
 
         this.addChild(rwMusicsContainer);
 

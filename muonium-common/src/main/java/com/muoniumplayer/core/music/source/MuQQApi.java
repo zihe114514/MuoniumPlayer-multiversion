@@ -70,6 +70,37 @@ public final class MuQQApi {
         }
     }
 
+    public static final class SearchCatalogItem {
+        public final String id;
+        public final String name;
+        public final String coverUrl;
+        public final String creator;
+        public final String artist;
+        public final int itemCount;
+        public final long playCount;
+
+        private SearchCatalogItem(String id, String name, String coverUrl, String creator,
+                                  String artist, int itemCount, long playCount) {
+            this.id = id;
+            this.name = name;
+            this.coverUrl = coverUrl;
+            this.creator = creator;
+            this.artist = artist;
+            this.itemCount = itemCount;
+            this.playCount = playCount;
+        }
+    }
+
+    public static final class SearchCatalogPage {
+        public final List<SearchCatalogItem> items;
+        public final int total;
+
+        public SearchCatalogPage(List<SearchCatalogItem> items, int total) {
+            this.items = items;
+            this.total = total;
+        }
+    }
+
     public static final class ArtistAlbum {
         public final String mid;
         public final String name;
@@ -140,6 +171,82 @@ public final class MuQQApi {
                     intOr(singer, "songNum", 0), intOr(singer, "albumNum", 0)));
         }
         return result;
+    }
+
+    public SearchCatalogPage searchAlbums(String keyword, int page, int limit) {
+        return searchCatalog(keyword, page, limit, 2);
+    }
+
+    public SearchCatalogPage searchPlaylists(String keyword, int page, int limit) {
+        return searchCatalog(keyword, page, limit, 3);
+    }
+
+    private SearchCatalogPage searchCatalog(String keyword, int page, int limit, int type) {
+        String query = keyword == null ? "" : keyword.trim();
+        if (query.isEmpty()) return new SearchCatalogPage(new ArrayList<>(), 0);
+        int safePage = Math.max(1, page);
+        int safeLimit = Math.max(1, Math.min(50, limit));
+        Map<String, Object> param = linked(
+                "search_id", Long.toUnsignedString(System.nanoTime()),
+                "remoteplace", "search.android.keyboard",
+                "query", query,
+                "page_num", safePage,
+                "num_per_page", safeLimit,
+                "search_type", type,
+                "highlight", 0,
+                "nqc_flag", 0,
+                "page_id", 1,
+                "grp", 1);
+        Map<String, Object> mobileComm = linked("ct", "24", "cv", "1003006", "v", "1003006",
+                "tmeAppID", "qqmusiclight");
+        JsonObject data = musicu("music.search.SearchCgiService", "DoSearchForQQMusicLite",
+                param, true, mobileComm, "req", null);
+        return parseSearchCatalog(data, type);
+    }
+
+    static SearchCatalogPage parseSearchCatalog(JsonObject data, int type) {
+        JsonObject body = JsonExt.objOrNull(data, "body");
+        JsonObject meta = JsonExt.objOrNull(data, "meta");
+        String key = type == 2 ? "item_album" : "item_songlist";
+        JsonArray rows = body == null ? null : JsonExt.arrOrNull(body, key);
+        List<SearchCatalogItem> items = new ArrayList<>();
+        if (rows != null) {
+            for (JsonElement element : rows) {
+                if (element == null || !element.isJsonObject()) continue;
+                JsonObject row = element.getAsJsonObject();
+                if (type == 2) {
+                    String id = searchText(row, "albummid", "id");
+                    String name = searchText(row, "name", "albumname");
+                    if (id.isEmpty() || name.isEmpty()) continue;
+                    items.add(new SearchCatalogItem(id, name, secureCover(searchText(row, "pic")), "",
+                            searchText(row, "singer"), intOr(row, "song_num", 0), 0L));
+                } else {
+                    String id = searchText(row, "dissid");
+                    String name = stripHighlight(searchText(row, "dissname"));
+                    if (id.isEmpty() || name.isEmpty()) continue;
+                    items.add(new SearchCatalogItem(id, name,
+                            secureCover(searchText(row, "logo", "layer_url")), searchText(row, "nickname"), "",
+                            intOr(row, "songnum", 0), longOr(row, "listennum", 0L)));
+                }
+            }
+        }
+        return new SearchCatalogPage(items, Math.max(items.size(), intOr(meta, "sum", items.size())));
+    }
+
+    private static String searchText(JsonObject object, String... keys) {
+        for (String key : keys) {
+            String value = textOrEmpty(object, key).trim();
+            if (!value.isEmpty()) return value;
+        }
+        return "";
+    }
+
+    private static String secureCover(String url) {
+        return url.startsWith("//") ? "https:" + url : url;
+    }
+
+    private static String stripHighlight(String text) {
+        return text.replaceAll("(?i)</?em>", "").trim();
     }
 
     /** Read QQ singer songs and albums using the verified musicu artist RPCs. */

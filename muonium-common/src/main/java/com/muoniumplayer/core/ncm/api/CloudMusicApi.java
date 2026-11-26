@@ -242,17 +242,18 @@ public class CloudMusicApi {
 
     @SneakyThrows
     public RequestUtil.RequestAnswer cloudSearch(String keyWord, @NonNull SearchType type) {
+        return cloudSearch(keyWord, type, 0, 100);
+    }
 
+    @SneakyThrows
+    public RequestUtil.RequestAnswer cloudSearch(String keyWord, @NonNull SearchType type, int offset, int limit) {
         Map<String, Object> data = new HashMap<>();
-
-        data.put("s", keyWord);
+        data.put("s", keyWord == null ? "" : keyWord.trim());
         data.put("type", type.getId());
-        data.put("limit", 100);
-        data.put("offset", 0);
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
         data.put("total", true);
-
         return RequestUtil.createRequest("/api/cloudsearch/pc", data, OptionsUtil.createOptions());
-
     }
 
     /**

@@ -100,6 +100,18 @@ public final class SPlayerIcons {
     public static final String HEART_MODE = "heart-pulse";
     public static final String PIPETTE = "pipette";
     public static final String CIRCLE_PLAY = "circle-play";
+    /** 全局设置分类菜单与设置行控件用的一组。 */
+    public static final String COG = "settings-2";
+    public static final String KEYBOARD = "keyboard";
+    public static final String MONITOR = "monitor";
+    public static final String IMAGE = "image";
+    public static final String TYPE = "type";
+    public static final String DATABASE = "database";
+    public static final String PARTY_POPPER = "party-popper";
+    public static final String GAMEPAD = "gamepad-2";
+    public static final String SWEEP = "trash-2";
+    public static final String CHECK_SQUARE = "list-checks";
+    public static final String LAYOUT_GRID = "layout-grid";
 
     private static final double GRID = 24.0;
     private static final double STROKE_WIDTH = 2.0;

@@ -13,6 +13,8 @@ import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
 import com.muoniumplayer.core.ncm.music.BilibiliPlaylistService;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
@@ -1967,6 +1969,15 @@ public class NavigateBar extends NCMPanel {
         final boolean searchArtistMode = this.artistSearchMode;
         this.dismissSuggestions();
         this.searchField.setFocused(false);
+        if (UnifiedMusicSearchService.supports(searchPlatform)) {
+            UnifiedMusicSearchService.Category initialCategory = searchArtistMode
+                    ? UnifiedMusicSearchService.Category.ARTIST
+                    : searchPlaylistMode ? UnifiedMusicSearchService.Category.PLAYLIST
+                    : UnifiedMusicSearchService.Category.SONG;
+            MultiThreadingUtil.runAsync(() -> MusicSearchHistoryStore.add(query));
+            screen.setCurrentPanel(new MusicSearchResultsPanel(query, searchPlatform, initialCategory));
+            return;
+        }
 
         this.playlistPanel.getChildren().forEach(child -> {
             if (child instanceof PlaylistItem) {
@@ -2578,13 +2589,17 @@ public class NavigateBar extends NCMPanel {
 
         private void buildMenu() {
             this.menuEntries.clear();
+            // SPlayer 的全局设置是盖在主界面上的应用内对话框：放在菜单第一项，下面一条分隔线
+            // 隔开原有的那排快捷入口（主题、布局、调色板、字体……）。
+            this.menuEntries.add(new MenuEntry(SPlayerIcons.SETTINGS, () -> "全局设置",
+                    () -> NCMScreen.getInstance().openSettings(), false));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.PALETTE, () -> "切换主题 · " + NCMTheme.getCurrentName(),
                     () -> {
                         NCMScreen.getInstance().cycleThemeFrom(
                                 this.settingsButton.getX() + this.settingsButton.getWidth() * .5,
                                 this.settingsButton.getY() + this.settingsButton.getHeight() * .5);
                         DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName());
-                    }, false));
+                    }, true));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.SLIDERS,
                     () -> "主界面布局 · " + NCMPlayerConfig.getUiStyle().getDisplayName(),
                     () -> {
@@ -2798,6 +2813,13 @@ public class NavigateBar extends NCMPanel {
             }
 
             private void build() {
+                this.setShouldOverrideMouseCursor(true);
+                this.setOnClickCallback((x, y, button) -> {
+                    if (button != 0 || !NCMPlayerConfig.isSPlayerUiEnabled()) return false;
+                    searchField.setFocused(false);
+                    NCMScreen.getInstance().openMusicSearch();
+                    return true;
+                });
                 final SegmentControl.Spec spec = new SegmentControl.Spec();
                 spec.inset = SPlayerStyle.px(3);
                 spec.durationMs = 240.0;
@@ -2849,9 +2871,14 @@ public class NavigateBar extends NCMPanel {
                     searchField.drawUnderline(false);
                     MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
                     boolean hasSearchType = supportsPlaylistSearch(platform) || supportsArtistSearch(platform);
-                    this.searchMode.setEnabled(hasSearchType);
+                    boolean modalSearch = NCMPlayerConfig.isSPlayerUiEnabled();
+                    this.searchMode.setEnabled(hasSearchType && !modalSearch);
+                    searchField.setEnabled(!modalSearch);
+                    searchField.setClickable(!modalSearch);
                     double left = SPlayerStyle.px(16) + SPlayerStyle.px(16) + SPlayerStyle.px(8);
-                    double reserve = this.modeWidth * this.searchMode.presence() + SPlayerStyle.px(8);
+                    double presence = this.searchMode.presence();
+                    double reserve = presence > .001
+                            ? this.modeWidth * presence + SPlayerStyle.px(8) : 0.0;
                     searchField.setBounds(left, 0, Math.max(1.0, this.getWidth() - left - reserve), this.getHeight());
                     int placeholderMode = this.placeholderSearchMode();
                     searchField.setPlaceholder(placeholderMode == 2 && supportsArtistSearch(platform)

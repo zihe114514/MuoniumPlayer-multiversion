@@ -171,6 +171,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 界面字体选择：与主题调色板同层，换字体后整个界面（含本浮层）当帧生效。 */
     public FontPickerOverlay fontPickerOverlay = null;
 
+    /**
+     * SPlayer 全局设置：盖在主界面上的应用内对话框（不是独立 Screen）。
+     *
+     * <p>和字体选择、主题调色板同一类：读 {@code HudSettingsModel} 的同一批条目，共用主界面的
+     * 主题色、字体、图标与尺寸口径。它有自己的搜索框，所以键盘、滚轮都按带输入框的模态那一套走。</p>
+     */
+    public SPlayerSettingsSheet settingsSheet = null;
+
     /** 全渠道歌单导入面板：侧栏「导入歌单」标题行「＋」打开，自动识别平台，全程匿名。 */
     public PlaylistImportOverlay playlistImportOverlay = null;
 
@@ -179,6 +187,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 建/改名一张汽水云歌单：写请求经本机签名后端落在汽水账号里。与本地建单页互斥打开。 */
     public QishuiCloudPlaylistSheet qishuiCloudPlaylistSheet = null;
+
+    /** Search modal opened from the SPlayer header field. */
+    public MusicSearchOverlay musicSearchOverlay = null;
 
     /**
      * 歌词搜索弹窗：给正在放的这首歌手动挑一份歌词（四张源标签 + 候选列表 + 预览）。
@@ -463,6 +474,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.downloadManagerOverlay.handleEscape();
             this.downloadManagerOverlay = null;
         }
+        if (this.settingsSheet != null) {
+            // 设置层可能在拖动途中（滑条/取色器只改了内存）：宿主关闭时把待落盘的值补上。
+            this.settingsSheet.flush();
+            this.settingsSheet = null;
+        }
     }
 
     public void layout() {
@@ -711,8 +727,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.maybeShowModelNotice();
         this.maybeShowSponsorNotice();
 
-        try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(
-                this.downloadManagerOverlay != null ? this.downloadManagerOverlay : this.sponsorNoticeOverlay)) {
+        AbstractWidget<?> touchInputRoot = this.downloadManagerOverlay != null ? this.downloadManagerOverlay : this.sponsorNoticeOverlay;
+        if (touchInputRoot == null) touchInputRoot = this.musicSearchOverlay;
+        try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(touchInputRoot)) {
             drawPlayerContents(mX, mY, pageReveal, controlsReveal, frameStarted);
         }
     }
@@ -1147,6 +1164,20 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             }
             StencilClipManager.endClip();
         }
+        // SPlayer 全局设置：与字体选择同层的应用内对话框，带搜索框，滚轮一并下发。
+        if (this.settingsSheet != null) {
+            StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
+            this.settingsSheet.setBounds(basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight());
+            this.settingsSheet.setAlpha(alpha);
+            this.settingsSheet.renderWidget(mouseX, mouseY, dWheel);
+            if (this.settingsSheet.shouldClose()) {
+                this.settingsSheet.dispose();
+                this.settingsSheet = null;
+            }
+            StencilClipManager.endClip();
+        }
         // 汽水歌单导入面板：与字体选择同层的二级弹窗，含可编辑输入框，滚轮一并下发。
         if (this.playlistImportOverlay != null) {
             StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
@@ -1219,6 +1250,23 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             }
             StencilClipManager.endClip();
         }
+        // Search is the top-level content modal: dim the player surface and keep input inside its tree.
+        if (this.musicSearchOverlay != null) {
+            StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
+            this.musicSearchOverlay.setBounds(basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight());
+            this.musicSearchOverlay.setAlpha(alpha);
+            this.musicSearchOverlay.renderWidget(mouseX, mouseY, dWheel);
+            if (this.musicSearchOverlay.shouldClose()) {
+                MusicSearchOverlay dismissed = this.musicSearchOverlay;
+                this.musicSearchOverlay = null;
+                NCMPanel pending = dismissed.consumePendingPanel();
+                if (pending != null) this.setCurrentPanel(pending);
+            }
+            StencilClipManager.endClip();
+        }
+
         // 账号管理始终位于最上层，并独占鼠标/滚轮输入。
         if (this.accountManagerOverlay != null) {
             StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
@@ -1813,6 +1861,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.fontPickerOverlay.onInit();
     }
 
+    /** 打开 SPlayer 全局设置；它盖在主界面上，不是独立 Screen。重复打开先回收旧实例。 */
+    public void openSettings() {
+        if (this.settingsSheet != null) this.settingsSheet.dispose();
+        this.settingsSheet = new SPlayerSettingsSheet();
+        this.settingsSheet.onInit();
+    }
+
     /** 打开全渠道歌单导入面板（自动识别平台）；同样先回收旧实例，避免两层叠在一起。 */
     public void openPlaylistImport() {
         if (this.playlistCreateSheet != null) this.playlistCreateSheet.dispose();
@@ -1866,6 +1921,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.qishuiCloudPlaylistSheet.onInit();
     }
 
+    /** Open the header search modal, replacing any previous search session. */
+    public void openMusicSearch() {
+        if (this.musicSearchOverlay != null) this.musicSearchOverlay.requestClose();
+        this.musicSearchOverlay = new MusicSearchOverlay();
+        this.musicSearchOverlay.onInit();
+    }
+
     /**
      * 打开歌词搜索弹窗（二级界面），目标默认就是正在播的这一首。
      *
@@ -1909,10 +1971,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && this.confirmationOverlay == null
                 && this.themePaletteOverlay == null
                 && this.fontPickerOverlay == null
+                && this.settingsSheet == null
                 && this.playlistImportOverlay == null
                 && this.playlistCreateSheet == null
                 && this.qishuiCloudPlaylistSheet == null
                 && this.lyricSearchOverlay == null
+                && this.musicSearchOverlay == null
                 && this.musicSourceOverlay == null
                 && this.spotifyConnectSheet == null
                 && this.listenTogetherOverlay == null
@@ -2018,6 +2082,17 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
+        if (this.settingsSheet != null) {
+            // 与字体选择同理：搜索框聚焦时会吞按键，ESC 必须抢在控件树之前。
+            // 设置层自己先收一道：下拉/取色器打开时，ESC 只关浮层，不关整个面板。
+            if (keyCode == Keyboard.KEY_ESCAPE) {
+                this.settingsSheet.handleEscape();
+                return;
+            }
+            this.settingsSheet.onKeyTypedReceived(typedChar, keyCode);
+            return;
+        }
+
         if (this.playlistImportOverlay != null) {
             // 与字体选择同理：输入框聚焦时会吞掉所有按键，ESC 必须抢在控件树之前处理，
             // 其余按键下发给输入框，否则打字与 Ctrl+V 粘贴都没有反应。
@@ -2046,6 +2121,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 return;
             }
             this.qishuiCloudPlaylistSheet.onKeyTypedReceived(typedChar, keyCode);
+            return;
+        }
+
+        if (this.musicSearchOverlay != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) {
+                this.musicSearchOverlay.requestClose();
+                return;
+            }
+            this.musicSearchOverlay.onKeyTypedReceived(typedChar, keyCode);
             return;
         }
 
@@ -2188,10 +2272,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 || this.confirmationOverlay != null
                 || this.themePaletteOverlay != null
                 || this.fontPickerOverlay != null
+                || this.settingsSheet != null
                 || this.playlistImportOverlay != null
                 || this.playlistCreateSheet != null
                 || this.qishuiCloudPlaylistSheet != null
                 || this.lyricSearchOverlay != null
+                || this.musicSearchOverlay != null
                 || this.musicSourceOverlay != null
                 || this.spotifyConnectSheet != null
                 || this.viperOverlay != null
@@ -2326,6 +2412,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
+        if (this.settingsSheet != null) {
+            this.settingsSheet.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            return;
+        }
+
         if (this.playlistImportOverlay != null) {
             this.playlistImportOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
             return;
@@ -2341,6 +2432,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 自己的按钮一颗都收不到。
         if (this.qishuiCloudPlaylistSheet != null) {
             this.qishuiCloudPlaylistSheet.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            return;
+        }
+
+        if (this.musicSearchOverlay != null) {
+            this.musicSearchOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
             return;
         }
 

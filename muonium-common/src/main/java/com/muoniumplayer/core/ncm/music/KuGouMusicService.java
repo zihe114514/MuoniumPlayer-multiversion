@@ -85,12 +85,34 @@ public final class KuGouMusicService {
     // ── 搜索 / 内容 ─────────────────────────────────────────────────────────
 
     public static List<Music> search(String keyword, int limit) {
-        return adaptTracks(KuGouMusicApi.search(keyword, limit));
+        return search(keyword, limit, 1);
+    }
+
+    public static List<Music> search(String keyword, int limit, int page) {
+        return adaptTracks(KuGouMusicApi.search(keyword, limit, page));
+    }
+
+    public static final class SearchPage {
+        public final List<PlayList> items;
+        public final int total;
+
+        SearchPage(List<PlayList> items, int total) {
+            this.items = Collections.unmodifiableList(new ArrayList<PlayList>(items));
+            this.total = Math.max(0, total);
+        }
     }
 
     /** 搜索公开酷狗歌单。 */
     public static List<PlayList> searchPlaylists(String keyword, int limit) {
-        return adaptPlaylists(KuGouMusicApi.searchPlaylists(keyword, limit));
+        return searchPlaylists(keyword, limit, 1);
+    }
+
+    public static List<PlayList> searchPlaylists(String keyword, int limit, int page) {
+        return searchPlaylistsPage(keyword, limit, page).items;
+    }
+
+    public static SearchPage searchPlaylistsPage(String keyword, int limit, int page) {
+        return adaptSearchPage(KuGouMusicApi.searchPlaylistsPage(keyword, limit, page));
     }
 
     /** 首页推荐歌单。 */
@@ -259,12 +281,30 @@ public final class KuGouMusicService {
 
     /** 搜索专辑。结果的 id 已带 {@code album:} 前缀，可以直接交给 {@link #playlistTracks}。 */
     public static List<PlayList> searchAlbums(String keyword, int limit) {
-        return adaptPlaylists(KuGouMusicApi.searchAlbums(keyword, limit));
+        return searchAlbums(keyword, limit, 1);
+    }
+
+    public static List<PlayList> searchAlbums(String keyword, int limit, int page) {
+        return searchAlbumsPage(keyword, limit, page).items;
+    }
+
+    public static SearchPage searchAlbumsPage(String keyword, int limit, int page) {
+        return adaptSearchPage(KuGouMusicApi.searchPage(KuGouMusicApi.SearchType.ALBUM,
+                keyword, limit, page));
     }
 
     /** 搜索歌手。结果的 id 已带 {@code artist:} 前缀，交给 {@link #playlistTracks} 就是该歌手的热播。 */
     public static List<PlayList> searchArtists(String keyword, int limit) {
-        return adaptPlaylists(KuGouMusicApi.searchArtists(keyword, limit));
+        return searchArtists(keyword, limit, 1);
+    }
+
+    public static List<PlayList> searchArtists(String keyword, int limit, int page) {
+        return searchArtistsPage(keyword, limit, page).items;
+    }
+
+    public static SearchPage searchArtistsPage(String keyword, int limit, int page) {
+        return adaptSearchPage(KuGouMusicApi.searchPage(KuGouMusicApi.SearchType.ARTIST,
+                keyword, limit, page));
     }
 
     /** 按歌词搜歌。网易云的搜索页有这个类型，酷狗同样能出可直接播放的条目。 */
@@ -1484,6 +1524,11 @@ public final class KuGouMusicService {
         return result;
     }
 
+    private static SearchPage adaptSearchPage(KuGouMusicApi.SearchPage<KuGouMusicApi.Playlist> page) {
+        List<PlayList> items = adaptPlaylists(page == null ? Collections.<KuGouMusicApi.Playlist>emptyList() : page.items);
+        return new SearchPage(items, page == null ? 0 : page.total);
+    }
+
     private static List<PlayList> adaptPlaylists(List<KuGouMusicApi.Playlist> playlists) {
         LinkedHashMap<String, PlayList> unique = new LinkedHashMap<String, PlayList>();
         if (playlists == null) return new ArrayList<PlayList>();
@@ -1514,9 +1559,12 @@ public final class KuGouMusicService {
     private static PlayList createPlaylist(String platformId, KuGouMusicApi.Playlist source) {
         PlayList playlist = new PlayList(stableId(platformId), nonNull(source.name),
                 KuGouMusicApi.cover(source.coverTemplate, 300), Math.max(0, source.trackCount),
-                0L, null, nonNull(source.description), 0L);
+                Math.max(0L, source.playCount), null,
+                nonNull(source.creator).isEmpty() ? nonNull(source.description) : nonNull(source.creator), 0L);
         playlist.setPlatform(MusicPlatform.KUGOU);
         playlist.setPlatformPlaylistId(platformId);
+        playlist.setSearchSongCount(Math.max(0, source.songCount));
+        playlist.setSearchAlbumCount(Math.max(0, source.albumCount));
         return playlist;
     }
 

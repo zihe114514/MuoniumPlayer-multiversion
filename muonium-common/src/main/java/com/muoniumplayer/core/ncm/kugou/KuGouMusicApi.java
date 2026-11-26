@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -157,6 +158,16 @@ public final class KuGouMusicApi {
      * <p>{@link #id} 是「取曲目时该用哪个端点」的主键，{@link #kind} 说明它是什么。
      * 两者一起决定 {@code KuGouMusicService} 怎么拼 {@code platformPlaylistId}。</p>
      */
+    public static final class SearchPage<T> {
+        public final List<T> items;
+        public final int total;
+
+        SearchPage(List<T> items, int total) {
+            this.items = Collections.unmodifiableList(new ArrayList<T>(items));
+            this.total = Math.max(0, total);
+        }
+    }
+
     public static final class Playlist {
         /** 主键。歌单是 gid 或 specialid，榜单是 rankid，专辑是 albumid，歌手是 authorid。 */
         public String id = "";
@@ -174,6 +185,12 @@ public final class KuGouMusicApi {
         public String collectionId = "";
         /** 歌单发布者昵称，用于副标题。 */
         public String creator = "";
+        /** 搜索结果的播放量；仅部分酷狗搜索类型提供。 */
+        public long playCount;
+        /** 歌手搜索独有的歌曲数，不能与专辑数共用 trackCount。 */
+        public int songCount;
+        /** 歌手搜索独有的专辑数。 */
+        public int albumCount;
     }
 
     public static final String KIND_PLAYLIST = "playlist";
@@ -290,38 +307,15 @@ public final class KuGouMusicApi {
 
     /** 搜索公开歌单。返回项的 {@code gid} 是云端主键，取曲目要走 {@link #collectionTracks}。 */
     public static List<Playlist> searchPlaylists(String keyword, int limit) {
-        List<Playlist> result = new ArrayList<Playlist>();
-        if (KuGouSign.isBlank(keyword)) return result;
+        return searchPlaylists(keyword, limit, 1);
+    }
 
-        Map<String, String> params = KuGouHttp.deviceParams();
-        params.put("keyword", keyword.trim());
-        params.put("page", "1");
-        params.put("pagesize", String.valueOf(clampPageSize(limit)));
-        params.put("plat", KuGouHttp.PLAT_ANDROID);
-        params.put("platform", "AndroidFilter");
-        params.put("albumhide", "0");
-        params.put("iscorrection", "1");
-        params.put("nocollect", "0");
+    public static List<Playlist> searchPlaylists(String keyword, int limit, int page) {
+        return searchPlaylistsPage(keyword, limit, page).items;
+    }
 
-        JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, "/v1/search/special", params,
-                KuGouHttp.Sign.ANDROID, router("complexsearch.kugou.com"));
-        JsonArray lists = array(object(root, "data"), "lists");
-        if (lists == null) return result;
-        for (JsonElement element : lists) {
-            if (element == null || !element.isJsonObject()) continue;
-            JsonObject item = element.getAsJsonObject();
-            Playlist playlist = new Playlist();
-            playlist.collectionId = text(item, "gid");
-            playlist.id = KuGouSign.isBlank(playlist.collectionId) ? text(item, "specialid") : playlist.collectionId;
-            playlist.name = firstText(item, "specialname", "name");
-            playlist.coverTemplate = firstText(item, "img", "imgurl", "pic", "cover");
-            playlist.description = firstText(item, "intro", "nickname");
-            playlist.creator = text(item, "nickname");
-            playlist.trackCount = integer(item, "song_count", "songcount", "count", "musiccount");
-            if (KuGouSign.isBlank(playlist.id) || KuGouSign.isBlank(playlist.name)) continue;
-            result.add(playlist);
-        }
-        return result;
+    public static SearchPage<Playlist> searchPlaylistsPage(String keyword, int limit, int page) {
+        return searchPage(SearchType.PLAYLIST, keyword, limit, page);
     }
 
     /**
@@ -370,12 +364,20 @@ public final class KuGouMusicApi {
 
     /** 搜索专辑。返回项的 {@code kind} 是 {@link #KIND_ALBUM}，取曲目走 {@link #albumSongs}。 */
     public static List<Playlist> searchAlbums(String keyword, int limit) {
-        return searchPlaylists(SearchType.ALBUM, keyword, limit);
+        return searchAlbums(keyword, limit, 1);
+    }
+
+    public static List<Playlist> searchAlbums(String keyword, int limit, int page) {
+        return searchPlaylists(SearchType.ALBUM, keyword, limit, page);
     }
 
     /** 搜索歌手。返回项的 {@code kind} 是 {@link #KIND_ARTIST}，取曲目走 {@link #artistSongs}。 */
     public static List<Playlist> searchArtists(String keyword, int limit) {
-        return searchPlaylists(SearchType.ARTIST, keyword, limit);
+        return searchArtists(keyword, limit, 1);
+    }
+
+    public static List<Playlist> searchArtists(String keyword, int limit, int page) {
+        return searchPlaylists(SearchType.ARTIST, keyword, limit, page);
     }
 
     /** 按歌词搜歌：条目结构与单曲一致，直接能拿去播。 */
@@ -391,12 +393,20 @@ public final class KuGouMusicApi {
      * 它们走 {@link #searchSongs(SearchType, String, int)}。</p>
      */
     public static List<Playlist> searchPlaylists(SearchType type, String keyword, int limit) {
+        return searchPlaylists(type, keyword, limit, 1);
+    }
+
+    public static List<Playlist> searchPlaylists(SearchType type, String keyword, int limit, int page) {
+        return searchPage(type, keyword, limit, page).items;
+    }
+
+    public static SearchPage<Playlist> searchPage(SearchType type, String keyword, int limit, int page) {
         List<Playlist> result = new ArrayList<Playlist>();
-        if (type == null || KuGouSign.isBlank(keyword)) return result;
+        if (type == null || KuGouSign.isBlank(keyword)) return new SearchPage<Playlist>(result, 0);
 
         Map<String, String> params = KuGouHttp.deviceParams();
         params.put("keyword", keyword.trim());
-        params.put("page", "1");
+        params.put("page", String.valueOf(Math.max(1, page)));
         params.put("pagesize", String.valueOf(clampPageSize(limit)));
         params.put("plat", KuGouHttp.PLAT_ANDROID);
         params.put("platform", "AndroidFilter");
@@ -413,8 +423,10 @@ public final class KuGouMusicApi {
 
         JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, type.path(), params,
                 KuGouHttp.Sign.ANDROID, router("complexsearch.kugou.com"));
-        JsonArray lists = array(object(root, "data"), "lists", "info");
-        if (lists == null) return result;
+        JsonObject data = object(root, "data");
+        JsonArray lists = array(data, "lists", "info");
+        int total = integer(data, "total", "count", "percount");
+        if (lists == null) return new SearchPage<Playlist>(result, total);
         for (JsonElement element : lists) {
             if (element == null || !element.isJsonObject()) continue;
             JsonObject item = element.getAsJsonObject();
@@ -432,7 +444,9 @@ public final class KuGouMusicApi {
                 playlist.kind = KIND_ARTIST;
                 playlist.name = firstText(item, "authorname", "author_name", "singername", "name");
                 playlist.coverTemplate = firstText(item, "authorpic", "img", "sizable_avatar", "avatar", "cover");
-                playlist.trackCount = integer(item, "album_count", "song_count", "fansnums");
+                playlist.songCount = integer(item, "song_count", "audio_count");
+                playlist.albumCount = integer(item, "album_count");
+                playlist.trackCount = playlist.songCount;
                 playlist.description = firstText(item, "intro", "desc");
             } else {
                 playlist.collectionId = text(item, "gid");
@@ -444,11 +458,12 @@ public final class KuGouMusicApi {
                 playlist.description = firstText(item, "intro", "nickname");
                 playlist.creator = text(item, "nickname");
                 playlist.trackCount = integer(item, "song_count", "songcount", "count", "musiccount");
+                playlist.playCount = longValue(item, "play_count", "total_play_count", "listennum");
             }
             if (KuGouSign.isBlank(playlist.id) || KuGouSign.isBlank(playlist.name)) continue;
             result.add(playlist);
         }
-        return result;
+        return new SearchPage<Playlist>(result, Math.max(total, result.size()));
     }
 
     /** 按歌词搜歌：条目结构与单曲一致，直接能拿去播。 */

@@ -71,23 +71,46 @@ public final class ArtistCatalogService {
         }
     }
 
+    public static final class SearchPage {
+        public final List<ArtistRef> items;
+        public final int total;
+
+        SearchPage(List<ArtistRef> items, int total) {
+            this.items = Collections.unmodifiableList(new ArrayList<>(items));
+            this.total = Math.max(0, total);
+        }
+    }
+
     public static List<ArtistRef> search(MusicPlatform platform, String keyword, int offset, int limit) {
-        if (platform == null || keyword == null || keyword.trim().isEmpty()) return Collections.emptyList();
+        return searchPage(platform, keyword, offset, limit).items;
+    }
+
+    public static SearchPage searchPage(MusicPlatform platform, String keyword, int offset, int limit) {
+        if (platform == null || keyword == null || keyword.trim().isEmpty()) {
+            return new SearchPage(Collections.emptyList(), 0);
+        }
         int start = Math.max(0, offset);
         int count = Math.max(1, Math.min(50, limit));
-        if (platform == MusicPlatform.NETEASE) return searchNetease(keyword.trim(), start, count);
-        if (platform == MusicPlatform.QQ) return NeteaseMusicService.searchQQArtists(keyword.trim(), start, count);
-        if (platform == MusicPlatform.KUGOU) return searchKugou(keyword.trim(), start, count);
-        return Collections.emptyList();
+        if (platform == MusicPlatform.NETEASE) return searchNeteasePage(keyword.trim(), start, count);
+        if (platform == MusicPlatform.QQ) {
+            List<ArtistRef> items = NeteaseMusicService.searchQQArtists(keyword.trim(), start, count);
+            return new SearchPage(items, start + items.size());
+        }
+        if (platform == MusicPlatform.KUGOU) return searchKugouPage(keyword.trim(), start, count);
+        return new SearchPage(Collections.emptyList(), 0);
     }
 
     private static List<ArtistRef> searchNetease(String keyword, int offset, int limit) {
+        return searchNeteasePage(keyword, offset, limit).items;
+    }
+
+    private static SearchPage searchNeteasePage(String keyword, int offset, int limit) {
         NeteaseMusicService.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
         JsonObject root = CloudMusicApi.searchArtists(keyword, offset, limit).toJsonObject();
         JsonObject result = object(root, "result");
         JsonArray artists = array(result, "artists");
         List<ArtistRef> output = new ArrayList<>();
-        if (artists == null) return output;
+        if (artists == null) return new SearchPage(output, integer(result, "artistCount"));
         for (JsonElement element : artists) {
             if (element == null || !element.isJsonObject()) continue;
             JsonObject artist = element.getAsJsonObject();
@@ -97,21 +120,27 @@ public final class ArtistCatalogService {
             output.add(new ArtistRef(MusicPlatform.NETEASE, id, name,
                     firstText(artist, "img1v1Url", "picUrl"), integer(artist, "musicSize"), integer(artist, "albumSize")));
         }
-        return output;
+        return new SearchPage(output, Math.max(integer(result, "artistCount"), output.size() + offset));
     }
 
     private static List<ArtistRef> searchKugou(String keyword, int offset, int limit) {
-        if (offset > 0) return Collections.emptyList();
-        List<PlayList> results = KuGouMusicService.searchArtists(keyword, limit);
+        return searchKugouPage(keyword, offset, limit).items;
+    }
+
+    private static SearchPage searchKugouPage(String keyword, int offset, int limit) {
+        int page = Math.max(1, offset / Math.max(1, limit) + 1);
+        KuGouMusicService.SearchPage search = KuGouMusicService.searchArtistsPage(keyword, limit, page);
+        List<PlayList> results = search.items;
         List<ArtistRef> output = new ArrayList<>(results.size());
         for (PlayList result : results) {
             String id = result.getPlatformPlaylistId();
             if (id != null && id.startsWith("artist:")) id = id.substring("artist:".length());
             if (id == null || id.isEmpty() || result.getName() == null || result.getName().isEmpty()) continue;
             output.add(new ArtistRef(MusicPlatform.KUGOU, id, result.getName(), result.getCoverUrl(),
-                    result.getCount(), 0));
+                    result.getSearchSongCount() > 0 ? result.getSearchSongCount() : result.getCount(),
+                    result.getSearchAlbumCount(), result.getDescription()));
         }
-        return output;
+        return new SearchPage(output, Math.max(search.total, offset + output.size()));
     }
 
     public static ArtistPage load(ArtistRef ref, int songOffset, int songLimit) {
@@ -180,8 +209,9 @@ public final class ArtistCatalogService {
         String id = detail.getPlatformPlaylistId();
         if (id != null && id.startsWith("artist:")) id = id.substring("artist:".length());
         if (id == null || id.isEmpty()) id = requested.id;
+        // 歌手专辑接口单次最多取 100 张；接口给了专辑总数就用它，避免把「已取到的」当成「一共有的」。
         ArtistRef artist = new ArtistRef(MusicPlatform.KUGOU, id, detail.getName(), detail.getCoverUrl(),
-                detail.getCount(), albums.size(), detail.getDescription());
+                detail.getCount(), Math.max(requested.albumCount, albums.size()), detail.getDescription());
         return new ArtistPage(artist, page, albums, songOffset + page.size() < detail.getCount());
     }
 

@@ -479,6 +479,40 @@ public final class NeteaseMusicService {
         }
     }
 
+    public static List<Music> searchQQTracks(String keyword, int page, int limit) {
+        initialize(OptionsUtil.getCookie());
+        try {
+            return adaptTracks(SERVICE.getQq().search(keyword, Math.max(1, Math.min(50, limit)), Math.max(1, page)));
+        } catch (Throwable failure) {
+            System.err.println("[Music/QQ] song search failed: " + failure.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    public static com.muoniumplayer.core.music.source.MuQQApi.SearchCatalogPage searchQQAlbums(
+            String keyword, int page, int limit) {
+        initialize(OptionsUtil.getCookie());
+        try {
+            return SERVICE.getQq().searchAlbums(keyword, page, limit);
+        } catch (Throwable failure) {
+            System.err.println("[Music/QQ] album search failed: " + failure.getMessage());
+            return new com.muoniumplayer.core.music.source.MuQQApi.SearchCatalogPage(
+                    Collections.emptyList(), 0);
+        }
+    }
+
+    public static com.muoniumplayer.core.music.source.MuQQApi.SearchCatalogPage searchQQPlaylists(
+            String keyword, int page, int limit) {
+        initialize(OptionsUtil.getCookie());
+        try {
+            return SERVICE.getQq().searchPlaylists(keyword, page, limit);
+        } catch (Throwable failure) {
+            System.err.println("[Music/QQ] playlist search failed: " + failure.getMessage());
+            return new com.muoniumplayer.core.music.source.MuQQApi.SearchCatalogPage(
+                    Collections.emptyList(), 0);
+        }
+    }
+
     /** Search QQ singer entities through the authenticated QQ client wrapper. */
     public static List<ArtistCatalogService.ArtistRef> searchQQArtists(String keyword, int offset, int limit) {
         initialize(OptionsUtil.getCookie());

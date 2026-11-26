@@ -240,6 +240,13 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         return this;
     }
 
+    public ScrollPanel clearIndexedVerticalLayout() {
+        this.indexedVerticalLayout = false;
+        this.layoutSignatureEnabled = false;
+        this.resetUniformLayoutState();
+        return this;
+    }
+
     private boolean hasIndexedVerticalLayout() {
         return this.indexedVerticalLayout && !this.hasUniformVerticalLayout()
                 && this.alignment != Alignment.HORIZONTAL;
