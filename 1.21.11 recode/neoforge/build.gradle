@@ -353,3 +353,6 @@ tasks.register('dumpCompileClasspath') {
 
 // In-process FFmpeg: slim Windows bundled; other native dependencies install on demand.
 apply from: rootProject.file('../gradle/ffmpeg-audio.gradle')
+
+// Keep interpreter-local Python bytecode out of the packaged mod resources.
+apply from: rootProject.file('../gradle/resources-hygiene.gradle')

@@ -9,11 +9,10 @@ import java.io.RandomAccessFile;
  *
  * <h3>为什么这样做，而不是读取 JSyn 采样</h3>
  * <p>一个 {@code SoundFile} <em>不</em>把解码后的曲目保存在 RAM 中：{@code SampleLoader}
- * .loadStreamedFloatSample} 构建一个 {@code BufferedFloatSample}，它从一个共享的
- * {@code RandomAccessFile} 经由一个滑动窗口（{@code lastReadIndexOffset} 加单个
- * 解码缓冲）。从该采样读取任意位置会<b>移动窗口</b>。对正在播放的 deck 这样做，
- * 会在 JSyn 引擎线程下重定位缓冲，该线程随后
- * 用陈旧偏移索引窗口并抛出
+ * .loadStreamedFloatSample} 构建一个 {@code RafFloatSample}，它从一个共享的
+ * {@code RandomAccessFile} 经由一个滑动窗口（预读环加单个解码缓冲）读取。从该采样读取
+ * 任意位置会<b>移动窗口</b>。对正在播放的 deck 这样做，会在 JSyn 引擎线程下重定位缓冲，
+ * 该线程随后用陈旧偏移索引窗口并抛出
  * {@code ArrayIndexOutOfBoundsException: -12666884}，来自 {@code SynthesisEngine.generateNextBuffer}
  * ——只要分析在运行，音频就停止产出。这正是 automix 分析
  * 过去对退出曲目所做的事。</p>
