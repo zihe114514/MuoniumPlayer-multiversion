@@ -14,6 +14,38 @@ import com.muoniumplayer.core.settings.JsonConfigStorage;
 /** 持久化播放器窗口尺寸。布局使用真实逻辑尺寸，避免额外 GL 缩放造成点击和裁剪错位。 */
 public final class NCMPlayerConfig {
 
+    /**
+     * 播放器主界面布局。Classic 保留 dev 当前布局，SPlayer 使用 Yousa 分支的主界面皮肤。
+     * 主题色（{@link NCMTheme}）与布局样式分开保存，切换布局不会覆盖用户调色。
+     */
+    public enum UiStyle {
+        CLASSIC("classic", "当前布局"),
+        SPLAYER("splayer", "SPlayer 风格");
+
+        private final String id;
+        private final String displayName;
+
+        UiStyle(String id, String displayName) {
+            this.id = id;
+            this.displayName = displayName;
+        }
+
+        public String getId() {
+            return this.id;
+        }
+
+        public String getDisplayName() {
+            return this.displayName;
+        }
+
+        static UiStyle fromId(String id) {
+            for (UiStyle style : values()) {
+                if (style.id.equalsIgnoreCase(id) || style.name().equalsIgnoreCase(id)) return style;
+            }
+            return CLASSIC;
+        }
+    }
+
     public static final float MIN_SCALE = 0.70f;
     public static final float MAX_SCALE = 1.00f;
     public static final float SCALE_STEP = 0.05f;
@@ -27,6 +59,8 @@ public final class NCMPlayerConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private static float playerScale = 1.0f;
+    /** 默认保留 dev 当前布局；SPlayer 通过播放器设置菜单显式启用。 */
+    private static UiStyle uiStyle = UiStyle.CLASSIC;
     /**
      * 播放器与播放器设置页是否按“物理游戏窗口尺寸”推导一套连续缩放。
      *
@@ -113,6 +147,9 @@ public final class NCMPlayerConfig {
             if (object != null && object.has("playerScale")) {
                 playerScale = normalize(object.get("playerScale").getAsFloat());
             }
+            if (object != null && object.has("uiStyle")) {
+                uiStyle = UiStyle.fromId(object.get("uiStyle").getAsString());
+            }
             if (object != null && object.has("windowAdaptiveScale")) {
                 windowAdaptiveScale = object.get("windowAdaptiveScale").getAsBoolean();
             }
@@ -164,6 +201,29 @@ public final class NCMPlayerConfig {
     public static synchronized float getPlayerScale() {
         load();
         return playerScale;
+    }
+
+    public static synchronized UiStyle getUiStyle() {
+        load();
+        return uiStyle;
+    }
+
+    public static synchronized boolean isSPlayerUiEnabled() {
+        return getUiStyle() == UiStyle.SPLAYER;
+    }
+
+    public static synchronized void setUiStyle(UiStyle style) {
+        load();
+        UiStyle next = style == null ? UiStyle.CLASSIC : style;
+        if (uiStyle == next) return;
+        uiStyle = next;
+        save();
+    }
+
+    public static synchronized UiStyle toggleUiStyle() {
+        UiStyle next = getUiStyle() == UiStyle.SPLAYER ? UiStyle.CLASSIC : UiStyle.SPLAYER;
+        setUiStyle(next);
+        return next;
     }
 
     public static synchronized int getPlayerScalePercent() {
@@ -422,6 +482,7 @@ public final class NCMPlayerConfig {
         try {
             JsonObject object = new JsonObject();
             object.addProperty("playerScale", playerScale);
+            object.addProperty("uiStyle", getUiStyle().getId());
             object.addProperty("windowAdaptiveScale", windowAdaptiveScale);
             object.addProperty("audioQuality", getAudioQuality().name());
             object.addProperty("trackLoudnessNormalizationEnabled", trackLoudnessNormalizationEnabled);
