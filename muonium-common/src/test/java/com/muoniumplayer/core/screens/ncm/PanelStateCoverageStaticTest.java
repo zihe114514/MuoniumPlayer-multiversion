@@ -103,6 +103,64 @@ class PanelStateCoverageStaticTest {
     }
 
     @Test
+    void everyStateLineIsCentredUnderItsIcon() throws IOException {
+        // 2026-11-27 之前所有栏目的中心提示都是「图标居中、文字靠左」：SPlayerStyle.text 是左对齐的，
+        // 而 PanelStateWidget 把区域的左边缘传给了它。这里钉住整组居中的每一行都走居中那一个。
+        String widget = Files.readString(PANELS.resolve("PanelStateWidget.java")).replace("\r\n", "\n");
+        String draw = body(widget, "private void drawState(State state, float fade, boolean entering)");
+        assertFalse(draw.contains("SPlayerStyle.text("), "drawState 里又用了左对齐的 SPlayerStyle.text");
+        // 加载文字、标题、提示小字、详情各一处。
+        assertTrue(count(draw, "SPlayerStyle.textCentered(") >= 4, "整组居中的文字不足四处: " + count(draw, "SPlayerStyle.textCentered("));
+        assertTrue(draw.contains("SPlayerIcons.draw(state.icon, centerX,"), "图标仍应按 centerX 画");
+        // 居中那一个本身必须真的是居中：左缘 = 区域左缘 + (区域宽 - 文字宽) / 2。
+        String style = Files.readString(NCM.resolve("SPlayerStyle.java")).replace("\r\n", "\n");
+        String centred = body(style, "public static void textCentered(CFontRenderer font, String text, double x,");
+        assertTrue(centred.contains("double textWidth = font.getStringWidthD(shown);"), "居中要先量文字宽");
+        assertTrue(centred.contains("x + (width - textWidth) * .5"), "居中不是按 (区域宽 - 文字宽)/2 算的");
+        assertTrue(centred.contains("centeredTextY(font, centerY)"), "垂直口径应与左对齐那一个相同");
+        // 搜索页的页脚也居中（text-center）。
+        String search = Files.readString(PANELS.resolve("MusicSearchResultsPanel.java")).replace("\r\n", "\n");
+        String footer = body(search, "private static final class FooterRow extends Panel");
+        assertTrue(footer.contains("SPlayerStyle.textCentered("), "搜索页脚的文字没有居中");
+        assertFalse(footer.contains("SPlayerStyle.text("), "搜索页脚用了左对齐的 text");
+    }
+
+    @Test
+    void searchLoadsTheNextPageWhenScrolledToTheBottomInsteadOfAButton() throws IOException {
+        String search = Files.readString(PANELS.resolve("MusicSearchResultsPanel.java")).replace("\r\n", "\n");
+        // 手动翻页按钮整个拿掉。
+        assertFalse(search.contains("MoreRow"), "搜索又出现了手动「加载更多」按钮");
+        assertFalse(search.contains("\"加载更多\""), "搜索又出现了手动「加载更多」按钮");
+        // 每帧检查：到底了、还有下一页、没有请求在途，才发下一页 —— 三个条件缺一不可。
+        String more = body(search, "private void maybeLoadMore()");
+        assertTrue(more.contains("if (this.loading || !this.hasMore || this.items.isEmpty()) return;"), "自动加载缺去重或「还有下一页」判断");
+        assertTrue(more.contains("if (!this.results.isScrolledToEnd()) return;"), "自动加载没有等滚到底");
+        assertTrue(more.contains("this.load(false);"));
+        // 接在 onRender 里、而且在 super 之后（滚动位置这一帧刚更新过）。
+        String render = body(search, "public void onRender(double mouseX, double mouseY)");
+        assertTrue(render.indexOf("super.onRender(mouseX, mouseY)") < render.indexOf("this.maybeLoadMore()"),
+                "maybeLoadMore 应在 super.onRender 之后调用");
+        // 追加不整表重建，否则滚动位置会被弹回顶部。
+        String append = body(search, "private void appendRows(int added)");
+        assertFalse(append.contains("getChildren().clear()"), "追加时整表清空会把滚动位置弹回去");
+        assertTrue(append.contains("removeIf(child -> child instanceof FooterRow)"));
+        // 歌曲行的序号是它在共用歌单里的位置，不是在 items 里的下标。
+        String add = body(search, "private void addRow(UnifiedMusicSearchService.Item item)");
+        assertTrue(add.contains("int songIndex = this.songList.musics.size() - 1;"), "歌曲行序号应取自共用歌单");
+        assertFalse(add.contains(", index,"), "歌曲行不应再拿 items 的下标当序号");
+        // 往后翻失败不清掉已有结果，只换页脚。
+        assertTrue(search.contains("this.loadMoreFailed = true;"));
+        assertTrue(search.contains("new FooterRow(this.results, \"加载失败，滚到底部重试\")"));
+    }
+
+    /** {@code needle} 在 {@code haystack} 里出现的次数。 */
+    private static int count(String haystack, String needle) {
+        int total = 0;
+        for (int at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length())) total++;
+        return total;
+    }
+
+    @Test
     void stateWidgetPaintsTheSPlayerShapes() throws IOException {
         String widget = Files.readString(PANELS.resolve("PanelStateWidget.java")).replace("\r\n", "\n");
         // 搜索页的四种状态都是独立入口，并且用搜索页那一套外观。

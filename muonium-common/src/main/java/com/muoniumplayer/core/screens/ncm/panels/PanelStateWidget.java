@@ -431,7 +431,9 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
             // 转子自己占一块顶对齐的方格，paint 会把它画在这块方格的正中。
             this.spinner.paint(x, y + (height - block) * .5, width, rotor, host, true, rotor,
                     (float) (PanelLoadingWidget.PAGE_ALPHA * fade));
-            SPlayerStyle.text(textFont, state.message, x,
+            // 文字必须和转子一样水平居中。SPlayerStyle.text 是左对齐的：拿它传区域左边缘，
+            // 就成了转子居中、文字靠左 —— 各个栏目的中心提示曾经都这样错位。
+            SPlayerStyle.textCentered(textFont, state.message, x,
                     y + (height - block) * .5 + rotor + LOADING_GAP + textLine * .5, width,
                     SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), LOADING_TEXT_ALPHA * fade, host));
             return;
@@ -472,14 +474,15 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
                 SPlayerStyle.a(rgb, groupOpacity * iconOpacity * fade, host));
         cursor += iconSize + iconGap;
 
-        SPlayerStyle.text(isError ? SPlayerStyle.textSm(true) : textFont, title,
+        // 整组是一个居中的列（SPlayer：text-center）：图标、标题、提示、详情逐行都水平居中。
+        SPlayerStyle.textCentered(isError ? SPlayerStyle.textSm(true) : textFont, title,
                 x, cursor + textLine * .5, width,
                 SPlayerStyle.a(rgb, groupOpacity * fade, host));
         cursor += textLine;
 
         if (hint != null) {
             cursor += hintGap;
-            SPlayerStyle.text(detailFont, hint, x, cursor + detailLine * .5, width,
+            SPlayerStyle.textCentered(detailFont, hint, x, cursor + detailLine * .5, width,
                     SPlayerStyle.a(rgb, groupOpacity * ERROR_DETAIL_OPACITY * fade, host));
             cursor += detailLine;
         }
@@ -487,8 +490,10 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         if (hasDetail) {
             cursor += ERROR_TITLE_GAP;
             final int detailColor = SPlayerStyle.a(ERROR_RGB, ERROR_ALPHA * ERROR_DETAIL_OPACITY * fade, host);
+            // 详情限制在 max-w-xs 里（折行时按这个宽度算），那一块整体居中，块里每一行也居中。
+            final double detailLeft = centerX - ERROR_DETAIL_MAX_WIDTH * .5;
             for (String line : detail) {
-                SPlayerStyle.text(detailFont, line, centerX - ERROR_DETAIL_MAX_WIDTH * .5,
+                SPlayerStyle.textCentered(detailFont, line, detailLeft,
                         cursor + detailLine * .5, ERROR_DETAIL_MAX_WIDTH, detailColor);
                 cursor += detailLine;
             }

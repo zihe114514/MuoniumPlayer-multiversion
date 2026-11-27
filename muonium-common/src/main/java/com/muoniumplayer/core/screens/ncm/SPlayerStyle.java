@@ -241,6 +241,21 @@ public final class SPlayerStyle {
         font.drawString(shown, x, centeredTextY(font, centerY), argb);
     }
 
+    /**
+     * 同 {@link #text}，但在 {@code [x, x + width]} 里<b>水平居中</b>（{@code text-align: center}）。
+     *
+     * <p>给「图标在上、文字在下」的整块居中状态用：转子、空状态、错误态。那种地方必须用这个，
+     * 不能拿左对齐的 {@link #text} 传区域的左边缘 —— 那样图标居中、文字却靠左。</p>
+     * 超宽时先截断再居中，和左对齐那一个用的是同一条截断规则与同一个垂直口径。
+     */
+    public static void textCentered(CFontRenderer font, String text, double x, double centerY, double width, int argb) {
+        if ((argb >>> 24) == 0 || text == null || text.isEmpty()) return;
+        String shown = width > 0 ? truncate(font, text, width) : text;
+        double textWidth = font.getStringWidthD(shown);
+        double left = width > 0 ? x + (width - textWidth) * .5 : x - textWidth * .5;
+        font.drawString(shown, left, centeredTextY(font, centerY), argb);
+    }
+
     /** 文字超宽时按宽度截断并加省略号（truncate）。 */
     public static String truncate(CFontRenderer font, String text, double maxWidth) {
         if (text == null) return "";

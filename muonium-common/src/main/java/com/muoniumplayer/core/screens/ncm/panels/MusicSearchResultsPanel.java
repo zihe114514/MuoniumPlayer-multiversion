@@ -46,6 +46,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private double cardWidth = MIN_CARD_WIDTH;
     private boolean loading;
     private boolean hasMore;
+    /** 往后翻那一页失败了：列表还在，页脚显示一行提示，滚到底会再试一次。 */
+    private boolean loadMoreFailed;
     private int total;
     private long requestTicket;
     private String status = "";
@@ -55,6 +57,12 @@ public final class MusicSearchResultsPanel extends NCMPanel {
      */
     private final PanelStateWidget state = new PanelStateWidget();
     private final PanelLoadingWidget footerSpinner = new PanelLoadingWidget(PanelStateWidget.LOADING_LABEL);
+    /**
+     * 歌曲分类下所有歌曲行共用的那张「搜索结果」歌单。行点击播放时读的是它的 {@code musics}，
+     * 所以往后翻页必须往<b>这一个</b>列表里追加 —— 那样已经建好的行不用重建，
+     * 「播放全部」也会包含后来加载的几页。
+     */
+    private PlayList songList;
 
     public MusicSearchResultsPanel(String keyword, MusicPlatform platform,
                                    UnifiedMusicSearchService.Category category) {
@@ -131,14 +139,22 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 if (ticket != this.requestTicket || NCMScreen.getInstance().getCurrentPanel() != this) return;
                 this.loading = false;
                 if (result == null) {
-                    // SPlayer 搜索页的错误态：标题「搜索失败」+ 异常信息 + 带图标的「重试」。
-                    // 没有异常信息时不编一句「请重试」占位 —— 标题和重试按钮已经把话说完了。
-                    this.status = "";
-                    this.state.searchError(error, () -> this.load(true));
-                    this.renderResults();
+                    // 首次加载失败：整页错误态 + 重试。
+                    // 往后翻失败：列表还在，只把页脚换成一行提示 —— 不能把已经加载出来的结果清掉。
+                    if (replace) {
+                        this.status = "";
+                        // SPlayer 搜索页的错误态：标题「搜索失败」+ 异常信息 + 带图标的「重试」。
+                        // 没有异常信息时不编一句「请重试」占位 —— 标题和重试按钮已经把话说完了。
+                        this.state.searchError(error, () -> this.load(true));
+                        this.renderResults();
+                    } else {
+                        this.loadMoreFailed = true;
+                        this.renderFooter();
+                    }
                     return;
                 }
                 if (replace) this.items.clear();
+                int added = result.items.size();
                 this.items.addAll(result.items);
                 this.total = Math.max(this.total, result.total);
                 this.hasMore = result.hasMore;
@@ -146,15 +162,66 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                     this.status = "";
                     // SPlayer 搜索页的无结果：search-x 图标 +「没有找到匹配内容」+「换个关键词或切换音源试试」。
                     this.state.searchEmpty();
-                } else {
-                    this.status = "共 " + this.total + " 项";
-                    this.state.clear();
+                    this.renderResults();
+                    return;
                 }
-                this.renderResults();
+                this.status = "共 " + this.total + " 项";
+                this.state.clear();
+                this.loadMoreFailed = false;
+                if (replace) {
+                    this.renderResults();
+                } else {
+                    // 追加：已有的行原样留着，只把新到的接到后面。整表重建会让滚动位置跳回顶部，
+                    // 自动加载时用户正在列表底部等着，那样会被弹回去。
+                    this.appendRows(added);
+                    this.renderFooter();
+                }
             });
         });
     }
 
+    /** 歌曲分类下所有行共用的歌单：已标记为「曲目已加载」，播放时不必再去查。 */
+    private void buildSongList() {
+        if (this.songList == null) {
+            PlayList list = new PlayList(0L, this.keyword, "", 0, 0L, null, "搜索结果", 0L);
+            list.setSearchMode(true);
+            list.setSearchResultList(true);
+            list.musics = new CopyOnWriteArrayList<>();
+            list.musicsQueried = true;
+            list.musicsLoaded = true;
+            this.songList = list;
+        }
+        // 每次从头建表都按当前音源重新记一遍，并从空的曲目表开始（追加走 appendRows，不经过这里）：
+        // 换了音源之后，行点击播放要按新的那个平台去取流。
+        this.songList.setPlatform(this.platform);
+        this.songList.musics.clear();
+    }
+
+    /**
+     * 把一条结果接到列表尾部（歌曲行或卡片）。
+     *
+     * <p>歌曲行的序号用的是<b>这首歌在 {@code songList.musics} 里的位置</b>，不是它在 {@code items}
+     * 里的下标 —— 两者只在「每条结果都有歌」时才相等。行点击播放是拿这个序号去 {@code musics}
+     * 里取歌的，所以必须用前一个：没有歌的结果（拿不到播放地址的那类）直接不建行，也不占号。</p>
+     */
+    private void addRow(UnifiedMusicSearchService.Item item) {
+        if (this.catalogLayout) {
+            CatalogCard card = new CatalogCard(item);
+            card.setCardWidth(this.cardWidth);
+            card.setEntranceAnimation(this.revealQueue);
+            this.catalogCards.add(card);
+            this.results.addChild(card);
+            return;
+        }
+        if (item.song == null) return;
+        this.songList.musics.add(item.song);
+        // CopyOnWriteArrayList 没有下标写入，add 之后的号就是 size - 1。
+        int songIndex = this.songList.musics.size() - 1;
+        this.results.addChild(new MusicWidget(item.song, this.songList, songIndex,
+                MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
+    }
+
+    /** 首次加载，或换了分类 / 音源之后：整表从头建。 */
     private void renderResults() {
         this.results.getChildren().clear();
         this.catalogCards.clear();
@@ -170,40 +237,55 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         }
         // 还没有任何结果可显示：整页状态（转子 / 失败 / 无结果）由 state 画在结果区正中，列表留空。
         if (this.items.isEmpty()) return;
-        if (this.category == UnifiedMusicSearchService.Category.SONG) {
-            PlayList searchPlaylist = new PlayList(0L, this.keyword, "", this.items.size(), 0L,
-                    null, "搜索结果", 0L);
-            searchPlaylist.setPlatform(this.platform);
-            searchPlaylist.setSearchMode(true);
-            searchPlaylist.setSearchResultList(true);
-            searchPlaylist.musics = new CopyOnWriteArrayList<>();
-            for (UnifiedMusicSearchService.Item item : this.items) {
-                if (item.song != null) searchPlaylist.musics.add(item.song);
-            }
-            searchPlaylist.musicsQueried = true;
-            searchPlaylist.musicsLoaded = true;
-            for (int index = 0; index < searchPlaylist.musics.size(); index++) {
-                // SPlayer SongList：pl-3 + w-8 序号列（居中）+ gap-3 + 封面。
-                this.results.addChild(new MusicWidget(searchPlaylist.musics.get(index), searchPlaylist, index,
-                        MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
-            }
-        } else {
-            this.revealQueue.restart();
-            for (UnifiedMusicSearchService.Item item : this.items) {
-                CatalogCard card = new CatalogCard(item);
-                card.setEntranceAnimation(this.revealQueue);
-                this.catalogCards.add(card);
-                this.results.addChild(card);
-            }
-        }
-        // 列表底部，对应 SPlayer SongList / CoverList 的 footer：
-        // 正在往后翻 → 行内小转子 +「加载中」；没有更多 →「没有更多了 ~」。
-        // 还有一页可翻时保留「加载更多」这一行：本仓的搜索是点按翻页，不是 SPlayer 的滚到底自动加载，
-        // 这里只对齐外观，不改翻页行为。
+        this.buildSongList();
+        this.revealQueue.restart();
+        for (UnifiedMusicSearchService.Item item : this.items) addRow(item);
+        this.renderFooter();
+    }
+
+    /**
+     * 往后翻回来一页：已有的行原样留着，只把新到的接到尾部。
+     *
+     * <p>不能整表重建 —— 那会把滚动位置弹回顶部，而自动加载时用户正停在列表底部等着。</p>
+     *
+     * @param added 这一页新到的条数
+     */
+    private void appendRows(int added) {
+        if (added <= 0) return;
+        // 末尾的页脚先摘掉，新行要接在真正的最后一行后面。
+        this.results.getChildren().removeIf(child -> child instanceof FooterRow);
+        this.revealQueue.restart();
+        int first = this.items.size() - added;
+        for (int index = first; index < this.items.size(); index++) addRow(this.items.get(index));
+    }
+
+    /**
+     * 列表底部，对应 SPlayer {@code SongList} / {@code CoverList} 的 footer：
+     * 正在往后翻 → 行内小转子 +「加载中」；往后翻失败 → 一行提示，滚到底会再试；
+     * 没有更多 →「没有更多了 ~」；还有下一页 → 什么都不画，滚到底自动加载下一页。
+     */
+    private void renderFooter() {
+        this.results.getChildren().removeIf(child -> child instanceof FooterRow);
         if (this.loading) this.results.addChild(new FooterRow(this.results, this.footerSpinner));
-        else if (this.hasMore) this.results.addChild(new MoreRow(this.results, () -> this.load(false)));
-        else this.results.addChild(new FooterRow(this.results, "没有更多了 ~"));
+        else if (this.loadMoreFailed) this.results.addChild(new FooterRow(this.results, "加载失败，滚到底部重试"));
+        else if (!this.hasMore) this.results.addChild(new FooterRow(this.results, "没有更多了 ~"));
         this.results.invalidateLayout();
+    }
+
+    /**
+     * 滚到底就自动加载下一页，对应 SPlayer 列表的 {@code @reach-bottom}。
+     * 每帧看一次：有下一页、此刻没有请求在途、而且已经到底了，就发下一页。
+     *
+     * <p>内容不满一屏时 {@code isScrolledToEnd()} 本来就为真，所以一页装不满会自己接着往下加载，
+     * 直到填满或者没有更多为止 —— 和 SPlayer 的表现一致。两个条件缺一个都不行：
+     * 只有 {@code hasMore} 会在加载中重复发请求，只有「到底」会在没有下一页时白跑一趟。</p>
+     */
+    private void maybeLoadMore() {
+        if (this.loading || !this.hasMore || this.items.isEmpty()) return;
+        if (!this.results.isScrolledToEnd()) return;
+        this.load(false);
+        // load 只推进了状态并发出请求；列表底部的页脚要在这里换成「加载中」。
+        this.renderFooter();
     }
 
     private void updateCatalogGeometry() {
@@ -218,8 +300,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             for (CatalogCard card : this.catalogCards) card.setCardWidth(this.cardWidth);
         }
         for (com.muoniumplayer.core.rendering.ui.AbstractWidget<?> child : this.results.getChildren()) {
-            if (child instanceof MoreRow) ((MoreRow) child).setRowWidth(viewport);
-            else if (child instanceof FooterRow) ((FooterRow) child).setRowWidth(viewport);
+            if (child instanceof FooterRow) ((FooterRow) child).setRowWidth(viewport);
         }
         if (changed) this.results.invalidateLayout();
     }
@@ -229,6 +310,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.results.isScrollActive());
         super.onRender(mouseX, mouseY);
+        // 放在 super 之后：ScrollPanel 在这一帧里刚更新过滚动位置，此刻判断「是否到底」才准。
+        this.maybeLoadMore();
     }
 
     private final class SearchTitle extends Panel {
@@ -588,42 +671,11 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         return lines.toArray(new String[0]);
     }
 
-    private static final class MoreRow extends Panel {
-        private final Runnable action;
-        private float hover;
-        private double rowWidth = 1.0;
-
-        MoreRow(ScrollPanel viewport, Runnable action) {
-            this.action = action;
-            this.setShouldOverrideMouseCursor(true);
-            this.setBeforeRenderCallback(() -> this.setRowWidth(viewport.getWidth()));
-            this.setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                this.action.run();
-                return true;
-            });
-        }
-
-        void setRowWidth(double width) {
-            double next = Math.max(1.0, width);
-            if (this.rowWidth == next && this.getWidth() == next) return;
-            this.rowWidth = next;
-            this.setBounds(this.rowWidth, SPlayerStyle.px(40));
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
-            SPlayerStyle.text(SPlayerStyle.textSm(false), "加载更多", this.getX(), this.getY() + this.getHeight() * .5,
-                    this.getWidth(), SPlayerStyle.a(SPlayerStyle.primary(), .65 + .3 * this.hover, this.getAlpha()));
-        }
-    }
-
     /**
      * 列表底部的一行，对应 SPlayer {@code SongList} / {@code CoverList} 的 footer。
      *
-     * <p>两种形态：正在往后翻时是行内小转子 +「加载中」；没有更多时是居中的一行
-     * 「没有更多了 ~」（{@code py-3 text-center text-sm text-on-surface-variant/40}）。</p>
+     * <p>三种形态：正在往后翻时是行内小转子 +「加载中」；往后翻失败、没有更多时是居中的一行字
+     * （{@code py-3 text-center text-sm text-on-surface-variant/40}）。</p>
      */
     private static final class FooterRow extends Panel {
         /** 非空时画行内转子；为空时只画 {@link #text}。 */
@@ -662,7 +714,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 this.spinner.paintInline(this.getX(), this.getY(), this.getWidth(), this.getHeight(), alpha);
                 return;
             }
-            SPlayerStyle.text(SPlayerStyle.textSm(false), this.text, this.getX(), this.getY() + this.getHeight() * .5,
+            SPlayerStyle.textCentered(SPlayerStyle.textSm(false), this.text, this.getX(), this.getY() + this.getHeight() * .5,
                     this.getWidth(), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
         }
     }
