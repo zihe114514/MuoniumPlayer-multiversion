@@ -37,8 +37,37 @@ class StatisticsArtistUiStaticTest {
         assertTrue(catalog.contains("platform == MusicPlatform.NETEASE"));
         assertTrue(catalog.contains("platform == MusicPlatform.QQ"));
         assertTrue(catalog.contains("platform == MusicPlatform.KUGOU"));
-        assertTrue(qq.contains("DoSearchForQQMusicLite") && qq.contains("search_type\", 1"));
+        // 艺人搜索走 QQ 的搜索 RPC，并且 search_type 传的是 1（歌手实体）。参数表里那一格
+        // 是 searchType 形参，真正的取值在 searchArtists 的调用实参上——两处都要在，
+        // 少了后一处就只是「有一个叫 search_type 的字段」，不构成艺人搜索的契约。
+        assertTrue(qq.contains("DoSearchForQQMusicLite") && qq.contains("\"search_type\", searchType"));
+        int searchArtists = qq.indexOf("public List<ArtistSearchItem> searchArtists(");
+        int nextMethod = qq.indexOf("public ", searchArtists + 1);
+        assertTrue(searchArtists >= 0 && nextMethod > searchArtists, "找不到 searchArtists 方法体");
+        String body = qq.substring(searchArtists, nextMethod);
+        String arguments = callArguments(body, "searchParam(");
+        assertTrue(arguments != null, "searchArtists 没有经过 searchParam 组请求参数");
+        assertTrue(arguments.trim().endsWith(", 1"),
+                "searchArtists 必须把 search_type=1 传给搜索 RPC，实际实参：" + arguments);
         assertTrue(read("ncm", "music", "NeteaseMusicService.java").contains("searchQQArtists"));
+    }
+
+    /**
+     * 取 {@code name(} 之后、与之配对的闭括号之前的实参文本。括号要配平着数：
+     * 实参里还有 {@code Math.max(1, page)} 这样的嵌套调用，按第一个 {@code "),"} 截会截在半路。
+     */
+    private static String callArguments(String source, String name) {
+        int open = source.indexOf(name);
+        if (open < 0) return null;
+        int depth = 1;
+        for (int index = open + name.length(); index < source.length(); index++) {
+            char character = source.charAt(index);
+            if (character == '(') depth++;
+            else if (character == ')' && --depth == 0) {
+                return source.substring(open + name.length(), index);
+            }
+        }
+        return null;
     }
 
     @Test

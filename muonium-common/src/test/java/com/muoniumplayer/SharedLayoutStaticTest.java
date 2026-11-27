@@ -195,6 +195,10 @@ class SharedLayoutStaticTest {
             // 搜索弹窗的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
             // 只验证历史标签流与热搜双列的版式，登记不代表游戏内交互已验收。
             "com/muoniumplayer/core/screens/ncm/MusicSearchOverlayRenderProbeTest.java",
+            // SPlayer 播放栏两个浮层（音量悬停浮层、播放列表弹层）的 raster 探针：
+            // 同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija，只出图供人眼核对几何，
+            // 不做像素断言。登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/panels/ControlsBarRenderProbeTest.java",
             "com/muoniumplayer/render/skija/RasterFrames.java"));
 
     // 仅铺设 Kotlin 源根，不迁移既有 Java 留守类；未来新增差异类需同步登记工具与本表。

@@ -37,7 +37,10 @@ import com.muoniumplayer.core.screens.ncm.TrackSelectionMotion;
 import com.muoniumplayer.core.screens.ncm.VolumeControl;
 import com.muoniumplayer.core.viper.ViperRuntime;
 import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.party.MpPartyClient;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.types.RRect;
 
 import java.util.List;
 
@@ -533,11 +536,12 @@ public class ControlsBar extends NCMPanel {
                 .primaryTint(true)
                 .disabled(() -> !hasPlayableTrack() || CloudMusic.isPersonalFmActive())
                 .iconSize(SPlayerStyle.px(20));
-        SPlayerButton playPause = SPlayerButton.icon(
-                        // 镜像态下出声的是外部播放器，player 恒为 null：图标一律问「现在有没有在响」，
-                        // 它同时覆盖内部暂停与外部暂停两种情况。
-                        () -> CloudMusic.isAudibleNow() ? SPlayerIcons.PAUSE : SPlayerIcons.PLAY,
-                        SPlayerButton.Variant.SECONDARY)
+        SPlayerButton playPause = SPlayerButton.icon(SPlayerIcons.PLAY, SPlayerButton.Variant.SECONDARY)
+                // 镜像态下出声的是外部播放器，player 恒为 null：图标一律问「现在有没有在响」，
+                // 它同时覆盖内部暂停与外部暂停两种情况。SIconSwap：播放/暂停两枚图标交叉交换。
+                .iconSwap(SPlayerIcons.PAUSE, CloudMusic::isAudibleNow)
+                // SPlayer 的 loading：切歌准备中原曲继续播放，播放键换成旋转的 SLoading 圆弧。
+                .loading(() -> presentation.preparing)
                 .disabled(() -> presentation.displayTrack == null && !presentation.preparing)
                 .iconSize(SPlayerStyle.px(22));
         SPlayerButton next = SPlayerButton.icon(SPlayerIcons.SKIP_FORWARD, SPlayerButton.Variant.GHOST)
@@ -664,10 +668,21 @@ public class ControlsBar extends NCMPanel {
                 : "音效工作台（ViPER · 图形 EQ · 场景声学）");
         this.addChild(viperToggle);
 
-        SPlayerButton volume = SPlayerButton.icon(() -> {
-            float level = CloudMusic.displayVolume();
-            return level <= .001f ? SPlayerIcons.VOLUME_X : level < .5f ? SPlayerIcons.VOLUME_1 : SPlayerIcons.VOLUME_2;
-        }, SPlayerButton.Variant.GHOST).iconSize(SPlayerStyle.px(20));
+        // 音量键：点击 = 静音/恢复，滚轮 = ±5%（SPlayer 把 @wheel 挂在按钮本体上）。
+        // 三档图标按滑块<b>位置</b>分（<1% 静音、<50% 一格、否则两格），与参考的 volumePercent 同口径。
+        SPlayerButton volume = new SPlayerButton(() -> {
+            float position = (float) VolumeControl.gainToPosition(CloudMusic.displayVolume());
+            return position <= .001f ? SPlayerIcons.VOLUME_X : position < .5f ? SPlayerIcons.VOLUME_1 : SPlayerIcons.VOLUME_2;
+        }, null, SPlayerButton.Variant.GHOST) {
+            @Override
+            public boolean onDWheel(double mouseX, double mouseY, int dWheel) {
+                // 按钮本体的滚轮直接步进：悬停在键上滚轮就该调音量，不要求浮层已经展开。
+                // 走字段而不是局部变量：volumePopover 要到按钮建好之后才造出来。
+                if (ControlsBar.this.volumePopover == null) return false;
+                return ControlsBar.this.volumePopover.control.stepVolume(dWheel);
+            }
+        };
+        volume.iconSize(SPlayerStyle.px(20));
         volume.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
             // SPlayer：点音量键是静音/恢复，滑条在悬停弹出的那块浮层里。
@@ -695,29 +710,29 @@ public class ControlsBar extends NCMPanel {
         });
         this.addChild(lyrics);
 
-        // 下一首播放列表：用 list-music（SPlayer 播放栏同位按钮）。抽屉开着时按 tertiary 的底色点亮。
+        // 播放列表：用 list-music（SPlayer 播放栏同位按钮）。弹层开着时按 tertiary 的底色点亮。
         SPlayerButton queueToggle = SPlayerButton.icon(SPlayerIcons.LIST_MUSIC, SPlayerButton.Variant.GHOST)
                 .active(() -> {
-                    PlayQueuePanel panel = NCMScreen.getInstance().getPlayQueuePanel();
+                    QueueSurface panel = NCMScreen.getInstance().queueSurface();
                     return panel != null && panel.isOpen();
                 })
                 .primaryTint(false)
                 .iconSize(SPlayerStyle.px(20));
         queueToggle.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton != 0) return false;
-            PlayQueuePanel queuePanel = NCMScreen.getInstance().getPlayQueuePanel();
+            QueueSurface queuePanel = NCMScreen.getInstance().queueSurface();
             if (queuePanel != null) queuePanel.toggle();
             return true;
         });
-        // 数量与抽屉里的列表读同一份（PlayQueueRoomBridge），说明里带上省得点开数。
+        // 数量与弹层里的列表读同一份（PlayQueueRoomBridge），说明里带上省得点开数。
         queueToggle.setTooltip(() -> {
             int queued = PlayQueueRoomBridge.displayQueuedCount();
-            return queued > 0 ? "下一首播放列表 · 待播 " + queued + " 首" : "下一首播放列表";
+            return queued > 0 ? "播放列表 · 待播 " + queued + " 首" : "播放列表";
         });
         this.addChild(queueToggle);
 
         // 待播数量贴在图标右上角：作为图标的子组件，继承它的透明度与显隐。
-        // 房间模式下数的是一起听歌单，与抽屉一致。
+        // 房间模式下数的是一起听歌单，与弹层一致。
         LabelWidget queueCount = new LabelWidget(() -> {
             int queued = PlayQueueRoomBridge.displayQueuedCount();
             return queued > 0 ? String.valueOf(Math.min(99, queued)) : "";
@@ -774,8 +789,8 @@ public class ControlsBar extends NCMPanel {
             viperToggle.setHidden(viperToggle.getRelativeX() < this.transportRight + SPlayerStyle.px(4));
             if (!qualityFits) this.toolbarLeft = viperToggle.isHidden() ? volume.getRelativeX() : viperToggle.getRelativeX();
 
-            // 把待播按钮的右边缘交给抽屉，抽屉据此右对齐 —— 点开之后视线不用再横穿半屏去找它。
-            PlayQueuePanel queuePanel = NCMScreen.getInstance().getPlayQueuePanel();
+            // 把待播按钮的右边缘交给弹层，弹层据此右对齐 —— 点开之后视线不用再横穿半屏去找它。
+            QueueSurface queuePanel = NCMScreen.getInstance().queueSurface();
             if (queuePanel != null) {
                 queuePanel.setAnchorRight(queueToggle.getX() + queueToggle.getWidth());
             }
@@ -1038,8 +1053,10 @@ public class ControlsBar extends NCMPanel {
     }
 
     /**
-     * 音量浮层：悬停音量键时在它正上方弹出一块 {@code bg-surface-bright rounded-lg} 的小板，
-     * 里面是与全屏页共用的 {@link VolumeControl}（拖动、右键压游戏音乐都在它里面）。
+     * 音量浮层（SPlayer {@code Toolbar.vue}）：悬停音量键时在它正上方弹出 {@code SPopover}，
+     * {@code bg-surface-bright rounded-xl}，里面是一列 {@code w-7}：{@code h-30} 的<b>竖向</b>
+     * {@code SSlider}（拇指 15、轨 5）加下方 {@code text-xs} 百分比。滚轮每次 ±5%。
+     * 里面是与全屏页共用的 {@link VolumeControl}（拖动、滚轮步进、右键压游戏音乐都在它里面）。
      * 鼠标留在键或板上、或正在拖动时保持展开。
      */
     private final class VolumePopover extends AbstractWidget<VolumePopover> {
@@ -1047,10 +1064,20 @@ public class ControlsBar extends NCMPanel {
         private final VolumeControl control = new VolumeControl();
         private float reveal;
         private boolean engaged;
+        /** 最近一次指针还留在键或板上的时刻；离开后等一小段再收，给「挪到滑杆」留路。 */
+        private long lastHoverNanos;
+        private static final long CLOSE_DELAY_NANOS = 100_000_000L;
+        /** 浮层自己的尺寸（CSS 像素口径，见 SPlayerStyle.UNIT）。 */
+        private static final double SLIDER_HEIGHT = SPlayerStyle.px(120);
+        private static final double PANEL_WIDTH = SPlayerStyle.px(28) + SPlayerStyle.px(24);
+        private static final double PANEL_HEIGHT = SPlayerStyle.px(12) + SLIDER_HEIGHT
+                + SPlayerStyle.px(8) + SPlayerStyle.px(16) + SPlayerStyle.px(8);
+        private static final double GAP = SPlayerStyle.px(6);
 
         /** 浮层展开时它的矩形归它：点在上面不能落到底下的歌曲行。 */
         boolean covers(double mouseX, double mouseY) {
-            return this.reveal > .3f && this.isHovered(mouseX, mouseY, getX(), getY(), getWidth(), getHeight());
+            return this.reveal > .3f && this.isHovered(mouseX, mouseY, getX(), getY(), getWidth(),
+                    getHeight() + GAP + SPlayerStyle.px(4));
         }
 
         private VolumePopover(SPlayerButton anchor) {
@@ -1058,19 +1085,36 @@ public class ControlsBar extends NCMPanel {
             this.setClickable(false);
         }
 
+        /**
+         * 滚轮停在浮层上时由滑杆步进（±5%）。返回 true 表示消费掉，
+         * 不让这一下继续滚到底下的歌单。浮层没展开时不接。
+         */
+        @Override
+        public boolean onDWheel(double mouseX, double mouseY, int dWheel) {
+            return this.reveal > .5f && this.control.onWheel(mouseX, mouseY, dWheel);
+        }
+
         @Override
         public void onRender(double mouseX, double mouseY) {
-            double width = SPlayerStyle.px(200);
-            double height = SPlayerStyle.px(40);
+            double width = PANEL_WIDTH;
+            double height = PANEL_HEIGHT;
             double localX = this.anchor.getRelativeX() + this.anchor.getWidth() * .5 - width * .5;
             localX = Math.max(SPlayerStyle.px(8), Math.min(ControlsBar.this.getWidth() - width - SPlayerStyle.px(8), localX));
-            double localY = -height - SPlayerStyle.px(8);
+            // SPopover 的 sideOffset 是从<b>触发器自己的顶边</b>量起的，不是从播放栏顶边：
+            // 音量键 40px 高、垂直居中在 80px 的播放栏里，键顶在 -20；从栏顶量会把浮层底边
+            // 压到键的下半截上。浮层因此整体向上，正好悬在键的正上方。
+            double localY = this.anchor.getRelativeY() - GAP - height;
             this.setBounds(localX, localY, width, height);
             boolean overAnchor = this.anchor.isHovering();
             boolean overPanel = this.reveal > .5f && this.isHovered(mouseX, mouseY, getX(), getY() - SPlayerStyle.px(4),
                     getWidth(), getHeight() + SPlayerStyle.px(12));
             boolean modal = NCMScreen.getInstance().isModalOverlayActive();
-            boolean open = !modal && (overAnchor || overPanel || this.engaged);
+            // 悬停展开、离开 100ms 后收起（SPopover 默认 closeDelay=100）：留一点空隙给「从键挪到滑杆」的路上。
+            long now = System.nanoTime();
+            boolean hovering = overAnchor || overPanel;
+            if (hovering) this.lastHoverNanos = now;
+            boolean open = !modal && (hovering || this.engaged
+                    || now - this.lastHoverNanos < CLOSE_DELAY_NANOS);
             this.reveal = SPlayerStyle.approach(this.reveal, open ? 1f : 0f);
             if (this.reveal <= .01f) {
                 this.engaged = false;
@@ -1078,19 +1122,34 @@ public class ControlsBar extends NCMPanel {
             }
             float alpha = this.getAlpha() * this.reveal;
             double y = getY() + SPlayerStyle.px(6) * (1f - this.reveal);
-            SPlayerStyle.fill(getX(), y, width, height, SPlayerStyle.RADIUS_LG, SPlayerStyle.a(SPlayerStyle.bright(), 1.0, alpha));
-            SPlayerStyle.stroke(getX(), y, width, height, SPlayerStyle.RADIUS_LG, SPlayerStyle.px(1),
+            // shadow-lg：压在底板之前。浮层的底板是在本 onRender 里直画的（不是子组件），
+            // 所以阴影也只能在这里直画——做成子组件会排到底板之后，把整块板压成灰的。
+            // getX()/getY() 已是屏幕绝对坐标，与底板同一个矩形。
+            Canvas canvas = SkijaGfx.canvas();
+            if (canvas != null) {
+                // SkijaGfx 的 Paint 是全局复用的单例（见 fillPaint），调用方不要 close。
+                canvas.drawRRect(RRect.makeXYWH((float) getX(), (float) (y + SPlayerStyle.px(3)),
+                                (float) width, (float) height, (float) SPlayerStyle.RADIUS_XL),
+                        SkijaGfx.fillBlurred(SPlayerStyle.a(0x000000, .22, alpha),
+                                (float) SPlayerStyle.px(8)));
+            }
+            SPlayerStyle.fill(getX(), y, width, height, SPlayerStyle.RADIUS_XL, SPlayerStyle.a(SPlayerStyle.bright(), 1.0, alpha));
+            SPlayerStyle.stroke(getX(), y, width, height, SPlayerStyle.RADIUS_XL, SPlayerStyle.px(1),
                     SPlayerStyle.a(SPlayerStyle.onSurface(), .08, alpha));
-            CFontRenderer font = SPlayerStyle.textXs(false);
-            String percent = Math.round(CloudMusic.displayVolume() * 100) + "%";
-            double percentWidth = font.getStringWidthD("100%");
-            double sliderX = getX() + SPlayerStyle.px(10);
-            double sliderWidth = width - SPlayerStyle.px(20) - percentWidth - SPlayerStyle.px(8);
-            this.engaged = this.control.render(mouseX, mouseY, sliderX, y + height * .5, sliderWidth, alpha)
+            // 竖向 SSlider：轨道居中于这块板，值从下往上长。
+            double trackCenterX = getX() + width * .5;
+            double trackTop = y + SPlayerStyle.px(12);
+            this.engaged = this.control.renderVertical(mouseX, mouseY, trackCenterX, trackTop, SLIDER_HEIGHT, alpha)
                     && Mouse.isButtonDown(0);
-            SPlayerStyle.text(font, percent, getX() + width - SPlayerStyle.px(10) - percentWidth, y + height * .5, 0,
+            // 百分比：text-xs tabular-nums，位置固定按「100%」的宽度居中，数字变化时不左右跳。
+            CFontRenderer font = SPlayerStyle.textXs(false);
+            String percent = Math.round(VolumeControl.gainToPosition(CloudMusic.displayVolume()) * 100.0) + "%";
+            double percentWidth = font.getStringWidthD("100%");
+            SPlayerStyle.text(font, percent, getX() + (width - percentWidth) * .5,
+                    trackTop + SLIDER_HEIGHT + SPlayerStyle.px(8) + SPlayerStyle.px(8), percentWidth + .5,
                     SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
         }
+
     }
 
     /**
