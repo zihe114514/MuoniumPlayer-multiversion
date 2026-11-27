@@ -11,6 +11,7 @@ import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.testsupport.ProjectPaths;
@@ -501,6 +502,129 @@ class MusicSearchOverlayRenderProbeTest {
             canvas.clear(0xFF17171A);
             overlay.renderWidget(-1e6, -1e6, 0);
             sleep();
+        }
+    }
+
+    /**
+     * 内容溢出、滚动条出现时，它不能压到右上角的清空按钮，也不能压到右列的热度值。
+     *
+     * <p>不看控件矩形：滚动条是滚动区在裁剪之后自己画的，不在控件树里。这里直接在画出来的
+     * 像素里找它——一根在正文首尾多处都有墨迹的竖线——再和清空按钮、右列热度值的墨迹比位置。</p>
+     */
+    @Test
+    void scrollbarSitsInItsOwnGutterAndClearsContent() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+
+        String[] longHistory = new String[14];
+        for (int index = 0; index < longHistory.length; index++) {
+            longHistory[index] = index % 3 == 0 ? "time machine (feat. aren park)" : "关键词" + index;
+        }
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(longHistory));
+        set(overlay, "hotWords", hotWords());
+        rebuild(overlay);
+        overlay.setBounds(0, 0, WIDTH, HEIGHT);
+        overlay.setAlpha(1f);
+
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> settle(overlay, canvas)), "renderTo rejected the canvas");
+            ScrollPanel entries = (ScrollPanel) get(overlay, "entries");
+            AbstractWidget<?> clear = (AbstractWidget<?>) get(overlay, "clearHistory");
+            assertTrue(entries.getHeight() > 1, "滚动区应有高度");
+
+            // 滚一下让指示条出现，再多跑几帧等它淡入到位。
+            final boolean[] scrolled = {false};
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                if (!scrolled[0]) {
+                    entries.forwardWheel(-120);
+                    scrolled[0] = true;
+                }
+                for (int frame = 0; frame < 25; frame++) {
+                    canvas.clear(0xFF17171A);
+                    overlay.renderWidget(-1e6, -1e6, 0);
+                    sleep(4L);
+                }
+            }), "renderTo rejected the canvas");
+            byte[] pixels = readPixels(surface);
+
+            double dialogX = (Double) get(overlay, "dialogX");
+            double dialogWidth = (Double) get(overlay, "dialogWidth");
+            double dialogRight = overlay.getX() + dialogX + dialogWidth;
+            int background = luminance(pixels, (int) dialogRight - 2, (int) (entries.getY() + 6));
+            int inkThreshold = 12;
+
+            // 只在「内容右缘到弹窗右缘」这条带子里找滚动条：内容已经让出了整个槽。
+            int contentRight = (int) Math.floor(entries.getX() + entries.getWidth());
+            int bandLeft = contentRight;
+            int bandRight = (int) Math.ceil(dialogRight) - 1;
+            int bodyTop = (int) Math.floor(entries.getY() + 2);
+            int bodyBottom = (int) Math.ceil(entries.getY() + entries.getHeight() - 2);
+            assertTrue(bandRight - bandLeft >= 6,
+                    "内容右缘到弹窗右缘应留出一条带子，实测 " + (bandRight - bandLeft) + "px");
+
+            int barLeft = -1, barRight = -1;
+            for (int x = bandLeft; x <= bandRight && x < WIDTH; x++) {
+                // 滚动条是一根竖线：在正文的多个高度上都有墨迹。文字不会贯穿整段正文。
+                int hits = 0;
+                for (int probe = 0; probe < 12; probe++) {
+                    int y = bodyTop + (bodyBottom - bodyTop) * probe / 12;
+                    if (Math.abs(luminance(pixels, x, y) - background) > inkThreshold) hits++;
+                }
+                if (hits >= 10) {
+                    if (barLeft < 0) barLeft = x;
+                    barRight = x;
+                }
+            }
+            assertTrue(barLeft >= 0, "没找到滚动指示条：带子 x[" + bandLeft + ".." + bandRight + "]，内容溢出 "
+                    + (entries.getHeight()) + " 高");
+
+            // 清空按钮的墨迹列：只扫它所在那一小段高度。
+            int clearTop = (int) Math.floor(clear.getY());
+            int clearBottom = (int) Math.ceil(clear.getY() + clear.getHeight());
+            int clearLeft = -1, clearRight = -1;
+            for (int x = (int) Math.floor(clear.getX()); x <= (int) Math.ceil(clear.getX() + clear.getWidth()) && x < WIDTH; x++) {
+                if (columnHasInk(pixels, x, clearTop, clearBottom, background, inkThreshold)) {
+                    if (clearLeft < 0) clearLeft = x;
+                    clearRight = x;
+                }
+            }
+            assertTrue(clearLeft >= 0, "没找到清空按钮的墨迹");
+            assertTrue(clearRight < barLeft,
+                    "滚动条压到了清空按钮：按钮墨迹右缘 " + clearRight + "，滚动条左缘 " + barLeft);
+
+            // 右列热度值的墨迹：在槽左侧的内容区最右 60px 里，逐行取最靠右的墨迹。
+            int heatRight = -1;
+            for (AbstractWidget<?> section : sections(overlay)) {
+                if (section.getChildren().size() != 2) continue;
+                AbstractWidget<?> right = section.getChildren().get(1);
+                if (right.isHidden()) continue;
+                int y0 = (int) Math.floor(right.getY() + 14);
+                int y1 = (int) Math.ceil(right.getY() + right.getHeight() - 14);
+                for (int x = contentRight - 1; x >= contentRight - 60 && x >= 0; x--) {
+                    if (columnHasInk(pixels, x, y0, y1, background, inkThreshold)) {
+                        heatRight = Math.max(heatRight, x);
+                        break;
+                    }
+                }
+            }
+            assertTrue(heatRight >= 0, "没找到右列热度值的墨迹");
+            assertTrue(heatRight < barLeft,
+                    "滚动条压到了热度值：热度值右缘 " + heatRight + "，滚动条左缘 " + barLeft);
+
+            // 滚动条应居中落在「内容右缘 ↔ 弹窗右缘」的带子里，而不是贴着某一边。
+            double barCenter = (barLeft + barRight) * .5;
+            double toContent = barCenter - contentRight;
+            double toDialog = dialogRight - barCenter;
+            double unit = SPlayerStyle.UNIT;
+            assertTrue(Math.abs(toContent - toDialog) <= 2.5 * unit,
+                    "滚动条应居中落在内边距带里：距内容右缘 " + toContent + "，距弹窗右缘 " + toDialog);
+            write(surface, output.resolve("search-scrollbar.png"));
         }
     }
 

@@ -108,6 +108,11 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private float indicatorAlpha;
     /** 是否把指示条画回视口内侧（浮层用；默认画在外侧页面留白里）。 */
     private boolean indicatorInsideViewport;
+    /**
+     * 画在内侧时，指示条中心距视口右缘的距离。默认 {@link #INDICATOR_INSET_INSIDE}；
+     * 调用 {@link #setIndicatorInsideInset} 可按浮层自己的内边距单独定；负值表示画到视口右外侧。
+     */
+    private double indicatorInsideInset = INDICATOR_INSET_INSIDE;
     /** 本帧滑块在屏幕上的位置/长度；由 onRender 算好，afterRenderChildren 里画。 */
     private double indicatorThumbTop;
     private double indicatorThumbLength;
@@ -204,6 +209,20 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      */
     public ScrollPanel setIndicatorInsideViewport() {
         this.indicatorInsideViewport = true;
+        return this;
+    }
+
+    /**
+     * 指示条画在内侧时，让它的中心距视口右缘{@code inset}，而不是固定内缩 4。
+     *
+     * <p>{@code inset} 为正是向内缩；为负则把指示条放到视口<b>右外侧</b>的留白里，
+     * 给内容区已经让出一条滚动条槽的浮层用——那时指示条应当居中落在槽里，
+     * 既不压内容也不贴边框。传 0 或非有限值回到默认的 4。</p>
+     *
+     * <p>只影响指示条位置，不占布局宽度。</p>
+     */
+    public ScrollPanel setIndicatorInsideInset(double inset) {
+        this.indicatorInsideInset = inset != 0.0 && Double.isFinite(inset) ? inset : INDICATOR_INSET_INSIDE;
         return this;
     }
 
@@ -1039,7 +1058,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         final int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
         final double centerX = this.getX() + this.getWidth()
                 + (this.indicatorInsideViewport
-                ? -INDICATOR_INSET_INSIDE
+                ? -this.indicatorInsideInset
                 : indicatorOutsideOffset(this.getParentWidth(), this.getRelativeX(), this.getWidth()));
         final double x = centerX - INDICATOR_WIDTH * .5;
         this.roundedRect(x, this.indicatorThumbTop, INDICATOR_WIDTH, this.indicatorThumbLength,

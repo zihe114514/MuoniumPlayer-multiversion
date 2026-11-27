@@ -75,6 +75,12 @@ public final class MusicSearchOverlay extends NCMPanel {
     private static final double HOT_RANK_GAP = SPlayerStyle.px(10);
     /** SPlayer 清空按钮 {@code size="tiny" circle} 的 {@code w-6}。 */
     private static final double CLEAR_BUTTON_SIZE = SPlayerStyle.px(24);
+    /**
+     * 正文右侧给滚动指示条留的槽。弹窗的内边距只有 16px，指示条若直接画在滚动区右缘，
+     * 会落在这条带子里，和右列的热度值、右上角的清空按钮抢位置。让滚动区比内容区窄一个槽，
+     * 指示条画在槽的正中：内容右缘与输入框右缘之间隔着整个槽，指示条两边各留一半。
+     */
+    private static final double SCROLL_GUTTER = SPlayerStyle.px(8);
     /** 正文底部留白：SPlayer 的 {@code pb-4}。 */
     private static final double BODY_BOTTOM = SPlayerStyle.px(16);
     /** 搜索建议行高：{@code py-1.5} 的一行 {@code text-sm}。 */
@@ -167,6 +173,8 @@ public final class MusicSearchOverlay extends NCMPanel {
         this.entries.setAlignment(ScrollPanel.Alignment.VERTICAL);
         this.entries.setSpacing(0);
         this.entries.setIndicatorInsideViewport();
+        // 滚动区右侧让出一个槽，指示条居中落在槽里（负值 = 画到视口右外侧的留白）。
+        this.entries.setIndicatorInsideInset(-SCROLL_GUTTER * .5);
         this.addChild(this.entries);
 
         this.clearHistory.setShouldOverrideMouseCursor(true);
@@ -427,16 +435,17 @@ public final class MusicSearchOverlay extends NCMPanel {
                     SPlayerStyle.a(palette.muted(), .40, dialogAlpha));
         }
 
-        // 正文：px-4 pb-4 的滚动区。
+        // 正文：px-4 pb-4 的滚动区，右侧再让出一个滚动条槽，指示条不压内容。
         double bodyTop = fieldY + FIELD_HEIGHT + SPlayerStyle.px(12);
-        this.entries.setBounds(this.dialogX + INSET, bodyTop, fieldWidth,
+        double contentWidth = this.bodyWidth();
+        this.entries.setBounds(this.dialogX + INSET, bodyTop, contentWidth,
                 Math.max(1.0, this.dialogHeight - (bodyTop - this.dialogY) - BODY_BOTTOM));
         this.entries.setAlpha(dialogAlpha);
 
-        // 清空按钮与「搜索历史」标题同一行、靠右；没有历史或正在输入时隐藏。
+        // 清空按钮与「搜索历史」标题同一行，右缘对齐内容区（在滚动条槽的左侧），不与指示条相叠。
         boolean showClear = this.query.isEmpty() && !this.history.isEmpty();
         this.clearHistory.setHidden(!showClear);
-        this.clearHistory.setBounds(this.dialogX + this.dialogWidth - INSET - CLEAR_BUTTON_SIZE,
+        this.clearHistory.setBounds(this.dialogX + INSET + contentWidth - CLEAR_BUTTON_SIZE,
                 bodyTop + (HEADER_HEIGHT - CLEAR_BUTTON_SIZE) * .5, CLEAR_BUTTON_SIZE, CLEAR_BUTTON_SIZE);
         this.clearHistory.setAlpha(dialogAlpha);
     }
@@ -462,7 +471,10 @@ public final class MusicSearchOverlay extends NCMPanel {
     }
 
     private double bodyWidth() {
-        return Math.max(1.0, Math.min(DIALOG_WIDTH, this.getWidth() - DIALOG_MARGIN * 2) - INSET * 2);
+        // 与 onRender 里滚动区的宽度是同一个量：扣掉两侧内边距，再扣掉右侧的滚动条槽。
+        // 测高靠它数历史标签的行数，和实际排版必须用同一把尺子。
+        return Math.max(1.0, Math.min(DIALOG_WIDTH, this.getWidth() - DIALOG_MARGIN * 2)
+                - INSET * 2 - SCROLL_GUTTER);
     }
 
     /** 一枚历史标签的宽度：文案（超宽截断）+ 左内边距 + 关闭按钮位。 */
