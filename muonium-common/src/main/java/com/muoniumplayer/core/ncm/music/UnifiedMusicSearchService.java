@@ -168,6 +168,57 @@ public final class UnifiedMusicSearchService {
         return searchPlaylists(platform, query, start, page, pageSize);
     }
 
+    /** 一条热搜词。{@code score} 是上游给的热度值；上游不提供时为 0，界面不应显示。 */
+    public static final class HotWord {
+        public final String word;
+        public final long score;
+
+        public HotWord(String word, long score) {
+            this.word = word == null ? "" : word;
+            this.score = Math.max(0L, score);
+        }
+    }
+
+    /** 带热度值的热搜词；顺序、平台分支与 {@link #hotSearch} 一致，score 仅在平台确实提供时填入。 */
+    public static List<HotWord> hotWords(MusicPlatform platform, int limit) {
+        List<HotWord> result = new ArrayList<>();
+        if (platform != MusicPlatform.NETEASE) {
+            for (String word : hotSearch(platform, limit)) result.add(new HotWord(word, 0L));
+            return result;
+        }
+        int max = Math.max(1, Math.min(30, limit));
+        try {
+            JsonObject root = CloudMusicApi.searchHotDetail().toJsonObject();
+            JsonArray data = array(root, "data");
+            if (data == null) return result;
+            for (JsonElement element : data) {
+                if (result.size() >= max) break;
+                if (element == null || !element.isJsonObject()) continue;
+                JsonObject item = element.getAsJsonObject();
+                String word = firstText(item, "searchWord", "first", "keyword");
+                if (word.isEmpty()) continue;
+                boolean duplicate = false;
+                for (HotWord existing : result) {
+                    if (existing.word.equals(word)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) continue;
+                long score = 0L;
+                try {
+                    if (item.has("score") && !item.get("score").isJsonNull()) score = item.get("score").getAsLong();
+                } catch (Throwable ignored) {
+                    // score 不是数值时按「上游未提供」处理，不显示热度。
+                }
+                result.add(new HotWord(word, score));
+            }
+        } catch (Throwable failure) {
+            System.err.println("[Music/Search] NetEase hot search failed: " + failure.getMessage());
+        }
+        return result;
+    }
+
     public static List<String> hotSearch(MusicPlatform platform, int limit) {
         int max = Math.max(1, Math.min(30, limit));
         if (platform == MusicPlatform.QQ) {

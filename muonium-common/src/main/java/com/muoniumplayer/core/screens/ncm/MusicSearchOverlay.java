@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
@@ -8,54 +9,116 @@ import com.muoniumplayer.core.ncm.music.NeteaseSearchSuggestService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
+import com.muoniumplayer.render.skija.SkijaGfx;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
-/** SPlayer-style search modal with persisted history, provider hot words and suggestions. */
+/**
+ * SPlayer 风格的搜索弹窗：输入框、搜索历史、热搜榜、搜索建议，以及底部的按键提示。
+ *
+ * <p>外壳、输入框、历史标签与底栏按 SPlayer Next 的 {@code NavSearch.vue} 还原；热搜双列按
+ * SPlayer 搜索弹窗的截图还原。历史与热搜是两块各自独立的栏目：各有标题、各自排版，
+ * 历史不再和热搜挤在同一张两列表格里。</p>
+ */
 public final class MusicSearchOverlay extends NCMPanel {
-    private static final double DIALOG_MAX_WIDTH = SPlayerStyle.px(560);
-    private static final double DIALOG_MAX_HEIGHT = SPlayerStyle.px(620);
+    /** SPlayer 的 {@code width="560px"}。 */
+    private static final double DIALOG_WIDTH = SPlayerStyle.px(560);
+    /** SPlayer 的 {@code rounded-xl}。 */
+    private static final double DIALOG_RADIUS = SPlayerStyle.px(12);
+    /** SPlayer 的 {@code top="12vh"}。 */
+    private static final double DIALOG_TOP_RATIO = .12;
+    /** SPlayer 正文的 {@code max-h-[65vh]}。 */
+    private static final double BODY_MAX_RATIO = .65;
+    /** 弹窗四周至少留出的空隙。 */
+    private static final double DIALOG_MARGIN = SPlayerStyle.px(16);
+    /** SPlayer 的 {@code px-4}。 */
+    private static final double INSET = SPlayerStyle.px(16);
+    /** SPlayer 的 {@code gap-4}：栏目之间、栏目内标题与内容的间距。 */
+    private static final double GAP = SPlayerStyle.px(16);
+    /** SPlayer 的 {@code gap-1.5}：历史标签之间。 */
+    private static final double TAG_GAP = SPlayerStyle.px(6);
+    /** SPlayer 输入框 {@code size="large"} 的 {@code h-10}。 */
+    private static final double FIELD_HEIGHT = SPlayerStyle.px(40);
+    /** SPlayer 标签 {@code size="medium"} 的 {@code h-6}。 */
+    private static final double TAG_HEIGHT = SPlayerStyle.px(24);
+    /** SPlayer 标签的 {@code max-w-50}，文案区上限。 */
+    private static final double TAG_TEXT_MAX = SPlayerStyle.px(200);
+    /** 栏目标题行高。 */
+    private static final double HEADER_HEIGHT = SPlayerStyle.px(20);
+    /**
+     * 栏目之间的间距（SPlayer 的 {@code gap-4}）。滚动区只支持统一 spacing，
+     * 所以间距由每个子项自带的上外边距表达，测高与排版才用的是同一组数。
+     */
+    private static final double SECTION_TOP = SPlayerStyle.px(16);
+    /** 栏目标题到栏内内容的间距（SPlayer 的 {@code gap-2}）。 */
+    private static final double CONTENT_TOP = SPlayerStyle.px(12);
+    /** 热搜行高：SPlayer 的 {@code min-h-11}。 */
+    private static final double HOT_ROW_HEIGHT = SPlayerStyle.px(44);
+    /** 热搜两列之间的间距：SPlayer 的 {@code gap-x-2}。 */
+    private static final double HOT_COLUMN_GAP = SPlayerStyle.px(8);
+    /** 热搜格左右内边距。 */
+    private static final double HOT_CELL_PAD = SPlayerStyle.px(8);
+    /** 热搜名次列宽：SPlayer 的 {@code w-5}，名次在列内居中。 */
+    private static final double HOT_RANK_WIDTH = SPlayerStyle.px(20);
+    /** 名次列与关键词之间的间距：SPlayer 的 {@code gap-2.5}。 */
+    private static final double HOT_RANK_GAP = SPlayerStyle.px(10);
+    /** SPlayer 清空按钮 {@code size="tiny" circle} 的 {@code w-6}。 */
+    private static final double CLEAR_BUTTON_SIZE = SPlayerStyle.px(24);
+    /** 正文底部留白：SPlayer 的 {@code pb-4}。 */
+    private static final double BODY_BOTTOM = SPlayerStyle.px(16);
+    /** 搜索建议行高：{@code py-1.5} 的一行 {@code text-sm}。 */
+    private static final double TERM_ROW_HEIGHT = SPlayerStyle.px(32);
+    private static final int HOT_LIMIT = 20;
+    private static final String PLACEHOLDER = "搜索歌曲、歌手或专辑";
+    /** 弹窗从 {@code scale(0.96)} 展开：SPlayer 的 {@code dialog-in-top}。 */
+    private static final double DIALOG_START_SCALE = .96;
+    /** 正文高度过渡：SPlayer 的 {@code transition-[height] duration-300 ease-out}。 */
+    private static final double BODY_HEIGHT_MS = 300;
+
     private final MusicPlatform platform;
     private final TextFieldWidget searchField = new TextFieldWidget(FontManager.pf16);
     private final ScrollPanel entries = new ScrollPanel();
-    private final Panel searchHint = new Panel() {
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            if (!searchField.isFocused() || !searchField.getText().isEmpty()) return;
-            SPlayerStyle.text(SPlayerStyle.textSm(false), "搜索歌曲、歌手或专辑", this.getX(),
-                    this.getY() + this.getHeight() * .5, this.getWidth(),
-                    SPlayerStyle.a(NcmExpressivePalette.live().muted(), .55, this.getAlpha()));
-        }
-    };
-    private final Panel clearHistory = new Panel() {
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            SPlayerStyle.text(SPlayerStyle.textXs(false), "清空", this.getX(),
-                    this.getY() + this.getHeight() * .5, this.getWidth(),
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .68, this.getAlpha()));
-        }
-    };
+    private final Panel clearHistory = new ClearHistoryButton();
     private List<String> history = Collections.emptyList();
-    private List<String> hotWords = Collections.emptyList();
+    private List<UnifiedMusicSearchService.HotWord> hotWords = Collections.emptyList();
     private List<NeteaseSearchSuggestService.Suggestion> visibleSuggestions = Collections.emptyList();
+    /** 可被方向键选中的条目，顺序与界面从上到下一致；默认视图里搜索历史排最前。 */
+    private final List<Entry> keyboardEntries = new ArrayList<>();
+    /** 标签文案宽度缓存。键是关键词；字号或窗口比例变化时随 {@link #rebuildEntries} 整体清空。 */
+    private final Map<String, Double> tagWidthCache = new HashMap<>();
     private String query = "";
     private String prefetchedQuery = "";
     private long queryChangedAt;
     private boolean closing;
-    private boolean historyExpanded;
+    private int activeIndex = -1;
     private NCMPanel pendingPanel;
-    private double presentation;
+    /**
+     * 弹窗的进场进度。曲线按方向切换：进场是 SPlayer 的 {@code dialog-in-top}
+     * （200ms，{@code cubic-bezier(0.16, 1, 0.3, 1)}），退场是 {@code dialog-out-top}（150ms，ease-in）。
+     */
+    private SPlayerSettingsMotion.Tween dialog = new SPlayerSettingsMotion.Tween(
+            0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EXPO);
+    /** 遮罩与弹窗分开计时：SPlayer 的 {@code overlay-in} 是 200ms ease-out 的纯淡入。 */
+    private SPlayerSettingsMotion.Tween scrim = new SPlayerSettingsMotion.Tween(
+            0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EASE_OUT);
+    /** 正文高度随内容变化时的过渡，对应 SPlayer 的 {@code transition-[height] duration-300}。 */
+    private final SPlayerSettingsMotion.Tween bodyHeight = new SPlayerSettingsMotion.Tween(
+            0, BODY_HEIGHT_MS, SPlayerSettingsMotion.EASE_OUT);
     private double externalAlpha = 1.0;
     private double dialogX, dialogY, dialogWidth, dialogHeight;
-    private double fieldX, fieldY, fieldWidth, fieldHeight;
-    private final SheetClock clock = new SheetClock();
+    /** 弹窗当前的缩放，由 {@link #onRender} 每帧写、变换回调读。 */
+    private double dialogScale = DIALOG_START_SCALE;
 
     public MusicSearchOverlay() {
         MusicPlatform selected = NeteaseMusicService.getCurrentPlatform();
@@ -64,6 +127,7 @@ public final class MusicSearchOverlay extends NCMPanel {
 
     @Override
     public MusicSearchOverlay setAlpha(float alpha) {
+        // 整体透明度自己保管：正文只由滚动区传一次，子项不能再叠一次。
         this.externalAlpha = Math.max(0.0, Math.min(1.0, alpha));
         super.setAlpha(1.0f);
         return this;
@@ -72,41 +136,44 @@ public final class MusicSearchOverlay extends NCMPanel {
     @Override
     public void onInit() {
         this.getChildren().clear();
+        // dialog-in-top：弹窗连同它的子控件一起从 scale(0.96) 展开。
+        // 变换回调跑在本层与所有子控件之外侧，所以输入框、滚动区、清空按钮都在同一次缩放里。
+        this.setTransformations(() -> {
+            if (this.dialogScale >= .9995 || this.dialogWidth <= 0.0 || this.dialogHeight <= 0.0) return;
+            double cx = this.getX() + this.dialogX + this.dialogWidth * .5;
+            double cy = this.getY() + this.dialogY + this.dialogHeight * .5;
+            SkijaGfx.translate(cx, cy);
+            SkijaGfx.scale(this.dialogScale, this.dialogScale);
+            SkijaGfx.translate(-cx, -cy);
+        });
         this.addChild(this.searchField);
-        this.addChild(this.searchHint);
-        this.searchHint.setClickable(false);
         this.searchField.setPlaceholder("");
         this.searchField.drawUnderline(false);
-        this.searchField.setColor(SPlayerStyle.onSurface());
-        this.searchField.setDisabledTextColor(SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .45));
-        this.searchHint.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            this.searchField.setFocused(true);
-            return true;
-        });
         this.searchField.setTextChangedCallback(this::onTextChanged);
         this.searchField.setOnKeyTypedCallback((character, keyCode) -> {
-            if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) {
-                this.requestClose();
+            if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER) {
+                this.activateSelected();
                 return true;
             }
-            if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_RETURN
-                    || keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_NUMPADENTER) {
-                this.submit(this.searchField.getText(), UnifiedMusicSearchService.Category.SONG);
+            if (keyCode == Keyboard.KEY_DOWN || keyCode == Keyboard.KEY_UP) {
+                this.moveSelection(keyCode == Keyboard.KEY_DOWN ? 1 : -1);
                 return true;
             }
+            // ESC 由 NCMScreen 抢先处理；其余按键交给聚焦的输入框。
             return this.searchField.isFocused();
         });
         this.searchField.setFocused(true);
+
         this.entries.setAlignment(ScrollPanel.Alignment.VERTICAL);
-        this.entries.setSpacing(SPlayerStyle.px(2));
+        this.entries.setSpacing(0);
+        this.entries.setIndicatorInsideViewport();
         this.addChild(this.entries);
+
         this.clearHistory.setShouldOverrideMouseCursor(true);
         this.clearHistory.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
             MultiThreadingUtil.runAsync(MusicSearchHistoryStore::clear);
             this.history = Collections.emptyList();
-            this.historyExpanded = false;
             this.rebuildEntries();
             return true;
         });
@@ -114,7 +181,8 @@ public final class MusicSearchOverlay extends NCMPanel {
         this.rebuildEntries();
         MultiThreadingUtil.runAsync(() -> {
             List<String> saved = MusicSearchHistoryStore.getEntries();
-            List<String> hot = UnifiedMusicSearchService.hotSearch(this.platform, 20);
+            List<UnifiedMusicSearchService.HotWord> hot =
+                    UnifiedMusicSearchService.hotWords(this.platform, HOT_LIMIT);
             MultiThreadingUtil.runOnMainThread(() -> {
                 if (this.closing) return;
                 this.history = saved;
@@ -128,7 +196,6 @@ public final class MusicSearchOverlay extends NCMPanel {
         this.query = value == null ? "" : value.trim();
         this.queryChangedAt = System.currentTimeMillis();
         this.prefetchedQuery = "";
-        this.historyExpanded = false;
         this.visibleSuggestions = Collections.emptyList();
         this.rebuildEntries();
     }
@@ -147,52 +214,94 @@ public final class MusicSearchOverlay extends NCMPanel {
         }
     }
 
+    /** 列表内容变了就整棵重建，并把方向键的选中项复位（SPlayer：{@code watch(keyboardItems)}）。 */
     private void rebuildEntries() {
         this.entries.getChildren().clear();
+        this.keyboardEntries.clear();
+        this.activeIndex = -1;
+        this.tagWidthCache.clear();
         if (!this.query.isEmpty()) {
-            this.entries.addChild(new SectionRow("搜索建议"));
-            this.entries.addChild(new TermRow("搜索「" + this.query + "」", "", 0, false,
-                    () -> this.submit(this.query, UnifiedMusicSearchService.Category.SONG), null));
+            this.entries.addChild(new SectionHeader(SPlayerIcons.SEARCH, "搜索建议", ""));
+            String word = this.query;
+            TermRow quick = new TermRow("搜索「" + word + "」", "", 0, CONTENT_TOP,
+                    word, UnifiedMusicSearchService.Category.SONG);
+            this.entries.addChild(this.register(quick, quick.term, quick.kind));
             int index = 0;
             for (NeteaseSearchSuggestService.Suggestion suggestion : this.visibleSuggestions) {
                 if (suggestion == null || suggestion.text == null || suggestion.text.trim().isEmpty()) continue;
-                final String text = suggestion.text.trim();
-                final UnifiedMusicSearchService.Category category = category(suggestion.kind);
-                this.entries.addChild(new TermRow(text, suggestion.detail, index++, false,
-                        () -> this.submit(text, category), null, suggestion.kind));
+                String text = suggestion.text.trim();
+                UnifiedMusicSearchService.Category kind = category(suggestion.kind);
+                TermRow row = new TermRow(text, suggestion.detail, ++index, 0.0, text, kind);
+                this.entries.addChild(this.register(row, row.term, row.kind));
             }
             return;
         }
-
-        this.entries.addChild(new SectionRow("搜索历史"));
-        if (this.history.isEmpty()) {
-            this.entries.addChild(new SectionRow("暂无搜索历史"));
-        } else {
-            int visibleCount = this.historyExpanded ? this.history.size() : Math.min(6, this.history.size());
-            for (int index = 0; index < visibleCount; index += 2) {
-                String first = this.history.get(index);
-                String second = index + 1 < visibleCount ? this.history.get(index + 1) : "";
-                this.entries.addChild(new PairRow(first, second, 0, 0, true));
-            }
-            if (visibleCount < this.history.size()) {
-                this.entries.addChild(new TermRow("查看更多历史", "", 0, false, () -> {
-                    this.historyExpanded = true;
-                    this.rebuildEntries();
-                }, null));
-            }
+        if (!this.history.isEmpty()) {
+            this.entries.addChild(new SectionHeader(SPlayerIcons.HISTORY, "搜索历史", ""));
+            HistoryTagFlow flow = new HistoryTagFlow(CONTENT_TOP);
+            for (HistoryTag tag : flow.tags) this.register(tag, tag.term, UnifiedMusicSearchService.Category.SONG);
+            this.entries.addChild(flow);
         }
-        this.entries.addChild(new SectionRow("热搜榜 · " + this.platform.getDisplayName()));
+        // 没有历史时热搜就是第一个栏目，不再要栏目间距。
+        double hotHeaderTop = this.history.isEmpty() ? 0.0 : SECTION_TOP;
+        this.entries.addChild(new SectionHeader(SPlayerIcons.FLAME, "热搜榜", this.platform.getDisplayName(),
+                hotHeaderTop));
         if (this.hotWords.isEmpty()) {
-            this.entries.addChild(new SectionRow("热搜暂不可用"));
-        } else {
-            int count = Math.min(20, this.hotWords.size());
-            for (int index = 0; index < count; index += 2) {
-                String first = this.hotWords.get(index);
-                String second = index + 1 < count ? this.hotWords.get(index + 1) : "";
-                this.entries.addChild(new PairRow(first, second, index + 1,
-                        index + 1 < count ? index + 2 : 0, false));
-            }
+            this.entries.addChild(new EmptyRow("热搜暂不可用", CONTENT_TOP));
+            return;
         }
+        int count = Math.min(HOT_LIMIT, this.hotWords.size());
+        for (int index = 0; index < count; index += 2) {
+            UnifiedMusicSearchService.HotWord first = this.hotWords.get(index);
+            UnifiedMusicSearchService.HotWord second = index + 1 < count ? this.hotWords.get(index + 1) : null;
+            HotPairRow row = new HotPairRow(first, index + 1, second, index + 2,
+                    index == 0 ? CONTENT_TOP : 0.0);
+            this.entries.addChild(row);
+            // 阅读顺序是「左 1、右 2」，方向键照这个顺序走。
+            if (first != null) this.register(row.left, first.word, UnifiedMusicSearchService.Category.SONG);
+            if (second != null) this.register(row.right, second.word, UnifiedMusicSearchService.Category.SONG);
+        }
+    }
+
+    private <W extends AbstractWidget<?>> W register(W widget, String term,
+                                                     UnifiedMusicSearchService.Category kind) {
+        this.keyboardEntries.add(new Entry(widget, term, kind));
+        return widget;
+    }
+
+    private void moveSelection(int step) {
+        int count = this.keyboardEntries.size();
+        if (count == 0) return;
+        this.activeIndex = (this.activeIndex + step + count) % count;
+        this.ensureEntryVisible(this.keyboardEntries.get(this.activeIndex));
+    }
+
+    /** 回车：有选中项就执行它，否则搜索输入框里的关键词（SPlayer 的 {@code onKeydown}）。 */
+    private void activateSelected() {
+        if (this.activeIndex >= 0 && this.activeIndex < this.keyboardEntries.size()) {
+            Entry entry = this.keyboardEntries.get(this.activeIndex);
+            this.submit(entry.term, entry.kind);
+        } else {
+            this.submit(this.query, UnifiedMusicSearchService.Category.SONG);
+        }
+    }
+
+    /** 让选中项留在滚动视口里，等价于 SPlayer 的 {@code scrollIntoView({block: "nearest"})}。 */
+    private void ensureEntryVisible(Entry entry) {
+        AbstractWidget<?> widget = entry.widget;
+        // 子项的 X/Y 是绝对坐标，换回滚动区的内容坐标再比较。
+        double top = widget.getY() - this.entries.getY() + this.entries.actualScrollOffset - SPlayerStyle.px(4);
+        double bottom = top + widget.getHeight() + SPlayerStyle.px(8);
+        double viewport = this.entries.getHeight();
+        double target = this.entries.targetScrollOffset;
+        if (top < target) target = Math.max(0.0, top);
+        else if (bottom - viewport > target) target = bottom - viewport;
+        this.entries.targetScrollOffset = Math.max(0.0, target);
+    }
+
+    private boolean isSelected(AbstractWidget<?> widget) {
+        return this.activeIndex >= 0 && this.activeIndex < this.keyboardEntries.size()
+                && this.keyboardEntries.get(this.activeIndex).widget == widget;
     }
 
     private void removeHistory(String term) {
@@ -210,19 +319,23 @@ public final class MusicSearchOverlay extends NCMPanel {
         return UnifiedMusicSearchService.Category.SONG;
     }
 
-    private void submit(String text, UnifiedMusicSearchService.Category category) {
+    private void submit(String text, UnifiedMusicSearchService.Category kind) {
         String value = text == null ? "" : text.trim();
         if (value.isEmpty() || this.closing) return;
         MultiThreadingUtil.runAsync(() -> MusicSearchHistoryStore.add(value));
-        this.pendingPanel = new MusicSearchResultsPanel(value, this.platform, category);
+        this.pendingPanel = new MusicSearchResultsPanel(value, this.platform, kind);
         this.requestClose();
     }
 
     public void requestClose() {
         if (this.closing) return;
         this.searchField.setFocused(false);
+        // 退场换一条曲线和时长：从当前进度出发，入场中途被关掉也不会跳变。
+        this.dialog = new SPlayerSettingsMotion.Tween(this.dialog.value(),
+                SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
+        this.scrim = new SPlayerSettingsMotion.Tween(this.scrim.value(),
+                SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
         this.closing = true;
-        this.clock.requestDismiss();
     }
 
     @Override
@@ -231,22 +344,14 @@ public final class MusicSearchOverlay extends NCMPanel {
     }
 
     public boolean shouldClose() {
-        return this.clock.isGone();
+        // 已请求关闭、且两条退场补间都走完，宿主才可以回收这一层。
+        return this.closing && this.dialog.value() <= 0.0 && this.scrim.value() <= 0.0;
     }
 
     public NCMPanel consumePendingPanel() {
         NCMPanel next = this.pendingPanel;
         this.pendingPanel = null;
         return next;
-    }
-
-    @Override
-    public boolean onKeyTypedReceived(char typedChar, int keyCode) {
-        if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) {
-            this.requestClose();
-            return true;
-        }
-        return super.onKeyTypedReceived(typedChar, keyCode);
     }
 
     @Override
@@ -262,101 +367,234 @@ public final class MusicSearchOverlay extends NCMPanel {
     @Override
     public void onRender(double mouseX, double mouseY) {
         this.advanceSuggestions();
-        this.presentation = TransitionCurveCache.MOTION.at(this.clock.tick());
-        double width = this.getWidth();
-        double height = this.getHeight();
+        long now = SPlayerSettingsMotion.now();
+        double shown = this.closing ? 0.0 : 1.0;
+        double dialog = this.dialog.update(shown, now);
+        double scrim = this.scrim.update(shown, now);
+        float dialogAlpha = (float) (this.externalAlpha * dialog);
+        float scrimAlpha = (float) (this.externalAlpha * scrim);
+        // 缩放跟着进度走，必须写在下面那次提前返回之前：最后几帧透明度已归零，但缩放仍要收到位，
+        // 否则退场结束时它会冻在中途的值上。
+        this.dialogScale = DIALOG_START_SCALE + (1.0 - DIALOG_START_SCALE) * dialog;
+        if (dialogAlpha <= .003f && scrimAlpha <= .003f) return;
         double x = this.getX();
         double y = this.getY();
-        double alpha = this.externalAlpha * this.presentation;
-        SPlayerStyle.fill(x, y, width, height, 0, SPlayerStyle.a(0x000000, .40, (float) alpha));
-        this.dialogWidth = Math.min(DIALOG_MAX_WIDTH, Math.max(1.0, width - SPlayerStyle.px(28)));
-        this.dialogHeight = Math.min(DIALOG_MAX_HEIGHT, Math.max(1.0, height - SPlayerStyle.px(28)));
+        double width = this.getWidth();
+        double height = this.getHeight();
+        NcmExpressivePalette palette = NcmExpressivePalette.live();
+
+        // 遮罩：bg-black/40，与弹窗分开淡入（overlay-in 是 200ms ease-out 的纯淡入）。
+        SPlayerStyle.fill(x, y, width, height, 0, SPlayerStyle.a(0x000000, .40, scrimAlpha));
+
+        // 外壳：宽 560、贴上方 12vh；正文高度走 300ms 过渡，最多 65vh。
+        double header = SPlayerStyle.px(16) + FIELD_HEIGHT + SPlayerStyle.px(12);
+        this.dialogWidth = Math.min(DIALOG_WIDTH, Math.max(1.0, width - DIALOG_MARGIN * 2));
+        double bodyTarget = Math.min(Math.max(1.0, height * BODY_MAX_RATIO), this.measureContentHeight());
+        // 退场时正文高度保持不动，只让弹窗缩回去，内容不会在关闭的一瞬重新排版。
+        double body = this.bodyHeight.update(this.closing ? this.bodyHeight.value() : bodyTarget, now);
+        this.dialogHeight = Math.min(Math.max(1.0, height - DIALOG_MARGIN * 2),
+                header + body + BODY_BOTTOM);
         this.dialogX = (width - this.dialogWidth) * .5;
-        this.dialogY = (height - this.dialogHeight) * .5 + (1.0 - this.presentation) * SPlayerStyle.px(12);
+        double preferredTop = Math.max(DIALOG_MARGIN, height * DIALOG_TOP_RATIO);
+        this.dialogY = Math.min(preferredTop, Math.max(DIALOG_MARGIN, (height - this.dialogHeight) * .5));
         double left = x + this.dialogX;
         double top = y + this.dialogY;
-        NcmExpressivePalette palette = NcmExpressivePalette.live();
-        SPlayerStyle.fill(left, top, this.dialogWidth, this.dialogHeight, SPlayerStyle.px(10),
-                SPlayerStyle.a(palette.container(), 1.0, (float) alpha));
-        SPlayerStyle.stroke(left, top, this.dialogWidth, this.dialogHeight, SPlayerStyle.px(10),
-                SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .55, (float) alpha));
+        if (dialogAlpha <= .003f) return;
+        SPlayerStyle.fill(left, top, this.dialogWidth, this.dialogHeight, DIALOG_RADIUS,
+                SPlayerStyle.a(palette.container(), 1.0, dialogAlpha));
+        SPlayerStyle.stroke(left, top, this.dialogWidth, this.dialogHeight, DIALOG_RADIUS,
+                SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .30, dialogAlpha));
 
-        double inset = SPlayerStyle.px(24);
-        this.fieldHeight = SPlayerStyle.px(40);
-        this.fieldX = this.dialogX + inset;
-        this.fieldY = this.dialogY + SPlayerStyle.px(16);
-        this.fieldWidth = Math.max(1.0, this.dialogWidth - inset * 2);
-        SPlayerStyle.fill(x + this.fieldX, y + this.fieldY, this.fieldWidth, this.fieldHeight,
-                this.fieldHeight * .24, SPlayerStyle.a(palette.input(), 1.0, (float) alpha));
-        SPlayerStyle.stroke(x + this.fieldX, y + this.fieldY, this.fieldWidth, this.fieldHeight,
-                this.fieldHeight * .24, SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .65, (float) alpha));
-        SPlayerIcons.draw(SPlayerIcons.SEARCH, x + this.fieldX + SPlayerStyle.px(20),
-                y + this.fieldY + this.fieldHeight * .5, SPlayerStyle.px(16),
-                SPlayerStyle.a(palette.muted(), .72, (float) alpha));
-        this.searchField.setBounds(this.fieldX + SPlayerStyle.px(38), this.fieldY,
-                Math.max(1, this.fieldWidth - SPlayerStyle.px(44)), this.fieldHeight);
+        // 输入框：px-4 pt-4 pb-3 包着 h-10 的输入框。
+        double fieldX = this.dialogX + INSET;
+        double fieldY = this.dialogY + SPlayerStyle.px(16);
+        double fieldWidth = Math.max(1.0, this.dialogWidth - INSET * 2);
+        SPlayerStyle.fill(x + fieldX, y + fieldY, fieldWidth, FIELD_HEIGHT, SPlayerStyle.RADIUS_LG,
+                SPlayerStyle.a(palette.input(), 1.0, dialogAlpha));
+        SPlayerStyle.stroke(x + fieldX, y + fieldY, fieldWidth, FIELD_HEIGHT, SPlayerStyle.RADIUS_LG,
+                SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .65, dialogAlpha));
+        double textX = fieldX + SPlayerStyle.px(40);
+        SPlayerIcons.draw(SPlayerIcons.SEARCH, x + fieldX + SPlayerStyle.px(20),
+                y + fieldY + FIELD_HEIGHT * .5, SPlayerStyle.px(16),
+                SPlayerStyle.a(palette.muted(), .50, dialogAlpha));
+        this.searchField.setBounds(textX, fieldY, Math.max(1.0, fieldX + fieldWidth - textX), FIELD_HEIGHT);
         this.searchField.setColor(palette.text());
-        this.searchField.setAlpha((float) alpha);
-        this.searchHint.setBounds(this.fieldX + SPlayerStyle.px(38), this.fieldY,
-                Math.max(1, this.fieldWidth - SPlayerStyle.px(44)), this.fieldHeight);
-        this.searchHint.setAlpha((float) alpha);
-        this.entries.setBounds(this.dialogX + inset, this.fieldY + this.fieldHeight + SPlayerStyle.px(14),
-                this.fieldWidth, Math.max(1, this.dialogHeight - (this.fieldY - this.dialogY)
-                        - this.fieldHeight - SPlayerStyle.px(34)));
-        this.entries.setAlpha((float) alpha);
-        this.clearHistory.setHidden(!this.query.isEmpty() || this.history.isEmpty());
-        this.clearHistory.setBounds(this.dialogX + this.dialogWidth - inset - SPlayerStyle.px(54),
-                this.fieldY + this.fieldHeight + SPlayerStyle.px(14), SPlayerStyle.px(54), SPlayerStyle.px(24));
-        this.clearHistory.setAlpha((float) alpha);
+        this.searchField.setAlpha(dialogAlpha);
+        // 占位文案自己画：输入框内置占位的字号与颜色走的是另一套，和 SPlayer 对不上。
+        if (this.searchField.isFocused() && this.searchField.getText().isEmpty()) {
+            SPlayerStyle.text(SPlayerStyle.textBase(false), PLACEHOLDER, x + textX,
+                    y + fieldY + FIELD_HEIGHT * .5, Math.max(1.0, fieldX + fieldWidth - textX - INSET),
+                    SPlayerStyle.a(palette.muted(), .40, dialogAlpha));
+        }
+
+        // 正文：px-4 pb-4 的滚动区。
+        double bodyTop = fieldY + FIELD_HEIGHT + SPlayerStyle.px(12);
+        this.entries.setBounds(this.dialogX + INSET, bodyTop, fieldWidth,
+                Math.max(1.0, this.dialogHeight - (bodyTop - this.dialogY) - BODY_BOTTOM));
+        this.entries.setAlpha(dialogAlpha);
+
+        // 清空按钮与「搜索历史」标题同一行、靠右；没有历史或正在输入时隐藏。
+        boolean showClear = this.query.isEmpty() && !this.history.isEmpty();
+        this.clearHistory.setHidden(!showClear);
+        this.clearHistory.setBounds(this.dialogX + this.dialogWidth - INSET - CLEAR_BUTTON_SIZE,
+                bodyTop + (HEADER_HEIGHT - CLEAR_BUTTON_SIZE) * .5, CLEAR_BUTTON_SIZE, CLEAR_BUTTON_SIZE);
+        this.clearHistory.setAlpha(dialogAlpha);
     }
 
-    private static class SectionRow extends Panel {
-        private final String text;
 
-        SectionRow(String text) {
+    /** 正文自然高度，供外壳按内容收缩（SPlayer 的 {@code height: auto}）。 */
+    private double measureContentHeight() {
+        // 各子项的高度已含自己的上外边距，这里只做相加，与滚动区的排版是同一组数。
+        // 不含底部留白 pb-4：那一截由外壳加，正文滚动区再让出来，各算一次。
+        double total = 0.0;
+        if (!this.history.isEmpty()) {
+            total += HEADER_HEIGHT + CONTENT_TOP + this.measureHistoryFlowHeight() + SECTION_TOP;
+        }
+        total += HEADER_HEIGHT + CONTENT_TOP;
+        int hotRows = (int) Math.ceil(Math.min(HOT_LIMIT, this.hotWords.size()) / 2.0);
+        total += this.hotWords.isEmpty() ? HOT_ROW_HEIGHT : hotRows * HOT_ROW_HEIGHT;
+        return total;
+    }
+
+    private double measureHistoryFlowHeight() {
+        int rows = this.layoutTags(this.history, null, this.bodyWidth());
+        return rows * TAG_HEIGHT + (rows - 1) * TAG_GAP;
+    }
+
+    private double bodyWidth() {
+        return Math.max(1.0, Math.min(DIALOG_WIDTH, this.getWidth() - DIALOG_MARGIN * 2) - INSET * 2);
+    }
+
+    /** 一枚历史标签的宽度：文案（超宽截断）+ 左内边距 + 关闭按钮位。 */
+    private double tagWidth(String term) {
+        Double cached = this.tagWidthCache.get(term);
+        if (cached != null) return cached;
+        CFontRenderer font = SPlayerStyle.textSm(false);
+        double width = font.getStringWidthD(SPlayerStyle.truncate(font, term, TAG_TEXT_MAX))
+                + SPlayerStyle.px(20) + SPlayerStyle.px(18);
+        this.tagWidthCache.put(term, width);
+        return width;
+    }
+
+    /**
+     * 历史标签的流式排版（SPlayer 的 {@code flex flex-wrap gap-1.5}）：放不下就换行。
+     * {@code into} 为 null 时只数行数，给测高用；两处共用同一条换行规则，高度才对得上。
+     */
+    private int layoutTags(List<String> terms, List<HistoryTag> into, double limit) {
+        return this.layoutTags(terms, into, limit, 0.0);
+    }
+
+    /** 同上；{@code offsetY} 是整片标签在容器里的起始 y（容器自带的上外边距）。 */
+    private int layoutTags(List<String> terms, List<HistoryTag> into, double limit, double offsetY) {
+        double cursorX = 0.0;
+        double cursorY = offsetY;
+        int rows = 1;
+        for (int index = 0; index < terms.size(); index++) {
+            double tagWidth = Math.min(this.tagWidth(terms.get(index)), limit);
+            if (cursorX > 0.0 && cursorX + TAG_GAP + tagWidth > limit) {
+                cursorX = 0.0;
+                cursorY += TAG_HEIGHT + TAG_GAP;
+                rows++;
+            }
+            if (into != null) {
+                into.get(index).setBounds(cursorX, cursorY, tagWidth, TAG_HEIGHT);
+            }
+            cursorX += (cursorX > 0.0 ? TAG_GAP : 0.0) + tagWidth;
+        }
+        return rows;
+    }
+
+    /** 方向键可选中的一条：它对应的控件、提交的关键词与搜索类别。 */
+    private static final class Entry {
+        final AbstractWidget<?> widget;
+        final String term;
+        final UnifiedMusicSearchService.Category kind;
+
+        Entry(AbstractWidget<?> widget, String term, UnifiedMusicSearchService.Category kind) {
+            this.widget = widget;
+            this.term = term;
+            this.kind = kind;
+        }
+    }
+
+    /** 栏目标题：主色图标 + 主色文字（{@code text-sm font-medium text-primary}），可带平台后缀。 */
+    private static final class SectionHeader extends Panel {
+        private final String icon;
+        private final String text;
+        private final String trailing;
+        /** 标题行上方的外边距；栏目之间是 16px，第一个栏目是 0。 */
+        private final double top;
+
+        SectionHeader(String icon, String text, String trailing) {
+            this(icon, text, trailing, 0.0);
+        }
+
+        SectionHeader(String icon, String text, String trailing, double top) {
+            this.icon = icon;
             this.text = text;
+            this.trailing = trailing == null ? "" : trailing;
+            this.top = top;
             this.setClickable(false);
-            this.setBounds(0, 0, 1, SPlayerStyle.px(30));
-            this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), SPlayerStyle.px(30)));
+            this.setBounds(1, top + HEADER_HEIGHT);
+            this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), top + HEADER_HEIGHT));
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            CFontRenderer font = SPlayerStyle.textXs(true);
-            SPlayerStyle.text(font, this.text, this.getX() + SPlayerStyle.px(6),
-                    this.getY() + this.getHeight() * .5, this.getWidth() - SPlayerStyle.px(12),
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, this.getAlpha()));
+            float alpha = this.getAlpha();
+            double centerY = this.getY() + this.top + HEADER_HEIGHT * .5;
+            double cursor = this.getX() + SPlayerStyle.px(8);
+            SPlayerIcons.draw(this.icon, cursor + SPlayerStyle.px(8), centerY, SPlayerStyle.px(16),
+                    SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+            cursor += SPlayerStyle.px(22);
+            CFontRenderer font = SPlayerStyle.textSm(true);
+            SPlayerStyle.text(font, this.text, cursor, centerY, 0,
+                    SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+            cursor += font.getStringWidthD(this.text) + SPlayerStyle.px(6);
+            if (!this.trailing.isEmpty()) {
+                SPlayerStyle.text(SPlayerStyle.textSm(false), "· " + this.trailing, cursor, centerY,
+                        Math.max(1.0, this.getX() + this.getWidth() - SPlayerStyle.px(56) - cursor),
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .7, alpha));
+            }
         }
     }
 
-    private final class PairRow extends Panel {
-        private final String first;
-        private final String second;
-        private final int firstRank;
-        private final int secondRank;
-        private final boolean removable;
+    /** 搜索历史栏目标题下面那一片标签：自身不画东西，只负责给标签摆位。 */
+    private final class HistoryTagFlow extends Panel {
+        final List<HistoryTag> tags = new ArrayList<>();
+        private final double top;
+
+        HistoryTagFlow(double top) {
+            this.top = top;
+            this.setClickable(false);
+            for (String term : MusicSearchOverlay.this.history) this.tags.add(new HistoryTag(term));
+            for (HistoryTag tag : this.tags) this.addChild(tag);
+            // 高度要等首帧排完版才准：先按测高占位，之后每帧跟实测值走。
+            this.setBounds(1, top + MusicSearchOverlay.this.measureHistoryFlowHeight());
+            this.setBeforeRenderCallback(() -> {
+                int rows = MusicSearchOverlay.this.layoutTags(MusicSearchOverlay.this.history,
+                        this.tags, this.getParentWidth(), this.top);
+                this.setBounds(0, this.getRelativeY(), this.getParentWidth(), top
+                        + rows * TAG_HEIGHT + (rows - 1) * TAG_GAP);
+            });
+        }
+    }
+
+    /** 单枚历史标签：圆角胶囊、软底；点标签搜索，点右侧 × 移除。 */
+    private final class HistoryTag extends Panel {
+        private final String term;
         private float hover;
 
-        PairRow(String first, String second, int firstRank, int secondRank, boolean removable) {
-            this.first = first == null ? "" : first;
-            this.second = second == null ? "" : second;
-            this.firstRank = firstRank;
-            this.secondRank = secondRank;
-            this.removable = removable;
+        HistoryTag(String term) {
+            this.term = term == null ? "" : term;
             this.setShouldOverrideMouseCursor(true);
-            this.setBounds(0, 0, 1, SPlayerStyle.px(34));
-            this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), SPlayerStyle.px(34)));
+            this.setBounds(1, TAG_HEIGHT);
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
-                double half = this.getWidth() * .5;
-                boolean right = x >= half;
-                String term = right ? this.second : this.first;
-                if (term.isEmpty()) return true;
-                double localX = right ? x - half : x;
-                if (this.removable && localX >= half - SPlayerStyle.px(30)) {
-                    MusicSearchOverlay.this.removeHistory(term);
+                if (x >= this.getWidth() - SPlayerStyle.px(24)) {
+                    MusicSearchOverlay.this.removeHistory(this.term);
                 } else {
-                    MusicSearchOverlay.this.submit(term, UnifiedMusicSearchService.Category.SONG);
+                    MusicSearchOverlay.this.submit(this.term, UnifiedMusicSearchService.Category.SONG);
                 }
                 return true;
             });
@@ -365,77 +603,132 @@ public final class MusicSearchOverlay extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
-            double half = this.getWidth() * .5;
-            if (!this.removable && this.hover > .01f) {
-                SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), SPlayerStyle.RADIUS_MD,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .045 * this.hover, this.getAlpha()));
-            }
-            if (this.removable) {
-                double gap = SPlayerStyle.px(4);
-                SPlayerStyle.fill(this.getX() + gap, this.getY() + SPlayerStyle.px(2), half - gap * 1.5,
-                        this.getHeight() - SPlayerStyle.px(4), this.getHeight() * .5,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .055 + .025 * this.hover, this.getAlpha()));
-                SPlayerStyle.fill(this.getX() + half + gap * .5, this.getY() + SPlayerStyle.px(2), half - gap * 1.5,
-                        this.getHeight() - SPlayerStyle.px(4), this.getHeight() * .5,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .055 + .025 * this.hover, this.getAlpha()));
-            }
-            drawCell(this.first, this.firstRank, this.getX(), half);
-            drawCell(this.second, this.secondRank, this.getX() + half, half);
-        }
-
-        private void drawCell(String term, int rank, double x, double width) {
-            if (term.isEmpty()) return;
-            double left = SPlayerStyle.px(8);
-            if (rank > 0) {
-                SPlayerStyle.text(FontManager.pf12, String.valueOf(rank), x + left,
-                        this.getY() + this.getHeight() * .5, SPlayerStyle.px(20),
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .48, this.getAlpha()));
-                left += SPlayerStyle.px(24);
-            }
-            double right = width - left - (this.removable ? SPlayerStyle.px(26) : SPlayerStyle.px(8));
-            SPlayerStyle.text(SPlayerStyle.textSm(false), term, x + left,
-                    this.getY() + this.getHeight() * .5, Math.max(1, right),
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), .96, this.getAlpha()));
-            if (this.removable) {
-                SPlayerStyle.text(SPlayerStyle.textXs(false), "×", x + width - SPlayerStyle.px(24),
-                        this.getY() + this.getHeight() * .5, SPlayerStyle.px(16),
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .55, this.getAlpha()));
-            }
+            boolean selected = MusicSearchOverlay.this.isSelected(this);
+            float alpha = this.getAlpha();
+            // STag default soft：bg-on-surface/12；悬停与键盘选中：/20。
+            double fill = selected ? .20 : .12 + .08 * this.hover;
+            SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
+                    this.getHeight() * .5, SPlayerStyle.a(SPlayerStyle.onSurface(), fill, alpha));
+            SPlayerStyle.text(SPlayerStyle.textSm(false), this.term, this.getX() + SPlayerStyle.px(10),
+                    this.getY() + this.getHeight() * .5, Math.max(1.0, this.getWidth() - SPlayerStyle.px(34)),
+                    SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
+            SPlayerIcons.draw(SPlayerIcons.CLOSE, this.getX() + this.getWidth() - SPlayerStyle.px(13),
+                    this.getY() + this.getHeight() * .5, SPlayerStyle.px(11),
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .85, alpha));
         }
     }
 
-    private static final class TermRow extends Panel {
+    /** 热搜行里的一格：左右两格各有热区，悬停、点击、键盘选中都只落在其中一格。 */
+    private final class HotCell extends Panel {
+        private final UnifiedMusicSearchService.HotWord word;
+        private final int rank;
+        private float hover;
+
+        HotCell(UnifiedMusicSearchService.HotWord word, int rank) {
+            this.word = word;
+            this.rank = rank;
+            this.setShouldOverrideMouseCursor(true);
+            this.setOnClickCallback((x, y, button) -> {
+                if (button != 0 || this.word == null || this.word.word.isEmpty()) return false;
+                MusicSearchOverlay.this.submit(this.word.word, UnifiedMusicSearchService.Category.SONG);
+                return true;
+            });
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            if (this.word == null || this.word.word.isEmpty()) return;
+            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            boolean selected = MusicSearchOverlay.this.isSelected(this);
+            float alpha = this.getAlpha();
+            if (this.hover > .01f || selected) {
+                SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
+                        SPlayerStyle.RADIUS_MD,
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .05, alpha));
+            }
+            double centerY = this.getY() + this.getHeight() * .5;
+            // SPlayer：名次占 w-5（20px）的固定列并在列内居中，semibold；标题左缘自然对齐。
+            CFontRenderer rankFont = SPlayerStyle.textSm(true);
+            String label = String.valueOf(this.rank);
+            double rankCenter = this.getX() + HOT_CELL_PAD + HOT_RANK_WIDTH * .5;
+            SPlayerStyle.text(rankFont, label, rankCenter - rankFont.getStringWidthD(label) * .5, centerY, 0,
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+            // 热度值：text-xs、等宽数字，右对齐贴列右缘；上游没给 score 就不占位。
+            String heat = this.word.score > 0L ? formatHeat(this.word.score) : "";
+            CFontRenderer heatFont = SPlayerStyle.textXs(false);
+            double heatWidth = heat.isEmpty() ? 0.0 : heatFont.getStringWidthD(heat);
+            if (!heat.isEmpty()) {
+                SPlayerStyle.text(heatFont, heat, this.getX() + this.getWidth() - HOT_CELL_PAD - heatWidth,
+                        centerY, heatWidth, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+            }
+            double titleX = this.getX() + HOT_CELL_PAD + HOT_RANK_WIDTH + HOT_RANK_GAP;
+            double titleWidth = this.getX() + this.getWidth() - HOT_CELL_PAD - heatWidth
+                    - (heatWidth > 0.0 ? HOT_RANK_GAP : 0.0) - titleX;
+            SPlayerStyle.text(SPlayerStyle.textSm(false), this.word.word, titleX, centerY,
+                    Math.max(1.0, titleWidth), SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
+        }
+
+        /** 万以上保留一位小数（93542 → 9.4万），与搜索结果页的播放次数同一口径。 */
+        private String formatHeat(long score) {
+            if (score >= 10_000L) return String.format(Locale.ROOT, "%.1f万", score / 10_000.0);
+            return String.valueOf(score);
+        }
+    }
+
+    /** 热搜的一行：左格 1、3、5…，右格 2、4、6…。行本身不响应输入，全交给两个子格。 */
+    private final class HotPairRow extends Panel {
+        final HotCell left;
+        final HotCell right;
+        private final double top;
+
+        HotPairRow(UnifiedMusicSearchService.HotWord first, int firstRank,
+                   UnifiedMusicSearchService.HotWord second, int secondRank, double top) {
+            this.top = top;
+            this.setClickable(false);
+            this.setBounds(1, top + HOT_ROW_HEIGHT);
+            this.left = new HotCell(first, firstRank);
+            this.right = new HotCell(second, secondRank);
+            this.addChild(this.left, this.right);
+            this.setBeforeRenderCallback(() -> {
+                this.setBounds(this.getParentWidth(), top + HOT_ROW_HEIGHT);
+                double half = this.getWidth() * .5;
+                double halfGap = HOT_COLUMN_GAP * .5;
+                // 内容落在扣掉上外边距之后的 45px 里。
+                // 两列中间留出沟槽：左列的热度值、右列的名次各退开半个沟槽。
+                this.left.setBounds(0, top, half - halfGap, HOT_ROW_HEIGHT);
+                this.right.setBounds(half + halfGap, top, half - halfGap, HOT_ROW_HEIGHT);
+                // 最后一行可能只有左格：右格不画也不接收输入。
+                this.right.setHidden(this.right.word == null);
+            });
+        }
+    }
+
+    /** 搜索建议里的一行：左侧是序号，右侧是补充说明。 */
+    private final class TermRow extends Panel {
         private final String title;
         private final String detail;
         private final int index;
-        private final boolean removable;
-        private final Runnable action;
-        private final Runnable remove;
-        private final String kind;
+        private final double top;
+        /** 点这一行时真正拿去搜的关键词；「搜索「x」」那一行的 title 带了装饰，不能直接用。 */
+        private final String term;
+        private final UnifiedMusicSearchService.Category kind;
         private float hover;
 
-        TermRow(String title, String detail, int index, boolean removable, Runnable action, Runnable remove) {
-            this(title, detail, index, removable, action, remove, "");
-        }
-
-        TermRow(String title, String detail, int index, boolean removable, Runnable action, Runnable remove, String kind) {
-            this.title = title;
+        TermRow(String title, String detail, int index, double top, String term,
+                UnifiedMusicSearchService.Category kind) {
+            this.title = title == null ? "" : title;
             this.detail = detail == null ? "" : detail;
             this.index = index;
-            this.removable = removable;
-            this.action = action;
-            this.remove = remove;
-            this.kind = kind == null ? "" : kind;
+            this.top = top;
+            this.term = term == null ? "" : term;
+            this.kind = kind;
             this.setShouldOverrideMouseCursor(true);
-            this.setBounds(0, 0, 1, SPlayerStyle.px(34));
-            this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), SPlayerStyle.px(34)));
+            this.setBounds(1, top + TERM_ROW_HEIGHT);
+            this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), top + TERM_ROW_HEIGHT));
+            // 点击这一行就是按它的关键词搜索（原先只吞掉点击、没有动作）。
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
-                if (this.removable && x >= this.getWidth() - SPlayerStyle.px(30)) {
-                    if (this.remove != null) this.remove.run();
-                } else if (this.action != null) {
-                    this.action.run();
-                }
+                MusicSearchOverlay.this.submit(this.term, this.kind);
                 return true;
             });
         }
@@ -443,31 +736,78 @@ public final class MusicSearchOverlay extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
-            if (this.hover > .01f) {
-                SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), SPlayerStyle.RADIUS_MD,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .05 * this.hover, this.getAlpha()));
+            boolean selected = MusicSearchOverlay.this.isSelected(this);
+            float alpha = this.getAlpha();
+            if (this.hover > .01f || selected) {
+                SPlayerStyle.fill(this.getX(), this.getY() + this.top, this.getWidth(), TERM_ROW_HEIGHT,
+                        SPlayerStyle.RADIUS_MD, SPlayerStyle.a(SPlayerStyle.onSurface(), .05, alpha));
             }
-            double left = SPlayerStyle.px(7);
+            double centerY = this.getY() + this.top + TERM_ROW_HEIGHT * .5;
+            double left = this.getX() + SPlayerStyle.px(8);
             if (this.index > 0) {
-                SPlayerStyle.text(FontManager.pf12, String.valueOf(this.index), this.getX() + left,
-                        this.getY() + this.getHeight() * .5, SPlayerStyle.px(22),
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .48, this.getAlpha()));
-                left += SPlayerStyle.px(25);
+                String label = String.valueOf(this.index);
+                CFontRenderer rankFont = SPlayerStyle.textSm(false);
+                double rankRight = left + SPlayerStyle.px(12);
+                SPlayerStyle.text(rankFont, label, rankRight - rankFont.getStringWidthD(label), centerY, 0,
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .45, alpha));
+                left = rankRight + SPlayerStyle.px(14);
             }
-            double right = this.getWidth() - left - (this.removable ? SPlayerStyle.px(28) : SPlayerStyle.px(8));
-            if (!this.kind.isEmpty() && !this.removable) right -= SPlayerStyle.px(44);
-            SPlayerStyle.text(SPlayerStyle.textSm(false), this.title, this.getX() + left,
-                    this.getY() + this.getHeight() * .5, Math.max(1, right),
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), .96, this.getAlpha()));
-            String trailing = this.removable ? "×" : !this.kind.isEmpty() ? this.kind : this.detail;
+            CFontRenderer font = SPlayerStyle.textSm(false);
+            CFontRenderer trailingFont = SPlayerStyle.textXs(false);
+            String trailing = this.detail;
+            double trailingWidth = trailing.isEmpty() ? 0.0
+                    : Math.min(SPlayerStyle.px(160), trailingFont.getStringWidthD(trailing));
             if (!trailing.isEmpty()) {
-                CFontRenderer font = SPlayerStyle.textXs(false);
-                double trailingWidth = this.removable ? SPlayerStyle.px(20)
-                        : Math.min(SPlayerStyle.px(120), font.getStringWidthD(trailing));
-                SPlayerStyle.text(font, trailing, this.getX() + this.getWidth() - trailingWidth - SPlayerStyle.px(8),
-                        this.getY() + this.getHeight() * .5, trailingWidth,
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), this.removable ? .55 : .62, this.getAlpha()));
+                SPlayerStyle.text(trailingFont, trailing, this.getX() + this.getWidth()
+                                - SPlayerStyle.px(8) - trailingWidth, centerY, trailingWidth,
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .6, alpha));
             }
+            SPlayerStyle.text(font, this.title, left, centerY,
+                    Math.max(1.0, this.getX() + this.getWidth() - trailingWidth - SPlayerStyle.px(16) - left),
+                    SPlayerStyle.a(SPlayerStyle.onSurface(), .92, alpha));
+        }
+    }
+
+    private static final class EmptyRow extends Panel {
+        private final String text;
+        private final double top;
+
+        EmptyRow(String text, double top) {
+            this.text = text;
+            this.top = top;
+            this.setClickable(false);
+            this.setBounds(1, top + HOT_ROW_HEIGHT);
+            this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), top + HOT_ROW_HEIGHT));
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            SPlayerStyle.text(SPlayerStyle.textSm(false), this.text, this.getX() + SPlayerStyle.px(8),
+                    this.getY() + this.top + this.getHeight() * .5, Math.max(1.0, this.getWidth() - SPlayerStyle.px(16)),
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .6, this.getAlpha()));
+        }
+    }
+
+    /** 清空搜索历史：24px 的圆形图标按钮（SPlayer 的 {@code variant="ghost" size="tiny" circle}）。 */
+    private static final class ClearHistoryButton extends Panel {
+        private float hover;
+
+        ClearHistoryButton() {
+            this.setBounds(CLEAR_BUTTON_SIZE, CLEAR_BUTTON_SIZE);
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            float alpha = this.getAlpha();
+            if (this.hover > .01f) {
+                SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
+                        this.getHeight() * .5,
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .12 * this.hover, alpha));
+            }
+            SPlayerIcons.draw(SPlayerIcons.TRASH, this.getX() + this.getWidth() * .5,
+                    this.getY() + this.getHeight() * .5, SPlayerStyle.px(12),
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), this.hover > .5f ? 1.0 : .75, alpha));
         }
     }
 }
