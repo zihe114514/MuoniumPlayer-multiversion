@@ -16,7 +16,7 @@ import java.util.Map;
  * QQ 音乐里内置音源层没有覆盖的发现页接口。
  *
  * <p>内置音源层 只提供"取某一个榜单的曲目"（{@code getToplist(topId, limit)}），没有"榜单有哪些"，
- * 所以 QQ 的排行榜页原来只能硬编码两个榜 id。这里补上榜单列表与热搜，让 QQ 的这两个入口与网易云同形。</p>
+ * 所以 QQ 的排行榜页原来只能硬编码两个榜 id。这里补上榜单列表与热搜，与网易云同形。</p>
  *
  * <p>两个端点各用一种上游风格：榜单列表走老 CGI（{@code fcg_myqq_toplist.fcg}，免签，返回 JSON），
  * 热搜走 musicu RPC。这不是随意选的 —— {@code splcloud/fcgi-bin/gethotkey.fcg} 实测已经

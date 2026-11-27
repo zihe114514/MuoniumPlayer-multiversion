@@ -438,8 +438,8 @@ public class ClassicNavigateBar extends NCMPanel {
     private PlaylistItem addSidebarRow(String key, PlaylistItem item) {
         key = SidebarLayoutMotion.rowKey(key, this.sourceIdentity);
         final String navigationKey = key;
-        // 侧栏入口的文案/面板类型并不唯一：排行榜和电台都可能落到 HomePanel，热搜/最近播放
-        // 也都可能落到 NeteaseDiscoveryPanel。点击时把语义键交给目标页，异步加载完成后仍能
+        // 侧栏入口的文案/面板类型并不唯一：排行榜和电台都可能落到 HomePanel，最近播放
+        // 和已购专辑也都可能落到 NeteaseDiscoveryPanel。点击时把语义键交给目标页，异步加载完成后仍能
         // 精确恢复这一个高亮条，而不是按 instanceof 猜成“主页”。
         final Runnable originalAction = item.onClick;
         item.onClick = () -> {
@@ -1055,10 +1055,6 @@ public class ClassicNavigateBar extends NCMPanel {
                 }));
             }
             if (qqMode) {
-                // QQ 也有自己的热搜端点，和网易云一样在发现页里展示列表，保持直接切页。
-                this.addSidebarRow("nav:hot", new PlaylistItem("K", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "热搜", () -> NCMScreen.getInstance().setCurrentPanel(
-                        new NeteaseDiscoveryPanel(NeteaseDiscoveryPanel.Page.HOT_SEARCH, MusicPlatform.QQ))));
                 this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "电台", () -> NCMScreen.getInstance().navigateAsync(
@@ -1076,11 +1072,8 @@ public class ClassicNavigateBar extends NCMPanel {
                         "汽水电台", this::loadQishuiRadioPanel)));
             }
             if (kugouMode) {
-                // 酷狗这三项和网易云同一形态：热搜在发现页里出列表，另外两项先取数据再一次切页。
+                // 酷狗这几项和网易云同一形态：先取数据再一次切页。
                 // 以前整块挂在 neteaseMode 下，所以切到酷狗后侧栏干脆没有这些入口。
-                this.addSidebarRow("nav:hot", new PlaylistItem("K", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "热搜", () -> NCMScreen.getInstance().setCurrentPanel(
-                        new NeteaseDiscoveryPanel(NeteaseDiscoveryPanel.Page.HOT_SEARCH, MusicPlatform.KUGOU))));
                 this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "最近播放", () -> NCMScreen.getInstance()
                         .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadKuGouRecentSongsPanel)));
@@ -1097,10 +1090,6 @@ public class ClassicNavigateBar extends NCMPanel {
                         () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
             }
             if (neteaseMode) {
-                // 热搜是真正在发现页里展示列表的，保持直接切页。
-                this.addSidebarRow("nav:hot", new PlaylistItem("K", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "热搜", () -> NCMScreen.getInstance().setCurrentPanel(
-                        new NeteaseDiscoveryPanel(NeteaseDiscoveryPanel.Page.HOT_SEARCH))));
                 this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "最近播放", () -> NCMScreen.getInstance()
                         .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadRecentSongsPanel)));
@@ -2945,7 +2934,7 @@ public class ClassicNavigateBar extends NCMPanel {
     /**
      * 重新选中代表当前可见内容面板的侧边栏项。
      *
-     * <p>不能只按面板类判断：排行榜、电台、热搜和最近播放会复用 HomePanel / DiscoveryPanel，
+     * <p>不能只按面板类判断：排行榜、电台和最近播放会复用 HomePanel / DiscoveryPanel，
      * 但用户切的是不同栏目。语义键优先，旧的类型匹配只作为没有键的历史/外部面板退路。</p>
      */
     public void selectCurrentPanel(NCMPanel panel) {

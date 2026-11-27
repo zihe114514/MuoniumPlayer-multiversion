@@ -125,7 +125,7 @@ public final class KuGouMusicService {
         return adaptPlaylists(KuGouMusicApi.rankList());
     }
 
-    /** 热搜词。匿名可用，用于发现页。 */
+    /** 热搜词。匿名可用，供搜索弹窗的热搜榜使用。 */
     public static List<String> hotSearch() {
         return KuGouMusicApi.hotSearch();
     }
@@ -347,6 +347,22 @@ public final class KuGouMusicService {
     /** 某位歌手的全部专辑。 */
     public static List<PlayList> artistAlbums(String authorId, int limit) {
         return adaptPlaylists(KuGouMusicApi.artistAlbums(authorId, limit));
+    }
+
+    /**
+     * 酷狗的「我喜欢」歌单（云端 {@code listid} 固定为 2）。阻塞调用，放到工作线程；
+     * 未登录或云端没有这张单时返回 {@code null}。
+     *
+     * <p>侧栏固定栏目「我喜欢的音乐」在酷狗源下用它开页：它是一张普通歌单，
+     * 曲目按 {@code platformPlaylistId} 走歌单取曲链路。</p>
+     */
+    public static PlayList likedKugouPlaylist() {
+        try {
+            return adaptOne(KuGouMusicApi.likedPlaylist());
+        } catch (Throwable failure) {
+            MultiThreadingUtil.LOGGER.catching(failure);
+            return null;
+        }
     }
 
     /**

@@ -5,7 +5,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -56,7 +55,7 @@ public final class HeartModeManager {
             onDone.accept(new Result(false, "登录网易云音乐后才能使用心动模式"));
             return;
         }
-        long playlistId = likedPlaylistId();
+        long playlistId = NeteaseMusicService.likedNeteasePlaylistId();
         if (playlistId <= 0L) {
             onDone.accept(new Result(false, "没有找到「我喜欢的音乐」歌单"));
             return;
@@ -114,20 +113,6 @@ public final class HeartModeManager {
 
         CloudMusic.playHeartMode(tracks);
         return new Result(true, "已进入心动模式");
-    }
-
-    /**
-     * 「我喜欢的音乐」歌单：网易云账号歌单里<b>第一个自建歌单</b>就是它（接口约定，侧栏也是按这个
-     * 给它标图标的）。找不到返回 0。
-     */
-    private static long likedPlaylistId() {
-        List<PlayList> playlists = CloudMusic.playLists;
-        if (playlists == null || playlists.isEmpty()) return 0L;
-        for (PlayList playlist : playlists) {
-            if (playlist == null || playlist.isSubscribed()) continue;
-            return playlist.getId();
-        }
-        return 0L;
     }
 
     private static long seedId(Music seed) {

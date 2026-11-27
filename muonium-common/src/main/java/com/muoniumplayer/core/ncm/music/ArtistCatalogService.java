@@ -48,12 +48,19 @@ public final class ArtistCatalogService {
         public final String name;
         public final String cover;
         public final int trackCount;
+        /** 专辑的歌手名（SPlayer {@code toAlbum} 的 {@code artist}）；收藏页卡片拿它当副标题。 */
+        public final String artist;
 
         public ArtistAlbum(String id, String name, String cover, int trackCount) {
+            this(id, name, cover, trackCount, "");
+        }
+
+        public ArtistAlbum(String id, String name, String cover, int trackCount, String artist) {
             this.id = id == null ? "" : id;
             this.name = name == null ? "" : name;
             this.cover = cover == null ? "" : cover;
             this.trackCount = Math.max(0, trackCount);
+            this.artist = artist == null ? "" : artist;
         }
     }
 

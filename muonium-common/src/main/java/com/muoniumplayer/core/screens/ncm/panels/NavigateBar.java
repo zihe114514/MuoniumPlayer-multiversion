@@ -494,8 +494,8 @@ public class NavigateBar extends NCMPanel {
     private PlaylistItem addSidebarRow(String key, PlaylistItem item) {
         key = SidebarLayoutMotion.rowKey(key, this.sourceIdentity);
         final String navigationKey = key;
-        // 侧栏入口的文案/面板类型并不唯一：排行榜和电台都可能落到 HomePanel，热搜/最近播放
-        // 也都可能落到 NeteaseDiscoveryPanel。点击时把语义键交给目标页，异步加载完成后仍能
+        // 侧栏入口的文案/面板类型并不唯一：排行榜和电台都可能落到 HomePanel，最近播放
+        // 和已购专辑也都可能落到 NeteaseDiscoveryPanel。点击时把语义键交给目标页，异步加载完成后仍能
         // 精确恢复这一个高亮条，而不是按 instanceof 猜成“主页”。
         final Runnable originalAction = item.onClick;
         item.onClick = () -> {
@@ -917,10 +917,6 @@ public class NavigateBar extends NCMPanel {
                 }));
             }
             if (qqMode) {
-                // QQ 也有自己的热搜端点，和网易云一样在发现页里展示列表，保持直接切页。
-                this.addSidebarRow("nav:hot", new PlaylistItem("K", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "热搜", () -> NCMScreen.getInstance().setCurrentPanel(
-                        new NeteaseDiscoveryPanel(NeteaseDiscoveryPanel.Page.HOT_SEARCH, MusicPlatform.QQ))));
                 this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "电台", () -> NCMScreen.getInstance().navigateAsync(
@@ -938,11 +934,8 @@ public class NavigateBar extends NCMPanel {
                         "汽水电台", this::loadQishuiRadioPanel)));
             }
             if (kugouMode) {
-                // 酷狗这三项和网易云同一形态：热搜在发现页里出列表，另外两项先取数据再一次切页。
+                // 酷狗这几项和网易云同一形态：先取数据再一次切页。
                 // 以前整块挂在 neteaseMode 下，所以切到酷狗后侧栏干脆没有这些入口。
-                this.addSidebarRow("nav:hot", new PlaylistItem("K", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "热搜", () -> NCMScreen.getInstance().setCurrentPanel(
-                        new NeteaseDiscoveryPanel(NeteaseDiscoveryPanel.Page.HOT_SEARCH, MusicPlatform.KUGOU))));
                 this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "最近播放", () -> NCMScreen.getInstance()
                         .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadKuGouRecentSongsPanel)).withSPlayerIcon(SPlayerIcons.HISTORY));
@@ -959,10 +952,6 @@ public class NavigateBar extends NCMPanel {
                         () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
             }
             if (neteaseMode) {
-                // 热搜是真正在发现页里展示列表的，保持直接切页。
-                this.addSidebarRow("nav:hot", new PlaylistItem("K", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "热搜", () -> NCMScreen.getInstance().setCurrentPanel(
-                        new NeteaseDiscoveryPanel(NeteaseDiscoveryPanel.Page.HOT_SEARCH))));
                 this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "最近播放", () -> NCMScreen.getInstance()
                         .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadRecentSongsPanel)).withSPlayerIcon(SPlayerIcons.HISTORY));
@@ -1001,6 +990,27 @@ public class NavigateBar extends NCMPanel {
                         () -> "设备控制", () -> NCMScreen.getInstance().openSpotifyConnectSheet()));
             }
         }
+
+        // 固定栏目（SPlayer 的 sidebarNav：首页 … 统计 / 我喜欢的音乐 / 我的收藏 / 我的云盘 …）。
+        // 这两行不属于任何平台：网易云、QQ、酷狗还是别的源，它们都在同一个位置。它们是「页面」而
+        // 不是「某张歌单」—— 行上不挂 PlayList，内容由各自的面板按当前平台去取。
+        {
+            // 「我喜欢的音乐」：行尾一颗心动模式按钮（SPlayer renderHeartModeTrailing）。
+            // 心动模式走的是网易云智能播放接口，所以只有网易云源下才出这颗按钮；行本身任何源都在。
+            PlaylistItem liked = PlaylistItem.withLucideIcon(SPlayerIcons.HEART,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "我喜欢的音乐", () -> NCMScreen.getInstance().openLikedMusic());
+            liked.setShouldOverrideMouseCursor(true);
+            if (neteaseMode) liked.withHeartModeTrailing();
+            this.addSidebarRow("nav:liked", liked);
+
+            PlaylistItem favorites = PlaylistItem.withLucideIcon(SPlayerIcons.STAR,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "我的收藏", () -> NCMScreen.getInstance().openFavorites());
+            favorites.setShouldOverrideMouseCursor(true);
+            this.addSidebarRow("nav:favorites", favorites);
+        }
+
         // 「Mu本地歌单」独立成栏，排在账号歌单之上：这一栏里的单子只活在本机 —— 上面几张是用户
         // 自己新建的（连曲目一起存），下面几张是粘贴链接带进来的引用。标题行右侧那颗「＋」开建单页，
         // 建单页里另有一颗「从链接导入」：建单和导入回答的是同一个问题，不必各占一个入口。
@@ -1053,12 +1063,7 @@ public class NavigateBar extends NCMPanel {
             if (NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)) {
                 // 账号歌单不再独占一行跳到二级页：走快照异步加载，
                 // 直接摊在下面「我的账号歌单」栏里（与 QQ / 酷狗一致）。
-                PlaylistItem favorites = new PlaylistItem("C",
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "我收藏的歌曲", () -> NCMScreen.getInstance().navigateAsync(
-                        "我收藏的歌曲", this::loadQishuiCollectionPanel));
-                favorites.setShouldOverrideMouseCursor(true);
-                this.addSidebarRow("nav:qishui-fav", favorites);
+                // 「我收藏的歌曲」那一行由上面的固定栏目「我喜欢的音乐」接管（同一份数据），不再重复出。
                 // 云歌单建单入口：写请求经本机签名后端落在汽水账号里，建好直接进详情页。
                 PlaylistItem cloudCreate = new PlaylistItem("+",
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
@@ -1154,21 +1159,20 @@ public class NavigateBar extends NCMPanel {
                     this.addSidebarRow(playlistRowKey("account", playList), item);
                 }
             } else {
+                // 第一张自建歌单是「我喜欢的音乐」，它已经作为上面的固定栏目单独有一行（SPlayer：
+                // createdPlaylists.slice(1)）。这里再列一遍就成了同一张单出现两次。
                 List<PlayList> playLists = pl.stream()
                         .filter(playList -> !playList.isSubscribed())
+                        .skip(1)
                         .collect(java.util.stream.Collectors.toList());
-                for (int i = 0; i < playLists.size(); i++) {
-                    PlayList playList = playLists.get(i);
-                    PlaylistItem item = new PlaylistItem(i == 0 ? "C" : "D",
+                for (PlayList playList : playLists) {
+                    PlaylistItem item = new PlaylistItem("D",
                             () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                             playList::getName,
                             () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playList)));
                     item.setPlaylist(playList);
                     this.playlistItems.add(item);
                     item.setShouldOverrideMouseCursor(true);
-                    // 第一张自建歌单就是「我喜欢的音乐」：行尾给它一颗心动模式按钮（SPlayer 同位）。
-                    // 心动模式走的是网易云智能播放接口，所以只在网易云分支给。
-                    if (i == 0) item.withHeartModeTrailing();
                     this.addSidebarRow(playlistRowKey("account", playList), item);
                 }
             }
@@ -2076,21 +2080,6 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
-    private NCMPanel loadQishuiCollectionPanel() {
-        List<Music> tracks = QishuiMusicService.collectionTracks(500);
-        if (tracks.isEmpty()) return null;
-        PlayList collection = new PlayList(-910_000_001L, "我收藏的歌曲", "", tracks.size(),
-                0L, null, "汽水音乐收藏", 0L);
-        collection.setPlatform(MusicPlatform.QISHUI);
-        collection.setPlatformPlaylistId("collection");
-        collection.setSearchMode(true);
-        collection.setSearchResultList(true);
-        collection.setMusics(new CopyOnWriteArrayList<>(tracks));
-        collection.setMusicsQueried(true);
-        collection.setMusicsLoaded(true);
-        return new PlaylistPanel(collection, false);
-    }
-
     private NCMPanel loadQishuiRadioPanel() {
         List<PlayList> radios = QishuiMusicService.recommendRadios(80);
         if (radios.isEmpty()) return null;
@@ -2148,7 +2137,7 @@ public class NavigateBar extends NCMPanel {
     /**
      * 重新选中代表当前可见内容面板的侧边栏项。
      *
-     * <p>不能只按面板类判断：排行榜、电台、热搜和最近播放会复用 HomePanel / DiscoveryPanel，
+     * <p>不能只按面板类判断：排行榜、电台和最近播放会复用 HomePanel / DiscoveryPanel，
      * 但用户切的是不同栏目。语义键优先，旧的类型匹配只作为没有键的历史/外部面板退路。</p>
      */
     public void selectCurrentPanel(NCMPanel panel) {
@@ -3356,7 +3345,7 @@ public class NavigateBar extends NCMPanel {
 
         /**
          * 旧字形 → SPlayer 用的 lucide 图标。旧侧栏用 music 字体里的字母当图标（A 主页、D 歌单、
-         * C 我喜欢、K 搜索/热搜），汉字当徽记（台、每、控）。
+         * C 我喜欢），汉字当徽记（台、每、控）。
          */
         private static String splayerIconFor(String glyph, String lucide) {
             if (lucide != null) {
@@ -3369,7 +3358,6 @@ public class NavigateBar extends NCMPanel {
                 case "A": return SPlayerIcons.HOME;
                 case "D": return SPlayerIcons.LIST_MUSIC;
                 case "C": return SPlayerIcons.HEART;
-                case "K": return SPlayerIcons.FLAME;
                 case "台": return SPlayerIcons.PODCAST;
                 case "每": return SPlayerIcons.CALENDAR_DAYS;
                 case "控": return "cast";

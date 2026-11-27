@@ -170,7 +170,7 @@ class PersonalFmLayoutStaticTest {
     @DisplayName("页眉与别的页同一条线，重新进入这一页要重演进场")
     void headerSharesTheLineAndReentryReplays() throws IOException {
         String body = read(PANEL);
-        // 主页、排行榜、热搜的标题都写在 y=12；这一页原来写在 31，侧栏点下来页眉会上下跳 20 像素。
+        // 主页、排行榜的标题都写在 y=12；这一页原来写在 31，侧栏点下来页眉会上下跳 20 像素。
         assertTrue(body.contains("HEADER_TOP = 12.0"),
                 "页眉又回到自己那一档高度：切页时标题会上下跳");
         assertTrue(body.contains("setPosition(MARGIN, HEADER_TOP)"),

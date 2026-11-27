@@ -267,6 +267,29 @@ public final class BodianMusicService {
         return getUserPlaylists(session);
     }
 
+    /**
+     * 波点的「我喜欢」歌单（{@code service/playlist/fond} 返回的虚拟单）。阻塞调用，放到工作线程；
+     * 未登录或上游没给 id 时返回 {@code null}。
+     *
+     * <p>与 {@link #getUserPlaylists()} 并入账号歌单的那一张同一个构造：{@code liked-} 前缀让
+     * {@code parsePlaylistRef} 认出它是收藏歌曲（source 5），曲目经正常歌单取曲链路加载。</p>
+     */
+    public static PlayList likedBodianPlaylist() {
+        BodianSessionStore.Session session = BodianSessionStore.snapshot();
+        if (session == null || !session.isValid()) return null;
+        try {
+            JsonObject liked = request("service/playlist/fond", mapOf("userId", session.uid), null,
+                    "GET", session, true);
+            String likedId = string(liked, "id");
+            if (likedId.isEmpty()) return null;
+            return createVirtualPlaylist("liked-" + likedId, "我喜欢的歌曲",
+                    (int) longValue(liked, "musicCount", 0L), "波点音乐收藏歌曲");
+        } catch (Throwable failure) {
+            System.err.println("[Music/Bodian] liked playlist failed: " + failure);
+            return null;
+        }
+    }
+
     private static List<PlayList> getUserPlaylists(BodianSessionStore.Session session) {
         if (session == null || !session.isValid()) return Collections.emptyList();
         LinkedHashMap<String, PlayList> merged = new LinkedHashMap<>();

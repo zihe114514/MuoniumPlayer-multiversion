@@ -230,6 +230,39 @@ class TrackMenuStaticTest {
                 "空的子菜单项没有被过滤掉：会剩一行点了没反应的「更多操作」");
     }
 
+    @Test
+    @DisplayName("页面先建好菜单再建行：行在构造时认领菜单，晚一步建的行右键会退回直接换源")
+    void panelsCreateTheMenuBeforeAnyRowIsBuilt() throws IOException {
+        // PlaylistPanel 曾把 new DropdownMenu() 放在 loadMusicsWithCallback 之后：曲目有缓存时回调在
+        // onInit 返回前就同步建完了行，行拿到的是 null 宿主。没缓存时回调晚到，右键又是好的 ——
+        // 所以它第一次打开正常、再打开就坏，源码审查和编译都发现不了。
+        // 只看 onInit 方法体内的先后：onRender 里每帧也会调 buildPendingMusicWidgets()，但那时
+        // pendingMusicBuild 还是 null（它只在加载回调里赋值），建不出行。
+        String playlistInit = body(read("PlaylistPanel.java"), "public void onInit()");
+        assertCreatedBefore(playlistInit, "this.menu = new DropdownMenu();",
+                "this.playList.loadMusicsWithCallback(", "PlaylistPanel");
+        assertCreatedBefore(playlistInit, "this.trackBatch = new TrackBatch(this.playList);",
+                "this.playList.loadMusicsWithCallback(", "PlaylistPanel");
+        assertCreatedBefore(read("ArtistPanel.java"), "this.trackMenu = new DropdownMenu();",
+                "this.loadPage(0, true);", "ArtistPanel");
+        assertCreatedBefore(read("MusicSearchResultsPanel.java"), "this.trackMenu = new DropdownMenu();",
+                "this.load(true);", "MusicSearchResultsPanel");
+
+        // 菜单仍然是 onInit 的最后一个子控件（DetailPagesStaticTest 钉的那条），创建提前不等于加入提前。
+        int lastAdd = playlistInit.lastIndexOf("this.addChild(");
+        assertTrue(playlistInit.substring(lastAdd).startsWith("this.addChild(this.menu);"),
+                "菜单必须是 onInit 里最后一个加进面板的控件");
+    }
+
+    /** {@code earlier} 这一行在源码里必须排在 {@code later} 之前，否则行拿到的宿主是 null。 */
+    private static void assertCreatedBefore(String source, String earlier, String later, String panel) {
+        int at = source.indexOf(earlier), after = source.indexOf(later);
+        assertTrue(at >= 0, panel + " 里找不到 " + earlier.trim());
+        assertTrue(after >= 0, panel + " 里找不到 " + later.trim());
+        assertTrue(at < after, panel + "：「" + earlier.trim() + "」排在了「" + later.trim() + "」之后："
+                + "先建出来的行认领到的是 null，右键退回直接换源");
+    }
+
     private static Music track(long id) {
         return new Music("测试曲 " + id, "测试曲 " + id, "", id, Collections.emptyList(),
                 Collections.emptyList(), null, 240_000L, 0L, 0L, Collections.emptyList());

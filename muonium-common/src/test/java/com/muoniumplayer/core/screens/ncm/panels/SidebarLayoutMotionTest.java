@@ -60,8 +60,9 @@ class SidebarLayoutMotionTest {
         assertTrue(motion.isFinished());
     }
     @Test void sourceScopedDiscoveryChangesButSharedRowsKeepTheirIdentity() {
-        assertNotEquals(SidebarLayoutMotion.rowKey("nav:hot", "NETEASE"),
-                SidebarLayoutMotion.rowKey("nav:hot", "KUGOU"));
+        // 「最近播放」在网易云和酷狗下各是一行：同一个栏目键，按音源区分身份。
+        assertNotEquals(SidebarLayoutMotion.rowKey("nav:recent", "NETEASE"),
+                SidebarLayoutMotion.rowKey("nav:recent", "KUGOU"));
         assertNotEquals(SidebarLayoutMotion.rowKey("section:discovery", "GD:netease"),
                 SidebarLayoutMotion.rowKey("section:discovery", "GD:qq"));
         for (String key : new String[]{"nav:home", "nav:stats", "section:local", "hint:local-empty",

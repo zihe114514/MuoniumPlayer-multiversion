@@ -1461,6 +1461,35 @@ public class CloudMusicApi {
         return RequestUtil.createRequest("/api/djradio/get/subed", data, OptionsUtil.createOptions("weapi"));
     }
 
+    /**
+     * 我收藏的专辑列表（{@code /api/album/sublist}），需要登录。参数与 {@link #djSublist} 同形。
+     *
+     * <p>端点与参数取自 {@code api-enhanced/module/album_sublist.js}（{@code limit} / {@code offset} /
+     * {@code total}，weapi）。<b>未做线上实测</b>：响应按 {@code data}（专辑数组）加可选的 {@code hasMore}
+     * 解析，字段对不上时调用方拿到空列表而不是崩。</p>
+     */
+    public RequestUtil.RequestAnswer albumSublist(int limit, int offset) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/album/sublist", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /**
+     * 我收藏的歌手列表（{@code /api/artist/sublist}），需要登录。参数与 {@link #djSublist} 同形。
+     *
+     * <p>端点与参数取自 {@code api-enhanced/module/artist_sublist.js}。<b>未做线上实测</b>，解析约定同
+     * {@link #albumSublist}。</p>
+     */
+    public RequestUtil.RequestAnswer artistSublist(int limit, int offset) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/artist/sublist", data, OptionsUtil.createOptions("weapi"));
+    }
+
     /** 最近播放-播客（{@code /api/play-record/djradio/list}），需要登录。 */
     public RequestUtil.RequestAnswer recordRecentDjRadio(int limit) {
         Map<String, Object> data = new HashMap<>();

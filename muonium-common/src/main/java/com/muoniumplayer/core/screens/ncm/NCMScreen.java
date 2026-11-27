@@ -14,10 +14,13 @@ import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.automix.model.FoliaModelNotice;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.Rect;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.StencilClipManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
@@ -31,6 +34,7 @@ import com.muoniumplayer.core.update.SponsorNotice;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.ncm.panels.ControlsBar;
 import com.muoniumplayer.core.screens.ncm.panels.DeferredPanel;
+import com.muoniumplayer.core.screens.ncm.panels.FavoritePages;
 import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
 import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
 import com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel;
@@ -1775,6 +1779,26 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void openOutputInfo() {
         this.confirmationOverlay = ConfirmationOverlay.info("输出信息", OutputInfo.lines());
         this.confirmationOverlay.onInit();
+    }
+
+    /**
+     * 侧栏固定栏目「我喜欢的音乐」（SPlayer 的 {@code Liked} 页）。栏目与平台无关，行永远在；
+     * 内容接入<b>当前音源</b>的能力：网易红心歌单、酷狗 {@code listid=2} 歌单、波点 fond 虚拟单、
+     * 汽水收藏歌曲流、YouTube {@code LM} 歌单；其余音源给不出列表，如实落到空态。
+     * 取数与分发在 {@link FavoritePages#likedMusicPanel}。
+     */
+    public void openLikedMusic() {
+        this.navigateAsync("我喜欢的音乐", SPlayerIcons.HEART,
+                "当前音源暂不支持，或尚未登录 · 登录后这里会显示你喜欢的音乐", FavoritePages::likedMusicPanel);
+    }
+
+    /**
+     * 侧栏固定栏目「我的收藏」（SPlayer 的 {@code Favorites} 页）：歌单 / 专辑 / 歌手三个 tab 的
+     * 封面网格，按当前音源的能力取数（{@link FavoritePages#favoritesPanel}）。
+     */
+    public void openFavorites() {
+        this.navigateAsync("我的收藏", SPlayerIcons.STAR,
+                "还没有收藏的内容", FavoritePages::favoritesPanel);
     }
 
     /** 打开主题调色板；重复打开时先回收上一次的实例，避免两层叠在一起。 */

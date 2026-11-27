@@ -65,10 +65,10 @@ public final class PersonalFmPanel extends NCMPanel {
     /** 模式行的高度与内缩：与场景轨道同高，两行的滑块因此是同一个尺寸。 */
     private static final double MODE_H = CHIP_H;
     private static final double MODE_INSET = 2.0;
-    /** 页眉那一行的高度：与主页 {@code HomePanel}、排行榜、热搜写的是同一个数，切页时页眉不再上下跳。 */
+    /** 页眉那一行的高度：与主页 {@code HomePanel}、排行榜写的是同一个数，切页时页眉不再上下跳。 */
     private static final double HEADER_TOP = 12.0;
 
-    /** 内容起始 y：与主页/发现页/热搜同一口径（页头盒底 + 8L，即 token 里的 60）。 */
+    /** 内容起始 y：与主页/发现页同一口径（页头盒底 + 8L，即 token 里的 60）。 */
     private static final double MODE_TOP = 60.0;
     /** 场景区起点：模式 chip 行 + 8L；汽水没有模式行，它的标签区直接落在 {@link #MODE_TOP}。 */
     private static final double SCENE_TOP = MODE_TOP + CHIP_H + CHIP_GAP;
@@ -107,7 +107,7 @@ public final class PersonalFmPanel extends NCMPanel {
     /** 历史列表：行高 22、行距 2（BRIEF token：列表行 22L、列表行间距 2L）。 */
     private static final double HISTORY_ROW_H = 22.0;
     private static final double HISTORY_ROW_GAP = 2.0;
-    /** 历史行标题左缘：序号槽占 0..24，再让 6，与热搜页「名次 / 关键词」同一列语言。 */
+    /** 历史行标题左缘：序号槽占 0..24，再让 6，与榜单行「名次 / 关键词」同一列语言。 */
     private static final double HISTORY_TITLE_X = 30.0;
     /** 历史行序号右缘：序号在这一列里右对齐，列的位置本身固定，不随位数漂移。 */
     private static final double HISTORY_INDEX_RIGHT = 24.0;
@@ -359,7 +359,7 @@ public final class PersonalFmPanel extends NCMPanel {
     /**
      * 页眉那一行的光学中线。
      *
-     * <p>这一页原来把标题写在 y=31，而主页、排行榜、热搜都写在 y=12 —— 侧栏点下来时页眉会
+     * <p>这一页原来把标题写在 y=31，而主页、排行榜都写在 y=12 —— 侧栏点下来时页眉会
      * 上下跳 20 像素。右边两颗按钮（返回 22 高、刷新 17 高）也不各写各的 y，而是都对准标题
      * 这一行的中心：盒子的中心对齐文字的中心，才读得出它们在同一行上。</p>
      */

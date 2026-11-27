@@ -241,6 +241,13 @@ public class PlaylistPanel extends NCMPanel {
                     loadingWidget.setHidden(!musicsLoading && nextAlpha <= .015f);
                 });
 
+        // 菜单与批量会话必须在第一次建行之前就存在：行在构造时认领它们（setContextMenuHost /
+        // setBatch），拿到 null 的行右键会退回「直接换源」、批量模式下点击会变成播放而不是勾选。
+        // loadMusicsWithCallback 在有缓存时会在返回前就同步建行，所以这两个创建不能放在它后面。
+        // 加入控件树的那一步仍留在 onInit 最后。
+        this.menu = new DropdownMenu();
+        this.trackBatch = new TrackBatch(this.playList);
+
         this.playList.loadMusicsWithCallback(musics -> {
             // 不在网络回调里一次性构建整张歌单。先复制快照，再由 onRender 每帧补一小批，
             // 让首屏先出来，滚动和播放器其它动画不被几百个控件的构造阻塞。
@@ -253,11 +260,9 @@ public class PlaylistPanel extends NCMPanel {
         });
 
         // 批量操作栏在 onInit 里一次建好（进 / 出批量模式只切它的显隐），否则每次进入都要重建子控件。
-        this.trackBatch = new TrackBatch(this.playList);
         this.addChild(new BatchBar(this.trackBatch));
 
-        // 菜单最后加：后加的子控件画在上层、也先收到点击。
-        this.menu = new DropdownMenu();
+        // 菜单最后加：后加的子控件画在上层、也先收到点击。（实例在上面、建行之前就建好了。）
         this.addChild(this.menu);
     }
 
@@ -841,18 +846,8 @@ public class PlaylistPanel extends NCMPanel {
                 || list.getCreator().getId() != CloudMusic.profile.getId()) {
             return false;
         }
-        return list.getId() != likedNeteasePlaylistId();
-    }
-
-    /** 「我喜欢的音乐」的 id；账号歌单还没到手上时为 0（此时任何一张都不会被当成红心单）。 */
-    private long likedNeteasePlaylistId() {
-        List<PlayList> playlists = CloudMusic.playLists;
-        if (playlists == null || playlists.isEmpty()) return 0L;
-        for (PlayList candidate : playlists) {
-            if (candidate == null || candidate.isSubscribed()) continue;
-            return candidate.getId();
-        }
-        return 0L;
+        // 红心单的识别口径只有一份，在 NeteaseMusicService 里（侧栏固定栏目、心动模式用的也是它）。
+        return list.getId() != NeteaseMusicService.likedNeteasePlaylistId();
     }
 
     private void loadCover() {
