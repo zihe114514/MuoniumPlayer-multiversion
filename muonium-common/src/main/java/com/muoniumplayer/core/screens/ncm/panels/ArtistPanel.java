@@ -70,6 +70,8 @@ public final class ArtistPanel extends NCMPanel {
     private PanelStateWidget state;
     private FooterRow footer;
     private Panel tailSpacer;
+    /** 歌曲行右键菜单的宿主；是本面板最后一个子控件，所以盖在列表之上、最先吃到点击。 */
+    private DropdownMenu trackMenu;
 
     private ArtistPage page;
     /** 给歌曲行用的虚拟歌单：歌曲追加进来时跟着换，行的序号与点击都认它。 */
@@ -106,6 +108,7 @@ public final class ArtistPanel extends NCMPanel {
         this.gridViewport = -1.0;
         this.footer = null;
         this.tailSpacer = null;
+        this.trackMenu = new DropdownMenu();
 
         this.header = new DetailHeader().artistStyle();
         this.addChild(this.header);
@@ -145,6 +148,8 @@ public final class ArtistPanel extends NCMPanel {
         this.tabs = new SPlayerTabs().onSelect(index -> this.switchTab(index == 1));
         this.addChild(this.tabs);
         this.header.tabs(this.tabs);
+        // 菜单最后加：后加的子控件画在上层、也先收到点击（onRender 每帧再确认它仍在最上）。
+        this.addChild(this.trackMenu);
 
         this.listHost = new Panel();
         this.addChild(this.listHost);
@@ -187,6 +192,7 @@ public final class ArtistPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (this.trackMenu != null) this.trackMenu.toFront(this);
         super.onRender(mouseX, mouseY);
         // 放在 super 之后：滚动区在这一帧里刚更新过位置，此刻判断「是否到底」才准。
         this.maybeLoadMore();
@@ -313,6 +319,7 @@ public final class ArtistPanel extends NCMPanel {
 
     private MusicWidget row(int index) {
         MusicWidget row = new MusicWidget(this.page.songs.get(index), this.songList, index);
+        row.setContextMenuHost(this.trackMenu);
         if (!this.filterText.isEmpty()) {
             row.setHidden(!PlaylistPanel.matchesMusicFilter(row.music, this.filterText));
         }

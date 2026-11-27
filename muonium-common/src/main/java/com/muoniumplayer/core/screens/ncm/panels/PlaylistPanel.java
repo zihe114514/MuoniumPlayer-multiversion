@@ -80,6 +80,8 @@ public class PlaylistPanel extends NCMPanel {
     private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
 
     private static final double TRACK_LIST_SIDE_INSET = 8.0;
+    /** 批量操作栏的高度（SPlayer {@code h-10}）。 */
+    private static final double BATCH_BAR_HEIGHT = SPlayerStyle.px(40);
     private static final double TRACK_ROW_COVER_LEFT_INSET = 20.0;
 
     /** 页头操作栏按钮上的图标档（SPlayer {@code SButton} medium：{@code size-4.5}）。 */
@@ -89,6 +91,10 @@ public class PlaylistPanel extends NCMPanel {
     private RoundedImageWidget heroCover;
     /** 页头「…」的下拉菜单。它是本面板的<b>最后一个</b>子控件：打开时画在一切之上、也最先吃到点击。 */
     private DropdownMenu menu;
+    /** 页头；批量操作栏要贴在它的下沿，所以不能只是 onInit 里的局部变量。 */
+    private DetailHeader playlistHeader;
+    /** 批量选择会话（页头「… → 批量管理」进入）；未激活时行按常规画。 */
+    private TrackBatch trackBatch;
     private boolean listTailSpacerAdded;
 
     @Override
@@ -149,6 +155,7 @@ public class PlaylistPanel extends NCMPanel {
         this.getChildren().clear();
         this.musicsLoading = true;
         this.musicsPanel = null;
+        this.playlistHeader = null;
         this.pendingMusicBuild = null;
         this.pendingMusicIndex = 0;
         this.musicFilterText = "";
@@ -158,6 +165,7 @@ public class PlaylistPanel extends NCMPanel {
         final boolean searchLayout = this.playList.isSearchResultList();
         // 搜索结果那一版布局没有页头（它是别的页面带进来的一列结果），列表从 18 起步。
         final DetailHeader header = searchLayout ? null : this.buildHeader();
+        this.playlistHeader = header;
 
         Panel rwMusicsContainer = new Panel();
         final double bottomSafeInset = 8.0;
@@ -169,6 +177,8 @@ public class PlaylistPanel extends NCMPanel {
             // 将歌曲行裁剪到这个缩小后的视口，而不是让文字贴边。
             // 带页头时读页头此刻的高度：它随折叠在两个档位之间连续变化，列表跟着让位。
             double offsetY = searchLayout ? 18.0 : header.height();
+            // 批量模式的操作栏挤在页头与列表之间（SPlayer 把它做成列表的固定表头），列表跟着让位。
+            if (this.trackBatch != null && this.trackBatch.isActive()) offsetY += BATCH_BAR_HEIGHT;
             rwMusicsContainer.setBounds(
                     Math.max(0.0, this.getWidth() - TRACK_LIST_SIDE_INSET * 2),
                     Math.max(0.0, this.getHeight() - offsetY - bottomSafeInset)
@@ -241,6 +251,10 @@ public class PlaylistPanel extends NCMPanel {
             this.musicsLoading = false;
             this.buildPendingMusicWidgets();
         });
+
+        // 批量操作栏在 onInit 里一次建好（进 / 出批量模式只切它的显隐），否则每次进入都要重建子控件。
+        this.trackBatch = new TrackBatch(this.playList);
+        this.addChild(new BatchBar(this.trackBatch));
 
         // 菜单最后加：后加的子控件画在上层、也先收到点击。
         this.menu = new DropdownMenu();
@@ -367,6 +381,11 @@ public class PlaylistPanel extends NCMPanel {
      */
     private List<DropdownMenu.Item> moreMenuItems() {
         List<DropdownMenu.Item> items = new ArrayList<>();
+        // SPlayer 的「批量管理」：进入后行首变成复选框，列表上方长出一条操作栏。
+        items.add(DropdownMenu.Item.item(SPlayerIcons.CHECK_SQUARE, "批量管理", () -> {
+            this.trackBatch.enter();
+            this.menu.close();
+        }));
         // 「排进房间」= 把这一整张单子挂到一起听的队列后面。它只在<b>真的在一间房间里、
         // 而且这台服务端认识这个功能</b>时才出现（频道里不出现：全服共用的房间不该被一个人
         // 倒进一百首）。
@@ -384,7 +403,7 @@ public class PlaylistPanel extends NCMPanel {
                 () -> api.displayScreen(CoverflowOverlay.byPlaylist(this.playList))));
         boolean renamable = this.playList != null
                 && (this.playList.isLocalPlaylist() || this.ownQishuiCloudPlaylist()
-                || this.ownQQPlaylist() || this.ownBodianCloudPlaylist());
+                || this.ownQQPlaylist() || this.ownBodianCloudPlaylist() || this.ownNeteasePlaylist());
         if (renamable) {
             // 本地单与汽水自建云歌单才配改名：名字是这张单在本机（或账号里）唯一的标识，
             // 收藏来的单子和虚拟单没有「自己的名字」可改。
@@ -397,22 +416,33 @@ public class PlaylistPanel extends NCMPanel {
             }));
         }
         // 云端自建歌单才有删除：虚拟单、收藏单与别家歌单不配。
-        if (this.ownQishuiCloudPlaylist() || this.ownQQPlaylist() || this.ownBodianCloudPlaylist()) {
+        if (this.ownNeteasePlaylist()) {
+            // SPlayer 的「编辑歌单」= 改名 + 改简介。改名走同一张表单；简介单独一项，因为
+            // 本项目的重命名表单只有一个输入框，硬塞第二个会让它在窄窗口下挤成一团。
+            items.add(DropdownMenu.Item.item(SPlayerIcons.TYPE, "编辑简介",
+                    () -> NCMScreen.getInstance().openPlaylistDescription(this.playList)));
+        }
+        if (this.ownQishuiCloudPlaylist() || this.ownQQPlaylist() || this.ownBodianCloudPlaylist()
+                || this.ownNeteasePlaylist()) {
             items.add(DropdownMenu.Item.separated(SPlayerIcons.TRASH, "删除歌单", () ->
                     NCMScreen.getInstance().openConfirmation(
                             "删除云歌单？",
                             "「" + this.playList.getName() + "」将从你的账号中删除，客户端同步消失，不可恢复。",
                             "删除",
                             () -> MultiThreadingUtil.runAsync(() -> {
+                                final boolean netease = this.ownNeteasePlaylist();
                                 boolean qq = this.ownQQPlaylist();
                                 boolean bodian = this.ownBodianCloudPlaylist();
-                                boolean ok = bodian
+                                boolean ok = netease
+                                        ? NeteaseMusicService.deleteNeteasePlaylist(this.playList.getId()).isEmpty()
+                                        : bodian
                                         ? com.muoniumplayer.core.ncm.music.BodianMusicService.deletePlaylist(
                                         this.playList.getPlatformPlaylistId())
                                         : qq ? NeteaseMusicService.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
                                         : QishuiMusicService.deleteCloudPlaylist(this.playList.getPlatformPlaylistId());
                                 MultiThreadingUtil.runOnMainThread(() -> {
-                                    DownloadDynamicIsland.showModelOperationResult(bodian ? "波点音乐歌单"
+                                    DownloadDynamicIsland.showModelOperationResult(netease ? "网易云歌单"
+                                                    : bodian ? "波点音乐歌单"
                                                     : qq ? "QQ 音乐歌单" : "汽水云歌单",
                                             ok ? "已删除「" + this.playList.getName() + "」"
                                                     : "删除失败：上游未确认写入",
@@ -425,6 +455,112 @@ public class PlaylistPanel extends NCMPanel {
                             }))));
         }
         return items;
+    }
+
+    /**
+     * 批量操作栏（SPlayer {@code SongList} 批量模式的那一条）：全选框、「已选 N 首」、反选、
+     * 下一首播放、从歌单移除、退出。只在批量模式激活时可见。
+     *
+     * <p>按钮每次点击时现读状态，不缓存：选择集每点一行就变，缓存的话按钮的可用态会慢一拍。</p>
+     */
+    private final class BatchBar extends Panel {
+        private final TrackBatch batch;
+        private final SPlayerButton selectAll;
+        private final SPlayerButton invert;
+        private final SPlayerButton playNext;
+        private final SPlayerButton remove;
+        private final SPlayerButton exit;
+        private LabelWidget count;
+
+        BatchBar(TrackBatch batch) {
+            this.batch = batch;
+            this.setClickable(false);
+            this.selectAll = SPlayerButton.pill(SPlayerIcons.CHECK_SQUARE, "全选", SPlayerButton.Variant.SECONDARY)
+                    .iconSize(SPlayerStyle.px(16));
+            this.invert = SPlayerButton.pill(SPlayerIcons.REFRESH, "反选", SPlayerButton.Variant.GHOST)
+                    .iconSize(SPlayerStyle.px(16));
+            this.playNext = SPlayerButton.pill(SPlayerIcons.LIST_MUSIC, "下一首播放", SPlayerButton.Variant.GHOST)
+                    .iconSize(SPlayerStyle.px(16));
+            this.remove = SPlayerButton.pill(SPlayerIcons.MINUS, "从歌单移除", SPlayerButton.Variant.GHOST)
+                    .iconSize(SPlayerStyle.px(16));
+            this.exit = SPlayerButton.pill(SPlayerIcons.CLOSE, "退出", SPlayerButton.Variant.GHOST)
+                    .iconSize(SPlayerStyle.px(16));
+            this.addChild(this.selectAll, this.invert, this.playNext, this.remove, this.exit);
+            this.count = new LabelWidget(() -> "已选 " + this.batch.size() + " 首", FontManager.pf12bold);
+            this.addChild(this.count);
+            this.count.setClickable(false);
+
+            this.selectAll.setOnClickCallback((x, y, button) -> {
+                if (button != 0) return true;
+                this.batch.toggleAll(PlaylistPanel.this.loadedMusics());
+                return true;
+            });
+            this.invert.setOnClickCallback((x, y, button) -> {
+                if (button != 0) return true;
+                this.batch.invert(PlaylistPanel.this.loadedMusics());
+                return true;
+            });
+            this.playNext.setOnClickCallback((x, y, button) -> {
+                if (button != 0) return true;
+                this.batch.playNext(PlaylistPanel.this.loadedMusics());
+                return true;
+            });
+            this.remove.setOnClickCallback((x, y, button) -> {
+                if (button != 0 || !this.batch.canRemove()) return true;
+                NCMScreen.getInstance().openConfirmation("从歌单移除？",
+                        "将把选中的 " + this.batch.size() + " 首从「" + PlaylistPanel.this.playList.getName() + "」移除。",
+                        "移除", () -> this.batch.remove(PlaylistPanel.this.loadedMusics(),
+                                (message, success) -> DownloadDynamicIsland.showModelOperationResult(
+                                        "批量操作", message, success)));
+                return true;
+            });
+            this.exit.setOnClickCallback((x, y, button) -> {
+                if (button != 0) return true;
+                this.batch.exit();
+                return true;
+            });
+
+            this.setBeforeRenderCallback(() -> {
+                boolean active = this.batch.isActive();
+                this.setHidden(!active);
+                if (!active) return;
+                // 贴在页头下沿（搜索结果页没有页头，从 18 起），与列表容器让出的位置是同一个数。
+                double top = PlaylistPanel.this.playlistHeader == null ? 18.0 : PlaylistPanel.this.playlistHeader.height();
+                this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT);
+                this.setPosition(0, top);
+                List<Music> all = PlaylistPanel.this.loadedMusics();
+                boolean any = !this.batch.isEmpty();
+                this.selectAll.setHidden(all.isEmpty());
+                this.invert.disabled(() -> !any);
+                this.playNext.disabled(() -> !any);
+                // 这张单不能删歌（收藏来的单子、虚拟单）时整颗不出现，不留一个点了没反应的入口。
+                this.remove.setHidden(!this.batch.canRemove());
+                this.remove.disabled(() -> !any);
+                // 布局：左侧全选 + 计数，右侧「反选 / 下一首播放 / 从歌单移除 / 退出」从右往左排。
+                double pad = SPlayerStyle.px(12);
+                this.selectAll.setBounds(pad, (this.getHeight() - SPlayerStyle.px(28)) * .5,
+                        SPlayerStyle.px(72), SPlayerStyle.px(28));
+                this.selectAll.setHidden(all.isEmpty());
+                this.count.setPosition(this.selectAll.getRelativeX() + this.selectAll.getWidth() + SPlayerStyle.px(10),
+                        (this.getHeight() - this.count.getHeight()) * .5);
+                double right = this.getWidth() - pad;
+                SPlayerButton[] trailing = {this.exit, this.remove, this.playNext, this.invert};
+                for (SPlayerButton button : trailing) {
+                    if (button.isHidden()) continue;
+                    double width = button.preferredWidth(SPlayerStyle.px(28));
+                    button.setBounds(right - width, (this.getHeight() - SPlayerStyle.px(28)) * .5,
+                            width, SPlayerStyle.px(28));
+                    right = button.getRelativeX() - SPlayerStyle.px(6);
+                }
+            });
+        }
+    }
+
+    /** 此刻这张单手上的全部曲目；还没到手上时为空列表。批量操作的对象就是它。 */
+    private List<Music> loadedMusics() {
+        // 直接读字段而不是 getMusics()：后者在未加载时会顺带发起一次网络请求，不能放进每帧的布局里。
+        List<Music> loaded = this.playList == null ? null : this.playList.musics;
+        return loaded == null ? new ArrayList<>() : loaded;
     }
 
     /** 标题旁那组小图标的第一枚：这张单来自本地盘还是在线音源（SPlayer：hard-drive / globe-2）。 */
@@ -571,6 +707,9 @@ public class PlaylistPanel extends NCMPanel {
                         TRACK_ROW_COVER_LEFT_INSET);
                 musicWidget.setShouldOverrideMouseCursor(true);
                 musicWidget.setEntranceAnimation(this.revealQueue);
+                // 右键菜单与页头「…」共用同一个浮层：两者不会同时打开，共用省一份置顶管理。
+                musicWidget.setContextMenuHost(this.menu);
+                musicWidget.setBatch(this.trackBatch);
                 if (!this.musicFilterText.isEmpty()) {
                     musicWidget.setHidden(!matchesMusicFilter(musicWidget.music, this.musicFilterText));
                 }
@@ -684,6 +823,36 @@ public class PlaylistPanel extends NCMPanel {
                 && playList.getPlatformPlaylistId().startsWith("pl-5-")
                 && !BodianMusicService.isVirtualPlaylistId(playList.getPlatformPlaylistId())
                 && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
+    }
+
+    /**
+     * 这是不是当前网易云账号<b>自己建的、且不是「我喜欢的音乐」</b>的歌单。
+     *
+     * <p>红心歌单是账号歌单里第一张自建单（接口约定，侧栏与心动模式都按这个认）。它不能改名或
+     * 删除——删了它红心就没了地方落，SPlayer 同样把它排除在歌单管理之外（{@code isCreated && !isLiked}）。</p>
+     */
+    private boolean ownNeteasePlaylist() {
+        PlayList list = this.playList;
+        if (list == null || list.isLocalPlaylist() || list.getPlatform() != MusicPlatform.NETEASE
+                || list.isSubscribed()) {
+            return false;
+        }
+        if (CloudMusic.profile == null || list.getCreator() == null
+                || list.getCreator().getId() != CloudMusic.profile.getId()) {
+            return false;
+        }
+        return list.getId() != likedNeteasePlaylistId();
+    }
+
+    /** 「我喜欢的音乐」的 id；账号歌单还没到手上时为 0（此时任何一张都不会被当成红心单）。 */
+    private long likedNeteasePlaylistId() {
+        List<PlayList> playlists = CloudMusic.playLists;
+        if (playlists == null || playlists.isEmpty()) return 0L;
+        for (PlayList candidate : playlists) {
+            if (candidate == null || candidate.isSubscribed()) continue;
+            return candidate.getId();
+        }
+        return 0L;
     }
 
     private void loadCover() {

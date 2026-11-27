@@ -97,6 +97,8 @@ public final class SPlayerIcons {
     public static final String SPARKLES = "sparkles";
     public static final String CROWN = "crown";
     public static final String LINK = "link";
+    /** 「复制」：lucide {@code copy}，歌曲菜单「更多操作」里的三项都用它（SPlayer 同位）。 */
+    public static final String COPY = "copy";
     public static final String IMPORT = "import";
     public static final String DICES = "dices";
     public static final String ALBUM = "album";

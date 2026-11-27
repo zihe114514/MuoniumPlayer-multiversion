@@ -96,31 +96,19 @@ public final class SPlayerStyle {
         return NcmExpressivePalette.live().onPrimary() & 0xFFFFFF;
     }
 
-    /** 浅色主题里浮层比页面亮多少（朝白混的比例）；对照 SPlayer 的 246 → 255。 */
-    private static final double BRIGHT_LIFT_LIGHT = .35;
-    /** 深色主题里浮层比页面亮多少；对照 SPlayer 的 16 → 72。 */
-    private static final double BRIGHT_LIFT_DARK = .55;
-
     /**
      * 下拉菜单/浮层底色（SPlayer 的 {@code surfaceBright}）。
      *
-     * <p>SPlayer 的 {@code surfaceBright} 永远比它压着的页面<b>亮一档</b>：浅色主题 246 → 255，
-     * 深色主题 16 → 72，弹层靠阴影和页面区分。原来这里是「悬停色朝文字色混 18%」——浅色主题下
-     * 文字色是深色，混完反而比页面更暗，浮层就成了一块压在米色页面上的深灰板。</p>
+     * <p>SPlayer 的 {@code surfaceBright} 永远比它压着的页面<b>亮一档</b>，弹层靠阴影和页面区分。
+     * 但「亮一档」必须是<b>主题自己的</b>那一档：直接朝白混会把色相洗掉 —— 深色主题的页面底
+     * 本就近灰，再混一半白就只剩一块中性灰（#9B979B），压在紫红主题上像从别的应用里贴过来的。</p>
      *
-     * <p>所以改成以页面底色为基、只朝白提：保住主题的色相，明度单向变亮。深色主题提得更多，
-     * 与参考里 16 → 72 那一跳一致；浅色主题页面本来就近白，只轻提一点，免得把米色洗成纯白。</p>
+     * <p>取 {@link NcmExpressivePalette#live() live()} 的 {@code container}：它是主题系统给浮层
+     * 准备的语义位（页面底 → surface → 朝控件色混），沿主题色相抬亮，并经过与文字的对比度配对。
+     * 用户换主题、调色板、跟随封面时，这一档跟着一起变，不再是一块固定的灰。</p>
      */
     public static int bright() {
-        int page = surface() & 0xFFFFFF;
-        double pageLuma = luma(page);
-        double lift = pageLuma < .35 ? BRIGHT_LIFT_DARK : BRIGHT_LIFT_LIGHT;
-        return NcmExpressivePalette.mix(page, 0xFFFFFF, lift);
-    }
-
-    /** 相对亮度（WCAG 口径的简化通道加权），只用来判断主题明暗。 */
-    private static double luma(int rgb) {
-        return (.2126 * ((rgb >>> 16) & 255) + .7152 * ((rgb >>> 8) & 255) + .0722 * (rgb & 255)) / 255.0;
+        return NcmExpressivePalette.live().container() & 0xFFFFFF;
     }
 
     /** 给 0xRRGGBB 配上透明度（0..1），再乘上组件自身的整体透明度。 */

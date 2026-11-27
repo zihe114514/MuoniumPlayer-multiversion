@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.music.source.AudioQuality;
 import com.muoniumplayer.core.music.source.Lyric;
 import com.muoniumplayer.core.music.source.MusicPlaylist;
@@ -432,6 +433,32 @@ public final class NeteaseMusicService {
         if (!SERVICE.getQq().getLoggedIn() || music == null || !music.isQQ()) return false;
         long songId = parseQQSongId(music);
         return SERVICE.getQq().updatePlaylistTrack(parseQQPlaylistId(playlistId), songId, add);
+    }
+
+    // ── 网易云自建歌单的写操作（阻塞；由调用方放到后台线程）────────────────────
+
+    /** 改网易云自建歌单的名字。{@code message} 为空表示成功，否则是给用户看的原因。 */
+    public static String renameNeteasePlaylist(long playlistId, String name) {
+        return CloudMusicApi.awaitNeteaseWrite(CloudMusicApi.playlistNameUpdate(playlistId, name));
+    }
+
+    /** 改网易云自建歌单的简介；空串即清空。 */
+    public static String updateNeteasePlaylistDescription(long playlistId, String description) {
+        return CloudMusicApi.awaitNeteaseWrite(CloudMusicApi.playlistDescUpdate(playlistId,
+                description == null ? "" : description));
+    }
+
+    /** 删除网易云自建歌单（不可恢复；红心歌单由调用方拦住，不走到这里）。 */
+    public static String deleteNeteasePlaylist(long playlistId) {
+        return CloudMusicApi.awaitNeteaseWrite(CloudMusicApi.playlistDelete(playlistId));
+    }
+
+    /**
+     * 批量加 / 删网易云歌单里的曲目。{@code message} 为空表示上游已确认每一首都生效；
+     * 部分未确认时带上未生效的首数。
+     */
+    public static String manipulateNeteasePlaylistTracks(long playlistId, List<Long> trackIds, boolean add) {
+        return CloudMusicApi.manipulateTracks(playlistId, trackIds, add).getMessage();
     }
 
     public static boolean setQQLike(Music music, boolean liked) {

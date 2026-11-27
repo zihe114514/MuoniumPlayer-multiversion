@@ -16,6 +16,7 @@ import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.HeartModeManager;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
@@ -1165,6 +1166,9 @@ public class NavigateBar extends NCMPanel {
                     item.setPlaylist(playList);
                     this.playlistItems.add(item);
                     item.setShouldOverrideMouseCursor(true);
+                    // 第一张自建歌单就是「我喜欢的音乐」：行尾给它一颗心动模式按钮（SPlayer 同位）。
+                    // 心动模式走的是网易云智能播放接口，所以只在网易云分支给。
+                    if (i == 0) item.withHeartModeTrailing();
                     this.addSidebarRow(playlistRowKey("account", playList), item);
                 }
             }
@@ -1921,6 +1925,22 @@ public class NavigateBar extends NCMPanel {
         this.searchField.setText(keyword);
         this.searchField.getTextField().setCursorPositionEnd();
         this.submitSearch(keyword);
+    }
+
+    /**
+     * 在导航栏搜索框里搜一首歌的「同名」（歌曲右键菜单的「同名搜索」）。与选中联想词走完全同一条
+     * 路径，只是强制回到「歌曲」类目：用户上次停在歌手或歌单搜索时，搜歌名得到的不该是歌单。
+     *
+     * @return 是否已发起搜索；空关键词或导航栏此刻不可用时返回 {@code false}
+     */
+    public boolean searchFor(String keyword) {
+        if (keyword == null || keyword.trim().isEmpty() || this.headerLayer == null) return false;
+        String query = keyword.trim();
+        this.headerLayer.selectSearchMode(0);
+        this.searchField.setText(query);
+        this.searchField.getTextField().setCursorPositionEnd();
+        this.submitSearch(query);
+        return true;
     }
 
     /** 上/下键移动高亮。返回是否消费了这次按键（面板没开时不消费，方向键仍归输入框）。 */
@@ -3174,6 +3194,10 @@ public class NavigateBar extends NCMPanel {
         @Setter
         private Runnable onSecondaryClick;
 
+        /** 行尾带一颗心动模式按钮（只给「我喜欢的音乐」那一行）；点亮 = 心动模式进行中。 */
+        private boolean heartModeTrailing;
+        private float heartHover;
+
         /** 这一行用的 lucide 图标；null = 没有对应的矢量图标，退回原来的字形/贴图图标。 */
         private String splayerIcon;
         /** 「点＋新建」「登录后加载」这类提示行：没有图标，文字压暗一档。 */
@@ -3266,6 +3290,11 @@ public class NavigateBar extends NCMPanel {
 
             this.setOnClickCallback(((relativeX, relativeY, mouseButton) -> {
 
+                // 行尾那颗心动按钮先于整行处理：它不是「打开这张歌单」，点了不该导航。
+                if (this.heartModeTrailing && mouseButton == 0 && this.inHeartButton(relativeX, relativeY)) {
+                    this.toggleHeartMode();
+                    return true;
+                }
                 if (mouseButton == 0) {
                     this.selected = true;
 
@@ -3289,6 +3318,40 @@ public class NavigateBar extends NCMPanel {
         PlaylistItem withSPlayerIcon(String lucide) {
             this.splayerIcon = lucide;
             return this;
+        }
+
+        /** 给这一行装上心动模式按钮：「我喜欢的音乐」专属（SPlayer {@code renderHeartModeTrailing}）。 */
+        PlaylistItem withHeartModeTrailing() {
+            this.heartModeTrailing = true;
+            return this;
+        }
+
+        /** 心动按钮的矩形（行内坐标）：{@code SButton size=26}，贴右缘留 6px。 */
+        private double[] heartButton() {
+            double size = SPlayerStyle.px(26);
+            double left = this.getWidth() - SPlayerStyle.px(6) - size;
+            return new double[]{left, (this.getHeight() - size) * .5, size};
+        }
+
+        private boolean inHeartButton(double localX, double localY) {
+            double[] button = this.heartButton();
+            double half = button[2] * .5;
+            double dx = localX - (button[0] + half);
+            double dy = localY - (button[1] + half);
+            return dx * dx + dy * dy <= half * half;
+        }
+
+        /** 进入 / 退出心动模式。进行中时按钮点亮，再点一次退出；进入要走一次网络，期间防连点。 */
+        private void toggleHeartMode() {
+            if (CloudMusic.isHeartModeActive()) {
+                CloudMusic.exitHeartMode();
+                DownloadDynamicIsland.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
+                return;
+            }
+            if (HeartModeManager.isRequesting()) return;
+            DownloadDynamicIsland.showModelOperationResult("心动模式", "正在根据你的红歌曲目准备推荐…", true);
+            HeartModeManager.enterAsync(null, result ->
+                    DownloadDynamicIsland.showModelOperationResult("心动模式", result.message, result.success));
         }
 
         /**
@@ -3391,8 +3454,29 @@ public class NavigateBar extends NCMPanel {
                 // 标签来自异步快照（账号名、歌单名），一次读失败不能带崩整列侧栏；下一帧再读。
                 text = "";
             }
+            double textLimit = x + width - SPlayerStyle.px(12) - textX;
+            if (this.heartModeTrailing) {
+                double[] button = this.heartButton();
+                boolean active = CloudMusic.isHeartModeActive();
+                boolean over = this.isHovering() && this.inHeartButton(mouseX - x, mouseY - y);
+                this.heartHover = SPlayerStyle.approach(this.heartHover, over ? 1f : 0f);
+                float inkAlpha = active || over ? 1f : .55f + .45f * this.heartHover;
+                if (active || this.heartHover > .01f) {
+                    // SButton tertiary：点亮时 primary/16 的圆底，悬停 on-surface/8。
+                    SPlayerStyle.fill(x + button[0], y + button[1], button[2], button[2], button[2] * .5,
+                            active
+                                    ? SPlayerStyle.a(SPlayerStyle.primary(), .16 + .10 * this.heartHover, alpha)
+                                    : SPlayerStyle.a(SPlayerStyle.onSurface(), .08 * this.heartHover, alpha));
+                }
+                SPlayerIcons.draw(SPlayerIcons.HEART_MODE, x + button[0] + button[2] * .5, centerY,
+                        SPlayerStyle.px(16), active
+                                ? SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha)
+                                : SPlayerStyle.a(SPlayerStyle.onSurface(), inkAlpha, alpha));
+                // 文字止于按钮左侧，不让歌单名压到按钮上。
+                textLimit = x + button[0] - SPlayerStyle.px(6) - textX;
+            }
             SPlayerStyle.text(SPlayerStyle.textSm(false), text, textX, centerY,
-                    x + width - SPlayerStyle.px(12) - textX, ink);
+                    Math.max(0.0, textLimit), ink);
         }
 
         /**

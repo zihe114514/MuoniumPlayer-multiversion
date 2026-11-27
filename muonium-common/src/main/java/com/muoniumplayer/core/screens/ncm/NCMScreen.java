@@ -1768,6 +1768,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.confirmationOverlay.onInit();
     }
 
+    /**
+     * 播放栏「… → 输出信息」：此刻这首歌与输出链路的事实（SPlayer 的 {@code quality.outputInfo}）。
+     * 复用确认框那层浮层，只是它这回是只读的：底部只有「关闭」。
+     */
+    public void openOutputInfo() {
+        this.confirmationOverlay = ConfirmationOverlay.info("输出信息", OutputInfo.lines());
+        this.confirmationOverlay.onInit();
+    }
+
     /** 打开主题调色板；重复打开时先回收上一次的实例，避免两层叠在一起。 */
     private void maybeShowModelNotice() {
         if (this.modelInstallNoticeOverlay != null) return;
@@ -1923,6 +1932,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.playlistCreateSheet.onInit();
     }
 
+    /** 打开网易云歌单的「编辑简介」：同一张建单表单，只是这次提交的是简介。 */
+    public void openPlaylistDescription(PlayList playlist) {
+        if (playlist == null) return;
+        openPlaylistSheet(PlaylistCreateSheet.describing(playlist));
+    }
+
     /** 打开汽水云歌单建单页：写操作经本机签名后端落在汽水账号里（汽水源侧栏「＋」入口）。 */
     public void openQishuiCloudPlaylistCreate() {
         openQishuiCloudPlaylistSheet(new QishuiCloudPlaylistSheet());
@@ -1971,6 +1986,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.lyricSearchOverlay != null) this.lyricSearchOverlay.dispose();
         this.lyricSearchOverlay = new LyricSearchOverlay(target);
         this.lyricSearchOverlay.onInit();
+    }
+
+    /**
+     * 「同名搜索」：把一首歌的歌名填进导航栏搜索框并发起一次歌曲搜索（歌曲右键菜单用）。
+     * 没有可用导航栏时不做事，返回 {@code false}。
+     */
+    public boolean searchSameName(Music music) {
+        if (music == null || this.playlistsPanel == null) return false;
+        return this.playlistsPanel.searchFor(music.getName());
     }
 
     /** 打开音乐来源面板；重复打开时先回收上一次的实例，避免两层叠在一起。 */

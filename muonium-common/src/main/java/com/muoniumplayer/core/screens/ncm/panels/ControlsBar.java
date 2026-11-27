@@ -68,6 +68,9 @@ public class ControlsBar extends NCMPanel {
     private long qualityMenuLastFrameNanos;
     private RoundedRectWidget qualityMenuBackground;
     private RoundedRectWidget[] qualityOptions;
+    /** 喜欢键旁那颗「…」点开的歌曲菜单（SPlayer 播放栏左侧的 {@code SDropdownMenu}）。 */
+    private DropdownMenu trackMenu;
+    private SPlayerButton trackMore;
 
     /**
      * 弹出菜单的排版常量，单位都是「GUI 缩放 1 时的逻辑像素」，摆布局时再乘缩放。
@@ -87,6 +90,20 @@ public class ControlsBar extends NCMPanel {
     /** 基准毫秒，运行时还要除以「界面切换动画速度」倍率（默认 3.0，也就是实际 200/120ms）。 */
     private static final double QUALITY_OPEN_MS = 600.0;
     private static final double QUALITY_CLOSE_MS = 360.0;
+    /**
+     * 音质菜单里出的档位（SPlayer {@code QualityControl}：LQ / SQ / HQ / Lossless / Hi-Res 五档）。
+     * 只管<b>菜单</b>里列哪些；{@link Quality} 枚举与已保存的配置值都不动——旧配置选了别档时
+     * 照常按它播放，只是菜单里没有对应的一项可高亮。
+     */
+    static final Quality[] MENU_QUALITIES = {
+            Quality.STANDARD, Quality.HIGHER, Quality.EXHIGH, Quality.LOSSLESS, Quality.HIRES
+    };
+    /** 菜单顶部的标题区（SPlayer {@code SPopselect} 的 {@code #header}）：两行字加下边一条分隔线。 */
+    private static final double QUALITY_HEADER_TITLE = 20.0;
+    private static final double QUALITY_HEADER_HINT = 16.0;
+    private static final double QUALITY_HEADER_LINE = 9.0;
+    private static final double QUALITY_HEADER_HEIGHT =
+            QUALITY_MENU_PADDING + QUALITY_HEADER_TITLE + QUALITY_HEADER_HINT + QUALITY_HEADER_LINE;
     /** 一帧最多折算这么多毫秒：只挡切后台回来这类断档，正常卡顿照常按实时走。 */
     private static final double QUALITY_MAX_FRAME_MS = 40.0;
 
@@ -251,6 +268,28 @@ public class ControlsBar extends NCMPanel {
         return clamped * clamped * (3.0 - 2.0 * clamped);
     }
 
+    /**
+     * 音质菜单的标题区（SPlayer {@code SPopselect #header}）：{@code px-2.5 pt-2 pb-1.5}，
+     * 上面 {@code text-sm font-medium} 的「切换音质」，下面 {@code text-xs} 的提示，
+     * 底边一条 {@code border-b}。画在菜单面板自身上，坐标取面板此刻的绝对位置。
+     */
+    private void drawQualityHeader() {
+        RoundedRectWidget panel = qualityMenuBackground;
+        float alpha = panel.getAlpha();
+        double left = panel.getX() + QUALITY_MENU_PADDING + QUALITY_ROW_INSET;
+        double width = Math.max(0.0, panel.getWidth() - (left - panel.getX()) * 2.0);
+        double titleCenterY = panel.getY() + QUALITY_MENU_PADDING + QUALITY_HEADER_TITLE * .5;
+        SPlayerStyle.text(SPlayerStyle.textSm(true), "切换音质", left, titleCenterY, width,
+                SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
+        SPlayerStyle.text(SPlayerStyle.textXs(false), "下次播放生效", left,
+                titleCenterY + QUALITY_HEADER_TITLE * .5 + QUALITY_HEADER_HINT * .5, width,
+                SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
+        double lineY = panel.getY() + QUALITY_MENU_PADDING + QUALITY_HEADER_TITLE + QUALITY_HEADER_HINT
+                + QUALITY_MENU_PADDING;
+        SPlayerStyle.fill(panel.getX() + QUALITY_MENU_PADDING, lineY, panel.getWidth() - QUALITY_MENU_PADDING * 2.0,
+                SPlayerStyle.px(1), 0, SPlayerStyle.a(SPlayerStyle.onSurface(), .08, alpha));
+    }
+
     public boolean consumeQualityMenuClick(double mouseX, double mouseY, int mouseButton) {
         if (this.classicDelegate != null) return this.classicDelegate.consumeQualityMenuClick(mouseX, mouseY, mouseButton);
         // 音量浮层与进度条命中带都压在内容区下沿上；它们的输入走每帧轮询，这里只负责不让这一下
@@ -376,6 +415,14 @@ public class ControlsBar extends NCMPanel {
     }
 
     /**
+     * 播放栏的喜欢键此刻该不该出现：有歌在播，<b>且</b>这首歌所在平台真的能写红心。
+     * 不支持的平台（或未登录）整颗不画，歌名也因此不必给它让位——不留一个点了没反应的键。
+     */
+    private boolean barCanLike() {
+        return presentation.displayTrack != null && LikeButton.canFavourite(presentation.displayTrack);
+    }
+
+    /**
      * 一起听入口能不能用。两种一起听共用这一颗：网易云官方一起听（依赖网易云登录态）与服务器房间
      * （依赖服务端 mod），面板里再分流。都用不上时按钮置灰、不响应。
      */
@@ -401,6 +448,8 @@ public class ControlsBar extends NCMPanel {
 
     private static String playModeIcon(CloudMusic.PlayMode mode) {
         if (CloudMusic.isPersonalFmActive()) return SPlayerIcons.INFINITY;
+        // 心动模式进行中：这颗键显示心动图标，点它退出（SPlayer：heartMode ? exitHeartMode() : …）。
+        if (CloudMusic.isHeartModeActive()) return SPlayerIcons.HEART_MODE;
         if (mode == null) return SPlayerIcons.PLAY_ORDER;
         switch (mode) {
             case Random: return SPlayerIcons.SHUFFLE;
@@ -585,7 +634,10 @@ public class ControlsBar extends NCMPanel {
         });
         playMode.setOnClickCallback((x, y, mouseButton) -> {
             if (mouseButton == 0) {
-                if (!CloudMusic.isPersonalFmActive()) CloudMusic.cyclePlayMode();
+                if (CloudMusic.isHeartModeActive()) {
+                    CloudMusic.exitHeartMode();
+                    DownloadDynamicIsland.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
+                } else if (!CloudMusic.isPersonalFmActive()) CloudMusic.cyclePlayMode();
             } else if (mouseButton == 1) {
                 // 右键切换无缝交接，就在它所应用的模式旁边。
                 boolean enabled = !AutomixSettings.isEnabled();
@@ -601,6 +653,7 @@ public class ControlsBar extends NCMPanel {
         // 只写「切换播放顺序」的话用户看不出现在是哪一档；右键的无缝交接不写永远没人发现。
         playMode.setTooltip(() -> CloudMusic.isPersonalFmActive()
                 ? "私人FM（播放顺序不可用）"
+                : CloudMusic.isHeartModeActive() ? "心动模式（点击退出）"
                 : "播放顺序：" + CloudMusic.playMode.getDisplayName() + "（右键无缝交接）");
         listenTogether.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton != 0) return false;
@@ -633,6 +686,26 @@ public class ControlsBar extends NCMPanel {
         like.setTooltip(() -> presentation.displayTrack != null && LikeButton.isLiked(presentation.displayTrack)
                 ? "取消喜欢" : "喜欢");
         this.addChild(like);
+
+        // 喜欢键旁的「…」：与歌曲行右键是同一份菜单（SPlayer 的 useTrackMenu），只是不在列表里，
+        // 所以没有「播放 / 从歌单移除 / 换源」。它从这颗键的上方长出来，探出播放栏顶边。
+        SPlayerButton trackMore = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.GHOST)
+                .primaryTint(true)
+                .iconSize(SPlayerStyle.px(18));
+        this.trackMore = trackMore;
+        trackMore.setOnClickCallback((x, y, button) -> {
+            if (button != 0) return true;
+            Music music = presentation.displayTrack;
+            if (music == null || presentation.preparing) return true;
+            List<DropdownMenu.Item> items = TrackMenu.items(music, TrackMenu.Where.PLAYER_BAR, null, 0);
+            if (items.isEmpty()) return true;
+            this.trackMenu.showAbove(() -> items, null, trackMore);
+            return true;
+        });
+        trackMore.setTooltip("更多操作");
+        this.addChild(trackMore);
+        this.trackMenu = new DropdownMenu();
+        this.addChild(this.trackMenu);
 
         // ── 右侧工具条：时间 / 音质 / 音效 / 音量 / 歌词 / 待播 ───────────────────
         TimeChip timeChip = new TimeChip();
@@ -797,10 +870,18 @@ public class ControlsBar extends NCMPanel {
 
             // 喜欢按钮紧跟在歌名后面（TrackInfo 的 title-trailing）。
             double likeSize = SPlayerStyle.px(28);
-            like.setHidden(presentation.displayTrack == null);
+            like.setHidden(!barCanLike());
             like.setBounds(trackText.titleRight() + SPlayerStyle.px(2),
                     trackText.titleCenterY() - likeSize * .5, likeSize, likeSize);
             like.setAlpha(selectionMotion.contentAlpha());
+            // 「…」紧跟喜欢键；这首歌不支持喜欢时它顶到喜欢键的位置上，不留一个空格。
+            boolean likeShown = !like.isHidden();
+            trackMore.setHidden(presentation.displayTrack == null);
+            trackMore.setBounds(like.getX() + (likeShown ? like.getWidth() : 0) + SPlayerStyle.px(2),
+                    like.getY(), like.getWidth(), like.getHeight());
+            trackMore.setAlpha(selectionMotion.contentAlpha());
+            // 菜单是最后加入的子控件：画在所有键之上，也最先拿到点击。
+            this.trackMenu.toFront(this);
         });
 
         // 进度条与浮层最后加入：画在所有控件之上、也最先拿到点击。
@@ -856,7 +937,9 @@ public class ControlsBar extends NCMPanel {
                 sub = album == null || album.isEmpty() ? playing.getArtistsName()
                         : playing.getArtistsName() + " - " + album;
             }
-            double likeReserve = playing == null ? 0 : SPlayerStyle.px(32);
+            // 歌名右侧给两颗键让位：喜欢（支持时）+「…」（有歌时）。
+            double likeReserve = (barCanLike() ? SPlayerStyle.px(32) : 0)
+                    + (playing == null ? 0 : SPlayerStyle.px(28));
             double titleWidth = Math.min(titleFont.getStringWidthD(title), Math.max(0.0, limit - likeReserve));
             this.titleCenterY = centerY - SPlayerStyle.px(10) + offset;
             this.titleRight = left + titleWidth;
@@ -1177,12 +1260,13 @@ public class ControlsBar extends NCMPanel {
 
     /**
      * 音质菜单：从音质标签向上长出的一块 {@code bg-surface-bright} 小板（SPlayer {@code SPopselect}），
-     * 两列八档。选中档主色字 + 勾，悬停 {@code bg-on-surface/12}。探到「这一首没有这一档」时淡下去。
+     * 两列五档，顶上一块「切换音质」标题区。选中档主色字 + 勾，悬停 {@code bg-on-surface/12}。
+     * 探到「这一首没有这一档」时淡下去。
      */
     private void buildQualityMenu(QualityChip qualitySelector) {
-        final Quality[] selectableQualities = Quality.values();
+        final Quality[] selectableQualities = MENU_QUALITIES;
         final int qualityRows = (selectableQualities.length + QUALITY_COLUMNS - 1) / QUALITY_COLUMNS;
-        // 每一列按自己最宽的那一行定宽，两列不必一样宽：「沉浸音质」和「母带」差着一倍。
+        // 每一列按自己最宽的那一行定宽，两列不必一样宽。
         final double[] qualityColumnWidths = new double[QUALITY_COLUMNS];
         for (int index = 0; index < selectableQualities.length; index++) {
             int column = index % QUALITY_COLUMNS;
@@ -1197,6 +1281,9 @@ public class ControlsBar extends NCMPanel {
                 super.onRender(mouseX, mouseY);
                 SPlayerStyle.stroke(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_LG, SPlayerStyle.px(1),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .08, this.getAlpha()));
+                // 标题区（SPlayer：text-sm font-medium「切换音质」+ text-xs 提示，下面一条分隔线）。
+                // 整块面板从底边向上展开，标题在面板最上方：只有高度长到把标题区整个露出来才画。
+                if (getHeight() >= QUALITY_HEADER_HEIGHT + SPlayerStyle.px(2)) drawQualityHeader();
             }
         };
         this.addChild(qualityMenuBackground);
@@ -1208,7 +1295,7 @@ public class ControlsBar extends NCMPanel {
                 .setGlassPlate(GlassLook.Surface.PLAYER)
                 .setBeforeRenderCallback(() -> {
                     double menuWidth = qualityMenuWidth(1.0, qualityColumnWidths);
-                    double menuHeight = qualityRows * QUALITY_OPTION_HEIGHT + QUALITY_MENU_PADDING * 2.0;
+                    double menuHeight = QUALITY_HEADER_HEIGHT + qualityRows * QUALITY_OPTION_HEIGHT + QUALITY_MENU_PADDING;
                     // 底边固定贴在标签上方，只有上边沿随进度向上展开，看起来是从标签里长出来的。
                     double progress = smoothProgress(qualityMenuAnimation);
                     double bottom = qualitySelector.getRelativeY() - SPlayerStyle.px(8);

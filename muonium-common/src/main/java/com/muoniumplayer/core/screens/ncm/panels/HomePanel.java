@@ -452,6 +452,7 @@ public class HomePanel extends NCMPanel {
     private void layoutPlaceholder(String message, boolean spinning, boolean failed) {
         this.getChildren().clear();
         this.scrollPanel = null;
+        this.trackMenu = null;
         // 占位布局把网格整个丢掉，还没建完的那些卡片也就没有落点了：一起清掉，
         // 否则它们会在下一次 layout 时被追加到新网格上（连的是上一份数据）。
         this.cardsPanel = null;
@@ -1419,6 +1420,9 @@ public class HomePanel extends NCMPanel {
 
     private void layout(List<PlayList> displayedPlayLists, String recommendationsText) {
         this.getChildren().clear();
+        // 首页曲目行右键菜单的宿主：随这棵树一起重建，onRender 每帧把它放回最上层。
+        this.trackMenu = new DropdownMenu();
+        this.addChild(this.trackMenu);
         final String welcomeText = welcomeTextFor(platform);
         final PlayList trackFeed = singleTrackFeed(displayedPlayLists);
         final boolean directTrackFeed = trackFeed != null;
@@ -1571,6 +1575,8 @@ public class HomePanel extends NCMPanel {
 
     /** 攒着还没建完的卡片源（{@link #buildPendingCards} 每帧消耗一批）。 */
     private List<PlayList> pendingCards;
+    /** 首页曲目行右键菜单的宿主；随 {@link #layout} 重建，占位布局里为 {@code null}。 */
+    private DropdownMenu trackMenu;
     private int pendingCardIndex;
     private List<Music> pendingHomeTracks;
     private PlayList pendingHomeTrackPlaylist;
@@ -1652,6 +1658,7 @@ public class HomePanel extends NCMPanel {
                         this.pendingHomeTrackPlaylist, index);
                 row.setShouldOverrideMouseCursor(true);
                 row.setEntranceAnimation(this.revealQueue);
+                row.setContextMenuHost(this.trackMenu);
                 batch.add(row);
                 if (System.nanoTime() - startedAt >= MUSIC_ROW_BUILD_BUDGET_NANOS) break;
             }
@@ -1692,6 +1699,7 @@ public class HomePanel extends NCMPanel {
         // No frame API is needed: the host calls the public pump, then may draw a cached page.
         if (!this.pumpedBeforeRender) pumpPendingUiInternal();
         this.pumpedBeforeRender = false;
+        if (this.trackMenu != null) this.trackMenu.toFront(this);
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.scrollPanel != null && this.scrollPanel.isScrollActive());
         super.onRender(mouseX, mouseY);

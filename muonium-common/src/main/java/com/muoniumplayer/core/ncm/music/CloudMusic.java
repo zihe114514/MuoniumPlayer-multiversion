@@ -144,6 +144,14 @@ public class CloudMusic implements SharedConstants {
     private static volatile PlayMode playModeBeforePersonalFm = PlayMode.Sequential;
 
     /**
+     * 当前队列是否属于「心动模式」会话（SPlayer 的 {@code heartMode}）：以一首种子歌曲加
+     * 「我喜欢的音乐」歌单，从网易云智能播放接口拿到的一批推荐。会话期间播放顺序锁定，
+     * 播放键上显示心动图标；任何普通的点歌都会结束它。
+     */
+    private static volatile boolean heartModeActive;
+    private static volatile PlayMode playModeBeforeHeartMode = PlayMode.Sequential;
+
+    /**
      * 启动恢复的曲目与位置。仅「直接按播放」可一次性转交给同一首歌；
      * 点歌、FM、上一首/下一首等新意图作废它，不把旧位置套给新队列。
      */
@@ -1645,6 +1653,7 @@ public class CloudMusic implements SharedConstants {
     @SneakyThrows
     public static void play(List<Music> songs, int startIdx) {
         exitPersonalFmSession();
+        exitHeartMode();
         startPlaybackList(songs, startIdx);
     }
 
@@ -1657,6 +1666,8 @@ public class CloudMusic implements SharedConstants {
             System.err.println("[NCM] Ignoring empty personal FM batch.");
             return;
         }
+        exitHeartMode();
+        // 先退出心动模式再进 FM：FM 记下的「进入前的顺序」才是用户真正的那个，退出 FM 时才恢复得对。
         enterPersonalFmSession();
         startPlaybackList(songs, startIdx);
     }
@@ -1727,6 +1738,33 @@ public class CloudMusic implements SharedConstants {
         personalFmActive = false;
         playMode = playModeBeforePersonalFm;
         PersonalFmManager.clearPrefetchState();
+    }
+
+    /** 当前是否处在心动模式会话里（播放键图标、侧栏按钮的点亮状态都读它）。 */
+    public static boolean isHeartModeActive() {
+        return heartModeActive;
+    }
+
+    /**
+     * 用一批智能播放推荐起播，并进入心动模式。曲目为空时什么都不做（调用方据此给出失败提示）。
+     * 与 {@link #playFm} 不同：这批是完整队列，播完即止，不再继续拉取。
+     */
+    public static void playHeartMode(List<Music> songs) {
+        if (songs == null || songs.isEmpty()) return;
+        exitPersonalFmSession();
+        if (!heartModeActive) {
+            playModeBeforeHeartMode = playMode;
+            heartModeActive = true;
+            playMode = PlayMode.Sequential;
+        }
+        startPlaybackList(songs, 0);
+    }
+
+    /** 结束心动模式并恢复进入前的播放顺序。不在心动模式时什么都不做。 */
+    public static synchronized void exitHeartMode() {
+        if (!heartModeActive) return;
+        heartModeActive = false;
+        playMode = playModeBeforeHeartMode;
     }
 
     /**

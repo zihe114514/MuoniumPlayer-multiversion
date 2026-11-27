@@ -42,6 +42,12 @@ import java.awt.*;
 public class MusicWidget extends RoundedRectWidget {
 
     private static final double DEFAULT_COVER_LEFT_INSET = 30.0;
+    /**
+     * SPlayer {@code SongList} 的序号列：{@code w-8}（32px），数字在列里居中，后面接 {@code gap-3}。
+     * 封面于是落在 {@code pl-3 + w-8 + gap-3 = 56px}。传了它就按这套摆，不传沿用旧的「右对齐贴着封面」。
+     */
+    static final double SPLAYER_INDEX_COLUMN = SPlayerStyle.px(32);
+    static final double SPLAYER_COVER_LEFT_INSET = SPlayerStyle.px(56);
     private static final double PLAYING_WAVE_WIDTH = 9.0;
     private static final double PLAYING_WAVE_COVER_GAP = 5.0;
 
@@ -69,16 +75,42 @@ public class MusicWidget extends RoundedRectWidget {
     /** 第一次被渲染时向它领一个错峰号；{@code null} 表示这一行不做进场。 */
     private PanelItemEntrance.RevealQueue entranceQueue;
     private final double coverLeftInset;
+    /** 序号列宽；{@code <= 0} 表示沿用旧的右对齐（贴着封面）。 */
+    private final double indexColumnWidth;
+    /**
+     * 承接右键菜单的宿主：由所在的页面提供，是页面<b>最后一个</b>子控件，所以盖在滚动区之上、
+     * 也最先吃到点击。为 {@code null} 时这一行不在任何有菜单的页面里（比如灵动岛搜索结果），
+     * 右键退回原来的「直接换源」。
+     */
+    private DropdownMenu contextMenuHost;
+
+    /** 批量选择会话；{@code null} 或未激活时这一行按常规画（序号位是数字，点击播放）。 */
+    private TrackBatch batch;
+
+    public void setBatch(TrackBatch batch) {
+        this.batch = batch;
+    }
+
+    /** 由页面在建行之后调用，把这一行的右键接到页面的菜单上。 */
+    public void setContextMenuHost(DropdownMenu host) {
+        this.contextMenuHost = host;
+    }
 
     public MusicWidget(Music music, PlayList playList, int index) {
         this(music, playList, index, DEFAULT_COVER_LEFT_INSET);
     }
 
     MusicWidget(Music music, PlayList playList, int index, double coverLeftInset) {
+        this(music, playList, index, coverLeftInset, 0.0);
+    }
+
+    /** 指定序号列宽：数字在列内居中（SPlayer 的 {@code w-8 justify-center}）。 */
+    MusicWidget(Music music, PlayList playList, int index, double coverLeftInset, double indexColumnWidth) {
         super(0, 0, 0, 30);
         this.music = music;
         this.playList = playList;
         this.coverLeftInset = Math.max(0.0, coverLeftInset);
+        this.indexColumnWidth = Math.max(0.0, indexColumnWidth);
 
         RoundedRectWidget rrHoverIndicator = new RoundedRectWidget();
         this.addChild(rrHoverIndicator);
@@ -171,6 +203,11 @@ public class MusicWidget extends RoundedRectWidget {
 
         this.setOnClickCallback((x, y, i) -> {
 
+            // 批量模式下整行点击是「勾选 / 取消勾选」，不是播放；右键与中键保持原样。
+            if (i == 0 && this.batch != null && this.batch.isActive()) {
+                this.batch.toggle(this.music);
+                return true;
+            }
             if (i == 0) {
                 CloudMusic.currentPlaylistContext = playList.isSearchMode() ? null : playList;
                 if (playList.isPersonalFm()) {
@@ -182,13 +219,16 @@ public class MusicWidget extends RoundedRectWidget {
                     CloudMusic.play(playList.getMusics(), index);
                 }
             } else if (i == 1) {
-                // 右键 = 手动换源。流水线全在后台线程跑，结果回投主线程替换列表里的这一格；
-                // 同一首歌在结果回来之前的重复右键会被服务层的 in-flight 账吃掉。
-                CrossSourceSwitcher.requestManualSwitch(this.music, playList, index);
+                // 右键 = 歌曲操作菜单（SPlayer 的 SContextMenu）：播放 / 下一首播放 / 添加到歌单 /
+                // 从歌单移除 / 换源 / 同名搜索 / 喜欢 / 复制。原先独占右键的「换源」现在是其中一项。
+                if (this.contextMenuHost != null) {
+                    TrackMenu.showOnRow(this.contextMenuHost, this.music, playList, index, this, x, y);
+                } else {
+                    CrossSourceSwitcher.requestManualSwitch(this.music, playList, index);
+                }
             } else if (i == 2) {
-                // 中键 = 给这一行手动选词。右键已经被换源占了，这套 UI 框架里也没有行级上下文菜单，
-                // 中键是唯一一处不会和任何已有手势打架的按键（鼠标按键 0/1 之外没人用过）。
-                // 弹窗只认这一行的这首歌：预览时钟停住、钉词也只写它的 stableKey。
+                // 中键 = 给这一行手动选词（保持不变）。弹窗只认这一行的这首歌：预览时钟停住、
+                // 钉词也只写它的 stableKey。
                 NCMScreen.getInstance().openLyricSearch(this.music);
             }
 
@@ -211,16 +251,55 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(lblMusicIndex);
 
         lblMusicIndex.setBeforeRenderCallback(() -> {
-            lblMusicIndex.setAlpha(displaySelected ? 0f : (float) (1.0 - selectionEmphasis));
+            boolean checkbox = this.batch != null && this.batch.isActive();
+            // 批量模式：序号让位给复选框（SPlayer 的 w-8 列同样如此），数字整个不画。
+            lblMusicIndex.setAlpha(checkbox || displaySelected ? 0f : (float) (1.0 - selectionEmphasis));
             if (displaySelected)
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             else
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             lblMusicIndex.centerVertically();
-            lblMusicIndex.setPosition(cover.getRelativeX() - 4 - lblMusicIndex.getWidth(), lblMusicIndex.getRelativeY());
+            double indexX = this.indexColumnWidth > 0.0
+                    // SPlayer：w-8 列里居中。数字宽随位数变，右对齐会让「1」左边空出一大截。
+                    ? cover.getRelativeX() - SPlayerStyle.px(12) - this.indexColumnWidth
+                            + (this.indexColumnWidth - lblMusicIndex.getWidth()) * .5
+                    : cover.getRelativeX() - 4 - lblMusicIndex.getWidth();
+            lblMusicIndex.setPosition(indexX, lblMusicIndex.getRelativeY());
         });
 
         lblMusicIndex.setClickable(false);
+
+        // 批量模式的复选框：画在序号位上。SPlayer {@code SCheckbox size="small"} —— 16px 圆角方框，
+        // 选中时主色实心加一枚白勾，未选中是 on-surface/40 的描边。
+        RoundedRectWidget batchCheckbox = new RoundedRectWidget() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                TrackBatch batch = MusicWidget.this.batch;
+                if (batch == null || !batch.isActive()) return;
+                boolean checked = batch.isSelected(MusicWidget.this.music);
+                float alpha = this.getAlpha();
+                double box = SPlayerStyle.px(16);
+                // 居中在序号位上：SPlayer 布局有 w-8 的序号列；旧布局没有列宽，就取封面左侧 16px。
+                double column = MusicWidget.this.indexColumnWidth > 0.0
+                        ? MusicWidget.this.indexColumnWidth : SPlayerStyle.px(16);
+                double centerX = MusicWidget.this.coverLeftInset - SPlayerStyle.px(12) - column * .5;
+                double left = centerX - box * .5;
+                double top = (MusicWidget.this.getHeight() - box) * .5;
+                int accent = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
+                if (checked) {
+                    roundedRect(left, top, box, box, SPlayerStyle.px(4), accent);
+                } else {
+                    roundedOutline(left, top, box, box, SPlayerStyle.px(4), 1.0,
+                            new java.awt.Color(reAlpha(SPlayerStyle.onSurface(), (float) (.40 * alpha)), true));
+                }
+                if (checked) {
+                    FoliaLucideIcons.draw(FoliaLucideIcons.CHECK, centerX, top + box * .5, SPlayerStyle.px(12),
+                            reAlpha(0xFFFFFF, (float) (alpha * .95)));
+                }
+            }
+        };
+        this.addChild(batchCheckbox);
+        batchCheckbox.setClickable(false);
 
         boolean musicDirty = music.isDirty();
         double dirtyIndicatorSize = 8;
@@ -700,12 +779,14 @@ public class MusicWidget extends RoundedRectWidget {
      * 例外是本机自建歌单：它的曲目存在本地、取流按逐曲的 {@code source} 分支走，任何源的歌都放得进 ——
      * 所以只要用户手上有一张本地单，这颗按钮对他就是有效的，不该因为当前源不支持云端歌单就藏掉。</p>
      */
-    private static boolean canAddToPlaylist(Music music) {
+    /** 包内可见：歌曲右键菜单与行上的「加入歌单」按钮共用这一条能力判定。 */
+    static boolean canAddToPlaylist(Music music) {
         return music != null && (music.isNetease() || music.isQQ() || music.isKuGou()
                 || music.isBodian() || LocalPlaylistStore.hasAny());
     }
 
-    private static boolean canRemoveFromPlaylist(PlayList playlist) {
+    /** 包内可见：歌曲右键菜单与行上的「✕」共用这一条能力判定。 */
+    static boolean canRemoveFromPlaylist(PlayList playlist) {
         if (playlist == null) return false;
         if (playlist.isLocalPlaylist()) return true;
         return playlist.getPlatform() == MusicPlatform.BODIAN

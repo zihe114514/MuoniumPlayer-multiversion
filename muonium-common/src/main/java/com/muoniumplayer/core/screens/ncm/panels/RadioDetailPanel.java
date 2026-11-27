@@ -52,6 +52,8 @@ public final class RadioDetailPanel extends NCMPanel {
     private final DjRadio radio;
 
     private ScrollPanel list;
+    /** 节目行右键菜单的宿主；是本面板最后一个子控件，所以盖在列表之上、最先吃到点击。 */
+    private DropdownMenu trackMenu;
     /** 节目行的播放上下文：虚拟"搜索模式"列表，与发现页曲目列表同一形态。 */
     private final PlayList contextList;
     private final List<Music> programs = new ArrayList<>();
@@ -94,6 +96,9 @@ public final class RadioDetailPanel extends NCMPanel {
         getChildren().clear();
         rowWidgets.clear();
         pendingRowIndex = 0;
+        // 节目行右键菜单的宿主：每次重排都重建（旧树的行已全部作废），onRender 每帧把它放回最上层。
+        this.trackMenu = new DropdownMenu();
+        addChild(this.trackMenu);
 
         attachBackButton();
 
@@ -371,6 +376,7 @@ public final class RadioDetailPanel extends NCMPanel {
         if (pendingRowIndex >= end) return;
         for (int index = pendingRowIndex; index < end; index++) {
             MusicWidget row = new MusicWidget(programs.get(index), contextList, index);
+            row.setContextMenuHost(this.trackMenu);
             row.setEntranceAnimation(this.revealQueue);
             rowWidgets.add(row);
             list.addChild(row);
@@ -386,6 +392,7 @@ public final class RadioDetailPanel extends NCMPanel {
         for (int i = 0; i < fresh.size(); i++) {
             int index = programs.size() - fresh.size() + i;
             MusicWidget row = new MusicWidget(fresh.get(i), contextList, index);
+            row.setContextMenuHost(this.trackMenu);
             row.setEntranceAnimation(this.revealQueue);
             rowWidgets.add(row);
             rows.add(row);
@@ -396,6 +403,7 @@ public final class RadioDetailPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (this.trackMenu != null) this.trackMenu.toFront(this);
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.list != null && this.list.isScrollActive());
         this.buildPendingRows();

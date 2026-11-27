@@ -150,7 +150,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     public void flush() {
         this.openChoice = null;
         this.editingColor = null;
-        this.colorDragChannel = -1;
+        this.colorDragChannel = COLOR_DRAG_NONE;
         commit();
     }
 
@@ -356,7 +356,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             searchList.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 8),
                     Math.max(1, plate.getHeight() - u(8)));
             searchList.setPosition(u(4), u(4));
-            searchList.setHidden(searchSwap <= .999);
+            // 列表与浮层板一起淡入淡出。原先只在过渡走完后才显示，淡入期间板子里是空的，
+            // 结果到最后一刻才整块蹦出来。
+            searchList.setHidden(searchSwap <= .001);
         });
     }
 
@@ -521,6 +523,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         // SDialog 的关闭按钮：absolute top-3 right-3，SButton ghost small circle。
         closeButton = SPlayerButton.icon(SPlayerIcons.CLOSE, SPlayerButton.Variant.GHOST);
         dialog.addChild(closeButton);
+        // 取色弹层里的 HEX 输入框：挂在对话框上、画在内容之上；不编辑时是隐藏的。
+        hexField.setHidden(true);
+        dialog.addChild(hexField);
         closeButton.iconSize(u(16));
         closeButton.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
@@ -575,12 +580,14 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         // 取色器：按住期间每帧跟随指针，松手落盘。
         if (colorDragChannel >= 0) {
             if (!Mouse.isButtonDown(0)) {
-                colorDragChannel = -1;
+                colorDragChannel = COLOR_DRAG_NONE;
                 commit();
             } else if (editingColor != null) {
-                applyColorFromMouse(mouseX);
+                applyColorFromMouse(mouseX, mouseY);
             }
         }
+        // HEX 框失焦（点到别处）= 提交，与 SInput 的 update-on="blur" 一致。
+        if (hexEditing && !hexField.isFocused()) commitHex();
         syncRows();
     }
 
@@ -588,9 +595,23 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         return search == null ? "" : normalize(search.getText());
     }
 
+    /**
+     * 搜索结果浮层是否激活：输入框聚焦且有关键词（SPlayer：{@code isFocused && query}）。
+     * 失焦后延迟 {@link #SEARCH_BLUR_GRACE_MS} 再收起，让结果行的按下事件先于失焦触发。
+     */
     private boolean searchActive() {
-        return !query().isEmpty();
+        if (query().isEmpty()) return false;
+        if (search.isFocused()) {
+            searchBlurredAt = 0L;
+            return true;
+        }
+        if (searchBlurredAt == 0L) searchBlurredAt = SPlayerSettingsMotion.now();
+        return SPlayerSettingsMotion.now() - searchBlurredAt < SEARCH_BLUR_GRACE_MS * 1_000_000L;
     }
+
+    /** SPlayer：{@code handleBlur → setTimeout(() => isFocused = false, 150)}。 */
+    private static final long SEARCH_BLUR_GRACE_MS = 150;
+    private long searchBlurredAt;
 
     /** 菜单与搜索结果浮层共用的那一条交叉过渡进度：0 = 菜单，1 = 结果浮层。 */
     private double searchSwap;
@@ -798,7 +819,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         public void onRender(double mouseX, double mouseY) {
             float alpha = getAlpha();
             if (entry == null) {
-                SPlayerStyle.text(font(u(14), false), "没有匹配的设置项", getX() + getWidth() * .5,
+                // common.noData：px-3 py-4 text-sm 居中。
+                SPlayerStyle.text(font(u(14), false), "暂无数据", getX() + getWidth() * .5,
                         getY() + getHeight() * .5, getWidth() - u(24),
                         SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .50, alpha));
                 return;
@@ -1028,6 +1050,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         /** measure() 量好的说明折行，onRender 只读不算。 */
         private List<String> descLines = List.of();
         private Control control;
+        /** 本帧的入场进度，给变换回调用：子控件在 onRender 之后才渲染，必须和卡片走同一次位移。 */
+        private double enter = 1.0;
 
         SettingRow(HudSettingsModel.Entry entry, HudSettingsModel.Category category,
                    HudSettingsModel.Group group, int index) {
@@ -1036,6 +1060,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             this.group = group;
             this.index = index;
             setClickable(false);
+            // slide-in-item 的位移要贯穿整张卡（底、描边、文字、控件）。子控件是在 onRender 之后
+            // 由基类渲染的，写在 onRender 里的 push/pop 矩阵包不住它们——控件会留在原位、
+            // 等卡片落位后才「对齐」。挂成变换回调，基类会把整棵子树放在同一次平移里。
+            setTransformations(() -> {
+                if (enter >= .9995) return;
+                SkijaGfx.translate(0, u(8) * (1 - enter));
+            });
             // 高度必须在父容器排版之前定下来：ScrollPanel 先 alignChildren 再渲染子项，
             // 而「子项数/视口/滚动值」都没变时它会跳过重排。等到 onRender 里才算高度，
             // 第一帧所有行就全是 0 高、叠在 y=0，之后也不再重排 —— 只有滚动一下才恢复。
@@ -1083,13 +1114,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             boolean disabled = !entry.isVisible() || entry.isLocked();
             double hovered = hover.update(!disabled && testHovered(mouseX, mouseY) ? 1 : 0, SPlayerSettingsMotion.now());
             // slide-in-item：上移 8px + 淡入，250ms，按全局序号每项错开 30ms。
-            double enter = enterProgress();
+            enter = enterProgress();
             float alpha = getAlpha() * (disabled ? .5f : 1f) * (float) enter;
+            // 控件与卡片同进同退：基类在 onRender 之后才渲染子控件，且不受下面的 return 影响，
+            // 所以它的 alpha 必须在这里就同步好——否则卡片还没画、开关和滑条先冒出来。
+            if (control != null) control.setHidden(alpha <= .003f);
             if (alpha <= .003f) return;
             // 入场位移贯穿整张卡（底、描边、文字、控件），所以整体平移，而不是只挪描边。
-            SkijaGfx.pushMatrix();
-            try {
-            SkijaGfx.translate(0, u(8) * (1 - enter));
             double width = Math.max(1, getParent().getWidth());
             double textWidth = Math.max(1, width - u(SPlayerSettingsGeometry.ROW_PAD_X) * 2
                     - u(SPlayerSettingsGeometry.CONTROL_WIDTH) - u(16));
@@ -1139,9 +1170,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
 
             control.setAlpha(alpha);
-            } finally {
-                SkijaGfx.popMatrix();
-            }
         }
 
         /** 本行的 slide-in-item 进度：整层首次打开、以及每次切换分类，都从这一页的起点算。 */
@@ -1251,20 +1279,50 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     /**
-     * {@code SSlider}：轨道 {@code bg-on-surface/12}、填充 {@code bg-primary}、4px 粗、滑块 14px，
-     * 占满 w-50 的控件列。数值不常驻 —— 拖拽或悬停滑块时才在上方 8px 弹出气泡
-     * （{@code rounded-lg px-2 py-1 text-xs font-medium bg-surface-bright}，淡入 200ms ease-out）。
-     * 拖动只改内存，松手落盘。
+     * 滑条 + 右侧常驻的数值框（本项目需求，原作 {@code SSlider} 没有常驻数值）。
+     *
+     * <p>滑条本体仍是 {@code SSlider}：轨道 {@code bg-on-surface/12}、填充 {@code bg-primary}、
+     * 4px 粗、滑块 14px；拖动或悬停滑块时在上方 8px 弹出气泡。拖动只改内存，松手落盘。</p>
+     *
+     * <p>数值框按 {@code SNumberInput} 的规格：{@code h-8.5}、{@code rounded-lg}、{@code text-sm}，
+     * 常态 {@code bg-on-surface/3 border-on-surface/15}，聚焦 {@code border-primary ring-2 ring-primary/20}。
+     * 点进去直接编辑；失焦或回车提交（{@code update-on="blur"}），Esc 回滚；解析不了的输入回退到当前值。</p>
      */
     private final class SliderControl extends Control {
+        /** 控件列里数值框的宽度；滑条占剩下的。 */
+        private static final double FIELD_CSS = 72, FIELD_GAP_CSS = 8;
+
         private boolean dragging;
         private final SPlayerSettingsMotion.Tween hover =
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
+        /** 数值框聚焦进度：边框换成主色、外圈光环淡入。 */
+        private final SPlayerSettingsMotion.Tween focused =
+                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final TextFieldWidget field = new TextFieldWidget(font(u(14), false));
+        private boolean editing;
 
         SliderControl(HudSettingsModel.Entry entry) {
             super(entry);
             setClickable(true);
             setShouldOverrideMouseCursor(true);
+            field.setEnabled(true).setFocused(false).drawUnderline(false);
+            field.getTextField().setMaxStringLength(12);
+            // 只放行数字、小数点、正负号：输入框里不该出现别的字符。
+            field.getTextField().setPredicate(text -> text.matches("[0-9.\\-+]*"));
+            field.setOnKeyTypedCallback((character, keyCode) -> {
+                if (!editing) return false;
+                if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_RETURN
+                        || keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_NUMPADENTER) {
+                    commitEdit();
+                    return true;
+                }
+                if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) {
+                    cancelEdit();
+                    return true;
+                }
+                return field.isFocused();
+            });
+            addChild(field);
         }
 
         @Override
@@ -1275,20 +1333,26 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 if (TouchGestures.get().isVerticalDrag()) {
                     dragging = false;
                 } else if (Mouse.isButtonDown(0)) {
-                    applyFromMouse(mouseX);
+                    applyFromMouse(mouseX, Math.max(1, getWidth() - u(FIELD_CSS) - u(FIELD_GAP_CSS)));
                 } else {
                     dragging = false;
                     commit();
                 }
             }
+            // 编辑中失焦（点到别处）= 提交，和 SNumberInput 的 update-on="blur" 一致。
+            if (editing && !field.isFocused()) commitEdit();
+
             float alpha = getAlpha();
-            boolean overThumb = inside(mouseX, mouseY, getX() + getWidth() * ratio(setting) - u(10),
-                    getY() - u(10), u(20), getHeight() + u(20));
-            hover.update(dragging || overThumb ? 1 : 0, SPlayerSettingsMotion.now());
-            double trackW = Math.max(1, getWidth());
+            double fieldW = u(FIELD_CSS), gap = u(FIELD_GAP_CSS);
+            double trackW = Math.max(1, getWidth() - fieldW - gap);
             double trackH = u(4), thumb = u(14);
             double trackX = getX(), trackY = getY() + getHeight() * .5;
             float ratio = ratio(setting);
+
+            // ── 滑条 ──
+            boolean overThumb = inside(mouseX, mouseY, trackX + trackW * ratio - u(10),
+                    getY() - u(10), u(20), getHeight() + u(20));
+            hover.update(dragging || overThumb ? 1 : 0, SPlayerSettingsMotion.now());
             SPlayerStyle.fill(trackX, trackY - trackH * .5, trackW, trackH, trackH * .5,
                     SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .12, alpha));
             SPlayerStyle.fill(trackX, trackY - trackH * .5, trackW * ratio, trackH, trackH * .5,
@@ -1302,7 +1366,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 double textW = font.getStringWidthD(value);
                 double w = textW + u(16), h = u(22);
                 double bx = trackX + trackW * ratio - w * .5, by = getY() - u(8) - h + u(4) * (1 - shown);
-                bx = Math.max(getX(), Math.min(bx, getX() + getWidth() - w));
+                bx = Math.max(getX(), Math.min(bx, trackX + trackW - w));
                 SPlayerStyle.fill(bx, by + u(2), w, h, u(SPlayerSettingsGeometry.RADIUS_LG),
                         SPlayerStyle.a(0x000000, .12 * shown, alpha));
                 SPlayerStyle.fill(bx, by, w, h, u(SPlayerSettingsGeometry.RADIUS_LG),
@@ -1312,6 +1376,30 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 SPlayerStyle.text(font, value, bx + u(8), by + h * .5, w - u(16),
                         SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), shown, alpha));
             }
+
+            // ── 数值框（SNumberInput 的外框；文字由子控件 TextField 画）──
+            double fx = getX() + getWidth() - fieldW, fy = getY() + (getHeight() - u(34)) * .5, fh = u(34);
+            double focus = focused.update(editing ? 1 : 0, SPlayerSettingsMotion.now());
+            int border = SPlayerStyle.mix(SPlayerSettingsPalette.onSurface(), SPlayerStyle.primary(), focus);
+            SPlayerStyle.fill(fx, fy, fieldW, fh, u(SPlayerSettingsGeometry.RADIUS_LG),
+                    SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .03 + .05 * focus, alpha));
+            SPlayerStyle.stroke(fx, fy, fieldW, fh, u(SPlayerSettingsGeometry.RADIUS_LG), u(1),
+                    SPlayerStyle.a(border, .15 + .85 * focus, alpha));
+            if (focus > .001) {
+                SPlayerStyle.stroke(fx, fy, fieldW, fh, u(SPlayerSettingsGeometry.RADIUS_LG) + u(2), u(2),
+                        SPlayerStyle.a(SPlayerStyle.primary(), .20 * focus, alpha));
+            }
+            // 不在编辑时显示带后缀的格式化值；编辑中由 TextField 显示纯数字。
+            if (!editing) {
+                String value = HudSettingsModel.formatValue(setting, setting.getValue());
+                SPlayerStyle.text(font(u(14), false), value, fx, fy + fh * .5, fieldW,
+                        SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
+            }
+            // 子控件：编辑中才可点，平时整块都是滑条/数值框的热区由本控件统一分发。
+            field.setHidden(!editing);
+            field.setBounds(fx + u(6), fy, Math.max(1.0, fieldW - u(12)), fh);
+            field.setColor(SPlayerSettingsPalette.onSurface());
+            field.setAlpha(alpha);
         }
 
         private float ratio(HudSetting setting) {
@@ -1323,14 +1411,106 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         @Override
         public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
             if (mouseButton != 0 || !usable()) return false;
+            double fieldW = u(FIELD_CSS);
+            if (relativeX >= getWidth() - fieldW) {
+                // 点数值框：进入编辑，填入去掉后缀的当前值。
+                if (!editing) {
+                    editing = true;
+                    field.setText(trimSuffix(HudSettingsModel.formatValue(entry.setting, entry.setting.getValue())));
+                    field.setFocused(true);
+                    // SNumberInput 聚焦即全选：直接打字就替换掉旧值。
+                    field.getTextField().selectAll();
+                }
+                return true;
+            }
+            if (editing) {
+                commitEdit();
+                return true;
+            }
             dragging = true;
-            applyFromMouse(getX() + relativeX);
+            applyFromMouse(getX() + relativeX, getWidth() - fieldW - u(FIELD_GAP_CSS));
             return true;
         }
 
-        private void applyFromMouse(double mouseX) {
+        /** 提交编辑：解析输入 → 换算回存储值 → 夹到范围 → 写值落盘；解析不了就什么都不做。 */
+        private void commitEdit() {
+            if (!editing) return;
+            editing = false;
+            field.setFocused(false);
+            Float parsed = parseNumber(field.getText());
+            // 解析失败就保持原值：草稿是四舍五入后的显示值，写回去会把 1.0115 变成 1.01。
+            if (parsed == null || !usable()) return;
+            float value = displayToValue(parsed);
+            changed(() -> {
+                entry.setting.setValue(value);
+                HudSettingsModel.syncWorldLyricsQuality();
+                HudSettingsModel.syncAnimatedCoverModuleValue();
+                HudSettingsModel.syncLyricViewportModuleValues();
+            });
+            commit();
+        }
+
+        private void cancelEdit() {
+            if (!editing) return;
+            editing = false;
+            field.setFocused(false);
+        }
+
+        /**
+         * 编辑框里填的是用户<b>看到</b>的那个数（{@code 101%} 的 {@code 101}），提交时得换回存储值。
+         * {@code formatValue} 对百分比型做了 {@code ×100}，这里做逆变换；其它类型显示值就是存储值。
+         * 判定不复制 {@code formatValue} 的 case 列表，而是看它的真实输出是否以 % 结尾——两边永远一致。
+         */
+        private float displayToValue(float display) {
+            return isPercent(entry.setting) ? display / 100f : display;
+        }
+
+        private static boolean isPercent(HudSetting setting) {
+            return HudSettingsModel.formatValue(setting, setting.getValue()).endsWith("%");
+        }
+
+        /** 去掉格式化值末尾的非数字后缀（%、×、px 等），只留给输入框可编辑的数字部分。 */
+        private static String trimSuffix(String formatted) {
+            int end = formatted.length();
+            while (end > 0) {
+                char c = formatted.charAt(end - 1);
+                if (Character.isDigit(c) || c == '.' || c == '-') break;
+                end--;
+            }
+            return formatted.substring(0, end).trim();
+        }
+
+        /** 解析用户输入的数字；允许末尾带单位或百分号，允许前后空白。 */
+        private static Float parseNumber(String raw) {
+            if (raw == null) return null;
+            String text = raw.trim();
+            int end = 0;
+            boolean digit = false;
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (Character.isDigit(c)) {
+                    digit = true;
+                    end = i + 1;
+                } else if (c == '.' || c == '-' || c == '+') {
+                    end = i + 1;
+                } else if (c == '%' && i == text.length() - 1) {
+                    end = i;
+                } else if (Character.isWhitespace(c) && end == 0) {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            if (!digit || end == 0) return null;
+            try {
+                return Float.parseFloat(text.substring(0, end));
+            } catch (NumberFormatException failure) {
+                return null;
+            }
+        }
+
+        private void applyFromMouse(double mouseX, double trackW) {
             HudSetting setting = entry.setting;
-            double trackW = Math.max(1, getWidth());
             double progress = Math.max(0, Math.min(1, (mouseX - getX()) / trackW));
             float value = setting.getMin() + (setting.getMax() - setting.getMin()) * (float) progress;
             if (Math.abs(value - setting.getValue()) < 1e-4f) return;
@@ -1344,7 +1524,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         double preferredHeight() {
-            // 触发器与其它控件同高，轨道画在这条带的垂直中线上。
             return u(34);
         }
     }
@@ -1559,70 +1738,196 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         return null;
     }
 
+    // ──────────────────────────── 取色器（SColor 的弹层）────────────────────────────
+
+    /**
+     * 取色弹层的几何，每帧由 {@link #drawColorEditor} 算一次、{@link #handleColorClick} 与拖动读同一份。
+     * 画与点各算一遍是旧实现漂移的根源：SV 面板、色相条、文本框三块的位置必须只有一份。
+     */
+    private final class ColorEditorLayout {
+        double x, y, w, h;
+        /** SV 饱和度/明度面板：正方形。 */
+        double svX, svY, svSize;
+        /** 色相条。 */
+        double hueX, hueY, hueW, hueH;
+        /** HEX 文本框。 */
+        double hexX, hexY, hexW, hexH;
+
+        boolean inSv(double px, double py) {
+            return inside(px, py, svX, svY, svSize, svSize);
+        }
+
+        boolean inHue(double px, double py) {
+            return inside(px, py, hueX - u(6), hueY - u(6), hueW + u(12), hueH + u(12));
+        }
+
+        boolean inHex(double px, double py) {
+            return inside(px, py, hexX, hexY, hexW, hexH);
+        }
+
+        boolean anywhere(double px, double py) {
+            return inside(px, py, x, y, w, h);
+        }
+    }
+
+    /** 弹层里三块可拖的东西：SV 面板、色相条、HEX 文本框。 */
+    private static final int COLOR_DRAG_NONE = -1, COLOR_DRAG_SV = 0, COLOR_DRAG_HUE = 1;
+
+    /** 命中范围留一点余量，手指/鼠标不必正好落在细条上。 */
+    private ColorEditorLayout colorLayout;
+    private final TextFieldWidget hexField = new TextFieldWidget(font(u(14), false));
+    private boolean hexEditing;
+
+    {
+        hexField.setEnabled(true).setFocused(false).drawUnderline(false);
+        hexField.getTextField().setMaxStringLength(7);
+        hexField.getTextField().setPredicate(text -> text.matches("#?[0-9a-fA-F]*"));
+        hexField.setOnKeyTypedCallback((character, keyCode) -> {
+            if (!hexEditing) return false;
+            if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_RETURN
+                    || keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_NUMPADENTER) {
+                commitHex();
+                return true;
+            }
+            if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) {
+                hexEditing = false;
+                hexField.setFocused(false);
+                return true;
+            }
+            return hexField.isFocused();
+        });
+    }
+
+    /**
+     * {@code SColor} 的弹层：宽 176px，内含 SV 饱和度/明度面板（正方形）、色相条，下面是可输入的 HEX 框。
+     * 本项目的颜色不带透明度，所以不画透明度条。弹层对齐色块右侧（{@code align="end"}），
+     * 上方放不下就放下方。
+     */
     private void drawColorEditor() {
         HudSettingsModel.Entry entry = editingColor;
         float alpha = dialog.getAlpha();
-        double width = u(248), height = u(196);
-        Control control = findControl(entry);
-        double x = control == null ? dialog.getX() + dialog.getWidth() * .5
-                : control.getX() + control.getWidth() - width;
-        double y = control == null ? dialog.getY() + dialog.getHeight() * .5
-                : control.getY() - height - u(8);
-        x = Math.max(dialog.getX() + u(12),
-                Math.min(x, dialog.getX() + dialog.getWidth() - width - u(12)));
-        if (y < dialog.getY() + u(12)) {
-            y = control == null ? y : control.getY() + control.getHeight() + u(8);
-        }
-        shadow(x, y, width, height, u(SPlayerSettingsGeometry.RADIUS_XL));
-        SPlayerStyle.fill(x, y, width, height, u(SPlayerSettingsGeometry.RADIUS_XL),
+        hexFocus.update(hexEditing ? 1 : 0, SPlayerSettingsMotion.now());
+        ColorEditorLayout layout = colorEditorLayout();
+        colorLayout = layout;
+
+        shadow(layout.x, layout.y, layout.w, layout.h, u(SPlayerSettingsGeometry.RADIUS_LG));
+        SPlayerStyle.fill(layout.x, layout.y, layout.w, layout.h, u(SPlayerSettingsGeometry.RADIUS_LG),
                 SPlayerStyle.a(SPlayerSettingsPalette.bright(), 1.0, alpha));
-        SPlayerStyle.stroke(x, y, width, height, u(SPlayerSettingsGeometry.RADIUS_XL), u(1),
-                SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .08, alpha));
-        double pad = u(12);
-        drawHsvSlider(x + pad, y + pad, width - pad * 2, 0);
-        drawHsvSlider(x + pad, y + pad + u(30), width - pad * 2, 1);
-        drawHsvSlider(x + pad, y + pad + u(60), width - pad * 2, 2);
-        double sw = u(40);
-        int rgb = currentColor();
-        SPlayerStyle.fill(x + pad, y + pad + u(96), sw, u(28), u(6),
-                SPlayerStyle.a(rgb, 1.0, alpha));
-        SPlayerStyle.stroke(x + pad, y + pad + u(96), sw, u(28), u(6),
-                u(1), SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .25, alpha));
-        SPlayerStyle.text(font(u(14), false), String.format(Locale.ROOT, "#%06X", rgb & 0xFFFFFF),
-                x + pad + sw + u(10), y + pad + u(110), width - pad * 2 - sw - u(10),
-                SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
+        SPlayerStyle.stroke(layout.x, layout.y, layout.w, layout.h, u(SPlayerSettingsGeometry.RADIUS_LG), u(1),
+                SPlayerStyle.a(SPlayerSettingsPalette.outlineVariant(), .30, alpha));
+
+        // ── SV 面板：底色 = 当前色相的纯色；横向叠白→透明，纵向叠透明→黑 ──
+        double s = layout.svSize;
+        int hueRgb = Color.HSBtoRGB(colorHue, 1f, 1f);
+        // 第一层横向：白 → 当前色相；第二层纵向：透明 → 黑。两层叠出 SV 平面。
+        SkijaShapes.roundedRectGradient(layout.svX, layout.svY, s, s, u(SPlayerSettingsGeometry.RADIUS_MD),
+                alpha(0xFFFFFF, alpha), alpha(hueRgb, alpha), true);
+        SkijaShapes.roundedRectGradient(layout.svX, layout.svY, s, s, u(SPlayerSettingsGeometry.RADIUS_MD),
+                alpha(0x000000, 0f), alpha(0x000000, alpha), false);
+
+        // 指示圈：白边、带阴影的小圆，钉在 (饱和度, 1 − 明度)。
+        double cx = layout.svX + s * colorSaturation, cy = layout.svY + s * (1 - colorBrightness);
+        double ring = u(7);
+        SPlayerStyle.circle(cx + u(1), cy + u(1), ring, SPlayerStyle.a(0x000000, .35, alpha));
+        SPlayerStyle.circle(cx, cy, ring, SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
+        SPlayerStyle.circle(cx, cy, ring - u(2), SPlayerStyle.a(currentColor(), 1.0, alpha));
+
+        // ── 色相条：七段彩虹 + 白边圆钮 ──
+        int segments = 24;
+        double segW = layout.hueW / segments;
+        for (int i = 0; i < segments; i++) {
+            SkijaShapes.roundedRectGradient(layout.hueX + i * segW, layout.hueY, segW + .5, layout.hueH,
+                    layout.hueH * .5,
+                    alpha(Color.HSBtoRGB(i / (float) segments, 1f, 1f), alpha),
+                    alpha(Color.HSBtoRGB((i + 1) / (float) segments, 1f, 1f), alpha), true);
+        }
+        double hx = layout.hueX + layout.hueW * colorHue, hy = layout.hueY + layout.hueH * .5;
+        SPlayerStyle.circle(hx, hy, u(8), SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
+        SPlayerStyle.circle(hx, hy, u(6), SPlayerStyle.a(hueRgb, 1.0, alpha));
+
+        // ── HEX 文本框（SInput 风格：34px 高、圆角、灰描边；聚焦时主色描边 + 光环）──
+        double focus = hexFocus.value();
+        int border = SPlayerStyle.mix(SPlayerSettingsPalette.onSurface(), SPlayerStyle.primary(), focus);
+        SPlayerStyle.fill(layout.hexX, layout.hexY, layout.hexW, layout.hexH,
+                u(SPlayerSettingsGeometry.RADIUS_LG),
+                SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .03 + .05 * focus, alpha));
+        SPlayerStyle.stroke(layout.hexX, layout.hexY, layout.hexW, layout.hexH,
+                u(SPlayerSettingsGeometry.RADIUS_LG), u(1),
+                SPlayerStyle.a(border, .15 + .85 * focus, alpha));
+        if (focus > .001) {
+            SPlayerStyle.stroke(layout.hexX, layout.hexY, layout.hexW, layout.hexH,
+                    u(SPlayerSettingsGeometry.RADIUS_LG) + u(2), u(2),
+                    SPlayerStyle.a(SPlayerStyle.primary(), .20 * focus, alpha));
+        }
+        // 编辑中由 TextField 画光标与文字；平时画带 # 的当前值。
+        if (!hexEditing) {
+            SPlayerStyle.text(font(u(14), false), String.format(Locale.ROOT, "#%06X", currentColor() & 0xFFFFFF),
+                    layout.hexX + u(10), layout.hexY + layout.hexH * .5, layout.hexW - u(20),
+                    SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
+        }
+        hexField.setHidden(!hexEditing);
+        // hexField 挂在 dialog 下，要的是相对 dialog 的坐标；layout 里存的是绝对坐标。
+        hexField.setBounds(layout.hexX - dialog.getX() + u(10), layout.hexY - dialog.getY(),
+                Math.max(1.0, layout.hexW - u(20)), layout.hexH);
+        hexField.setColor(SPlayerSettingsPalette.onSurface());
+        hexField.setAlpha(alpha);
     }
 
-    /** 三条 HSV 通道滑条：色相是彩虹带，饱和/明度是两端渐变。 */
-    private void drawHsvSlider(double x, double y, double width, int channel) {
-        float alpha = dialog.getAlpha();
-        double trackH = u(10), r = trackH * .5;
-        double knob = u(14);
-        double value = switch (channel) {
-            case 0 -> colorHue;
-            case 1 -> colorSaturation;
-            default -> colorBrightness;
-        };
-        if (channel == 0) {
-            int segments = 24;
-            double segmentWidth = width / segments;
-            for (int i = 0; i < segments; i++) {
-                int from = alpha(Color.HSBtoRGB(i / (float) segments, 1f, 1f), alpha);
-                int to = alpha(Color.HSBtoRGB((i + 1) / (float) segments, 1f, 1f), alpha);
-                SkijaShapes.roundedRectGradient(x + i * segmentWidth, y, segmentWidth + .5, trackH, r,
-                        from, to, true);
-            }
+    /** HEX 框的聚焦过渡。 */
+    private final SPlayerSettingsMotion.Tween hexFocus =
+            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.EASE_OUT);
+
+    /** 弹层几何：宽 176，高 = 内边距 + SV 正方形 + 间距 + 色相条 + 间距 + HEX 框 + 内边距。 */
+    private ColorEditorLayout colorEditorLayout() {
+        ColorEditorLayout layout = new ColorEditorLayout();
+        double pad = u(10), gap = u(10);
+        double width = u(176);
+        double sv = width - pad * 2;
+        double hueH = u(12), hexH = u(34);
+        double height = pad + sv + gap + hueH + gap + hexH + pad;
+        Control control = findControl(editingColor);
+        double x = control == null ? dialog.getX() + dialog.getWidth() * .5
+                : control.getX() + control.getWidth() - width;
+        x = Math.max(dialog.getX() + u(12),
+                Math.min(x, dialog.getX() + dialog.getWidth() - width - u(12)));
+        // 垂直：优先在色块上方（SPopover 默认 side=top）；放不下就翻到下方；两处都放不下
+        // 就夹进对话框内。不做最后这一步，弹层会伸出对话框被裁掉——整块看不见。
+        double top = dialog.getY() + u(12), bottom = dialog.getY() + dialog.getHeight() - u(12);
+        double y;
+        if (control == null) {
+            y = dialog.getY() + dialog.getHeight() * .5;
+        } else if (control.getY() - height - u(8) >= top) {
+            y = control.getY() - height - u(8);
+        } else if (control.getY() + control.getHeight() + u(8) + height <= bottom) {
+            y = control.getY() + control.getHeight() + u(8);
         } else {
-            int from = channel == 1 ? Color.HSBtoRGB(colorHue, 0f, colorBrightness) : 0x000000;
-            int to = channel == 1 ? Color.HSBtoRGB(colorHue, 1f, colorBrightness)
-                    : Color.HSBtoRGB(colorHue, colorSaturation, 1f);
-            SkijaShapes.roundedRectGradient(x, y, width, trackH, r,
-                    alpha(from, alpha), alpha(to, alpha), true);
+            y = top;
         }
-        SPlayerStyle.circle(x + width * value, y + trackH * .5, knob * .5,
-                SPlayerStyle.a(0xFFFFFF, .96, alpha));
-        SPlayerStyle.circle(x + width * value, y + trackH * .5, (knob - u(4)) * .5,
-                SPlayerStyle.a(currentColor(), 1.0, alpha));
+        y = Math.max(top, Math.min(y, bottom - height));
+        layout.x = x;
+        layout.y = y;
+        layout.w = width;
+        layout.h = height;
+        layout.svX = x + pad;
+        layout.svY = y + pad;
+        layout.svSize = sv;
+        layout.hueX = x + pad;
+        layout.hueY = layout.svY + sv + gap;
+        layout.hueW = sv;
+        layout.hueH = hueH;
+        layout.hexX = x + pad;
+        layout.hexY = layout.hueY + hueH + gap;
+        layout.hexW = sv;
+        layout.hexH = hexH;
+        return layout;
+    }
+
+    /** 弹层打开时把 HEX 框和拖动状态复位。 */
+    private void resetColorEditorState() {
+        hexEditing = false;
+        hexField.setFocused(false);
+        colorDragChannel = COLOR_DRAG_NONE;
+        colorLayout = null;
     }
 
     private static int alpha(int rgb, float alpha) {
@@ -1635,6 +1940,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         this.colorHue = hsb[0];
         this.colorSaturation = hsb[1];
         this.colorBrightness = hsb[2];
+        resetColorEditorState();
     }
 
     private int currentColor() {
@@ -1647,43 +1953,77 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         commit();
     }
 
-    /** 取色器里当前指针按住的通道；-1 表示没在拖。 */
-    private int colorDragChannel = -1;
+    /** 取色器里当前指针按住的东西：{@link #COLOR_DRAG_NONE} / {@link #COLOR_DRAG_SV} / {@link #COLOR_DRAG_HUE}。 */
+    private int colorDragChannel = COLOR_DRAG_NONE;
 
     private boolean handleColorClick(double mouseX, double mouseY, boolean press) {
         if (editingColor == null) return false;
-        double width = u(248), pad = u(12);
-        Control control = findControl(editingColor);
-        double x = control == null ? dialog.getX() + dialog.getWidth() * .5
-                : control.getX() + control.getWidth() - width;
-        double y = control == null ? dialog.getY() + dialog.getHeight() * .5
-                : control.getY() - u(196) - u(8);
-        x = Math.max(dialog.getX() + u(12),
-                Math.min(x, dialog.getX() + dialog.getWidth() - width - u(12)));
-        if (y < dialog.getY() + u(12) && control != null) {
-            y = control.getY() + control.getHeight() + u(8);
-        }
-        double sx = x + pad, sw = width - pad * 2;
-        for (int channel = 0; channel < 3; channel++) {
-            double sy = y + pad + channel * u(30);
-            if (inside(mouseX, mouseY, sx - u(6), sy - u(6),
-                    sw + u(12), u(22))) {
-                colorDragChannel = channel;
-                applyColorFromMouse(mouseX, sx, sw, channel);
-                return true;
+        ColorEditorLayout layout = colorLayout == null ? colorEditorLayout() : colorLayout;
+        colorLayout = layout;
+        // HEX 框里的点击交给 TextField 自己处理（它已聚焦时会收到）。
+        if (layout.inHex(mouseX, mouseY)) {
+            if (!hexEditing) {
+                hexEditing = true;
+                hexField.setText(String.format(Locale.ROOT, "%06X", currentColor() & 0xFFFFFF));
+                hexField.setFocused(true);
+                hexField.getTextField().selectAll();
             }
+            return true;
         }
-        // 点在取色器面板内但不在滑条上：吞掉，不落到后面的条目上。
-        return inside(mouseX, mouseY, x, y, width, u(196));
+        // 从 HEX 框点到别处 = 提交（update-on="blur"）。
+        if (hexEditing) commitHex();
+        if (layout.inHue(mouseX, mouseY)) {
+            colorDragChannel = COLOR_DRAG_HUE;
+            applyColorFromMouse(mouseX, mouseY);
+            return true;
+        }
+        if (layout.inSv(mouseX, mouseY)) {
+            colorDragChannel = COLOR_DRAG_SV;
+            applyColorFromMouse(mouseX, mouseY);
+            return true;
+        }
+        // 点在弹层内但不在可拖的地方：吞掉，不落到后面的条目上。
+        return layout.anywhere(mouseX, mouseY);
     }
 
-    private void applyColorFromMouse(double mouseX, double x, double width, int channel) {
-        float value = (float) Math.max(0, Math.min(1, (mouseX - x) / Math.max(1, width)));
-        if (editingColor == null || !usable(editingColor)) return;
-        if (channel == 0) colorHue = value;
-        else if (channel == 1) colorSaturation = value;
-        else colorBrightness = value;
+    /** 拖动中每帧跟随指针；按住的是 SV 面板就改饱和度与明度，是色相条就改色相。 */
+    private void applyColorFromMouse(double mouseX, double mouseY) {
+        if (editingColor == null || colorLayout == null || !usable(editingColor)) return;
+        if (colorDragChannel == COLOR_DRAG_SV) {
+            colorSaturation = (float) Math.max(0, Math.min(1,
+                    (mouseX - colorLayout.svX) / Math.max(1, colorLayout.svSize)));
+            colorBrightness = (float) Math.max(0, Math.min(1,
+                    1 - (mouseY - colorLayout.svY) / Math.max(1, colorLayout.svSize)));
+        } else if (colorDragChannel == COLOR_DRAG_HUE) {
+            colorHue = (float) Math.max(0, Math.min(1,
+                    (mouseX - colorLayout.hueX) / Math.max(1, colorLayout.hueW)));
+        } else {
+            return;
+        }
         changed(() -> editingColor.setColor(new Color(currentColor())));
+    }
+
+    /** 提交 HEX：接受 {@code #RRGGBB} / {@code RRGGBB}；解析不了就回退到当前值。 */
+    private void commitHex() {
+        if (!hexEditing) return;
+        hexEditing = false;
+        hexField.setFocused(false);
+        if (editingColor == null || !usable(editingColor)) return;
+        String raw = hexField.getText().trim();
+        if (raw.startsWith("#")) raw = raw.substring(1);
+        if (raw.length() != 6 || !raw.matches("[0-9a-fA-F]{6}")) return;
+        try {
+            int rgb = Integer.parseInt(raw, 16);
+            changed(() -> editingColor.setColor(new Color(rgb)));
+            // 把面板状态同步到输入的颜色，下次拖动从这里出发。
+            float[] hsb = Color.RGBtoHSB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, null);
+            colorHue = hsb[0];
+            colorSaturation = hsb[1];
+            colorBrightness = hsb[2];
+            commit();
+        } catch (NumberFormatException ignored) {
+            // 六位十六进制不会到这里；保险起见保持原值。
+        }
     }
 
     private boolean handleChoiceClick(double mouseX, double mouseY) {
@@ -1791,14 +2131,5 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         super.onDWheelReceived(mouseX, mouseY, dWheel);
     }
 
-    private void applyColorFromMouse(double mouseX) {
-        double width = u(248), pad = u(12);
-        Control control = findControl(editingColor);
-        double x = control == null ? dialog.getX() + dialog.getWidth() * .5
-                : control.getX() + control.getWidth() - width;
-        x = Math.max(dialog.getX() + u(12),
-                Math.min(x, dialog.getX() + dialog.getWidth() - width - u(12)));
-        applyColorFromMouse(mouseX, x + pad, width - pad * 2, colorDragChannel);
-    }
 }
 

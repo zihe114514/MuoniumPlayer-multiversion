@@ -146,7 +146,8 @@ class LocalPlaylistStaticTest {
     void removeButtonTracksThePlaylistKind() throws IOException {
         String body = read(MUSIC_WIDGET);
         int row = indexOf(body, "if (canRemoveFromPlaylist(playList))", "移除按钮的条件");
-        int guard = indexOf(body, "private static boolean canRemoveFromPlaylist(", "移除权限判断");
+        // 包内可见：歌曲行的「✕」与右键菜单的「从歌单移除」共用这一条判定，不再各自判一遍。
+        int guard = indexOf(body, "static boolean canRemoveFromPlaylist(", "移除权限判断");
         assertTrue(body.indexOf("playlist.isLocalPlaylist()", guard) > 0
                         && body.indexOf("playlist.isLocalPlaylist()", guard) < guard + 500,
                 "Remove permission lost its local-playlist branch");
@@ -162,7 +163,7 @@ class LocalPlaylistStaticTest {
                         && iconReserve > removeReserve && iconReserve < reserve + 600,
                 "右侧预留宽度必须按实际显示的移除操作计数，避免长标题滑到叉号底下");
         // 「加入歌单」那颗对任何源都该在（只要有本地单可放），否则跨源的歌根本进不来。
-        int canAdd = indexOf(body, "private static boolean canAddToPlaylist(", "加入歌单可行性");
+        int canAdd = indexOf(body, "static boolean canAddToPlaylist(", "加入歌单可行性");
         assertTrue(body.indexOf("LocalPlaylistStore.hasAny()", canAdd) > 0
                         && body.indexOf("LocalPlaylistStore.hasAny()", canAdd) < canAdd + 400,
                 "「加入歌单」仍然只认网易云/酷狗：B 站、GD 那些歌没有入口加进本地单");

@@ -36,6 +36,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     private final String keyword;
     private final ScrollPanel results = new ScrollPanel();
+    /** 歌曲行右键菜单的宿主；是本面板最后一个子控件，所以盖在结果区之上、最先吃到点击。 */
+    private DropdownMenu trackMenu;
     private MusicPlatform platform;
     private UnifiedMusicSearchService.Category category;
     private final List<UnifiedMusicSearchService.Item> items = new ArrayList<>();
@@ -88,6 +90,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         for (MusicPlatform provider : PROVIDERS) this.addChild(new ProviderTab(provider));
         // 整页状态盖在结果区之上、与它同尺寸：有结果时它是透明的，什么都不画。
         this.addChild(this.state);
+        // 菜单最后加：后加的子控件画在上层、也先收到点击（onRender 每帧再确认它仍在最上）。
+        this.trackMenu = new DropdownMenu();
+        this.addChild(this.trackMenu);
         this.state.setBeforeRenderCallback(() -> this.state.setBounds(this.results.getRelativeX(),
                 this.results.getRelativeY(), Math.max(1.0, this.results.getWidth()),
                 Math.max(1.0, this.results.getHeight())));
@@ -217,8 +222,10 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         this.songList.musics.add(item.song);
         // CopyOnWriteArrayList 没有下标写入，add 之后的号就是 size - 1。
         int songIndex = this.songList.musics.size() - 1;
-        this.results.addChild(new MusicWidget(item.song, this.songList, songIndex,
-                MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
+        MusicWidget row = new MusicWidget(item.song, this.songList, songIndex,
+                MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN);
+        row.setContextMenuHost(this.trackMenu);
+        this.results.addChild(row);
     }
 
     /** 首次加载，或换了分类 / 音源之后：整表从头建。 */
@@ -307,6 +314,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (this.trackMenu != null) this.trackMenu.toFront(this);
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.results.isScrollActive());
         super.onRender(mouseX, mouseY);

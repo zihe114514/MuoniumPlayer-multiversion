@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 文字里塞一个「✓」（占宽、和中文基线对不齐、未选中的行还得补空格才不跳字）、展开动画是帧耦合的
  * 指数逼近（默认 3x 倍率下两三帧吃掉九成，剩下半透明的一截拖好几帧）。</p>
  *
- * <p>档位图标那一条是<b>真跑</b>：把八个档位各要一枚图标，逐枚去 {@link FoliaLucideIcons#names()}
+ * <p>档位图标那一条是<b>真跑</b>：把菜单里的五档各要一枚图标，逐枚去 {@link FoliaLucideIcons#names()}
  * 里查有没有这一枚。读源码钉不住这件事 —— 常量名写错、图标从生成器表里被删掉，源码看着都对，
  * 界面上一片空白。</p>
  */
@@ -37,16 +37,18 @@ class QualityMenuStaticTest {
             "com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java"));
 
     @Test
-    @DisplayName("八个档位各有一枚真存在的矢量图标，且互不重复")
+    @DisplayName("菜单里的五档（SPlayer 的 LQ/SQ/HQ/Lossless/Hi-Res）各有一枚真存在的矢量图标，且互不重复")
     void everyTierHasItsOwnVectorIcon() {
         List<String> used = new ArrayList<>();
-        for (Quality quality : Quality.values()) {
+        for (Quality quality : ControlsBar.MENU_QUALITIES) {
             String icon = ControlsBar.qualityTierIcon(quality);
             assertTrue(icon != null && !icon.isEmpty(), quality + " 没有档位图标");
             assertTrue(FoliaLucideIcons.names().contains(icon),
                     quality + " 指的是 " + icon + "，图标表里没有这一枚，画出来就是一块空白");
             used.add(icon);
         }
+        // 只出 SPlayer 那五档：环绕 / 沉浸 / 母带是网易云独有的档位，不进这张菜单。
+        assertEquals(5, used.size(), "菜单档位数变了：应当只有 SPlayer 的五档 → " + used);
         Set<String> distinct = new HashSet<>(used);
         assertEquals(used.size(), distinct.size(),
                 "有两档共用同一枚图标：菜单里看不出区别，图标就白加了 → " + used);
@@ -54,6 +56,17 @@ class QualityMenuStaticTest {
         assertEquals(List.of(FoliaLucideIcons.SIGNAL_LOW, FoliaLucideIcons.SIGNAL_MEDIUM,
                         FoliaLucideIcons.SIGNAL_HIGH, FoliaLucideIcons.SIGNAL),
                 used.subList(0, 4), "前四档不再是递增的信号阶梯：" + used);
+    }
+
+    @Test
+    @DisplayName("菜单顶上有 SPlayer 的标题区：标题、提示与下边一条分隔线")
+    void menuHasTheSPlayerHeader() throws IOException {
+        String body = read(CONTROLS);
+        assertTrue(body.contains("private void drawQualityHeader()"),
+                "音质菜单的标题区被拿掉了：面板上直接就是档位，看不出这是一张什么菜单");
+        assertTrue(body.contains("\"切换音质\""), "标题区的标题文案丢了");
+        assertTrue(flat(body).contains("double menuHeight = QUALITY_HEADER_HEIGHT + qualityRows * QUALITY_OPTION_HEIGHT"),
+                "面板高度没算标题区：选项会压在标题上");
     }
 
     @Test
