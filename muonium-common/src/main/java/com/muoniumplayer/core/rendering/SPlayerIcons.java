@@ -70,6 +70,8 @@ public final class SPlayerIcons {
     public static final String GLOBE = "globe";
     public static final String HARD_DRIVE = "hard-drive";
     public static final String TRASH = "trash-2";
+    /** 队列表头的「定位」：lucide {@code locate-fixed}，几何在 {@link FoliaLucideIcons} 那张表里。 */
+    public static final String LOCATE = FoliaLucideIcons.LOCATE;
     public static final String PENCIL = "pencil";
     public static final String USERS = "users";
     public static final String USER_PLUS = "user-plus";
@@ -112,6 +114,8 @@ public final class SPlayerIcons {
     public static final String SWEEP = "trash-2";
     public static final String CHECK_SQUARE = "list-checks";
     public static final String LAYOUT_GRID = "layout-grid";
+    /** 错误态标题上方那枚警示三角（SPlayer 的 {@code IconLucideTriangleAlert}）。 */
+    public static final String TRIANGLE_ALERT = "triangle-alert";
 
     private static final double GRID = 24.0;
     private static final double STROKE_WIDTH = 2.0;
@@ -131,6 +135,21 @@ public final class SPlayerIcons {
     /** 按 lucide 默认描边、空心画。 */
     public static boolean draw(String name, double centerX, double centerY, double size, int argb) {
         return draw(name, centerX, centerY, size, argb, false);
+    }
+
+    /**
+     * 同 {@link #draw(String, double, double, double, int, boolean)}，但本表没有这枚图标时
+     * 回退到 {@link FoliaLucideIcons}（同一份 lucide 24 网格、同一种描边画法）。
+     *
+     * <p>{@link #draw} 的语义保持不变——表里没有就返回 false，由调用方决定要不要降级；
+     * 只有明确写了「两张表里找一枚」的地方才走这个入口，例如队列表头的定位按钮。</p>
+     */
+    public static boolean drawWithFallback(String name, double centerX, double centerY, double size,
+                                           int argb, boolean solid) {
+        if (has(name)) {
+            return draw(name, centerX, centerY, size, argb, solid);
+        }
+        return !solid && FoliaLucideIcons.draw(name, centerX, centerY, size, argb);
     }
 
     /**

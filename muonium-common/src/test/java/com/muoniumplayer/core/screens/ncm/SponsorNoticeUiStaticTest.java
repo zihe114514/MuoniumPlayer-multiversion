@@ -30,10 +30,15 @@ class SponsorNoticeUiStaticTest {
         String mount = body(screen, "private void maybeShowSponsorNotice()");
         for (String gate : new String[]{"this.sponsorDeferredForHost", "isContentLayoutReady()", "this.dirty", "this.closing",
                 "this.musicLyricsPanel != null", "isModalOverlayActive()", "this.prevAnimatingPanel != null",
-                "this.panelSoloFadeActive", "this.navigationLoading.isVisible()", "this.themeTransitionRenderer.isActive()",
+                "this.panelSoloFadeActive", "this.isContentPageLoading()", "this.themeTransitionRenderer.isActive()",
                 "this.playQueuePanel.isVisible()", "this.pendingClickActive", "Mouse.isButtonDown(0)", "SponsorNotice.shouldShow()"}) {
             assertTrue(mount.contains(gate), "missing sponsor presentation gate: " + gate);
         }
+        // 2026-11-27 加载不再是盖在旧页上的遮罩，而是当前页（DeferredPanel）自己的加载态。
+        // 「用户正盯着加载中的页面时别弹赞助卡」这条意图不变，判据换成当前页是否在等数据。
+        String loadingGate = body(screen, "private boolean isContentPageLoading()");
+        assertTrue(loadingGate.contains("this.currentPanel instanceof DeferredPanel"));
+        assertTrue(loadingGate.contains("((DeferredPanel) this.currentPanel).isLoading()"));
         assertTrue(mount.indexOf("SponsorNotice.snapshot()") < mount.indexOf("SponsorNotice.markShownThisSession()"));
         assertTrue(mount.indexOf("overlay.onInit()") < mount.indexOf("SponsorNotice.markShownThisSession()"));
         assertTrue(mount.contains("snapshot.canHideForever()"));

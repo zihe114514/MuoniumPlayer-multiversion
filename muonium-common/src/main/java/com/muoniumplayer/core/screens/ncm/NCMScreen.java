@@ -30,15 +30,17 @@ import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.update.SponsorNotice;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.ncm.panels.ControlsBar;
+import com.muoniumplayer.core.screens.ncm.panels.DeferredPanel;
 import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
 import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
-import com.muoniumplayer.core.screens.ncm.panels.NavigationLoadingOverlay;
 import com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel;
 import com.muoniumplayer.core.screens.ncm.panels.PersonalFmPanel;
 import com.muoniumplayer.core.screens.ncm.panels.PlayQueuePanel;
+import com.muoniumplayer.core.screens.ncm.panels.QueuePopover;
+import com.muoniumplayer.core.screens.ncm.panels.QueueSurface;
 import com.muoniumplayer.core.utils.IMBlockerCompat;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
-import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
+
 import com.muoniumplayer.party.ui.MpPartyOverlay;
 
 import java.awt.Color;
@@ -126,9 +128,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     @Getter
     ControlsBar controlsBar;
 
-    /** 底部“下一首播放”抽屉；与 controlsBar 一样由本屏幕直接渲染，不属于 basePanel。 */
-    @Getter
-    PlayQueuePanel playQueuePanel;
+    /**
+     * 底部“下一首播放”的表面；与 controlsBar 一样由本屏幕直接渲染，不属于 basePanel。
+     * 经典布局是 {@link PlayQueuePanel} 抽屉，SPlayer 布局是 {@link QueuePopover} 弹层，
+     * 由 {@link #layoutQueue()} 按当前布局二选一。
+     *
+     * <p>不挂 {@code @Getter}：这一字段要对外给两种读法（见 {@link #getPlayQueuePanel()} 与
+     * {@link #queueSurface()}），返回类型不同，Lombok 生成的那一个会让手写的同名方法落空。</p>
+     */
+    QueueSurface playQueuePanel;
 
     public MusicLyricsPanel musicLyricsPanel = null;
 
@@ -297,7 +305,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.prevAnimatingPanel != null) this.finishDroppedPanel(this.prevAnimatingPanel);
         ++this.contentHostGeneration;
         this.navigationRequests.invalidate();
-        this.navigationLoading.clear();
         this.actions.clear();
         this.currentActionPointer = 0;
         this.pendingNavigationBackward = false;
@@ -557,9 +564,29 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     private void layoutQueue() {
         boolean queueWasOpen = this.playQueuePanel != null && this.playQueuePanel.isOpen();
-        this.playQueuePanel = new PlayQueuePanel();
-        this.playQueuePanel.onInit();
+        // 两种布局各用各的表面：经典是底部滑入的抽屉，SPlayer 是从待播键上方长出的弹层。
+        // 字段名与这个方法名不变：FirstOpenPrewarmStaticTest 钉着预热顺序，宿主的十二处
+        // 调用点也只认 QueueSurface 这一组契约。
+        this.playQueuePanel = NCMPlayerConfig.isSPlayerUiEnabled()
+                ? new QueuePopover() : new PlayQueuePanel();
+        ((NCMPanel) this.playQueuePanel).onInit();
         if (queueWasOpen) this.playQueuePanel.setOpen(true);
+    }
+
+    /**
+     * 经典布局的抽屉实例。{@code ClassicControlsBar} 只在经典布局下运行，那时字段里装的就是它；
+     * SPlayer 布局下返回 null，那一侧的 {@code ControlsBar} 走 {@link #queueSurface()}，不会调到这里。
+     *
+     * <p>手写这一份是为了保住返回类型：字段已经是 {@link QueueSurface}，Lombok 见到同名手写方法
+     * 就不再生成 getter。</p>
+     */
+    public PlayQueuePanel getPlayQueuePanel() {
+        return this.playQueuePanel instanceof PlayQueuePanel ? (PlayQueuePanel) this.playQueuePanel : null;
+    }
+
+    /** 当前布局下那块待播队列的表面（经典抽屉或 SPlayer 弹层）；布局尚未装配时为 null。 */
+    public QueueSurface queueSurface() {
+        return this.playQueuePanel;
     }
 
     private void advanceInitialLayout() {
@@ -777,7 +804,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.transitionWasRunning = motionRunning;
         if (dWheel != 0 || Mouse.isButtonDown(0) || isModalOverlayActive()
                 || this.musicLyricsPanel != null || this.prevAnimatingPanel != null
-                || this.panelSoloFadeActive || this.navigationLoading.isVisible()
+                || this.panelSoloFadeActive
                 || this.themeTransitionRenderer.isActive()
                 || (this.playQueuePanel != null && this.playQueuePanel.isVisible())) {
             this.transitionContent.clear();
@@ -928,7 +955,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                             && ((HomePanel) this.currentPanel).isTransitionSnapshotReady()
                             && !this.dirty && !isModalOverlayActive() && this.musicLyricsPanel == null
                             && this.prevAnimatingPanel == null && !this.panelSoloFadeActive
-                            && !this.navigationLoading.isVisible() && !this.themeTransitionRenderer.isActive()
+                            && !this.themeTransitionRenderer.isActive()
                             && (this.playQueuePanel == null || !this.playQueuePanel.isVisible())
                             && !Mouse.isButtonDown(0) && dWheel == 0) {
                         long captureStarted = this.transitionMetrics.start();
@@ -954,26 +981,17 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 StencilClipManager.endClip();
                 this.panelTransitionActive = false;
 
-                // 导航等待遮罩：盖在内容页之上，并且裁在内容区里 —— 失败提示可能比内容区还宽，
-                // 不裁会糊到左侧导航栏或控制栏上。
-                if (this.navigationLoading.isVisible()) {
-                    StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                            this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
-                    this.navigationLoading.render(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                            this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), alpha);
-                    StencilClipManager.restoreActiveClip();
-                    StencilClipManager.endClip();
-                }
-
                 // 队列抽屉盖在内容页之上、控制栏之下，并且被裁剪在内容区域内，
                 // 因此它的滑入滑出只会在播放器里发生，不会溢到外框上。
                 if (this.playQueuePanel != null && this.playQueuePanel.isVisible()) {
-                    this.playQueuePanel.setAlpha(alpha);
-                    this.playQueuePanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
+                    // 装配/渲染按 NCMPanel 调（那几个链式 setter 的返回类型是各实现自己的 SELF）。
+                    NCMPanel queueSurface = (NCMPanel) this.playQueuePanel;
+                    queueSurface.setAlpha(alpha);
+                    queueSurface.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                             this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
                     StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                             this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
-                    this.playQueuePanel.renderWidget(mouseX, mouseY, queueDWheel);
+                    queueSurface.renderWidget(mouseX, mouseY, queueDWheel);
                     StencilClipManager.restoreActiveClip();
                     StencilClipManager.endClip();
                 }
@@ -1436,16 +1454,16 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     int currentActionPointer = 0;
     List<Runnable> actions = new ArrayList<>();
 
-    /** 导航等待遮罩。见 {@link #navigateAsync}。 */
-    private final NavigationLoadingOverlay navigationLoading = new NavigationLoadingOverlay();
+    /**
+     * 搜索联想那类「新请求作废旧请求」的闸门。<b>不是</b>换页加载用的 —— 换页加载见
+     * {@link DeferredPanel}，它自己校验宿主代际。这里只服务 {@link #beginContentRequest}。
+     */
     private final NavigationRequestGate navigationRequests = new NavigationRequestGate();
-    private String pendingNavigationLabel = "";
     /** 侧栏点击到异步结果落地之间暂存的语义键；由目标面板接管后进入历史。 */
     private String pendingPanelNavigationKey;
 
     /** 新搜索使旧请求失效；仅重建控件树不算离开当前内容页。 */
     public long beginContentRequest() {
-        this.navigationLoading.clear();
         return this.navigationRequests.begin();
     }
 
@@ -1506,49 +1524,45 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     /**
-     * 先在当前页面之上转一枚加载转子，在工作线程取数据，最后<b>一次</b>切到目标页面。
+     * 点了侧栏入口<b>立刻切页</b>，目标页先亮出页头和加载态，数据回来再原地换成真正的页面。
      *
-     * <p>导航栏里「排行榜」「最近播放」这类入口的目标页面取决于网络结果（有内容才有页面可去），
-     * 原来的做法是先切到一个空的中转面板显示"正在获取…"、数据回来再切一次 —— 用户看到两次页面
-     * 淡入，历史栈里还多了一条回不去的记录。改成这样以后只有一次切换、一条历史。</p>
+     * <p>SPlayer 的做法是点了就 {@code router.push}：路由当场跳转，旧页先退、新页再进，
+     * 目标页自己在「加载中 / 空状态 / 错误态」之间切。这里照同样的次序 —— 用户点完看到的
+     * 就是那一页的页头，而不是盖在旧页上的一枚转子。</p>
      *
-     * @param label  给用户看的目标名，例如「排行榜」；只用于文案
-     * @param loader <b>在工作线程</b>调用，返回要切去的面板；返回 {@code null} 表示没内容可展示，
-     *               此时留在当前页面并给一条会自动消失的提示。它的 {@code onInit} 仍由主线程调用，
-     *               所以 loader 里只该取数据、不要碰 GL
+     * <p>原来是反过来的：盖着旧页转圈，取到数据才一次性切页，没有内容就留在旧页上吐一行
+     * 会自己消失的字。用户的感受是「转圈了，但页面没切过去」，也不知道自己身在何处。</p>
+     *
+     * @param label  这一页的标题，例如「排行榜」；它会显示在页头上
+     * @param loader <b>在工作线程</b>调用，返回要切去的页面；返回 {@code null} 表示没有内容，
+     *               此时这一页显示空状态。抛异常则显示错误态并给出重试。它的 {@code onInit}
+     *               仍由主线程调用，所以 loader 里只该取数据、不要碰 GL
      */
     public void navigateAsync(String label, Supplier<NCMPanel> loader) {
         if (loader == null) return;
-        final String targetName = label == null ? "" : label;
-        // 同一入口去重；点击别的栏目则以新请求为准，不能被慢音源锁住。
-        if (this.navigationLoading.isLoading() && targetName.equals(this.pendingNavigationLabel)) return;
-        final long ticket = this.navigationRequests.begin();
-        this.pendingNavigationLabel = targetName;
-        this.navigationLoading.beginLoading(targetName);
-        MultiThreadingUtil.runAsync(() -> {
-            NCMPanel loaded = null;
-            String failure = null;
-            try {
-                loaded = loader.get();
-            } catch (Throwable throwable) {
-                failure = throwable.getMessage();
-                System.err.println("[Music] 导航加载失败（" + targetName + "）: " + throwable);
-            }
-            final NCMPanel panel = loaded;
-            final String error = failure;
-            MultiThreadingUtil.runOnMainThread(() -> {
-                if (!this.navigationRequests.isCurrent(ticket)) return;
-                if (panel != null) {
-                    this.navigationLoading.clear();
-                    this.setCurrentPanel(panel);
-                    return;
-                }
-                this.pendingPanelNavigationKey = null;
-                this.navigationLoading.showMessage(error == null || error.trim().isEmpty()
-                        ? (targetName.isEmpty() ? "暂无可显示内容" : targetName + "暂无可显示内容")
-                        : "获取失败：" + error.trim());
-            });
-        });
+        this.navigateDeferred(new DeferredPanel(label, loader));
+    }
+
+    /**
+     * 同 {@link #navigateAsync(String, Supplier)}，但空状态的图标与文案由调用方指定
+     * （例如「还没有播放记录」配一枚历史图标，而不是通用的「暂无数据」）。
+     */
+    public void navigateAsync(String label, String emptyIcon, String emptyMessage, Supplier<NCMPanel> loader) {
+        if (loader == null) return;
+        this.navigateDeferred(new DeferredPanel(label, emptyIcon, emptyMessage, loader));
+    }
+
+    /**
+     * 把一张 {@link DeferredPanel} 立刻设为当前页，并把侧栏刚声明的语义键转交给它。
+     *
+     * <p>语义键要在这里转交：{@link #innerSetCurrentPanel} 会把 {@code pendingPanelNavigationKey}
+     * 取走赋给<b>传进来的这一页</b>并清空。如果不先存下来交给加载页，等数据回来换成真页面时
+     * 键已经没了 —— 侧栏高亮就找不到对应的那一行。</p>
+     */
+    private void navigateDeferred(DeferredPanel page) {
+        final String navigationKey = this.pendingPanelNavigationKey;
+        if (navigationKey != null) page.setPendingNavigationKey(navigationKey);
+        this.setCurrentPanel(page);
     }
 
     /** 当前内容页。侧栏用它判断「点的就是当前栏目」，避免把同一页重建一遍、多闪一次转场。 */
@@ -1599,8 +1613,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.transitionContent.clear();
         invalidateTransitionContent();
         this.navigationRequests.invalidate();
-        this.navigationLoading.clear();
-        this.pendingNavigationLabel = "";
 
         // Do not turn the same page into both current and previous during a repeated click.
         if (panel == this.currentPanel) {
@@ -1775,12 +1787,23 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         FoliaModelNotice.markShownThisSession();
     }
 
+    /**
+     * 当前内容页是否正在等数据回来。
+     *
+     * <p>原来这个判据是「导航等待遮罩可见」。加载不再是盖在旧页上的遮罩，而是当前页自己
+     * （{@link DeferredPanel}）在显示加载态 —— 但「用户正盯着一个加载中的页面」这件事没变，
+     * 这时候不该再弹赞助卡片、也不该把半成品画面存成换页快照。</p>
+     */
+    private boolean isContentPageLoading() {
+        return this.currentPanel instanceof DeferredPanel && ((DeferredPanel) this.currentPanel).isLoading();
+    }
+
     private void maybeShowSponsorNotice() {
         if (this.sponsorDeferredForHost || this.sponsorNoticeOverlay != null) return;
         if (!isContentLayoutReady() || this.dirty || this.closing) return;
         if (this.musicLyricsPanel != null || isModalOverlayActive()) return;
         if (this.prevAnimatingPanel != null || this.panelSoloFadeActive
-                || this.navigationLoading.isVisible() || this.themeTransitionRenderer.isActive()) return;
+                || this.isContentPageLoading() || this.themeTransitionRenderer.isActive()) return;
         if (this.playQueuePanel != null && this.playQueuePanel.isVisible()) return;
         // 不把用户按到一半的点击交给刚出现的弹窗。
         if (this.pendingClickActive || Mouse.isButtonDown(0)) return;

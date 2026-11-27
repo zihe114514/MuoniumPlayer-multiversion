@@ -35,11 +35,15 @@ class PanelTransitionStaticTest {
      * <p>锚点认的是「转场时钟条件」那一行，它现在同时管两种专场：普通换页（有旧页）与
      * 音源切换（只画新页）。旧锚点 {@code if (this.prevAnimatingPanel != null) {} 会先撞上
      * 同一段里更早出现的「有旧页才画旧页」分支，截出来的区间是错的。</p>
+     *
+     * <p>收尾锚点认转场段之后紧跟的下一块渲染。2026-11-27 之前是「导航等待遮罩」；
+     * 加载不再是盖在旧页上的遮罩、那一段连同注释一起拿掉了，于是换成紧接其后的
+     * 「队列抽屉」—— 区间边界和原来一致。</p>
      */
     private static String transitionRegion(String screen) {
         int start = screen.indexOf("if (this.prevAnimatingPanel != null || this.panelSoloFadeActive) {");
         assertTrue(start >= 0, "找不到换页转场的时钟段");
-        int end = screen.indexOf("// 导航等待遮罩", start);
+        int end = screen.indexOf("// 队列抽屉盖在内容页之上", start);
         assertTrue(end > start, "换页转场段后面找不到收尾锚点，八成是渲染被挪走了");
         return screen.substring(start, end);
     }

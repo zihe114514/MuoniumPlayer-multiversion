@@ -1,8 +1,14 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.interfaces.SharedConstants;
+import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.screens.ncm.panels.PanelLoadingWidget;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.types.RRect;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -17,11 +23,25 @@ import java.util.function.Supplier;
  *   <li>{@link Variant#PRIMARY}：实心主色，文字 onPrimary（「立即播放」）。</li>
  * </ul>
  *
+ * <p>交互细节与 {@code SButton} 对齐：按下时整枚按钮轻微缩小（{@code active:scale-*}），
+ * 可选的 {@code v-ripple} 涟漪从按压点铺开；{@link #iconSwap} 是 {@code SIconSwap}
+ * （0.3s 透明度 + 缩放交叉交换两枚图标）；{@link #loading} 是 {@code SLoading}
+ * （禁用点击，图标换成旋转的圆弧）。时长都按「界面切换动画速度」倍率折算，与面板转场同一档。</p>
+ *
  * <p>宽高由调用方每帧给出；圆形按钮传相同宽高即可。整枚按钮在 Skija 画布上直接绘制。</p>
  */
-public class SPlayerButton extends AbstractWidget<SPlayerButton> {
+public class SPlayerButton extends AbstractWidget<SPlayerButton> implements SharedRenderingConstants {
 
     public enum Variant { GHOST, TERTIARY, SECONDARY, PRIMARY }
+
+    /** {@code SIconSwap} 的基准时长（0.3s）。 */
+    private static final double ICON_SWAP_MS = 300.0;
+    /** 隐藏的那一枚图标缩到多大（{@code .s-icon-swap-hidden}）。 */
+    private static final double ICON_SWAP_HIDDEN_SCALE = .25;
+    /** {@code v-ripple}：铺开 0.8s、抬起后淡出 0.6s，都是 {@code cubic-bezier(0.2, 0, 0, 1)}。 */
+    private static final double RIPPLE_GROW_MS = 800.0;
+    private static final double RIPPLE_FADE_MS = 600.0;
+    private static final double RIPPLE_OPACITY = .2;
 
     private final Supplier<String> icon;
     private final Supplier<String> label;
@@ -33,8 +53,24 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> {
     private BooleanSupplier disabled = () -> false;
     private BooleanSupplier badge = () -> false;
     private Supplier<Boolean> solidIcon = () -> false;
+    /** {@code SIconSwap} 的 on 槽；为 null 时按钮只有一枚图标。 */
+    private Supplier<String> iconOn;
+    private BooleanSupplier iconSwapActive = () -> false;
+    private BooleanSupplier loading = () -> false;
     private float hover;
     private float press;
+    /** 图标交换进度：0 = 完全 off，1 = 完全 on。 */
+    private double swap;
+    private double swapFrom;
+    private long swapStartedAt;
+    private boolean swapSettled = true;
+    private float pressScale = 1f;
+    private boolean rippleVisible;
+    private boolean rippleFading;
+    private double rippleX;
+    private double rippleY;
+    private long rippleStartedAt;
+    private long rippleFadedAt;
 
     public SPlayerButton(Supplier<String> icon, Supplier<String> label, Variant variant) {
         this.icon = icon == null ? () -> null : icon;
@@ -95,6 +131,31 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> {
         return this;
     }
 
+    /**
+     * {@code SIconSwap}：{@code active} 为真时显示 {@code on}，否则显示构造时传入的那一枚。
+     * 两枚图标按 {@code cubic-bezier(0.2, 0, 0, 1)} 交叉淡入淡出，隐藏的那一枚缩到 0.25。
+     */
+    public SPlayerButton iconSwap(String on, BooleanSupplier active) {
+        return this.iconSwap(() -> on, active);
+    }
+
+    public SPlayerButton iconSwap(Supplier<String> on, BooleanSupplier active) {
+        this.iconOn = on;
+        this.iconSwapActive = active == null ? () -> false : active;
+        return this;
+    }
+
+    /** {@code loading}：禁用点击，图标换成旋转的 {@code SLoading} 圆弧。 */
+    public SPlayerButton loading(BooleanSupplier loading) {
+        this.loading = loading == null ? () -> false : loading;
+        return this;
+    }
+
+    /** 图标交换的当前进度：0 为 off、1 为 on。给探针测试读，不参与布局。 */
+    public double swapProgressForTest() {
+        return this.swap;
+    }
+
     public SPlayerButton variant(Variant variant) {
         this.variant = variant;
         return this;
@@ -112,18 +173,45 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        long frameNow = System.nanoTime();
+        boolean isLoading = this.loading.getAsBoolean();
         boolean off = this.disabled.getAsBoolean();
-        this.setClickable(!off);
-        this.hover = SPlayerStyle.approach(this.hover, this.isHovering() && !off ? 1f : 0f);
-        this.press = SPlayerStyle.approach(this.press,
-                this.isHovering() && !off && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0) ? 1f : 0f);
-        float alpha = this.getAlpha() * (off ? .4f : 1f);
+        boolean disabledNow = off || isLoading;
+        this.setClickable(!disabledNow);
+        boolean hovered = this.isHovering();
+        boolean pressed = hovered && !disabledNow
+                && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0);
+        this.hover = SPlayerStyle.approach(this.hover, hovered && !disabledNow ? 1f : 0f);
+        this.press = SPlayerStyle.approach(this.press, pressed ? 1f : 0f);
+        this.pressScale = SPlayerStyle.approach(this.pressScale, pressed ? .92f : 1f);
+        this.advanceIconSwap(frameNow);
+        this.advanceRipple(pressed, mouseX, mouseY, frameNow);
+        float alpha = this.getAlpha() * (disabledNow ? .4f : 1f);
         double x = this.getX();
         double y = this.getY();
         double width = this.getWidth();
         double height = this.getHeight();
         double radius = height * .5;
+        double centerX = x + width * .5;
+        double centerY = y + height * .5;
 
+        // {@code active:scale-*}：底、图标、涟漪一起绕中心缩小，整枚按钮才像被按下去。
+        boolean scaled = Math.abs(this.pressScale - 1f) > .001f;
+        if (scaled) {
+            api.getGLStateManager().pushMatrix();
+            api.getGLStateManager().translate(centerX, centerY, 0);
+            api.getGLStateManager().scale(this.pressScale, this.pressScale, 1);
+            api.getGLStateManager().translate(-centerX, -centerY, 0);
+        }
+        try {
+            this.paint(frameNow, centerX, centerY, x, y, width, height, radius, alpha, isLoading);
+        } finally {
+            if (scaled) api.getGLStateManager().popMatrix();
+        }
+    }
+
+    private void paint(long frameNow, double centerX, double centerY, double x, double y, double width,
+                       double height, double radius, float alpha, boolean isLoading) {
         int onSurface = SPlayerStyle.onSurface();
         int primary = SPlayerStyle.primary();
         int ink = this.primaryTint ? primary : onSurface;
@@ -159,19 +247,27 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> {
                 break;
         }
 
-        String glyph = this.icon.get();
         String text = this.label.get();
         int inkColor = SPlayerStyle.a(ink, 1.0, alpha);
         boolean solid = Boolean.TRUE.equals(this.solidIcon.get());
         if (text == null || text.isEmpty()) {
-            if (glyph != null) {
-                SPlayerIcons.draw(glyph, x + width * .5, y + height * .5, this.iconSize, inkColor, solid);
+            if (isLoading) {
+                this.drawLoading(centerX, centerY, inkColor);
+            } else if (this.iconOn != null) {
+                this.drawIconSwap(centerX, centerY, inkColor, solid);
+            } else {
+                String glyph = this.icon.get();
+                if (glyph != null) {
+                    SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize, inkColor, solid);
+                }
             }
         } else {
+            String glyph = this.icon.get();
             double content = this.font.getStringWidthD(text) + (glyph != null ? this.iconSize + SPlayerStyle.px(6) : 0);
             double cursor = x + Math.max(SPlayerStyle.px(10), (width - content) * .5);
             if (glyph != null) {
-                SPlayerIcons.draw(glyph, cursor + this.iconSize * .5, y + height * .5, this.iconSize, inkColor, solid);
+                SPlayerIcons.drawWithFallback(glyph, cursor + this.iconSize * .5, y + height * .5,
+                        this.iconSize, inkColor, solid);
                 cursor += this.iconSize + SPlayerStyle.px(6);
             }
             SPlayerStyle.text(this.font, text, cursor, y + height * .5, x + width - cursor, inkColor);
@@ -183,5 +279,119 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> {
                     SPlayerStyle.a(SPlayerStyle.panel(), 1.0, alpha));
             SPlayerStyle.circle(x + width - dot * .9, y + dot * .9, dot * .5, SPlayerStyle.a(0xE05B66, 1.0, alpha));
         }
+
+        // 涟漪压在图标之上（指令把它 append 到按钮末尾），并裁在按钮自己的圆角里（overflow: hidden）。
+        if (this.rippleVisible) {
+            Canvas canvas = SkijaGfx.canvas();
+            if (canvas != null) {
+                double grow = TransitionCurveCache.MOTION.at(this.animAge(frameNow, this.rippleStartedAt, RIPPLE_GROW_MS));
+                double fade = this.rippleFading
+                        ? 1.0 - TransitionCurveCache.MOTION.at(this.animAge(frameNow, this.rippleFadedAt, RIPPLE_FADE_MS)) : 1.0;
+                int rippleColor = SPlayerStyle.a(ink, RIPPLE_OPACITY * fade, alpha);
+                if ((rippleColor >>> 24) != 0) {
+                    // 半径取「中心到最远角」：铺满时刚好盖住整枚按钮。
+                    double full = Math.hypot(width * .5, height * .5);
+                    RRect clip = RRect.makeXYWH((float) x, (float) y, (float) width, (float) height, (float) radius);
+                    canvas.save();
+                    canvas.clipRRect(clip, true);
+                    SPlayerStyle.circle(this.rippleX, this.rippleY, full * grow, rippleColor);
+                    canvas.restore();
+                }
+                if (this.rippleFading && this.animAge(frameNow, this.rippleFadedAt, RIPPLE_FADE_MS) >= 1.0) {
+                    this.rippleVisible = false;
+                }
+            }
+        }
+    }
+
+    /** 按下沿起一朵新的涟漪（圆心是指针按下的位置）；抬起沿开始淡出。 */
+    private void advanceRipple(boolean pressed, double mouseX, double mouseY, long now) {
+        if (pressed) {
+            if (!this.rippleVisible) {
+                this.rippleVisible = true;
+                this.rippleFading = false;
+                this.rippleStartedAt = now;
+                this.rippleX = mouseX;
+                this.rippleY = mouseY;
+            }
+            return;
+        }
+        if (this.rippleVisible && !this.rippleFading) {
+            this.rippleFading = true;
+            this.rippleFadedAt = now;
+        }
+    }
+
+    /** 两枚图标交换：按墙钟推进，半路反向从当前进度接着走而不是从头来。 */
+    private void advanceIconSwap(long now) {
+        boolean active = this.iconOn != null && this.iconSwapActive.getAsBoolean();
+        double target = active ? 1.0 : 0.0;
+        if (this.swapSettled && this.swap != target) {
+            this.swapSettled = false;
+            this.swapFrom = this.swap;
+            this.swapStartedAt = now;
+        }
+        if (this.swapSettled) return;
+        double age = this.animAge(now, this.swapStartedAt, ICON_SWAP_MS);
+        this.swap = this.swapFrom + (target - this.swapFrom) * TransitionCurveCache.MOTION.at(age);
+        if (age >= 1.0) {
+            this.swap = target;
+            this.swapSettled = true;
+        }
+    }
+
+    private void drawIconSwap(double centerX, double centerY, int argb, boolean solid) {
+        if (this.swap <= .001) {
+            String glyph = this.icon.get();
+            if (glyph != null) SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize, argb, solid);
+            return;
+        }
+        if (this.swap >= .999) {
+            String on = this.iconOn.get();
+            if (on != null) SPlayerIcons.drawWithFallback(on, centerX, centerY, this.iconSize, argb, solid);
+            return;
+        }
+        double[] frame = iconSwapFrame(this.swap);
+        String off = this.icon.get();
+        String on = this.iconOn.get();
+        if (off != null && frame[0] > .004) {
+            SPlayerIcons.drawWithFallback(off, centerX, centerY, this.iconSize * frame[1],
+                    SPlayerStyle.a(argb, frame[0]), solid);
+        }
+        if (on != null && frame[2] > .004) {
+            SPlayerIcons.drawWithFallback(on, centerX, centerY, this.iconSize * frame[3],
+                    SPlayerStyle.a(argb, frame[2]), solid);
+        }
+    }
+
+    /**
+     * {@code SIconSwap} 在进度 {@code swap}（0 = off、1 = on）时的四元组：
+     * {@code [off 透明度, off 缩放, on 透明度, on 缩放]}。绘制与测试共用这一份计算。
+     */
+    static double[] iconSwapFrame(double swap) {
+        double t = Math.max(0.0, Math.min(1.0, swap));
+        return new double[]{
+                1.0 - t,
+                1.0 + (ICON_SWAP_HIDDEN_SCALE - 1.0) * t,
+                t,
+                ICON_SWAP_HIDDEN_SCALE + (1.0 - ICON_SWAP_HIDDEN_SCALE) * t,
+        };
+    }
+
+    /**
+     * {@code SLoading}：转子的画法只有一份，在 {@link PanelLoadingWidget#paintRotorArgb}。
+     * 转角直接由 {@code nanoTime} 算出（1s 一圈、线性），无状态；这里用带透明度的入口，
+     * 是因为墨色本来就在跟着悬停/禁用变化。
+     */
+    private void drawLoading(double centerX, double centerY, int argb) {
+        double degrees = (System.nanoTime() % 1_000_000_000L) / 1_000_000.0 * .36;
+        PanelLoadingWidget.paintRotorArgb(centerX, centerY, this.iconSize, (float) degrees, argb);
+    }
+
+    /** 一段动画走了多久（0..1），时长按「界面切换动画速度」倍率折算。 */
+    private double animAge(long now, long startedAt, double baseMillis) {
+        if (startedAt == 0L) return 1.0;
+        double duration = Math.max(1.0, baseMillis / SheetClock.speed());
+        return Math.max(0.0, Math.min(1.0, (now - startedAt) / 1_000_000.0 / duration));
     }
 }

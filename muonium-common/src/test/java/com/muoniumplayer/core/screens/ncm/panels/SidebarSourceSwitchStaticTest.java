@@ -21,6 +21,8 @@ class SidebarSourceSwitchStaticTest {
             "com", "muoniumplayer", "core", "rendering", "MusicCapsuleCard.java"));
     private static final Path ONBOARDING = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "onboarding", "OnboardingUi.java"));
+    private static final Path DEFERRED = ProjectPaths.sourceFile(Paths.get(
+            "com", "muoniumplayer", "core", "screens", "ncm", "panels", "DeferredPanel.java"));
 
     @Test
     void rebuildingSidebarReusesSearchWidgetAndKeepsSourceContext() throws Exception {
@@ -48,7 +50,12 @@ class SidebarSourceSwitchStaticTest {
                 "换源没有经过 NCMScreen 的专场入口");
         assertTrue(screen.contains("this.navigationRequests.invalidate()"));
         assertTrue(nav.contains("screen.isContentRequestCurrent(ticket)"));
-        assertTrue(screen.contains("if (!this.navigationRequests.isCurrent(ticket)) return"));
+        // 换页加载不再由 NCMScreen 自己收结果（那是盖着旧页转圈的旧 navigateAsync），而是交给
+        // DeferredPanel.deliver：它同样先判「这是不是最新那一次」再动界面。2026-11-27 改成
+        // 「先切页后加载」后，过期判定搬到了那里。
+        String deferred = read(DEFERRED);
+        assertTrue(deferred.contains("if (ticket != this.attempt || this.released) return;"),
+                "换页加载的过期结果没有先作废就去动界面");
         assertTrue(nav.contains("NeteaseMusicService.getCurrentPlatform() != searchPlatform"));
         assertTrue(screen.contains("new NavigateBar(this.playlistsPanel)"));
     }
