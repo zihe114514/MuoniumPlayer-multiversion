@@ -44,6 +44,8 @@ public final class SPlayerIcons {
     public static final String CHECK = "check";
     public static final String CHEVRON_DOWN = "chevron-down";
     public static final String CHEVRON_UP = "chevron-up";
+    /** 列表右下角「回到顶部」（SPlayer SongList 的浮动按钮）。 */
+    public static final String ARROW_UP = "arrow-up";
     public static final String CHEVRON_LEFT = "chevron-left";
     public static final String CHEVRON_RIGHT = "chevron-right";
     public static final String SEARCH = "search";
@@ -70,6 +72,8 @@ public final class SPlayerIcons {
     public static final String CALENDAR_DAYS = "calendar-days";
     public static final String HOURGLASS = "hourglass";
     public static final String GLOBE = "globe";
+    /** 歌单页头「在线音源」那枚（SPlayer 用的是 globe-2，纹样与 globe 不同）。 */
+    public static final String GLOBE_2 = "globe-2";
     public static final String HARD_DRIVE = "hard-drive";
     public static final String TRASH = "trash-2";
     /** 队列表头的「定位」：lucide {@code locate-fixed}，几何在 {@link FoliaLucideIcons} 那张表里。 */

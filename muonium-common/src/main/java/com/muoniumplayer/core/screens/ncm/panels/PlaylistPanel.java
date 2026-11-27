@@ -13,13 +13,12 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.FontelloIcons;
-import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -30,31 +29,45 @@ import com.muoniumplayer.core.screens.ncm.CoverflowOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
-import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.Location;
+import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
+ * 歌单详情页。SPlayer 的 {@code Collection.vue}：页头（封面、标题、简介、操作栏 —— 往下滚会收起）
+ * 固定在滚动区外面，下面是曲目列表。曲目行自己是本仓既定的一套样式，不随页头变。
  */
 public class PlaylistPanel extends NCMPanel {
 
     public PlayList playList;
-    private final boolean showBackButton;
+    /** 简洁页头（播放历史那一类「一列歌」的页面）的标题；{@code null} 表示带封面的歌单页头。 */
+    private final String plainTitle;
 
     public PlaylistPanel(PlayList playlist) {
-        this(playlist, true);
+        this(playlist, (String) null);
     }
 
-    /** 供最近播放列表使用，其父级发现页面已负责导航。 */
+    /**
+     * 兼容既有调用方。页面上原来右上角那枚「返回」已经随页头重做一起去掉：顶栏那枚后退键做的是
+     * 同一件事，封面接力（{@link #handCoverBack}）走的也是它，所以这个开关不再影响画面。
+     */
     public PlaylistPanel(PlayList playlist, boolean showBackButton) {
+        this(playlist, (String) null);
+    }
+
+    /**
+     * 供最近播放、每日推荐这类纯歌曲列表页使用：页头是 SPlayer {@code History.vue} 的两行简洁样式
+     * （标题 + 歌曲数 / 操作栏），没有封面，也不随滚动折叠。
+     */
+    public PlaylistPanel(PlayList playlist, String plainTitle) {
         this.playList = playlist;
-        this.showBackButton = showBackButton;
+        this.plainTitle = plainTitle;
     }
 
     /**
@@ -66,46 +79,27 @@ public class PlaylistPanel extends NCMPanel {
      */
     private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
 
-    /** 头部按钮（SPlayer SButton 默认档：{@code h-9 px-4 rounded-full}）。宽度统一，链式折行按它算。 */
-    private static final double HEADER_BUTTON_W = SPlayerStyle.px(104);
-    private static final double HEADER_BUTTON_H = SPlayerStyle.px(36);
     private static final double TRACK_LIST_SIDE_INSET = 8.0;
     private static final double TRACK_ROW_COVER_LEFT_INSET = 20.0;
 
+    /** 页头操作栏按钮上的图标档（SPlayer {@code SButton} medium：{@code size-4.5}）。 */
+    private static final double HEADER_BUTTON_ICON = SPlayerStyle.px(18);
+
     /** 左上角那张大封面。返回时要问它现在在屏幕上的哪儿，好把接力交回主页卡片。 */
     private RoundedImageWidget heroCover;
-    /** 「定位到正在播放」按钮；图标在面板 onRender 尾部手画（见 onRender 尾注）。 */
-    private RoundedButtonWidget btnLocate;
+    /** 页头「…」的下拉菜单。它是本面板的<b>最后一个</b>子控件：打开时画在一切之上、也最先吃到点击。 */
+    private DropdownMenu menu;
+    private boolean listTailSpacerAdded;
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        // 空状态是行建完之后才挂上来的，会排到菜单后面；每帧把菜单放回最后，它才永远盖在最上层。
+        if (this.menu != null) this.menu.toFront(this);
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.musicsPanel != null && this.musicsPanel.isScrollActive());
         this.buildPendingMusicWidgets();
         this.autoScrollToPlayingIfNeeded();
         super.onRender(mouseX, mouseY);
-        drawLocateIcon();
-    }
-
-    /**
-     * 「定位到正在播放」的 lucide 字形。必须在 {@code super.onRender} <b>之后</b>画：
-     * 那时按钮矩形已由它自己的回调写定、Skija 帧必然活跃，坐标取 {@code getX/getY}
-     * （屏幕坐标，递归父链）才是真位置。曾经放在 beforeRender 回调里用
-     * {@code getRelativeX}（相对面板偏移）当屏幕坐标用，字形被甩出面板原点一份——
-     * 就是「图标与按钮底板错位」的那张截图。
-     */
-    private void drawLocateIcon() {
-        RoundedButtonWidget button = this.btnLocate;
-        if (button == null || button.isHidden()) return;
-        float alpha = button.getWidgetAlpha();
-        if (alpha <= .02f) return;
-        int ink = button.isHovering()
-                ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
-                : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        FoliaLucideIcons.draw(FoliaLucideIcons.LOCATE,
-                button.getX() + button.getWidth() * .5,
-                button.getY() + button.getHeight() * .5,
-                14.0, RenderSystem.reAlpha(ink, alpha));
     }
 
     /**
@@ -122,8 +116,6 @@ public class PlaylistPanel extends NCMPanel {
                 this.heroCover.getWidth(), this.heroCover.getRadius(), null);
     }
 
-    private TextFieldWidget tfSearch;
-    private double tfOpenAnimation = 20;
     private volatile boolean musicsLoading = true;
 
     /** 歌曲行分帧构建：先发布首屏，余下行在后续渲染帧里补齐，避免大歌单回调卡住主线程。 */
@@ -161,532 +153,22 @@ public class PlaylistPanel extends NCMPanel {
         this.pendingMusicIndex = 0;
         this.musicFilterText = "";
         this.emptyMusicMessageAdded = false;
-        // onInit 会在账户元数据异步到达时重建整页：字段指着的旧按钮已随 getChildren().clear()
-        // 脱树，不置空的话搜索模式页（不建按钮）会把字形画到脱离树的旧按钮坐标上。
-        this.btnLocate = null;
+        this.listTailSpacerAdded = false;
 
-        // 搜索结果页不放返回按钮：搜索是从左侧导航栏的搜索框直接进入的，右上角这枚返回键在那里
-        // 没有对应的"上一页"，只会把内容区右上角挤掉一块。歌单详情、发现页曲目列表照旧保留。
-        boolean backButtonAllowed = showBackButton && !playList.isSearchResultList();
-        RoundedButtonWidget btnBack = new RoundedButtonWidget(FontelloIcons.BACK, FontManager.fontello18);
-        // 贴在面板上，背后就是这一帧采进来的画面：给它一整块小玻璃（糊背景 + 薄折射 + 边光）。
-        this.addChild(btnBack);
-        btnBack.setShouldOverrideMouseCursor(true);
-        btnBack.setBeforeRenderCallback(() -> {
-            btnBack.setHidden(!backButtonAllowed);
-            btnBack.setBounds(HEADER_BUTTON_H + 2, HEADER_BUTTON_H + 2);
-            btnBack.setPosition(Math.max(8, getWidth() - btnBack.getWidth() - SPlayerStyle.px(20)), SPlayerStyle.px(12));
-            btnBack.setRadius((HEADER_BUTTON_H + 2) * .5);
-            btnBack.setColor(SPlayerStyle.onSurface());
-            btnBack.setFillAlpha(btnBack.isHovering() ? .10f : .05f);
-            btnBack.setTextColor(SPlayerStyle.onSurface());
-        });
-        btnBack.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-            if (mouseButton != 0) return false;
-            NCMScreen.getInstance().navigateBack();
-            return true;
-        });
-
-        // 头部让位槽：非搜索模式由封面回调每帧写入（宽档 176 / 窄档 144），
-        // 搜索模式建页时定格 18。列表容器按它让位。
-        final double[] headerHeight = new double[1];
-        headerHeight[0] = 176.0;
-
-        // 头部按钮排的窄窗折行槽：[0] 下一颗按钮的 x 锚点、[1] 下一颗按钮的 y。
-        // 由链上前一颗按钮的回调写入、下一颗读（渲染顺序 = addChild 顺序）。
-        final double[] headerButtonNextX = new double[1];
-        final double[] headerButtonWrapY = new double[1];
-        // 手机比例的窄内容区才启用紧凑头：电脑等宽窗口保持原来的大气头不动。
-        // 本面板的尺寸就是内容区矩形（NCMScreen 每帧把 currentPanelBg 的矩形设给它），
-        // 所以渲染回调里的 getWidth() 就是内容区宽。<b>必须在回调里读</b>：构建那一刻
-        // 面板还没被设过边界，getWidth() 恒 0，按它判档会让所有设备都掉进窄档
-        // （2026-10 真机翻过这个车：1920 宽的电脑屏幕上头部被压成 96）。
-        // 阈值 400：按钮链四颗 57×4 + 3×8 + 起点 164 = 424，内容区 < 400 时必然折行，
-        // 与其让按钮跳到第二行占掉列表，不如整头一起收。
-
-        if (!playList.isSearchResultList()) {
-            RoundedImageWidget cover = new RoundedImageWidget(this.playList.getCoverLocation(), 0, 0, 0, 0);
-
-            cover.setPosition(SPlayerStyle.px(20), SPlayerStyle.px(16));
-            cover.setBounds(SPlayerStyle.px(160), SPlayerStyle.px(160));
-            cover.fadeIn();
-            cover.setLinearFilter(true);
-
-            this.addChild(cover);
-            this.heroCover = cover;
-            this.loadCover();
-
-            cover.setBeforeRenderCallback(() -> {
-                if (PlaylistCoverHero.consumeHandoff(this)) {
-                    cover.setAlpha(1.0f);
-                }
-                cover.setRadius(SPlayerStyle.RADIUS_XL);
-                // 窄内容区收成 size-20（SPlayer 详情页滚动后折叠的那一档）：判据每帧现读，跨过阈值当场切档。
-                double coverSize = getWidth() < 400.0 ? SPlayerStyle.px(80) : SPlayerStyle.px(160);
-                cover.setBounds(coverSize, coverSize);
-                headerHeight[0] = cover.getRelativeY() + cover.getHeight() + SPlayerStyle.px(16);
-                // 每帧回报落点：接力封面要朝这里飞，而这一帧封面本身让位（纹理供给换成 null，
-                // 控件照常跑回调），所以屏幕上任何时刻只有一张封面。
-                PlaylistCoverHero.setTarget(this, this.playList, cover.getX(), cover.getY(),
-                        cover.getWidth(), cover.getRadius(), null);
-            });
-            cover.setLocImg(() -> PlaylistCoverHero.coversYield(this) ? null : this.playList.getCoverLocation());
-
-//        LabelWidget lblPlaylistName = new LabelWidget(playList.name, FontManager.pf);
-            RoundedButtonWidget btnPlay = new RoundedButtonWidget("播放全部", FontManager.pf16bold);
-            // 贴在面板上，背后就是这一帧采进来的画面：给它一整块小玻璃（糊背景 + 薄折射 + 边光）。
-            this.addChild(btnPlay);
-
-            btnPlay.setBeforeRenderCallback(() -> {
-                btnPlay.setBounds(HEADER_BUTTON_W, HEADER_BUTTON_H);
-                btnPlay.setPosition(cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20), cover.getRelativeY() + cover.getHeight() - btnPlay.getHeight());
-                btnPlay.setRadius(HEADER_BUTTON_H * .5);
-                btnPlay.setColor(SPlayerStyle.primary());
-                btnPlay.setFillAlpha(.16f + (btnPlay.isHovering() ? .06f : 0f));
-                btnPlay.setTextColor(SPlayerStyle.primary());
-                // 窄内容区保护：按钮排 57 宽 + 8 间隙逐颗链下去，内容区不够时后续按钮
-                // 折到封面下方第二行（y 写进共享槽，渲染顺序按 addChild 先后，前一颗
-                // 写完下一颗才读）。行会占掉列表 17px —— 折行只在真的放不下时发生。
-                headerButtonWrapY[0] = btnPlay.getRelativeX() + btnPlay.getWidth() + 8 + HEADER_BUTTON_W > getWidth() - 12
-                        ? cover.getRelativeY() + cover.getHeight() + SPlayerStyle.px(8)
-                        : cover.getRelativeY() + cover.getHeight() - HEADER_BUTTON_H;
-                headerButtonNextX[0] = btnPlay.getRelativeX() + btnPlay.getWidth() + 8;
-            });
-
-            btnPlay.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-
-                if (mouseButton == 0) {
-                    playList.loadMusicsWithCallback(musics -> {
-                        CloudMusic.currentPlaylistContext = playList.isSearchMode() ? null : playList;
-                        CloudMusic.play(musics, 0);
-                    });
-                }
-
-                return true;
-            });
-
-
-            // 「排进房间」= 把这一整张单子挂到一起听的队列后面。它只在<b>真的在一间房间里、
-            // 而且这台服务端认识这个功能</b>时才出现（频道里不出现：全服共用的房间不该被一个人
-            // 倒进一百首）。
-            //
-            // 按钮文字用「排进」而不是「播放」是有意的：它不会动正在播的那首歌，也不会插到别人
-            // 前面 —— 说「播放」会让人以为按下去立刻换歌，而实际要到队列排空才听得见。
-            //
-            // 显隐走 alpha 而不是 setHidden：renderWidget 对隐藏的控件整帧跳过，挂在它身上的
-            // beforeRenderCallback 也就不再执行 —— 一旦在建页那一瞬还没进房（房间状态晚到、
-            // 重连的空档），setHidden(true) 之后这颗按钮就永远没有机会把自己显示回来，只能靠
-            // 换一张歌单重建面板。alpha 每帧照算，进房后自己淡出来，正在翻的歌单、滚动位置
-            // 一概不动。
-            RoundedButtonWidget btnParty = new RoundedButtonWidget("排进房间", FontManager.pf16bold);
-            // 贴在面板上，背后就是这一帧采进来的画面：给它一整块小玻璃（糊背景 + 薄折射 + 边光）。
-            this.addChild(btnParty);
-            final double[] partyFade = new double[1];
-            btnParty.setBeforeRenderCallback(() -> {
-                boolean show = MpPartyClient.playlistSupported();
-                partyFade[0] = Interpolations.interpolate(partyFade[0], show ? 1.0 : 0.0, .3f);
-                boolean visible = partyFade[0] > .04f;
-                btnParty.setClickable(visible);
-                btnParty.setAlpha((float) partyFade[0]);
-                btnParty.setBounds(HEADER_BUTTON_W, HEADER_BUTTON_H);
-                btnParty.setPosition(headerButtonNextX[0], headerButtonWrapY[0]);
-                btnParty.setRadius(HEADER_BUTTON_H * .5);
-                btnParty.setColor(SPlayerStyle.onSurface());
-                btnParty.setFillAlpha(.12f + (btnParty.isHovering() ? .06f : 0f));
-                btnParty.setTextColor(SPlayerStyle.onSurface());
-                // 无论显隐都续写链：这颗淡出时下一颗的锚点要顶到它原来的位置。
-                // 折行判据只看「下一颗的槽右缘」：越界就把后续按钮整体放到封面下方第二行，
-                // 行高 17 + 上下呼吸 6。
-                double nextX = headerButtonNextX[0] + HEADER_BUTTON_W + 8;
-                headerButtonNextX[0] = nextX;
-                if (nextX + HEADER_BUTTON_W > getWidth() - 12) {
-                    headerButtonWrapY[0] = cover.getRelativeY() + cover.getHeight() + SPlayerStyle.px(8);
-                }
-            });
-
-            btnParty.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                if (mouseButton == 0) {
-                    // 曲目没在手上的单子（导入单、没点开过的账号单）由 requestPlaylist 内部先去加载，
-                    // 加载回来再分帧发；这里不需要照抄「播放歌单」那一段 loadMusicsWithCallback。
-                    MpPartyClient.requestPlaylist(playList);
-                }
-                return true;
-            });
-
-
-            RoundedButtonWidget btnCoverflow = new RoundedButtonWidget("Coverflow", FontManager.pf16bold);
-            // 贴在面板上，背后就是这一帧采进来的画面：给它一整块小玻璃（糊背景 + 薄折射 + 边光）。
-            this.addChild(btnCoverflow);
-
-            btnCoverflow.setBeforeRenderCallback(() -> {
-                btnCoverflow.setBounds(HEADER_BUTTON_W, HEADER_BUTTON_H);
-                // 这一排按钮是<b>链式</b>定位的，「排进房间」收起时 Coverflow 要顶回那个位置，
-                // 否则不在一起听的界面上会留一块谁都不属于的空位。锚点按淡出进度连续过渡
-                // 而不是按布尔跳变：按钮淡出的那几帧里 Coverflow 平滑跟上来，不会瞬移盖住它。
-                // 折行时 btnParty 已经落到第二行，淡出锚点跟着它的实际位置算，过渡仍然连续。
-                double partyAnchor = btnParty.getRelativeX() + btnParty.getWidth();
-                double collapsedAnchor = btnPlay.getRelativeX() + btnPlay.getWidth();
-                double anchor = collapsedAnchor + (partyAnchor - collapsedAnchor) * partyFade[0];
-                btnCoverflow.setPosition(anchor + 8, headerButtonWrapY[0]);
-                btnCoverflow.setRadius(HEADER_BUTTON_H * .5);
-                btnCoverflow.setColor(SPlayerStyle.onSurface());
-                btnCoverflow.setFillAlpha(.12f + (btnCoverflow.isHovering() ? .06f : 0f));
-                btnCoverflow.setTextColor(SPlayerStyle.onSurface());
-                double nextX = anchor + 8 + HEADER_BUTTON_W + 8;
-                headerButtonNextX[0] = nextX;
-                if (nextX + HEADER_BUTTON_W > getWidth() - 12) {
-                    headerButtonWrapY[0] = cover.getRelativeY() + cover.getHeight() + SPlayerStyle.px(8);
-                }
-            });
-
-            btnCoverflow.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-
-                if (mouseButton == 0) {
-                    api.displayScreen(CoverflowOverlay.byPlaylist(playList));
-                }
-
-                return true;
-            });
-
-            RoundedButtonWidget btnSubscribe = new RoundedButtonWidget(
-                    () -> playList.isSubscribed() ? "取消收藏" : "收藏歌单", FontManager.pf16bold);
-                    // 贴在面板上，背后就是这一帧采进来的画面：给它一整块小玻璃（糊背景 + 薄折射 + 边光）。
-            this.addChild(btnSubscribe);
-            btnSubscribe.setBeforeRenderCallback(() -> {
-                boolean canToggleSubscription = canToggleSubscription();
-                btnSubscribe.setHidden(!canToggleSubscription);
-                btnSubscribe.setBounds(HEADER_BUTTON_W, HEADER_BUTTON_H);
-                btnSubscribe.setPosition(headerButtonNextX[0], headerButtonWrapY[0]);
-                btnSubscribe.setRadius(HEADER_BUTTON_H * .5);
-                btnSubscribe.setColor(SPlayerStyle.onSurface());
-                btnSubscribe.setFillAlpha(.12f + (btnSubscribe.isHovering() ? .06f : 0f));
-                btnSubscribe.setTextColor(SPlayerStyle.onSurface());
-                double nextX = headerButtonNextX[0] + HEADER_BUTTON_W + 8;
-                headerButtonNextX[0] = nextX;
-                if (nextX + HEADER_BUTTON_W > getWidth() - 12) {
-                    headerButtonWrapY[0] = cover.getRelativeY() + cover.getHeight() + SPlayerStyle.px(8);
-                }
-            });
-            btnSubscribe.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                if (mouseButton != 0 || !canToggleSubscription()) {
-                    return false;
-                }
-                if (!playList.isSubscribed()) {
-                    playList.setSubscribed(true);
-                    MultiThreadingUtil.runAsync(() -> playList.subscribe(true));
-                    return true;
-                }
-                NCMScreen.getInstance().openConfirmation(
-                        "取消收藏歌单？",
-                        "取消后，该歌单将从“我的账号歌单”中移除。",
-                        "取消收藏",
-                        () -> {
-                            playList.setSubscribed(false);
-                            MultiThreadingUtil.runAsync(() -> playList.subscribe(false));
-                        }
-                );
-                return true;
-            });
-            // 本地单占的是上面「收藏歌单」那一格：那张单子没有任何上游可以收藏，那一格对它没有
-            // 意义，而它确实需要一个改名字的地方（名字是这张单在本机上唯一的标识）。
-            // 汽水自建云歌单同一格给「重命名」：写回 /luna/pc/me/playlist/update，提交走云表单。
-            RoundedButtonWidget btnRename = new RoundedButtonWidget("重命名", FontManager.pf16bold);
-            // 贴在面板上，背后就是这一帧采进来的画面：给它一整块小玻璃（糊背景 + 薄折射 + 边光）。
-            this.addChild(btnRename);
-            btnRename.setBeforeRenderCallback(() -> {
-                boolean renamable = playList != null
-                        && (playList.isLocalPlaylist() || ownQishuiCloudPlaylist()
-                        || ownQQPlaylist() || ownBodianCloudPlaylist());
-                btnRename.setBounds(HEADER_BUTTON_W, HEADER_BUTTON_H);
-                // 与「收藏歌单」同槽互斥（两者都挂在本格），锚点读共享槽而不是上一颗的实际位置：
-                // 收藏格这帧 hidden 时它的坐标仍在续写链，读槽保证本格位置稳定。
-                btnRename.setPosition(headerButtonNextX[0], headerButtonWrapY[0]);
-                btnRename.setRadius(HEADER_BUTTON_H * .5);
-                btnRename.setColor(SPlayerStyle.onSurface());
-                btnRename.setFillAlpha(.12f + (btnRename.isHovering() ? .06f : 0f));
-                btnRename.setTextColor(SPlayerStyle.onSurface());
-                btnRename.setHidden(!renamable);
-            });
-            btnRename.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                if (mouseButton != 0) return false;
-                if (playList != null && ownQishuiCloudPlaylist()) {
-                    NCMScreen.getInstance().openQishuiCloudPlaylistRename(playList);
-                } else {
-                    NCMScreen.getInstance().openPlaylistRename(playList);
-                }
-                return true;
-            });
-
-            // 云端自建歌单才有删除：虚拟单、收藏单与别家歌单不配。
-            RoundedButtonWidget btnDeleteCloud = new RoundedButtonWidget("删除歌单", FontManager.pf16bold);
-            this.addChild(btnDeleteCloud);
-            btnDeleteCloud.setBeforeRenderCallback(() -> {
-                btnDeleteCloud.setBounds(HEADER_BUTTON_W, HEADER_BUTTON_H);
-                btnDeleteCloud.setPosition(headerButtonNextX[0], headerButtonWrapY[0]);
-                btnDeleteCloud.setRadius(HEADER_BUTTON_H * .5);
-                // 危险动作的红色与表单层的 BAD_COLOR(NcmSheet) 同值：全界面的「删除红」就一种。
-                btnDeleteCloud.setColor(0xF1767D);
-                btnDeleteCloud.setFillAlpha(.16f + (btnDeleteCloud.isHovering() ? .06f : 0f));
-                btnDeleteCloud.setTextColor(0xF1767D);
-                btnDeleteCloud.setHidden(!(ownQishuiCloudPlaylist() || ownQQPlaylist() || ownBodianCloudPlaylist()));
-            });
-            btnDeleteCloud.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                if (mouseButton != 0 || !(ownQishuiCloudPlaylist() || ownQQPlaylist() || ownBodianCloudPlaylist())) return false;
-                NCMScreen.getInstance().openConfirmation(
-                        "删除云歌单？",
-                        "「" + playList.getName() + "」将从你的账号中删除，客户端同步消失，不可恢复。",
-                        "删除",
-                        () -> MultiThreadingUtil.runAsync(() -> {
-                            boolean qq = ownQQPlaylist();
-                            boolean bodian = ownBodianCloudPlaylist();
-                            boolean ok = bodian
-                                    ? com.muoniumplayer.core.ncm.music.BodianMusicService.deletePlaylist(
-                                            playList.getPlatformPlaylistId())
-                                    : qq ? NeteaseMusicService.deleteQQPlaylist(playList.getPlatformPlaylistId())
-                                    : QishuiMusicService.deleteCloudPlaylist(playList.getPlatformPlaylistId());
-                            MultiThreadingUtil.runOnMainThread(() -> {
-                                DownloadDynamicIsland.showModelOperationResult(bodian ? "波点音乐歌单"
-                                                : qq ? "QQ 音乐歌单" : "汽水云歌单",
-                                        ok ? "已删除「" + playList.getName() + "」"
-                                                : "删除失败：上游未确认写入",
-                                        ok);
-                                if (ok) {
-                                    NCMScreen.getInstance().markDirty();
-                                    NCMScreen.getInstance().setCurrentPanel(new HomePanel());
-                                }
-                            });
-                        }));
-                return true;
-            });
-
-            RoundedRectWidget searchBar = new RoundedRectWidget();
-            this.addChild(searchBar);
-
-            searchBar
-                    .setShouldOverrideMouseCursor(true)
-                    .setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                        if (mouseButton == 0) {
-                            if (!this.tfSearch.isFocused()) {
-                                this.tfSearch.setFocused(true);
-                                this.tfSearch.getTextField().lmbPressed = true;
-                            }
-                        }
-
-                        return true;
-                    })
-                    .setBeforeRenderCallback(() -> {
-                        tfOpenAnimation = Interpolations.interpolate(tfOpenAnimation, this.tfSearch.isFocused() ? 80 : 20, .3f);
-
-                        this.tfSearch.setHidden(!this.tfSearch.isFocused() && tfOpenAnimation < 21);
-
-                        boolean canToggleSubscription = canToggleSubscription();
-                        double searchAnchorX = btnCoverflow.getRelativeX() + btnCoverflow.getWidth();
-                        // 收藏与重命名共用同一格、互斥出现，所以两边都要参与取最右；隐藏的控件不能读
-                        // 它的位置（它的回调不再跑，那里停的是上一次的值），只能按各自的可见条件判。
-                        if (canToggleSubscription) {
-                            searchAnchorX = btnSubscribe.getRelativeX() + btnSubscribe.getWidth();
-                        } else if (ownQishuiCloudPlaylist() || ownQQPlaylist() || ownBodianCloudPlaylist()) {
-                            // 云端自建单：重命名 + 删除两颗并排，搜索框锚在删除那颗后面。
-                            searchAnchorX = btnDeleteCloud.getRelativeX() + btnDeleteCloud.getWidth();
-                        } else if (playList != null && playList.isLocalPlaylist()) {
-                            searchAnchorX = btnRename.getRelativeX() + btnRename.getWidth();
-                        }
-                        searchBar
-                                .setAlpha(1f)
-                                .setColor(SPlayerStyle.mix(SPlayerStyle.surface(), SPlayerStyle.onSurface(),
-                                        this.tfSearch.isFocused() ? 1.0 : .15))
-                                .setWidth(tfOpenAnimation)
-                                .setHeight(btnCoverflow.getHeight())
-                                .setRadius(btnCoverflow.getHeight() * .5)
-                                .setPosition(searchAnchorX + 8, btnCoverflow.getRelativeY());
-                    });
-
-            RoundedRectWidget searchBarBg = new RoundedRectWidget();
-            searchBar.addChild(searchBarBg);
-            searchBarBg
-                    .setClickable(false)
-                    .setBeforeRenderCallback(() -> {
-                        searchBarBg
-                                .setMargin(SPlayerStyle.px(1))
-                                .setRadius(searchBar.getRadius() - SPlayerStyle.px(1));
-                        searchBarBg.setColor(SPlayerStyle.mix(SPlayerStyle.surface(), SPlayerStyle.onSurface(),
-                                this.tfSearch.isFocused() ? .08 : .03));
-                    });
-
-            LabelWidget lblSearchIcon = new LabelWidget("K", FontManager.music18);
-            searchBar.addChild(lblSearchIcon);
-            lblSearchIcon
-                    .setClickable(false)
-                    .setBeforeRenderCallback(() -> lblSearchIcon
-                            .setColor(SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .5))
-                            .centerVertically()
-                            .setPosition(lblSearchIcon.getRelativeY(), lblSearchIcon.getRelativeY()));
-
-            this.tfSearch = new TextFieldWidget(FontManager.pf14bold);
-            searchBar.addChild(tfSearch);
-
-            this.tfSearch.setOnKeyTypedCallback((character, keyCode) -> {
-                if (this.tfSearch.isFocused()) {
-                    if (keyCode == Keyboard.KEY_ESCAPE)
-                        this.tfSearch.setFocused(false);
-
-
-                    return true;
-                }
-
-                return false;
-            });
-
-            this.setOnKeyTypedCallback((character, keyCode) -> {
-
-                if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_G)) {
-                    this.tfSearch.setFocused(true);
-                    this.tfSearch.getTextField().selectAll();
-                    return true;
-                }
-
-                return false;
-            });
-
-            // 「定位到正在播放」：当前歌属于这张歌单时才出现（搜索结果页没有这个概念，
-            // 走 else 分支整颗不建）。用图标按钮而不是文字按钮：它要贴着搜索框右侧，
-            // 文字版的「定位歌曲」会把整条按钮排挤出窄窗。
-            // 图标不能走 RoundedButtonWidget 的文字标签——那会用 fontello 字体渲染
-            // "locate-fixed" 这个字符串，fontello 里没有这个字形，画出来是空白。
-            // 正确画法（NavigateBar 的 SidebarActionButton 同款）：按钮只当圆角底，
-            // lucide 路径由 FoliaLucideIcons.draw 在回调里按中心点手画。
-            if (!playList.isSearchResultList()) {
-                btnLocate = new RoundedButtonWidget("", FontManager.pf12);
-                this.addChild(btnLocate);
-                final RoundedButtonWidget btnLocateRef = btnLocate;
-                btnLocate.setBeforeRenderCallback(() -> {
-                    // 每帧现判（当前歌可能切走），但只在「有/没有」跨越时才改可见性：
-                    // 用 alpha 渐变而不是 setHidden——hidden 的控件回调整帧不跑，
-                    // 一旦在起播前一帧藏掉就永远没有机会自己回来（与「排进房间」同一教训）。
-                    boolean relevant = playlistContainsCurrentTrack();
-                    float targetAlpha = relevant ? 1.0f : 0.0f;
-                    float alpha = Interpolations.interpolate(btnLocate.getWidgetAlpha(), targetAlpha, .3f);
-                    btnLocate.setAlpha(alpha);
-                    btnLocate.setClickable(alpha > .5f);
-                    btnLocate.setBounds(HEADER_BUTTON_H, HEADER_BUTTON_H);
-                    btnLocate.setPosition(Math.max(8, getWidth() - btnLocate.getWidth() - SPlayerStyle.px(20)),
-                            btnCoverflow.getRelativeY() + (btnCoverflow.getHeight() - HEADER_BUTTON_H) * .5);
-                    btnLocate.setRadius(HEADER_BUTTON_H * .5);
-                    btnLocate.setColor(SPlayerStyle.onSurface());
-                    btnLocate.setFillAlpha(btnLocate.isHovering() ? .18f : .12f);
-                    // 字形不在这里画：beforeRender 阶段只改属性，画留在面板 onRender 尾部。
-                });
-                btnLocate.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                    if (mouseButton != 0 || !playlistContainsCurrentTrack()) return false;
-                    scrollToPlayingTrack();
-                    return true;
-                });
-            }
-
-            tfSearch.setBeforeRenderCallback(() -> {
-                tfSearch.drawUnderline(false);
-                tfSearch.setMargin(2);
-                double xSpacing = lblSearchIcon.getRelativeX() + lblSearchIcon.getWidth() + 4;
-                tfSearch.setBounds(xSpacing, tfSearch.getRelativeY(), tfSearch.getWidth() - xSpacing, tfSearch.getHeight());
-                tfSearch.setColor(this.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                tfSearch.setDisabledTextColor(RenderSystem.reAlpha(this.getColor(NCMScreen.ColorType.PRIMARY_TEXT), .4f));
-            });
-
-            User creator = this.playList.getCreator();
-            boolean hasCreatorAvatar = creator != null
-                    && creator.getAvatarUrl() != null
-                    && !creator.getAvatarUrl().trim().isEmpty();
-            RoundedImageWidget creatorAvatar = hasCreatorAvatar
-                    ? new RoundedImageWidget(creator.getAvatarLocation(), 0, 0, 0, 0)
-                    : null;
-
-            if (creatorAvatar != null) {
-                this.addChild(creatorAvatar);
-                creatorAvatar.fadeIn();
-                creatorAvatar.setLinearFilter(true);
-                this.loadAvatar();
-                creatorAvatar.setBeforeRenderCallback(() -> {
-                    creatorAvatar.setBounds(16, 16);
-                    creatorAvatar.setPosition(cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20),
-                            btnPlay.getRelativeY() - 6 - creatorAvatar.getHeight());
-                    creatorAvatar.setRadius(7.25);
-                });
-            }
-
-            // 没有创建者时退到「这张单来自哪个平台」。本地单不能这么退：它的 platform 字段顶着
-            // NETEASE（那只是它被造出来时所处的世界），照抄就会在本机自建的单子上写「网易云」。
-            String creatorName;
-            if (playList.isLocalPlaylist()) {
-                creatorName = "Mu本地";
-            } else {
-                String creatorText = creator == null ? "" : creator.getName();
-                if ((creatorText == null || creatorText.trim().isEmpty())
-                        && playList.isSearchCollection() && playList.getDescription() != null) {
-                    creatorText = playList.getDescription().trim();
-                }
-                creatorName = creatorText == null || creatorText.trim().isEmpty()
-                        ? playList.getPlatform().getDisplayName() : creatorText;
-            }
-            LabelWidget lblCreator = new LabelWidget(creatorName, SPlayerStyle.textSm(false));
-            this.addChild(lblCreator);
-
-            lblCreator.setBeforeRenderCallback(() -> {
-                if (creatorAvatar != null) {
-                    lblCreator.setPosition(creatorAvatar.getRelativeX() + creatorAvatar.getWidth() + 4,
-                            creatorAvatar.getRelativeY() + creatorAvatar.getHeight() * .5 - lblCreator.getHeight() * .5);
-                } else {
-                    lblCreator.setPosition(cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20),
-                            btnPlay.getRelativeY() - 6 - lblCreator.getHeight());
-                }
-                // 创建者名与统计行同一条右让位（返回键左缘）：长作者名窄窗下不再顶出去。
-                lblCreator.setMaxWidth(Math.max(40, getWidth() - (cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20)) - 44));
-                lblCreator.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                lblCreator.setColor(SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50));
-            });
-
-            LabelWidget lblPlaylistInfo = new LabelWidget(this::getPlayListInfo, SPlayerStyle.textSm(false));
-            this.addChild(lblPlaylistInfo);
-
-            lblPlaylistInfo.setBeforeRenderCallback(() -> {
-                double creatorTop = creatorAvatar == null
-                        ? lblCreator.getRelativeY()
-                        : creatorAvatar.getRelativeY();
-                lblPlaylistInfo.setMaxWidth(Math.max(40, getWidth() - (cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20)) - 12));
-                lblPlaylistInfo.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                lblPlaylistInfo.setPosition(cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20),
-                        creatorTop - 8 - lblPlaylistInfo.getHeight());
-                lblPlaylistInfo.setColor(SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70));
-            });
-            LabelWidget lblPlaylistName = new LabelWidget(playList.getName(), FontManager.pf32);
-            this.addChild(lblPlaylistName);
-
-            lblPlaylistName.setBeforeRenderCallback(() -> {
-                // 宽窗口保持 pf32 大字；窄内容区降一档到 pf24bold。判据与封面同一条、
-                // 每帧现读。截断保护两档都要：原来这个名字没有任何让位，长歌名直接画出右缘。
-                lblPlaylistName.setFont(getWidth() < 400.0 ? SPlayerStyle.textXl() : SPlayerStyle.text3xl());
-                lblPlaylistName.setMaxWidth(Math.max(40, getWidth() - (cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20)) - 44));
-                lblPlaylistName.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                lblPlaylistName.setPosition(cover.getRelativeX() + cover.getWidth() + SPlayerStyle.px(20), lblPlaylistInfo.getRelativeY() - 4 - lblPlaylistName.getHeight());
-                lblPlaylistName.setColor(SPlayerStyle.onSurface());
-            });
-
-            // 非搜索模式的让位由 headerHeight 槽逐帧承载（封面回调写入），这里不再定格。
-        } else {
-            headerHeight[0] = 18.0;
-        }
+        final boolean searchLayout = this.playList.isSearchResultList();
+        // 搜索结果那一版布局没有页头（它是别的页面带进来的一列结果），列表从 18 起步。
+        final DetailHeader header = searchLayout ? null : this.buildHeader();
 
         Panel rwMusicsContainer = new Panel();
         final double bottomSafeInset = 8.0;
-        final boolean searchLayout = playList.isSearchResultList();
 
         this.addChild(rwMusicsContainer);
 
         rwMusicsContainer.setBeforeRenderCallback(() -> {
             // 让最后一个可见行与控制栏保持间距。嵌套的 ScrollPanel
             // 将歌曲行裁剪到这个缩小后的视口，而不是让文字贴边。
-            // 非搜索模式读 headerHeight 槽（宽档 176 / 窄档 144 随内容区宽切换），
-            // 搜索模式恒 18。
-            double offsetY = searchLayout ? 18.0 : headerHeight[0];
+            // 带页头时读页头此刻的高度：它随折叠在两个档位之间连续变化，列表跟着让位。
+            double offsetY = searchLayout ? 18.0 : header.height();
             rwMusicsContainer.setBounds(
                     Math.max(0.0, this.getWidth() - TRACK_LIST_SIDE_INSET * 2),
                     Math.max(0.0, this.getHeight() - offsetY - bottomSafeInset)
@@ -707,6 +189,23 @@ public class PlaylistPanel extends NCMPanel {
         musicsPanel.setGlassFusion(GlassLook.Surface.PLAYER);
 
         musicsPanel.setBeforeRenderCallback(() -> musicsPanel.setMargin(0));
+        if (header != null) header.watch(musicsPanel);
+
+        // 列表右下角的浮动按钮（SPlayer SongList：回到顶部 + 定位到正在播放）。挂在列表容器上、
+        // 排在滚动区之后，所以浮在行之上、也不跟着滚；点击同样排在滚动区前面。
+        final FloatingListActions floating = new FloatingListActions(
+                () -> {
+                    if (this.musicsPanel != null) this.musicsPanel.scrollToOffsetImmediately(0);
+                },
+                this::scrollToPlayingTrack);
+        rwMusicsContainer.addChild(floating);
+        floating.setBeforeRenderCallback(() -> {
+            floating.setBounds(rwMusicsContainer.getWidth(), rwMusicsContainer.getHeight());
+            floating.state(
+                    this.musicsPanel != null
+                            && this.musicsPanel.actualScrollOffset > FloatingListActions.SCROLL_TOP_THRESHOLD,
+                    this.playlistContainsCurrentTrack());
+        });
 
         // 将加载反馈保持在被裁剪的歌曲列表上方。该控件会在
         // 异步请求完成后自行淡出。
@@ -715,7 +214,7 @@ public class PlaylistPanel extends NCMPanel {
         PanelLoadingWidget loadingWidget = new PanelLoadingWidget(PanelStateWidget.LOADING_LABEL);
         // 只把搜索结果页换成 search.svg 那枚取景框动画。同一份控件也服务歌单详情、主页、发现页
         // 与导航等待遮罩，那边等的是"一批曲目"而不是"一次搜索"，换成放大镜是在骗人。
-        if (playList.isSearchResultList()) {
+        if (this.playList.isSearchResultList()) {
             loadingWidget.setAnimatedIcon(AnimatedIcons.search(), true);
         }
         this.addChild(loadingWidget);
@@ -732,7 +231,7 @@ public class PlaylistPanel extends NCMPanel {
                     loadingWidget.setHidden(!musicsLoading && nextAlpha <= .015f);
                 });
 
-        playList.loadMusicsWithCallback(musics -> {
+        this.playList.loadMusicsWithCallback(musics -> {
             // 不在网络回调里一次性构建整张歌单。先复制快照，再由 onRender 每帧补一小批，
             // 让首屏先出来，滚动和播放器其它动画不被几百个控件的构造阻塞。
             this.pendingMusicBuild = musics == null ? new ArrayList<>() : new ArrayList<>(musics);
@@ -743,12 +242,313 @@ public class PlaylistPanel extends NCMPanel {
             this.buildPendingMusicWidgets();
         });
 
-        if (this.tfSearch != null) {
-            this.tfSearch.setTextChangedCallback(text -> {
-                this.musicFilterText = text == null ? "" : text.trim().toLowerCase();
-                this.applyMusicFilter();
+        // 菜单最后加：后加的子控件画在上层、也先收到点击。
+        this.menu = new DropdownMenu();
+        this.addChild(this.menu);
+    }
+
+    /**
+     * SPlayer 的页头：{@link DetailHeader} 管布局与折叠，这里只把内容填进去。
+     * 歌单是「封面 + 标题 + 简介 + 元信息 + 操作栏」那一档；纯歌曲列表（{@link #plainTitle} 非空）
+     * 是没有封面的两行简洁档。操作栏（播放全部、收藏、「…」、搜索框）两档共用。
+     */
+    private DetailHeader buildHeader() {
+        DetailHeader header = new DetailHeader();
+        // 页头先于封面、按钮加进面板：它的布局每帧先跑，那些控件随后渲染时读到的就是这一帧的新位置。
+        this.addChild(header);
+        final boolean plain = this.plainTitle != null;
+
+        if (plain) {
+            header.title(() -> this.plainTitle)
+                    .titleNote(() -> this.songCount() == 0 ? "" : "共 " + this.songCount() + " 首", SPlayerIcons.MUSIC);
+        } else {
+            RoundedImageWidget cover = new RoundedImageWidget(this.playList.getCoverLocation(), 0, 0, 0, 0);
+            cover.fadeIn();
+            cover.setLinearFilter(true);
+            this.addChild(cover);
+            this.heroCover = cover;
+            this.loadCover();
+            header.cover(cover, false)
+                    .title(this.playList::getName)
+                    .titleIcons(this.sourceIcon(), this.typeIcon())
+                    .collapsible(new PlaylistFacts(), PlaylistFacts.HEIGHT);
+            cover.setBeforeRenderCallback(() -> {
+                if (PlaylistCoverHero.consumeHandoff(this)) {
+                    cover.setAlpha(1.0f);
+                }
+                // 每帧回报落点：接力封面要朝这里飞，而这一帧封面本身让位（纹理供给换成 null，
+                // 控件照常跑回调），所以屏幕上任何时刻只有一张封面。页头每帧重设封面的位置与尺寸
+                // （折叠动画里一直在变），落点跟着每帧走。
+                PlaylistCoverHero.setTarget(this, this.playList, cover.getX(), cover.getY(),
+                        cover.getWidth(), cover.getRadius(), null);
+            });
+            cover.setLocImg(() -> PlaylistCoverHero.coversYield(this) ? null : this.playList.getCoverLocation());
+        }
+
+        SPlayerButton btnPlay = SPlayerButton.pill(SPlayerIcons.PLAY, "播放全部", SPlayerButton.Variant.SECONDARY)
+                .primaryTint(true)
+                .iconSize(HEADER_BUTTON_ICON)
+                .disabled(() -> this.songCount() == 0);
+        this.addChild(btnPlay);
+        header.action(btnPlay);
+        btnPlay.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
+            if (mouseButton == 0) {
+                this.playList.loadMusicsWithCallback(musics -> {
+                    CloudMusic.currentPlaylistContext = this.playList.isSearchMode() ? null : this.playList;
+                    CloudMusic.play(musics, 0);
+                });
+            }
+            return true;
+        });
+
+        if (!plain) {
+            SPlayerButton btnSubscribe = new SPlayerButton(() -> SPlayerIcons.HEART,
+                    () -> this.playList.isSubscribed() ? "取消收藏" : "收藏", SPlayerButton.Variant.SECONDARY)
+                    .iconSize(HEADER_BUTTON_ICON)
+                    .solidIcon(this.playList::isSubscribed);
+            // 没有可收藏的上游（本地单、别家平台的单子、自己的账号单）时整颗不出现，也不占位。
+            btnSubscribe.setHidden(!this.canToggleSubscription());
+            this.addChild(btnSubscribe);
+            header.action(btnSubscribe);
+            btnSubscribe.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
+                if (mouseButton != 0 || !this.canToggleSubscription()) {
+                    return false;
+                }
+                if (!this.playList.isSubscribed()) {
+                    this.playList.setSubscribed(true);
+                    MultiThreadingUtil.runAsync(() -> this.playList.subscribe(true));
+                    return true;
+                }
+                NCMScreen.getInstance().openConfirmation(
+                        "取消收藏歌单？",
+                        "取消后，该歌单将从“我的账号歌单”中移除。",
+                        "取消收藏",
+                        () -> {
+                            this.playList.setSubscribed(false);
+                            MultiThreadingUtil.runAsync(() -> this.playList.subscribe(false));
+                        }
+                );
+                return true;
             });
         }
+
+        // 「…」：排进房间、Coverflow、重命名、删除歌单都收在这里。SPlayer 的页头只把「播放全部」
+        // 「收藏」放在明面上，其余都在这颗按钮后面 —— 页头因此只有一排，窄窗口也放得下。
+        SPlayerButton more = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.SECONDARY)
+                .iconSize(HEADER_BUTTON_ICON);
+        this.addChild(more);
+        header.action(more);
+        more.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
+            if (mouseButton != 0) return true;
+            this.menu.show(this::moreMenuItems, more);
+            return true;
+        });
+
+        SPlayerSearchField search = new SPlayerSearchField();
+        this.addChild(search);
+        header.search(search);
+        search.setTextChangedCallback(text -> {
+            this.musicFilterText = text == null ? "" : text.trim().toLowerCase();
+            this.applyMusicFilter();
+        });
+        this.setOnKeyTypedCallback((character, keyCode) -> {
+            if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_G)) {
+                search.requestFocusSelectAll();
+                return true;
+            }
+            return false;
+        });
+        return header;
+    }
+
+    /**
+     * 页头「…」里的项，每次打开时现取：带条件的（排进房间、重命名、删除）此刻成立才列出来。
+     * SPlayer 的 {@code moreMenuItems} 是一个随状态重算的 computed，这里是同一回事。
+     */
+    private List<DropdownMenu.Item> moreMenuItems() {
+        List<DropdownMenu.Item> items = new ArrayList<>();
+        // 「排进房间」= 把这一整张单子挂到一起听的队列后面。它只在<b>真的在一间房间里、
+        // 而且这台服务端认识这个功能</b>时才出现（频道里不出现：全服共用的房间不该被一个人
+        // 倒进一百首）。
+        //
+        // 菜单项文字用「排进」而不是「播放」是有意的：它不会动正在播的那首歌，也不会插到别人
+        // 前面 —— 说「播放」会让人以为按下去立刻换歌，而实际要到队列排空才听得见。
+        if (MpPartyClient.playlistSupported()) {
+            items.add(DropdownMenu.Item.item(SPlayerIcons.USERS, "排进房间", () -> {
+                // 曲目没在手上的单子（导入单、没点开过的账号单）由 requestPlaylist 内部先去加载，
+                // 加载回来再分帧发；这里不需要照抄「播放歌单」那一段 loadMusicsWithCallback。
+                MpPartyClient.requestPlaylist(this.playList);
+            }));
+        }
+        items.add(DropdownMenu.Item.item(SPlayerIcons.ALBUM, "Coverflow",
+                () -> api.displayScreen(CoverflowOverlay.byPlaylist(this.playList))));
+        boolean renamable = this.playList != null
+                && (this.playList.isLocalPlaylist() || this.ownQishuiCloudPlaylist()
+                || this.ownQQPlaylist() || this.ownBodianCloudPlaylist());
+        if (renamable) {
+            // 本地单与汽水自建云歌单才配改名：名字是这张单在本机（或账号里）唯一的标识，
+            // 收藏来的单子和虚拟单没有「自己的名字」可改。
+            items.add(DropdownMenu.Item.item(SPlayerIcons.PENCIL, "重命名", () -> {
+                if (this.ownQishuiCloudPlaylist()) {
+                    NCMScreen.getInstance().openQishuiCloudPlaylistRename(this.playList);
+                } else {
+                    NCMScreen.getInstance().openPlaylistRename(this.playList);
+                }
+            }));
+        }
+        // 云端自建歌单才有删除：虚拟单、收藏单与别家歌单不配。
+        if (this.ownQishuiCloudPlaylist() || this.ownQQPlaylist() || this.ownBodianCloudPlaylist()) {
+            items.add(DropdownMenu.Item.separated(SPlayerIcons.TRASH, "删除歌单", () ->
+                    NCMScreen.getInstance().openConfirmation(
+                            "删除云歌单？",
+                            "「" + this.playList.getName() + "」将从你的账号中删除，客户端同步消失，不可恢复。",
+                            "删除",
+                            () -> MultiThreadingUtil.runAsync(() -> {
+                                boolean qq = this.ownQQPlaylist();
+                                boolean bodian = this.ownBodianCloudPlaylist();
+                                boolean ok = bodian
+                                        ? com.muoniumplayer.core.ncm.music.BodianMusicService.deletePlaylist(
+                                        this.playList.getPlatformPlaylistId())
+                                        : qq ? NeteaseMusicService.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
+                                        : QishuiMusicService.deleteCloudPlaylist(this.playList.getPlatformPlaylistId());
+                                MultiThreadingUtil.runOnMainThread(() -> {
+                                    DownloadDynamicIsland.showModelOperationResult(bodian ? "波点音乐歌单"
+                                                    : qq ? "QQ 音乐歌单" : "汽水云歌单",
+                                            ok ? "已删除「" + this.playList.getName() + "」"
+                                                    : "删除失败：上游未确认写入",
+                                            ok);
+                                    if (ok) {
+                                        NCMScreen.getInstance().markDirty();
+                                        NCMScreen.getInstance().setCurrentPanel(new HomePanel());
+                                    }
+                                });
+                            }))));
+        }
+        return items;
+    }
+
+    /** 标题旁那组小图标的第一枚：这张单来自本地盘还是在线音源（SPlayer：hard-drive / globe-2）。 */
+    private String sourceIcon() {
+        return this.playList.isLocalPlaylist() ? SPlayerIcons.HARD_DRIVE : SPlayerIcons.GLOBE_2;
+    }
+
+    /** 第二枚：它是哪一类（SPlayer：碟片 / 列表 / 电台 / 云）。 */
+    private String typeIcon() {
+        if (this.playList.isLocalPlaylist()) return SPlayerIcons.FOLDER;
+        String platformId = this.playList.getPlatformPlaylistId();
+        if (this.playList.isPersonalFm() || (platformId != null && platformId.startsWith("radio:"))) {
+            return SPlayerIcons.RADIO;
+        }
+        return SPlayerIcons.LIST_MUSIC;
+    }
+
+    /** 这张单此刻手上有几首歌。曲目还没到手上就是 0（SPlayer：{@code tracks.length}）。 */
+    private int songCount() {
+        List<Music> musics = this.playList == null ? null : this.playList.getMusics();
+        return musics == null ? 0 : musics.size();
+    }
+
+    /**
+     * 页头里会随折叠收起的那一段（SPlayer 的「可折叠区」）：一行简介，下面一行带图标的元信息 ——
+     * 创建者、共几首、约多长时间。都是 {@code text-sm}；简介 {@code on-surface-variant/70}，
+     * 元信息 {@code /50} 且 {@code leading-none}。高度 = 20 + 8（gap-2）+ 14。
+     */
+    private final class PlaylistFacts extends Panel {
+        static final double LINE = SPlayerStyle.px(20);
+        static final double GAP = SPlayerStyle.px(8);
+        static final double META_LINE = SPlayerStyle.px(14);
+        static final double HEIGHT = LINE + GAP + META_LINE;
+
+        private List<Music> cachedMusics;
+        private int cachedSize = -1;
+        private long cachedDurationMillis;
+
+        PlaylistFacts() {
+            this.setClickable(false);
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            double x = this.getX();
+            double width = this.getWidth();
+            float alpha = this.getAlpha();
+            CFontRenderer font = SPlayerStyle.textSm(false);
+            String description = PlaylistPanel.this.playList.getDescription();
+            description = description == null ? "" : description.trim();
+            SPlayerStyle.text(font, description.isEmpty() ? "还没有描述哦~" : description, x,
+                    this.getY() + LINE * .5, width,
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
+
+            List<Music> musics = PlaylistPanel.this.playList.getMusics();
+            if (musics != this.cachedMusics || musics == null || musics.size() != this.cachedSize) {
+                // 大歌单逐首累加不是每帧都算得起的事：列表对象没换、首数没变就沿用上一次的总和。
+                this.cachedMusics = musics;
+                this.cachedSize = musics == null ? -1 : musics.size();
+                this.cachedDurationMillis = musics == null ? 0L : musics.stream().mapToLong(Music::getDuration).sum();
+            }
+            int meta = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha);
+            double centerY = this.getY() + LINE + GAP + META_LINE * .5;
+            String creator = PlaylistPanel.this.creatorName();
+            double cursor = creator.isEmpty() ? x : this.fact(x, centerY, SPlayerIcons.USER, creator, font, meta, x + width);
+            cursor = this.fact(cursor, centerY, SPlayerIcons.LIST_MUSIC, "共 " + PlaylistPanel.this.songCount() + " 首",
+                    font, meta, x + width);
+            String duration = this.cachedDurationMillis > 0 ? formatClock(this.cachedDurationMillis) : "";
+            if (!duration.isEmpty()) {
+                this.fact(cursor, centerY, SPlayerIcons.HOURGLASS, "约 " + duration, font, meta, x + width);
+            }
+        }
+
+        /** 「图标 + 文字」一项：项内 {@code gap-1}，项与项之间 {@code gap-3}。返回下一项的起点。 */
+        private double fact(double x, double centerY, String icon, String text, CFontRenderer font, int color,
+                            double limit) {
+            double iconSize = SPlayerStyle.px(14);
+            SPlayerIcons.draw(icon, x + iconSize * .5, centerY, iconSize, color);
+            double textX = x + iconSize + SPlayerStyle.px(4);
+            String shown = SPlayerStyle.truncate(font, text, limit - textX);
+            font.drawString(shown, textX, SPlayerStyle.centeredTextY(font, centerY), color);
+            return textX + font.getStringWidthD(shown) + SPlayerStyle.px(12);
+        }
+    }
+
+    /**
+     * 元信息行里的创建者。没有创建者时退到「这张单来自哪个平台」。本地单不能这么退：它的 platform
+     * 字段顶着 NETEASE（那只是它被造出来时所处的世界），照抄就会在本机自建的单子上写「网易云」。
+     */
+    private String creatorName() {
+        if (this.playList.isLocalPlaylist()) return "Mu本地";
+        User creator = this.playList.getCreator();
+        String creatorText = creator == null ? "" : creator.getName();
+        if ((creatorText == null || creatorText.trim().isEmpty())
+                && this.playList.isSearchCollection() && this.playList.getDescription() != null) {
+            creatorText = this.playList.getDescription().trim();
+        }
+        return creatorText == null || creatorText.trim().isEmpty()
+                ? this.playList.getPlatform().getDisplayName() : creatorText;
+    }
+
+    /** SPlayer 的 {@code formatTime}：不足一小时 {@code m:ss}，够一小时 {@code h:mm:ss}。 */
+    private static String formatClock(long totalMillis) {
+        long totalSeconds = totalMillis / 1000;
+        long hours = totalSeconds / 3600;
+        long minutes = (totalSeconds % 3600) / 60;
+        long seconds = totalSeconds % 60;
+        return hours > 0
+                ? String.format("%d:%02d:%02d", hours, minutes, seconds)
+                : String.format("%d:%02d", minutes, seconds);
+    }
+
+    /**
+     * 列表末尾补一行空白：给右下角那两枚浮动按钮让位（SPlayer 给列表留了 80px 的底边距），
+     * 否则滚到底时最后一行右端的时长和操作图标会被钮压住。它不是歌曲行，筛选、定位、行号都不认它。
+     */
+    private void addListTailSpacer() {
+        if (this.listTailSpacerAdded || this.musicsPanel == null) return;
+        this.listTailSpacerAdded = true;
+        Panel spacer = new Panel();
+        spacer.setClickable(false);
+        // 等高排版会把子控件统一设成行高；这里显式写一遍，筛选态（非等高排版）下也是这个高度。
+        spacer.setBeforeRenderCallback(() -> spacer.setBounds(spacer.getParentWidth(), 30.0));
+        this.musicsPanel.addChild(spacer);
     }
 
     /**
@@ -784,6 +584,8 @@ public class PlaylistPanel extends NCMPanel {
             this.pendingMusicBuild = null;
             if (total == 0 && this.playList.isLocalPlaylist()) {
                 addEmptyMusicMessage();
+            } else if (total > 0) {
+                addListTailSpacer();
             }
         }
     }
@@ -813,7 +615,7 @@ public class PlaylistPanel extends NCMPanel {
         }
     }
 
-    private static boolean matchesMusicFilter(Music music, String filter) {
+    static boolean matchesMusicFilter(Music music, String filter) {
         if (music == null || filter == null || filter.isEmpty()) return true;
         String name = music.getName() == null ? "" : music.getName().toLowerCase();
         String translated = music.getTranslatedNames() == null ? "" : music.getTranslatedNames().toLowerCase();
@@ -884,52 +686,6 @@ public class PlaylistPanel extends NCMPanel {
                 && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
     }
 
-    // 转子的实现已提到 PanelLoadingWidget：主页、发现页、导航等待遮罩用的是同一个控件。
-    private String formatDuration(long totalMillis) {
-        long totalSeconds = totalMillis / 1000;
-
-        long hours = totalSeconds / 3600;
-        long minutes = (totalSeconds % 3600) / 60;
-        long seconds = totalSeconds % 60;
-
-        StringBuilder sb = new StringBuilder();
-
-        if (hours > 0) {
-            sb.append(String.format("%02d时", hours));
-        }
-
-        if (minutes > 0) {
-            sb.append(String.format("%02d分", minutes));
-        }
-
-        sb.append(String.format("%02d秒", seconds));
-
-        return sb.toString();
-    }
-
-    String cached = "";
-    int lastSize = -1;
-
-    private String getPlayListInfo() {
-        if (!playList.musicsLoaded)
-            return "";
-
-        List<Music> musics = playList.musics;
-
-        if (lastSize != musics.size()) {
-            lastSize = musics.size();
-            if (musics.isEmpty()) {
-                // 本地单没有「上游那张单里有几首」这个数：它的曲目就是它的全部，空的就是 0 首。
-                // （{@code count} 是 final，删空之后它在本次会话里仍停在加载时那个值。）
-                cached = (playList.isLocalPlaylist() ? 0 : playList.getCount()) + "首歌曲";
-            } else {
-                cached = musics.size() + "首歌曲 · " + this.formatDuration(musics.stream().mapToLong(Music::getDuration).sum());
-            }
-        }
-
-        return cached;
-    }
-
     private void loadCover() {
         String coverUrl = this.playList.getCoverUrl();
         if (coverUrl == null || coverUrl.trim().isEmpty()) {
@@ -947,22 +703,6 @@ public class PlaylistPanel extends NCMPanel {
                 ? secureUrl
                 : secureUrl + "?param=256y256";
         Textures.downloadTextureAndLoadAsync(requestUrl, coverLoc);
-    }
-
-    private void loadAvatar() {
-        User creator = this.playList.getCreator();
-        if (creator == null || creator.getAvatarUrl() == null || creator.getAvatarUrl().trim().isEmpty()) {
-            return;
-        }
-
-        TextureManager textureManager = TextureManager.getInstance();
-        Location avatarLoc = creator.getAvatarLocation();
-        if (textureManager.getTexture(avatarLoc) != null) {
-            return;
-        }
-
-        String secureUrl = creator.getAvatarUrl().replace("http://", "https://");
-        Textures.downloadTextureAndLoadAsync(secureUrl + "?param=32y32", avatarLoc);
     }
 
     // ─────────────────────────── 定位到正在播放 ───────────────────────────

@@ -27,6 +27,13 @@ public final class TransitionCurveCache {
     public static final CachedBezier MOTION_LAGGING = new CachedBezier(0.4, 0.0, 0.2, 1.0);
 
     /**
+     * CSS 的 {@code ease-in}：{@code cubic-bezier(0.4, 0, 1, 1)}（UnoCSS 主题里 {@code ease-in} 的原文）。
+     * 只承担「退场」——SPlayer 的浮层、下拉菜单收起时都是 {@code animate-popover-out} 配 {@code ease-in}：
+     * 起步不突兀、越走越快地离开。
+     */
+    public static final CachedBezier EASE_IN = new CachedBezier(0.4, 0.0, 1.0, 1.0);
+
+    /**
      * 带过冲的落位（back-out）。侧栏高亮条的前缘走它：30% 时长走完 90% 行程，
      * 在 60% 时长处越过目标 <b>9.7%</b>，然后收回来 —— 「弹过去钉住」而不是「漂过去停下」。
      *

@@ -634,28 +634,28 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
     public static NCMPanel loadKuGouRecentSongsPanel() {
         List<Music> songs = KuGouMusicService.recentSongs(100);
         if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, false);
+        return buildSongsPanel(songs, "最近播放");
     }
 
     /** 汽水最近播放，与 {@link #loadRecentSongsPanel()} 同形；条目与发现流同形，去重取最新。 */
     public static NCMPanel loadQishuiRecentSongsPanel() {
         List<Music> songs = QishuiMusicService.recentlyPlayedTracks(100);
         if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, false);
+        return buildSongsPanel(songs, "最近播放");
     }
 
     /** 酷狗每日推荐。 */
     public static NCMPanel loadKuGouDailyPanel() {
         List<Music> songs = KuGouMusicService.dailyRecommend();
         if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, false);
+        return buildSongsPanel(songs, "每日推荐");
     }
 
     /** 酷狗概念版免费听：只构造现有歌曲列表页，播放与缓存仍走统一链路。 */
     public static NCMPanel loadKuGouFreeListenPanel() {
         List<Music> songs = KuGouMusicService.conceptFreeListen(1, 30);
         if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, false);
+        return buildSongsPanel(songs, "酷狗免费听");
     }
 
     /**
@@ -827,27 +827,25 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
     }
 
     public static void openSongs(String title, List<Music> songs) {
-        openSongs(title, songs, true);
-    }
-
-    private static void openSongs(String title, List<Music> songs, boolean showBackButton) {
         // setCurrentPanel() 恰好只调用一次 onInit()。在此处再次调用它会
         // 每行都重复，导致最近播放页面渲染出重叠文字。
-        NCMScreen.getInstance().setCurrentPanel(buildSongsPanel(songs, showBackButton));
+        NCMScreen.getInstance().setCurrentPanel(buildSongsPanel(songs, title));
     }
 
     /**
      * 只<b>构造</b>歌曲列表页而不切页。可以在工作线程调用（不碰 GL，{@code onInit} 由
      * {@code setCurrentPanel} 在主线程触发），所以导航栏那条"先取数据再一次切页"的路径能复用它。
      */
-    private static PlaylistPanel buildSongsPanel(List<Music> songs, boolean showBackButton) {
+    private static PlaylistPanel buildSongsPanel(List<Music> songs, String title) {
         CloudMusic.currentPlaylistContext = null;
         PlayList playlist = JsonUtils.parse("{}", PlayList.class);
         playlist.setSearchMode(true);
         playlist.setMusics(new CopyOnWriteArrayList<>(songs == null ? Collections.<Music>emptyList() : songs));
         playlist.setMusicsQueried(true);
         playlist.setMusicsLoaded(true);
-        return new PlaylistPanel(playlist, showBackButton);
+        // 这些页面都是「一列歌」：页头用 SPlayer History.vue 的两行简洁样式（标题 + 歌曲数 / 操作栏），
+        // 不再套歌单详情那张大封面头 —— 那张单没有封面也没有名字，套上去只剩一块空白。
+        return new PlaylistPanel(playlist, title);
     }
 
     /**
@@ -929,7 +927,7 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
             }
         }
         if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, false);
+        return buildSongsPanel(songs, "音乐云盘");
     }
 
     private static JsonArray cloudEntries(JsonObject root) {
@@ -954,7 +952,7 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
         JsonObject root = CloudMusicApi.recentSongs(100).toJsonObject();
         List<Music> songs = parseSongsFromRecentResponse(root);
         if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, false);
+        return buildSongsPanel(songs, "最近播放");
     }
 
 

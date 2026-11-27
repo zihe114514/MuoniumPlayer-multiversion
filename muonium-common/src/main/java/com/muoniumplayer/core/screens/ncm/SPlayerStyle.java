@@ -7,6 +7,8 @@ import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaShapes;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.FilterBlurMode;
+import io.github.humbleui.skija.MaskFilter;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.PaintStrokeCap;
 import io.github.humbleui.types.RRect;
@@ -254,6 +256,61 @@ public final class SPlayerStyle {
         double textWidth = font.getStringWidthD(shown);
         double left = width > 0 ? x + (width - textWidth) * .5 : x - textWidth * .5;
         font.drawString(shown, left, centeredTextY(font, centerY), argb);
+    }
+
+    /**
+     * 同 {@link #text}，但整段文字按 {@code scale} 缩放后画。
+     *
+     * <p>给「字号要连续过渡」的标题用：CSS 的 {@code transition-[font-size]} 在两个档位之间逐帧插值，
+     * 而字体梯子上只有离散的几档（{@code pf34bold}、{@code pf24bold}……），瞬切会与其余正在平滑变化的
+     * 尺寸对不上拍。字形走 Skia 的矢量路径，缩放后按设备尺寸重新光栅化，不会糊。
+     * 垂直口径与 {@link #text} 相同（中日韩字身墨迹带居中），只是度量一并乘上比例。</p>
+     *
+     * @return 画出这段文字实际占的宽度
+     */
+    public static double textScaled(CFontRenderer font, String text, double x, double centerY,
+                                    double maxWidth, int argb, double scale) {
+        if ((argb >>> 24) == 0 || text == null || text.isEmpty() || scale <= 0) return 0;
+        String shown = maxWidth > 0 ? truncate(font, text, maxWidth / scale) : text;
+        double textWidth = font.getStringWidthD(shown) * scale;
+        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
+        double baseline = ink == null
+                ? centerY - font.getStringHeight("国") * .5 * scale
+                : centerY - (ink.offsetY + ink.height * .5) * scale;
+        font.drawString(shown, x, baseline, (float) scale, argb);
+        return textWidth;
+    }
+
+    /**
+     * Tailwind 的 {@code shadow-lg}（SPlayer 的下拉菜单、列表的浮动按钮都带它）：
+     * {@code 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)}。
+     * 两层「偏移 + 模糊 + 收缩」的黑影，画在给定盒子的<b>下面</b>，调用方紧接着再画盒子本身。
+     *
+     * <p>CSS 的 blur 半径对应 Skia 的 {@code sigma = blur / 2}；负 spread 是四边内缩，
+     * 圆角随之减小且不小于 0。</p>
+     */
+    public static void shadowLg(double x, double y, double width, double height, double radius, float alpha) {
+        if (alpha <= 0f || width <= 0 || height <= 0 || SkijaClip.recording()) return;
+        Canvas canvas = SkijaGfx.canvas();
+        if (canvas == null) return;
+        shadowLayer(canvas, x, y, width, height, radius, 0, px(10), px(15), -px(3), .10 * alpha);
+        shadowLayer(canvas, x, y, width, height, radius, 0, px(4), px(6), -px(4), .10 * alpha);
+    }
+
+    private static void shadowLayer(Canvas canvas, double x, double y, double width, double height, double radius,
+                                    double offsetX, double offsetY, double blur, double spread, double alpha) {
+        double inset = -spread;
+        double w = width - inset * 2, h = height - inset * 2;
+        if (w <= 0 || h <= 0) return;
+        double r = Math.max(0.0, Math.min(radius + spread, Math.min(w, h) * .5));
+        try (Paint paint = new Paint();
+             MaskFilter soft = MaskFilter.makeBlur(FilterBlurMode.NORMAL, (float) (blur * .5), true)) {
+            paint.setAntiAlias(true);
+            paint.setColor((int) Math.round(Math.min(1.0, alpha) * 255.0) << 24);
+            paint.setMaskFilter(soft);
+            canvas.drawRRect(RRect.makeXYWH((float) (x + inset + offsetX), (float) (y + inset + offsetY),
+                    (float) w, (float) h, (float) r), paint);
+        }
     }
 
     /** 文字超宽时按宽度截断并加省略号（truncate）。 */

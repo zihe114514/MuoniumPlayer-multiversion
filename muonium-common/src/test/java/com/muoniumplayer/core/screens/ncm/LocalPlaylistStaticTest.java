@@ -132,10 +132,13 @@ class LocalPlaylistStaticTest {
                         && body.indexOf("isLocalPlaylist()", guard)
                                 < body.indexOf("getPlatform() == MusicPlatform.KUGOU", guard),
                 "本地单的 platform 字段顶着 NETEASE，不做这道早退就会拿负数 id 去调网易云的订阅接口");
-        // 那一格换成重命名之后，搜索框的锚点必须知道它在同一排。
-        int anchor = indexOf(body, "double searchAnchorX", "搜索框锚点");
-        assertTrue(body.indexOf("btnRename.getRelativeX()", anchor) < anchor + 700,
-                "搜索框还按「收藏不画就等于没控件」算锚点：会压在重命名那颗上面");
+        // 页头按 SPlayer 重做之后，「重命名」收进了「…」的下拉菜单，搜索框在操作栏右端、按信息列的
+        // 右缘对齐：与左边的按钮组各占一头，不可能再压在谁上面。这两件事钉住。
+        indexOf(body, "\"重命名\"", "重命名入口");
+        assertFalse(body.contains("searchAnchorX"),
+                "搜索框还在按「上一颗按钮的右缘」链式定位：页头上哪一颗不成立，它就会压错位置");
+        String header = read(PANELS.resolve("DetailHeader.java"));
+        indexOf(header, "this.infoLeft + this.infoWidth - searchWidth", "搜索框靠右缘对齐");
     }
 
     @Test
