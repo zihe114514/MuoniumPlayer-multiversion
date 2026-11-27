@@ -102,8 +102,8 @@ class AutomixCueMarkerStaticTest {
                 "private AutomixCueMarker automixCueView() {",
                 "private static long deckDurationMillis(AudioPlayer deck) {");
         ordered(view, "交接进行中读 incomingCueMillis，预备期读 fireMillis",
-                "AutomixFade fade = activeFade;",
-                "fade.plan.incomingCueMillis + fade.overlapMillis",
+                "AutomixTransitionEngine.Transition<AudioPlayer> fade = automixPlayback.current();",
+                "fade.plan().incomingCueMillis + fade.overlapMillis()",
                 "ArmedTrack track = armed;",
                 "return new AutomixCueMarker(plan.fireMillis,");
         assertTrue(view.contains("if (!armStillValid(track.generation, track.queueRevision)) return null;"),

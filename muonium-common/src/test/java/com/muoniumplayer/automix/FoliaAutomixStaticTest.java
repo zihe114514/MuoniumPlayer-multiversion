@@ -94,12 +94,29 @@ class FoliaAutomixStaticTest {
         assertTrue(beatRunner.contains("np.dot(fb, magnitude)"));
         assertTrue(beatRunner.contains("reversed(predictions)"));
         assertTrue(!beatRunner.contains("mag * mag"));
-        assertTrue(htDemucs.contains("enable_cpu_mem_arena = False"));
-        assertTrue(htDemucs.contains("enable_mem_reuse = False"));
+        String sessionOptions = between(htDemucs, "def make_session(model_path):", "def separate(");
+        assertTrue(sessionOptions.contains("threads = max(1, min(2, (os.cpu_count() or 2) - 2))"),
+                "后台分离的算子线程数必须限制为 1–2，给音频与渲染留出 CPU");
+        assertTrue(sessionOptions.contains("options.intra_op_num_threads = threads")
+                        && sessionOptions.contains("options.inter_op_num_threads = 1"),
+                "ONNX session 的算子并行度必须受上限控制");
+        assertTrue(sessionOptions.contains("options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL"),
+                "分离 runner 必须串行执行，避免放大后台资源争用");
+        assertTrue(sessionOptions.contains("options.add_session_config_entry(\"session.intra_op.allow_spinning\", \"0\")")
+                        && sessionOptions.contains("options.add_session_config_entry(\"session.inter_op.allow_spinning\", \"0\")"),
+                "后台 session 空闲时不得持续自旋抢占客户端 CPU");
         assertTrue(htDemucs.contains("overlap = segment // 4"));
         assertTrue(htDemucs.contains("\"vocals\"") && htDemucs.contains("\"drums\""));
     }
 
     private static Path music(String name) { return AutomixSources.music(name); }
     private static String read(Path p) throws Exception { return new String(Files.readAllBytes(p), StandardCharsets.UTF_8); }
+
+    private static String between(String source, String from, String to) {
+        int start = source.indexOf(from);
+        assertTrue(start >= 0, "源码里找不到开头：" + from);
+        int end = source.indexOf(to, start + from.length());
+        assertTrue(end > start, "找不到结尾（在 " + from + " 之后）：" + to);
+        return source.substring(start, end);
+    }
 }

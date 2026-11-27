@@ -156,6 +156,9 @@ class TouchScrollWiringStaticTest {
                 "按下时必须拍联想可见性快照（pendingClickSuggestionVisible）");
         assertTrue(source.contains("suggestionLayerVisibleNow()"),
                 "快照必须取自 NavigateBar#suggestionLayerVisibleNow");
+        int touchRoot = source.indexOf("AbstractWidget<?> touchInputRoot");
+        assertTrue(touchRoot >= 0 && source.indexOf("this.musicSearchOverlay;", touchRoot) > touchRoot,
+                "搜索弹层打开时必须独占 ScrollPanel 的触屏拖动输入");
     }
 
     @Test

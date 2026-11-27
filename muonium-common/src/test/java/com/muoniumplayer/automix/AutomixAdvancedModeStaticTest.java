@@ -121,9 +121,15 @@ class AutomixAdvancedModeStaticTest {
     @DisplayName("播放侧两条曲线都要写：漏一条就是只压了进场方")
     void bothDecksReceiveTheirVocalDepth() throws Exception {
         String cloud = read(music("CloudMusic.java"));
-        assertTrue(cloud.contains("fade.outgoing.applyOutgoingAutomixFrame"),
-                "出场方要走带人声深度的那条写入");
-        assertTrue(cloud.contains("fade.plan.outgoingVocalDepth(progress)"));
+        String engine = read(playback("AutomixTransitionEngine.java"));
+        String writer = between(engine, "private void writeTransitionFrame(Transition<D> fade, double progress)",
+                "private void writeTransitionFrameOnAudioThread(");
+        assertTrue(writer.contains("fade.plan.incomingVocalDepth(progress)"), "进场方必须采样自己的人声曲线");
+        assertTrue(writer.contains("fade.plan.outgoingVocalDepth(progress)"), "出场方必须采样自己的人声曲线");
+        assertTrue(cloud.contains("deck.applyAutomixFrame(gain, bassDb, vocalDepth, midDb, highDb)"),
+                "DeckAccess 必须把进场 DSP 值交给 AudioPlayer");
+        assertTrue(cloud.contains("deck.applyOutgoingAutomixFrame(gain, bassDb, vocalDepth, midDb, highDb, tempo, pitch)"),
+                "DeckAccess 必须把出场 DSP 值交给 AudioPlayer");
         String player = read(music("AudioPlayer.java"));
         assertTrue(player.contains("void applyOutgoingAutomixFrame(float fade, float bassDb, float vocalDepth,"),
                 "出场方的重载要接得住深度；同名五参重载会与进场方那条撞车");
@@ -262,14 +268,16 @@ class AutomixAdvancedModeStaticTest {
         assertTrue(record.contains("seekDuringFadeRequested = true"),
                 "混音进行中就把「要收尾」记下来");
         assertFalse(record.contains("finishAutomixFade"),
-                "收尾不能在调用者的线程上跑：它会和正在推进曲线的同一个 tick 抢 activeFade");
+                "收尾不能在调用者的线程上跑：执行器状态只能由播放监督线程串行推进");
 
-        // tick 消费，且排在推进曲线之前。
-        int consume = cloud.indexOf("if (seekDuringFadeRequested)");
-        int drive = cloud.indexOf("driveAutomixFade();");
-        assertTrue(consume >= 0 && consume < drive,
-                "同一 tick 里先推进再收尾，等于明知这次作废还要照旧曲线多写一帧");
-        assertTrue(cloud.substring(consume, consume + 160).contains("finishAutomixFade();"));
+        // 监督 tick 先消费 seek 并结束当前执行器，再让执行器推进本轮播放牌状态。
+        String tick = between(cloud, "private void waitForPlaybackCompletion()",
+                "private void handlePlaybackCompletion()");
+        int consume = tick.indexOf("if (seekDuringFadeRequested)");
+        int finish = tick.indexOf("finishAutomixFade();", consume);
+        int advance = tick.indexOf("automixPlayback.tick(ownedPlayer);", consume);
+        assertTrue(consume >= 0 && finish > consume && advance > finish,
+                "监督 tick 必须先消费 seek、收尾，再推进 AUTOMIX 执行器");
     }
 
     @Test
@@ -316,7 +324,7 @@ class AutomixAdvancedModeStaticTest {
         assertTrue(install.contains("seamHoldUntil = 0L;"),
                 "顶住交接等的是这一份结果：装完（或决定不装）都要放行，不许留在顶上");
 
-        String request = between(cloud, "private void requestReplan(", "的算的那一半");
+        String request = between(cloud, "private void requestReplan(", "private void cancelTrackAnalysis(");
         assertTrue(request.contains("track.replanCount >= MAX_REPLAN_PER_ARM"),
                 "两个触发源共用一份预算：拖十次进度条不该烧十趟整曲分析");
 
@@ -336,7 +344,7 @@ class AutomixAdvancedModeStaticTest {
     void manualSkipDuringABlendIsCleanedByTheThreadsOwnTearDown() throws Exception {
         String cloud = read(music("CloudMusic.java"));
         String skip = between(cloud, "boolean requestManualSkip() {", "一起听房间的换歌帧要求立即交叠交接");
-        assertTrue(skip.contains("if (activeFade != null) return false;"),
+        assertTrue(skip.contains("if (automixPlayback.isActive()) return false;"),
                 "混音里提升第三张牌会让三首同时可闻，只能回退到普通切歌——这一条本轮确认过是有意为之，不是漏的");
 
         // 回退那一路自己不收牌：close 掉活动那张之后，正在淡出的那张靠 run() 的两处收尾放掉。
@@ -365,6 +373,10 @@ class AutomixAdvancedModeStaticTest {
 
     private static Path music(String name) {
         return AutomixSources.music(name);
+    }
+
+    private static Path playback(String name) {
+        return ProjectPaths.sharedJava().resolve(Paths.get("com", "muoniumplayer", "automix", "playback", name));
     }
 
     private static Path screens(String... parts) {

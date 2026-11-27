@@ -469,14 +469,16 @@ class FfmpegNativeAssetsTest {
     }
 
     @ParameterizedTest @ValueSource(strings = {LINUX, ANDROID})
-    void singleSlimArchiveInstallsExactlyNineFlatNativesFromLocalCompanion(String platform) throws Exception {
+    void singleSlimArchiveInstallsExactlyElevenFlatNativesFromLocalCompanion(String platform) throws Exception {
         Fixture fixture = slimFixture(platform);
         var installer = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()),
                 (a, p, progress) -> fail("Local slim candidate must not access remote stock archives"),
                 fixture::archives, () -> true, System::nanoTime);
         Path result = installer.ensureInstalled(platform);
         assertEquals(11, fixture.pack().files().size());
-        assertEquals(10, names(result).size());
+        Set<String> expected = new java.util.HashSet<>(fixture.pack().files());
+        expected.add(FfmpegNativeAssets.MANIFEST);
+        assertEquals(expected, names(result), "The cache contains exactly eleven natives and its manifest.");
         assertEquals(READY, installer.snapshot().phase());
         assertTrue(fixture.pack().archives().get(0).urls().isEmpty(), "Local candidates do not imply a published URL");
         assertEquals(result, installer.ensureInstalled(platform));

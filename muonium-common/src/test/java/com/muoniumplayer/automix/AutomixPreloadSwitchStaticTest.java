@@ -36,7 +36,7 @@ class AutomixPreloadSwitchStaticTest {
     @DisplayName("armTrack 取不到流时必须跑换源救援，而不是静默放弃这一轮预备")
     void armingWithoutStreamRunsTheSwitchPipeline() throws IOException {
         String armTrack = region(cloudMusic(),
-                "private void armTrack(Music song", "private int armTrialSwitches;");
+                "private void armTrack(ArmPreparation preparation, Music song", "private int armTrialSwitches;");
 
         assertTrue(armTrack.contains("armNoStreamRescue(song, index, armGeneration, armRevision);"),
                 "预备期取不到流时不做换源，搜索匹配就会推迟到 playSong，automix 白预备");
@@ -94,7 +94,7 @@ class AutomixPreloadSwitchStaticTest {
     @DisplayName("试听片段那一路的触发与文案一字不动")
     void trialClipPathKeepsItsTriggerAndMessage() throws IOException {
         String armTrack = region(cloudMusic(),
-                "private void armTrack(Music song", "private int armTrialSwitches;");
+                "private void armTrack(ArmPreparation preparation, Music song", "private int armTrialSwitches;");
         String all = cloudMusic();
 
         assertTrue(armTrack.contains("armTrialClipRescue(song, index, armGeneration, armRevision);"),
@@ -113,7 +113,7 @@ class AutomixPreloadSwitchStaticTest {
     @DisplayName("预备期在解析之前等脚本就绪，且等待时长由剩余跑道裁剪")
     void preloadWaitsForTheCustomSourceBeforeResolving() throws IOException {
         String armTrack = region(cloudMusic(),
-                "private void armTrack(Music song", "private int armTrialSwitches;");
+                "private void armTrack(ArmPreparation preparation, Music song", "private int armTrialSwitches;");
 
         int wait = armTrack.indexOf(".awaitReady(readyWaitMs)");
         int resolve = armTrack.indexOf("song.getPlayUrl()");

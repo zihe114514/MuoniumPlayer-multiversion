@@ -88,11 +88,24 @@ class RoomBlendSyncGuardStaticTest {
         assertTrue(accessor.contains("blendRemainingMillis()"),
                 "一起听那一层要能通过公开入口问到交叠还剩多久 —— 播放在播放线程上，字段不能直接读");
 
-        String body = region(source, "long blendRemainingMillis()", "处理待处理的手动跳过");
-        assertTrue(body.contains("progressAt(fade, System.currentTimeMillis())"),
-                "必须用渐变自己的进度：startedAt 在暂停时会被平移，直接减墙钟会算出一条跑得更快的时钟");
-        assertTrue(!body.contains("System.currentTimeMillis() - fade.startedAt"),
-                "同上：这一句绕过了渐变时钟");
+        String host = region(source, "long blendRemainingMillis()", "处理待处理的手动跳过");
+        assertTrue(host.contains("return automixPlayback.remainingMillis();"),
+                "CloudMusic 只能转发给共享过渡执行器，不能在旧 PlayThread 内再算一份时钟");
+
+        String engine = read(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "automix", "playback", "AutomixTransitionEngine.java")));
+        String remaining = region(engine, "public long remainingMillis()", "由播放监督 tick 调用");
+        assertTrue(remaining.contains("double held = fade.pausedProgress;")
+                        && remaining.contains("held >= 0.0 ? held : progressAt(fade, clock.getAsLong())"),
+                "暂停时必须读冻结进度，播放时才从执行器时钟推算，不能直接看墙钟");
+        assertTrue(remaining.contains("Math.ceil((1.0 - progress) * fade.overlapMillis)"),
+                "剩余长度要按执行器实际交叠时长计算并向上取整");
+
+        String tick = region(engine, "public void tick(D activeDeck)", "提前结束时只拉平");
+        assertTrue(tick.contains("fade.pausedProgress = progressAt(fade, now);"),
+                "暂停 tick 必须发布冻结进度，避免两次 tick 间保护窗继续缩短");
+        assertFalse(remaining.contains("System.currentTimeMillis() - fade.startedAt"),
+                "禁止绕过执行器时钟直接用墙钟相减");
     }
 
     @Test

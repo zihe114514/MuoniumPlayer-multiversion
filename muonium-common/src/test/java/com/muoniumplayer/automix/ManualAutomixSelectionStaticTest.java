@@ -77,7 +77,7 @@ class ManualAutomixSelectionStaticTest {
 
     @Test
     void ownershipMovesOnlyAfterSuccessfulStartAndOldFadeIsReleased() throws Exception {
-        String commit = region(source(), "long overlapOverrideMillis, ManualSelection selection)", "private void driveAutomixFade()");
+        String commit = region(source(), "long overlapOverrideMillis, ManualSelection selection)", "private void finishAutomixFade()");
         int start = commit.indexOf("incoming.startPrepared()");
         int accepted = commit.indexOf("if (incoming.isPausing())");
         int previousFade = commit.indexOf("if (selection != null) finishAutomixFade()");
@@ -112,7 +112,7 @@ class ManualAutomixSelectionStaticTest {
     void manualNextUsesTheSameDspAndRestoresTheSongBeginning() throws Exception {
         String cloud = source();
         String handover = region(cloud, "long overlapOverrideMillis, ManualSelection selection)",
-                "private void driveAutomixFade()");
+                "private void finishAutomixFade()");
         assertTrue(handover.contains("selection != null && selection.naturalAdvance"));
         assertTrue(handover.contains("AutomixPlan.naturalQuickMix(overlapOverrideMillis)"));
         assertTrue(handover.contains("manualTransition ? manualSelectionPlan() : track.plan"));
@@ -124,8 +124,12 @@ class ManualAutomixSelectionStaticTest {
                 < handover.indexOf("incoming.startPrepared()"));
         assertTrue(handover.indexOf("outgoing.enableManualTransitionProcessing()")
                 > handover.indexOf("if (incoming.isPausing())"));
-        assertTrue(cloud.contains("fade.plan.outgoingMidDb(progress)"));
-        assertTrue(cloud.contains("fade.plan.outgoingHighDb(progress)"));
+        String engine = Files.readString(ProjectPaths.sharedJava().resolve(Paths.get(
+                "com", "muoniumplayer", "automix", "playback", "AutomixTransitionEngine.java")));
+        String writer = region(engine, "private void writeTransitionFrame(Transition<D> fade, double progress)",
+                "private void writeTransitionFrameOnAudioThread(");
+        assertTrue(writer.contains("fade.plan.outgoingMidDb(progress)"));
+        assertTrue(writer.contains("fade.plan.outgoingHighDb(progress)"));
         String audio = Files.readString(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "ncm", "music", "AudioPlayer.java")));
         String cue = region(audio, "private float cueTo(", "private void primeStreamWindow(");
@@ -192,7 +196,7 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(naturalHandover.contains("naturalSelection != selection"));
         assertTrue(naturalHandover.contains("performAutomixHandover(outgoing, track, NATURAL_QUICK_MIX_MILLIS, selection)"));
         String commit = region(cloud, "long overlapOverrideMillis, ManualSelection selection)",
-                "private void driveAutomixFade()");
+                "private void finishAutomixFade()");
         assertTrue(commit.contains("selection.naturalAdvance ? naturalSelection == selection"));
         assertFalse(naturalHandover.contains("manualSelection = selection"));
         String plan = Files.readString(ProjectPaths.sharedJava().resolve(Paths.get("com", "muoniumplayer", "automix", "planning", "AutomixPlan.java")));

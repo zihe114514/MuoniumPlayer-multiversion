@@ -4,30 +4,32 @@ import com.muoniumplayer.testsupport.AutomixSources;
 
 import com.muoniumplayer.automix.planning.AutomixPlan;
 import com.muoniumplayer.automix.planning.FoliaTransitionStyle;
+import com.muoniumplayer.automix.playback.AutomixTransitionEngine;
 
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 交叉淡入淡出曲线的音频线程执行路径。
+ * 自动过渡的音频线程行为与 DSP 写入边界。
  *
-  * <p>此文件的一半是常规的源码扫描，因为真正重要的契约在于
-  * <em>代码在何处</em>以及<em>它不得调用什么</em>：音频线程不得推送命令
- * 到 JSyn 的队列，并且它不得在每个输出缓冲区清除一次滤波器状态。另一半是
- * 对 {@link AutomixPlan} 的真实数值检查：此设计无法完全消除的一个竞态是
- * 在混合刚完成后到达的帧，只有当每个输入通道曲线届时都已恢复到中性时，
- * 答案才是正确的。</p>
+ * <p>执行器行为由可控时钟和假播放牌验证；源码断言保留直写端口与共享曲线写入器边界。</p>
  */
 class AutomixAudioThreadExecutionStaticTest {
 
@@ -36,7 +38,7 @@ class AutomixAudioThreadExecutionStaticTest {
     /**
      * 完成竞态，通过算术而非锁定来消除。
      *
-     * <p>{@code driveAutomixFade()} clears {@code activeFade} and then flattens the incoming deck.
+     * <p>The executor clears its active transition and then flattens the owned incoming deck.
      * 音频任务已经在处理的帧仍可能在之后到达，因此计划自身的结束状态
      * 必须<em>就是</em>扁平化状态——否则一次意外写入可能导致低音切除或
      * 人声消除卡在听众保留的通道上。</p>
@@ -67,91 +69,129 @@ class AutomixAudioThreadExecutionStaticTest {
     @Test
     @DisplayName("曲线只有一份实现，tick 与音频任务都走它")
     void everyCurveWriteGoesThroughTheSharedFrameWriter() throws IOException {
+        String engine = read(playback("AutomixTransitionEngine.java"));
+        String writer = body(engine, "private void writeTransitionFrame(Transition<D> fade, double progress)");
+        assertEquals(1, count(writer, "decks.writeIncoming("), "进场 DSP 曲线必须在共享写入器中写一次");
+        assertEquals(1, count(writer, "decks.writeOutgoing("), "出场 DSP 曲线必须在共享写入器中写一次");
+
+        String tick = body(engine, "public void tick(D activeDeck)");
+        String audioTask = body(engine, "private void writeTransitionFrameOnAudioThread(Transition<D> fade)");
+        assertTrue(tick.contains("writeTransitionFrame(fade, progress);"),
+                "监督 tick 必须使用执行器的共享帧写入器");
+        assertTrue(audioTask.contains("writeTransitionFrame(fade, progress);"),
+                "音频任务必须使用同一个共享帧写入器");
+
         String cloud = read(music("CloudMusic.java"));
-
-        // 两条曲线、两个名字：进场方走 applyAutomixFrame(fade, bass, vocal, mid, high)，
-        // 出场方走 applyOutgoingAutomixFrame(fade, bass, vocal, tempo, pitch)——后者必须另起名字
-        // 是因为它前面已经占了五个 float 参数的那条重载，Java 只看参数类型分不开。
-        // 要守的不变量没变：写曲线的位置只有 writeTransitionFrame 这一处，各一次。
-        assertEquals(1, count(cloud, ".applyAutomixFrame("),
-                "进场方的曲线写入必须只有 writeTransitionFrame 里那一处");
-        assertEquals(1, count(cloud, ".applyOutgoingAutomixFrame("),
-                "出场方的曲线写入必须只有 writeTransitionFrame 里那一处，多一处就是有了第二个写入者");
-
-        String tick = body(cloud, "private void driveAutomixFade()");
-        assertTrue(tick.contains("writeTransitionFrame(fade, progress)"),
-                "tick 也必须走同一份实现，不能自己再写一遍曲线");
-        // 混合结束后，tick 仍可将输入通道扁平化；它不能做的是
-        // 采样计划本身，因为那会使它成为带第二个时钟的第二个写入器。
-        for (String direct : new String[]{"setFadeGain(fade.plan", "setBassGainDb(fade.plan",
-                "setVocalDuckDepth(fade.plan", "setMidGainDb(fade.plan", "setHighGainDb(fade.plan",
-                "setSpeedAndPitch("}) {
-            assertFalse(tick.contains(direct),
-                    "driveAutomixFade 不能再自己采样计划写 " + direct + "，否则两个写入者会给出不同的曲线");
-        }
+        String hostTick = body(cloud, "private void waitForPlaybackCompletion()");
+        assertTrue(hostTick.contains("automixPlayback.tick(ownedPlayer)"),
+                "CloudMusic 只负责把宿主播放牌接入监督 tick");
+        assertTrue(cloud.contains("automixPlayback.start(outgoing, incoming, plan, effectiveOverlap)"),
+                "播放牌交接完成后才启动执行器");
     }
 
-    /** 高分辨率写入器仅在有内容可写时存在。 */
     @Test
     @DisplayName("音频任务随一次淡化注册，两条结束路径都注销")
-    void audioTaskLivesExactlyAsLongAsTheBlend() throws IOException {
-        String cloud = read(music("CloudMusic.java"));
+    void audioTaskRegistersAtStartAndIsClearedOnBothCompletionPaths() throws Exception {
+        AtomicLong now = new AtomicLong();
+        FakeDeckAccess decks = new FakeDeckAccess();
+        FakeAudioTasks tasks = new FakeAudioTasks();
+        FakeListener listener = new FakeListener();
+        AutomixTransitionEngine<String> engine = engine(decks, tasks, listener, now::get);
 
-        assertTrue(body(cloud, "private void registerAutomixAudioTask()")
-                        .contains("Engine.addAudioTask(automixAudioTask)"),
-                "注册必须落到引擎的音频任务列表上");
-        assertTrue(body(cloud, "private void unregisterAutomixAudioTask()")
-                        .contains("Engine.removeAudioTask(automixAudioTask)"),
-                "注销必须走对应的移除接口");
-        assertTrue(cloud.contains("registerAutomixAudioTask();"),
-                "淡化开始时必须注册");
-        assertTrue(body(cloud, "private void driveAutomixFade()").contains("unregisterAutomixAudioTask();"),
-                "自然跑完的那条路径必须注销，否则已结束的会话会被捕获引用一直持有");
-        assertTrue(body(cloud, "private void finishAutomixFade()").contains("unregisterAutomixAudioTask();"),
-                "提前结束（取消 / 手动切歌 / 会话拆除）那条路径也必须注销");
+        engine.start("out", "in", AutomixPlan.manualQuickMix(1_000L), 1_000L);
+        assertEquals(1, tasks.added.size(), "start 必须注册一个音频任务");
+        Runnable naturalTask = tasks.added.get(0);
+        assertSame(naturalTask, tasks.active.get(0));
+        now.set(1_000L);
+        engine.tick("in");
+        assertFalse(engine.isActive(), "监督 tick 到达终点后应自然收尾");
+        assertEquals(1, tasks.removed.size(), "自然结束必须注销任务");
+        assertSame(naturalTask, tasks.removed.get(0));
+        assertTrue(tasks.active.isEmpty());
+        assertEquals(1, decks.incomingGains.size(), "自然结束帧必须写一次进场曲线");
+        assertEquals(1, decks.outgoingWrites, "自然结束帧必须写一次出场曲线");
+        assertEquals(1, decks.restores);
+        assertEquals(List.of("out"), listener.released);
+        int naturalWrites = decks.incomingGains.size();
+        naturalTask.run();
+        assertEquals(naturalWrites, decks.incomingGains.size(), "注销后的残留回调不得保留引擎引用");
+
+        AtomicLong finishClock = new AtomicLong();
+        FakeDeckAccess finishDecks = new FakeDeckAccess();
+        FakeAudioTasks finishTasks = new FakeAudioTasks();
+        FakeListener finishListener = new FakeListener();
+        AutomixTransitionEngine<String> finishEngine =
+                engine(finishDecks, finishTasks, finishListener, finishClock::get);
+        finishEngine.start("out", "in", AutomixPlan.manualQuickMix(1_000L), 1_000L);
+        Runnable finishTask = finishTasks.active.get(0);
+        finishEngine.finish("in");
+        assertFalse(finishEngine.isActive());
+        assertEquals(1, finishTasks.removed.size(), "提前 finish 必须注销任务");
+        assertSame(finishTask, finishTasks.removed.get(0));
+        assertTrue(finishTasks.active.isEmpty());
+        assertEquals(1, finishDecks.restores);
+        assertEquals(List.of("out"), finishListener.released);
+        finishTask.run();
+        assertTrue(finishDecks.incomingGains.isEmpty(), "提前 finish 后的回调不得再写曲线");
     }
 
-    /**
-     * 音频线程读取的所有内容都必须对它可见，tick 回读的所有内容
-     * 都必须对 tick 可见。
-     */
     @Test
-    @DisplayName("跨线程共享的淡化状态都是 volatile")
-    void sharedFadeStateIsPublishedToBothThreads() throws IOException {
-        String cloud = read(music("CloudMusic.java"));
-        String fade = body(cloud, "private static final class AutomixFade {");
+    @DisplayName("音频线程停更超过 40 ms 后监督 tick 接回两条曲线")
+    void tickTakesBothCurveWritesBackAfterAudioTaskStops() throws Exception {
+        AtomicLong now = new AtomicLong();
+        FakeDeckAccess decks = new FakeDeckAccess();
+        FakeAudioTasks tasks = new FakeAudioTasks();
+        AutomixTransitionEngine<String> engine = engine(decks, tasks, new FakeListener(), now::get);
+        engine.start("out", "in", AutomixPlan.manualQuickMix(1_000L), 1_000L);
+        Runnable audioTask = tasks.active.get(0);
 
-        assertTrue(fade.contains("private volatile long startedAt;"),
-                "音频任务要采样 startedAt，没有 volatile 就可能一直读到旧值");
-        assertTrue(fade.contains("private volatile double pausedProgress = -1.0;"),
-                "暂停进度是 tick 写给音频任务的，必须是 volatile");
-        assertTrue(fade.contains("private volatile long audioDrivenAt;"),
-                "写入权交接靠这个字段，必须是 volatile");
-        assertTrue(cloud.contains("private volatile AutomixFade activeFade;"),
-                "淡化对象本身的发布也必须是 volatile");
+        now.set(10L);
+        audioTask.run();
+        assertEquals(1, decks.incomingGains.size());
+        assertEquals(1, decks.outgoingWrites);
+        now.set(30L);
+        engine.tick("in");
+        assertEquals(1, decks.incomingGains.size(), "40 ms 内监督 tick 不得重复写音频曲线");
+        assertEquals(1, decks.outgoingWrites);
+
+        now.set(51L);
+        engine.tick("in");
+        assertEquals(2, decks.incomingGains.size(), "音频任务停更 41 ms 后 tick 应接管");
+        assertEquals(2, decks.outgoingWrites, "出场曲线也应随同一帧接管");
     }
 
-    /** 高分辨率绝不能将正常工作的过渡变成卡住的过渡。 */
     @Test
-    @DisplayName("音频任务不报数时 tick 自动收回写入权")
-    void theTickTakesTheWritesBackWhenTheAudioThreadGoesQuiet() throws IOException {
-        String cloud = read(music("CloudMusic.java"));
-        String tick = body(cloud, "private void driveAutomixFade()");
-        String task = body(cloud, "private void writeTransitionFrameOnAudioThread()");
+    @DisplayName("暂停期间剩余时长和音频采样进度保持冻结")
+    void pausedTransitionFreezesRemainingTimeAndAudioCurve() throws Exception {
+        AtomicLong now = new AtomicLong();
+        FakeDeckAccess decks = new FakeDeckAccess();
+        FakeAudioTasks tasks = new FakeAudioTasks();
+        FakeListener listener = new FakeListener();
+        AutomixTransitionEngine<String> engine = engine(decks, tasks, listener, now::get);
+        engine.start("out", "in", AutomixPlan.manualQuickMix(1_000L), 1_000L);
 
-        assertTrue(cloud.contains("private static final long AUDIO_DRIVEN_WINDOW_MILLIS = 40L;"),
-                "兜底窗口应当是几个音频缓冲的量级");
-        assertTrue(tick.contains("now - fade.audioDrivenAt >= AUDIO_DRIVEN_WINDOW_MILLIS"),
-                "tick 必须显式检查音频任务的存活，而不是无条件让位");
-        int write = task.indexOf("writeTransitionFrame(fade, progress);");
-        int mark = task.indexOf("fade.audioDrivenAt = now;");
-        assertTrue(write >= 0 && mark > write,
-                "只有在写入成功之后才能登记这一帧，否则一次抛异常就等于永久让出了写入权");
-        assertTrue(task.contains("catch (Throwable ignored)"),
-                "音频线程上的异常必须被吞掉，绝不能把异常抛回合成线程");
-        assertTrue(task.contains("fade.pausedProgress")
-                        && task.contains("held >= 0.0 ? held : progressAt(fade, now)"),
-                "暂停期间必须按住进度，不能让墙钟在两次 tick 之间继续走");
+        now.set(250L);
+        decks.activePaused = true;
+        engine.tick("in");
+        long frozenRemaining = engine.remainingMillis();
+        assertTrue(listener.paused);
+        assertEquals(1_000L, frozenRemaining);
+
+        now.set(500L);
+        tasks.active.get(0).run();
+        float frozenGain = decks.incomingGains.get(0);
+        now.set(800L);
+        engine.tick("in");
+        assertEquals(frozenRemaining, engine.remainingMillis(), "暂停经过的墙钟时间不能消耗剩余渐变");
+        tasks.active.get(0).run();
+        assertEquals(frozenGain, decks.incomingGains.get(1), .0001f,
+                "音频任务必须继续采样冻结的进度");
+
+        decks.activePaused = false;
+        now.set(900L);
+        engine.tick("in");
+        assertFalse(listener.paused);
+        assertEquals(900L, engine.remainingMillis(), "恢复后渐变时钟继续前进");
     }
 
     /** {@code *Now} 系列存在的全部原因：不排队命令的端口写入。 */
@@ -271,6 +311,72 @@ class AutomixAudioThreadExecutionStaticTest {
                 midTiltDb, highTiltDb, false, .42, .42, .45, false, 500.0);
     }
 
+    @SuppressWarnings("unchecked")
+    private static AutomixTransitionEngine<String> engine(
+            FakeDeckAccess decks, FakeAudioTasks tasks, FakeListener listener, LongSupplier clock)
+            throws Exception {
+        // The clock constructor is package-private; reflection lets this shared test inject deterministic time.
+        Constructor<?> constructor = AutomixTransitionEngine.class.getDeclaredConstructor(
+                AutomixTransitionEngine.DeckAccess.class,
+                AutomixTransitionEngine.AudioTasks.class,
+                AutomixTransitionEngine.Listener.class,
+                LongSupplier.class);
+        constructor.setAccessible(true);
+        return (AutomixTransitionEngine<String>) constructor.newInstance(decks, tasks, listener, clock);
+    }
+
+    private static final class FakeDeckAccess implements AutomixTransitionEngine.DeckAccess<String> {
+        private boolean activePaused;
+        private boolean outgoingPaused;
+        private int outgoingWrites;
+        private int restores;
+        private final List<Float> incomingGains = new ArrayList<>();
+
+        @Override public boolean isPaused(String deck) { return activePaused; }
+        @Override public boolean canPause(String deck) { return !outgoingPaused; }
+        @Override public void pause(String deck) { outgoingPaused = true; }
+        @Override public void resume(String deck) { outgoingPaused = false; }
+        @Override public void stopForReplacement(String deck) { }
+        @Override public void restore(String deck) { restores++; }
+        @Override public float loudnessGain(String deck) { return 1.0f; }
+
+        @Override
+        public void writeIncoming(String deck, float gain, float bassDb, float vocalDepth,
+                                  float midDb, float highDb) {
+            incomingGains.add(gain);
+        }
+
+        @Override
+        public void writeOutgoing(String deck, float gain, float bassDb, float vocalDepth,
+                                  float midDb, float highDb, float tempo, float pitch) {
+            outgoingWrites++;
+        }
+    }
+
+    private static final class FakeAudioTasks implements AutomixTransitionEngine.AudioTasks {
+        private final List<Runnable> active = new ArrayList<>();
+        private final List<Runnable> added = new ArrayList<>();
+        private final List<Runnable> removed = new ArrayList<>();
+
+        @Override public void add(Runnable task) {
+            active.add(task);
+            added.add(task);
+        }
+
+        @Override public void remove(Runnable task) {
+            active.remove(task);
+            removed.add(task);
+        }
+    }
+
+    private static final class FakeListener implements AutomixTransitionEngine.Listener<String> {
+        private boolean paused;
+        private final List<String> released = new ArrayList<>();
+
+        @Override public void setPaused(boolean paused) { this.paused = paused; }
+        @Override public void releaseOutgoing(String outgoing) { released.add(outgoing); }
+    }
+
     private static int count(String haystack, String needle) {
         int total = 0;
         int at = haystack.indexOf(needle);
@@ -306,6 +412,10 @@ class AutomixAudioThreadExecutionStaticTest {
 
     private static Path music(String file) {
         return AutomixSources.music(file);
+    }
+
+    private static Path playback(String file) {
+        return ProjectPaths.sharedJava().resolve(Paths.get("com", "muoniumplayer", "automix", "playback", file));
     }
 
     private static Path repackage(String a, String b, String file) {

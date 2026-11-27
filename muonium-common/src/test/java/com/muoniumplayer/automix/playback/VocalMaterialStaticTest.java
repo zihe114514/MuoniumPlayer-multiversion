@@ -141,9 +141,24 @@ class VocalMaterialStaticTest {
         assertTrue(trim.contains(".voc.f32") && trim.contains("file.delete()"), "按最旧的先删");
 
         String separator = read(music("FoliaStemSeparator.java"));
-        assertTrue(separator.contains("analyse(float[] mono, int sampleRate, long startMillis")
-                        && separator.contains("AutomixResampler.resample(mono, sampleRate"),
-                "分轨必须复用 Profiler 已读取的单声道窗口，不能重新打开文件解码");
+        String analysis = between(profiler, "private static FoliaTrackProfile analyse(",
+                "private static float[] sectionEdges(");
+        assertTrue(analysis.contains("AnalysisAudio audio = AnalysisAudioSource.open(source);"),
+                "profile 必须用独立于播放牌的 AnalysisAudio 解码句柄，不能读播放采样流");
+        assertTrue(analysis.contains("float[] mono = audio.readMono(start, window);"),
+                "profile 时间戳与 stem 共用同一个有界分析窗口");
+        assertTrue(analysis.contains("FoliaStemSeparator.analyse(source, start, window, audio, mono, outgoing,"),
+                "stem 分离必须收到该独立分析句柄及已读窗口，而不是重新从播放牌取样");
+        assertTrue(analysis.contains("audio.close();"), "独立分析解码器必须在 profile 生命周期结束时关闭");
+
+        assertTrue(separator.contains("AnalysisAudio audio, float[] decodedMono"),
+                "stem separator 的输入契约必须明确接收分析音频与可复用的单声道窗口");
+        String onnx = between(separator, "if (FoliaModelManager.preferOnnxInference())",
+                "if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME))");
+        assertTrue(onnx.contains("decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis)"),
+                "ONNX stem 路径优先复用 profile 已解码的窗口；仅在没有窗口时再读分析源");
+        assertTrue(separator.contains("float[] mono = audio.readMono(startMillis, lengthMillis);"),
+                "桌面 runner 也只能从同一独立 AnalysisAudio 句柄读有界窗口");
         assertTrue(separator.contains("part.length() != profile.materialFrames * FLOAT_BYTES"),
                 "长度对不上就不发布：宁缺勿错位");
         assertFalse(separator.contains("return profile.isUsable() ? profile : null;"),
