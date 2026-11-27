@@ -29,9 +29,17 @@ final class SPlayerSettingsMotion {
     /** {@code fade-in} 用 {@code ease-out}。 */
     static final TransitionCurveCache.CachedBezier EASE_OUT =
             new TransitionCurveCache.CachedBezier(0, 0, .58, 1);
+    /**
+     * CSS 的默认缓动 {@code ease}：{@code cubic-bezier(0.25, 0.1, 0.25, 1)}。UnoCSS 里只写了
+     * {@code duration-250} 而没写 {@code ease-*} 的那些过渡（SMenu 行、SInput 边框）用的就是它。
+     */
+    static final TransitionCurveCache.CachedBezier CSS_EASE =
+            new TransitionCurveCache.CachedBezier(.25, .1, .25, 1);
 
     /** 对话框进 / 出。 */
     static final double DIALOG_IN_MS = 200, DIALOG_OUT_MS = 150;
+    /** 遮罩进 / 出（{@code overlay-in} / {@code overlay-out}）。 */
+    static final double OVERLAY_IN_MS = 200, OVERLAY_OUT_MS = 150;
     /** 右栏内容切分类时的整块淡入。 */
     static final double FADE_IN_MS = 150;
     /** 分区标题与条目卡的滑入，每项错开这么多。 */
@@ -41,6 +49,10 @@ final class SPlayerSettingsMotion {
     /** 下拉弹出 / 收起；箭头旋转；菜单行与卡片的悬停过渡；开关轨道与滑块。 */
     static final double SELECT_IN_MS = 150, SELECT_OUT_MS = 100, CHEVRON_MS = 200;
     static final double HOVER_MS = 250, CARD_MS = 300, SWITCH_MS = 300;
+    /** {@code SInput} 的边框/底色/光环过渡，以及菜单行的底色与文字色过渡。 */
+    static final double FIELD_MS = 250;
+    /** 搜索结果浮层：进 200ms ease-out（上移 4px + 淡入），出 150ms ease-in。 */
+    static final double POPOVER_IN_MS = 200, POPOVER_OUT_MS = 150;
 
     private SPlayerSettingsMotion() {
     }
@@ -92,7 +104,14 @@ final class SPlayerSettingsMotion {
     }
 
     /** 所有补间共用的单调时钟（纳秒）。 */
+    private static volatile java.util.function.LongSupplier clock = System::nanoTime;
+
+    /** 测试用：换掉时钟源，才能逐毫秒采样动画曲线。生产代码不要调用。 */
+    static void clock(java.util.function.LongSupplier source) {
+        clock = source == null ? System::nanoTime : source;
+    }
+
     static long now() {
-        return System.nanoTime();
+        return clock.getAsLong();
     }
 }

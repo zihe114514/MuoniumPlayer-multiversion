@@ -64,6 +64,16 @@ final class SPlayerSettingsPalette {
         return pick(L_SURFACE_BRIGHT, D_SURFACE_BRIGHT);
     }
 
+    /**
+     * 表单控件底色（UnoCSS 快捷类 {@code bg-field} = {@code bg-surface-bright/40}）：
+     * 卡片底 {@code surface-panel} 朝 {@code surface-bright} 混 40%。半透明是叠在卡片上的，
+     * 所以必须按「叠在 panel 上」折算成实色，不能直接拿 bright 当底——暗色下那是 #48484E，
+     * 画出来是一块发白的灰砖。
+     */
+    static int field() {
+        return SPlayerStyle.mix(panel(), bright(), .40);
+    }
+
     /** 主要文字。 */
     static int onSurface() {
         return pick(L_ON_SURFACE, D_ON_SURFACE);

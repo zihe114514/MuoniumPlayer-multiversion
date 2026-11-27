@@ -91,7 +91,7 @@ class SPlayerSettingsSheetStaticTest {
                 SPlayerIcons.GAMEPAD, SPlayerIcons.LAYOUT_GRID, SPlayerIcons.STAR, SPlayerIcons.CAPTIONS,
                 SPlayerIcons.AUDIO_LINES, SPlayerIcons.SPARKLES, SPlayerIcons.PLAY, SPlayerIcons.PALETTE,
                 SPlayerIcons.ALBUM, SPlayerIcons.LIBRARY, SPlayerIcons.GLOBE, SPlayerIcons.CHECK,
-                SPlayerIcons.CHEVRON_DOWN, SPlayerIcons.SEARCH}) {
+                SPlayerIcons.CHEVRON_DOWN, SPlayerIcons.SEARCH, SPlayerIcons.CLOSE}) {
             assertTrue(SPlayerIcons.has(name), "图标表里没有：" + name);
         }
     }
