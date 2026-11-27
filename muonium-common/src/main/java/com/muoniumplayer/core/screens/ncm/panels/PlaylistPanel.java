@@ -16,6 +16,7 @@ import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
@@ -709,7 +710,9 @@ public class PlaylistPanel extends NCMPanel {
 
         // 将加载反馈保持在被裁剪的歌曲列表上方。该控件会在
         // 异步请求完成后自行淡出。
-        PanelLoadingWidget loadingWidget = new PanelLoadingWidget("正在加载曲目…");
+        // 文案用 SPlayer 的 common.loading（「加载中」）：歌单页的页头（封面、标题、按钮）此刻
+        // 已经画出来了，列表区等的只是一批曲目，对应它 Collection.vue 里 v-else-if="loading" 那一块。
+        PanelLoadingWidget loadingWidget = new PanelLoadingWidget(PanelStateWidget.LOADING_LABEL);
         // 只把搜索结果页换成 search.svg 那枚取景框动画。同一份控件也服务歌单详情、主页、发现页
         // 与导航等待遮罩，那边等的是"一批曲目"而不是"一次搜索"，换成放大镜是在骗人。
         if (playList.isSearchResultList()) {
@@ -789,15 +792,13 @@ public class PlaylistPanel extends NCMPanel {
         if (this.emptyMusicMessageAdded || this.musicsPanel == null) return;
         this.musicsPanel.setUniformVerticalItemHeight(-1.0);
         this.emptyMusicMessageAdded = true;
-        LabelWidget empty = new LabelWidget("这张单还是空的 · 到任意列表点歌曲行右侧的「＋」，选它就能收进来",
-                FontManager.pf14bold);
-        empty.setClickable(false);
-        empty.setBeforeRenderCallback(() -> {
-            empty.setBounds(Math.max(1, this.musicsPanel.getWidth()), 28);
-            empty.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            empty.setPosition(10, 7);
-        });
-        this.musicsPanel.addChild(empty);
+        // SPlayer Collection 的空状态：music 图标（size-12、opacity-30）+ 一行 text-sm，整组居中、
+        // on-surface-variant/50。文案保留本仓这句带操作提示的话 —— 它比 SPlayer 的「暂无歌曲」
+        // 多告诉了用户怎么往这张单里加歌。
+        // 挂在面板上、铺在列表区的位置（和加载转子同一个挂法），不挂成滚动区的子控件：
+        // 那样它会被当成可滚动内容排掉，居中的图标就跟着滚动偏移跑了。
+        PanelStateWidget empty = PanelStateWidget.cover(this, this.musicsPanel);
+        empty.empty(SPlayerIcons.MUSIC, "这张单还是空的 · 到任意列表点歌曲行右侧的「＋」，选它就能收进来");
     }
 
     private void applyMusicFilter() {

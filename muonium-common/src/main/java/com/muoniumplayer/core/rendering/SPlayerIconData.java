@@ -175,6 +175,14 @@ final class SPlayerIconData {
             "m21 21l-4.34-4.34",
             "M3 11 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0",
         });
+        // 搜索「无结果」那枚：放大镜里一个叉。lucide-static v1.81.0 icons/search-x.svg，
+        // 其中 <circle cx="11" cy="11" r="8"/> 按本表的惯例写成两段半圆。
+        STROKE.put("search-x", new String[] {
+            "m13.5 8.5l-5 5",
+            "m8.5 8.5l5 5",
+            "M3 11 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0",
+            "m21 21l-4.3-4.3",
+        });
         STROKE.put("settings", new String[] {
             "M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34"
                 + " 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659"
@@ -331,6 +339,12 @@ final class SPlayerIconData {
         STROKE.put("rotate-ccw", new String[] {
             "M3 12a9 9 0 1 0 9-9a9.75 9.75 0 0 0-6.74 2.74L3 8",
             "M3 3v5h5",
+        });
+        // 顺时针的单箭头。lucide-static v1.81.0 icons/rotate-cw.svg —— 与 refresh-cw 不是同一枚：
+        // 那个是双向箭头，这个只有一段。SPlayer 搜索页的「重试」用的是这一枚。
+        STROKE.put("rotate-cw", new String[] {
+            "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
+            "M21 3v5h-5",
         });
         STROKE.put("palette", new String[] {
             "M12 22a1 1 0 0 1 0-20a10 9 0 0 1 10 9a5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75"

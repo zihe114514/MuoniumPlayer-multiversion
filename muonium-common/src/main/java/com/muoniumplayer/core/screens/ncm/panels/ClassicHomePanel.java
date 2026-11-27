@@ -16,6 +16,7 @@ import com.muoniumplayer.core.ncm.music.QishuiBackend;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -180,8 +181,11 @@ public class ClassicHomePanel extends NCMPanel {
     private void showInitialPlaceholder() {
         if (!this.getChildren().isEmpty()) return;
         PendingHomeData data = this.pendingUi.pending;
-        layoutPlaceholder(data != null && data.playlists == null ? data.title : "正在加载…",
-                data == null || data.playlists != null || data.spinning);
+        // 结果在建页之前就已经到了（而且是失败/空）时，沿用那条数据：文案、是否在转、是否失败。
+        final boolean settled = data != null && data.playlists == null;
+        layoutPlaceholder(settled ? data.title : "正在加载…",
+                data == null || data.playlists != null || data.spinning,
+                settled && data.failed);
     }
 
     /** End UI ownership without cancelling recommendation work that still populates shared caches. */
@@ -215,16 +219,27 @@ public class ClassicHomePanel extends NCMPanel {
     }
 
     private void requestLayout(List<PlayList> playlists, String title) {
-        queueHomeData(new PendingHomeData(new ArrayList<>(playlists), title, false, false));
+        queueHomeData(new PendingHomeData(new ArrayList<>(playlists), title, false, false, false));
     }
 
+    /** 请求仍在进行：页头 + 居中的转子。 */
     private void requestPlaceholder(String message, boolean spinning) {
-        queueHomeData(new PendingHomeData(null, message, spinning, false));
+        queueHomeData(new PendingHomeData(null, message, spinning, false, false));
+    }
+
+    /**
+     * 请求失败：页头 + 错误态（警示三角 + 原因 + 重试）。
+     *
+     * <p>和「空」分开记，不靠文案里有没有「失败」二字去猜 —— 那样改一句提示就会把错误态变成空状态。
+     * 与 {@link HomePanel#requestFailure} 是同一套规则，经典布局与 SPlayer 布局共用。</p>
+     */
+    private void requestFailure(String message) {
+        queueHomeData(new PendingHomeData(null, message, false, false, true));
     }
 
     private void requestQishuiProgress(List<PlayList> playlists) {
         if (!playlists.isEmpty()) queueHomeData(new PendingHomeData(
-                new ArrayList<>(playlists), qishuiRecommendationTitle(playlists.size()), false, true));
+                new ArrayList<>(playlists), qishuiRecommendationTitle(playlists.size()), false, true, false));
     }
 
     private void queueHomeData(PendingHomeData data) {
@@ -239,7 +254,7 @@ public class ClassicHomePanel extends NCMPanel {
                 NCMScreen.getInstance().getContentHostGeneration());
         if (data == null) return;
         if (data.playlists == null) {
-            layoutPlaceholder(data.title, data.spinning);
+            layoutPlaceholder(data.title, data.spinning, data.failed);
             this.layoutRequestGeneration = -1L;
         } else if (data.progressive && this.cardsPanel != null
                 && this.layoutRequestGeneration == this.requestTicket.generation) {
@@ -329,12 +344,16 @@ public class ClassicHomePanel extends NCMPanel {
         private final String title;
         private final boolean spinning;
         private final boolean progressive;
+        /** 这是一次失败（而不是「还没好」或「没内容」）；见 {@link #requestFailure}。 */
+        private final boolean failed;
 
-        private PendingHomeData(List<PlayList> playlists, String title, boolean spinning, boolean progressive) {
+        private PendingHomeData(List<PlayList> playlists, String title, boolean spinning, boolean progressive,
+                                boolean failed) {
             this.playlists = playlists;
             this.title = title;
             this.spinning = spinning;
             this.progressive = progressive;
+            this.failed = failed;
         }
     }
 
@@ -360,7 +379,7 @@ public class ClassicHomePanel extends NCMPanel {
             ClassicHomePanel dummy = new ClassicHomePanel(Collections.singletonList(
                     new PlayList(-1L, "prewarm", "", 0, 0L, null, null, 0L)), "prewarm");
             dummy.prewarming = true;
-            dummy.layoutPlaceholder("prewarm", true);
+            dummy.layoutPlaceholder("prewarm", true, false);
             dummy.onInit();
         } catch (Throwable t) {
             // 预热只买「首开不卡」这一份收益；失败时完整路径在真正打开时照常执行。
@@ -391,8 +410,17 @@ public class ClassicHomePanel extends NCMPanel {
      * 所以数据回来时这份占位会被自然覆盖，不需要额外清理。</p>
      *
      * @param spinning {@code false} 用于终态提示（获取失败），此时不该继续转
+    /**
+     * 首页的占位页：页头 + 一个居中的状态。
+     *
+     * <p>三种状态按 SPlayer 的规格画：加载中是圆弧转子 +「加载中」；获取失败是警示三角 +
+     * 「加载失败」+ 带图标的「重试」；没有内容是图标 + 一行字。页头用的是经典布局自己的样式，
+     * 这里不动 —— 只换下面那块状态。</p>
+     *
+     * @param message 状态文案：失败时是原因，空状态时是提示；加载中不用它
+     * @param failed   {@code true} = 获取失败（带重试）；{@code false} 时由 {@code spinning} 决定加载中还是空
      */
-    private void layoutPlaceholder(String message, boolean spinning) {
+    private void layoutPlaceholder(String message, boolean spinning, boolean failed) {
         this.getChildren().clear();
         this.scrollPanel = null;
         // 占位布局把网格整个丢掉，还没建完的那些卡片也就没有落点了：一起清掉，
@@ -418,13 +446,20 @@ public class ClassicHomePanel extends NCMPanel {
         this.addChild(lblWelcome);
 
         // 占位内容与正式网格从同一个 y 起排：数据回来换成网格时页面不会跳一下。
-        PanelLoadingWidget indicator = new PanelLoadingWidget(message);
-        indicator.setSpinning(spinning);
-        indicator.setClickable(false);
-        indicator.setBeforeRenderCallback(() -> indicator.setBounds(PAGE_MARGIN, CONTENT_TOP,
+        final PanelStateWidget state = new PanelStateWidget();
+        state.setClickable(false);
+        state.setBeforeRenderCallback(() -> state.setBounds(PAGE_MARGIN, CONTENT_TOP,
                 Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0),
                 Math.max(1.0, this.getHeight() - CONTENT_TOP - 30.0)));
-        this.addChild(indicator);
+        this.addChild(state);
+        if (failed) {
+            // 重试统一走 onInit：它按当前平台重新分发到对应的加载入口，并发新票根让旧请求作废。
+            state.error(message, this::onInit);
+        } else if (spinning) {
+            state.loading(null);
+        } else {
+            state.empty(SPlayerIcons.MUSIC, message);
+        }
     }
 
     private void loadNeteaseHome() {
@@ -513,7 +548,7 @@ public class ClassicHomePanel extends NCMPanel {
                 // 那比"页面空白"更糟 —— 用户会一直等一个不会来的结果。
                 // 有缓存时页面上已经是真实内容，不能拿失败提示把它盖掉。
                 if (hadCache) return;
-                requestPlaceholder("推荐歌单获取失败，请稍后重试", false);
+                requestFailure("推荐歌单获取失败，请稍后重试");
             });
 
             System.out.println("[Music] Loaded " + result.size() + " Netease homepage playlists.");
@@ -638,7 +673,7 @@ public class ClassicHomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, qqRecommendationTitle(displayed.size()));
                     } else {
-                        requestPlaceholder("QQ 音乐推荐获取失败，请稍后重试", false);
+                        requestFailure("QQ 音乐推荐获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable throwable) {
@@ -646,7 +681,7 @@ public class ClassicHomePanel extends NCMPanel {
                 System.err.println("[Music] QQ 首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("QQ 音乐推荐获取失败，请稍后重试", false);
+                        requestFailure("QQ 音乐推荐获取失败，请稍后重试");
                 });
             } finally {
                 qqHomeLoading = false;
@@ -687,7 +722,7 @@ public class ClassicHomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("QQ 音乐推荐获取失败，请稍后重试", false);
+                requestFailure("QQ 音乐推荐获取失败，请稍后重试");
             } else {
                 requestLayout(cached, qqRecommendationTitle(cached.size()));
             }
@@ -734,12 +769,12 @@ public class ClassicHomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, bodianRecommendationTitle(displayed.size()));
                     } else {
-                        requestPlaceholder("波点音乐推荐获取失败，请稍后重试", false);
+                        requestFailure("波点音乐推荐获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable failure) {
                 System.err.println("[Music/Bodian] Home recommendations failed: " + failure.getMessage());
-                publishCallback(ticket, () -> requestPlaceholder("波点音乐推荐获取失败，请稍后重试", false));
+                publishCallback(ticket, () -> requestFailure("波点音乐推荐获取失败，请稍后重试"));
             } finally {
                 bodianHomeLoading = false;
             }
@@ -774,7 +809,7 @@ public class ClassicHomePanel extends NCMPanel {
         final List<PlayList> cached = accountId.equals(bodianHomeAccountId)
                 ? new ArrayList<>(bodianHomePlaylists) : Collections.emptyList();
         publishCallback(ticket, () -> {
-            if (cached.isEmpty()) requestPlaceholder("波点音乐推荐获取失败，请稍后重试", false);
+            if (cached.isEmpty()) requestFailure("波点音乐推荐获取失败，请稍后重试");
             else requestLayout(cached, bodianRecommendationTitle(cached.size()));
         });
     }
@@ -820,14 +855,14 @@ public class ClassicHomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, kugouRecommendationTitle(displayed.size()));
                     } else {
-                        requestPlaceholder("酷狗推荐获取失败，请稍后重试", false);
+                        requestFailure("酷狗推荐获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable throwable) {
                 System.err.println("[Music] 酷狗首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("酷狗推荐获取失败，请稍后重试", false);
+                        requestFailure("酷狗推荐获取失败，请稍后重试");
                 });
             } finally {
                 kugouHomeLoading = false;
@@ -850,7 +885,7 @@ public class ClassicHomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("酷狗推荐获取失败，请稍后重试", false);
+                requestFailure("酷狗推荐获取失败，请稍后重试");
             } else {
                 requestLayout(cached, kugouRecommendationTitle(cached.size()));
             }
@@ -1069,7 +1104,7 @@ public class ClassicHomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, titleLine);
                     } else {
-                        requestPlaceholder("Apple Music 推荐获取失败，请稍后重试", false);
+                        requestFailure("Apple Music 推荐获取失败，请稍后重试");
                     }
                 });
             } finally {
@@ -1105,7 +1140,7 @@ public class ClassicHomePanel extends NCMPanel {
         }
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.APPLE) {
-                requestPlaceholder("Apple Music 推荐获取失败，请稍后重试", false);
+                requestFailure("Apple Music 推荐获取失败，请稍后重试");
             }
         });
     }
@@ -1151,7 +1186,7 @@ public class ClassicHomePanel extends NCMPanel {
                 System.err.println("[Music] B 站首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("B 站收藏夹获取失败，请稍后重试", false);
+                        requestFailure("B 站收藏夹获取失败，请稍后重试");
                 });
             } finally {
                 bilibiliHomeLoading = false;
@@ -1174,7 +1209,7 @@ public class ClassicHomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("B 站收藏夹获取失败，请稍后重试", false);
+                requestFailure("B 站收藏夹获取失败，请稍后重试");
             } else {
                 requestLayout(cached, "我的收藏夹 · " + cached.size());
             }
@@ -1225,14 +1260,14 @@ public class ClassicHomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestQishuiProgress(displayed);
                     } else {
-                        requestPlaceholder("汽水推荐歌单获取失败，请稍后重试", false);
+                        requestFailure("汽水推荐歌单获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable throwable) {
                 System.err.println("[Music] 汽水首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("汽水推荐歌单获取失败，请稍后重试", false);
+                        requestFailure("汽水推荐歌单获取失败，请稍后重试");
                 });
             } finally {
                 qishuiHomeLoading = false;
@@ -1301,7 +1336,7 @@ public class ClassicHomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("汽水推荐歌单获取失败，请稍后重试", false);
+                requestFailure("汽水推荐歌单获取失败，请稍后重试");
             } else {
                 requestLayout(cached, qishuiRecommendationTitle(cached.size()));
             }

@@ -15,6 +15,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -48,6 +49,12 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private int total;
     private long requestTicket;
     private String status = "";
+    /**
+     * 整页状态：首次加载 / 失败 / 无结果，对应 SPlayer 搜索页正文那一块居中的转子、警示与空结果。
+     * 只在「还没有任何结果可显示」时出现；列表已经在屏幕上之后，加载走底部的行内页脚。
+     */
+    private final PanelStateWidget state = new PanelStateWidget();
+    private final PanelLoadingWidget footerSpinner = new PanelLoadingWidget(PanelStateWidget.LOADING_LABEL);
 
     public MusicSearchResultsPanel(String keyword, MusicPlatform platform,
                                    UnifiedMusicSearchService.Category category) {
@@ -69,7 +76,13 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         });
         this.addChild(new SearchTitle());
         for (UnifiedMusicSearchService.Category tab : CATEGORIES) this.addChild(new CategoryTab(tab));
+        this.addChild(new TabIndicator());
         for (MusicPlatform provider : PROVIDERS) this.addChild(new ProviderTab(provider));
+        // 整页状态盖在结果区之上、与它同尺寸：有结果时它是透明的，什么都不画。
+        this.addChild(this.state);
+        this.state.setBeforeRenderCallback(() -> this.state.setBounds(this.results.getRelativeX(),
+                this.results.getRelativeY(), Math.max(1.0, this.results.getWidth()),
+                Math.max(1.0, this.results.getHeight())));
         this.load(true);
     }
 
@@ -88,11 +101,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private void load(boolean replace) {
         if (!replace && this.loading) return;
         this.loading = true;
-        this.status = replace ? "正在搜索…" : "正在加载更多…";
         if (replace) {
             this.items.clear();
             this.total = 0;
             this.hasMore = false;
+            // SPlayer 搜索页的首次加载：正文整块居中的转子 +「加载中」。
+            // 这里用 searchLoading 而不是「正在搜索…」：SPlayer 的文案就是 common.loading。
+            this.status = "";
+            this.state.searchLoading();
         }
         this.renderResults();
         final long ticket = ++this.requestTicket;
@@ -115,7 +131,10 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 if (ticket != this.requestTicket || NCMScreen.getInstance().getCurrentPanel() != this) return;
                 this.loading = false;
                 if (result == null) {
-                    this.status = error == null || error.isEmpty() ? "搜索失败，请重试" : "搜索失败：" + error;
+                    // SPlayer 搜索页的错误态：标题「搜索失败」+ 异常信息 + 带图标的「重试」。
+                    // 没有异常信息时不编一句「请重试」占位 —— 标题和重试按钮已经把话说完了。
+                    this.status = "";
+                    this.state.searchError(error, () -> this.load(true));
                     this.renderResults();
                     return;
                 }
@@ -123,7 +142,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 this.items.addAll(result.items);
                 this.total = Math.max(this.total, result.total);
                 this.hasMore = result.hasMore;
-                this.status = this.items.isEmpty() ? "没有找到相关内容" : "共 " + this.total + " 项";
+                if (this.items.isEmpty()) {
+                    this.status = "";
+                    // SPlayer 搜索页的无结果：search-x 图标 +「没有找到匹配内容」+「换个关键词或切换音源试试」。
+                    this.state.searchEmpty();
+                } else {
+                    this.status = "共 " + this.total + " 项";
+                    this.state.clear();
+                }
                 this.renderResults();
             });
         });
@@ -142,14 +168,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.results.clearIndexedVerticalLayout();
             this.results.setSpacing(SPlayerStyle.px(5));
         }
-        if (this.loading && this.items.isEmpty()) {
-            this.addMessage(this.status);
-            return;
-        }
-        if (this.items.isEmpty()) {
-            this.addMessage(this.status.isEmpty() ? "没有找到相关内容" : this.status);
-            return;
-        }
+        // 还没有任何结果可显示：整页状态（转子 / 失败 / 无结果）由 state 画在结果区正中，列表留空。
+        if (this.items.isEmpty()) return;
         if (this.category == UnifiedMusicSearchService.Category.SONG) {
             PlayList searchPlaylist = new PlayList(0L, this.keyword, "", this.items.size(), 0L,
                     null, "搜索结果", 0L);
@@ -163,7 +183,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             searchPlaylist.musicsQueried = true;
             searchPlaylist.musicsLoaded = true;
             for (int index = 0; index < searchPlaylist.musics.size(); index++) {
-                this.results.addChild(new MusicWidget(searchPlaylist.musics.get(index), searchPlaylist, index));
+                // SPlayer SongList：pl-3 + w-8 序号列（居中）+ gap-3 + 封面。
+                this.results.addChild(new MusicWidget(searchPlaylist.musics.get(index), searchPlaylist, index,
+                        MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
             }
         } else {
             this.revealQueue.restart();
@@ -174,14 +196,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 this.results.addChild(card);
             }
         }
-        if (this.loading) this.addMessage(this.status);
+        // 列表底部，对应 SPlayer SongList / CoverList 的 footer：
+        // 正在往后翻 → 行内小转子 +「加载中」；没有更多 →「没有更多了 ~」。
+        // 还有一页可翻时保留「加载更多」这一行：本仓的搜索是点按翻页，不是 SPlayer 的滚到底自动加载，
+        // 这里只对齐外观，不改翻页行为。
+        if (this.loading) this.results.addChild(new FooterRow(this.results, this.footerSpinner));
         else if (this.hasMore) this.results.addChild(new MoreRow(this.results, () -> this.load(false)));
+        else this.results.addChild(new FooterRow(this.results, "没有更多了 ~"));
         this.results.invalidateLayout();
-    }
-
-    private void addMessage(String message) {
-        MessageRow row = new MessageRow(message, this.results);
-        this.results.addChild(row);
     }
 
     private void updateCatalogGeometry() {
@@ -197,7 +219,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         }
         for (com.muoniumplayer.core.rendering.ui.AbstractWidget<?> child : this.results.getChildren()) {
             if (child instanceof MoreRow) ((MoreRow) child).setRowWidth(viewport);
-            else if (child instanceof MessageRow) ((MessageRow) child).setRowWidth(viewport);
+            else if (child instanceof FooterRow) ((FooterRow) child).setRowWidth(viewport);
         }
         if (changed) this.results.invalidateLayout();
     }
@@ -232,15 +254,24 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     private final class CategoryTab extends Panel {
         private final UnifiedMusicSearchService.Category tab;
-        private float hover;
+        private double activated;
+        private long activatedStamp;
 
         CategoryTab(UnifiedMusicSearchService.Category tab) {
             this.tab = tab;
             this.setShouldOverrideMouseCursor(true);
             this.setBeforeRenderCallback(() -> {
-                int index = tab.ordinal();
-                this.setBounds(SPlayerStyle.px(64), SPlayerStyle.px(34));
-                this.setPosition(MARGIN + index * SPlayerStyle.px(72), SPlayerStyle.px(48));
+                // STabs type="bar"：inline-flex gap-3，每项 h-8 px-3 text-sm，宽度由文字决定。
+                CFontRenderer font = SPlayerStyle.textSm(true);
+                double width = SPlayerStyle.px(24) + font.getStringWidthD(tab.label);
+                double gap = SPlayerStyle.px(12);
+                this.setBounds(width, SPlayerStyle.px(32));
+                double x = MARGIN;
+                for (UnifiedMusicSearchService.Category previous : CATEGORIES) {
+                    if (previous == tab) break;
+                    x += SPlayerStyle.px(24) + font.getStringWidthD(previous.label) + gap;
+                }
+                this.setPosition(x, SPlayerStyle.px(48));
             });
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
@@ -252,16 +283,72 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             boolean selected = tab == category;
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
-            CFontRenderer font = SPlayerStyle.textSm(selected);
-            SPlayerStyle.text(font, tab.label, this.getX() + SPlayerStyle.px(8), this.getY() + this.getHeight() * .5,
-                    this.getWidth() - SPlayerStyle.px(16), SPlayerStyle.a(SPlayerStyle.onSurface(),
-                            selected ? 1.0 : .65 + .12 * this.hover, this.getAlpha()));
-            if (selected) {
-                SPlayerStyle.fill(this.getX() + SPlayerStyle.px(8), this.getY() + this.getHeight() - SPlayerStyle.px(2),
-                        this.getWidth() - SPlayerStyle.px(16), SPlayerStyle.px(2), SPlayerStyle.px(1),
-                        SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
+            // STabs：transition-colors duration-200，未激活 on-surface-variant，激活 primary + medium。
+            long now = System.nanoTime();
+            double frameMs = activatedStamp == 0L ? 0 : Math.min(50.0, (now - activatedStamp) / 1_000_000.0);
+            activatedStamp = now;
+            double target = selected ? 1 : 0;
+            double step = frameMs / 200.0;
+            activated = activated < target ? Math.min(target, activated + step)
+                    : Math.max(target, activated - step);
+            int ink = SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), activated);
+            CFontRenderer font = SPlayerStyle.textSm(activated > .5);
+            SPlayerStyle.text(font, tab.label, this.getX() + SPlayerStyle.px(12), this.getY() + this.getHeight() * .5,
+                    this.getWidth() - SPlayerStyle.px(24),
+                    SPlayerStyle.a(ink, 1.0, this.getAlpha()));
+        }
+    }
+
+    /**
+     * {@code STabs type="bar"} 的高亮条：固定 24×3 的圆角胶囊，落在当前项的<b>水平中心</b>，
+     * {@code transition-[left,width] duration-320 ease-[cubic-bezier(0.4,0,0.2,1)]}。
+     *
+     * <p>画在所有 tab 之后：它是独立的 widget，不挂在任何一个 tab 下面，所以切 tab 时不用
+     * 「旧的淡出、新的淡入」，而是一条连续滑过去 —— 这正是 SPlayer 那种顺滑感的来源。</p>
+     */
+    private final class TabIndicator extends Panel {
+        private static final double BAR_WIDTH = 24.0;
+        private static final double BAR_HEIGHT = 3.0;
+        private static final double DURATION_MS = 320.0;
+        /** 指示条中心的当前值与补间起点；宽度固定，所以只有中心在动。 */
+        private double center = Double.NaN;
+        private double from;
+        private double target = Double.NaN;
+        private long stamp;
+
+        TabIndicator() {
+            this.setClickable(false);
+            this.setBeforeRenderCallback(() -> this.setBounds(1, 1));
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            CategoryTab active = null;
+            for (com.muoniumplayer.core.rendering.ui.AbstractWidget<?> child
+                    : MusicSearchResultsPanel.this.getChildren()) {
+                if (child instanceof CategoryTab tab && tab.tab == category) active = tab;
             }
+            if (active == null) return;
+            double next = active.getX() + active.getWidth() * .5;
+            long now = System.nanoTime();
+            // 首次（或窗口重排导致目标跳变）直接落位：入场不该从 0 滑过来。
+            if (Double.isNaN(center) || Double.isNaN(target)) {
+                center = next;
+                target = next;
+                from = next;
+                stamp = now;
+            } else if (next != target) {
+                from = center;
+                target = next;
+                stamp = now;
+            }
+            double t = (now - stamp) / 1_000_000.0 / DURATION_MS;
+            center = from + (target - from) * TransitionCurveCache.MOTION_LAGGING.at(Math.max(0.0, Math.min(1.0, t)));
+            double w = SPlayerStyle.px(BAR_WIDTH), h = SPlayerStyle.px(BAR_HEIGHT);
+            // bottom-0.5：容器 pb-1（4px）再往上 2px，条自己的 3px 居中在这段里。
+            double y = active.getY() + active.getHeight() + SPlayerStyle.px(4) - SPlayerStyle.px(2) - h;
+            SPlayerStyle.fill(center - w * .5, y, w, h, h * .5,
+                    SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
         }
     }
 
@@ -532,28 +619,51 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         }
     }
 
-    private static final class MessageRow extends Panel {
-        private final String message;
+    /**
+     * 列表底部的一行，对应 SPlayer {@code SongList} / {@code CoverList} 的 footer。
+     *
+     * <p>两种形态：正在往后翻时是行内小转子 +「加载中」；没有更多时是居中的一行
+     * 「没有更多了 ~」（{@code py-3 text-center text-sm text-on-surface-variant/40}）。</p>
+     */
+    private static final class FooterRow extends Panel {
+        /** 非空时画行内转子；为空时只画 {@link #text}。 */
+        private final PanelLoadingWidget spinner;
+        private final String text;
         private double rowWidth = 1.0;
 
-        MessageRow(String message, ScrollPanel viewport) {
-            this.message = message == null ? "" : message;
+        private FooterRow(ScrollPanel viewport, PanelLoadingWidget spinner, String text) {
+            this.spinner = spinner;
+            this.text = text == null ? "" : text;
             this.setClickable(false);
+            // 宽度跟视口走，必须在渲染回调里每帧取：updateCatalogGeometry 只在卡片布局下才跑，
+            // 歌曲布局下没人替这一行设宽度。
             this.setBeforeRenderCallback(() -> this.setRowWidth(viewport.getWidth()));
+        }
+
+        FooterRow(ScrollPanel viewport, PanelLoadingWidget spinner) {
+            this(viewport, spinner, PanelStateWidget.LOADING_LABEL);
+        }
+
+        FooterRow(ScrollPanel viewport, String text) {
+            this(viewport, null, text);
         }
 
         void setRowWidth(double width) {
             double next = Math.max(1.0, width);
             if (this.rowWidth == next && this.getWidth() == next) return;
             this.rowWidth = next;
-            this.setBounds(this.rowWidth, SPlayerStyle.px(44));
+            this.setBounds(this.rowWidth, PanelLoadingWidget.INLINE_HEIGHT);
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            SPlayerStyle.text(SPlayerStyle.textSm(false), message, this.getX() + SPlayerStyle.px(10),
-                    this.getY() + this.getHeight() * .5, this.getWidth() - SPlayerStyle.px(20),
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .68, this.getAlpha()));
+            float alpha = this.getAlpha();
+            if (this.spinner != null) {
+                this.spinner.paintInline(this.getX(), this.getY(), this.getWidth(), this.getHeight(), alpha);
+                return;
+            }
+            SPlayerStyle.text(SPlayerStyle.textSm(false), this.text, this.getX(), this.getY() + this.getHeight() * .5,
+                    this.getWidth(), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
         }
     }
 

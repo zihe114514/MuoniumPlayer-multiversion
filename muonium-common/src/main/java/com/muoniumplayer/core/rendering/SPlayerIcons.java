@@ -47,6 +47,8 @@ public final class SPlayerIcons {
     public static final String CHEVRON_LEFT = "chevron-left";
     public static final String CHEVRON_RIGHT = "chevron-right";
     public static final String SEARCH = "search";
+    /** 搜索无结果：放大镜里一个叉（SPlayer 搜索页的空结果态）。 */
+    public static final String SEARCH_X = "search-x";
     public static final String SETTINGS = "settings";
     public static final String PLAY = "play";
     public static final String PAUSE = "pause";
@@ -77,6 +79,8 @@ public final class SPlayerIcons {
     public static final String USER_PLUS = "user-plus";
     public static final String SLIDERS = "sliders-horizontal";
     public static final String REFRESH = "refresh-cw";
+    /** 顺时针单箭头（SPlayer 搜索页「重试」按钮上的图标；不是 refresh-cw）。 */
+    public static final String ROTATE_CW = "rotate-cw";
     public static final String PALETTE = "palette";
     public static final String TYPOGRAPHY = "a-large-small";
     public static final String EXTERNAL = "square-arrow-out-up-right";

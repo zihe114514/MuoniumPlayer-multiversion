@@ -14,6 +14,7 @@ import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -197,30 +198,15 @@ public final class RadioDetailPanel extends NCMPanel {
             this.revealQueue.setAnimationsSuppressed(this.list != null && this.list.isScrollActive());
         });
 
-        if (programsLoading && programs.isEmpty()) {
-            PanelLoadingWidget spinner = new PanelLoadingWidget("正在获取节目…");
-            addChild(spinner);
-            spinner.setClickable(false);
-            spinner.setBeforeRenderCallback(() -> spinner.setBounds(panel.getRelativeX(), panel.getRelativeY(),
-                    Math.max(1.0, panel.getWidth()), Math.max(1.0, panel.getHeight())));
-            return;
-        }
-
+        // 还没有节目：整页状态（转子 / 失败带重试 / 空）盖在节目区上，由 PanelStateWidget 画。
         if (programs.isEmpty()) {
-            final boolean retryable = programsFailed;
-            PanelLoadingWidget notice = new PanelLoadingWidget(programsFailed
-                    ? "获取节目失败，点击重试" : "这个电台还没有节目").setSpinning(false);
-            addChild(notice);
-            notice.setClickable(retryable);
-            notice.setShouldOverrideMouseCursor(retryable);
-            notice.setBeforeRenderCallback(() -> notice.setBounds(panel.getRelativeX(), panel.getRelativeY(),
-                    Math.max(1.0, panel.getWidth()), Math.max(1.0, panel.getHeight())));
-            if (retryable) {
-                notice.setOnClickCallback((x, y, button) -> {
-                    if (button != 0 || programsLoading) return false;
-                    loadPrograms(0);
-                    return true;
-                });
+            final PanelStateWidget state = PanelStateWidget.cover(this, panel);
+            if (programsLoading) {
+                state.loading(null);
+            } else {
+                // 这个面板没有单独保存异常信息，失败时只画标题和重试按钮。
+                state.emptyOrFailed(SPlayerIcons.PODCAST, programsFailed, "", "这个电台还没有节目",
+                        () -> loadPrograms(0));
             }
             return;
         }

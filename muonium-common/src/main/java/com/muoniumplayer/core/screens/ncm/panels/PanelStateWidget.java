@@ -90,6 +90,49 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
     private final PanelLoadingWidget spinner = new PanelLoadingWidget("");
 
     /**
+     * 一组状态的外观。SPlayer 各页面的空状态并不完全一样：
+     * 列表页是「图标 48 + {@code /50} + 一行字」，搜索页是「图标 56 + {@code /60} + 两行字」。
+     * 默认值就是列表页那一套，搜索页那套用 {@link Style#SEARCH}。
+     */
+    private static final class Style {
+        /** 空状态图标的边长（{@code size-12}；搜索页是 {@code size-14}）。 */
+        final double emptyIconSize;
+        /** 空状态整组的透明度（容器 {@code text-on-surface-variant/50}；搜索页是 {@code /60}）。 */
+        final double emptyAlpha;
+        /** 图标下方到第一行字的距离（{@code mb-3}；搜索页是 {@code mb-4}）。 */
+        final double emptyIconGap;
+        /** 空状态第一行字下面的提示小字；{@code null} = 没有第二行。 */
+        final String emptyHint;
+        /** 错误态标题上面的图标下方距离（{@code mb-4}；搜索页是 {@code mb-3}）。 */
+        final double errorIconGap;
+        /** 错误态的标题（SPlayer 各页都用 {@code search.errorTitle}「搜索失败」）。 */
+        final String errorTitle;
+        /** 「重试」按钮上的图标（列表页 {@code refresh-cw}，搜索页 {@code rotate-cw}）。 */
+        final String retryIcon;
+
+        Style(double emptyIconSize, double emptyAlpha, double emptyIconGap, String emptyHint,
+              double errorIconGap, String errorTitle, String retryIcon) {
+            this.emptyIconSize = emptyIconSize;
+            this.emptyAlpha = emptyAlpha;
+            this.emptyIconGap = emptyIconGap;
+            this.emptyHint = emptyHint;
+            this.errorIconGap = errorIconGap;
+            this.errorTitle = errorTitle;
+            this.retryIcon = retryIcon;
+        }
+    }
+
+    /** 列表页（{@code Collection} / {@code Artist} / {@code Daily} / {@code Cloud} …）那一套。 */
+    private static final Style LIST = new Style(
+            EMPTY_ICON_SIZE, EMPTY_TEXT_ALPHA, EMPTY_GAP, null,
+            ERROR_ICON_GAP, ERROR_TITLE, SPlayerIcons.REFRESH);
+
+    /** 搜索页（{@code Search.vue}）那一套：图标更大、整组更实、无结果时多一行提示。 */
+    private static final Style SEARCH = new Style(
+            ERROR_ICON_SIZE, LOADING_TEXT_ALPHA, LOADING_GAP, "换个关键词或切换音源试试",
+            EMPTY_GAP, "搜索失败", SPlayerIcons.ROTATE_CW);
+
+    /**
      * 一组状态的完整描述，连同它<b>自己的</b>重试按钮。
      *
      * <p>按钮跟着每一组走，而不是整个控件共用一枚：{@code out-in} 切换时淡出的错误态与进入的
@@ -104,6 +147,7 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         final String icon;
         /** 错误态的「重试」；{@code null} 不画按钮。 */
         final Runnable retry;
+        final Style style;
         final SPlayerButton retryButton;
         /**
          * 错误详情折出来的行。{@link #NO_LINES} = 还没折；第一次要画的时候才折并缓存。
@@ -121,13 +165,14 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         /** 下一个还在淡出的组；淡出中的各组串成一条链。 */
         private State leavingNext;
 
-        State(Kind kind, String message, String icon, Runnable retry) {
+        State(Kind kind, String message, String icon, Runnable retry, Style style) {
             this.kind = kind;
             this.message = message == null ? "" : message;
             this.icon = icon;
             this.retry = retry;
+            this.style = style;
             this.retryButton = retry == null ? null
-                    : SPlayerButton.pill(SPlayerIcons.REFRESH, RETRY_LABEL, SPlayerButton.Variant.SECONDARY)
+                    : SPlayerButton.pill(style.retryIcon, RETRY_LABEL, SPlayerButton.Variant.SECONDARY)
                     .font(SPlayerStyle.textSm(false)).iconSize(RETRY_ICON);
         }
 
@@ -160,7 +205,7 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
     /** 显示「加载中」。{@code label} 为空时用 SPlayer 的「加载中」。 */
     public PanelStateWidget loading(String label) {
         return this.show(new State(Kind.LOADING,
-                label == null || label.trim().isEmpty() ? LOADING_LABEL : label, null, null));
+                label == null || label.trim().isEmpty() ? LOADING_LABEL : label, null, null, LIST));
     }
 
     /**
@@ -170,12 +215,88 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
     public PanelStateWidget empty(String icon, String message) {
         return this.show(new State(Kind.EMPTY,
                 message == null || message.trim().isEmpty() ? "暂无数据" : message,
-                icon == null ? SPlayerIcons.MUSIC : icon, null));
+                icon == null ? SPlayerIcons.MUSIC : icon, null, LIST));
     }
 
     /** 显示错误态。{@code detail} 是异常信息，按 {@code break-all max-w-xs} 折在标题下面。 */
     public PanelStateWidget error(String detail, Runnable retry) {
-        return this.show(new State(Kind.ERROR, detail, SPlayerIcons.TRIANGLE_ALERT, retry));
+        return this.show(new State(Kind.ERROR, detail, SPlayerIcons.TRIANGLE_ALERT, retry, LIST));
+    }
+
+    /**
+     * 「没有内容」的统一入口：失败就给错误态（带重试），否则给空状态。
+     *
+     * <p>电台、广播这一类页面的列表为空只有两种原因，这里按 {@code failed} 分流，调用方不用
+     * 自己写一遍 if/else。{@code detail} / {@code emptyMessage} 都可以为空：空详情只画标题和按钮，
+     * 空文案用通用的「暂无数据」。</p>
+     *
+     * @param icon         空状态的图标；失败时不用它，恒为警示三角
+     * @param failed       上一次请求是不是抛异常失败的
+     * @param detail       失败原因（异常信息）
+     * @param emptyMessage 没失败但没内容时的文案
+     * @param retry        失败时点「重试」执行的动作
+     */
+    public PanelStateWidget emptyOrFailed(String icon, boolean failed, String detail, String emptyMessage,
+                                          Runnable retry) {
+        return failed ? this.error(detail, retry) : this.empty(icon, emptyMessage);
+    }
+
+    /**
+     * 从 {@code "获取失败：<原因>"} 这种状态文案里取出 {@code <原因>}。
+     *
+     * <p>错误态自己有标题「加载失败」，把整句状态塞进去会显示成「加载失败 / 获取失败：xxx」。
+     * 各页面的失败状态文案本来就是带前缀拼的，这里统一剥掉；不是这个前缀的原样返回。</p>
+     */
+    public static String failureDetail(String status) {
+        if (status == null) return "";
+        final String prefix = "获取失败：";
+        return status.startsWith(prefix) ? status.substring(prefix.length()) : status;
+    }
+
+    /**
+     * 建一枚状态控件并挂进 {@code parent}，每帧把自己铺在 {@code area} 的位置和尺寸上。
+     *
+     * <p>状态是盖在内容区（通常是一个 {@code ScrollPanel}）之上的：两者同位置同尺寸，
+     * 状态在列表为空时才画东西，有内容时它是透明的。原来每个页面各写一遍这段样板，
+     * 四处就会分叉出四种铺法。</p>
+     *
+     * <p>{@code parent} 应当是<b>面板自己</b>，而不是那个滚动区：挂成滚动区的子控件会被它
+     * 当成可滚动内容去排，和这里每帧设的边界互相打架。{@code area} 可以嵌在任意深度 ——
+     * 位置用两者的绝对坐标相减，不要求它是 {@code parent} 的直接子控件。</p>
+     */
+    public static PanelStateWidget cover(AbstractWidget<?> parent, AbstractWidget<?> area) {
+        PanelStateWidget widget = new PanelStateWidget();
+        widget.setClickable(false);
+        widget.setBeforeRenderCallback(() -> widget.setBounds(
+                area.getX() - parent.getX(), area.getY() - parent.getY(),
+                Math.max(1.0, area.getWidth()), Math.max(1.0, area.getHeight())));
+        parent.addChild(widget);
+        return widget;
+    }
+
+    /**
+     * 搜索页的「加载中」：转子与文字和列表页一样，只是同属搜索页这一套外观。
+     * 单独给出是为了让搜索页的四种状态都从同一个入口走，读代码时一眼看得出。
+     */
+    public PanelStateWidget searchLoading() {
+        return this.show(new State(Kind.LOADING, LOADING_LABEL, null, null, SEARCH));
+    }
+
+    /**
+     * 搜索页的「没有找到匹配内容」：{@code search-x} 图标 56、整组 {@code /60}，
+     * 下面两行 —— 正文 {@code text-sm} 和提示小字 {@code text-xs opacity-70}。
+     */
+    public PanelStateWidget searchEmpty() {
+        return this.show(new State(Kind.EMPTY, "没有找到匹配内容", SPlayerIcons.SEARCH_X, null, SEARCH));
+    }
+
+    /**
+     * 搜索页的失败态：标题「搜索失败」，重试按钮上是 {@code rotate-cw}。
+     *
+     * @param detail 异常信息，按 {@code break-all max-w-xs} 折在标题下面
+     */
+    public PanelStateWidget searchError(String detail, Runnable retry) {
+        return this.show(new State(Kind.ERROR, detail, SPlayerIcons.TRIANGLE_ALERT, retry, SEARCH));
     }
 
     /** 整页状态结束：这一组淡出，内容区交还给调用方。 */
@@ -317,43 +438,64 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         }
 
         final boolean isError = state.kind == Kind.ERROR;
-        final double iconSize = isError ? ERROR_ICON_SIZE : EMPTY_ICON_SIZE;
-        final double iconGap = isError ? ERROR_ICON_GAP : EMPTY_GAP;
+        final Style style = state.style;
+        final double iconSize = isError ? ERROR_ICON_SIZE : style.emptyIconSize;
+        final double iconGap = isError ? style.errorIconGap : style.emptyIconGap;
         final int rgb = isError ? ERROR_RGB : SPlayerStyle.onSurfaceVariant();
-        final double groupOpacity = isError ? ERROR_ALPHA : EMPTY_TEXT_ALPHA;
+        final double groupOpacity = isError ? ERROR_ALPHA : style.emptyAlpha;
+        final double iconOpacity = isError ? ERROR_ICON_OPACITY : EMPTY_ICON_OPACITY;
 
         final String[] detail = isError ? state.detailLines() : NO_LINES;
         final CFontRenderer detailFont = SPlayerStyle.textXs(false);
         final double detailLine = lineHeight(detailFont);
+        final boolean hasDetail = detail.length > 0;
         final double detailHeight = detail.length * detailLine;
 
-        // 标题：错误态固定「加载失败」，空状态就是它自己的文案。
-        final String title = isError ? ERROR_TITLE : state.message;
-        // 没有详情时不留标题与按钮之间那条缝（SPlayer 的 mb-4 长在详情上）。
-        final double gaps = isError && detail.length > 0 ? ERROR_TITLE_GAP + ERROR_DETAIL_GAP : 0.0;
+        // 标题：错误态用它自己那套的标题（SPlayer 各页都用 search.errorTitle），空状态就是它的文案。
+        final String title = isError ? style.errorTitle : state.message;
+        // 搜索页的空状态在正文下面还有一行提示小字（text-xs opacity-70，与正文 mb-1）。
+        final String hint = isError || style.emptyHint == null ? null : style.emptyHint;
+        final double hintGap = hint == null ? 0.0 : ERROR_TITLE_GAP;
+        final double hintHeight = hint == null ? 0.0 : detailLine;
+
         // 按钮位只看「这组有没有重试」，不看它是不是正在进入：淡出时也留着，整块高度才不变。
         final SPlayerButton button = state.retryButton;
-        final double block = iconSize + iconGap + textLine + gaps + detailHeight
+        // 按钮上方一律留 mb-4。原来只在「有详情」时才留缝，于是没有异常信息时按钮会压在标题上
+        // —— 搜索失败恰好经常没有 message（getMessage() 为 null），正好踩到。
+        final double buttonGap = button == null ? 0.0 : ERROR_DETAIL_GAP;
+        final double block = iconSize + iconGap + textLine + hintGap + hintHeight
+                + (hasDetail ? ERROR_TITLE_GAP + detailHeight : 0.0) + buttonGap
                 + (button != null ? RETRY_HEIGHT : 0.0);
         double cursor = y + (height - block) * .5;
 
         SPlayerIcons.draw(state.icon, centerX, cursor + iconSize * .5, iconSize,
-                SPlayerStyle.a(rgb, groupOpacity * (isError ? ERROR_ICON_OPACITY : EMPTY_ICON_OPACITY) * fade, host));
+                SPlayerStyle.a(rgb, groupOpacity * iconOpacity * fade, host));
         cursor += iconSize + iconGap;
 
         SPlayerStyle.text(isError ? SPlayerStyle.textSm(true) : textFont, title,
                 x, cursor + textLine * .5, width,
                 SPlayerStyle.a(rgb, groupOpacity * fade, host));
-        cursor += textLine + (isError && detail.length > 0 ? ERROR_TITLE_GAP : 0.0);
+        cursor += textLine;
 
-        final int detailColor = SPlayerStyle.a(ERROR_RGB, ERROR_ALPHA * ERROR_DETAIL_OPACITY * fade, host);
-        for (String line : detail) {
-            SPlayerStyle.text(detailFont, line, centerX - ERROR_DETAIL_MAX_WIDTH * .5,
-                    cursor + detailLine * .5, ERROR_DETAIL_MAX_WIDTH, detailColor);
+        if (hint != null) {
+            cursor += hintGap;
+            SPlayerStyle.text(detailFont, hint, x, cursor + detailLine * .5, width,
+                    SPlayerStyle.a(rgb, groupOpacity * ERROR_DETAIL_OPACITY * fade, host));
             cursor += detailLine;
         }
 
+        if (hasDetail) {
+            cursor += ERROR_TITLE_GAP;
+            final int detailColor = SPlayerStyle.a(ERROR_RGB, ERROR_ALPHA * ERROR_DETAIL_OPACITY * fade, host);
+            for (String line : detail) {
+                SPlayerStyle.text(detailFont, line, centerX - ERROR_DETAIL_MAX_WIDTH * .5,
+                        cursor + detailLine * .5, ERROR_DETAIL_MAX_WIDTH, detailColor);
+                cursor += detailLine;
+            }
+        }
+
         if (button != null) {
+            cursor += buttonGap;
             // 按钮第一次真要画的时候才挂进控件树 —— 渲染与点击都只走 getChildren()。
             if (!this.getChildren().contains(button)) {
                 this.addChild(button);

@@ -15,6 +15,7 @@ import com.muoniumplayer.core.ncm.music.NeteaseRecentPlaysService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
@@ -172,57 +173,20 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
             this.revealQueue.setAnimationsSuppressed(list.isScrollActive());
         });
 
-        if (loading && entries.isEmpty()) {
-            // 和歌单页、主页用同一枚转子。原来这里只有一行不会动的"正在获取…"，
-            // 看起来像页面卡住了而不是在等网络。
-            PanelLoadingWidget spinner = new PanelLoadingWidget("正在获取" + pageTitle() + "…");
-            addChild(spinner);
-            spinner.setClickable(false);
-            spinner.setBeforeRenderCallback(() -> spinner.setBounds(list.getRelativeX(), list.getRelativeY(),
-                    Math.max(1.0, list.getWidth()), Math.max(1.0, list.getHeight())));
-            return;
-        }
-
+        // 还没有条目：整页状态（转子 / 失败带重试 / 空）盖在列表区上，由 PanelStateWidget 画。
+        // 热搜、最近播放、每日推荐等各页走同一条路，不再分「热搜可点重试、其它页一行小字」。
         if (entries.isEmpty()) {
-            if (hotSearch) {
-                // 空态与失败态共用这枚控件：失败只留一行字（转子的含义是"还在忙"，配在终态上
-                // 自相矛盾），整行可点重试；空态不可点，和原来一样只是提示。
-                final boolean retryable = failed;
-                final String rawNotice = status.isEmpty() ? "暂无可显示内容" : status;
-                // 失败文案带异常信息时可能长到溢出页面；首帧拿到真实宽度后折一次并缓存，
-                // 不在渲染回调里反复 trim。
-                final String[] noticeText = {null};
-                PanelLoadingWidget notice = new PanelLoadingWidget(() -> {
-                    String text = noticeText[0];
-                    if (text == null) {
-                        text = FontManager.pf14.trim(rawNotice, Math.max(1.0, getWidth() - margin * 2.0));
-                        noticeText[0] = text;
-                    }
-                    return text;
-                }).setSpinning(false);
-                addChild(notice);
-                notice.setClickable(retryable);
-                notice.setShouldOverrideMouseCursor(retryable);
-                notice.setBeforeRenderCallback(() -> notice.setBounds(list.getRelativeX(), list.getRelativeY(),
-                        Math.max(1.0, list.getWidth()), Math.max(1.0, list.getHeight())));
-                if (retryable) {
-                    notice.setOnClickCallback((x, y, button) -> {
-                        if (button != 0 || loading) return false;
-                        loadPage();
-                        // 立刻重铺一次让转子当帧替掉失败文案；网络结果回来时那边还会再铺一次。
-                        MultiThreadingUtil.runOnMainThread(this::renderLayout);
-                        return true;
-                    });
-                }
-                return;
+            final PanelStateWidget state = PanelStateWidget.cover(this, list);
+            if (loading) {
+                state.loading(null);
+            } else {
+                state.emptyOrFailed(emptyIcon(), failed, PanelStateWidget.failureDetail(status),
+                        status.isEmpty() ? "暂无可显示内容" : status, () -> {
+                            loadPage();
+                            // 立刻重铺一次让转子当帧替掉错误态；网络结果回来时那边还会再铺一次。
+                            MultiThreadingUtil.runOnMainThread(this::renderLayout);
+                        });
             }
-            // 其它页面保持原来的空态小字。
-            LabelWidget empty = new LabelWidget(status.isEmpty() ? "暂无可显示内容" : status, FontManager.pf14bold);
-            list.addChild(empty);
-            empty.setClickable(false);
-            empty.setBeforeRenderCallback(() -> empty
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                    .setBounds(Math.max(1.0, list.getWidth()), 22));
             return;
         }
 
@@ -692,6 +656,21 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
         List<Music> songs = KuGouMusicService.conceptFreeListen(1, 30);
         if (songs.isEmpty()) return null;
         return buildSongsPanel(songs, false);
+    }
+
+    /**
+     * 这一页空状态配哪枚图标，按栏目语义选。SPlayer 没有对应这些栏目的页面，
+     * 这里只对齐它空状态的<b>规格</b>（图标 + 一行字居中），图标是按栏目挑的。
+     */
+    private String emptyIcon() {
+        switch (this.page) {
+            case HOT_SEARCH: return SPlayerIcons.FLAME;
+            case DIGITAL_ALBUMS: return SPlayerIcons.DISC;
+            case TOP_LISTS: return SPlayerIcons.CHART_PIE;
+            case RECENT_SONGS: return SPlayerIcons.HISTORY;
+            case FREE_LISTEN: return SPlayerIcons.HEART;
+            default: return SPlayerIcons.MUSIC;
+        }
     }
 
     private String pageTitle() {

@@ -173,6 +173,41 @@ public final class PanelLoadingWidget extends AbstractWidget<PanelLoadingWidget>
                 RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), alpha));
     }
 
+    // ---- 行内转子：SPlayer 列表底部的「加载中」 ----
+    /** {@code size-3.5}。 */
+    public static final double INLINE_SIZE = SPlayerStyle.px(14);
+    /** {@code gap-2}。 */
+    private static final double INLINE_GAP = SPlayerStyle.px(8);
+    /** 文字 {@code text-on-surface-variant/50}。 */
+    private static final float INLINE_TEXT_ALPHA = .50f;
+    /** {@code py-3}：一行的上、下内边距，行内容取 {@code text-sm} 的行高。 */
+    public static final double INLINE_HEIGHT = SPlayerStyle.px(12) * 2 + SPlayerStyle.px(20);
+
+    /**
+     * 转子在左、文字在右，整组在给定矩形的正中。对应 SPlayer {@code SongList} / {@code CoverList}
+     * 底部 {@code loadingMore} 的那一行：{@code py-3 flex items-center justify-center gap-2 text-sm
+     * text-on-surface-variant/50}，转子 {@code size-3.5 text-primary/70}。
+     *
+     * <p>和 {@link #paint} 的区别只有一个：那边是转子在上、文字在下的整页居中（页面首次加载），
+     * 这边是横排的一行（列表已经在屏幕上，只是在往后翻）。转子本身是同一枚。</p>
+     */
+    public void paintInline(double x, double y, double width, double height, float alpha) {
+        if (alpha <= .015f) return;
+        String label = text.get();
+        double textWidth = label == null || label.isEmpty() ? 0.0
+                : SPlayerStyle.textSm(false).getStringWidthD(label);
+        double content = INLINE_SIZE + (textWidth > 0.0 ? INLINE_GAP + textWidth : 0.0);
+        double cursor = x + (width - content) * .5;
+        double centerY = y + height * .5;
+        drawRotor(cursor + INLINE_SIZE * .5, centerY, INLINE_SIZE, alpha * (float) PAGE_ALPHA,
+                NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
+        if (textWidth > 0.0) {
+            SPlayerStyle.text(SPlayerStyle.textSm(false), label, cursor + INLINE_SIZE + INLINE_GAP, centerY,
+                    Math.max(1.0, x + width - (cursor + INLINE_SIZE + INLINE_GAP)),
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), INLINE_TEXT_ALPHA, alpha));
+        }
+    }
+
     /**
      * 推进并返回本帧转角。{@code animate-spin} 是线性匀速，所以角度只取决于真实流逝的时间；
      * 单帧最多认 {@link #MAX_FRAME_MILLIS}，切后台回来不要一口气补转半分钟。

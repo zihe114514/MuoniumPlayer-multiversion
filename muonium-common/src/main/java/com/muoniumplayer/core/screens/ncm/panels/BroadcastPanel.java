@@ -10,6 +10,7 @@ import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
@@ -187,29 +188,14 @@ public final class BroadcastPanel extends NCMPanel {
             RadioCardWidget.layoutGrid(Math.max(1.0, getWidth() - MARGIN * 2.0), this.cardWidgets);
         });
 
-        if (loading && channels.isEmpty()) {
-            PanelLoadingWidget spinner = new PanelLoadingWidget(status);
-            addChild(spinner);
-            spinner.setClickable(false);
-            spinner.setBeforeRenderCallback(() -> spinner.setBounds(list.getRelativeX(), list.getRelativeY(),
-                    Math.max(1.0, list.getWidth()), Math.max(1.0, list.getHeight())));
-            return;
-        }
+        // 还没有频道：整页状态（转子 / 失败带重试 / 空）盖在列表区上，由 PanelStateWidget 画。
         if (channels.isEmpty()) {
-            final boolean retryable = failed;
-            PanelLoadingWidget notice = new PanelLoadingWidget(
-                    status.isEmpty() ? "暂无可显示内容" : status).setSpinning(false);
-            addChild(notice);
-            notice.setClickable(retryable);
-            notice.setShouldOverrideMouseCursor(retryable);
-            notice.setBeforeRenderCallback(() -> notice.setBounds(list.getRelativeX(), list.getRelativeY(),
-                    Math.max(1.0, list.getWidth()), Math.max(1.0, list.getHeight())));
-            if (retryable) {
-                notice.setOnClickCallback((x, y, button) -> {
-                    if (button != 0 || loading) return false;
-                    load();
-                    return true;
-                });
+            final PanelStateWidget state = PanelStateWidget.cover(this, list);
+            if (loading) {
+                state.loading(null);
+            } else {
+                state.emptyOrFailed(SPlayerIcons.RADIO, failed, PanelStateWidget.failureDetail(status),
+                        "暂无可显示内容", this::load);
             }
             return;
         }
