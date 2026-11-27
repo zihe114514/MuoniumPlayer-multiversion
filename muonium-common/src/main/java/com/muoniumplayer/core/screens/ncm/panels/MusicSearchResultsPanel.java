@@ -23,14 +23,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Search results grouped by provider and SPlayer's four result categories. */
+/**
+ * 搜索结果页，按 SPlayer 的四个分类分组。搜索平台由统一音源系统决定并在构造时传入，
+ * 本页不再提供平台开关。
+ */
 public final class MusicSearchResultsPanel extends NCMPanel {
     private static final double MARGIN = SPlayerStyle.px(18);
     private static final double GRID_GAP = SPlayerStyle.px(16);
     private static final double MIN_CARD_WIDTH = SPlayerStyle.px(140);
-    private static final MusicPlatform[] PROVIDERS = {
-            MusicPlatform.NETEASE, MusicPlatform.QQ, MusicPlatform.KUGOU
-    };
     private static final UnifiedMusicSearchService.Category[] CATEGORIES =
             UnifiedMusicSearchService.Category.values();
 
@@ -87,7 +87,6 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         this.addChild(new SearchTitle());
         for (UnifiedMusicSearchService.Category tab : CATEGORIES) this.addChild(new CategoryTab(tab));
         this.addChild(new TabIndicator());
-        for (MusicPlatform provider : PROVIDERS) this.addChild(new ProviderTab(provider));
         // 整页状态盖在结果区之上、与它同尺寸：有结果时它是透明的，什么都不画。
         this.addChild(this.state);
         // 菜单最后加：后加的子控件画在上层、也先收到点击（onRender 每帧再确认它仍在最上）。
@@ -102,12 +101,6 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private void selectCategory(UnifiedMusicSearchService.Category selected) {
         if (selected == this.category) return;
         this.category = selected;
-        this.load(true);
-    }
-
-    private void selectPlatform(MusicPlatform selected) {
-        if (selected == this.platform) return;
-        this.platform = selected;
         this.load(true);
     }
 
@@ -331,7 +324,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             CFontRenderer title = SPlayerStyle.textXl();
-            double rightInset = SPlayerStyle.px(360);
+            // 右上角原本是平台开关（NCM/QM/KG）的位置；它已交给统一音源系统，标题可以用满整行。
+            double rightInset = MARGIN;
             SPlayerStyle.text(title, keyword, this.getX() + MARGIN,
                     this.getY() + SPlayerStyle.px(13), Math.max(1, this.getWidth() - rightInset),
                     SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
@@ -440,44 +434,6 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             double y = active.getY() + active.getHeight() + SPlayerStyle.px(4) - SPlayerStyle.px(2) - h;
             SPlayerStyle.fill(center - w * .5, y, w, h, h * .5,
                     SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
-        }
-    }
-
-    private final class ProviderTab extends Panel {
-        private final MusicPlatform provider;
-        private float hover;
-
-        ProviderTab(MusicPlatform provider) {
-            this.provider = provider;
-            this.setShouldOverrideMouseCursor(true);
-            this.setBeforeRenderCallback(() -> {
-                int index = provider == MusicPlatform.NETEASE ? 0 : provider == MusicPlatform.QQ ? 1 : 2;
-                double width = SPlayerStyle.px(54);
-                double gap = SPlayerStyle.px(4);
-                this.setBounds(width, SPlayerStyle.px(30));
-                this.setPosition(MusicSearchResultsPanel.this.getWidth() - MARGIN - (3 - index) * (width + gap),
-                        SPlayerStyle.px(4));
-            });
-            this.setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                selectPlatform(provider);
-                return true;
-            });
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
-            boolean selected = this.provider == platform;
-            double radius = this.getHeight() * .5;
-            SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), radius,
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), selected ? .12 : .04 + .04 * this.hover, this.getAlpha()));
-            SPlayerStyle.stroke(this.getX(), this.getY(), this.getWidth(), this.getHeight(), radius,
-                    SPlayerStyle.px(1), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), selected ? .28 : .13, this.getAlpha()));
-            String label = this.provider == MusicPlatform.NETEASE ? "NCM"
-                    : this.provider == MusicPlatform.QQ ? "QM" : "KG";
-            SPlayerStyle.text(SPlayerStyle.textSm(selected), label, this.getX(), this.getY() + this.getHeight() * .5,
-                    this.getWidth(), SPlayerStyle.a(SPlayerStyle.onSurface(), selected ? 1.0 : .68, this.getAlpha()));
         }
     }
 
