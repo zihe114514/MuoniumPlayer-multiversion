@@ -213,8 +213,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         // 用墨迹带定位而不是 LabelWidget 的行盒：行盒含 ascent/descent，24px 的标题会整体偏下。
         AbstractWidget<?> heading = new Heading();
         sidebar.addChild(heading);
-        heading.setClickable(false);
-        heading.setBeforeRenderCallback(() -> heading.setBounds(1, 1).setPosition(0, 0));
+        // 标题行里有「编辑 HUD」按钮，所以它必须是一块真的可点区域：原来 1×1 且不可点，
+        // 结果是按钮画出来但永远收不到点击。命中区覆盖左栏顶部（标题 + 副标题），
+        // 向下不越过搜索框。
+        heading.setClickable(true);
+        heading.setBeforeRenderCallback(() -> heading
+                .setBounds(u(SPlayerSettingsGeometry.SIDEBAR), u(SPlayerSettingsGeometry.TITLE_HIT_HEIGHT))
+                .setPosition(0, 0));
 
         buildSearch();
         buildMenu();
@@ -227,16 +232,22 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         /** 「编辑 HUD」按钮：整条标题行右侧的胶囊，进出场与标题同步淡入。 */
         private final SPlayerSettingsMotion.Tween hover =
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CARD_MS, SPlayerSettingsMotion.EASE_OUT);
-        /** 本帧按钮的矩形（screen 坐标）；按下与松开都读它，不另算一份。 */
-        private double[] buttonRect;
+        /**
+         * 本帧按钮矩形，<b>相对本组件原点</b>（{@code x, y, w, h}）。
+         *
+         * <p>点击回调收到的是相对坐标（框架传 {@code mouseX - child.getX()}），所以命中判定必须用
+         * 这一份；绘制要的是屏幕坐标，用 {@code dialog.getX()/Y() + 本矩形}。两件事分开算，
+         * 不能像以前那样拿屏幕坐标去比相对坐标。</p>
+         */
+        private double[] buttonLocal;
         private boolean buttonVisible;
 
         Heading() {
             setClickable(true);
             setOnClickCallback((x, y, button) -> {
                 // 只有落在按钮上才算：标题行其它地方点了什么也不该发生。
-                if (button != 0 || !buttonVisible || buttonRect == null) return false;
-                double bx = buttonRect[0], by = buttonRect[1], bw = buttonRect[2], bh = buttonRect[3];
+                if (button != 0 || !buttonVisible || buttonLocal == null) return false;
+                double bx = buttonLocal[0], by = buttonLocal[1], bw = buttonLocal[2], bh = buttonLocal[3];
                 if (x < bx || x > bx + bw || y < by || y > by + bh) return false;
                 com.muoniumplayer.compat.mc.SettingsHostAccess.openHudStudio();
                 return true;
@@ -261,11 +272,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             com.muoniumplayer.core.rendering.font.CFontRenderer label = font(u(12), true);
             double textW = label.getStringWidthD("编辑 HUD");
             double buttonW = textW + padX * 2 + u(18);
-            double bx = dialog.getX() + u(SPlayerSettingsGeometry.SIDEBAR)
-                    - u(SPlayerSettingsGeometry.PAD) - buttonW;
-            double by = dialog.getY() + u(SPlayerSettingsGeometry.TITLE_CENTER_Y) - buttonH * .5;
-            buttonRect = new double[] {bx, by, buttonW, buttonH};
+            // 本地坐标：本组件原点就在左栏左上角（内容宿主与左栏都摆在对话框原点）。
+            double localX = u(SPlayerSettingsGeometry.SIDEBAR) - u(SPlayerSettingsGeometry.PAD) - buttonW;
+            double localY = u(SPlayerSettingsGeometry.TITLE_CENTER_Y) - buttonH * .5;
+            buttonLocal = new double[] {localX, localY, buttonW, buttonH};
             buttonVisible = true;
+            double bx = dialog.getX() + localX;
+            double by = dialog.getY() + localY;
             boolean inside = mouseX >= bx && mouseX <= bx + buttonW && mouseY >= by && mouseY <= by + buttonH;
             double lit = hover.update(inside ? 1 : 0, SPlayerSettingsMotion.now());
             SPlayerStyle.fill(bx, by, buttonW, buttonH, buttonH * .5,

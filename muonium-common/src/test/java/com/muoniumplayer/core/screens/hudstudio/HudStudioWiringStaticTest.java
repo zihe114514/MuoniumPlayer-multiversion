@@ -44,6 +44,21 @@ class HudStudioWiringStaticTest {
     }
 
     @Test
+    void theEditButtonIsARealClickTarget() throws IOException {
+        // 上一版的标题块是 1×1 且 setClickable(false)：按钮画得出来，但永远收不到点击。
+        // 这两条是那次缺陷的回归守卫 —— 缺任何一条，按钮都只是块画上去的图。
+        Path sheet = ProjectPaths.sourceFile(Path.of(
+                "com/muoniumplayer/core/screens/ncm/SPlayerSettingsSheet.java"));
+        String code = codeOnly(Files.readString(sheet));
+        assertTrue(code.contains("heading.setClickable(true)"), "标题块必须可点，否则点击到不了按钮");
+        assertFalse(code.contains("heading.setClickable(false)"), "标题块不能设成不可点");
+        assertTrue(code.contains("TITLE_HIT_HEIGHT"), "标题块要有一块真实的命中区，不能是 1×1");
+        // 命中用相对坐标、绘制用屏幕坐标：混用会让按钮的点击区偏出一个对话框原点的距离。
+        assertTrue(code.contains("buttonLocal"), "命中判定要读相对本组件原点的那份矩形");
+        assertTrue(code.contains("dialog.getX() + localX"), "绘制位置要由本地矩形加上对话框原点");
+    }
+
+    @Test
     void settingsSheetHasTheEditButtonWiredToTheStudio() throws IOException {
         Path sheet = ProjectPaths.sourceFile(Path.of(
                 "com/muoniumplayer/core/screens/ncm/SPlayerSettingsSheet.java"));
@@ -51,7 +66,7 @@ class HudStudioWiringStaticTest {
         assertTrue(code.contains("openHudStudio()"), "设置页的「编辑 HUD」按钮必须调 openHudStudio");
         assertTrue(code.contains("编辑 HUD"), "按钮文案丢了吗");
         // 按钮只在点在按钮矩形里时才生效：整条标题行都能点会误触。
-        assertTrue(code.contains("buttonRect"), "按钮的命中矩形应当和绘制用同一份");
+        assertTrue(code.contains("buttonLocal"), "按钮的命中矩形应当和绘制同源（本地矩形 + 对话框原点）");
     }
 
     @Test

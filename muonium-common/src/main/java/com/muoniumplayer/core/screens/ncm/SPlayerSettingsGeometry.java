@@ -63,6 +63,12 @@ final class SPlayerSettingsGeometry {
     static final double TITLE_CENTER_Y = 38.5;
     /** 紧跟 {@code mb-1} 的 {@code p text-sm} 的墨迹中心，同为截图实测（对话框顶 + 66.5）。 */
     static final double SUBTITLE_CENTER_Y = 66.5;
+    /**
+     * 标题行（「设置」+ 副标题 + 右侧「编辑 HUD」按钮）的可点区域高度。
+     *
+     * <p>按钮要有真实的命中矩形才能收到点击；这块区域向下不越过搜索框（{@link #SEARCH_TOP} 之前）。</p>
+     */
+    static final double TITLE_HIT_HEIGHT = 84;
     /** 再隔 {@code mb-5}（20）：搜索框从 96 起，高 34（{@code SInput} medium）。 */
     static final double SEARCH_TOP = 96;
     static final double SEARCH_HEIGHT = 34;
