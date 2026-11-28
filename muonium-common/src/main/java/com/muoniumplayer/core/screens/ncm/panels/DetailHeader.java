@@ -36,7 +36,11 @@ import java.util.function.Supplier;
  * 它的布局先跑，那些控件随后渲染时读到的就是这一帧的新位置。</p>
  *
  * <h2>没有封面的页头</h2>
- * <p>播放历史那一种是它的简化形态：不折叠，标题行固定大字号，与操作栏之间是 {@code mb-4}。</p>
+ * <p>播放历史（{@code History.vue}）、喜欢的音乐（{@code Liked.vue}）、收藏（{@code Favorites.vue}）
+ * 那一种是它的简化形态：不折叠，标题行固定大字号（{@code text-3xl}，与加载页同一尺寸，
+ * 所以数据到达换成真页面时标题不会跳），与操作栏之间是 {@code mb-4}。它没有封面来分
+ * 「展开 / 折叠」，布局上直接借用折叠那一档的间距 —— 但<b>标题字号不跟着缩</b>：
+ * 折叠比例只管有封面的页头，见 {@link #onRender}。</p>
  */
 public final class DetailHeader extends Panel {
     /** {@code px-5}：页头左右留白，也是标题的起点。 */
@@ -354,8 +358,12 @@ public final class DetailHeader extends Panel {
                     size * .28, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
         }
 
-        // 标题：两档字体之间按比例缩放（CSS 的 transition-[font-size]）。没有封面时固定大字号。
-        double scale = lerp(1.0, TITLE_FONT_COLLAPSED / TITLE_FONT_EXPANDED, this.t);
+        // 标题：两档字体之间按比例缩放（CSS 的 transition-[font-size]）。没有封面时固定大字号 ——
+        // 这里的 t 只是拿来借折叠那一档的布局，SPlayer 的 Liked / History / Favorites 标题写的就是
+        // text-3xl；跟着 t 缩会让标题画成 70%，而加载页（DeferredPanel）画的是全尺寸，数据一到就
+        // 瞬间变小一截。
+        double scale = this.cover != null
+                ? lerp(1.0, TITLE_FONT_COLLAPSED / TITLE_FONT_EXPANDED, this.t) : 1.0;
         double left = this.getX() + this.infoLeft;
         double textWidth = SPlayerStyle.textScaled(SPlayerStyle.text3xl(), this.title.get(), left,
                 this.getY() + this.titleCenterY, this.titleWidth,

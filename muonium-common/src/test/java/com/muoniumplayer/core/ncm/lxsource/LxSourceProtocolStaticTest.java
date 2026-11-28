@@ -327,24 +327,34 @@ public class LxSourceProtocolStaticTest {
     }
 
     @Test
-    @DisplayName("内置源随 jar 携带：资源在、装配走 load()、空场才铺且不抢用户启用权")
-    public void builtinSourceIsShippedAndProvisionedOnlyIntoAnEmptyArchive() throws IOException {
-        String builtin = readResource(Path.of("muonium", "lx", "builtin_source.js").toString());
-        assertTrue(builtin.startsWith("/**"), "内置脚本缺头注释 —— LxScriptInfo.parse 会当场拒收");
-        assertTrue(builtin.contains("@name"), "内置脚本缺 @name，列表里显示不出名字");
+    @DisplayName("内置源只随包分发链接：启动后台下载、写入缓存、删过不复活且不打包脚本正文")
+    public void bundledSourcesAreRemoteLinksAndProvisionAtStartup() throws IOException {
+        String catalog = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
+                "lxsource", "LxBundledSources.java").toString());
+        assertTrue(catalog.contains(LxBundledSources.GRASS_URL), "野草下载链接被改动");
+        assertTrue(catalog.contains(LxBundledSources.FLOWER_URL), "野花下载链接被改动");
+        assertEquals(2, catalog.split("new Source\\(", -1).length - 1,
+                "内置链接目录应恰好包含野草与野花两项");
 
-        String java = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
+        Path shippedScript = ProjectPaths.sharedResources()
+                .resolve(Path.of("muonium", "lx", "builtin_source.js"));
+        assertFalse(Files.exists(shippedScript), "发布包不应再携带内置脚本正文");
+
+        String service = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
+                "lxsource", "LxSourceService.java").toString());
+        int initAt = service.indexOf("public static void init() {");
+        assertTrue(initAt > 0, "找不到 LxSourceService.init()");
+        assertTrue(service.indexOf("startBundledRefresh();", initAt) > initAt,
+                "内置链接没有接到启动流程");
+        assertTrue(service.contains("downloadBundled(source)"), "启动刷新没有下载内置链接");
+        assertTrue(service.contains("upsertBundledSource"), "下载结果没有写入 LX 存档");
+
+        String store = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
                 "lxsource", "LxSourceStore.java").toString());
-        assertTrue(java.contains("\"/muonium/lx/builtin_source.js\""), "内置资源路径被改动");
-        assertTrue(java.contains("provisionBuiltin(true)") && java.contains("provisionBuiltin(false)"),
-                "首启与老存档必须分开对待：删过内置源的老存档不该被复活");
-        // 装配必须挂在 load() 里（init() 读 getActiveId 即触发），不能等 UI 才装
-        int loadAt = java.indexOf("private static void load()");
-        assertTrue(loadAt > 0, "找不到 load()");
-        assertTrue(java.indexOf("provisionBuiltin(", loadAt) > loadAt,
-                "装配没有接进 load() —— init() 走 getActiveId 时不会自动装上");
-        // 用户已导入脚本时整条跳过
-        assertTrue(java.contains("if (hasUserScript) return;"), "有用户脚本时还在动存档");
+        assertTrue(store.contains("dismissedBundledSources"), "删过内置源的玩家选择没有落盘");
+        assertTrue(store.contains("activateOnFirstUse && activeId.isEmpty() && ENTRIES.isEmpty()"),
+                "只有真正的首次安装才能自动启用内置源");
+        assertFalse(store.contains("BUILTIN_RESOURCE"), "不应再读取已删除的随包脚本");
     }
 
     // ════════════════════════════ 接线：入口必须真的接上 ════════════════════════════

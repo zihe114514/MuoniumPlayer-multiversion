@@ -1486,7 +1486,7 @@ public final class MusicSourceOverlay extends NcmSheet {
         final Panel dialog = sheet(524,
                 () -> LX_HEADER_H + Math.min(lxContentHeight(scripts.size()), 300.0) + LX_FOOTER_H);
         subHeader(dialog, back(this::showOverview), () -> "自定义音源 · LX Music 脚本",
-                () -> "导入 .js 脚本由它来解析播放链接；与上游一致，同时只启用一个",
+                () -> "内置链接启动时自动下载；与上游一致，同时只启用一个",
                 () -> LX_COLOR);
         tip(dialog, this::lxStatusGlyph, this::lxStatusText, this::lxStatusColor, () -> 60.0);
 
@@ -1500,7 +1500,9 @@ public final class MusicSourceOverlay extends NcmSheet {
                 () -> 5.0, () -> LX_COLOR);
         if (scripts.isEmpty()) {
             tip(strip(feed, 44.0), () -> PartyIcons.FOLDER_OPEN,
-                    () -> "还没有脚本。点下方「从网址导入」填一个下载链接、挑一个 .js 文件，或复制正文 / 链接后从剪贴板导入。",
+                    () -> LxSourceService.isBundledLoading()
+                            ? "正在自动下载内置音源链接。也可以从下方手动导入其它脚本。"
+                            : "还没有脚本。点下方「从网址导入」填一个下载链接、挑一个 .js 文件，或复制正文 / 链接后从剪贴板导入。",
                     () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), () -> 10.0);
         }
         for (int i = 0; i < scripts.size(); i++) {
@@ -1974,6 +1976,9 @@ public final class MusicSourceOverlay extends NcmSheet {
 
     private String buildLxSummary() {
         int count = LxSourceStore.list().size();
+        if (count == 0 && LxSourceService.isBundledLoading()) {
+            return "正在自动下载内置音源链接…";
+        }
         if (count == 0) return "未导入 · 支持 LX Music 的 .js 自定义源脚本";
         if (!LxSourceService.isEnabled()) return "已导入 " + count + " 个脚本 · 当前未启用";
         String status = LxSourceService.statusLabel();

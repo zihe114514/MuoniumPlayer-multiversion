@@ -74,30 +74,30 @@ class SponsorNoticeTest {
     }
 
     @Test
-    void nextTimePostponesFromFiveToThirteenAndSkipsThroughTwelve() throws Exception {
+    void nextTimePostponesFromFiveToElevenAndSkipsThroughTen() throws Exception {
         Path path = seeded(new State(4, 5, 0, false));
         ManualWorker worker = new ManualWorker();
         Session first = started(path, worker);
         assertTrue(first.markShownThisSession());
         first.remindLater(); // Includes ESC and external UI removal; UI resolves once.
-        assertEquals(13, first.snapshot().nextPromptLaunch());
+        assertEquals(11, first.snapshot().nextPromptLaunch());
         assertFalse(first.shouldShow());
         assertFalse(first.markShownThisSession());
         worker.runAll();
-        assertEquals(new State(5, 13, 1, false), persisted(path));
-        for (long launch = 6; launch <= 13; launch++) {
+        assertEquals(new State(5, 11, 1, false), persisted(path));
+        for (long launch = 6; launch <= 11; launch++) {
             Session next = started(path, new ManualWorker());
             assertEquals(launch, next.snapshot().launches());
-            assertEquals(13, next.snapshot().nextPromptLaunch());
+            assertEquals(11, next.snapshot().nextPromptLaunch());
             assertEquals(1, next.snapshot().shownCount());
             assertTrue(next.snapshot().canHideForever());
-            assertEquals(launch == 13, next.shouldShow());
+            assertEquals(launch == 11, next.shouldShow());
         }
     }
 
     @Test
-    void everyRepeatUsesCurrentLaunchPlusEightAndPreservesShownCount() throws Exception {
-        Path path = seeded(new State(12, 13, 1, false));
+    void everyRepeatUsesCurrentLaunchPlusSixAndPreservesShownCount() throws Exception {
+        Path path = seeded(new State(10, 11, 1, false));
         ManualWorker worker = new ManualWorker();
         Session repeat = started(path, worker);
         Snapshot beforeClaim = repeat.snapshot();
@@ -105,20 +105,20 @@ class SponsorNoticeTest {
         assertTrue(repeat.markShownThisSession());
         assertEquals(2, repeat.snapshot().shownCount());
         repeat.remindLater();
-        assertEquals(21, repeat.snapshot().nextPromptLaunch());
+        assertEquals(17, repeat.snapshot().nextPromptLaunch());
         worker.runAll();
-        assertEquals(new State(13, 21, 2, false), persisted(path));
+        assertEquals(new State(11, 17, 2, false), persisted(path));
 
         // Eligibility may be deferred by UI conditions; don't schedule from the OLD threshold.
         Path delayedPath = directory.resolve("delayed.json");
-        seed(delayedPath, new State(19, 13, 2, false));
+        seed(delayedPath, new State(19, 11, 2, false));
         ManualWorker delayedWorker = new ManualWorker();
         Session delayed = started(delayedPath, delayedWorker);
         assertTrue(delayed.snapshot().canHideForever());
         assertTrue(delayed.markShownThisSession());
         delayed.remindLater();
         delayedWorker.runAll();
-        assertEquals(new State(20, 28, 3, false), persisted(delayedPath));
+        assertEquals(new State(20, 26, 3, false), persisted(delayedPath));
     }
 
     @Test
@@ -214,7 +214,7 @@ class SponsorNoticeTest {
         assertEquals(1, worker.size());
         assertEquals(1, store.writes.size(), "UI operations must only queue disk work");
         worker.runAll();
-        assertEquals(List.of(new State(13, 13, 1, false), new State(13, 21, 2, true)), store.writes);
+        assertEquals(List.of(new State(13, 13, 1, false), new State(13, 19, 2, true)), store.writes);
     }
 
     @Test
@@ -291,7 +291,7 @@ class SponsorNoticeTest {
             allowClaim.countDown();
             worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
             assertEquals(List.of(new State(13, 13, 1, false), new State(13, 13, 2, false),
-                    new State(13, 21, 2, true)), writes);
+                    new State(13, 19, 2, true)), writes);
         } finally {
             allowClaim.countDown();
             worker.shutdown();
@@ -540,7 +540,7 @@ class SponsorNoticeTest {
         State first = new State(12, 13, 1, false);
         store.write(first);
         assertEquals(first, persisted(path));
-        State second = new State(13, 21, 2, true);
+        State second = new State(13, 19, 2, true);
         store.write(second);
         assertEquals(second, persisted(path));
         assertTrue(Files.size(path) <= MAX_STATE_BYTES);

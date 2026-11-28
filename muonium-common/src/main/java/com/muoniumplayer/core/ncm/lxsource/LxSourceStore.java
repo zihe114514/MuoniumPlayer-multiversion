@@ -12,7 +12,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 已导入的自定义源脚本，以及当前启用的是哪一个。
@@ -26,14 +28,6 @@ public final class LxSourceStore {
     private static final Object LOCK = new Object();
     private static final Gson GSON = new Gson();
 
-    /**
-     * 内置源的固定 ID（jar 里 {@code /muonium/lx/builtin_source.js} 那一份）。
-     * 与用户导入的 {@code user_api_*} 随机 ID 区分开：升级换脚本时按它找到旧条目整条替换。
-     */
-    public static final String BUILTIN_ID = "builtin_wildgrass";
-    /** jar 内置脚本的资源路径。 */
-    private static final String BUILTIN_RESOURCE = "/muonium/lx/builtin_source.js";
-
     private static boolean loaded;
     private static String activeId = "";
     /**
@@ -44,6 +38,8 @@ public final class LxSourceStore {
      */
     private static boolean extraActions;
     private static final List<Entry> ENTRIES = new ArrayList<>();
+    /** 玩家主动删除过的内置链接。下次启动仍会刷新其它内置源，但不会把这个条目复活。 */
+    private static final Set<String> DISMISSED_BUNDLED = new LinkedHashSet<>();
 
     private LxSourceStore() {
     }
@@ -100,7 +96,7 @@ public final class LxSourceStore {
     public static void setActiveId(String id) {
         load();
         synchronized (LOCK) {
-            activeId = id == null ? "" : id;
+            activeId = LxBundledSources.canonicalId(id);
             save();
         }
     }
@@ -145,10 +141,12 @@ public final class LxSourceStore {
     public static void remove(String id) {
         load();
         synchronized (LOCK) {
+            String canonical = LxBundledSources.canonicalId(id);
             for (int i = ENTRIES.size() - 1; i >= 0; i--) {
-                if (ENTRIES.get(i).id.equals(id)) ENTRIES.remove(i);
+                if (ENTRIES.get(i).id.equals(canonical)) ENTRIES.remove(i);
             }
-            if (activeId.equals(id)) activeId = "";
+            if (LxBundledSources.isBundledId(canonical)) DISMISSED_BUNDLED.add(canonical);
+            if (activeId.equals(canonical)) activeId = "";
             save();
         }
     }
@@ -165,62 +163,63 @@ public final class LxSourceStore {
         }
     }
 
-    // ════════════════════════════ 内置源装配 ════════════════════════════
+    // ════════════════════════════ 内置链接装配 ════════════════════════════
 
-    /**
-     * 首次使用（存档里一条脚本都没有）时把 jar 内置源导入并启用，让自定义源开箱即用；
-     * 用户已经导入过任何脚本时一个字节都不动 —— 存档是用户的，内置只在空场时铺地毯。
-     * 内置脚本随版本更新（正文变了）时按 {@link #BUILTIN_ID} 把旧条目整条替换，
-     * 但不抢回启用权：用户换成别的脚本或关闭了，保持用户的选择。
-     */
-    private static void provisionBuiltin() {
-        provisionBuiltin(true);
+    public static final class BundledUpdate {
+        public final Entry entry;
+        public final boolean changed;
+        public final boolean added;
+
+        BundledUpdate(Entry entry, boolean changed, boolean added) {
+            this.entry = entry;
+            this.changed = changed;
+            this.added = added;
+        }
+    }
+
+    /** 玩家没有删过这个内置条目。删过返回 false，后台刷新就不该把它塞回来。 */
+    public static boolean shouldProvisionBundled(String id) {
+        load();
+        synchronized (LOCK) {
+            return !DISMISSED_BUNDLED.contains(LxBundledSources.canonicalId(id));
+        }
     }
 
     /**
-     * @param firstUse 存档文件本身不存在（真正的首次启动）；删过内置源的老存档传 false
+     * 把链接下载来的正文写入固定内置 ID。
+     *
+     * <p>正文没变时返回 {@code changed=false}，避免每次启动都重写大文件。版本更新时保留玩家
+     * 对这个条目的更新提示偏好，也保留启用权；只有真正的首次安装才在没有活动脚本且列表为空时
+     * 自动启用第一个内置源。</p>
      */
-    private static void provisionBuiltin(boolean firstUse) {
-        String builtin = readBuiltinResource();
-        if (builtin.isEmpty()) return;
-        boolean hasUserScript = false;
-        Entry builtinEntry = null;
-        for (Entry entry : ENTRIES) {
-            if (BUILTIN_ID.equals(entry.id)) builtinEntry = entry;
-            else hasUserScript = true;
+    public static BundledUpdate upsertBundledSource(String id, String rawSource,
+                                                     boolean activateOnFirstUse) {
+        String canonical = LxBundledSources.canonicalId(id);
+        if (!LxBundledSources.isBundledId(canonical)) {
+            throw new IllegalArgumentException("不是内置音源 ID：" + id);
         }
-        if (hasUserScript) return;
-        // 非首次但既无内置条目也无用户脚本：用户删过内置源，尊重这个选择不复活。
-        // （builtinEntry != null 时是「随版本更新」，不管 firstUse 都要往下走换正文。）
-        if (builtinEntry == null && (!firstUse || !ENTRIES.isEmpty())) return;
-        LxScriptInfo info;
-        try {
-            info = LxScriptInfo.parse(builtin);
-        } catch (RuntimeException broken) {
-            // jar 里的内置脚本坏了不该阻断播放器启动，静默跳过。
-            return;
-        }
-        String stored = deflateScript(builtin);
-        if (builtinEntry != null) {
-            if (builtinEntry.storedScript.equals(stored)) return; // 正文没变，不重写存档
-            ENTRIES.remove(builtinEntry);
-        }
-        boolean activate = activeId.isEmpty();
-        ENTRIES.add(new Entry(BUILTIN_ID, info, true, stored));
-        if (activate) activeId = BUILTIN_ID;
-        save();
-    }
-
-    private static String readBuiltinResource() {
-        try (java.io.InputStream stream = LxSourceStore.class.getResourceAsStream(BUILTIN_RESOURCE)) {
-            if (stream == null) return "";
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] chunk = new byte[8192];
-            int read;
-            while ((read = stream.read(chunk)) >= 0) out.write(chunk, 0, read);
-            return out.toString("UTF-8");
-        } catch (Throwable broken) {
-            return "";
+        LxScriptInfo info = LxScriptInfo.parse(rawSource);
+        String stored = deflateScript(rawSource);
+        load();
+        synchronized (LOCK) {
+            if (DISMISSED_BUNDLED.contains(canonical)) return null;
+            for (int i = 0; i < ENTRIES.size(); i++) {
+                Entry existing = ENTRIES.get(i);
+                if (!existing.id.equals(canonical)) continue;
+                if (existing.storedScript.equals(stored)) {
+                    return new BundledUpdate(existing, false, false);
+                }
+                Entry replacement = new Entry(canonical, info, existing.allowUpdateAlert, stored);
+                ENTRIES.set(i, replacement);
+                save();
+                return new BundledUpdate(replacement, true, false);
+            }
+            boolean activate = activateOnFirstUse && activeId.isEmpty() && ENTRIES.isEmpty();
+            Entry added = new Entry(canonical, info, true, stored);
+            ENTRIES.add(added);
+            if (activate) activeId = canonical;
+            save();
+            return new BundledUpdate(added, true, true);
         }
     }
 
@@ -232,21 +231,23 @@ public final class LxSourceStore {
             loaded = true;
             try {
                 File file = ConfigPaths.LX_SOURCES;
-                if (!file.isFile()) {
-                    provisionBuiltin(true);
-                    return;
-                }
+                if (!file.isFile()) return;
                 JsonObject root = JsonConfigStorage.readObject(file, GSON);
-                if (root == null) {
-                    provisionBuiltin(true);
-                    return;
-                }
+                if (root == null) return;
                 if (root.has("activeId") && !root.get("activeId").isJsonNull()) {
-                    activeId = root.get("activeId").getAsString();
+                    activeId = LxBundledSources.canonicalId(root.get("activeId").getAsString());
                 }
                 // 缺这一项时保持默认（关）：老存档不该因为升级就悄悄放宽白名单。
                 if (root.has("extraActions") && !root.get("extraActions").isJsonNull()) {
                     extraActions = root.get("extraActions").getAsBoolean();
+                }
+                JsonArray dismissed = root.getAsJsonArray("dismissedBundledSources");
+                if (dismissed != null) {
+                    for (JsonElement element : dismissed) {
+                        String id = element.getAsString();
+                        String canonical = LxBundledSources.canonicalId(id);
+                        if (LxBundledSources.isBundledId(canonical)) DISMISSED_BUNDLED.add(canonical);
+                    }
                 }
                 JsonArray scripts = root.getAsJsonArray("scripts");
                 if (scripts == null) scripts = new JsonArray();
@@ -254,7 +255,7 @@ public final class LxSourceStore {
                     JsonObject item = element.getAsJsonObject();
                     String stored = string(item, "script");
                     if (stored.isEmpty()) continue;
-                    String id = string(item, "id");
+                    String id = LxBundledSources.canonicalId(string(item, "id"));
                     if (id.isEmpty()) continue;
                     // 名字等元信息重新从正文解析：脚本更新后头注释可能变了，
                     // 而落盘的那份是旧的，以正文为准才不会在列表里显示成过期的版本号。
@@ -267,10 +268,10 @@ public final class LxSourceStore {
                     boolean allow = !item.has("allowUpdateAlert") || item.get("allowUpdateAlert").getAsBoolean();
                     ENTRIES.add(new Entry(id, info, allow, stored));
                 }
-                provisionBuiltin(false);
             } catch (Throwable ignored) {
-                // 配置读坏了就当没有导入过任何源，不能因此阻断播放器启动。
-                provisionBuiltin(true);
+                // 配置读坏了就当没有导入过任何源；内置链接仍会在启动线程里尝试恢复。
+                ENTRIES.clear();
+                activeId = "";
             }
         }
     }
@@ -282,6 +283,9 @@ public final class LxSourceStore {
             JsonObject root = new JsonObject();
             root.addProperty("activeId", activeId);
             root.addProperty("extraActions", extraActions);
+            JsonArray dismissed = new JsonArray();
+            for (String id : DISMISSED_BUNDLED) dismissed.add(id);
+            root.add("dismissedBundledSources", dismissed);
             JsonArray scripts = new JsonArray();
             for (Entry entry : ENTRIES) {
                 JsonObject item = new JsonObject();

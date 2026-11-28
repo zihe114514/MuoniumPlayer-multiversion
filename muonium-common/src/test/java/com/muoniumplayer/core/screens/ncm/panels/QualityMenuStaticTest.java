@@ -131,7 +131,7 @@ class QualityMenuStaticTest {
     }
 
     @Test
-    @DisplayName("响度均衡归入曲目响度专栏，音质菜单只管理音质")
+    @DisplayName("响度均衡归入独立专栏，音质菜单只管理音质")
     void loudnessNormalizationLivesInTheEffectsWorkbench() throws IOException {
         String controls = read(CONTROLS);
         String workbench = read(ProjectPaths.sourceFile(Paths.get(
@@ -142,8 +142,8 @@ class QualityMenuStaticTest {
                 "响度均衡入口应从播放条音质菜单完全移出");
         assertFalse(controls.contains("setTrackLoudnessNormalizationEnabled"),
                 "响度均衡不应再放在音质菜单中");
-        assertTrue(workbench.contains("LOUDNESS(\"曲目响度\""),
-                "音效工作台应提供独立的曲目响度专栏");
+        assertTrue(workbench.contains("LOUDNESS(\"响度均衡\""),
+                "音效工作台应提供独立的响度均衡专栏");
         assertTrue(workbench.contains("NCMPlayerConfig.setTrackLoudnessNormalizationEnabled(next)"),
                 "工作台总开关必须更新播放器响度设置");
         assertTrue(config.contains("trackLoudnessNormalizationEnabled"),

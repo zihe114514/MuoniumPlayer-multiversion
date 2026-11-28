@@ -212,7 +212,7 @@ public final class SponsorNoticeOverlay extends NCMPanel {
         NcmExpressive.action(footer, "", () -> "下次一定～", NcmExpressive.ActionStyle.TONAL,
                 () -> repeat ? dialog.getWidth() - INSET - footerActionWidth() : INSET,
                 () -> 35, this::footerActionWidth, () -> 48, () -> dismiss(false));
-        NcmExpressive.centered(footer, () -> "再启动 8 次后提醒 · 不影响播放与全部功能", NcmExpressive::captionFont,
+        NcmExpressive.centered(footer, () -> "再启动 6 次后提醒 · 不影响播放与全部功能", NcmExpressive::captionFont,
                 () -> dialog.getWidth() * .5, () -> 104, () -> innerWidth(),
                 () -> NcmExpressivePalette.live().muted());
         NcmExpressive.action(dialog, PartyIcons.CHEVRON_LEFT, () -> enlarged >= 0 ? "返回渠道" : "上翻",

@@ -61,7 +61,7 @@ public class EffectsWorkbench extends NcmSheet {
 
     private enum Page {
         PRESETS("ViPER 预设", "预设", Icon.PRESETS), EQ("图形均衡器", "EQ", Icon.EQ),
-        LOUDNESS("曲目响度", "响度", Icon.LOUDNESS),
+        LOUDNESS("响度均衡", "响度", Icon.LOUDNESS),
         EFFECTS("高级效果器", "效果器", Icon.EFFECTS), ACOUSTICS("场景声学", "声学", Icon.ROOM),
         AMBIENT("环境选曲", "选曲", Icon.AMBIENT);
         final String title, compact;
@@ -423,7 +423,7 @@ public class EffectsWorkbench extends NcmSheet {
         String subtitle = switch (current) {
             case PRESETS -> "选择完整音效方案，均衡与空间效果分开管理";
             case EQ -> "编辑：「" + targetName() + "」 · 拖动完成后保存并应用";
-            case LOUDNESS -> "独立于 ViPER 与 EQ · 调整曲目之间的平均响度";
+            case LOUDNESS -> "自动平衡不同曲目的音量";
             case EFFECTS -> selectedGroup < 0 ? "按用途分类，开启状态与编辑入口分开" : "编辑：「" + targetName() + "」";
             case ACOUSTICS -> "环境改变声音，不改变正在播放的歌曲";
             case AMBIENT -> "环境改变选曲，不属于音效处理链";
@@ -465,7 +465,7 @@ public class EffectsWorkbench extends NcmSheet {
             String state = switch (current) {
                 case ACOUSTICS -> on ? "场景声学已开启" : "场景声学已关闭";
                 case AMBIENT -> on ? "环境选曲已开启" : "环境选曲已关闭";
-                case LOUDNESS -> on ? "曲目响度均衡已开启 · 目标 -18 LUFS" : "曲目响度均衡已关闭";
+                case LOUDNESS -> on ? "响度均衡已开启" : "响度均衡已关闭";
                 default -> on ? "ViPER 总链开启" : "ViPER 总链关闭 · 可编辑，开启后处理声音";
             };
             painter.text(canvas, EffectsTypography.body(), state, bar.x(), bar.y() + 77, bar.width(), on ? GREEN : MUTED);
@@ -1430,32 +1430,17 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void drawLoudness(Canvas canvas, View view, boolean interactive) {
         double top = contentTop(view), width = layout.viewport.width();
-        double iconSize = layout.surface.width() < 500 ? 40 : 52;
-        double textWidth = Math.max(1, width - 92);
-        String heading = "让不同曲目的音量更接近";
-        String description = "整曲静态响度归一化 · 目标 -18 LUFS";
-        double headingHeight = painter.lines(EffectsTypography.heading(), heading, textWidth).length
-                * painter.lineHeight(EffectsTypography.heading());
-        double descriptionHeight = painter.lines(EffectsTypography.body(), description, textWidth).length
+        String summary = "只调整曲目间的平均响度，不改变单曲内部的强弱变化。";
+        double textWidth = Math.max(1, width - 84);
+        double summaryHeight = painter.lines(EffectsTypography.body(), summary, textWidth).length
                 * painter.lineHeight(EffectsTypography.body());
-        Box hero = new Box(layout.viewport.x(), top, width, Math.max(104, 32 + headingHeight + descriptionHeight));
-        painter.round(canvas, hero, 26, PRIMARY_CONTAINER);
-        painter.emblem(canvas, Icon.LOUDNESS, new Box(hero.x() + 16, hero.y() + 20, iconSize, iconSize),
+        Box card = new Box(layout.viewport.x(), top, width, Math.max(68, 32 + summaryHeight));
+        painter.round(canvas, card, 18, SURFACE);
+        painter.emblem(canvas, Icon.LOUDNESS, new Box(card.x() + 16, card.y() + (card.height() - 32) * .5, 32, 32),
                 1, alpha(PRIMARY, .12), PRIMARY);
-        painter.paragraph(canvas, EffectsTypography.heading(), heading, hero.x() + 76, hero.y() + 17,
-                textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.body(), description, hero.x() + 76,
-                hero.y() + 23 + headingHeight, textWidth, MUTED);
-        top = hero.bottom() + 14;
-        top = readonly(canvas, "整曲测量", "在后台扫描本地音轨并缓存结果；再次播放可直接复用测量值。",
-                new Box(layout.viewport.x(), top, width, 64)) + 10;
-        top = readonly(canvas, "保留单曲动态", "只调整曲目之间的平均响度，不压缩或拉平一首歌内部的强弱变化。",
-                new Box(layout.viewport.x(), top, width, 64)) + 10;
-        top = readonly(canvas, "峰值保护范围", "按测得的样本峰值限制归一化增益；不包含真峰值测量或限幅器。",
-                new Box(layout.viewport.x(), top, width, 64)) + 10;
-        top = readonly(canvas, "适用范围", "适用于已下载的完整音轨；电台直播没有整曲测量，不受此开关影响。",
-                new Box(layout.viewport.x(), top, width, 64));
-        contentBounds(canvas, top + 12 - contentTop(view), interactive);
+        painter.paragraph(canvas, EffectsTypography.body(), summary, card.x() + 60,
+                card.y() + (card.height() - summaryHeight) * .5, textWidth, TEXT);
+        contentBounds(canvas, card.bottom() + 12 - contentTop(view), interactive);
     }
 
     private double environmentRow(Canvas canvas, String id, String title, String description, Icon icon, Box row,
@@ -1742,7 +1727,7 @@ public class EffectsWorkbench extends NcmSheet {
                 NCMPlayerConfig.setTrackLoudnessNormalizationEnabled(next);
                 return NCMPlayerConfig.isTrackLoudnessNormalizationEnabled();
             }, value -> loudnessEnabled = value,
-                    next ? "曲目响度均衡已开启 · 目标 -18 LUFS" : "曲目响度均衡已关闭");
+                    next ? "响度均衡已开启" : "响度均衡已关闭");
         }
     }
 
