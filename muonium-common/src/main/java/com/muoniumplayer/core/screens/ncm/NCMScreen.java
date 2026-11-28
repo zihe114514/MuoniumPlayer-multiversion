@@ -2899,6 +2899,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 }
                 header.onMouseClickReceived(mouseX, mouseY, mouseButton);
             }
+            // 播放栏的下拉菜单浮在内容区上方：开着时整颗先消费——点条目是动作、点外面只关闭。
+            // 不前置这一刀的话，同一次点击会先落到菜单下面的歌曲行（currentPanel 段）、再落到
+            // 菜单条目（controlsBar 段）上：三段派发没有消费跟踪，菜单下面的控件会被打穿。
+            if (this.controlsBar != null
+                    && this.controlsBar.consumeOpenMenuClick(mouseX, mouseY, mouseButton)) {
+                return;
+            }
             this.basePanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
 
             if (this.currentPanel != null && !this.contentHitStateStale)

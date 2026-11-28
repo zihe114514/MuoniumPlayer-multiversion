@@ -185,6 +185,43 @@ class PlaybackSpeedEntryStaticTest {
         assertTrue(speed.contains("实际音调 "), "对话框里没有说明文字");
     }
 
+    /**
+     * 播放栏下拉菜单浮在内容区上方，而 {@code dispatchClick} 对 basePanel / currentPanel /
+     * controlsBar 是三段独立派发、没有消费跟踪：菜单开着时同一次点击会先落到菜单下面的歌曲行、
+     * 再落到菜单条目上，动作双发。必须在面板树之前前置消费（与搜索联想、顶栏菜单同一模式）。
+     */
+    @Test
+    @DisplayName("播放栏菜单开着时整颗消费点击，不穿透到内容行")
+    void playerBarMenuConsumesClicksWhileOpen() throws IOException {
+        String bar = read(PANELS.resolve("ControlsBar.java"));
+        String consume = body(bar, "public boolean consumeOpenMenuClick(");
+        assertTrue(consume.contains("!menu.isOpen()"), "菜单没开时必须直接放行");
+        assertTrue(consume.contains("menu.onMouseClicked(mouseX - menu.getX(), mouseY - menu.getY(), mouseButton)"),
+                "开着时要把点击转发给菜单（相对坐标与组件树同一口径）");
+
+        String screen = read(NCM.resolve("NCMScreen.java"));
+        String dispatch = body(screen, "private void dispatchClick(double mouseX");
+        int menu = dispatch.indexOf("consumeOpenMenuClick(mouseX, mouseY, mouseButton)");
+        int base = dispatch.indexOf("this.basePanel.onMouseClickReceived(mouseX, mouseY, mouseButton)");
+        assertTrue(menu >= 0, "派发链没有前置消费播放栏菜单");
+        assertTrue(base >= 0 && menu < base, "播放栏菜单必须在 basePanel/currentPanel 派发之前消费");
+    }
+
+    /**
+     * 对话框内容用宿主相对坐标书写，绘制前必须把画布平移到宿主原点，否则内容整体偏移一个
+     * 宿主原点——容器画在 hostX+dialogX、内容却在 dialogX，「标题压着容器左沿」就是这条缝。
+     */
+    @Test
+    @DisplayName("对话框内容在宿主原点的画布平移里绘制")
+    void dialogContentDrawsInsideHostTranslate() throws IOException {
+        String dialog = read(NCM.resolve("SPlayerDialog.java"));
+        String render = body(dialog, "public void onRender(double mouseX, double mouseY)");
+        assertTrue(render.contains("SkijaGfx.translate(hostX, hostY)"), "渲染内容前没有平移到宿主原点");
+        assertTrue(render.contains("SkijaGfx.translate(-hostX, -hostY)"), "平移没有回退（会带偏后续绘制）");
+        assertTrue(render.indexOf("SkijaGfx.translate(hostX, hostY)")
+                < render.indexOf("renderDialog(now, alpha)"), "平移必须包住 renderDialog");
+    }
+
     private static String body(String source, String signature) {
         int start = source.indexOf(signature);
         assertTrue(start >= 0, "找不到方法: " + signature);

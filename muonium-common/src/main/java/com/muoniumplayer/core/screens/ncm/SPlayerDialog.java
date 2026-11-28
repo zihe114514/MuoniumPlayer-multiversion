@@ -177,7 +177,12 @@ abstract class SPlayerDialog extends NCMPanel {
         SPlayerStyle.stroke(left, top, this.dialogWidth, this.dialogHeight, SPlayerStyle.px(12),
                 SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .30, alpha));
 
+        // 内容一律用宿主相对坐标（dialogX()/dialogY()）书写，绘制前把画布平移到宿主原点。
+        // SPlayerStyle 走的是屏幕绝对坐标，不平移的话内容会整体偏移一个宿主原点——容器在
+        // hostX+dialogX、内容却在 dialogX，「标题压着容器左沿」就是这个缝。
+        SkijaGfx.translate(hostX, hostY);
         renderDialog(now, alpha);
+        SkijaGfx.translate(-hostX, -hostY);
     }
 
     protected abstract double measureHeight();

@@ -430,6 +430,21 @@ public class ControlsBar extends NCMPanel {
     }
 
     /**
+     * 播放栏的下拉菜单浮在<b>内容区</b>上方，而 {@code NCMScreen.dispatchClick} 对
+     * {@code basePanel / currentPanel / controlsBar} 是三段独立派发、没有消费跟踪——
+     * 菜单开着时同一次点击会先落到菜单下面的歌曲行、再落到菜单条目上，动作双发。
+     *
+     * <p>所以派发到面板树之前要先问这一句：菜单开着时把整颗点击交给它——点条目=动作，
+     * 点外面=只关闭。菜单自己的 {@link DropdownMenu#onMouseClicked} 开着时对任意点击都返回
+     * 已消费，与搜索联想、顶栏菜单的前置消费是同一个模式。菜单没开时返回 {@code false}，派发照旧。</p>
+     */
+    public boolean consumeOpenMenuClick(double mouseX, double mouseY, int mouseButton) {
+        DropdownMenu menu = this.trackMenu;
+        if (menu == null || !menu.isOpen()) return false;
+        return menu.onMouseClicked(mouseX - menu.getX(), mouseY - menu.getY(), mouseButton);
+    }
+
+    /**
      * 一起听入口能不能用。两种一起听共用这一颗：网易云官方一起听（依赖网易云登录态）与服务器房间
      * （依赖服务端 mod），面板里再分流。都用不上时按钮置灰、不响应。
      */
@@ -694,9 +709,10 @@ public class ControlsBar extends NCMPanel {
                 ? "取消喜欢" : "喜欢");
         this.addChild(like);
 
-        // 喜欢键旁的「…」：与歌曲行右键是同一份菜单（SPlayer 的 useTrackMenu），只是不在列表里，
-        // 所以没有「播放 / 从歌单移除 / 换源」。它从这颗键的上方长出来，探出播放栏顶边。
-        SPlayerButton trackMore = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.GHOST)
+        // 播放栏最右侧的「⋮」：与歌曲行右键是同一份菜单（SPlayer 的 useTrackMenu），只是不在列表里，
+        // 所以没有「播放 / 从歌单移除 / 换源」。位置与 SPlayer 的 Toolbar 一致——工具条最右一颗竖三点，
+        // 在待播按钮的右边。菜单从这颗键的上方长出来，探出播放栏顶边。
+        SPlayerButton trackMore = SPlayerButton.icon(SPlayerIcons.ELLIPSIS_VERTICAL, SPlayerButton.Variant.GHOST)
                 .primaryTint(true)
                 .iconSize(SPlayerStyle.px(18));
         this.trackMore = trackMore;
@@ -849,9 +865,10 @@ public class ControlsBar extends NCMPanel {
             this.transportLeft = clusterLeft;
             this.transportRight = clusterLeft + clusterWidth;
 
-            // 右段从右往左：待播、歌词、音量、音效、音质、时间。
+            // 右段从右往左：「⋮」、待播、歌词、音量、音效、音质、时间。
+            // 「⋮」是工具条最右一颗（SPlayer 的 Toolbar 也是它收尾）。
             double right = width - SPlayerStyle.px(12);
-            SPlayerButton[] tools = {queueToggle, lyrics, volume, viperToggle};
+            SPlayerButton[] tools = {trackMore, queueToggle, lyrics, volume, viperToggle};
             for (SPlayerButton tool : tools) {
                 right -= TOOL_SIZE;
                 tool.setBounds(right, centerY - TOOL_SIZE * .5, TOOL_SIZE, TOOL_SIZE);
@@ -895,11 +912,9 @@ public class ControlsBar extends NCMPanel {
             like.setBounds(trackText.titleRight() + SPlayerStyle.px(2),
                     trackText.titleCenterY() - likeSize * .5, likeSize, likeSize);
             like.setAlpha(selectionMotion.contentAlpha());
-            // 「…」紧跟喜欢键；这首歌不支持喜欢时它顶到喜欢键的位置上，不留一个空格。
-            boolean likeShown = !like.isHidden();
+            // 「⋮」已经固定在右段最右（上面的 tools 循环），这里只跟显隐与淡入：
+            // 没有歌在播时整颗不画——菜单里的动作都要落在当前这首歌上，不留一个点了没反应的入口。
             trackMore.setHidden(presentation.displayTrack == null);
-            trackMore.setBounds(like.getX() + (likeShown ? like.getWidth() : 0) + SPlayerStyle.px(2),
-                    like.getY(), like.getWidth(), like.getHeight());
             trackMore.setAlpha(selectionMotion.contentAlpha());
             // 菜单是最后加入的子控件：画在所有键之上，也最先拿到点击。
             this.trackMenu.toFront(this);
@@ -958,9 +973,8 @@ public class ControlsBar extends NCMPanel {
                 sub = album == null || album.isEmpty() ? playing.getArtistsName()
                         : playing.getArtistsName() + " - " + album;
             }
-            // 歌名右侧给两颗键让位：喜欢（支持时）+「…」（有歌时）。
-            double likeReserve = (barCanLike() ? SPlayerStyle.px(32) : 0)
-                    + (playing == null ? 0 : SPlayerStyle.px(28));
+            // 歌名右侧给喜欢键让位（支持时）。「⋮」已挪到右段工具条，不再占歌名旁边的宽度。
+            double likeReserve = barCanLike() ? SPlayerStyle.px(32) : 0;
             double titleWidth = Math.min(titleFont.getStringWidthD(title), Math.max(0.0, limit - likeReserve));
             this.titleCenterY = centerY - SPlayerStyle.px(10) + offset;
             this.titleRight = left + titleWidth;
