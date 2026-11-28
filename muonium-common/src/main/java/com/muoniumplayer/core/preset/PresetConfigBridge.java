@@ -136,8 +136,15 @@ public final class PresetConfigBridge {
         return out;
     }
 
-    private static boolean validMode(String mode) {
+    /**
+     * 哪些打开模式可以转交给原生页。与 {@code PresetSettingsActions.Mode} 逐项对应（枚举名转小写）。
+     *
+     * <p>包可见是为了让测试逐个枚举值核对一遍：这里不认识那个 UI 枚举（本类是给外部宿主用的边界，
+     * 只传 JDK 类型），两处只能手工同步 —— 漏登记不会报错，只会让那个模式静默走回内置页。</p>
+     */
+    static boolean validMode(String mode) {
         if (mode == null || !mode.equals(mode.toLowerCase(Locale.ROOT))) return false;
-        return "manage".equals(mode) || "save".equals(mode) || "undo".equals(mode) || "import".equals(mode);
+        return "manage".equals(mode) || "save".equals(mode) || "undo".equals(mode) || "import".equals(mode)
+                || "restore_defaults".equals(mode);
     }
 }

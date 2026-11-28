@@ -99,7 +99,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 2. **版本差异收敛到 compat/宿主桥**：七树提供相同的共享调用契约，内部适配真实 API；共享层不堆 MC 版本判断。
 3. **一份归属**：共享根、本树根、外壳不得定义同一个类或重复资源；Java/Kotlin 跨语言同名也不允许。
 4. **只适配，不复制业务**：不能为解决一个 MC 方法差异，把整份播放器/渲染/设置逻辑搬回七树。
-5. **遗留留守不是新模板**：现存 `HudConfig`、部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。
+5. **遗留留守不是新模板**：现存部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。`HudConfig`、`HudSetting`、`HudSettingsModel` 已于 2026-11-28 收为共享根的一份（版本触点在各树 `compat/mc/SettingsHostAccess`），不要再往树内加回副本。
 6. **Mixin 默认树内维护**：注入目标、阶段、签名、元数据逐树核实；文本相同不代表注入契约相同。新增项同时更新对应 mixin 配置和归属守卫。
 7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17；共享 Kotlin 语言/API 不超过 1.8、标准库不超过 1.8.22，并遵守 Java 17 API 上限。26.3 编译通过不代表七树通过。
 8. 保持现有 Java 入口和 Mixin；Kotlin 是渐进增量，不以新语言接入为由重写既有业务、引入协程或更换线程模型。
@@ -124,7 +124,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 - 正常打开、编辑和保存设置直接调用内置实现，不依赖 OneConfig/MuoniumConfig 独立 MOD、外仓 Compose 页面、反射发现或下载/重启安装链路。旧桥接名称和旧持久化值如仍存在，仅按实际兼容/迁移职责维护，不能据此恢复独立 MOD 前置。
 - `configskija/model/`、`ui/` 和中立 `host/` 各保留一份；Java 包名必须匹配目录，尤其 `configskija.model` 文件必须放在 `/model`。MC/窗口差异仅留七树各自的五个 host 适配类及一个鼠标 Mixin，具体清单与接线见共享层/26.3 规范和 `docs/实现约定-内置Skija设置中心.md`。
 - 每侧 `muonium.mixins.json` 使用实际包前缀 `com.muoniumplayer.mixin`，在 `client` 中注册一次 `configskija.ConfigToastMouseMixin`；源码位于标准 `src/main/java/com/muoniumplayer/mixin/configskija/`，声明包为 `com.muoniumplayer.mixin.configskija`。
-- 改设置 schema/default/key 时核对七树 `HudConfig`、内置 model/host 消费方、持久化兼容与契约测试。共享调用契约、线程与资源所有权沿用子系统实现约定；不能为适配一个版本回搬整份界面。
+- 改设置 schema/default/key 时核对共享根的 `HudConfig`（七树共用）、内置 model/host 消费方、持久化兼容与契约测试；设置项的增删改要重新生成 `HudSettingsInventoryTest` 的基线。共享调用契约、线程与资源所有权沿用子系统实现约定；不能为适配一个版本回搬整份界面。
 - 验收区分布局/接线静态核对、指定目标测试、构建和游戏实测。用户限定的阶段性检查不构成七树或双加载器通过；探针登记也不代表探针已运行。旧外仓 jar 校验、同步开发包流程仅用于历史独立 MOD 维护，不作为内置设置中心验收。
 
 ## 7. 标准开发流程

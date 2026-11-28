@@ -31,7 +31,7 @@
 - 保持 Java 21；不复制 26.x 的 Java 25、非重映射 Loom 或 GUI extractor 配置。
 - 此版 Screen 输入及世界/实体渲染按本树真实签名适配；不要把 1.21.10/11 的事件 record、较新渲染阶段或 26.3 SDL 代码回贴到此树。
 - NeoForge 开发期模块路径可能暴露依赖 split package，不能因新树启动正常就删此树打包隔离；共享库能力与 Fabric 对齐，但嵌包方式按外壳维护。
-- `HudConfig`、`HudSetting`、相关 Screen 仍有树内留守副本。改设置键/default/schema 必须检查七树和 MuoniumConfig 契约，不默认这里与新树同文或功能完全相同。
+- `HudConfig`、`HudSetting`、`HudSettingsModel` 自 2026-11-28 起是共享根的一份，本树只留 `compat/mc/SettingsHostAccess` 这个 MC 触点垫片。改设置键/default/schema 直接改共享根，并用本树的 `:fabric:test` 验证；不要在本树加回副本。
 - Kotlin 本树 API 上限为 2.0；共享 Kotlin 仍是 1.8，不因为本树能编译就用共享的新语言特性。
 - `external/modernui/` 是可选旧适配；默认 H 面板是外仓 MuoniumConfig，排查时先确认实际 UI 路由及 `run/mods` 新包。
 

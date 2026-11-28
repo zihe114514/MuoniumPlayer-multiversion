@@ -114,6 +114,9 @@ public final class SPlayerIcons {
     public static final String CIRCLE_PLAY = "circle-play";
     /** 全局设置分类菜单与设置行控件用的一组。 */
     public static final String COG = "settings-2";
+    public static final String INFO = "info";
+    /** 一排高低不一的竖条：音乐频谱。 */
+    public static final String AUDIO_WAVEFORM = "audio-waveform";
     public static final String KEYBOARD = "keyboard";
     public static final String MONITOR = "monitor";
     public static final String IMAGE = "image";

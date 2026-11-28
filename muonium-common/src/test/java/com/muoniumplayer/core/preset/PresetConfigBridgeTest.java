@@ -56,6 +56,31 @@ class PresetConfigBridgeTest {
         } finally { PresetConfigBridge.unregisterUi(opener); }
     }
 
+    @Test void everyPresetPageModeIsForwardedToTheNativeUi() {
+        // PresetSettingsActions.Mode 与桥的白名单是两处手工同步的：漏登记不会报错，
+        // 只会让那个模式静默走回内置页（tryOpenUi 返回 false）。这里逐个枚举值核对一遍。
+        // 桥不认识那个 UI 枚举（它只传 JDK 类型），所以从设置入口这一侧遍历。
+        java.util.List<String> forwarded = new ArrayList<>();
+        Function<String, Boolean> opener = mode -> { forwarded.add(mode); return true; };
+        try {
+            assertTrue(PresetConfigBridge.registerUi(PresetConfigBridge.PROTOCOL_VERSION, opener));
+            for (com.muoniumplayer.core.screens.hud.PresetSettingsActions.Mode mode
+                    : com.muoniumplayer.core.screens.hud.PresetSettingsActions.Mode.values()) {
+                String name = mode.name().toLowerCase(java.util.Locale.ROOT);
+                assertTrue(PresetConfigBridge.validMode(name), "桥不认识模式「" + name + "」：请在 validMode 里登记");
+                assertTrue(PresetConfigBridge.tryOpenUi(name), name);
+            }
+        } finally { PresetConfigBridge.unregisterUi(opener); }
+        assertEquals(
+                java.util.Arrays.stream(com.muoniumplayer.core.screens.hud.PresetSettingsActions.Mode.values())
+                        .map(m -> m.name().toLowerCase(java.util.Locale.ROOT)).toList(),
+                forwarded);
+        // 反过来：白名单里不该留枚举里没有的名字（死名字会让原生页收到它不认识的请求）。
+        for (String stale : List.of("reset", "export", "defaults", "restore", "restoreDefaults", "RESTORE_DEFAULTS")) {
+            assertFalse(PresetConfigBridge.validMode(stale), "桥多接受了一个枚举里没有的模式：「" + stale + "」");
+        }
+    }
+
     @Test void requestDoesNotMutateBeforeMainThreadDispatchAndCancellationSkipsAction() {
         List<Runnable> queue = new ArrayList<>();
         CompletableFuture<String> result = PresetConfigBridge.enqueue(queue::add, () -> {

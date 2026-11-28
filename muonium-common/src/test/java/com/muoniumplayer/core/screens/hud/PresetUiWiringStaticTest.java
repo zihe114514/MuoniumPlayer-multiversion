@@ -29,10 +29,12 @@ class PresetUiWiringStaticTest {
         // HudSettingsModel 自 2026-11-28 起七树共用共享根的一份。本用例原先逐树比较「七份里这一段完全相同」，
         // 防的是副本漂移；现在只有一份，无从漂移，所以只核对这一份本身。
         String text = Files.readString(ProjectPaths.sourceFile(HUD + "HudSettingsModel.java"));
-        int start = text.indexOf("new Category(\"presets\", \"模板预设\"");
-        assertTrue(start >= 0);
-        int end = text.indexOf("new Category(\"缓存与公告\"", start);
-        assertTrue(end > start);
+        // 按 id 定位而不是按标题：标题是给玩家看的，会随分类重排改（「模板预设」→「模板与缓存」）；
+        // id "presets" 是稳定标识，模板宿主靠它在各版本树里认同一个分类，所以它本身就是被守的东西之一。
+        int start = text.indexOf("new Category(\"presets\",");
+        assertTrue(start >= 0, "找不到 id 为 presets 的分类：这个稳定标识不能丢");
+        int end = text.indexOf("new Category(", start + 10);
+        assertTrue(end > start, "presets 之后应当还有别的分类（关于）");
         String block = text.substring(start, end).trim();
         for (String action : Arrays.asList("管理模板预设", "保存当前为模板", "撤销上次套用", "导入模板"))
             assertTrue(block.contains("action(\"" + action + "\""), action);

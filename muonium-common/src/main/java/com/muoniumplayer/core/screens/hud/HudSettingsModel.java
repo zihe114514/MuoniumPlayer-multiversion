@@ -20,6 +20,9 @@ import com.muoniumplayer.core.settings.DesktopLyricSetting;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 import com.muoniumplayer.core.update.AnnouncementChecker;
+import com.muoniumplayer.core.update.UpdateChecker;
+import com.muoniumplayer.core.utils.KeyboardUtils;
+import com.muoniumplayer.core.utils.other.BrowserUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.core.widget.impl.BlossomLyricStyle;
 import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
@@ -166,6 +169,46 @@ public final class HudSettingsModel {
         /** 链式标记本行为条件锁死；返回自身便于构建处内联包裹。 */
         public Entry lockedWhen(BooleanSupplier when) {
             this.lockedWhen = when;
+            return this;
+        }
+
+        /**
+         * 再叠加一个锁死条件，与已有的取「或」；原先没有条件时等同于 {@link #lockedWhen}。
+         *
+         * <p>给「整组都要满足某个前提」的场合用：组里各条可能已经带着自己的条件
+         * （比如四个模糊倍率各自跟着那一面的开关），整组加前提时不能把它们冲掉。</p>
+         */
+        public Entry alsoLockedWhen(BooleanSupplier when) {
+            if (when == null) return this;
+            BooleanSupplier own = this.lockedWhen;
+            this.lockedWhen = own == null ? when : () -> safe(own) || safe(when);
+            return this;
+        }
+
+        private static boolean safe(BooleanSupplier condition) {
+            try {
+                return condition.getAsBoolean();
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+
+        /** 标签是否由 {@link #label} 每次现算（而不是一个固定字符串）。 */
+        private boolean labelIsDynamic;
+
+        /**
+         * 标签会不会随运行状态变（比如「立即清理 · 当前 12 MB」「有新版本 2.7.0」）。
+         *
+         * <p>恒为 false 的条目可以放心拿标签当身份；恒为 true 的要另找稳定的键（通常是说明）。
+         * 由带 {@code Supplier<String>} 标签的构造工具统一标记，调用方不用自己记。</p>
+         */
+        public boolean hasDynamicLabel() {
+            return labelIsDynamic;
+        }
+
+        /** 仅供带动态标签的构造工具调用。 */
+        private Entry withDynamicLabel() {
+            this.labelIsDynamic = true;
             return this;
         }
 
@@ -411,9 +454,14 @@ public final class HudSettingsModel {
         }, description, null, state, action, null, ColorTarget.NONE);
     }
 
+    /** 标签由 Supplier 现算的条目打上标记：见 {@link Entry#hasDynamicLabel()}。 */
+    private static Entry dynamic(Entry entry) {
+        return entry.withDynamicLabel();
+    }
+
     private static Entry toggle(Supplier<String> label, String description,
                                 BooleanSupplier state, Runnable action) {
-        return new Entry(Kind.TOGGLE, label, description, null, state, action, null, ColorTarget.NONE);
+        return dynamic(new Entry(Kind.TOGGLE, label, description, null, state, action, null, ColorTarget.NONE));
     }
     private static Entry toggle(final String label, String description,
                                 BooleanSupplier state, Runnable action, BooleanSupplier visibleWhen) {
@@ -638,12 +686,12 @@ public final class HudSettingsModel {
     }
 
     private static Entry action(Supplier<String> label, String description, Runnable run) {
-        return new Entry(Kind.ACTION, label, description, null, null, run, null, ColorTarget.NONE);
+        return dynamic(new Entry(Kind.ACTION, label, description, null, null, run, null, ColorTarget.NONE));
     }
     private static Entry action(Supplier<String> label, String description, Runnable run,
                                 BooleanSupplier visibleWhen) {
-        return new Entry(Kind.ACTION, label, description, null, null, run, null, ColorTarget.NONE,
-                null, null, visibleWhen);
+        return dynamic(new Entry(Kind.ACTION, label, description, null, null, run, null, ColorTarget.NONE,
+                null, null, visibleWhen));
     }
 
     private static Entry action(final String label, String description, Runnable run,
@@ -678,10 +726,15 @@ public final class HudSettingsModel {
                 true, null);
     }
 
+    private static Entry button(Supplier<String> label, String description, Runnable run) {
+        return dynamic(new Entry(Kind.ACTION, label, description, null, null, run, null,
+                ColorTarget.NONE, null, null, null, true, null));
+    }
+
     private static Entry button(Supplier<String> label, String description, Runnable run,
                                 BooleanSupplier visibleWhen) {
-        return new Entry(Kind.ACTION, label, description, null, null, run, null,
-                ColorTarget.NONE, null, null, visibleWhen, true, null);
+        return dynamic(new Entry(Kind.ACTION, label, description, null, null, run, null,
+                ColorTarget.NONE, null, null, visibleWhen, true, null));
     }
 
     private static MusicLyricsWidget lyrics() {
@@ -775,32 +828,46 @@ public final class HudSettingsModel {
     }
 
     /**
-     * 手机档把「真玻璃材质」整组锁死：条目置灰、点击无效。
+     * 「真玻璃材质」整组的两个前提，命中时条目置灰、点击无效。
      *
-     * <p>玻璃主题本身已在 {@code NCMTheme} 挡住（真玻璃预设不可选），这里锁的是那些
-     * 只剩摆设意义的材质参数。Mesa 真驱动渲染器的实验档（hardDisabled=false）不锁——
-     * 用户要能点到「真玻璃（实验）」那个开关；桌面同样不锁。</p>
+     * <p><b>手机档硬禁用</b>（{@code hardDisabled}，只有翻译层渲染器的 DISABLED 档）：玻璃主题本身已在
+     * {@code NCMTheme} 挡住（真玻璃预设不可选），这里锁的是那些只剩摆设意义的材质参数，整组都锁。
+     * Mesa 实验档与桌面档 {@code hardDisabled} 为 false，不走这一条 —— 用户要能点到实验开关。</p>
+     *
+     * <p><b>当前主题不是玻璃类</b>：{@code GlassLook.amount} 是「各面开关 × 主题真玻璃强度」，
+     * 主题强度为 0 时四个面一个都不画，背景采集也整条不启动（它读 {@code NCMTheme.isTrueGlass}）。
+     * 这种情况下整节的材质参数都不参与绘制，置灰保留 —— 先看得到玻璃能调什么，再去换主题。
+     * 判据用布尔 {@code isTrueGlass()} 而不是过渡中的强度值，切主题的 0.95 秒里设置项不会闪灰。</p>
+     *
+     * <p>两个前提都是<b>叠加</b>到各条已有的条件上（{@link Entry#alsoLockedWhen}），不冲掉
+     * 四个模糊倍率各自「这一面开着才生效」的条件。</p>
      */
     private static void lockGlassGroup(Category[] categories) {
-        if (!com.muoniumplayer.core.rendering.GlassMobileTier.hardDisabled()) return;
+        final boolean mobileHardDisabled =
+                com.muoniumplayer.core.rendering.GlassMobileTier.hardDisabled();
         for (Category category : categories) {
             for (Group group : category.groups) {
                 if (!"真玻璃材质".equals(group.title)) continue;
                 for (Entry entry : group.entries) {
-                    entry.lockedWhen(new BooleanSupplier() {
-                        public boolean getAsBoolean() {
-                            return true;
-                        }
-                    });
+                    if (mobileHardDisabled) {
+                        entry.alsoLockedWhen(new BooleanSupplier() {
+                            public boolean getAsBoolean() {
+                                return true;
+                            }
+                        });
+                    } else {
+                        // 手机档硬禁用时主题条件没有意义（玻璃在那儿整体不可用），只留上面那一条。
+                        entry.alsoLockedWhen(() -> !NCMTheme.isTrueGlass());
+                    }
                 }
             }
         }
     }
 
     private static Category[] build() {
-        // 「常用」快捷组与原位条目共用同一批 Entry 对象（声明提成局部变量，两处引用
-        // 同一个实例）：高频档位集中放在第一页顶部，原地位置保留、语义与可见性闸不变。
-        Entry quickOsdStyle = choice("桌面歌词样式", "经典 = 逐行描边；Blossom = 毛玻璃卡片，逐字扫光。",
+        // 几个「样式选择器」声明成局部变量再放进各自的分类：它们带逐项说明（choiceHints），
+        // 写成一条声明比塞在分类里的一长串参数好读。每个只在下面被引用一次。
+        Entry osdStyleChoice = choice("桌面歌词样式", "经典 = 逐行描边；Blossom = 毛玻璃卡片，逐字扫光。",
                 new Supplier<String>() {
                     public String get() {
                         return BlossomLyricStyle.currentStyleName();
@@ -813,7 +880,7 @@ public final class HudSettingsModel {
                 }, blossomStyleChoices(), HudSettingsModel::setBlossomStyle,
                 new String[] {"旧版逐行描边歌词。",
                         "毛玻璃卡片，逐字扫光。"});
-        Entry quickWorldEffect = choice("动效风格", "歌词文字 PV 表现：无 / 逐词弹出 / 心象 / 绘光 / 商籁。后三种需要「现代化渲染」。",
+        Entry worldEffectChoice = choice("动效风格", "歌词文字 PV 表现：无 / 逐词弹出 / 心象 / 绘光 / 商籁。后三种需要「现代化渲染」。",
                 new Supplier<String>() {
                     public String get() {
                         return worldEffectName();
@@ -830,19 +897,19 @@ public final class HudSettingsModel {
                         "Cadenza：整行分块，每块随机出入场动画 + 呼吸 + 提亮脉冲。",
                         "Huiguang：换句逐字飞行重排 + 发光径迹 + 卡拉OK点亮。",
                         "Sonnet：主词排版、词块飞入、描边装饰字/回声、色散、边缘曲线与包边；不加背景，两类装饰可分别关闭。"});
-        Entry quickSonnetDecorations = toggle("商籁文字装饰",
+        Entry sonnetDecorationsToggle = toggle("商籁文字装饰",
                 "引导曲线、绕字丝带、几何粒子、矩形扫线、开放包边和贴字几何。关闭可减少装饰绘制，文字动画仍保留。",
                 () -> HudConfig.worldLyricsSonnetDecorations,
                 () -> { HudConfig.worldLyricsSonnetDecorations = !HudConfig.worldLyricsSonnetDecorations; saveNow(); },
                 () -> HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle
                         && HudConfig.worldLyricsSonnet);
-        Entry quickSonnetGlyphEffects = toggle("商籁字形特效",
+        Entry sonnetGlyphEffectsToggle = toggle("商籁字形特效",
                 "巨型描边字、副主词空心回声、入场色散与镜头转场。关闭可减少额外绘制，排版和文字入场仍保留。",
                 () -> HudConfig.worldLyricsSonnetGlyphEffects,
                 () -> { HudConfig.worldLyricsSonnetGlyphEffects = !HudConfig.worldLyricsSonnetGlyphEffects; saveNow(); },
                 () -> HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle
                         && HudConfig.worldLyricsSonnet);
-        Entry quickIslandStyle = choice("灵动岛样式", "胶囊长什么样，六种风格任选。",
+        Entry islandStyleChoice = choice("灵动岛样式", "胶囊长什么样，六种风格任选。",
                 new Supplier<String>() {
                     public String get() {
                         return DownloadDynamicIsland.getStyleName();
@@ -854,7 +921,7 @@ public final class HudSettingsModel {
                 }, islandStyleChoices(), HudSettingsModel::setIslandStyle)
                 // 灵动岛关着时样式选择置灰保留：先看得到有哪些样式，再决定开不开。
                 .lockedWhen(() -> !HudConfig.dynamicIslandEnabled);
-        Entry quickCardBackdrop = choice("信息卡背景",
+        Entry infoCardBackdropChoice = choice("信息卡背景",
                 "歌卡的底：默认封面糊底 / 液态玻璃 / 完全透明。",
                 new Supplier<String>() {
                     public String get() {
@@ -866,9 +933,10 @@ public final class HudSettingsModel {
                                 (HudConfig.infoCardBackdrop + 1) % (HudConfig.INFO_CARD_BACKDROP_MAX + 1);
                         saveNow();
                     }
-                }, infoCardBackdropChoices(), HudSettingsModel::setInfoCardBackdrop,
-                () -> infoEnabled());
-        Entry quickTheme = choice("播放器主题", "一键换整套配色。",
+                }, infoCardBackdropChoices(), HudSettingsModel::setInfoCardBackdrop)
+                // 信息卡关着时置灰保留：底色是卡片的一部分，卡片不显示时改它没有效果。
+                .lockedWhen(() -> !infoEnabled());
+        Entry themeChoice = choice("播放器主题", "一键换整套配色。",
                 new Supplier<String>() {
                     public String get() {
                         return NCMTheme.getCurrentName();
@@ -878,19 +946,259 @@ public final class HudSettingsModel {
                         applyTheme(NCMTheme.next());
                     }
                 }, themeChoices(), HudSettingsModel::setThemeChoice);
-        Entry quickSpectrumColor = choice("频谱配色", "跟随主题，还是跟着专辑封面变色。",
+        Entry spectrumColorChoice = choice("频谱配色", "跟随主题，还是跟着专辑封面变色。",
                 () -> HudConfig.spectrumColorSource == 1 ? "封面取色" : "跟随主题",
                 () -> { HudConfig.spectrumColorSource = 1 - HudConfig.spectrumColorSource; saveNow(); },
                 new String[]{"跟随主题", "封面取色"},
-                value -> { HudConfig.spectrumColorSource = "封面取色".equals(value) ? 1 : 0; saveNow(); });
+                value -> { HudConfig.spectrumColorSource = "封面取色".equals(value) ? 1 : 0; saveNow(); })
+                // 频谱关着时置灰保留（配色是频谱的一部分）。
+                .lockedWhen(() -> !HudConfig.spectrumEnabled);
 
         return inPreferredOrder(new Category[] {
-                // 「常用」排第一：玩家打开设置十次有九次是来开关某块 HUD、或者换一下样式。
-                // 这些开关原本散在五个分类里，找一次的代价是翻五个标签。这里把「开/关」
-                // 与「换成什么样」两件事各成一列，样式项与原地是同一批 Entry 对象（声明在上面），
-                // 改了这一处那一处也跟着变，不会出现两个界面读出不同值。
-                new Category("常用", "每块 HUD 的开关，以及最常换的几个样式", 0xFF6FA8FF, HudSettingsIcons.VISIBILITY,
-                        new Group("显示开关", HudSettingsIcons.VISIBILITY,
+                new Category("常规设置", "窗口、界面动画与外部播放器", 0xFF6FA8FF, HudSettingsIcons.VISIBILITY,
+                        new Group("窗口与缩放", HudSettingsIcons.RULER,
+                                toggle("窗口自适应缩放",
+                                        "播放器按真实窗口大小显示，不受游戏 GUI 缩放档位影响。",
+                                        NCMPlayerConfig::isWindowAdaptiveScaleEnabled,
+                                        NCMPlayerConfig::toggleWindowAdaptiveScale)),
+                        new Group("过渡与动画", HudSettingsIcons.SPEED,
+                                slider(HudSetting.PLAYER_FADE_SPEED,
+                                        "播放器界面打开与关闭那一下整屏淡入淡出的快慢，1.0 是默认速度。"
+                                        + "只影响这层淡入淡出，界面内部各元素的动画节奏保持原样。"),
+                                slider(HudSetting.PLAYER_UI_SWITCH_SPEED,
+                                        "左侧导航换栏目时内容页的淡入缩放与选中指示条滑动的快慢。"
+                                        + "1.25 是出厂默认（比早期版本略快），1.0 是历史速度，越大越快。")),
+                        new Group("外部播放器", HudSettingsIcons.NOTE,
+                                choice("播放态来源", "内置＝只播本模组自己队列里的歌（默认）。"
+                                        + "系统镜像＝不发声，改由系统里正在播的外部播放器供态：曲名、进度、播放状态取自 Windows 的系统媒体控制，"
+                                        + "歌词与封面则按曲名歌手回本模组的曲库匹配，匹配上就与平常听歌完全一样（含全屏歌词页与逐字）。"
+                                        + "镜像开着时本模组队列不会起播。",
+                                        new Supplier<String>() {
+                                            public String get() {
+                                                return playbackFeedLabel();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                cyclePlaybackFeed();
+                                            }
+                                        }, new String[] {"内置播放器", "系统播放器镜像"},
+                                                HudSettingsModel::setPlaybackFeedChoice,
+                                                new String[] {"只播本模组自己队列里的歌。",
+                                                        "跟随 Windows 正在播的外部播放器，需要 Windows 10/11 与一个支持系统媒体控制的播放器。"}),
+                                action(new Supplier<String>() {
+                                            public String get() {
+                                                return "系统媒体状态";
+                                            }
+                                        },
+                                        "当前镜像取数链路的状态；异常时这里会写明原因（缺编译器 / 播放器没注册会话 / 助手反复退出）。",
+                                        HudSettingsModel::probeExternalMedia,
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return ExternalPlayback.supportsPlatform();
+                                            }
+                                        })),
+                        // 这三件事全部走预设系统，不另造一套导出：备份就是一份「我的模板」，
+                        // 恢复默认就是内置「默认」模板的套用页（有预览、套用前自动备份、可撤销）。
+                        // 备份里只有外观与音效设置，不含账号、歌单、缓存这类本地数据，也不含登录凭据。
+                        new Group("备份与重置", HudSettingsIcons.RESTORE,
+                                action("备份当前设置",
+                                        "把当前全部外观与音效设置存成一个带时间的模板，不用命名。位置与画质这类跟机器有关的设置不算在内。"
+                                        + "存下的模板在「模板与缓存」里可以套用、导出或删除。",
+                                        HudSettingsModel::backupCurrentSettings),
+                                action("从备份恢复",
+                                        "打开模板管理页：那里列着内置模板、你存的模板和每一次备份，点一张卡片就能预览并套用。",
+                                        PresetSettingsActions::manage),
+                                action("恢复默认设置",
+                                        "打开内置「默认」模板的套用页：歌词、背景、灵动岛、主题、字体、动效、运镜、音效回到初始值，"
+                                        + "位置与画质默认不动。先预览会改哪些，套用后还能撤销。",
+                                        PresetSettingsActions::restoreDefaults))
+                ),
+                new Category("播放设置", "两首歌自动衔接不断片", 0xFF5FD3E8, HudSettingsIcons.SPEED,
+                        new Group("无缝切换", HudSettingsIcons.SPEED,
+                                toggle("无缝切换", "打开后提前解码下一首并交叉淡化；关掉则切歌时先停下再重新下载解码，中间有静音间隙。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setEnabled(!AutomixSettings.isEnabled());
+                                            }
+                                        }),
+                                // 「无缝切换」关着时，它的全部参数置灰保留。
+                                choice("处理方案", "原版＝等功率淡化与低架处理；Folia＝本地模型分析结构、节奏与调性后选切拍与交接方式。效果发生在队列自动切歌的交接瞬间。",
+                                        new Supplier<String>() {
+                                            public String get() { return AutomixSettings.getEngineLabel(); }
+                                        }, new Runnable() {
+                                            public void run() { AutomixSettings.cycleEngine(); }
+                                        }, engineChoices(), HudSettingsModel::setEngineChoice,
+                                        new String[] {"保留现有等功率淡化与低架处理。",
+                                                "普通 Folia 会联合搜索整曲接缝；Beat This 与分轨证据可进一步改善节拍和交接。"})
+                                        .lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("进阶模式", "开启队列「排列」和额外的出场侧人声让路。普通 Folia 的整曲配对选点默认启用，不受此开关影响；额外人声处理需要可用的整曲证据。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() { return AutomixSettings.isAdvancedModeEnabled(); }
+                                        }, new Runnable() {
+                                            public void run() { AutomixSettings.setAdvancedModeEnabled(!AutomixSettings.isAdvancedModeEnabled()); }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("智能动态均衡", "使用 qplayer-next 风格的模型，根据两首歌交叠窗口的低、中、高频冲突动态压低进场曲；只在 Folia 有整曲证据时生效，结束后自动恢复。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() { return AutomixSettings.isLearnedEqEnabled(); }
+                                        }, new Runnable() {
+                                            public void run() { AutomixSettings.setLearnedEqEnabled(!AutomixSettings.isLearnedEqEnabled()); }
+                                        }, AutomixSettings::isFoliaEngine)
+                                        // 只在 Folia 处理方案下才有意义（方案延伸，其它方案下收起）；方案对但总开关关着时置灰保留。
+                                        .lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("过渡动画", "圆环保留中央交接提示；EQ 曲线在半透明灵动岛内滚动，衔接时小幅展开、结束后收回。曲线样式需要开启灵动岛；关闭动画不影响音频处理。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() { return AutomixSettings.isTransitionAnimationEnabled(); }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                boolean enabled = !AutomixSettings.isTransitionAnimationEnabled();
+                                                AutomixSettings.setTransitionAnimationEnabled(enabled);
+                                                if (enabled) AutomixTransitionAnimation.preview();
+                                            }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                // 「过渡动画」关着时动画样式置灰保留：调一个不显示的动画的样式没有意义。
+                                choice("动画样式", "圆环保留原样；EQ 曲线收进灵动岛，以两条半透明滚动包络和轻量低频伴线展示真实交接，不再弹出大面板。",
+                                        new Supplier<String>() {
+                                            public String get() { return AutomixSettings.getTransitionAnimationStyleLabel(); }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.cycleTransitionAnimationStyle();
+                                                if (AutomixSettings.isTransitionAnimationEnabled()) AutomixTransitionAnimation.preview();
+                                            }
+                                        }, new String[] {"圆环", "EQ 曲线"}, selected -> {
+                                            AutomixSettings.setTransitionAnimationStyle(
+                                                    "EQ 曲线".equals(selected) ? AutomixSettings.TransitionAnimationStyle.CURVE
+                                                            : AutomixSettings.TransitionAnimationStyle.RING);
+                                            if (AutomixSettings.isTransitionAnimationEnabled()) AutomixTransitionAnimation.preview();
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()
+                                                || !AutomixSettings.isTransitionAnimationEnabled()),
+                                toggle("切点标记", "在游戏内歌曲信息条、播放页与歌词页的进度条上画出这次交接的位置：竖线是「从哪里开始切」，半透明带子是「这一段两首歌叠在一起」。只在系统真的排出了交接时才显示——还没预备好、或者一起听那一份计划还没到，就什么都不画，不猜一个位置。接缝本身照常发生，关掉只是看不见。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() { return AutomixSettings.isCueMarkerEnabled(); }
+                                        }, new Runnable() {
+                                            public void run() { AutomixSettings.setCueMarkerEnabled(!AutomixSettings.isCueMarkerEnabled()); }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                choice("原版重叠时长", "仅原版处理使用；Folia 会按拍数、结构与人声尾音动态决定重叠长度。",
+                                        new Supplier<String>() {
+                                            public String get() {
+                                                return AutomixSettings.getOverlapLabel();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.cycleOverlapSeconds();
+                                            }
+                                        }, overlapChoices(), HudSettingsModel::setOverlapChoice, () -> !AutomixSettings.isFoliaEngine())
+                                        .lockedWhen(() -> !AutomixSettings.isEnabled())),
+                        // 这一节全部只在「无缝切换」开着时参与交接（规划与交接入口都有 isEnabled 闸：
+                        // AudioPlayer、CloudMusic、RoomAutomix），所以总开关关着时整节置灰保留。
+                        new Group("衔接手法", HudSettingsIcons.SPARKLE,
+                                toggle("跳过前奏", "打开后新歌从主体进来，跳掉没内容的前奏；关掉则一律从第 0 秒淡入，也就是旧版的平滑切换。前奏位置照样会被分析，关掉不影响对拍。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isSkipIntroEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setSkipIntroEnabled(!AutomixSettings.isSkipIntroEnabled());
+                                            }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("小节对齐", "把交接点挪到最近的小节线上，让两首歌的鼓点落在一起而不是互相错开。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isBeatAlignEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setBeatAlignEnabled(!AutomixSettings.isBeatAlignEnabled());
+                                            }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("低频交换", "重叠期间压掉一首的低频，两条鼓与贝斯叠在一起才不会糊成一团。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isBassSwapEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setBassSwapEnabled(!AutomixSettings.isBassSwapEnabled());
+                                            }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("去人声淡入", "新歌淡入的前半段压掉中置人声只留伴奏，避免两首歌的人声同时在唱。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isVocalDuckEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setVocalDuckEnabled(!AutomixSettings.isVocalDuckEnabled());
+                                            }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("节奏锁定", "用 WSOLA 微调旧歌速度去追上新歌的 BPM，只改变速度、不改变音高；误差过大时保持原速。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isTempoLockEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setTempoLockEnabled(!AutomixSettings.isTempoLockEnabled());
+                                            }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
+                                toggle("音高跳跃", "仅原版处理使用的半音吸附；Folia 不会对整首歌做移调。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return AutomixSettings.isPitchMatchEnabled();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                AutomixSettings.setPitchMatchEnabled(!AutomixSettings.isPitchMatchEnabled());
+                                            }
+                                        }, () -> !AutomixSettings.isFoliaEngine())
+                                        .lockedWhen(() -> !AutomixSettings.isEnabled())),
+                        // 模型只在 Folia 处理方案下参与分析，但文件在磁盘上，与当前选的方案无关：
+                        // 所以安装 / 查找 / 改位置 / 删除始终可用（换了方案也可能要腾空间），
+                        // 只有「模型推理状态」这个开关跟方案走 —— 没选 Folia 时它没有意义，置灰保留而不是整组消失。
+                        new Group("人声分离模型", HudSettingsIcons.STORAGE,
+                                toggle("模型推理状态", "Folia 调用 Beat This! 或 HTDemucs 时，在动态岛显示推理中；成功后显示完成耗时，失败则提示已回退传统分析。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() { return AutomixSettings.isModelInferenceStatusEnabled(); }
+                                        }, new Runnable() {
+                                            public void run() { AutomixSettings.setModelInferenceStatusEnabled(!AutomixSettings.isModelInferenceStatusEnabled()); }
+                                        }).lockedWhen(() -> !AutomixSettings.isEnabled() || !AutomixSettings.isFoliaEngine()),
+                                action(() -> FoliaModelManager.statusLabel(FoliaModelManager.Kind.BEAT_THIS),
+                                        "Beat This! 拍点/小节模型。Folia 模式会在已安装时优先使用它，未安装则回退传统分析。",
+                                        () -> installModel(FoliaModelManager.Kind.BEAT_THIS)),
+                                action(() -> FoliaModelManager.statusLabel(FoliaModelManager.Kind.HTDEMUCS),
+                                        "HTDemucs 四轨分离模型。仅在开启表现模式时分析首尾窗口；关闭时不会推理，缺失时继续使用频段与增益处理。",
+                                        () -> installModel(FoliaModelManager.Kind.HTDEMUCS)),
+                                action(() -> FoliaModelManager.statusLabel(FoliaModelManager.runtimeKind()),
+                                        "模型所需的运行组件（桌面是 Python，安卓是 ONNX 运行时）。安装 Beat This! 或 HTDemucs 前需要它。",
+                                        () -> installModel(FoliaModelManager.runtimeKind())),
+                                button("从本机查找模型", "扫描下载目录、桌面和游戏目录，校验文件名与 SHA-256 后导入。", HudSettingsModel::scanModels),
+                                button(FoliaModelManager::directoryLabel, "当前模型与运行时位置；点击选择新目录，不改变已经下载的音频缓存。", () -> {
+                                    String detail = FoliaModelManager.chooseDirectory();
+                                    DownloadDynamicIsland.showCacheSweep(detail, true);
+                                }),
+                                button("恢复默认模型位置", "恢复为 config/muonium/models。", () -> FoliaModelManager.resetDirectory()),
+                                button("删除所有模型", "删除 Beat This!、HTDemucs 和运行组件，不会删除歌曲缓存。", HudSettingsModel::deleteModels)),
+                        new Group("切出游戏时", HudSettingsIcons.TUNE,
+                                toggle("失焦压低音乐", "切屏、最小化或点到别的窗口时，音乐在一秒多里渐渐变小；回到游戏再渐渐恢复。不改你设的音量，也不碰系统播放器镜像。",
+                                        FocusVolumeDucker::isEnabled,
+                                        () -> FocusVolumeDucker.setEnabled(!FocusVolumeDucker.isEnabled())),
+                                choice("压低到", "失焦时音量降到原来的多少。选「静音」就是切出去听不到。",
+                                        FocusVolumeDucker::getLevelLabel,
+                                        FocusVolumeDucker::cycleLevel,
+                                        FocusVolumeDucker.levelLabels(),
+                                        FocusVolumeDucker::setLevelByLabel)
+                                        .lockedWhen(() -> !FocusVolumeDucker.isEnabled())),
+                        new Group("语音广播", HudSettingsIcons.TUNE,
+                                toggle("语音广播", "开着放歌时，附近玩家会在你所在位置听到正在放的音乐（走 Simple Voice Chat 的语音通道，你还能同时正常说话）。需要你和服务器都装 Simple Voice Chat；没插麦克风时广播不出声；电台/直播流不广播。关闭只停广播，不影响你本地听歌。",
+                                        VoicechatBroadcast::isEnabled,
+                                        () -> VoicechatBroadcast.setEnabled(!VoicechatBroadcast.isEnabled())))
+                ),
+                new Category("歌词设置", "屏幕下方的桌面歌词：样式、颜色、发光与逐字效果", 0xFF8C7CFF, HudSettingsIcons.MIC,
+                        new Group("样式与大小", HudSettingsIcons.RULER,
                                 toggle("桌面歌词", "屏幕下方的逐字歌词。关掉后不再绘制，也不占采样。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
@@ -901,62 +1209,18 @@ public final class HudSettingsModel {
                                                 setLyricsEnabled(!lyricsEnabled());
                                             }
                                         }),
-                                toggle("歌曲信息栏", "左上角那张歌卡（封面 + 歌名）的开关。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return infoEnabled();
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                setInfoEnabled(!infoEnabled());
-                                            }
-                                        }),
-                                toggle("灵动岛", "屏幕顶部的胶囊通知：切歌、音量、下载进度。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandEnabled = !HudConfig.dynamicIslandEnabled;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("音乐频谱", "跟着音乐跳动的柱状频谱。隐藏时停止采样，不影响播放。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.spectrumEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.spectrumEnabled = !HudConfig.spectrumEnabled;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("3D 歌词", "把歌词挂进游戏世界里，飘在玩家前方。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.worldLyricsEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.worldLyricsEnabled = !HudConfig.worldLyricsEnabled;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("场景声学", "按听者所处环境实时修饰播放输出；关掉后输出直通，不付任何 DSP 成本。",
-                                        AcousticsSettings::isEnabled,
-                                        () -> AcousticsSettings.setEnabled(!AcousticsSettings.isEnabled()))),
-                        new Group("常用样式", HudSettingsIcons.SPARKLE,
-                                quickOsdStyle, quickIslandStyle, quickCardBackdrop,
-                                quickWorldEffect, quickTheme, quickSpectrumColor)),
-                new Category("歌词样式", "桌面歌词与全屏歌词的文字外观", 0xFF8C7CFF, HudSettingsIcons.MIC,
-                        // 原先这里有个「常用」组，装的是同一批快捷档位。现在它们提升成了顶层
-                        // 的「常用」分类，组内再留一份只会让玩家在两处看到同样的六个下拉框。
+                                // 样式选择是这一页最高频的操作，紧跟总开关。
+                                osdStyleChoice,
+                                slider(HudSetting.OSD_WIDTH, "桌面歌词占多宽，太长自动换行。"),
+                                slider(HudSetting.OSD_HEIGHT, "桌面歌词的显示高度，放不下时优先保原文。"),
+                                osdAlignChoice()),
                         new Group("当前行", HudSettingsIcons.MIC,
-                                color("当前歌词颜色", "当前唱到的字的颜色。", ColorTarget.CURRENT),
+                                // 「取色跟随封面」只在经典样式下生效（Blossom 自带取色，不经过 followCoverColor）：
+                                // Blossom 下置灰保留。开着它时，两个取色器的值在经典样式下被封面取色覆盖，
+                                // 也置灰保留 —— 调色板没就绪时它们仍是兜底色。Blossom 下取色器照常生效
+                                // （MusicLyricsWidget 把两个颜色一并传给 Blossom 渲染），不受这个开关影响。
                                 toggle("桌面歌词取色跟随封面",
-                                        "桌面歌词的颜色自动跟着专辑封面走。只对经典样式生效；开了它，上面两个颜色就暂时不管用。",
+                                        "桌面歌词的颜色自动跟着专辑封面走。只对经典样式生效；开着时，当前行与普通行两个取色器暂时不起作用。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
                                                 return HudConfig.osdLyricColorFollowCover;
@@ -966,7 +1230,9 @@ public final class HudSettingsModel {
                                                 HudConfig.osdLyricColorFollowCover = !HudConfig.osdLyricColorFollowCover;
                                                 saveNow();
                                             }
-                                        }),
+                                        }).lockedWhen(() -> HudConfig.osdLyricStyle == 1),
+                                color("当前歌词颜色", "当前唱到的字的颜色。", ColorTarget.CURRENT)
+                                        .lockedWhen(() -> HudConfig.osdLyricStyle != 1 && HudConfig.osdLyricColorFollowCover),
                                 toggle("当前歌词特效", "唱到的字放大、发光。关掉就只剩换色。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
@@ -991,7 +1257,8 @@ public final class HudSettingsModel {
                                         }),
                                 slider(HudSetting.CURRENT_LINE_SCALE, "当前行比其它行大多少。桌面歌词和全屏歌词共用。")),
                         new Group("其它行", HudSettingsIcons.SUBTITLES,
-                                color("普通歌词颜色", "没唱到的字的颜色。", ColorTarget.NORMAL),
+                                color("普通歌词颜色", "没唱到的字的颜色。", ColorTarget.NORMAL)
+                                        .lockedWhen(() -> HudConfig.osdLyricStyle != 1 && HudConfig.osdLyricColorFollowCover),
                                 toggle("普通歌词特效", "没唱到的行也发一点光，方便看清位置。关掉就是纯文字。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
@@ -1005,15 +1272,20 @@ public final class HudSettingsModel {
                                         }),
                                 slider(HudSetting.NORMAL_OPACITY, "其它行的显眼程度，越低越不抢戏。"),
                                 slider(HudSetting.NORMAL_SCALE, "其它行的字号。"),
-                                slider(HudSetting.NORMAL_GLOW, "其它行的光晕强度。")),
+                                slider(HudSetting.NORMAL_GLOW, "其它行的光晕强度。")
+                                        // 「普通歌词特效」关着时这条链路恒为 0（MusicLyricsWidget：开关 ? 强度 : 0），数值随之置灰。
+                                        .lockedWhen(() -> !HudConfig.normalLyricEffectsEnabled)),
                         new Group("发光", HudSettingsIcons.SPARKLE,
-                                slider(HudSetting.CURRENT_GLOW, "正在唱的字的光晕强度。"),
+                                slider(HudSetting.CURRENT_GLOW, "正在唱的字的光晕强度。")
+                                        // 「当前歌词特效」关着时这条链路恒为 0（MusicLyricsWidget：开关 ? 强度 : 0），数值随之置灰。
+                                        .lockedWhen(() -> !HudConfig.currentLyricEffectsEnabled),
                                 slider(HudSetting.FULLSCREEN_GLOW, "全屏歌词的发光强度。"),
+                                // 「发光扩散」同时被当前行、普通行与全屏页几条链路读取，不只跟某一个开关，所以不置灰。
                                 slider(HudSetting.LYRIC_GLOW_SPREAD, "光晕散开的范围。")),
                         new Group("逐字效果", HudSettingsIcons.CAPTION,
                                 slider(HudSetting.OSD_TRANSITION, "已唱和未唱之间过渡多柔和。"),
                                 // 「逐字强调」关着时放大倍数置灰保留（开关 + 数值成对出现）。
-                                slider(HudSetting.OSD_PULSE, "正在唱的字放大多少。要先把「OSD 逐字强调」打开。")
+                                slider(HudSetting.OSD_PULSE, "正在唱的字放大多少。要先把「逐字强调」打开。")
                                         .lockedWhen(() -> !HudConfig.osdKaraokeEmphasisEnabled),
                                 slider(HudSetting.OSD_SMOOTHNESS, "逐字动画跟手的柔和程度。"),
                                 slider(HudSetting.OSD_DUET_SPREAD, "对唱歌词左右分开的距离，0 = 居中。")),
@@ -1032,8 +1304,32 @@ public final class HudSettingsModel {
                                                 saveNow();
                                             }
                                         }),
-                                slider(HudSetting.EDGE_FADE, "边缘淡出区有多大。"))),
-
+                                slider(HudSetting.EDGE_FADE, "边缘淡出区有多大。")),
+                        // 这五项只在 Blossom 卡片样式下参与绘制（读取方只有 BlossomLyricStyle），
+                        // 所以「桌面歌词样式 = 经典」时整节置灰保留：先看得到卡片能调什么，再决定换不换样式。
+                        // （样式选择器本身在页首「样式与大小」里，这里不再重复一份。）
+                        new Group("Blossom 卡片", HudSettingsIcons.PALETTE,
+                                slider(HudSetting.BLOSSOM_LINES, "卡片里同时显示几行歌词。")
+                                        .lockedWhen(() -> HudConfig.osdLyricStyle != 1),
+                                slider(HudSetting.BLOSSOM_BLUR, "卡片背景糊不糊。")
+                                        .lockedWhen(() -> HudConfig.osdLyricStyle != 1),
+                                slider(HudSetting.BLOSSOM_OPACITY, "卡片底色深不深。")
+                                        .lockedWhen(() -> HudConfig.osdLyricStyle != 1),
+                                toggle("踩点描边", "边框跟着鼓点亮一下。节拍直接从播放信号上测，不用先开「逐字强调」。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return HudConfig.blossomRhythmBorder;
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                HudConfig.blossomRhythmBorder = !HudConfig.blossomRhythmBorder;
+                                                saveNow();
+                                            }
+                                        }).lockedWhen(() -> HudConfig.osdLyricStyle != 1),
+                                // 「踩点描边」关着时它的强度置灰保留：调一个不显示的描边没有意义。
+                                slider(HudSetting.BLOSSOM_BORDER, "边框闪多明显。")
+                                        .lockedWhen(() -> HudConfig.osdLyricStyle != 1 || !HudConfig.blossomRhythmBorder))
+                ),
                 new Category("3D 歌词", "歌词挂进游戏世界，飘在玩家前方，转身跟着走", 0xFF7CC8FF, HudSettingsIcons.VISIBILITY,
                         new Group("位置与形态", HudSettingsIcons.MOVE,
                                 toggle("3D 歌词", "把歌词挂进游戏世界里，而不是画在屏幕上。下面所有参数都要先开它。",
@@ -1047,10 +1343,10 @@ public final class HudSettingsModel {
                                                 saveNow();
                                             }
                                         }),
-                                // 高频档位紧跟总开关（「常用」组里还有一份同一对象的引用）。
-                                quickWorldEffect,
-                                quickSonnetDecorations,
-                                quickSonnetGlyphEffects,
+                                // 动效风格紧跟总开关（换得最多）；两个商籁子开关跟着它。
+                                worldEffectChoice,
+                                sonnetDecorationsToggle,
+                                sonnetGlyphEffectsToggle,
                                 // 3D 歌词关着时，下面的参数置灰保留（而不是收起）：先看得到能调什么，再决定开不开。
                                 slider(HudSetting.WORLD_LYRICS_DISTANCE, "歌词飘在眼前多远（格）。")
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled),
@@ -1345,42 +1641,8 @@ public final class HudSettingsModel {
                                         ColorTarget.WORLD_LYRICS_GLOW)
                                         // 发光关着、或选了「跟随字色」时置灰：前者是子开关，后者是选项延伸，两种都该灰着可见。
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsGlowEnabled
-                                                || HudConfig.worldLyricsGlowColorMode != 1))),
-                        // 「动效」组已并入上面「放置」组（动效风格紧跟总开关，见 quickWorldEffect）。
-
-                new Category("面板与卡片", "桌面歌词的宽高与 Blossom 卡片", 0xFFE087C0, HudSettingsIcons.CAPTION,
-                        new Group("样式与大小", HudSettingsIcons.RULER,
-                                // 样式选择是这一页最高频的操作，前置（「常用」组里还有一份同一对象的引用）。
-                                quickOsdStyle,
-                                slider(HudSetting.OSD_WIDTH, "桌面歌词占多宽，太长自动换行。"),
-                                slider(HudSetting.OSD_HEIGHT, "桌面歌词的显示高度，放不下时优先保原文。"),
-                                osdAlignChoice()),
-                        new Group("卡片样式", HudSettingsIcons.PALETTE,
-                                quickOsdStyle,
-                                slider(HudSetting.BLOSSOM_LINES, "卡片里同时显示几行歌词。",
-                                        () -> HudConfig.osdLyricStyle == 1)),
-                        new Group("毛玻璃卡片", HudSettingsIcons.SPARKLE,
-                                slider(HudSetting.BLOSSOM_BLUR, "卡片背景糊不糊。",
-                                        () -> HudConfig.osdLyricStyle == 1),
-                                slider(HudSetting.BLOSSOM_OPACITY, "卡片底色深不深。",
-                                        () -> HudConfig.osdLyricStyle == 1),
-                                toggle("踩点描边", "边框跟着鼓点闪。要有「OSD 逐字强调」才有节拍。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.blossomRhythmBorder;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.blossomRhythmBorder = !HudConfig.blossomRhythmBorder;
-                                                saveNow();
-                                            }
-                                        }),
-                                // Blossom 卡片是「桌面歌词样式 = Blossom」的延伸：经典样式下整组收起（见上面两项的条件）。
-                                // 组内的「踩点描边强度」再跟自己的开关：踩点描边关着时置灰保留。
-                                slider(HudSetting.BLOSSOM_BORDER, "边框闪多明显。",
-                                        () -> HudConfig.osdLyricStyle == 1)
-                                        .lockedWhen(() -> !HudConfig.blossomRhythmBorder))),
-
+                                                || HudConfig.worldLyricsGlowColorMode != 1))
+                ),
                 new Category("灵动岛", "顶部胶囊的外观、常驻内容和动画速度", 0xFF65A9FF, HudSettingsIcons.ISLAND,
                         new Group("外观与尺寸", HudSettingsIcons.TUNE,
                                 toggle("灵动岛", "顶部那颗胶囊的总开关。",
@@ -1394,7 +1656,7 @@ public final class HudSettingsModel {
                                                 saveNow();
                                             }
                                         }),
-                                quickIslandStyle,
+                                islandStyleChoice,
                                 // 总开关关着时，下面的参数置灰保留（而不是收起）：先看得到能调什么，再决定开不开。
                                 slider(HudSetting.DYNAMIC_ISLAND_SCALE, "胶囊整体大小。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
@@ -1411,17 +1673,6 @@ public final class HudSettingsModel {
                                         () -> HudConfig.dynamicIslandEnabled && HudConfig.dynamicIslandStyle == 8),
                                 slider(HudSetting.DYNAMIC_ISLAND_PROGRESS_HEIGHT, "下载进度条的粗细。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                toggle("岛内搜索", "游戏里按 Ctrl+F 直接搜歌，按键可以在键位设置里改。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.islandSearchEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.islandSearchEnabled = !HudConfig.islandSearchEnabled;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
                                 // 音乐卡五款样式都有（展开交互不分样式），所以只在总开关关着时置灰。
                                 slider(HudSetting.ISLAND_MINI_CARD_SCALE, "五款灵动岛展开音乐卡的整体大小。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
@@ -1454,6 +1705,20 @@ public final class HudSettingsModel {
                                             saveNow();
                                         }, ISLAND_EXPAND_TRIGGER_CHOICES, HudSettingsModel::setIslandExpandTrigger)
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.islandHoverExpand)),
+                        // 岛内搜索不跟灵动岛总开关走：热键唤出的入口（IslandSearchOverlay.toggle）只看这一个开关，
+                        // 灵动岛关着时照样能用。锁住它会让人以为 Ctrl+F 不能用了。
+                        new Group("岛内搜索", HudSettingsIcons.SEARCH,
+                                toggle("岛内搜索", "游戏里按 Ctrl+F 直接搜歌，按键可以在键位设置里改。灵动岛关着也能用。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return HudConfig.islandSearchEnabled;
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                HudConfig.islandSearchEnabled = !HudConfig.islandSearchEnabled;
+                                                saveNow();
+                                            }
+                                        })),
                         new Group("通知", HudSettingsIcons.NOTE,
                                 toggle("辅助通知", "显示听歌上报、自动状态等辅助通知；下载进度等主要通知不受影响。",
                                         () -> HudConfig.islandAuxiliaryNotices,
@@ -1571,216 +1836,263 @@ public final class HudSettingsModel {
                                 slider(HudSetting.DYNAMIC_ISLAND_OVERSHOOT, "入场结束时的回弹幅度，0 为不回弹。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
                                 slider(HudSetting.DYNAMIC_ISLAND_SPINNER_SPEED, "加载转子的转速倍率。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled))),
-
-                new Category("播放", "两首歌自动衔接不断片，外加场景音效", 0xFF5FD3E8, HudSettingsIcons.SPEED,
-                        new Group("场景声学", HudSettingsIcons.SPEED,
-                                // 总开关自己不该带条件：原先挂的是 worldLyricsEnabled（3D 歌词的开关），
-                                // 两个功能并不相干，结果 3D 歌词关着时整个场景声学都看不到。
-                                toggle("场景声学总开关", "按听者所处声学环境实时修饰播放输出；关闭后输出直通，不付任何 DSP 成本。",
-                                        AcousticsSettings::isEnabled,
-                                        () -> AcousticsSettings.setEnabled(!AcousticsSettings.isEnabled())),
-                                // 总开关关着时三种环境与强度置灰保留。
-                                toggle("水面之下", "耳朵没进水里才算数；湿透的输出会在半秒内闷下来。",
-                                        AcousticsSettings::isSubmersion,
-                                        () -> AcousticsSettings.setSubmersion(!AcousticsSettings.isSubmersion()))
-                                        .lockedWhen(() -> !AcousticsSettings.isEnabled()),
-                                toggle("封闭空间", "头顶有遮挡添房间反射，四壁合围加重成洞窟回响。",
-                                        AcousticsSettings::isEnclosure,
-                                        () -> AcousticsSettings.setEnclosure(!AcousticsSettings.isEnclosure()))
-                                        .lockedWhen(() -> !AcousticsSettings.isEnabled()),
-                                toggle("降水天气", "雨雪雷暴时输出整体让路，给游戏的环境声腾位置。",
-                                        AcousticsSettings::isRainfall,
-                                        () -> AcousticsSettings.setRainfall(!AcousticsSettings.isRainfall()))
-                                        .lockedWhen(() -> !AcousticsSettings.isEnabled()),
-                                choice("声场强度", "声场修饰的整体力度，四档百分比。",
-                                        () -> Math.round(AcousticsSettings.strengthPercent() / 25f) * 25 + "%",
-                                        () -> AcousticsSettings.setStrengthPercent(
-                                                AcousticsSettings.strengthPercent() >= 100 ? 25
-                                                        : AcousticsSettings.strengthPercent() / 25 * 25 + 25),
-                                        new String[] {"25%", "50%", "75%", "100%"}, v -> { })
-                                        .lockedWhen(() -> !AcousticsSettings.isEnabled())),
-                        new Group("切出游戏时", HudSettingsIcons.TUNE,
-                                toggle("失焦压低音乐", "切屏、最小化或点到别的窗口时，音乐在一秒多里渐渐变小；回到游戏再渐渐恢复。不改你设的音量，也不碰系统播放器镜像。",
-                                        FocusVolumeDucker::isEnabled,
-                                        () -> FocusVolumeDucker.setEnabled(!FocusVolumeDucker.isEnabled())),
-                                choice("压低到", "失焦时音量降到原来的多少。选「静音」就是切出去听不到。",
-                                        FocusVolumeDucker::getLevelLabel,
-                                        FocusVolumeDucker::cycleLevel,
-                                        FocusVolumeDucker.levelLabels(),
-                                        FocusVolumeDucker::setLevelByLabel)
-                                        .lockedWhen(() -> !FocusVolumeDucker.isEnabled())),
-                        new Group("语音广播", HudSettingsIcons.TUNE,
-                                toggle("语音广播", "开着放歌时，附近玩家会在你所在位置听到正在放的音乐（走 Simple Voice Chat 的语音通道，你还能同时正常说话）。需要你和服务器都装 Simple Voice Chat；没插麦克风时广播不出声；电台/直播流不广播。关闭只停广播，不影响你本地听歌。",
-                                        VoicechatBroadcast::isEnabled,
-                                        () -> VoicechatBroadcast.setEnabled(!VoicechatBroadcast.isEnabled()))),
-                        new Group("基本设置", HudSettingsIcons.SPEED,
-                                toggle("无缝切换", "打开后提前解码下一首并交叉淡化；关掉则切歌时先停下再重新下载解码，中间有静音间隙。",
+                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled))
+                ),
+                new Category("歌曲信息卡", "左上角那张歌卡的显示、摆放，以及封面与标签", 0xFFFFA971, HudSettingsIcons.ALBUM,
+                        // 只有「信息卡背景」跟着总开关置灰（底色是卡片的一部分，卡片不显示时改它没有效果）。
+                        new Group("显示与摆放", HudSettingsIcons.VISIBILITY,
+                                toggle("歌曲信息栏", "左上角那张歌卡（封面 + 歌名）的开关。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isEnabled();
+                                                return infoEnabled();
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setEnabled(!AutomixSettings.isEnabled());
+                                                setInfoEnabled(!infoEnabled());
                                             }
                                         }),
-                                // 「无缝切换」关着时，它的全部参数置灰保留。
-                                choice("处理方案", "原版＝等功率淡化与低架处理；Folia＝本地模型分析结构、节奏与调性后选切拍与交接方式。效果发生在队列自动切歌的交接瞬间。",
-                                        new Supplier<String>() {
-                                            public String get() { return AutomixSettings.getEngineLabel(); }
-                                        }, new Runnable() {
-                                            public void run() { AutomixSettings.cycleEngine(); }
-                                        }, engineChoices(), HudSettingsModel::setEngineChoice,
-                                        new String[] {"保留现有等功率淡化与低架处理。",
-                                                "普通 Folia 会联合搜索整曲接缝；Beat This 与分轨证据可进一步改善节拍和交接。"})
-                                        .lockedWhen(() -> !AutomixSettings.isEnabled()),
-                                toggle("进阶模式", "开启队列「排列」和额外的出场侧人声让路。普通 Folia 的整曲配对选点默认启用，不受此开关影响；额外人声处理需要可用的整曲证据。",
+                                infoCardBackdropChoice,
+                                // 这个动作同时重置歌词的位置，所以不跟信息卡开关走：卡片关着、歌词开着时它照样有用。
+                                action("恢复默认位置与缩放",
+                                        "把信息栏放回左上、歌词放回底部中间，缩放都回到 100%。在界面外的空白处直接拖动也可以调整位置，滚轮调缩放。",
+                                        new Runnable() {
+                                            public void run() {
+                                                resetHudPlacement();
+                                            }
+                                        })),
+                        // 这两项不只作用于信息卡：动态封面由封面服务统一供给了歌卡与全屏页，标签语言管的是
+                        // 播放器各处的小标签。所以它们不跟信息卡开关走。
+                        new Group("封面与标签", HudSettingsIcons.ALBUM,
+                                toggle(new Supplier<String>() {
+                                    public String get() {
+                                        return animatedCoverLabel();
+                                    }
+                                }, "歌卡和全屏页用会动的封面（MP4 / GIF）。关闭后使用静图。",
                                         new BooleanSupplier() {
-                                            public boolean getAsBoolean() { return AutomixSettings.isAdvancedModeEnabled(); }
+                                            public boolean getAsBoolean() {
+                                                return HudConfig.animatedCoverEnabled;
+                                            }
                                         }, new Runnable() {
-                                            public void run() { AutomixSettings.setAdvancedModeEnabled(!AutomixSettings.isAdvancedModeEnabled()); }
-                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
-                                toggle("进阶模式", "开启队列「排列」和额外的出场侧人声让路。普通 Folia 的整曲配对选点默认启用，不受此开关影响；额外人声处理需要可用的整曲证据。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() { return AutomixSettings.isAdvancedModeEnabled(); }
-                                        }, new Runnable() {
-                                            public void run() { AutomixSettings.setAdvancedModeEnabled(!AutomixSettings.isAdvancedModeEnabled()); }
+                                            public void run() {
+                                                HudConfig.animatedCoverEnabled = !HudConfig.animatedCoverEnabled;
+                                                syncAnimatedCoverModuleValue();
+                                                saveNow();
+                                            }
                                         }),
-                                toggle("智能动态均衡", "使用 qplayer-next 风格的模型，根据两首歌交叠窗口的低、中、高频冲突动态压低进场曲；只在 Folia 有整曲证据时生效，结束后自动恢复。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() { return AutomixSettings.isLearnedEqEnabled(); }
-                                        }, new Runnable() {
-                                            public void run() { AutomixSettings.setLearnedEqEnabled(!AutomixSettings.isLearnedEqEnabled()); }
-                                        }, AutomixSettings::isFoliaEngine),
-                                toggle("过渡动画", "圆环保留中央交接提示；EQ 曲线在半透明灵动岛内滚动，衔接时小幅展开、结束后收回。曲线样式需要开启灵动岛；关闭动画不影响音频处理。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() { return AutomixSettings.isTransitionAnimationEnabled(); }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                boolean enabled = !AutomixSettings.isTransitionAnimationEnabled();
-                                                AutomixSettings.setTransitionAnimationEnabled(enabled);
-                                                if (enabled) AutomixTransitionAnimation.preview();
-                                            }
-                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
-                                // 「过渡动画」关着时动画样式置灰保留：调一个不显示的动画的样式没有意义。
-                                choice("动画样式", "圆环保留原样；EQ 曲线收进灵动岛，以两条半透明滚动包络和轻量低频伴线展示真实交接，不再弹出大面板。",
-                                        new Supplier<String>() {
-                                            public String get() { return AutomixSettings.getTransitionAnimationStyleLabel(); }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                AutomixSettings.cycleTransitionAnimationStyle();
-                                                if (AutomixSettings.isTransitionAnimationEnabled()) AutomixTransitionAnimation.preview();
-                                            }
-                                        }, new String[] {"圆环", "EQ 曲线"}, selected -> {
-                                            AutomixSettings.setTransitionAnimationStyle(
-                                                    "EQ 曲线".equals(selected) ? AutomixSettings.TransitionAnimationStyle.CURVE
-                                                            : AutomixSettings.TransitionAnimationStyle.RING);
-                                            if (AutomixSettings.isTransitionAnimationEnabled()) AutomixTransitionAnimation.preview();
-                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()
-                                                || !AutomixSettings.isTransitionAnimationEnabled()),
-                                toggle("切点标记", "在游戏内歌曲信息条、播放页与歌词页的进度条上画出这次交接的位置：竖线是「从哪里开始切」，半透明带子是「这一段两首歌叠在一起」。只在系统真的排出了交接时才显示——还没预备好、或者一起听那一份计划还没到，就什么都不画，不猜一个位置。接缝本身照常发生，关掉只是看不见。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() { return AutomixSettings.isCueMarkerEnabled(); }
-                                        }, new Runnable() {
-                                            public void run() { AutomixSettings.setCueMarkerEnabled(!AutomixSettings.isCueMarkerEnabled()); }
-                                        }).lockedWhen(() -> !AutomixSettings.isEnabled()),
-                                choice("原版重叠时长", "仅原版处理使用；Folia 会按拍数、结构与人声尾音动态决定重叠长度。",
+                                choice("标签语言",
+                                        "音源 / 音质 / 歌词类型那排小标签用中文还是英文。"
+                                        + "英文在小胶囊里更清楚，中文更直观。",
                                         new Supplier<String>() {
                                             public String get() {
-                                                return AutomixSettings.getOverlapLabel();
+                                                return NCMPlayerConfig.getNowPlayingTagLanguageLabel();
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.cycleOverlapSeconds();
+                                                NCMPlayerConfig.toggleNowPlayingTagsInEnglish();
                                             }
-                                        }, overlapChoices(), HudSettingsModel::setOverlapChoice, () -> !AutomixSettings.isFoliaEngine())),
-                        new Group("衔接手法", HudSettingsIcons.SPARKLE,
-                                toggle("跳过前奏", "打开后新歌从主体进来，跳掉没内容的前奏；关掉则一律从第 0 秒淡入，也就是旧版的平滑切换。前奏位置照样会被分析，关掉不影响对拍。",
+                                        }, tagLanguageChoices(), HudSettingsModel::setTagLanguage,
+                                        new String[] {"更直观。", "胶囊里更清楚。"}))
+                ),
+                new Category("音乐频谱", "跟着音乐跳动的柱状频谱", 0xFFB58CFF, HudSettingsIcons.NOTE,
+                        new Group("显示", HudSettingsIcons.NOTE,
+                                toggle("音乐频谱", "频谱总开关；隐藏时停止采样，不影响播放。",
+                                        () -> HudConfig.spectrumEnabled,
+                                        () -> { HudConfig.spectrumEnabled = !HudConfig.spectrumEnabled; saveNow(); }),
+                                toggle("游戏内显示", "游戏画面底部显示频谱。",
+                                        () -> HudConfig.spectrumInHud,
+                                        () -> { HudConfig.spectrumInHud = !HudConfig.spectrumInHud; saveNow(); })
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled),
+                                toggle("播放器内显示", "在控制栏和全屏歌词播放器底部显示频谱，随界面进出场，并跟随当前主题或封面配色。",
+                                        () -> HudConfig.spectrumInPlayer,
+                                        () -> { HudConfig.spectrumInPlayer = !HudConfig.spectrumInPlayer; saveNow(); })
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled)),
+                        new Group("游戏内样式", HudSettingsIcons.NOTE,
+                                choice("频谱风格", "底部全宽：半透明渐变柱合并为一次路径绘制；两侧留空：保留快捷栏中央空间。",
+                                        () -> HudConfig.spectrumHudStyle == 1 ? "两侧留空" : "底部全宽",
+                                        () -> { HudConfig.spectrumHudStyle = HudConfig.spectrumHudStyle == 1 ? 0 : 1; saveNow(); },
+                                        new String[]{"底部全宽", "两侧留空"},
+                                        value -> { HudConfig.spectrumHudStyle = "两侧留空".equals(value) ? 1 : 0; saveNow(); })
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInHud),
+                                // 柱数只被「底部全宽」样式读取（MusicSpectrumRenderer 只在 fullWidth 分支里取 barLimit）；
+                                // 「两侧留空」是固定两翼，这一项对它没有作用，所以该样式下置灰。
+                                choice("全宽频谱柱数", "底部全宽样式支持 64–192 根常用档；选择「自定义」后可用滑块在 48–256 根间细调。高密度仍合并为单个路径批次，低分辨率下会自动限制密度以保留清晰间距。",
+                                        () -> spectrumBarCountPresetLabel(),
+                                        () -> { HudConfig.spectrumBarCountPreset = (HudConfig.spectrumBarCountPreset + 1) % SPECTRUM_BAR_COUNT_CHOICES.length; saveNow(); },
+                                        SPECTRUM_BAR_COUNT_CHOICES, HudSettingsModel::setSpectrumBarCountPreset)
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInHud
+                                                || HudConfig.spectrumHudStyle == 1),
+                                // 自定义柱数是「全宽频谱柱数 = 自定义」这一档的延伸：没选到那一档时收起。
+                                slider(HudSetting.SPECTRUM_BAR_COUNT_CUSTOM, "自定义柱数；在上方选择「自定义」时显示，拖动后立即预览、松开后保存。",
+                                        () -> HudConfig.spectrumEnabled && HudConfig.spectrumInHud
+                                                && HudConfig.spectrumBarCountPreset == 5)),
+                        new Group("播放器样式", HudSettingsIcons.NOTE,
+                                choice("全屏播放器频谱", "底部全宽：铺满播放器底边并使用更多频谱线；两侧铺开：沿用双侧线条，但在全屏页自适应铺满，不留快捷栏式空隙。",
+                                        () -> HudConfig.spectrumFullscreenStyle == 1 ? "两侧铺开" : "底部全宽",
+                                        () -> { HudConfig.spectrumFullscreenStyle = HudConfig.spectrumFullscreenStyle == 1 ? 0 : 1; saveNow(); },
+                                        new String[]{"底部全宽", "两侧铺开"},
+                                        value -> { HudConfig.spectrumFullscreenStyle = "两侧铺开".equals(value) ? 1 : 0; saveNow(); })
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInPlayer)),
+                        // 下面三项游戏内与播放器内两条路径共用（MusicSpectrumRenderer 的 opacity / heightScale / 配色），
+                        // 所以只跟频谱总开关走，不跟某一侧。
+                        new Group("配色与外观", HudSettingsIcons.PALETTE,
+                                spectrumColorChoice,
+                                slider(HudSetting.SPECTRUM_OPACITY, "控制频谱透明度；低值适合游戏内常驻。")
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled),
+                                slider(HudSetting.SPECTRUM_HEIGHT, "仅调整频谱高度，不改变播放器或通知的尺寸。")
+                                        .lockedWhen(() -> !HudConfig.spectrumEnabled))
+                ),
+                new Category("外观设置", "播放器主题、真玻璃材质、布局与设置界面", 0xFFE59AC8, HudSettingsIcons.PALETTE,
+                        new Group("主题与颜色", HudSettingsIcons.PALETTE,
+                                themeChoice,
+                                themeGrid()),
+                        new Group("布局", HudSettingsIcons.RULER,
+                                slider(HudSetting.LYRIC_SEARCH_UI_SCALE,
+                                        "手动选词那页弹窗的整体大小。它照抄的是网页的 CSS 像素，1.00× 就是「一个像素一个像素」地画，"
+                                        + "正文只有 14 像素、比播放器其它界面小一半；放大这一倍率，弹窗、文字、卡片、间距一起等比走，"
+                                        + "内部排版比例不变。注意超过约 1.5× 之后弹窗宽度会先撞上「面板的 85%」那一档，形状会更扁一些，"
+                                        + "换来的是正文从 14 像素长到 21 像素。改完立刻生效，不用重开。")),
+                        // 这一节以「主题是真玻璃类（液态玻璃 / 琉璃）」为前提：别的主题下整节置灰，见 lockGlassGroup。
+                        new Group("真玻璃材质", HudSettingsIcons.SPARKLE,
+                                toggle("播放器面板用真玻璃", "实时采集游戏画面做折射，还原液态玻璃质感。"
+                                        + "要先把上面的播放器主题换成「液态玻璃」或「琉璃」才生效；关掉退回渐变高光，手机档整组不生效。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isSkipIntroEnabled();
+                                                return HudConfig.glassSurfacePlayer;
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setSkipIntroEnabled(!AutomixSettings.isSkipIntroEnabled());
+                                                HudConfig.glassSurfacePlayer = !HudConfig.glassSurfacePlayer;
+                                                saveNow();
                                             }
                                         }),
-                                toggle("小节对齐", "把交接点挪到最近的小节线上，让两首歌的鼓点落在一起而不是互相错开。",
+                                // 这四个开关说的是「哪一面用真玻璃」，不是各功能自己的总开关：标签带上「用真玻璃」，
+                                // 免得在这里看到「灵动岛」以为是在关掉灵动岛本身。
+                                toggle("灵动岛用真玻璃", "顶部那颗岛也用真背景，八款样式里有七款吃这一档"
+                                        + "（回弹胶囊是纯色平面，保持原样）。岛面积小，折射读不出来，"
+                                        + "吃到的是背景透色与边缘光。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isBeatAlignEnabled();
+                                                return HudConfig.glassSurfaceIsland;
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setBeatAlignEnabled(!AutomixSettings.isBeatAlignEnabled());
+                                                HudConfig.glassSurfaceIsland = !HudConfig.glassSurfaceIsland;
+                                                saveNow();
                                             }
                                         }),
-                                toggle("低频交换", "重叠期间压掉一首的低频，两条鼓与贝斯叠在一起才不会糊成一团。",
+                                toggle("桌面歌词用真玻璃", "屏幕下方那张歌词卡片改用真背景。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isBassSwapEnabled();
+                                                return HudConfig.glassSurfaceDesktopLyric;
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setBassSwapEnabled(!AutomixSettings.isBassSwapEnabled());
+                                                HudConfig.glassSurfaceDesktopLyric = !HudConfig.glassSurfaceDesktopLyric;
+                                                saveNow();
                                             }
                                         }),
-                                toggle("去人声淡入", "新歌淡入的前半段压掉中置人声只留伴奏，避免两首歌的人声同时在唱。",
+                                toggle("设置界面用真玻璃", "设置界面自己的面板也改成真玻璃。"
+                                        + "它平时是不透明的，这一项同时决定它压不压薄。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isVocalDuckEnabled();
+                                                return HudConfig.glassSurfaceEditors;
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setVocalDuckEnabled(!AutomixSettings.isVocalDuckEnabled());
+                                                HudConfig.glassSurfaceEditors = !HudConfig.glassSurfaceEditors;
+                                                saveNow();
                                             }
                                         }),
-                                toggle("节奏锁定", "用 WSOLA 微调旧歌速度去追上新歌的 BPM，只改变速度、不改变音高；误差过大时保持原速。",
+                                toggle("真玻璃（实验·Mesa 渲染器）", "只在手机上用 Mesa 真驱动渲染器"
+                                        + "（Zink / VirGL / Freedreno / Panfrost）时出现。"
+                                        + "这些渲染器不是 GL 翻译层，真玻璃的采集与折射在语义上与桌面同族，"
+                                        + "但性能未经真机标定，默认关闭——卡了就关。"
+                                        + "MobileGlues / MobileGL 等翻译层渲染器上这一项无效。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isTempoLockEnabled();
+                                                return HudConfig.glassMobileExperimental;
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setTempoLockEnabled(!AutomixSettings.isTempoLockEnabled());
+                                                HudConfig.glassMobileExperimental = !HudConfig.glassMobileExperimental;
+                                                com.muoniumplayer.core.rendering.GlassMobileTier
+                                                        .setUserOptIn(HudConfig.glassMobileExperimental);
+                                                saveNow();
                                             }
                                         }),
-                                toggle("音高跳跃", "仅原版处理使用的半音吸附；Folia 不会对整首歌做移调。",
+                                toggle("实时背景采集", "每一帧都重新采一次游戏画面，玻璃背后那一层就跟着画面一起走"
+                                        + "——走位、转视角、水波与树叶都是连续的，而不是默认那样最多 30Hz 更新、"
+                                        + "动起来偶尔跳一帧。<b>这是给好电脑的</b>：采集本身只花一毫秒上下，"
+                                        + "贵的是它逼着背后那张图每帧重糊一遍全屏。低配机开着会觉得整体掉帧，"
+                                        + "关掉即可，玻璃其它参数不受影响。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
-                                                return AutomixSettings.isPitchMatchEnabled();
+                                                return HudConfig.glassRealtimeCapture;
                                             }
                                         }, new Runnable() {
                                             public void run() {
-                                                AutomixSettings.setPitchMatchEnabled(!AutomixSettings.isPitchMatchEnabled());
+                                                HudConfig.glassRealtimeCapture = !HudConfig.glassRealtimeCapture;
+                                                saveNow();
                                             }
-                                        }, () -> !AutomixSettings.isFoliaEngine())),
-                        new Group("人声分离模型", HudSettingsIcons.STORAGE,
-                                toggle("模型推理状态", "Folia 调用 Beat This! 或 HTDemucs 时，在动态岛显示推理中；成功后显示完成耗时，失败则提示已回退传统分析。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() { return AutomixSettings.isModelInferenceStatusEnabled(); }
+                                        }),
+                                choice("背景采集分辨率", "每帧从游戏画面拷下来那张底按多大比例采。"
+                                        + "越小越省，但放大回面板本身就带糊——低配机往小了调，"
+                                        + "比把下面的模糊拉低更划算。",
+                                        new Supplier<String>() {
+                                            public String get() {
+                                                return glassScaleName(HudConfig.glassBackdropScale);
+                                            }
                                         }, new Runnable() {
-                                            public void run() { AutomixSettings.setModelInferenceStatusEnabled(!AutomixSettings.isModelInferenceStatusEnabled()); }
-                                        }, AutomixSettings::isFoliaEngine),
-                                action(() -> FoliaModelManager.statusLabel(FoliaModelManager.Kind.BEAT_THIS),
-                                        "Beat This! 拍点/小节模型。Folia 模式会在已安装时优先使用它，未安装则回退传统分析。",
-                                        () -> installModel(FoliaModelManager.Kind.BEAT_THIS), AutomixSettings::isFoliaEngine),
-                                action(() -> FoliaModelManager.statusLabel(FoliaModelManager.Kind.HTDEMUCS),
-                                        "HTDemucs 四轨分离模型。仅在开启表现模式时分析首尾窗口；关闭时不会推理，缺失时继续使用频段与增益处理。",
-                                        () -> installModel(FoliaModelManager.Kind.HTDEMUCS), AutomixSettings::isFoliaEngine),
-                                action(() -> FoliaModelManager.statusLabel(FoliaModelManager.runtimeKind()),
-                                        "模型所需的运行组件（桌面是 Python，安卓是 ONNX 运行时）。安装 Beat This! 或 HTDemucs 前需要它。",
-                                        () -> installModel(FoliaModelManager.runtimeKind()), AutomixSettings::isFoliaEngine),
-                                button("从本机查找模型", "扫描下载目录、桌面和游戏目录，校验文件名与 SHA-256 后导入。", HudSettingsModel::scanModels, AutomixSettings::isFoliaEngine),
-                                button(FoliaModelManager::directoryLabel, "当前模型与运行时位置；点击选择新目录，不改变已经下载的音频缓存。", () -> {
-                                    String detail = FoliaModelManager.chooseDirectory();
-                                    DownloadDynamicIsland.showCacheSweep(detail, true);
-                                }, AutomixSettings::isFoliaEngine),
-                                button("恢复默认模型位置", "恢复为 config/muonium/models。", () -> FoliaModelManager.resetDirectory(), AutomixSettings::isFoliaEngine),
-                                button("删除所有模型", "删除 Beat This!、HTDemucs 和运行组件，不会删除歌曲缓存。", HudSettingsModel::deleteModels, AutomixSettings::isFoliaEngine))),
-
-                new Category("fun", "娱乐", "整活特效：跟着节拍压扁、转圈、甩头与自动运镜", 0xFFB58CFF, HudSettingsIcons.SPEED,
+                                            public void run() {
+                                                setGlassScale(glassScaleName(HudConfig.glassBackdropScale == 1
+                                                        ? 2 : (HudConfig.glassBackdropScale == 2 ? 4 : 1)));
+                                            }
+                                        }, GLASS_SCALE_CHOICES, new Consumer<String>() {
+                                            public void accept(String value) {
+                                                setGlassScale(value);
+                                            }
+                                        }),
+                                slider(HudSetting.GLASS_BLUR, "折射背景的柔化强度，默认 0.75；0 为清晰透镜，不是关闭折射。"),
+                                slider(HudSetting.GLASS_TINT, "玻璃自身颜色多浓。往 0 拖是干净透明，"
+                                        + "往 1 拖背景基本看不见，字最好读。"),
+                                slider(HudSetting.GLASS_EDGE_GLOW, "透镜边缘的方向性亮暗强度；推到 0 仍保留真实折射，不叠加白框。"),
+                                // 四个模糊倍率各自只对「开着的那一面」生效：那一面关掉时置灰保留。
+                                slider(HudSetting.GLASS_BLUR_PLAYER, "播放器面板这一面的模糊倍率，乘在上面"
+                                        + "「玻璃模糊」之上。1 就是与全局同档；这一面通常是最大的那块玻璃，"
+                                        + "所以拿它当基准。只在这一面开着时生效。")
+                                        .lockedWhen(() -> !HudConfig.glassSurfacePlayer),
+                                slider(HudSetting.GLASS_BLUR_ISLAND, "灵动岛的模糊倍率。岛只有几十像素高，"
+                                        + "糊到与面板同档会把轮廓一起吃掉（边缘光与折射都读不出来），"
+                                        + "所以默认比面板轻一档。只在这一面开着时生效。")
+                                        .lockedWhen(() -> !HudConfig.glassSurfaceIsland),
+                                slider(HudSetting.GLASS_BLUR_LYRIC, "桌面歌词卡片的模糊倍率。卡片背后通常是"
+                                        + "亮天空与树叶，糊得重一点字才立得住。只在这一面开着时生效。")
+                                        .lockedWhen(() -> !HudConfig.glassSurfaceDesktopLyric),
+                                slider(HudSetting.GLASS_BLUR_EDITORS, "HUD 编辑器面板的模糊倍率。"
+                                        + "编辑器里要看的是控件本身，往低了调会更清楚。只在这一面开着时生效。")
+                                        .lockedWhen(() -> !HudConfig.glassSurfaceEditors)),
+                        new Group("设置界面", HudSettingsIcons.MODERN_UI,
+                                choice("设置界面由谁渲染",
+                                        "内置 Skija 设置中心随 MuoniumPlayer 提供，无需安装额外配置模组。"
+                                        + "也可选择已安装且本车道支持的 ModernUI；不可用时回退内置 Skija。"
+                                        + "切换在下次打开设置时生效。",
+                                        new Supplier<String>() {
+                                            public String get() {
+                                                return uiLayerLabel();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                cycleUiLayer();
+                                            }
+                                        }, new String[] {"内置 Skija", "ModernUI"},
+                                                HudSettingsModel::setUiLayerChoice,
+                                                new String[] {"随主模组提供的内置 Skija 设置中心（默认）。",
+                                                        "玩家自己装的 ModernUI，需本 Minecraft 版本有对应构件。"})
+                                        // ModernUI 不可用（没装，或装了但本构建没有对应面板）且当前就是内置 Skija 时置灰：
+                                        // 没有可换的另一方。已经选了 ModernUI 的不锁 —— 卸载后玩家得能切回内置。
+                                        .lockedWhen(() -> !ModernUiHudBridge.isAvailable()
+                                                && !ModernUiHudBridge.isSelected()))),
+                new Category("娱乐", "整活特效：跟着节拍压扁、转圈、甩头与自动运镜", 0xFFB58CFF, HudSettingsIcons.SPEED,
                         new Group("通透模式", HudSettingsIcons.SPEED,
                                 toggle("通透模式", "整活特效：跟着正在放的音乐节拍，把视野里的生物和玩家（含自己）像果冻一样压扁再回弹。节拍是实时从播放信号上测的，任何歌都自动卡点；只在本机画面生效，不改变碰撞箱。",
                                         TransparentMode::isEnabled,
@@ -1795,11 +2107,13 @@ public final class HudSettingsModel {
                                         .lockedWhen(() -> !TransparentMode.isEnabled()),
                                 slider(HudSetting.TRANSPARENT_WIDTH,
                                         "压扁的同时往两边涨多少：50% 就是模型横向胖一半。深度不变。")
-                                        .lockedWhen(() -> !TransparentMode.isEnabled()),
+                                        .lockedWhen(() -> !TransparentMode.isEnabled())),
+                        // 陀螺模式与通透模式是两个互不相干的特效（各自一份配置文件，实现里互不读取），
+                        // 只是共用同一套弹簧积分器参数。它的总开关不带任何前置条件。
+                        new Group("陀螺模式", HudSettingsIcons.SPEED,
                                 toggle("陀螺模式", "整活特效：跟着正在放的音乐节拍，让人物模型每拍甩动一步（默认 90°，一圈四拍）。拍点是实时从播放信号上测的，任何歌都自动卡点；暂停时定格在当前角度。",
                                         MusicSpin::isEnabled,
-                                        () -> MusicSpin.setEnabled(!MusicSpin.isEnabled()))
-                                        .lockedWhen(() -> !TransparentMode.isEnabled()),
+                                        () -> MusicSpin.setEnabled(!MusicSpin.isEnabled())),
                                 // 陀螺模式关着时，它的参数与头部加戏置灰保留。
                                 choice("转给谁看", "「只本机画面」只改你屏幕上的模型，服务器和其他玩家看不到；两个发包档会把旋转写进朝向数据让所有人看到——那在服务器上等价于 spinbot，可能被反作弊盯上，风险自担。",
                                         MusicSpin::modeLabel,
@@ -1954,284 +2268,45 @@ public final class HudSettingsModel {
                                             case "光圈" -> 0b10000;
                                             default -> CineSettings.TRANSITION_MASK_ALL;
                                         }))
-                                        .lockedWhen(() -> !CineSettings.isEnabled()))),
-                new Category("界面与主题", "主题皮肤、频谱、真玻璃和播放器来源", 0xFFE59AC8, HudSettingsIcons.NOTE,
-                        new Group("音乐频谱", HudSettingsIcons.NOTE,
-                                toggle("音乐频谱", "频谱总开关；隐藏时停止采样，不影响播放。",
-                                        () -> HudConfig.spectrumEnabled,
-                                        () -> { HudConfig.spectrumEnabled = !HudConfig.spectrumEnabled; saveNow(); }),
-                                toggle("游戏内显示", "游戏画面底部显示频谱。",
-                                        () -> HudConfig.spectrumInHud,
-                                        () -> { HudConfig.spectrumInHud = !HudConfig.spectrumInHud; saveNow(); })
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled),
-                                choice("频谱风格", "底部全宽：半透明渐变柱合并为一次路径绘制；两侧留空：保留快捷栏中央空间。仅影响游戏内显示。",
-                                        () -> HudConfig.spectrumHudStyle == 1 ? "两侧留空" : "底部全宽",
-                                        () -> { HudConfig.spectrumHudStyle = HudConfig.spectrumHudStyle == 1 ? 0 : 1; saveNow(); },
-                                        new String[]{"底部全宽", "两侧留空"},
-                                        value -> { HudConfig.spectrumHudStyle = "两侧留空".equals(value) ? 1 : 0; saveNow(); })
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInHud),
-                                // 柱数只被「底部全宽」样式读取（MusicSpectrumRenderer 只在 fullWidth 分支里取 barLimit）；
-                                // 「两侧留空」是固定两翼，这一项对它没有作用，所以该样式下置灰。
-                                choice("全宽频谱柱数", "游戏内全宽样式支持 64–192 根常用档；选择「自定义」后可用滑块在 48–256 根间细调。高密度仍合并为单个路径批次，低分辨率下会自动限制密度以保留清晰间距。",
-                                        () -> spectrumBarCountPresetLabel(),
-                                        () -> { HudConfig.spectrumBarCountPreset = (HudConfig.spectrumBarCountPreset + 1) % SPECTRUM_BAR_COUNT_CHOICES.length; saveNow(); },
-                                        SPECTRUM_BAR_COUNT_CHOICES, HudSettingsModel::setSpectrumBarCountPreset)
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInHud
-                                                || HudConfig.spectrumHudStyle == 1),
-                                slider(HudSetting.SPECTRUM_BAR_COUNT_CUSTOM, "自定义柱数；在上方选择「自定义」时显示，拖动后立即预览、松开后保存。",
-                                        () -> HudConfig.spectrumEnabled && HudConfig.spectrumInHud
-                                                && HudConfig.spectrumBarCountPreset == 5),
-                                toggle("播放器内显示", "在控制栏和全屏歌词播放器底部显示频谱，随界面进出场，并跟随当前主题或封面配色。",
-                                        () -> HudConfig.spectrumInPlayer,
-                                        () -> { HudConfig.spectrumInPlayer = !HudConfig.spectrumInPlayer; saveNow(); })
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled),
-                                choice("全屏播放器频谱", "底部全宽：铺满播放器底边并使用更多频谱线；两侧铺开：沿用双侧线条，但在全屏页自适应铺满，不留快捷栏式空隙。",
-                                        () -> HudConfig.spectrumFullscreenStyle == 1 ? "两侧铺开" : "底部全宽",
-                                        () -> { HudConfig.spectrumFullscreenStyle = HudConfig.spectrumFullscreenStyle == 1 ? 0 : 1; saveNow(); },
-                                        new String[]{"底部全宽", "两侧铺开"},
-                                        value -> { HudConfig.spectrumFullscreenStyle = "两侧铺开".equals(value) ? 1 : 0; saveNow(); })
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInPlayer),
-                                quickSpectrumColor,
-                                slider(HudSetting.SPECTRUM_OPACITY, "控制频谱透明度；低值适合游戏内常驻。")
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled),
-                                slider(HudSetting.SPECTRUM_HEIGHT, "仅调整频谱高度，不改变播放器或通知的尺寸。")
-                                        .lockedWhen(() -> !HudConfig.spectrumEnabled)),
-                        new Group("设置界面", HudSettingsIcons.MODERN_UI,
-                                choice("设置界面由谁渲染",
-                                        "内置 Skija 设置中心随 MuoniumPlayer 提供，无需安装额外配置模组。"
-                                        + "也可选择已安装且本车道支持的 ModernUI；不可用时回退内置 Skija。"
-                                        + "切换在下次打开设置时生效。",
-                                        new Supplier<String>() {
-                                            public String get() {
-                                                return uiLayerLabel();
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                cycleUiLayer();
-                                            }
-                                        }, new String[] {"内置 Skija", "ModernUI"},
-                                                HudSettingsModel::setUiLayerChoice,
-                                                new String[] {"随主模组提供的内置 Skija 设置中心（默认）。",
-                                                        "玩家自己装的 ModernUI，需本 Minecraft 版本有对应构件。"})),
-                        new Group("外部播放器", HudSettingsIcons.NOTE,
-                                choice("播放态来源", "内置＝只播本模组自己队列里的歌（默认）。"
-                                        + "系统镜像＝不发声，改由系统里正在播的外部播放器供态：曲名、进度、播放状态取自 Windows 的系统媒体控制，"
-                                        + "歌词与封面则按曲名歌手回本模组的曲库匹配，匹配上就与平常听歌完全一样（含全屏歌词页与逐字）。"
-                                        + "镜像开着时本模组队列不会起播。",
-                                        new Supplier<String>() {
-                                            public String get() {
-                                                return playbackFeedLabel();
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                cyclePlaybackFeed();
-                                            }
-                                        }, new String[] {"内置播放器", "系统播放器镜像"},
-                                                HudSettingsModel::setPlaybackFeedChoice,
-                                                new String[] {"只播本模组自己队列里的歌。",
-                                                        "跟随 Windows 正在播的外部播放器，需要 Windows 10/11 与一个支持系统媒体控制的播放器。"}),
-                                action(new Supplier<String>() {
-                                            public String get() {
-                                                return "系统媒体状态";
-                                            }
-                                        },
-                                        "当前镜像取数链路的状态；异常时这里会写明原因（缺编译器 / 播放器没注册会话 / 助手反复退出）。",
-                                        HudSettingsModel::probeExternalMedia,
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return ExternalPlayback.supportsPlatform();
-                                            }
-                                        })),
-                        new Group("窗口与缩放", HudSettingsIcons.RULER,
-                                toggle("窗口自适应缩放",
-                                        "播放器按真实窗口大小显示，不受游戏 GUI 缩放档位影响。",
-                                        NCMPlayerConfig::isWindowAdaptiveScaleEnabled,
-                                        NCMPlayerConfig::toggleWindowAdaptiveScale),
-                                slider(HudSetting.LYRIC_SEARCH_UI_SCALE,
-                                        "手动选词那页弹窗的整体大小。它照抄的是网页的 CSS 像素，1.00× 就是「一个像素一个像素」地画，"
-                                        + "正文只有 14 像素、比播放器其它界面小一半；放大这一倍率，弹窗、文字、卡片、间距一起等比走，"
-                                        + "内部排版比例不变。注意超过约 1.5× 之后弹窗宽度会先撞上「面板的 85%」那一档，形状会更扁一些，"
-                                        + "换来的是正文从 14 像素长到 21 像素。改完立刻生效，不用重开。")),
-                        new Group("动画", HudSettingsIcons.SPEED,
-                                slider(HudSetting.PLAYER_FADE_SPEED,
-                                        "播放器界面打开与关闭那一下整屏淡入淡出的快慢，1.0 是默认速度。"
-                                        + "只影响这层淡入淡出，界面内部各元素的动画节奏保持原样。"),
-                                slider(HudSetting.PLAYER_UI_SWITCH_SPEED,
-                                        "左侧导航换栏目时内容页的淡入缩放与选中指示条滑动的快慢。"
-                                        + "1.25 是出厂默认（比早期版本略快），1.0 是历史速度，越大越快。")),
-                        new Group("配色", HudSettingsIcons.PALETTE,
-                                quickTheme,
-                                themeGrid()),
-                        new Group("真玻璃材质", HudSettingsIcons.SPARKLE,
-                                toggle("播放器面板", "实时采集游戏画面做折射，还原液态玻璃质感。"
-                                        + "要主题选「液态玻璃 / 琉璃」类才生效；关掉退回渐变高光，手机档整组不生效。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.glassSurfacePlayer;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.glassSurfacePlayer = !HudConfig.glassSurfacePlayer;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("灵动岛", "顶部那颗岛也用真背景，八款样式里有七款吃这一档"
-                                        + "（回弹胶囊是纯色平面，保持原样）。岛面积小，折射读不出来，"
-                                        + "吃到的是背景透色与边缘光。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.glassSurfaceIsland;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.glassSurfaceIsland = !HudConfig.glassSurfaceIsland;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("桌面歌词", "屏幕下方那张歌词卡片改用真背景。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.glassSurfaceDesktopLyric;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.glassSurfaceDesktopLyric = !HudConfig.glassSurfaceDesktopLyric;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("HUD 设置界面", "三套设置界面自己的面板也改成真玻璃。"
-                                        + "那三块面板平时是不透明的，这一项同时决定它们压不压薄。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.glassSurfaceEditors;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.glassSurfaceEditors = !HudConfig.glassSurfaceEditors;
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("真玻璃（实验·Mesa 渲染器）", "只在手机上用 Mesa 真驱动渲染器"
-                                        + "（Zink / VirGL / Freedreno / Panfrost）时出现。"
-                                        + "这些渲染器不是 GL 翻译层，真玻璃的采集与折射在语义上与桌面同族，"
-                                        + "但性能未经真机标定，默认关闭——卡了就关。"
-                                        + "MobileGlues / MobileGL 等翻译层渲染器上这一项无效。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.glassMobileExperimental;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.glassMobileExperimental = !HudConfig.glassMobileExperimental;
-                                                com.muoniumplayer.core.rendering.GlassMobileTier
-                                                        .setUserOptIn(HudConfig.glassMobileExperimental);
-                                                saveNow();
-                                            }
-                                        }),
-                                toggle("实时背景采集", "每一帧都重新采一次游戏画面，玻璃背后那一层就跟着画面一起走"
-                                        + "——走位、转视角、水波与树叶都是连续的，而不是默认那样最多 30Hz 更新、"
-                                        + "动起来偶尔跳一帧。<b>这是给好电脑的</b>：采集本身只花一毫秒上下，"
-                                        + "贵的是它逼着背后那张图每帧重糊一遍全屏。低配机开着会觉得整体掉帧，"
-                                        + "关掉即可，玻璃其它参数不受影响。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.glassRealtimeCapture;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.glassRealtimeCapture = !HudConfig.glassRealtimeCapture;
-                                                saveNow();
-                                            }
-                                        }),
-                                choice("背景采集分辨率", "每帧从游戏画面拷下来那张底按多大比例采。"
-                                        + "越小越省，但放大回面板本身就带糊——低配机往小了调，"
-                                        + "比把下面的模糊拉低更划算。",
-                                        new Supplier<String>() {
-                                            public String get() {
-                                                return glassScaleName(HudConfig.glassBackdropScale);
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                setGlassScale(glassScaleName(HudConfig.glassBackdropScale == 1
-                                                        ? 2 : (HudConfig.glassBackdropScale == 2 ? 4 : 1)));
-                                            }
-                                        }, GLASS_SCALE_CHOICES, new Consumer<String>() {
-                                            public void accept(String value) {
-                                                setGlassScale(value);
-                                            }
-                                        }),
-                                slider(HudSetting.GLASS_BLUR, "折射背景的柔化强度，默认 0.75；0 为清晰透镜，不是关闭折射。"),
-                                slider(HudSetting.GLASS_TINT, "玻璃自身颜色多浓。往 0 拖是干净透明，"
-                                        + "往 1 拖背景基本看不见，字最好读。"),
-                                slider(HudSetting.GLASS_EDGE_GLOW, "透镜边缘的方向性亮暗强度；推到 0 仍保留真实折射，不叠加白框。"),
-                                // 四个模糊倍率各自只对「开着的那一面」生效：那一面关掉时置灰保留。
-                                slider(HudSetting.GLASS_BLUR_PLAYER, "播放器面板这一面的模糊倍率，乘在上面"
-                                        + "「玻璃模糊」之上。1 就是与全局同档；这一面通常是最大的那块玻璃，"
-                                        + "所以拿它当基准。只在这一面开着时生效。")
-                                        .lockedWhen(() -> !HudConfig.glassSurfacePlayer),
-                                slider(HudSetting.GLASS_BLUR_ISLAND, "灵动岛的模糊倍率。岛只有几十像素高，"
-                                        + "糊到与面板同档会把轮廓一起吃掉（边缘光与折射都读不出来），"
-                                        + "所以默认比面板轻一档。只在这一面开着时生效。")
-                                        .lockedWhen(() -> !HudConfig.glassSurfaceIsland),
-                                slider(HudSetting.GLASS_BLUR_LYRIC, "桌面歌词卡片的模糊倍率。卡片背后通常是"
-                                        + "亮天空与树叶，糊得重一点字才立得住。只在这一面开着时生效。")
-                                        .lockedWhen(() -> !HudConfig.glassSurfaceDesktopLyric),
-                                slider(HudSetting.GLASS_BLUR_EDITORS, "HUD 编辑器面板的模糊倍率。"
-                                        + "编辑器里要看的是控件本身，往低了调会更清楚。只在这一面开着时生效。")
-                                        .lockedWhen(() -> !HudConfig.glassSurfaceEditors))),
-
-                new Category("信息栏与封面", "左上角信息卡的摆放和封面", 0xFFFFA971, HudSettingsIcons.ALBUM,
-                        new Group("摆放", HudSettingsIcons.VISIBILITY,
-                                // 两块 HUD 的开关已经收进「常用」，这里不再重复一份：
-                                // 同一个开关出现在两个标签里，玩家改了这边会怀疑那边没生效。
-                                action("恢复默认位置与缩放",
-                                        "把信息栏放回左上、歌词放回底部中间，缩放都回到 100%。在界面外的空白处直接拖动也可以调整位置，滚轮调缩放。",
-                                        new Runnable() {
-                                            public void run() {
-                                                resetHudPlacement();
-                                            }
-                                        }),
-                                quickCardBackdrop),
-                        new Group("封面与标签", HudSettingsIcons.ALBUM,
-                                toggle(new Supplier<String>() {
-                                    public String get() {
-                                        return animatedCoverLabel();
-                                    }
-                                }, "歌卡和全屏页用会动的封面（MP4 / GIF）。关闭后使用静图。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.animatedCoverEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.animatedCoverEnabled = !HudConfig.animatedCoverEnabled;
-                                                syncAnimatedCoverModuleValue();
-                                                saveNow();
-                                            }
-                                        }),
-                                choice("标签语言",
-                                        "音源 / 音质 / 歌词类型那排小标签用中文还是英文。"
-                                        + "英文在小胶囊里更清楚，中文更直观。",
-                                        new Supplier<String>() {
-                                            public String get() {
-                                                return NCMPlayerConfig.getNowPlayingTagLanguageLabel();
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                NCMPlayerConfig.toggleNowPlayingTagsInEnglish();
-                                            }
-                                        }, tagLanguageChoices(), HudSettingsModel::setTagLanguage,
-                                        new String[] {"更直观。", "胶囊里更清楚。"}))),
-
-                new Category("presets", "模板预设", "存下与分享整套外观和音效，按分面套用并随时撤销", 0xFF8C7CFF, HudSettingsIcons.PALETTE,
+                                        .lockedWhen(() -> !CineSettings.isEnabled()))
+                ),
+                new Category("场景声学", "按听者所处的环境实时修饰播放输出", 0xFF65C18C, HudSettingsIcons.SPEED,
+                        // 总开关自己不该带条件：原先挂的是 worldLyricsEnabled（3D 歌词的开关），
+                        // 两个功能并不相干，结果 3D 歌词关着时整个场景声学都看不到。
+                        new Group("总开关与强度", HudSettingsIcons.SPEED,
+                                toggle("场景声学", "按听者所处声学环境实时修饰播放输出；关闭后输出直通，不付任何 DSP 成本。",
+                                        AcousticsSettings::isEnabled,
+                                        () -> AcousticsSettings.setEnabled(!AcousticsSettings.isEnabled())),
+                                choice("声场强度", "声场修饰的整体力度，四档百分比。",
+                                        () -> Math.round(AcousticsSettings.strengthPercent() / 25f) * 25 + "%",
+                                        () -> AcousticsSettings.setStrengthPercent(
+                                                AcousticsSettings.strengthPercent() >= 100 ? 25
+                                                        : AcousticsSettings.strengthPercent() / 25 * 25 + 25),
+                                        new String[] {"25%", "50%", "75%", "100%"}, v -> { })
+                                        .lockedWhen(() -> !AcousticsSettings.isEnabled())),
+                        // 三种环境是各自的触发条件；总开关关着时它们全部置灰保留。
+                        new Group("环境效果", HudSettingsIcons.SPEED,
+                                toggle("水面之下", "耳朵没进水里才算数；湿透的输出会在半秒内闷下来。",
+                                        AcousticsSettings::isSubmersion,
+                                        () -> AcousticsSettings.setSubmersion(!AcousticsSettings.isSubmersion()))
+                                        .lockedWhen(() -> !AcousticsSettings.isEnabled()),
+                                toggle("封闭空间", "头顶有遮挡添房间反射，四壁合围加重成洞窟回响。",
+                                        AcousticsSettings::isEnclosure,
+                                        () -> AcousticsSettings.setEnclosure(!AcousticsSettings.isEnclosure()))
+                                        .lockedWhen(() -> !AcousticsSettings.isEnabled()),
+                                toggle("降水天气", "雨雪雷暴时输出整体让路，给游戏的环境声腾位置。",
+                                        AcousticsSettings::isRainfall,
+                                        () -> AcousticsSettings.setRainfall(!AcousticsSettings.isRainfall()))
+                                        .lockedWhen(() -> !AcousticsSettings.isEnabled()))
+                ),
+                // id "presets" 是稳定标识（模板宿主按它在各版本树里认同一个分类），标题改了它不变。
+                new Category("presets", "模板与缓存", "存下与分享整套外观，管理音频缓存", 0xFFD8A657, HudSettingsIcons.STORAGE,
                         new Group("模板管理", HudSettingsIcons.PALETTE,
                                 action("管理模板预设", "打开独立预设页：内置风格、我的模板与分享删除。", PresetSettingsActions::manage),
                                 action("保存当前为模板", "选择外观与音效分面，命名后保存当前设置。", PresetSettingsActions::save)),
                         new Group("导入与恢复", HudSettingsIcons.RESTORE,
                                 action("撤销上次套用", "回到上一次套用前的本地备份，结果显示在预设页。", PresetSettingsActions::undo),
-                                action("导入模板", "从剪贴板分享码或 .mpreset.json 文件导入，确认后再套用。", PresetSettingsActions::importPreset))),
-
-                new Category("缓存与公告", "音乐缓存占多大盘、公告入口", 0xFFD8A657, HudSettingsIcons.STORAGE,
+                                action("导入模板", "从剪贴板分享码或 .mpreset.json 文件导入，确认后再套用。", PresetSettingsActions::importPreset)),
                         new Group("音频缓存", HudSettingsIcons.SWEEP,
                                 choice("缓存上限",
                                         "缓存最多占多少磁盘，超了从最久没听的开始删（正在播与预备播的不动）。",
@@ -2254,13 +2329,88 @@ public final class HudSettingsModel {
                                             public void run() {
                                                 sweepAudioCache();
                                             }
-                                        })),
-                        new Group("公告中心", HudSettingsIcons.INFO,
+                                        }))),
+                // 关于：版本、更新、公告。数据都来自 UpdateChecker —— 它由各版本树的入口用那棵树自己的
+                // MOD_VERSION / MC_VERSION 启动，所以这里不用再各树写一遍常量。
+                new Category("about", "关于", "版本、更新与公告", 0xFF9AA6B8, HudSettingsIcons.INFO,
+                        new Group("版本与更新", HudSettingsIcons.INFO,
+                                action(HudSettingsModel::versionLabel,
+                                        "当前安装的版本与它对应的 Minecraft 版本。点一下打开官方下载页；打不开浏览器就把地址复制到剪贴板。",
+                                        HudSettingsModel::openDownloadPage),
+                                action(HudSettingsModel::updateStateLabel,
+                                        "启动时会自动检查一次（只发一个匿名请求，结果缓存 30 分钟）。有新版本时点一下去下载页，否则现在重新检查。",
+                                        HudSettingsModel::onUpdateAction)),
+                        new Group("公告", HudSettingsIcons.INFO,
                                 action(AnnouncementChecker::unreadLabel,
                                         "没读过的公告会在主菜单弹一次，看过之后就只能从这个入口进去回看。"
                                                 + "公告与更新检查读同一份远端清单，最多 30 分钟问一次。",
                                         HudSettingsModel::openAnnouncements)))
         });
+    }
+
+    /** 「版本」那一行的标签：{@code MuoniumPlayer 2.6.1 · Minecraft 26.3-fabric}。 */
+    private static String versionLabel() {
+        String mod = UpdateChecker.currentVersion();
+        String channel = UpdateChecker.channel();
+        StringBuilder label = new StringBuilder("MuoniumPlayer");
+        if (mod != null && !mod.isEmpty()) label.append(' ').append(mod);
+        if (channel != null && !channel.isEmpty()) label.append(" · Minecraft ").append(channel);
+        return label.toString();
+    }
+
+    /** 「更新」那一行的标签，跟着 UpdateChecker 的状态走。 */
+    private static String updateStateLabel() {
+        switch (UpdateChecker.state()) {
+            case UpdateChecker.STATE_UP_TO_DATE:
+                return "已是最新版本 · 点一下重新检查";
+            case UpdateChecker.STATE_OUTDATED: {
+                String latest = UpdateChecker.latestVersion();
+                return (latest == null || latest.isEmpty() ? "有新版本" : "有新版本 " + latest) + " · 点一下打开下载页";
+            }
+            case UpdateChecker.STATE_CHECK_FAILED:
+                return "连不上更新服务器 · 点一下重试";
+            default:
+                return "正在检查更新…";
+        }
+    }
+
+    /** 「更新」那一行的动作：有新版本就去下载页，否则（含正在检查时）发起一次重新检查。 */
+    private static void onUpdateAction() {
+        if (UpdateChecker.state() == UpdateChecker.STATE_OUTDATED) {
+            openDownloadPage();
+            return;
+        }
+        if (!UpdateChecker.retryCheck()) showNotice("上一次检查还在跑，稍等一下再试");
+    }
+
+    /** 下载页地址由 UpdateChecker 保证是 https 且域名在白名单里。 */
+    private static void openDownloadPage() {
+        String page = UpdateChecker.downloadPage();
+        if (BrowserUtils.open(page)) {
+            showNotice("已在浏览器打开下载页");
+        } else {
+            KeyboardUtils.setClipboardString(page);
+            showNotice("打不开浏览器，下载页地址已复制到剪贴板：" + page);
+        }
+    }
+
+    /** 设置页里的动作没有自己的状态栏，结果用灵动岛回报（与清缓存、探测媒体助手同一个口径）。 */
+    private static void showNotice(String detail) {
+        try {
+            DownloadDynamicIsland.showCacheSweep(detail, true);
+        } catch (Throwable ignored) {
+            // 灵动岛没就绪时无处可报；动作本身已经做了。
+        }
+    }
+
+    /** 「备份当前设置」：存成一份带时间的模板，结果（成或败）都告诉用户。 */
+    private static void backupCurrentSettings() {
+        try {
+            com.muoniumplayer.core.preset.model.StylePreset saved = PresetSettingsActions.backupCurrent();
+            showNotice("已备份为模板「" + saved.meta().name() + "」");
+        } catch (RuntimeException failure) {
+            showNotice(failure.getMessage() == null ? "备份没有写成" : failure.getMessage());
+        }
     }
 
     /**
@@ -2273,17 +2423,18 @@ public final class HudSettingsModel {
      * 不会因为漏登记而消失。</p>
      */
     private static final String[] CATEGORY_ORDER = {
-            "常用",         // 开关与最常换的样式
-            "歌词样式",     // 逐字外观，改得最多
-            "面板与卡片",
+            "常规设置",
+            "播放设置",
+            "歌词设置",
+            "3D 歌词",      // 歌词的世界内形态，紧跟歌词设置
             "灵动岛",
-            "信息栏与封面",
-            "界面与主题",
-            "播放",
-            "娱乐",      // 整活特效集中页
-            "3D 歌词",      // 开着的人少，但一找就是来细调的
-            "模板预设",
-            "缓存与公告",
+            "歌曲信息卡",
+            "音乐频谱",
+            "外观设置",
+            "娱乐",          // 整活特效集中页
+            "场景声学",
+            "模板与缓存",
+            "关于",
     };
 
     private static Category[] inPreferredOrder(Category[] categories) {
