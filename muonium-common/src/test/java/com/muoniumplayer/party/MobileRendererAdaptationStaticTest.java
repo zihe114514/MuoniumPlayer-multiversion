@@ -12,11 +12,13 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 钉住「移动端渲染器适配」在五棵树上的接线。
+ * 钉住「移动端渲染器适配」在七棵树上的接线。
  *
- * <p>共享层（识别器 / 三档玻璃 / 提示路由 / Door B）只写一份，但五棵树的
- * HudConfig / HudSettingsModel / RenderLayerNotice 是各留一份的留守文件——
- * 哪棵树忘了挂实验开关、忘了委托文案，这里红。
+ * <p>共享层（识别器 / 三档玻璃 / 提示路由 / Door B）只写一份。各树留一份的只剩
+ * {@code RenderLayerNotice}——哪棵树忘了委托文案，这里红。</p>
+ *
+ * <p>{@code HudConfig} / {@code HudSettingsModel} 自 2026-11-28 起也是共享根的一份，
+ * 所以「实验开关的字段、load/save、条目」只需在那一处核对：它对七棵树同时生效。</p>
  */
 class MobileRendererAdaptationStaticTest {
 
@@ -31,33 +33,35 @@ class MobileRendererAdaptationStaticTest {
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
-    @Test
-    void fiveTreesCarryExperimentalGlassKey() throws Exception {
-        for (String tree : TREES) {
-            String cfg = read(tree, "src", "main", "java", "com", "muoniumplayer",
-                    "core", "settings", "HudConfig.java");
-            assertTrue(cfg.contains("public static boolean glassMobileExperimental"),
-                    tree + " HudConfig 缺 glassMobileExperimental 键");
-            assertTrue(cfg.contains("glassMobileExperimental = getBoolean(o, \"glassMobileExperimental\""),
-                    tree + " HudConfig load 缺 glassMobileExperimental");
-            assertTrue(cfg.contains("o.addProperty(\"glassMobileExperimental\", glassMobileExperimental);"),
-                    tree + " HudConfig save 缺 glassMobileExperimental");
-            assertTrue(cfg.contains("GlassMobileTier.setUserOptIn(glassMobileExperimental);"),
-                    tree + " HudConfig load 后必须把 opt-in 推给 GlassMobileTier");
-        }
+    /** 共享根里的一份源码；找不到就直接失败，别让后面的断言报成别的错。 */
+    private static String shared(String... path) throws Exception {
+        Path file = ProjectPaths.sharedJava();
+        for (String segment : path) file = file.resolve(segment);
+        assertTrue(Files.isRegularFile(file), "共享根缺少 " + file);
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
     }
 
     @Test
-    void fiveTreesExposeExperimentalToggleAndLockByHardDisabled() throws Exception {
-        for (String tree : TREES) {
-            String model = read(tree, "src", "main", "java", "com", "muoniumplayer",
-                    "core", "screens", "hud", "HudSettingsModel.java");
-            assertTrue(model.contains("HudConfig.glassMobileExperimental"),
-                    tree + " HudSettingsModel 缺「真玻璃（实验）」开关条目");
-            assertTrue(model.contains("GlassMobileTier.hardDisabled()"),
-                    tree + " 材质组锁死必须用 hardDisabled()——"
+    void sharedConfigCarriesExperimentalGlassKey() throws Exception {
+        String cfg = shared("com", "muoniumplayer", "core", "settings", "HudConfig.java");
+        assertTrue(cfg.contains("public static boolean glassMobileExperimental"),
+                "HudConfig 缺 glassMobileExperimental 键");
+        assertTrue(cfg.contains("glassMobileExperimental = getBoolean(o, \"glassMobileExperimental\""),
+                "HudConfig load 缺 glassMobileExperimental");
+        assertTrue(cfg.contains("o.addProperty(\"glassMobileExperimental\", glassMobileExperimental);"),
+                "HudConfig save 缺 glassMobileExperimental");
+        assertTrue(cfg.contains("GlassMobileTier.setUserOptIn(glassMobileExperimental);"),
+                "HudConfig load 后必须把 opt-in 推给 GlassMobileTier");
+    }
+
+    @Test
+    void sharedModelExposesExperimentalToggleAndLockByHardDisabled() throws Exception {
+        String model = shared("com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java");
+        assertTrue(model.contains("HudConfig.glassMobileExperimental"),
+                "HudSettingsModel 缺「真玻璃（实验）」开关条目");
+        assertTrue(model.contains("GlassMobileTier.hardDisabled()"),
+                "材质组锁死必须用 hardDisabled()——"
                             + "用 active() 会把实验开关一起锁死，用户永远点不到");
-        }
     }
 
     @Test

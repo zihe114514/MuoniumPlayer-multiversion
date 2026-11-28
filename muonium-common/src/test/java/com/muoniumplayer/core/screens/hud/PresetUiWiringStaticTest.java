@@ -19,27 +19,56 @@ class PresetUiWiringStaticTest {
         return Files.readString(ProjectPaths.sourceFile(HUD + file));
     }
 
+    /** 去掉块注释与行注释之后的源码：断言「有没有用到某个写法」时要看这个，免得注释里的说明被当成代码。 */
+    private static String codeOnly(String text) {
+        return text.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("//[^\n]*", "");
+    }
+
     @Test
-    void allSevenModelsHaveTheSameIndependentPresetCategoryAndActions() throws IOException {
-        String commonBlock = null;
+    void sharedModelHasTheIndependentPresetCategoryAndActions() throws IOException {
+        // HudSettingsModel 自 2026-11-28 起七树共用共享根的一份。本用例原先逐树比较「七份里这一段完全相同」，
+        // 防的是副本漂移；现在只有一份，无从漂移，所以只核对这一份本身。
+        String text = Files.readString(ProjectPaths.sourceFile(HUD + "HudSettingsModel.java"));
+        int start = text.indexOf("new Category(\"presets\", \"模板预设\"");
+        assertTrue(start >= 0);
+        int end = text.indexOf("new Category(\"缓存与公告\"", start);
+        assertTrue(end > start);
+        String block = text.substring(start, end).trim();
+        for (String action : Arrays.asList("管理模板预设", "保存当前为模板", "撤销上次套用", "导入模板"))
+            assertTrue(block.contains("action(\"" + action + "\""), action);
+        assertTrue(text.contains("public final String id;"));
+        assertTrue(text.contains("public static void openPresetSettings(PresetSettingsActions.Mode mode)"));
+        // 打开界面的 MC 调用不再写在共享的模型里：模型只转交给各树的 compat。
+        assertFalse(text.contains("net.minecraft."), "共享模型不得直接调用 Minecraft");
+        assertTrue(text.contains("SettingsHostAccess.openPresetSettings(mode)"),
+                "openPresetSettings 必须转交给 compat/mc/SettingsHostAccess");
+    }
+
+    @Test
+    void everyCompatOpensScreensWithItsOwnMinecraftSpelling() throws IOException {
+        // 「取当前界面」「打开界面」的写法在 26.2 处变，不在 26.x 车道边界上：
+        // 26.2 与 26.3 是 client.gui.screen() / client.gui.setScreen，26.1.2 及更早是 client.screen / client.setScreen。
+        // 这条事实原先钉在七份模型上；代码搬进 compat 之后，检查跟着搬过来。
         for (String version : VERSIONS) {
-            Path file = ProjectPaths.repoRoot().resolve(version).resolve("src/main/java/" + HUD + "HudSettingsModel.java");
-            String text = Files.readString(file);
-            int start = text.indexOf("new Category(\"presets\", \"模板预设\"");
-            assertTrue(start >= 0, version);
-            int end = text.indexOf("new Category(\"缓存与公告\"", start);
-            assertTrue(end > start, version);
-            String block = text.substring(start, end).trim();
-            if (commonBlock == null) commonBlock = block;
-            else assertEquals(commonBlock, block, version);
-            for (String action : Arrays.asList("管理模板预设", "保存当前为模板", "撤销上次套用", "导入模板"))
-                assertTrue(block.contains("action(\"" + action + "\""), version + "/" + action);
-            assertTrue(text.contains("public final String id;"), version);
-            assertTrue(text.contains("public static void openPresetSettings(PresetSettingsActions.Mode mode)"), version);
-            assertTrue(text.contains("new GuiPresetSettings(() -> client."), version);
-            // Opening APIs really differ at 26.2, not at the 26.x lane boundary.
-            assertTrue(text.contains(version.equals("26.2") || version.equals("26.3")
-                    ? "Screen parent = client.gui.screen();" : "Screen parent = client.screen;"), version);
+            Path file = ProjectPaths.repoRoot().resolve(version).resolve(
+                    "src/main/java/com/muoniumplayer/compat/mc/SettingsHostAccess.java");
+            assertTrue(Files.isRegularFile(file), version + " 缺 compat/mc/SettingsHostAccess.java：" + file);
+            // 只看代码，不看注释：这段 compat 的类注释本来就在解释「client.screen 改名为 client.gui.screen()」，
+            // 对全文做 contains 会把这句说明也当成用错了写法。
+            String text = codeOnly(Files.readString(file));
+            boolean modern = version.equals("26.2") || version.equals("26.3");
+            if (modern) {
+                assertTrue(text.contains("Screen parent = client.gui.screen();"), version);
+                assertTrue(text.contains("client.gui.setScreen(new GuiPresetSettings(() -> client.gui.setScreen(parent), mode));"), version);
+                assertTrue(text.contains("GuiAnnouncements.open(Minecraft.getInstance().gui.screen());"), version);
+                assertFalse(text.contains("client.screen;"), version + " 不该用 26.2 之前的写法");
+            } else {
+                assertTrue(text.contains("Screen parent = client.screen;"), version);
+                assertTrue(text.contains("client.setScreen(new GuiPresetSettings(() -> client.setScreen(parent), mode));"), version);
+                assertTrue(text.contains("GuiAnnouncements.open(Minecraft.getInstance().screen);"), version);
+                assertFalse(text.contains("client.gui.screen()"), version + " 不该用 26.2 起才有的写法");
+            }
+            assertTrue(text.contains("public static int windowPixelHeight()"), version);
         }
     }
 

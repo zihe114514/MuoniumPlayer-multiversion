@@ -12,7 +12,6 @@ import java.util.Set;
 
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
-import com.muoniumplayer.testsupport.ProjectPaths;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -48,42 +47,30 @@ class HudSettingsTaxonomyStaticTest {
      * 不经 HudConfig）—— 本页 +1，26.3 总数 201 → 202，其余六树总数 197 → 198。</p>
      * <p>2026-11-21「追踪柔度」追加到娱乐页：26.3 娱乐页 22 → 23、总数 202 → 203；其余六树娱乐页 22 → 23、总数 199 → 201。</p>
      * <p>2026-11-23 商籁新增两项独立文字特效子开关：七树 3D 歌词页 +2；26.3 总数 203 → 205，其余六树 199 → 201。</p>
+     *
+     * <p><b>2026-11-28 七树统一。</b>{@code HudConfig} / {@code HudSetting} / {@code HudSettingsModel} 从「七棵树各一份」
+     * 变成共享根的一份，六棵旧树采用的也就是 26.3 的结构（含「常用」页）。于是原先按树区分的两套预期收成这一套；
+     * 旧树从 201 项变为 205 项，多出的正是「常用」页，原有条目一个没少（逐条核对过：消失的只是旧文案和
+     * 「强度」「显示与摆放」这类旧名字）。</p>
      */
     private static final List<Integer> COUNTS =
-            Arrays.asList(12, 22, 10, 31, 4, 33, 30, 23, 33, 4, 3);
+            // 2026-11-28 「播放」30 → 31、总数 205 → 206：「场景声学总开关」原先挂的条件是
+            // worldLyricsEnabled（3D 歌词的开关，两个功能并不相干），3D 歌词关着时它被算作隐藏。
+            // 去掉那个错挂的条件后它恒可见，所以这里 +1 —— 不是新增了条目。
+            Arrays.asList(12, 22, 10, 31, 4, 33, 31, 23, 33, 4, 3);
 
-    /**
-     * 「常用」页只在 26.3 起存在。
-     *
-     * <p>其余六棵树还没搬这次分类重构（它们的 {@code HudSettingsModel} 是各自目录下的副本）。
-     * 共享测试一份源跑七棵树，所以预期值必须按树取 —— 否则要么 26.3 过不了、要么其余六棵全红。
-     * 等分类重构下沉到其余树时删掉这个开关，把 TITLES/COUNTS 收回单一口径。</p>
-     */
-    private static boolean hasFavoritesPage() {
-        return "26.3".equals(versionName());
-    }
-
+    /** 预期的分类标题：七树相同（模型是共享根的一份）。 */
     private static List<String> expectedTitles() {
-        return hasFavoritesPage()
-                ? TITLES
-                // 其余六树的旧结构（2026-11-06 之前）
-                : Arrays.asList("歌词样式", "3D 歌词", "面板与卡片", "灵动岛",
-                        "播放", "娱乐", "界面与主题", "信息栏与封面", "模板预设", "缓存与公告");
+        return TITLES;
     }
 
+    /** 预期的每页条目数，与 {@link #TITLES} 同序：七树相同。 */
     private static List<Integer> expectedCounts() {
-        if (hasFavoritesPage()) {
-            return COUNTS;
-        }
-        return Arrays.asList(28, 33, 10, 31, 30, 23, 33, 6, 4, 3);
+        return COUNTS;
     }
 
     private static int expectedTotal() {
-        return hasFavoritesPage() ? TOTAL : 201;
-    }
-
-    private static String versionName() {
-        return ProjectPaths.versionRoot().getFileName().toString();
+        return TOTAL;
     }
 
     /** 「界面与主题」那页 2026-09-30 从 19 条长到 21 条：真玻璃材质组多了「实时背景采集」与
@@ -163,7 +150,7 @@ class HudSettingsTaxonomyStaticTest {
     // 2026-11-16 七树灵动岛追加「音乐胶囊最大长度」滑块：每页 30 → 31，26.3 总数 200，其余六树 196。
     // 2026-11-17 七树「播放」页追加「智能动态均衡」toggle（automix 学习式 EQ）：
     //            播放页 29 → 30，26.3 总数 200 → 201，其余六树 196 → 197。
-    private static final int TOTAL = 205;
+    private static final int TOTAL = 206;
 
     @Test
     @DisplayName("分类顺序、每页条目数和独立模板栏目不许悄悄变")
@@ -202,9 +189,10 @@ class HudSettingsTaxonomyStaticTest {
     @Test
     @DisplayName("分类总数封顶：分类条是横排，页太多会被窗口裁掉")
     void categoryCountStaysWithinSidebarBudget() {
-        // 独立「模板预设」+1：保留各树原来的分类分流，不把 26.3 的常用页倒灌到老树。
-        // 26.3 页面为 12 类，其余六树为 11 类；分类栏的实际宽度仍需 runClient 目测。
-        int cap = hasFavoritesPage() ? 12 : 11;
+        // 分类上限对七树一样：模型是共享根的一份，各树分类数必然相同。
+        // 现为 11 类。原先这里按树区分（26.3 为 12、其余为 11），是为了「不把 26.3 的常用页倒灌到老树」；
+        // 2026-11-28 七树统一成一份模型后，那层区分不再成立。
+        int cap = 12;
         assertTrue(HudSettingsModel.categories().length <= cap,
                 "分类页超过 " + cap + " 个就又开始「侧栏一半是空页」了；再加页先确认各界面分类条放得下");
     }

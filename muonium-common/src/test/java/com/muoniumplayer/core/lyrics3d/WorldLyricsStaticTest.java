@@ -57,8 +57,8 @@ class WorldLyricsStaticTest {
     @Test
     @DisplayName("HudSetting 的 3D 歌词条目必须接在枚举末尾")
     void hudSettingEntriesStayAtTail() throws IOException {
-        Path setting = ProjectPaths.versionJava()
-                .resolve("com/muoniumplayer/core/settings/HudSetting.java");
+        // HudSetting 自 2026-11-28 起七树共用共享根的一份；sourceFile 会先查本树源根、再落到共享根。
+        Path setting = ProjectPaths.sourceFile(Path.of("com/muoniumplayer/core/settings/HudSetting.java"));
         String src = read(setting);
         int spectrum = src.indexOf("SPECTRUM_BAR_COUNT_CUSTOM");
         int world = src.indexOf("WORLD_LYRICS_DISTANCE");

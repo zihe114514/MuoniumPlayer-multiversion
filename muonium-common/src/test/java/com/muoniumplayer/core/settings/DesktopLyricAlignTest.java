@@ -85,9 +85,10 @@ class DesktopLyricAlignTest {
     @Test
     @DisplayName("设置页提供左靠/居中/右靠三档，并落到共享配置")
     void settingsPageExposesTheChoice() throws IOException {
-        Path model = ProjectPaths.versionJava().resolve(Paths.get(
+        // HudSettingsModel 自 2026-11-28 起七树共用共享根的一份；sourceFile 先查本树源根、再落到共享根。
+        Path model = ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java"));
-        assertTrue(Files.isRegularFile(model), "找不到本树的 HudSettingsModel：" + model);
+        assertTrue(Files.isRegularFile(model), "找不到 HudSettingsModel（本树源根与共享根都没有）：" + model);
         String source = read(model);
 
         assertTrue(source.contains("osdAlignChoice()"), "设置页必须挂上「桌面歌词对齐」这一项");

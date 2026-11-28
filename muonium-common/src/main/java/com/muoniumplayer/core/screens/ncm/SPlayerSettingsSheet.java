@@ -3,6 +3,7 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.input.TouchGestures;
+import com.muoniumplayer.core.screens.ncm.search.SettingsSearch;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -308,9 +309,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             menu.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2),
                     Math.max(1, sidebar.getHeight() - top - u(SPlayerSettingsGeometry.MENU_BOTTOM_RESERVE)));
             menu.setPosition(u(SPlayerSettingsGeometry.PAD), top);
-            // Transition name="fade"：淡出期间仍然可渲染，透明度归零才真正收起。
-            menu.setHidden(searchSwap >= .999);
-            menu.setAlpha((float) (1 - searchSwap));
+            // 显隐与淡出由弹层的 onRender 设置（理由同搜索结果浮层）。
         });
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
             CategoryRow row = new CategoryRow(category);
@@ -323,13 +322,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         searchResults = new Panel();
         sidebar.addChild(searchResults);
         searchResults.setClickable(false);
+        // 显隐与过渡（位移、透明度）不在这里设：隐藏的控件不渲染，也就永远不会再跑这个回调，
+        // 写在这里的 setHidden(true) 会把浮层锁死。它们由弹层的 onRender 每帧设置，见 applySearchSwap()。
         searchResults.setBeforeRenderCallback(() -> {
             searchResults.setBounds(sidebar.getWidth(), sidebar.getHeight());
-            searchResults.setPosition(0, 0);
-            searchResults.setHidden(searchSwap <= .001);
-            // 进场：opacity 0→1 + translateY(-4px)→0。
-            searchResults.setPosition(0, -u(4) * (1 - searchSwap));
-            searchResults.setAlpha((float) searchSwap);
         });
 
         RoundedRectWidget plate = new RoundedRectWidget();
@@ -355,10 +351,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         searchList.setBeforeRenderCallback(() -> {
             searchList.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 8),
                     Math.max(1, plate.getHeight() - u(8)));
-            searchList.setPosition(u(4), u(4));
-            // 列表与浮层板一起淡入淡出。原先只在过渡走完后才显示，淡入期间板子里是空的，
-            // 结果到最后一刻才整块蹦出来。
-            searchList.setHidden(searchSwap <= .001);
+            // 列表在底板（plate）里再缩进 p-1。位置是「相对浮层」的，用底板回调里的同一组常量来算：
+            // 底板在 (PAD, top)，列表再各加 4。只写 (4, 4) 的话列表会贴到浮层顶部 —— 正好压在搜索框上；
+            // 而读 plate.getX()/getY() 是错的：那是屏幕绝对坐标，再塞给 setPosition 就会把列表甩出侧栏。
+            double top = u(SPlayerSettingsGeometry.SEARCH_TOP + SPlayerSettingsGeometry.SEARCH_HEIGHT + 8);
+            searchList.setPosition(u(SPlayerSettingsGeometry.PAD) + u(4), top + u(4));
         });
     }
 
@@ -568,6 +565,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         this.lastMouseX = mouseX;
         this.lastMouseY = mouseY;
         advanceSearchSwap();
+        applySearchSwap();
         if (dialog == null) {
             if (getWidth() <= 1 || getHeight() <= 1) return;
             // SPlayer：width=min(1024px, 100vw-40px)、height=75vh（封顶 600px），都经本层缩放折成逻辑单位。
@@ -638,8 +636,33 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         searchSwap = searchSwapFrom + ((active ? 1 : 0) - searchSwapFrom) * curve.at(t);
     }
 
+    /**
+     * 把「菜单 ⇄ 搜索结果」的过渡进度落到两个容器上：谁显示、淡到多少、浮层上移多少。
+     *
+     * <p>必须放在弹层自己的 {@link #onRender} 里，紧跟 {@link #advanceSearchSwap()}，赶在子树渲染之前。
+     * 原先这几句分别写在两个容器<b>自己的</b> beforeRender 回调里 —— 而隐藏的控件不渲染、也就不跑
+     * 回调：浮层第一次被判为「隐藏」之后就再也没人能把它放开，搜索结果永远出不来。
+     * 菜单同理：被搜索隐藏之后就回不到分类列表。</p>
+     */
+    private void applySearchSwap() {
+        boolean results = searchSwap > .001, menu = searchSwap < .999;
+        if (this.menu != null) {
+            // Transition name="fade"：淡出期间仍然可渲染，透明度归零才真正收起。
+            this.menu.setHidden(!menu);
+            this.menu.setAlpha((float) (1 - searchSwap));
+        }
+        if (searchResults != null) {
+            searchResults.setHidden(!results);
+            // 进场：opacity 0→1 + translateY(-4px)→0。
+            searchResults.setPosition(0, -u(4) * (1 - searchSwap));
+            searchResults.setAlpha((float) searchSwap);
+        }
+        if (searchList != null) searchList.setHidden(!results);
+    }
+
+    /** 归一化只有一份规则，放在 {@link SettingsSearch} 里；缓存签名与「是否有查询」都走它。 */
     static String normalize(String text) {
-        return text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
+        return SettingsSearch.normalize(text);
     }
 
     /** 分类、搜索词、可见性都没变就不重建：右栏那几十张卡每帧 new 一遍是白花钱。 */
@@ -707,22 +730,32 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 break;
             }
         } else {
+            // 把所有条目摊平成纯文本文档，交给 SettingsSearch 匹配并按相关度排序。
+            // documents 与 entries 同下标：命中里的 index 两边通用。
+            // 额外键里保留条目的英文枚举名（如 OSD_WIDTH）：旧搜索一直能按它找，不能丢。
+            List<SettingsSearch.Document> documents = new ArrayList<>();
+            List<HudSettingsModel.Entry> entries = new ArrayList<>();
+            List<HudSettingsModel.Category> owners = new ArrayList<>();
             for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
                 for (HudSettingsModel.Group group : category.groups) {
                     for (HudSettingsModel.Entry entry : group.entries) {
                         if (!entry.isVisible()) continue;
-                        String haystack = normalize(entry.getLabel() + " " + entry.description
-                                + " " + category.title + " " + group.title
-                                + (entry.setting != null ? " " + entry.setting.name() : ""));
-                        if (!haystack.contains(q)) continue;
-                        SearchResultRow row = new SearchResultRow(entry, category);
-                        searchList.addChild(row);
-                        contentRows.add(row);
+                        String enumName = entry.setting != null ? entry.setting.name() : null;
+                        documents.add(new SettingsSearch.Document(entry.getLabel(), entry.description,
+                                group.title, category.title, enumName));
+                        entries.add(entry);
+                        owners.add(category);
                     }
                 }
             }
+            // 传原始查询文本：切词与归一化由匹配器负责，这里不预先处理。
+            for (SettingsSearch.Hit hit : SettingsSearch.search(documents, query())) {
+                SearchResultRow row = new SearchResultRow(entries.get(hit.index), owners.get(hit.index), hit);
+                searchList.addChild(row);
+                contentRows.add(row);
+            }
             if (searchList.getChildren().isEmpty()) {
-                SearchResultRow empty = new SearchResultRow(null, null);
+                SearchResultRow empty = new SearchResultRow(null, null, null);
                 searchList.addChild(empty);
             }
         }
@@ -741,7 +774,34 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             else if (row instanceof SectionHead head) head.measureNow();
             else if (row instanceof Gap gap) gap.measureNow();
         }
+        // 搜索结果同理，而且更容易漏：结果浮层在「菜单 → 结果」交叉过渡期间是隐藏的，
+        // 隐藏的子项不渲染，也就不会跑它们的 beforeRender 回调 —— 行高一直是 0。
+        // 等过渡走完浮层显示出来时，滚动区看到「子项数/视口/滚动值都没变」就不再重排，
+        // 于是 47 条结果全部叠在 y=0、一条都看不见。必须在建行的那一刻就量好。
+        if (!q.isEmpty()) layoutSearchNow();
         scrollHighlightedIntoView();
+    }
+
+    /**
+     * 把搜索结果滚动区的视口尺寸立刻定下来，并同步量好每一行。与 {@link #layoutBodyNow} 同一个理由：
+     * 不等到它们的 beforeRender —— 那一刻可能因为浮层隐藏而根本不来。
+     *
+     * <p>宽度用常量公式而不是 {@code searchList.getWidth()}：那一刻它可能还没渲染过，宽度仍是 0。</p>
+     */
+    private void layoutSearchNow() {
+        if (searchResults == null || searchList == null) return;
+        double top = u(SPlayerSettingsGeometry.SEARCH_TOP + SPlayerSettingsGeometry.SEARCH_HEIGHT + 8);
+        double sidebarHeight = Math.max(1, dialog.getHeight());
+        searchResults.setBounds(u(SPlayerSettingsGeometry.SIDEBAR), sidebarHeight);
+        // 与 buildSearchResults() 里底板/列表的回调同一组公式（那时 plate 可能还没渲染过，读不到它的位置）。
+        double plateHeight = Math.max(1, Math.min(u(SPlayerSettingsGeometry.DESIGN_HEIGHT - 220),
+                sidebarHeight - top - u(SPlayerSettingsGeometry.PAD)));
+        searchList.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 8),
+                Math.max(1, plateHeight - u(8)));
+        searchList.setPosition(u(SPlayerSettingsGeometry.PAD) + u(4), top + u(4));
+        for (AbstractWidget<?> row : searchList.getChildren()) {
+            if (row instanceof SearchResultRow result) result.measureNow();
+        }
     }
 
     /** SPlayer：切分类时整块走 {@code animate-fade-in}（150ms ease-out）。 */
@@ -793,25 +853,68 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private final class SearchResultRow extends AbstractWidget<SearchResultRow> {
         private final HudSettingsModel.Entry entry;
         private final HudSettingsModel.Category category;
+        /** 这条结果为什么被搜到：每个查询词在标签里的位置，用来给标签命中处着强调色。 */
+        private final SettingsSearch.Hit hit;
+        /**
+         * 行右侧可以直接操作的控件；{@code null} = 这一条只支持「点击跳到分类页」。
+         * 只有开关、下拉和动作按钮放进来：滑条要拖一段距离、取色器是一大块浮层，
+         * 在结果行的宽度里都不好使，这两类仍然跳转。
+         */
+        private Control inline;
         private final SPlayerSettingsMotion.Tween hover =
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
 
-        SearchResultRow(HudSettingsModel.Entry entry, HudSettingsModel.Category category) {
+        SearchResultRow(HudSettingsModel.Entry entry, HudSettingsModel.Category category, SettingsSearch.Hit hit) {
             this.entry = entry;
             this.category = category;
+            this.hit = hit;
             setClickable(entry != null);
             setShouldOverrideMouseCursor(entry != null);
-            setBeforeRenderCallback(this::measure);
+            setBeforeRenderCallback(this::measureNow);
         }
 
-        private void measure() {
+        /** 这一条能不能在结果行里直接操作（见 {@link #inline}）。 */
+        private boolean supportsInline() {
+            if (entry == null || entry.isLocked()) return false;
+            return switch (entry.kind) {
+                case TOGGLE -> true;
+                case CHOICE -> entry.getChoices().length > 0;
+                case ACTION -> entry.inlineButton;
+                default -> false;
+            };
+        }
+
+        /** 行内控件占的宽度（含它与文字之间的 8px 间距）；没有行内控件时为 0。 */
+        private double inlineWidth() {
+            if (inline == null) return 0;
+            return inline.preferredWidth() + u(8);
+        }
+
+        /** 与 {@link SettingRow#measureNow} 同理：高度必须在滚动区排版之前定下来。 */
+        void measureNow() {
             double width = Math.max(1, getParent().getWidth());
+            if (inline == null && supportsInline()) {
+                inline = newControl(entry);
+                addChild(inline);
+            }
+            // 控件尺寸每帧重算（下拉的宽度跟当前值走）。行高要用到它，所以先定尺寸。
+            if (inline != null) inline.setBounds(inline.preferredWidth(), inline.preferredHeight());
             // 没有说明时只有两行；有说明时三行。行高按 Tailwind：xs 16、sm 20。
             double lines = entry == null ? 1 : entry.description == null || entry.description.isBlank() ? 2 : 3;
-            double height = u(16) + lines * u(16);
+            double textHeight = u(16) + lines * u(16);
+            double height = inline == null ? textHeight : Math.max(textHeight, u(16) + inline.preferredHeight());
             if (width != getWidth() || height != getHeight()) {
                 setBounds(width, height);
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
+            }
+            // 位置放在行尺寸定下来之后：它读的是行自己的宽高，放前面读到的是上一帧的值（首次是 0），
+            // 控件会被摆到负坐标上去。
+            // 之所以在这里设而不是在 onRender 里：视口外的行不渲染，放 onRender 的话它们滚进视口的
+            // 那一帧控件会先出现在 (0,0) 再跳到位。
+            // setPosition 收的是「相对父容器」的坐标，不是屏幕坐标。
+            if (inline != null) {
+                inline.setPosition(getWidth() - u(12) - inline.getWidth(),
+                        (getHeight() - inline.getHeight()) * .5);
             }
         }
 
@@ -831,17 +934,48 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                         SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .08 * hovered, alpha));
             }
             double x = getX() + u(12);
-            double w = getWidth() - u(24);
+            // 文字只占行内控件左边的那部分，不和控件叠在一起。
+            double w = getWidth() - u(24) - inlineWidth();
             double y = getY() + u(8);
             SPlayerStyle.text(font(u(12), false), category.title, x, y + u(8), w,
                     SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .40, alpha));
             y += u(16);
-            SPlayerStyle.text(font(u(14), true), entry.getLabel(), x, y + u(10), w,
-                    SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
+            drawLabel(entry.getLabel(), x, y + u(10), w, alpha);
             if (entry.description != null && !entry.description.isBlank()) {
                 y += u(20);
                 SPlayerStyle.text(font(u(12), false), entry.description, x, y + u(8), w,
                         SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .50, alpha));
+            }
+            if (inline != null) {
+                // 位置已在 measureNow() 里设好；这里只同步透明度（行随弹层淡入淡出，控件要跟着）。
+                inline.setAlpha(alpha);
+            }
+        }
+
+        /**
+         * 结果行的标签：命中的那几个字用强调色，其余是常规文字色。
+         *
+         * <p>先按可用宽度截断整条标签，再按命中区间切成「普通 / 高亮」交替的段逐段画。区间是在
+         * <b>完整</b>标签上算的，所以要用截断后的长度去裁（{@link SettingsSearch.Hit#segments}），
+         * 否则被省略号替掉的那几个字仍会被算进高亮。</p>
+         */
+        private void drawLabel(String label, double x, double centerY, double maxWidth, float alpha) {
+            CFontRenderer font = font(u(14), true);
+            int plain = SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha);
+            if (hit == null || !hit.highlightsLabel()) {
+                SPlayerStyle.text(font, label, x, centerY, maxWidth, plain);
+                return;
+            }
+            String shown = SPlayerStyle.truncate(font, label, maxWidth);
+            int marked = SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha);
+            double cursor = x;
+            double budget = maxWidth;
+            for (int[] segment : hit.segments(shown.length())) {
+                String part = shown.substring(segment[0], segment[1]);
+                SPlayerStyle.text(font, part, cursor, centerY, budget, segment[2] == 1 ? marked : plain);
+                double width = font.getStringWidthD(part);
+                cursor += width;
+                budget -= width;
             }
         }
 
@@ -1203,6 +1337,14 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             return u(34);
         }
 
+        /**
+         * 控件自己想要的宽度。分类页里条目卡把整列控件宽度给它，不用问；
+         * 搜索结果行里空间紧，要按这个宽度给它留位。默认给下拉用的宽度。
+         */
+        double preferredWidth() {
+            return u(132);
+        }
+
         boolean usable() {
             return !closing && entry.isVisible() && !entry.isLocked();
         }
@@ -1275,6 +1417,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         @Override
         double preferredHeight() {
             return u(22);
+        }
+
+        @Override
+        double preferredWidth() {
+            return u(40);
         }
     }
 
@@ -1582,6 +1729,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 SkijaGfx.popMatrix();
             }
         }
+
+        @Override
+        double preferredWidth() {
+            // 够显示当前值：文字区 = 宽 − 36（右侧留给箭头）。夹在 96..180 之间，太长的值在框里截断。
+            double text = font(u(14), false).getStringWidthD(entry.getValueText());
+            return Math.max(u(96), Math.min(u(180), text + u(36)));
+        }
     }
 
     /** {@code SColor}：色块 + HEX 文本，点开本层内的取色器。 */
@@ -1655,6 +1809,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     SPlayerStyle.a(SPlayerStyle.primary(), .16 + .06 * hovered, alpha));
             SPlayerStyle.text(font, text, x + u(10), y + h * .5, w - u(20),
                     SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+        }
+
+        @Override
+        double preferredWidth() {
+            // 与 onRender 里的画法同一个公式：文字宽 + 左右各 10px 内边距。
+            String text = entry.getValueText().isEmpty() ? "执行" : entry.getValueText();
+            return font(u(14), false).getStringWidthD(text) + u(20);
         }
     }
 
@@ -1733,8 +1894,17 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 : control.getY() + control.getHeight() * .5 + u(17);
     }
 
+    /**
+     * 某个条目此刻在界面上的控件：分类页的条目卡，或搜索结果行右侧的行内控件。
+     *
+     * <p>下拉菜单靠它定位（锚在被点开的那个控件下面）。只查分类页的话，在搜索结果里
+     * 点开下拉会找不到控件，菜单就退到弹窗中线去了。</p>
+     */
     private Control findControl(HudSettingsModel.Entry entry) {
         for (SettingRow row : rows) if (row.entry == entry) return row.control;
+        for (AbstractWidget<?> widget : searchList.getChildren()) {
+            if (widget instanceof SearchResultRow row && row.entry == entry) return row.inline;
+        }
         return null;
     }
 
