@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.6.1-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.0-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -83,13 +83,14 @@
 
 ## 功能
 
-### 2.6.1 更新
+### 2.7.0 更新
 
-- **音源**：新增波点音乐，补齐 QQ 音乐推荐 / 私人 FM / 电台 / 歌单操作；网易云增加已购专辑与音乐云盘入口；Apple Music、YouTube Music、Spotify 的账号、推荐、歌单与播放链路继续完善，Spotify 支持歌单写回
-- **音频**：新增可选响度均衡，重构流式音频预填与切歌缓存，降低不同音源之间的音量跳变与切歌停顿
-- **场景声学**：重构射线声场、早期反射、晚期混响与三频带能量衰减，开放空间、房间、洞穴和遮挡环境的听感区分更稳定
-- **Automix 与运镜**：增加自然快混与音频线程收尾队列，优化下一首预备；追焦运镜更平滑，默认等待十秒并即时响应玩家输入
-- **体验与稳定性**：修复音乐胶囊恢复显示、旧版公告滚轮、1.21.1 世界歌词提交缓冲，以及多项账号、缓存和音频容器边界问题
+- **播放器界面**：主界面按 SPlayer 重做，搜索、歌单、歌手、收藏、播放历史、统计页全部更新，可在设置里切回 Classic
+- **设置中心**：直接内置于播放器，按 H 打开；全局设置重排为 12 个分类，设置搜索支持拼音，新增全屏 HUD 编辑器
+- **世界歌词**：新增商籁文字 PV 动效，七种装饰设计随节拍出现
+- **音源**：内置「野草」「野花」自定义音源自动就绪；酷狗补齐概念版权益；取流改为本平台线路优先
+- **音频**：解码统一走内置原生解码，不再依赖外部 FFmpeg；AUTOMIX 重构并降低推理负载
+- **修复**：打开播放器闪退、设置项点不动、QQ 与酷狗搜索无结果、歌手主页与专辑打不开、标题加载后突然变小等问题
 
 ### 10 个聚合音源，一个播放器
 
