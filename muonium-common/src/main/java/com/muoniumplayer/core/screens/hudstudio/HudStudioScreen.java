@@ -191,7 +191,7 @@ public class HudStudioScreen extends GuiScreen {
             StudioPainter painter = new StudioPainter(unit, mouseX, mouseY);
             painter.backdrop(layoutW, layoutH, BACKDROP_ALPHA * shown);
             // 舞台的边框与把手画在真实 HUD 之上；界面层最后画，压住一切。
-            painter.stage(drag, bounds, shown);
+            painter.stage(drag, bounds, layoutW, layoutH, shown);
             painter.worldLyricsCard(worldCard, drag.selected() == HudItem.WORLD_LYRICS, uHud(), shown);
             painter.chrome(frame, drag.selected(), clock.closing());
             if (panelLayout != null && frame.panelAlpha > .003) {

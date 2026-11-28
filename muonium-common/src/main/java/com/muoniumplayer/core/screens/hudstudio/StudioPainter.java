@@ -45,7 +45,7 @@ final class StudioPainter {
      * <p>真实 HUD 已经画在下面了（由各树的 HUD 回调放行）；这里只加编辑框。关着的组件也画一个淡框，
      * 让人知道它在这儿、可以从顶栏把眼睛打开。</p>
      */
-    void stage(StudioDrag drag, StudioDrag.Bounds bounds, double shown) {
+    void stage(StudioDrag drag, StudioDrag.Bounds bounds, double layoutWidth, double layoutHeight, double shown) {
         HudItem selected = drag.selected();
         // 参考线在边框下面。
         int guide = SPlayerStyle.a(SPlayerStyle.primary(), .55 * shown, 1f);
@@ -77,6 +77,14 @@ final class StudioPainter {
                 SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1)),
                         SPlayerStyle.a(0xFFFFFF, (on ? hovered ? .70 : .38 : .20) * shown, 1f));
             }
+        }
+
+        // 没有任何选中时在底部给一句操作提示：工作室没有文档，第一次进来的人不知道能拖、能滚。
+        // 一旦选中就收掉 —— 那时用户已经在操作了，提示只会碍眼。
+        if (selected == null) {
+            String hint = "拖动组件调整位置 · 滚轮调大小 · 点眼睛显示或隐藏";
+            SPlayerStyle.textCentered(FontManager.pf12, hint, 0, layoutHeight - u(18), layoutWidth,
+                    SPlayerStyle.a(SPlayerStyle.onSurface(), .55 * shown, 1f));
         }
 
         String bubble = drag.bubble();
