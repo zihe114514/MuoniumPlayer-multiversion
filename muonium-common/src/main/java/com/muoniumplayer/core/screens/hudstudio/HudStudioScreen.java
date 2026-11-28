@@ -229,6 +229,10 @@ public class HudStudioScreen extends GuiScreen {
             panel.scrollBy(wheel, unit);
             wheel = 0;
         }
+        // 指针压在顶栏上时滚轮也不该落到舞台：顶栏正下方的灵动岛会被它顺手改大小。
+        if (interactive && previous.overChrome(mouseX, mouseY) && wheel != 0) {
+            wheel = 0;
+        }
 
         // ── 按下与松开 ──
         if (lmbDown) {
