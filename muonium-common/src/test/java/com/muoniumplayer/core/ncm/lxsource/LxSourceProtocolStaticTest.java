@@ -350,24 +350,64 @@ public class LxSourceProtocolStaticTest {
     // ════════════════════════════ 接线：入口必须真的接上 ════════════════════════════
 
     @Test
-    @DisplayName("取流排在整条内置链路之前，且任何失败都返回 null 让调用方继续")
-    public void playUrlPutsCustomSourceFirstAndFallsThrough() throws IOException {
+    @DisplayName("取流：本平台线路的完整版优先，给不出完整版才轮到自定义源；任何失败都继续往下走")
+    public void playUrlPrefersTheOwnChainAndFallsBackToTheCustomSource() throws IOException {
         String java = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
                 "music", "dto", "Music.java").toString());
-        int body = java.indexOf("public Tuple<String, String> getPlayUrl()");
-        assertTrue(body > 0, "找不到 getPlayUrl()");
-        int custom = java.indexOf("Tuple<String, String> custom = resolveLxSource();", body);
-        assertTrue(custom > body, "getPlayUrl 里没有调用 resolveLxSource");
+        // 只看路由层方法体：resolveOwnPlayUrl 里也有一处「酷我/咪咕直接交给脚本」，不在断言范围内。
+        int route = java.indexOf("private Tuple<String, String> resolvePlayUrl() {");
+        int own = java.indexOf("private Tuple<String, String> resolveOwnPlayUrl() {");
+        assertTrue(route > 0 && own > route, "找不到 resolvePlayUrl / resolveOwnPlayUrl");
+        // 按花括号配对截取真正的方法体：resolveLxSource 等方法就定义在这两个方法之间，
+        // 用「到下一个方法之前」近似会把它们的定义也算进来。
+        String routeBody = methodBody(java, route);
+        String ownBody = methodBody(java, own);
+        assertTrue(!routeBody.isEmpty() && !ownBody.isEmpty(), "截取不到方法体");
+
         // 一起听房间下发的链接必须仍然优先：房间共用一条链接，本机重新解析会让进度条失去意义。
-        int party = java.indexOf("Tuple<String, String> shared = partyPlayUrl();", body);
-        assertTrue(party > body && party < custom, "房间下发链接必须排在自定义源之前");
-        assertTrue(java.indexOf("if (custom != null) return custom;", custom) > 0,
+        int party = routeBody.indexOf("Tuple<String, String> shared = partyPlayUrl();");
+        assertTrue(party > 0, "房间下发链接必须排在一切本机解析之前");
+
+        // 有会员的账号在官方线路上本来就能播：自定义源抢在前面会把官方流换成第三方流、
+        // 还盖一枚「解灰」徽标。所以本平台线路在前，且只有「没给出来 / 只给了试听」才问脚本。
+        int ownCall = routeBody.indexOf("Tuple<String, String> own = resolveOwnPlayUrl();");
+        int custom = routeBody.indexOf("Tuple<String, String> custom = resolveLxSource();");
+        int lxOnly = routeBody.indexOf("if (isLxOnlyChannel()) return resolveLxSource();");
+        assertTrue(lxOnly > party, "酷我 / 咪咕没有本平台线路，必须直接交给自定义源");
+        assertTrue(ownCall > lxOnly, "路由层没有先走本平台线路");
+        assertTrue(custom > ownCall, "自定义源必须排在本平台线路之后");
+        assertTrue(routeBody.indexOf("if (own != null && !ownTrialOnly) return own;") > ownCall
+                        && routeBody.indexOf("if (own != null && !ownTrialOnly) return own;") < custom,
+                "本平台线路给了完整版就必须直接用，不再问脚本");
+        assertTrue(routeBody.indexOf("if (custom != null) return custom;", custom) > 0,
                 "自定义源失败时必须继续往下走");
-        for (String builtIn : new String[]{"resolveYouTubePlayUrl()", "resolveBilibiliPlayUrl()",
-                "resolveQishuiPlayUrl()", "resolveGdPlayUrl()", "resolveKuGouPlayUrl()"}) {
-            // 只在 getPlayUrl 的方法体里找：这些方法自己在文件后面还有一处定义。
-            assertTrue(java.indexOf(builtIn, body) > custom, builtIn + " 必须排在自定义源之后");
+
+        // 官方只给试听不算成功：两条官方子链都要把试听记到 ownTrialOnly 上，否则无会员点 VIP 歌
+        // 会把 30 秒试听当成「官方能播」，脚本永远轮不到。
+        assertTrue(java.contains("this.ownTrialOnly = music.has(\"freeTrialInfo\")"),
+                "官方 eapi 线路没有读 freeTrialInfo");
+        assertTrue(java.contains("this.ownTrialOnly = isQqTrialResolve();"),
+                "内置音源层线路没有把试听标记带到 ownTrialOnly");
+        int reset = routeBody.indexOf("this.ownTrialOnly = false;");
+        assertTrue(reset > 0 && reset < party, "每次解析开头必须复位 ownTrialOnly");
+
+        // 本平台线路里不再夹带自定义源与灰色歌解灰：这两样由路由层按顺序补位。
+        assertFalse(ownBody.contains("resolveLxSource("), "本平台线路里不该再问自定义源");
+        assertFalse(ownBody.contains("resolveNeteaseUnblock("), "灰色歌解灰应由路由层调用，排在脚本之后");
+        assertTrue(routeBody.indexOf("return resolveNeteaseUnblock();", custom) > custom,
+                "灰色歌解灰必须排在自定义源之后（它要按曲名去第三方源重新匹配，最重）");
+    }
+
+    /** 从方法声明那一行起，按花括号配对截到方法体结束（含字符串里的括号也无妨：这里只数花括号）。 */
+    private static String methodBody(String java, int declaration) {
+        int open = java.indexOf('{', declaration);
+        int depth = 0;
+        for (int i = open; i < java.length(); i++) {
+            char c = java.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return java.substring(declaration, i + 1);
         }
+        return "";
     }
 
     @Test

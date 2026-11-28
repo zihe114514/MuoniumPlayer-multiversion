@@ -175,6 +175,16 @@ public class Music {
      */
     private transient volatile boolean qqTrialResolve;
     /**
+     * 本平台自己的线路这次只给了一段试听（没给出完整版）。
+     *
+     * <p>取流顺序是「本平台线路优先，给不出完整版才问自定义源」，而官方接口对无会员点 VIP 歌
+     * 常常不是返回空、而是返回 30 秒试听 —— 只看「有没有链接」会把试听当成成功，脚本就永远
+     * 轮不到。所以两条官方子链各记一笔：官方 eapi 线路读 {@code freeTrialInfo}，内置音源层
+     * 线路读它已经写好的 {@link #qqTrialResolve}（那个字段名带 QQ，实际对所有平台都写）。
+     * 与上面的试听标记同族：transient 运行态，每次解析在 {@link #resolvePlayUrl()} 开头复位。</p>
+     */
+    private transient volatile boolean ownTrialOnly;
+    /**
      * 本次 QQ 取流的上游 result 码（{@code SongUrl#getResultCode} 的镜像）。
      * 104003=无权限 / 104004=VKey 失败 / 104013=设备受限；-1=未取到。
      * 播放失败归因按它说人话，不再笼统「当前账号拿不到完整版」。
@@ -1181,20 +1191,39 @@ public class Music {
         // 的官方流错误归因到 X 上。替身侧若需要保住录取徽标，由 getPlayUrl 外层的
         // 恢复闸（落点平台自证）负责，不受这一次清空影响。
         this.unblockedSourceLabel = "";
+        // 上一次解析留下的「官方只给了试听」也不能带进这一次：它决定下面要不要问脚本。
+        this.ownTrialOnly = false;
 
         // 一起听房间正在放的这一首，用房间共用的那条链接，不再各自解析：本机重新解析会让
         // 非会员退到试听片段或第三方源，整房的进度条随即失去意义。
         Tuple<String, String> shared = partyPlayUrl();
         if (shared != null) return shared;
 
-        // 自定义源（LX Music 脚本）排在整条内置链路之前：用户导入并启用它就是为了用它取流。
-        // 它拿不出链接时返回 null，下面的内置链路照旧跑 —— 不会因为一份坏脚本而没歌可听。
+        // 酷我 / 咪咕渠道没有内置取流链路：自定义源就是它们唯一的活路，直接交给脚本。
+        // 绝不能继续往下掉 —— 那会把这些平台的 id 当网易云 id 喂给内置解析，放出别的歌。
+        if (isLxOnlyChannel()) return resolveLxSource();
+
+        // 先走本平台自己的线路（官方接口 / 内置音源层 / 各平台专属解析器）。有会员的账号在
+        // 官方线路上本来就能播 Hi-Res / 无损：自定义源抢在前面只会把官方流换成第三方流、
+        // 还盖一枚「解灰」徽标。所以它改成「本平台给不出完整版」时的补位：
+        //   ① 自己的线路给了完整版 → 就用它（不写徽标）
+        //   ② 没给出来，或只给了一段试听（无会员点 VIP 歌时官方就这么回）→ 问自定义源
+        //   ③ 自定义源也没给出来 → 试听那段仍然比没歌强，交回试听；否则走灰色歌解灰
+        Tuple<String, String> own = resolveOwnPlayUrl();
+        if (own != null && !ownTrialOnly) return own;
+
         Tuple<String, String> custom = resolveLxSource();
         if (custom != null) return custom;
 
-        // 酷我 / 咪咕渠道没有内置取流链路：上面那一跳（自定义源）就是它们唯一的活路。
-        // 绝不能继续往下掉 —— 那会把这些平台的 id 当网易云 id 喂给内置解析，放出别的歌。
-        if (isLxOnlyChannel()) return null;
+        if (own != null) return own;
+        return resolveNeteaseUnblock();
+    }
+
+    /**
+     * 本平台自己的取流线路：<b>不含</b>自定义源脚本与灰色歌解灰 —— 这两样由
+     * {@link #resolvePlayUrl()} 在它之后按「完整版优先」的顺序补位。
+     */
+    private Tuple<String, String> resolveOwnPlayUrl() {
 
         // Spotify 是元数据源：官方 Web API 没有任何音频出口（preview_url 已下线），返回 null
         // 让点播链路落进 CrossSourceSwitcher 按同名同歌手找替身。同样绝不能继续往下掉 ——
@@ -1249,8 +1278,7 @@ public class Music {
                     return resolveWithBuiltInNeteaseApi();
                 }
             }, "built-in NetEase API");
-            if (result != null) return result;
-            return resolveNeteaseUnblock();
+            return result;
         }
 
         Tuple<String, String> result = resolveWithTimeout(new Callable<Tuple<String, String>>() {
@@ -1260,9 +1288,7 @@ public class Music {
             }
         }, "built-in NetEase API");
         if (result != null) return result;
-        result = resolveMuSourceWithStandardFallback();
-        if (result != null) return result;
-        return resolveNeteaseUnblock();
+        return resolveMuSourceWithStandardFallback();
     }
 
     /**
@@ -1345,7 +1371,7 @@ public class Music {
     }
 
     /**
-     * 让已启用的自定义源先试一次。
+     * 让已启用的自定义源补位：只在 {@link #resolvePlayUrl()} 里、本平台线路给不出完整版之后调用。
      *
      * <p>走 {@link #resolveWithTimeout} 而不是直接调：脚本自己有 20 秒请求超时、首次还要等
      * 最多 8 秒初始化，而这条调用链上的那一头是游戏主线程。</p>
@@ -1380,9 +1406,9 @@ public class Music {
     /**
      * 换源流水线用它验证「自定义源能不能解出这一首」。
      *
-     * <p>播放时 {@link #getPlayUrl()} 把自定义源排在整条内置链路之前，验证如果只看官方链路，
-     * 「脚本明明能播」的候选会全部死在验证关 —— 尤其网易云/QQ/酷狗上非会员够不着的 VIP 曲。
-     * 语义与 getPlayUrl 里那一跳完全一致：脚本没启用、源不覆盖本平台或解不出链接都返回 null。</p>
+     * <p>只问脚本、不先走本平台线路 —— 与播放时 {@link #getPlayUrl()} 的「本平台线路优先」
+     * 不同，这是刻意的：{@code CrossSourceSwitcher.tryPlayable} 自己先问本家、本家给不了流才调这里，
+     * 两边各管一半才不会重复解析。脚本没启用、源不覆盖本平台或解不出链接都返回 null。</p>
      */
     public Tuple<String, String> resolveLxPlayUrl() {
         return resolveLxSource();
@@ -1803,8 +1829,15 @@ public class Music {
     }
 
     private Tuple<String, String> resolveWithMuSource(Quality requestedQuality) {
+        // 每次请求前复位：上一档音质可能是试听、这一档不是，不能把旧结论带过来。
+        this.ownTrialOnly = false;
         Tuple<String, String> resolved = normalizePlayUrl(NeteaseMusicService.getSongUrl(this, requestedQuality));
         if (resolved != null) {
+            // getSongUrl 对所有平台都把取流层的 SongUrl#isTrial 写进了 qqTrialResolve（字段名带 QQ，
+            // 但写回是无条件的）。这里说的是「最终交回去的这一条」是不是试听：音质降级时
+            // resolveMuSourceWithStandardFallback 会再调一次本方法，后一次的结论覆盖前一次 ——
+            // 无损档只给试听、标准档给了完整版时，交回去的是标准档那条完整版，算成功。
+            this.ownTrialOnly = isQqTrialResolve();
             this.playbackQuality = detectSourcePlaybackQuality(resolved.getB(), requestedQuality);
             considerHighestQuality(resolved.getB(), 0L);
         }
@@ -1838,6 +1871,10 @@ public class Music {
 
             String url = music.get("url").getAsString();
             if (url == null || url.trim().isEmpty()) return null;
+
+            // 带 freeTrialInfo 的就是一段试听：链接有效，但不是完整版。记下来交给
+            // resolvePlayUrl 判断要不要让自定义源补位（见 ownTrialOnly 的注释）。
+            this.ownTrialOnly = music.has("freeTrialInfo") && music.get("freeTrialInfo").isJsonObject();
 
             String type = "mp3";
             if (music.has("type") && !music.get("type").isJsonNull()) {
