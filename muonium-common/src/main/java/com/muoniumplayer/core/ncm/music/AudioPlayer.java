@@ -73,6 +73,18 @@ public class AudioPlayer {
     private volatile float playbackRate = 1.0f;
     /** 音高倍率。只有「整半音吸附」会动它；节奏锁定恒为 1。 */
     private volatile float pitchRatio = 1.0f;
+    /**
+     * 用户在「播放速度」里设定的速度与音调，<b>不属于任何一次交接</b>：AUTOMIX 的曲线复位时
+     * 回到这里，而不是回到 1.0。{@link #playbackRate} 存的是「用户值 × 交接曲线」落到引擎上的结果。
+     *
+     * <p>音调用半音数而不是倍率，这样相乘就是相加，不丢整数格。</p>
+     */
+    private volatile float userSpeed = 1.0f;
+    private volatile int userSemitones = 0;
+    private volatile boolean userPitchSync = true;
+    /** 交接曲线此刻叠加在用户值上的速度与音高倍率；没有交接时都是 1。 */
+    private volatile float automixRate = 1.0f;
+    private volatile float automixPitch = 1.0f;
 
     /**
      * 上一次 {@link #setPlaybackRate} 是否由 WSOLA 时间伸缩完成（而不是重采样）。
@@ -81,6 +93,14 @@ public class AudioPlayer {
      * 不依赖这个缓存 —— 曲目换了、伸缩层能力变了，缓存会过期。</p>
      */
     private volatile boolean pitchPreserved;
+
+    /**
+     * 同步开着、伸缩层也在，但这组「速度 × 音调」落在伸缩层够不着的角落，音高只能取可达范围内
+     * 离目标最近的一个。{@link #pitchPreserved} 为 {@code true} 时它恒为 {@code false}。
+     *
+     * <p>与「同步关掉的磁带式」不同：这里速度精确，只是音高有偏差。输出信息据此说明状态。</p>
+     */
+    private volatile boolean pitchApproximated;
 
     /**
      * 这一路 deck 构建时所用的解码缓存文件，留着它好让离线分析用自己的句柄再打开一次。
@@ -165,9 +185,14 @@ public class AudioPlayer {
         this.playRequested = false;
         this.bassGainDb = 0.0f;
         this.vocalDuckDepth = 0.0f;
+        // 交接曲线随上一首结束，回到「没有交接」。这里不重新合成：新素材能不能伸缩要等
+        // 真正套用户值的时候才知道，由随后的 applyUserSpeed() 落到引擎上。
+        this.automixRate = 1.0f;
+        this.automixPitch = 1.0f;
         this.playbackRate = 1.0f;
         this.pitchRatio = 1.0f;
         this.pitchPreserved = false;
+        this.pitchApproximated = false;
         // 交叉淡入的增益必须一起归位。fadeGain 属于某一次转场，不属于这个 deck：
         // 淡出侧会被压到 0，预卷（pre-roll）的 deck 也从 0 起步。如果那次转场被打断
         // （被抢先的切歌、队列版本变化、一起听房间中途换歌），只有 incoming == ownedPlayer
@@ -500,20 +525,72 @@ public class AudioPlayer {
         applySpeedAndPitchNow(tempo, pitch);
     }
 
+    /**
+     * 音频线程版：淡化驱动器每 10 ms 调一次，把交接曲线此刻的速度与音高叠到用户值上。
+     *
+     * <p>{@code tempo}/{@code pitch} 是<b>交接曲线</b>的量，不是这一路 deck 的最终速度——
+     * 最终值是它和用户在「播放速度」里的设定合成的，见 {@link #applyComposed}。</p>
+     */
     private void applySpeedAndPitchNow(float tempo, float pitch) {
         if (!isUsable()) return;
         float safeTempo = Float.isFinite(tempo) ? Math.max(.5f, Math.min(2f, tempo)) : 1f;
         float safePitch = Float.isFinite(pitch) ? Math.max(.5f, Math.min(2f, pitch)) : 1f;
-        this.playbackRate = safeTempo;
-        this.pitchRatio = safePitch;
-        if (this.player.canTimeStretch()) {
-            this.pitchPreserved = true;
-            this.player.setRateAndStretchNow(safePitch, safeTempo / safePitch);
-        } else {
-            this.pitchPreserved = false;
-            float combined = Math.max(AutomixSettings.MIN_PLAYBACK_RATE,
-                    Math.min(AutomixSettings.MAX_PLAYBACK_RATE, safeTempo * safePitch));
-            this.player.setRateNow(combined);
+        this.automixRate = safeTempo;
+        this.automixPitch = safePitch;
+        applyComposed(true);
+    }
+
+    /**
+     * 把「用户值 × 交接曲线」落到引擎的两个旋钮上。两条路径共用这一份合成，只在最后一步分叉：
+     * 音频线程上直写端口，其它线程走 JSyn 的命令队列。
+     *
+     * @param immediate {@code true} 表示正处在音频回调里，必须直写端口
+     */
+    private void applyComposed(boolean immediate) {
+        SoundFile deck = this.player;
+        boolean canStretch;
+        try {
+            canStretch = deck != null && deck.canTimeStretch();
+        } catch (RuntimeException ignored) {
+            canStretch = false;
+        }
+        // 两个入口的差别只在「伸缩够不着」的那一个角落：用户在调速度时让读头靠到最近的可达音高、
+        // 速度保持精确；用户值为默认（只有交接曲线在动）时照旧退回重采样并夹进 automix 预算——
+        // 一首没在变速的歌不能因为对不上拍就走调。所以按「用户值是不是默认」来选。
+        boolean userActive = !PlaybackSpeedMath.isIdentity(
+                this.userSpeed, this.userSemitones, this.userPitchSync);
+        PlaybackSpeedMath.Engine engine = userActive
+                ? PlaybackSpeedMath.compose(
+                        this.userSpeed, this.userSemitones, this.userPitchSync,
+                        this.automixRate, this.automixPitch, canStretch,
+                        AutomixSettings.MIN_PLAYBACK_RATE, AutomixSettings.MAX_PLAYBACK_RATE)
+                : PlaybackSpeedMath.composeForMix(
+                        this.automixRate, this.automixPitch, canStretch,
+                        AutomixSettings.MIN_PLAYBACK_RATE, AutomixSettings.MAX_PLAYBACK_RATE);
+        // 记下真正落到引擎上的速度：读头 × 伸缩。退回重采样时读头已被夹进预算，
+        // 那个夹过的值才是实际速度。
+        this.playbackRate = engine.readRate * engine.stretch;
+        this.pitchRatio = engine.pitchRatio;
+        this.pitchPreserved = engine.pitchPreserved;
+        this.pitchApproximated = engine.pitchApproximated;
+        if (!isUsable()) return;
+        try {
+            if (immediate) {
+                // 退回重采样时把伸缩因子一并归 1：伸缩层一旦接管就不会自己退回直通，
+                // 留着旧的因子会让实际速度变成「读头 × 残留伸缩」。
+                deck.setRateAndStretchNow(engine.readRate, engine.stretch);
+            } else if (engine.pitchPreserved) {
+                // 顺序无关紧要（两级串联），但读头必须先落到音高上，否则某一帧里会出现
+                // 「伸缩已经按解耦后的比值跑、读头还停在上一次的音高」这种半拍不一致。
+                deck.rate(engine.readRate);
+                deck.timeStretch(engine.stretch);
+            } else {
+                // 磁带式，或这首歌没有伸缩层。这里是界面线程，读头只能走命令队列：
+                // setRateNow 是音频回调专用的直写，音频线程正在读那个端口时从别的线程写它不安全。
+                deck.rate(engine.readRate);
+                deck.timeStretch(1.0f);
+            }
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -667,6 +744,20 @@ public class AudioPlayer {
         }
     }
 
+    /**
+     * 这一路播放素材自身的声道数；deck 还没建好或已经释放时为 {@code 0}。
+     *
+     * <p>输出信息里「声道」那一格读它：本项目 DSP 只走单/双声道，多声道素材在解码时已降混，
+     * 所以这里报的是<b>实际送进信号图的</b>声道数，不是容器里的。</p>
+     */
+    public int channels() {
+        try {
+            return isUsable() ? Math.max(1, this.player.channels()) : 0;
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
+    }
+
     public float getBassGainDb() {
         return this.bassGainDb;
     }
@@ -689,27 +780,22 @@ public class AudioPlayer {
     }
 
     /**
-     * 分别设置<b>速度</b>与<b>音高</b>倍率，两者互不牵连。
+     * 一次性地设置交接曲线的<b>速度</b>与<b>音高</b>倍率，走 JSyn 的命令队列。
      *
-     * <p>这是 TarsosDSP 的 {@code PitchShiftingExample} 那条链在本项目里的等价物：它把
-     * {@code WaveformSimilarityBasedOverlapAdd}（时间伸缩）和 {@code RateTransposer}（重采样）串起来，
-     * 靠两者的比值把「速度」和「音高」解耦。本项目里重采样那一环<b>本来就有</b> ——
-     * JSyn 读头的 {@code rate} 端口就是 {@code RateTransposer}，所以只要补上 WSOLA 就凑齐了。</p>
+     * <p>这两个量是<b>交接曲线</b>的，不是这一路 deck 的最终速度：最终值是它和用户在「播放速度」里的
+     * 设定合成的（{@link #applyComposed}）。用户值为默认时，落到引擎上的两个数与接入用户速度之前
+     * 逐位相同。</p>
      *
-     * <p>推导：WSOLA 用因子 {@code t} 时，吃掉 {@code t} 倍输入产出一份输出，音高不变；读头用
-     * {@code rate = r} 时，速度与音高同时 × {@code r}。串起来<b>速度 = t·r、音高 = r</b>。于是：</p>
-     * <ul>
-     *   <li>只改速度（节奏锁定）：{@code r = 1}、{@code t = tempo}；</li>
-     *   <li>只改音高（整半音吸附）：{@code r = pitch}、{@code t = tempo / pitch}，
-     *       {@code tempo = 1} 时 {@code t = 1/pitch} 正好把重采样带来的时长变化还原回去。</li>
-     * </ul>
+     * <p>合成公式：WSOLA 用因子 {@code t} 时吃掉 {@code t} 倍输入产出一份输出，音高不变；读头用
+     * {@code rate = r} 时速度与音高同时 × {@code r}。串起来<b>速度 = t·r、音高 = r</b>。于是只改速度
+     * 取 {@code r = 1、t = tempo}；只改音高取 {@code r = pitch、t = tempo / pitch}。
+     * 没有伸缩层的曲子只剩读头一个旋钮，速度与音高重新耦合，乘积被收回 automix 的一个半音预算内。</p>
      *
-     * <p>没有伸缩层的曲子（{@code wrap()} 判定包不了：单声道以外的多声道、短到装不满一个 WSOLA 序列）
-     * 只剩一个重采样端口，速度与音高重新耦合，只能把两者的乘积拧上去 —— 那正是接 WSOLA 之前的行为，
-     * 所以此时也把乘积收回 automix 的一个半音预算之内。</p>
+     * <p>音频回调里不要调这个方法，用 {@link #applyOutgoingAutomixFrame}：{@code rate()} 会往命令
+     * 队列里排一条到下一块才生效的命令。</p>
      *
-     * @param tempo 速度倍率，1 表示按素材原速
-     * @param pitch 音高倍率，1 表示不移调
+     * @param tempo 交接曲线的速度倍率，1 表示不推拉速度
+     * @param pitch 交接曲线的音高倍率，1 表示不移调
      */
     public void setSpeedAndPitch(float tempo, float pitch) {
         if (Float.isNaN(tempo) || Float.isInfinite(tempo)) return;
@@ -718,29 +804,46 @@ public class AudioPlayer {
         float safePitch = Math.max(.5f, Math.min(2.0f, pitch));
         // 淡化驱动器每 10 ms tick 一次，且在淡化大部分时间里把速率保持平坦；
         // 每 tick 都用同一个没变的值重设端口纯属浪费。
-        if (Math.abs(safeTempo - this.playbackRate) < .0005f
-                && Math.abs(safePitch - this.pitchRatio) < .0005f) {
+        if (Math.abs(safeTempo - this.automixRate) < .0005f
+                && Math.abs(safePitch - this.automixPitch) < .0005f) {
             return;
         }
-        this.playbackRate = safeTempo;
-        this.pitchRatio = safePitch;
-        if (!isUsable()) return;
-        try {
-            if (this.player.canTimeStretch()) {
-                this.pitchPreserved = true;
-                // 顺序无关紧要（两级串联），但读头必须先落到 pitch 上，否则某一帧里会出现
-                // 「伸缩已经按解耦后的比值跑、读头还停在上一次的 pitch」这种半拍不一致。
-                this.player.rate(safePitch);
-                this.player.timeStretch(safeTempo / safePitch);
-                return;
-            }
-            this.pitchPreserved = false;
-            float combined = safeTempo * safePitch;
-            if (combined < AutomixSettings.MIN_PLAYBACK_RATE) combined = AutomixSettings.MIN_PLAYBACK_RATE;
-            if (combined > AutomixSettings.MAX_PLAYBACK_RATE) combined = AutomixSettings.MAX_PLAYBACK_RATE;
-            this.player.rate(combined);
-        } catch (RuntimeException ignored) {
+        this.automixRate = safeTempo;
+        this.automixPitch = safePitch;
+        applyComposed(false);
+    }
+
+    /**
+     * 把用户在「播放速度」里设定的三个值套到这一路 deck 上。由 {@link CloudMusic} 在用户改设置、
+     * 以及每张新 deck 建出来时调用；走命令队列，不要在音频回调里调。
+     *
+     * @return 是否真的动了引擎
+     */
+    public boolean applyUserSpeed(float speed, int semitones, boolean pitchSync) {
+        float safeSpeed = PlaybackSpeedMath.clampSpeed(speed);
+        int safeSemis = PlaybackSpeedMath.sanitizeSemitones(semitones);
+        if (Math.abs(safeSpeed - this.userSpeed) < .0005f
+                && safeSemis == this.userSemitones && pitchSync == this.userPitchSync) {
+            return false;
         }
+        this.userSpeed = safeSpeed;
+        this.userSemitones = safeSemis;
+        this.userPitchSync = pitchSync;
+        applyComposed(false);
+        return true;
+    }
+
+    /** 这一路 deck 此刻套着的用户速度（不是与交接曲线合成后的值）。 */
+    public float getUserSpeed() {
+        return this.userSpeed;
+    }
+
+    public int getUserSemitones() {
+        return this.userSemitones;
+    }
+
+    public boolean isUserPitchSynced() {
+        return this.userPitchSync;
     }
 
     /** 当前的音高倍率，1 表示没移调。 */
@@ -753,6 +856,14 @@ public class AudioPlayer {
         return this.pitchPreserved;
     }
 
+    /**
+     * 同步开着，但这一组「速度 × 音调」伸缩层够不着，音高落在离目标最近的可达值上而不是精确值上。
+     * {@link #isPitchPreserved()} 为 {@code true} 时恒为 {@code false}。
+     */
+    public boolean isPitchApproximated() {
+        return this.pitchApproximated;
+    }
+
     /** 时间伸缩层当前是否在跑。诊断用：交接结束后应当仍为 true（接管后不退回直通）。 */
     public boolean isTimeStretching() {
         return isUsable() && this.player.isTimeStretching();
@@ -762,7 +873,12 @@ public class AudioPlayer {
         return this.playbackRate;
     }
 
-    /** 把这一路 deck 恢复成平直响应、完整人声与自然速度。 */
+    /**
+     * 把这一路 deck 恢复成平直响应、完整人声，并把交接曲线从速度上撤掉。
+     *
+     * <p>撤掉之后剩下的是<b>用户设定</b>的速度，而不是 1.0：用户开着 1.5× 时，一次交接结束后
+     * 该回到 1.5×，不该被这次交接悄悄改回原速。</p>
+     */
     public void resetAutomixProcessing() {
         this.manualTransitionProcessing = false;
         if (this.automixChain != null) this.automixChain.transitionToneBands(false);
@@ -773,10 +889,7 @@ public class AudioPlayer {
         // 素材只在交接那一段有用：先归位（setVocalDuckDepth 已经把它拉回 1，也就是恒等直通）,
         // 再把那几 MB 交出去。留在 deck 上会跟着这首歌一直活到下一首，而下一首的接缝要的是另一份。
         releaseVocalMaterial();
-        if (Math.abs(this.playbackRate - 1.0f) > .0005f
-                || Math.abs(this.pitchRatio - 1.0f) > .0005f) {
-            setSpeedAndPitch(1.0f, 1.0f);
-        }
+        setSpeedAndPitch(1.0f, 1.0f);
     }
 
     private void releaseAutomixChain() {
@@ -988,7 +1101,9 @@ public class AudioPlayer {
             return 0.0f;
 
         try {
-            float position = this.player.position() * 1000.0f;
+            // 变速后读头走的是伸缩层的输出时间轴，position() 报的不是歌里的位置；
+            // sourcePosition() 把它换算回源位置（没变速时两者相同）。
+            float position = this.player.sourcePosition() * 1000.0f;
             if (Float.isNaN(position) || Float.isInfinite(position))
                 return 0.0f;
 

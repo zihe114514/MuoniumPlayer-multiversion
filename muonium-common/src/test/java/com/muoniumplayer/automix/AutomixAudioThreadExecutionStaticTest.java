@@ -284,10 +284,27 @@ class AutomixAudioThreadExecutionStaticTest {
         assertTrue(frame.contains("chain.setTargetsNow("),
                 "四个 DSP 目标必须一次性发布");
         String speed = body(player, "private void applySpeedAndPitchNow(float tempo, float pitch)");
-        assertTrue(speed.contains("this.player.setRateAndStretchNow(safePitch, safeTempo / safePitch)"),
-                "有伸缩层时必须把速度与音高解耦");
-        assertTrue(speed.contains("this.player.setRateNow(combined)"),
-                "没有伸缩层时必须退回单个重采样倍率");
+        assertTrue(speed.contains("applyComposed(true)"),
+                "音频线程上必须以 immediate 提交合成，不能走命令队列");
+        String composed = body(player, "private void applyComposed(boolean immediate)");
+        // 直写只允许出现在音频线程那一支：setRateAndStretchNow(readRate, 1) 就是「没有伸缩层时的
+        // 单个重采样倍率」，所以这一条同时覆盖了有/无伸缩层两种情形。
+        int immediateBranch = composed.indexOf("if (immediate) {");
+        int queuedBranch = composed.indexOf("} else if (engine.pitchPreserved) {");
+        int tapeBranch = composed.indexOf("} else {");
+        assertTrue(immediateBranch >= 0 && queuedBranch > immediateBranch && tapeBranch > queuedBranch,
+                "applyComposed 的三分支结构变了，这条守卫要跟着改");
+        String audioThread = composed.substring(immediateBranch, queuedBranch);
+        assertTrue(audioThread.contains("deck.setRateAndStretchNow(engine.readRate, engine.stretch)"),
+                "音频线程上必须直写读头与伸缩端口");
+        assertTrue(!audioThread.contains("deck.rate("), "音频线程分支不能走命令队列：曲线会晚一块生效");
+        // 其余两支是从界面线程进来的（用户拖滑块），只能排队。以前这里钉的是磁带分支里的
+        // deck.setRateNow(...)——那是音频回调专用的直写，界面线程在音频线程读端口的同时写它并不安全，
+        // 而且与本用例「音频线程才直写」的名字自相矛盾。
+        String uiThread = composed.substring(queuedBranch);
+        assertTrue(!uiThread.contains("setRateNow("), "界面线程路径里出现了 setRateNow（音频线程专用直写）");
+        assertTrue(!uiThread.contains("setRateAndStretchNow("), "界面线程路径里出现了 setRateAndStretchNow（音频线程专用直写）");
+        assertTrue(uiThread.contains("deck.rate(engine.readRate)"), "界面线程的读头必须走命令队列的 rate()");
     }
 
     /** 任务注册所在的钩子。 */

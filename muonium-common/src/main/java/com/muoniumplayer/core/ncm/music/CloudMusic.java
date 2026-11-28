@@ -1011,6 +1011,92 @@ public class CloudMusic implements SharedConstants {
         return ExternalPlayback.volumeOr(getVolume());
     }
 
+    // ─────────────────────────── 播放速度 ───────────────────────────
+
+    /** 为什么现在不能改播放速度；界面在入口上置灰并说出 {@link #reason()}。 */
+    public enum SpeedUnavailable {
+        /**
+         * 房间按原速的服务端时钟对齐每台成员（{@code MpPlayback.time} 拿本机位置与之比较后纠偏）。
+         * 本机一旦变速，位置每秒偏掉 {@code speed - 1} 秒，接着被反复拉回，是一场拉锯。
+         */
+        IN_ROOM("一起听时由房间统一控制播放速度"),
+        /** 出声的是外部播放器（镜像态），本模组拿不到它的变速通道。 */
+        EXTERNAL("外部播放器的播放速度不归这里管"),
+        /** 直播流没有可伸缩的素材。 */
+        LIVE("直播不能变速");
+
+        private final String reason;
+
+        SpeedUnavailable(String reason) {
+            this.reason = reason;
+        }
+
+        public String reason() {
+            return reason;
+        }
+    }
+
+    /**
+     * 此刻能不能改播放速度；可以时返回 {@code null}。
+     *
+     * <p>判定的只是「真正在出声的是不是内置 deck」——只有它伸缩得了。没有歌在播<b>不算</b>不能改：
+     * 值会套到下一首上，对话框照常能开，与 SPlayer 一致。只读现成的状态查询，不联网。</p>
+     */
+    public static SpeedUnavailable speedUnavailableNow() {
+        if (isPlaybackSpeedLockedByRoom()) return SpeedUnavailable.IN_ROOM;
+        if (LiveStreamSession.isActive()) return SpeedUnavailable.LIVE;
+        if (ExternalPlayback.isMirroring() || SpotifyConnectMirror.isMirroring()) return SpeedUnavailable.EXTERNAL;
+        return null;
+    }
+
+    /** 是否在需要按原速对齐的房间里（两套一起听任一在用）。 */
+    private static boolean isPlaybackSpeedLockedByRoom() {
+        return com.muoniumplayer.party.MpPartyClient.inRoom()
+                || NeteaseListenTogetherService.isActive();
+    }
+
+    /**
+     * 把此刻该生效的播放速度套到正在出声的 deck 上：活动的那一路，以及交接期还在淡出的那一路。
+     *
+     * <p>房间里一律套默认值。用户在进房前设的 1.5× 不能带进房间——那会让本机与房间时钟拉锯；
+     * 退出房间后由 {@link PlaybackSpeed} 的监听器再把用户值套回去。</p>
+     *
+     * <p>与 {@link #setVolume(float, boolean)} 送给两路 deck 是同一个口径。新 deck 建出来之后调
+     * {@link #applyPlaybackSpeedTo(AudioPlayer)}，让它出声之前就带上用户值。</p>
+     */
+    public static void applyPlaybackSpeedToActiveDecks() {
+        AudioPlayer active = player;
+        applyPlaybackSpeedTo(active);
+        AudioPlayer fading = fadingOutPlayer;
+        if (fading != null && fading != active) applyPlaybackSpeedTo(fading);
+    }
+
+    /** 把此刻该生效的播放速度套到一路 deck 上；{@code null} 时什么都不做。 */
+    static void applyPlaybackSpeedTo(AudioPlayer deck) {
+        if (deck == null) return;
+        if (isPlaybackSpeedLockedByRoom()) {
+            deck.applyUserSpeed(1.0f, 0, true);
+            return;
+        }
+        deck.applyUserSpeed(PlaybackSpeed.speed(), PlaybackSpeed.semitones(), PlaybackSpeed.isPitchSynced());
+    }
+
+    /** 上一次观察到的「是否在房间里」；翻转时要把 deck 上的速度重新套一遍。 */
+    private static volatile boolean playbackSpeedWasLockedByRoom;
+
+    /**
+     * 播放循环每 10 ms 调一次：只在进出房间的那一刻重新套一次速度。
+     *
+     * <p>进房时用户并没有改任何设置，{@link PlaybackSpeed} 的监听器不会响，但 deck 上还挂着进房前的
+     * 1.5×——必须有人把它摘下来。绝大多数 tick 只是一次布尔比较。</p>
+     */
+    static void observePlaybackSpeedLock() {
+        boolean locked = isPlaybackSpeedLockedByRoom();
+        if (locked == playbackSpeedWasLockedByRoom) return;
+        playbackSpeedWasLockedByRoom = locked;
+        applyPlaybackSpeedToActiveDecks();
+    }
+
     /**
  * 通过同一条路径为两个播放器界面和全局快捷键应用音量。
  * 数值会被量化到现有的百分之一配置精度。
@@ -1863,6 +1949,9 @@ public class CloudMusic implements SharedConstants {
     static AtomicBoolean playing = new AtomicBoolean(true);
 
     static {
+        // 用户改了播放速度：套到正在出声的两路 deck 上。房间里这一次也会被 applyPlaybackSpeedTo
+        // 改写成默认值，所以用户值只是先存着，出房后再由 observePlaybackSpeedLock 套回去。
+        PlaybackSpeed.addListener((speed, semitones, pitchSync) -> applyPlaybackSpeedToActiveDecks());
         // 游戏退出时的显式收尾：走与换歌同一条取消链路（invalidate session + cancelPlayback），
         // 让解码器/混音链在 JVM 存活期间就被打断并释放，而不是等守护线程被 JVM 直接遗弃。
         // 关闭钩子里不 join 不等待——守护化已保证 JVM 不会被 PlayThread 拖住，这里能停多少
@@ -2635,6 +2724,7 @@ public class CloudMusic implements SharedConstants {
                 NeteasePlaybackHistoryReporter.observe(activePlayer);
                 KuGouPlaybackReporter.observe(activePlayer);
                 ListeningStats.observe(activePlayer);
+                observePlaybackSpeedLock();
                 // 播放记忆心跳：store 内部按 15s 去抖，绝大多数 tick 是一次墙钟比较就返回。
                 CloudMusic.noteHeartbeatForResume();
 
@@ -3270,6 +3360,7 @@ public class CloudMusic implements SharedConstants {
             // 这样解码、声卡初始化和上一首的 close 都不在全局状态锁内发生。
             AudioPlayer next = new AudioPlayer(musicFile);
             next.setVolume(CloudMusic.getVolume());
+            applyPlaybackSpeedTo(next);
             next.setTrackName(trackDisplayName(song, musicFile));
             return next;
         }
@@ -3755,6 +3846,7 @@ public class CloudMusic implements SharedConstants {
                 deck = new AudioPlayer(file);
                 deck.setTrackName(trackDisplayName(song, file));
                 deck.setVolume(CloudMusic.getVolume());
+                applyPlaybackSpeedTo(deck);
                 deck.setFadeGain(0.0f);
                 // 第三方搜索结果不带时长；解码器现在知道真实时长了。
                 long decodedMillis = (long) deck.getTotalTimeMillis();
@@ -4173,6 +4265,7 @@ public class CloudMusic implements SharedConstants {
 
             try {
                 deck.setVolume(CloudMusic.getVolume());
+                applyPlaybackSpeedTo(deck);
                 deck.setFadeGain(0.0f);
                 deck.setBassGainDb(track.plan.incomingBassDb(0.0));
                 deck.startPrepared();
@@ -4650,6 +4743,7 @@ public class CloudMusic implements SharedConstants {
                             deck = new AudioPlayer(file);
                             deck.setTrackName(trackDisplayName(song, file));
                             deck.setVolume(CloudMusic.getVolume());
+                            applyPlaybackSpeedTo(deck);
                             deck.setFadeGain(0f);
                             long duration = (long) deck.getTotalTimeMillis();
                             song.applyDecodedDuration(duration);
@@ -5088,6 +5182,8 @@ public class CloudMusic implements SharedConstants {
                 }
                 if (selection == null || !selection.naturalAdvance) cancelNaturalSelection();
                 incoming.setVolume(CloudMusic.getVolume());
+                // 这张牌可能是用户改速度之前就备好的：交接前再套一次，让它带着当前的设定进场。
+                applyPlaybackSpeedTo(incoming);
                 if (manualTransition && (selection == null || !selection.naturalAdvance)
                         && AutomixSettings.isEnabled()) {
                     incoming.resetAutomixProcessing();

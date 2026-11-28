@@ -8,6 +8,8 @@ import com.muoniumplayer.automix.ui.AutomixCueMarker;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
+import com.muoniumplayer.core.ncm.music.PlaybackSpeed;
+import com.muoniumplayer.core.ncm.music.PlaybackSpeedMath;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.ListenTogetherService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
@@ -716,6 +718,9 @@ public class ControlsBar extends NCMPanel {
         TimeChip timeChip = new TimeChip();
         this.addChild(timeChip);
 
+        SpeedChip speedChip = new SpeedChip();
+        this.addChild(speedChip);
+
         QualityChip qualitySelector = new QualityChip();
         this.addChild(qualitySelector);
         qualitySelector.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -861,6 +866,17 @@ public class ControlsBar extends NCMPanel {
             boolean timeFits = timeLeft > this.transportRight + SPlayerStyle.px(16);
             timeChip.setHidden(!timeFits);
             timeChip.setBounds(timeLeft, centerY - chipHeight * .5, timeWidth, chipHeight);
+            // 速度非 1 时，在时间下方出现可点的小标签（参考 SPlayer 的 PlayerTimeInfo）。
+            // 只看速度本身，不看音调：只调了音调时 SPlayer 不显示这枚标签，这里照做——否则会出现一枚写着「1x」的标签。
+            boolean speedActive = timeFits && !PlaybackSpeedMath.isNaturalSpeed(PlaybackSpeed.speed());
+            speedChip.setHidden(!speedActive);
+            if (speedActive) {
+                CFontRenderer speedFont = SPlayerStyle.textXs(false);
+                String speedText = PlaybackSpeedMath.formatTag(PlaybackSpeed.speed());
+                double chipW = speedFont.getStringWidthD(speedText) + SPlayerStyle.px(8);
+                speedChip.setBounds(timeChip.getX() + (timeChip.getWidth() - chipW) * .5,
+                        timeChip.getY() + timeChip.getHeight() + SPlayerStyle.px(4), chipW, SPlayerStyle.px(16));
+            }
             this.toolbarLeft = timeFits ? timeLeft : right;
             boolean qualityFits = right > this.transportRight + SPlayerStyle.px(8);
             qualitySelector.setHidden(!qualityFits && !qualityMenuOpen);
@@ -995,6 +1011,32 @@ public class ControlsBar extends NCMPanel {
             SPlayerStyle.text(SPlayerStyle.textXs(false), this.text(), getX() + SPlayerStyle.px(6),
                     getY() + getHeight() * .5, 0,
                     SPlayerStyle.a(live ? SPlayerStyle.primary() : SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+        }
+    }
+
+    /** 参考 SPlayer 的 {@code STag tiny primary soft}：速度非 1 时在时间下方的可点小标签。 */
+    private final class SpeedChip extends AbstractWidget<SpeedChip> {
+        private float hover;
+
+        private SpeedChip() {
+            this.setShouldOverrideMouseCursor(true);
+            this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
+                if (mouseButton != 0) return false;
+                NCMScreen.getInstance().openPlaybackSpeed();
+                return true;
+            });
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            float alpha = this.getAlpha();
+            CFontRenderer font = SPlayerStyle.textXs(false);
+            String text = PlaybackSpeedMath.formatTag(PlaybackSpeed.speed());
+            SPlayerStyle.fill(getX(), getY(), getWidth(), SPlayerStyle.px(16), SPlayerStyle.px(6),
+                    SPlayerStyle.a(SPlayerStyle.primary(), .15 + .10 * this.hover, alpha));
+            SPlayerStyle.textCentered(font, text, getX(), getY() + SPlayerStyle.px(8), getWidth(),
+                    SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
         }
     }
 

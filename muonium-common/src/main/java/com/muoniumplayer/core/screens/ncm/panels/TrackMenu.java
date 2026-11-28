@@ -88,10 +88,11 @@ public final class TrackMenu {
             }
         }
         if (!playActions) {
-            // 播放栏专属：此刻这首歌与输出链路的事实。SPlayer 把它放在工具条的「更多」里，
-            // 这里按需求并进播放栏的这颗「…」。
+            // 播放栏专属：输出信息与播放速度。参考 SPlayer 的 Toolbar「更多」菜单顺序。
             items.add(DropdownMenu.Item.separated(SPlayerIcons.AUDIO_LINES, "输出信息",
                     () -> NCMScreen.getInstance().openOutputInfo()));
+            items.add(DropdownMenu.Item.separated(SPlayerIcons.GAUGE, "播放速度",
+                    () -> NCMScreen.getInstance().openPlaybackSpeed()));
         }
         items.add(DropdownMenu.Item.separated(SPlayerIcons.SEARCH, "同名搜索",
                 () -> NCMScreen.getInstance().searchSameName(music)));

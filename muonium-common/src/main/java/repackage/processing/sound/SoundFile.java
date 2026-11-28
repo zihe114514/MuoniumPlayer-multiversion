@@ -139,11 +139,32 @@ public class SoundFile extends AudioSample {
 				.preparePlaybackAt(unwrapped.index);
 	}
 
-	/** 时间伸缩层当前是否真的在跑（而不是直通）。 */
-	public boolean isTimeStretching() {
-		return this.sample instanceof WsolaStretchSample
-				&& ((WsolaStretchSample) this.sample).isEngaged();
-	}
+    /** 时间伸缩层当前是否真的在跑（而不是直通）。 */
+    public boolean isTimeStretching() {
+        return this.sample instanceof WsolaStretchSample
+                && ((WsolaStretchSample) this.sample).isEngaged();
+    }
+
+    /**
+     * 读头此刻在<b>源</b>里的位置，单位秒。
+     *
+     * <p>{@link #position()} 数的是读头走过的帧；变速之后读头走的是伸缩层的输出时间轴，那个数
+     * 不再等于歌里唱到哪儿了。进度条、歌词、房间同步要的是源位置，一律走这里。</p>
+     *
+     * <p>没有伸缩层、或伸缩层没接管时，源位置就是读头位置，与 {@link #position()} 相同。</p>
+     */
+    public float sourcePosition() {
+        if (!(this.sample instanceof WsolaStretchSample)) {
+            return this.position();
+        }
+        // 不在这里先问 isEngaged()：那要在本方法里多读一次 volatile，与 sourceFrameAt 里的那次
+        // 凑成两次判断，读头恰好就地接管或 resync() 时两者会给出相反的分支。接管与否只由
+        // sourceFrameAt 自己判——没接管时它同样返回直通位置。
+        WsolaStretchSample stretch = (WsolaStretchSample) this.sample;
+        int channels = Math.max(1, this.sample.getChannelsPerFrame());
+        double sourceFrame = stretch.sourceFrameAt(this.positionFrame() * channels);
+        return (float) (sourceFrame / this.sampleRate());
+    }
 
 	/**
 	 * 定位之后把伸缩层的输出时间轴重新对齐到源。

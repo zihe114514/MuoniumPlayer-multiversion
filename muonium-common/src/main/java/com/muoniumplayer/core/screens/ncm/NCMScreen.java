@@ -215,6 +215,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 对取消收藏等破坏性操作的二次确认层。 */
     public ConfirmationOverlay confirmationOverlay = null;
 
+    /** 参考 SPlayer 的「播放速度」对话框。 */
+    public PlaybackSpeedOverlay playbackSpeedOverlay = null;
+    /** 参考 SPlayer 的「输出信息」对话框。 */
+    public OutputInfoOverlay outputInfoOverlay = null;
+
     /**
      * 「还没装 Folia 分析模型」的一次性提示层。
      *
@@ -484,6 +489,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.downloadManagerOverlay != null) {
             this.downloadManagerOverlay.handleEscape();
             this.downloadManagerOverlay = null;
+        }
+        // 速度对话框可能在拖动途中（滑块只改本地值，松手才写）：宿主关闭算一种松手，
+        // 把拖到一半的值结算掉，而不是连同这一层一起丢掉。输出信息只读，直接摘除。
+        if (this.playbackSpeedOverlay != null) {
+            this.playbackSpeedOverlay.onHostClosed();
+            this.playbackSpeedOverlay = null;
+        }
+        if (this.outputInfoOverlay != null) {
+            this.outputInfoOverlay = null;
         }
         if (this.settingsSheet != null) {
             // 设置层可能在拖动途中（滑条/取色器只改了内存）：宿主关闭时把待落盘的值补上。
@@ -1316,6 +1330,30 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             StencilClipManager.endClip();
         }
 
+        // 播放速度 / 输出信息：参考 SPlayer 的 SDialog 样式，与确认框同层、同样独占输入。
+        if (this.playbackSpeedOverlay != null) {
+            StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
+            this.playbackSpeedOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
+            this.playbackSpeedOverlay.setAlpha(alpha);
+            this.playbackSpeedOverlay.renderWidget(mouseX, mouseY, 0);
+            if (this.playbackSpeedOverlay.shouldClose()) {
+                this.playbackSpeedOverlay = null;
+            }
+            StencilClipManager.endClip();
+        }
+        if (this.outputInfoOverlay != null) {
+            StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
+            this.outputInfoOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
+            this.outputInfoOverlay.setAlpha(alpha);
+            this.outputInfoOverlay.renderWidget(mouseX, mouseY, 0);
+            if (this.outputInfoOverlay.shouldClose()) {
+                this.outputInfoOverlay = null;
+            }
+            StencilClipManager.endClip();
+        }
+
         // 未安装分析模型的一次性提示：与二次确认同层，同样独占鼠标/滚轮输入。
         // 这组边框使用最终 basePanel 坐标。岛屿展开/收回期间内容被压进移动中的 surface，
         if (this.modelInstallNoticeOverlay != null) {
@@ -1773,12 +1811,26 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     /**
-     * 播放栏「… → 输出信息」：此刻这首歌与输出链路的事实（SPlayer 的 {@code quality.outputInfo}）。
-     * 复用确认框那层浮层，只是它这回是只读的：底部只有「关闭」。
+     * 播放栏「… → 输出信息」（参考 SPlayer 的 {@code quality.outputInfo}）。
+     * 只读浮层，底部只有「关闭」。
+     *
+     * <p>与播放速度互斥：两张都是盖住整个播放器的 {@code SDialog}，叠着开会有两层遮罩，
+     * 而点击只分发给排在前面的那一层。换开之前先结算旧的那张——它可能正拖到一半。</p>
      */
     public void openOutputInfo() {
-        this.confirmationOverlay = ConfirmationOverlay.info("输出信息", OutputInfo.lines());
-        this.confirmationOverlay.onInit();
+        if (this.playbackSpeedOverlay != null) {
+            this.playbackSpeedOverlay.onHostClosed();
+            this.playbackSpeedOverlay = null;
+        }
+        this.outputInfoOverlay = new OutputInfoOverlay();
+        this.outputInfoOverlay.onInit();
+    }
+
+    /** 播放栏「… → 播放速度」（参考 SPlayer 的 {@code speed.title}）。与输出信息互斥，理由同上。 */
+    public void openPlaybackSpeed() {
+        this.outputInfoOverlay = null;
+        this.playbackSpeedOverlay = new PlaybackSpeedOverlay();
+        this.playbackSpeedOverlay.onInit();
     }
 
     /**
@@ -2041,6 +2093,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && this.downloadManagerOverlay == null
                 && this.modelInstallNoticeOverlay == null
                 && this.confirmationOverlay == null
+                && this.playbackSpeedOverlay == null
+                && this.outputInfoOverlay == null
                 && this.themePaletteOverlay == null
                 && this.fontPickerOverlay == null
                 && this.settingsSheet == null
@@ -2132,6 +2186,16 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             if (keyCode == Keyboard.KEY_ESCAPE) {
                 this.confirmationOverlay.cancel();
             }
+            return;
+        }
+
+        if (this.playbackSpeedOverlay != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) this.playbackSpeedOverlay.requestClose();
+            return;
+        }
+
+        if (this.outputInfoOverlay != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) this.outputInfoOverlay.requestClose();
             return;
         }
 
@@ -2342,6 +2406,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 || this.downloadManagerOverlay != null
                 || this.modelInstallNoticeOverlay != null
                 || this.confirmationOverlay != null
+                || this.playbackSpeedOverlay != null
+                || this.outputInfoOverlay != null
                 || this.themePaletteOverlay != null
                 || this.fontPickerOverlay != null
                 || this.settingsSheet != null
@@ -2471,6 +2537,16 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
         if (this.confirmationOverlay != null) {
             this.confirmationOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            return;
+        }
+
+        if (this.playbackSpeedOverlay != null) {
+            this.playbackSpeedOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            return;
+        }
+
+        if (this.outputInfoOverlay != null) {
+            this.outputInfoOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
             return;
         }
 

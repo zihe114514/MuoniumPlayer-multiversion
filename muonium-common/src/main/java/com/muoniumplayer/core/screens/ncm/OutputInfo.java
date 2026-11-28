@@ -3,7 +3,10 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.AudioPlayer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.PlaybackSpeed;
+import com.muoniumplayer.core.ncm.music.PlaybackSpeedMath;
 import com.muoniumplayer.core.ncm.music.Quality;
+import com.muoniumplayer.core.ncm.music.TrackLoudnessNormalization;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.viper.ViperRuntime;
@@ -13,17 +16,87 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 播放栏「… → 输出信息」的正文（SPlayer 的 {@code quality.outputInfo}）。
- *
- * <p>只列本项目<b>确实掌握</b>的信息。码率、位深、声道数这几项当前播放链路没有可靠的公开来源，
- * 所以不列——放一行「—」充数比缺一项更误导：读的人会以为解析出了问题。</p>
+ * 参考 SPlayer 的 {@code quality.outputInfo} / {@code AudioInfoDialog.vue} 的「输出信息」正文。
+ * 只列本项目真实掌握的字段，拿不到的不出现。
  */
 public final class OutputInfo {
 
     private OutputInfo() {
     }
 
-    /** 此刻的输出信息，一行一条；没有歌在播时只有一条说明。 */
+    /** 一张小卡片。 */
+    public record Card(String label, String value) {
+    }
+
+    /** 一个「名称 → 值」的字段行。 */
+    public record Field(String label, String value) {
+    }
+
+    /** 一个分组。 */
+    public record Section(String title, List<Field> fields) {
+    }
+
+    /** 核心卡片（采样率 / 声道），没有歌在播时为空。 */
+    public static List<Card> cards() {
+        List<Card> cards = new ArrayList<>();
+        Music music = CloudMusic.playbackPresentation().displayTrack;
+        if (music == null) return cards;
+        AudioPlayer player = CloudMusic.player;
+        if (player != null) {
+            int sampleRate = player.sampleRate();
+            if (sampleRate > 0) {
+                cards.add(new Card("采样率", String.format(Locale.ROOT, "%.1f kHz", sampleRate / 1000.0)));
+            }
+            int channels = player.channels();
+            if (channels > 0) {
+                String name = channels == 1 ? "单声道" : channels == 2 ? "立体声" : "多声道";
+                cards.add(new Card("声道", name + " · " + channels));
+            }
+        }
+        return cards;
+    }
+
+    /** 分组列表：输出信息 + 音频处理。没有歌在播时为空。 */
+    public static List<Section> sections() {
+        List<Section> sections = new ArrayList<>();
+        Music music = CloudMusic.playbackPresentation().displayTrack;
+        if (music == null) return sections;
+
+        List<Field> output = new ArrayList<>();
+        output.add(new Field("音质", Quality.displayNameOf(CloudMusic.quality)));
+        output.add(new Field("平台", music.getSource().getDisplayName()));
+        long total = CloudMusic.durationMsNow();
+        if (total > 0L) {
+            output.add(new Field("时长", clock(CloudMusic.positionMsNow()) + " / " + clock(total)));
+        }
+        output.add(new Field("音量", Math.round(CloudMusic.displayVolume() * 100.0f) + "%"));
+        sections.add(new Section("输出信息", output));
+
+        List<Field> dsp = new ArrayList<>();
+        dsp.add(new Field("AUTOMIX", onOff(AutomixSettings.isEnabled())));
+        dsp.add(new Field("蝰蛇音效", onOff(ViperRuntime.isEnabled())));
+        dsp.add(new Field("场景声学", onOff(AcousticsSettings.isEnabled())));
+        dsp.add(new Field("音量均衡", onOff(TrackLoudnessNormalization.isEnabled())));
+        dsp.add(new Field("变速变调", tempoText()));
+        sections.add(new Section("音频处理", dsp));
+        return sections;
+    }
+
+    /** 变速变调的状态：没在变时报「未启用」，否则报速度与音调。 */
+    private static String tempoText() {
+        if (PlaybackSpeed.isIdentity()) return "未启用";
+        StringBuilder text = new StringBuilder(PlaybackSpeedMath.formatSpeed(PlaybackSpeed.speed()));
+        int semis = PlaybackSpeed.semitones();
+        if (semis != 0) text.append(" · ").append(PlaybackSpeedMath.formatSemitones(semis));
+        if (!PlaybackSpeed.isPitchSynced()) text.append(" · 变调");
+        return text.toString();
+    }
+
+    private static String onOff(boolean on) {
+        return on ? "已启用" : "未启用";
+    }
+
+    /** 原来的纯文本口径，保留给 {@code ConfirmationOverlay.info} 那条路径。 */
     public static List<String> lines() {
         List<String> lines = new ArrayList<>();
         Music music = CloudMusic.playbackPresentation().displayTrack;
@@ -36,27 +109,19 @@ public final class OutputInfo {
         lines.add("歌手　" + blankIfEmpty(music.getArtistsName(), "未知歌手"));
         String album = music.getAlbum() == null ? "" : music.getAlbum().getName();
         if (album != null && !album.isEmpty()) lines.add("专辑　" + album);
-        lines.add("平台　" + music.getSource().getDisplayName());
-        lines.add("音质　" + Quality.displayNameOf(CloudMusic.quality));
-
-        AudioPlayer player = CloudMusic.player;
-        int sampleRate = player == null ? 0 : player.sampleRate();
-        if (sampleRate > 0) {
-            lines.add(String.format(Locale.ROOT, "采样率　%.1f kHz", sampleRate / 1000.0));
+        for (Field field : sections().get(0).fields()) {
+            lines.add(field.label() + "　" + field.value());
         }
-
-        long total = CloudMusic.durationMsNow();
-        if (total > 0L) {
-            lines.add("时长　" + clock(CloudMusic.positionMsNow()) + " / " + clock(total));
+        for (Card card : cards()) {
+            lines.add(card.label() + "　" + card.value());
         }
-        lines.add("音量　" + Math.round(CloudMusic.displayVolume() * 100.0f) + "%");
-
-        List<String> processing = new ArrayList<>();
-        if (AutomixSettings.isEnabled()) processing.add("AUTOMIX");
-        if (ViperRuntime.isEnabled()) processing.add("ViPER");
-        if (AcousticsSettings.isEnabled()) processing.add("场景声学");
-        lines.add("处理　" + (processing.isEmpty() ? "无" : String.join(" · ", processing)));
-
+        StringBuilder processing = new StringBuilder();
+        for (Field field : sections().get(1).fields()) {
+            if ("未启用".equals(field.value())) continue;
+            if (processing.length() > 0) processing.append(" · ");
+            processing.append(field.label());
+        }
+        lines.add("处理　" + (processing.length() == 0 ? "无" : processing.toString()));
         return lines;
     }
 
