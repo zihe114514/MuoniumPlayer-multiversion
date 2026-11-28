@@ -120,7 +120,7 @@ class StudioGeometryTest {
     @DisplayName("吸附是弱磁吸：贴近时朝目标走一部分但走不满，离开阈值后完全不干扰")
     void snapIsSoft() {
         // 距离 3：从 103 朝 100 走 35%，即 103 − 3×0.35 = 101.95，还差 1.95 没走到 —— 没有硬跳。
-        // 这个比例与既有 HudOverlayStage.SNAP_STRENGTH 同值（value + delta × 0.35），口径一致。
+        // 吸附强度是 0.35（value + delta × 0.35）：朝目标走一部分，但不贴死。
         double[] near = StudioGeometry.snap(103, new double[] {100}, 8, Double.NaN);
         assertEquals(100, near[1], 0);
         assertEquals(103 - 3 * .35, near[0], 1e-9);

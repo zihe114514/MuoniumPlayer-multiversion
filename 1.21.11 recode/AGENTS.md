@@ -33,7 +33,7 @@
 - GL 类路径、GPU 对象、FBO/纹理生命周期看本树 `SkijaHost` 与 mixin；既不能因还叫 1.21 就全用老 API，也不能推导为 26.x `renderpearl`。
 - 不把 26.3 SDL/scancode 窗口输入实现复制到此树。
 - Java 目标 21；Kotlin 本树 API 2.2；共享 Kotlin 继续按 1.8。
-- 本树可选 ModernUI 与默认外仓 MuoniumConfig 是不同 UI 路线，改 H 设置中心先确认路由与开发包同步。
+- ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、mVUS 构件与仓库、`fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 
 ## 验证
 

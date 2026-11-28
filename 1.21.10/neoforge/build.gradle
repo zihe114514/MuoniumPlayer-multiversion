@@ -46,11 +46,6 @@ neoForge {
 }
 
 // 与 fabric/ 子工程挂的是同一份共享源码，绝不复制。
-//
-// ModernUI 面板实现在 external/modernui/java —— 与同树 fabric 壳共用同一份源码（mVUS 3.12 API，
-// 与 1.21.11 那棵树同款；1.21.10 没有上游构件）。共享 src 一旦 import icyllis.modernui 就会把另外
-// 几棵树一起编挂，所以绝不能挪进 src/main/java；HudExternalUiStaticTest 有断言守这件事。
-def modernUiEnabled = !project.hasProperty('skipModernUi')
 
 sourceSets {
     main {
@@ -61,9 +56,6 @@ sourceSets {
                 rootProject.file('../mpparty-common/src/main/java'),   // 一起听共用源码
                 rootProject.file('../mpserver-core/src/main/java')      // 内嵌一起听房间引擎（服务端 core 镜像）
         ]
-        if (modernUiEnabled) {
-            java.srcDirs += rootProject.file('external/modernui/java') // ModernUI 版 HUD 设置面板
-        }
         resources.srcDirs = [
                 'src/main/resources',                                  // neoforge.mods.toml / pack.mcmeta
                 rootProject.file('../muonium-common/src/main/resources'), // 五树共享资源（字体、纹理、svg、lx、automix）
@@ -89,25 +81,6 @@ repositories {
     maven { url = 'https://thedarkcolour.github.io/KotlinForForge/' }
     flatDir { dirs rootProject.file('libs') }
 
-    // ==================== ModernUI 的编译期构件（社区分支 mVUS，NeoForge 那份）====================
-    // 上游只发到 26.1.2 / 1.21.8 那一代，1.21.9~11 只有 Tealeste 的 mVUS 分支有构建，且它不进 Maven，
-    // 只挂在 GitHub Releases 上。这里用 ivy 仓库把 release 的资源名直接映射出来：下载与缓存交给 Gradle
-    // （第一次之后离线可用）、仓库里不躺 24MB 第三方二进制。
-    // 这边不用像 fabric 那样走 Loom 的 modCompileOnly：ModDevGradle 的编译类路径本来就是 Mojang 官方名，
-    // 而 NeoForge 版构件就是按这套名字编出来的，所以 compileOnly 直接对得上。
-    // 拉不到就 -PskipModernUi=true，代价只是这一棵树没有面板。
-    if (modernUiEnabled) {
-        ivy {
-            name 'ModernUI mVUS (GitHub Releases)'
-            url 'https://github.com/Tealeste/ModernUI-MC-mVUS/releases/download/'
-            patternLayout {
-                // 3.12.0.5-build.4 -> .../download/3.12.0.5-build.4/ModernUI-MC-3.12.0.5-build.4+mc1.21.10-neoforge.jar
-                artifact '[revision]/[module]-[revision]+mc1.21.10-neoforge.[ext]'
-            }
-            metadataSources { artifact() }
-            content { includeGroup 'mvus.icyllis.modernui' }
-        }
-    }
 }
 
 // ==================== 第三方库：shadow 打进 jar ====================
@@ -222,13 +195,6 @@ dependencies {
     // 开发期 runClient 用：只进运行时类路径，不进成品 jar（成品全平台走伴生包自动下载）
     runtimeOnly 'io.github.humbleui:skija-windows-x64:0.143.17'
     // skija 的原生库不随主包内置：Windows 与其余六个平台一样走伴生包自动下载
-
-    // ==================== ModernUI（HUD 设置面板的可选外部渲染层）====================
-    // 只 compileOnly：成品 jar 里不含它一个字节（LGPL 要求库能被用户单独替换，
-    // 而本项目是全版权保留，两边不能混包）。装了才生效、没装零影响，探测走共享的 ModernUiHudBridge。
-    if (modernUiEnabled) {
-        compileOnly 'mvus.icyllis.modernui:ModernUI-MC:3.12.0.5-build.4'
-    }
 
     // Kotlin 运行时由前置统一提供，不再随本 mod 打包。
     implementation "thedarkcolour:kotlinforforge-neoforge:${project.kotlinforforge_version}"

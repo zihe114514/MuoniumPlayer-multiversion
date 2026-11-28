@@ -86,7 +86,7 @@
 ### 2.7.0 更新
 
 - **播放器界面**：主界面按 SPlayer 重做，搜索、歌单、歌手、收藏、播放历史、统计页全部更新，可在设置里切回 Classic
-- **设置中心**：直接内置于播放器，按 H 打开；全局设置重排为 12 个分类，设置搜索支持拼音，新增全屏 HUD 编辑器
+- **设置**：直接内置于播放器，从顶栏设置菜单打开全局设置；共 12 个分类，设置搜索支持拼音，新增全屏 HUD 编辑器
 - **世界歌词**：新增商籁文字 PV 动效，七种装饰设计随节拍出现
 - **音源**：内置「野草」「野花」自定义音源自动就绪；酷狗补齐概念版权益；取流改为本平台线路优先
 - **音频**：解码统一走内置原生解码，不再依赖外部 FFmpeg；AUTOMIX 重构并降低推理负载
@@ -537,7 +537,6 @@ MuoniumPlayer 是一个 **Minecraft 音乐播放器 Mod**，把完整的音乐�
 | [Closure Compiler](https://github.com/google/closure-compiler) 与 [Rhino](https://github.com/mozilla/rhino) | 脚本转译与执行 |
 | [ytmusicapi](https://github.com/sigma67/ytmusicapi) | YouTube Music 链路的协议实现参考 |
 | [AMLL TTML](https://github.com/amll-dev/amll-ttml-db) | 歌词格式支持 |
-| [ModernUI](https://github.com/BloCamLimb/ModernUI) 与 [OneConfig](https://github.com/Polyfrost/OneConfig) | HUD 设置的可选集成 |
 | Melodify（modernMP） | 同源联动项目 —— 与本客户端共用一套房间协议的另一个客户端 |
 | [MusicParty（mpsync）](https://github.com/zihe114514/mpsync) | 托管「服务器房间」的服务端组件 —— [接入指南](https://github.com/zihe114514/mpsync/blob/main/docs/%E6%8E%A5%E5%85%A5%E6%8C%87%E5%8D%97.md) |
 | [folia-major](https://github.com/chthollyphile/folia-major) | 视觉灵感来源（绘光歌词样式） |

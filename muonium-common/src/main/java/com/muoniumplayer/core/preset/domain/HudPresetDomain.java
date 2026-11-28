@@ -54,7 +54,6 @@ public final class HudPresetDomain implements PresetDomain {
             .facet(Facet.MOTION, "playerFadeSpeed", "playerUiSwitchSpeed")
             .facet(Facet.LAYOUT, "infoX", "infoY", "infoScale", "lyricX", "lyricY", "lyricScale", "lyricWidth", "lyricHeight", "dynamicIslandY", "lyricSearchUiScale")
             .facet(Facet.PERFORMANCE, "glassBackdropScale", "glassRealtimeCapture", "worldLyricsQualityTier", "worldLyricsGlowTier", "worldLyricsHudDraw", "fullscreenLyricFluidStatic")
-            .exclude("HUD 设置界面自己的状态，不是分享外观", "hudEditorUi", "hudEditorPanelX", "hudEditorPanelY", "hudEditorLastCategory", "hudEditorPanelScaleW", "hudEditorPanelScaleH")
             .exclude("辅助通知是本机偏好，不随分享外观预设覆盖", "islandAuxiliaryNotices")
             .exclude("材质迁移标记由原配置维护", "glassMaterialVersion")
             .exclude("设备级实验 opt-in 不能被外来预设打开", "glassMobileExperimental")

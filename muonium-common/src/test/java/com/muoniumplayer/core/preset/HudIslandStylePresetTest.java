@@ -88,7 +88,7 @@ class HudIslandStylePresetTest {
         } finally { HudConfig.applyJson(before); }
     }
 
-    @Test void 辅助通知设置默认关闭且OneConfig默认不跟随当前值() throws Exception {
+    @Test void 辅助通知设置默认关闭且默认值不跟随当前值() {
         HudSettingsModel.Entry notices = entry("辅助通知");
         assertEquals(HudSettingsModel.Kind.TOGGLE, notices.kind);
         assertFalse(notices.getToggleDefaultState());
@@ -97,12 +97,6 @@ class HudIslandStylePresetTest {
             HudConfig.islandAuxiliaryNotices = true;
             assertTrue(notices.isOn());
             assertFalse(notices.getToggleDefaultState(), "OneConfig 的 default metadata 必须使用配置默认值，而不是 live value");
-            String bridge = new String(java.nio.file.Files.readAllBytes(
-                    com.muoniumplayer.testsupport.ProjectPaths.sourceFile(java.nio.file.Paths.get(
-                            "com", "muoniumplayer", "core", "screens", "hud", "OneConfigHudBridge.java"))),
-                    java.nio.charset.StandardCharsets.UTF_8);
-            assertTrue(bridge.contains("addMetadataReflective(property, \"default\", entry.getToggleDefaultState());"));
-            assertFalse(bridge.contains("addMetadataReflective(property, \"default\", entry.isOn());"));
         } finally { HudConfig.islandAuxiliaryNotices = before; }
     }
 

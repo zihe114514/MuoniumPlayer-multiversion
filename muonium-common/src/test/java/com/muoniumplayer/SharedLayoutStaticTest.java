@@ -56,9 +56,6 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/GuiTextField.java",
             "com/muoniumplayer/compat/mc/ScaledResolution.java",
             "com/muoniumplayer/compat/mc/ScreenCapture.java",
-            // --- 按键显示名：KeyMapping 是 MC 类，且取名字的 API 各代不同名；
-            //     共享层只调 displayName()，七树各一份 ---
-            "com/muoniumplayer/compat/mc/KeyMappingProbe.java",
             // --- 设置模型的三处 MC 触点：窗口像素高 / 打开模板预设 / 打开公告。
             //     「取当前界面」「打开界面」从 26.2 起改了名（26.3、26.2 用 gui.screen()/gui.setScreen，
             //     26.1.2 及更早用 screen/setScreen）。共享的 HudSettingsModel 只调这里的三个名字，七树各一份 ---
@@ -77,16 +74,6 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/AmbientProbe.java",
             // --- 光影包适配：各树 RenderState/Shader API 差异大，探测器各树一份 ---
             "com/muoniumplayer/compat/mc/ShaderPackProbe.java",
-            // --- 内置 Skija 设置中心：仅留 MC/窗口适配，UI/model/会话主体在共享根 ---
-            // WindowAccess: GLFW/SDL、screen/gui.screen 与调试状态；输入/皮肤/声音触点逐树维护。
-            "com/muoniumplayer/configskija/host/WindowAccess.java",
-            "com/muoniumplayer/configskija/host/avatar/AvatarSkinAccess.java",
-            "com/muoniumplayer/configskija/host/avatar/AvatarTextureAccess.java",
-            "com/muoniumplayer/configskija/host/keys/NativeKeyAccess.java",
-            "com/muoniumplayer/configskija/host/sound/McSoundBackend.java",
-            // 标准路径为 mixin/configskija，与 com.muoniumplayer.mixin.configskija 包一致。
-            // onPress/onButton、onMove 描述符、句柄与按钮编号按精确版本/加载器核实。
-            "com/muoniumplayer/mixin/configskija/ConfigToastMouseMixin.java",
             "com/muoniumplayer/MuoniumPlayerClient.java",
             "com/muoniumplayer/render/skija/SkijaHost.java",
             "com/muoniumplayer/api/impl/GLStateManagerImpl.java",
@@ -108,10 +95,6 @@ class SharedLayoutStaticTest {
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
-            // --- MuoniumConfig 下载/更新提示块：原版 GUI 绘制，两代文字 API
-            //     （GuiGraphics.drawString 与 GuiGraphicsExtractor.text）拼不成一份共享源码，
-            //     七树各一份；本表只登记"存在即可"，不要求每棵树都有 ---
-            "com/muoniumplayer/core/screens/MuoniumConfigNotice.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
             "com/muoniumplayer/mixin/RenderTargetPresentMixin.java",
@@ -190,9 +173,6 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPictureCacheTest.java",
             "com/muoniumplayer/render/skija/SkijaTrailGpuTest.java",
             "com/muoniumplayer/core/lyrics3d/SonnetGpuProbeTest.java",
-            // 用户的 26.3 Windows raster 探针用 Unsafe 注入本树 Minecraft/Screen 夹具。
-            // 归属登记不代表已执行，也不证明 configskija.ui.ConfigView 或其他车道渲染通过。
-            "com/muoniumplayer/core/screens/hud/MConfigHudRenderProbeTest.java",
             // SPlayer 全局设置弹层的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
             // 只验证首帧行布局与版式，登记不代表游戏内交互已验收。
             "com/muoniumplayer/core/screens/ncm/SPlayerSettingsRenderProbeTest.java",
@@ -220,51 +200,6 @@ class SharedLayoutStaticTest {
 
     private static final List<String> LOADER_SYMBOLS = Arrays.asList(
             "net.fabricmc.", "net.neoforged.", "net.minecraftforge.", "cpw.mods.");
-
-    @Test
-    @DisplayName("内置 Skija 设置中心主体共享，Java 包名与目录一致")
-    void configSkijaSharedSourcesMatchTheirPackages() throws IOException {
-        Path root = ProjectPaths.sharedJava().resolve("com/muoniumplayer/configskija");
-        for (String entry : Arrays.asList("model/ConfigHost.java", "model/Notifications.java",
-                "model/UiPreferences.java", "ui/ConfigView.java",
-                "host/SkijaConfigScreen.java", "host/SkijaConfigService.java")) {
-            assertTrue(Files.isRegularFile(root.resolve(entry)),
-                    "设置中心共享主体缺少 " + entry + "，不得留在独立 MOD 或复制到版本树");
-        }
-        for (Path file : filesUnder(root)) {
-            if (!file.toString().endsWith(".java")) continue;
-            String expected = ProjectPaths.sharedJava().relativize(file.getParent())
-                    .toString().replace('\\', '.').replace('/', '.');
-            java.util.regex.Matcher declaration = java.util.regex.Pattern
-                    .compile("(?m)^\\s*package\\s+([\\w.]+)\\s*;")
-                    .matcher(Files.readString(file, StandardCharsets.UTF_8));
-            assertTrue(declaration.find(), "缺少 package 声明：" + file);
-            assertEquals(expected, declaration.group(1),
-                    "设置中心包名与路径错位（model 必须位于 /model）：" + file);
-        }
-    }
-
-    @Test
-    @DisplayName("内置设置中心的鼠标 Mixin 使用真实包名并在双侧注册")
-    void configSkijaMouseMixinIsWiredInBothLoaders() throws IOException {
-        Path source = ProjectPaths.versionJava().resolve(
-                "com/muoniumplayer/mixin/configskija/ConfigToastMouseMixin.java");
-        String code = Files.readString(source, StandardCharsets.UTF_8);
-        assertTrue(code.contains("package com.muoniumplayer.mixin.configskija;"),
-                "标准 mixin/configskija 目录的声明包必须与 muonium.mixins.json 的 package 对齐");
-        for (Path loader : Arrays.asList(ProjectPaths.fabric(), ProjectPaths.loaderDir())) {
-            Path config = loader.resolve("src/main/resources/muonium.mixins.json");
-            com.google.gson.JsonObject json = com.google.gson.JsonParser.parseString(
-                    Files.readString(config, StandardCharsets.UTF_8)).getAsJsonObject();
-            assertEquals("com.muoniumplayer.mixin", json.get("package").getAsString(),
-                    config + " 的 Mixin 包前缀不匹配");
-            long entries = java.util.stream.StreamSupport.stream(
-                    json.getAsJsonArray("client").spliterator(), false)
-                    .filter(value -> value.getAsString().equals("configskija.ConfigToastMouseMixin"))
-                    .count();
-            assertEquals(1L, entries, config + " 必须在 client 中登记且只登记一次设置中心鼠标 Mixin");
-        }
-    }
 
     @Test
     @DisplayName("共享根与本树根没有同名文件 —— 类重复不该等到编译才发现")

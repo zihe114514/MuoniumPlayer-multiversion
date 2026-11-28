@@ -10,7 +10,7 @@ import org.lwjgl.glfw.GLFW;
  *
  * <p>编辑逻辑不自己写：继承 1.20.1 的 {@link EditBox}，复用原版的光标移动、
  * 选区、Ctrl+A/C/V/X、maxLength 截断等行为，只在外面套一层 1.8.9 的方法名与字段名，
- * 这样 {@code GuiHudEditor} / {@code GuiHudEditorPro} 的调用点一行都不用改。
+ * 这样按 1.8.9 写法调用它的代码不必改。
  *
  * <p>{@code width} / {@code height} 在 1.20.1 的 ClickableWidget 里是 protected，
  * 而 1.8.9 的调用点是直接赋值（{@code hexColorInput.width = ...}）。这里用同名 public

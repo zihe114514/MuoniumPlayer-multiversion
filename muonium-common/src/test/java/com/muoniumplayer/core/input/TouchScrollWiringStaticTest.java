@@ -96,8 +96,7 @@ class TouchScrollWiringStaticTest {
             int start = client.indexOf("public void onScreenRendered(Screen screen)");
             assertTrue(start >= 0, port);
             String overlay = client.substring(start).replaceAll("\\s+", " ");
-            assertTrue(overlay.contains("boolean editorOrOtherUi = screen instanceof GuiHudEditorPro"
-                            + " || (screen != null && !(screen instanceof NCMScreen));"),
+            assertTrue(overlay.contains("boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);"),
                     port + ": 聊天仍归其他 UI，不能放宽整套 HUD/AUTOMIX 白名单");
             assertTrue(overlay.contains("if (editorOrOtherUi && !DownloadDynamicIsland.isDownloadActive()"
                             + " && !DownloadDynamicIsland.needsChatOverlay()"

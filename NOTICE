@@ -32,14 +32,6 @@ Rhino
   Mozilla Public License 2.0
   JavaScript 脚本引擎，用于执行自定义音源脚本。
 
-ModernUI
-  https://github.com/BloCamLimb/ModernUI
-  可选集成：HUD 设置页面渲染。
-
-OneConfig
-  https://github.com/Polyfrost/OneConfig
-  可选集成：HUD 设置界面。
-
 AMLL TTML DB
   https://github.com/amll-dev/amll-ttml-db
   逐字歌词数据来源之一。

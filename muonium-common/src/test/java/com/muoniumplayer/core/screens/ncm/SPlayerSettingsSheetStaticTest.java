@@ -43,7 +43,6 @@ class SPlayerSettingsSheetStaticTest {
         // 不走独立 Screen：弹层继承 NcmSheet，和其它二级浮层同一条生命周期。
         assertTrue(sheet.contains("public final class SPlayerSettingsSheet extends NcmSheet"));
         assertFalse(sheet.contains("displayScreen"), "设置层不能把自己挂成独立 Screen");
-        assertFalse(sheet.contains("SkijaConfigScreen"), "不复用独立的 Skija 设置中心 Screen");
     }
 
     @Test
@@ -112,6 +111,43 @@ class SPlayerSettingsSheetStaticTest {
             joined.append(line);
         }
         assertEquals(text.replace(" ", ""), joined.toString().replace(" ", ""), "换行不能丢字");
+    }
+
+    @Test
+    @DisplayName("滑块数值框能真的输入：焦点由滑块管，ESC 回滚，点到别处和关闭时提交")
+    void sliderValueFieldKeepsFocusWhileEditing() throws IOException {
+        String sheet = read("com", "muoniumplayer", "core", "screens", "ncm", "SPlayerSettingsSheet.java");
+        // 输入框自己的「点到框外就失焦」会误判：它是在被点中的那一帧才显示出来的，位置还没写进去，
+        // 那一帧量出来的悬停是假的，于是刚聚焦就失焦，数值框点进去什么都打不了。
+        assertTrue(sheet.contains("field.getTextField().setCanLoseFocus(false)"),
+                "数值框必须关掉 TextField 自己的失焦逻辑，焦点交给滑块控件管");
+        // 旧的失焦判定「编辑中 && 没焦点 就提交」必须删掉：它和上一条配合，正是点进去立刻退出的原因。
+        assertFalse(sheet.contains("editing && !field.isFocused()"),
+                "不能再靠「编辑中却失去焦点」来提交，那会让数值框刚点进去就退出编辑");
+        // 三条出口：ESC 回滚、点到别处提交、整层关闭时提交。
+        // handleEscape 里先认「正在输入数值」再谈关掉整层：否则输到一半按 ESC 会把设置整个关掉。
+        int escape = sheet.indexOf("public void handleEscape()");
+        int cancel = sheet.indexOf("editingSlider.cancelEdit();", escape);
+        int dispose = sheet.indexOf("dispose();", escape);
+        assertTrue(escape >= 0 && cancel > escape && dispose > cancel,
+                "handleEscape 里 ESC 应先回滚正在输入的数值，再考虑关闭整层");
+        int flush = sheet.indexOf("public void flush()");
+        assertTrue(sheet.indexOf("editingSlider.commitEdit();", flush) > flush, "关闭整层时应提交正在输入的数值");
+        int click = sheet.indexOf("public void onMouseClickReceived(");
+        assertTrue(sheet.indexOf("editingSlider.commitEdit();", click) > click, "点到别处时应提交正在输入的数值");
+        // 数值框里的字始终由同一个控件画：以前非编辑态另画一份，一进编辑数字会左右跳。
+        assertFalse(sheet.contains("field.setHidden(!editing)"), "数值框在非编辑态也要显示（显示带后缀的值）");
+    }
+
+    @Test
+    @DisplayName("搜索结果把标签和说明里的命中都点亮，说明命中靠后时从命中处开始显示")
+    void searchHighlightsLabelAndDescription() throws IOException {
+        String sheet = read("com", "muoniumplayer", "core", "screens", "ncm", "SPlayerSettingsSheet.java");
+        assertTrue(sheet.contains("SettingsSearch.Document.withPinyin("),
+                "搜索文档要用带拼音的构造：标签和说明都能按拼音搜到并点亮");
+        assertTrue(sheet.contains("hit.highlightsDescription()"), "说明里的命中要判断并点亮");
+        assertTrue(sheet.contains("hit.descriptionSegments("), "说明的高亮区间来自命中信息");
+        assertTrue(sheet.contains("hit.firstDescriptionHit()"), "命中在说明后半段时要从命中处开始显示");
     }
 
     private static String read(String... parts) throws IOException {

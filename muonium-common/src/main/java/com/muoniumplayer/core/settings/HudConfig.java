@@ -562,17 +562,6 @@ public final class HudConfig {
      */
     public static boolean animatedCoverEnabled = true;
 
-    /** HUD 设置界面默认使用内置 Skija；ModernUI 为可选适配。 */
-    public static final String HUD_EDITOR_UI_BUILTIN = "builtin";
-    /** 旧独立配置界面的持久化值，仅保留兼容；加载时归一到内置 Skija。 */
-    public static final String HUD_EDITOR_UI_MCONFIG = "mconfig";
-    /** 旧 OneConfig 持久化值，兼容规则与 mconfig 相同。 */
-    public static final String HUD_EDITOR_UI_ONECONFIG = "oneconfig";
-    /** ModernUI 及本车道面板均可用时使用，否则回退内置 Skija。 */
-    public static final String HUD_EDITOR_UI_MODERNUI = "modernui";
-
-    public static volatile String hudEditorUi = HUD_EDITOR_UI_BUILTIN;
-
     /**
      * 播放态由谁供给：内部播放器，还是系统里正在播的外部播放器（Windows SMTC）。
      *
@@ -602,30 +591,6 @@ public final class HudConfig {
      * {@code WindowAdaptiveScale.lyricSearchUnitsPerLayout()}。
      */
     public static float lyricSearchUiScale = 1.50f;
-
-    /**
-     * 现代 HUD 设置面板左上角的位置,归一化到「可摆放范围」的 0..1。
-     *
-     * <p>{@code -1} 是哨兵值,意思是「用户从没拖过」,此时面板仍走默认摆位(靠右、纵向居中)。
-     * 用哨兵而不是直接存 0..1 的默认值:面板尺寸会随窗口大小变,把默认位置存成具体比例的话,
-     * 换个分辨率再打开就会偏到奇怪的地方;而只要没拖过,默认摆位每次都按当前窗口重新算。</p>
-     */
-    public static float hudEditorPanelX = -1.0f;
-    /** 见 {@link #hudEditorPanelX}。 */
-    public static float hudEditorPanelY = -1.0f;
-    /** 上次停留在哪个设置分类（0 起）。重开面板时回到这一页，而不是每次都从第一页点起。 */
-    public static int hudEditorLastCategory = 0;
-    /**
-     * 现代 HUD 设置面板的用户尺寸，归一化到「当前窗口宽/高」的 0..1。
-     *
-     * <p>{@code -1} 是哨兵值，意思是「用户从没拽过右下角缩放角标」，此时面板尺寸仍走
-     * 按窗口推导的公式（占屏 46% 宽 / 72% 高，竖屏另有上限）。存比例而不是像素：
-     * 换分辨率、改 GUI Scale 后按当前窗口重新折算，面板占比不变，不会出现
-     * 「换个屏幕面板小得没法用/大得出屏」。</p>
-     */
-    public static float hudEditorPanelScaleW = -1.0f;
-    /** 见 {@link #hudEditorPanelScaleW}。 */
-    public static float hudEditorPanelScaleH = -1.0f;
 
     /**
      * 播放器界面打开/关闭时那层整屏淡入淡出的速度倍率。当前默认 3.0，1.0 = 历史速度，越大越快。
@@ -1128,9 +1093,6 @@ public final class HudConfig {
         playerFadeSpeed = clamp(getFloat(o, "playerFadeSpeed", playerFadeSpeed), 0.30f, 3.00f);
         playerUiSwitchSpeed = clamp(getFloat(o, "playerUiSwitchSpeed", playerUiSwitchSpeed), 0.30f, 3.00f);
         lyricSearchUiScale = clamp(getFloat(o, "lyricSearchUiScale", lyricSearchUiScale), 0.80f, 2.50f);
-        if (o.has("hudEditorUi") && o.get("hudEditorUi").isJsonPrimitive()) {
-            hudEditorUi = normalizeHudEditorUi(o.get("hudEditorUi").getAsString());
-        }
         if (o.has("playbackFeed") && o.get("playbackFeed").isJsonPrimitive()) {
             playbackFeed = normalizePlaybackFeed(o.get("playbackFeed").getAsString());
         }
@@ -1140,11 +1102,6 @@ public final class HudConfig {
         if (o.has("smtcTimelineWindowMs") && o.get("smtcTimelineWindowMs").isJsonPrimitive()) {
             smtcTimelineWindowMs = o.get("smtcTimelineWindowMs").getAsInt();
         }
-        hudEditorPanelX = clamp(getFloat(o, "hudEditorPanelX", hudEditorPanelX), -1.0f, 1.0f);
-        hudEditorPanelY = clamp(getFloat(o, "hudEditorPanelY", hudEditorPanelY), -1.0f, 1.0f);
-        hudEditorLastCategory = (int) clamp(getFloat(o, "hudEditorLastCategory", hudEditorLastCategory), 0.0f, 31.0f);
-        hudEditorPanelScaleW = clamp(getFloat(o, "hudEditorPanelScaleW", hudEditorPanelScaleW), -1.0f, 1.0f);
-        hudEditorPanelScaleH = clamp(getFloat(o, "hudEditorPanelScaleH", hudEditorPanelScaleH), -1.0f, 1.0f);
         dynamicIslandAmbientRotate = getBoolean(o, "dynamicIslandAmbientRotate", dynamicIslandAmbientRotate);
         // 1.3.0 及更早只有一个「常驻轮换间隔」。拆成两页各自的时长后，用旧键当两个新键的默认值,
         // 这样此前手动调过间隔的配置会平移到两边,而不是被悄悄重置回新默认值。
@@ -1363,15 +1320,9 @@ public final class HudConfig {
         o.addProperty("playerFadeSpeed", playerFadeSpeed);
         o.addProperty("playerUiSwitchSpeed", playerUiSwitchSpeed);
         o.addProperty("lyricSearchUiScale", lyricSearchUiScale);
-        o.addProperty("hudEditorUi", hudEditorUi);
         o.addProperty("playbackFeed", playbackFeed);
         o.addProperty("smtcTimelineDelayMs", smtcTimelineDelayMs);
         o.addProperty("smtcTimelineWindowMs", smtcTimelineWindowMs);
-        o.addProperty("hudEditorPanelX", hudEditorPanelX);
-        o.addProperty("hudEditorPanelY", hudEditorPanelY);
-        o.addProperty("hudEditorLastCategory", hudEditorLastCategory);
-        o.addProperty("hudEditorPanelScaleW", hudEditorPanelScaleW);
-        o.addProperty("hudEditorPanelScaleH", hudEditorPanelScaleH);
         o.addProperty("dynamicIslandAmbientStatusSeconds", dynamicIslandAmbientStatusSeconds);
         o.addProperty("dynamicIslandAmbientNowPlayingSeconds", dynamicIslandAmbientNowPlayingSeconds);
 
@@ -1462,12 +1413,6 @@ public final class HudConfig {
         } catch (Throwable ignored) {
             return def;
         }
-    }
-
-    /** 旧 builtin/mconfig/oneconfig 及未知值统一使用内置 Skija，保留 ModernUI 选择。 */
-    private static String normalizeHudEditorUi(String value) {
-        if (HUD_EDITOR_UI_MODERNUI.equalsIgnoreCase(value)) return HUD_EDITOR_UI_MODERNUI;
-        return HUD_EDITOR_UI_BUILTIN;
     }
 
     /**

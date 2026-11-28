@@ -24,8 +24,7 @@
     "CineFovMixin",
     "CineHudMixin",
     "SpinEntityMixin",
-    "SpinPacketMixin",
-    "configskija.ConfigToastMouseMixin"
+    "SpinPacketMixin"
   ],
   "injectors": {
     "defaultRequire": 1

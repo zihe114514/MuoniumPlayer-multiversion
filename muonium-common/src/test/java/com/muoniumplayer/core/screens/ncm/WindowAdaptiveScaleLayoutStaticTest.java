@@ -111,22 +111,6 @@ class WindowAdaptiveScaleLayoutStaticTest {
     }
 
     @Test
-    @DisplayName("HUD 编辑器强制布局轴，鼠标换算用 Forced 变体")
-    void hudEditorUsesForcedLayout() throws IOException {
-        String editor = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "GuiHudEditorPro.java")));
-        assertTrue(editor.contains("WindowAdaptiveScale.beginForced();"),
-                "编辑器必须无视「窗口自适应缩放」开关强制布局轴：真实 HUD 已无条件布局轴，"
-                        + "预览必须同轴，否则开关关闭时预览与实物差一个 correction 因子");
-        assertTrue(!editor.contains("WindowAdaptiveScale.toLayoutX(")
-                        && !editor.contains("WindowAdaptiveScale.toLayoutY("),
-                "编辑器鼠标换算必须用 toLayoutXForced/toLayoutYForced（带开关闸的版本在开关关闭时不换算，预览点不中）");
-        assertTrue(editor.contains("WindowAdaptiveScale.toLayoutXForced(mouseX)")
-                && editor.contains("WindowAdaptiveScale.toLayoutYForced(mouseY)"),
-                "drawScreen/mouseClicked/mouseReleased 的坐标换算点缺失");
-    }
-
-    @Test
     @DisplayName("widget 的 correction 闸门仍在（防编辑器预览双乘）")
     void widgetPreviewGateIntact() throws IOException {
         for (String widget : new String[]{"MusicLyricsWidget.java", "MusicInfoWidget.java"}) {

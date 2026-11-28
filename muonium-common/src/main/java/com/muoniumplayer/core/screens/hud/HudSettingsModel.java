@@ -37,10 +37,9 @@ import java.util.function.Supplier;
 /**
  * HUD 设置界面的内容声明：分类 → 分组 → 条目。
  *
- * <p>为什么要单独一层：内置 HUD 设置界面（{@link GuiHudEditorPro}）与外部镜像
- * （OneConfig 桥）展示的必须是同一批设置项。如果各界面各自把条目硬编码一遍，
- * 加一个开关就得改两处，漏改的那一边会静默地少一项。把「有哪些项、每项怎么读怎么写、
- * 数值怎么格式化」集中到这里，界面只负责画和命中测试。</p>
+ * <p>为什么要单独一层：全局设置弹层、设置搜索与预设域读的必须是同一批设置项。
+ * 如果各处各自把条目硬编码一遍，加一个开关就得改几处，漏改的那一边会静默地少一项。
+ * 把「有哪些项、每项怎么读怎么写、数值怎么格式化」集中到这里，界面只负责画和命中测试。</p>
  *
  * <p>条目的取值全部走 {@code Supplier} / {@code Runnable} 而不是快照：HUD 设置是实时预览的，
  * 声明必须每帧都反映最新状态。也因此这些声明是无状态的，可以安全地缓存成静态常量。</p>
@@ -1947,7 +1946,7 @@ public final class HudSettingsModel {
                                 slider(HudSetting.SPECTRUM_HEIGHT, "仅调整频谱高度，不改变播放器或通知的尺寸。")
                                         .lockedWhen(() -> !HudConfig.spectrumEnabled))
                 ),
-                new Category("外观设置", "播放器主题、真玻璃材质、布局与设置界面", 0xFFE59AC8, HudSettingsIcons.PALETTE,
+                new Category("外观设置", "播放器主题、真玻璃材质与布局", 0xFFE59AC8, HudSettingsIcons.PALETTE,
                         new Group("主题与颜色", HudSettingsIcons.PALETTE,
                                 themeChoice,
                                 themeGrid()),
@@ -2076,28 +2075,7 @@ public final class HudSettingsModel {
                                         .lockedWhen(() -> !HudConfig.glassSurfaceDesktopLyric),
                                 slider(HudSetting.GLASS_BLUR_EDITORS, "HUD 编辑器面板的模糊倍率。"
                                         + "编辑器里要看的是控件本身，往低了调会更清楚。只在这一面开着时生效。")
-                                        .lockedWhen(() -> !HudConfig.glassSurfaceEditors)),
-                        new Group("设置界面", HudSettingsIcons.MODERN_UI,
-                                choice("设置界面由谁渲染",
-                                        "内置 Skija 设置中心随 MuoniumPlayer 提供，无需安装额外配置模组。"
-                                        + "也可选择已安装且本车道支持的 ModernUI；不可用时回退内置 Skija。"
-                                        + "切换在下次打开设置时生效。",
-                                        new Supplier<String>() {
-                                            public String get() {
-                                                return uiLayerLabel();
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                cycleUiLayer();
-                                            }
-                                        }, new String[] {"内置 Skija", "ModernUI"},
-                                                HudSettingsModel::setUiLayerChoice,
-                                                new String[] {"随主模组提供的内置 Skija 设置中心（默认）。",
-                                                        "玩家自己装的 ModernUI，需本 Minecraft 版本有对应构件。"})
-                                        // ModernUI 不可用（没装，或装了但本构建没有对应面板）且当前就是内置 Skija 时置灰：
-                                        // 没有可换的另一方。已经选了 ModernUI 的不锁 —— 卸载后玩家得能切回内置。
-                                        .lockedWhen(() -> !ModernUiHudBridge.isAvailable()
-                                                && !ModernUiHudBridge.isSelected()))),
+                                        .lockedWhen(() -> !HudConfig.glassSurfaceEditors))),
                 new Category("娱乐", "整活特效：跟着节拍压扁、转圈、甩头与自动运镜", 0xFFB58CFF, HudSettingsIcons.SPEED,
                         new Group("通透模式", HudSettingsIcons.SPEED,
                                 toggle("通透模式", "整活特效：跟着正在放的音乐节拍，把视野里的生物和玩家（含自己）像果冻一样压扁再回弹。节拍是实时从播放信号上测的，任何歌都自动卡点；只在本机画面生效，不改变碰撞箱。",
@@ -2777,8 +2755,8 @@ public final class HudSettingsModel {
     /**
      * 播放态来源的当前取值。
      *
-     * <p>选了镜像时把取数状态一并写在值上，理由与 {@link #uiLayerLabel()} 一样：
-     * 「开了却没效果」是最难自查的坏状态，而原因有三种完全不同的处理办法 ——
+     * <p>选了镜像时把取数状态一并写在值上：「开了却没效果」是最难自查的坏状态，
+     * 而原因有三种完全不同的处理办法 ——
      * 系统里没有正在播放的媒体、播放器压根不注册系统媒体控制、缺编译器。</p>
      */
     public static String playbackFeedLabel() {
@@ -2822,33 +2800,6 @@ public final class HudSettingsModel {
             DownloadDynamicIsland.showExternalMedia("正在重新探测系统媒体助手", true);
         } catch (Throwable ignored) {
         }
-    }
-
-    /**
-     * 当前由哪一层渲染 HUD 设置界面。选中的外部层不可用时把原因跟着写在值上：
-     * 玩家看到「按了 H 界面没换」时，得能自己分清是「没装」还是「装了但这棵版本树没有对应构件」，
-     * 这两种情况的处理办法完全不同。
-     */
-    public static String uiLayerLabel() {
-        if (HudConfig.HUD_EDITOR_UI_MODERNUI.equals(HudConfig.hudEditorUi)) {
-            String status = ModernUiHudBridge.statusLabel();
-            return "可用".equals(status) ? "ModernUI" : "ModernUI（" + status + "·回退内置 Skija）";
-        }
-        return "内置 Skija";
-    }
-
-    /** 内置 Skija 与 ModernUI 循环；旧界面值按内置档处理。 */
-    private static void cycleUiLayer() {
-        HudConfig.hudEditorUi = HudConfig.HUD_EDITOR_UI_MODERNUI.equals(HudConfig.hudEditorUi)
-                ? HudConfig.HUD_EDITOR_UI_BUILTIN : HudConfig.HUD_EDITOR_UI_MODERNUI;
-        saveNow();
-    }
-
-    private static void setUiLayerChoice(String value) {
-        if (value == null) return;
-        HudConfig.hudEditorUi = "ModernUI".equalsIgnoreCase(value)
-                ? HudConfig.HUD_EDITOR_UI_MODERNUI : HudConfig.HUD_EDITOR_UI_BUILTIN;
-        saveNow();
     }
 
     private static String[] themeChoices() {

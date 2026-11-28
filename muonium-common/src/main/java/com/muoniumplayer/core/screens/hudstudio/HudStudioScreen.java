@@ -24,7 +24,7 @@ import com.muoniumplayer.render.skija.SkijaGfx;
  * HUD 的位置是<b>布局轴</b>像素，Screen 给的鼠标坐标和宽高是 GUI 逻辑坐标，两者隔着
  * {@link WindowAdaptiveScale#correctionX()}。每帧：{@code beginForced()} 切到布局轴 → 鼠标换到布局轴 →
  * 整段绘制乘 correction。三步缺一，选中框和真正能点中的地方就会差一个因子。口径同
- * {@code GuiHudEditorPro.drawScreen}。
+ * {@code onHudRenderUnguarded}。
  *
  * <h2>分工</h2>
  * 本类只管生命周期、坐标轴与输入分发。舞台的拖拽判定在 {@link StudioDrag}；界面层的矩形在
@@ -373,7 +373,7 @@ public class HudStudioScreen extends GuiScreen {
     }
 
     // ──────────────────────────── 输入事件：只刷新鼠标位置 ────────────────────────────
-    // 按下/松开/滚轮一律走每帧的 Mouse 轮询（与 GuiHudEditorPro 同口径），事件回调里不做判定：
+    // 按下/松开/滚轮一律走每帧的 Mouse 轮询，事件回调里不做判定：
     // 判定要读本帧的矩形，而事件到达时矩形还是上一帧的。
 
     @Override

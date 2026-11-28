@@ -4,7 +4,6 @@
   "package": "com.muoniumplayer.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "configskija.ConfigToastMouseMixin",
     "MusicManagerAccessor",
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",

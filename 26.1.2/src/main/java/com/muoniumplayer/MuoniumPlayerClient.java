@@ -12,11 +12,7 @@ import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.GuiUpdateNotice;
-import com.muoniumplayer.core.screens.hud.GuiHudEditorPro;
-import com.muoniumplayer.core.screens.hud.MConfigHudScreen;
-import com.muoniumplayer.core.screens.hud.ModernUiHudBridge;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
-import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.IslandSearchOverlay;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.update.AnnouncementChecker;
@@ -104,8 +100,6 @@ public final class MuoniumPlayerClient {
     // 由 createKeyMappings() 构造、由各加载器注册；tick 里只读。
     /** 打开网易云音乐主界面，默认右 Shift。可在「选项 → 控制」中修改。 */
     public static KeyMapping keyOpenMusic;
-    /** 打开 HUD 位置/缩放编辑器，默认 H。可在「选项 → 控制」中修改。 */
-    public static KeyMapping keyEditHud;
     /** 切换到上一曲，默认 Page Up。可在「选项 → 控制」中修改。 */
     public static KeyMapping keyPreviousTrack;
     /** 切换到下一曲，默认 Page Down。可在「选项 → 控制」中修改。 */
@@ -145,10 +139,6 @@ public final class MuoniumPlayerClient {
      */
     public static List<KeyMapping> createKeyMappings() {
         keyOpenMusic = key("key.muonium.open_music", Keyboard.KEY_RSHIFT);
-        // 「编辑 HUD」不再绑定按键：HUD 编辑的入口是播放器设置页里的「编辑」按钮。
-        // keyEditHud 字段刻意保留且不再赋值（恒为 null）：skijaconfig 的桥接层仍读它来决定
-        // 要不要显示那一行，按 KeyMappingProbe.displayName 的契约，null = 不提这个键。
-        // 该桥接随 skijaconfig 一并移除时，这个字段一起删。
         // Page Up / Page Down 避开原版移动与物品栏按键，
         // 同时仍可在「选项 → 控制」中完全重绑定。
         keyPreviousTrack = key("key.muonium.previous_track", Keyboard.KEY_PRIOR);
@@ -216,13 +206,12 @@ public final class MuoniumPlayerClient {
      * 客户端 Tick（对应 1.8.9 的 {@code TickEvent.ClientTickEvent} END 阶段）：
      *  - 驱动 OpenAPI EventHandler.onLoop()
      *  - 驱动所有模块（含模块自身的 eventHandler）的 onTick()
-     *  - 检测可配置按键绑定（打开音乐界面 / HUD 编辑器）
+     *  - 检测可配置按键绑定（打开音乐界面等播放器快捷键）
      */
     public void onClientTick(Minecraft mc) {
         if (this.api == null) {
             return;
         }
-        com.muoniumplayer.configskija.host.SkijaConfigService.tick();
 
         // ---- Gnetum 共存兼容：检测 + 自动关其「muonium」HUD 元素缓存 + 聊天栏告知 ----
         // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
@@ -285,12 +274,6 @@ public final class MuoniumPlayerClient {
         // 而首启的覆盖层与引导必须真的开出来才看得到效果。这条只补「按那一下」，
         // 走的还是同一个 OnboardingManager.openPlayerEntry()，不绕任何状态闸；文件用完即删。
         devOpenPlayerEntry(mc);
-
-        // ---- 【只给开发验证】一个文件等价于按一次 H（打开 HUD 设置界面）----
-        // 同 dev_open_player 的理由：自动化环境驱动不了 KeyMapping，而「按键 → 桥 →
-        // 内置 Skija 设置界面 → Skia 绘制」这条链路只有真的开出来才算验过。
-        devOpenHudEntry(mc);
-
         // ---- 系统播放器镜像（SMTC）----
         // 主线程每 tick 问一次：换歌检测、解析结果落地、命令回执播报都在里面。真正的耗时
         // 部分（起进程、联网搜曲库）都在这个调用返回之后由后台线程做，这里只是一次内存读
@@ -327,11 +310,6 @@ public final class MuoniumPlayerClient {
         // 时是一次布尔判断。采样只有十几次方块读 + 一次实体盒查询,与声学射线同量级。
         com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController.onClientTick(
                 com.muoniumplayer.compat.mc.AmbientProbe.captureOrNull(mc));
-
-        // ---- ModernUI 控制中心的页签注册 ----
-        // 每 tick 问一次、闸门在桥里（没装 / 本树没面板 / 已挂过 都是一次布尔比较）：
-        // ModernUI 的初始化时机不由我们掌握，注册晚了就赶不上第一次打开控制中心。
-        ModernUiHudBridge.registerActionCenterTab();
 
         // ---- 可配置按键检测（仅在未打开 GUI 时响应，避免与界面内输入冲突）----
         // 1.8.9 的 KeyMapping.isPressed() 是上升沿触发；现在同语义的方法叫 consumeClick()
@@ -528,16 +506,7 @@ public final class MuoniumPlayerClient {
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
-        } finally {
-            com.muoniumplayer.configskija.host.SkijaConfigService.afterHud();
         }
-    }
-
-    /** 当前屏幕是否是 HUD 设置编辑器（抑制真实 HUD 用）。各树取当前屏幕的 API 不同。 */
-    private static boolean currentScreenIsHudEditor() {
-        Minecraft mc = Minecraft.getInstance();
-        return mc != null && (mc.screen instanceof GuiHudEditorPro
-                || mc.screen instanceof com.muoniumplayer.configskija.host.SkijaConfigScreen);
     }
 
     /**
@@ -557,22 +526,19 @@ public final class MuoniumPlayerClient {
     }
 
     /**
-     * 当前屏幕是否是内置 HUD 设置编辑器。
+     * 当前屏幕是否是 HUD 工作室。
      */
     private static boolean isHudEditorScreen(Screen screen) {
-        // SPlayer 的 HUD 工作室（HudStudioScreen）要看到真实 HUD：不在这张名单上，进了编辑器反而是一片空白。
-        return screen instanceof GuiHudEditorPro || screen instanceof MConfigHudScreen
-                || screen instanceof com.muoniumplayer.core.screens.hudstudio.HudStudioScreen
-                || screen instanceof com.muoniumplayer.configskija.host.SkijaConfigScreen configScreen
-                && configScreen.editingHud();
+        // SPlayer 的 HUD 工作室（HudStudioScreen）要看到真实 HUD，进了工作室反而一片空白。
+        return screen instanceof com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
     }
 
     private void onHudRenderUnguarded() {
-        // HUD 设置编辑器自带两块 widget 的实时预览；真实 HUD 若照常渲染就与预览同屏各一份。
+        // HUD 工作室要看到真实 HUD：它自己不画这两块 widget，全靠这条真实渲染。
         // 背包/原版设置/聊天等任何其它界面同理：mod 的 HUD 附加层叠在上面挡操作又无意义。
         // 全屏播放器不走这条回调（自管）；下载进度灵动岛保留——它是主动触发的进度反馈。
         Screen open = currentScreen();
-        // 仅为内置 HUD 编辑器放行实时预览。
+        // 仅为 HUD 工作室放行真实渲染。
         if (open != null && !(open instanceof NCMScreen)
                 && !isHudEditorScreen(open)
                 && !DownloadDynamicIsland.isDownloadActive()
@@ -599,9 +565,7 @@ public final class MuoniumPlayerClient {
 
             // 驱动所有满足渲染条件的 Widget（歌曲信息卡片 / 歌词等）
             for (ExtensionWidget widget : this.api.getWidgets()) {
-                // HUD 设计器已绘制宿主预览，避免真实 Widget 重复叠加。
-                if (!(open instanceof com.muoniumplayer.configskija.host.SkijaConfigScreen configScreen
-                        && configScreen.editingHud()) && widget.renderPredicate()) {
+                if (widget.renderPredicate()) {
                     widget.render();
                 }
             }
@@ -619,39 +583,6 @@ public final class MuoniumPlayerClient {
             } catch (Throwable ignored) {
             }
         }
-    }
-
-    /**
-     * 【只给开发验证】存在 {@code config/muonium/dev_open_hud} 就等价于按了一次 H。
-     *
-     * <p>走的是与真实按键完全相同的 {@code openHudEditor(mc)}，不绕任何闸门：
-     * 显式 ModernUI 选择与内置 Skija 界面路由照常生效。
-     * 文件用完即删；删不掉也不会每 tick 重开一次界面。</p>
-     */
-    private void devOpenHudEntry(Minecraft mc) {
-        if (devHudTriggerUsed) {
-            return;
-        }
-        java.io.File trigger = com.muoniumplayer.core.settings.ConfigPaths.DEV_OPEN_HUD;
-        if (!trigger.isFile()) {
-            return;
-        }
-        // 与 devOpenPlayerEntry 同一道闸：界面真的挂在屏幕上、且不在别的 Screen 里，
-        // 否则当场换屏会被原版随后的 setScreen 顶掉，触发文件白吃。
-        net.minecraft.client.gui.screens.Screen current = mc.screen;
-        boolean atMainMenu = current instanceof net.minecraft.client.gui.screens.TitleScreen;
-        boolean inGameIdle = current == null && mc.level != null && mc.player != null;
-        if (!atMainMenu && !inGameIdle) {
-            return;
-        }
-        devHudTriggerUsed = true;
-        try {
-            java.nio.file.Files.delete(trigger.toPath());
-        } catch (java.io.IOException stuck) {
-            System.out.println("[MuoniumPlayer] dev_open_hud 删不掉，本次启动不再触发: " + stuck);
-        }
-        System.out.println("[MuoniumPlayer] dev_open_hud 触发：openHudEditor()");
-        openHudEditor(mc);
     }
 
     /**
@@ -718,22 +649,11 @@ public final class MuoniumPlayerClient {
     private boolean devTriggerUsed;
     private long devTriggerSeenAt;
     private long devTriggerDelayNanos;
-    /** dev_open_hud 的「本次启动已触发」闸，与 devTriggerUsed 分开：两者互不影响。 */
-    private boolean devHudTriggerUsed;
-
-    /** 默认打开内置 Skija 调参页；HUD 工作室由设置页单独进入。 */
-    private void openHudEditor(Minecraft mc) {
-        if (HudConfig.HUD_EDITOR_UI_MODERNUI.equals(HudConfig.hudEditorUi)
-                && ModernUiHudBridge.open()) {
-            return;
-        }
-        com.muoniumplayer.configskija.host.SkijaConfigScreen.openSettings();
-    }
 
     /**
      * Screen 顶层覆盖（对应 1.8.9 的 {@code GuiScreenEvent.DrawScreenEvent.Post}）：
      * 灵动岛不再由 NCMScreen 调用，因此玩家打开播放器、背包或其他界面时
-     * 都使用同一套全局坐标和尺寸。HUD 编辑器已经绘制专用实时预览，避免重复叠加。
+     * 都使用同一套全局坐标和尺寸。工作室里常驻岛由下方按既有规则处理。
      */
     public void onScreenRendered(Screen screen) {
         if (this.api == null) {
@@ -745,8 +665,6 @@ public final class MuoniumPlayerClient {
         } catch (Throwable t) {
             screenRenderDisabled = true;
             reportRenderFailure("GuiScreen 覆盖层", t);
-        } finally {
-            com.muoniumplayer.configskija.host.SkijaConfigService.afterScreen();
         }
     }
 
@@ -755,8 +673,7 @@ public final class MuoniumPlayerClient {
         RenderSystem.refreshResolution();
         Interpolations.calcFrameDelta();
 
-        boolean editorOrOtherUi = screen instanceof GuiHudEditorPro
-                || (screen != null && !(screen instanceof NCMScreen));
+        boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
         if (editorOrOtherUi && !DownloadDynamicIsland.isDownloadActive()
                 && !DownloadDynamicIsland.needsChatOverlay()
                 && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;

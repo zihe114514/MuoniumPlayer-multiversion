@@ -177,10 +177,6 @@ class PresetSeamRoundTripTest {
         assertTrue(settings.contains("() -> HudConfig.islandAuxiliaryNotices"));
         assertTrue(settings.contains(".withToggleDefault(false)"));
 
-        String bridge = java.nio.file.Files.readString(ProjectPaths.sharedJava().resolve(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "OneConfigHudBridge.java")));
-        assertTrue(bridge.contains("addMetadataReflective(property, \"default\", entry.getToggleDefaultState());"));
-        assertFalse(bridge.contains("addMetadataReflective(property, \"default\", entry.isOn());"));
     }
     @Test void 音乐胶囊最大长度经过临时JSON文件往返且不混用基础宽度和音乐卡缩放(@TempDir Path temp) throws Exception {
         try (SavedState ignored = new SavedState()) {

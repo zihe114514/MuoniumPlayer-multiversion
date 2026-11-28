@@ -122,7 +122,7 @@ class AnimationSpeedStaticTest {
                 }
             }
         }
-        assertTrue(found, "设置声明里没有这一项，新版设置界面（GuiHudEditorPro）就看不到它");
+        assertTrue(found, "设置声明里没有这一项，全局设置里就看不到它");
     }
 
     @Test
