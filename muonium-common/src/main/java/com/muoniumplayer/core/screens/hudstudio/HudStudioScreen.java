@@ -6,14 +6,13 @@ import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
-import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
 import com.muoniumplayer.core.settings.HudConfig;
-import com.muoniumplayer.core.settings.HudSetting;
+import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
 
 /**
- * HUD 工作室：全屏的 HUD / 3D 歌词编辑界面（SPlayer 风格）。
+ * HUD 工作室：全屏的 HUD / 3D 歌词编辑界面，观感与 SPlayer 的全局设置弹层同一套（{@link StudioSkin}）。
  *
  * <h2>为什么是独立 Screen 而不是播放器里的一层</h2>
  * 灵动岛、频谱和 3D 歌词都是按真实窗口布局自绘到全局画布的（{@code RenderSystem.getLayoutWidth/Height}），
@@ -28,18 +27,29 @@ import com.muoniumplayer.render.skija.SkijaGfx;
  * {@code GuiHudEditorPro.drawScreen}。
  *
  * <h2>分工</h2>
- * 本类只管生命周期、坐标轴与输入；拖拽判定在 {@link StudioDrag}，界面层的矩形在 {@link StudioChrome}，
- * 一笔一画在 {@link StudioPainter}。
+ * 本类只管生命周期、坐标轴与输入分发。舞台的拖拽判定在 {@link StudioDrag}；界面层的矩形在
+ * {@link StudioChrome}（顶栏 / 设置栏外框）与 {@link StudioPanel}（设置栏的行）；设置栏里的交互
+ * （滑条、下拉、取色器、输入框）在 {@link StudioEdit}；一笔一画在 {@link StudioPainter} /
+ * {@link StudioChromePainter} / {@link StudioRowPainter} / {@link StudioPopupPainter}。
  */
 public class HudStudioScreen extends GuiScreen {
 
     /** 背景暗化到多少。SPlayer 的遮罩是 40%；编辑器要看得清游戏画面里的 3D 歌词，取淡一档。 */
     private static final double BACKDROP_ALPHA = .32;
 
+    /**
+     * 缩放基准（布局轴）：这么大的窗口下工作室是 1:1。与 SPlayer 设置弹层的参考窗口同尺寸，
+     * 两屏的比例才是同一把尺子。
+     */
+    private static final double DESIGN_WIDTH = 1440, DESIGN_HEIGHT = 900;
+
     private final StudioClock clock = new StudioClock();
     private final StudioDrag drag = new StudioDrag();
-    private final StudioChrome chrome = new StudioChrome(StudioPainter.PANEL_WIDTH);
+    private final StudioChrome chrome = new StudioChrome(StudioSkin.PANEL_WIDTH, StudioChromePainter::designWidth);
     private final StudioPanel panel = new StudioPanel();
+    private final StudioEdit edit = new StudioEdit();
+    private final StudioTweens tweens = new StudioTweens();
+    private final StudioChromePainter chromePainter = new StudioChromePainter();
     private final Runnable onClosed;
 
     /** 本帧的布局轴宽高与鼠标位置：各处都读这一份，不各自换算。 */
@@ -50,11 +60,8 @@ public class HudStudioScreen extends GuiScreen {
     private StudioChrome.Frame frame;
     /** 设置栏这一帧的行；绘制与命中读同一份。 */
     private StudioPanel.Layout panelLayout;
-    /** 3D 歌词控制卡的矩形（本帧）与拖动起点。 */
-    private HudItem.Rect worldCard;
-    private boolean worldGrab;
-    private double worldGrabY, worldGrabDistance;
-    private boolean worldMoved;
+    /** 上一帧设置栏展示的那块组件；换块时关浮层、滚动回顶。 */
+    private HudItem lastFocus;
 
     /**
      * 这一按落在界面层的什么上：{@code "eye:<组件名>"}、{@code "slot:<组件名>"}、按钮 id，
@@ -88,12 +95,22 @@ public class HudStudioScreen extends GuiScreen {
     @Override
     public void onGuiClosed() {
         // 退场动画没播完就被别的东西换掉了界面（比如一起听的跳转）：改动照常落盘，不丢。
+        // 开着的输入框也先提交 —— 在数值框里敲了字还没按回车就退出，不该把这次的输入吞掉。
+        if (panelLayout != null) edit.closeOverlays(panelLayout);
         HudConfig.save();
     }
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) {
         if (clock.closing()) return;
+        // 按键先给开着的输入框 / 浮层：它们是模态，没处理完不该漏到舞台与退场上。
+        if (panelLayout != null && edit.hasOverlay()) {
+            StudioEdit.KeyResult result = edit.key(keyCode, typedChar, controlDown(), GuiScreen.getClipboardString());
+            if (result.consumed()) {
+                if (result.save()) HudConfig.save();
+                return;
+            }
+        }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             // 有选中先取消选中，没有选中才退出：与桌面「ESC 先退选择」一致，不容易误退。
             if (drag.selected() != null && !drag.isDragging()) {
@@ -102,6 +119,10 @@ public class HudStudioScreen extends GuiScreen {
             }
             requestClose();
         }
+    }
+
+    private static boolean controlDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
     }
 
     // ──────────────────────────── 坐标轴 ────────────────────────────
@@ -117,9 +138,21 @@ public class HudStudioScreen extends GuiScreen {
         WindowAdaptiveScale.beginForced();
         layoutW = RenderSystem.getLayoutWidth();
         layoutH = RenderSystem.getLayoutHeight();
-        // 与设置页同口径：按 1024×600 的设计尺寸等比缩放，窗口小了整套界面跟着缩。
-        unit = Math.max(.5, Math.min(layoutW / 1024.0, layoutH / 600.0));
+        unit = scale(layoutW, layoutH);
+        // 界面层的所有设计像素（StudioSkin）都按这一个系数换算：几何、画法、命中读同一份。
+        StudioSkin.unit(unit);
         drag.viewport(layoutW, layoutH);
+    }
+
+    /**
+     * 布局轴窗口 → 一个设计像素的大小。与 SPlayer 设置弹层同一把尺子：它在 1440 CSS 像素宽的
+     * 参考窗口里是 1:1，工作室在同样大的窗口下也取 1。两屏是前后关系，字和卡片必须一样大 ——
+     * 以前按 1024×600 算，同一个窗口里工作室比设置弹层大了将近一半。
+     *
+     * <p>等比缩放取宽高里缩得更多的那个（整套界面都放得下）；下限 .6 防止小窗口里字小到看不清。</p>
+     */
+    static double scale(double width, double height) {
+        return Math.max(.6, Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT));
     }
 
     private void endAxis() {
@@ -170,6 +203,7 @@ public class HudStudioScreen extends GuiScreen {
         if (!DownloadDynamicIsland.isDownloadActive()) DownloadDynamicIsland.renderEditorPreview();
 
         toLayout(guiMouseX, guiMouseY);
+        long now = System.nanoTime();
         SkijaGfx.pushAttrib();
         SkijaGfx.pushMatrix();
         beginAxis();
@@ -177,25 +211,36 @@ public class HudStudioScreen extends GuiScreen {
             // 先用上一帧的矩形判定「这一按在不在界面层里」——按下发生在两帧之间，只有旧矩形可用；
             // 界面层静止时（没在拖设置栏、没在进出）新旧一致，所以不会判错。
             step();
-            worldCard = HudItem.WORLD_LYRICS.controlCardBounds(layoutW, layoutH);
             frame = chrome.layout(layoutW, layoutH, unit, clock.raw());
-            if (frame.panelBody != null && frame.panelBody.height > 0) {
-                panelLayout = panel.layout(focusItem(), frame.panelBody.x,
-                        frame.panelBody.y + 6 * unit, frame.panelBody.width,
-                        Math.max(1, frame.panelBody.height - 12 * unit), unit);
-            } else {
-                panelLayout = null;
+            // 换了选中的组件：上一页的浮层与输入框不再有意义，滚动回到顶上。
+            HudItem focus = focusItem();
+            boolean switched = lastFocus != null && lastFocus != focus;
+            if (switched) {
+                if (panelLayout != null && edit.closeOverlays(panelLayout)) HudConfig.save();
+                panel.resetScroll();
             }
+            lastFocus = focus;
+            panelLayout = frame.panelBody != null && frame.panelBody.height > 0
+                    ? panel.layout(focus, frame.panelBody) : null;
             // 布局 × correction = GUI 逻辑。无条件压：只要 GUI 宽 ≠ 布局宽，这一层就不可省。
             SkijaGfx.scale(WindowAdaptiveScale.correctionX(), WindowAdaptiveScale.correctionY());
-            StudioPainter painter = new StudioPainter(unit, mouseX, mouseY);
+            StudioPainter painter = new StudioPainter(mouseX, mouseY);
             painter.backdrop(layoutW, layoutH, BACKDROP_ALPHA * shown);
             // 舞台的边框与把手画在真实 HUD 之上；界面层最后画，压住一切。
             painter.stage(drag, bounds, layoutW, layoutH, shown);
-            painter.worldLyricsCard(worldCard, drag.selected() == HudItem.WORLD_LYRICS, uHud(), shown);
-            painter.chrome(frame, drag.selected(), clock.closing());
+            chromePainter.paint(frame, drag.selected(), mouseX, mouseY, clock.closing(), now);
             if (panelLayout != null && frame.panelAlpha > .003) {
-                painter.settingsPanel(panelLayout, focusItem(), (float) frame.panelAlpha);
+                float alpha = (float) frame.panelAlpha;
+                // 行裁在正文区里：滚出去的行不能画到标题或底边上。硬边裁剪，滚动边界不留残影。
+                HudItem.Rect body = panelLayout.body;
+                SkijaClip.scissorBegin(body.x, body.y, body.width, body.height);
+                try {
+                    StudioRowPainter.paint(panelLayout, edit, tweens, mouseX, mouseY, alpha, now);
+                } finally {
+                    SkijaClip.scissorEnd();
+                }
+                // 浮层（下拉、取色器）画在正文之上、不随正文裁剪：取色器可以伸到标题区上方。
+                StudioPopupPainter.paint(edit, panelLayout, tweens, mouseX, mouseY, alpha, now);
             }
         } finally {
             endAxis();
@@ -220,17 +265,22 @@ public class HudStudioScreen extends GuiScreen {
             else chrome.endGrip();
         }
 
-        // 指针在设置栏正文里？在的话滚轮归行、左键归行，一样都不传给舞台。
-        boolean overPanelBody = interactive && panelLayout != null && frame.panelAlpha > .003
-                && previous.panelBody != null && previous.panelBody.contains(mouseX, mouseY);
+        // 指针在设置栏上？在的话滚轮归行、左键归行，一样都不传给舞台。
+        boolean panelShown = panelLayout != null && frame.panelAlpha > .003 && previous.panel != null;
+        boolean overPanel = interactive && panelShown && previous.panel.contains(mouseX, mouseY);
+        boolean overPanelBody = interactive && panelShown && previous.panelBody != null
+                && previous.panelBody.height > 0 && previous.panelBody.contains(mouseX, mouseY);
+        // 浮层（下拉 / 取色器 / 输入框）是模态：开着时整屏的点击都归它 —— 点浮层外要关掉它，
+        // 不能漏到底下的舞台去拖动组件。
+        boolean modal = interactive && panelShown && edit.hasOverlay();
 
         // ── 滚轮 ──
-        if (overPanelBody && wheel != 0 && !panel.isDraggingSlider()) {
-            panel.scrollBy(wheel, unit);
+        if (overPanelBody && wheel != 0 && !edit.dragging()) {
+            panel.scrollBy(wheel);
             wheel = 0;
         }
-        // 指针压在顶栏上时滚轮也不该落到舞台：顶栏正下方的灵动岛会被它顺手改大小。
-        if (interactive && previous.overChrome(mouseX, mouseY) && wheel != 0) {
+        // 指针压在顶栏或设置栏上时滚轮也不该落到舞台：顶栏正下方的灵动岛会被它顺手改大小。
+        if (interactive && (previous.overChrome(mouseX, mouseY) || overPanel) && wheel != 0) {
             wheel = 0;
         }
 
@@ -238,63 +288,36 @@ public class HudStudioScreen extends GuiScreen {
         if (lmbDown) {
             if (pressedTarget == null && interactive) {
                 String target = targetAt(previous, mouseX, mouseY);
+                // 标题条上的两样东西要先认：折叠箭头是按钮，标题条其余部分是拖动把手。
+                // 它们都落在「指针在设置栏上」的范围里，不先判就会被下面的正文分支整块吃掉。
+                boolean onTitleBar = "toggle".equals(target) || "grip".equals(target);
                 if ("grip".equals(target)) {
                     chrome.beginGrip(mouseX, mouseY);
-                } else if ("chrome".equals(target)) {
+                } else if (!onTitleBar && ("chrome".equals(target) || modal || overPanel)) {
                     // 设置栏正文：这一按归行；落在行的外面也吃掉这一按 —— 面板上的空白不该穿到底下的舞台。
-                    target = panelLayout != null && panel.press(panelLayout, mouseX, mouseY, unit)
-                            ? "row" : "panel";
+                    // 浮层开着时连设置栏外面也归它（点外面 = 关浮层）。
+                    target = "panel";
+                    if (panelLayout != null && edit.step(panelLayout, true, mouseX, mouseY)) HudConfig.save();
                 }
                 pressedTarget = target;
-            } else if ("row".equals(pressedTarget) && panelLayout != null) {
-                // 滑条按下即开始拖：指针走到哪，值就到哪。
-                panel.drag(panelLayout, mouseX, mouseY, unit);
+            } else if ("panel".equals(pressedTarget) && panelLayout != null && edit.engaged()) {
+                // 滑条 / 色板按住中：指针走到哪，值就到哪。
+                if (edit.step(panelLayout, true, mouseX, mouseY)) HudConfig.save();
             }
         } else if (pressedTarget != null) {
             String was = pressedTarget;
             pressedTarget = null;
-            if ("row".equals(was)) {
-                if (panelLayout != null && panel.release(panelLayout, mouseX, mouseY, unit)) HudConfig.save();
-            } else if (!"panel".equals(was) && was.equals(targetAt(previous, mouseX, mouseY))) {
-                // 其余目标：按下与松开落在同一处才触发（按住后拖走不算点击）。
+            if ("panel".equals(was)) {
+                if (panelLayout != null && edit.step(panelLayout, false, mouseX, mouseY)) HudConfig.save();
+            } else if (!"chrome".equals(was) && was.equals(targetAt(previous, mouseX, mouseY))) {
+                // 顶栏上的目标：按下与松开落在同一处才触发（按住后拖走不算点击）。
                 fire(previous, mouseX, mouseY);
             }
         }
 
-        // ── 3D 歌词控制卡：上下拖动改距离、滚轮改缩放 ──
-        // 世界歌词挂在世界空间里，屏幕上没有它的矩形，所以给它一张卡片当把手；两个参数都写回
-        // 与设置页同一个 HudSetting，值域与钳制也共用。
-        boolean overWorldCard = interactive && worldCard != null && worldCard.contains(mouseX, mouseY);
-        if (overWorldCard && wheel != 0 && !worldGrab) {
-            nudgeSetting(HudSetting.WORLD_LYRICS_SCALE, wheel > 0 ? +.1f : -.1f);
-            wheel = 0;
-        }
-        boolean stageAllowed = interactive && pressedTarget == null && !chrome.isGripping()
-                && !panel.isDraggingSlider() && !overPanelBody;
-        if (stageAllowed && lmbDown && !worldGrab && pressedTarget == null
-                && overWorldCard) {
-            worldGrab = true;
-            worldMoved = false;
-            worldGrabY = mouseY;
-            worldGrabDistance = HudSetting.WORLD_LYRICS_DISTANCE.getValue();
-            drag.select(HudItem.WORLD_LYRICS);
-            stageAllowed = false;
-        }
-        if (worldGrab) {
-            if (lmbDown) {
-                // 往上拖 = 拉近：距离随上移量减小。
-                double delta = (worldGrabY - mouseY) * .1;
-                if (Math.abs(worldGrabY - mouseY) > StudioDrag.SELECT_THRESHOLD) worldMoved = true;
-                setSetting(HudSetting.WORLD_LYRICS_DISTANCE,
-                        (float) (worldGrabDistance + delta));
-            } else {
-                worldGrab = false;
-                if (worldMoved) HudConfig.save();
-            }
-            stageAllowed = false;
-        }
-
         // ── 舞台：这一按不归界面层时才接操作 ──
+        boolean stageAllowed = interactive && pressedTarget == null && !chrome.isGripping()
+                && !edit.dragging() && !overPanel && !modal;
         if (drag.update(stageAllowed && lmbDown, stageAllowed ? wheel : 0, mouseX, mouseY, bounds)) {
             HudConfig.save();
         }
@@ -332,11 +355,6 @@ public class HudStudioScreen extends GuiScreen {
         }
     }
 
-    /** 一个设计像素的布局轴大小（画控制卡用）。 */
-    private double uHud() {
-        return unit;
-    }
-
     private void activate(String id) {
         if ("done".equals(id)) {
             requestClose();
@@ -345,16 +363,6 @@ public class HudStudioScreen extends GuiScreen {
             HudConfig.dynamicIslandY = 0f;
             HudConfig.save();
         }
-    }
-
-    /** 直接写某个滑条的当前值（钳制交给 HudSetting）。 */
-    private static void setSetting(HudSetting setting, float value) {
-        setting.setValue(value);
-    }
-
-    /** 在某个滑条当前值上加一档（滚轮用）。 */
-    private static void nudgeSetting(HudSetting setting, float step) {
-        setting.setValue(setting.getValue() + step);
     }
 
     /** 真正关闭：交给打开它的那一屏。 */

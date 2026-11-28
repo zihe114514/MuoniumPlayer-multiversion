@@ -3,6 +3,7 @@ package com.muoniumplayer.core.screens.hudstudio;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 
 /**
  * HUD 工作室里的一块可编辑组件：它在屏幕上的矩形、能做哪些操作、操作怎样写回 {@link HudConfig}。
@@ -15,20 +16,23 @@ import com.muoniumplayer.core.settings.HudSetting;
  */
 public enum HudItem {
     /** 歌曲信息卡：任意位置，整体缩放，宽高锁定比例。 */
-    INFO("歌曲信息"),
+    INFO("歌曲信息", SPlayerIcons.DISC),
     /** 桌面歌词：任意位置，宽高可分别调，另有整体缩放。 */
-    LYRICS("桌面歌词"),
+    LYRICS("桌面歌词", SPlayerIcons.CAPTIONS),
     /** 灵动岛：恒定居中，只能上下移动，可整体缩放。 */
-    ISLAND("灵动岛"),
+    ISLAND("灵动岛", SPlayerIcons.AUDIO_LINES),
     /** 频谱：贴底通栏，没有位置字段；滚轮调高度。 */
-    SPECTRUM("频谱"),
+    SPECTRUM("频谱", SPlayerIcons.AUDIO_WAVEFORM),
     /** 3D 世界歌词：不在屏幕平面上。 */
-    WORLD_LYRICS("3D 歌词");
+    WORLD_LYRICS("3D 歌词", SPlayerIcons.TYPE);
 
     public final String title;
+    /** 顶栏组件格里代表这一块的图标（{@link SPlayerIcons} 的名字）。 */
+    public final String icon;
 
-    HudItem(String title) {
+    HudItem(String title, String icon) {
         this.title = title;
+        this.icon = icon;
     }
 
     /** 屏幕上的一块矩形（布局轴像素）。 */
@@ -257,18 +261,6 @@ public enum HudItem {
      * 拖动逻辑不依赖这个数（见 {@code StudioDrag}：按增量直接写挂高）。
      */
     public static final double ISLAND_TOP_MARGIN = 6;
-
-    /**
-     * 3D 歌词在编辑器里的「控制卡」矩形：它不是 HUD 的屏幕位置，而是给世界歌词的两个参数
-     * （距离 / 缩放）留下的一块可拖可滚的把手。放在左侧偏中，不压住其它组件通常所在的位置。
-     */
-    public Rect controlCardBounds(double screenW, double screenH) {
-        // 只占屏幕左侧一小条：默认的桌面歌词宽 450、居中铺得很开，卡片再宽就会压到它上面。
-        double w = Math.min(150, Math.max(96, screenW * .18)), h = 86;
-        double x = Math.max(6, screenW * .035);
-        double y = Math.max(6, (screenH - h) * .42);
-        return new Rect(x, y, Math.min(w, Math.max(1, screenW - x - 6)), h);
-    }
 
     /**
      * 此刻在屏幕上的矩形。

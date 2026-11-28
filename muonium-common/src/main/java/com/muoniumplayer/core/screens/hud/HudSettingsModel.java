@@ -303,19 +303,25 @@ public final class HudSettingsModel {
             }
         }
 
-        /** COLOR 专用：当前颜色。取不到时给一个中性灰，避免界面出现 null。 */
+        /**
+         * COLOR 专用：当前颜色。取不到时给一个中性灰，避免界面出现 null。
+         *
+         * <p>只有当前行 / 普通行两种颜色存在歌词控件里；3D 歌词那几种直接读 {@code HudConfig}，
+         * 不依赖歌词控件在不在。所以「控件取不到」只挡前两种 —— 以前挡在分目标之前，
+         * 控件不在时 3D 歌词的颜色项永远显示成兜底灰，改了色色块也不动（写得进、读不出）。</p>
+         */
         public Color getColor() {
-            MusicLyricsWidget lyrics = lyrics();
-            if (lyrics == null) return new Color(0x9AA6B8);
             try {
-                if (colorTarget == ColorTarget.CURRENT) return lyrics.currentLyricColor.getValue();
-                if (colorTarget == ColorTarget.NORMAL) return lyrics.lyricColor.getValue();
                 if (colorTarget == ColorTarget.WORLD_LYRICS) return new Color(HudConfig.worldLyricsColorRgb);
                 if (colorTarget == ColorTarget.WORLD_LYRICS_GLOW) return new Color(HudConfig.worldLyricsGlowColorRgb);
                 if (colorTarget == ColorTarget.WORLD_LYRICS_PALETTE_0) return new Color(HudConfig.worldLyricsCoverPaletteRgb0);
                 if (colorTarget == ColorTarget.WORLD_LYRICS_PALETTE_1) return new Color(HudConfig.worldLyricsCoverPaletteRgb1);
                 if (colorTarget == ColorTarget.WORLD_LYRICS_PALETTE_2) return new Color(HudConfig.worldLyricsCoverPaletteRgb2);
                 if (colorTarget == ColorTarget.WORLD_LYRICS_PALETTE_3) return new Color(HudConfig.worldLyricsCoverPaletteRgb3);
+                MusicLyricsWidget lyrics = lyrics();
+                if (lyrics == null) return new Color(0x9AA6B8);
+                if (colorTarget == ColorTarget.CURRENT) return lyrics.currentLyricColor.getValue();
+                if (colorTarget == ColorTarget.NORMAL) return lyrics.lyricColor.getValue();
             } catch (RuntimeException ignored) {
             }
             return new Color(0x9AA6B8);

@@ -1,41 +1,96 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
+import com.muoniumplayer.core.screens.hud.HudSettingsModel.Entry;
+import com.muoniumplayer.core.screens.hud.HudSettingsModel.Kind;
+import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
+import com.muoniumplayer.core.screens.hudstudio.StudioEdit.KeyResult;
+import com.muoniumplayer.core.screens.hudstudio.StudioPanel.Layout;
+import com.muoniumplayer.core.screens.hudstudio.StudioPanel.Row;
 import com.muoniumplayer.core.settings.HudConfig;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.awt.Color;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 设置栏的内容：选中哪个组件就摆哪一页的设置项，且与设置页同源、同一条置灰口径。
+ * 设置栏的布局与交互：选中哪个组件就摆哪一页的设置项，与设置页同源、同一条置灰口径；
+ * 滑条 / 开关 / 下拉 / 取色器 / 数值框的改动都真的写到条目上。
+ *
+ * <p>不起字体：布局用的字宽换成「一个字符算一个字号」的估算，几何关系与真实字体下一致。</p>
  */
 class StudioPanelTest {
+
+    /** 比任何一页的内容都高：所有行都在视野里。 */
+    private static final Rect BODY = new Rect(0, 0, 372, 4000);
+
+    @BeforeEach
+    void estimateText() {
+        StudioSkin.unit(1);
+        StudioPanel.metrics((text, size, bold) -> text.length() * size);
+    }
+
+    @AfterEach
+    void restoreText() {
+        StudioPanel.metrics(null);
+    }
+
+    /** 这一页里第一个可操作的、指定类型的条目所在行。 */
+    private static Row firstRow(Layout layout, Kind kind) {
+        for (Row row : layout.rows) {
+            if (row.entry != null && row.entry.kind == kind && row.interactive) return row;
+        }
+        return null;
+    }
+
+    /** 这一页里第一个可操作的、至少有两档的下拉所在行。 */
+    private static Row choiceRow(Layout layout) {
+        for (Row row : layout.rows) {
+            if (row.entry != null && row.entry.kind == Kind.CHOICE && row.interactive
+                    && row.entry.getChoices().length >= 2) return row;
+        }
+        return null;
+    }
+
+    private static double mid(double at, double size) {
+        return at + size * .5;
+    }
+
+    // ──────────────────────────── 布局 ────────────────────────────
 
     @Test
     void everyComponentMapsToItsPageOfSettings() {
         StudioPanel panel = new StudioPanel();
         // 每块组件都要有内容可调 —— 空的设置栏会让人以为这里坏了。
         for (HudItem item : HudItem.values()) {
-            StudioPanel.Layout layout = panel.layout(item, 0, 0, 320, 600, 1.0);
+            Layout layout = panel.layout(item, BODY);
             assertTrue(layout.rows.size() >= 5, item + " 的设置项只有 " + layout.rows.size() + " 条，太少了");
             assertTrue(layout.contentHeight > 0, item + " 没有内容高");
         }
     }
 
     @Test
-    void colourAndThemeGridRowsStayInTheSettingsPage() {
+    void colourRowsAreOfferedButTheThemeGridStaysInTheSettingsPage() {
         StudioPanel panel = new StudioPanel();
-        StudioPanel.Layout layout = panel.layout(HudItem.LYRICS, 0, 0, 320, 2000, 1.0);
-        for (StudioPanel.Row row : layout.rows) {
-            assertFalse(row.entry.kind == HudSettingsModel.Kind.COLOR,
-                    "取色器要带 HSV 面板，留在设置页：" + row.entry.getLabel());
-            assertFalse(row.entry.kind == HudSettingsModel.Kind.THEME_GRID,
-                    "主题色卡网格留在设置页");
-            assertTrue(row.entry.isVisible(), "不可见的条目不该摆出来：" + row.entry.getLabel());
+        int colours = 0;
+        for (HudItem item : HudItem.values()) {
+            for (Row row : panel.layout(item, BODY).rows) {
+                if (row.entry == null) continue;   // 分节标题
+                // 取色器在工作室里有位置了：颜色项要摆出来，控件占满整列。
+                if (row.entry.kind == Kind.COLOR) {
+                    colours++;
+                    assertEquals(StudioSkin.CONTROL_WIDTH, row.control.width, 1e-9, "色块控件应当占满控件列");
+                }
+                assertFalse(row.entry.kind == HudSettingsModel.Kind.THEME_GRID,
+                        "主题色卡网格是跨整行的预设墙，留在设置页");
+                assertTrue(row.entry.isVisible(), "不可见的条目不该摆出来：" + row.entry.getLabel());
+            }
         }
+        assertTrue(colours >= 5, "工作室里应当看得到颜色项，实际 " + colours + " 条");
     }
 
     @Test
@@ -46,9 +101,10 @@ class StudioPanelTest {
         boolean island = HudConfig.dynamicIslandEnabled;
         try {
             HudConfig.dynamicIslandEnabled = false;
-            StudioPanel.Layout layout = panel.layout(HudItem.ISLAND, 0, 0, 320, 4000, 1.0);
+            Layout layout = panel.layout(HudItem.ISLAND, BODY);
             int locked = 0;
-            for (StudioPanel.Row row : layout.rows) {
+            for (Row row : layout.rows) {
+                if (row.entry == null) continue;   // 分节标题
                 if (!row.entry.isLocked()) {
                     assertTrue(row.interactive, "没被锁死的条目应当可编辑：" + row.entry.getLabel());
                     continue;
@@ -65,13 +121,20 @@ class StudioPanelTest {
     @Test
     void rowsNeverOverlapAndSitInsideThePanel() {
         StudioPanel panel = new StudioPanel();
-        StudioPanel.Layout layout = panel.layout(HudItem.INFO, 100, 50, 320, 2000, 1.0);
-        StudioPanel.Row previous = null;
-        for (StudioPanel.Row row : layout.rows) {
+        Layout layout = panel.layout(HudItem.INFO, new Rect(100, 50, 372, 4000));
+        Row previous = null;
+        for (Row row : layout.rows) {
             assertTrue(row.box.x >= 100, "行跑出了设置栏左沿");
-            assertTrue(row.box.right() <= 420 + .001, "行跑出了设置栏右沿");
+            assertTrue(row.box.right() <= 472 + .001, "行跑出了设置栏右沿");
+            if (row.entry == null) continue;   // 分节标题
             assertTrue(row.control.right() <= row.box.right() + .001, "控件跑出了行");
             assertTrue(row.control.x >= row.label.right(), "控件压到了标签");
+            if (row.track != null) {
+                // 滑条：轨道在左、数值框在右，互不相交且都在控件列里。
+                assertTrue(row.track.right() <= row.field.x, "数值框压到了轨道");
+                assertTrue(row.field.right() <= row.control.right() + .001, "数值框跑出了控件列");
+                assertEquals(StudioSkin.FIELD_W, row.field.width, 1e-9, "数值框宽 72");
+            }
             if (previous != null) {
                 assertTrue(row.box.y >= previous.box.bottom(), "上下两行重叠了");
             }
@@ -80,70 +143,209 @@ class StudioPanelTest {
     }
 
     @Test
-    void draggingASliderWritesThroughToTheModel() {
+    void wheelScrollsButNeverPastTheContent() {
         StudioPanel panel = new StudioPanel();
-        StudioPanel.Layout layout = panel.layout(HudItem.LYRICS, 0, 0, 320, 4000, 1.0);
-        StudioPanel.Row slider = null;
-        for (StudioPanel.Row row : layout.rows) {
-            if (row.entry.kind == HudSettingsModel.Kind.SLIDER && row.interactive) {
-                slider = row;
-                break;
-            }
-        }
+        Rect viewport = new Rect(0, 0, 372, 200);
+        Layout layout = panel.layout(HudItem.LYRICS, viewport);
+        assertTrue(layout.contentHeight > 200, "这一页应当比视口高，才谈得上滚动");
+        // 滚轮往上：本该回到顶上；已经在顶时下一帧的 layout 会把偏移夹回 0。
+        panel.scrollBy(1);
+        assertEquals(0, panel.layout(HudItem.LYRICS, viewport).scroll, 0.0, "已经在顶上，再往上滚不该出现负偏移");
+        panel.scrollBy(-100); // 滚轮往下：滚过头，夹到内容尽头
+        Layout scrolled = panel.layout(HudItem.LYRICS, viewport);
+        assertTrue(scrolled.scroll > 0, "往下滚之后应当不在顶上");
+        assertEquals(Math.max(0, scrolled.contentHeight - 200), scrolled.scroll, .5,
+                "滚到底应当刚好停在「内容高 - 视口高」");
+        panel.scrollBy(-30);
+        assertEquals(scrolled.scroll, panel.layout(HudItem.LYRICS, viewport).scroll, .5, "到底之后再滚应当停住");
+    }
+
+    // ──────────────────────────── 交互 ────────────────────────────
+
+    @Test
+    void draggingASliderWritesThroughToTheModel() {
+        Layout layout = new StudioPanel().layout(HudItem.LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row slider = firstRow(layout, Kind.SLIDER);
         assertNotNull(slider, "歌词页应当有可调的滑条");
-        float before = slider.entry.setting.getValue();
-        // 按在轨道中点：值应当落在区间正中附近。
-        double mid = slider.control.x + slider.control.width * .5;
-        assertTrue(panel.press(layout, mid, slider.control.y + slider.control.height * .5, 1.0));
-        assertTrue(panel.isDraggingSlider());
-        assertTrue(panel.release(layout, mid, slider.control.y + slider.control.height * .5, 1.0),
-                "松手应当报告「有改动，要落盘」");
-        assertFalse(panel.isDraggingSlider());
-        float after = slider.entry.setting.getValue();
-        float expected = (slider.entry.setting.getMin() + slider.entry.setting.getMax()) * .5f;
-        assertEquals(expected, after, .01f, "拖到轨道中点应当接近区间中值");
-        // 原值与此无关：只要中点不等于原值，就说明真的写进去了。
-        assertTrue(Math.abs(after - before) > 1e-6 || Math.abs(expected - before) <= 1e-6);
+        Entry entry = slider.entry;
+        float before = entry.setting.getValue();
+        try {
+            double x = mid(slider.track.x, slider.track.width), y = mid(slider.track.y, slider.track.height);
+            assertFalse(edit.step(layout, true, x, y), "拖动途中只改内存，不落盘");
+            assertTrue(edit.dragging());
+            float expected = (entry.setting.getMin() + entry.setting.getMax()) * .5f;
+            assertEquals(expected, entry.setting.getValue(), Math.abs(expected - before) / 2 + 1e-3f,
+                    "拖到轨道中点应当接近区间中值");
+            assertTrue(edit.step(layout, false, x, y), "松手要落盘");
+            assertFalse(edit.dragging());
+        } finally {
+            entry.setting.setValue(before);
+        }
     }
 
     @Test
     void aTapOnAToggleFlipsItOnce() {
-        StudioPanel panel = new StudioPanel();
-        StudioPanel.Layout layout = panel.layout(HudItem.SPECTRUM, 0, 0, 320, 4000, 1.0);
-        StudioPanel.Row toggle = null;
-        for (StudioPanel.Row row : layout.rows) {
-            if (row.entry.kind == HudSettingsModel.Kind.TOGGLE) {
-                toggle = row;
-                break;
-            }
+        Layout layout = new StudioPanel().layout(HudItem.SPECTRUM, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row toggle = firstRow(layout, Kind.TOGGLE);
+        assertNotNull(toggle, "频谱页应当有开关");
+        Entry entry = toggle.entry;
+        boolean before = entry.isOn();
+        try {
+            double x = mid(toggle.control.x, toggle.control.width), y = mid(toggle.control.y, toggle.control.height);
+            assertTrue(edit.step(layout, true, x, y), "开关是瞬时动作：按下的那一帧就写值并落盘");
+            assertFalse(edit.step(layout, false, x, y), "松手不该再触发一次");
+            assertEquals(!before, entry.isOn(), "点一下应当只翻一次");
+        } finally {
+            if (entry.isOn() != before) entry.activate();
         }
-        assertNotNull(toggle);
-        boolean before = toggle.entry.isOn();
-        double x = toggle.control.x + toggle.control.width * .5;
-        double y = toggle.control.y + toggle.control.height * .5;
-        assertTrue(panel.press(layout, x, y, 1.0));
-        assertTrue(panel.release(layout, x, y, 1.0));
-        assertEquals(!before, toggle.entry.isOn(), "点一下应当只翻一次");
     }
 
     @Test
-    void wheelScrollsButNeverPastTheContent() {
-        StudioPanel panel = new StudioPanel();
-        StudioPanel.Layout layout = panel.layout(HudItem.LYRICS, 0, 0, 320, 200, 1.0);
-        assertTrue(layout.contentHeight > 200, "这一页应当比视口高，才谈得上滚动");
-        // 滚轮往上：本该回到顶上；已经在顶时下一帧的 layout 会把偏移夹回 0（夹取要知道视口高，
-        // 所以放在 layout 里，scrollBy 只负责累加）。
-        panel.scrollBy(1, 1.0);
-        panel.layout(HudItem.LYRICS, 0, 0, 320, 200, 1.0);
-        assertEquals(0, panel.scroll(), 0.0, "已经在顶上，再往上滚不该出现负偏移");
-        panel.scrollBy(-100, 1.0); // 滚轮往下：滚过头，夹到内容尽头
-        StudioPanel.Layout scrolled = panel.layout(HudItem.LYRICS, 0, 0, 320, 200, 1.0);
-        assertTrue(scrolled.scroll > 0, "往下滚之后应当不在顶上");
-        assertEquals(Math.max(0, scrolled.contentHeight - 200), scrolled.scroll, .5,
-                "滚到底应当刚好停在「内容高 - 视口高」");
-        // 再滚一次：已经到底，偏移不该继续长。
-        panel.scrollBy(-30, 1.0);
-        StudioPanel.Layout again = panel.layout(HudItem.LYRICS, 0, 0, 320, 200, 1.0);
-        assertEquals(scrolled.scroll, again.scroll, .5, "到底之后再滚应当停住");
+    void aChoiceOpensARealMenuAndSelectsTheClickedOption() {
+        Layout layout = new StudioPanel().layout(HudItem.LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row row = choiceRow(layout);
+        assertNotNull(row, "歌词页应当有带可选档位的下拉");
+        Entry entry = row.entry;
+        String before = entry.getValueText();
+        String target = null;
+        for (String option : entry.getChoices()) {
+            if (!option.equals(before)) {
+                target = option;
+                break;
+            }
+        }
+        assertNotNull(target, "这一项至少要有两个不同的档位才谈得上选");
+        try {
+            // 点触发器：打开菜单，不改值。
+            double x = mid(row.control.x, row.control.width), y = mid(row.control.y, row.control.height);
+            assertFalse(edit.step(layout, true, x, y));
+            assertFalse(edit.step(layout, false, x, y));
+            assertSame(entry, edit.openChoice());
+            assertEquals(before, entry.getValueText());
+            // 点在某一档上：值变成那一档（不是「循环到下一档」）。
+            String[] options = entry.getChoices();
+            int index = -1;
+            for (int i = 0; i < options.length; i++) if (options[i].equals(target)) index = i;
+            Rect item = StudioPopup.menu(entry, row.control, layout.body).items.get(index);
+            assertTrue(edit.step(layout, true, mid(item.x, item.width), mid(item.y, item.height)), "选档要落盘");
+            assertEquals(target, entry.getValueText());
+            assertNull(edit.openChoice(), "选完菜单要关");
+        } finally {
+            entry.setChoice(before);
+        }
+    }
+
+    @Test
+    void clickingOutsideAnOpenMenuClosesItWithoutChangingTheValue() {
+        Layout layout = new StudioPanel().layout(HudItem.LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row row = choiceRow(layout);
+        assertNotNull(row);
+        String before = row.entry.getValueText();
+        edit.step(layout, true, mid(row.control.x, row.control.width), mid(row.control.y, row.control.height));
+        edit.step(layout, false, row.control.x, row.control.y);
+        assertNotNull(edit.openChoice());
+        // 点在很远的地方（舞台那侧）：菜单关掉，值不动，这一按被吃掉。
+        assertFalse(edit.step(layout, true, -5000, -5000));
+        edit.step(layout, false, -5000, -5000);
+        assertNull(edit.openChoice());
+        assertEquals(before, row.entry.getValueText());
+    }
+
+    @Test
+    void escapeClosesTheTopmostOverlayFirst() {
+        Layout layout = new StudioPanel().layout(HudItem.LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row row = choiceRow(layout);
+        assertNotNull(row);
+        assertFalse(edit.hasOverlay());
+        // 没有浮层时 ESC 不归设置栏：界面层据此走「先退选择、再退出工作室」。
+        assertFalse(edit.key(Keyboard.KEY_ESCAPE, '\0', false, "").consumed());
+        edit.step(layout, true, mid(row.control.x, row.control.width), mid(row.control.y, row.control.height));
+        edit.step(layout, false, row.control.x, row.control.y);
+        assertTrue(edit.hasOverlay());
+        KeyResult result = edit.key(Keyboard.KEY_ESCAPE, '\0', false, "");
+        assertTrue(result.consumed(), "浮层开着时 ESC 归浮层，不能漏成「退出工作室」");
+        assertNull(edit.openChoice());
+        assertFalse(edit.hasOverlay());
+    }
+
+    @Test
+    void theColourPickerDragWritesThePickedColourBack() {
+        // 3D 歌词页的颜色项直写 HudConfig，不依赖歌词控件 —— 单测里也写得进去。
+        Layout layout = new StudioPanel().layout(HudItem.WORLD_LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row row = firstRow(layout, Kind.COLOR);
+        assertNotNull(row, "3D 歌词页应当有颜色项");
+        Entry entry = row.entry;
+        int before = entry.getColor().getRGB() & 0xFFFFFF;
+        // setColor 对「文字颜色」会顺手置「改过色」的旗标，还原时一并还原，不留给后面的用例。
+        boolean customBefore = HudConfig.worldLyricsColorCustom;
+        try {
+            edit.step(layout, true, mid(row.control.x, row.control.width), mid(row.control.y, row.control.height));
+            edit.step(layout, false, row.control.x, row.control.y);
+            assertSame(entry, edit.openColor());
+            // 拖到 SV 面板的左上角那一点：饱和度 0、明度 1 —— 一定是白色。
+            StudioPopup.ColorPicker picker = StudioPopup.picker(entry, row.control, layout.body);
+            double x = picker.sv.x, y = picker.sv.y;
+            edit.step(layout, true, x, y);
+            assertEquals(0xFFFFFF, edit.color().rgb(), "左上角是纯白");
+            assertEquals(0xFFFFFF, entry.getColor().getRGB() & 0xFFFFFF, "拖色板要把颜色写回条目");
+            assertTrue(edit.step(layout, false, x, y), "松手要落盘");
+            assertFalse(edit.dragging());
+        } finally {
+            entry.setColor(new Color(before));
+            HudConfig.worldLyricsColorCustom = customBefore;
+        }
+    }
+
+    @Test
+    void typingANumberIntoTheFieldCommitsIt() {
+        Layout layout = new StudioPanel().layout(HudItem.LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row slider = firstRow(layout, Kind.SLIDER);
+        assertNotNull(slider);
+        Entry entry = slider.entry;
+        float before = entry.setting.getValue();
+        try {
+            // 点数值框：进入编辑。
+            edit.step(layout, true, slider.field.x + 5, mid(slider.field.y, slider.field.height));
+            edit.step(layout, false, slider.field.x + 5, mid(slider.field.y, slider.field.height));
+            assertNotNull(edit.field(), "点数值框应当进入编辑");
+            // 聚焦即全选：敲一串数字替换掉旧值。
+            String digits = Integer.toString(Math.round(entry.setting.getMin()));
+            for (int i = 0; i < digits.length(); i++) {
+                assertTrue(edit.key(0, digits.charAt(i), false, "").consumed());
+            }
+            assertEquals(digits, edit.field().draft(), "打出来的草稿");
+            // 非法字符进不来。
+            edit.key(0, 'x', false, "");
+            assertEquals(digits, edit.field().draft(), "数值框不该收字母");
+            assertTrue(edit.key(Keyboard.KEY_RETURN, '\0', false, "").consumed());
+            assertNull(edit.field(), "回车后输入框要关");
+            assertEquals(Float.parseFloat(digits), entry.setting.getValue(), 1e-3f, "输入的数应当写进滑条");
+        } finally {
+            entry.setting.setValue(before);
+        }
+    }
+
+    @Test
+    void aFieldThatCannotBeParsedLeavesTheValueAlone() {
+        Layout layout = new StudioPanel().layout(HudItem.LYRICS, BODY);
+        StudioEdit edit = new StudioEdit();
+        Row slider = firstRow(layout, Kind.SLIDER);
+        assertNotNull(slider);
+        Entry entry = slider.entry;
+        float before = entry.setting.getValue();
+        edit.step(layout, true, slider.field.x + 5, mid(slider.field.y, slider.field.height));
+        edit.step(layout, false, slider.field.x + 5, mid(slider.field.y, slider.field.height));
+        // 全选状态下删光再只留一个小数点：解析不了。
+        edit.key(Keyboard.KEY_BACK, '\0', false, "");
+        edit.key(0, '.', false, "");
+        assertFalse(edit.key(Keyboard.KEY_RETURN, '\0', false, "").save(), "解析不了不落盘");
+        assertEquals(before, entry.setting.getValue(), "解析不了的输入保持原值");
     }
 }

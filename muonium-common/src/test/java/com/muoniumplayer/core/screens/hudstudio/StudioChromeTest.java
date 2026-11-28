@@ -14,13 +14,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 工作室界面层的布局：顶栏每一格、眼睛开关、按钮、设置栏都落在它该在的地方，且命中矩形与绘制矩形是同一份。
  *
  * <p>这些数字没有一个是「看着差不多就行」：顶栏与设置栏是叠在真实 HUD 上的，位置错了就直接挡住歌词或
- * 点不中。所以用 1024×600、1920×1080 两个窗口把几何按死。</p>
+ * 点不中。所以用几种窗口尺寸把几何按死；缩放系数取生产端那一个（{@code HudStudioScreen.scale}），
+ * 设置栏宽也取生产端的 —— 测的才是真的布局。</p>
  */
 class StudioChromeTest {
 
+    /**
+     * 估算用的字体度量：一个字符按 12 设计像素算。几何测试只关心「字宽会不会把格子撑爆」，
+     * 用线性估算就够了；真实字体度量由界面在运行时注入。
+     */
+    private static final StudioChrome.TextMetrics TEXT = text -> text.length() * 12.0;
+    /** 生产端的设置栏宽：顶栏要给它让位，测的必须是真宽度。 */
+    private static final double PANEL_W = StudioSkin.PANEL_WIDTH;
+
     @Test
     void barHoldsEveryComponentInsideItsOwnBounds() {
-        StudioChrome chrome = new StudioChrome(320);
+        StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame frame = chrome.layout(1920, 1080, 1.0, 1.0);
         assertEquals(HudItem.values().length, frame.slots.size(), "顶栏应当每个组件一格");
         for (StudioChrome.Slot slot : frame.slots) {
@@ -43,22 +52,118 @@ class StudioChromeTest {
     }
 
     @Test
+    void barNeverOverlapsTheSettingsPanel() {
+        // 上一版把顶栏按整屏居中，右端钻到设置栏下面、「恢复默认」被压掉半截。
+        for (int[] screen : new int[][] {{854, 480}, {1024, 600}, {1920, 1080}, {2560, 1440}}) {
+            double unit = HudStudioScreen.scale(screen[0], screen[1]);
+            StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
+            StudioChrome.Frame frame = chrome.layout(screen[0], screen[1], unit, 1.0);
+            assertTrue(frame.bar.right() <= frame.panel.x + .5,
+                    "顶栏右端钻进了设置栏（" + screen[0] + "×" + screen[1] + "）");
+            assertTrue(frame.bar.x >= 0);
+            assertEverythingInsideTheBar(frame, screen);
+        }
+        // 设置栏折叠后顶栏可以用整条屏幕，仍然不许与那条矮条重叠之外还留空：只要求不越界。
+        StudioChrome collapsed = new StudioChrome(PANEL_W, TEXT);
+        collapsed.setPanelCollapsed(true);
+        StudioChrome.Frame f = collapsed.layout(1920, 1080, HudStudioScreen.scale(1920, 1080), 1.0);
+        assertTrue(f.bar.right() <= 1920);
+    }
+
+    /**
+     * 顶栏里的每一格、每一枚按钮都完整落在顶栏矩形里。
+     *
+     * <p>这是「窗口窄了顶栏被裁短、里面的东西却没跟着收」的回归：那时最右边的「完成」有一截在顶栏外面，
+     * 看着像被切掉了。窄窗口下顶栏应当先收内边距、再去图标，而不是把内容挤出边界。</p>
+     */
+    private static void assertEverythingInsideTheBar(StudioChrome.Frame frame, int[] screen) {
+        String size = screen[0] + "×" + screen[1];
+        for (StudioChrome.Slot slot : frame.slots) {
+            assertTrue(slot.box.x >= frame.bar.x - .001 && slot.box.right() <= frame.bar.right() + .5,
+                    slot.item + " 这一半格跑出顶栏（" + size + "）");
+            assertTrue(slot.label.width > 0 && slot.label.right() <= slot.eye.x + .001,
+                    slot.item + " 的名字被挤没了或压到了眼睛上（" + size + "）");
+            assertTrue(slot.eye.width > 0, "眼睛开关不能被挤没（" + size + "）");
+        }
+        for (StudioChrome.Button button : frame.buttons) {
+            assertTrue(button.box.x >= frame.bar.x - .001 && button.box.right() <= frame.bar.right() + .5,
+                    button.text + " 跑出顶栏（" + size + "）");
+            assertTrue(button.label.width > 0, button.text + " 的文字被挤没了（" + size + "）");
+        }
+    }
+
+    @Test
+    void everyCommonWindowFitsTheWholeBarWithoutShrinking() {
+        // 顶栏与设置弹层同一把尺子之后，从笔记本小窗到 4K，顶栏在正常档就放得下：
+        // 五个组件格（名字 + 眼睛）和两枚按钮（图标 + 文字）一样不少。
+        for (int[] screen : new int[][] {{854, 480}, {1024, 576}, {1280, 720}, {1366, 768}, {1600, 900},
+                {1920, 1080}, {2560, 1440}, {3840, 2160}}) {
+            double unit = HudStudioScreen.scale(screen[0], screen[1]);
+            StudioChrome.Frame frame = new StudioChrome(PANEL_W, TEXT).layout(screen[0], screen[1], unit, 1.0);
+            assertEverythingInsideTheBar(frame, screen);
+            assertTrue(frame.bar.right() <= frame.panel.x + .5,
+                    "顶栏右端钻进了设置栏（" + screen[0] + "×" + screen[1] + "）");
+            for (StudioChrome.Slot slot : frame.slots) {
+                assertTrue(slot.icon.width > 0, slot.item + " 的图标不该被去掉（" + screen[0] + "×" + screen[1] + "）");
+            }
+            for (StudioChrome.Button button : frame.buttons) {
+                assertTrue(button.icon.width > 0, button.text + " 的图标不该被去掉（" + screen[0] + "×" + screen[1] + "）");
+            }
+        }
+    }
+
+    @Test
+    void aWindowTooNarrowForBothMovesTheBarBelowThePanelInsteadOfCroppingIt() {
+        // 400 宽、缩放被下限托在 .6：设置栏自己就占 223，左边只剩 158 —— 连「去图标」的顶栏
+        // （334）都塞不下。这种窗口里顶栏和设置栏并排站不开，于是顶栏换到设置栏下方，用整条屏宽。
+        // 那里放得下完整的顶栏，所以一格不少、图标也在，不会被裁掉。
+        int w = 400, h = 300;
+        double unit = HudStudioScreen.scale(w, h);
+        StudioChrome.Frame frame = new StudioChrome(PANEL_W, TEXT).layout(w, h, unit, 1.0);
+        assertEverythingInsideTheBar(frame, new int[] {w, h});
+        assertNotNull(frame.panel);
+        assertTrue(frame.bar.y >= frame.panel.bottom(),
+                "顶栏应当在设置栏下方（顶栏顶 " + frame.bar.y + "，设置栏底 " + frame.panel.bottom() + "）");
+        // 换到下方后可用的是整条屏宽（400 − 两侧留白 ≈ 390）。完整顶栏要 448，所以这里仍然得去图标；
+        // 要紧的是：没有东西被挤出边界，而且名字、眼睛、按钮文字全都在（assertEverythingInsideTheBar 已验）。
+        assertTrue(frame.bar.right() <= w + .5, "顶栏不该超出屏幕");
+    }
+
+    @Test
+    void aMerelyTightWindowDropsIconsBeforeItMovesTheBar() {
+        // 640 宽：左边放得下「去图标」的顶栏（334 < 398），所以不用换地方 —— 仍在设置栏左边、贴顶，
+        // 只是去掉了图标；名字、眼睛、按钮文字都在。
+        int w = 640, h = 360;
+        double unit = HudStudioScreen.scale(w, h);
+        StudioChrome.Frame frame = new StudioChrome(PANEL_W, TEXT).layout(w, h, unit, 1.0);
+        assertEverythingInsideTheBar(frame, new int[] {w, h});
+        assertTrue(frame.bar.right() <= frame.panel.x + .5, "顶栏仍应在设置栏左边");
+        assertTrue(frame.bar.x >= 0);
+        boolean anyIconDropped = false;
+        for (StudioChrome.Slot slot : frame.slots) anyIconDropped |= slot.icon.width == 0;
+        assertTrue(anyIconDropped, "这么紧的窗口应当已经去掉了图标");
+    }
+
+    @Test
     void barIsCentredAndScalesWithTheWindow() {
-        StudioChrome small = new StudioChrome(320);
+        StudioChrome small = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame a = small.layout(1024, 600, 1.0, 1.0);
-        StudioChrome big = new StudioChrome(320);
+        StudioChrome big = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame b = big.layout(2048, 1200, 2.0, 1.0);
         // 等比放大：单位翻倍，整条顶栏的宽也应当翻倍（误差来自字体估宽之外的取整）。
         assertEquals(a.bar.width * 2, b.bar.width, 2.0, "顶栏宽应当随单位等比");
         assertEquals(a.bar.y * 2, b.bar.y, 2.0, "顶栏的顶距应当随单位等比");
-        // 居中：左右留白相等。
-        assertEquals(a.bar.x, 1024 - a.bar.right(), 0.5, "顶栏应当在屏幕上居中");
-        assertEquals(b.bar.x, 2048 - b.bar.right(), 0.5, "顶栏应当在屏幕上居中");
+        // 顶栏在「设置栏左侧」那块区域里居中：左边留白与右边（到设置栏的距离）相等。
+        double marginA = 8;
+        assertEquals(a.bar.x - marginA, a.panel.x - marginA - a.bar.right(), 1.0,
+                "顶栏应当在设置栏左侧的区域里居中");
+        assertEquals(b.bar.x - marginA * 2, b.panel.x - marginA * 2 - b.bar.right(), 2.0,
+                "顶栏应当在设置栏左侧的区域里居中");
     }
 
     @Test
     void panelStartsOnTheRightAndCanBeDraggedWithinTheScreen() {
-        StudioChrome chrome = new StudioChrome(320);
+        StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame frame = chrome.layout(1920, 1080, 1.0, 1.0);
         assertNotNull(frame.panelBody, "默认应当是展开的");
         assertTrue(frame.panel.right() <= 1920, "设置栏默认不该出屏");
@@ -74,7 +179,7 @@ class StudioChromeTest {
 
     @Test
     void collapsedPanelHasNoBodyAndAToggleThatFlipsIt() {
-        StudioChrome chrome = new StudioChrome(320);
+        StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame expanded = chrome.layout(1920, 1080, 1.0, 1.0);
         assertTrue(expanded.panelBody.height > 0);
         assertNotNull(expanded.panelToggle);
@@ -87,7 +192,7 @@ class StudioChromeTest {
 
     @Test
     void chromeDoesNotSwallowClicksOutsideItsOwnRects() {
-        StudioChrome chrome = new StudioChrome(320);
+        StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame frame = chrome.layout(1920, 1080, 1.0, 1.0);
         // 正中偏下（HUD 通常在的地方）不该被界面层挡住。
         assertFalse(frame.overChrome(960, 700), "屏幕中下部是舞台，界面层不该盖在上面");
@@ -99,7 +204,7 @@ class StudioChromeTest {
 
     @Test
     void entranceTimelineSplitsTheBarAndThePanel() {
-        StudioChrome chrome = new StudioChrome(320);
+        StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
         // 刚进场（progress = 0）：两者都还没出现，也不该接点击。
         StudioChrome.Frame atZero = chrome.layout(1920, 1080, 1.0, 0.0);
         assertEquals(0f, atZero.barAlpha, 1e-9);
@@ -116,44 +221,8 @@ class StudioChromeTest {
     }
 
     @Test
-    void worldLyricsControlCardStaysOnScreenAndClearOfTheCards() {
-        // 3D 歌词没有屏幕矩形，编辑器给它一张控制卡当把手（上下拖距离、滚轮改缩放）。
-        // 两块卡片的默认位置按出厂值钉住：测试环境的配置可能来自玩家自己的存档，不能拿它当基准。
-        float infoX = com.muoniumplayer.core.settings.HudConfig.infoX;
-        float infoY = com.muoniumplayer.core.settings.HudConfig.infoY;
-        float lyricX = com.muoniumplayer.core.settings.HudConfig.lyricX;
-        float lyricY = com.muoniumplayer.core.settings.HudConfig.lyricY;
-        try {
-            com.muoniumplayer.core.settings.HudConfig.infoX = .02f;
-            com.muoniumplayer.core.settings.HudConfig.infoY = .02f;
-            com.muoniumplayer.core.settings.HudConfig.lyricX = .5f;
-            com.muoniumplayer.core.settings.HudConfig.lyricY = .85f;
-            for (int[] screen : new int[][] {{1024, 600}, {1920, 1080}, {854, 480}}) {
-            HudItem.Rect card = HudItem.WORLD_LYRICS.controlCardBounds(screen[0], screen[1]);
-            assertTrue(card.x >= 0 && card.y >= 0, "控制卡跑出屏幕左上");
-            assertTrue(card.right() <= screen[0] && card.bottom() <= screen[1],
-                    "控制卡跑出屏幕右下（" + screen[0] + "×" + screen[1] + "）");
-            // 别压住两块卡片的默认位置：信息卡在左上、歌词在底部中间。
-            HudItem.Rect info = HudItem.INFO.bounds(screen[0], screen[1], null);
-            HudItem.Rect lyrics = HudItem.LYRICS.bounds(screen[0], screen[1], null);
-            assertFalse(overlap(card, info), "控制卡压住了信息卡的默认位置");
-            assertFalse(overlap(card, lyrics), "控制卡压住了桌面歌词的默认位置");
-            }
-        } finally {
-            com.muoniumplayer.core.settings.HudConfig.infoX = infoX;
-            com.muoniumplayer.core.settings.HudConfig.infoY = infoY;
-            com.muoniumplayer.core.settings.HudConfig.lyricX = lyricX;
-            com.muoniumplayer.core.settings.HudConfig.lyricY = lyricY;
-        }
-    }
-
-    private static boolean overlap(HudItem.Rect a, HudItem.Rect b) {
-        return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
-    }
-
-    @Test
     void everyComponentGetsADistinctSlot() {
-        StudioChrome chrome = new StudioChrome(320);
+        StudioChrome chrome = new StudioChrome(PANEL_W, TEXT);
         StudioChrome.Frame frame = chrome.layout(1920, 1080, 1.0, 1.0);
         List<HudItem> items = java.util.Arrays.asList(HudItem.values());
         for (int i = 0; i < frame.slots.size(); i++) {

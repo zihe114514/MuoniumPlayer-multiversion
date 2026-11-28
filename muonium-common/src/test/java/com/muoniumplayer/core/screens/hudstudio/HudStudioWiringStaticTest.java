@@ -105,12 +105,15 @@ class HudStudioWiringStaticTest {
     @Test
     void studioNeverTouchesMinecraftDirectly() throws IOException {
         // 共享层不许出现加载器/原版符号：工作室要的界面操作全部走 compat。
-        for (String name : Arrays.asList("HudStudioScreen.java", "StudioChrome.java", "StudioPanel.java",
-                "StudioPainter.java", "StudioRowPainter.java")) {
-            String code = codeOnly(Files.readString(ProjectPaths.sourceFile(
-                    Path.of("com/muoniumplayer/core/screens/hudstudio/" + name))));
+        // 扫整个包而不是写死文件名单：工作室拆成了二十来个类，名单漏一个就是一个没人守的口子。
+        List<Path> files = ProjectPaths.sourceFilesIn("com/muoniumplayer/core/screens/hudstudio");
+        assertTrue(files.size() >= 20, "只找到 " + files.size() + " 个源文件，目录是不是拼错了");
+        for (Path file : files) {
+            String code = codeOnly(Files.readString(file));
+            String name = file.getFileName().toString();
             assertFalse(code.contains("net.minecraft."), name + " 直接用了 Minecraft 类型");
-            assertFalse(code.contains("net.fabricmc.") || code.contains("net.neoforged."),
+            assertFalse(code.contains("net.fabricmc.") || code.contains("net.neoforged.")
+                            || code.contains("net.minecraftforge.") || code.contains("cpw.mods."),
                     name + " 出现了加载器符号");
         }
     }
