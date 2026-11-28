@@ -57,7 +57,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
      * 整页状态：首次加载 / 失败 / 无结果，对应 SPlayer 搜索页正文那一块居中的转子、警示与空结果。
      * 只在「还没有任何结果可显示」时出现；列表已经在屏幕上之后，加载走底部的行内页脚。
      */
-    private final PanelStateWidget state = new PanelStateWidget();
+    private SPlayerContentSlot contentSlot;
+    private PanelStateWidget state;
     private final PanelLoadingWidget footerSpinner = new PanelLoadingWidget(PanelStateWidget.LOADING_LABEL);
     /**
      * 歌曲分类下所有歌曲行共用的那张「搜索结果」歌单。行点击播放时读的是它的 {@code musics}，
@@ -74,27 +75,32 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     }
 
     @Override
+    public boolean isContentLoading() {
+        return this.loading && this.items.isEmpty();
+    }
+
+    @Override
     public void onInit() {
         this.getChildren().clear();
-        this.addChild(this.results);
+        this.contentSlot = new SPlayerContentSlot();
+        this.state = this.contentSlot.stateWidget();
+        this.addChild(this.contentSlot);
+        this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(
+                MARGIN, SPlayerStyle.px(112),
+                Math.max(1.0, this.getWidth() - MARGIN * 2),
+                Math.max(1.0, this.getHeight() - SPlayerStyle.px(126))));
+        this.contentSlot.contentHost().addChild(this.results);
         this.results.setSpacing(GRID_GAP);
         this.results.setBeforeRenderCallback(() -> {
-            this.results.setBounds(MARGIN, SPlayerStyle.px(112),
-                    Math.max(1.0, this.getWidth() - MARGIN * 2),
-                    Math.max(1.0, this.getHeight() - SPlayerStyle.px(126)));
+            this.results.setMargin(0);
             if (this.catalogLayout) this.updateCatalogGeometry();
         });
         this.addChild(new SearchTitle());
         for (UnifiedMusicSearchService.Category tab : CATEGORIES) this.addChild(new CategoryTab(tab));
         this.addChild(new TabIndicator());
-        // 整页状态盖在结果区之上、与它同尺寸：有结果时它是透明的，什么都不画。
-        this.addChild(this.state);
         // 菜单最后加：后加的子控件画在上层、也先收到点击（onRender 每帧再确认它仍在最上）。
         this.trackMenu = new DropdownMenu();
         this.addChild(this.trackMenu);
-        this.state.setBeforeRenderCallback(() -> this.state.setBounds(this.results.getRelativeX(),
-                this.results.getRelativeY(), Math.max(1.0, this.results.getWidth()),
-                Math.max(1.0, this.results.getHeight())));
         this.load(true);
     }
 
@@ -111,10 +117,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.items.clear();
             this.total = 0;
             this.hasMore = false;
-            // SPlayer 搜索页的首次加载：正文整块居中的转子 +「加载中」。
-            // 这里用 searchLoading 而不是「正在搜索…」：SPlayer 的文案就是 common.loading。
             this.status = "";
-            this.state.searchLoading();
+            this.contentSlot.showSearchLoading();
         }
         this.renderResults();
         final long ticket = ++this.requestTicket;
@@ -141,9 +145,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                     // 往后翻失败：列表还在，只把页脚换成一行提示 —— 不能把已经加载出来的结果清掉。
                     if (replace) {
                         this.status = "";
-                        // SPlayer 搜索页的错误态：标题「搜索失败」+ 异常信息 + 带图标的「重试」。
-                        // 没有异常信息时不编一句「请重试」占位 —— 标题和重试按钮已经把话说完了。
-                        this.state.searchError(error, () -> this.load(true));
+                        this.contentSlot.showSearchError(error, () -> this.load(true));
                         this.renderResults();
                     } else {
                         this.loadMoreFailed = true;
@@ -158,16 +160,15 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 this.hasMore = result.hasMore;
                 if (this.items.isEmpty()) {
                     this.status = "";
-                    // SPlayer 搜索页的无结果：search-x 图标 +「没有找到匹配内容」+「换个关键词或切换音源试试」。
-                    this.state.searchEmpty();
+                    this.contentSlot.showSearchEmpty();
                     this.renderResults();
                     return;
                 }
                 this.status = "共 " + this.total + " 项";
-                this.state.clear();
                 this.loadMoreFailed = false;
                 if (replace) {
                     this.renderResults();
+                    this.contentSlot.showContent();
                 } else {
                     // 追加：已有的行原样留着，只把新到的接到后面。整表重建会让滚动位置跳回顶部，
                     // 自动加载时用户正在列表底部等着，那样会被弹回去。
@@ -206,7 +207,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         if (this.catalogLayout) {
             CatalogCard card = new CatalogCard(item);
             card.setCardWidth(this.cardWidth);
-            card.setEntranceAnimation(this.revealQueue);
+            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
+                card.setEntranceAnimation(this.revealQueue);
+            }
             this.catalogCards.add(card);
             this.results.addChild(card);
             return;
@@ -463,10 +466,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 if (this.item.artist != null) {
                     NCMScreen.getInstance().setCurrentPanel(new ArtistPanel(this.item.artist));
                 } else {
-                    String label = (this.item.category == UnifiedMusicSearchService.Category.ALBUM ? "专辑 · " : "歌单 · ")
-                            + this.item.title;
-                    NCMScreen.getInstance().navigateAsync(label,
-                            () -> new PlaylistPanel(UnifiedMusicSearchService.openCollection(this.item)));
+                    PlayList preview = this.item.collection != null ? this.item.collection
+                            : new PlayList(0L, this.item.title, this.item.coverUrl, this.item.itemCount,
+                            0L, null, this.item.subtitle, 0L);
+                    preview.setPlatform(MusicSearchResultsPanel.this.platform);
+                    preview.setPlatformPlaylistId(this.item.id);
+                    NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.asyncPreview(
+                            preview, SPlayerIcons.MUSIC, "暂未获取到曲目",
+                            () -> UnifiedMusicSearchService.openCollection(this.item)));
                 }
                 return true;
             });

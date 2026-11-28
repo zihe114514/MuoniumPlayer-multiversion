@@ -267,6 +267,26 @@ class PanelTransitionStaticTest {
                 "可见性判据没有容差了：悬停胀出的半个像素会把接力判死");
     }
 
+    @Test
+    @DisplayName("SPlayer 路由转场走 out-in 无横移纯淡切换，封面接力直传 hero 进度")
+    void splayerLayoutUsesOutInFadeWithoutHorizontalSlide() throws IOException {
+        String screen = read(NCM.resolve("NCMScreen.java"));
+        int branchStart = screen.indexOf("if (this.isSPlayerLayout()) {");
+        int classicStart = screen.indexOf("} else {", branchStart);
+        assertTrue(branchStart >= 0 && classicStart > branchStart, "NCMScreen 缺少 isSPlayerLayout() 路由分支");
+        String splayerBranch = screen.substring(branchStart, classicStart);
+        assertTrue(splayerBranch.contains("this.splayerRouteTransition.step("),
+                "SPlayer 路由未使用 SPlayerRouteTransition 状态机");
+        assertTrue(splayerBranch.contains("this.splayerRouteTransition.isLeaving()"),
+                "SPlayer 路由未严格按 out-in 顺序渲染离场/进场阶段");
+        assertTrue(splayerBranch.contains("0.0);"),
+                "SPlayer 路由内容渲染应传 0.0 横向位移");
+        assertFalse(splayerBranch.contains("slideDistance"),
+                "SPlayer 路由不应出现 Classic 的横向 slideDistance 推拉");
+        assertTrue(splayerBranch.contains("PlaylistCoverHero.render(heroProgress)"),
+                "SPlayer 封面接力应接收 coverEased 进度");
+    }
+
     /** 从调用点取到语句结尾，用来看实参 —— 只看「有没有出现」会被后面的注释糊过去。 */
     private static String call(String source, String signature) {
         int start = source.indexOf(signature);

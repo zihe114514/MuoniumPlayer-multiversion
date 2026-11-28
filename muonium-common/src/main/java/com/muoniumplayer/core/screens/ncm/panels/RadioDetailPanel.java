@@ -83,20 +83,30 @@ public final class RadioDetailPanel extends NCMPanel {
         this.contextList.setMusicsLoaded(true);
     }
 
+    private SPlayerContentSlot contentSlot;
+    private boolean shellInitialized;
+
+    @Override
+    public boolean isContentLoading() {
+        return this.programsLoading;
+    }
+
     @Override
     public void onInit() {
-        renderLayout();
+        this.shellInitialized = false;
+        buildShell();
+        syncContentSlot();
         loadDetail();
         loadPrograms(0);
     }
 
     // ── 布局 ─────────────────────────────────────────────────────────────────
 
-    private void renderLayout() {
+    private void buildShell() {
         getChildren().clear();
         rowWidgets.clear();
         pendingRowIndex = 0;
-        // 节目行右键菜单的宿主：每次重排都重建（旧树的行已全部作废），onRender 每帧把它放回最上层。
+        this.shellInitialized = true;
         this.trackMenu = new DropdownMenu();
         addChild(this.trackMenu);
 
@@ -185,14 +195,18 @@ public final class RadioDetailPanel extends NCMPanel {
             }
         });
 
+        this.contentSlot = new SPlayerContentSlot();
+        addChild(this.contentSlot);
+        this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(MARGIN, LIST_TOP,
+                Math.max(1.0, getWidth() - MARGIN * 2.0),
+                Math.max(1.0, getHeight() - LIST_TOP - MARGIN)));
+
         ScrollPanel panel = new ScrollPanel();
-        addChild(panel);
+        this.contentSlot.contentHost().addChild(panel);
         this.list = panel;
         panel.setSpacing(2).setScrollStrength(40)
                 .setAlignment(ScrollPanel.Alignment.VERTICAL);
-        panel.setBeforeRenderCallback(() -> panel.setBounds(MARGIN, LIST_TOP,
-                Math.max(1.0, getWidth() - MARGIN * 2.0),
-                Math.max(1.0, getHeight() - LIST_TOP - MARGIN)));
+        panel.setBeforeRenderCallback(() -> panel.setMargin(0));
 
         this.setBeforeRenderCallback(() -> {
             this.accentColor = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
@@ -202,25 +216,41 @@ public final class RadioDetailPanel extends NCMPanel {
             this.revealQueue.beginFrame();
             this.revealQueue.setAnimationsSuppressed(this.list != null && this.list.isScrollActive());
         });
+    }
 
-        // 还没有节目：整页状态（转子 / 失败带重试 / 空）盖在节目区上，由 PanelStateWidget 画。
+    private void renderLayout() {
+        if (!this.shellInitialized || this.contentSlot == null || this.list == null) {
+            this.buildShell();
+        }
+        this.syncContentSlot();
+    }
+
+    private void syncContentSlot() {
+        if (this.contentSlot == null || this.list == null) return;
         if (programs.isEmpty()) {
-            final PanelStateWidget state = PanelStateWidget.cover(this, panel);
+            this.rowWidgets.clear();
+            this.pendingRowIndex = 0;
+            this.list.getChildren().clear();
             if (programsLoading) {
-                state.loading(null);
+                this.contentSlot.showLoading(null);
             } else {
-                // 这个面板没有单独保存异常信息，失败时只画标题和重试按钮。
-                state.emptyOrFailed(SPlayerIcons.PODCAST, programsFailed, "", "这个电台还没有节目",
-                        () -> loadPrograms(0));
+                this.contentSlot.showEmptyOrFailed(SPlayerIcons.PODCAST, programsFailed, "", "这个电台还没有节目",
+                        () -> {
+                            this.programsLoading = true;
+                            this.programsFailed = false;
+                            this.syncContentSlot();
+                            loadPrograms(0);
+                        });
             }
             return;
         }
-
-        // 增量发布已解析好的节目行：重建布局时（详情信息到达）已发布的行不重播进场。
-        // 全量重建（rowWidgets 已被清空）时重新武装首屏错峰档，与发现页同一约定。
-        if (this.rowWidgets.isEmpty()) this.revealQueue.restart();
+        if (this.rowWidgets.isEmpty()) {
+            this.revealQueue.restart();
+            this.list.getChildren().clear();
+        }
         this.pendingRowIndex = this.rowWidgets.size();
         buildPendingRows();
+        this.contentSlot.showContent();
     }
 
     private void attachBackButton() {
@@ -377,7 +407,9 @@ public final class RadioDetailPanel extends NCMPanel {
         for (int index = pendingRowIndex; index < end; index++) {
             MusicWidget row = new MusicWidget(programs.get(index), contextList, index);
             row.setContextMenuHost(this.trackMenu);
-            row.setEntranceAnimation(this.revealQueue);
+            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
+                row.setEntranceAnimation(this.revealQueue);
+            }
             rowWidgets.add(row);
             list.addChild(row);
         }

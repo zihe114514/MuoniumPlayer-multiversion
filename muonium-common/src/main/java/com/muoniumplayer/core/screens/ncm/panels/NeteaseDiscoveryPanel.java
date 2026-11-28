@@ -59,6 +59,8 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
     private volatile String status = "";
     /** 上一次请求是不是抛异常失败的：只有这种空态才可点重试。 */
     private volatile boolean failed;
+    private SPlayerContentSlot contentSlot;
+    private ScrollPanel list;
 
     public NeteaseDiscoveryPanel(Page page) {
         this(page, MusicPlatform.NETEASE);
@@ -74,22 +76,26 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
     }
 
     @Override
-    public void onInit() {
-        // 顺序很关键：先把 loading 立起来再建布局。原来是先 renderLayout()（此时 loading 还是 false）
-        // 再 loadPage()（在那里才置 true，但不会重建布局），于是列表区第一帧就是空的 ——
-        // 表现就是"最近播放没有加载动画"，只有副标题那一行小字在动。
-        loading = true;
-        status = "正在获取…";
-        renderLayout();
-        loadPage();
+    public boolean isContentLoading() {
+        return this.loading;
     }
 
-    private void renderLayout() {
-        getChildren().clear();
+    @Override
+    public void onInit() {
+        this.loading = true;
+        this.failed = false;
+        this.status = "正在获取…";
+        this.buildShell();
+        this.syncContentSlot();
+        this.loadPage();
+    }
+
+    private void buildShell() {
+        this.getChildren().clear();
         final double margin = 12.0;
 
         LabelWidget title = new LabelWidget(() -> pageTitle(), SPlayerStyle.text2xl());
-        addChild(title);
+        this.addChild(title);
         title.setClickable(false);
         title.setBeforeRenderCallback(() -> title
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
@@ -98,7 +104,7 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
                 .setPosition(margin, margin));
 
         LabelWidget subtitle = new LabelWidget(() -> status.isEmpty() ? pageSubtitle() : status, FontManager.pf12);
-        addChild(subtitle);
+        this.addChild(subtitle);
         subtitle.setClickable(false);
         subtitle.setBeforeRenderCallback(() -> subtitle
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
@@ -106,33 +112,45 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
                 .setPosition(margin, 39));
 
-        ScrollPanel list = new ScrollPanel();
-        addChild(list);
-        list.setSpacing(6);
-        list.setScrollStrength(40);
-        list.setAlignment(ScrollPanel.Alignment.VERTICAL);
-        list.setBeforeRenderCallback(() -> list.setBounds(margin, 60,
+        this.contentSlot = new SPlayerContentSlot();
+        this.addChild(this.contentSlot);
+        this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(margin, 60,
                 Math.max(1.0, getWidth() - margin * 2.0), Math.max(1.0, getHeight() - 74)));
 
-        // 还没有条目：整页状态（转子 / 失败带重试 / 空）盖在列表区上，由 PanelStateWidget 画。
-        if (entries.isEmpty()) {
-            final PanelStateWidget state = PanelStateWidget.cover(this, list);
-            if (loading) {
-                state.loading(null);
+        this.list = new ScrollPanel();
+        this.contentSlot.contentHost().addChild(this.list);
+        this.list.setSpacing(6);
+        this.list.setScrollStrength(40);
+        this.list.setAlignment(ScrollPanel.Alignment.VERTICAL);
+        this.list.setBeforeRenderCallback(() -> this.list.setMargin(0));
+    }
+
+    private void renderLayout() {
+        if (this.contentSlot == null || this.list == null) {
+            this.buildShell();
+        }
+        this.syncContentSlot();
+    }
+
+    private void syncContentSlot() {
+        if (this.contentSlot == null || this.list == null) return;
+        if (this.entries.isEmpty()) {
+            this.list.getChildren().clear();
+            if (this.loading) {
+                this.contentSlot.showLoading(null);
             } else {
-                state.emptyOrFailed(emptyIcon(), failed, PanelStateWidget.failureDetail(status),
-                        status.isEmpty() ? "暂无可显示内容" : status, () -> {
-                            loadPage();
-                            // 立刻重铺一次让转子当帧替掉错误态；网络结果回来时那边还会再铺一次。
-                            MultiThreadingUtil.runOnMainThread(this::renderLayout);
+                this.contentSlot.showEmptyOrFailed(emptyIcon(), this.failed, PanelStateWidget.failureDetail(this.status),
+                        this.status.isEmpty() ? "暂无可显示内容" : this.status, () -> {
+                            this.loadPage();
+                            MultiThreadingUtil.runOnMainThread(this::syncContentSlot);
                         });
             }
             return;
         }
-
-        for (Entry entry : entries) {
+        this.list.getChildren().clear();
+        for (Entry entry : this.entries) {
             RoundedButtonWidget row = new RoundedButtonWidget(entry::getTitle, FontManager.pf14bold);
-            list.addChild(row);
+            this.list.addChild(row);
             row.setRadius(SPlayerStyle.RADIUS_LG);
             row.setGlassRim(GlassLook.Surface.PLAYER);
             row.setOnClickCallback((x, y, button) -> {
@@ -141,7 +159,7 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
                 return true;
             });
             row.setBeforeRenderCallback(() -> {
-                row.setBounds(Math.max(1.0, list.getWidth()), 28);
+                row.setBounds(Math.max(1.0, this.list.getWidth()), 28);
                 // SPlayer 列表行：静止没有底色，悬停 bg-on-surface/6。
                 row.setColor(SPlayerStyle.onSurface());
                 row.setFillAlpha(row.isHovering() && entry.action != null ? .06f : 0f);
@@ -157,6 +175,8 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
                     .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
                     .setPosition(7, Math.max(14, row.getHeight() - detail.getHeight() - 3)));
         }
+        this.list.invalidateLayout();
+        this.contentSlot.showContent();
     }
 
     private void loadPage() {
@@ -496,15 +516,76 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
      * {@code setCurrentPanel} 在主线程触发），所以导航栏那条"先取数据再一次切页"的路径能复用它。
      */
     private static PlaylistPanel buildSongsPanel(List<Music> songs, String title) {
+        return new PlaylistPanel(buildSongsPlayList(songs), title);
+    }
+
+    private static PlayList buildSongsPlayList(List<Music> songs) {
         CloudMusic.currentPlaylistContext = null;
         PlayList playlist = JsonUtils.parse("{}", PlayList.class);
         playlist.setSearchMode(true);
         playlist.setMusics(new CopyOnWriteArrayList<>(songs == null ? Collections.<Music>emptyList() : songs));
         playlist.setMusicsQueried(true);
         playlist.setMusicsLoaded(true);
-        // 这些页面都是「一列歌」：页头用 SPlayer History.vue 的两行简洁样式（标题 + 歌曲数 / 操作栏），
-        // 不再套歌单详情那张大封面头 —— 那张单没有封面也没有名字，套上去只剩一块空白。
-        return new PlaylistPanel(playlist, title);
+        return playlist;
+    }
+
+    public static PlayList loadKuGouRecentSongsPlaylist() {
+        List<Music> songs = KuGouMusicService.recentSongs(100);
+        return songs.isEmpty() ? null : buildSongsPlayList(songs);
+    }
+
+    public static PlayList loadQishuiRecentSongsPlaylist() {
+        List<Music> songs = QishuiMusicService.recentlyPlayedTracks(100);
+        return songs.isEmpty() ? null : buildSongsPlayList(songs);
+    }
+
+    public static PlayList loadKuGouDailyPlaylist() {
+        List<Music> songs = KuGouMusicService.dailyRecommend();
+        return songs.isEmpty() ? null : buildSongsPlayList(songs);
+    }
+
+    public static PlayList loadKuGouFreeListenPlaylist() {
+        List<Music> songs = KuGouMusicService.conceptFreeListen(1, 30);
+        return songs.isEmpty() ? null : buildSongsPlayList(songs);
+    }
+
+    public static PlayList loadCloudSongsPlaylist() {
+        List<Music> songs = fetchCloudSongs();
+        return songs.isEmpty() ? null : buildSongsPlayList(songs);
+    }
+
+    public static PlayList loadRecentSongsPlaylist() {
+        JsonObject root = CloudMusicApi.recentSongs(100).toJsonObject();
+        List<Music> songs = parseSongsFromRecentResponse(root);
+        return songs.isEmpty() ? null : buildSongsPlayList(songs);
+    }
+
+    public static List<PlayList> loadTopListsCardItems() {
+        return topListCards().items;
+    }
+
+    public static List<PlayList> loadQQTopListsCardItems() {
+        List<com.muoniumplayer.core.ncm.qq.QQDiscoveryApi.TopList> lists =
+                com.muoniumplayer.core.ncm.qq.QQDiscoveryApi.topLists();
+        if (lists.isEmpty()) return Collections.emptyList();
+        List<PlayList> cards = new ArrayList<>();
+        for (com.muoniumplayer.core.ncm.qq.QQDiscoveryApi.TopList list : lists) {
+            PlayList card = new PlayList(-3_000_000L - list.id, list.title, list.coverUrl, 0, 0L,
+                    null, "QQ 音乐榜单", 0L);
+            card.setPlatform(MusicPlatform.QQ);
+            card.setPlatformPlaylistId("toplist:" + list.id);
+            cards.add(card);
+        }
+        return cards;
+    }
+
+    public static List<PlayList> loadDigitalAlbumCardItems(Map<Long, Runnable> actionsOut) {
+        CardPage page = digitalAlbumCards();
+        if (actionsOut != null) {
+            actionsOut.clear();
+            actionsOut.putAll(page.actions);
+        }
+        return page.items;
     }
 
     /**
@@ -552,9 +633,15 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
 
     /** Loads the first account cloud-drive page and exposes it through the existing playback queue. */
     public static NCMPanel loadCloudSongsPanel() {
+        List<Music> songs = fetchCloudSongs();
+        if (songs.isEmpty()) return null;
+        return buildSongsPanel(songs, "音乐云盘");
+    }
+
+    private static List<Music> fetchCloudSongs() {
         JsonObject root = CloudMusicApi.userCloudSongs(200, 0).toJsonObject();
         JsonArray entries = cloudEntries(root);
-        if (entries == null || entries.size() == 0) return null;
+        if (entries == null || entries.size() == 0) return Collections.emptyList();
 
         List<Music> songs = new ArrayList<>();
         List<Long> unresolvedIds = new ArrayList<>();
@@ -585,8 +672,7 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
                 }
             }
         }
-        if (songs.isEmpty()) return null;
-        return buildSongsPanel(songs, "音乐云盘");
+        return songs;
     }
 
     private static JsonArray cloudEntries(JsonObject root) {

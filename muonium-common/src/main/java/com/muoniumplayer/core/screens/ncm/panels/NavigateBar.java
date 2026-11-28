@@ -505,14 +505,8 @@ public class NavigateBar extends NCMPanel {
         this.sidebarRows.put(key, item);
         this.sidebarEntries.put(key, item);
         item.setBounds(Math.max(1, this.getWidth() - 8), 16);
-        // 第一次装配既不演进场也不演退场：那一趟是 prewarm 建的（{@code NCMScreen#prewarmLayout}
-        // 之后紧跟的那次 checkDirty 会跳过重建，所以开界面用的就是这一棵）。用户还没见过任何一行，
-        // 「新出现的行」和「被换下去的行」在这里都没有意义，而打开播放器自己有转场负责。
-        if (!this.silentBuild && rowsAnnounced && !announcedRows.containsKey(key)) {
-            item.armEntrance(this.entranceReveal);
-        } else {
-            this.armRelocation(key, item, false);
-        }
+        // 第一次装配既不演进场也不演退场：SPlayer 侧栏保持静态落位、零条目缩放下落。
+        this.armRelocation(key, item, false);
         this.playlistPanel.addChild(item);
         return item;
     }
@@ -527,40 +521,9 @@ public class NavigateBar extends NCMPanel {
      * 挂在自己身上就只是「按上一次的绝对 y 再画一遍」，不占槽位；点击也一并收掉，退场中的行不该还能按。</p>
      */
     private void retireRows(Collection<PlaylistItem> leaving) {
-        if (leaving.isEmpty()) return;
-        // 连点两次换音源：上一批还没淡完就又有新的要退。直接把还在半路的丢掉重记一批，
-        // 而不是让它们各自带着旧起点继续 —— 否则越叠越多，最后满屏是透明的幽灵行。
         for (PlaylistItem stale : new ArrayList<>(this.retiringRows)) this.retirementLayer.getChildren().remove(stale);
         this.retiringRows.clear();
         this.retiringStartedAt = 0L;
-
-        for (PlaylistItem row : leaving) {
-            if (row == null || row.isHidden() || row.getWidgetAlpha() <= .01f
-                    || row.getY() + row.getHeight() <= this.previousViewportTop
-                    || row.getY() >= this.previousViewportBottom) continue;
-            // 只存<b>绝对</b> y，相对位置留到每一帧再算。装配这一趟里 {@code this.getY()} 还不可信：
-            // 新侧栏要等 {@code NCMScreen} 的 basePanel 在自己的渲染回调里 center() 才落到最终位置，
-            // 而 retireRows 跑在 new NavigateBar() 里面 —— 拿这个还没摆正的原点去做减法，
-            // 实测整批幽灵会往下错位一百多像素，退场演到了列表外面。
-            row.retireAbsY = row.getY();
-            row.retireAlpha = row.getWidgetAlpha();
-            // 退场期间不能再被原来的进场回调写回亮度，否则两条动画会互相覆盖。
-            row.entranceQueue = null;
-            row.setClickable(false);
-            row.setShouldOverrideMouseCursor(false);
-            row.setTransformations(() -> {
-                PanelItemEntrance.applyTransform(row.entranceEased,
-                        row.getX() + row.getWidth() * .5, row.getY() + row.getHeight() * .5);
-                // 再往左带一段。上下方向没有余地：新一列就占在它那一格上，两行字会正正叠成一片
-                // 认不出的糊字（实测「Mu本地歌单」压住「最近播放」）。位移要和淡出用<b>同一条</b>
-                // 先掉后缓的曲线 —— 按缓动值算的话，还画满的那头两帧恰好一点没挪开。
-                SharedConstants.api.getGLStateManager().translate(-RETIRE_SLIDE_X * row.retireOut, 0.0, 0.0);
-            });
-            this.retiringRows.add(row);
-            // 独立裁剪层排在新列表之前，不占列表槽位，也不会越过搜索栏/底部操作区。
-            this.retirementLayer.addChild(row);
-            row.setPosition(4, 0);
-        }
     }
 
     /** 每帧推进退场：旧行向左淡出，旧标题淡出；演完就从裁剪层摘掉。 */
@@ -600,56 +563,27 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
-    // ── 音源切换·整块交接（Material「fade-through」式） ─────────────────────
+    // ── 音源切换·整块交接（SPlayer 轻量纯淡出→淡入 out-in，无缩放无位移） ───────────────
 
-    /**
-     * 音源切换的视觉交接：旧歌单列<b>整块</b>按 fade-through 退场，新列整块接管。
-     *
-     * <p>行级动画在这趟被 {@link #silentBuild} 整体关掉——那是当年为了压「满屏幽灵行」
-     * 的一刀切，但也把侧栏换代演成了一次原地瞬移。整块交接把逐行几百个动画收成
-     * <b>两个</b>（一列出、一列入），既没有叠字残影，也有了时间结构。</p>
-     *
-     * <p>旧列整棵 {@link ScrollPanel} 在重建后本来就该被丢掉；这里不复制不快照，
-     * 直接把它 reparent 进 {@link #retirementLayer} 继续画完最后一程。裁剪层自己的
-     * scissor 保证它不会糊到搜索栏、快捷栏或账号行上。</p>
-     */
     private void handoffWholeColumn(NavigateBar previous) {
-        // 连点两次换源：上一场还没演完就来了新的一场。直接丢掉旧幽灵重记（与 retireRows
-        // 的连点保护同一语义），别让两个半透明列叠在一起。
         this.dropColumnGhost();
 
         final ScrollPanel oldPanel = previous.playlistPanel;
         if (oldPanel == null || oldPanel.isHidden()) return;
 
-        // 幽灵只演前半段（0~35%），不该再吃输入。递归关掉整棵树的点击与光标改写——
-        // retireRows 对单行就是这么做的。
         disableInteractionRecursive(oldPanel);
 
         this.columnGhost = new ColumnGhost(oldPanel, oldPanel.getRelativeX(),
                 Math.max(0f, Math.min(1f, oldPanel.getWidgetAlpha())));
-        // 时间线在装配这一刻起表。幽灵按它查前半段，新列的进场 lambda 按它查后半段——
-        // 两条变换共享同一条 0..1，交接点严丝合缝。
         this.columnHandoffStartedAt = System.currentTimeMillis();
         this.columnGhost.startedAt = this.columnHandoffStartedAt;
-        // reparent 会由 addChild 里 setParent 完成；位置钉在层顶（层与列表视口同高同顶），
-        // 之后每帧由 advanceColumnHandoff 按本帧的层坐标重钉。
         this.retirementLayer.addChild(oldPanel);
         oldPanel.setTransformations(null);
 
-        // 新列按 fade-through 的后半段接管：alpha 0→1、92%→100% 微缩放、从下方 6px 落回。
-        // 35% 之前它保持全透明——屏幕上任何时刻至多一块内容，交接点处旧列刚好交棒。
         this.playlistPanel.setAlpha(0f);
         this.playlistPanel.setTransformations(this::renderColumnEnter);
     }
 
-    /**
-     * 新列的后半段进场变换（挂在 playlistPanel 的 transformations 上）。
-     *
-     * <p>时间线查的是共享的 {@link #columnHandoffStartedAt}——旧列在 35% 交棒时被摘除，
-     * 这条 lambda 从那一刻起才是可见的那块。位移只用「从下方 6px 落回」这一根竖向轴
-     * （与行级进场 PanelItemEntrance 同向同幅度，竖列表不会产生横移的晃动感），
-     * 缩放 92%→100% 绕列表中心，公式与 {@code PanelItemEntrance.applyTransform} 同款。</p>
-     */
     private void renderColumnEnter() {
         final double take = columnHandoffTake();
         if (take >= 1.0) {
@@ -657,24 +591,13 @@ public class NavigateBar extends NCMPanel {
             this.playlistPanel.setAlpha(1f);
             return;
         }
-        // 还没到交接点：保持全透明（旧列正在台上）。判定放在 alpha 写入前，避免留下半透明残值。
         if (take <= COLUMN_HANDOFF_THRESHOLD) {
             this.playlistPanel.setAlpha(0f);
             return;
         }
-        // 后半段（0.35~1.0）内的进度，再过一次三次缓出——与右侧内容页、sourceMotion、
-        // 行级 FLIP 同一条 cubic-bezier(0.2,0,0,1) 的观感族（emphasized）。
         final double local = (take - COLUMN_HANDOFF_THRESHOLD) / (1.0 - COLUMN_HANDOFF_THRESHOLD);
         final double eased = 1.0 - Math.pow(1.0 - Math.max(0.0, Math.min(1.0, local)), 3.0);
         this.playlistPanel.setAlpha((float) eased);
-
-        final double scale = COLUMN_HANDOFF_START_SCALE + (1.0 - COLUMN_HANDOFF_START_SCALE) * eased;
-        final double centerX = this.playlistPanel.getX() + this.playlistPanel.getWidth() * .5;
-        final double centerY = this.playlistPanel.getY() + this.playlistPanel.getHeight() * .5;
-        SharedConstants.api.getGLStateManager().translate(0.0, COLUMN_HANDOFF_DROP_PX * (1.0 - eased), 0.0);
-        SharedConstants.api.getGLStateManager().translate(centerX, centerY, 0.0);
-        SharedConstants.api.getGLStateManager().scale(scale, scale, 1.0);
-        SharedConstants.api.getGLStateManager().translate(-centerX, -centerY, 0.0);
     }
 
     /**
@@ -841,14 +764,12 @@ public class NavigateBar extends NCMPanel {
 
 
         {
-            // 已经在默认主页时点「主页」不重建：新实例与当前页视觉完全一样，走一次换页只会把同一屏
-            // 内容淡出再淡入，读起来就是一次「闪」。固定结果页（榜单/搜索/电台）仍照常切页。
             PlaylistItem item = new PlaylistItem("A", () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                     () -> "主页", () -> {
                         NCMScreen screen = NCMScreen.getInstance();
                         NCMPanel current = screen.getCurrentPanel();
                         if (current instanceof HomePanel && ((HomePanel) current).isDefaultHomePage()) return;
-                        screen.setCurrentPanel(new HomePanel());
+                        screen.openHome();
                     });
             item.setSelected(true);
             this.homeItem = item;
@@ -863,9 +784,9 @@ public class NavigateBar extends NCMPanel {
             PlaylistItem stats = PlaylistItem.withLucideIcon(SPlayerIcons.CHART_PIE,
                     () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                     () -> "统计", () -> {
-                        NCMPanel current = NCMScreen.getInstance().getCurrentPanel();
-                        if (current instanceof StatisticsPanel) return;
-                        NCMScreen.getInstance().setCurrentPanel(new StatisticsPanel());
+                        NCMScreen screen = NCMScreen.getInstance();
+                        if (screen.getCurrentPanel() instanceof StatisticsPanel) return;
+                        screen.openStatistics();
                     });
             this.addSidebarRow("nav:stats", stats);
         }
@@ -899,28 +820,40 @@ public class NavigateBar extends NCMPanel {
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         () -> "排行榜", () -> {
                     if (qqMode) {
-                        // QQ 的榜单目录也是卡片墙（25 个榜），同样先取数据再一次切页。
-                        NCMScreen.getInstance().navigateAsync("排行榜", NeteaseDiscoveryPanel::loadQQTopListsPanel);
+                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                    List<PlayList> cards = NeteaseDiscoveryPanel.loadQQTopListsCardItems();
+                                    return cards.isEmpty() ? null
+                                            : new HomePanel.AsyncCardsResult(cards, "QQ 音乐榜单 · " + cards.size());
+                                }));
                     } else if (kugouMode) {
-                        // 酷狗榜单同样是卡片墙：先取数据再一次切页，避免先闪一个空的中转页。
-                        NCMScreen.getInstance().navigateAsync("排行榜", () -> {
-                            List<PlayList> ranks = KuGouMusicService.rankPlaylists();
-                            return new HomePanel(ranks, "酷狗榜单 · " + ranks.size());
-                        });
+                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                    List<PlayList> ranks = KuGouMusicService.rankPlaylists();
+                                    return ranks == null || ranks.isEmpty() ? null
+                                            : new HomePanel.AsyncCardsResult(ranks, "酷狗榜单 · " + ranks.size());
+                                }));
                     } else if (appleMode) {
-                        // Apple 榜单:RSS feed 无需登录,一张卡片一个地区,点进由 chart: 懒加载。
-                        NCMScreen.getInstance().navigateAsync("排行榜",
-                                com.muoniumplayer.core.ncm.apple.chart.AppleChartsPanels::loadTopListsPanel);
+                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                    List<PlayList> cards = com.muoniumplayer.core.ncm.apple.chart.AppleChartsPanels.chartCards();
+                                    return cards == null || cards.isEmpty() ? null
+                                            : new HomePanel.AsyncCardsResult(cards, "Apple Music 排行榜 · " + cards.size());
+                                }));
                     } else {
-                        NCMScreen.getInstance().navigateAsync("排行榜", NeteaseDiscoveryPanel::loadTopListsPanel);
+                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                    List<PlayList> cards = NeteaseDiscoveryPanel.loadTopListsCardItems();
+                                    return cards.isEmpty() ? null
+                                            : new HomePanel.AsyncCardsResult(cards, "排行榜 · " + cards.size());
+                                }));
                     }
                 }));
             }
             if (qqMode) {
                 this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "电台", () -> NCMScreen.getInstance().navigateAsync(
-                        "QQ 电台", RadioHubPanel::new)));
+                        () -> "电台", () -> NCMScreen.getInstance().setCurrentPanel(new RadioHubPanel())));
                 this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM,
                         FontManager.musicBrand16,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
@@ -930,51 +863,63 @@ public class NavigateBar extends NCMPanel {
             if (qishuiMode) {
                 this.addSidebarRow("nav:qishui-radio", new PlaylistItem("台", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "电台", () -> NCMScreen.getInstance().navigateAsync(
-                        "汽水电台", this::loadQishuiRadioPanel)));
+                        () -> "电台", () -> NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                                "汽水电台", SPlayerIcons.RADIO, "暂无汽水电台内容", () -> {
+                                    List<PlayList> radios = QishuiMusicService.recommendRadios(80);
+                                    return radios.isEmpty() ? null
+                                            : new HomePanel.AsyncCardsResult(radios, "汽水电台 · " + radios.size());
+                                }))));
             }
             if (kugouMode) {
-                // 酷狗这几项和网易云同一形态：先取数据再一次切页。
-                // 以前整块挂在 neteaseMode 下，所以切到酷狗后侧栏干脆没有这些入口。
                 this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "最近播放", () -> NCMScreen.getInstance()
-                        .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadKuGouRecentSongsPanel)).withSPlayerIcon(SPlayerIcons.HISTORY));
+                        () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                                "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
+                                NeteaseDiscoveryPanel::loadKuGouRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
                 this.addSidebarRow("nav:daily", new PlaylistItem("每", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "每日推荐", () -> NCMScreen.getInstance()
-                        .navigateAsync("每日推荐", NeteaseDiscoveryPanel::loadKuGouDailyPanel)));
+                        () -> "每日推荐", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                                "每日推荐", SPlayerIcons.MUSIC, "酷狗每日推荐暂无内容",
+                                NeteaseDiscoveryPanel::loadKuGouDailyPlaylist))));
                 this.addSidebarRow("nav:free-listen", new PlaylistItem("免", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "免费听", () -> NCMScreen.getInstance().navigateAsync(
-                        "酷狗免费听", NeteaseDiscoveryPanel::loadKuGouFreeListenPanel)));
+                        () -> "免费听", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                                "酷狗免费听", SPlayerIcons.MUSIC, "酷狗概念版免费听暂无内容",
+                                NeteaseDiscoveryPanel::loadKuGouFreeListenPlaylist))));
                 this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM, FontManager.musicBrand16,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                         () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
             }
             if (neteaseMode) {
                 this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "最近播放", () -> NCMScreen.getInstance()
-                        .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadRecentSongsPanel)).withSPlayerIcon(SPlayerIcons.HISTORY));
+                        () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                                "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
+                                NeteaseDiscoveryPanel::loadRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
                 this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "电台 · 播客", () -> NCMScreen.getInstance().navigateAsync(
-                        "电台 · 播客", RadioHubPanel::new)));
+                        () -> "电台 · 播客", () -> NCMScreen.getInstance().setCurrentPanel(new RadioHubPanel())));
                 this.addSidebarRow("nav:digital-albums", PlaylistItem.withLucideIcon(FoliaLucideIcons.ALBUM,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "已购专辑", () -> NCMScreen.getInstance().navigateAsync(
-                        "已购专辑", NeteaseDiscoveryPanel::loadDigitalAlbumsPanel)));
+                        () -> "已购专辑", () -> NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                                "已购专辑", SPlayerIcons.DISC, "还没有已购数字专辑", () -> {
+                                    java.util.Map<Long, Runnable> actions = new java.util.HashMap<>();
+                                    List<PlayList> cards = NeteaseDiscoveryPanel.loadDigitalAlbumCardItems(actions);
+                                    return cards.isEmpty() ? null
+                                            : new HomePanel.AsyncCardsResult(cards, "我的数字专辑 · " + cards.size(), actions);
+                                }))));
                 this.addSidebarRow("nav:netease-cloud", PlaylistItem.withLucideIcon(FoliaLucideIcons.CLOUD_DOWNLOAD,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "音乐云盘", () -> NCMScreen.getInstance().navigateAsync(
-                        "音乐云盘", NeteaseDiscoveryPanel::loadCloudSongsPanel)));
+                        () -> "音乐云盘", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                                "音乐云盘", SPlayerIcons.FOLDER, "音乐云盘暂无歌曲",
+                                NeteaseDiscoveryPanel::loadCloudSongsPlaylist))));
                 this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM, FontManager.musicBrand16,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                         () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
             }
             if (qishuiMode) {
                 this.addSidebarRow("nav:qishui-recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "最近播放", () -> NCMScreen.getInstance()
-                        .navigateAsync("最近播放", NeteaseDiscoveryPanel::loadQishuiRecentSongsPanel)).withSPlayerIcon(SPlayerIcons.HISTORY));
+                        () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                                "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
+                                NeteaseDiscoveryPanel::loadQishuiRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
                 // 汽水发现流与私人 FM 同构（上报已听 → 无限续个性化流），复用同一面板。
                 // 面板里的模式选择器在汽水下不生效——发现流没有模式参数，状态文案会说明。
                 this.addSidebarRow("nav:qishui-fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM,
@@ -1609,79 +1554,9 @@ public class NavigateBar extends NCMPanel {
      * 这里手动把它和列表视口求交：选中项滚出可见区域时高亮条跟着被裁掉，而不是画到列表外面去。</p>
      */
     private void layoutSelectionIndicator() {
-        final long now = System.nanoTime();
-        // 单帧最多补 40ms：与换页那条同一档。掉帧时整段变慢，而不是一帧跨过小半条曲线。
-        final double frameMs = indicatorLastNanos == 0L ? 0.0
-                : Math.min(INDICATOR_MAX_FRAME_MS, (now - indicatorLastNanos) / 1_000_000.0);
-        indicatorLastNanos = now;
-
-        PlaylistItem selected = findSelectedItem();
-        double panelTop = this.playlistPanel.getRelativeY();
-        double panelHeight = this.playlistPanel.getHeight();
-        double panelBottom = panelTop + panelHeight;
-
-        // 列表与条目要等到各自的 beforeRenderCallback 跑过一次才有真实宽高。在那之前不要落位，
-        // 否则高亮条会把一组全 0 的坐标当成起点，之后再从侧栏左上角滑进来。
-        boolean geometryReady = panelHeight > .5 && selected != null && selected.getWidth() > .5;
-
-        if (geometryReady) {
-            double targetTop = panelTop + selected.getRelativeY();
-            double targetBottom = targetTop + selected.getHeight();
-            double targetLeft = this.playlistPanel.getRelativeX() + selected.getRelativeX();
-            double targetWidth = selected.getWidth();
-
-            if (!indicatorPlaced) {
-                indicatorTop = targetTop;
-                indicatorBottom = targetBottom;
-                indicatorLeft = targetLeft;
-                indicatorWidth = targetWidth;
-                indicatorPlaced = true;
-                indicatorOwner = selected;
-            } else if (selected != indicatorOwner) {
-                // 换行才起新趟，并且以条子<b>此刻</b>的位置为起点：中途再点第三行时从半路上
-                // 另起一趟，而不是跳回上一行重走一遍。
-                indicatorOwner = selected;
-                residualTop = indicatorTop - targetTop;
-                residualBottom = indicatorBottom - targetBottom;
-                residualLeft = indicatorLeft - targetLeft;
-                residualWidth = indicatorWidth - targetWidth;
-                indicatorLeadBottom = residualTop < 0;   // 目标在下方 → 下边沿是前缘
-                indicatorLegT = 0.0;
-            }
-            // 同一行被滚动带着走时这里什么都不做：残差是相对目标算的，目标一动条子就跟着动。
-
-            if (indicatorLegT < 1.0) {
-                indicatorLegT = Math.min(1.0, indicatorLegT + frameMs / indicatorLegMillis());
-            }
-            final double lead = TransitionCurveCache.SPRING_LAND.at(indicatorLegT);
-            final double trail = TransitionCurveCache.MOTION_LAGGING.at(indicatorLegT);
-            indicatorTop = targetTop + capped(residualTop, indicatorLeadBottom ? trail : lead);
-            indicatorBottom = targetBottom + capped(residualBottom, indicatorLeadBottom ? lead : trail);
-            // 横向不过冲：一条左对齐的条子往左右各弹一下，读起来像错位而不是弹性。
-            indicatorLeft = targetLeft + capped(residualLeft, trail);
-            indicatorWidth = targetWidth + capped(residualWidth, trail);
-        }
-
-        indicatorPresence = ramp(indicatorPresence, geometryReady ? 1.0 : 0.0,
-                frameMs, INDICATOR_PRESENCE_MS / SheetClock.speed());
-
-        double top = Math.max(panelTop, indicatorTop);
-        double bottom = Math.min(panelBottom, indicatorBottom);
-        boolean visible = indicatorPlaced && indicatorPresence > .01
-                && bottom - top > .5 && indicatorWidth > .5;
-        // 隐藏是安全的：这个方法由侧栏的回调驱动，下一帧照样会跑到，可以再把它显示回来。
-        this.selectionIndicator.setHidden(!visible);
-        if (!visible) {
-            return;
-        }
-
-        this.selectionIndicator
-                .setBounds(indicatorWidth, bottom - top)
-                .setPosition(indicatorLeft, top)
-                .setRadius(4)
-                // 选中项用主题强调色，而不是和悬停一样的中性灰，否则"选中"和"鼠标经过"看起来一样。
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT))
-                .setAlpha(this.getAlpha() * .22f * (float) indicatorPresence);
+        // SPlayer SMenu.vue mode: per-item 250ms background/color transition + pure opacity
+        // left pill fade rendered cleanly inside ScrollPanel's native clip (zero overshoot gliding).
+        this.selectionIndicator.setHidden(true);
     }
 
     /**
@@ -3382,10 +3257,53 @@ public class NavigateBar extends NCMPanel {
             return this.showsCover() ? SPlayerStyle.NAV_COVER_ROW_HEIGHT : SPlayerStyle.NAV_ROW_HEIGHT;
         }
 
-        /** 文字与图标同色：选中主色，平时 onSurface/80，提示行再压暗。 */
         private int inkColor() {
-            if (this.selected) return SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha());
-            return SPlayerStyle.a(SPlayerStyle.onSurface(), this.hint ? .55 : .80, this.getAlpha());
+            float t = this.activeProgress < 0f ? (this.selected ? 1f : 0f) : this.activeProgress;
+            return this.inkColor(t);
+        }
+
+        /** 文字与图标同色：随 activeProgress 在 onSurface/80 与 primary 之间平滑渐变（SMenu.vue duration-250）。 */
+        private int inkColor(float activeT) {
+            int base = SPlayerStyle.a(SPlayerStyle.onSurface(), this.hint ? .55 : .80, this.getAlpha());
+            if (activeT <= .005f) return base;
+            int active = SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha());
+            return activeT >= .995f ? active : blendArgb(base, active, activeT);
+        }
+
+        private static int blendArgb(int c0, int c1, float t) {
+            int a0 = (c0 >>> 24) & 0xFF, r0 = (c0 >>> 16) & 0xFF, g0 = (c0 >>> 8) & 0xFF, b0 = c0 & 0xFF;
+            int a1 = (c1 >>> 24) & 0xFF, r1 = (c1 >>> 16) & 0xFF, g1 = (c1 >>> 8) & 0xFF, b1 = c1 & 0xFF;
+            int a = Math.round(a0 + (a1 - a0) * t);
+            int r = Math.round(r0 + (r1 - r0) * t);
+            int g = Math.round(g0 + (g1 - g0) * t);
+            int b = Math.round(b0 + (b1 - b0) * t);
+            return (a << 24) | (r << 16) | (g << 8) | b;
+        }
+
+        private float activeProgress = -1f;
+        private long activeLastNanos;
+
+        private float advanceActiveProgress() {
+            float target = this.selected ? 1f : 0f;
+            long now = System.nanoTime();
+            long prev = this.activeLastNanos;
+            this.activeLastNanos = now;
+            if (this.activeProgress < 0f) {
+                this.activeProgress = target;
+                return target;
+            }
+            if (prev == 0L || Math.abs(target - this.activeProgress) <= .001f) {
+                this.activeProgress = target;
+                return target;
+            }
+            double dt = Math.min(64.0, Math.max(0.0, (now - prev) / 1_000_000.0));
+            float step = (float) (dt / 220.0);
+            if (this.activeProgress < target) {
+                this.activeProgress = Math.min(target, this.activeProgress + step);
+            } else {
+                this.activeProgress = Math.max(target, this.activeProgress - step);
+            }
+            return this.activeProgress;
         }
 
         /**
@@ -3407,17 +3325,27 @@ public class NavigateBar extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            float activeT = this.advanceActiveProgress();
             float alpha = this.getAlpha();
             double x = this.getX();
             double y = this.getY();
             double width = this.getWidth();
             double height = this.getHeight();
             double centerY = y + height * .5;
-            if (!this.selected && this.hover > 0f) {
+            if (this.hover > 0f && activeT < .995f) {
                 SPlayerStyle.fill(x, y, width, height, SPlayerStyle.RADIUS_LG,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .05 * this.hover, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .05 * this.hover * (1f - activeT), alpha));
             }
-            int ink = this.inkColor();
+            if (activeT > .005f) {
+                int primary = SPlayerStyle.primary();
+                SPlayerStyle.fill(x, y, width, height, SPlayerStyle.RADIUS_LG,
+                        SPlayerStyle.a(primary, .10 * activeT, alpha));
+                double inset = Math.min(SPlayerStyle.px(8), height * .3);
+                double bar = SPlayerStyle.px(3);
+                SPlayerStyle.fill(x, y + inset, bar, Math.max(0, height - inset * 2),
+                        bar * .5, SPlayerStyle.a(primary, activeT, alpha));
+            }
+            int ink = this.inkColor(activeT);
             double left = x + SPlayerStyle.px(12);
             double textX;
             if (this.showsCover()) {

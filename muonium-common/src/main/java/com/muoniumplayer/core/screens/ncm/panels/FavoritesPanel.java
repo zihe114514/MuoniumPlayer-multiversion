@@ -56,24 +56,38 @@ public class FavoritesPanel extends NCMPanel {
 
     private DetailHeader header;
     private SPlayerTabs tabs;
+    private SPlayerContentSlot contentSlot;
     private Panel listHost;
     private ScrollPanel grid;
     private PanelStateWidget state;
     /** 0 = 歌单，1 = 专辑，2 = 歌手。 */
     private int selectedTab;
     private double gridViewport = -1.0;
-    /**
-     * 换页内容的过渡（SPlayer STabs 的 animated 面板：{@code duration-240
-     * ease-[cubic-bezier(0.4,0,0.2,1)]}，进场 opacity 0 → 1）。指示条自己是滑过去的，内容再叠一层
-     * 快速淡入，读起来就是「短横滑到新页签、内容跟着换上来」。
-     */
-    private final CssTransition contentFade = new CssTransition(240.0, TransitionCurveCache.MOTION_LAGGING);
+    private final boolean asyncLoad;
+    private volatile boolean loading;
+    private long asyncGeneration;
+
+    /** Distributed self-loading SPlayer Favorites page (mounts header immediately, loads data in slot). */
+    public FavoritesPanel() {
+        this.playlists = new ArrayList<>();
+        this.albums = new ArrayList<>();
+        this.artists = new ArrayList<>();
+        this.asyncLoad = true;
+        this.setNavigationKey("nav:favorites");
+    }
 
     public FavoritesPanel(List<PlayList> playlists, List<ArtistCatalogService.ArtistAlbum> albums,
                           List<ArtistCatalogService.ArtistRef> artists) {
         this.playlists = playlists == null ? new ArrayList<>() : new ArrayList<>(playlists);
         this.albums = albums == null ? new ArrayList<>() : new ArrayList<>(albums);
         this.artists = artists == null ? new ArrayList<>() : new ArrayList<>(artists);
+        this.asyncLoad = false;
+        this.setNavigationKey("nav:favorites");
+    }
+
+    @Override
+    public boolean isContentLoading() {
+        return this.loading;
     }
 
     @Override
@@ -81,6 +95,7 @@ public class FavoritesPanel extends NCMPanel {
         this.getChildren().clear();
         this.selectedTab = 0;
         this.gridViewport = -1.0;
+        this.asyncGeneration++;
 
         this.header = new DetailHeader();
         this.addChild(this.header);
@@ -93,16 +108,14 @@ public class FavoritesPanel extends NCMPanel {
         this.tabs.tabs("歌单", "专辑", "歌手").selected(0)
                 .onSelect(index -> this.switchTab(index));
 
-        // 列表区从页头下面起：包一层 host，几何只在它自己的回调里算，网格与卡片都挂在它里面。
-        this.listHost = new Panel();
-        this.addChild(this.listHost);
-        this.listHost.setClickable(false);
-        this.contentFade.jumpTo(1.0);
-        this.listHost.setBeforeRenderCallback(() -> {
+        this.contentSlot = new SPlayerContentSlot();
+        this.addChild(this.contentSlot);
+        this.contentSlot.setBeforeRenderCallback(() -> {
             double top = this.header.height();
-            this.listHost.setBounds(0, top, this.getWidth(), Math.max(0.0, this.getHeight() - top));
-            this.listHost.setAlpha((float) this.contentFade.advance(System.nanoTime()));
+            this.contentSlot.setBounds(0, top, this.getWidth(), Math.max(0.0, this.getHeight() - top));
         });
+        this.listHost = this.contentSlot.contentHost();
+        this.state = this.contentSlot.stateWidget();
 
         this.grid = new ScrollPanel();
         this.listHost.addChild(this.grid);
@@ -112,11 +125,61 @@ public class FavoritesPanel extends NCMPanel {
         this.grid.setBeforeRenderCallback(() -> {
             double width = Math.max(1.0, this.listHost.getWidth() - GRID_PADDING_X * 2);
             this.grid.setBounds(GRID_PADDING_X, 0, width, this.listHost.getHeight());
-            this.relayoutGrid();
+            if (!this.loading) {
+                this.relayoutGrid();
+            }
         });
 
-        this.state = PanelStateWidget.cover(this, this.listHost);
-        this.relayoutGrid();
+        if (this.asyncLoad) {
+            this.startAsyncLoad();
+        } else {
+            this.loading = false;
+            this.contentSlot.snapToContent();
+            this.relayoutGrid();
+        }
+    }
+
+    private void startAsyncLoad() {
+        final long generation = ++this.asyncGeneration;
+        final long hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
+        this.loading = true;
+        this.contentSlot.showLoading(null);
+        MultiThreadingUtil.runAsync(() -> {
+            FavoritePages.FavoritesData loaded = null;
+            Throwable failure = null;
+            try {
+                loaded = FavoritePages.loadFavoritesData();
+            } catch (Throwable throwable) {
+                failure = throwable;
+                System.err.println("[Music/Favorites] async load failed: " + throwable);
+            }
+            final FavoritePages.FavoritesData result = loaded;
+            final Throwable error = failure;
+            MultiThreadingUtil.runOnMainThread(() -> {
+                NCMScreen screen = NCMScreen.getInstance();
+                if (generation != this.asyncGeneration
+                        || hostGeneration != screen.getContentHostGeneration()
+                        || !screen.isContentPanelActive(this)) {
+                    return;
+                }
+                this.loading = false;
+                if (error != null || result == null) {
+                    String detail = error == null ? "网络请求失败"
+                            : (error.getMessage() == null || error.getMessage().trim().isEmpty()
+                            ? error.getClass().getSimpleName() : error.getMessage().trim());
+                    this.contentSlot.showError(detail, this::startAsyncLoad);
+                    return;
+                }
+                this.playlists.clear();
+                this.playlists.addAll(result.playlists);
+                this.albums.clear();
+                this.albums.addAll(result.albums);
+                this.artists.clear();
+                this.artists.addAll(result.artists);
+                this.gridViewport = -1.0;
+                this.syncSlotAfterTabChange();
+            });
+        });
     }
 
     @Override
@@ -126,6 +189,7 @@ public class FavoritesPanel extends NCMPanel {
 
     /** 页头的计数行：与 SPlayer 的 {@code common.total*} 同一套词，按当前 tab 换。 */
     private String countNote() {
+        if (this.loading) return "加载中";
         int count = this.currentCount();
         return this.selectedTab == 0 ? "共 " + count + " 个歌单"
                 : this.selectedTab == 1 ? "共 " + count + " 张专辑" : "共 " + count + " 位歌手";
@@ -136,13 +200,22 @@ public class FavoritesPanel extends NCMPanel {
         this.selectedTab = Math.max(0, Math.min(2, index));
         // SPlayerTabs 的回调只通知不改选中：指示条与主色由调用方同步（歌手页在 renderTabs 里做同一步）。
         this.tabs.selected(this.selectedTab);
-        // 重建被「视口没变就跳过」的去重挡住了：进 tab 换的是数据不是几何，必须强制重排一次。
-        this.gridViewport = -1.0;
-        this.grid.scrollToOffsetImmediately(0);
-        this.relayoutGrid();
-        // 内容随短横一起换上来：从透明快速淡入（SPlayer STabs animated 面板的过场）。
-        this.contentFade.jumpTo(0.0);
-        this.contentFade.setTarget(1.0, System.nanoTime());
+        if (this.loading) return;
+        this.syncSlotAfterTabChange();
+    }
+
+    private void syncSlotAfterTabChange() {
+        if (this.currentCount() == 0) {
+            this.gridViewport = -1.0;
+            this.grid.scrollToOffsetImmediately(0);
+            this.relayoutGrid();
+            return;
+        }
+        this.contentSlot.swapContent(() -> {
+            this.gridViewport = -1.0;
+            this.grid.scrollToOffsetImmediately(0);
+            this.relayoutGrid();
+        });
     }
 
     /** 当前 tab 的条目数（计数行报的是总量）。 */
@@ -440,27 +513,23 @@ public class FavoritesPanel extends NCMPanel {
      * 组成一张接「最近播放」的虚拟单再进 {@code PlaylistPanel} —— 与歌手页开专辑同一条路。
      */
     private static void openAlbum(ArtistCatalogService.ArtistAlbum album) {
-        MultiThreadingUtil.runAsync(() -> {
-            List<Music> tracks = new ArrayList<>();
-            try {
-                tracks = ArtistCatalogService.loadAlbumSongs(MusicPlatform.NETEASE, album.id, 300);
-            } catch (Throwable failure) {
-                System.err.println("[Music] favorite album detail failed: " + failure);
-            }
-            List<Music> loaded = tracks;
-            MultiThreadingUtil.runOnMainThread(() -> {
-                if (loaded.isEmpty()) return;
-                PlayList playlist = new PlayList(-920_000_000L, album.name, album.cover, loaded.size(),
-                        0L, null, album.artist, 0L);
-                playlist.setPlatform(MusicPlatform.NETEASE);
-                playlist.setPlatformPlaylistId(album.id);
-                playlist.setSearchMode(true);
-                playlist.setSearchResultList(true);
-                playlist.setMusics(new CopyOnWriteArrayList<>(loaded));
-                playlist.setMusicsQueried(true);
-                playlist.setMusicsLoaded(true);
-                NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playlist, album.name));
-            });
-        });
+        PlayList shell = new PlayList(-920_000_000L, album.name, album.cover, album.trackCount,
+                0L, null, album.artist, 0L);
+        shell.setPlatform(MusicPlatform.NETEASE);
+        shell.setPlatformPlaylistId(album.id);
+        NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.asyncPreview(
+                shell, SPlayerIcons.MUSIC, "专辑曲目加载失败或暂无歌曲", () -> {
+                    List<Music> loaded = ArtistCatalogService.loadAlbumSongs(MusicPlatform.NETEASE, album.id, 300);
+                    if (loaded == null || loaded.isEmpty()) return null;
+                    PlayList playlist = new PlayList(-920_000_000L, album.name, album.cover, loaded.size(),
+                            0L, null, album.artist, 0L);
+                    playlist.setPlatform(MusicPlatform.NETEASE);
+                    playlist.setPlatformPlaylistId(album.id);
+                    playlist.setSearchMode(true);
+                    playlist.setMusics(new CopyOnWriteArrayList<>(loaded));
+                    playlist.setMusicsQueried(true);
+                    playlist.setMusicsLoaded(true);
+                    return playlist;
+                }));
     }
 }

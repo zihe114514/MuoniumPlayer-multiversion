@@ -6,6 +6,7 @@ import com.muoniumplayer.core.ncm.music.ListeningStats;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
@@ -351,7 +352,7 @@ final class HomeSections {
                 this.actions.add(new QuickAction(SPlayerIcons.CALENDAR_DAYS, "每日推荐", "每天为你精选",
                         () -> openDaily(platform)));
             }
-            Supplier<com.muoniumplayer.core.screens.ncm.NCMPanel> recent = recentLoader(platform);
+            Supplier<PlayList> recent = recentLoader(platform);
             this.actions.add(new QuickAction(SPlayerIcons.HISTORY, "最近播放", "本机记录，重启后仍保留",
                     () -> openRecent(platform, recent)));
             if (platform == MusicPlatform.NETEASE || platform == MusicPlatform.QQ
@@ -429,7 +430,9 @@ final class HomeSections {
         /** 每日推荐：有现成的就直接开歌曲列表页，没有就先取再开（酷狗走它自己的每日推荐页）。 */
         private static void openDaily(MusicPlatform platform) {
             if (platform == MusicPlatform.KUGOU) {
-                NCMScreen.getInstance().navigateAsync("每日推荐", NeteaseDiscoveryPanel::loadKuGouDailyPanel);
+                NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                        "每日推荐", SPlayerIcons.MUSIC, "酷狗每日推荐暂无内容",
+                        NeteaseDiscoveryPanel::loadKuGouDailyPlaylist));
                 return;
             }
             DailyRecommendService.Mix mix = DailyRecommendService.peek(platform);
@@ -449,7 +452,7 @@ final class HomeSections {
         }
 
         private static void openRecent(MusicPlatform platform,
-                                       Supplier<com.muoniumplayer.core.screens.ncm.NCMPanel> remoteFallback) {
+                                       Supplier<PlayList> remoteFallback) {
             List<ListeningStats.TrackRecord> local = ListeningStats.recentTracks(platform, 30);
             if (!local.isEmpty()) {
                 List<Music> tracks = new ArrayList<>(local.size());
@@ -457,13 +460,16 @@ final class HomeSections {
                 NeteaseDiscoveryPanel.openSongs("本机最近播放", tracks);
                 return;
             }
-            if (remoteFallback != null) NCMScreen.getInstance().navigateAsync("最近播放", remoteFallback);
+            if (remoteFallback != null) {
+                NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                        "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效", remoteFallback));
+            }
         }
 
-        private static Supplier<com.muoniumplayer.core.screens.ncm.NCMPanel> recentLoader(MusicPlatform platform) {
-            if (platform == MusicPlatform.NETEASE) return NeteaseDiscoveryPanel::loadRecentSongsPanel;
-            if (platform == MusicPlatform.KUGOU) return NeteaseDiscoveryPanel::loadKuGouRecentSongsPanel;
-            if (platform == MusicPlatform.QISHUI) return NeteaseDiscoveryPanel::loadQishuiRecentSongsPanel;
+        private static Supplier<PlayList> recentLoader(MusicPlatform platform) {
+            if (platform == MusicPlatform.NETEASE) return NeteaseDiscoveryPanel::loadRecentSongsPlaylist;
+            if (platform == MusicPlatform.KUGOU) return NeteaseDiscoveryPanel::loadKuGouRecentSongsPlaylist;
+            if (platform == MusicPlatform.QISHUI) return NeteaseDiscoveryPanel::loadQishuiRecentSongsPlaylist;
             return null;
         }
     }

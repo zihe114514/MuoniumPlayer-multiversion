@@ -15,11 +15,13 @@ class StatisticsArtistUiStaticTest {
 
     @Test
     void statisticsPageAndGlobalSidebarKeyAreWiredOnlyToSplayerBranch() throws Exception {
+        String screen = read("screens", "ncm", "NCMScreen.java");
         String navigate = read("screens", "ncm", "panels", "NavigateBar.java");
         String motion = read("screens", "ncm", "panels", "SidebarLayoutMotion.java");
         String panel = read("screens", "ncm", "panels", "StatisticsPanel.java");
         assertTrue(navigate.contains("addSidebarRow(\"nav:stats\""));
-        assertTrue(navigate.contains("new StatisticsPanel()"));
+        assertTrue(navigate.contains("screen.openStatistics()"));
+        assertTrue(screen.contains("public void openStatistics()") && screen.contains("new StatisticsPanel()"));
         assertTrue(navigate.indexOf("this.classicDelegate = previous == null ? new ClassicNavigateBar()")
                 < navigate.indexOf("addSidebarRow(\"nav:stats\""));
         assertTrue(motion.contains("key.equals(\"nav:stats\")"));

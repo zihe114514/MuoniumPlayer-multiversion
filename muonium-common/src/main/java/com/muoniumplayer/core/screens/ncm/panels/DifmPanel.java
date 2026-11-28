@@ -12,6 +12,7 @@ import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
@@ -47,6 +48,8 @@ public final class DifmPanel extends NCMPanel {
     private int loadGeneration;
 
     private ScrollPanel grid;
+    private SPlayerContentSlot contentSlot;
+    private Panel chipsHost;
     private final List<RadioCardWidget> cardWidgets = new ArrayList<>();
     private List<DjRadio> pendingCards;
     private int pendingCardIndex;
@@ -60,14 +63,21 @@ public final class DifmPanel extends NCMPanel {
     }
 
     @Override
+    public boolean isContentLoading() {
+        return this.loading;
+    }
+
+    @Override
     public void onInit() {
         loading = true;
+        failed = false;
         status = "正在获取…";
-        renderLayout();
+        buildShell();
+        syncContentSlot();
         load();
     }
 
-    private void renderLayout() {
+    private void buildShell() {
         getChildren().clear();
         cardWidgets.clear();
         pendingCards = null;
@@ -111,11 +121,16 @@ public final class DifmPanel extends NCMPanel {
             return true;
         });
 
+        this.chipsHost = new Panel();
+        this.chipsHost.setClickable(false);
+        addChild(this.chipsHost);
+        this.chipsHost.setBeforeRenderCallback(() -> this.chipsHost.setBounds(0, 0, Math.max(1.0, getWidth()), GRID_TOP));
+
         // 来源 chips + 我的收藏：收藏 chip 与来源 chip 互斥，选中其一。
         final double[] cursor = {MARGIN};
         for (final String[] source : SOURCES) {
             RoundedButtonWidget chip = new RoundedButtonWidget(source[1], FontManager.pf12);
-            addChild(chip);
+            this.chipsHost.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
@@ -133,7 +148,7 @@ public final class DifmPanel extends NCMPanel {
             });
         }
         RoundedButtonWidget collectedChip = new RoundedButtonWidget("我的收藏", FontManager.pf12);
-        addChild(collectedChip);
+        this.chipsHost.addChild(collectedChip);
         collectedChip.setShouldOverrideMouseCursor(true);
         collectedChip.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
@@ -148,15 +163,19 @@ public final class DifmPanel extends NCMPanel {
             RadioChips.paint(collectedChip, showCollected, this.accentColor, this.hoverColor);
         });
 
+        this.contentSlot = new SPlayerContentSlot();
+        addChild(this.contentSlot);
+        this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(MARGIN, GRID_TOP,
+                Math.max(1.0, getWidth() - MARGIN * 2.0),
+                Math.max(1.0, getHeight() - GRID_TOP - MARGIN)));
+
         ScrollPanel list = new ScrollPanel();
-        addChild(list);
+        this.contentSlot.contentHost().addChild(list);
         this.grid = list;
         list.setSpacing(RadioCardWidget.GRID_SPACING)
                 .setScrollStrength(44)
                 .setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL);
-        list.setBeforeRenderCallback(() -> list.setBounds(MARGIN, GRID_TOP,
-                Math.max(1.0, getWidth() - MARGIN * 2.0),
-                Math.max(1.0, getHeight() - GRID_TOP - MARGIN)));
+        list.setBeforeRenderCallback(() -> list.setMargin(0));
 
         this.setBeforeRenderCallback(() -> {
             this.accentColor = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
@@ -165,30 +184,37 @@ public final class DifmPanel extends NCMPanel {
             this.hoverColor = NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER);
             this.revealQueue.beginFrame();
             this.revealQueue.setAnimationsSuppressed(this.grid != null && this.grid.isScrollActive());
-            // chip 游标每帧归位（回调先于子控件跑）：不归位就是每帧累加，chip 漂出屏幕。
             cursor[0] = MARGIN;
             RadioCardWidget.layoutGrid(Math.max(1.0, getWidth() - MARGIN * 2.0), this.cardWidgets);
         });
+    }
 
-        // 还没有频道：整页状态（转子 / 失败带重试 / 空）盖在列表区上，由 PanelStateWidget 画。
+    private void renderLayout() {
+        if (this.contentSlot == null || this.grid == null) {
+            this.buildShell();
+        }
+        this.syncContentSlot();
+    }
+
+    private void syncContentSlot() {
+        if (this.contentSlot == null || this.grid == null) return;
+        this.cardWidgets.clear();
+        this.pendingCards = null;
+        this.grid.getChildren().clear();
         if (channels.isEmpty()) {
-            final PanelStateWidget state = PanelStateWidget.cover(this, list);
             if (loading) {
-                state.loading(null);
+                this.contentSlot.showLoading(null);
             } else {
-                state.emptyOrFailed(SPlayerIcons.RADIO, failed, PanelStateWidget.failureDetail(status),
-                        "暂无可显示内容", this::load);
+                this.contentSlot.showEmptyOrFailed(SPlayerIcons.RADIO, failed,
+                        PanelStateWidget.failureDetail(status), "暂无可显示内容", this::load);
             }
             return;
         }
-
-        // 重建整列时重新武装首屏错峰档（与 NeteaseDiscoveryPanel 同一约定）：
-        // beginFrame 只在上一帧发过号后关闭首屏让位，不 restart 的话重建后的
-        // 首屏卡片拿不到 90ms 让位档，进场与整页转场叠帧。
         this.revealQueue.restart();
         this.pendingCards = new ArrayList<>(this.channels);
         this.pendingCardIndex = 0;
         buildPendingCards();
+        this.contentSlot.showContent();
     }
 
     private void load() {
@@ -196,8 +222,9 @@ public final class DifmPanel extends NCMPanel {
         final String sources = "[" + selectedSource + "]";
         this.loading = true;
         this.failed = false;
+        this.channels = Collections.emptyList();
         this.status = "正在获取…";
-        renderLayout();
+        syncContentSlot();
         MultiThreadingUtil.runAsync(() -> {
             try {
                 List<DjRadio> loaded = showCollected
@@ -249,7 +276,9 @@ public final class DifmPanel extends NCMPanel {
                         () -> playChannel(channel),
                         () -> toggleCollect(channel));
                 card.setGridContainer(this.grid);
-                card.setEntranceAnimation(this.revealQueue);
+                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    card.setEntranceAnimation(this.revealQueue);
+                }
                 this.cardWidgets.add(card);
                 batch.add(card);
             }

@@ -103,28 +103,28 @@ public final class FavoritePages {
      * 阻塞调用，放到工作线程。
      */
     public static NCMPanel likedMusicPanel() {
+        PlayList liked = likedMusicPlaylist();
+        return liked == null ? null : new PlaylistPanel(liked, "我喜欢的音乐");
+    }
+
+    /** Resolved playlist for the current source's liked songs, or {@code null} when unavailable. */
+    public static PlayList likedMusicPlaylist() {
         MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
         if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
         else if (platform == MusicPlatform.QISHUI) awaitQishuiAccountData();
         switch (platform) {
-            case NETEASE: {
-                PlayList liked = NeteaseMusicService.likedNeteasePlaylist();
-                return liked == null ? null : new PlaylistPanel(liked, "我喜欢的音乐");
-            }
-            case KUGOU: {
-                PlayList liked = KuGouMusicService.likedKugouPlaylist();
-                return liked == null ? null : new PlaylistPanel(liked, "我喜欢的音乐");
-            }
-            case BODIAN: {
-                PlayList liked = BodianMusicService.likedBodianPlaylist();
-                return liked == null ? null : new PlaylistPanel(liked, "我喜欢的音乐");
-            }
+            case NETEASE:
+                return NeteaseMusicService.likedNeteasePlaylist();
+            case KUGOU:
+                return KuGouMusicService.likedKugouPlaylist();
+            case BODIAN:
+                return BodianMusicService.likedBodianPlaylist();
             case QISHUI: {
                 // 汽水账号里固定有一张系统建的「我喜欢的音乐」歌单：按名字认出来，按真实歌单开页
                 // （封面 / 数量 / 翻页 / 红心状态都走 acct: 详情链路，与侧栏点账号歌单同一形态）。
                 // 快照失败或没认出来时退回收藏歌曲流的虚拟单，别让栏目落空。
                 PlayList liked = QishuiMusicService.likedQishuiPlaylist();
-                if (liked != null) return new PlaylistPanel(liked, "我喜欢的音乐");
+                if (liked != null) return liked;
                 List<Music> tracks = QishuiMusicService.collectionTracks(500);
                 if (tracks.isEmpty()) return null;
                 PlayList shell = new PlayList(QISHUI_LIKED_SHELL_ID, "我喜欢的音乐", "", tracks.size(),
@@ -136,7 +136,7 @@ public final class FavoritePages {
                 shell.setMusics(new CopyOnWriteArrayList<>(tracks));
                 shell.setMusicsQueried(true);
                 shell.setMusicsLoaded(true);
-                return new PlaylistPanel(shell, "我喜欢的音乐");
+                return shell;
             }
             case YOUTUBE: {
                 // platformPlaylistId = "LM"：YouTube 喜欢的歌就是这张官方「Liked Music」歌单，
@@ -147,11 +147,31 @@ public final class FavoritePages {
                 shell.setPlatformPlaylistId("LM");
                 shell.setSearchMode(true);
                 shell.setSearchResultList(true);
-                return new PlaylistPanel(shell, "我喜欢的音乐");
+                return shell;
             }
             default:
                 return null;
         }
+    }
+
+    /** Async snapshot of favorites for all three tabs. */
+    public static final class FavoritesData {
+        final List<PlayList> playlists;
+        final List<ArtistCatalogService.ArtistAlbum> albums;
+        final List<ArtistCatalogService.ArtistRef> artists;
+
+        FavoritesData(List<PlayList> playlists, List<ArtistCatalogService.ArtistAlbum> albums,
+                      List<ArtistCatalogService.ArtistRef> artists) {
+            this.playlists = playlists;
+            this.albums = albums;
+            this.artists = artists;
+        }
+    }
+
+    public static FavoritesData loadFavoritesData() {
+        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
+        return new FavoritesData(favoritePlaylists(platform), favoriteAlbums(platform), favoriteArtists(platform));
     }
 
     /**
@@ -159,9 +179,8 @@ public final class FavoritePages {
      * 列表，页面里如实显示空态。永远返回一个面板（栏目行本身不该「点不动」）。阻塞调用。
      */
     public static NCMPanel favoritesPanel() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-        if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
-        return new FavoritesPanel(favoritePlaylists(platform), favoriteAlbums(platform), favoriteArtists(platform));
+        FavoritesData data = loadFavoritesData();
+        return new FavoritesPanel(data.playlists, data.albums, data.artists);
     }
 
     /** 收藏的歌单：按上表逐平台取。 */

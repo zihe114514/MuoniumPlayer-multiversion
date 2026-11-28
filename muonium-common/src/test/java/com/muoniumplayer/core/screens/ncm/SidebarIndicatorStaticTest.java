@@ -48,51 +48,36 @@ class SidebarIndicatorStaticTest {
     }
 
     @Test
-    @DisplayName("高亮条走真毫秒时钟，不许留帧耦合指数")
-    void indicatorRunsOnARealClock() throws IOException {
-        String body = slice(read(NAVIGATE), "private void layoutSelectionIndicator()");
-        assertFalse(body.contains("Interpolations.interpolate"),
-                "高亮条又回到帧耦合指数：没有时长也没有终点，尾巴无限逼近就是「黏」");
-        assertTrue(body.contains("System.nanoTime"), "没有自己的真实时间来源");
-        assertTrue(body.contains("INDICATOR_MAX_FRAME_MS"),
-                "没有单帧上限：掉一帧就跨过小半条曲线，整段变成一顿一顿");
-        // 倍率只该有一份 clamp，第二份迟早和 HUD 编辑器里那档对不上。
-        assertTrue(body.contains("SheetClock.speed()"), "时长没有过「动画速度」倍率");
-        assertFalse(body.contains("playerUiSwitchSpeed"),
-                "侧栏自己写了一份 playerUiSwitchSpeed：该复用 SheetClock.speed() 那一份");
+    @DisplayName("SPlayer 侧栏按 SMenu.vue 实现单行 220ms 淡入淡出，禁用跨行弹簧滑块")
+    void indicatorUsesPerItemFadeMatchingSPlayerMenu() throws IOException {
+        String source = read(NAVIGATE);
+        String layout = slice(source, "private void layoutSelectionIndicator()");
+        assertTrue(layout.contains("this.selectionIndicator.setHidden(true);"),
+                "SPlayer 模式下共享跨行指示器未隐藏，会出现额外弹簧滑块");
+        assertFalse(layout.contains("SPRING_LAND") || layout.contains("MOTION_LAGGING"),
+                "layoutSelectionIndicator 不能再驱动弹簧过冲位移动画");
+
+        String item = slice(source, "private float advanceActiveProgress()");
+        assertTrue(item.contains("System.nanoTime()") && item.contains("220.0"),
+                "PlaylistItem 选中状态缺少基于真实时钟的 220ms 平滑淡切换");
+        assertFalse(item.contains("Interpolations.interpolate"),
+                "PlaylistItem 不许使用帧耦合指数逼近");
+
+        String render = slice(source.substring(source.indexOf("private float advanceActiveProgress()")),
+                "public void onRender(double mouseX, double mouseY)");
+        assertTrue(render.contains(".10 * activeT") && render.contains("SPlayerStyle.px(3)"),
+                "PlaylistItem 选中态缺少 primary/10 背景填充与 3px 左侧竖条淡显");
+        assertTrue(render.contains("inkColor(activeT)"),
+                "PlaylistItem 文字/图标颜色未随 activeProgress 平滑渐变");
     }
 
     @Test
-    @DisplayName("两条边读同一条进度、各走各的曲线")
-    void edgesShareTheLegButSplitLeadFromTrail() throws IOException {
-        String body = read(NAVIGATE);
-        String layout = slice(body, "private void layoutSelectionIndicator()");
-        assertTrue(layout.contains("SPRING_LAND.at(indicatorLegT)")
-                        && layout.contains("MOTION_LAGGING.at(indicatorLegT)"),
-                "前缘与后缘没有分曲线：条子不再被拽长，切换就只剩位移");
-        // 方向决定哪条边是前缘，所以两条边必须各自按方向挑一次。
-        assertTrue(layout.contains("indicatorLeadBottom ? trail : lead")
-                        && layout.contains("indicatorLeadBottom ? lead : trail"),
-                "上下边沿用了同一条曲线：朝上切换和朝下切换的拉伸方向会反");
-        assertTrue(body.contains("INDICATOR_OVERSHOOT_CAP"),
-                "过冲没有按像素封顶：跨四行跳转时 9.7% 的过冲就是十几像素的过火");
-        // 淡入淡出与位移同源：位移期间不许还在慢慢变亮。
-        assertTrue(layout.contains("indicatorPresence"),
-                "亮度又独立于位移走一条自己的指数：条子到位了还在继续变亮");
-    }
-
-    @Test
-    @DisplayName("换行才起新趟，滚动只是跟着目标走")
-    void scrollIsNotTreatedAsARowSwitch() throws IOException {
-        String body = read(NAVIGATE);
-        String layout = slice(body, "private void layoutSelectionIndicator()");
-        assertTrue(layout.contains("selected != indicatorOwner"),
-                "换行判定又用几何差：列表一滚就被误判成换行，每帧重起一趟，条子永远追不上那一行");
-        assertFalse(layout.contains("targetTop > indicatorTop"),
-                "方向又改成拿几何差判：同一行被滚走时它也会翻转");
-        // 起点必须是条子此刻的位置，不是上一行的位置。
-        assertTrue(layout.contains("residualTop = indicatorTop - targetTop"),
-                "残差不从当前位置起算：连点两行会先跳回上一行再走，那一下闪动就是「先窜后糊」");
+    @DisplayName("颜色插值在两端精确还原底色与强调色")
+    void blendArgbProducesSmoothEndpoints() throws IOException {
+        String source = read(NAVIGATE);
+        String ink = slice(source, "private int inkColor(float activeT)");
+        assertTrue(ink.contains("blendArgb(base, active, activeT)"),
+                "PlaylistItem 缺少 RGB/Alpha 线性混合逻辑");
     }
 
     /** 从签名处截到下一个方法之前，够覆盖整段实现。 */

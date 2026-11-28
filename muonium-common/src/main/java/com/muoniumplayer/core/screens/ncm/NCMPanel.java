@@ -97,4 +97,9 @@ public abstract class NCMPanel extends Panel {
         return null;
     }
 
+    /** Whether this page is currently waiting for initial content data (used by host presentation gates). */
+    public boolean isContentLoading() {
+        return false;
+    }
+
 }

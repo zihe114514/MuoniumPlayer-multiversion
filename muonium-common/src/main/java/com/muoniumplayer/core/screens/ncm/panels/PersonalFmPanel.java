@@ -1381,7 +1381,10 @@ public final class PersonalFmPanel extends NCMPanel {
         for (int index = 0; index < history.size(); index++) {
             MusicWidget row = new MusicWidget(history.get(index), fm, index);
             row.setShouldOverrideMouseCursor(true);
-            if (fresh.contains(keys.get(index))) row.setEntranceAnimation(this.revealQueue);
+            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()
+                    && fresh.contains(keys.get(index))) {
+                row.setEntranceAnimation(this.revealQueue);
+            }
             rows.add(row);
         }
         list.addChild(rows);

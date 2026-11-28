@@ -38,6 +38,7 @@ import com.muoniumplayer.party.MpPartyClient;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 歌单详情页。SPlayer 的 {@code Collection.vue}：页头（封面、标题、简介、操作栏 —— 往下滚会收起）
@@ -48,6 +49,13 @@ public class PlaylistPanel extends NCMPanel {
     public PlayList playList;
     /** 简洁页头（播放历史那一类「一列歌」的页面）的标题；{@code null} 表示带封面的歌单页头。 */
     private final String plainTitle;
+    private final Supplier<PlayList> asyncPlaylistLoader;
+    private final String asyncEmptyIcon;
+    private final String asyncEmptyMessage;
+    private long asyncLoadGeneration;
+    private boolean asyncFailed;
+    private String asyncErrorDetail;
+    private SPlayerContentSlot contentSlot;
 
     public PlaylistPanel(PlayList playlist) {
         this(playlist, (String) null);
@@ -66,8 +74,39 @@ public class PlaylistPanel extends NCMPanel {
      * （标题 + 歌曲数 / 操作栏），没有封面，也不随滚动折叠。
      */
     public PlaylistPanel(PlayList playlist, String plainTitle) {
+        this(playlist, plainTitle, null, null, null);
+    }
+
+    private PlaylistPanel(PlayList playlist, String plainTitle,
+                          Supplier<PlayList> asyncPlaylistLoader,
+                          String asyncEmptyIcon, String asyncEmptyMessage) {
         this.playList = playlist;
         this.plainTitle = plainTitle;
+        this.asyncPlaylistLoader = asyncPlaylistLoader;
+        this.asyncEmptyIcon = asyncEmptyIcon;
+        this.asyncEmptyMessage = asyncEmptyMessage;
+    }
+
+    /**
+     * Distributed SPlayer async playlist shell: mounts the persistent header immediately on frame 0
+     * and loads track data inside {@link SPlayerContentSlot} with a lightweight 150ms out-in fade.
+     */
+    public static PlaylistPanel async(String plainTitle, String emptyIcon, String emptyMessage,
+                                      Supplier<PlayList> loader) {
+        return new PlaylistPanel(emptyShellPlaylist(plainTitle), plainTitle, loader, emptyIcon, emptyMessage);
+    }
+
+    /** Immediate detail shell from an already known cover/title preview while tracks load async. */
+    public static PlaylistPanel asyncPreview(PlayList previewPlaylist, String emptyIcon, String emptyMessage,
+                                             Supplier<PlayList> loader) {
+        return new PlaylistPanel(previewPlaylist, null, loader, emptyIcon, emptyMessage);
+    }
+
+    private static PlayList emptyShellPlaylist(String title) {
+        PlayList shell = new PlayList(0L, title == null ? "" : title, "", 0, 0L, null, "", 0L);
+        shell.setSearchMode(true);
+        shell.setSearchResultList(true);
+        return shell;
     }
 
     /**
@@ -132,6 +171,11 @@ public class PlaylistPanel extends NCMPanel {
 
     private volatile boolean musicsLoading = true;
 
+    @Override
+    public boolean isContentLoading() {
+        return this.musicsLoading;
+    }
+
     /** 歌曲行分帧构建：先发布首屏，余下行在后续渲染帧里补齐，避免大歌单回调卡住主线程。 */
     private static final int MUSIC_WIDGET_BUILD_BATCH = 32;
     private static final long MUSIC_WIDGET_BUILD_BUDGET_NANOS = 750_000L;
@@ -161,16 +205,21 @@ public class PlaylistPanel extends NCMPanel {
         // 异步到达时被调用。使其具备幂等性，以便刷新时替换
         // 旧行，而不是在第一份之上再叠加第二份。
         this.getChildren().clear();
+        this.asyncLoadGeneration++;
+        this.asyncFailed = false;
+        this.asyncErrorDetail = null;
         this.musicsLoading = true;
         this.musicsPanel = null;
         this.playlistHeader = null;
+        this.contentSlot = null;
         this.pendingMusicBuild = null;
         this.pendingMusicIndex = 0;
         this.musicFilterText = "";
         this.emptyMusicMessageAdded = false;
         this.listTailSpacerAdded = false;
 
-        final boolean searchLayout = this.playList.isSearchResultList();
+        final boolean searchLayout = this.playList.isSearchResultList() && this.plainTitle == null
+                && this.asyncPlaylistLoader == null;
         // 搜索结果那一版布局没有页头（它是别的页面带进来的一列结果），列表从 18 起步。
         final DetailHeader header = searchLayout ? null : this.buildHeader();
         this.playlistHeader = header;
@@ -194,10 +243,15 @@ public class PlaylistPanel extends NCMPanel {
             rwMusicsContainer.setPosition(TRACK_LIST_SIDE_INSET, offsetY);
         });
 
+        this.contentSlot = new SPlayerContentSlot();
+        this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(
+                0, 0, Math.max(1.0, rwMusicsContainer.getWidth()), Math.max(1.0, rwMusicsContainer.getHeight())));
+        rwMusicsContainer.addChild(this.contentSlot);
+
         final ScrollPanel musicsPanel = new ScrollPanel();
         this.musicsPanel = musicsPanel;
 
-        rwMusicsContainer.addChild(musicsPanel);
+        this.contentSlot.contentHost().addChild(musicsPanel);
         musicsPanel.setSpacing(0)
                 .setUniformVerticalItemHeight(30.0);
         // 行与行挨着，就按<em>一块</em>玻璃收尾：这一组里每行登记自己的轮廓，画完子控件之后
@@ -209,45 +263,21 @@ public class PlaylistPanel extends NCMPanel {
         musicsPanel.setBeforeRenderCallback(() -> musicsPanel.setMargin(0));
         if (header != null) header.watch(musicsPanel);
 
-        // 列表右下角的浮动按钮（SPlayer SongList：回到顶部 + 定位到正在播放）。挂在列表容器上、
-        // 排在滚动区之后，所以浮在行之上、也不跟着滚；点击同样排在滚动区前面。
+        // 列表右下角的浮动按钮（SPlayer SongList：回到顶部 + 定位到正在播放）。挂在内容槽内、
+        // 排在滚动区之后，所以浮在行之上、随内容区一起淡入淡出。
         final FloatingListActions floating = new FloatingListActions(
                 () -> {
                     if (this.musicsPanel != null) this.musicsPanel.scrollToOffsetImmediately(0);
                 },
                 this::scrollToPlayingTrack);
-        rwMusicsContainer.addChild(floating);
+        this.contentSlot.contentHost().addChild(floating);
         floating.setBeforeRenderCallback(() -> {
-            floating.setBounds(rwMusicsContainer.getWidth(), rwMusicsContainer.getHeight());
+            floating.setBounds(this.contentSlot.getWidth(), this.contentSlot.getHeight());
             floating.state(
                     this.musicsPanel != null
                             && this.musicsPanel.actualScrollOffset > FloatingListActions.SCROLL_TOP_THRESHOLD,
                     this.playlistContainsCurrentTrack());
         });
-
-        // 将加载反馈保持在被裁剪的歌曲列表上方。该控件会在
-        // 异步请求完成后自行淡出。
-        // 文案用 SPlayer 的 common.loading（「加载中」）：歌单页的页头（封面、标题、按钮）此刻
-        // 已经画出来了，列表区等的只是一批曲目，对应它 Collection.vue 里 v-else-if="loading" 那一块。
-        PanelLoadingWidget loadingWidget = new PanelLoadingWidget(PanelStateWidget.LOADING_LABEL);
-        // 只把搜索结果页换成 search.svg 那枚取景框动画。同一份控件也服务歌单详情、主页、发现页
-        // 与导航等待遮罩，那边等的是"一批曲目"而不是"一次搜索"，换成放大镜是在骗人。
-        if (this.playList.isSearchResultList()) {
-            loadingWidget.setAnimatedIcon(AnimatedIcons.search(), true);
-        }
-        this.addChild(loadingWidget);
-        loadingWidget
-                .setClickable(false)
-                .setAlpha(0f)
-                .setBeforeRenderCallback(() -> {
-                    loadingWidget.setBounds(rwMusicsContainer.getRelativeX(), rwMusicsContainer.getRelativeY(),
-                            rwMusicsContainer.getWidth(), rwMusicsContainer.getHeight());
-
-                    float targetAlpha = musicsLoading ? 1f : 0f;
-                    float nextAlpha = Interpolations.interpolate(loadingWidget.getWidgetAlpha(), targetAlpha, .24f);
-                    loadingWidget.setAlpha(nextAlpha);
-                    loadingWidget.setHidden(!musicsLoading && nextAlpha <= .015f);
-                });
 
         // 菜单与批量会话必须在第一次建行之前就存在：行在构造时认领它们（setContextMenuHost /
         // setBatch），拿到 null 的行右键会退回「直接换源」、批量模式下点击会变成播放而不是勾选。
@@ -256,16 +286,16 @@ public class PlaylistPanel extends NCMPanel {
         this.menu = new DropdownMenu();
         this.trackBatch = new TrackBatch(this.playList);
 
-        this.playList.loadMusicsWithCallback(musics -> {
-            // 不在网络回调里一次性构建整张歌单。先复制快照，再由 onRender 每帧补一小批，
-            // 让首屏先出来，滚动和播放器其它动画不被几百个控件的构造阻塞。
-            this.pendingMusicBuild = musics == null ? new ArrayList<>() : new ArrayList<>(musics);
-            this.pendingMusicIndex = 0;
-            this.playingRowMusicCount = -1;
-            this.revealQueue.restart();
-            this.musicsLoading = false;
-            this.buildPendingMusicWidgets();
-        });
+        if (this.asyncPlaylistLoader != null) {
+            this.contentSlot.showLoading(null);
+            this.startAsyncPlaylistLoad();
+        } else {
+            final boolean cachedSync = this.playList.isMusicsLoaded();
+            if (!cachedSync) {
+                this.contentSlot.showLoading(null);
+            }
+            this.playList.loadMusicsWithCallback(musics -> this.deliverLoadedTracks(musics, cachedSync));
+        }
 
         // 批量操作栏在 onInit 里一次建好（进 / 出批量模式只切它的显隐），否则每次进入都要重建子控件。
         this.batchBar = new BatchBar(this.trackBatch);
@@ -273,6 +303,70 @@ public class PlaylistPanel extends NCMPanel {
 
         // 菜单最后加：后加的子控件画在上层、也先收到点击。（实例在上面、建行之前就建好了。）
         this.addChild(this.menu);
+    }
+
+    private void startAsyncPlaylistLoad() {
+        final long generation = ++this.asyncLoadGeneration;
+        final long hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
+        this.musicsLoading = true;
+        this.asyncFailed = false;
+        this.asyncErrorDetail = null;
+        this.contentSlot.showLoading(null);
+        MultiThreadingUtil.runAsync(() -> {
+            PlayList loaded = null;
+            Throwable error = null;
+            try {
+                loaded = this.asyncPlaylistLoader.get();
+            } catch (Throwable throwable) {
+                error = throwable;
+                System.err.println("[Music] 歌单页异步加载失败: " + throwable);
+            }
+            final PlayList resolved = loaded;
+            final Throwable failure = error;
+            MultiThreadingUtil.runOnMainThread(() -> {
+                NCMScreen screen = NCMScreen.getInstance();
+                if (generation != this.asyncLoadGeneration
+                        || hostGeneration != screen.getContentHostGeneration()
+                        || !screen.isContentPanelActive(this)) {
+                    return;
+                }
+                if (failure != null) {
+                    this.musicsLoading = false;
+                    this.asyncFailed = true;
+                    this.asyncErrorDetail = failure.getMessage() == null || failure.getMessage().trim().isEmpty()
+                            ? failure.getClass().getSimpleName() : failure.getMessage().trim();
+                    this.contentSlot.showError(this.asyncErrorDetail, this::startAsyncPlaylistLoad);
+                    return;
+                }
+                if (resolved == null) {
+                    this.musicsLoading = false;
+                    this.contentSlot.showEmpty(this.asyncEmptyIcon, this.asyncEmptyMessage);
+                    return;
+                }
+                this.playList = resolved;
+                resolved.loadMusicsWithCallback(musics -> this.deliverLoadedTracks(musics, false));
+            });
+        });
+    }
+
+    private void deliverLoadedTracks(List<Music> musics, boolean snapImmediately) {
+        if (this.musicsPanel != null) {
+            this.musicsPanel.getChildren().clear();
+        }
+        this.emptyMusicMessageAdded = false;
+        this.listTailSpacerAdded = false;
+        this.pendingMusicBuild = musics == null ? new ArrayList<>() : new ArrayList<>(musics);
+        this.pendingMusicIndex = 0;
+        this.playingRowMusicCount = -1;
+        this.revealQueue.restart();
+        this.musicsLoading = false;
+        this.buildPendingMusicWidgets();
+        if (this.contentSlot == null || this.emptyMusicMessageAdded) return;
+        if (snapImmediately) {
+            this.contentSlot.snapToContent();
+        } else {
+            this.contentSlot.showContent();
+        }
     }
 
     /**
@@ -759,7 +853,9 @@ public class PlaylistPanel extends NCMPanel {
                 MusicWidget musicWidget = new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,
                         TRACK_ROW_COVER_LEFT_INSET);
                 musicWidget.setShouldOverrideMouseCursor(true);
-                musicWidget.setEntranceAnimation(this.revealQueue);
+                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    musicWidget.setEntranceAnimation(this.revealQueue);
+                }
                 // 右键菜单与页头「…」共用同一个浮层：两者不会同时打开，共用省一份置顶管理。
                 musicWidget.setContextMenuHost(this.menu);
                 musicWidget.setBatch(this.trackBatch);
@@ -774,7 +870,7 @@ public class PlaylistPanel extends NCMPanel {
 
         if (this.pendingMusicIndex >= total) {
             this.pendingMusicBuild = null;
-            if (total == 0 && this.playList.isLocalPlaylist()) {
+            if (total == 0 && (this.playList.isLocalPlaylist() || this.asyncPlaylistLoader != null)) {
                 addEmptyMusicMessage();
             } else if (total > 0) {
                 addListTailSpacer();
@@ -786,11 +882,15 @@ public class PlaylistPanel extends NCMPanel {
         if (this.emptyMusicMessageAdded || this.musicsPanel == null) return;
         this.musicsPanel.setUniformVerticalItemHeight(-1.0);
         this.emptyMusicMessageAdded = true;
-        // SPlayer Collection 的空状态：music 图标（size-12、opacity-30）+ 一行 text-sm，整组居中、
-        // on-surface-variant/50。文案保留本仓这句带操作提示的话 —— 它比 SPlayer 的「暂无歌曲」
-        // 多告诉了用户怎么往这张单里加歌。
-        // 挂在面板上、铺在列表区的位置（和加载转子同一个挂法），不挂成滚动区的子控件：
-        // 那样它会被当成可滚动内容排掉，居中的图标就跟着滚动偏移跑了。
+        if (this.contentSlot != null) {
+            if (this.asyncPlaylistLoader != null && !this.playList.isLocalPlaylist()) {
+                this.contentSlot.showEmpty(this.asyncEmptyIcon, this.asyncEmptyMessage);
+            } else {
+                this.contentSlot.showEmpty(SPlayerIcons.MUSIC,
+                        "这张单还是空的 · 到任意列表点歌曲行右侧的「＋」，选它就能收进来");
+            }
+            return;
+        }
         PanelStateWidget empty = PanelStateWidget.cover(this, this.musicsPanel);
         empty.empty(SPlayerIcons.MUSIC, "这张单还是空的 · 到任意列表点歌曲行右侧的「＋」，选它就能收进来");
     }

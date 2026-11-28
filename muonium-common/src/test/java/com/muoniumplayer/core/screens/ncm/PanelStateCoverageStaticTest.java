@@ -27,16 +27,17 @@ class PanelStateCoverageStaticTest {
 
     /** 每一个会等网络结果的页面，以及它各自必须调用的那一个入口。 */
     private static final String[][] WIRING = {
-            {"RadioHubPanel.java", "PanelStateWidget.cover(this, list)", "state.loading(null)", "state.emptyOrFailed("},
-            {"RadioDetailPanel.java", "PanelStateWidget.cover(this, panel)", "state.loading(null)", "state.emptyOrFailed("},
-            {"BroadcastPanel.java", "PanelStateWidget.cover(this, list)", "state.loading(null)", "state.emptyOrFailed("},
-            {"DifmPanel.java", "PanelStateWidget.cover(this, list)", "state.loading(null)", "state.emptyOrFailed("},
-            {"NeteaseDiscoveryPanel.java", "PanelStateWidget.cover(this, list)", "state.loading(null)", "state.emptyOrFailed("},
-            {"MusicSearchResultsPanel.java", "this.addChild(this.state)", "state.searchLoading()", "state.searchError("},
-            {"MusicSearchResultsPanel.java", "this.addChild(this.state)", "state.searchLoading()", "state.searchEmpty()"},
+            {"SPlayerContentSlot.java", "new PanelStateWidget()", "this.stateWidget.loading(", "this.stateWidget.emptyOrFailed("},
+            {"RadioHubPanel.java", "this.contentSlot.contentHost().addChild(list)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmptyOrFailed("},
+            {"RadioDetailPanel.java", "this.contentSlot.contentHost().addChild(panel)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmptyOrFailed("},
+            {"BroadcastPanel.java", "this.contentSlot.contentHost().addChild(list)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmptyOrFailed("},
+            {"DifmPanel.java", "this.contentSlot.contentHost().addChild(list)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmptyOrFailed("},
+            {"NeteaseDiscoveryPanel.java", "this.contentSlot.contentHost().addChild(this.list)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmptyOrFailed("},
+            {"MusicSearchResultsPanel.java", "this.contentSlot.contentHost().addChild(this.results)", "this.contentSlot.showSearchLoading()", "this.contentSlot.showSearchError("},
+            {"MusicSearchResultsPanel.java", "this.contentSlot.contentHost().addChild(this.results)", "this.contentSlot.showSearchLoading()", "this.contentSlot.showSearchEmpty()"},
             {"HomePanel.java", "state.error(message, this::onInit)", "state.loading(null)", "state.empty("},
             {"ClassicHomePanel.java", "state.error(message, this::onInit)", "state.loading(null)", "state.empty("},
-            {"PlaylistPanel.java", "PanelStateWidget.cover(this, this.musicsPanel)", "PanelStateWidget.LOADING_LABEL", "empty.empty("},
+            {"PlaylistPanel.java", "this.contentSlot.contentHost().addChild(musicsPanel)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmpty("},
             {"DeferredPanel.java", "new PanelStateWidget()", "this.state.loading(null)", "this.state.error(describe(error), this::retry)"},
             {"DeferredPanel.java", "new PanelStateWidget()", "this.state.loading(null)", "this.state.empty("},
     };

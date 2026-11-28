@@ -63,8 +63,8 @@ class DetailPagesStaticTest {
         assertTrue(panel.contains("if (header != null) header.watch(musicsPanel);"));
         // 列表容器读页头此刻的高度：页头在两个档位之间连续变化，列表跟着让位。
         assertTrue(panel.contains("double offsetY = searchLayout ? 18.0 : header.height();"));
-        // 右下角的浮动按钮（回到顶部 + 定位到正在播放）挂在列表容器上。
-        assertTrue(panel.contains("rwMusicsContainer.addChild(floating);"));
+        // 右下角的浮动按钮（回到顶部 + 定位到正在播放）挂在内容槽内，随内容区一起淡入淡出。
+        assertTrue(panel.contains("this.contentSlot.contentHost().addChild(floating);"));
         assertTrue(panel.contains("floating.state("));
         // 列表末尾给浮动按钮让位。
         assertTrue(panel.contains("} else if (total > 0) {"), "行建完之后没有补尾部空白");
@@ -104,7 +104,7 @@ class DetailPagesStaticTest {
     void plainSongListsGetTheTwoLineHeader() throws IOException {
         String discovery = read("NeteaseDiscoveryPanel.java");
         // 工厂把标题交给页面：页头是「标题 + 歌曲数 / 播放全部 + … / 搜索框」两行，没有封面。
-        assertTrue(discovery.contains("return new PlaylistPanel(playlist, title);"),
+        assertTrue(discovery.contains("return new PlaylistPanel(buildSongsPlayList(songs), title);"),
                 "纯歌曲列表页又回到了不带标题的构造器：页头会变成一张空白的大封面");
         assertFalse(discovery.contains("buildSongsPanel(songs, false)"), "还有页面没把自己的标题交给页头");
         assertFalse(discovery.contains("buildSongsPanel(songs, true)"));
@@ -136,6 +136,15 @@ class DetailPagesStaticTest {
         // 简洁页头不建「收藏」：这些虚拟单没有可收藏的上游。
         String subscribe = body(build, "if (!plain) {");
         assertTrue(subscribe.contains("SPlayerButton btnSubscribe"));
+        // 标题的尺寸也要与加载页一致：没有封面的页头钉在折叠那一档（t = 1），字号缩放比例只能
+        // 跟「有没有封面」走。跟着 t 缩会把 text-3xl 画成 70%，而加载页（DeferredPanel）画的是全尺寸，
+        // 数据一到标题就瞬间小一截。SPlayer 的 Liked / History / Favorites 标题写的都是 text-3xl。
+        String headerSource = read("DetailHeader.java");
+        String render = body(headerSource, "public void onRender(double mouseX, double mouseY) {");
+        assertTrue(render.contains("double scale = this.cover != null"),
+                "无封面页头的标题缩放比例要按「有没有封面」分支，不能跟着折叠比例 t 缩");
+        assertTrue(render.contains("TITLE_FONT_COLLAPSED / TITLE_FONT_EXPANDED, this.t) : 1.0;"),
+                "有封面时按 t 在两档字号之间缩放，没有封面时固定 1.0（全尺寸）");
     }
 
     @Test

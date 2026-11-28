@@ -158,8 +158,10 @@ class PersonalFmLayoutStaticTest {
         // 整张卡连文字都不能永远空着。
         assertTrue(body.contains("< 1200.0"),
                 "等新封面的那道闸没有时限：封面下载失败时这一页就永久是空的");
-        assertTrue(body.contains("if (fresh.contains(keys.get(index))) row.setEntranceAnimation(this.revealQueue)"),
-                "进场又回到按整列指纹挂：刚点了一枚标签，底下十几行会一起重演一次逐条落进来");
+        assertTrue(body.contains("if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()")
+                        && body.contains("fresh.contains(keys.get(index)))")
+                        && body.contains("row.setEntranceAnimation(this.revealQueue);"),
+                "非 SPlayer 样式下进场应按 fresh key 逐行挂入队列，并在 SPlayer 样式下禁用缩放错峰");
         assertTrue(body.contains("historySeen.retainAll(keys)"),
                 "没有把演过的收回到当前这一列：上限之外再也认不出谁是新的");
         assertTrue(body.contains("if (!fresh.isEmpty()) this.revealQueue.restart()"),

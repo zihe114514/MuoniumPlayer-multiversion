@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 /**
  */
@@ -56,6 +57,13 @@ public class HomePanel extends NCMPanel {
     private final List<PlayList> fixedPlaylists;
     private final String fixedRecommendationTitle;
     private final Map<Long, Runnable> fixedPlaylistActions;
+    private final Supplier<AsyncCardsResult> asyncCardsLoader;
+    private final String asyncEmptyIcon;
+    private final String asyncEmptyMessage;
+    private SPlayerContentSlot asyncContentSlot;
+    private long asyncCardsGeneration;
+    private volatile boolean asyncCardsLoading;
+    private String asyncLoadedTitle;
     /** Only the client thread publishes/takes UI intent; workers retain a request ticket. */
     private final UiMailbox<PendingHomeData> pendingUi = new UiMailbox<>();
     private UiTicket requestTicket;
@@ -80,6 +88,11 @@ public class HomePanel extends NCMPanel {
     /**允许数字专辑等发现卡片保持歌单卡片外观，而
      * 打开它们的提供方特定详情操作，而不是将专辑当作歌单处理。 */
     public HomePanel(List<PlayList> playlists, String recommendationTitle, Map<Long, Runnable> cardActions) {
+        this(playlists, recommendationTitle, cardActions, null, null, null);
+    }
+
+    private HomePanel(List<PlayList> playlists, String recommendationTitle, Map<Long, Runnable> cardActions,
+                      Supplier<AsyncCardsResult> asyncCardsLoader, String asyncEmptyIcon, String asyncEmptyMessage) {
         super();
         this.platform = NeteaseMusicService.getCurrentPlatform();
         this.platformAccountId = this.platform == MusicPlatform.BODIAN
@@ -87,12 +100,44 @@ public class HomePanel extends NCMPanel {
         this.fixedPlaylists = playlists == null ? null : new ArrayList<>(playlists);
         this.fixedRecommendationTitle = recommendationTitle;
         this.fixedPlaylistActions = cardActions == null ? Collections.emptyMap() : new LinkedHashMap<>(cardActions);
+        this.asyncCardsLoader = asyncCardsLoader;
+        this.asyncEmptyIcon = asyncEmptyIcon;
+        this.asyncEmptyMessage = asyncEmptyMessage;
         if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
             this.classicDelegate = new ClassicHomePanel(playlists, recommendationTitle, cardActions);
             this.addChild(this.classicDelegate);
             this.classicDelegate.setBeforeRenderCallback(() ->
                     this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
         }
+    }
+
+    /** Async card-wall result (rankings, purchased albums, radio wall). */
+    public static final class AsyncCardsResult {
+        public final List<PlayList> playlists;
+        public final String title;
+        public final Map<Long, Runnable> cardActions;
+
+        public AsyncCardsResult(List<PlayList> playlists, String title) {
+            this(playlists, title, Collections.emptyMap());
+        }
+
+        public AsyncCardsResult(List<PlayList> playlists, String title, Map<Long, Runnable> cardActions) {
+            this.playlists = playlists == null ? Collections.emptyList() : new ArrayList<>(playlists);
+            this.title = title;
+            this.cardActions = cardActions == null ? Collections.emptyMap() : new LinkedHashMap<>(cardActions);
+        }
+    }
+
+    /** Distributed async card wall: mounts persistent header immediately and loads cards inside SPlayerContentSlot. */
+    public static HomePanel asyncCards(String initialTitle, String emptyIcon, String emptyMessage,
+                                     Supplier<AsyncCardsResult> loader) {
+        return new HomePanel(Collections.emptyList(), initialTitle, Collections.emptyMap(),
+                loader, emptyIcon, emptyMessage);
+    }
+
+    @Override
+    public boolean isContentLoading() {
+        return this.asyncCardsLoading;
     }
 
     /** True only for the platform recommendation home, not a fixed result/discovery page. */
@@ -160,6 +205,10 @@ public class HomePanel extends NCMPanel {
         }
         this.hostClosed = false;
         this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
+        if (this.asyncCardsLoader != null) {
+            this.initAsyncCardsShell();
+            return;
+        }
         if (fixedPlaylists != null) {
             requestLayout(fixedPlaylists, fixedRecommendationTitle == null || fixedRecommendationTitle.trim().isEmpty()
                     ? "歌单搜索" : fixedRecommendationTitle);
@@ -1550,7 +1599,7 @@ public class HomePanel extends NCMPanel {
             this.reshapeAwaitingSettle = false;
             this.reshape.settleSoon();
         }
-        if (this.scrollPanel != null) {
+        if (this.asyncContentSlot == null && this.scrollPanel != null) {
             double top = 0.0;
             if (this.directFeedHeader != null) {
                 this.directFeedHeader.setPosition(PAGE_MARGIN, 0);
@@ -1571,6 +1620,100 @@ public class HomePanel extends NCMPanel {
                 }
             }
         }
+    }
+
+    private void initAsyncCardsShell() {
+        this.getChildren().clear();
+        this.cardsPanel = null;
+        this.scrollPanel = null;
+        this.pendingCards = null;
+        this.pendingCardIndex = 0;
+        this.directFeedHeader = null;
+        this.dailyHero = null;
+        this.trackMenu = new DropdownMenu();
+        this.addChild(this.trackMenu);
+
+        ScrollPanel gridScroll = new ScrollPanel();
+        this.scrollPanel = gridScroll;
+        this.cardsPanel = gridScroll;
+        gridScroll.setScrollStrength(44);
+        gridScroll.setSpacing(GRID_GAP)
+                .setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL)
+                .setIndexedVerticalLayout();
+        gridScroll.setBeforeRenderCallback(() -> gridScroll.setMargin(0));
+
+        HomeSections.Greeting header = new HomeSections.Greeting(
+                gridScroll,
+                () -> this.asyncLoadedTitle != null ? this.asyncLoadedTitle : this.fixedRecommendationTitle,
+                () -> this.asyncCardsLoading ? "正在获取…" : "",
+                false);
+        this.addChild(header);
+        header.primeSize();
+
+        this.asyncContentSlot = new SPlayerContentSlot();
+        this.addChild(this.asyncContentSlot);
+        this.asyncContentSlot.contentHost().addChild(gridScroll);
+        this.asyncContentSlot.setBeforeRenderCallback(() -> {
+            header.setPosition(PAGE_MARGIN, 0);
+            double top = header.getHeight();
+            this.asyncContentSlot.setBounds(
+                    PAGE_MARGIN,
+                    top,
+                    Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0),
+                    Math.max(1.0, this.getHeight() - top - CONTENT_BOTTOM_PADDING));
+        });
+
+        this.startAsyncCardsLoad();
+    }
+
+    private void startAsyncCardsLoad() {
+        if (this.asyncCardsLoader == null || this.asyncContentSlot == null) return;
+        final long generation = ++this.asyncCardsGeneration;
+        final long hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
+        this.asyncCardsLoading = true;
+        this.asyncContentSlot.showLoading(null);
+        MultiThreadingUtil.runAsync(() -> {
+            AsyncCardsResult loaded = null;
+            Throwable failure = null;
+            try {
+                loaded = this.asyncCardsLoader.get();
+            } catch (Throwable throwable) {
+                failure = throwable;
+                System.err.println("[Music] 卡片页异步加载失败: " + throwable);
+            }
+            final AsyncCardsResult result = loaded;
+            final Throwable error = failure;
+            MultiThreadingUtil.runOnMainThread(() -> {
+                NCMScreen screen = NCMScreen.getInstance();
+                if (generation != this.asyncCardsGeneration
+                        || hostGeneration != screen.getContentHostGeneration()
+                        || !screen.isContentPanelActive(this)) {
+                    return;
+                }
+                this.asyncCardsLoading = false;
+                if (error != null) {
+                    String detail = error.getMessage() == null || error.getMessage().trim().isEmpty()
+                            ? error.getClass().getSimpleName() : error.getMessage().trim();
+                    this.asyncContentSlot.showError(detail, this::startAsyncCardsLoad);
+                    return;
+                }
+                if (result == null || result.playlists.isEmpty()) {
+                    this.asyncContentSlot.showEmpty(this.asyncEmptyIcon, this.asyncEmptyMessage);
+                    return;
+                }
+                this.asyncLoadedTitle = result.title;
+                this.scrollPanel.getChildren().clear();
+                this.displayedCardIds.clear();
+                for (PlayList p : result.playlists) {
+                    if (p != null) this.displayedCardIds.add(p.getId());
+                }
+                this.pendingCards = new ArrayList<>(result.playlists);
+                this.pendingCardIndex = 0;
+                this.pendingCardActions = result.cardActions;
+                this.buildPendingCards();
+                this.asyncContentSlot.showContent();
+            });
+        });
     }
 
     /** 攒着还没建完的卡片源（{@link #buildPendingCards} 每帧消耗一批）。 */
@@ -1628,7 +1771,9 @@ public class HomePanel extends NCMPanel {
                         this.pendingCardActions.get(playList.getId()), this.grid, this.reshape,
                         this.cardsPanel);
                 card.setShouldOverrideMouseCursor(true);
-                card.setEntranceAnimation(this.revealQueue);
+                if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    card.setEntranceAnimation(this.revealQueue);
+                }
                 batch.add(card);
                 if (System.nanoTime() - startedAt >= CARD_BUILD_BUDGET_NANOS) break;
             }
@@ -1657,7 +1802,9 @@ public class HomePanel extends NCMPanel {
                 MusicWidget row = new MusicWidget(this.pendingHomeTracks.get(index),
                         this.pendingHomeTrackPlaylist, index);
                 row.setShouldOverrideMouseCursor(true);
-                row.setEntranceAnimation(this.revealQueue);
+                if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    row.setEntranceAnimation(this.revealQueue);
+                }
                 row.setContextMenuHost(this.trackMenu);
                 batch.add(row);
                 if (System.nanoTime() - startedAt >= MUSIC_ROW_BUILD_BUDGET_NANOS) break;

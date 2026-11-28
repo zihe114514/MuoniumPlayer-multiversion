@@ -31,6 +31,13 @@ final class PanelItemEntrance {
     /** 开始一次进场。负延迟是滚动期间的轻量模式：直接落位，不创建矩阵动画。 */
     void begin(long startedAt, long delayMillis) {
         this.startedAt = startedAt;
+        if (com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
+            this.skipAnimation = true;
+            this.delayMillis = 0L;
+            this.started = true;
+            this.finished = true;
+            return;
+        }
         this.skipAnimation = delayMillis < 0L;
         this.delayMillis = Math.max(0L, delayMillis);
         this.started = true;
@@ -58,7 +65,8 @@ final class PanelItemEntrance {
         // 栏目切换已经有整页淡入与短距离位移。条目在同一帧再做落入矩阵会让主页、歌单
         // 和私人 FM 同时堆叠大量 pushMatrix；直接落位既省开销，也让所有栏目使用同一套节奏。
         // 滚动到新视口的条目仍会在切换结束后按原规则进场。
-        if (com.muoniumplayer.core.screens.ncm.NCMScreen.isPanelTransitionRunning()) {
+        if (com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()
+                || com.muoniumplayer.core.screens.ncm.NCMScreen.isPanelTransitionRunning()) {
             this.finished = true;
             return 1.0;
         }
