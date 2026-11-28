@@ -135,7 +135,10 @@ public final class MuoniumPlayerClient {
      */
     public static List<KeyMapping> createKeyMappings() {
         keyOpenMusic = key("key.muonium.open_music", Keyboard.KEY_RSHIFT);
-        keyEditHud = key("key.muonium.edit_hud", Keyboard.KEY_H);
+        // 「编辑 HUD」不再绑定按键：HUD 编辑的入口是播放器设置页里的「编辑」按钮。
+        // keyEditHud 字段刻意保留且不再赋值（恒为 null）：skijaconfig 的桥接层仍读它来决定
+        // 要不要显示那一行，按 KeyMappingProbe.displayName 的契约，null = 不提这个键。
+        // 该桥接随 skijaconfig 一并移除时，这个字段一起删。
         // Page Up / Page Down 避开原版移动与物品栏按键，
         // 同时仍可在「选项 → 控制」中完全重绑定。
         keyPreviousTrack = key("key.muonium.previous_track", Keyboard.KEY_PRIOR);
@@ -151,7 +154,7 @@ public final class MuoniumPlayerClient {
         keyAmbientNow = key("key.muonium.ambient_now", Keyboard.KEY_NONE);
         // 世界声源放置/移除（单键智能切换）：默认不占键位,同 keyAmbientNow 的理由。
         keySpeakerPlace = key("key.muonium.speaker_place", Keyboard.KEY_NONE);
-        return List.of(keyOpenMusic, keyEditHud, keyPreviousTrack, keyNextTrack,
+        return List.of(keyOpenMusic, keyPreviousTrack, keyNextTrack,
                 keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch, keyAmbientNow, keySpeakerPlace);
     }
 
@@ -330,10 +333,6 @@ public final class MuoniumPlayerClient {
             if (keyOpenMusic.consumeClick()) {
                 MuoniumPlayerExtension.getInstance().musicPlayerModule.setEnabled(true);
             }
-            if (keyEditHud.consumeClick()) {
-                openHudEditor(mc);
-            }
-
             // 复用与上一曲/下一曲按钮完全相同的播放器控制路径。
             // consumeClick() 是边沿触发，因此长按某个键绝不会排队重复切歌。
             // 复用与上一曲/下一曲按钮完全相同的播放器控制路径。
@@ -386,7 +385,6 @@ public final class MuoniumPlayerClient {
             // 打开 GUI 时把这一 tick 积累的边沿消费掉，避免关掉界面的瞬间一次性全部触发。
             // 1.8.9 靠 Forge 的按键处理天然不会积累；Fabric 的 wasPressed 计数会留到下次读取。
             keyOpenMusic.consumeClick();
-            keyEditHud.consumeClick();
             keyPreviousTrack.consumeClick();
             keyNextTrack.consumeClick();
             keyVolumeUp.consumeClick();
