@@ -223,6 +223,25 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** 左栏顶部那两行：{@code h2 text-2xl font-bold} 与 {@code p text-sm}。 */
     private final class Heading extends AbstractWidget<Heading> {
+        /** 「编辑 HUD」按钮：整条标题行右侧的胶囊，进出场与标题同步淡入。 */
+        private final SPlayerSettingsMotion.Tween hover =
+                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CARD_MS, SPlayerSettingsMotion.EASE_OUT);
+        /** 本帧按钮的矩形（screen 坐标）；按下与松开都读它，不另算一份。 */
+        private double[] buttonRect;
+        private boolean buttonVisible;
+
+        Heading() {
+            setClickable(true);
+            setOnClickCallback((x, y, button) -> {
+                // 只有落在按钮上才算：标题行其它地方点了什么也不该发生。
+                if (button != 0 || !buttonVisible || buttonRect == null) return false;
+                double bx = buttonRect[0], by = buttonRect[1], bw = buttonRect[2], bh = buttonRect[3];
+                if (x < bx || x > bx + bw || y < by || y > by + bh) return false;
+                com.muoniumplayer.compat.mc.SettingsHostAccess.openHudStudio();
+                return true;
+            });
+        }
+
         @Override
         public void onRender(double mouseX, double mouseY) {
             float alpha = dialog.getAlpha();
@@ -233,6 +252,34 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             SPlayerStyle.text(font(u(14), false), "调整您的专属配置", x,
                     dialog.getY() + u(SPlayerSettingsGeometry.SUBTITLE_CENTER_Y),
                     u(220), SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .80, alpha));
+
+            // 「编辑 HUD」：SPlayer 的标题行右侧动作。进全屏 HUD 工作室（拖动 / 滚轮缩放 / 眼睛开关）。
+            // 用左右两栏的分界作为右端，按钮压在左栏标题区里，不与右栏的卡片打架。
+            double buttonH = u(28);
+            double padX = u(12);
+            com.muoniumplayer.core.rendering.font.CFontRenderer label = font(u(12), true);
+            double textW = label.getStringWidthD("编辑 HUD");
+            double buttonW = textW + padX * 2 + u(18);
+            double bx = dialog.getX() + u(SPlayerSettingsGeometry.SIDEBAR)
+                    - u(SPlayerSettingsGeometry.PAD) - buttonW;
+            double by = dialog.getY() + u(SPlayerSettingsGeometry.TITLE_CENTER_Y) - buttonH * .5;
+            buttonRect = new double[] {bx, by, buttonW, buttonH};
+            buttonVisible = true;
+            boolean inside = mouseX >= bx && mouseX <= bx + buttonW && mouseY >= by && mouseY <= by + buttonH;
+            double lit = hover.update(inside ? 1 : 0, SPlayerSettingsMotion.now());
+            SPlayerStyle.fill(bx, by, buttonW, buttonH, buttonH * .5,
+                    SPlayerStyle.a(SPlayerStyle.primary(), .10 + .10 * lit, alpha));
+            SPlayerStyle.stroke(bx, by, buttonW, buttonH, buttonH * .5, SPlayerStyle.px(1),
+                    SPlayerStyle.a(SPlayerStyle.primary(), .35 + .25 * lit, alpha));
+            if (com.muoniumplayer.core.rendering.SPlayerIcons.has(com.muoniumplayer.core.rendering.SPlayerIcons.SLIDERS)) {
+                com.muoniumplayer.core.rendering.SPlayerIcons.draw(
+                        com.muoniumplayer.core.rendering.SPlayerIcons.SLIDERS,
+                        bx + padX + u(4), by + buttonH * .5, u(12),
+                        SPlayerStyle.a(SPlayerStyle.primary(), .95, alpha));
+            }
+            SPlayerStyle.text(label, "编辑 HUD",
+                    bx + padX + u(16), by + buttonH * .5, textW + u(4),
+                    SPlayerStyle.a(SPlayerStyle.primary(), .95, alpha));
         }
     }
 

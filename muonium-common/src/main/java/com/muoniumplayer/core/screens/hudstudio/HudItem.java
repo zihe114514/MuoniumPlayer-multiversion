@@ -259,6 +259,18 @@ public enum HudItem {
     public static final double ISLAND_TOP_MARGIN = 6;
 
     /**
+     * 3D 歌词在编辑器里的「控制卡」矩形：它不是 HUD 的屏幕位置，而是给世界歌词的两个参数
+     * （距离 / 缩放）留下的一块可拖可滚的把手。放在左侧偏中，不压住其它组件通常所在的位置。
+     */
+    public Rect controlCardBounds(double screenW, double screenH) {
+        // 只占屏幕左侧一小条：默认的桌面歌词宽 450、居中铺得很开，卡片再宽就会压到它上面。
+        double w = Math.min(150, Math.max(96, screenW * .18)), h = 86;
+        double x = Math.max(6, screenW * .035);
+        double y = Math.max(6, (screenH - h) * .42);
+        return new Rect(x, y, Math.min(w, Math.max(1, screenW - x - 6)), h);
+    }
+
+    /**
      * 此刻在屏幕上的矩形。
      *
      * @param screenW  屏幕宽（布局轴）

@@ -3,6 +3,7 @@ package com.muoniumplayer.compat.mc;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.hud.GuiPresetSettings;
 import com.muoniumplayer.core.screens.hud.PresetSettingsActions;
+import com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -48,5 +49,17 @@ public final class SettingsHostAccess {
     /** 打开公告中心；返回时回到打开它之前的那个界面。 */
     public static void openAnnouncements() {
         GuiAnnouncements.open(Minecraft.getInstance().gui.screen());
+    }
+
+    /**
+     * 打开 SPlayer 的 HUD 工作室（全屏编辑 HUD / 3D 歌词）。
+     *
+     * <p>工作室关闭时回到打开它之前的那一屏——通常是播放器，它的设置页还停在按「编辑」的那一刻。
+     * 「回到哪一屏」只有这里知道（共享层不碰 Minecraft 的界面 API），所以用回调交给工作室。</p>
+     */
+    public static void openHudStudio() {
+        Minecraft client = Minecraft.getInstance();
+        Screen parent = client.gui.screen();
+        client.gui.setScreen(new HudStudioScreen(() -> client.gui.setScreen(parent)));
     }
 }

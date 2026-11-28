@@ -556,7 +556,9 @@ public final class MuoniumPlayerClient {
      * 当前屏幕是否是内置 HUD 设置编辑器。
      */
     private static boolean isHudEditorScreen(Screen screen) {
+        // SPlayer 的 HUD 工作室（HudStudioScreen）要看到真实 HUD：不在这张名单上，进了编辑器反而是一片空白。
         return screen instanceof GuiHudEditorPro || screen instanceof MConfigHudScreen
+                || screen instanceof com.muoniumplayer.core.screens.hudstudio.HudStudioScreen
                 || screen instanceof com.muoniumplayer.configskija.host.SkijaConfigScreen configScreen
                 && configScreen.editingHud();
     }
