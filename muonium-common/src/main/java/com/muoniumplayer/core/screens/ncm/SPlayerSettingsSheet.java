@@ -4,6 +4,7 @@ import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.screens.ncm.search.SettingsSearch;
+import com.muoniumplayer.core.screens.ncm.search.SettingsPinyin;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -788,8 +789,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     for (HudSettingsModel.Entry entry : group.entries) {
                         if (!entry.isVisible()) continue;
                         String enumName = entry.setting != null ? entry.setting.name() : null;
-                        documents.add(new SettingsSearch.Document(entry.getLabel(), entry.description,
-                                group.title, category.title, enumName));
+                        // 额外键：滑条的枚举名（OSD_WIDTH 这种）、拼音首字母与全拼。
+                        // 于是「ldd」「lingdongdao」都能搜到「灵动岛」，英文与数字照原样参与。
+                        String label = entry.getLabel();
+                        documents.add(new SettingsSearch.Document(label, entry.description,
+                                group.title, category.title, enumName,
+                                SettingsPinyin.initials(label), SettingsPinyin.full(label)));
                         entries.add(entry);
                         owners.add(category);
                     }
