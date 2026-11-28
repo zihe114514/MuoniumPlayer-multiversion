@@ -13,6 +13,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.render.skija.SkijaClip;
@@ -25,14 +26,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * 侧栏固定栏目「我的收藏」（SPlayer 的 {@code Favorites} 页）：歌单 / 专辑 / 歌手三个 tab 的封面网格。
  *
- * <p>数据由打开方按<b>当前音源此刻的能力</b>取好传进来 —— 面板只管展示、搜索与跳转，不自己挑平台。
- * 能力边界（哪一栏哪个音源有数据）见 {@code NCMScreen#openFavorites} 与实现约定文档；某一栏拿不到
- * 数据时这里如实给空态，不拼假数据。</p>
+ * <p>数据由打开方按<b>当前音源此刻的能力</b>取好传进来（{@link FavoritePages}）—— 面板只管展示与
+ * 跳转，不自己挑平台；某一栏拿不到数据时如实给空态，不拼假数据。页头只有标题、计数与三个 tab：
+ * SPlayer 的这一页没有搜索框，也不放操作按钮。</p>
  *
- * <p>卡片与网格按 SPlayer {@code CoverCard}/{@code CoverList}：悬停 {@code bg-primary/10}、
- * 封面放大 1.08 并压暗、右下角 36px 播放钮（歌手卡是居中头像）、信息区标题两行 + 副标题。
- * 信息区比 SPlayer 的估算值高一档：本页歌单卡是「创建者 + 共 N 首」两行副标题（对照验收截图），
- * {@code 76px} 只够一行。</p>
+ * <p>网格与主页是同一套机制（卡片直挂索引排版的 ScrollPanel，{@code VERTICAL_WITH_HORIZONTAL_FILL}
+ * 换行由容器算）：卡片宽度按 1/64 L 量化，避免浮点残差把每行最后一格挤到下一行；几何或数据变化时
+ * 显式 {@code invalidateLayout()}，容器才会重排。卡片规格照 SPlayer {@code CoverCard}：悬停
+ * {@code bg-primary/10}、封面放大 1.08 并压暗、右下角 36px 播放钮（歌手卡是居中头像）。</p>
  */
 public class FavoritesPanel extends NCMPanel {
 
@@ -40,11 +41,14 @@ public class FavoritesPanel extends NCMPanel {
     private static final double GRID_MIN_CARD = SPlayerStyle.px(140);
     private static final double GRID_GAP = SPlayerStyle.px(20);
     private static final double GRID_INFO_HEIGHT = SPlayerStyle.px(92);
-    private static final double LIST_SIDE = SPlayerStyle.px(20);
+    /** 网格两侧留白（SPlayer CoverList 的 {@code paddingX 20}）。 */
+    private static final double GRID_PADDING_X = SPlayerStyle.px(20);
     private static final double INFO_PADDING = SPlayerStyle.px(10);
     private static final double TITLE_LINE = SPlayerStyle.px(19.25);
     private static final double SUBTITLE_LINE = SPlayerStyle.px(16);
     private static final double PLAY_SIZE = SPlayerStyle.px(36);
+    /** 卡片宽的量化步长（1/64 L）：与主页网格同一把尺。 */
+    private static final double GRID_QUANTUM = 64.0;
 
     private final List<PlayList> playlists;
     private final List<ArtistCatalogService.ArtistAlbum> albums;
@@ -52,13 +56,18 @@ public class FavoritesPanel extends NCMPanel {
 
     private DetailHeader header;
     private SPlayerTabs tabs;
-    private SPlayerSearchField search;
+    private Panel listHost;
     private ScrollPanel grid;
     private PanelStateWidget state;
     /** 0 = 歌单，1 = 专辑，2 = 歌手。 */
     private int selectedTab;
-    private String filterText = "";
     private double gridViewport = -1.0;
+    /**
+     * 换页内容的过渡（SPlayer STabs 的 animated 面板：{@code duration-240
+     * ease-[cubic-bezier(0.4,0,0.2,1)]}，进场 opacity 0 → 1）。指示条自己是滑过去的，内容再叠一层
+     * 快速淡入，读起来就是「短横滑到新页签、内容跟着换上来」。
+     */
+    private final CssTransition contentFade = new CssTransition(240.0, TransitionCurveCache.MOTION_LAGGING);
 
     public FavoritesPanel(List<PlayList> playlists, List<ArtistCatalogService.ArtistAlbum> albums,
                           List<ArtistCatalogService.ArtistRef> artists) {
@@ -71,7 +80,6 @@ public class FavoritesPanel extends NCMPanel {
     public void onInit() {
         this.getChildren().clear();
         this.selectedTab = 0;
-        this.filterText = "";
         this.gridViewport = -1.0;
 
         this.header = new DetailHeader();
@@ -85,27 +93,29 @@ public class FavoritesPanel extends NCMPanel {
         this.tabs.tabs("歌单", "专辑", "歌手").selected(0)
                 .onSelect(index -> this.switchTab(index));
 
-        this.search = new SPlayerSearchField();
-        this.addChild(this.search);
-        this.header.search(this.search);
-        this.search.setTextChangedCallback(text -> {
-            this.filterText = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
-            this.relayoutGrid();
+        // 列表区从页头下面起：包一层 host，几何只在它自己的回调里算，网格与卡片都挂在它里面。
+        this.listHost = new Panel();
+        this.addChild(this.listHost);
+        this.listHost.setClickable(false);
+        this.contentFade.jumpTo(1.0);
+        this.listHost.setBeforeRenderCallback(() -> {
+            double top = this.header.height();
+            this.listHost.setBounds(0, top, this.getWidth(), Math.max(0.0, this.getHeight() - top));
+            this.listHost.setAlpha((float) this.contentFade.advance(System.nanoTime()));
         });
 
         this.grid = new ScrollPanel();
-        this.addChild(this.grid);
-        this.grid.setAlignment(ScrollPanel.Alignment.VERTICAL);
+        this.listHost.addChild(this.grid);
+        this.grid.setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL);
         this.grid.setSpacing(GRID_GAP);
+        this.grid.setIndexedVerticalLayout();
         this.grid.setBeforeRenderCallback(() -> {
-            this.grid.setBounds(LIST_SIDE, 0,
-                    Math.max(1.0, this.getWidth() - LIST_SIDE * 2), Math.max(0.0, this.getHeight() - this.header.height()));
-            this.grid.setMargin(0);
+            double width = Math.max(1.0, this.listHost.getWidth() - GRID_PADDING_X * 2);
+            this.grid.setBounds(GRID_PADDING_X, 0, width, this.listHost.getHeight());
             this.relayoutGrid();
         });
-        this.header.watch(this.grid);
 
-        this.state = PanelStateWidget.cover(this, this.grid);
+        this.state = PanelStateWidget.cover(this, this.listHost);
         this.relayoutGrid();
     }
 
@@ -124,67 +134,32 @@ public class FavoritesPanel extends NCMPanel {
     private void switchTab(int index) {
         if (index == this.selectedTab) return;
         this.selectedTab = Math.max(0, Math.min(2, index));
+        // SPlayerTabs 的回调只通知不改选中：指示条与主色由调用方同步（歌手页在 renderTabs 里做同一步）。
+        this.tabs.selected(this.selectedTab);
+        // 重建被「视口没变就跳过」的去重挡住了：进 tab 换的是数据不是几何，必须强制重排一次。
         this.gridViewport = -1.0;
         this.grid.scrollToOffsetImmediately(0);
         this.relayoutGrid();
+        // 内容随短横一起换上来：从透明快速淡入（SPlayer STabs animated 面板的过场）。
+        this.contentFade.jumpTo(0.0);
+        this.contentFade.setTarget(1.0, System.nanoTime());
     }
 
-    /** 当前 tab 的条目数（不含筛选 —— 计数行报的是总量）。 */
+    /** 当前 tab 的条目数（计数行报的是总量）。 */
     private int currentCount() {
         if (this.selectedTab == 0) return this.playlists.size();
         if (this.selectedTab == 1) return this.albums.size();
         return this.artists.size();
     }
 
-    /** 当前 tab 去掉搜索词之后还剩的条目数。 */
-    private int filteredCount() {
-        if (this.filterText.isEmpty()) return this.currentCount();
-        int matched = 0;
-        for (String haystack : this.currentHaystacks()) {
-            if (haystack.contains(this.filterText)) matched++;
-        }
-        return matched;
-    }
-
-    /** 当前 tab 每个条目的搜索串（标题 + 副标题，小写）。 */
-    private List<String> currentHaystacks() {
-        List<String> haystacks = new ArrayList<>();
-        if (this.selectedTab == 0) {
-            for (PlayList playlist : this.playlists) {
-                haystacks.add(lower(playlist.getName() + " " + playlistCreatorName(playlist)));
-            }
-        } else if (this.selectedTab == 1) {
-            for (ArtistCatalogService.ArtistAlbum album : this.albums) {
-                haystacks.add(lower(album.name + " " + album.artist));
-            }
-        } else {
-            for (ArtistCatalogService.ArtistRef artist : this.artists) {
-                haystacks.add(lower(artist.name + " " + artist.description));
-            }
-        }
-        return haystacks;
-    }
-
-    private static String lower(String text) {
-        return text == null ? "" : text.toLowerCase(Locale.ROOT);
-    }
-
-    /** 歌单卡片的创建者行：没有创建者时退到平台名（与 {@code PlaylistPanel#creatorName} 同一口径）。 */
-    private static String playlistCreatorName(PlayList playlist) {
-        if (playlist.isLocalPlaylist()) return "Mu本地";
-        com.muoniumplayer.core.ncm.music.dto.User creator = playlist.getCreator();
-        String name = creator == null ? "" : creator.getName();
-        return name == null || name.trim().isEmpty()
-                ? playlist.getPlatform().getDisplayName() : name;
-    }
-
     /**
-     * 重建网格。视口宽度没变时直接跳过（拖窗口才会换列数）；数据与筛选在每次进 tab / 输入时强制
-     * 重排一次（{@code gridViewport} 置 -1）。
+     * 重建网格。视口宽度没变时直接跳过；进 tab / 视口变化时整组重建并
+     * {@code invalidateLayout()} —— 索引排版按卡片<b>声明高度</b>堆叠，所以宽度与高度都在
+     * 建卡时就定死，不再走每帧回调。
      */
     private void relayoutGrid() {
-        if (this.grid == null) return;
-        double viewport = this.grid.getWidth() - LIST_SIDE * 2;
+        if (this.grid == null || this.listHost == null) return;
+        double viewport = this.grid.getWidth();
         if (viewport <= 1.0 || viewport == this.gridViewport) {
             this.syncState();
             return;
@@ -193,83 +168,35 @@ public class FavoritesPanel extends NCMPanel {
         this.grid.getChildren().clear();
 
         int columns = Math.max(1, (int) Math.floor((viewport + GRID_GAP) / (GRID_MIN_CARD + GRID_GAP)));
-        double cardWidth = (viewport - (columns - 1) * GRID_GAP) / columns;
+        // 以 1/64 L 量化卡片宽：cols*cardW + (cols-1)*gap ≤ 视口宽，且容器内的累加是精确的。
+        long viewportUnits = (long) Math.floor(viewport * GRID_QUANTUM);
+        long gapUnits = Math.round(GRID_GAP * GRID_QUANTUM);
+        long cardUnits = Math.max(1L, (viewportUnits - (columns - 1L) * gapUnits) / columns);
+        double cardWidth = Math.max(1.0, cardUnits / GRID_QUANTUM);
         double cardHeight = cardWidth + GRID_INFO_HEIGHT;
-        String needle = this.filterText;
 
         if (this.selectedTab == 0) {
-            List<PlayList> visible = new ArrayList<>();
             for (PlayList playlist : this.playlists) {
-                if (needle.isEmpty() || lower(playlist.getName() + " " + playlistCreatorName(playlist)).contains(needle)) {
-                    visible.add(playlist);
-                }
+                this.grid.addChild(FavCard.forPlaylist(playlist, cardWidth, cardHeight));
             }
-            this.buildRows(visible.size(), columns, cardWidth, cardHeight, (row, column) -> {
-                PlayList playlist = visible.get(row * columns + column);
-                FavCard card = FavCard.forPlaylist(playlist, cardWidth, cardHeight);
-                card.setPosition(column * (cardWidth + GRID_GAP), 0);
-                return card;
-            });
         } else if (this.selectedTab == 1) {
-            List<ArtistCatalogService.ArtistAlbum> visible = new ArrayList<>();
             for (ArtistCatalogService.ArtistAlbum album : this.albums) {
-                if (needle.isEmpty() || lower(album.name + " " + album.artist).contains(needle)) {
-                    visible.add(album);
-                }
+                this.grid.addChild(FavCard.forAlbum(album, cardWidth, cardHeight));
             }
-            this.buildRows(visible.size(), columns, cardWidth, cardHeight, (row, column) -> {
-                ArtistCatalogService.ArtistAlbum album = visible.get(row * columns + column);
-                FavCard card = FavCard.forAlbum(album, cardWidth, cardHeight);
-                card.setPosition(column * (cardWidth + GRID_GAP), 0);
-                return card;
-            });
         } else {
-            List<ArtistCatalogService.ArtistRef> visible = new ArrayList<>();
             for (ArtistCatalogService.ArtistRef artist : this.artists) {
-                if (needle.isEmpty() || lower(artist.name + " " + artist.description).contains(needle)) {
-                    visible.add(artist);
-                }
+                this.grid.addChild(FavCard.forArtist(artist, cardWidth, cardHeight));
             }
-            this.buildRows(visible.size(), columns, cardWidth, cardHeight, (row, column) -> {
-                ArtistCatalogService.ArtistRef artist = visible.get(row * columns + column);
-                FavCard card = FavCard.forArtist(artist, cardWidth, cardHeight);
-                card.setPosition(column * (cardWidth + GRID_GAP), 0);
-                return card;
-            });
         }
+        // 子项尺寸/数量在容器之外被改动了，必须显式叫容器重排（ScrollPanel.invalidateLayout 的契约）。
+        this.grid.invalidateLayout();
         this.syncState();
     }
 
-    /** 按 SPlayer {@code CoverList} 的行 × 列摆卡片；{@code cardAt} 负责按行列取数据建卡。 */
-    private void buildRows(int count, int columns, double cardWidth, double cardHeight, CardFactory cardAt) {
-        for (int start = 0; start < count; start += columns) {
-            int row = start / columns;
-            Panel rowPanel = new Panel();
-            rowPanel.setClickable(false);
-            double rowWidth = viewportWidth();
-            rowPanel.setBeforeRenderCallback(() -> rowPanel.setBounds(
-                    (this.grid.getWidth() - rowWidth) * .5, rowPanel.getRelativeY(), rowWidth, cardHeight));
-            for (int column = 0; column < columns && start + column < count; column++) {
-                FavCard card = cardAt.at(row, column);
-                rowPanel.addChild(card);
-            }
-            this.grid.addChild(rowPanel);
-        }
-    }
-
-    private double viewportWidth() {
-        return Math.max(1.0, this.grid.getWidth() - LIST_SIDE * 2);
-    }
-
-    /** 按行列建一张卡。 */
-    private interface CardFactory {
-        FavCard at(int row, int column);
-    }
-
-    /** 当前 tab 没有任何条目（或被搜索滤空）时给一行空态；能看的条目存在就清掉。 */
+    /** 当前 tab 没有任何条目时给一行空态；能看的条目存在就清掉。 */
     private void syncState() {
         if (this.state == null) return;
-        if (this.filteredCount() == 0) {
+        if (this.currentCount() == 0) {
             if (this.selectedTab == 0) {
                 this.state.empty(SPlayerIcons.STAR, this.playlistsHint());
             } else if (this.selectedTab == 1) {
@@ -294,6 +221,32 @@ public class FavoritesPanel extends NCMPanel {
         return "还没有收藏的歌单";
     }
 
+    /** 歌单卡片的创建者行：没有创建者时退到平台名（与 {@code PlaylistPanel#creatorName} 同一口径）。 */
+    private static String playlistCreatorName(PlayList playlist) {
+        if (playlist.isLocalPlaylist()) return "Mu本地";
+        com.muoniumplayer.core.ncm.music.dto.User creator = playlist.getCreator();
+        String name = creator == null ? "" : creator.getName();
+        return name == null || name.trim().isEmpty()
+                ? playlist.getPlatform().getDisplayName() : name;
+    }
+
+    /**
+     * 歌单封面：在线歌单的 {@code coverUrl} 走下载缓存（与歌手页专辑卡同一通路）；
+     * 没有在线封面的单（本地 / 导入引用）退到 {@link PlayList#getCoverLocation()} 的本地纹理。
+     */
+    private static Location playlistCoverLocation(PlayList playlist) {
+        String url = playlist.getCoverUrl();
+        if (url != null && !url.trim().isEmpty()) {
+            return ArtistPanel.imageLocation(playlist.getPlatform(),
+                    String.valueOf(playlist.getId()), url);
+        }
+        return playlist.getCoverLocation();
+    }
+
+    private static String lower(String text) {
+        return text == null ? "" : text.toLowerCase(Locale.ROOT);
+    }
+
     // ------------------------------------------------------------------
     // 卡片（SPlayer CoverCard：方形 = 歌单/专辑，圆形 = 歌手）
     // ------------------------------------------------------------------
@@ -314,6 +267,7 @@ public class FavoritesPanel extends NCMPanel {
             this.cover.setLinearFilter(true);
             this.cover.setClickable(false);
             this.addChild(this.cover);
+            // 卡片自己的宽高在建卡时定死（索引排版按声明尺寸堆叠换行），这里不再每帧重设。
             this.setBounds(0, 0, width, height);
         }
 
@@ -383,11 +337,10 @@ public class FavoritesPanel extends NCMPanel {
             int subtitleColor = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha);
             if (this.round) {
                 // 歌手卡居中（SPlayer：type artist 时 items-center text-center）。
-                CFontRenderer font = SPlayerStyle.textSm(false);
                 for (int index = 0; index < lines.length; index++) {
                     String line = lines[index];
-                    double textLeft = textX + Math.max(0.0, (textWidth - font.getStringWidthD(line)) * .5);
-                    SPlayerStyle.text(font, line, textLeft,
+                    double textLeft = textX + Math.max(0.0, (textWidth - titleFont.getStringWidthD(line)) * .5);
+                    SPlayerStyle.text(titleFont, line, textLeft,
                             top + TITLE_LINE * (index + .5), textWidth, titleColor);
                 }
                 return;
@@ -411,7 +364,7 @@ public class FavoritesPanel extends NCMPanel {
             return new ArrayList<>();
         }
 
-        /** {@code line-clamp-n}：按宽度折行，超出截断加省略号（ArtistPanel 同款）。 */
+        /** {@code line-clamp-n}：按宽度折行，超出截断加省略号（歌手页专辑卡同款）。 */
         private static String[] clampLines(CFontRenderer font, String text, double width, int maxLines) {
             String[] wrapped = font.fitWidth(text, width);
             if (wrapped == null || wrapped.length == 0) return new String[]{""};
@@ -425,7 +378,7 @@ public class FavoritesPanel extends NCMPanel {
         }
 
         static FavCard forPlaylist(PlayList playlist, double width, double height) {
-            return new FavCard(playlist.getCoverLocation(), width, height, false) {
+            return new FavCard(playlistCoverLocation(playlist), width, height, false) {
                 @Override
                 protected String title() {
                     return playlist.getName();

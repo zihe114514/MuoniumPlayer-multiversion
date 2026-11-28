@@ -278,7 +278,18 @@ public final class DetailHeader extends Panel {
             rowHeight = Math.max(coverSize, this.infoPaddingY * 2 + stackHeight + ACTION_HEIGHT);
             actionBarY = TOP + rowHeight - this.infoPaddingY - ACTION_HEIGHT;
         } else {
-            rowHeight = stackHeight + ACTION_HEIGHT;
+            // 无封面时操作栏叠在标题行下方；一页既没有按钮也没有搜索框时（收藏页），那一段
+            // 空的操作行不再预留高度，页头跟着收缩，标题与页签之间不留死空间。
+            boolean hasActionBar = this.search != null;
+            if (!hasActionBar) {
+                for (SPlayerButton button : this.actions) {
+                    if (!button.isHidden()) {
+                        hasActionBar = true;
+                        break;
+                    }
+                }
+            }
+            rowHeight = stackHeight + (hasActionBar ? ACTION_HEIGHT : 0.0);
             actionBarY = stackTop + stackHeight;
         }
         double rowMargin = lerp(this.rowMarginExpanded, this.rowMarginCollapsed, t);

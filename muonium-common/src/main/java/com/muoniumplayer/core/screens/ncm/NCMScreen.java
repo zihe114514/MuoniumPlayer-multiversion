@@ -1784,7 +1784,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /**
      * 侧栏固定栏目「我喜欢的音乐」（SPlayer 的 {@code Liked} 页）。栏目与平台无关，行永远在；
      * 内容接入<b>当前音源</b>的能力：网易红心歌单、酷狗 {@code listid=2} 歌单、波点 fond 虚拟单、
-     * 汽水收藏歌曲流、YouTube {@code LM} 歌单；其余音源给不出列表，如实落到空态。
+     * 汽水账号里系统建的「我喜欢的音乐」歌单（认不出时退回收藏歌曲流）、YouTube {@code LM} 歌单；
+     * 其余音源给不出列表，如实落到空态。
      * 取数与分发在 {@link FavoritePages#likedMusicPanel}。
      */
     public void openLikedMusic() {

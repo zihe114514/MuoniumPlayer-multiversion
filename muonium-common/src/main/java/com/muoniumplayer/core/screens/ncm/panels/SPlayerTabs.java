@@ -145,7 +145,12 @@ public final class SPlayerTabs extends Panel {
         public void onRender(double mouseX, double mouseY) {
             boolean active = SPlayerTabs.this.selected == this.index;
             this.activeShown = SPlayerStyle.approach(this.activeShown, active ? 1f : 0f);
-            SPlayerStyle.text(active ? SPlayerStyle.textBase(true) : SPlayerStyle.textBase(false), labels.get(this.index),
+            // 标签在页签元素里居中（SPlayer 的 tab 文字就是居中的），短横也按按钮中心摆——两者同中心。
+            // 可用宽度给整个按钮：按钮宽本来就是「文字宽 + 两侧内边距」，严格大于文字宽，
+            // 任何度量口径下都不会触发截断（曾按「按钮宽 − 两侧内边距」给，恰好等于文字宽，
+            // 浮点一抖就整排截成一个「…」）。
+            SPlayerStyle.textCentered(
+                    active ? SPlayerStyle.textBase(true) : SPlayerStyle.textBase(false), labels.get(this.index),
                     this.getX(), this.getY() + this.getHeight() * .5, this.getWidth(),
                     SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), this.activeShown),
                             1.0, this.getAlpha()));

@@ -26,8 +26,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <ul>
  *   <li><b>喜欢的音乐</b>：网易（红心歌单）、酷狗（{@code listid=2} 歌单）、波点（fond 虚拟单）、
- *       汽水（收藏歌曲流）、YouTube（{@code LM} 歌单）；其余音源只有「这首喜没喜欢过」的查询，
- *       给不出列表。</li>
+ *       汽水（账号系统建的「我喜欢的音乐」歌单，快照认不出时退回收藏歌曲流）、
+ *       YouTube（{@code LM} 歌单）；其余音源只有「这首喜没喜欢过」的查询，给不出列表。</li>
  *   <li><b>收藏 · 歌单</b>：网易 / QQ / 波点按 {@code subscribed} 过滤；汽水（收藏列表）、YouTube
  *       （账号歌单）有专用接口；酷狗 / B 站 / Spotify / Apple 的收藏与自建在云端就是一份混合列表，
  *       照实整列展示。</li>
@@ -42,8 +42,60 @@ public final class FavoritePages {
     private static final long QISHUI_LIKED_SHELL_ID = -910_000_002L;
     private static final long YOUTUBE_LIKED_SHELL_ID = -930_000_001L;
     private static final long NETEASE_ALBUM_SHELL_ID = -920_000_000L;
+    /** 等网易账号数据就绪的上限：资料 / 歌单 / 红心三条异步链路通常一两秒内到齐。 */
+    private static final long NETEASE_ACCOUNT_WAIT_MILLIS = 8_000L;
+    /** 单次轮询间隔。 */
+    private static final long NETEASE_ACCOUNT_POLL_MILLIS = 150L;
+    /** 等汽水账号歌单快照就绪的上限：快照由异步链路填充，通常一两秒内到齐。 */
+    private static final long QISHUI_ACCOUNT_WAIT_MILLIS = 8_000L;
+    /** 单次轮询间隔。 */
+    private static final long QISHUI_ACCOUNT_POLL_MILLIS = 150L;
 
     private FavoritePages() {
+    }
+
+    /**
+     * 等网易账号数据到齐（资料 / 账号歌单 / 红心列表）。这三条在登录后由异步链路填充，固定栏目
+     * 的 loader 又在工作线程上跑 —— 不等的话开页会赶在数据前面，拿到一整页空结果还看不到加载，
+     * 读起来就像「点了没反应」。超时或被打断就按现有数据继续，页面里如实显示空态。
+     *
+     * <p>有界等待，只喂给 DeferredPanel 的加载态展示，不阻塞主线程。</p>
+     */
+    private static void awaitNeteaseAccountData() {
+        long deadline = System.currentTimeMillis() + NETEASE_ACCOUNT_WAIT_MILLIS;
+        while (System.currentTimeMillis() < deadline) {
+            if (CloudMusic.profile != null && CloudMusic.playLists != null && CloudMusic.likeList != null) {
+                return;
+            }
+            try {
+                Thread.sleep(NETEASE_ACCOUNT_POLL_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * 等汽水账号歌单快照就绪（侧栏渲染时触发的 {@code ensureUserPlaylistsAsync} 异步链路）。
+     * 「我喜欢的音乐」固定栏目要按名字从快照里认那张系统单，不等的话开页会赶在快照前面，
+     * 把明明存在的歌单判成「找不到」。先补一脚 ensure（没人触发过时兜底；loading 与失败重试
+     * 闸门在内部自己管），再有界轮询 —— 超时按现有快照继续，认不出就落到收藏流兜底。
+     * 有界等待，只喂给 DeferredPanel 的加载态展示，不阻塞主线程。
+     */
+    private static void awaitQishuiAccountData() {
+        if (!NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)) return;
+        QishuiMusicService.ensureUserPlaylistsAsync(null);
+        long deadline = System.currentTimeMillis() + QISHUI_ACCOUNT_WAIT_MILLIS;
+        while (System.currentTimeMillis() < deadline) {
+            if (QishuiMusicService.areUserPlaylistsLoaded()) return;
+            try {
+                Thread.sleep(QISHUI_ACCOUNT_POLL_MILLIS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /**
@@ -52,6 +104,8 @@ public final class FavoritePages {
      */
     public static NCMPanel likedMusicPanel() {
         MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
+        else if (platform == MusicPlatform.QISHUI) awaitQishuiAccountData();
         switch (platform) {
             case NETEASE: {
                 PlayList liked = NeteaseMusicService.likedNeteasePlaylist();
@@ -66,6 +120,11 @@ public final class FavoritePages {
                 return liked == null ? null : new PlaylistPanel(liked, "我喜欢的音乐");
             }
             case QISHUI: {
+                // 汽水账号里固定有一张系统建的「我喜欢的音乐」歌单：按名字认出来，按真实歌单开页
+                // （封面 / 数量 / 翻页 / 红心状态都走 acct: 详情链路，与侧栏点账号歌单同一形态）。
+                // 快照失败或没认出来时退回收藏歌曲流的虚拟单，别让栏目落空。
+                PlayList liked = QishuiMusicService.likedQishuiPlaylist();
+                if (liked != null) return new PlaylistPanel(liked, "我喜欢的音乐");
                 List<Music> tracks = QishuiMusicService.collectionTracks(500);
                 if (tracks.isEmpty()) return null;
                 PlayList shell = new PlayList(QISHUI_LIKED_SHELL_ID, "我喜欢的音乐", "", tracks.size(),
@@ -101,6 +160,7 @@ public final class FavoritePages {
      */
     public static NCMPanel favoritesPanel() {
         MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
         return new FavoritesPanel(favoritePlaylists(platform), favoriteAlbums(platform), favoriteArtists(platform));
     }
 

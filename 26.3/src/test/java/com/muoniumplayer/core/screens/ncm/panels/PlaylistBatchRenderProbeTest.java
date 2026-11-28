@@ -1,0 +1,347 @@
+package com.muoniumplayer.core.screens.ncm.panels;
+
+import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.api.features.ExtensionScreen;
+import com.muoniumplayer.api.interfaces.EventHandler;
+import com.muoniumplayer.api.interfaces.modules.values.ValueManager;
+import com.muoniumplayer.api.interfaces.render.FontUtil;
+import com.muoniumplayer.api.interfaces.render.GLStateManager;
+import com.muoniumplayer.api.interfaces.render.RenderUtil;
+import com.muoniumplayer.api.interfaces.render.ShaderUtil;
+import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.music.dto.Album;
+import com.muoniumplayer.core.ncm.music.dto.Artist;
+import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ProjectPaths;
+import com.muoniumplayer.testsupport.RequiresSkijaNative;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Data;
+import io.github.humbleui.skija.EncoderPNG;
+import io.github.humbleui.skija.Image;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Surface;
+import net.minecraft.client.Minecraft;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import sun.misc.Unsafe;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 歌单页「批量管理」的离屏探针：不出网，把固定歌曲塞进一张本地单，进入批量模式后真渲染、真点击。
+ *
+ * <p>钉的是人工验收报的「批量管理不能使用」那一类断点：进了批量模式操作栏不出现、点行勾不上、
+ * 全选/反选不生效、操作栏被别的控件挡住点不到。每一步都读真实的 {@link TrackBatch} 选择集与
+ * 控件几何，不靠读源码。</p>
+ *
+ * <p>依赖本树的 {@code Minecraft} 类，所以留在 26.3 树内。</p>
+ */
+@RequiresSkijaNative
+@EnabledOnOs(OS.WINDOWS)
+class PlaylistBatchRenderProbeTest {
+
+    private static final int WIDTH = 928;
+    private static final int HEIGHT = 473;
+    private static final int SETTLE_FRAMES = 20;
+    private static final long SETTLE_FRAME_SLEEP_MS = 40L;
+
+    private static Field minecraftSingleton;
+    private static Object previousMinecraft;
+
+    @BeforeAll
+    static void seedScreenHost() throws Exception {
+        Unsafe unsafe = unsafe();
+        for (Field field : Minecraft.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == Minecraft.class) {
+                minecraftSingleton = field;
+                break;
+            }
+        }
+        assertTrue(minecraftSingleton != null, "Minecraft singleton field was not found");
+        previousMinecraft = unsafe.getObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton));
+        Minecraft fake = (Minecraft) unsafe.allocateInstance(Minecraft.class);
+        Field font = Minecraft.class.getDeclaredField("font");
+        unsafe.putObject(fake, unsafe.objectFieldOffset(font), unsafe.allocateInstance(font.getType()));
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), fake);
+    }
+
+    @AfterAll
+    static void restoreScreenHost() throws Exception {
+        if (minecraftSingleton == null) return;
+        Unsafe unsafe = unsafe();
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    private static Unsafe unsafe() throws Exception {
+        Field field = Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return (Unsafe) field.get(null);
+    }
+
+    @Test
+    void batchModeBarAppearsAndSelectionWorks() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/playlist-batch-probe");
+        Files.createDirectories(output);
+
+        // searchMode + 预填曲目：loadMusicsWithCallback 同步回调，不出网。localPlaylist 让「从歌单移除」成立。
+        PlayList playlist = new PlayList(7_000_001L, "批量探针歌单", "", 12, 0L, null, "探针", 0L);
+        playlist.setLocalPlaylist(true);
+        playlist.setSearchMode(true);
+        playlist.musics = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < 12; i++) playlist.musics.add(track("歌曲 " + (i + 1), "歌手 " + (i + 1)));
+        playlist.setMusicsLoaded(true);
+
+        PlaylistPanel panel = new PlaylistPanel(playlist, false);
+        panel.onInit();
+        panel.setBounds(0, 0, WIDTH, HEIGHT);
+        panel.setAlpha(1f);
+
+        TrackBatch batch = (TrackBatch) get(panel, "trackBatch");
+        assertNotNull(batch, "歌单页没有批量会话");
+
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            // 行是分帧建的（buildPendingMusicWidgets 每帧补一小批）：先渲染若干帧让 12 行到齐。
+            // 列表末尾还有一个给浮动按钮让位的占位行（addListTailSpacer），所以数到 13 才算齐。
+            for (int round = 0; round < 8 && rows(panel).size() < 13; round++) settle(canvas, panel);
+            assertEquals(13, rows(panel).size(), "渲染若干帧后行仍没建齐");
+            write(surface, output.resolve("01-normal.png"));
+
+            // ── 进入批量模式 ────────────────────────────────────────────────
+            batch.enter();
+            // 逐帧盯：操作栏的显隐、它自己的 bounds、行首复选框有没有画出来。
+            AbstractWidget<?> bar = batchBar(panel);
+            assertNotNull(bar, "歌单页里找不到批量操作栏");
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+                    canvas.clear(0xFFFAF2E0);
+                    panel.renderWidget(-1e6, -1e6, 0);
+                    System.out.printf("[batch probe] frame %2d batchActive=%s barHidden=%s bar=(%.1f,%.1f %.1fx%.1f) alpha=%.2f%n",
+                            frame, batch.isActive(), bar.isHidden(), bar.getX(), bar.getY(),
+                            bar.getWidth(), bar.getHeight(), bar.getAlpha());
+                    sleep();
+                }
+            }), "renderTo rejected the canvas");
+            write(surface, output.resolve("02-batch-entered.png"));
+            assertFalse(bar.isHidden(), "进入批量模式后操作栏仍是隐藏的");
+            assertTrue(bar.getHeight() > 1.0 && bar.getWidth() > 1.0,
+                    "操作栏没有尺寸：" + bar.getWidth() + "x" + bar.getHeight());
+            System.out.printf("[batch probe] bar x=%.1f y=%.1f w=%.1f h=%.1f%n",
+                    bar.getX(), bar.getY(), bar.getWidth(), bar.getHeight());
+            for (AbstractWidget<?> child : bar.getChildren()) {
+                System.out.printf("[batch probe]   %-28s hidden=%-5s x=%.1f w=%.1f clickable=%s%n",
+                        child.getClass().getSimpleName(), child.isHidden(), child.getX(), child.getWidth(),
+                        child.isClickable());
+            }
+
+            // ── 点第 3 行：应当勾上，而不是播放 ──────────────────────────────
+            AbstractWidget<?> third = rows(panel).get(2);
+            click(panel, third.getX() + third.getWidth() * .5, third.getY() + third.getHeight() * .5);
+            assertEquals(1, batch.size(), "批量模式下点一行没有勾选");
+            assertTrue(batch.isSelected(playlist.musics.get(2)), "勾上的不是被点的那一行");
+            settle(canvas, panel);
+            write(surface, output.resolve("03-row-checked.png"));
+
+            // ── 点「全选」复选框 ────────────────────────────────────────────
+            clickButton(panel, bar, "selectAllBox");
+            assertEquals(12, batch.size(), "点「全选」后没有全选：" + batch.size());
+            settle(canvas, panel);
+            write(surface, output.resolve("04-all-selected.png"));
+
+            // ── 点「反选」：全选态下应当清空 ────────────────────────────────
+            clickButton(panel, bar, "invert");
+            assertEquals(0, batch.size(), "全选后点「反选」应当清空：" + batch.size());
+
+            // ── 再点「全选」复选框：空选态下应当全选（toggleAll 的另一头）──────────
+            clickButton(panel, bar, "selectAllBox");
+            assertEquals(12, batch.size(), "空选态点「全选」应当全选：" + batch.size());
+
+            // ── 点「退出」 ────────────────────────────────────────────────
+            clickButton(panel, bar, "exit");
+            assertFalse(batch.isActive(), "点「退出」后仍在批量模式");
+            settle(canvas, panel);
+            assertTrue(bar.isHidden(), "退出后操作栏仍可见");
+            write(surface, output.resolve("05-exited.png"));
+        }
+    }
+
+    private static List<AbstractWidget<?>> rows(PlaylistPanel panel) throws Exception {
+        ScrollPanel list = (ScrollPanel) get(panel, "musicsPanel");
+        return list.getChildren();
+    }
+
+    private static AbstractWidget<?> batchBar(PlaylistPanel panel) {
+        for (AbstractWidget<?> child : panel.getChildren()) {
+            if ("BatchBar".equals(child.getClass().getSimpleName())) return child;
+        }
+        return null;
+    }
+
+    /** 在批量操作栏里按字段名找按钮（selectAll / invert / playNext / remove / exit）。 */
+    private static void clickButton(PlaylistPanel panel, AbstractWidget<?> bar, String field) throws Exception {
+        AbstractWidget<?> button = (AbstractWidget<?>) get(bar, field);
+        assertFalse(button.isHidden(), "操作栏的「" + field + "」此刻是隐藏的");
+        assertTrue(button.isClickable(), "操作栏的「" + field + "」此刻不可点击");
+        double x = button.getX() + button.getWidth() * .5;
+        double y = button.getY() + button.getHeight() * .5;
+        assertTrue(bar.getX() <= x && x <= bar.getX() + bar.getWidth()
+                        && bar.getY() <= y && y <= bar.getY() + bar.getHeight(),
+                "「" + field + "」跑到了操作栏外面：(" + x + "," + y + ")");
+        click(panel, x, y);
+    }
+
+    /** 走面板自己的点击分发（iterateChildrenMouseClick），与游戏里点一下是同一条路。 */
+    private static void click(PlaylistPanel panel, double x, double y) throws Exception {
+        Method method = findMethod(panel.getClass(), "iterateChildrenMouseClick",
+                List.class, double.class, double.class, int.class);
+        method.setAccessible(true);
+        // 点击分发用 isHovering()，它读的是「鼠标此刻在哪儿」；渲染一帧把悬停态刷新到位再分发。
+        panel.renderWidget(x, y, 0);
+        panel.renderWidget(x, y, 0);
+        Object handled = method.invoke(panel, panel.getChildren(), x, y, 0);
+        System.out.printf("[batch probe] click (%.1f, %.1f) handled=%s%n", x, y, handled);
+    }
+
+    private static Method findMethod(Class<?> type, String name, Class<?>... parameters) throws Exception {
+        for (Class<?> cursor = type; cursor != null; cursor = cursor.getSuperclass()) {
+            try {
+                return cursor.getDeclaredMethod(name, parameters);
+            } catch (NoSuchMethodException ignored) {
+                // 往父类找。
+            }
+        }
+        throw new NoSuchMethodException(type.getSimpleName() + "." + name);
+    }
+
+    private static void settle(Canvas canvas, PlaylistPanel panel) {
+        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+            for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+                canvas.clear(0xFFFAF2E0);
+                panel.renderWidget(-1e6, -1e6, 0);
+                sleep();
+            }
+        }), "renderTo rejected the canvas");
+    }
+
+    private static Music track(String name, String artist) {
+        List<Artist> artists = List.of(new Artist(1L, artist, List.of(), List.of()));
+        Album album = new Album(1L, "专辑", "", List.of());
+        return new Music(name, name, "", (long) name.hashCode(), artists, List.of(), album,
+                200_000L, 0L, 0L, List.of());
+    }
+
+    private static void sleep() {
+        try {
+            Thread.sleep(SETTLE_FRAME_SLEEP_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static Object get(Object target, String name) throws Exception {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+                // 往父类找。
+            }
+        }
+        throw new NoSuchFieldException(target.getClass().getSimpleName() + "." + name);
+    }
+
+    private static void write(Surface surface, Path file) throws Exception {
+        try (Image image = surface.makeImageSnapshot(); Data png = EncoderPNG.encode(image)) {
+            assertTrue(png != null && png.getBytes().length > 2048, "PNG 输出为空");
+            Files.write(file, png.getBytes());
+        }
+        System.out.println("[batch probe] " + file.toAbsolutePath());
+    }
+
+    private static void seedApi() {
+        OpenAPI.setInstance(new OpenAPI() {
+            public void registerEvent(EventHandler handler) {}
+            public void unregisterEvent(EventHandler handler) {}
+            public void registerFeature(Object feature) {}
+            public void displayScreen(ExtensionScreen screen) {}
+            public void printMessage(String message) {}
+            public ValueManager getValueManager() { return null; }
+            public GLStateManager getGLStateManager() { return new ProbeGl(); }
+            public ShaderUtil getShaderUtil() { return null; }
+            public FontUtil getFontUtil() { return null; }
+            public RenderUtil getRenderUtil() { return null; }
+        });
+    }
+
+    private static final class ProbeGl implements GLStateManager {
+        public void pushMatrix() { SkijaGfx.pushMatrix(); }
+        public void popMatrix() { SkijaGfx.popMatrix(); }
+        public void pushAttrib() { SkijaGfx.pushAttrib(); }
+        public void popAttrib() { SkijaGfx.popAttrib(); }
+        public void resetColor() { SkijaGfx.resetColor(); }
+        public void translate(double x, double y, double z) { SkijaGfx.translate(x, y); }
+        public void scale(double x, double y, double z) { SkijaGfx.scale(x, y); }
+        public void rotate(float angle, float x, float y, float z) { SkijaGfx.rotateZ(angle); }
+        public void color(float r, float g, float b, float a) { SkijaGfx.setColor(r, g, b, a); }
+        public void alphaFunc(int func, float ref) {}
+        public void blendFunc(int srcFactor, int dstFactor) {}
+        public void tryBlendFuncSeparate(int s, int d, int sa, int da) {}
+        public void shadeModel(int mode) {}
+        public void matrixMode(int mode) {}
+        public void loadIdentity() {}
+        public void ortho(double l, double r, double b, double t, double n, double f) {}
+        public void clear(int mask) {}
+        public void clearColor(float r, float g, float b, float a) {}
+        public void clearDepth(double depth) {}
+        public void viewport(int x, int y, int w, int h) {}
+        public void colorMask(boolean r, boolean g, boolean b, boolean a) {}
+        public void depthMask(boolean flag) {}
+        public void bindTexture(int texture) {}
+        public void deleteTexture(int texture) {}
+        public int generateTexture() { return 0; }
+        public void setActiveTexture(int unit) {}
+        public void callList(int list) {}
+        public void enableBlend() {}
+        public void disableBlend() {}
+        public void enableAlpha() {}
+        public void disableAlpha() {}
+        public void enableTexture2D() {}
+        public void disableTexture2D() {}
+        public void enableDepth() {}
+        public void disableDepth() {}
+        public void enableCull() {}
+        public void disableCull() {}
+        public void enableLighting() {}
+        public void disableLighting() {}
+        public void enableColorMaterial() {}
+    }
+}

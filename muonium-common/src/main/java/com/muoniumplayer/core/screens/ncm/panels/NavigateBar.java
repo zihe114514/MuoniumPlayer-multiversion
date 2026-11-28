@@ -1335,7 +1335,8 @@ public class NavigateBar extends NCMPanel {
     /**
      * 侧栏刷新按钮：按当前平台重拉「我的账号歌单」正在显示的那一路数据。
      *
-     * <p>转圈状态挂在顶栏设置菜单的「刷新账号歌单」那一项上。
+     * <p>新界面的入口是顶栏紧跟音源标签的那颗刷新按钮（{@link HeaderLayer}），转圈状态由按钮
+     * 自己的 loading 呈现；经典界面是侧栏自己的 {@link SidebarActionButton}。
      *
      * <p>网易云沿用 CloudMusic 的防重入槽与同步刷新；QQ / 酷狗 / B站 / 汽水走各自的
      * 强制重拉入口——它们平时是「一局只拉一次」的快照，没有这颗按钮就再也不会更新。
@@ -2503,8 +2504,9 @@ public class NavigateBar extends NCMPanel {
             final SearchBox searchBox = this.searchBox;
             searchBox.setBeforeRenderCallback(() -> {
                 double left = forward.getRelativeX() + forward.getWidth() + gap;
+                // 搜索框右侧依次让位给：刷新按钮（常驻）→ 公告（有未读才在）→ 下载 → 账号 → 设置。
                 double available = this.getWidth() - left - this.rightClusterWidth() - this.sourcePillWidth()
-                        - gap * 3 - pad;
+                        - gap * 4 - this.buttonSize() - pad;
                 double width = Math.max(SPlayerStyle.px(140), Math.min(SPlayerStyle.px(280), available));
                 searchBox.setBounds(left, this.rowTop(), width, this.buttonSize());
                 NavigateBar.this.searchBarBottom = searchBox.getRelativeY() + searchBox.getHeight();
@@ -2530,6 +2532,22 @@ public class NavigateBar extends NCMPanel {
                 });
             }
 
+            // 刷新账号歌单：紧跟音源标签，常驻顶栏（不再收在设置菜单里，那是「一局只拉一次」的
+            // 快照唯一的手动更新入口，得让人一眼看见）。与下载、公告同一形态的圆形图标按钮；
+            // 刷新中由按钮自己的 loading 接管：图标换成旋转圆弧并禁点，转圈期间文案改成进行时。
+            SPlayerButton refresh = SPlayerButton.icon(SPlayerIcons.REFRESH, SPlayerButton.Variant.TERTIARY)
+                    .loading(() -> refreshSpinning);
+            refresh.setTooltip(() -> refreshSpinning ? "正在刷新歌单…" : "刷新账号歌单");
+            refresh.setOnClickCallback((x, y, button) -> {
+                if (button != 0) return false;
+                triggerSidebarRefresh(this);
+                return true;
+            });
+            refresh.setBeforeRenderCallback(() -> refresh.setBounds(
+                    source.getRelativeX() + source.getWidth() + gap, this.rowTop(),
+                    this.buttonSize(), this.buttonSize()));
+            this.addChild(refresh);
+
             // 有未读公告时才出现，位置同 SPlayer 顶栏里那颗「有更新」按钮：紧跟在搜索区后面。
             SPlayerButton announcement = SPlayerButton.icon(SPlayerIcons.MEGAPHONE, SPlayerButton.Variant.TERTIARY)
                     .badge(AnnouncementChecker::hasUnread);
@@ -2540,13 +2558,13 @@ public class NavigateBar extends NCMPanel {
                 return true;
             });
             announcement.setBeforeRenderCallback(() -> announcement.setBounds(
-                    source.getRelativeX() + source.getWidth() + gap, this.rowTop(),
+                    refresh.getRelativeX() + refresh.getWidth() + gap, this.rowTop(),
                     this.buttonSize(), this.buttonSize()));
             this.addChild(announcement);
 
             this.settingsButton = SPlayerButton.icon(SPlayerIcons.SETTINGS, SPlayerButton.Variant.TERTIARY)
                     .active(() -> this.menuOpen)
-                    .badge(() -> AnnouncementChecker.hasUnread() || refreshSpinning);
+                    .badge(AnnouncementChecker::hasUnread);
             this.settingsButton.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 this.menuOpen = !this.menuOpen;
@@ -2585,7 +2603,7 @@ public class NavigateBar extends NCMPanel {
             this.buildMenu();
         }
 
-        /** 右侧那一簇（下载、账号、设置）占多宽，搜索框按剩下的宽度收。 */
+        /** 右侧那一簇（下载、账号、设置）占多宽，搜索框按剩下的宽度收。刷新与公告各自紧跟音源标签，另算。 */
         private double rightClusterWidth() {
             double gap = SPlayerStyle.px(12);
             double width = this.buttonSize() + gap + AccountPill.preferredWidthFor(this.buttonSize());
@@ -2630,9 +2648,6 @@ public class NavigateBar extends NCMPanel {
                         NCMPlayerConfig.cycleScale();
                         DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent());
                     }, false));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.REFRESH,
-                    () -> refreshSpinning ? "正在刷新歌单…" : "刷新账号歌单",
-                    () -> triggerSidebarRefresh(this), false));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.MEGAPHONE, () -> "公告",
                     () -> NCMScreen.getInstance().openAnnouncements(), true));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.DOWNLOAD, () -> "下载管理",
@@ -2752,20 +2767,8 @@ public class NavigateBar extends NCMPanel {
                 }
                 double centerY = rowY + itemHeight * .5;
                 double iconX = x + inner + SPlayerStyle.px(8) + SPlayerStyle.px(7);
-                boolean spinning = SPlayerIcons.REFRESH.equals(entry.icon) && refreshSpinning;
-                if (spinning) {
-                    SkijaGfx.pushMatrix();
-                    try {
-                        SkijaGfx.translate(iconX, centerY);
-                        SkijaGfx.rotateZ((float) ((System.currentTimeMillis() % 900L) / 900.0 * 360.0));
-                        SPlayerIcons.draw(entry.icon, 0, 0, SPlayerStyle.px(14), SPlayerStyle.a(SPlayerStyle.onSurface(), .6, alpha));
-                    } finally {
-                        SkijaGfx.popMatrix();
-                    }
-                } else {
-                    SPlayerIcons.draw(entry.icon, iconX, centerY, SPlayerStyle.px(14),
-                            SPlayerStyle.a(SPlayerStyle.onSurface(), .6, alpha));
-                }
+                SPlayerIcons.draw(entry.icon, iconX, centerY, SPlayerStyle.px(14),
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .6, alpha));
                 double textX = iconX + SPlayerStyle.px(7) + SPlayerStyle.px(8);
                 SPlayerStyle.text(font, entry.label.get(), textX, centerY, x + width - inner - textX - SPlayerStyle.px(14),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));

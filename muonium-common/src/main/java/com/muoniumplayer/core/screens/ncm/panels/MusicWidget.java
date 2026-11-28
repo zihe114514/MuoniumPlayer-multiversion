@@ -17,6 +17,7 @@ import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.PlayerQueueIcons;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -269,8 +270,12 @@ public class MusicWidget extends RoundedRectWidget {
 
         lblMusicIndex.setClickable(false);
 
-        // 批量模式的复选框：画在序号位上。SPlayer {@code SCheckbox size="small"} —— 16px 圆角方框，
-        // 选中时主色实心加一枚白勾，未选中是 on-surface/40 的描边。
+        // 批量模式的复选框：画在序号位上。SPlayer {@code SCheckbox size="small"}：16px 方框、圆角 5px，
+        // 未选是 on-surface/35 的描边，选中是主色实心加一枚白勾。
+        //
+        // <p>位置必须和序号数字用<b>同一套单位</b>算。歌单页的行是旧布局（封面左缘、行高都是「GUI 缩放 1 的
+        // 逻辑像素」），序号数字右缘贴着「封面左缘 − 4」；复选框若改用 {@code SPlayerStyle.px} 去减同一个
+        // 封面左缘，单位一混就被推到行内容区左边线之外，被裁得只剩一条竖线。</p>
         RoundedRectWidget batchCheckbox = new RoundedRectWidget() {
             @Override
             public void onRender(double mouseX, double mouseY) {
@@ -278,26 +283,50 @@ public class MusicWidget extends RoundedRectWidget {
                 if (batch == null || !batch.isActive()) return;
                 boolean checked = batch.isSelected(MusicWidget.this.music);
                 float alpha = this.getAlpha();
-                double box = SPlayerStyle.px(16);
-                // 居中在序号位上：SPlayer 布局有 w-8 的序号列；旧布局没有列宽，就取封面左侧 16px。
-                double column = MusicWidget.this.indexColumnWidth > 0.0
-                        ? MusicWidget.this.indexColumnWidth : SPlayerStyle.px(16);
-                double centerX = MusicWidget.this.coverLeftInset - SPlayerStyle.px(12) - column * .5;
+                // 旧布局用行自己的逻辑像素（行高 30）；SPlayer 布局（有序号列）用 CSS 换算单位。
+                boolean splayerLayout = MusicWidget.this.indexColumnWidth > 0.0;
+                double box = splayerLayout ? SPlayerStyle.px(16) : 12.0;
+                double radius = splayerLayout ? SPlayerStyle.px(5) : 3.0;
+                double centerX;
+                if (splayerLayout) {
+                    // SPlayer：w-8 的序号列里居中，列的右缘离封面 gap-3。
+                    centerX = MusicWidget.this.coverLeftInset - SPlayerStyle.px(12) - MusicWidget.this.indexColumnWidth * .5;
+                } else {
+                    // 旧布局：占序号数字的地方 —— 右缘贴着「封面左缘 − 4」。
+                    centerX = MusicWidget.this.coverLeftInset - 4.0 - box * .5;
+                }
                 double left = centerX - box * .5;
                 double top = (MusicWidget.this.getHeight() - box) * .5;
-                int accent = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
+                // 换算到屏幕坐标再画：上面的 left/top 是行内坐标，要加上本控件此刻的绝对原点。
+                // SPlayerStyle.fill/stroke 与 roundedRect 一样收的是屏幕坐标 —— 直接修行内坐标会画到
+                // 屏幕左上角，行首就什么都没有。
+                double x = MusicWidget.this.getX() + left;
+                double y = MusicWidget.this.getY() + top;
                 if (checked) {
-                    roundedRect(left, top, box, box, SPlayerStyle.px(4), accent);
+                    SPlayerStyle.fill(x, y, box, box, radius, SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
                 } else {
-                    roundedOutline(left, top, box, box, SPlayerStyle.px(4), 1.0,
-                            new java.awt.Color(reAlpha(SPlayerStyle.onSurface(), (float) (.40 * alpha)), true));
+                    // 未选中态：用四条 fill 画一个镂空的方框（中间透出行自己的背景）。
+                    // 不能用 SPlayerStyle.stroke：行是在滚动区的模板裁剪里渲染的，那期间
+                    // SkijaClip.recording() 为真，stroke 直接返回、一条线都画不出来；fill 走形状登记，
+                    // 由裁剪器回放，所以画得出。也不靠「外框实心 + 内框填页面底色」——
+                    // 行悬停/选中时底色会变，内框填固定色会在行上留一个补丁。
+                    double border = splayerLayout ? SPlayerStyle.px(1.5) : 1.5;
+                    int ink = SPlayerStyle.a(SPlayerStyle.onSurface(), .55, alpha);
+                    double inner = box - border * 2.0;
+                    SPlayerStyle.fill(x, y, box, border, border * .5, ink);
+                    SPlayerStyle.fill(x, y + box - border, box, border, border * .5, ink);
+                    SPlayerStyle.fill(x, y + border, border, inner, 0, ink);
+                    SPlayerStyle.fill(x + box - border, y + border, border, inner, 0, ink);
                 }
                 if (checked) {
-                    FoliaLucideIcons.draw(FoliaLucideIcons.CHECK, centerX, top + box * .5, SPlayerStyle.px(12),
-                            reAlpha(0xFFFFFF, (float) (alpha * .95)));
+                    SPlayerIcons.draw(SPlayerIcons.CHECK, MusicWidget.this.getX() + centerX, y + box * .5,
+                            box * .75, SPlayerStyle.a(SPlayerStyle.onPrimary(), .96, alpha));
                 }
             }
         };
+        // 控件自己铺满整行：它的绘制全走屏幕坐标，bounds 只决定「这一帧要不要渲染它」。
+        batchCheckbox.setBeforeRenderCallback(() -> batchCheckbox.setBounds(
+                MusicWidget.this.getWidth(), MusicWidget.this.getHeight()));
         this.addChild(batchCheckbox);
         batchCheckbox.setClickable(false);
 

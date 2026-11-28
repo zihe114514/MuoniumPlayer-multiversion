@@ -202,6 +202,9 @@ class SharedLayoutStaticTest {
             // 搜索结果页的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
             // 只验证 STabs 页签几何与 SongList 序号列居中，登记不代表游戏内交互已验收。
             "com/muoniumplayer/core/screens/ncm/panels/MusicSearchResultsPanelRenderProbeTest.java",
+            // 歌单页「批量管理」的 raster 探针：同样依赖本树夹具与 Windows 原生 Skija。进批量模式后
+            // 真渲染、真点击（勾选 / 全选 / 反选 / 退出），登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/panels/PlaylistBatchRenderProbeTest.java",
             "com/muoniumplayer/render/skija/RasterFrames.java"));
 
     // 仅铺设 Kotlin 源根，不迁移既有 Java 留守类；未来新增差异类需同步登记工具与本表。

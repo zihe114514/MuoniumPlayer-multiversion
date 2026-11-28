@@ -95,12 +95,20 @@ public class PlaylistPanel extends NCMPanel {
     private DetailHeader playlistHeader;
     /** 批量选择会话（页头「… → 批量管理」进入）；未激活时行按常规画。 */
     private TrackBatch trackBatch;
+    /**
+     * 批量操作栏。它的显隐由<b>本面板</b>每帧同步，不能写在它自己的渲染前回调里：
+     * 框架对隐藏的子控件整段跳过（连渲染前回调也不跑），操作栏一旦把自己设成隐藏，
+     * 就再也没有机会把自己翻回来 —— 点「批量管理」后它永远不出现。
+     */
+    private BatchBar batchBar;
     private boolean listTailSpacerAdded;
 
     @Override
     public void onRender(double mouseX, double mouseY) {
         // 空状态是行建完之后才挂上来的，会排到菜单后面；每帧把菜单放回最后，它才永远盖在最上层。
         if (this.menu != null) this.menu.toFront(this);
+        // 操作栏的显隐在这里同步（此刻在它的渲染之前）：它自己的渲染前回调对隐藏控件不会执行。
+        if (this.batchBar != null) this.batchBar.setHidden(this.trackBatch == null || !this.trackBatch.isActive());
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.musicsPanel != null && this.musicsPanel.isScrollActive());
         this.buildPendingMusicWidgets();
@@ -260,7 +268,8 @@ public class PlaylistPanel extends NCMPanel {
         });
 
         // 批量操作栏在 onInit 里一次建好（进 / 出批量模式只切它的显隐），否则每次进入都要重建子控件。
-        this.addChild(new BatchBar(this.trackBatch));
+        this.batchBar = new BatchBar(this.trackBatch);
+        this.addChild(this.batchBar);
 
         // 菜单最后加：后加的子控件画在上层、也先收到点击。（实例在上面、建行之前就建好了。）
         this.addChild(this.menu);
@@ -463,39 +472,43 @@ public class PlaylistPanel extends NCMPanel {
     }
 
     /**
-     * 批量操作栏（SPlayer {@code SongList} 批量模式的那一条）：全选框、「已选 N 首」、反选、
-     * 下一首播放、从歌单移除、退出。只在批量模式激活时可见。
+     * 批量操作栏（SPlayer {@code SongList} 批量模式表头的那一条）：
+     * {@code [全选复选框] 已选 N 首 ┃ 反选 · 添加到播放列表 · 从歌单移除 ┃ 退出}。
+     *
+     * <p>规格照 SPlayer：{@code h-10 mx-3 pl-3 pr-3 text-sm}；全选是一枚复选框（全选 / 半选 / 全不选
+     * 三态），动作按钮全是 {@code variant="ghost" size="small"}，没选中任何歌时 {@code opacity-40}。
+     * 栏自己压一条与页面同色的底，把列表和页头隔开。</p>
+     *
+     * <p>SPlayer 这一条上还有「批量下载」与「添加到歌单」，本仓都做不了，所以不出：下载没有可接的
+     * 单曲入口；「添加到歌单」的弹层只收单曲，没有批量入口。不留点了没反应的按钮。</p>
      *
      * <p>按钮每次点击时现读状态，不缓存：选择集每点一行就变，缓存的话按钮的可用态会慢一拍。</p>
      */
     private final class BatchBar extends Panel {
         private final TrackBatch batch;
-        private final SPlayerButton selectAll;
         private final SPlayerButton invert;
         private final SPlayerButton playNext;
         private final SPlayerButton remove;
         private final SPlayerButton exit;
-        private LabelWidget count;
+        /** 全选复选框的命中区：整块可点，比 16px 的方框本身大，才好点中。 */
+        private final Panel selectAllBox = new Panel();
 
         BatchBar(TrackBatch batch) {
             this.batch = batch;
             this.setClickable(false);
-            this.selectAll = SPlayerButton.pill(SPlayerIcons.CHECK_SQUARE, "全选", SPlayerButton.Variant.SECONDARY)
-                    .iconSize(SPlayerStyle.px(16));
             this.invert = SPlayerButton.pill(SPlayerIcons.REFRESH, "反选", SPlayerButton.Variant.GHOST)
-                    .iconSize(SPlayerStyle.px(16));
-            this.playNext = SPlayerButton.pill(SPlayerIcons.LIST_MUSIC, "下一首播放", SPlayerButton.Variant.GHOST)
-                    .iconSize(SPlayerStyle.px(16));
+                    .iconSize(SPlayerStyle.px(14));
+            this.playNext = SPlayerButton.pill(SPlayerIcons.LIST_MUSIC, "添加到播放列表", SPlayerButton.Variant.GHOST)
+                    .iconSize(SPlayerStyle.px(14));
             this.remove = SPlayerButton.pill(SPlayerIcons.MINUS, "从歌单移除", SPlayerButton.Variant.GHOST)
-                    .iconSize(SPlayerStyle.px(16));
+                    .iconSize(SPlayerStyle.px(14));
             this.exit = SPlayerButton.pill(SPlayerIcons.CLOSE, "退出", SPlayerButton.Variant.GHOST)
-                    .iconSize(SPlayerStyle.px(16));
-            this.addChild(this.selectAll, this.invert, this.playNext, this.remove, this.exit);
-            this.count = new LabelWidget(() -> "已选 " + this.batch.size() + " 首", FontManager.pf12bold);
-            this.addChild(this.count);
-            this.count.setClickable(false);
+                    .iconSize(SPlayerStyle.px(14));
+            // 复选框最后加：画在按钮之上，点击也最先归它。
+            this.addChild(this.invert, this.playNext, this.remove, this.exit, this.selectAllBox);
+            this.selectAllBox.setShouldOverrideMouseCursor(true);
 
-            this.selectAll.setOnClickCallback((x, y, button) -> {
+            this.selectAllBox.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return true;
                 this.batch.toggleAll(PlaylistPanel.this.loadedMusics());
                 return true;
@@ -526,38 +539,73 @@ public class PlaylistPanel extends NCMPanel {
             });
 
             this.setBeforeRenderCallback(() -> {
-                boolean active = this.batch.isActive();
-                this.setHidden(!active);
-                if (!active) return;
+                // 显隐由 PlaylistPanel#onRender 每帧同步（隐藏控件的这个回调不会被框架执行，
+                // 在这里 setHidden 会把自己锁死在隐藏态）。走到这里说明操作栏此刻可见。
                 // 贴在页头下沿（搜索结果页没有页头，从 18 起），与列表容器让出的位置是同一个数。
                 double top = PlaylistPanel.this.playlistHeader == null ? 18.0 : PlaylistPanel.this.playlistHeader.height();
                 this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT);
                 this.setPosition(0, top);
-                List<Music> all = PlaylistPanel.this.loadedMusics();
+                int total = PlaylistPanel.this.loadedMusics().size();
                 boolean any = !this.batch.isEmpty();
-                this.selectAll.setHidden(all.isEmpty());
-                this.invert.disabled(() -> !any);
-                this.playNext.disabled(() -> !any);
+                // 全选框落在列表那一列上（与行的序号位同一条左缘），后面接「已选 N 首」。
+                double inset = TRACK_LIST_SIDE_INSET + SPlayerStyle.px(12);
+                double hitSize = SPlayerStyle.px(28);
+                this.selectAllBox.setBounds(inset, (this.getHeight() - hitSize) * .5, hitSize, hitSize);
+                this.selectAllBox.setHidden(total == 0);
+                double buttonHeight = SPlayerStyle.px(28);
+                double buttonY = (this.getHeight() - buttonHeight) * .5;
                 // 这张单不能删歌（收藏来的单子、虚拟单）时整颗不出现，不留一个点了没反应的入口。
                 this.remove.setHidden(!this.batch.canRemove());
+                this.invert.setHidden(total == 0);
+                this.playNext.setHidden(total == 0);
+                this.invert.disabled(() -> !any);
+                this.playNext.disabled(() -> !any);
                 this.remove.disabled(() -> !any);
-                // 布局：左侧全选 + 计数，右侧「反选 / 下一首播放 / 从歌单移除 / 退出」从右往左排。
-                double pad = SPlayerStyle.px(12);
-                this.selectAll.setBounds(pad, (this.getHeight() - SPlayerStyle.px(28)) * .5,
-                        SPlayerStyle.px(72), SPlayerStyle.px(28));
-                this.selectAll.setHidden(all.isEmpty());
-                this.count.setPosition(this.selectAll.getRelativeX() + this.selectAll.getWidth() + SPlayerStyle.px(10),
-                        (this.getHeight() - this.count.getHeight()) * .5);
-                double right = this.getWidth() - pad;
-                SPlayerButton[] trailing = {this.exit, this.remove, this.playNext, this.invert};
+                // 右侧动作从右往左排；「退出」与前面那组之间留一条竖线的位置（SDivider）。
+                double right = this.getWidth() - TRACK_LIST_SIDE_INSET - SPlayerStyle.px(12);
+                this.exit.setBounds(right - this.exit.preferredWidth(buttonHeight), buttonY,
+                        this.exit.preferredWidth(buttonHeight), buttonHeight);
+                right = this.exit.getRelativeX() - SPlayerStyle.px(8) - SPlayerStyle.px(1) - SPlayerStyle.px(8);
+                SPlayerButton[] trailing = {this.remove, this.playNext, this.invert};
                 for (SPlayerButton button : trailing) {
                     if (button.isHidden()) continue;
-                    double width = button.preferredWidth(SPlayerStyle.px(28));
-                    button.setBounds(right - width, (this.getHeight() - SPlayerStyle.px(28)) * .5,
-                            width, SPlayerStyle.px(28));
-                    right = button.getRelativeX() - SPlayerStyle.px(6);
+                    double width = button.preferredWidth(buttonHeight);
+                    button.setBounds(right - width, buttonY, width, buttonHeight);
+                    right = button.getRelativeX() - SPlayerStyle.px(4);
                 }
             });
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            float alpha = this.getAlpha();
+            // 铺一条与页面同色的底：把页头和列表隔开，第一行不再读起来像压在操作栏上。
+            SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), 0,
+                    SPlayerStyle.a(SPlayerStyle.surface(), 1.0, alpha));
+            int total = PlaylistPanel.this.loadedMusics().size();
+            if (total == 0) return;
+            int selected = this.batch.size();
+            double centerY = this.getY() + this.getHeight() * .5;
+            double centerX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() * .5;
+            // SCheckbox small：16px、rounded-[5px]；选中或半选时主色实心，否则 on-surface/35 描边。
+            double box = SPlayerStyle.px(16);
+            double left = centerX - box * .5;
+            double top = centerY - box * .5;
+            if (selected > 0) {
+                SPlayerStyle.fill(left, top, box, box, SPlayerStyle.px(5),
+                        SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+                SPlayerIcons.draw(selected >= total ? SPlayerIcons.CHECK : SPlayerIcons.MINUS, centerX, centerY,
+                        SPlayerStyle.px(12), SPlayerStyle.a(SPlayerStyle.onPrimary(), 1.0, alpha));
+            } else {
+                SPlayerStyle.stroke(left, top, box, box, SPlayerStyle.px(5), SPlayerStyle.px(1),
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .35, alpha));
+            }
+            // 「已选 N 首」：text-on-surface-variant；可用宽度到最左边那颗动作按钮为止，放不下就截断。
+            double textX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() + SPlayerStyle.px(8);
+            String label = selected > 0 ? "已选 " + selected + " 首" : "未选择";
+            SPlayerStyle.text(SPlayerStyle.textSm(false), label, textX, centerY,
+                    Math.max(1.0, this.invert.getRelativeX() - SPlayerStyle.px(8) - textX),
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
         }
     }
 
