@@ -59,6 +59,10 @@ class SharedLayoutStaticTest {
             // --- 按键显示名：KeyMapping 是 MC 类，且取名字的 API 各代不同名；
             //     共享层只调 displayName()，七树各一份 ---
             "com/muoniumplayer/compat/mc/KeyMappingProbe.java",
+            // --- 设置模型的三处 MC 触点：窗口像素高 / 打开模板预设 / 打开公告。
+            //     「取当前界面」「打开界面」从 26.2 起改了名（26.3、26.2 用 gui.screen()/gui.setScreen，
+            //     26.1.2 及更早用 screen/setScreen）。共享的 HudSettingsModel 只调这里的三个名字，七树各一份 ---
+            "com/muoniumplayer/compat/mc/SettingsHostAccess.java",
             // --- 3D 世界歌词：相机/公告牌/桥全是 MC 触点，各树一份（共享层只放语义）---
             "com/muoniumplayer/compat/mc/CameraAccess.java",
             "com/muoniumplayer/compat/mc/WorldBillboard.java",
@@ -88,8 +92,9 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/api/impl/GLStateManagerImpl.java",
             "com/muoniumplayer/api/impl/OpenAPIImpl.java",
             // --- 功能集还没对齐的（差异是历史欠账，不是 API 逼的）---
-            "com/muoniumplayer/core/settings/HudConfig.java",
-            "com/muoniumplayer/core/settings/HudSetting.java",
+            // HudConfig / HudSetting / HudSettingsModel 曾列在这里，2026-11-28 起七树共用共享根的一份：
+            // 三者的七份副本之间没有任何版本能力差异，只有摆放位置、注释和两处 MC 屏幕调用不同；
+            // 后者收进了各树的 compat/mc/SettingsHostAccess。新增设置项从此只改共享根一处。
             "com/muoniumplayer/core/screens/ncm/CoverflowOverlay.java",
             // --- 26.x 改了取当前屏幕的方法名 ---
             "com/muoniumplayer/core/rendering/IslandAmbientStatus.java",
@@ -99,8 +104,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/core/screens/GuiAnnouncements.java",
             "com/muoniumplayer/core/screens/GuiUpdateNotice.java",
             "com/muoniumplayer/core/screens/RenderLayerNotice.java",
-            "com/muoniumplayer/core/screens/TitleMenuAnnouncementButton.java",
-            "com/muoniumplayer/core/screens/hud/HudSettingsModel.java"));
+            "com/muoniumplayer/core/screens/TitleMenuAnnouncementButton.java"));
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
@@ -192,6 +196,9 @@ class SharedLayoutStaticTest {
             // SPlayer 全局设置弹层的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
             // 只验证首帧行布局与版式，登记不代表游戏内交互已验收。
             "com/muoniumplayer/core/screens/ncm/SPlayerSettingsRenderProbeTest.java",
+            // 设置弹层「搜索结果」的 raster 探针：同一夹具；验证结果行带行内控件、不重叠、
+            // 点行内开关不触发跳转，并出图。登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/SPlayerSettingsSearchProbeTest.java",
             // 搜索弹窗的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
             // 只验证历史标签流与热搜双列的版式，登记不代表游戏内交互已验收。
             "com/muoniumplayer/core/screens/ncm/MusicSearchOverlayRenderProbeTest.java",
