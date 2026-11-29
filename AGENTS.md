@@ -101,7 +101,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 5. **遗留留守不是新模板**：现存部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。`HudConfig`、`HudSetting`、`HudSettingsModel` 已于 2026-11-28 收为共享根的一份（版本触点在各树 `compat/mc/SettingsHostAccess`），不要再往树内加回副本。
 6. **Mixin 默认树内维护**：注入目标、阶段、签名、元数据逐树核实；文本相同不代表注入契约相同。新增项同时更新对应 mixin 配置和归属守卫。
 7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17，并遵守 Java 17 API 上限。26.3 编译通过不代表七树通过。
-8. 保持现有 Java 入口和 Mixin；不引入 Kotlin、协程或更换线程模型。
+8. **本项目不使用 Kotlin**：保持现有 Java 入口和 Mixin；未来暂不考虑引入 Kotlin、协程或更换线程模型。
 
 共享文件新增、归属变更、`SharedLayoutStaticTest` 留守表和历史迁移工具的正确用法见 `muonium-common/AGENTS.md`。
 

@@ -111,7 +111,7 @@ public final class MuHttp {
 
     private static Response send(String url, String method, byte[] body, String contentType,
                                  Map<String, String> headers, Map<String, String> cookies) {
-        // 宿主调用点允许传 null 表示「无头/无 cookie」（原 jar 的 Kotlin @NotNull 在签名上
+        // 宿主调用点允许传 null 表示「无头/无 cookie」（原 jar 的 @NotNull 在签名上
         // 禁止 null，手翻版走防御路线：null 视同空 map，上游形状变化时不炸 NPE）。
         Map<String, String> safeHeaders = headers != null ? headers : new LinkedHashMap<>();
         Map<String, String> safeCookies = cookies != null ? cookies : new LinkedHashMap<>();
