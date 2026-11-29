@@ -83,11 +83,15 @@ class MusicCardRenderTest {
         Object oldFrame = frameField.get(null);
         Object oldSnapshot = snapshotField.get(null);
         double oldDelta = RenderSystem.getFrameDeltaTime();
+        // 喜欢键现在真的看登录态（未登录时写入会失败，不能再亮一颗假红心）。这份夹具要画的
+        // 正是「已登录的网易云账号」，所以显式给出就绪的红心表；其余两个平台仍是未登录。
+        java.util.List<Long> oldLikeList = CloudMusic.likeList;
         MusicCapsuleCard card = MusicCapsuleCard.INSTANCE;
         String oldHeadline = (String) field(MusicCapsuleCard.class, "headline").get(card);
         Object oldFade = field(MusicCapsuleCard.class, "headlineFade").get(card);
         try {
             RenderSystem.setFrameDeltaTime(1.6);
+            CloudMusic.likeList = new java.util.ArrayList<>();
             for (MusicPlatform platform : new MusicPlatform[]{MusicPlatform.NETEASE, MusicPlatform.QQ, MusicPlatform.APPLE}) {
                 snapshotField.set(null, new CloudMusic.PlaybackSnapshot(921L, 762341L, 54_000L,
                         235_000L, true, null, music(platform)));
@@ -145,6 +149,7 @@ class MusicCardRenderTest {
             field(MusicCapsuleCard.class, "headlineFade").set(card, oldFade);
             SkijaGfx.setColor(1f, 1f, 1f, 1f);
             RenderSystem.setFrameDeltaTime(oldDelta);
+            CloudMusic.likeList = oldLikeList;
         }
     }
 

@@ -81,7 +81,6 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 | `mpparty-common/` | 一起听客户端、直连与局域网集成；协议/宿主边界见目录规范 |
 | `mpserver-core/` | 服务端 core **只读镜像**，只能走 `tools/sync-mpserver-core.ps1` 单向同步 |
 | `gradle/` | 受版本控制的共用构建支持与 Kotlin smoke；不是另一套 Gradle 根工程 |
-| `<树>/external/modernui/` | 既有可选 ModernUI 适配；不可移入共享主体，亦不等于 H 设置中心 |
 | `tools/` | 本机维护工具；当前被 gitignore，改动不能默认算作已纳入版本控制 |
 | `docs/` | 内部实现约定、维护总纲、方案与审查报告；当前被 gitignore，不公开 |
 | `.zcode/` 等会话目录 | 临时计划/会话产物，不是权威规范 |
@@ -99,7 +98,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 2. **版本差异收敛到 compat/宿主桥**：七树提供相同的共享调用契约，内部适配真实 API；共享层不堆 MC 版本判断。
 3. **一份归属**：共享根、本树根、外壳不得定义同一个类或重复资源；Java/Kotlin 跨语言同名也不允许。
 4. **只适配，不复制业务**：不能为解决一个 MC 方法差异，把整份播放器/渲染/设置逻辑搬回七树。
-5. **遗留留守不是新模板**：现存 `HudConfig`、部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。
+5. **遗留留守不是新模板**：现存部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。`HudConfig`、`HudSetting`、`HudSettingsModel` 已于 2026-11-28 收为共享根的一份（版本触点在各树 `compat/mc/SettingsHostAccess`），不要再往树内加回副本。
 6. **Mixin 默认树内维护**：注入目标、阶段、签名、元数据逐树核实；文本相同不代表注入契约相同。新增项同时更新对应 mixin 配置和归属守卫。
 7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17；共享 Kotlin 语言/API 不超过 1.8、标准库不超过 1.8.22，并遵守 Java 17 API 上限。26.3 编译通过不代表七树通过。
 8. 保持现有 Java 入口和 Mixin；Kotlin 是渐进增量，不以新语言接入为由重写既有业务、引入协程或更换线程模型。
@@ -112,27 +111,19 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 - 音频线程不做网络、磁盘、模型加载或 UI 操作；AUTOMIX 端口直写、参数平滑和生命周期写入权沿用对应实现约定。
 - 网络/文件/解码任务不堵客户端/渲染线程；异步结果回到正确线程，并处理切歌、关屏和退出后的过期回调。
-- 模组自有播放器/HUD 沿用 Skija 栈；原版宿主提示按现有桥接边界处理，不强行把所有宿主 GUI 改成同一种 API。Compose 设置中心在外仓。
+- 模组自有播放器/HUD、全局设置弹层与 HUD 工作室沿用 Skija 栈；原版宿主提示按现有桥接边界处理，不强行把所有宿主 GUI 改成同一种 API。
 - GL/Skija 资源创建、状态交接和释放保持同一生命周期；变更缓存必须说明失效条件、资源拥有者及退出/重载路径。
 - 一起听的播放控制走统一拦截/权限路径，不绕过房间控制权。协议或缓存格式变化要考虑旧数据/旧端兼容。
 - 具体行为查相应实现约定与测试；以上不是替代子系统文档的简化算法。
 
-### 6.2 H 打开的设置中心：MuoniumConfig
+### 6.2 全局设置与 HUD 工作室：内置 SPlayer 界面
 
-Compose 界面源码位于独立仓库 `E:\Mu\oneconfig lite\MuoniumConfig-src`。本仓库负责设置数据、反射契约、下载/更新与宿主提示，不在这里重做 Compose 页面。
+设置直接内置于播放器，没有独立按键，也不是独立 Screen。入口是播放器顶栏设置菜单的「全局设置」，调用 `NCMScreen.openSettings()` 打开应用内弹层 `SPlayerSettingsSheet`（`muonium-common/.../core/screens/ncm/SPlayerSettings*`）；弹层标题栏的「编辑 HUD」经各树 `compat/mc/SettingsHostAccess.openHudStudio()` 进入全屏 `HudStudioScreen`（`core/screens/hudstudio/`）。两套界面七树共用共享根的一份源码。
 
-- 默认 UI 已是 `mconfig`；以本树 `HudConfig.HUD_EDITOR_UI_*` 及加载逻辑为准，旧文档的 `builtin` 默认说明已失效。
-- 改外仓前读其 `AGENTS.md`（如有）、`docs/MAINTENANCE.md`、`docs/PITFALLS.md`。
-- 反射桥重点：`OneConfigHudBridge`、`MuoniumHudProperties`、`MuoniumFavorites`、`MuoniumHudProviders`、`MuoniumFontBridge`、`MuoniumConfigDownload`。反射使用的类名、方法、字段、类型与可见性都是接口，不能只看编译是否通过。
-- 改设置 schema/default/key 时检查七树、持久化兼容、外仓消费方及契约测试；不能只改一个树内 `HudConfig`。
-- 外仓构建后必须同步开发包到**实际测试车道/加载器**，再确认 `run/mods` 中加载的是新包。以下仅以 1.21.1 为例：
-
-```powershell
-# 在 MuoniumConfig-src 内执行；其他车道先查外仓支持的 lane 名
-python tools/build-all.py --lane 1.21.1
-python tools/sync-dev-mods.py --lane 1.21.1
-python tools/check-music-contract.py --jar <MuoniumConfig产物>
-```
+- 设置内容只来自共享的 `HudSettingsModel`（`core/screens/hud/`），条目读写落在 `HudConfig` / `HudSetting`。弹层、设置搜索（`core/screens/ncm/search/`）与预设域都读这一个模型，不在界面里另抄条目。
+- 不再保留独立设置 MOD、外部设置界面或反射桥：旧 Skija 设置中心（`configskija/`）、旧 HUD 编辑器、OneConfig/MuoniumConfig/ModernUI 桥接与 ModernUI 面板（`<树>/external/modernui/`）已于 2026-11-29 移除。不得以“可选适配”名义加回第二条设置入口或新的宿主触点；H 键不再绑定。
+- 改设置 schema/default/key 时核对 `HudConfig`（七树共用）、`HudSettingsModel` 消费方、持久化兼容与契约测试；设置项的增删改要重新生成 `HudSettingsInventoryTest` 的基线并同步 `HudSettingsTaxonomyStaticTest` 的条数。旧存档里已删除的设置键在读取时自然忽略，不为此保留字段。共享调用契约、线程与资源所有权沿用子系统实现约定；不能为适配一个版本回搬整份界面。
+- 版本触点只有 `SettingsHostAccess`（窗口像素高 / 打开模板预设 / 打开公告 / 打开 HUD 工作室）。验收区分布局/接线静态核对、指定目标测试、构建和游戏实测；用户限定的阶段性检查不构成七树或双加载器通过，探针登记也不代表探针已运行。
 
 ## 7. 标准开发流程
 
@@ -188,7 +179,7 @@ python tools/check-music-contract.py --jar <MuoniumConfig产物>
 | 共享业务、资源或共用测试 | 七树 `:fabric:test`；共享生产代码/依赖改动还需七树双加载器构建 |
 | 单树 compat/入口/Mixin | 该树 `:fabric:test` + 两加载器构建；涉及入口/渲染/输入/网络时补对应客户端实测 |
 | 共用构建、打包、Kotlin 接线 | 七树测试 + 14 目标构建；涉及 Kotlin 配置时跑 `python -I tools\kotlin-support-tests.py` 并检查双侧 smoke |
-| MuoniumConfig 反射/设置契约 | 覆盖受影响车道，外仓契约校验 + 新包同步 + 游戏内打开/HUD 实测 |
+| 设置模型/设置入口 | 七树 `:fabric:test` + 游戏内打开全局设置、进入 HUD 工作室、模板预设页实测 |
 
 Fabric 子工程挂载七树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
 

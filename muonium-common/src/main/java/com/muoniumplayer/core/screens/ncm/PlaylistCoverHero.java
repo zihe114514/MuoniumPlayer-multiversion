@@ -95,6 +95,11 @@ public final class PlaylistCoverHero implements SharedRenderingConstants, Shared
         startRadius = radius;
     }
 
+    /** Whether a shared cover relay is currently armed or flying. */
+    public static boolean isActive() {
+        return sourceOwner != null && coverLocation != null;
+    }
+
     /** 消费一次终点交接，让目标控件跳过自己的淡入并从完整不透明度接管。 */
     public static boolean consumeHandoff(Object owner) {
         if (owner == null || handoffOwner != owner) return false;

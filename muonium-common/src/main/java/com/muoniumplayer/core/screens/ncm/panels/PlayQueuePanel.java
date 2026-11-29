@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.automix.config.AutomixSettings;
+
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.settings.TouchSettings;
@@ -23,6 +25,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.Location;
@@ -47,13 +50,21 @@ import java.util.List;
  *
  * @author Codex
  */
-public class PlayQueuePanel extends NCMPanel {
+public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
     /** 行高与槽距。包内可见是给 {@code PlayQueueDragStaticTest} 的：那条夹取要按「一整行留在视口里」
      *  断言，把这两个数在测试里再抄一份迟早和实现对不上。 */
     static final double ROW_HEIGHT = 26.0;
+    /** 经典布局抽屉的行距。 */
     private static final double ROW_GAP = 2.0;
     static final double SLOT_HEIGHT = ROW_HEIGHT + ROW_GAP;
+    /**
+     * SPlayer 弹层（嵌入模式）的行几何，对照 {@code QueuePopover.vue}：{@code item-height 56}，
+     * 每行外层 {@code py-0.5}、内层 {@code h-13}。经典布局不使用这一组，它的抽屉保持原来的 26。
+     */
+    static final double EMBEDDED_ROW_HEIGHT = SPlayerStyle.px(52);
+    static final double EMBEDDED_ROW_GAP = SPlayerStyle.px(4);
+    static final double EMBEDDED_SLOT_HEIGHT = EMBEDDED_ROW_HEIGHT + EMBEDDED_ROW_GAP;
     private static final double HEADER_HEIGHT = 20.0;
     private static final double DRAWER_INSET = 8.0;
     private static final double DRAWER_PADDING = 6.0;
@@ -101,6 +112,24 @@ public class PlayQueuePanel extends NCMPanel {
     private final RoundedRectWidget drawer = new RoundedRectWidget();
     private final QueueList list = new QueueList();
     private LabelWidget emptyHint;
+    /**
+     * 嵌入模式：{@link QueuePopover} 把本面板的列表整块装进 SPlayer 风格的弹层里，
+     * 自己画表头与底板。本面板只画行，不再画抽屉底板、旧表头与「排列 / 清空 / ×」那一排。
+     *
+     <p>只有外观归弹层管。数据对齐、拖动排序、长按抓取、触屏滚动与房间模式仍全是本面板的：
+     * 那几条路径各有一份静态守卫钉着，搬走等于把它们全部重写一遍。</p>
+     */
+    private boolean embedded;
+    /** 嵌入模式下的可见性：弹层的开关动画没播完就还是 true，播完才整棵子树停渲染。 */
+    private boolean embeddedVisible;
+    /**
+     * 嵌入模式下由弹层每帧写入的列表视口（相对本面板）。非空时本面板只负责行，
+     * 不再自己算抽屉与列表的几何。
+     */
+    private double embeddedListX;
+    private double embeddedListY;
+    private double embeddedListWidth;
+    private double embeddedListHeight;
 
     /** 界面上的行，顺序与用户队列一致。 */
     private final List<QueueRow> rows = new ArrayList<>();
@@ -154,6 +183,117 @@ public class PlayQueuePanel extends NCMPanel {
     }
 
     /**
+     * 切到嵌入模式（SPlayer 风格弹层）。必须在 {@link #onInit()} 之后、第一次渲染之前调用，
+     * 且一个实例只切一次：它把抽屉底板、表头与按钮从渲染树里摘掉，再切回来并不会把它们装回去。
+     */
+    public void setEmbedded(boolean embedded) {
+        this.embedded = embedded;
+        if (embedded) {
+            // 旧表头那一排（标题、提示、排列、清空、×）整体收掉；列表要从 drawer 的子树里
+            // 搬到本面板这一层 —— drawer 一隐藏它的整棵子树都不再渲染，而列表必须继续画。
+            // 搬的只是父节点：行、拖动与房间逻辑一处没动。空提示不搬，空状态由弹层自己画。
+            for (AbstractWidget<?> child : this.drawer.getChildren()) {
+                child.setHidden(true);
+            }
+            this.drawer.getChildren().remove(this.list);
+            this.list.setHidden(false);
+            this.addChild(this.list);
+            this.drawer.setHidden(true);
+        }
+    }
+
+    /** 此刻一行多高：嵌入模式是 SPlayer 的 {@code h-13}，经典抽屉是原来的 26。 */
+    private double rowHeight() {
+        return this.embedded ? EMBEDDED_ROW_HEIGHT : ROW_HEIGHT;
+    }
+
+    /** 此刻两行之间隔多少。 */
+    private double rowGap() {
+        return this.embedded ? EMBEDDED_ROW_GAP : ROW_GAP;
+    }
+
+    /** 此刻一个槽位多高（行高 + 行距）。 */
+    private double slotHeight() {
+        return this.rowHeight() + this.rowGap();
+    }
+
+    /**
+     * 确认之后的真正清空：只有弹层在确认框的「确认」回调里调它。
+     *
+     * <p>房间模式先于本地：进了服务器房间后本地待播段永远为空，清的只能是房间歌单
+     * （{@code this.room.clear()}），没进房才走本地（{@code CloudMusic.clearQueuedNextSongs()}）。
+     * 与上面「清空」按钮那一段是同一对路径。</p>
+     */
+    void clearConfirmed() {
+        this.cancelDrag();
+        if (this.roomMode) this.room.clear();
+        else CloudMusic.clearQueuedNextSongs();
+    }
+
+    /** 此刻界面上的行数（房间模式下是房间歌单的条数）。 */
+    public int getItemCount() {
+        return this.rows.size();
+    }
+
+    /**
+     * 滚回列表顶部。这是「待播段」，没有 SPlayer 那种「当前播放项」可以定位，所以弹层表头那颗
+     * 定位按钮的语义是回到第一行。
+     */
+    public void scrollToTop() {
+        this.list.scrollTarget = 0.0;
+        this.list.scrollActual = 0.0;
+    }
+
+    /**
+     * 嵌入模式：按此刻的行数算列表该多高（内容少时收缩，多时封顶）。弹层先调它量高度，
+     * 再用 {@link #layoutEmbedded} 把量好的框摆下去。只有嵌入模式下有意义。
+     */
+    void measureEmbedded(double maxHeight) {
+        // 弹层的 onRender 先于子组件执行：它量高度时 rows 还停在上一帧。先对齐一次，
+        // 队列刚从空变非空（或反过来）的那一帧弹层就能量对，不会晚一帧才长出来。
+        // syncRows 是幂等的（对得上就什么都不做），这里多调一次没有副作用。
+        this.roomMode = PlayQueueRoomBridge.roomActive();
+        this.syncRows();
+        double contentHeight = Math.max(0.0, this.rows.size() * this.slotHeight() - this.rowGap());
+        this.embeddedListHeight = this.rows.isEmpty()
+                ? 0.0
+                : Math.max(this.slotHeight(), Math.min(maxHeight, contentHeight));
+    }
+
+    /** 嵌入模式：把量好的列表视口摆到弹层给的位置（相对本面板的坐标）。 */
+    void layoutEmbedded(double x, double y, double width) {
+        this.embeddedListX = x;
+        this.embeddedListY = y;
+        this.embeddedListWidth = width;
+    }
+
+    /** 嵌入模式下列表此刻的高度（刚由 {@link #measureEmbedded} 量出来的那个）。 */
+    double getEmbeddedListHeight() {
+        return this.embeddedListHeight;
+    }
+
+    /**
+     * 嵌入模式下的可见性由弹层的开关动画决定：弹层还在播收起动画时列表仍要画，
+     * 播完之后整棵子树停渲染。非嵌入模式下这一句不起作用。
+     */
+    void setEmbeddedVisible(boolean visible) {
+        this.embeddedVisible = visible;
+    }
+
+    /**
+     * 嵌入模式下的清空权限：队列非空，且房间里要有控制权（与上面「清空」按钮同一个判据）。
+     * 给弹层表头那颗清空按钮决定禁用与否。
+     */
+    boolean canClearForEmbed() {
+        return !this.roomMode || this.room.canClear();
+    }
+
+    /** 嵌入模式下的「松手」：弹层要开确认框之前先把没提交的拖动退掉，不让它悬在半路。 */
+    void cancelDragForEmbed() {
+        this.cancelDrag();
+    }
+
+    /**
      * 由 {@code ControlsBar} 每帧推进来：触发这颗抽屉的按钮在本面板坐标系里的右边缘。
      *
      * <p>两者共用同一个 x 原点（都按 {@code currentPanelBg.getX()} 摆），所以按钮的绝对 x
@@ -165,6 +305,7 @@ public class PlayQueuePanel extends NCMPanel {
 
     /** 收起动画播完前仍然需要渲染，否则关闭会变成瞬间消失。 */
     public boolean isVisible() {
+        if (this.embedded) return this.embeddedVisible;
         return this.open || this.openAnimation > .004;
     }
 
@@ -188,7 +329,7 @@ public class PlayQueuePanel extends NCMPanel {
             QueueRow row = this.rows.get(slot);
             // 起始时间放在未来，靠后的行就会自己晚一点出现。
             row.appearedAt = now + slot * ROW_STAGGER_MILLIS;
-            row.animation.setPosition(slot * SLOT_HEIGHT + 8.0);
+            row.animation.setPosition(slot * this.slotHeight() + 8.0);
         }
     }
 
@@ -207,8 +348,8 @@ public class PlayQueuePanel extends NCMPanel {
         this.drawer
                 .setShouldOverrideMouseCursor(false)
                 .setBeforeRenderCallback(() -> this.drawer
-                        .setRadius(9.0)
-                        .setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND))
+                        .setRadius(SPlayerStyle.RADIUS_XL)
+                        .setColor(SPlayerStyle.bright())
                         .setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f)));
         // 抽屉盖住了下面的歌曲列表，落在空白处的点击必须由它吃掉，不能穿透触发播放。
         this.drawer.setOnClickCallback((relativeX, relativeY, mouseButton) -> true);
@@ -273,15 +414,14 @@ public class PlayQueuePanel extends NCMPanel {
             flowSort.setHidden(this.roomMode
                     || (!com.muoniumplayer.core.ncm.music.QueueFlowSorter.isRunning()
                     && (this.rows.size() < 2
-                    || !com.muoniumplayer.core.ncm.music.AutomixSettings.isAdvancedModeEnabled())));
+                    || !com.muoniumplayer.automix.config.AutomixSettings.isAdvancedModeEnabled())));
             flowSort.setBounds(FLOW_BUTTON_WIDTH, 14.0)
                     .setPosition(this.drawer.getWidth() - DRAWER_PADDING - 16.0 - 4.0 - 34.0
                                     - 4.0 - FLOW_BUTTON_WIDTH,
                             DRAWER_PADDING + Math.max(0.0, (HEADER_HEIGHT - 14.0) * .5))
-                    .setRadius(3.0)
-                    .setColor(flowSort.isHovering()
-                            ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                            : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+                    .setRadius(SPlayerStyle.RADIUS_MD)
+                    .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.onSurface(),
+                            flowSort.isHovering() ? .12 : .06));
         });
         flowSort.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton == 0) {
@@ -324,10 +464,9 @@ public class PlayQueuePanel extends NCMPanel {
             clearAll.setBounds(34.0, 14.0)
                     .setPosition(this.drawer.getWidth() - DRAWER_PADDING - 16.0 - 4.0 - 34.0,
                             DRAWER_PADDING + Math.max(0.0, (HEADER_HEIGHT - 14.0) * .5))
-                    .setRadius(3.0)
-                    .setColor(clearAll.isHovering()
-                            ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                            : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+                    .setRadius(SPlayerStyle.RADIUS_MD)
+                    .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.onSurface(),
+                            clearAll.isHovering() ? .12 : .06));
         });
         clearAll.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton == 0 && !this.rows.isEmpty()) {
@@ -352,10 +491,9 @@ public class PlayQueuePanel extends NCMPanel {
                 .setBounds(16.0, 14.0)
                 .setPosition(this.drawer.getWidth() - DRAWER_PADDING - 16.0,
                         DRAWER_PADDING + Math.max(0.0, (HEADER_HEIGHT - 14.0) * .5))
-                .setRadius(3.0)
-                .setColor(close.isHovering()
-                        ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                        : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND)));
+                .setRadius(SPlayerStyle.RADIUS_MD)
+                .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.onSurface(),
+                        close.isHovering() ? .12 : .06)));
         close.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton == 0) this.setOpen(false);
             return true;
@@ -405,11 +543,23 @@ public class PlayQueuePanel extends NCMPanel {
             this.cancelDrag();
             return;
         }
-        this.drawer.setHidden(false);
 
         // 进房/退房随时发生，模式必须每帧判定；判定本身只读两个 volatile 布尔，零开销。
         this.roomMode = PlayQueueRoomBridge.roomActive();
         this.syncRows();
+
+        if (this.embedded) {
+            // 嵌入模式：弹层已经定了列表框，本面板只排行。抽屉与旧表头整棵子树保持隐藏。
+            this.list
+                    .setBounds(this.embeddedListWidth, this.embeddedListHeight)
+                    .setPosition(this.embeddedListX, this.embeddedListY);
+            this.list.contentHeight = Math.max(0.0, this.rows.size() * this.slotHeight() - this.rowGap());
+            // 空状态由弹层自己画（SPlayer 的 ListMusic 图标 +「播放列表为空」），旧那句不再出现。
+            this.emptyHint.setHidden(true);
+            this.layoutRows(mouseX, mouseY, frameMs);
+            return;
+        }
+        this.drawer.setHidden(false);
 
         double progress = smooth(this.openAnimation);
         // 抽屉走的是位移，不是缩放：表头与列表是抽屉的子组件，缩抽屉的 bounds 不会缩它们，
@@ -451,12 +601,18 @@ public class PlayQueuePanel extends NCMPanel {
         this.list.contentHeight = contentHeight;
         this.emptyHint.setAlpha(rowCount == 0 ? 1.0f : 0.0f);
 
+        this.layoutRows(mouseX, mouseY, frameMs);
+    }
+
+    /** 把每一行搬到这一帧该在的位置：拖动、入场、淡出与裁剪外扩都在这一段里。 */
+    private void layoutRows(double mouseX, double mouseY, double frameMs) {
         this.updateDrag(mouseX, mouseY, frameMs);
         this.maybeBeginDragByLongPress();
 
         double frameDelta = RenderSystem.getFrameDeltaTime();
         long now = System.currentTimeMillis();
 
+        int rowCount = this.rows.size();
         for (int slot = 0; slot < rowCount; slot++) {
             QueueRow row = this.rows.get(slot);
             row.slot = slot;
@@ -465,7 +621,7 @@ public class PlayQueuePanel extends NCMPanel {
                 // 拖动中的行 1:1 跟着鼠标，松手后弹簧从当前位置接着走，不会跳。
                 row.animation.setPosition(row.dragY);
             } else {
-                row.animation.setTargetPosition(slot * SLOT_HEIGHT);
+            row.animation.setTargetPosition(slot * this.slotHeight());
             }
             row.animation.update(frameDelta * .0125);
             row.lift = Interpolations.interpolate(row.lift, row == this.draggingRow ? 1.0 : 0.0, .38);
@@ -493,8 +649,15 @@ public class PlayQueuePanel extends NCMPanel {
         double lifted = 0.0;
         for (QueueRow row : this.rows) lifted = Math.max(lifted, row.lift);
         for (QueueRow row : this.fadingRows) lifted = Math.max(lifted, row.lift);
-        this.dragOverhangX = Math.min(DRAWER_PADDING, this.list.getWidth() * DRAG_LIFT_SCALE * lifted * .5);
-        this.dragOverhangY = Math.min(DRAWER_PADDING, ROW_HEIGHT * DRAG_LIFT_SCALE * lifted * .5);
+        // 外扩以「行到容器边缘的留白」封顶：经典抽屉是 DRAWER_PADDING，SPlayer 弹层里列表左右
+        // 只内缩 px(8)，按 6 封顶会让放大后的行压出弹层圆角。
+        double overhangLimit = this.embedded ? SPlayerStyle.px(8) : DRAWER_PADDING;
+        this.dragOverhangX = this.embedded
+                ? Math.min(overhangLimit, this.list.getWidth() * DRAG_LIFT_SCALE * lifted * .5)
+                : Math.min(DRAWER_PADDING, this.list.getWidth() * DRAG_LIFT_SCALE * lifted * .5);
+        this.dragOverhangY = this.embedded
+                ? Math.min(overhangLimit, this.rowHeight() * DRAG_LIFT_SCALE * lifted * .5)
+                : Math.min(DRAWER_PADDING, this.rowHeight() * DRAG_LIFT_SCALE * lifted * .5);
     }
 
     /** 把一行搬到它这一帧该在的位置，并处理视口内外的可见性与命中框。 */
@@ -510,10 +673,11 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         double y = row.animation.getCurrentPosition() - this.list.scrollActual;
-        row.setBounds(this.list.getWidth(), ROW_HEIGHT).setPosition(0.0, y);
+        double rowHeight = this.rowHeight();
+        row.setBounds(this.list.getWidth(), rowHeight).setPosition(0.0, y);
 
-        boolean offscreen = y + ROW_HEIGHT < -.5 || y > this.list.getHeight() + .5;
-        boolean fullyInside = y >= -.5 && y + ROW_HEIGHT <= this.list.getHeight() + .5;
+        boolean offscreen = y + rowHeight < -.5 || y > this.list.getHeight() + .5;
+        boolean fullyInside = y >= -.5 && y + rowHeight <= this.list.getHeight() + .5;
         // 手里那一行永远要看得见：它被 {@link #updateDrag} 夹在视口里，正常不会走到这条分支，
         // 但一旦因为边界情况被判成「滚出去了」，表现就是拖着拖着行凭空消失，比裁切还糟。
         boolean dragging = row == this.draggingRow;
@@ -549,7 +713,7 @@ public class PlayQueuePanel extends NCMPanel {
                 row = new QueueRow(song);
                 row.appearedAt = now;
                 // 新行从下方稍微滑上来，插入时有一个明确的"进来了"的动作。
-                row.animation.setPosition(index * SLOT_HEIGHT + SLOT_HEIGHT * .55);
+                row.animation.setPosition(index * this.slotHeight() + this.slotHeight() * .55);
                 this.list.addChild(row);
             }
 
@@ -613,7 +777,7 @@ public class PlayQueuePanel extends NCMPanel {
         if (contentY < 0.0) {
             return;
         }
-        int slot = (int) Math.floor(contentY / SLOT_HEIGHT);
+        int slot = (int) Math.floor(contentY / this.slotHeight());
         if (slot < 0 || slot >= this.rows.size()) {
             return;
         }
@@ -650,11 +814,11 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         int rowCount = this.rows.size();
-        double contentHigh = Math.max(0.0, (rowCount - 1) * SLOT_HEIGHT);
-        double grow = ROW_HEIGHT * DRAG_LIFT_SCALE * row.lift * .5;
+        double contentHigh = Math.max(0.0, (rowCount - 1) * this.slotHeight());
+        double grow = this.rowHeight() * DRAG_LIFT_SCALE * row.lift * .5;
         double desired = mouseY - this.list.getY() + this.list.scrollActual - this.dragGrabOffset;
         row.dragY = clampDragToViewport(desired, this.list.scrollActual, this.list.getHeight(),
-                contentHigh, grow);
+                contentHigh, grow, this.rowHeight());
 
         // 拖到列表上下边缘时自动滚动，长队列才能一路拖到头或拖到底。速度按毫秒折算：
         // 原来写的是「每帧 2.5 像素」，220fps 下是 550px/s、60fps 下只有 150px/s，帧率一改手感就变。
@@ -668,7 +832,7 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         int from = this.rows.indexOf(row);
-        int target = (int) Math.round(row.dragY / SLOT_HEIGHT);
+        int target = (int) Math.round(row.dragY / this.slotHeight());
         target = Math.max(0, Math.min(rowCount - 1, target));
 
         // 本地模式每一格换位都直接写进 playList；房间模式只动暂存顺序（松手才发一条 move），
@@ -719,8 +883,17 @@ public class PlayQueuePanel extends NCMPanel {
      */
     static double clampDragToViewport(double desired, double scroll, double viewportHeight,
                                       double contentHigh, double overhang) {
+        return clampDragToViewport(desired, scroll, viewportHeight, contentHigh, overhang, ROW_HEIGHT);
+    }
+
+    /**
+     * 同上，但按调用方此刻的行高夹取：经典抽屉 26，SPlayer 弹层是 {@code h-13}。
+     * 上面的重载只是把经典行高代进来，给 {@code PlayQueueDragStaticTest} 保持旧签名。
+     */
+    static double clampDragToViewport(double desired, double scroll, double viewportHeight,
+                                      double contentHigh, double overhang, double rowHeight) {
         double viewLow = scroll + overhang;
-        double viewHigh = scroll + Math.max(0.0, viewportHeight - ROW_HEIGHT - overhang);
+        double viewHigh = scroll + Math.max(0.0, viewportHeight - rowHeight - overhang);
         double low = Math.max(0.0, Math.min(contentHigh, viewLow));
         double high = Math.max(low, Math.min(contentHigh, viewHigh));
         return Math.max(low, Math.min(high, desired));
@@ -757,6 +930,13 @@ public class PlayQueuePanel extends NCMPanel {
      * @return 是否吃掉了这次点击
      */
     public boolean consumeClick(double mouseX, double mouseY, int mouseButton) {
+        // 嵌入模式没有抽屉底板（drawer 恒隐藏）：命中的是列表框，命中后交给弹层整块分发
+        // （表头三颗按钮也在弹层里）。这一句必须排在 drawer.isHidden 之前，否则永远走不到。
+        if (this.embedded) {
+            if (!this.open || !this.embeddedVisible) return false;
+            return this.isHovered(mouseX, mouseY, this.list.getX(), this.list.getY(),
+                    this.list.getWidth(), this.list.getHeight());
+        }
         if (!this.open || this.drawer.isHidden()) return false;
         if (!this.isHovered(mouseX, mouseY, this.drawer.getX(), this.drawer.getY(),
                 this.drawer.getWidth(), this.drawer.getHeight())) {
@@ -768,6 +948,11 @@ public class PlayQueuePanel extends NCMPanel {
 
     /** 滚轮停在抽屉里时，下面的歌单不能跟着一起滚。 */
     public boolean capturesWheel(double mouseX, double mouseY) {
+        if (this.embedded) {
+            if (!this.open || !this.embeddedVisible) return false;
+            return this.isHovered(mouseX, mouseY, this.list.getX(), this.list.getY(),
+                    this.list.getWidth(), this.list.getHeight());
+        }
         if (!this.open || this.drawer.isHidden()) return false;
         return this.isHovered(mouseX, mouseY, this.drawer.getX(), this.drawer.getY(),
                 this.drawer.getWidth(), this.drawer.getHeight());
@@ -856,8 +1041,9 @@ public class PlayQueuePanel extends NCMPanel {
 
         @Override
         public boolean onDWheel(double mouseX, double mouseY, int dWheel) {
-            if (dWheel > 0) this.scrollTarget -= SLOT_HEIGHT;
-            else if (dWheel < 0) this.scrollTarget += SLOT_HEIGHT;
+            double step = PlayQueuePanel.this.slotHeight();
+            if (dWheel > 0) this.scrollTarget -= step;
+            else if (dWheel < 0) this.scrollTarget += step;
 
             double max = Math.max(0.0, this.contentHeight - this.getHeight());
             this.scrollTarget = Math.max(0.0, Math.min(this.scrollTarget, max));
@@ -916,6 +1102,9 @@ public class PlayQueuePanel extends NCMPanel {
         private boolean canRemove = true;
         private long appearedAt;
         private boolean coverLoaded;
+        /** 歌名与歌手两行：嵌入模式下它们作为一组在行里垂直居中，辅助方法要读它们的高度。 */
+        private final LabelWidget name;
+        private final LabelWidget artist;
 
         private QueueRow(Music music) {
             this.music = music;
@@ -926,13 +1115,10 @@ public class PlayQueuePanel extends NCMPanel {
                 if (!this.coverLoaded) this.coverLoaded = loadCover(this.music);
 
                 boolean dragging = this == PlayQueuePanel.this.draggingRow;
-                this.setRadius(4.0);
-                this.setColor(dragging
-                        ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT)
-                        : (this.isHovering()
-                                ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                                : NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND)));
-                        this.setFillAlpha(dragging ? 1.0f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
+                this.setRadius(SPlayerStyle.RADIUS_MD);
+                // SPlayer 队列行：静止没有底，悬停 bg-on-surface/8；拖起来的那一行仍是实心主色。
+                this.setColor(dragging ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT) : SPlayerStyle.onSurface());
+                this.setFillAlpha(dragging ? 1.0f : this.isHovering() ? .08f : 0f);
             });
 
             // 拖起来的一行略微放大浮起，放手后 lift 归零就自己恢复原样。放大比例必须和
@@ -959,6 +1145,8 @@ public class PlayQueuePanel extends NCMPanel {
             index.setClickable(false);
             index.setBeforeRenderCallback(() -> index
                     .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
+                    // SPlayer 的队列行没有序号列：嵌入模式整列收掉，封面顶到左内边距。
+                    .setHidden(PlayQueuePanel.this.embedded)
                     .setPosition(Math.max(2.0, 14.0 - index.getWidth()),
                             (ROW_HEIGHT - index.getHeight()) * .5));
 
@@ -967,27 +1155,32 @@ public class PlayQueuePanel extends NCMPanel {
             cover.setClickable(false);
             cover.fadeIn().setLinearFilter(true);
             cover.setBeforeRenderCallback(() -> cover
-                    .setBounds(20.0, 20.0)
-                    .setRadius(2.0)
-                    .setPosition(18.0, (ROW_HEIGHT - 20.0) * .5));
+                    // 经典抽屉 20px / 圆角 2；SPlayer 弹层 size-9（36px）/ rounded（4px）。
+                    .setBounds(PlayQueuePanel.this.embedded ? SPlayerStyle.px(36) : 20.0,
+                            PlayQueuePanel.this.embedded ? SPlayerStyle.px(36) : 20.0)
+                    .setRadius(PlayQueuePanel.this.embedded ? SPlayerStyle.px(4) : 2.0)
+                    .setPosition(PlayQueuePanel.this.embedded ? SPlayerStyle.px(8) : 18.0,
+                            (PlayQueuePanel.this.rowHeight() - cover.getHeight()) * .5));
 
             LabelWidget name = new LabelWidget(this.music.getName(), FontManager.pf12bold);
+            this.name = name;
             this.addChild(name);
             name.setClickable(false);
             name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             name.setBeforeRenderCallback(() -> name
                     .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
-                    .setMaxWidth(Math.max(10.0, this.getWidth() - 42.0 - 38.0))
-                    .setPosition(42.0, 4.0));
+                    .setMaxWidth(Math.max(10.0, this.getWidth() - this.textLeft() - this.textRightReserve()))
+                    .setPosition(this.textLeft(), this.textTop()));
 
             LabelWidget artist = new LabelWidget(this.music.getArtistsName(), FontManager.pf10bold);
+            this.artist = artist;
             this.addChild(artist);
             artist.setClickable(false);
             artist.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             artist.setBeforeRenderCallback(() -> artist
                     .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                    .setMaxWidth(Math.max(10.0, this.getWidth() - 42.0 - 38.0))
-                    .setPosition(42.0, ROW_HEIGHT - artist.getHeight() - 4.0));
+                    .setMaxWidth(Math.max(10.0, this.getWidth() - this.textLeft() - this.textRightReserve()))
+                    .setPosition(this.textLeft(), this.artistTop()));
 
             // 移除按钮排在把手左边，并且自己吃掉点击，否则按下去会变成"开始拖动"。
             // 房间模式下没有权限（别人的点歌、且自己不是房主/管理员）时整颗收掉：
@@ -997,13 +1190,17 @@ public class PlayQueuePanel extends NCMPanel {
             remove.setShouldOverrideMouseCursor(true);
             remove.setBeforeRenderCallback(() -> {
                 remove.setHidden(this.removing || !this.canRemove);
-                remove.setBounds(14.0, 14.0)
-                        .setPosition(Math.max(0.0, this.getWidth() - 32.0), (ROW_HEIGHT - 14.0) * .5)
-                        .setRadius(3.0)
-                        .setColor(remove.isHovering()
-                                ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                                : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-                remove.setAlpha(remove.isHovering() ? .95f : .55f);
+                double removeSize = PlayQueuePanel.this.embedded ? SPlayerStyle.px(24) : 14.0;
+                remove.setBounds(removeSize, removeSize)
+                        .setPosition(Math.max(0.0, this.getWidth() - removeSize - this.removeRight()),
+                                (PlayQueuePanel.this.rowHeight() - removeSize) * .5)
+                        .setRadius(SPlayerStyle.RADIUS_MD)
+                        .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.onSurface(),
+                                remove.isHovering() ? .12 : .06));
+                // SPlayer：size=tiny 的 ghost 圆钮，只有行悬停时才显形（opacity-0 group-hover:opacity-100）。
+                remove.setAlpha(PlayQueuePanel.this.embedded
+                        ? (this.isHovering() || remove.isHovering() ? 1f : 0f)
+                        : remove.isHovering() ? .95f : .55f);
             });
             remove.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
                 if (mouseButton == 0 && !this.removing) {
@@ -1028,11 +1225,50 @@ public class PlayQueuePanel extends NCMPanel {
                 handle.setHidden(!this.canDrag);
                 handle
                         .setBounds(10.0, 7.0)
-                        .setPosition(Math.max(0.0, this.getWidth() - 16.0), (ROW_HEIGHT - 7.0) * .5)
+                        .setPosition(Math.max(0.0, this.getWidth() - this.handleRight()),
+                                (PlayQueuePanel.this.rowHeight() - 7.0) * .5)
                         .setColor(NCMScreen.getColor(this == PlayQueuePanel.this.draggingRow
                                 ? NCMScreen.ColorType.PRIMARY_TEXT
                                 : NCMScreen.ColorType.SECONDARY_TEXT));
             });
+        }
+
+        // ---- 嵌入（SPlayer 弹层）模式下行内各段的几何；经典抽屉仍用上面的原数值。 ----
+
+        /** 文字左缘：经典 42（序号 + 封面）；SPlayer 是 内边距 8 + 封面 36 + gap-2.5。 */
+        private double textLeft() {
+            return PlayQueuePanel.this.embedded
+                    ? SPlayerStyle.px(8) + SPlayerStyle.px(36) + SPlayerStyle.px(10) : 42.0;
+        }
+
+        /** 文字右侧要让出来的宽度：经典 38；SPlayer 是 移除钮 24 + 把手 10 + 右内边距。 */
+        private double textRightReserve() {
+            return PlayQueuePanel.this.embedded
+                    ? SPlayerStyle.px(24) + SPlayerStyle.px(10) + SPlayerStyle.px(14) : 38.0;
+        }
+
+        /** 两行文字作为一组在行里垂直居中：歌名在上、歌手在下，中间 mt-0.5。 */
+        private double textTop() {
+            if (!PlayQueuePanel.this.embedded) return 4.0;
+            return (PlayQueuePanel.this.rowHeight() - this.name.getHeight()
+                    - SPlayerStyle.px(2) - this.artist.getHeight()) * .5;
+        }
+
+        private double artistTop() {
+            if (!PlayQueuePanel.this.embedded) {
+                return ROW_HEIGHT - this.artist.getHeight() - 4.0;
+            }
+            return this.textTop() + this.name.getHeight() + SPlayerStyle.px(2);
+        }
+
+        /** 移除钮右缘离行右边的距离：SPlayer 行内边距 px-2。 */
+        private double removeRight() {
+            return PlayQueuePanel.this.embedded ? SPlayerStyle.px(8) + SPlayerStyle.px(10) : 18.0;
+        }
+
+        /** 把手右缘离行右边的距离。 */
+        private double handleRight() {
+            return PlayQueuePanel.this.embedded ? SPlayerStyle.px(8) : 16.0;
         }
     }
 

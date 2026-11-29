@@ -226,24 +226,17 @@ class IslandSearchStaticTest {
     }
 
     @Test
-    @DisplayName("每棵树的 HudConfig 都有 islandSearchEnabled 的 load/save")
+    @DisplayName("共享的 HudConfig 有 islandSearchEnabled 的 load/save（七树共用这一份）")
     void allTreesCarryConfig() throws IOException {
-        Path repo = ProjectPaths.repoRoot();
-        int declared = 0;
-        int loaded = 0;
-        int saved = 0;
-        for (String tree : TREES) {
-            Path config = repo.resolve(Paths.get(tree, "src", "main", "java",
-                    "com", "muoniumplayer", "core", "settings", "HudConfig.java"));
-            assertTrue(Files.isRegularFile(config), "HudConfig 不存在: " + config);
-            String source = read(config);
-            if (source.contains("public static boolean islandSearchEnabled")) declared++;
-            if (source.contains("islandSearchEnabled = getBoolean(o, \"islandSearchEnabled\"")) loaded++;
-            if (source.contains("o.addProperty(\"islandSearchEnabled\"")) saved++;
-        }
-        assertEquals(TREES.length, declared, "每棵树都要有字段声明");
-        assertEquals(TREES.length, loaded, "每棵树都要 load");
-        assertEquals(TREES.length, saved, "每棵树都要 save");
+        // HudConfig 自 2026-11-28 起七树共用共享根的一份：字段、load、save 在这一处有，七棵树就都有。
+        // 原先是遍历七棵树各查自己那份，防的是「哪棵树忘了同步」——现在只有一份，无从忘记。
+        Path config = ProjectPaths.sharedJava().resolve(Paths.get(
+                "com", "muoniumplayer", "core", "settings", "HudConfig.java"));
+        assertTrue(Files.isRegularFile(config), "共享根的 HudConfig 不存在: " + config);
+        String source = read(config);
+        assertTrue(source.contains("public static boolean islandSearchEnabled"), "缺字段声明");
+        assertTrue(source.contains("islandSearchEnabled = getBoolean(o, \"islandSearchEnabled\""), "缺 load");
+        assertTrue(source.contains("o.addProperty(\"islandSearchEnabled\""), "缺 save");
     }
 
     @Test

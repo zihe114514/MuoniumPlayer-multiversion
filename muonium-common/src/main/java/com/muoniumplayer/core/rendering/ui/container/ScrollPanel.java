@@ -89,15 +89,10 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
 
     /** 指示条宽（布局单位）。 */
     private static final double INDICATOR_WIDTH = 2.5;
-    /**
-     * 指示条中心离视口右缘的距离（正值 = 落在视口右侧的留白里，负值 = 视口内侧）。
-     *
-     * <p>为什么默认画在<b>外侧</b>：主页网格、热搜列表的内容都是精确填满视口宽度的，
-     * 指示条一旦画在视口内侧，就必然压在最右一列卡片/文字上（240 张卡的列表尤其明显）。
-     * 而内容区两侧本来就有 12L 页面边距，这条 2.5L 的细条正好住在那条留白里，
-     * 既贴着自己的内容，又不和任何控件抢像素。</p>
-     */
-    private static final double INDICATOR_INSET_RIGHT = -4.0;
+    /** 有页面留白时把指示条放在视口外侧 10L。 */
+    private static final double INDICATOR_OUTSIDE_CENTER_OFFSET = 10.0;
+    /** 容器没有侧边留白时保留原有偏移，避免把所有列表挤进边界。 */
+    private static final double INDICATOR_OUTSIDE_FALLBACK_OFFSET = 4.0;
     /** 显式要求画在视口内侧时的内缩量（浮层用，见 {@link #setIndicatorInsideViewport()}）。 */
     private static final double INDICATOR_INSET_INSIDE = 4.0;
     /** 内容极长时滑块的最小长度，保证还能看见。 */
@@ -113,6 +108,11 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private float indicatorAlpha;
     /** 是否把指示条画回视口内侧（浮层用；默认画在外侧页面留白里）。 */
     private boolean indicatorInsideViewport;
+    /**
+     * 画在内侧时，指示条中心距视口右缘的距离。默认 {@link #INDICATOR_INSET_INSIDE}；
+     * 调用 {@link #setIndicatorInsideInset} 可按浮层自己的内边距单独定；负值表示画到视口右外侧。
+     */
+    private double indicatorInsideInset = INDICATOR_INSET_INSIDE;
     /** 本帧滑块在屏幕上的位置/长度；由 onRender 算好，afterRenderChildren 里画。 */
     private double indicatorThumbTop;
     private double indicatorThumbLength;
@@ -202,7 +202,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     /**
      * 让滚动指示条画在视口<b>内侧</b>（默认画在外侧留白里）。
      *
-     * <p>页面级列表（主页网格、热搜、私人 FM 历史）左右各有 12L 页面边距，指示条住在视口右侧
+     * <p>页面级列表（主页网格、私人 FM 历史）左右各有 12L 页面边距，指示条住在视口右侧
      * 那条留白里，既不压内容也不占内容宽度 —— 内容本身是精确填满视口宽的。但浮层（NcmSheet
      * 的整页滚动区）宽度就等于弹窗宽度，外侧没有留白可住，画出去会贴住弹窗圆角，那类列表
      * 必须显式回到内侧。</p>
@@ -210,6 +210,30 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     public ScrollPanel setIndicatorInsideViewport() {
         this.indicatorInsideViewport = true;
         return this;
+    }
+
+    /**
+     * 指示条画在内侧时，让它的中心距视口右缘{@code inset}，而不是固定内缩 4。
+     *
+     * <p>{@code inset} 为正是向内缩；为负则把指示条放到视口<b>右外侧</b>的留白里，
+     * 给内容区已经让出一条滚动条槽的浮层用——那时指示条应当居中落在槽里，
+     * 既不压内容也不贴边框。传 0 或非有限值回到默认的 4。</p>
+     *
+     * <p>只影响指示条位置，不占布局宽度。</p>
+     */
+    public ScrollPanel setIndicatorInsideInset(double inset) {
+        this.indicatorInsideInset = inset != 0.0 && Double.isFinite(inset) ? inset : INDICATOR_INSET_INSIDE;
+        return this;
+    }
+
+    static double indicatorOutsideOffset(double parentWidth, double relativeX, double width) {
+        if (!Double.isFinite(parentWidth) || !Double.isFinite(relativeX) || !Double.isFinite(width)) {
+            return INDICATOR_OUTSIDE_FALLBACK_OFFSET;
+        }
+        double rightSpace = Math.max(0.0, parentWidth - relativeX - width);
+        double maxCenterOffset = rightSpace - INDICATOR_WIDTH * .5;
+        if (maxCenterOffset < INDICATOR_OUTSIDE_FALLBACK_OFFSET) return INDICATOR_OUTSIDE_FALLBACK_OFFSET;
+        return Math.min(INDICATOR_OUTSIDE_CENTER_OFFSET, maxCenterOffset);
     }
 
     /**
@@ -232,6 +256,13 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     public ScrollPanel setIndexedVerticalLayout() {
         this.indexedVerticalLayout = true;
         this.invalidateLayout();
+        return this;
+    }
+
+    public ScrollPanel clearIndexedVerticalLayout() {
+        this.indexedVerticalLayout = false;
+        this.layoutSignatureEnabled = false;
+        this.resetUniformLayoutState();
         return this;
     }
 
@@ -1025,9 +1056,10 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private void drawScrollIndicator() {
         if (this.indicatorAlpha <= .015f || this.indicatorMaximumOffset <= .5) return;
         final int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        // 以「中心线」定位：正值向内、负值向外，换方向时不用同时改宽度与内缩两处。
         final double centerX = this.getX() + this.getWidth()
-                + (this.indicatorInsideViewport ? -INDICATOR_INSET_INSIDE : INDICATOR_INSET_RIGHT);
+                + (this.indicatorInsideViewport
+                ? -this.indicatorInsideInset
+                : indicatorOutsideOffset(this.getParentWidth(), this.getRelativeX(), this.getWidth()));
         final double x = centerX - INDICATOR_WIDTH * .5;
         this.roundedRect(x, this.indicatorThumbTop, INDICATOR_WIDTH, this.indicatorThumbLength,
                 INDICATOR_WIDTH * .5, RenderSystem.reAlpha(color, this.indicatorAlpha * .55f));

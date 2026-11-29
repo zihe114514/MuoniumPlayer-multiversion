@@ -85,12 +85,34 @@ public final class KuGouMusicService {
     // ── 搜索 / 内容 ─────────────────────────────────────────────────────────
 
     public static List<Music> search(String keyword, int limit) {
-        return adaptTracks(KuGouMusicApi.search(keyword, limit));
+        return search(keyword, limit, 1);
+    }
+
+    public static List<Music> search(String keyword, int limit, int page) {
+        return adaptTracks(KuGouMusicApi.search(keyword, limit, page));
+    }
+
+    public static final class SearchPage {
+        public final List<PlayList> items;
+        public final int total;
+
+        SearchPage(List<PlayList> items, int total) {
+            this.items = Collections.unmodifiableList(new ArrayList<PlayList>(items));
+            this.total = Math.max(0, total);
+        }
     }
 
     /** 搜索公开酷狗歌单。 */
     public static List<PlayList> searchPlaylists(String keyword, int limit) {
-        return adaptPlaylists(KuGouMusicApi.searchPlaylists(keyword, limit));
+        return searchPlaylists(keyword, limit, 1);
+    }
+
+    public static List<PlayList> searchPlaylists(String keyword, int limit, int page) {
+        return searchPlaylistsPage(keyword, limit, page).items;
+    }
+
+    public static SearchPage searchPlaylistsPage(String keyword, int limit, int page) {
+        return adaptSearchPage(KuGouMusicApi.searchPlaylistsPage(keyword, limit, page));
     }
 
     /** 首页推荐歌单。 */
@@ -103,7 +125,7 @@ public final class KuGouMusicService {
         return adaptPlaylists(KuGouMusicApi.rankList());
     }
 
-    /** 热搜词。匿名可用，用于发现页。 */
+    /** 热搜词。匿名可用，供搜索弹窗的热搜榜使用。 */
     public static List<String> hotSearch() {
         return KuGouMusicApi.hotSearch();
     }
@@ -116,6 +138,11 @@ public final class KuGouMusicService {
     /** 每日推荐。匿名可用。 */
     public static List<Music> dailyRecommend() {
         return adaptTracks(KuGouMusicApi.dailyRecommend(null));
+    }
+
+    /** 概念版「免费听」推荐流；匿名可拉取，登录概念版时沿用账号身份。 */
+    public static List<Music> conceptFreeListen(int page, int limit) {
+        return adaptTracks(KuGouMusicApi.conceptFreeListen(page, limit));
     }
 
     /** 私人 FM（需要登录）。{@code excludeHash} 用来避免连续推同一首。 */
@@ -242,6 +269,11 @@ public final class KuGouMusicService {
         return adaptTracks(KuGouMusicApi.artistSongs(authorId, limit));
     }
 
+    /** 歌手单曲分页；页码从 1 开始。 */
+    public static List<Music> artistSongs(String authorId, int page, int limit) {
+        return adaptTracks(KuGouMusicApi.artistSongs(authorId, page, limit));
+    }
+
     /** 专辑曲目。 */
     public static List<Music> albumSongs(String albumId, int limit) {
         return adaptTracks(KuGouMusicApi.albumSongs(albumId, limit));
@@ -249,12 +281,30 @@ public final class KuGouMusicService {
 
     /** 搜索专辑。结果的 id 已带 {@code album:} 前缀，可以直接交给 {@link #playlistTracks}。 */
     public static List<PlayList> searchAlbums(String keyword, int limit) {
-        return adaptPlaylists(KuGouMusicApi.searchAlbums(keyword, limit));
+        return searchAlbums(keyword, limit, 1);
+    }
+
+    public static List<PlayList> searchAlbums(String keyword, int limit, int page) {
+        return searchAlbumsPage(keyword, limit, page).items;
+    }
+
+    public static SearchPage searchAlbumsPage(String keyword, int limit, int page) {
+        return adaptSearchPage(KuGouMusicApi.searchPage(KuGouMusicApi.SearchType.ALBUM,
+                keyword, limit, page));
     }
 
     /** 搜索歌手。结果的 id 已带 {@code artist:} 前缀，交给 {@link #playlistTracks} 就是该歌手的热播。 */
     public static List<PlayList> searchArtists(String keyword, int limit) {
-        return adaptPlaylists(KuGouMusicApi.searchArtists(keyword, limit));
+        return searchArtists(keyword, limit, 1);
+    }
+
+    public static List<PlayList> searchArtists(String keyword, int limit, int page) {
+        return searchArtistsPage(keyword, limit, page).items;
+    }
+
+    public static SearchPage searchArtistsPage(String keyword, int limit, int page) {
+        return adaptSearchPage(KuGouMusicApi.searchPage(KuGouMusicApi.SearchType.ARTIST,
+                keyword, limit, page));
     }
 
     /** 按歌词搜歌。网易云的搜索页有这个类型，酷狗同样能出可直接播放的条目。 */
@@ -297,6 +347,22 @@ public final class KuGouMusicService {
     /** 某位歌手的全部专辑。 */
     public static List<PlayList> artistAlbums(String authorId, int limit) {
         return adaptPlaylists(KuGouMusicApi.artistAlbums(authorId, limit));
+    }
+
+    /**
+     * 酷狗的「我喜欢」歌单（云端 {@code listid} 固定为 2）。阻塞调用，放到工作线程；
+     * 未登录或云端没有这张单时返回 {@code null}。
+     *
+     * <p>侧栏固定栏目「我喜欢的音乐」在酷狗源下用它开页：它是一张普通歌单，
+     * 曲目按 {@code platformPlaylistId} 走歌单取曲链路。</p>
+     */
+    public static PlayList likedKugouPlaylist() {
+        try {
+            return adaptOne(KuGouMusicApi.likedPlaylist());
+        } catch (Throwable failure) {
+            MultiThreadingUtil.LOGGER.catching(failure);
+            return null;
+        }
     }
 
     /**
@@ -373,7 +439,12 @@ public final class KuGouMusicService {
             // 无损以上（高品无损 / 臻品系列 / 母带）的 hash 列表端点基本不给，
             // 先花一次请求问清楚这首到底有什么档，再按阶梯取。探测结果按 hash 缓存，
             // 同一首歌切音质不会重复问。
-            if (target.rank() > KuGouQuality.FLAC.rank()) probeQualities(track);
+            //
+            // 概念版身份下不论目标档位都要探：免费听用的 ogg hash 只在这次探测里带回来，
+            // 而非会员恰恰听的就是标准档——只在高档位才探的话，免费听永远拿不到它的 hash。
+            // 标准版身份没有这条权益，维持「只在高档位才探」，不多打这一次请求。
+            boolean concept = KuGouProfile.active() == KuGouProfile.CONCEPT;
+            if (target.rank() > KuGouQuality.FLAC.rank() || concept) probeQualities(track);
             KuGouMusicApi.Stream stream = KuGouMusicApi.songUrl(track, target);
             if (stream == null) {
                 // 高档探不到不等于这首放不出来：退回旧的三档链路，保证不比修复前差。
@@ -485,15 +556,28 @@ public final class KuGouMusicService {
         ProbedQualities value = new ProbedQualities();
         value.hashes.putAll(privilege.hashesByQuality);
         value.vipLocked.putAll(privilege.vipLockedByQuality);
+        value.freeListenOggHash = privilege.freeListenOggHash;
         PROBED_TRACKS.put(probeKey(track), value);
         track.hashesByQuality.putAll(value.hashes);
         track.vipLockedByQuality.putAll(value.vipLocked);
+        mergeFreeListen(track, value);
     }
 
     private static void mergeCached(KuGouMusicApi.Track track, ProbedQualities cached) {
         if (cached == null) return;
         if (!cached.hashes.isEmpty()) track.hashesByQuality.putAll(cached.hashes);
         if (!cached.vipLocked.isEmpty()) track.vipLockedByQuality.putAll(cached.vipLocked);
+        mergeFreeListen(track, cached);
+    }
+
+    /**
+     * 把免费听的 ogg hash 合并进曲目。
+     *
+     * <p>空值不覆盖：{@code Track} 是每次取流从 {@code Music} 现造的，正常情况下这里就是首次赋值；
+     * 但保留「非空才写」的习惯，免得哪天有调用方在探测之前已经填好了值，被一次空探测抹掉。</p>
+     */
+    private static void mergeFreeListen(KuGouMusicApi.Track track, ProbedQualities cached) {
+        if (!isBlank(cached.freeListenOggHash)) track.freeListenOggHash = cached.freeListenOggHash;
     }
 
     /** 缓存键用标准档 hash：它在任何曲目上都存在，且不随音质变化。 */
@@ -501,10 +585,16 @@ public final class KuGouMusicService {
         return track.hash.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** 缓存值：一次探测里「各档 hash」与「各档要不要会员」。 */
+    /**
+     * 缓存值：一次探测里「各档 hash」「各档要不要会员」与「免费听的 ogg hash」。
+     *
+     * <p>最后那一项是资源属性（这个 ogg 文件存不存在），不是会员状态，所以进缓存不违反
+     * 「缓存只存 hash→档位、不存会员状态」的约定。</p>
+     */
     private static final class ProbedQualities {
         final Map<String, String> hashes = new LinkedHashMap<String, String>();
         final Map<String, Boolean> vipLocked = new LinkedHashMap<String, Boolean>();
+        String freeListenOggHash = "";
     }
 
     /** 会话级音质探测缓存。键是曲目的标准档 hash。 */
@@ -796,12 +886,25 @@ public final class KuGouMusicService {
 
     /** 会员等级文案，用在账号面板。非会员返回空串。 */
     public static String getVipLabel() {
+        // 四产品线快照就绪时说清「是哪一级、哪天到期」；未就绪（刚登录、或查询失败）时
+        // 退回下面按顶层 vip_type 的旧文案，不让面板出现空白。
+        com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.Membership membership = getMembership();
+        if (membership != null) {
+            if (!membership.anyVip()) return "";
+            String label = membershipBadgeText();
+            String expires = dateOnly(membership.expiresAt);
+            return expires.isEmpty() ? label : label + " · " + expires + " 到期";
+        }
         if (!KuGouDevice.isVip()) return "";
-        String expires = KuGouDevice.vipExpiresAt();
-        // 只取日期部分：上游给的是 "2026-10-06 08:31:40"，面板上一行放不下也没必要精确到秒。
-        int space = expires.indexOf(' ');
-        if (space > 0) expires = expires.substring(0, space);
+        String expires = dateOnly(KuGouDevice.vipExpiresAt());
         return expires.isEmpty() ? "会员" : "会员 · " + expires + " 到期";
+    }
+
+    /** 只取日期部分：上游给的是 {@code 2026-10-06 08:31:40}，面板上一行放不下也没必要精确到秒。 */
+    private static String dateOnly(String expires) {
+        String value = nonNull(expires);
+        int space = value.indexOf(' ');
+        return space > 0 ? value.substring(0, space) : value;
     }
 
     public static String getAccountName() {
@@ -818,6 +921,108 @@ public final class KuGouMusicService {
         return getAvatarUrl().isEmpty() ? null : Location.of("muonium/textures/account/kugou_avatar.png");
     }
 
+    // ── 账号资料与听歌等级（后台回填，渲染线程只读） ──────────────────────
+
+    /** 服务端给的听歌等级；没拉到时为 {@code -1}。 */
+    private static volatile int gradeLevel = -1;
+    /** 服务端累计听歌秒数（{@code d_sec}）；没拉到时为 {@code -1}。 */
+    private static volatile long gradeListenSeconds = -1L;
+    /** 个性签名；没拉到时为空串。 */
+    private static volatile String signature = "";
+    /** 粉丝 / 关注 / 好友数；上游没给时为 {@code -1}（界面据此决定画不画）。 */
+    private static volatile long fansCount = -1L;
+    private static volatile long followsCount = -1L;
+    private static volatile long friendsCount = -1L;
+    private static volatile String gradeAccountKey = "";
+
+    /** 听歌等级；没拉到时为 {@code -1}。 */
+    public static int getGradeLevel() {
+        return gradeAccountKey.equals(accountKey()) ? gradeLevel : -1;
+    }
+
+    /** 服务端累计听歌秒数；没拉到时为 {@code -1}。 */
+    public static long getGradeListenSeconds() {
+        return gradeAccountKey.equals(accountKey()) ? gradeListenSeconds : -1L;
+    }
+
+    public static String getSignature() {
+        return gradeAccountKey.equals(accountKey()) ? signature : "";
+    }
+
+    /** 粉丝 / 关注 / 好友数，顺序固定；上游没给的项为 {@code -1}。 */
+    public static long[] getSocialCounts() {
+        if (!gradeAccountKey.equals(accountKey())) return new long[]{-1L, -1L, -1L};
+        return new long[]{friendsCount, followsCount, fansCount};
+    }
+
+    private static String accountKey() {
+        return isLoggedIn() ? KuGouDevice.userId() + "|" + KuGouDevice.token() : "";
+    }
+
+    /**
+     * 拉一次账号资料与听歌等级。<b>只在后台线程调</b>：会同步打两次网络请求。
+     *
+     * <p>昵称与头像拉到了就回写进 {@link KuGouDevice}（扫码登录只带回这两项的初值，资料接口才是
+     * 权威来源）；但只在<b>确实变了</b>时才写——{@code saveProfile} 会落盘凭证文件，
+     * 每次登录都无谓写一遍没有必要。失败静默：面板拿不到就少显示几项，不该弹提示。</p>
+     */
+    public static void refreshAccountDetail() {
+        if (!isLoggedIn()) return;
+        String key = accountKey();
+        // 资料与等级各自独立：一个失败不该拖累另一个。两个接口自己不抛异常（失败回 null），
+        // 外层这道 catch 只是兜底——它跑在登录回调里，不该让一个「锦上添花」的资料查询把回调炸掉。
+        try {
+            com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.Profile profile
+                    = com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.profile();
+            if (profile != null && key.equals(accountKey())) {
+                signature = profile.signature;
+                fansCount = profile.fans;
+                followsCount = profile.follows;
+                friendsCount = profile.friends;
+                gradeAccountKey = key;
+                boolean changed = (!profile.nickname.isEmpty()
+                        && !profile.nickname.equals(KuGouDevice.nickname()))
+                        || (!profile.avatarUrl.isEmpty()
+                        && !profile.avatarUrl.equals(KuGouDevice.avatarUrl()));
+                if (changed) {
+                    KuGouDevice.saveProfile(
+                            profile.nickname.isEmpty() ? null : profile.nickname,
+                            profile.avatarUrl.isEmpty() ? null : profile.avatarUrl);
+                }
+            }
+            com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.GradeInfo grade
+                    = com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.gradeInfo();
+            if (grade != null && key.equals(accountKey())) {
+                gradeLevel = grade.grade;
+                gradeListenSeconds = grade.dSec;
+                gradeAccountKey = key;
+            }
+        } catch (Throwable throwable) {
+            System.err.println("[Music/KuGou] 账号资料刷新失败: " + throwable.getMessage());
+        }
+    }
+
+    /** 清掉资料与等级快照。换账号、登出时调。 */
+    private static void clearAccountDetail() {
+        gradeLevel = -1;
+        gradeListenSeconds = -1L;
+        signature = "";
+        fansCount = -1L;
+        followsCount = -1L;
+        friendsCount = -1L;
+        gradeAccountKey = "";
+    }
+
+    /** 把累计听歌秒数说成人话（{@code 3 小时 12 分} / {@code 45 分钟}）；传 {@code -1} 返回空串。 */
+    public static String formatListenDuration(long seconds) {
+        if (seconds < 0L) return "";
+        long minutes = seconds / 60L;
+        if (minutes < 1L) return seconds + " 秒";
+        long hours = minutes / 60L;
+        if (hours < 1L) return minutes + " 分钟";
+        return hours + " 小时" + (minutes % 60L > 0L ? " " + (minutes % 60L) + " 分" : "");
+    }
+
     public static void logout() {
         KuGouDevice.logout();
         clearPlaylistCache();
@@ -825,6 +1030,10 @@ public final class KuGouMusicService {
         // 也会拿旧 token 的去发上报。
         KuGouLikedCache.clear();
         KuGouPlaybackReporter.abandon();
+        // 听歌等级的账本绑在账号上，登出后不能留给下一个账号。
+        com.muoniumplayer.core.ncm.kugou.KuGouListenLedger.reset();
+        com.muoniumplayer.core.ncm.kugou.KuGouMembership.invalidate();
+        clearAccountDetail();
     }
 
     /**
@@ -832,6 +1041,9 @@ public final class KuGouMusicService {
      *
      * <p>登录成功后调用一次即可：取流时不查它，只有账号面板与「这首歌需要会员」的提示会读。
      * 放在登录回调里而不是每次取流，是因为它对播放行为没有影响，多打一次请求只是浪费。</p>
+     *
+     * <p><b>只在后台线程调</b>：它会同步打两次网络请求（旧的顶层 {@code vip_type} 与新的四产品线
+     * 权益）。现有的两个调用点都在扫码轮询的后台线程里（见 {@code checkQr} / {@code loginWithToken}）。</p>
      */
     public static void refreshVipStatus() {
         if (!isLoggedIn()) return;
@@ -841,7 +1053,40 @@ public final class KuGouMusicService {
         } catch (Throwable throwable) {
             System.err.println("[Music/KuGou] 会员状态查询失败: " + throwable.getMessage());
         }
+        // 四产品线权益（超级/豪华/概念/畅听）。它决定取流时哪些档位跳得过、徽标亮什么，
+        // 与上面的顶层 vip_type 是两个口径，各自回填。
+        com.muoniumplayer.core.ncm.kugou.KuGouMembership.refresh();
         claimDailyConceptVipQuietly();
+    }
+
+    // ── 账号权益（渲染线程只读，永不发请求） ──────────────────────────────
+
+    /**
+     * 当前账号的会员产品线；未登录、未查询或查询失败时返回 {@code null}。
+     *
+     * <p>调用方要把 {@code null} 读成「还不知道」，而不是「不是会员」——两者在界面上必须分开。</p>
+     */
+    public static com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.Membership getMembership() {
+        return com.muoniumplayer.core.ncm.kugou.KuGouMembership.membership();
+    }
+
+    /**
+     * 账号行右端会员徽标的文案；没有会员身份时返回 {@code null}（徽标不亮）。
+     *
+     * <p>与汽水的 {@code membershipBadgeText()} 同一契约。优先级与 EchoMusic 一致：超级 → 豪华 →
+     * 概念 → 畅听，只亮最高那一级。权益未就绪时退回旧的布尔判据（登录时拿到的顶层 vip_type），
+     * 这样一次权益查询失败不会让已登录的会员突然丢了徽标。</p>
+     */
+    public static String membershipBadgeText() {
+        com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.Membership membership = getMembership();
+        if (membership != null) {
+            if (membership.superVip) return "SVIP";
+            if (membership.deluxeVip) return "豪华VIP";
+            if (membership.conceptVip) return "概念VIP";
+            if (membership.musicVip) return "畅听VIP";
+            return null;
+        }
+        return KuGouDevice.isVip() ? "VIP" : null;
     }
 
     /** 最近一次尝试领取的标记（{@code userid@yyyy-MM-dd}，东八区）。进程内去重，跨天自动失效。 */
@@ -868,6 +1113,10 @@ public final class KuGouMusicService {
                     // 领到手了，把面板上的会员状态补成最新，否则要等下次登录才会变。
                     KuGouMusicApi.VipStatus latest = KuGouMusicApi.vipInfo();
                     if (latest != null) KuGouDevice.saveVip(latest.vipType, latest.expiresAt);
+                    // 四产品线快照同理：它有 5 分钟有效期，不主动作废的话面板上还是「非会员」，
+                    // 音频缓存的权益世代也要等它翻过来才会换一代。
+                    com.muoniumplayer.core.ncm.kugou.KuGouMembership.invalidate();
+                    com.muoniumplayer.core.ncm.kugou.KuGouMembership.refresh();
                     System.out.println("[Music/KuGou] 今日听歌会员已领取");
                 }
             } catch (Throwable throwable) {
@@ -1027,8 +1276,14 @@ public final class KuGouMusicService {
         PROBED_TRACKS.clear();
         // auth 缓存与 (userid, token) 绑定，换账号必须清干净，否则旧账号的用户 auth 会被新账号复用。
         KuGouAuth.invalidate();
+        // 权益快照同理：上一个账号的产品线不能被新账号读到（membership() 里还有一道账号键的双保险）。
+        com.muoniumplayer.core.ncm.kugou.KuGouMembership.invalidate();
+        // 资料、等级、社交计数都带账号键，但旧值留在内存里没意义，一并清掉。
+        clearAccountDetail();
         // 清完就要重建，否则新账号在下次重启前都是「全部未收藏」——这正是要补齐的冷启动问题。
         warmLikedSongsAsync();
+        // 资料、等级与社交计数：两次网络请求，放到后台，不拖慢登录回调里影响播放的那几步。
+        MultiThreadingUtil.runAsync(KuGouMusicService::refreshAccountDetail);
     }
 
     // ── 动态封面 ────────────────────────────────────────────────────────────
@@ -1460,6 +1715,8 @@ public final class KuGouMusicService {
         userPlaylistsLoaded = false;
         userPlaylistsLoading = false;
         userPlaylistsLastAttempt = 0L;
+        // 搜索结果缓存也跟账号走：换号/登出后不能把上个账号搜到的结果再端出来。
+        UnifiedMusicSearchService.clearCache();
     }
 
     // ── 模型转换 ────────────────────────────────────────────────────────────
@@ -1472,6 +1729,11 @@ public final class KuGouMusicService {
             if (music != null) result.add(music);
         }
         return result;
+    }
+
+    private static SearchPage adaptSearchPage(KuGouMusicApi.SearchPage<KuGouMusicApi.Playlist> page) {
+        List<PlayList> items = adaptPlaylists(page == null ? Collections.<KuGouMusicApi.Playlist>emptyList() : page.items);
+        return new SearchPage(items, page == null ? 0 : page.total);
     }
 
     private static List<PlayList> adaptPlaylists(List<KuGouMusicApi.Playlist> playlists) {
@@ -1504,9 +1766,12 @@ public final class KuGouMusicService {
     private static PlayList createPlaylist(String platformId, KuGouMusicApi.Playlist source) {
         PlayList playlist = new PlayList(stableId(platformId), nonNull(source.name),
                 KuGouMusicApi.cover(source.coverTemplate, 300), Math.max(0, source.trackCount),
-                0L, null, nonNull(source.description), 0L);
+                Math.max(0L, source.playCount), null,
+                nonNull(source.creator).isEmpty() ? nonNull(source.description) : nonNull(source.creator), 0L);
         playlist.setPlatform(MusicPlatform.KUGOU);
         playlist.setPlatformPlaylistId(platformId);
+        playlist.setSearchSongCount(Math.max(0, source.songCount));
+        playlist.setSearchAlbumCount(Math.max(0, source.albumCount));
         return playlist;
     }
 

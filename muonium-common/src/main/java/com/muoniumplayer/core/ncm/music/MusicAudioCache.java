@@ -38,8 +38,15 @@ public final class MusicAudioCache {
     /** 播放流程与容量淘汰共用的缓存目录。 */
     private static final File DIRECTORY = ConfigPaths.MUSIC_CACHE;
 
-    /** 最近使用过的组数量，这些组永不淘汰。够覆盖「当前播放 + automix 预备 + 前后翻几首」。 */
-    static final int PROTECTED_RECENT_GROUPS = 6;
+    /**
+     * 最近使用过的组数量，这些组永不淘汰。
+     *
+     * <p>要同时盖住：正在播放的这首、淡出中的上一首、已预备好的下一首、预备期换源后
+     * 被换下的那一格、音频预取正在下的那一首，再加用户前后翻几首。HiRes 一首解码后
+     * 100–160 MB，缓存上限设 4 GB 时只剩二三十首的余量——保护得太少，一次预备下载就能把
+     * 还没轮到的那首挤出去，轮到它时只能重下重转（实机日志里两秒内连着两次淘汰）。</p>
+     */
+    static final int PROTECTED_RECENT_GROUPS = 12;
 
     /** 未完成的下载/转码残片超过这个时长就是被中断留下的垃圾。 */
     static final long PARTIAL_MAX_AGE_MILLIS = 6L * 60L * 60L * 1000L;

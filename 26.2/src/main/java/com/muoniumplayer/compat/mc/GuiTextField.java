@@ -14,7 +14,7 @@ import org.lwjgl.glfw.GLFW;
  *
  * <p>编辑逻辑不自己写：继承 26.2 的 {@link EditBox}，复用原版的光标移动、
  * 选区、Ctrl+A/C/V/X、maxLength 截断等行为，只在外面套一层 1.8.9 的方法名与字段名，
- * 这样 {@code GuiHudEditor} / {@code GuiHudEditorPro} 的调用点一行都不用改。
+ * 这样按 1.8.9 写法调用它的代码不必改。
  *
  * <p>{@code width} / {@code height} 在原版的 AbstractWidget 里是 protected，
  * 而 1.8.9 的调用点是直接赋值（{@code hexColorInput.width = ...}）。这里用同名 public
@@ -64,7 +64,7 @@ public class GuiTextField extends EditBox {
 
     // 1.21.11 的 Yarn 名恰好也叫 getText/setText，所以那一版可以直接继承；
     // 26.2 的官方名是 getValue/setValue，这里补两个转发方法，
-    // 让 GuiHudEditor / GuiHudEditorPro 的十余处调用点保持不变。
+    // 让 1.8.9 名字的调用点保持不变。
     /** 1.8.9 名字：取当前文本。 */
     public String getText() {
         return getValue();

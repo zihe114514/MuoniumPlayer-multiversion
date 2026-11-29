@@ -327,47 +327,97 @@ public class LxSourceProtocolStaticTest {
     }
 
     @Test
-    @DisplayName("内置源随 jar 携带：资源在、装配走 load()、空场才铺且不抢用户启用权")
-    public void builtinSourceIsShippedAndProvisionedOnlyIntoAnEmptyArchive() throws IOException {
-        String builtin = readResource(Path.of("muonium", "lx", "builtin_source.js").toString());
-        assertTrue(builtin.startsWith("/**"), "内置脚本缺头注释 —— LxScriptInfo.parse 会当场拒收");
-        assertTrue(builtin.contains("@name"), "内置脚本缺 @name，列表里显示不出名字");
+    @DisplayName("内置源只随包分发链接：启动后台下载、写入缓存、删过不复活且不打包脚本正文")
+    public void bundledSourcesAreRemoteLinksAndProvisionAtStartup() throws IOException {
+        String catalog = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
+                "lxsource", "LxBundledSources.java").toString());
+        assertTrue(catalog.contains(LxBundledSources.GRASS_URL), "野草下载链接被改动");
+        assertTrue(catalog.contains(LxBundledSources.FLOWER_URL), "野花下载链接被改动");
+        assertEquals(2, catalog.split("new Source\\(", -1).length - 1,
+                "内置链接目录应恰好包含野草与野花两项");
 
-        String java = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
+        Path shippedScript = ProjectPaths.sharedResources()
+                .resolve(Path.of("muonium", "lx", "builtin_source.js"));
+        assertFalse(Files.exists(shippedScript), "发布包不应再携带内置脚本正文");
+
+        String service = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
+                "lxsource", "LxSourceService.java").toString());
+        int initAt = service.indexOf("public static void init() {");
+        assertTrue(initAt > 0, "找不到 LxSourceService.init()");
+        assertTrue(service.indexOf("startBundledRefresh();", initAt) > initAt,
+                "内置链接没有接到启动流程");
+        assertTrue(service.contains("downloadBundled(source)"), "启动刷新没有下载内置链接");
+        assertTrue(service.contains("upsertBundledSource"), "下载结果没有写入 LX 存档");
+
+        String store = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
                 "lxsource", "LxSourceStore.java").toString());
-        assertTrue(java.contains("\"/muonium/lx/builtin_source.js\""), "内置资源路径被改动");
-        assertTrue(java.contains("provisionBuiltin(true)") && java.contains("provisionBuiltin(false)"),
-                "首启与老存档必须分开对待：删过内置源的老存档不该被复活");
-        // 装配必须挂在 load() 里（init() 读 getActiveId 即触发），不能等 UI 才装
-        int loadAt = java.indexOf("private static void load()");
-        assertTrue(loadAt > 0, "找不到 load()");
-        assertTrue(java.indexOf("provisionBuiltin(", loadAt) > loadAt,
-                "装配没有接进 load() —— init() 走 getActiveId 时不会自动装上");
-        // 用户已导入脚本时整条跳过
-        assertTrue(java.contains("if (hasUserScript) return;"), "有用户脚本时还在动存档");
+        assertTrue(store.contains("dismissedBundledSources"), "删过内置源的玩家选择没有落盘");
+        assertTrue(store.contains("activateOnFirstUse && activeId.isEmpty() && ENTRIES.isEmpty()"),
+                "只有真正的首次安装才能自动启用内置源");
+        assertFalse(store.contains("BUILTIN_RESOURCE"), "不应再读取已删除的随包脚本");
     }
 
     // ════════════════════════════ 接线：入口必须真的接上 ════════════════════════════
 
     @Test
-    @DisplayName("取流排在整条内置链路之前，且任何失败都返回 null 让调用方继续")
-    public void playUrlPutsCustomSourceFirstAndFallsThrough() throws IOException {
+    @DisplayName("取流：本平台线路的完整版优先，给不出完整版才轮到自定义源；任何失败都继续往下走")
+    public void playUrlPrefersTheOwnChainAndFallsBackToTheCustomSource() throws IOException {
         String java = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
                 "music", "dto", "Music.java").toString());
-        int body = java.indexOf("public Tuple<String, String> getPlayUrl()");
-        assertTrue(body > 0, "找不到 getPlayUrl()");
-        int custom = java.indexOf("Tuple<String, String> custom = resolveLxSource();", body);
-        assertTrue(custom > body, "getPlayUrl 里没有调用 resolveLxSource");
+        // 只看路由层方法体：resolveOwnPlayUrl 里也有一处「酷我/咪咕直接交给脚本」，不在断言范围内。
+        int route = java.indexOf("private Tuple<String, String> resolvePlayUrl() {");
+        int own = java.indexOf("private Tuple<String, String> resolveOwnPlayUrl() {");
+        assertTrue(route > 0 && own > route, "找不到 resolvePlayUrl / resolveOwnPlayUrl");
+        // 按花括号配对截取真正的方法体：resolveLxSource 等方法就定义在这两个方法之间，
+        // 用「到下一个方法之前」近似会把它们的定义也算进来。
+        String routeBody = methodBody(java, route);
+        String ownBody = methodBody(java, own);
+        assertTrue(!routeBody.isEmpty() && !ownBody.isEmpty(), "截取不到方法体");
+
         // 一起听房间下发的链接必须仍然优先：房间共用一条链接，本机重新解析会让进度条失去意义。
-        int party = java.indexOf("Tuple<String, String> shared = partyPlayUrl();", body);
-        assertTrue(party > body && party < custom, "房间下发链接必须排在自定义源之前");
-        assertTrue(java.indexOf("if (custom != null) return custom;", custom) > 0,
+        int party = routeBody.indexOf("Tuple<String, String> shared = partyPlayUrl();");
+        assertTrue(party > 0, "房间下发链接必须排在一切本机解析之前");
+
+        // 有会员的账号在官方线路上本来就能播：自定义源抢在前面会把官方流换成第三方流、
+        // 还盖一枚「解灰」徽标。所以本平台线路在前，且只有「没给出来 / 只给了试听」才问脚本。
+        int ownCall = routeBody.indexOf("Tuple<String, String> own = resolveOwnPlayUrl();");
+        int custom = routeBody.indexOf("Tuple<String, String> custom = resolveLxSource();");
+        int lxOnly = routeBody.indexOf("if (isLxOnlyChannel()) return resolveLxSource();");
+        assertTrue(lxOnly > party, "酷我 / 咪咕没有本平台线路，必须直接交给自定义源");
+        assertTrue(ownCall > lxOnly, "路由层没有先走本平台线路");
+        assertTrue(custom > ownCall, "自定义源必须排在本平台线路之后");
+        assertTrue(routeBody.indexOf("if (own != null && !ownTrialOnly) return own;") > ownCall
+                        && routeBody.indexOf("if (own != null && !ownTrialOnly) return own;") < custom,
+                "本平台线路给了完整版就必须直接用，不再问脚本");
+        assertTrue(routeBody.indexOf("if (custom != null) return custom;", custom) > 0,
                 "自定义源失败时必须继续往下走");
-        for (String builtIn : new String[]{"resolveYouTubePlayUrl()", "resolveBilibiliPlayUrl()",
-                "resolveQishuiPlayUrl()", "resolveGdPlayUrl()", "resolveKuGouPlayUrl()"}) {
-            // 只在 getPlayUrl 的方法体里找：这些方法自己在文件后面还有一处定义。
-            assertTrue(java.indexOf(builtIn, body) > custom, builtIn + " 必须排在自定义源之后");
+
+        // 官方只给试听不算成功：两条官方子链都要把试听记到 ownTrialOnly 上，否则无会员点 VIP 歌
+        // 会把 30 秒试听当成「官方能播」，脚本永远轮不到。
+        assertTrue(java.contains("this.ownTrialOnly = music.has(\"freeTrialInfo\")"),
+                "官方 eapi 线路没有读 freeTrialInfo");
+        assertTrue(java.contains("this.ownTrialOnly = isQqTrialResolve();"),
+                "内置音源层线路没有把试听标记带到 ownTrialOnly");
+        int reset = routeBody.indexOf("this.ownTrialOnly = false;");
+        assertTrue(reset > 0 && reset < party, "每次解析开头必须复位 ownTrialOnly");
+
+        // 本平台线路里不再夹带自定义源与灰色歌解灰：这两样由路由层按顺序补位。
+        assertFalse(ownBody.contains("resolveLxSource("), "本平台线路里不该再问自定义源");
+        assertFalse(ownBody.contains("resolveNeteaseUnblock("), "灰色歌解灰应由路由层调用，排在脚本之后");
+        assertTrue(routeBody.indexOf("return resolveNeteaseUnblock();", custom) > custom,
+                "灰色歌解灰必须排在自定义源之后（它要按曲名去第三方源重新匹配，最重）");
+    }
+
+    /** 从方法声明那一行起，按花括号配对截到方法体结束（含字符串里的括号也无妨：这里只数花括号）。 */
+    private static String methodBody(String java, int declaration) {
+        int open = java.indexOf('{', declaration);
+        int depth = 0;
+        for (int i = open; i < java.length(); i++) {
+            char c = java.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return java.substring(declaration, i + 1);
         }
+        return "";
     }
 
     @Test

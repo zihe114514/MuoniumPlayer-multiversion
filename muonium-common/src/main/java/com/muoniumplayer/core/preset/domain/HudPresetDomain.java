@@ -34,7 +34,7 @@ public final class HudPresetDomain implements PresetDomain {
             .facet(Facet.WORLD, "worldLyricsDistance", "worldLyricsFacePlayer", "worldLyricsKeepAway", "worldLyricsSpreadDeg", "worldLyricsScale",
                     "worldLyricsModernStyle", "worldLyricsSplitLines", "worldLyricsGlowEnabled", "worldLyricsGlowStrength", "worldLyricsGlowSpread",
                     "worldLyricsGlowColorRgb", "worldLyricsGlowColorMode", "worldLyricsColorRgb", "worldLyricsColorCustom", "worldLyricsWordPop",
-                    "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
+                    "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsSonnet", "worldLyricsSonnetDecorations", "worldLyricsSonnetGlyphEffects", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
                     "worldLyricsKeepDistance", "worldLyricsAboveGround", "worldLyricsTranslation", "worldLyricsTransEffects", "worldLyricsCoverColorMode",
                     "worldLyricsCoverGradient", "worldLyricsCoverPaletteRgb0", "worldLyricsCoverPaletteRgb1", "worldLyricsCoverPaletteRgb2",
                     "worldLyricsCoverPaletteRgb3", "worldLyricsGlowMode")
@@ -54,7 +54,6 @@ public final class HudPresetDomain implements PresetDomain {
             .facet(Facet.MOTION, "playerFadeSpeed", "playerUiSwitchSpeed")
             .facet(Facet.LAYOUT, "infoX", "infoY", "infoScale", "lyricX", "lyricY", "lyricScale", "lyricWidth", "lyricHeight", "dynamicIslandY", "lyricSearchUiScale")
             .facet(Facet.PERFORMANCE, "glassBackdropScale", "glassRealtimeCapture", "worldLyricsQualityTier", "worldLyricsGlowTier", "worldLyricsHudDraw", "fullscreenLyricFluidStatic")
-            .exclude("HUD 设置界面自己的状态，不是分享外观", "hudEditorUi", "hudEditorPanelX", "hudEditorPanelY", "hudEditorLastCategory", "hudEditorPanelScaleW", "hudEditorPanelScaleH")
             .exclude("辅助通知是本机偏好，不随分享外观预设覆盖", "islandAuxiliaryNotices")
             .exclude("材质迁移标记由原配置维护", "glassMaterialVersion")
             .exclude("设备级实验 opt-in 不能被外来预设打开", "glassMobileExperimental")
@@ -130,7 +129,10 @@ public final class HudPresetDomain implements PresetDomain {
             /* 165 */ "fullscreenLyricFluidStatic", "worldLyricsGlowMode",
             /* 167 */ "islandMiniCardScale", "islandMusicShowsLyric", "islandHoverExpand",
             /* 170 */ "islandExpandTrigger",
-            /* 171 */ "islandMusicCapsuleMaxWidth"));
+            /* 171 */ "islandMusicCapsuleMaxWidth",
+            /* 172 */ "worldLyricsSonnet",
+            /* 173 */ "worldLyricsSonnetDecorations",
+            /* 174 */ "worldLyricsSonnetGlyphEffects"));
     public String id() { return ID; }
     public String displayName() { return "HUD 与歌词"; }
     public int fragmentVersion() { return 1; }

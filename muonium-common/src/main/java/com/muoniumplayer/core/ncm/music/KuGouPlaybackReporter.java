@@ -90,9 +90,12 @@ public final class KuGouPlaybackReporter {
     private static void sampleLocked(ActiveSession session, long now) {
         long elapsed = Math.max(0L, now - session.lastObservedNanos);
         session.lastObservedNanos = now;
-        if (!session.player.isPausing()) {
-            session.playedNanos += Math.min(elapsed, MAXIMUM_OBSERVED_STEP_NANOS);
-        }
+        if (session.player.isPausing()) return;
+        long step = Math.min(elapsed, MAXIMUM_OBSERVED_STEP_NANOS);
+        session.playedNanos += step;
+        // 同一段实听时长喂给等级账本：它自己攒够一窗才在后台入账，这里不会被网络阻塞。
+        // 与下面的 CSCC end 事件互不替代——那条记「这首听了多久」，这条记「账号累计听了多久」。
+        com.muoniumplayer.core.ncm.kugou.KuGouListenLedger.accrue(step / 1_000_000L);
     }
 
     private static boolean isEligible(ActiveSession session) {
@@ -104,6 +107,15 @@ public final class KuGouPlaybackReporter {
         synchronized (LOCK) {
             activeSession = null;
         }
+    }
+
+    /**
+     * 等级账本里已入账的累计听歌秒数；还没对齐过服务端时返回 {@code -1}。
+     *
+     * <p>给账号面板显示「累计听歌」用。只读内存，不发请求。</p>
+     */
+    public static long listenLedgerSeconds() {
+        return com.muoniumplayer.core.ncm.kugou.KuGouListenLedger.ledgerSeconds();
     }
 
     private static final class ActiveSession {

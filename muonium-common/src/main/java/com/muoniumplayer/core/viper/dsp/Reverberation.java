@@ -57,4 +57,8 @@ public final class Reverberation {
     public void setWidth(float value) {
         model_.setWidth(value);
     }
+
+    public void setSampleRate(int samplingRate) {
+        model_.setSampleRate(samplingRate);
+    }
 }

@@ -88,7 +88,7 @@ class HudIslandStylePresetTest {
         } finally { HudConfig.applyJson(before); }
     }
 
-    @Test void 辅助通知设置默认关闭且OneConfig默认不跟随当前值() throws Exception {
+    @Test void 辅助通知设置默认关闭且默认值不跟随当前值() {
         HudSettingsModel.Entry notices = entry("辅助通知");
         assertEquals(HudSettingsModel.Kind.TOGGLE, notices.kind);
         assertFalse(notices.getToggleDefaultState());
@@ -97,12 +97,6 @@ class HudIslandStylePresetTest {
             HudConfig.islandAuxiliaryNotices = true;
             assertTrue(notices.isOn());
             assertFalse(notices.getToggleDefaultState(), "OneConfig 的 default metadata 必须使用配置默认值，而不是 live value");
-            String bridge = new String(java.nio.file.Files.readAllBytes(
-                    com.muoniumplayer.testsupport.ProjectPaths.sourceFile(java.nio.file.Paths.get(
-                            "com", "muoniumplayer", "core", "screens", "hud", "OneConfigHudBridge.java"))),
-                    java.nio.charset.StandardCharsets.UTF_8);
-            assertTrue(bridge.contains("addMetadataReflective(property, \"default\", entry.getToggleDefaultState());"));
-            assertFalse(bridge.contains("addMetadataReflective(property, \"default\", entry.isOn());"));
         } finally { HudConfig.islandAuxiliaryNotices = before; }
     }
 
@@ -117,7 +111,7 @@ class HudIslandStylePresetTest {
             assertEquals(HudSettingsModel.Kind.CHOICE, trigger.kind);
             assertEquals(HudSetting.ISLAND_MINI_CARD_SCALE, scale.setting);
             HudConfig.dynamicIslandEnabled = true;
-            for (int id : new int[]{0, 2, 6, 7, 8}) {
+            for (int id : new int[] {0, 2, 6, 7, 8}) {
                 HudConfig.dynamicIslandStyle = id;
                 HudConfig.islandHoverExpand = true;
                 assertTrue(interaction.isVisible(), "样式 " + id);
@@ -125,15 +119,20 @@ class HudIslandStylePresetTest {
                 assertTrue(lyrics.isVisible(), "样式 " + id);
                 assertTrue(scale.isVisible(), "样式 " + id);
                 HudConfig.islandHoverExpand = false;
-                assertFalse(trigger.isVisible());
+                // 「可交互展开」关掉后，「展开方式」置灰保留（2026-11-28 起不再收起）：
+                // 四项对五款样式都适用这件事没变，所以这里只把「隐藏」换成「可见 + 锁定」。
+                assertTrue(trigger.isVisible(), "展开方式置灰保留，样式 " + id);
+                assertTrue(trigger.isLocked(), "可交互展开关着时展开方式应锁定，样式 " + id);
                 assertFalse(interaction.isOn());
                 assertTrue(scale.isVisible());
                 assertTrue(lyrics.isVisible());
             }
             HudConfig.islandHoverExpand = true;
             HudConfig.dynamicIslandEnabled = false;
-            for (HudSettingsModel.Entry control : new HudSettingsModel.Entry[]{interaction, trigger, lyrics, scale}) {
-                assertFalse(control.isVisible());
+            for (HudSettingsModel.Entry control : new HudSettingsModel.Entry[] {interaction, trigger, lyrics, scale}) {
+                // 总开关关着：四项都置灰保留，而不是收起。
+                assertTrue(control.isVisible(), control.getLabel() + " 应置灰保留");
+                assertTrue(control.isLocked(), control.getLabel() + " 总开关关着时应锁定");
             }
         } finally { HudConfig.applyJson(before); }
     }
@@ -344,8 +343,14 @@ class HudIslandStylePresetTest {
                             HudConfig.islandExpandTrigger = trigger;
                             assertEquals(enabled && id == 8, control.isVisible(),
                                     "样式 " + id + "，总开关 " + enabled + "，互动 " + interaction + "，触发方式 " + trigger);
-                            assertEquals(enabled, baseWidth.isVisible(), "基础宽度仍是五款样式的独立设置");
-                            assertEquals(enabled, cardScale.isVisible(), "展开音乐卡缩放仍适用于五款样式");
+                            // 基础宽度与音乐卡缩放不跟样式走：对五款样式都适用，总开关关着时只是置灰保留（不再收起）。
+                            // 「基础宽度」是唯一例外：紧凑状态 (id=2) 的宽度是写死的，那一款下它额外锁定
+                            // （渲染器里 COMPACT 的宽度是常量 46）。除此之外不跟样式、也不跟展开方式。
+                            assertTrue(baseWidth.isVisible(), "基础宽度仍是五款样式的独立设置");
+                            assertEquals(!enabled || id == 2, baseWidth.isLocked(),
+                                    "基础宽度：总开关关着或紧凑样式时锁定，样式 " + id + "，总开关 " + enabled);
+                            assertTrue(cardScale.isVisible(), "展开音乐卡缩放仍适用于五款样式");
+                            assertEquals(!enabled, cardScale.isLocked(), "音乐卡缩放只跟总开关，不跟样式或展开方式");
                         }
                     }
                 }

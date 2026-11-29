@@ -21,12 +21,14 @@ class SidebarSourceSwitchStaticTest {
             "com", "muoniumplayer", "core", "rendering", "MusicCapsuleCard.java"));
     private static final Path ONBOARDING = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "onboarding", "OnboardingUi.java"));
+    private static final Path DEFERRED = ProjectPaths.sourceFile(Paths.get(
+            "com", "muoniumplayer", "core", "screens", "ncm", "panels", "DeferredPanel.java"));
 
     @Test
     void rebuildingSidebarReusesSearchWidgetAndKeepsSourceContext() throws Exception {
         String nav = read(NAV);
         assertTrue(nav.contains("this.searchField = previous == null ? new TextFieldWidget"
-                + "(FontManager.pf14bold) : previous.searchField"));
+                + "(FontManager.pf16) : previous.searchField"));
         assertTrue(nav.contains("this.playlistSearchMode = previous != null && previous.playlistSearchMode"));
         assertTrue(nav.contains("this.sourceChanged = previous != null"));
         assertTrue(nav.contains("this.indicatorTop = previous.indicatorTop"));
@@ -40,15 +42,23 @@ class SidebarSourceSwitchStaticTest {
         String nav = read(NAV);
         String source = read(SOURCE);
         String screen = read(SCREEN);
-        // 换源后回到主页，并且必须走「音源切换专场」：普通换页会做两页交叉淡入，
-        // 于是另一个平台的内容会在新页淡入时还留在屏幕上 —— 那正是「上一层的残留」。
-        assertTrue(source.contains("switchSourcePanel(new HomePanel())"),
-                "换源没有回到主页，或没走音源切换专场（旧源内容会残留）");
-        assertTrue(source.contains("NCMScreen.getInstance().switchSourcePanel"),
-                "换源没有经过 NCMScreen 的专场入口");
+        // 换源保留当前搜索上下文（在搜索页则原位切换平台重搜），仅非搜索页才回到主页。
+        assertTrue(source.contains("NCMScreen.getInstance().handleSourceChanged()"),
+                "音源切换应交由 NCMScreen.handleSourceChanged 统一决定保留搜索还是回主页");
+        assertTrue(screen.contains("public void handleSourceChanged()")
+                        && screen.contains("reloadForCurrentSource()")
+                        && screen.contains("reloadSearchForCurrentSource()")
+                        && screen.contains("reloadPlaylistSearchForCurrentSource()")
+                        && screen.contains("switchSourcePanel(new HomePanel())"),
+                "NCMScreen.handleSourceChanged 未覆盖各类搜索页原位重搜与非搜索页回主页");
         assertTrue(screen.contains("this.navigationRequests.invalidate()"));
         assertTrue(nav.contains("screen.isContentRequestCurrent(ticket)"));
-        assertTrue(screen.contains("if (!this.navigationRequests.isCurrent(ticket)) return"));
+        // 换页加载不再由 NCMScreen 自己收结果（那是盖着旧页转圈的旧 navigateAsync），而是交给
+        // DeferredPanel.deliver：它同样先判「这是不是最新那一次」再动界面。2026-11-27 改成
+        // 「先切页后加载」后，过期判定搬到了那里。
+        String deferred = read(DEFERRED);
+        assertTrue(deferred.contains("if (ticket != this.attempt || this.released) return;"),
+                "换页加载的过期结果没有先作废就去动界面");
         assertTrue(nav.contains("NeteaseMusicService.getCurrentPlatform() != searchPlatform"));
         assertTrue(screen.contains("new NavigateBar(this.playlistsPanel)"));
     }
@@ -57,14 +67,18 @@ class SidebarSourceSwitchStaticTest {
     void sourceChangeAnimatesRowsAndSectionsWithoutMovingClickGeometry() throws Exception {
         String nav = read(NAV);
         assertTrue(nav.contains("SidebarLayoutMotion"));
-        assertTrue(nav.contains("this.armRelocation(key, item, false)"));
+        assertTrue(nav.contains("this.armRelocation(key, item, true)"));
+        assertTrue(nav.contains("SidebarLayoutMotion.REFLOW_MAX_TRAVEL"));
+        assertTrue(nav.contains("SidebarLayoutMotion.entranceStyleFor"));
         assertTrue(nav.contains("this.addSidebarSection(\"section:discovery\""));
         assertTrue(nav.contains("this.retireSections()"));
-        assertTrue(nav.contains("sourceMotion.offset()"));
+        assertTrue(nav.contains("this.retireRows(leaving)"));
+        assertTrue(nav.contains("motion.offsetX()"));
+        assertTrue(nav.contains("motion.scale()"));
         assertTrue(nav.contains("ScissorClipManager.begin(getX(), getY(), getWidth(), getHeight())"));
         assertTrue(nav.contains("this.previousSections.clear()"));
         assertTrue(nav.contains("this.retirementLayer.getChildren().remove(section.widget)"));
-        assertTrue(nav.contains("setTransformations(null)"));
+        assertTrue(nav.contains("widget.setTransformations(null)"));
     }
 
     @Test

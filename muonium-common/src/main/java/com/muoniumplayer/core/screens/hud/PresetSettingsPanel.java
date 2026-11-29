@@ -65,6 +65,16 @@ public final class PresetSettingsPanel extends NcmSheet implements PresetPanelSe
         else {
             if (initialMode == PresetSettingsActions.Mode.UNDO) perform(session::undo);
             showMain(false);
+            // 「恢复默认」直接落到内置「默认」模板的套用页：那里有预览、分面勾选，套用前会自动备份、可撤销。
+            // 不在这里一键套用 —— 一下子改几十项设置的操作，得让玩家先看清会改什么。
+            if (initialMode == PresetSettingsActions.Mode.RESTORE_DEFAULTS) {
+                for (StylePreset preset : builtins) {
+                    if (PresetSettingsActions.DEFAULTS_PRESET_ID.equals(preset.meta().id())) {
+                        showApply(preset);
+                        break;
+                    }
+                }
+            }
         }
     }
 

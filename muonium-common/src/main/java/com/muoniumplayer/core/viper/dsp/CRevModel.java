@@ -3,7 +3,13 @@ package com.muoniumplayer.core.viper.dsp;
 
 public final class CRevModel {
     private static final int VIPER_DEFAULT_SAMPLING_RATE = 44100;
+    private static final int[] BASE_SIZES = {
+            1116, 1139, 1188, 1211, 1277, 1300, 1356, 1379,
+            1422, 1445, 1491, 1514, 1557, 1580, 1617, 1640,
+            556, 579, 441, 464, 341, 364, 225, 248
+    };
 
+    private int samplingRate_ = VIPER_DEFAULT_SAMPLING_RATE;
     private float gain_;
     private float roomSize_;
     private float internalRoomSize_;
@@ -22,32 +28,15 @@ public final class CRevModel {
     private final CAllPassFilter[] allpassR_ = new CAllPassFilter[4];
 
     public CRevModel() {
-        final int[] sizes = {
-                1116, 1139, 1188, 1211, 1277, 1300, 1356, 1379,
-                1422, 1445, 1491, 1514, 1557, 1580, 1617, 1640,
-                556, 579, 441, 464, 341, 364, 225, 248
-        };
-
-        // 上游把 24 段缓冲交给 comb_l_/comb_r_ 时是按 L/R 交错取用的：
-        // comb_l_[i] = buffers_[2i]、comb_r_[i] = buffers_[2i+1]（allpass 同理从 buffers_[16] 起交错）。
         for (int i = 0; i < 8; i++) {
             combL_[i] = new CCombFilter();
-            combL_[i].setBuffer(new float[sizes[2 * i]], sizes[2 * i]);
-        }
-        for (int i = 0; i < 8; i++) {
             combR_[i] = new CCombFilter();
-            combR_[i].setBuffer(new float[sizes[2 * i + 1]], sizes[2 * i + 1]);
         }
         for (int i = 0; i < 4; i++) {
             allpassL_[i] = new CAllPassFilter();
-            allpassL_[i].setBuffer(new float[sizes[16 + 2 * i]], sizes[16 + 2 * i]);
-            allpassL_[i].setFeedback(0.5f);
-        }
-        for (int i = 0; i < 4; i++) {
             allpassR_[i] = new CAllPassFilter();
-            allpassR_[i].setBuffer(new float[sizes[16 + 2 * i + 1]], sizes[16 + 2 * i + 1]);
-            allpassR_[i].setFeedback(0.5f);
         }
+        allocateBuffers(VIPER_DEFAULT_SAMPLING_RATE);
 
         setWet(0.167f);
         setRoomSize(0.5f);
@@ -56,6 +45,37 @@ public final class CRevModel {
         setWidth(1.0f);
 
         reset();
+    }
+
+    public void setSampleRate(int samplingRate) {
+        if (samplingRate <= 0 || samplingRate_ == samplingRate) {
+            return;
+        }
+        samplingRate_ = samplingRate;
+        allocateBuffers(samplingRate);
+        updateCoeffs();
+        reset();
+    }
+
+    private void allocateBuffers(int samplingRate) {
+        double scale = samplingRate == VIPER_DEFAULT_SAMPLING_RATE
+                ? 1.0 : (double) samplingRate / VIPER_DEFAULT_SAMPLING_RATE;
+        // 上游把 24 段缓冲交给 comb_l_/comb_r_ 时是按 L/R 交错取用的：
+        // comb_l_[i] = buffers_[2i]、comb_r_[i] = buffers_[2i+1]（allpass 同理从 buffers_[16] 起交错）。
+        for (int i = 0; i < 8; i++) {
+            int lenL = Math.max(1, (int) Math.round(BASE_SIZES[2 * i] * scale));
+            int lenR = Math.max(1, (int) Math.round(BASE_SIZES[2 * i + 1] * scale));
+            combL_[i].setBuffer(new float[lenL], lenL);
+            combR_[i].setBuffer(new float[lenR], lenR);
+        }
+        for (int i = 0; i < 4; i++) {
+            int lenL = Math.max(1, (int) Math.round(BASE_SIZES[16 + 2 * i] * scale));
+            int lenR = Math.max(1, (int) Math.round(BASE_SIZES[16 + 2 * i + 1] * scale));
+            allpassL_[i].setBuffer(new float[lenL], lenL);
+            allpassL_[i].setFeedback(0.5f);
+            allpassR_[i].setBuffer(new float[lenR], lenR);
+            allpassR_[i].setFeedback(0.5f);
+        }
     }
 
     public void processReplace(float[] bufL, float[] bufR, int size) {

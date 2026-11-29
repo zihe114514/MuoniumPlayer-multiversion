@@ -35,11 +35,15 @@ class PanelTransitionStaticTest {
      * <p>锚点认的是「转场时钟条件」那一行，它现在同时管两种专场：普通换页（有旧页）与
      * 音源切换（只画新页）。旧锚点 {@code if (this.prevAnimatingPanel != null) {} 会先撞上
      * 同一段里更早出现的「有旧页才画旧页」分支，截出来的区间是错的。</p>
+     *
+     * <p>收尾锚点认转场段之后紧跟的下一块渲染。2026-11-27 之前是「导航等待遮罩」；
+     * 加载不再是盖在旧页上的遮罩、那一段连同注释一起拿掉了，于是换成紧接其后的
+     * 「队列抽屉」—— 区间边界和原来一致。</p>
      */
     private static String transitionRegion(String screen) {
         int start = screen.indexOf("if (this.prevAnimatingPanel != null || this.panelSoloFadeActive) {");
         assertTrue(start >= 0, "找不到换页转场的时钟段");
-        int end = screen.indexOf("// 导航等待遮罩", start);
+        int end = screen.indexOf("// 队列抽屉盖在内容页之上", start);
         assertTrue(end > start, "换页转场段后面找不到收尾锚点，八成是渲染被挪走了");
         return screen.substring(start, end);
     }
@@ -261,6 +265,26 @@ class PanelTransitionStaticTest {
         // 悬停时封面会向四周胀出一点，那点溢出是设计如此，不该把接力判死。
         assertTrue(hero.contains("VISIBILITY_TOLERANCE"),
                 "可见性判据没有容差了：悬停胀出的半个像素会把接力判死");
+    }
+
+    @Test
+    @DisplayName("SPlayer 路由转场走 out-in 无横移纯淡切换，封面接力直传 hero 进度")
+    void splayerLayoutUsesOutInFadeWithoutHorizontalSlide() throws IOException {
+        String screen = read(NCM.resolve("NCMScreen.java"));
+        int branchStart = screen.indexOf("if (this.isSPlayerLayout()) {");
+        int classicStart = screen.indexOf("} else {", branchStart);
+        assertTrue(branchStart >= 0 && classicStart > branchStart, "NCMScreen 缺少 isSPlayerLayout() 路由分支");
+        String splayerBranch = screen.substring(branchStart, classicStart);
+        assertTrue(splayerBranch.contains("this.splayerRouteTransition.step("),
+                "SPlayer 路由未使用 SPlayerRouteTransition 状态机");
+        assertTrue(splayerBranch.contains("this.splayerRouteTransition.isLeaving()"),
+                "SPlayer 路由未严格按 out-in 顺序渲染离场/进场阶段");
+        assertTrue(splayerBranch.contains("0.0);"),
+                "SPlayer 路由内容渲染应传 0.0 横向位移");
+        assertFalse(splayerBranch.contains("slideDistance"),
+                "SPlayer 路由不应出现 Classic 的横向 slideDistance 推拉");
+        assertTrue(splayerBranch.contains("PlaylistCoverHero.render(heroProgress)"),
+                "SPlayer 封面接力应接收 coverEased 进度");
     }
 
     /** 从调用点取到语句结尾，用来看实参 —— 只看「有没有出现」会被后面的注释糊过去。 */

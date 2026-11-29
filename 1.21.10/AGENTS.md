@@ -32,7 +32,7 @@
 - 世界/实体渲染、RenderType、GPU 与输入分别核对本树源码/字节码；不要从 1.21.1 复制整套 compat，也不要从 1.21.11/26.x 推导注入描述符。
 - `RenderTypeCreateAccessor` 有本版四参 `create` 形态；不能替换为 26.x 的 `RenderSetup` 形态 accessor。改时同时核查 mixin 配置和真正调用处。
 - Java 目标仍为 21；Kotlin 本树语言/API 2.2，共享 Kotlin 仍按 1.8。
-- 可选 ModernUI 留 `external/modernui/`；H 默认设置中心在 MuoniumConfig 外仓，不能把旧适配与 Compose 界面混淆。
+- ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、mVUS 构件与仓库、`fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 - 此树必须参与共享改动的七树验收；不能因为旧规范漏列 1.21.10 而跳过。
 
 ## 验证

@@ -83,6 +83,26 @@ public final class WsolaTimeStretch {
     private int reanchorCount;
 
     /**
+     * 当前块在源里的<b>实际</b>起始帧：{@link #cursorFrames} 取整后再加上搜出来的接缝偏移。
+     * 供 {@link #sourceFrameAt(int)} 换算用；每产出一块更新一次。
+     */
+    private int blockSourceFrame;
+
+    /**
+     * {@link #blockBase} 与 {@link #blockSourceFrame} 连同「已锚定」打包成的一个值，
+     * <b>界面线程唯一读的东西</b>；布局见 {@link #publishBlock}，{@code 0} 表示还没锚定。
+     *
+     * <p>那两个字段是音频线程在 {@link #read} / {@link #anchor} 里写的，而进度条、歌词每帧都要在
+     * 界面线程上问「现在唱到源里的哪一帧」。分开读有两个毛病：两者之间没有一起成立的保证，
+     * 会读到「新块的起点 + 上一块的源位置」，算出来的位置整块跳；非 {@code volatile} 的
+     * {@code long} 写入在 32 位虚拟机上还可能被读成撕开的两半。</p>
+     *
+     * <p>所以只在一个地方、且只在两个值<b>都</b>更新完的那一刻发布：读一次拿到的一定是同一块的一对。</p>
+     */
+    private volatile long blockSnapshot;
+    private static final long ANCHORED_BIT = 1L << 63;
+
+    /**
      * @param source     输入源，必须支持任意下标随机读
      * @param channels   声道数（1 或 2）
      * @param sampleRate 采样率，用来把毫秒参数换成帧数
@@ -146,9 +166,57 @@ public final class WsolaTimeStretch {
         int safe = Math.max(0, outputIndex);
         this.cursorFrames = (double) (safe / channels);
         this.blockBase = -1L;
+        this.blockSourceFrame = safe / channels;
         this.midReady = false;
         this.anchored = true;
         java.util.Arrays.fill(mid, 0f);
+        publishBlock();
+    }
+
+    /**
+     * 把「已锚定 + 这一块的输出起点 + 源起点」作为一份发出去，供界面线程读。只在状态都定了的地方调：
+     * {@link #anchor}（此时 {@code blockBase} 为 {@code -1}，源位置就是锚点本身）与 {@link #produce} 的末尾。
+     *
+     * <p>{@link #read} 里那句 {@code blockBase += block.length} 之后<b>不要</b>发：那一刻
+     * {@code blockSourceFrame} 还是上一块的，发出去的恰好是错配的那一对。紧接着的 {@code produce()}
+     * 会在末尾把正确的一对发出来。</p>
+     *
+     * <p>布局：位 63 是「已锚定」；中间 31 位是 {@code blockBase + 1}（{@code -1} 即「还没产出块」存成 0）；
+     * 低 32 位是源帧。{@code blockBase} 是输出交织下标、由 {@code int} 累加而来，恒在 {@code int} 内，
+     * 加一之后装得进 31 位。</p>
+     */
+    private void publishBlock() {
+        long anchoredBit = this.anchored ? ANCHORED_BIT : 0L;
+        long base = (this.blockBase + 1) & 0x7FFFFFFFL;
+        long source = this.blockSourceFrame & 0xFFFFFFFFL;
+        this.blockSnapshot = anchoredBit | (base << 32) | source;
+    }
+
+    /**
+     * 输出时间轴上的 {@code outputIndex} 对应源里的帧，带小数。
+     *
+     * <p>伸缩之后读头走的是<b>输出</b>时间轴，它数出来的帧数不再等于歌里唱到哪儿了；
+     * 进度条、歌词、房间同步要的是<b>源</b>位置，得从这里换算。</p>
+     *
+     * <p>块内源帧随输出帧一比一前进（{@code tempo} 只决定块与块之间跳多远），所以这里只是
+     * 「本块实际源起点 + 块内偏移」。每块开头交叉淡化的 {@code ovl} 帧里，输出是上一块的尾巴
+     * 与本块窗口的混合，没有单一的源位置：那里本方法报的是本块窗口一侧，与尾巴一侧相差
+     * {@code |tempo - 1| × (seq - ovl)} 帧（实测 2.0× 时最大约 84 ms）。其余帧逐采样原样拷贝，
+     * 换算是精确的。</p>
+     *
+     * <p>只读 {@link #blockSnapshot} 这一个 {@code volatile}，不碰音频线程的任何状态，可以从任意线程调。
+     * 三个量一定来自同一次发布，所以不会出现「新块的起点配上上一块的源位置」。</p>
+     *
+     * @return 源帧；还没锚定时返回 {@code 0}
+     */
+    public double sourceFrameAt(int outputIndex) {
+        if (outputIndex < 0) return 0.0;
+        long snapshot = this.blockSnapshot;
+        if ((snapshot & ANCHORED_BIT) == 0L) return 0.0;
+        long base = ((snapshot >>> 32) & 0x7FFFFFFFL) - 1L;
+        int sourceFrame = (int) snapshot;
+        if (base < 0L || outputIndex < base) return (double) sourceFrame;
+        return (double) sourceFrame + (outputIndex - base) / channels;
     }
 
     /**
@@ -232,7 +300,11 @@ public final class WsolaTimeStretch {
         }
         System.arraycopy(window, tailFrame * channels, mid, 0, ovl * channels);
 
+        // 记下这一块实际读的是源里的哪一段：供 sourceFrameAt() 换算，必须在 offset 定下来之后。
+        this.blockSourceFrame = startFrame + offset;
         cursorFrames += nominalSkip;
+        // blockBase 与 blockSourceFrame 此刻都已就位，这一对可以发出去了。
+        publishBlock();
     }
 
     /** 把源里 {@code [startFrame, startFrame + count)} 帧读进 {@link #window}。 */

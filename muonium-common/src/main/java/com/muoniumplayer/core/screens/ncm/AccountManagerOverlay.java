@@ -643,6 +643,9 @@ public class AccountManagerOverlay extends NcmSheet {
         }
         content += STATUS_BLOCK;
         if (segmentVisible) content += SECTION_GAP + SEGMENT_ROW;
+        // 酷狗已登录时多一块「账号权益」。它的高度必须在这里一并累加——分区是挂进滚动区的，
+        // 漏算的话小窗口下最后几行会被页脚盖住（与上面选择器那条同一个坑）。
+        if (benefitVisible()) content += SECTION_GAP + benefitBlockHeight();
 
         // 弹窗宽度四层统一成 468：翻页只剩高度在动，宽度横跳会把「同一层级」读成「换了个界面」。
         // sheet 的高度是个 supplier，每帧可能被问一次；content 是累加出来的局部变量，
@@ -679,6 +682,11 @@ public class AccountManagerOverlay extends NcmSheet {
         if (kugouVariantPicker) {
             strip(feed, SECTION_GAP);
             profileSegment(strip(feed, SEGMENT_ROW));
+        }
+        // 酷狗已登录才有权益分区；高度与上面 content 里累加的是同一个函数。
+        if (benefitVisible()) {
+            strip(feed, SECTION_GAP);
+            benefitBlock(strip(feed, benefitBlockHeight()), platform);
         }
 
         // 主按钮与最重要的那颗次级并排成一行（paired），剩下的次级再两两成行：
@@ -936,6 +944,167 @@ public class AccountManagerOverlay extends NcmSheet {
             meta.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             meta.setPosition(IDENTITY_TEXT_LEFT, inkTop(meta, card.getHeight() * .5 + 11));
         });
+    }
+
+    // ───────────────────────── 酷狗账号权益 ─────────────────────────
+
+    /** 权益卡的内边距、行高与分隔线两侧的留白。行高与页脚按钮同高，整页纵向节奏一致。 */
+    private static final double BENEFIT_PAD = 14.0;
+    private static final double BENEFIT_LINE = 22.0;
+    private static final double BENEFIT_RULE_GAP = 10.0;
+    /** 产品线最多四条（超级 / 豪华 / 概念 / 畅听），固定开四个槽，高度不随条数变。 */
+    private static final int BENEFIT_PRODUCT_SLOTS = 4;
+
+    /** 这一块只在「当前音源是酷狗 + 已登录」时出现。 */
+    private static boolean benefitVisible() {
+        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU
+                && KuGouMusicService.isLoggedIn();
+    }
+
+    /**
+     * 免费听那一行画不画。
+     *
+     * <p>只有概念版身份才有这条权益，所以只有它显示。这是<b>唯一</b>的判据：{@link #benefitBlockHeight()}
+     * 算高度与 {@link #benefitBlock} 隐藏那一行都调它——两边各写一遍的话，迟早会出现
+     * 「高度算了、行没画」或反过来的错位。</p>
+     */
+    private static boolean benefitShowsFreeListen() {
+        return KuGouMusicService.isConceptProfile();
+    }
+
+    /**
+     * 权益分区的总高度（含分区标题）。
+     *
+     * <p>构建期算页高时调一次、每帧排版时再调，两边永远同源——算不准的话内容区要么被页脚
+     * 盖住、要么白留一大块。产品线槽位是固定的，所以这个值在一次建页里是常量。</p>
+     */
+    private static double benefitBlockHeight() {
+        if (!benefitVisible()) return 0.0;
+        double card = BENEFIT_PAD + BENEFIT_PRODUCT_SLOTS * BENEFIT_LINE
+                + BENEFIT_RULE_GAP + BENEFIT_LINE + BENEFIT_PAD;
+        if (benefitShowsFreeListen()) card += BENEFIT_RULE_GAP + BENEFIT_LINE;
+        return SECTION_LABEL_BLOCK + card;
+    }
+
+    /** 统计行（累计听歌 / 等级）的顶端。 */
+    private static double benefitStatsTop() {
+        return BENEFIT_PAD + BENEFIT_PRODUCT_SLOTS * BENEFIT_LINE + BENEFIT_RULE_GAP;
+    }
+
+    /** 免费听那一行的顶端。 */
+    private static double benefitFreeListenTop() {
+        return benefitStatsTop() + BENEFIT_LINE + BENEFIT_RULE_GAP;
+    }
+
+    /**
+     * 酷狗账号权益分区：生效中的会员产品线、累计听歌与等级、免费听资格。
+     *
+     * <p>数据全部来自 {@link KuGouMusicService} 的内存快照（登录后在后台回填），这里<b>不发任何请求</b>：
+     * 账号面板跑在渲染线程。快照没就绪时如实写「确认中」，不拿空白冒充「没有权益」——
+     * 「没问到」和「不是会员」必须分得开。</p>
+     *
+     * <p>文案走 supplier、位置走固定行号，所以渲染回调里没有文本测量，也没有条件重排。</p>
+     */
+    private void benefitBlock(final Panel row, final MusicPlatform platform) {
+        sectionLabel(row, "账号权益", () -> 4.0, platform::getBrandColor);
+        final double cardHeight = benefitBlockHeight() - SECTION_LABEL_BLOCK;
+        final Card card = plain(card(row, 1, () -> SECTION_LABEL_BLOCK, () -> cardHeight,
+                () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                        platform.getBrandColor(), .08)));
+        card.setRadius(8.0);
+
+        // ── 产品线：四个槽，各一枚圆点 + 名称（左）与到期（右对齐） ──
+        for (int index = 0; index < BENEFIT_PRODUCT_SLOTS; index++) {
+            final int line = index;
+            final double centerY = BENEFIT_PAD + line * BENEFIT_LINE + BENEFIT_LINE * .5;
+
+            final RoundedRectWidget dot = new RoundedRectWidget();
+            card.addChild(dot);
+            final LabelWidget name = label(card, () -> benefitProductName(line), FontManager.pf12);
+            final LabelWidget expires = label(card, () -> benefitProductExpiry(line), FontManager.pf12);
+
+            // 槽位用没用上由文案决定：名称为空即隐藏，不再另存一份可见性状态。
+            dot.setClickable(false).setRadius(3.0).setBeforeRenderCallback(() -> {
+                boolean used = !name.getLabel().isEmpty();
+                dot.setHidden(!used);
+                dot.setBounds(6, 6);
+                dot.setPosition(BENEFIT_PAD, centerY - 3);
+                dot.setColor(platform.getBrandColor());
+            });
+            name.setBeforeRenderCallback(() -> {
+                name.setHidden(name.getLabel().isEmpty());
+                name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+                name.setPosition(BENEFIT_PAD + 18, inkTop(name, centerY));
+            });
+            expires.setBeforeRenderCallback(() -> {
+                expires.setHidden(expires.getLabel().isEmpty());
+                expires.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+                expires.setPosition(card.getWidth() - BENEFIT_PAD - expires.getWidth(), inkTop(expires, centerY));
+            });
+        }
+
+        // ── 分隔线 ──
+        final RoundedRectWidget rule = new RoundedRectWidget();
+        card.addChild(rule);
+        rule.setClickable(false).setRadius(1.0).setBeforeRenderCallback(() -> {
+            rule.setBounds(Math.max(1, card.getWidth() - BENEFIT_PAD * 2), 1);
+            rule.setPosition(BENEFIT_PAD, benefitStatsTop() - BENEFIT_RULE_GAP * .5);
+            rule.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            rule.setAlpha(.16f);
+        });
+
+        // ── 统计行：累计听歌（左）与等级（右对齐） ──
+        final double statsCenter = benefitStatsTop() + BENEFIT_LINE * .5;
+        final LabelWidget listen = label(card, AccountManagerOverlay::benefitListenText, FontManager.pf12);
+        listen.setBeforeRenderCallback(() -> {
+            listen.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            listen.setPosition(BENEFIT_PAD, inkTop(listen, statsCenter));
+        });
+        final LabelWidget grade = label(card, AccountManagerOverlay::benefitGradeText, FontManager.pf12bold);
+        grade.setBeforeRenderCallback(() -> {
+            grade.setHidden(grade.getLabel().isEmpty());
+            grade.setColor(platform.getBrandColor());
+            grade.setPosition(card.getWidth() - BENEFIT_PAD - grade.getWidth(), inkTop(grade, statsCenter));
+        });
+
+        // ── 免费听：概念版独有，不需要会员。不画时整块不占高度（见 benefitShowsFreeListen） ──
+        final LabelWidget freeListen = label(card, () -> "免费听  已生效 · 付费曲可听标准音质", FontManager.pf12);
+        freeListen.setBeforeRenderCallback(() -> {
+            freeListen.setHidden(!benefitShowsFreeListen());
+            freeListen.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+            freeListen.setPosition(BENEFIT_PAD, inkTop(freeListen, benefitFreeListenTop() + BENEFIT_LINE * .5));
+        });
+    }
+
+    /** 第 {@code line} 条产品线的名称；槽位没用上时返回空串（界面据此隐藏整行）。 */
+    private static String benefitProductName(int line) {
+        com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.Membership membership = KuGouMusicService.getMembership();
+        if (membership == null) return line == 0 ? "会员权益确认中…" : "";
+        if (membership.activeProducts.isEmpty()) return line == 0 ? "未开通会员" : "";
+        if (line >= membership.activeProducts.size()) return "";
+        return membership.activeProducts.get(line).label;
+    }
+
+    /** 第 {@code line} 条产品线的到期日（只取日期）；没有可说的就返回空串。 */
+    private static String benefitProductExpiry(int line) {
+        com.muoniumplayer.core.ncm.kugou.KuGouAccountApi.Membership membership = KuGouMusicService.getMembership();
+        if (membership == null || line >= membership.activeProducts.size()) return "";
+        String expires = membership.activeProducts.get(line).expiresAt;
+        int space = expires.indexOf(' ');
+        String date = space > 0 ? expires.substring(0, space) : expires;
+        return date.isEmpty() ? "已开通" : date + " 到期";
+    }
+
+    /** 「累计听歌」：服务端值没拉到时如实写一个破折号，不显示 0。 */
+    private static String benefitListenText() {
+        long seconds = KuGouMusicService.getGradeListenSeconds();
+        return seconds < 0L ? "累计听歌  —" : "累计听歌  " + KuGouMusicService.formatListenDuration(seconds);
+    }
+
+    /** 听歌等级；没拉到时返回空串（等级标签整枚隐藏）。 */
+    private static String benefitGradeText() {
+        int grade = KuGouMusicService.getGradeLevel();
+        return grade < 0 ? "" : "Lv." + grade;
     }
 
     /**
@@ -2748,13 +2917,18 @@ public class AccountManagerOverlay extends NcmSheet {
             // 它对非 NETEASE 平台恒 false，行为碰巧正确，但那是个巧合不是约定。
             return false;
         }
+        if (platform == MusicPlatform.KUGOU) {
+            // 与侧栏账号胶囊的徽标同源（KuGouMusicService.membershipBadgeText）：四条产品线里
+            // 任一生效即亮。不写这条的话酷狗会员也会掉进 isNeteaseVip 的默认档恒 false。
+            return NeteaseMusicService.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;
+        }
         return isNeteaseVip(platform);
     }
 
     /**
      * 是不是「网易云 + 已登录 + 会员」。
      *
-     * <p>三个条件缺一不可：QQ 与酷狗没有对应的会员字段，而 {@code CloudMusic.profile} 在切到别的
+     * <p>三个条件缺一不可：QQ 没有对应的会员字段（酷狗有自己的分支，见 {@link #isAccountVip}），而 {@code CloudMusic.profile} 在切到别的
      * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 卡上也挂一枚网易云会员标。</p>
      */
     private boolean isNeteaseVip(MusicPlatform platform) {

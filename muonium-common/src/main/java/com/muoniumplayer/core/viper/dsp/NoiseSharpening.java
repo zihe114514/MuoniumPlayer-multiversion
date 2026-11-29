@@ -7,6 +7,7 @@ public final class NoiseSharpening {
     private int sampling_rate_;
 
     private float gain_;
+    private float diffScale_ = 1.0f;
     private final float[] in_ = new float[2];
 
     private final IIR_1st[] filters_ = new IIR_1st[2];
@@ -27,8 +28,8 @@ public final class NoiseSharpening {
             final float prev_r = in_[1];
             in_[0] = sample_l;
             in_[1] = sample_r;
-            final float diff_l = (sample_l - prev_l) * gain_;
-            final float diff_r = (sample_r - prev_r) * gain_;
+            final float diff_l = (sample_l - prev_l) * gain_ * diffScale_;
+            final float diff_r = (sample_r - prev_r) * gain_ * diffScale_;
 
             final float sample_l_in = sample_l + diff_l;
             final float sample_r_in = sample_r + diff_r;
@@ -47,9 +48,10 @@ public final class NoiseSharpening {
     }
 
     public void reset() {
+        diffScale_ = sampling_rate_ > 0 ? (float) sampling_rate_ / VIPER_DEFAULT_SAMPLING_RATE : 1.0f;
+        float cutoff = Math.min(21050.0f, (float) (sampling_rate_ / 2.0 - 1000.0));
         for (int i = 0; i < 2; i++) {
-            filters_[i].setLowPassFilterBW(
-                    (float) (sampling_rate_ / 2.0 - 1000.0), sampling_rate_);
+            filters_[i].setLowPassFilterBW(cutoff, sampling_rate_);
             filters_[i].mute();
             in_[i] = 0.0f;
         }

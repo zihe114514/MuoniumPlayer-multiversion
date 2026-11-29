@@ -62,18 +62,23 @@ class ViperIntegrationStaticTest {
     }
 
     @Test
-    @DisplayName("主限幅器常量与上游一致（前瞻 256 / 80ms / 44100 固定系数），且处理器驱动全链引擎")
+    @DisplayName("主限幅器保留 256 前瞻与 80ms 释放，并按实际处理率更新系数")
     void processorConstantsMatchUpstream() throws IOException {
         String limiter = shared("com/muoniumplayer/core/viper/dsp/SoftwareLimiter.java");
         assertTrue(limiter.contains("K_LOOKAHEAD = 256"), "前瞻窗口 256");
         assertTrue(limiter.contains("K_RELEASE_TAU_SEC = 0.080f"), "80ms 释放");
-        assertTrue(limiter.contains("DEFAULT_SAMPLING_RATE = 44100"), "释放系数固定按 44100 计算（上游行为）");
+        assertTrue(limiter.contains("public void setSampleRate(int samplingRate)"),
+                "释放系数必须跟随统一处理率，不能固定停在 44.1k");
+        assertTrue(limiter.contains("releaseCoefficient(samplingRate)"),
+                "释放系数按 tau × fs 重新计算");
 
         String processor = shared("com/muoniumplayer/core/viper/ViperMasterProcessor.java");
         assertTrue(processor.contains("new ViPER()"), "处理器持有全链引擎");
         assertTrue(processor.contains("engine.process(buffer, frames)"), "音频线程驱动引擎 Process 链");
         assertTrue(processor.contains("engine.applySnapshot(next.params)"),
                 "重载时全量快照下发（对应上游 DspGraph::Prepare → ApplySnapshot 的无条件语义）");
+        assertTrue(processor.contains("AudioResampler.resampleInterleaved"),
+                "文件 IR 必须在控制线程按自身采样率准备到统一处理域");
 
         String engine = shared("com/muoniumplayer/core/viper/dsp/ViPER.java");
         assertTrue(engine.contains("public void applySnapshot(ViPERParams params)"), "引擎提供快照全量入口");

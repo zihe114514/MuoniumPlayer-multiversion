@@ -174,6 +174,8 @@ public final class LikeButton {
         try {
             if (onLiked != null) onLiked.run();
             noteLiked(music, liked);
+            // 主页「本周新增收藏」只数用户发起收藏的这一下；失败回滚走 finishLiked，不在这里。
+            if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.noteLiked();
             MultiThreadingUtil.runAsync(() -> {
                 boolean completed = false;
                 try {
@@ -220,6 +222,7 @@ public final class LikeButton {
         try {
             if (rollback && key.equals(music.getStableKey()) && isLiked(music) == liked) {
                 noteLiked(music, !liked);
+                if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.rollbackLiked();
             }
         } finally {
             PENDING.finish(key, request);
@@ -350,8 +353,12 @@ public final class LikeButton {
         }
         if (music.isYouTube()) return YouTubeSessionStore.isLoggedIn();
         if (music.getSource() == MusicPlatform.APPLE) return AppleMusicService.isLoggedIn();
-        return music.isNetease() || music.isKuGou()
-                || (music.isBilibili() && BilibiliMusicService.isLoggedIn());
+        // 网易云与酷狗同样要看登录态：没登录时写入必然失败，与其让红心闪一下再弹回来，不如不画。
+        // 网易云用 likeList 是否就绪判断（登出即置空），与 {@link #isLiked} 读的是同一份数据，
+        // 而且不去触发账号初始化——这个方法每帧、每一行都要问一次。
+        if (music.isNetease()) return CloudMusic.likeList != null;
+        if (music.isKuGou()) return KuGouMusicService.isLoggedIn();
+        return music.isBilibili() && BilibiliMusicService.isLoggedIn();
     }
 
     /** 记录/撤销 B 站红心的本地判断，语义同 {@link #noteKuGouLiked}。 */

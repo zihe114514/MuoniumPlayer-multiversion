@@ -25,8 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 数学错了听友那边就是变调/断续/回放旧货，不是难看是事故。接线（挂点、API 引用边界、
  * 三加载器注册）用源码形状钉，与 GnetumCompat / 公告同一路数。</p>
  *
- * <p>单位约定：{@code captureRange} 的参数与断言里的「帧」都是<b>声道帧</b>（一对 L/R），
- * 环缓冲与 SVC 上行按<b>交错采样</b>计数——一个声道帧 = 两个采样，换算处都写明。</p>
+ * <p>单位约定：{@code captureRange} 的参数与断言里的「帧」都是<b>声道帧</b>（一对 L/R）；
+ * capture 先下混为单声道，环缓冲与 SVC 上行都按单声道采样计数。96 kHz 主图再按精确 2:1
+ * 带限平均降到 SVC 的 48 kHz。</p>
  */
 class VoicechatBroadcastStaticTest {
 
@@ -45,11 +46,11 @@ class VoicechatBroadcastStaticTest {
     // ==================== 环缓冲行为（真对象跑） ====================
 
     /**
-     * 流采样序号 {@code i}（交错计数）的期望值：居中声像（L=R），帧号 = i/2，
-     * 值 = (帧号 % 97 - 48)/100，下混后 ×0.9 预乘再取整。
+     * 流采样序号 {@code i} 的期望值：居中声像（L=R），
+     * 值 = (i % 97 - 48)/100，下混后 ×0.9 预乘再取整。
      */
     private static short expectedSample(int i) {
-        double v = ((i / 2) % 97 - 48) / 100.0;
+        double v = (i % 97 - 48) / 100.0;
         return (short) Math.max(Short.MIN_VALUE,
                 Math.min(Short.MAX_VALUE, (int) Math.round(v * 0.9 * 32767.0)));
     }
@@ -85,9 +86,9 @@ class VoicechatBroadcastStaticTest {
     @Test
     @DisplayName("跨多次 capture 采样流连续：四次 poll 拼回完整序列，读干后饿死")
     void streamIsContinuousAcrossCaptures() {
-        captureRange(0, 700);    // 引擎缓冲不是 960 的倍数，故意错位
-        captureRange(700, 1_300);
-        // 2000 声道帧 = 4000 采样 = 4 帧 960（剩 160 采样不足一帧）。
+        captureRange(0, 1_400);  // 引擎缓冲不是 960 的倍数，故意错位
+        captureRange(1_400, 2_600);
+        // 4000 声道帧 = 4000 单声道采样 = 4 帧 960（剩 160 采样不足一帧）。
         for (int frameIdx = 0; frameIdx < 4; frameIdx++) {
             short[] chunk = VoicechatBroadcast.pollFrame();
             assertEquals(960, chunk.length, "第 " + (frameIdx + 1) + " 帧");
@@ -115,7 +116,7 @@ class VoicechatBroadcastStaticTest {
         for (int start = 0; start < totalFrames; start += 12_000) {
             captureRange(start, Math.min(12_000, totalFrames - start));
         }
-        long totalSamples = totalFrames * 2L;
+        long totalSamples = totalFrames;
         long expectedFirstSample = totalSamples - 48_000L;
         short[] frame = VoicechatBroadcast.pollFrame();
         assertEquals(960, frame.length);

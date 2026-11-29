@@ -9,7 +9,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 public abstract class NCMPanel extends Panel {
 
     /**
-     * 侧栏入口给这张内容页留下的语义键。它比 instanceof 更可靠：排行榜、热搜、每日推荐
+     * 侧栏入口给这张内容页留下的语义键。它比 instanceof 更可靠：排行榜、最近播放、每日推荐
      * 等页面可能复用 HomePanel 或 NeteaseDiscoveryPanel，但仍然要让同一条侧栏高亮保持连贯。
      */
     private String navigationKey;
@@ -95,6 +95,11 @@ public abstract class NCMPanel extends Panel {
             if (nested != null) return nested;
         }
         return null;
+    }
+
+    /** Whether this page is currently waiting for initial content data (used by host presentation gates). */
+    public boolean isContentLoading() {
+        return false;
     }
 
 }

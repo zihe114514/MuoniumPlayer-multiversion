@@ -1,6 +1,10 @@
 package com.muoniumplayer.core.ncm.music;
 
-import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
+import com.muoniumplayer.automix.analysis.FoliaTrackProfile;
+import com.muoniumplayer.automix.analysis.FoliaTrackProfiler;
+import com.muoniumplayer.automix.config.AutomixSettings;
+import com.muoniumplayer.automix.inference.AutomixWork;
+import com.muoniumplayer.automix.model.FoliaModelManager;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -23,15 +27,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * </ol>
  *
  * <h3>线程与成本纪律</h3>
- * <p>读位置/出脉冲走渲染帧（与 {@link TransparentMode} 同线程）；触发分析投给
- * {@link BackgroundWork}（项目里 profile 预热的同款池），一次 120–180s，
- * 每首歌至多触发一次（键=音频文件），绝不重复提交。这里的自估算是
+ * <p>读位置/出脉冲走渲染帧（与 {@link TransparentMode} 同线程）；触发分析排进
+ * {@link AutomixWork} 的独占队列（与交接预备同一条，模型一次只跑一份），并且要等
+ * 歌曲播过 {@value #VISUAL_ANALYSIS_AFTER_MILLIS} 毫秒才提交——让过交接预备窗口与
+ * 起播高峰。每首歌至多触发一次（键=音频文件），绝不重复提交。这里的自估算是
  * <b>纯增量计数器</b>，不开线程。</p>
  */
 public final class BeatPulseSource {
 
     /** 分析在飞/已完成的歌（按音频文件绝对路径判重），防止每帧重复提交。 */
     private static final AtomicBoolean ANALYSIS_IN_FLIGHT = new AtomicBoolean();
+    /**
+     * 节拍可视化触发模型分析的最早播放位置（毫秒）。它排在交接预备（开播 10 秒起）之后，
+     * 也让过起播高峰（解码收尾、封面、歌词、包络预热都挤在头几秒）——这一份只是锦上添花，
+     * 晚 25 秒才拿到节拍网格没人会察觉，但挤在起播那一刻就是一次可感知的卡顿。
+     */
+    private static final long VISUAL_ANALYSIS_AFTER_MILLIS = 25_000L;
 
     /** 实时估算：滑窗里最近 onset 的纳秒时刻（环形）。 */
     private static final int ONSET_WINDOW = 64;
@@ -172,12 +183,19 @@ public final class BeatPulseSource {
         if (source == null || !source.isFile()) return null;
         FoliaTrackProfile profile = FoliaTrackProfiler.peek(source);
         if (profile != null) return profile;
+        // 交接预备排在它前面（开播 10 秒起）；让过那段窗口，也让过起播后头几秒的收尾高峰。
+        // 每帧都走到这里，所以先用一个纯读的位置闸挡住，别让后面的提交逻辑每帧都跑一遍。
+        if (snapshot.positionMs < VISUAL_ANALYSIS_AFTER_MILLIS) return null;
         if (ANALYSIS_IN_FLIGHT.compareAndSet(false, true)) {
             String path = source.getAbsolutePath();
             long length = source.length();
             long modified = source.lastModified();
-            BackgroundWork.submit(() -> {
+            // 与交接分析同一条独占队列：模型一次只跑一份，节拍可视化不与预备并发争抢。
+            CompletableFuture<Void> submitted = AutomixWork.submit(() -> {
                 try {
+                    // 真人那一次交接的分析优先。轮到这里时预备还在忙就放弃这一次：
+                    // 下一帧还会再问，等预备闲下来自然补上。
+                    if (AutomixWork.hasWorkQueuedOrLockedByOther()) return;
                     // 重新解析文件身份：后台跑到的可能已经是下一首，键对不上就别硬塞。
                     java.io.File current = CloudMusic.getSnapshot() == null ? null
                             : (CloudMusic.getSnapshot().player == null ? null
@@ -193,6 +211,10 @@ public final class BeatPulseSource {
                 } finally {
                     ANALYSIS_IN_FLIGHT.set(false);
                 }
+            });
+            // 队列满或已关闭时任务不会执行，finally 也就不会跑；在这里兜底复位。
+            submitted.whenComplete((ignored, failure) -> {
+                if (failure != null) ANALYSIS_IN_FLIGHT.set(false);
             });
         }
         return null;

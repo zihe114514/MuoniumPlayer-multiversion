@@ -1,0 +1,6 @@
+// Shared by all 14 loader targets. Python bytecode is a per-interpreter build
+// by-product: it is git-ignored on the developer machine but would otherwise be
+// packaged as a mod resource and extracted next to the scripts on other runtimes.
+tasks.named('processResources', ProcessResources).configure {
+    exclude '**/__pycache__/**', '**/*.pyc', '**/*.pyo'
+}

@@ -102,10 +102,13 @@ class SegmentControlStaticTest {
     @DisplayName("占位提示里的词跟着滑块过半才换，不在点击那一刻抢跑")
     void placeholderFollowsTheKnob() throws IOException {
         String nav = read(NAVIGATE);
-        assertTrue(nav.contains("searchMode.progress() > .5"),
-                "占位提示不再读滑块进度：词会比滑块先到");
+        assertTrue(nav.contains("searchMode.progress()") && nav.contains("placeholderFrom")
+                        && nav.contains("placeholderTarget"),
+                "占位提示必须根据滑块当前位置与目标的中点决定，不能在点击时提前换词");
         assertFalse(nav.contains("searchField.setPlaceholder(playlistSearchMode"),
                 "点击回调里还直接改了占位提示：那是抢在滑块之前换词");
+        assertTrue(nav.contains("selectSearchMode(2)"), "歌手联想项应切到歌手搜索模式");
+        assertTrue(nav.contains("selectSearchMode(1)"), "歌单联想项应切到歌单搜索模式");
     }
 
     @Test
@@ -133,9 +136,10 @@ class SegmentControlStaticTest {
 
         // 轨道宽度取两半里较宽的那个，否则另一串字会溢出自己那一半。
         String nav = read(NAVIGATE);
-        assertTrue(nav.contains("Math.max(FontManager.pf10bold.getStringWidthD(\"歌曲\"),")
-                        && nav.contains("FontManager.pf10bold.getStringWidthD(\"歌单\"))"),
-                "搜索栏那格的轨道宽度只按一个词算：两个词谁宽谁溢出");
+        assertTrue(nav.contains("for (String item : labels)")
+                        && nav.contains("FontManager.pf12bold.getStringWidthD(item)")
+                        && nav.contains("new String[]{\"歌曲\", \"歌单\", \"歌手\"}"),
+                "搜索栏需按当前平台实际显示的歌曲/歌单/歌手标签里最宽的词决定轨道宽度");
     }
 
     @Test

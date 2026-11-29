@@ -17,6 +17,7 @@ import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.PlayerQueueIcons;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -28,6 +29,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.LucideIconWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.SheetHeroRelay;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.TrackSelectionMotion;
@@ -39,6 +41,16 @@ import java.awt.*;
 /**
  */
 public class MusicWidget extends RoundedRectWidget {
+
+    private static final double DEFAULT_COVER_LEFT_INSET = 30.0;
+    /**
+     * SPlayer {@code SongList} 的序号列：{@code w-8}（32px），数字在列里居中，后面接 {@code gap-3}。
+     * 封面于是落在 {@code pl-3 + w-8 + gap-3 = 56px}。传了它就按这套摆，不传沿用旧的「右对齐贴着封面」。
+     */
+    static final double SPLAYER_INDEX_COLUMN = SPlayerStyle.px(32);
+    static final double SPLAYER_COVER_LEFT_INSET = SPlayerStyle.px(56);
+    private static final double PLAYING_WAVE_WIDTH = 9.0;
+    private static final double PLAYING_WAVE_COVER_GAP = 5.0;
 
     /** 时长文本与行右边缘之间的留白。 */
     private static final double DURATION_RIGHT_MARGIN = 8.0;
@@ -63,35 +75,65 @@ public class MusicWidget extends RoundedRectWidget {
     private double entranceEased = 1.0;
     /** 第一次被渲染时向它领一个错峰号；{@code null} 表示这一行不做进场。 */
     private PanelItemEntrance.RevealQueue entranceQueue;
+    private final double coverLeftInset;
+    /** 序号列宽；{@code <= 0} 表示沿用旧的右对齐（贴着封面）。 */
+    private final double indexColumnWidth;
+    /**
+     * 承接右键菜单的宿主：由所在的页面提供，是页面<b>最后一个</b>子控件，所以盖在滚动区之上、
+     * 也最先吃到点击。为 {@code null} 时这一行不在任何有菜单的页面里（比如灵动岛搜索结果），
+     * 右键退回原来的「直接换源」。
+     */
+    private DropdownMenu contextMenuHost;
+
+    /** 批量选择会话；{@code null} 或未激活时这一行按常规画（序号位是数字，点击播放）。 */
+    private TrackBatch batch;
+
+    public void setBatch(TrackBatch batch) {
+        this.batch = batch;
+    }
+
+    /** 由页面在建行之后调用，把这一行的右键接到页面的菜单上。 */
+    public void setContextMenuHost(DropdownMenu host) {
+        this.contextMenuHost = host;
+    }
 
     public MusicWidget(Music music, PlayList playList, int index) {
+        this(music, playList, index, DEFAULT_COVER_LEFT_INSET);
+    }
+
+    MusicWidget(Music music, PlayList playList, int index, double coverLeftInset) {
+        this(music, playList, index, coverLeftInset, 0.0);
+    }
+
+    /** 指定序号列宽：数字在列内居中（SPlayer 的 {@code w-8 justify-center}）。 */
+    MusicWidget(Music music, PlayList playList, int index, double coverLeftInset, double indexColumnWidth) {
         super(0, 0, 0, 30);
         this.music = music;
         this.playList = playList;
+        this.coverLeftInset = Math.max(0.0, coverLeftInset);
+        this.indexColumnWidth = Math.max(0.0, indexColumnWidth);
 
         RoundedRectWidget rrHoverIndicator = new RoundedRectWidget();
         this.addChild(rrHoverIndicator);
         rrHoverIndicator
                 .setAlpha(0f)
                 .setClickable(false);
+        // SPlayer 歌单行的悬停：hover:bg-on-surface/6。
         rrHoverIndicator.setBeforeRenderCallback(() -> rrHoverIndicator
                 .setMargin(0)
-                .setRadius(this.getRadius())
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)));
+                .setRadius(SPlayerStyle.RADIUS_LG)
+                .setColor(SPlayerStyle.onSurface())
+                .setFillAlpha(.06f));
 
         RoundedRectWidget rrPlayingIndicator = new RoundedRectWidget() {
             @Override public void onRender(double mouseX, double mouseY) {
                 float opacity = getAlpha();
                 if (opacity < .01f) return;
                 int accent = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
-                double glow = selectionMotion.burst() * .10 + selectionMotion.settledGlow() * .12;
-                roundedRect(getX(), getY(), getWidth(), getHeight(), 3,
-                        reAlpha(accent, (float) (opacity * (.17 + glow))));
-                roundedOutline(getX() + .5, getY() + .5, getWidth() - 1, getHeight() - 1, 3, .6,
-                        new Color(reAlpha(accent, opacity * .35f), true));
-                // 左侧光轨是持续的选中标记，不再用一整块高饱和蓝色遮住玻璃与文本。
-                roundedRect(getX() + 1, getY() + 6, 2, getHeight() - 12, 1,
-                        reAlpha(accent, opacity * .95f));
+                double glow = selectionMotion.burst() * .10 + selectionMotion.settledGlow() * .06;
+                // SPlayer 歌单行的「正在播放」：整行 bg-primary/14，歌名变主色（见歌名的回调）。
+                roundedRect(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_LG,
+                        reAlpha(accent, (float) (opacity * (.14 + glow))));
                 // 只在点击后扫过一次；所有光片夹在本行内部，不溢出滚动区。
                 double sweep = selectionMotion.sweep();
                 if (sweep < 1.0) {
@@ -106,10 +148,12 @@ public class MusicWidget extends RoundedRectWidget {
                 }
                 // 序号位让给状态动画：准备中为三颗呼吸点，起播后为三根均衡器音柱。
                 boolean moving = CloudMusic.isAudibleNow();
+                double waveLeft = Math.max(0.0,
+                        coverLeftInset - PLAYING_WAVE_COVER_GAP - PLAYING_WAVE_WIDTH);
                 for (int bar = 0; bar < 3; bar++) {
                     double wave = selectionMotion.pulse(bar);
                     double height = presentation.preparing ? 2.5 : moving ? 3 + wave * 7 : 3;
-                    roundedRect(getX() + 16 + bar * 3.5, getY() + (getHeight() - height) * .5,
+                    roundedRect(getX() + waveLeft + bar * 3.5, getY() + (getHeight() - height) * .5,
                             2, height, 1, reAlpha(accent,
                             (float) (opacity * (presentation.preparing ? .4 + wave * .6 : 1))));
                 }
@@ -118,7 +162,7 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(rrPlayingIndicator);
         rrPlayingIndicator.setClickable(false);
         rrPlayingIndicator.setBeforeRenderCallback(() -> rrPlayingIndicator
-                .setMargin(0).setRadius(3));
+                .setMargin(0).setRadius(SPlayerStyle.RADIUS_LG));
 
         this.setBeforeRenderCallback(() -> {
 
@@ -128,14 +172,11 @@ public class MusicWidget extends RoundedRectWidget {
             }
 
             this.setBounds(this.getParentWidth(), 30);
-            this.setColor(NCMScreen.getColor(index % 2 == 0 ? NCMScreen.ColorType.ELEMENT_BACKGROUND : NCMScreen.ColorType.GENERIC_BACKGROUND));
-            // 行底是压在内容区底之上的第三张底，而且是这一页面积最大的一块——它原本是全不透明，
-            // 于是整片列表在玻璃主题下仍然是一块实心的深色。走 setFillAlpha：歌名、歌手、
-            // 徽标与右侧图标都是子控件，setAlpha 会把它们连同进场动画一起淡掉。
-            this.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            // 每一行都是<em>一块自己的玻璃</em>：贴预糊背景、压本行底色、绕一圈薄折射与边缘高光。
-            // 这一页面积最大的就是这些行，它们不成玻璃，整页就还是一张贴图。
-            this.setGlassPlate(GlassLook.Surface.PLAYER);
+            // SPlayer 的歌单行没有自己的底（也没有斑马纹）：静止时透出内容区底色，玻璃主题下
+            // 透出的就是内容区那层玻璃。只有悬停与正在播放两层高亮（见上面两个指示控件）。
+            // 走 setFillAlpha 而不是 setAlpha：歌名、歌手、徽标与右侧图标都是子控件。
+            this.setColor(SPlayerStyle.onSurface());
+            this.setFillAlpha(0f);
             this.updateEntranceAnimation();
 
             presentation = CloudMusic.playbackPresentation();
@@ -158,11 +199,16 @@ public class MusicWidget extends RoundedRectWidget {
             rrHoverIndicator.setAlpha(Interpolations.interpolate(rrHoverIndicator.getWidgetAlpha(), hoverTarget, .3f));
             rrHoverIndicator.setHidden(false);
 
-            this.setRadius(2);
+            this.setRadius(SPlayerStyle.RADIUS_LG);
         });
 
         this.setOnClickCallback((x, y, i) -> {
 
+            // 批量模式下整行点击是「勾选 / 取消勾选」，不是播放；右键与中键保持原样。
+            if (i == 0 && this.batch != null && this.batch.isActive()) {
+                this.batch.toggle(this.music);
+                return true;
+            }
             if (i == 0) {
                 CloudMusic.currentPlaylistContext = playList.isSearchMode() ? null : playList;
                 if (playList.isPersonalFm()) {
@@ -174,13 +220,16 @@ public class MusicWidget extends RoundedRectWidget {
                     CloudMusic.play(playList.getMusics(), index);
                 }
             } else if (i == 1) {
-                // 右键 = 手动换源。流水线全在后台线程跑，结果回投主线程替换列表里的这一格；
-                // 同一首歌在结果回来之前的重复右键会被服务层的 in-flight 账吃掉。
-                CrossSourceSwitcher.requestManualSwitch(this.music, playList, index);
+                // 右键 = 歌曲操作菜单（SPlayer 的 SContextMenu）：播放 / 下一首播放 / 添加到歌单 /
+                // 从歌单移除 / 换源 / 同名搜索 / 喜欢 / 复制。原先独占右键的「换源」现在是其中一项。
+                if (this.contextMenuHost != null) {
+                    TrackMenu.showOnRow(this.contextMenuHost, this.music, playList, index, this, x, y);
+                } else {
+                    CrossSourceSwitcher.requestManualSwitch(this.music, playList, index);
+                }
             } else if (i == 2) {
-                // 中键 = 给这一行手动选词。右键已经被换源占了，这套 UI 框架里也没有行级上下文菜单，
-                // 中键是唯一一处不会和任何已有手势打架的按键（鼠标按键 0/1 之外没人用过）。
-                // 弹窗只认这一行的这首歌：预览时钟停住、钉词也只写它的 stableKey。
+                // 中键 = 给这一行手动选词（保持不变）。弹窗只认这一行的这首歌：预览时钟停住、
+                // 钉词也只写它的 stableKey。
                 NCMScreen.getInstance().openLyricSearch(this.music);
             }
 
@@ -192,10 +241,10 @@ public class MusicWidget extends RoundedRectWidget {
         cover.fadeIn();
         cover.setLinearFilter(true);
         cover.setBeforeRenderCallback(() -> {
-            cover.setRadius(2);
+            cover.setRadius(SPlayerStyle.RADIUS_MD);
             cover.setBounds(24, 24);
             cover.centerVertically();
-            cover.setPosition(30, cover.getRelativeY());
+            cover.setPosition(this.coverLeftInset, cover.getRelativeY());
         });
         cover.setClickable(false);
 
@@ -203,16 +252,83 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(lblMusicIndex);
 
         lblMusicIndex.setBeforeRenderCallback(() -> {
-            lblMusicIndex.setAlpha(displaySelected ? 0f : (float) (1.0 - selectionEmphasis));
+            boolean checkbox = this.batch != null && this.batch.isActive();
+            // 批量模式：序号让位给复选框（SPlayer 的 w-8 列同样如此），数字整个不画。
+            lblMusicIndex.setAlpha(checkbox || displaySelected ? 0f : (float) (1.0 - selectionEmphasis));
             if (displaySelected)
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             else
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             lblMusicIndex.centerVertically();
-            lblMusicIndex.setPosition(cover.getRelativeX() - 4 - lblMusicIndex.getWidth(), lblMusicIndex.getRelativeY());
+            double indexX = this.indexColumnWidth > 0.0
+                    // SPlayer：w-8 列里居中。数字宽随位数变，右对齐会让「1」左边空出一大截。
+                    ? cover.getRelativeX() - SPlayerStyle.px(12) - this.indexColumnWidth
+                            + (this.indexColumnWidth - lblMusicIndex.getWidth()) * .5
+                    : cover.getRelativeX() - 4 - lblMusicIndex.getWidth();
+            lblMusicIndex.setPosition(indexX, lblMusicIndex.getRelativeY());
         });
 
         lblMusicIndex.setClickable(false);
+
+        // 批量模式的复选框：画在序号位上。SPlayer {@code SCheckbox size="small"}：16px 方框、圆角 5px，
+        // 未选是 on-surface/35 的描边，选中是主色实心加一枚白勾。
+        //
+        // <p>位置必须和序号数字用<b>同一套单位</b>算。歌单页的行是旧布局（封面左缘、行高都是「GUI 缩放 1 的
+        // 逻辑像素」），序号数字右缘贴着「封面左缘 − 4」；复选框若改用 {@code SPlayerStyle.px} 去减同一个
+        // 封面左缘，单位一混就被推到行内容区左边线之外，被裁得只剩一条竖线。</p>
+        RoundedRectWidget batchCheckbox = new RoundedRectWidget() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                TrackBatch batch = MusicWidget.this.batch;
+                if (batch == null || !batch.isActive()) return;
+                boolean checked = batch.isSelected(MusicWidget.this.music);
+                float alpha = this.getAlpha();
+                // 旧布局用行自己的逻辑像素（行高 30）；SPlayer 布局（有序号列）用 CSS 换算单位。
+                boolean splayerLayout = MusicWidget.this.indexColumnWidth > 0.0;
+                double box = splayerLayout ? SPlayerStyle.px(16) : 12.0;
+                double radius = splayerLayout ? SPlayerStyle.px(5) : 3.0;
+                double centerX;
+                if (splayerLayout) {
+                    // SPlayer：w-8 的序号列里居中，列的右缘离封面 gap-3。
+                    centerX = MusicWidget.this.coverLeftInset - SPlayerStyle.px(12) - MusicWidget.this.indexColumnWidth * .5;
+                } else {
+                    // 旧布局：占序号数字的地方 —— 右缘贴着「封面左缘 − 4」。
+                    centerX = MusicWidget.this.coverLeftInset - 4.0 - box * .5;
+                }
+                double left = centerX - box * .5;
+                double top = (MusicWidget.this.getHeight() - box) * .5;
+                // 换算到屏幕坐标再画：上面的 left/top 是行内坐标，要加上本控件此刻的绝对原点。
+                // SPlayerStyle.fill/stroke 与 roundedRect 一样收的是屏幕坐标 —— 直接修行内坐标会画到
+                // 屏幕左上角，行首就什么都没有。
+                double x = MusicWidget.this.getX() + left;
+                double y = MusicWidget.this.getY() + top;
+                if (checked) {
+                    SPlayerStyle.fill(x, y, box, box, radius, SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+                } else {
+                    // 未选中态：用四条 fill 画一个镂空的方框（中间透出行自己的背景）。
+                    // 不能用 SPlayerStyle.stroke：行是在滚动区的模板裁剪里渲染的，那期间
+                    // SkijaClip.recording() 为真，stroke 直接返回、一条线都画不出来；fill 走形状登记，
+                    // 由裁剪器回放，所以画得出。也不靠「外框实心 + 内框填页面底色」——
+                    // 行悬停/选中时底色会变，内框填固定色会在行上留一个补丁。
+                    double border = splayerLayout ? SPlayerStyle.px(1.5) : 1.5;
+                    int ink = SPlayerStyle.a(SPlayerStyle.onSurface(), .55, alpha);
+                    double inner = box - border * 2.0;
+                    SPlayerStyle.fill(x, y, box, border, border * .5, ink);
+                    SPlayerStyle.fill(x, y + box - border, box, border, border * .5, ink);
+                    SPlayerStyle.fill(x, y + border, border, inner, 0, ink);
+                    SPlayerStyle.fill(x + box - border, y + border, border, inner, 0, ink);
+                }
+                if (checked) {
+                    SPlayerIcons.draw(SPlayerIcons.CHECK, MusicWidget.this.getX() + centerX, y + box * .5,
+                            box * .75, SPlayerStyle.a(SPlayerStyle.onPrimary(), .96, alpha));
+                }
+            }
+        };
+        // 控件自己铺满整行：它的绘制全走屏幕坐标，bounds 只决定「这一帧要不要渲染它」。
+        batchCheckbox.setBeforeRenderCallback(() -> batchCheckbox.setBounds(
+                MusicWidget.this.getWidth(), MusicWidget.this.getHeight()));
+        this.addChild(batchCheckbox);
+        batchCheckbox.setClickable(false);
 
         boolean musicDirty = music.isDirty();
         double dirtyIndicatorSize = 8;
@@ -248,7 +364,7 @@ public class MusicWidget extends RoundedRectWidget {
         lblMusicName
                 .setWidthLimitType(LabelWidget.WidthLimitType.SCROLL)
                 .setBeforeRenderCallback(() -> {
-                    lblMusicName.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+                    lblMusicName.setColor(displaySelected ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
                     lblMusicName.centerVertically();
                     lblMusicName.setPosition(cover.getRelativeX() + cover.getWidth() + 4, lblMusicName.getRelativeY() - lblMusicName.getHeight() * .5 - 2);
                     // 为时长/操作按钮和版权徽章预留空间，确保没有徽章会与被截断的标题重叠。
@@ -692,12 +808,14 @@ public class MusicWidget extends RoundedRectWidget {
      * 例外是本机自建歌单：它的曲目存在本地、取流按逐曲的 {@code source} 分支走，任何源的歌都放得进 ——
      * 所以只要用户手上有一张本地单，这颗按钮对他就是有效的，不该因为当前源不支持云端歌单就藏掉。</p>
      */
-    private static boolean canAddToPlaylist(Music music) {
+    /** 包内可见：歌曲右键菜单与行上的「加入歌单」按钮共用这一条能力判定。 */
+    static boolean canAddToPlaylist(Music music) {
         return music != null && (music.isNetease() || music.isQQ() || music.isKuGou()
                 || music.isBodian() || LocalPlaylistStore.hasAny());
     }
 
-    private static boolean canRemoveFromPlaylist(PlayList playlist) {
+    /** 包内可见：歌曲右键菜单与行上的「✕」共用这一条能力判定。 */
+    static boolean canRemoveFromPlaylist(PlayList playlist) {
         if (playlist == null) return false;
         if (playlist.isLocalPlaylist()) return true;
         return playlist.getPlatform() == MusicPlatform.BODIAN

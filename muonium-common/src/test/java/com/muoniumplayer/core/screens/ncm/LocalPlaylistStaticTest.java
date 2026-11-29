@@ -132,10 +132,13 @@ class LocalPlaylistStaticTest {
                         && body.indexOf("isLocalPlaylist()", guard)
                                 < body.indexOf("getPlatform() == MusicPlatform.KUGOU", guard),
                 "本地单的 platform 字段顶着 NETEASE，不做这道早退就会拿负数 id 去调网易云的订阅接口");
-        // 那一格换成重命名之后，搜索框的锚点必须知道它在同一排。
-        int anchor = indexOf(body, "double searchAnchorX", "搜索框锚点");
-        assertTrue(body.indexOf("btnRename.getRelativeX()", anchor) < anchor + 700,
-                "搜索框还按「收藏不画就等于没控件」算锚点：会压在重命名那颗上面");
+        // 页头按 SPlayer 重做之后，「重命名」收进了「…」的下拉菜单，搜索框在操作栏右端、按信息列的
+        // 右缘对齐：与左边的按钮组各占一头，不可能再压在谁上面。这两件事钉住。
+        indexOf(body, "\"重命名\"", "重命名入口");
+        assertFalse(body.contains("searchAnchorX"),
+                "搜索框还在按「上一颗按钮的右缘」链式定位：页头上哪一颗不成立，它就会压错位置");
+        String header = read(PANELS.resolve("DetailHeader.java"));
+        indexOf(header, "this.infoLeft + this.infoWidth - searchWidth", "搜索框靠右缘对齐");
     }
 
     @Test
@@ -143,7 +146,8 @@ class LocalPlaylistStaticTest {
     void removeButtonTracksThePlaylistKind() throws IOException {
         String body = read(MUSIC_WIDGET);
         int row = indexOf(body, "if (canRemoveFromPlaylist(playList))", "移除按钮的条件");
-        int guard = indexOf(body, "private static boolean canRemoveFromPlaylist(", "移除权限判断");
+        // 包内可见：歌曲行的「✕」与右键菜单的「从歌单移除」共用这一条判定，不再各自判一遍。
+        int guard = indexOf(body, "static boolean canRemoveFromPlaylist(", "移除权限判断");
         assertTrue(body.indexOf("playlist.isLocalPlaylist()", guard) > 0
                         && body.indexOf("playlist.isLocalPlaylist()", guard) < guard + 500,
                 "Remove permission lost its local-playlist branch");
@@ -159,7 +163,7 @@ class LocalPlaylistStaticTest {
                         && iconReserve > removeReserve && iconReserve < reserve + 600,
                 "右侧预留宽度必须按实际显示的移除操作计数，避免长标题滑到叉号底下");
         // 「加入歌单」那颗对任何源都该在（只要有本地单可放），否则跨源的歌根本进不来。
-        int canAdd = indexOf(body, "private static boolean canAddToPlaylist(", "加入歌单可行性");
+        int canAdd = indexOf(body, "static boolean canAddToPlaylist(", "加入歌单可行性");
         assertTrue(body.indexOf("LocalPlaylistStore.hasAny()", canAdd) > 0
                         && body.indexOf("LocalPlaylistStore.hasAny()", canAdd) < canAdd + 400,
                 "「加入歌单」仍然只认网易云/酷狗：B 站、GD 那些歌没有入口加进本地单");

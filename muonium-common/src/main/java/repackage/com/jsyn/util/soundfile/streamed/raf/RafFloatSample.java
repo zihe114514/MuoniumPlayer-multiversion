@@ -171,7 +171,14 @@ public class RafFloatSample extends FloatSample {
             this.reader = reader;
             worker = new Thread(this::loop, "muonium-raf-prefetch");
             worker.setDaemon(true);
-            worker.setPriority(Thread.MIN_PRIORITY);
+            // 与仓库里其它后台 IO（解码、转码、缓存清理）同一档：它领先消费位置最多 0.65 秒，
+            // 从来不赶时间，没理由和渲染线程同权争 CPU。环深吸收调度延迟，读得晚一点只是
+            // 余量变小，不会欠载。
+            try {
+                worker.setPriority(Thread.MIN_PRIORITY);
+            } catch (RuntimeException ignored) {
+                // 安全管理者不允许改优先级时按默认优先级跑，功能不受影响。
+            }
             worker.start();
         }
 

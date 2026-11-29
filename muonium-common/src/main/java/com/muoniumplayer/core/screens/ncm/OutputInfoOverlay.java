@@ -1,0 +1,202 @@
+package com.muoniumplayer.core.screens.ncm;
+
+import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
+
+import java.util.List;
+
+/**
+ * 参考 SPlayer 的 {@code AudioInfoDialog.vue} 样式的「输出信息」对话框。
+ */
+public final class OutputInfoOverlay extends SPlayerDialog {
+
+    private static final double DESIGN_WIDTH = 460;
+    private static final double TITLE_TOP = SPlayerStyle.px(16);
+    private static final double TITLE_LINE = SPlayerStyle.px(28);
+    private static final double TITLE_BOTTOM = SPlayerStyle.px(12);
+    private static final double GAP = SPlayerStyle.px(16);
+    private static final double CARD_GAP = SPlayerStyle.px(8);
+    private static final double CARD_PAD_X = SPlayerStyle.px(12);
+    private static final double CARD_PAD_Y = SPlayerStyle.px(8);
+    private static final double CARD_LABEL = SPlayerStyle.px(16);
+    private static final double CARD_VALUE = SPlayerStyle.px(20);
+    private static final double SECTION_TITLE = SPlayerStyle.px(20);
+    private static final double SECTION_TITLE_GAP = SPlayerStyle.px(8);
+    private static final double FIELD_LINE = SPlayerStyle.px(20);
+    private static final double FIELD_GAP_Y = SPlayerStyle.px(8);
+    private static final double FIELD_GAP_X = SPlayerStyle.px(16);
+    private static final double FOOTER_TOP = SPlayerStyle.px(12);
+    private static final double FOOTER_BOTTOM = SPlayerStyle.px(16);
+    private static final double BUTTON_HEIGHT = SPlayerStyle.px(36);
+    private static final double BUTTON_RADIUS = SPlayerStyle.px(6);
+
+    private final SPlayerSettingsMotion.Tween reloadHover =
+            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
+    private final SPlayerSettingsMotion.Tween closeHover =
+            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
+
+    private double mouseInX, mouseInY;
+    private double reloadLeft, reloadTop, reloadWidth;
+    private double closeLeft, closeTop, closeWidth;
+
+    public OutputInfoOverlay() {
+        super(DESIGN_WIDTH);
+    }
+
+    @Override
+    protected void build() {
+        closeIcon(this::requestClose);
+    }
+
+    @Override
+    protected double measureHeight() {
+        List<OutputInfo.Card> cards = OutputInfo.cards();
+        List<OutputInfo.Section> sections = OutputInfo.sections();
+        double title = TITLE_TOP + TITLE_LINE + TITLE_BOTTOM;
+        double height = title;
+        if (!cards.isEmpty()) height += cardHeight() + GAP;
+        for (int i = 0; i < sections.size(); i++) {
+            if (i > 0) height += GAP;
+            height += sectionHeight(sections.get(i));
+        }
+        if (sections.isEmpty()) height += FIELD_LINE;
+        return height + FOOTER_TOP + BUTTON_HEIGHT + FOOTER_BOTTOM;
+    }
+
+    private static double cardHeight() {
+        return CARD_PAD_Y * 2 + CARD_LABEL + CARD_VALUE;
+    }
+
+    private static double sectionHeight(OutputInfo.Section section) {
+        int rows = (section.fields().size() + 1) / 2;
+        return SECTION_TITLE + SECTION_TITLE_GAP + rows * FIELD_LINE + Math.max(0, rows - 1) * FIELD_GAP_Y;
+    }
+
+    @Override
+    public void onRender(double mouseX, double mouseY) {
+        this.mouseInX = mouseX - getX();
+        this.mouseInY = mouseY - getY();
+        super.onRender(mouseX, mouseY);
+    }
+
+    @Override
+    public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
+        double x = mouseX - getX();
+        double y = mouseY - getY();
+        if (mouseButton == 0 && x >= reloadLeft && x <= reloadLeft + reloadWidth
+                && y >= reloadTop && y <= reloadTop + BUTTON_HEIGHT) {
+            CloudMusic.reloadAudioOutputAsync();
+            return;
+        }
+        if (mouseButton == 0 && x >= closeLeft && x <= closeLeft + closeWidth
+                && y >= closeTop && y <= closeTop + BUTTON_HEIGHT) {
+            requestClose();
+            return;
+        }
+        super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+    }
+
+    @Override
+    protected void renderDialog(long now, float alpha) {
+        NcmExpressivePalette palette = NcmExpressivePalette.live();
+        double left = dialogX() + INSET;
+        double right = dialogX() + dialogWidth() - INSET;
+        double width = right - left;
+
+        SPlayerStyle.text(SPlayerStyle.textLg(), "输出信息", left, dialogY() + TITLE_TOP + TITLE_LINE * .5,
+                width - SPlayerStyle.px(32), SPlayerStyle.a(palette.text(), 1.0, alpha));
+
+        double y = dialogY() + TITLE_TOP + TITLE_LINE + TITLE_BOTTOM;
+
+        List<OutputInfo.Card> cards = OutputInfo.cards();
+        if (!cards.isEmpty()) {
+            drawCards(palette, alpha, left, right, y, cards);
+            y += cardHeight() + GAP;
+        }
+
+        List<OutputInfo.Section> sections = OutputInfo.sections();
+        if (sections.isEmpty()) {
+            SPlayerStyle.text(SPlayerStyle.textSm(false), "当前没有正在播放的歌曲", left,
+                    y + FIELD_LINE * .5, width, SPlayerStyle.a(palette.muted(), 1.0, alpha));
+        } else {
+            for (int i = 0; i < sections.size(); i++) {
+                if (i > 0) y += GAP;
+                y = drawSection(palette, alpha, left, right, y, sections.get(i));
+            }
+        }
+
+        this.closeTop = dialogY() + dialogHeight() - FOOTER_BOTTOM - BUTTON_HEIGHT;
+        this.closeWidth = SPlayerStyle.px(72);
+        this.closeLeft = right - this.closeWidth;
+        this.reloadTop = this.closeTop;
+        this.reloadWidth = SPlayerStyle.px(88);
+        this.reloadLeft = this.closeLeft - SPlayerStyle.px(8) - this.reloadWidth;
+        boolean reloadHovered = this.mouseInX >= reloadLeft && this.mouseInX <= reloadLeft + reloadWidth
+                && this.mouseInY >= reloadTop && this.mouseInY <= reloadTop + BUTTON_HEIGHT;
+        double rh = reloadHover.update(reloadHovered ? 1 : 0, now);
+        SPlayerStyle.fill(reloadLeft, reloadTop, reloadWidth, BUTTON_HEIGHT, BUTTON_RADIUS,
+                SPlayerStyle.a(palette.primary(), .16 + .08 * rh, alpha));
+        SPlayerStyle.textCentered(SPlayerStyle.textSm(false), "重载输出", reloadLeft,
+                reloadTop + BUTTON_HEIGHT * .5, reloadWidth, SPlayerStyle.a(palette.primary(), 1.0, alpha));
+
+        boolean hover = this.mouseInX >= closeLeft && this.mouseInX <= closeLeft + closeWidth
+                && this.mouseInY >= closeTop && this.mouseInY <= closeTop + BUTTON_HEIGHT;
+        double h = closeHover.update(hover ? 1 : 0, now);
+        SPlayerStyle.fill(closeLeft, closeTop, closeWidth, BUTTON_HEIGHT, BUTTON_RADIUS,
+                SPlayerStyle.a(palette.text(), .12 + .06 * h, alpha));
+        SPlayerStyle.textCentered(SPlayerStyle.textSm(false), "关闭", closeLeft,
+                closeTop + BUTTON_HEIGHT * .5, closeWidth, SPlayerStyle.a(palette.text(), 1.0, alpha));
+    }
+
+    /** 参考 SPlayer 的 {@code SCard size=small}：四列等宽卡片，标签在上、数值在下。 */
+    private void drawCards(NcmExpressivePalette palette, float alpha, double left, double right, double top,
+                           List<OutputInfo.Card> cards) {
+        int count = cards.size();
+        double width = (right - left - CARD_GAP * (count - 1)) / count;
+        for (int i = 0; i < count; i++) {
+            OutputInfo.Card card = cards.get(i);
+            double x = left + i * (width + CARD_GAP);
+            SPlayerStyle.fill(x, top, width, cardHeight(), SPlayerStyle.px(8),
+                    SPlayerStyle.a(palette.container(), 1.0, alpha));
+            SPlayerStyle.stroke(x, top, width, cardHeight(), SPlayerStyle.px(8), SPlayerStyle.px(1),
+                    SPlayerStyle.a(palette.primary(), .20, alpha));
+            SPlayerStyle.textCentered(SPlayerStyle.textXs(false), card.label(), x + CARD_PAD_X,
+                    top + CARD_PAD_Y + CARD_LABEL * .5, width - CARD_PAD_X * 2,
+                    SPlayerStyle.a(palette.muted(), 1.0, alpha));
+            SPlayerStyle.textCentered(SPlayerStyle.textSm(true), card.value(), x + CARD_PAD_X,
+                    top + CARD_PAD_Y + CARD_LABEL + CARD_VALUE * .5, width - CARD_PAD_X * 2,
+                    SPlayerStyle.a(palette.text(), 1.0, alpha));
+        }
+    }
+
+    /** 参考 SPlayer 的分组：主色小竖条 + 组名，再跟两列字段网格。返回下一个分组的起点。 */
+    private double drawSection(NcmExpressivePalette palette, float alpha, double left, double right,
+                               double top, OutputInfo.Section section) {
+        double barW = SPlayerStyle.px(4);
+        double barH = SPlayerStyle.px(12);
+        SPlayerStyle.fill(left, top + (SECTION_TITLE - barH) * .5, barW, barH, barW * .5,
+                SPlayerStyle.a(palette.primary(), 1.0, alpha));
+        SPlayerStyle.text(SPlayerStyle.textSm(true), section.title(), left + barW + SPlayerStyle.px(6),
+                top + SECTION_TITLE * .5, right - left - barW - SPlayerStyle.px(6),
+                SPlayerStyle.a(palette.text(), 1.0, alpha));
+
+        double y = top + SECTION_TITLE + SECTION_TITLE_GAP;
+        double columnWidth = (right - left - FIELD_GAP_X) * .5;
+        List<OutputInfo.Field> fields = section.fields();
+        for (int i = 0; i < fields.size(); i++) {
+            OutputInfo.Field field = fields.get(i);
+            int column = i % 2;
+            int row = i / 2;
+            double x = left + column * (columnWidth + FIELD_GAP_X);
+            double lineY = y + row * (FIELD_LINE + FIELD_GAP_Y) + FIELD_LINE * .5;
+            CFontRenderer labelFont = SPlayerStyle.textXs(false);
+            SPlayerStyle.text(labelFont, field.label(), x, lineY, columnWidth,
+                    SPlayerStyle.a(palette.muted(), 1.0, alpha));
+            double labelWidth = labelFont.getStringWidthD(field.label()) + SPlayerStyle.px(8);
+            SPlayerStyle.text(SPlayerStyle.textXs(false), field.value(), x + labelWidth, lineY,
+                    Math.max(0, columnWidth - labelWidth), SPlayerStyle.a(palette.text(), 1.0, alpha));
+        }
+        int rows = (fields.size() + 1) / 2;
+        return y + rows * FIELD_LINE + Math.max(0, rows - 1) * FIELD_GAP_Y;
+    }
+}

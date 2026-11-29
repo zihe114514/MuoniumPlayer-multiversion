@@ -14,6 +14,7 @@ import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.QishuiBackend;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.TextureManager;
@@ -21,12 +22,17 @@ import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
+import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.ncm.music.DailyRecommendService;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -37,17 +43,29 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 /**
  */
 public class HomePanel extends NCMPanel {
 
-    private final MusicPlatform platform;
-    private final String platformAccountId;
+    /** Current dev home retained as a delegate when Classic layout is selected. */
+    private ClassicHomePanel classicDelegate;
+
+    private MusicPlatform platform;
+    private String platformAccountId;
     /** 固定结果集由播放器内歌单搜索使用，而不触碰首页缓存。 */
-    private final List<PlayList> fixedPlaylists;
-    private final String fixedRecommendationTitle;
+    private List<PlayList> fixedPlaylists;
+    private String fixedRecommendationTitle;
+    private String searchPlaylistQuery;
     private final Map<Long, Runnable> fixedPlaylistActions;
+    private final Supplier<AsyncCardsResult> asyncCardsLoader;
+    private final String asyncEmptyIcon;
+    private final String asyncEmptyMessage;
+    private SPlayerContentSlot asyncContentSlot;
+    private long asyncCardsGeneration;
+    private volatile boolean asyncCardsLoading;
+    private String asyncLoadedTitle;
     /** Only the client thread publishes/takes UI intent; workers retain a request ticket. */
     private final UiMailbox<PendingHomeData> pendingUi = new UiMailbox<>();
     private UiTicket requestTicket;
@@ -72,6 +90,11 @@ public class HomePanel extends NCMPanel {
     /**允许数字专辑等发现卡片保持歌单卡片外观，而
      * 打开它们的提供方特定详情操作，而不是将专辑当作歌单处理。 */
     public HomePanel(List<PlayList> playlists, String recommendationTitle, Map<Long, Runnable> cardActions) {
+        this(playlists, recommendationTitle, cardActions, null, null, null);
+    }
+
+    private HomePanel(List<PlayList> playlists, String recommendationTitle, Map<Long, Runnable> cardActions,
+                      Supplier<AsyncCardsResult> asyncCardsLoader, String asyncEmptyIcon, String asyncEmptyMessage) {
         super();
         this.platform = NeteaseMusicService.getCurrentPlatform();
         this.platformAccountId = this.platform == MusicPlatform.BODIAN
@@ -79,15 +102,129 @@ public class HomePanel extends NCMPanel {
         this.fixedPlaylists = playlists == null ? null : new ArrayList<>(playlists);
         this.fixedRecommendationTitle = recommendationTitle;
         this.fixedPlaylistActions = cardActions == null ? Collections.emptyMap() : new LinkedHashMap<>(cardActions);
+        this.asyncCardsLoader = asyncCardsLoader;
+        this.asyncEmptyIcon = asyncEmptyIcon;
+        this.asyncEmptyMessage = asyncEmptyMessage;
+        if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
+            this.classicDelegate = new ClassicHomePanel(playlists, recommendationTitle, cardActions);
+            this.addChild(this.classicDelegate);
+            this.classicDelegate.setBeforeRenderCallback(() ->
+                    this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
+        }
+    }
+
+    /** Async card-wall result (rankings, purchased albums, radio wall). */
+    public static final class AsyncCardsResult {
+        public final List<PlayList> playlists;
+        public final String title;
+        public final Map<Long, Runnable> cardActions;
+
+        public AsyncCardsResult(List<PlayList> playlists, String title) {
+            this(playlists, title, Collections.emptyMap());
+        }
+
+        public AsyncCardsResult(List<PlayList> playlists, String title, Map<Long, Runnable> cardActions) {
+            this.playlists = playlists == null ? Collections.emptyList() : new ArrayList<>(playlists);
+            this.title = title;
+            this.cardActions = cardActions == null ? Collections.emptyMap() : new LinkedHashMap<>(cardActions);
+        }
+    }
+
+    /** Distributed async card wall: mounts persistent header immediately and loads cards inside SPlayerContentSlot. */
+    public static HomePanel asyncCards(String initialTitle, String emptyIcon, String emptyMessage,
+                                     Supplier<AsyncCardsResult> loader) {
+        return new HomePanel(Collections.emptyList(), initialTitle, Collections.emptyMap(),
+                loader, emptyIcon, emptyMessage);
+    }
+
+    /** 构建带有搜索关键词标记的歌单搜索结果页，供切换音源后原位重搜同一关键词。 */
+    public static HomePanel playlistSearch(List<PlayList> playlists, String title, String query) {
+        HomePanel panel = new HomePanel(playlists, title, Collections.emptyMap(), null, null, null);
+        panel.searchPlaylistQuery = query == null ? null : query.trim();
+        return panel;
+    }
+
+    public boolean isPlaylistSearchPage() {
+        return this.searchPlaylistQuery != null && !this.searchPlaylistQuery.isEmpty();
+    }
+
+    /** 切换音源后停留在歌单搜索结果页并按新音源自动重搜同一关键词。 */
+    public void reloadPlaylistSearchForCurrentSource() {
+        if (!this.isPlaylistSearchPage()) return;
+        final String query = this.searchPlaylistQuery;
+        final MusicPlatform targetPlatform = NeteaseMusicService.getCurrentPlatform();
+        final String targetAccountId = targetPlatform == MusicPlatform.BODIAN ? BodianMusicService.getAccountId() : "";
+        this.platform = targetPlatform;
+        this.platformAccountId = targetAccountId;
+        if (!UnifiedMusicSearchService.supportsPlaylistSearch(targetPlatform)) {
+            this.fixedPlaylists = Collections.emptyList();
+            this.fixedRecommendationTitle = targetPlatform.getDisplayName() + " 暂不支持歌单搜索 · " + query;
+            if (this.classicDelegate != null) {
+                this.classicDelegate = new ClassicHomePanel(this.fixedPlaylists, this.fixedRecommendationTitle, this.fixedPlaylistActions);
+                this.getChildren().clear();
+                this.addChild(this.classicDelegate);
+                this.classicDelegate.setBeforeRenderCallback(() ->
+                        this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
+            }
+            this.onInit();
+            return;
+        }
+        if (this.classicDelegate != null) {
+            final long ticket = NCMScreen.getInstance().beginContentRequest();
+            MultiThreadingUtil.runAsync(() -> {
+                List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(targetPlatform, query);
+                String title = UnifiedMusicSearchService.playlistSearchTitle(targetPlatform, query, results.size());
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!NCMScreen.getInstance().isContentRequestCurrent(ticket)
+                            || NeteaseMusicService.getCurrentPlatform() != targetPlatform
+                            || NCMScreen.getInstance().getCurrentPanel() != this) {
+                        return;
+                    }
+                    this.fixedPlaylists = new ArrayList<>(results);
+                    this.fixedRecommendationTitle = title;
+                    this.classicDelegate = new ClassicHomePanel(this.fixedPlaylists, title, this.fixedPlaylistActions);
+                    this.getChildren().clear();
+                    this.addChild(this.classicDelegate);
+                    this.classicDelegate.setBeforeRenderCallback(() ->
+                            this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
+                    this.classicDelegate.onInit();
+                });
+            });
+            return;
+        }
+        this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
+        this.layoutPlaceholder("正在从 " + targetPlatform.getDisplayName() + " 搜索歌单…", true, false);
+        final UiTicket ticket = this.requestTicket;
+        MultiThreadingUtil.runAsync(() -> {
+            List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(targetPlatform, query);
+            String title = UnifiedMusicSearchService.playlistSearchTitle(targetPlatform, query, results.size());
+            this.publishCallback(ticket, () -> {
+                this.fixedPlaylists = new ArrayList<>(results);
+                this.fixedRecommendationTitle = title;
+                if (results.isEmpty()) {
+                    this.layoutPlaceholder("未在 " + targetPlatform.getDisplayName() + " 找到相关歌单", false, false);
+                } else {
+                    this.requestLayout(this.fixedPlaylists, title);
+                    this.applyPendingLayout();
+                }
+            });
+        });
+    }
+
+    @Override
+    public boolean isContentLoading() {
+        return this.asyncCardsLoading;
     }
 
     /** True only for the platform recommendation home, not a fixed result/discovery page. */
     public boolean isDefaultHomePage() {
+        if (this.classicDelegate != null) return this.classicDelegate.isDefaultHomePage();
         return this.fixedPlaylists == null;
     }
 
     /** A short-lived visual snapshot is safe only after construction and scroll motion settle. */
     public boolean isTransitionSnapshotReady() {
+        if (this.classicDelegate != null) return this.classicDelegate.isTransitionSnapshotReady();
         return this.pendingCards == null && this.pendingHomeTracks == null && this.pendingUi.pending == null
                 && !this.reshape.isRunning() && this.scrollPanel != null
                 && !this.scrollPanel.isScrollActive();
@@ -115,22 +252,18 @@ public class HomePanel extends NCMPanel {
     private static volatile boolean bilibiliHomeLoading;
 
     // ─────────────────────────── W2 主页网格几何 ───────────────────────────
-    /** 页面左右内边距：页头与网格共用，网格视口宽度固定是「面板宽 - 24」。 */
-    private static final double PAGE_MARGIN = 12.0;
-    /** 欢迎语位置（pf25bold）。 */
-    private static final double HEADER_TITLE_Y = 12.0;
-    /** 「推荐歌单 · N」位置（pf14bold）。 */
-    private static final double HEADER_SUBTITLE_Y = 39.0;
-    /** 内容起始 y：占位布局与正式网格共用，数据到达时页面不跳。 */
-    private static final double CONTENT_TOP = 60.0;
-    /** 内容底部留白。 */
-    private static final double CONTENT_BOTTOM_PADDING = 12.0;
-    /** 卡片栅格间距（ScrollPanel 的横竖间距共用这一个值）。 */
-    private static final double GRID_GAP = 12.0;
-    /** hover 时封面四周各外扩多少：卡片宽里先给它留 5L，封面静态边长才是 cardW - 5。 */
-    private static final double COVER_HOVER_EXPANSION = 5.0;
-    /** 旧的密度公式：一列的基准宽 = 105 卡片 + 12 间距 = 117。 */
-    private static final double GRID_COLUMN_PITCH = 105.0 + GRID_GAP;
+    /** 页面左右内边距（SPlayer 主页 {@code px-6}）：页头与网格共用。 */
+    private static final double PAGE_MARGIN = SPlayerStyle.px(24);
+    /** 占位页（加载中/失败）里转子的起始 y：在页头标题之下。 */
+    private static final double CONTENT_TOP = SPlayerStyle.px(24) + SPlayerStyle.px(36) + SPlayerStyle.px(24);
+    /** 内容底部留白（{@code pb-10}）。 */
+    private static final double CONTENT_BOTTOM_PADDING = SPlayerStyle.px(16);
+    /** 卡片栅格间距（SPlayer CoverList {@code gap 16}；ScrollPanel 的横竖间距共用这一个值）。 */
+    private static final double GRID_GAP = SPlayerStyle.px(16);
+    /** 封面铺满卡片宽（SPlayer 的悬停是遮罩 + 播放键，不再外扩封面），所以不预留外扩量。 */
+    private static final double COVER_HOVER_EXPANSION = 0.0;
+    /** 一列的基准宽 = CoverList 的 {@code minSize 140} + 间距。 */
+    private static final double GRID_COLUMN_PITCH = SPlayerStyle.px(140) + GRID_GAP;
     /**
      * 网格量化单位：1/64 L。
      *
@@ -142,8 +275,16 @@ public class HomePanel extends NCMPanel {
 
     @Override
     public void onInit() {
+        if (this.classicDelegate != null) {
+            this.classicDelegate.onInit();
+            return;
+        }
         this.hostClosed = false;
         this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
+        if (this.asyncCardsLoader != null) {
+            this.initAsyncCardsShell();
+            return;
+        }
         if (fixedPlaylists != null) {
             requestLayout(fixedPlaylists, fixedRecommendationTitle == null || fixedRecommendationTitle.trim().isEmpty()
                     ? "歌单搜索" : fixedRecommendationTitle);
@@ -180,12 +321,19 @@ public class HomePanel extends NCMPanel {
     private void showInitialPlaceholder() {
         if (!this.getChildren().isEmpty()) return;
         PendingHomeData data = this.pendingUi.pending;
-        layoutPlaceholder(data != null && data.playlists == null ? data.title : "正在加载…",
-                data == null || data.playlists != null || data.spinning);
+        // 结果在建页之前就已经到了（而且是失败/空）时，沿用那条数据：文案、是否在转、是否失败。
+        final boolean settled = data != null && data.playlists == null;
+        layoutPlaceholder(settled ? data.title : "正在加载…",
+                data == null || data.playlists != null || data.spinning,
+                settled && data.failed);
     }
 
     /** End UI ownership without cancelling recommendation work that still populates shared caches. */
     public void onHostClosed() {
+        if (this.classicDelegate != null) {
+            this.classicDelegate.onHostClosed();
+            return;
+        }
         this.hostClosed = true;
         this.pendingUi.close();
         this.pendingCards = null;
@@ -199,6 +347,10 @@ public class HomePanel extends NCMPanel {
 
     /** Only a real host reopen refreshes the retained page; history navigation does not re-request. */
     public void onHostOpened() {
+        if (this.classicDelegate != null) {
+            this.classicDelegate.onHostOpened();
+            return;
+        }
         if (this.hostClosed) this.onInit();
     }
 
@@ -215,16 +367,26 @@ public class HomePanel extends NCMPanel {
     }
 
     private void requestLayout(List<PlayList> playlists, String title) {
-        queueHomeData(new PendingHomeData(new ArrayList<>(playlists), title, false, false));
+        queueHomeData(new PendingHomeData(new ArrayList<>(playlists), title, false, false, false));
     }
 
+    /** 请求仍在进行：页头 + 居中的转子。 */
     private void requestPlaceholder(String message, boolean spinning) {
-        queueHomeData(new PendingHomeData(null, message, spinning, false));
+        queueHomeData(new PendingHomeData(null, message, spinning, false, false));
+    }
+
+    /**
+     * 请求失败：页头 + 错误态（警示三角 + 原因 + 重试）。
+     *
+     * <p>和「空」分开记，不靠文案里有没有「失败」二字去猜 —— 那样改一句提示就会把错误态变成空状态。</p>
+     */
+    private void requestFailure(String message) {
+        queueHomeData(new PendingHomeData(null, message, false, false, true));
     }
 
     private void requestQishuiProgress(List<PlayList> playlists) {
         if (!playlists.isEmpty()) queueHomeData(new PendingHomeData(
-                new ArrayList<>(playlists), qishuiRecommendationTitle(playlists.size()), false, true));
+                new ArrayList<>(playlists), qishuiRecommendationTitle(playlists.size()), false, true, false));
     }
 
     private void queueHomeData(PendingHomeData data) {
@@ -239,7 +401,7 @@ public class HomePanel extends NCMPanel {
                 NCMScreen.getInstance().getContentHostGeneration());
         if (data == null) return;
         if (data.playlists == null) {
-            layoutPlaceholder(data.title, data.spinning);
+            layoutPlaceholder(data.title, data.spinning, data.failed);
             this.layoutRequestGeneration = -1L;
         } else if (data.progressive && this.cardsPanel != null
                 && this.layoutRequestGeneration == this.requestTicket.generation) {
@@ -256,6 +418,10 @@ public class HomePanel extends NCMPanel {
      * Motion/handoff/settle grace retain the old shell; existing cards still use the one-item budget.
      */
     public void pumpPendingUi() {
+        if (this.classicDelegate != null) {
+            this.classicDelegate.pumpPendingUi();
+            return;
+        }
         pumpPendingUiInternal();
         this.pumpedBeforeRender = true;
     }
@@ -328,12 +494,16 @@ public class HomePanel extends NCMPanel {
         private final String title;
         private final boolean spinning;
         private final boolean progressive;
+        /** 这是一次失败（而不是「还没好」或「没内容」）；见 {@link #requestFailure}。 */
+        private final boolean failed;
 
-        private PendingHomeData(List<PlayList> playlists, String title, boolean spinning, boolean progressive) {
+        private PendingHomeData(List<PlayList> playlists, String title, boolean spinning, boolean progressive,
+                                boolean failed) {
             this.playlists = playlists;
             this.title = title;
             this.spinning = spinning;
             this.progressive = progressive;
+            this.failed = failed;
         }
     }
 
@@ -355,11 +525,15 @@ public class HomePanel extends NCMPanel {
      * </ul>
      */
     public static void prewarm() {
+        if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
+            ClassicHomePanel.prewarm();
+            return;
+        }
         try {
             HomePanel dummy = new HomePanel(Collections.singletonList(
                     new PlayList(-1L, "prewarm", "", 0, 0L, null, null, 0L)), "prewarm");
             dummy.prewarming = true;
-            dummy.layoutPlaceholder("prewarm", true);
+            dummy.layoutPlaceholder("prewarm", true, false);
             dummy.onInit();
         } catch (Throwable t) {
             // 预热只买「首开不卡」这一份收益；失败时完整路径在真正打开时照常执行。
@@ -389,11 +563,21 @@ public class HomePanel extends NCMPanel {
      * 页面整片空白，看不出是在加载还是坏了。{@link #layout} 开头就 {@code getChildren().clear()}，
      * 所以数据回来时这份占位会被自然覆盖，不需要额外清理。</p>
      *
-     * @param spinning {@code false} 用于终态提示（获取失败），此时不该继续转
+     * <h3>三种状态按 SPlayer 的规格画</h3>
+     * <p>加载中是标准的圆弧转子 +「加载中」；获取失败是警示三角 +「加载失败」+ 带图标的「重试」；
+     * 没有内容是图标 + 一行字。页头（问候语）三种状态下都在，位置与正式页头一致。</p>
+     *
+     * <p>说明：SPlayer 的首页本身没有整页的加载/失败状态 —— 它是页头立刻画出来、各区块数据到了
+     * 才出现。本仓的首页是一整面推荐卡片墙，做不到逐区块渐进，所以这里对齐的是它<b>状态</b>的
+     * 规格（转子、错误态、空态长什么样），而不是它首页的版式。</p>
+     *
+     * @param message 状态文案：失败时是原因，空状态时是提示；加载中不用它
+     * @param failed   {@code true} = 获取失败（带重试）；{@code false} 时由 {@code spinning} 决定加载中还是空
      */
-    private void layoutPlaceholder(String message, boolean spinning) {
+    private void layoutPlaceholder(String message, boolean spinning, boolean failed) {
         this.getChildren().clear();
         this.scrollPanel = null;
+        this.trackMenu = null;
         // 占位布局把网格整个丢掉，还没建完的那些卡片也就没有落点了：一起清掉，
         // 否则它们会在下一次 layout 时被追加到新网格上（连的是上一份数据）。
         this.cardsPanel = null;
@@ -402,28 +586,43 @@ public class HomePanel extends NCMPanel {
         this.pendingHomeTrackPlaylist = null;
         this.pendingHomeTrackIndex = 0;
         this.pendingCardActions = Collections.emptyMap();
-        this.recommendationsLabel = null;
+        this.recommendationsText = null;
+        this.directFeedHeader = null;
         this.displayedCardIds.clear();
         this.layoutGeneration++;
-        final String welcomeText = welcomeTextFor(platform);
+        final String welcomeText = this.fixedPlaylists == null ? HomeSections.greeting(platform)
+                : welcomeTextFor(platform);
 
-        LabelWidget lblWelcome = new LabelWidget(welcomeText, FontManager.pf25bold);
+        // 加载中的占位页也是 SPlayer 页头：text-3xl 粗体标题，位置与正式页头一致，数据到达时不跳。
+        Panel lblWelcome = new Panel() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                this.setBounds(PAGE_MARGIN, 0, Math.max(1.0, HomePanel.this.getWidth() - PAGE_MARGIN * 2.0),
+                        CONTENT_TOP);
+                SPlayerStyle.text(SPlayerStyle.text3xl(), welcomeText, this.getX(),
+                        this.getY() + SPlayerStyle.px(24) + SPlayerStyle.px(18), this.getWidth(),
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
+            }
+        };
         lblWelcome.setClickable(false);
-        lblWelcome.setBeforeRenderCallback(() -> lblWelcome
-                .setPosition(PAGE_MARGIN, HEADER_TITLE_Y)
-                .setMaxWidth(Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0))
-                .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)));
         this.addChild(lblWelcome);
 
         // 占位内容与正式网格从同一个 y 起排：数据回来换成网格时页面不会跳一下。
-        PanelLoadingWidget indicator = new PanelLoadingWidget(message);
-        indicator.setSpinning(spinning);
-        indicator.setClickable(false);
-        indicator.setBeforeRenderCallback(() -> indicator.setBounds(PAGE_MARGIN, CONTENT_TOP,
+        final PanelStateWidget state = new PanelStateWidget();
+        state.setClickable(false);
+        state.setBeforeRenderCallback(() -> state.setBounds(PAGE_MARGIN, CONTENT_TOP,
                 Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0),
                 Math.max(1.0, this.getHeight() - CONTENT_TOP - 30.0)));
-        this.addChild(indicator);
+        this.addChild(state);
+        if (failed) {
+            // 重试统一走 onInit：它按当前平台重新分发到对应的加载入口，并发新票根让旧请求作废
+            //（onHostOpened 已经这么用）。各平台的三十多处失败点不必各带一个重试动作。
+            state.error(message, this::onInit);
+        } else if (spinning) {
+            state.loading(null);
+        } else {
+            state.empty(SPlayerIcons.MUSIC, message);
+        }
     }
 
     private void loadNeteaseHome() {
@@ -512,7 +711,7 @@ public class HomePanel extends NCMPanel {
                 // 那比"页面空白"更糟 —— 用户会一直等一个不会来的结果。
                 // 有缓存时页面上已经是真实内容，不能拿失败提示把它盖掉。
                 if (hadCache) return;
-                requestPlaceholder("推荐歌单获取失败，请稍后重试", false);
+                requestFailure("推荐歌单获取失败，请稍后重试");
             });
 
             System.out.println("[Music] Loaded " + result.size() + " Netease homepage playlists.");
@@ -637,7 +836,7 @@ public class HomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, qqRecommendationTitle(displayed.size()));
                     } else {
-                        requestPlaceholder("QQ 音乐推荐获取失败，请稍后重试", false);
+                        requestFailure("QQ 音乐推荐获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable throwable) {
@@ -645,7 +844,7 @@ public class HomePanel extends NCMPanel {
                 System.err.println("[Music] QQ 首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("QQ 音乐推荐获取失败，请稍后重试", false);
+                        requestFailure("QQ 音乐推荐获取失败，请稍后重试");
                 });
             } finally {
                 qqHomeLoading = false;
@@ -686,7 +885,7 @@ public class HomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("QQ 音乐推荐获取失败，请稍后重试", false);
+                requestFailure("QQ 音乐推荐获取失败，请稍后重试");
             } else {
                 requestLayout(cached, qqRecommendationTitle(cached.size()));
             }
@@ -733,12 +932,12 @@ public class HomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, bodianRecommendationTitle(displayed.size()));
                     } else {
-                        requestPlaceholder("波点音乐推荐获取失败，请稍后重试", false);
+                        requestFailure("波点音乐推荐获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable failure) {
                 System.err.println("[Music/Bodian] Home recommendations failed: " + failure.getMessage());
-                publishCallback(ticket, () -> requestPlaceholder("波点音乐推荐获取失败，请稍后重试", false));
+                publishCallback(ticket, () -> requestFailure("波点音乐推荐获取失败，请稍后重试"));
             } finally {
                 bodianHomeLoading = false;
             }
@@ -773,7 +972,7 @@ public class HomePanel extends NCMPanel {
         final List<PlayList> cached = accountId.equals(bodianHomeAccountId)
                 ? new ArrayList<>(bodianHomePlaylists) : Collections.emptyList();
         publishCallback(ticket, () -> {
-            if (cached.isEmpty()) requestPlaceholder("波点音乐推荐获取失败，请稍后重试", false);
+            if (cached.isEmpty()) requestFailure("波点音乐推荐获取失败，请稍后重试");
             else requestLayout(cached, bodianRecommendationTitle(cached.size()));
         });
     }
@@ -819,14 +1018,14 @@ public class HomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, kugouRecommendationTitle(displayed.size()));
                     } else {
-                        requestPlaceholder("酷狗推荐获取失败，请稍后重试", false);
+                        requestFailure("酷狗推荐获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable throwable) {
                 System.err.println("[Music] 酷狗首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("酷狗推荐获取失败，请稍后重试", false);
+                        requestFailure("酷狗推荐获取失败，请稍后重试");
                 });
             } finally {
                 kugouHomeLoading = false;
@@ -849,7 +1048,7 @@ public class HomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("酷狗推荐获取失败，请稍后重试", false);
+                requestFailure("酷狗推荐获取失败，请稍后重试");
             } else {
                 requestLayout(cached, kugouRecommendationTitle(cached.size()));
             }
@@ -1068,7 +1267,7 @@ public class HomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestLayout(displayed, titleLine);
                     } else {
-                        requestPlaceholder("Apple Music 推荐获取失败，请稍后重试", false);
+                        requestFailure("Apple Music 推荐获取失败，请稍后重试");
                     }
                 });
             } finally {
@@ -1104,7 +1303,7 @@ public class HomePanel extends NCMPanel {
         }
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.APPLE) {
-                requestPlaceholder("Apple Music 推荐获取失败，请稍后重试", false);
+                requestFailure("Apple Music 推荐获取失败，请稍后重试");
             }
         });
     }
@@ -1150,7 +1349,7 @@ public class HomePanel extends NCMPanel {
                 System.err.println("[Music] B 站首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("B 站收藏夹获取失败，请稍后重试", false);
+                        requestFailure("B 站收藏夹获取失败，请稍后重试");
                 });
             } finally {
                 bilibiliHomeLoading = false;
@@ -1173,7 +1372,7 @@ public class HomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("B 站收藏夹获取失败，请稍后重试", false);
+                requestFailure("B 站收藏夹获取失败，请稍后重试");
             } else {
                 requestLayout(cached, "我的收藏夹 · " + cached.size());
             }
@@ -1224,14 +1423,14 @@ public class HomePanel extends NCMPanel {
                     if (!displayed.isEmpty()) {
                         requestQishuiProgress(displayed);
                     } else {
-                        requestPlaceholder("汽水推荐歌单获取失败，请稍后重试", false);
+                        requestFailure("汽水推荐歌单获取失败，请稍后重试");
                     }
                 });
             } catch (Throwable throwable) {
                 System.err.println("[Music] 汽水首页加载失败: " + throwable);
                 publishCallback(ticket, () -> {
                     if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestPlaceholder("汽水推荐歌单获取失败，请稍后重试", false);
+                        requestFailure("汽水推荐歌单获取失败，请稍后重试");
                 });
             } finally {
                 qishuiHomeLoading = false;
@@ -1274,9 +1473,7 @@ public class HomePanel extends NCMPanel {
             if (this.displayedCardIds.add(playlist.getId())) fresh.add(playlist);
         }
         if (fresh.isEmpty()) return;
-        if (this.recommendationsLabel != null) {
-            this.recommendationsLabel.setLabel(qishuiRecommendationTitle(this.displayedCardIds.size()));
-        }
+        this.recommendationsText = qishuiRecommendationTitle(this.displayedCardIds.size());
         this.pendingCardActions = this.fixedPlaylistActions;
         if (this.pendingCards != null) {
             this.pendingCards.addAll(fresh);
@@ -1300,7 +1497,7 @@ public class HomePanel extends NCMPanel {
         publishCallback(ticket, () -> {
             if (NeteaseMusicService.getCurrentPlatform() != platform) return;
             if (cached.isEmpty()) {
-                requestPlaceholder("汽水推荐歌单获取失败，请稍后重试", false);
+                requestFailure("汽水推荐歌单获取失败，请稍后重试");
             } else {
                 requestLayout(cached, qishuiRecommendationTitle(cached.size()));
             }
@@ -1348,6 +1545,9 @@ public class HomePanel extends NCMPanel {
 
     private void layout(List<PlayList> displayedPlayLists, String recommendationsText) {
         this.getChildren().clear();
+        // 首页曲目行右键菜单的宿主：随这棵树一起重建，onRender 每帧把它放回最上层。
+        this.trackMenu = new DropdownMenu();
+        this.addChild(this.trackMenu);
         final String welcomeText = welcomeTextFor(platform);
         final PlayList trackFeed = singleTrackFeed(displayedPlayLists);
         final boolean directTrackFeed = trackFeed != null;
@@ -1372,25 +1572,36 @@ public class HomePanel extends NCMPanel {
         // 那里跑在子控件之前，本帧新补的卡片在构造时就能拿到当帧列宽。
         // 账号身份已经挪到侧栏的账号行（那里本来就有头像和昵称），主页下方不再需要给它留位置。
 
-        LabelWidget lblWelcome = new LabelWidget(welcomeText, FontManager.pf25bold);
-        lblWelcome.setBeforeRenderCallback(() -> lblWelcome
-                .setPosition(PAGE_MARGIN, HEADER_TITLE_Y)
-                .setMaxWidth(Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0))
-                .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)));
-        this.addChild(lblWelcome);
+        // SPlayer 主页整页滚动：页头与各板块是网格里占满一整行的子项，和歌单卡片一起滚。
+        // 直接曲目流（YouTube/Spotify/Apple 的个人推荐）是等高行的快速列表，塞不进不等高的板块，
+        // 那时页头钉在列表上方（directFeedHeader），列表从它下面开始。
+        this.recommendationsText = recommendationsText;
+        final boolean defaultHome = this.fixedPlaylists == null;
+        HomeSections.Greeting greeting = new HomeSections.Greeting(scrollPanel,
+                () -> defaultHome ? HomeSections.greeting(platform) : this.recommendationsText,
+                defaultHome ? () -> "音乐已就绪，挑一首开始吧" : null, defaultHome);
+        if (directTrackFeed) {
+            this.directFeedHeader = greeting;
+            this.addChild(greeting);
+            greeting.primeSize();
+        } else {
+            this.directFeedHeader = null;
+            List<AbstractWidget<?>> sections = new ArrayList<>();
+            sections.add(greeting.primeSize());
+            if (defaultHome) {
+                DailyRecommendService.ensureLoaded(platform, () -> NCMScreen.getInstance().invalidateTransitionContent());
+                this.dailyHero = new HomeSections.DailyHero(scrollPanel, platform);
+                sections.add(this.dailyHero.primeSize());
+                sections.add(new HomeSections.QuickActions(scrollPanel, platform).primeSize());
+                sections.add(new HomeSections.RepeatListening(scrollPanel).primeSize());
+                sections.add(new HomeSections.GridTitle(scrollPanel, () -> this.recommendationsText,
+                        () -> "为你量身定制的歌单精选").primeSize());
+            } else {
+                this.dailyHero = null;
+            }
+            scrollPanel.addChild(sections);
+        }
 
-        LabelWidget lblRecommendations = new LabelWidget(recommendationsText, FontManager.pf14bold);
-        lblRecommendations.setBeforeRenderCallback(() -> lblRecommendations
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
-                .setMaxWidth(Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0))
-                .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(PAGE_MARGIN, HEADER_SUBTITLE_Y));
-        this.addChild(lblRecommendations);
-        // 渐进发布的追加批要改这一行的计数（60 → 150），而不是重建整页。
-        this.recommendationsLabel = lblRecommendations;
-
-        // 标题刻意加在被裁剪网格之后，因此它们始终在最上。
         //
         // 卡片按网格顺序错峰落进来，和歌单页的曲目行用的是同一套动作（PanelItemEntrance）：
         // 主页以前完全没有进场，切回主页就是整屏内容凭空出现，和旁边那些有动画的页面比很突兀。
@@ -1464,17 +1675,127 @@ public class HomePanel extends NCMPanel {
             this.reshapeAwaitingSettle = false;
             this.reshape.settleSoon();
         }
-        if (this.scrollPanel != null) {
+        if (this.asyncContentSlot == null && this.scrollPanel != null) {
+            double top = 0.0;
+            if (this.directFeedHeader != null) {
+                this.directFeedHeader.setPosition(PAGE_MARGIN, 0);
+                top = this.directFeedHeader.getHeight();
+            }
             this.scrollPanel.setBounds(
                     PAGE_MARGIN,
-                    CONTENT_TOP,
+                    top,
                     Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0),
-                    Math.max(1.0, this.getHeight() - CONTENT_TOP - CONTENT_BOTTOM_PADDING));
+                    Math.max(1.0, this.getHeight() - top - CONTENT_BOTTOM_PADDING));
+            // 每日推荐没到（或这个音源没有）时整块隐藏：隐藏的子项不进网格排版，也就不留一行空白。
+            // 显隐由这里驱动 —— 被隐藏的控件自己的回调不再执行，没法把自己显示回来。
+            if (this.dailyHero != null) {
+                boolean hidden = DailyRecommendService.peek(platform) == null;
+                if (this.dailyHero.isHidden() != hidden) {
+                    this.dailyHero.setHidden(hidden);
+                    this.scrollPanel.invalidateLayout();
+                }
+            }
         }
+    }
+
+    private void initAsyncCardsShell() {
+        this.getChildren().clear();
+        this.cardsPanel = null;
+        this.scrollPanel = null;
+        this.pendingCards = null;
+        this.pendingCardIndex = 0;
+        this.directFeedHeader = null;
+        this.dailyHero = null;
+        this.trackMenu = new DropdownMenu();
+        this.addChild(this.trackMenu);
+
+        ScrollPanel gridScroll = new ScrollPanel();
+        this.scrollPanel = gridScroll;
+        this.cardsPanel = gridScroll;
+        gridScroll.setScrollStrength(44);
+        gridScroll.setSpacing(GRID_GAP)
+                .setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL)
+                .setIndexedVerticalLayout();
+        gridScroll.setBeforeRenderCallback(() -> gridScroll.setMargin(0));
+
+        HomeSections.Greeting header = new HomeSections.Greeting(
+                gridScroll,
+                () -> this.asyncLoadedTitle != null ? this.asyncLoadedTitle : this.fixedRecommendationTitle,
+                () -> this.asyncCardsLoading ? "正在获取…" : "",
+                false);
+        this.addChild(header);
+        header.primeSize();
+
+        this.asyncContentSlot = new SPlayerContentSlot();
+        this.addChild(this.asyncContentSlot);
+        this.asyncContentSlot.contentHost().addChild(gridScroll);
+        this.asyncContentSlot.setBeforeRenderCallback(() -> {
+            header.setPosition(PAGE_MARGIN, 0);
+            double top = header.getHeight();
+            this.asyncContentSlot.setBounds(
+                    PAGE_MARGIN,
+                    top,
+                    Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2.0),
+                    Math.max(1.0, this.getHeight() - top - CONTENT_BOTTOM_PADDING));
+        });
+
+        this.startAsyncCardsLoad();
+    }
+
+    private void startAsyncCardsLoad() {
+        if (this.asyncCardsLoader == null || this.asyncContentSlot == null) return;
+        final long generation = ++this.asyncCardsGeneration;
+        final long hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
+        this.asyncCardsLoading = true;
+        this.asyncContentSlot.showLoading(null);
+        MultiThreadingUtil.runAsync(() -> {
+            AsyncCardsResult loaded = null;
+            Throwable failure = null;
+            try {
+                loaded = this.asyncCardsLoader.get();
+            } catch (Throwable throwable) {
+                failure = throwable;
+                System.err.println("[Music] 卡片页异步加载失败: " + throwable);
+            }
+            final AsyncCardsResult result = loaded;
+            final Throwable error = failure;
+            MultiThreadingUtil.runOnMainThread(() -> {
+                NCMScreen screen = NCMScreen.getInstance();
+                if (generation != this.asyncCardsGeneration
+                        || hostGeneration != screen.getContentHostGeneration()
+                        || !screen.isContentPanelActive(this)) {
+                    return;
+                }
+                this.asyncCardsLoading = false;
+                if (error != null) {
+                    String detail = error.getMessage() == null || error.getMessage().trim().isEmpty()
+                            ? error.getClass().getSimpleName() : error.getMessage().trim();
+                    this.asyncContentSlot.showError(detail, this::startAsyncCardsLoad);
+                    return;
+                }
+                if (result == null || result.playlists.isEmpty()) {
+                    this.asyncContentSlot.showEmpty(this.asyncEmptyIcon, this.asyncEmptyMessage);
+                    return;
+                }
+                this.asyncLoadedTitle = result.title;
+                this.scrollPanel.getChildren().clear();
+                this.displayedCardIds.clear();
+                for (PlayList p : result.playlists) {
+                    if (p != null) this.displayedCardIds.add(p.getId());
+                }
+                this.pendingCards = new ArrayList<>(result.playlists);
+                this.pendingCardIndex = 0;
+                this.pendingCardActions = result.cardActions;
+                this.buildPendingCards();
+                this.asyncContentSlot.showContent();
+            });
+        });
     }
 
     /** 攒着还没建完的卡片源（{@link #buildPendingCards} 每帧消耗一批）。 */
     private List<PlayList> pendingCards;
+    /** 首页曲目行右键菜单的宿主；随 {@link #layout} 重建，占位布局里为 {@code null}。 */
+    private DropdownMenu trackMenu;
     private int pendingCardIndex;
     private List<Music> pendingHomeTracks;
     private PlayList pendingHomeTrackPlaylist;
@@ -1489,8 +1810,12 @@ public class HomePanel extends NCMPanel {
     private volatile long layoutGeneration;
     /** 网格上现有卡片的歌单 id。追加时据此判重：渐进发布是累积快照，前后必然重叠。 */
     private final java.util.Set<Long> displayedCardIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** 「推荐歌单 · N」那一行。追加后要就地改数字，而不是重建整页。 */
-    private LabelWidget recommendationsLabel;
+    /** 「推荐歌单 · N」那一行的文字。渐进追加后就地改数字，而不是重建整页。 */
+    private volatile String recommendationsText;
+    /** 直接曲目流时钉在列表上方的页头（网格模式下页头在网格里，这里是 null）。 */
+    private HomeSections.Greeting directFeedHeader;
+    /** 每日推荐大卡：没有数据时从网格里隐藏，不留一行空白。 */
+    private HomeSections.DailyHero dailyHero;
 
     /**
      * 每帧只构建一小批卡片。
@@ -1522,7 +1847,9 @@ public class HomePanel extends NCMPanel {
                         this.pendingCardActions.get(playList.getId()), this.grid, this.reshape,
                         this.cardsPanel);
                 card.setShouldOverrideMouseCursor(true);
-                card.setEntranceAnimation(this.revealQueue);
+                if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    card.setEntranceAnimation(this.revealQueue);
+                }
                 batch.add(card);
                 if (System.nanoTime() - startedAt >= CARD_BUILD_BUDGET_NANOS) break;
             }
@@ -1551,7 +1878,10 @@ public class HomePanel extends NCMPanel {
                 MusicWidget row = new MusicWidget(this.pendingHomeTracks.get(index),
                         this.pendingHomeTrackPlaylist, index);
                 row.setShouldOverrideMouseCursor(true);
-                row.setEntranceAnimation(this.revealQueue);
+                if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    row.setEntranceAnimation(this.revealQueue);
+                }
+                row.setContextMenuHost(this.trackMenu);
                 batch.add(row);
                 if (System.nanoTime() - startedAt >= MUSIC_ROW_BUILD_BUDGET_NANOS) break;
             }
@@ -1588,9 +1918,11 @@ public class HomePanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (this.classicDelegate != null) return;
         // No frame API is needed: the host calls the public pump, then may draw a cached page.
         if (!this.pumpedBeforeRender) pumpPendingUiInternal();
         this.pumpedBeforeRender = false;
+        if (this.trackMenu != null) this.trackMenu.toFront(this);
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.scrollPanel != null && this.scrollPanel.isScrollActive());
         super.onRender(mouseX, mouseY);
@@ -1804,13 +2136,15 @@ public class HomePanel extends NCMPanel {
 
     private static class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
 
-        /** 网易云首页网格中两条标题行之间的额外空隙。 */
-        private static final double NETEASE_TITLE_LINE_GAP = 6.0;
-        private static final double DEFAULT_TITLE_LINE_GAP = 4.0;
-        /** 封面静态内缩：四周各 2.5L，正好是 hover 外扩量（5L）的一半。 */
-        private static final double COVER_INSET = COVER_HOVER_EXPANSION * .5;
-        private static final double COVER_TITLE_SPACING = 4.0;
-        private static final double COVER_RADIUS = 4.0;
+        /** 标题两行之间的空隙（{@code leading-snug}）。 */
+        private static final double NETEASE_TITLE_LINE_GAP = SPlayerStyle.px(2);
+        private static final double DEFAULT_TITLE_LINE_GAP = SPlayerStyle.px(2);
+        /** 封面铺满卡片宽：SPlayer 的封面贴着卡片边，没有内缩。 */
+        private static final double COVER_INSET = 0.0;
+        /** 信息区内边距（{@code px-2.5 py-2.5}）。 */
+        private static final double INFO_PADDING = SPlayerStyle.px(10);
+        private static final double COVER_TITLE_SPACING = INFO_PADDING;
+        private static final double COVER_RADIUS = SPlayerStyle.RADIUS_XL;
         /** 标题超过两行时第二行的收尾省略号。 */
         private static final String TITLE_ELLIPSIS = "\u2026";
 
@@ -1893,14 +2227,14 @@ public class HomePanel extends NCMPanel {
             this.reshape = reshape;
             this.container = container;
             this.titleText = safePlaylistTitle(playList.getName());
-            this.titleFont = FontManager.pf14bold;
+            this.titleFont = SPlayerStyle.textSm(false);
             this.titleLineGap = playList.getPlatform() == MusicPlatform.NETEASE
                     ? NETEASE_TITLE_LINE_GAP : DEFAULT_TITLE_LINE_GAP;
 
             // 先用占位的一行文本把标题控件建出来：真正的两行折行在构建末尾的
             // applyGridGeometry 里按当帧封面宽度做一次，之后由缓存键守住，滚动时一帧都不重量。
             this.titleWidget = new PlaylistTitleWidget(new String[]{this.titleText},
-                    this.titleFont, this.titleLineGap, this.grid.coverSize);
+                    this.titleFont, this.titleLineGap, Math.max(1.0, this.grid.cardWidth - INFO_PADDING * 2.0));
 
             // 封面先用 1×1 建出来；真实几何在构建末尾落一次，之后只在网格列宽变化时重挂。
             RoundedImageWidget cover = new RoundedImageWidget(this::getCoverLocation, 0, 0, 1.0, 1.0);
@@ -1930,19 +2264,17 @@ public class HomePanel extends NCMPanel {
                             coverLoaded = this.loadCover();
                         }
 
-                        // 悬停外扩的逼近：用比例逼近（跟手），但收敛后必须精确归位。
-                        // 原来永远差一点点、每帧都在动，封面 bounds 于是每帧重设 ——
-                        // 缩放窗口时这层微动会和重排叠在一起，看起来就是抖。
-                        final double emphasizeTarget = cover.isHovering() ? COVER_HOVER_EXPANSION : 0.0;
+                        // SPlayer CoverCard 的悬停：整卡 bg-primary/10、封面压暗、右下角浮出播放键。
+                        // 封面本身不再外扩（emphasizeAnim 只做悬停进度，见 afterRenderChildren）。
                         this.emphasizeAnim = Interpolations.interpolate(this.emphasizeAnim,
-                                emphasizeTarget, .2f);
-                        if (Math.abs(this.emphasizeAnim - emphasizeTarget) < .01) {
-                            this.emphasizeAnim = emphasizeTarget;
+                                this.isHovering() || cover.isHovering() ? 1.0 : 0.0, .28f);
+                        if (Math.abs(this.emphasizeAnim - Math.round(this.emphasizeAnim)) < .004) {
+                            this.emphasizeAnim = Math.round(this.emphasizeAnim);
                         }
 
                         // 悬停只让封面在卡片里胀满：x/y 与尺寸都由「卡片宽 - 当前封面边」推出来。
                         // 标题位置是网格几何算好的常量，不会跟着这张封面的动画斜移。
-                        final double size = this.coverSize + this.emphasizeAnim;
+                        final double size = this.coverSize;
                         final double inset = (this.cardWidth - size) * .5;
                         // 尺寸真的变了才重设 bounds：静止的封面不该每帧重录一次圆角裁剪。
                         if (cover.getWidth() != size || cover.getX() != inset) {
@@ -2015,7 +2347,7 @@ public class HomePanel extends NCMPanel {
             // 字形就绪状态，滚动、悬停期间这里只是一次 long 比较加两次 double 比较。
             // 容器传给 applyGridGeometry 供卡高变化时失效布局签名（正常路径是一帧一次 null 判断）。
             this.applyGridGeometry(this.container);
-            this.updateTitleLines(this.coverSize);
+            this.updateTitleLines(this.titleWidth());
 
             // 进场与重排共用同一个矩阵通道：任一条还在动就挂上合成变换，两条都停了才摘掉。
             // 摘掉之后停住的卡片每帧只付一次 null 判断，不再有 pushMatrix。
@@ -2024,9 +2356,13 @@ public class HomePanel extends NCMPanel {
             // 封面底板：图还没到时先给一块 ELEMENT_BACKGROUND 圆角占位，避免那个位置是个黑洞；
             // 图到了自然被封面完全盖住。直接画在子控件之前（=封面下面），不新增控件树，
             // 也不参与命中测试。
+            if (this.emphasizeAnim > .004) {
+                SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), COVER_RADIUS,
+                        SPlayerStyle.a(SPlayerStyle.primary(), .10 * this.emphasizeAnim, this.getAlpha()));
+            }
             this.roundedRect(this.getX() + COVER_INSET, this.getY() + COVER_INSET,
                     this.coverSize, this.coverSize, COVER_RADIUS,
-                    reAlpha(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), this.getAlpha()));
+                    SPlayerStyle.a(SPlayerStyle.onSurface(), .08, this.getAlpha()));
 
             // 记下本帧的真实排版位置，供下一帧判「有没有被重排」。
             // 重排补间进行中<b>不更新</b>：补间的基准必须固定成「换代那一刻的位置」，
@@ -2035,6 +2371,28 @@ public class HomePanel extends NCMPanel {
                 this.lastLayoutX = this.getX();
                 this.lastLayoutY = this.getY();
             }
+        }
+
+        /**
+         * 悬停遮罩画在封面之上：{@code brightness-80} 的压暗与右下角 {@code size-9 bg-white/50} 的播放键，
+         * 播放键从下方 6px 滑上来。点卡片本身仍是打开歌单（播放键只是视觉提示，与 SPlayer 一致）。
+         */
+        @Override
+        protected void afterRenderChildren(double mouseX, double mouseY) {
+            final double hover = this.emphasizeAnim;
+            if (hover <= .004) return;
+            final float alpha = this.getAlpha();
+            final double x = this.getX() + COVER_INSET;
+            final double y = this.getY() + COVER_INSET;
+            SPlayerStyle.fill(x, y, this.coverSize, this.coverSize, COVER_RADIUS,
+                    SPlayerStyle.a(0x000000, .20 * hover, alpha));
+            final double button = SPlayerStyle.px(36);
+            final double margin = SPlayerStyle.px(8);
+            final double centerX = x + this.coverSize - margin - button * .5;
+            final double centerY = y + this.coverSize - margin - button * .5 + SPlayerStyle.px(6) * (1.0 - hover);
+            SPlayerStyle.circle(centerX, centerY, button * .5, SPlayerStyle.a(0xFFFFFF, .50 * hover, alpha));
+            SPlayerIcons.draw(SPlayerIcons.PLAY, centerX + SPlayerStyle.px(1), centerY, SPlayerStyle.px(18),
+                    SPlayerStyle.a(0xFFFFFF, hover, alpha), true);
         }
 
         /**
@@ -2165,12 +2523,12 @@ public class HomePanel extends NCMPanel {
             // 真实列宽（100~123 视视口而定）差的那十几像素恰好是一个行进 —— 先算后刷的话，
             // 标题被 setPosition 到旧快照的位置、压进封面下缘，且此后不再重挂，错误永久冻结。
             final double titleY = COVER_INSET + this.coverSize + COVER_TITLE_SPACING;
-            final double newHeight = titleY + this.titleWidget.getBlockHeight();
+            final double newHeight = titleY + this.titleWidget.getBlockHeight() + INFO_PADDING;
             final boolean heightChanged = Math.abs(this.getHeight() - newHeight) > .01;
 
             if (gridChanged || metricsChanged) {
-                this.titleWidget.setPosition(COVER_INSET, titleY);
-                this.updateTitleLines(this.coverSize);
+                this.titleWidget.setPosition(INFO_PADDING, titleY);
+                this.updateTitleLines(this.titleWidth());
             }
 
             this.setBounds(this.cardWidth, newHeight);
@@ -2180,6 +2538,11 @@ public class HomePanel extends NCMPanel {
             if (metricsChanged) {
                 this.appliedMetrics = this.titleFont.metricsRevision();
             }
+        }
+
+        /** 标题可用宽度：卡片宽减去信息区左右内边距。 */
+        private double titleWidth() {
+            return Math.max(1.0, this.cardWidth - INFO_PADDING * 2.0);
         }
 
         /** HomePanel 在列宽变化的那几帧统一调用（时序在容器摆位之前，见 refreshGridLayout）。 */

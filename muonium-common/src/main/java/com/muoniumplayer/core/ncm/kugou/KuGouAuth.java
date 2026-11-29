@@ -26,12 +26,14 @@ import java.util.Map;
  *       （上游 {@code song_url_auth.js} 里的 {@code notSign} 是死参数，签名照算）。</li>
  * </ol>
  *
- * <p>标准版身份<b>不使用本类</b>：那条链路对标准版没有实测依据，标准版继续走
- * {@link KuGouMusicApi} 的 {@code /v5/url} 阶梯，行为与之前完全一致。</p>
+ * <p><b>标准版身份</b>：主路径仍是 {@link KuGouMusicApi} 的 {@code /v5/url} 阶梯；只有那一阶梯
+ * 全档都拿不到时，才由 {@code resolveAuthLadder} 让这条链路逐档再试一遍。这条链路对标准版
+ * <b>没有实测结论</b>，所以排在所有已验证路径之后。</p>
  *
- * <p><b>ogg 交付</b>：{@code need_ogg=1} 是概念版客户端的原生行为（概念版 128/320 播的就是 ogg），
- * 但本仓播放链路不支持 ogg 容器，所以 auth 链路上交付的 ogg 档按「这一档不可用」处理——
- * 调用方会沿阶梯降级（flac 及以上没有 ogg 版本，会员用户实际落点在无损）。</p>
+ * <p><b>ogg 交付</b>：{@code need_ogg=1} 是概念版客户端的原生行为（概念版 128/320 播的就是 ogg，
+ * 无损及以上没有 ogg 版本）。宿主容器白名单已含 ogg/opus（{@code AudioContainerSupport}），
+ * 所以 ogg 档位照常接受，{@code Stream.format} 记为 {@code "ogg"}；只有「交付的不是请求的那个文件」
+ * 才弃用该档（判据见 {@link #resolveViaAuth}）。</p>
  */
 public final class KuGouAuth {
 
@@ -185,6 +187,17 @@ public final class KuGouAuth {
      * @param quality 酷狗音质字面量（{@code 128}/{@code flac}/…）
      */
     public static KuGouMusicApi.Stream resolveViaAuth(KuGouMusicApi.Track track, String hash, String quality) {
+        return resolveViaAuth(track, hash, quality, false);
+    }
+
+    /**
+     * 概念版 auth 取流，可指定这一档是不是「免费听」的 ogg 文件。
+     *
+     * @param freeListen {@code true} 表示 {@code hash} 是 {@code trans_param.ogg_128_hash} 那个
+     *        <b>另一个文件</b>（非会员也能拿的标准档）。此时交付的必然是 ogg，不算异常
+     */
+    public static KuGouMusicApi.Stream resolveViaAuth(KuGouMusicApi.Track track, String hash, String quality,
+                                                      boolean freeListen) {
         if (track == null || KuGouSign.isBlank(hash) || KuGouSign.isBlank(quality)) return null;
         String cleanHash = KuGouSign.lower(hash.trim());
         String songAuthorization = songAuth(cleanHash, track.requestAlbumAudioId());
@@ -244,12 +257,13 @@ public final class KuGouAuth {
         if (KuGouSign.isBlank(url)) return null;
         String format = KuGouSign.nonNull(trim(root, "extName")).trim();
         if (KuGouSign.isBlank(format)) format = inferFormatOf(url);
-        if (isOggFormat(format, url)) {
-            System.err.println("[Music/KuGou][auth] " + track.name + " (" + quality
-                    + ") 交付 ogg，播放链路不支持，降级下一档");
-            return null;
-        }
+        // 概念版的 128/320 档交付的就是 ogg（need_ogg=1 是概念版客户端的原生行为），无损及以上
+        // 没有 ogg 版本。宿主的容器白名单已含 ogg/opus（AudioContainerSupport），所以这里不再
+        // 把 ogg 当成「不可用」弃掉——那会把非会员的免费听与会员的 128/320 一起关死。
+        // 格式以地址后缀为准：有的响应 extName 按请求档位填（请求 flac 回 ogg 时仍是 flac）。
+        if (isOggFormat(format, url)) format = "ogg";
         // 交付身份校验与 /v5/url 同判据：请求的 hash 取不到文件时上游不报错，而是交回别人的歌。
+        // 免费听那一档请求的就是 ogg_128_hash，交付的也应是它，判据不变。
         String delivered = deliveredHashOf(root, url);
         if (!delivered.isEmpty() && !delivered.equals(cleanHash)) {
             System.err.println("[Music/KuGou][auth] 上游换了文件，弃用这一档 " + track.name + " (" + quality

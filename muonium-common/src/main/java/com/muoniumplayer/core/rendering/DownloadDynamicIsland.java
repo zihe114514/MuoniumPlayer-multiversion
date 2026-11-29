@@ -1,10 +1,13 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.automix.ui.AutomixIslandRenderer;
+import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
+
 import com.muoniumplayer.compat.gl.GL11;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.AutomixSettings;
+import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.party.ui.PartyIcons;
@@ -1832,7 +1835,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean chatMusic = enabled && HudConfig.islandHoverExpand && IslandVisibilityGate.isChatOpen()
                 && playback.music != null;
         boolean musicCapsuleRow = enabled && getStyle() == DynamicIslandStyle.MUSIC_CAPSULE
-                && MusicCapsuleCard.rowContentActive();
+                && MusicCapsuleCard.rowContentActive()
+                && IslandVisibilityGate.allowAmbient(scene);
         boolean alwaysOn = enabled
                 && (HudConfig.dynamicIslandAlwaysOn || musicCapsuleRow || chatMusic)
                 && (IslandVisibilityGate.allowAmbient(scene) || playerAbsorbImpact);
@@ -1991,13 +1995,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 ? AutomixTransitionAnimation.islandFrame() : null;
         boolean mixMode = mixFrame != null;
         int sourceNoticePriority = noticePriority(sourceNoticeType, sourceNoticePersistent).rank;
+        boolean transcodeStatusActive = activeNotice && sourceNoticeType == IslandNoticeType.TRANSCODING;
         boolean inferenceSuccessBubble = activeNotice && enabled
                 && sourceNoticeType == IslandNoticeType.MODEL_INFERENCE_SUCCESS;
+        boolean transcodeSuccessBubble = activeNotice && enabled
+                && sourceNoticeType == IslandNoticeType.TRANSCODE_SUCCESS;
         boolean downloadCompletionBubble = IslandNoticeRules.downloadCompletionUsesBubble(holdingCompletion,
                 enabled, cardOwnsFrame, activeNotice, sourceNoticePriority);
         boolean completionBubble = enabled && !cardOwnsFrame
-                && IslandNoticeRules.completionUsesBubble(downloadCompletionBubble, inferenceSuccessBubble);
-        boolean noticeMode = !inferenceSuccessBubble && IslandNoticeRules.ownsSurface(activeNotice,
+                && IslandNoticeRules.completionUsesBubble(downloadCompletionBubble,
+                inferenceSuccessBubble, transcodeSuccessBubble, scene.playerUiOpen);
+        boolean noticeMode = !inferenceSuccessBubble && !transcodeSuccessBubble
+                && IslandNoticeRules.ownsSurface(activeNotice,
                 sourceNoticePriority, activeDownload, holdingCompletion, cardOwnsFrame);
         boolean handoffShowsAmbient = handoffAmbient && !activeDownload && !holdingCompletion && !activeNotice;
         boolean ambientMode = !cardOwnsFrame && !mixMode && (handoffShowsAmbient
@@ -2073,10 +2082,13 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         final String renderedNoticeValue = sourceNoticeValue;
         final boolean renderedNoticePersistent = sourceNoticePersistent;
         final long renderedNoticeRevision = sourceNoticeRevision;
-        final long renderedCompletionBubbleStart = inferenceSuccessBubble ? sourceNoticeShownAt : completeAt;
-        final String renderedCompletionBubbleText = inferenceSuccessBubble ? "下一首就绪" : "下载完成";
+        final long renderedCompletionBubbleStart = inferenceSuccessBubble || transcodeSuccessBubble
+                ? sourceNoticeShownAt : completeAt;
+        final String renderedCompletionBubbleText = inferenceSuccessBubble ? "下一首就绪"
+                : transcodeSuccessBubble ? "转码完成" : "下载完成";
+        final boolean allowCapsuleRow = IslandVisibilityGate.allowAmbient(scene);
         final boolean renderedCompletionCapsuleRow = getStyle() == DynamicIslandStyle.MUSIC_CAPSULE
-                && MusicCapsuleCard.rowContentActive();
+                && MusicCapsuleCard.rowContentActive() && allowCapsuleRow;
         final String renderedOutgoingNoticeTitle = outgoingNoticeTitle;
         final String renderedOutgoingNoticeValue = outgoingNoticeValue;
         final float renderedNoticeCopyTransition = DynamicIslandMath.clamp01f(noticeCopyTransition);
@@ -2094,9 +2106,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         renderedNoticeCopyTransition, renderedNoticeProgress, renderedNoticePersistent,
                         renderedAmbient, renderedAmbientBlend, mixFrame, renderedShouldShow,
                         activeNotice && sourceNoticeType == IslandNoticeType.MODEL_INFERENCE,
-                        activeDownload,
-                        completionBubble, inferenceSuccessBubble, renderedCompletionBubbleText,
-                        renderedCompletionBubbleStart, renderedCompletionCapsuleRow);
+                        activeDownload, transcodeStatusActive,
+                        completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
+                        renderedCompletionBubbleText, renderedCompletionBubbleStart,
+                        renderedCompletionCapsuleRow, allowCapsuleRow);
                 boolean cardPresented = cardOwnsFrame && musicCardOwnsSurface && MUSIC_CARD_BOUNDS != null
                         && visibility > .90f && musicCardInteraction.openness() >= .995
                         && SkijaGfx.active() && SkijaGfx.canvas() != null
@@ -2116,13 +2129,14 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         && System.currentTimeMillis() - renderedCompletionBubbleStart >= 210L;
                 boolean bubblePresented = IslandNoticeRules.bubblePresentationReady(completionBubble,
                         backendReady, visibility, bubbleEntranceComplete);
-                boolean noticePresented = inferenceSuccessBubble ? bubblePresented
+                boolean noticePresented = inferenceSuccessBubble || transcodeSuccessBubble ? bubblePresented
                         : IslandNoticeRules.presentationReady(enabled && renderNotice && mixFrame == null,
                         backendReady,
                         visibility, expansion, contentAlpha, contentTransition,
                         renderedNoticeCopyTransition, isInstantStateChannel(renderedNoticeType));
                 recordNoticePresentation(sourceNoticeRevision, noticePresented, System.currentTimeMillis());
-                if (renderedHoldingCompletion && !inferenceSuccessBubble && bubblePresented && mixFrame == null
+                if (renderedHoldingCompletion && !inferenceSuccessBubble && !transcodeSuccessBubble
+                        && bubblePresented && mixFrame == null
                         && !downloading && downloadCompletedAt == sourceCompletedAt
                         && backendReady) {
                     completionVisibleClock.record(System.currentTimeMillis());
@@ -2153,8 +2167,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         System.currentTimeMillis(), 0L, true, false,
                         IslandNoticeType.NONE, "", "", "", "", 1f, 0.0, false,
                         ambient, ambient.isEmpty() ? 0f : 1f, null, true,
-                        false, false,
-                        false, false, "", 0L, false);
+                        false, false, false,
+                        false, false, "", 0L, false, true);
             }
         }, false);
     }
@@ -2196,9 +2210,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                             IslandAmbientStatus.Snapshot ambient, float ambientBlendValue,
                             AutomixIslandRenderer.Frame mixFrame, boolean surfaceActive,
                             boolean inferenceStatusActive, boolean downloadInProgress,
+                            boolean transcodeStatusActive,
                             boolean completionBubble, boolean inferenceSuccessBubble,
                             String completionBubbleText, long completionBubbleStartedAt,
-                            boolean completionCapsuleRow) {
+                            boolean completionCapsuleRow, boolean allowCapsuleRow) {
         double configuredScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
         // 布局轴宽（真实渲染已进布局括号、编辑器预览也在编辑器的布局括号内），恒定、
         // 与 GUI Scale 无关；配合 renderIsolated 的 correction 层落在正确的物理尺寸上。
@@ -2300,15 +2315,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean trackNotice = cardTransitionActive && musicCardInteraction.trackNoticeActive();
         boolean inferenceBorderActive = !cardOwnsFrame && inferenceStatusActive;
         boolean downloadBorderActive = !cardOwnsFrame && downloadInProgress;
+        boolean transcodeBorderActive = !cardOwnsFrame && transcodeStatusActive;
         boolean activityBorderActive = IslandNoticeRules.activityBorderActive(
-                inferenceBorderActive, downloadBorderActive);
-        boolean musicRow = MusicCapsuleCard.showCapsuleRow(musicCapsule, preview,
+                inferenceBorderActive, downloadBorderActive, transcodeBorderActive);
+        double borderProgress = downloadBorderActive ? progress
+                : transcodeBorderActive ? noticeProgress : -1.0;
+        boolean musicRow = allowCapsuleRow && MusicCapsuleCard.showCapsuleRow(musicCapsule, preview,
                 noticeMode || activityBorderActive, downloadBorderActive,
                 !cardOwnsFrame && completing, mixFrame != null,
                 MusicCapsuleCard.rowContentActive(), cardTransitionActive, activityBorderActive);
-        boolean capsuleRow = IslandNoticeRules.keepCapsuleRow(musicCapsule,
+        boolean capsuleRow = allowCapsuleRow && (IslandNoticeRules.keepCapsuleRow(musicCapsule,
                 MusicCapsuleCard.rowContentActive(), cardOwnsFrame, cardTransitionActive)
-                || musicRow || cardOwnsFrame && musicCapsule && MusicCapsuleCard.rowContentActive();
+                || musicRow || cardOwnsFrame && musicCapsule && MusicCapsuleCard.rowContentActive());
         if (capsuleRow) {
             targetExpandedWidth = MusicCapsuleCard.rowTargetWidth();
             targetExpandedHeight = MusicCapsuleCard.ROW_HEIGHT;
@@ -2327,8 +2345,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             double mixWidth = AutomixIslandRenderer.targetWidth(screenWidth, configuredScale);
             double mixHeight = Math.min(AutomixIslandRenderer.MAX_HEIGHT,
                     Math.max(AutomixIslandRenderer.TARGET_HEIGHT, compactHeight + 2.0));
-            targetExpandedWidth = DynamicIslandMath.lerp(compactWidth, mixWidth, mixFrame.opacity);
-            targetExpandedHeight = DynamicIslandMath.lerp(compactHeight, mixHeight, mixFrame.opacity);
+            targetExpandedWidth = DynamicIslandMath.lerp(compactWidth, mixWidth, mixFrame.opacity());
+            targetExpandedHeight = DynamicIslandMath.lerp(compactHeight, mixHeight, mixFrame.opacity());
         }
         double expandedWidth;
         double expandedHeight;
@@ -2569,7 +2587,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         configuredScale, accentColor);
             }
             if (activityBorderActive) drawInferenceCapsuleMarquee(x, y, width, height, radius, alpha,
-                    accentColor, now, downloadBorderActive ? progress : -1.0);
+                    accentColor, now, borderProgress);
             if (completionBubble) drawCapsuleCompletionBubble(x, y, width, height, radius, alpha,
                     completionBubbleText, completionBubbleStartedAt, completionCapsuleRow, now);
             api.getGLStateManager().popMatrix();
@@ -2584,7 +2602,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             AutomixIslandRenderer.draw(SkijaGfx.canvas(), mixFrame, x, y, width, height, radius,
                     alpha * DynamicIslandMath.clamp01f(contentFade), accentColor);
             if (activityBorderActive) drawInferenceCapsuleMarquee(x, y, width, height, radius, alpha,
-                    accentColor, now, downloadBorderActive ? progress : -1.0);
+                    accentColor, now, borderProgress);
             if (completionBubble) drawCapsuleCompletionBubble(x, y, width, height, radius, alpha,
                     completionBubbleText, completionBubbleStartedAt, completionCapsuleRow, now);
             api.getGLStateManager().popMatrix();
@@ -2632,6 +2650,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             roundedRect(x + radius * .70, y + .8, Math.max(2.0, width - radius * 1.40), .75, .38,
                     hexColor(1f, 1f, 1f, alpha * .055f * thin));
         }
+        }
+        if (!capsuleRow) {
         // 图标托盘与布局计算共用内缩口径，内容区留出固定呼吸位。
         double iconInset = liquidGlass ? 24.0 : 23.0;
         double iconExpandedX = centerX - (cardOwnsFrame ? width : expandedWidth) * .5 + iconInset;
@@ -2703,7 +2723,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // 只有"正在进行的无缝重叠"这一条走扫光标题：它描述的是一件此刻仍在发生的事，
         // 其余通知都是已经发生完的结果，扫光在它们身上只会变成噪音。
         boolean shimmerTitle = noticeMode && (activeNoticeType == IslandNoticeType.AUTOMIX_BLENDING
-                || activeNoticeType == IslandNoticeType.MODEL_INFERENCE);
+                || activeNoticeType == IslandNoticeType.MODEL_INFERENCE
+                || activeNoticeType == IslandNoticeType.TRANSCODING);
         // 音量经常通过按键重复更新。其标签有意跳过灵动岛内容进入
         // 和文字过渡动画，同时进度条仍进行插值。
         float renderedTextAlpha = staticVolumeCopy
@@ -2731,19 +2752,25 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     drawCenteredIslandText(FontManager.pf14bold, layout.value, textCenter, staticValueY,
                             availableWidth, layout.textScale, hexColor(1f, 1f, 1f, renderedTextAlpha));
                 } else if (transcodeCopy) {
-                    double transcodeTitleY = baseTitleY;
-                    double transcodeValueY = baseValueY;
-                    drawCenteredIslandText(FontManager.pf12, layout.title, textCenter, transcodeTitleY,
-                            availableWidth, layout.textScale,
-                            hexColor(.62f, .67f, .76f, renderedTextAlpha * .96f));
-                    drawCenteredIslandText(FontManager.pf12, layout.value, textCenter, transcodeValueY,
-                            availableWidth, layout.textScale,
-                            hexColor(1f, 1f, 1f, renderedTextAlpha));
                     String percent = Math.max(0, Math.min(100,
                             (int) Math.round(DynamicIslandMath.clamp01(noticeProgress) * 100.0))) + "%";
-                    drawCenteredIslandText(FontManager.pf12bold, percent, textRight - 10.0, transcodeValueY,
-                            20.0, layout.textScale,
-                            hexColor(.58f, .90f, 1f, renderedTextAlpha));                } else {
+                    double statusWidth = Math.min(availableWidth, Math.max(25.0,
+                            FontManager.pf12bold.getStringWidthD(percent) * layout.textScale + 10.0));
+                    double statusX = textRight - statusWidth;
+                    double bodyRight = statusX - 5.0;
+                    double bodyCenter = (textLeft + bodyRight) * .5;
+                    double bodyWidth = Math.max(0.0, bodyRight - textLeft);
+
+                    drawShimmerIslandText(FontManager.pf12, layout.title, bodyCenter, baseTitleY,
+                            bodyWidth, layout.textScale, renderedTextAlpha * .96f, now);
+                    drawCenteredIslandText(FontManager.pf12, layout.value, bodyCenter, baseValueY,
+                            bodyWidth, layout.textScale, hexColor(1f, 1f, 1f, renderedTextAlpha));
+                    roundedRect(statusX, y + (height - 12.5) * .5, statusWidth, 12.5, 6.25,
+                            RenderSystem.reAlpha(accentColor, renderedTextAlpha * .18f));
+                    drawCenteredIslandText(FontManager.pf12bold, percent, statusX + statusWidth * .5,
+                            y + (height - 12.5) * .5 + 1.9, Math.max(0.0, statusWidth - 4.0),
+                            layout.textScale, hexColor(.74f, .94f, 1f, renderedTextAlpha));
+                } else {
                     double copyBlend = DynamicIslandMath.clamp01(noticeCopyBlend);
                     double noticeSlide = CONTENT_CHANGE_SLIDE * .62;
 
@@ -2781,7 +2808,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     }
                 }
 
-                if (staticVolumeCopy || transcodeCopy) {
+                if (staticVolumeCopy) {
                     double progressX = textLeft;
                     double progressWidth = Math.max(28.0, textRight - textLeft);
                     double progressHeight = 2.8;
@@ -2858,7 +2885,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
         }
         if (activityBorderActive) drawInferenceCapsuleMarquee(x, y, width, height, radius, alpha,
-                accentColor, now, downloadBorderActive ? progress : -1.0);
+                accentColor, now, borderProgress);
         if (completionBubble) drawCapsuleCompletionBubble(x, y, width, height, radius, alpha,
                 completionBubbleText, completionBubbleStartedAt, completionCapsuleRow, now);
         api.getGLStateManager().popMatrix();
@@ -2953,6 +2980,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                                             double configuredScale, double screenWidth) {
         DynamicIslandLayoutCalculator.LayoutData layout = DynamicIslandLayoutCalculator.calculate(
                 style, noticeMode, noticeMode && noticeType == IslandNoticeType.VOLUME,
+                noticeMode && noticeType == IslandNoticeType.TRANSCODING,
                 noticeTitleValue, noticeBodyValue, speedValue, preview, configuredScale, screenWidth,
                 COMPACT_WIDTH, MIN_AUTO_TEXT_SCALE, MAX_TEXT_SCALE);
         return new IslandLayout(layout.title, layout.value, layout.textScale,

@@ -361,7 +361,7 @@ public final class HttpDownloadRace {
      * 单路重试预算：同一条镜像在整轮 {@link #fetch} 内最多尝试几次。
      *
      * <p>为什么需要单路重试：{@link #downloadOne} 一次断流就把这条线记为失败，而整轮重试
-     * 由调用方管（{@code MuoniumConfigDownload} 是 30 秒冷却、最多 3 轮）。网关抖动造成的
+     * 由调用方管。网关抖动造成的
      * 截断很常见（实测 R2 三次里有一次只收到 64 KB），若恰好 8 路同时被掐，玩家要白等
      * 半分钟才有人重新发起。这里让它自己立刻再试一次。</p>
      *

@@ -40,18 +40,18 @@ import java.util.regex.Pattern;
  * {@code canHideForever()} describes whether this is a repeat presentation. A successful claim
  * increments {@code shownCount} and prevents any further mount this JVM. The UI offers permanent
  * suppression on repeats and resolves each dismissal once; ESC/external removal must call
- * {@link #remindLater()}, which schedules the current launch + 8. This class never opens UI.</p>
+ * {@link #remindLater()}, which schedules the current launch + 6. This class never opens UI.</p>
  *
  * <p>Writes are asynchronous and coalesced. Normal JVM shutdown drains the daemon worker for up
  * to three seconds; abrupt termination or blocked storage can still lose a pending UI choice.
  * Unsupported atomic replacement fails
  * closed instead of falling back to truncation. Counts saturate at {@link Long#MAX_VALUE}; that
- * terminal launch cannot show a notice, avoiding an unrepresentable +8 interval wrapping around.
+ * terminal launch cannot show a notice, avoiding an unrepresentable +6 interval wrapping around.
  * The store detects external changes before replacement, but is not a cross-process CAS/lock.</p>
  */
 public final class SponsorNotice {
     static final long FIRST_PROMPT_LAUNCH = 5;
-    static final long POSTPONE_LAUNCHES = 8;
+    static final long POSTPONE_LAUNCHES = 6;
     static final int MAX_STATE_BYTES = 4096;
     private static final System.Logger LOGGER = System.getLogger(SponsorNotice.class.getName());
 

@@ -35,7 +35,7 @@
 - GUI/实体绘制和输入采用此版 API；不要复制事件 record、extract/submit 或 SDL 实现。已有 compat 将宿主输入转换为共享层约定。
 - 世界歌词相关 protected 访问通过现有 AW/AT 处理；改 Fabric access widener 时检查 Forge access transformer 的对等能力与挂载。
 - Forge dev 的类路径/模块与最终 JarJar 产物是不同路径；改第三方打包必须同时检查 runClient 和最终 jar，防止 split package。
-- 可选 ModernUI 在 `external/modernui/`，不是默认 H 设置中心；不能搬进共享主体。`skipModernUi` 仅是有意跳过该可选适配，不是完整车道验收。
+- ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、`compileOnly` 构件与 `fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 
 ## 改动与验证
 

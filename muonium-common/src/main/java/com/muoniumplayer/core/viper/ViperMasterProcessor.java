@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.viper;
 
+import com.muoniumplayer.core.audio.AudioProcessingSettings;
+import com.muoniumplayer.core.audio.AudioResampler;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.viper.dsp.ViPER;
 import com.muoniumplayer.core.viper.dsp.ViPERParams;
@@ -83,11 +85,18 @@ public final class ViperMasterProcessor implements SynthesisEngine.OutputProcess
                 WavReader.WavData wav = new WavReader.WavData();
                 if (file != null && WavReader.readWavFile(file.getAbsolutePath(), wav)
                         && wav.frameCount >= 16) {
-                    next.kernelSamples = wav.samples;
-                    next.kernelFrames = wav.frameCount;
-                    next.kernelChannels = wav.channels;
-                    next.kernelId = kernel.hashCode();
-                    loadedKernelKey = kernel;
+                    try {
+                        AudioResampler.Result prepared = AudioResampler.resampleInterleaved(
+                                wav.samples, wav.frameCount, wav.channels,
+                                wav.sampleRate, AudioProcessingSettings.SAMPLE_RATE);
+                        next.kernelSamples = prepared.samples();
+                        next.kernelFrames = prepared.frames();
+                        next.kernelChannels = wav.channels;
+                        next.kernelId = kernel.hashCode();
+                        loadedKernelKey = kernel;
+                    } catch (RuntimeException invalidKernel) {
+                        // Leave the convolver unloaded; the rest of the preset remains usable.
+                    }
                 }
             }
         } else if (!loadedKernelKey.isEmpty() && kernel.isEmpty()) {

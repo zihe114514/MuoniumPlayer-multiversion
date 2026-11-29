@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -64,10 +65,10 @@ public final class PersonalFmPanel extends NCMPanel {
     /** 模式行的高度与内缩：与场景轨道同高，两行的滑块因此是同一个尺寸。 */
     private static final double MODE_H = CHIP_H;
     private static final double MODE_INSET = 2.0;
-    /** 页眉那一行的高度：与主页 {@code HomePanel}、排行榜、热搜写的是同一个数，切页时页眉不再上下跳。 */
+    /** 页眉那一行的高度：与主页 {@code HomePanel}、排行榜写的是同一个数，切页时页眉不再上下跳。 */
     private static final double HEADER_TOP = 12.0;
 
-    /** 内容起始 y：与主页/发现页/热搜同一口径（页头盒底 + 8L，即 token 里的 60）。 */
+    /** 内容起始 y：与主页/发现页同一口径（页头盒底 + 8L，即 token 里的 60）。 */
     private static final double MODE_TOP = 60.0;
     /** 场景区起点：模式 chip 行 + 8L；汽水没有模式行，它的标签区直接落在 {@link #MODE_TOP}。 */
     private static final double SCENE_TOP = MODE_TOP + CHIP_H + CHIP_GAP;
@@ -106,7 +107,7 @@ public final class PersonalFmPanel extends NCMPanel {
     /** 历史列表：行高 22、行距 2（BRIEF token：列表行 22L、列表行间距 2L）。 */
     private static final double HISTORY_ROW_H = 22.0;
     private static final double HISTORY_ROW_GAP = 2.0;
-    /** 历史行标题左缘：序号槽占 0..24，再让 6，与热搜页「名次 / 关键词」同一列语言。 */
+    /** 历史行标题左缘：序号槽占 0..24，再让 6，与榜单行「名次 / 关键词」同一列语言。 */
     private static final double HISTORY_TITLE_X = 30.0;
     /** 历史行序号右缘：序号在这一列里右对齐，列的位置本身固定，不随位数漂移。 */
     private static final double HISTORY_INDEX_RIGHT = 24.0;
@@ -279,7 +280,7 @@ public final class PersonalFmPanel extends NCMPanel {
         // 标题与副标题先装配：右边那两颗按钮要读它本帧的真实位置来对齐，而子组件是按列表
         // 顺序正序渲染的，排在后面的回调才量得到前面那一格。
         LabelWidget title = new LabelWidget(this.treeQishui ? "发现流 FM"
-                : this.treeQQ ? "QQ 私人 FM" : "私人 FM", FontManager.pf25bold);
+                : this.treeQQ ? "QQ 私人 FM" : "私人 FM", SPlayerStyle.text2xl());
         addChild(title);
         title.setClickable(false);
         title.setBeforeRenderCallback(() -> title
@@ -305,10 +306,10 @@ public final class PersonalFmPanel extends NCMPanel {
             back.setBounds(28, 22)
                     .setPosition(Math.max(MARGIN, getWidth() - back.getWidth() - MARGIN),
                             headerCenter(title) - back.getHeight() * .5)
-                    .setRadius(6)
-                    .setColor(back.isHovering() ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                            : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-            back.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
+                    .setRadius(11)
+                    .setColor(SPlayerStyle.onSurface());
+            // SPlayer tertiary 圆钮：bg-on-surface/5，悬停 /10。
+            back.setFillAlpha(back.isHovering() ? .10f : .05f);
             back.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
         });
         back.setOnClickCallback((x, y, button) -> {
@@ -358,7 +359,7 @@ public final class PersonalFmPanel extends NCMPanel {
     /**
      * 页眉那一行的光学中线。
      *
-     * <p>这一页原来把标题写在 y=31，而主页、排行榜、热搜都写在 y=12 —— 侧栏点下来时页眉会
+     * <p>这一页原来把标题写在 y=31，而主页、排行榜都写在 y=12 —— 侧栏点下来时页眉会
      * 上下跳 20 像素。右边两颗按钮（返回 22 高、刷新 17 高）也不各写各的 y，而是都对准标题
      * 这一行的中心：盒子的中心对齐文字的中心，才读得出它们在同一行上。</p>
      */
@@ -380,15 +381,15 @@ public final class PersonalFmPanel extends NCMPanel {
                     // 而标题被推到下面一行去对刷新那条线。
                     .setPosition(Math.max(MARGIN, back.getRelativeX() - BUTTON_GAP - refresh.getWidth()),
                             headerCenter(title) - refresh.getHeight() * .5)
-                    .setRadius(4)
+                    .setRadius(8.5)
                     .setClickable(!loading)
                     // 只把字压暗是不够的：原来加载中这颗按钮只是变成 45% 透明，看着像被禁用了，
                     // 却没有任何地方说「正在来的东西在哪」。转轮盖在它身上，一句话都不用改。
                     .setAlpha(loading ? .35f : 1.0f)
-                    .setColor(refresh.isHovering() ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                            : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-            refresh.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            refresh.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+                    .setColor(SPlayerStyle.primary());
+            // SPlayer secondary 胶囊：bg-primary/16 text-primary，悬停 /22。
+            refresh.setFillAlpha(refresh.isHovering() ? .22f : .16f);
+            refresh.setTextColor(SPlayerStyle.primary());
         });
         refresh.setOnClickCallback((x, y, button) -> {
             if (button != 0 || PersonalFmManager.isLoading()) return button == 0;
@@ -1022,6 +1023,8 @@ public final class PersonalFmPanel extends NCMPanel {
     private void addHero(Music current, boolean stale) {
         // 卡底一层就够：面板底色就是 GENERIC_BACKGROUND，同色同 alpha 的「卡」等于没画，
         // 所以往文字色提亮一点，才读得出这是一张卡。
+        // SPlayer 的 SCard 圆角（rounded-xl）。卡底只许一层：再叠一圈同尺寸的圆角描边会把裁剪录歪
+        // （见 PersonalFmLayoutStaticTest），所以这里不画 SCard 的那圈边。
         RoundedRectWidget card = new RoundedRectWidget();
         addChild(card);
         card.setGlassPlate(GlassLook.Surface.PLAYER);
@@ -1029,10 +1032,9 @@ public final class PersonalFmPanel extends NCMPanel {
         card.setBeforeRenderCallback(() -> card
                 .setBounds(heroWidth(), HERO_H)
                 .setPosition(MARGIN, heroTop())
-                .setRadius(6)
+                .setRadius(10)
                 .setColor(NcmSheet.mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
                         NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), .055))
-                .setAlpha(.9f)
                 .setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f)));
 
         // 交接是一进一出同一趟：内容淡出的那两百多毫秒里骨架淡进来，中间不会出现
@@ -1379,7 +1381,10 @@ public final class PersonalFmPanel extends NCMPanel {
         for (int index = 0; index < history.size(); index++) {
             MusicWidget row = new MusicWidget(history.get(index), fm, index);
             row.setShouldOverrideMouseCursor(true);
-            if (fresh.contains(keys.get(index))) row.setEntranceAnimation(this.revealQueue);
+            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()
+                    && fresh.contains(keys.get(index))) {
+                row.setEntranceAnimation(this.revealQueue);
+            }
             rows.add(row);
         }
         list.addChild(rows);

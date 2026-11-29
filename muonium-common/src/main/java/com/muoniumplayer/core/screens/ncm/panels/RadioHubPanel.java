@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
@@ -9,8 +10,10 @@ import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
@@ -97,13 +100,24 @@ public final class RadioHubPanel extends NCMPanel {
 
     // ── 布局 ─────────────────────────────────────────────────────────────────
 
-    private void renderLayout() {
-        getChildren().clear();
-        cardWidgets.clear();
-        pendingCards = null;
+    private SPlayerContentSlot contentSlot;
+    private Panel categoryRailHost;
+    private boolean shellInitialized;
+    private final double[] chipCursor = {MARGIN};
 
-        LabelWidget title = new LabelWidget("电台 · 播客", FontManager.pf25bold);
-        addChild(title);
+    @Override
+    public boolean isContentLoading() {
+        return this.loading;
+    }
+
+    private void buildShell() {
+        this.getChildren().clear();
+        this.cardWidgets.clear();
+        this.pendingCards = null;
+        this.shellInitialized = true;
+
+        LabelWidget title = new LabelWidget("电台 · 播客", SPlayerStyle.text2xl());
+        this.addChild(title);
         title.setClickable(false);
         title.setBeforeRenderCallback(() -> title
                 .setColor(this.primaryTextColor)
@@ -111,21 +125,14 @@ public final class RadioHubPanel extends NCMPanel {
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
                 .setPosition(MARGIN, MARGIN));
 
-        attachSearchField();
+        this.attachSearchField();
 
-        // 分区 chips：四个内容 tab + 视觉上隔开一点的 DIFM / 广播两个次级入口。
-        // 游标从左往右走，每个 chip 的宽度在 beforeRender 里按文案实测量 —— 字体图集
-        // 晚于首帧就绪时第一帧先按估算宽摆位，下一帧自然校正。
-        // 游标在面板级 beforeRender 里每帧复位（回调先于所有子控件跑），chip 排版
-        // 因此是"每帧从固定起点重排"而不是"在上一帧的累计值上再推一格"——后者会
-        // 让整排 chip 以每帧一个身位的速度向右漂出屏幕。
-        final double[] chipCursor = {MARGIN};
         final Tab[] tabs = Tab.values();
         for (int tabIndex = 0; tabIndex < tabs.length; tabIndex++) {
             final Tab tab = tabs[tabIndex];
             final boolean lastTab = tabIndex == tabs.length - 1;
             RoundedButtonWidget chip = new RoundedButtonWidget(tab.label, FontManager.pf12);
-            addChild(chip);
+            this.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
@@ -133,35 +140,38 @@ public final class RadioHubPanel extends NCMPanel {
                 return true;
             });
             chip.setBeforeRenderCallback(() -> {
-                layoutChip(chip, tab.label, chipCursor, TAB_ROW_Y);
+                layoutChip(chip, tab.label, this.chipCursor, TAB_ROW_Y);
                 paintChip(chip, !this.searchMode && tab == this.currentTab);
-                // 最后一个 tab 多推进一段：DIFM/广播两个次级入口与内容 tab 之间的视觉间隔
-                // 由排版游标自己携带，不靠 renderLayout 的一次性赋值（那在每帧复位后失效）。
-                if (lastTab) chipCursor[0] += 14.0;
+                if (lastTab) this.chipCursor[0] += 14.0;
             });
         }
-        // 入口 chip 与 tab chip 共用同一条每帧复位的游标：DIFM/广播前留 14px 视觉间隔。
-        attachEntryChip(chipCursor, "DIFM", () -> NCMScreen.getInstance().setCurrentPanel(new DifmPanel()));
-        attachEntryChip(chipCursor, "广播", () -> NCMScreen.getInstance().setCurrentPanel(new BroadcastPanel()));
+        this.attachEntryChip(this.chipCursor, "DIFM", () -> NCMScreen.getInstance().setCurrentPanel(new DifmPanel()));
+        this.attachEntryChip(this.chipCursor, "广播", () -> NCMScreen.getInstance().setCurrentPanel(new BroadcastPanel()));
 
-        // 分类 rail：只属于分类 tab，占一行横向滚动条；NCMPanel 的滚轮兜底会跳过
-        // 横向滚动区，页面滚轮不受影响。
-        final boolean withCategories = !this.searchMode && this.currentTab == Tab.CATEGORY
-                && !this.categories.isEmpty();
-        if (withCategories) {
-            attachCategoryRail();
-        }
+        this.categoryRailHost = new Panel();
+        this.categoryRailHost.setClickable(false);
+        this.addChild(this.categoryRailHost);
+        this.categoryRailHost.setBeforeRenderCallback(() -> this.categoryRailHost.setBounds(
+                0, 0, Math.max(1.0, getWidth()), GRID_TOP + CHIP_HEIGHT));
+
+        this.contentSlot = new SPlayerContentSlot();
+        this.addChild(this.contentSlot);
+        this.contentSlot.setBeforeRenderCallback(() -> {
+            boolean withCategories = !this.searchMode && this.currentTab == Tab.CATEGORY
+                    && !this.categories.isEmpty();
+            double gridTop = withCategories ? GRID_TOP_WITH_CATEGORIES : GRID_TOP;
+            this.contentSlot.setBounds(MARGIN, gridTop,
+                    Math.max(1.0, getWidth() - MARGIN * 2.0),
+                    Math.max(1.0, getHeight() - gridTop - MARGIN));
+        });
 
         ScrollPanel list = new ScrollPanel();
-        addChild(list);
+        this.contentSlot.contentHost().addChild(list);
         this.grid = list;
         list.setSpacing(RadioCardWidget.GRID_SPACING)
                 .setScrollStrength(44)
                 .setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL);
-        final double gridTop = withCategories ? GRID_TOP_WITH_CATEGORIES : GRID_TOP;
-        list.setBeforeRenderCallback(() -> list.setBounds(MARGIN, gridTop,
-                Math.max(1.0, getWidth() - MARGIN * 2.0),
-                Math.max(1.0, getHeight() - gridTop - MARGIN)));
+        list.setBeforeRenderCallback(() -> list.setMargin(0));
 
         this.setBeforeRenderCallback(() -> {
             this.accentColor = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
@@ -170,51 +180,56 @@ public final class RadioHubPanel extends NCMPanel {
             this.hoverColor = NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER);
             this.revealQueue.beginFrame();
             this.revealQueue.setAnimationsSuppressed(this.grid != null && this.grid.isScrollActive());
-            // chip 游标每帧归位：chip 的 beforeRender 每帧都跑一次排版，游标不归位
-            // 就是每帧累加一次，整排 chip 会漂出屏幕。复位后由第一个 tab chip 从头
-            // 推进；入口 chip 前的 14px 间隔由最后一个 tab chip 的排版补上。
-            chipCursor[0] = MARGIN;
-            // 网格视口宽 = 面板宽 - 页边距：列宽在这一帧分给所有卡片，ScrollPanel 稍后摆位。
+            this.chipCursor[0] = MARGIN;
             RadioCardWidget.layoutGrid(Math.max(1.0, getWidth() - MARGIN * 2.0), this.cardWidgets);
         });
+    }
 
-        if (loading && this.cards.isEmpty()) {
-            PanelLoadingWidget spinner = new PanelLoadingWidget(status);
-            addChild(spinner);
-            spinner.setClickable(false);
-            spinner.setBeforeRenderCallback(() -> spinner.setBounds(list.getRelativeX(), list.getRelativeY(),
-                    Math.max(1.0, list.getWidth()), Math.max(1.0, list.getHeight())));
-            return;
+    private void rebuildCategoryRail() {
+        if (this.categoryRailHost == null) return;
+        this.categoryRailHost.getChildren().clear();
+        boolean withCategories = !this.searchMode && this.currentTab == Tab.CATEGORY
+                && !this.categories.isEmpty();
+        this.categoryRailHost.setHidden(!withCategories);
+        if (withCategories) {
+            this.attachCategoryRail();
         }
+    }
 
+    private void renderLayout() {
+        if (!this.shellInitialized || this.contentSlot == null || this.grid == null) {
+            this.buildShell();
+        }
+        if (this.searchField != null && this.searchMode && !this.searchKeyword.isEmpty()
+                && !this.searchKeyword.equals(this.searchField.getText())) {
+            this.searchField.setText(this.searchKeyword);
+        }
+        this.rebuildCategoryRail();
+        this.syncContentSlot();
+    }
+
+    private void syncContentSlot() {
+        if (this.contentSlot == null || this.grid == null) return;
+        this.cardWidgets.clear();
+        this.pendingCards = null;
+        this.grid.getChildren().clear();
         if (this.cards.isEmpty()) {
-            final boolean retryable = failed;
-            PanelLoadingWidget notice = new PanelLoadingWidget(
-                    status.isEmpty() ? "暂无可显示内容" : status).setSpinning(false);
-            addChild(notice);
-            notice.setClickable(retryable);
-            notice.setShouldOverrideMouseCursor(retryable);
-            notice.setBeforeRenderCallback(() -> notice.setBounds(list.getRelativeX(), list.getRelativeY(),
-                    Math.max(1.0, list.getWidth()), Math.max(1.0, list.getHeight())));
-            if (retryable) {
-                notice.setOnClickCallback((x, y, button) -> {
-                    if (button != 0 || loading) return false;
-                    if (searchMode) submitSearch(searchKeyword);
-                    else loadTab(currentTab);
-                    return true;
-                });
+            if (this.loading) {
+                this.contentSlot.showLoading(null);
+            } else {
+                this.contentSlot.showEmptyOrFailed(SPlayerIcons.RADIO, this.failed,
+                        PanelStateWidget.failureDetail(this.status), "暂无电台内容", () -> {
+                            if (this.searchMode) submitSearch(this.searchKeyword);
+                            else loadTab(this.currentTab);
+                        });
             }
             return;
         }
-
-        // 卡片分帧构建：与主页网格同一条 32/帧的批处理。
-        // 重建整列时重新武装首屏错峰档（与 NeteaseDiscoveryPanel 同一约定）：
-        // beginFrame 只在上一帧发过号后关闭首屏让位，不 restart 的话重建后的
-        // 首屏卡片拿不到 90ms 让位档，进场与整页转场叠帧。
         this.revealQueue.restart();
         this.pendingCards = new ArrayList<>(this.cards);
         this.pendingCardIndex = 0;
-        buildPendingCards();
+        this.buildPendingCards();
+        this.contentSlot.showContent();
     }
 
     private void attachSearchField() {
@@ -264,7 +279,7 @@ public final class RadioHubPanel extends NCMPanel {
 
     private void attachCategoryRail() {
         ScrollPanel rail = new ScrollPanel();
-        addChild(rail);
+        this.categoryRailHost.addChild(rail);
         rail.setSpacing(8)
                 .setScrollStrength(30)
                 .setAlignment(ScrollPanel.Alignment.HORIZONTAL);
@@ -311,6 +326,7 @@ public final class RadioHubPanel extends NCMPanel {
         final int generation = ++loadGeneration;
         this.loading = true;
         this.failed = false;
+        this.cards = Collections.emptyList();
         this.status = "正在获取…";
         renderLayout();
 
@@ -431,6 +447,7 @@ public final class RadioHubPanel extends NCMPanel {
         final int generation = ++loadGeneration;
         this.loading = true;
         this.failed = false;
+        this.cards = Collections.emptyList();
         this.status = "正在搜索…";
         renderLayout();
         MultiThreadingUtil.runAsync(() -> {
@@ -500,7 +517,9 @@ public final class RadioHubPanel extends NCMPanel {
                 if (radio == null) continue;
                 RadioCardWidget card = new RadioCardWidget(radio, () -> openRadio(radio), null);
                 card.setGridContainer(this.grid);
-                card.setEntranceAnimation(this.revealQueue);
+                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    card.setEntranceAnimation(this.revealQueue);
+                }
                 this.cardWidgets.add(card);
                 batch.add(card);
             }

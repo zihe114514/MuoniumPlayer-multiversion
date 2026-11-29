@@ -86,8 +86,7 @@ class WindowAdaptiveScaleLayoutStaticTest {
                 "com", "muoniumplayer", "core", "rendering", "MusicSpectrumRenderer.java")));
         assertTrue(spectrum.contains("if(ownedLayout) WindowAdaptiveScale.beginForced();"),
                 "频谱 renderHud 必须自带强制布局括号");
-        String automix = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "rendering", "AutomixTransitionAnimation.java")));
+        String automix = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "automix", "ui", "AutomixTransitionAnimation.java")));
         assertTrue(automix.contains("if (ownedLayout) WindowAdaptiveScale.beginForced();"),
                 "Automix 切换动画 render() 必须自带强制布局括号");
     }
@@ -109,22 +108,6 @@ class WindowAdaptiveScaleLayoutStaticTest {
                 "HUD 编辑器需要跳过「窗口自适应缩放」开关的坐标换算变体");
         assertTrue(scale.contains("public static boolean beginForced()"),
                 "强制布局括号入口必须存在");
-    }
-
-    @Test
-    @DisplayName("HUD 编辑器强制布局轴，鼠标换算用 Forced 变体")
-    void hudEditorUsesForcedLayout() throws IOException {
-        String editor = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "GuiHudEditorPro.java")));
-        assertTrue(editor.contains("WindowAdaptiveScale.beginForced();"),
-                "编辑器必须无视「窗口自适应缩放」开关强制布局轴：真实 HUD 已无条件布局轴，"
-                        + "预览必须同轴，否则开关关闭时预览与实物差一个 correction 因子");
-        assertTrue(!editor.contains("WindowAdaptiveScale.toLayoutX(")
-                        && !editor.contains("WindowAdaptiveScale.toLayoutY("),
-                "编辑器鼠标换算必须用 toLayoutXForced/toLayoutYForced（带开关闸的版本在开关关闭时不换算，预览点不中）");
-        assertTrue(editor.contains("WindowAdaptiveScale.toLayoutXForced(mouseX)")
-                && editor.contains("WindowAdaptiveScale.toLayoutYForced(mouseY)"),
-                "drawScreen/mouseClicked/mouseReleased 的坐标换算点缺失");
     }
 
     @Test

@@ -183,25 +183,51 @@ public final class LUFSTargeting {
     }
 
     private void configureFilters() {
-        if (samplingRate_ == 48000) {
-            kWeightStage1L_.setCoeffs(
-                    1.0, -1.69065929318241, 0.73248077421585, 1.53512485958697, -2.69169618940638, 1.19839281085285);
-            kWeightStage1R_.setCoeffs(
-                    1.0, -1.69065929318241, 0.73248077421585, 1.53512485958697, -2.69169618940638, 1.19839281085285);
-            kWeightStage2L_.setCoeffs(
-                    1.0, -1.99004745483398, 0.99007225036621, 1.0, -2.0, 1.0);
-            kWeightStage2R_.setCoeffs(
-                    1.0, -1.99004745483398, 0.99007225036621, 1.0, -2.0, 1.0);
-        } else {
-            kWeightStage1L_.setCoeffs(
-                    1.0, -1.6636551132560204, 0.7125954280732254, 1.5308412300503478, -2.6509799951547297, 1.1690790799215869);
-            kWeightStage1R_.setCoeffs(
-                    1.0, -1.6636551132560204, 0.7125954280732254, 1.5308412300503478, -2.6509799951547297, 1.1690790799215869);
-            kWeightStage2L_.setCoeffs(
-                    1.0, -1.9891696736297957, 0.9891990357870394, 1.0, -2.0, 1.0);
-            kWeightStage2R_.setCoeffs(
-                    1.0, -1.9891696736297957, 0.9891990357870394, 1.0, -2.0, 1.0);
-        }
+        double[] shelf = highShelfCoefficients(samplingRate_);
+        double[] highPass = highPassCoefficients(samplingRate_);
+        kWeightStage1L_.setCoeffs(
+                shelf[0], shelf[1], shelf[2], shelf[3], shelf[4], shelf[5]);
+        kWeightStage1R_.setCoeffs(
+                shelf[0], shelf[1], shelf[2], shelf[3], shelf[4], shelf[5]);
+        kWeightStage2L_.setCoeffs(
+                highPass[0], highPass[1], highPass[2], highPass[3], highPass[4], highPass[5]);
+        kWeightStage2R_.setCoeffs(
+                highPass[0], highPass[1], highPass[2], highPass[3], highPass[4], highPass[5]);
+    }
+
+    /** BS.1770 K-weighting pre-filter, generated for the active processing rate. */
+    private static double[] highShelfCoefficients(int sampleRate) {
+        double gainDb = 3.999843853973347;
+        double q = .7071752369554196;
+        double frequency = 1681.974450955533;
+        double k = Math.tan(Math.PI * frequency / sampleRate);
+        double vh = Math.pow(10.0, gainDb / 20.0);
+        double vb = Math.pow(vh, .4996667741545416);
+        double denominator = 1.0 + k / q + k * k;
+        return new double[] {
+                denominator,
+                2.0 * (k * k - 1.0),
+                1.0 - k / q + k * k,
+                vh + vb * k / q + k * k,
+                2.0 * (k * k - vh),
+                vh - vb * k / q + k * k
+        };
+    }
+
+    /** BS.1770 K-weighting high-pass stage, generated for the active processing rate. */
+    private static double[] highPassCoefficients(int sampleRate) {
+        double q = .5003270373238773;
+        double frequency = 38.13547087602444;
+        double k = Math.tan(Math.PI * frequency / sampleRate);
+        double denominator = 1.0 + k / q + k * k;
+        return new double[] {
+                denominator,
+                2.0 * (k * k - 1.0),
+                1.0 - k / q + k * k,
+                1.0,
+                -2.0,
+                1.0
+        };
     }
 
     private void updateSmoothingCoeffs() {

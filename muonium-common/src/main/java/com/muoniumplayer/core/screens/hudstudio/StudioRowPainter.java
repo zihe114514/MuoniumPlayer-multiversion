@@ -1,0 +1,89 @@
+package com.muoniumplayer.core.screens.hudstudio;
+
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
+
+/**
+ * 设置栏正文的画法：分节标题 + 一列条目卡，每张卡左「标签 + 说明」、右一枚控件。
+ *
+ * <p>规格是 SPlayer 的 {@code SettingsContent.vue}：卡片 {@code rounded-xl bg-surface-panel px-4 py-3.5}，
+ * 描边 {@code border-outline-variant/15}（zinc 灰，不是主题色），悬停时描边提到 /40 并叠一层
+ * {@code bg-primary/3}；标签 {@code text-base}，说明 {@code text-sm text-on-surface-variant/70}。
+ * 分区标题是 {@code h3 text-lg} 前面一根 {@code 3×16} 的主色竖条。</p>
+ *
+ * <p>只画不判定：行与控件的矩形全部来自 {@link StudioPanel.Layout}。</p>
+ */
+final class StudioRowPainter {
+
+    private StudioRowPainter() {
+    }
+
+    /** 画整个正文（不含浮层）。行要裁在正文区里，滚出去的不画。 */
+    static void paint(StudioPanel.Layout layout, StudioEdit edit, StudioTweens tweens,
+                      double mouseX, double mouseY, float alpha, long now) {
+        CFontRenderer titleFont = StudioSkin.font(StudioSkin.BODY, false);
+        CFontRenderer descFont = StudioSkin.font(StudioSkin.SMALL, false);
+        for (StudioPanel.Row row : layout.rows) {
+            if (row.sectionTitle != null) {
+                section(row, alpha);
+                continue;
+            }
+            // 行与正文区有交集才画；裁剪由调用方做（整段正文包在一层 clip 里）。
+            if (!intersects(row.box, layout.body)) continue;
+            card(row, edit, tweens, alpha, now, mouseX, mouseY);
+            boolean usable = row.interactive;
+            label(row, titleFont, usable ? alpha : alpha * .5f);
+            description(row, descFont, usable ? alpha : alpha * .35f);
+            StudioControls.paint(row, tweens, edit, mouseX, row.hitBox().contains(mouseX, mouseY), alpha, now);
+        }
+    }
+
+    private static boolean intersects(HudItem.Rect a, HudItem.Rect b) {
+        return a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y;
+    }
+
+    /** 卡片底、描边与悬停高亮。 */
+    private static void card(StudioPanel.Row row, StudioEdit edit, StudioTweens tweens,
+                             float alpha, long now, double mouseX, double mouseY) {
+        double hovered = tweens.hover(row.entry).update(
+                row.interactive && row.box.contains(mouseX, mouseY) ? 1 : 0, now);
+        StudioDraw.fill(row.box, StudioSkin.ROW_RADIUS, StudioSkin.a(StudioSkin.panel(), 1, alpha));
+        StudioDraw.stroke(row.box, StudioSkin.ROW_RADIUS, 1,
+                StudioSkin.a(StudioSkin.outlineVariant(), .15 + .25 * hovered, alpha));
+        if (hovered > .001) {
+            StudioDraw.fill(row.box, StudioSkin.ROW_RADIUS,
+                    StudioSkin.a(StudioSkin.primary(), .03 * hovered, alpha));
+        }
+    }
+
+    /** 标签：在自己的 CSS 行盒（24 高）里按墨迹居中。 */
+    private static void label(StudioPanel.Row row, CFontRenderer font, float alpha) {
+        double lineHeight = StudioSkin.u(StudioSkin.BODY_LINE);
+        StudioDraw.text(font, row.entry.getLabel(), row.label.x, row.label.y + lineHeight * .5,
+                row.label.width, StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+    }
+
+    /** 说明：折行后逐行画，行盒 20 高，与标签隔 2px。折行走与量高同一个度量，画出来的行数才对得上。 */
+    private static void description(StudioPanel.Row row, CFontRenderer font, float alpha) {
+        if (row.descriptionLines <= 0) return;
+        double lineHeight = StudioSkin.u(StudioSkin.BODY_LINE);
+        double lineHeightSmall = StudioSkin.u(StudioSkin.SMALL_LINE);
+        double y = row.label.y + lineHeight + StudioSkin.u(2);
+        for (String line : StudioText.wrap(row.entry.description, row.label.width, StudioSkin.SMALL, false)) {
+            StudioDraw.text(font, line, row.label.x, y + lineHeightSmall * .5, row.label.width,
+                    StudioSkin.a(StudioSkin.onSurfaceVariant(), .70, alpha));
+            y += lineHeightSmall;
+        }
+    }
+
+    /** 分节标题：{@code 3×16} 主色竖条 + 18px 粗体，两者同一条中线。 */
+    private static void section(StudioPanel.Row row, float alpha) {
+        double tickW = StudioSkin.u(3), tickH = StudioSkin.u(16);
+        double center = row.box.y + StudioSkin.u(StudioSkin.SECTION_TITLE_LINE) * .5;
+        StudioDraw.fill(new HudItem.Rect(row.box.x + StudioSkin.u(4), center - tickH * .5, tickW, tickH),
+                1.5, StudioSkin.a(StudioSkin.primary(), 1, alpha));
+        StudioDraw.text(StudioSkin.font(StudioSkin.SECTION, true), row.sectionTitle,
+                row.box.x + StudioSkin.u(4) + tickW + StudioSkin.u(8), center,
+                Math.max(1, row.box.width - StudioSkin.u(20)),
+                StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+    }
+}

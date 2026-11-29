@@ -38,16 +38,23 @@ public final class PlaylistCreateSheet extends NcmSheet {
     private static final double BUTTON_GAP = 12.0;
     /** 歌单名上限。40 个汉字足够表达任何一张单子，再长侧栏那一行也放不下。 */
     private static final int NAME_LIMIT = 40;
+    /** 网易云歌单简介的上限。 */
+    private static final int DESCRIPTION_LIMIT = 1000;
 
     private static final String IDLE_TEXT = "只存在本机 · 不上传到任何平台";
     private static final String IDLE_TEXT_RENAME = "只改名字 · 曲目与所属音源都不动";
+    private static final String IDLE_TEXT_DESCRIBE = "只改简介 · 名字、曲目与所属音源都不动";
 
     private final NcmExpressiveLayout layout = new NcmExpressiveLayout();
     private TextFieldWidget input;
     /** 非空即「重命名这一张」模式；为 null 时是新建。 */
     private final PlayList renaming;
+    /** 为真即「编辑这一张的简介」模式（{@link #renaming} 同时非空）；只对网易云自建歌单开放。 */
+    private final boolean describing;
     private String statusText = IDLE_TEXT;
     private boolean failed;
+    /** 网易云改名请求在途：防连点发出两次写请求。 */
+    private boolean neteaseRenameInFlight;
     /** 「导入本地文件夹」的选择器在打开中；同一张建单页同一时刻只许一枚系统对话框。 */
     private boolean folderImportInFlight;
 
@@ -70,8 +77,18 @@ public final class PlaylistCreateSheet extends NcmSheet {
     }
 
     public PlaylistCreateSheet(PlayList renaming) {
+        this(renaming, false);
+    }
+
+    /** 同一张表单的「编辑简介」模式：一个输入框、保存 / 取消，提交走网易云的简介接口。 */
+    public static PlaylistCreateSheet describing(PlayList playlist) {
+        return new PlaylistCreateSheet(playlist, true);
+    }
+
+    private PlaylistCreateSheet(PlayList renaming, boolean describing) {
         this.renaming = renaming;
-        if (renaming != null) this.statusText = IDLE_TEXT_RENAME;
+        this.describing = describing;
+        if (renaming != null) this.statusText = describing ? IDLE_TEXT_DESCRIBE : IDLE_TEXT_RENAME;
     }
 
     @Override
@@ -99,10 +116,12 @@ public final class PlaylistCreateSheet extends NcmSheet {
         final Panel dialog = NcmExpressive.shell(this, 660, () -> renaming == null ? 686 : 472,
                 () -> presentation, this::dismiss);
         NcmExpressive.header(dialog, renaming == null ? PartyIcons.ALBUM : PartyIcons.TEXT_FORMAT,
-                () -> isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "Mu 本地歌单",
+                () -> describing ? "网易云歌单" : isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "Mu 本地歌单",
                 () -> renaming == null
                         ? (isQQCloudMode() ? "新建 QQ 音乐歌单" : isBodianCloudMode() ? "新建波点音乐歌单" : "新建本地歌单")
-                        : (isQQCloudMode() ? "重命名 QQ 音乐歌单" : isBodianCloudMode() ? "重命名波点音乐歌单" : "重命名本地歌单"),
+                        : describing ? "编辑歌单简介"
+                        : (isQQCloudMode() ? "重命名 QQ 音乐歌单" : isBodianCloudMode() ? "重命名波点音乐歌单"
+                        : renaming.getPlatform() == MusicPlatform.NETEASE ? "重命名网易云歌单" : "重命名本地歌单"),
                 this::dismiss);
         final Panel content = body(dialog, () -> NcmExpressive.headerHeight(dialog) + 14,
                 () -> footerHeight(dialog));
@@ -129,7 +148,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
     }
 
     private void buildNameForm(Panel host) {
-        NcmExpressive.label(host, () -> renaming == null ? "给歌单起个名字" : "输入新的歌单名",
+        NcmExpressive.label(host, () -> renaming == null ? "给歌单起个名字" : describing ? "歌单简介" : "输入新的歌单名",
                 NcmExpressive.labelFont(), () -> INSET, () -> 24,
                 () -> host.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().text());
         final RoundedRectWidget field = NcmExpressive.surface(host, INSET, 54,
@@ -161,10 +180,17 @@ public final class PlaylistCreateSheet extends NcmSheet {
             }
         };
         field.addChild(input);
-        input.getTextField().setMaxStringLength(NAME_LIMIT);
+        // 简介是一段话，不能用歌单名的 40 字上限去截；网易云自己的上限是 1000 字。
+        input.getTextField().setMaxStringLength(describing ? DESCRIPTION_LIMIT : NAME_LIMIT);
         input.setEnabled(true).setFocused(true);
+        // 编辑简介时把现有简介填进去接着改；空简介保持空白，只显示占位说明。
+        if (describing && renaming.getDescription() != null && !renaming.getDescription().isEmpty()) {
+            input.setText(renaming.getDescription());
+            input.getTextField().setCursorPositionEnd();
+        }
         // 保留空输入的新名字语义；旧名字只在占位说明中显示，不触碰既有歌单对象。
-        input.setPlaceholder(renaming == null ? "比如「跑步」「睡前」「待听」"
+        input.setPlaceholder(describing ? "写几句介绍这张歌单的话"
+                : renaming == null ? "比如「跑步」「睡前」「待听」"
                 : "当前「" + (renaming.getName() == null ? "" : renaming.getName()) + "」· 输入新名字");
         input.drawUnderline(false);
         input.setBeforeRenderCallback(() -> {
@@ -175,7 +201,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
             input.setDisabledTextColor(palette.muted());
         });
         NcmExpressive.label(host,
-                () -> renaming == null ? "建好后，可从任意音源把喜欢的歌加进来。" : "这里只换名字，不会移除或重新下载曲目。",
+                () -> renaming == null ? "建好后，可从任意音源把喜欢的歌加进来。"
+                        : describing ? "留空即清除简介。" : "这里只换名字，不会移除或重新下载曲目。",
                 NcmExpressive.bodyFont(), () -> INSET, () -> 146,
                 () -> host.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().muted());
         NcmExpressive.status(host, () -> failed ? PartyIcons.CLOSE : PartyIcons.INFO, () -> statusText,
@@ -395,6 +422,11 @@ public final class PlaylistCreateSheet extends NcmSheet {
 
     private void submit() {
         final String name = input.getText() == null ? "" : input.getText().trim();
+        // 简介模式单独走：它允许留空（留空 = 清除简介），不能套「名字不能为空」那一条。
+        if (describing && renaming != null) {
+            saveDescription(name);
+            return;
+        }
         if (name.isEmpty()) {
             statusText = renaming == null ? "先给歌单起个名字" : "名字不能是空的";
             failed = true;
@@ -434,6 +466,36 @@ public final class PlaylistCreateSheet extends NcmSheet {
         dispose();
         // 建完直接进这张单：空列表配一句提示，比让用户回到侧栏再找它一次要顺。
         NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
+    }
+
+    /**
+     * 保存网易云歌单简介。{@code PlayList.description} 是 final，所以成功后不就地改，
+     * 让当前页按新的简介重新加载；空串即清除。
+     */
+    private void saveDescription(String description) {
+        if (neteaseRenameInFlight) return;
+        final long playlistId = renaming.getId();
+        neteaseRenameInFlight = true;
+        statusText = "正在保存…";
+        failed = false;
+        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
+            final String error = NeteaseMusicService.updateNeteasePlaylistDescription(playlistId, description);
+            com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
+                neteaseRenameInFlight = false;
+                if (!error.isEmpty()) {
+                    statusText = "保存失败：" + error;
+                    failed = true;
+                    return;
+                }
+                NCMScreen.getInstance().markDirty();
+                DownloadDynamicIsland.showModelOperationResult("网易云歌单", "简介已更新", true);
+                dispose();
+                NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renaming));
+            });
+        }).whenComplete((unused, failure) -> {
+            if (failure != null) com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.LOGGER
+                    .catching(failure);
+        });
     }
 
     private void createQQ(String name) {
@@ -510,7 +572,42 @@ public final class PlaylistCreateSheet extends NcmSheet {
      * 重命名分支。换的是对象不是字段 —— {@code PlayList.name} 是 final（它是 Lombok 那个必填
      * 构造器的参数），所以 {@link LocalPlaylistStore#rename} 造一张新单、把同一份曲目列表接过来。
      */
+    /**
+     * 网易云自建歌单改名：请求在后台线程发，结果回主线程。{@code PlayList.name} 是 final，
+     * 所以成功后不就地改名，而是让当前页重新按新名字加载。
+     */
+    private void renameNeteaseCloud(String name) {
+        if (neteaseRenameInFlight) return;
+        final long playlistId = renaming.getId();
+        neteaseRenameInFlight = true;
+        statusText = "正在保存…";
+        failed = false;
+        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
+            final String error = NeteaseMusicService.renameNeteasePlaylist(playlistId, name);
+            com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
+                neteaseRenameInFlight = false;
+                if (!error.isEmpty()) {
+                    statusText = "改名失败：" + error;
+                    failed = true;
+                    return;
+                }
+                NCMScreen.getInstance().markDirty();
+                DownloadDynamicIsland.showModelOperationResult("网易云歌单", "已改名为「" + name + "」", true);
+                dispose();
+                // 用替换而不是压栈：回去不该在历史里多出一页旧名字的。
+                NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renaming));
+            });
+        }).whenComplete((unused, failure) -> {
+            if (failure != null) com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.LOGGER
+                    .catching(failure);
+        });
+    }
+
     private void renameTo(String name) {
+        if (renaming.getPlatform() == MusicPlatform.NETEASE && !renaming.isLocalPlaylist()) {
+            renameNeteaseCloud(name);
+            return;
+        }
         if (name.equals(renaming.getName())) {
             // 名字没动就别改盘、也别换页：这一下点击就当取消。
             dispose();

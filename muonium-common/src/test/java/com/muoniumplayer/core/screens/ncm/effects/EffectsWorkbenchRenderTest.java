@@ -477,12 +477,21 @@ class EffectsWorkbenchRenderTest {
     }
 
     @Test
-    void loudnessPageExposesItsIndependentMasterToggle() throws Exception {
+    void loudnessPageKeepsOneShortSummaryAndItsIndependentMasterToggle() throws Exception {
         EffectsWorkbench workbench = fixture(928, 508, "LOUDNESS");
         try {
-            render(workbench, 960, 540, null);
+            Frame frame = render(workbench, 960, 540, null);
             List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
-            assertNotNull(findHit(hits, "page.master"), "曲目响度页应提供独立的开关入口");
+            assertNotNull(findHit(hits, "page.master"), "响度均衡页应提供独立的开关入口");
+            List<String> sources = frame.geometry().texts.stream().map(TextInk::source).toList();
+            assertTrue(sources.contains("自动平衡不同曲目的音量"), "工具栏要用用户可理解的简短说明");
+            assertTrue(sources.contains("只调整曲目间的平均响度，不改变单曲内部的强弱变化。"),
+                    "正文只保留一句作用说明");
+            assertFalse(sources.stream().anyMatch(text -> text.contains("LUFS")),
+                    "响度目标值不应占据常规界面");
+            assertFalse(sources.stream().anyMatch(text -> text.contains("整曲测量")
+                    || text.contains("峰值保护范围") || text.contains("适用范围")),
+                    "单开关小功能不再铺开实现细节");
         } finally { workbench.onHostClosed(); }
     }
 

@@ -60,10 +60,12 @@ public class PlayList {
     /**
      * 真正来自搜索框的结果列表。
      *
-     * <p>{@code searchMode} 被发现页（热搜/榜单/专辑/最近播放）复用来表示"曲目已经在内存里，不要再去
+     * <p>{@code searchMode} 被发现页（榜单/专辑/最近播放）复用来表示"曲目已经在内存里，不要再去
      * 拉歌单详情"，所以它区分不出"这是搜索结果"。起播行为只对搜索结果特殊处理，因此单独一个标记。</p>
      */
     private transient boolean searchResultList = false;
+    /** 搜索结果打开的专辑/歌单详情，用于展示上游副标题而不隐藏详情头部。 */
+    private transient boolean searchCollection = false;
     /**
      * 歌单来源。旧网易云对象没有该字段时保持 NETEASE，QQ 歌单则由
      * NeteaseMusicService 在适配时显式写入。
@@ -71,6 +73,9 @@ public class PlayList {
     private transient MusicPlatform platform = MusicPlatform.NETEASE;
     /** QQ 的 dissid/tid 原始字符串，避免把跨平台标识强行压缩成网易云 long id。 */
     private transient String platformPlaylistId;
+    /** 酷狗搜索歌手保留的两类计数，避免把专辑数误当歌曲数。 */
+    private transient int searchSongCount;
+    private transient int searchAlbumCount;
     /** 当为私人 FM session 所拥有的临时队列时返回 true。 */
     private transient boolean personalFm;
     /**

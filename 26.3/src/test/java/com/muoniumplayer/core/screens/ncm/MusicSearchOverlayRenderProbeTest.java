@@ -1,0 +1,810 @@
+package com.muoniumplayer.core.screens.ncm;
+
+import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.api.features.ExtensionScreen;
+import com.muoniumplayer.api.interfaces.EventHandler;
+import com.muoniumplayer.api.interfaces.modules.values.ValueManager;
+import com.muoniumplayer.api.interfaces.render.FontUtil;
+import com.muoniumplayer.api.interfaces.render.GLStateManager;
+import com.muoniumplayer.api.interfaces.render.RenderUtil;
+import com.muoniumplayer.api.interfaces.render.ShaderUtil;
+import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ProjectPaths;
+import com.muoniumplayer.testsupport.RequiresSkijaNative;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Data;
+import io.github.humbleui.skija.EncoderPNG;
+import io.github.humbleui.skija.Image;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Surface;
+import net.minecraft.client.Minecraft;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import sun.misc.Unsafe;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 搜索弹窗的离屏渲染探针：不启动游戏、不出网，用生产绘制路径把弹窗画到 raster 画布并出 PNG。
+ *
+ * <p>针对的是「搜索历史与热搜被当成一个组件」那类版式问题：两栏必须各自成块，
+ * 历史标签按内容自适应宽度并自动换行，热搜左右两列各自独立、名次对齐成一列。</p>
+ *
+ * <p>依赖本树的 {@code Minecraft} 类（{@code NCMScreen} 的类初始化会构造它的 Screen），
+ * 所以留在 26.3 树内，不放进共享测试。</p>
+ */
+@RequiresSkijaNative
+@EnabledOnOs(OS.WINDOWS)
+class MusicSearchOverlayRenderProbeTest {
+
+    /** 与参考截图同一窗口尺寸，便于逐像素对照。 */
+    private static final int WIDTH = 1920;
+    private static final int HEIGHT = 1025;
+    /** 入场是 {@code 460ms / speed()} 的真实时钟动画；给足时间让它走完。 */
+    private static final int SETTLE_FRAMES = 12;
+    private static final long SETTLE_FRAME_SLEEP_MS = 60L;
+
+    private static final String[] HISTORY = {"孙淼姿", "就是爱你", "老男孩", "fengyuewenmeishao", "饶晗子嘛"};
+    private static final String[] HOT = {
+            "汤令山", "主角", "一起听", "Time Machine", "降温", "晚风", "我好想你", "九张机",
+            "time machine (feat. aren park)", "传奇", "趁早", "天龙八部之宿敌", "一眼万年", "99",
+            "薛之谦", "我不难过", "海屿你", "老男孩", "Call your name", "还记得前世盟誓"
+    };
+
+    private static Field minecraftSingleton;
+    private static Object previousMinecraft;
+
+    /** 与 SPlayerSettingsRenderProbeTest 同一做法：给 NCMScreen 的类初始化塞一个最小 Minecraft。 */
+    @BeforeAll
+    static void seedScreenHost() throws Exception {
+        Unsafe unsafe = unsafe();
+        for (Field field : Minecraft.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == Minecraft.class) {
+                minecraftSingleton = field;
+                break;
+            }
+        }
+        assertTrue(minecraftSingleton != null, "Minecraft singleton field was not found");
+        previousMinecraft = unsafe.getObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton));
+        Minecraft fake = (Minecraft) unsafe.allocateInstance(Minecraft.class);
+        Field font = Minecraft.class.getDeclaredField("font");
+        unsafe.putObject(fake, unsafe.objectFieldOffset(font), unsafe.allocateInstance(font.getType()));
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), fake);
+    }
+
+    @AfterAll
+    static void restoreScreenHost() throws Exception {
+        if (minecraftSingleton == null) return;
+        Unsafe unsafe = unsafe();
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    @Test
+    void rendersHistoryAndHotListAsSeparateSections() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        // onInit 会起一个后台任务去读历史、拉热搜；这里直接换成固定数据，探针不出网、不碰用户文件。
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+        rebuild.setAccessible(true);
+        rebuild.invoke(overlay);
+
+        overlay.setBounds(0, 0, WIDTH, HEIGHT);
+        overlay.setAlpha(1f);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+                    canvas.clear(0xFF17171A);
+                    overlay.renderWidget(-1e6, -1e6, 0);
+                    sleep();
+                }
+            }), "renderTo rejected the canvas");
+
+            byte[] pixels = readPixels(surface);
+            assertLayout(overlay);
+            assertSectionGapsArePainted(pixels, overlay);
+            assertRankColumnIsCentered(pixels, overlay);
+            assertNoFooterHintBar(overlay);
+            write(surface, output.resolve("search-1920x1025.png"));
+        }
+    }
+
+    /** 原作没有按键提示栏：弹窗底到最后一行热搜之间只应剩下 pb-4 的 16px。 */
+    private static void assertNoFooterHintBar(MusicSearchOverlay overlay) throws Exception {
+        double px = SPlayerStyle.UNIT;
+        List<AbstractWidget<?>> sections = sections(overlay);
+        AbstractWidget<?> last = sections.get(sections.size() - 1);
+        double dialogBottom = (Double) get(overlay, "dialogY") + (Double) get(overlay, "dialogHeight");
+        // 最后一行热搜的底 = 行顶 + 行高；行高已含自己的上外边距。控件的 Y 是绝对坐标。
+        double lastRowBottom = last.getY() + last.getHeight();
+        double tail = dialogBottom - lastRowBottom;
+        assertEquals(16 * px, tail, 2.0,
+                "正文底部到弹窗底应为 pb-4 的 16px；若是 ~34px 说明按键提示栏还在");
+    }
+
+    /**
+     * 区域内第一行 / 最后一行「与弹窗底色明显不同」的像素的 y；没有则返回 {-1, -1}。
+     * 用来量实际画出来的墨迹，而不是控件盒子的算术。
+     */
+    private static int[] inkRows(byte[] pixels, double x0, double y0, double x1, double y1, int background) {
+        int left = (int) Math.floor(x0);
+        int right = (int) Math.ceil(x1);
+        int top = (int) Math.floor(y0);
+        int bottom = (int) Math.ceil(y1);
+        int first = -1;
+        int last = -1;
+        for (int y = Math.max(0, top); y < Math.min(HEIGHT, bottom); y++) {
+            boolean rowHasInk = false;
+            for (int x = Math.max(0, left); x < Math.min(WIDTH, right); x++) {
+                if (Math.abs(luminance(pixels, x, y) - background) > 40) {
+                    rowHasInk = true;
+                    break;
+                }
+            }
+            if (rowHasInk) {
+                if (first < 0) first = y;
+                last = y;
+            }
+        }
+        return new int[] {first, last};
+    }
+
+    /** 栏目里的间距必须是画出来的空白，不能只是测高里的一个数字。 */
+    private static void assertSectionGapsArePainted(byte[] pixels, MusicSearchOverlay overlay) throws Exception {
+        double px = SPlayerStyle.UNIT;
+        List<AbstractWidget<?>> sections = sections(overlay);
+        AbstractWidget<?> historyHeader = sections.get(0);
+        AbstractWidget<?> flow = sections.get(1);
+        AbstractWidget<?> hotHeader = sections.get(2);
+        int background = luminance(pixels, (int) (historyHeader.getX() + historyHeader.getWidth() - 2),
+                (int) (historyHeader.getY() + 10 * px));
+
+        // 历史标题：整块盒子都是它的，量文字墨迹的上下缘。
+        int[] historyInk = inkRows(pixels, historyHeader.getX(), historyHeader.getY(),
+                historyHeader.getX() + historyHeader.getWidth() * .5, historyHeader.getY() + historyHeader.getHeight(),
+                background);
+        assertTrue(historyInk[0] >= 0, "没找到「搜索历史」标题的墨迹");
+
+        // 第一枚历史标签：胶囊的填充就是它的可见边界。
+        AbstractWidget<?> firstTag = flow.getChildren().get(0);
+        double gapAfterHistoryTitle = firstTag.getY() - historyInk[1];
+        assertTrue(gapAfterHistoryTitle >= 12 * px - 1.5,
+                "历史标题到第一枚标签应留出 12px 的空白，实测墨迹间距 " + gapAfterHistoryTitle);
+
+        // 热搜标题：量文字墨迹的上缘；它到最后一行标签的底应有 16px。
+        int[] hotInk = inkRows(pixels, hotHeader.getX(), hotHeader.getY(),
+                hotHeader.getX() + hotHeader.getWidth() * .5, hotHeader.getY() + hotHeader.getHeight(),
+                background);
+        assertTrue(hotInk[0] >= 0, "没找到「热搜榜」标题的墨迹");
+        double flowBottom = flow.getY() + flow.getHeight();
+        // 直接量墨迹：标题文字在 20px 行里居中，墨迹顶只会比 16px 间距的下缘更低。
+        double gapBeforeHotTitle = hotInk[0] - flowBottom;
+        assertTrue(gapBeforeHotTitle >= 16 * px - 1.5,
+                "历史标签到热搜标题应留出 16px 的栏目间距，实测墨迹间距 " + gapBeforeHotTitle);
+    }
+
+    /** 读回整张 raster 表面（N32Premul，小端机上是 BGRA）。 */
+    private static byte[] readPixels(Surface surface) {
+        Bitmap bitmap = new Bitmap();
+        bitmap.allocPixels(ImageInfo.makeN32Premul(WIDTH, HEIGHT));
+        assertTrue(surface.readPixels(bitmap, 0, 0), "readPixels 失败");
+        byte[] pixels = bitmap.readPixels();
+        bitmap.close();
+        return pixels;
+    }
+
+    /** 取某一点的亮度（0..255），用来区分「有字」和「弹窗底色」。 */
+    private static int luminance(byte[] pixels, int x, int y) {
+        int index = (y * WIDTH + x) * 4;
+        int b = pixels[index] & 0xFF;
+        int g = pixels[index + 1] & 0xFF;
+        int r = pixels[index + 2] & 0xFF;
+        return (r * 299 + g * 587 + b * 114) / 1000;
+    }
+
+    /**
+     * 名次在固定宽的列里居中：一位数（1、3、5…）和两位数（10、12…）的墨迹中心要落在同一个 x 上，
+     * 标题左缘才会对齐。这里不看控件矩形，直接在画出来的像素里量名次墨迹的左右缘。
+     */
+    private static void assertRankColumnIsCentered(byte[] pixels, MusicSearchOverlay overlay) throws Exception {
+        List<AbstractWidget<?>> sections = sections(overlay);
+        // 弹窗底色取行内一处保证没有文字的位置（两列之间的沟槽正中）。
+        AbstractWidget<?> sampleRow = sections.get(3);
+        AbstractWidget<?> sampleCell = sampleRow.getChildren().get(0);
+        AbstractWidget<?> sampleRight = sampleRow.getChildren().get(1);
+        int background = luminance(pixels, (int) ((sampleCell.getX() + sampleCell.getWidth()
+                + sampleRight.getX()) * .5),
+                (int) (sampleCell.getY() + sampleCell.getHeight() * .5));
+        // 名次是 50% 透明度的次要文字。40 高于噪声、低于名次墨迹；深浅主题都适用。
+        int rankInk = 40;
+        double unit = SPlayerStyle.UNIT;
+
+        for (int side = 0; side < 2; side++) {
+            double center = -1;
+            for (int index = 3; index < sections.size(); index++) {
+                AbstractWidget<?> cell = sections.get(index).getChildren().get(side);
+                if (cell.isHidden()) continue;
+                // 只扫名次列 [格左缘 + 8px 内边距, 再加 20px 列宽]，不会把标题框进来。
+                int x0 = (int) Math.floor(cell.getX() + 8 * unit);
+                int x1 = (int) Math.ceil(cell.getX() + 28 * unit);
+                int y0 = (int) Math.floor(cell.getY() + SPlayerStyle.px(14));
+                int y1 = (int) Math.ceil(cell.getY() + cell.getHeight() - SPlayerStyle.px(14));
+                int inkLeft = -1;
+                int inkRight = -1;
+                for (int x = x0; x < x1 && x < WIDTH; x++) {
+                    if (columnHasInk(pixels, x, y0, y1, background, rankInk)) {
+                        if (inkLeft < 0) inkLeft = x;
+                        inkRight = x;
+                    }
+                }
+                assertTrue(inkLeft >= 0, "第 " + (index - 2) + " 行第 " + (side + 1) + " 列没找到名次墨迹");
+                double inkCenter = (inkLeft + inkRight) * .5;
+                if (center < 0) {
+                    center = inkCenter;
+                } else {
+                    assertEquals(center, inkCenter, 1.5, "名次没有在列内居中：第 " + (index - 2) + " 行第 "
+                            + (side + 1) + " 列的名次中心在 " + inkCenter + "，其它行在 " + center);
+                }
+            }
+        }
+
+        // 两列之间是 SPlayer 的 gap-x-2：左右格各退开 4px，墨迹之间至少隔 8px。
+        for (int index = 3; index < sections.size(); index++) {
+            AbstractWidget<?> left = sections.get(index).getChildren().get(0);
+            AbstractWidget<?> right = sections.get(index).getChildren().get(1);
+            if (right.isHidden()) continue;
+            int y0 = (int) Math.floor(left.getY() + SPlayerStyle.px(14));
+            int y1 = (int) Math.ceil(left.getY() + left.getHeight() - SPlayerStyle.px(14));
+            int leftInkRight = -1;
+            int rightInkLeft = -1;
+            for (int x = (int) Math.floor(left.getX()); x < (int) Math.ceil(left.getX() + left.getWidth()); x++) {
+                if (columnHasInk(pixels, x, y0, y1, background, rankInk)) leftInkRight = x;
+            }
+            for (int x = (int) Math.ceil(right.getX() + right.getWidth()) - 1;
+                 x >= (int) Math.floor(right.getX()); x--) {
+                if (columnHasInk(pixels, x, y0, y1, background, rankInk)) rightInkLeft = x;
+            }
+            assertTrue(leftInkRight >= 0 && rightInkLeft >= 0,
+                    "第 " + (index - 2) + " 行两侧都该有墨迹，实测左 " + leftInkRight + " 右 " + rightInkLeft);
+            double gap = rightInkLeft - leftInkRight;
+            assertTrue(gap >= 8 * unit - 1.5,
+                    "热搜两列贴在一起：第 " + (index - 2) + " 行列间只有 " + gap + "px");
+        }
+    }
+
+    private static boolean columnHasInk(byte[] pixels, int x, int y0, int y1, int background, int threshold) {
+        for (int y = y0; y < y1 && y < HEIGHT; y++) {
+            if (Math.abs(luminance(pixels, x, y) - background) > threshold) return true;
+        }
+        return false;
+    }
+
+    private static List<UnifiedMusicSearchService.HotWord> hotWords() {
+        // 热度值取参考截图里那串数量级，只为验证「万以上保留一位小数」的排版。
+        long[] scores = {93000, 44000, 22000, 44000, 39000, 39000, 38000, 29000, 35000, 36000,
+                48000, 38000, 43000, 32000, 30000, 50000, 30000, 22000, 48000, 21000};
+        List<UnifiedMusicSearchService.HotWord> words = new ArrayList<>();
+        for (int index = 0; index < HOT.length; index++) {
+            words.add(new UnifiedMusicSearchService.HotWord(HOT[index], scores[index]));
+        }
+        return words;
+    }
+
+    @Test
+    void opensWithScaleUpAndClosesWithScaleDown() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        rebuild(overlay);
+        // 动效采样用小窗口：整帧是 CPU 光栅，1920 宽时一帧就要一百多毫秒，采不到入场过程。
+        int width = 720, height = 620;
+        overlay.setBounds(0, 0, width, height);
+        overlay.setAlpha(1f);
+
+        try (Surface surface = Surface.makeRasterN32Premul(width, height)) {
+            Canvas canvas = surface.getCanvas();
+            List<double[]> samples = new ArrayList<>();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                long start = System.nanoTime();
+                // 采到远超入场时长为止，确认它停稳后不再漂移。
+                for (int frame = 0; frame < 40; frame++) {
+                    canvas.clear(0xFF17171A);
+                    overlay.renderWidget(-1e6, -1e6, 0);
+                    samples.add(new double[] {
+                            (System.nanoTime() - start) / 1_000_000.0,
+                            scaleOf(overlay), tweenOf(overlay, "dialog"), tweenOf(overlay, "scrim")});
+                    sleep(4L);
+                }
+            }), "renderTo rejected the canvas");
+
+            // 入场：从小于 1 起步、逐帧不减、最终停在 1。
+            assertTrue(samples.get(0)[1] < .999, "入场第一帧缩放应小于 1，实测 " + samples.get(0)[1]);
+            for (int index = 1; index < samples.size(); index++) {
+                assertTrue(samples.get(index)[1] >= samples.get(index - 1)[1] - 1e-6,
+                        "入场缩放不应回退：" + samples.get(index - 1)[1] + " -> " + samples.get(index)[1]);
+            }
+            assertEquals(1.0, samples.get(samples.size() - 1)[1], 1e-6, "入场结束后缩放应停在 1");
+
+            // 遮罩与弹窗是两条独立通道：入场中途两者的透明度不应始终相等。
+            boolean diverged = false;
+            for (double[] sample : samples) {
+                if (Math.abs(sample[2] - sample[3]) > .02) {
+                    diverged = true;
+                    break;
+                }
+            }
+            assertTrue(diverged, "遮罩与弹窗的淡入应是两条独立通道，实测两条进度始终相同");
+
+            // 退场：缩回 0.96，透明度归零后宿主才可回收。
+            // 这里只验证终态；时长由 dialogTweensLastExactlyTheirConfiguredDuration 用受控时钟单独验证。
+            overlay.requestClose();
+            for (int frame = 0; frame < 40; frame++) {
+                canvas.clear(0xFF17171A);
+                overlay.renderWidget(-1e6, -1e6, 0);
+                sleep(8L);
+            }
+            double closedScale = (Double) get(overlay, "dialogScale");
+            assertEquals(.96, closedScale, 1e-3, "退场应缩回 0.96");
+            assertTrue(overlay.shouldClose(), "退场走完后宿主应可回收这一层");
+        }
+    }
+
+    /**
+     * 时长按受控时钟验证：与弹窗相同参数的补间，在 {@code DIALOG_IN_MS} 处必须精确到位，
+     * 且不会在时长过半前就提前到位。这样「200ms 入场」是测出来的，不是写死在断言里的。
+     *
+     * <p>不拿「差 1ms」做断言：EXPO 的尾巴极平，末段的浮点结果早就贴到 1.0 了，
+     * 那是曲线的性质，不是时长没守住。</p>
+     */
+    @Test
+    void dialogTweensLastExactlyTheirConfiguredDuration() {
+        SPlayerSettingsMotion.Tween enter = new SPlayerSettingsMotion.Tween(
+                0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EXPO);
+        long start = SPlayerSettingsMotion.now();
+        assertEquals(0.0, enter.update(1, start), 0.0, "起点应为 0");
+        double halfway = enter.update(1, start + (long) (SPlayerSettingsMotion.DIALOG_IN_MS * .5 * 1_000_000L));
+        assertTrue(halfway > 0.0 && halfway < 1.0, "走到一半时不应已经到位，实测 " + halfway);
+        double atEnd = enter.update(1, start + (long) (SPlayerSettingsMotion.DIALOG_IN_MS * 1_000_000L));
+        assertEquals(1.0, atEnd, 0.0, "到期时应精确到位");
+        assertEquals(1.0, enter.update(1, start + 10_000_000_000L), 0.0, "到期后不得越过 1");
+
+        SPlayerSettingsMotion.Tween leave = new SPlayerSettingsMotion.Tween(
+                1, SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
+        long closeStart = SPlayerSettingsMotion.now();
+        leave.update(0, closeStart);
+        double closing = leave.update(0, closeStart + (long) (SPlayerSettingsMotion.DIALOG_OUT_MS * .5 * 1_000_000L));
+        assertTrue(closing > 0.0 && closing < 1.0, "退场走到一半时不应已经归零，实测 " + closing);
+        assertEquals(0.0, leave.update(0, closeStart + (long) (SPlayerSettingsMotion.DIALOG_OUT_MS * 1_000_000L)),
+                0.0, "退场到期时应精确归零");
+    }
+
+    /** 读一条补间的当前进度；Tween.value() 是包内可见方法，用反射调以免把字段抄一份。 */
+    private static double tween(MusicSearchOverlay overlay, String name) throws Exception {
+        Object tween = get(overlay, name);
+        Method value = tween.getClass().getDeclaredMethod("value");
+        value.setAccessible(true);
+        return (Double) value.invoke(tween);
+    }
+
+    /** 渲染回调里读不到受检异常，这里把反射失败原样包成未受检异常抛出，不吞。 */
+    private static double scaleOf(MusicSearchOverlay overlay) {
+        try {
+            return (Double) get(overlay, "dialogScale");
+        } catch (Exception failure) {
+            throw new IllegalStateException("cannot read dialogScale", failure);
+        }
+    }
+
+    private static double tweenOf(MusicSearchOverlay overlay, String name) {
+        try {
+            return tween(overlay, name);
+        } catch (Exception failure) {
+            throw new IllegalStateException("cannot read tween " + name, failure);
+        }
+    }
+
+    @Test
+    void wrapsLongHistoryWithoutOverlapAndShrinksWhenCleared() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+
+        String[] longHistory = new String[14];
+        for (int index = 0; index < longHistory.length; index++) {
+            longHistory[index] = index % 3 == 0 ? "time machine (feat. aren park)" : "关键词" + index;
+        }
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(longHistory));
+        set(overlay, "hotWords", hotWords());
+        rebuild(overlay);
+        overlay.setBounds(0, 0, WIDTH, HEIGHT);
+        overlay.setAlpha(1f);
+
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> settle(overlay, canvas)), "renderTo rejected the canvas");
+
+            AbstractWidget<?> flow = sections(overlay).get(1);
+            List<AbstractWidget<?>> tags = flow.getChildren();
+            assertEquals(longHistory.length, tags.size());
+            double contentWidth = flow.getWidth();
+            // 标签的 X/Y 是绝对坐标，要换回标签流的局部坐标再和内容宽比。
+            double flowX = flow.getX();
+            assertTrue(flow.getHeight() >= 3 * SPlayerStyle.px(24 + 6),
+                    "14 枚长标签应换成多行，实测高度 " + flow.getHeight());
+            for (int index = 0; index < tags.size(); index++) {
+                AbstractWidget<?> tag = tags.get(index);
+                assertTrue(tag.getX() - flowX >= -.6 && tag.getX() - flowX + tag.getWidth() <= contentWidth + .6,
+                        "标签 " + index + " 超出内容宽：[" + (tag.getX() - flowX) + ", "
+                                + (tag.getX() - flowX + tag.getWidth()) + "] > " + contentWidth);
+                for (int other = index + 1; other < tags.size(); other++) {
+                    assertFalse(overlap(tag, tags.get(other)), "换行后标签 " + index + " 与 " + other + " 重叠");
+                }
+            }
+            write(surface, output.resolve("search-long-history.png"));
+
+            // 点「×」移除一条后整棵重建：高度要跟着回落，不能卡在旧行数上。
+            double before = flow.getHeight();
+            List<String> fewer = new ArrayList<>(Arrays.asList(longHistory));
+            fewer.subList(4, fewer.size()).clear();
+            set(overlay, "history", fewer);
+            rebuild(overlay);
+            assertTrue(SkijaGfx.renderTo(canvas, () -> settle(overlay, canvas)), "renderTo rejected the canvas");
+            AbstractWidget<?> shrunk = sections(overlay).get(1);
+            assertTrue(shrunk.getHeight() < before,
+                    "移除标签后高度应回落：" + before + " -> " + shrunk.getHeight());
+            assertEquals(fewer.size(), shrunk.getChildren().size());
+        }
+    }
+
+    private static void settle(MusicSearchOverlay overlay, Canvas canvas) {
+        for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+            canvas.clear(0xFF17171A);
+            overlay.renderWidget(-1e6, -1e6, 0);
+            sleep();
+        }
+    }
+
+    /**
+     * 内容溢出、滚动条出现时，它不能压到右上角的清空按钮，也不能压到右列的热度值。
+     *
+     * <p>不看控件矩形：滚动条是滚动区在裁剪之后自己画的，不在控件树里。这里直接在画出来的
+     * 像素里找它——一根在正文首尾多处都有墨迹的竖线——再和清空按钮、右列热度值的墨迹比位置。</p>
+     */
+    @Test
+    void scrollbarSitsInItsOwnGutterAndClearsContent() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+
+        String[] longHistory = new String[14];
+        for (int index = 0; index < longHistory.length; index++) {
+            longHistory[index] = index % 3 == 0 ? "time machine (feat. aren park)" : "关键词" + index;
+        }
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(longHistory));
+        set(overlay, "hotWords", hotWords());
+        rebuild(overlay);
+        overlay.setBounds(0, 0, WIDTH, HEIGHT);
+        overlay.setAlpha(1f);
+
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> settle(overlay, canvas)), "renderTo rejected the canvas");
+            ScrollPanel entries = (ScrollPanel) get(overlay, "entries");
+            AbstractWidget<?> clear = (AbstractWidget<?>) get(overlay, "clearHistory");
+            assertTrue(entries.getHeight() > 1, "滚动区应有高度");
+
+            // 滚一下让指示条出现，再多跑几帧等它淡入到位。
+            final boolean[] scrolled = {false};
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                if (!scrolled[0]) {
+                    entries.forwardWheel(-120);
+                    scrolled[0] = true;
+                }
+                for (int frame = 0; frame < 25; frame++) {
+                    canvas.clear(0xFF17171A);
+                    overlay.renderWidget(-1e6, -1e6, 0);
+                    sleep(4L);
+                }
+            }), "renderTo rejected the canvas");
+            byte[] pixels = readPixels(surface);
+
+            double dialogX = (Double) get(overlay, "dialogX");
+            double dialogWidth = (Double) get(overlay, "dialogWidth");
+            double dialogRight = overlay.getX() + dialogX + dialogWidth;
+            int background = luminance(pixels, (int) dialogRight - 2, (int) (entries.getY() + 6));
+            int inkThreshold = 12;
+
+            // 只在「内容右缘到弹窗右缘」这条带子里找滚动条：内容已经让出了整个槽。
+            int contentRight = (int) Math.floor(entries.getX() + entries.getWidth());
+            int bandLeft = contentRight;
+            int bandRight = (int) Math.ceil(dialogRight) - 1;
+            int bodyTop = (int) Math.floor(entries.getY() + 2);
+            int bodyBottom = (int) Math.ceil(entries.getY() + entries.getHeight() - 2);
+            assertTrue(bandRight - bandLeft >= 6,
+                    "内容右缘到弹窗右缘应留出一条带子，实测 " + (bandRight - bandLeft) + "px");
+
+            int barLeft = -1, barRight = -1;
+            for (int x = bandLeft; x <= bandRight && x < WIDTH; x++) {
+                // 滚动条是一根竖线：在正文的多个高度上都有墨迹。文字不会贯穿整段正文。
+                int hits = 0;
+                for (int probe = 0; probe < 12; probe++) {
+                    int y = bodyTop + (bodyBottom - bodyTop) * probe / 12;
+                    if (Math.abs(luminance(pixels, x, y) - background) > inkThreshold) hits++;
+                }
+                if (hits >= 10) {
+                    if (barLeft < 0) barLeft = x;
+                    barRight = x;
+                }
+            }
+            assertTrue(barLeft >= 0, "没找到滚动指示条：带子 x[" + bandLeft + ".." + bandRight + "]，内容溢出 "
+                    + (entries.getHeight()) + " 高");
+
+            // 清空按钮的墨迹列：只扫它所在那一小段高度。
+            int clearTop = (int) Math.floor(clear.getY());
+            int clearBottom = (int) Math.ceil(clear.getY() + clear.getHeight());
+            int clearLeft = -1, clearRight = -1;
+            for (int x = (int) Math.floor(clear.getX()); x <= (int) Math.ceil(clear.getX() + clear.getWidth()) && x < WIDTH; x++) {
+                if (columnHasInk(pixels, x, clearTop, clearBottom, background, inkThreshold)) {
+                    if (clearLeft < 0) clearLeft = x;
+                    clearRight = x;
+                }
+            }
+            assertTrue(clearLeft >= 0, "没找到清空按钮的墨迹");
+            assertTrue(clearRight < barLeft,
+                    "滚动条压到了清空按钮：按钮墨迹右缘 " + clearRight + "，滚动条左缘 " + barLeft);
+
+            // 右列热度值的墨迹：在槽左侧的内容区最右 60px 里，逐行取最靠右的墨迹。
+            int heatRight = -1;
+            for (AbstractWidget<?> section : sections(overlay)) {
+                if (section.getChildren().size() != 2) continue;
+                AbstractWidget<?> right = section.getChildren().get(1);
+                if (right.isHidden()) continue;
+                int y0 = (int) Math.floor(right.getY() + 14);
+                int y1 = (int) Math.ceil(right.getY() + right.getHeight() - 14);
+                for (int x = contentRight - 1; x >= contentRight - 60 && x >= 0; x--) {
+                    if (columnHasInk(pixels, x, y0, y1, background, inkThreshold)) {
+                        heatRight = Math.max(heatRight, x);
+                        break;
+                    }
+                }
+            }
+            assertTrue(heatRight >= 0, "没找到右列热度值的墨迹");
+            assertTrue(heatRight < barLeft,
+                    "滚动条压到了热度值：热度值右缘 " + heatRight + "，滚动条左缘 " + barLeft);
+
+            // 滚动条应居中落在「内容右缘 ↔ 弹窗右缘」的带子里，而不是贴着某一边。
+            double barCenter = (barLeft + barRight) * .5;
+            double toContent = barCenter - contentRight;
+            double toDialog = dialogRight - barCenter;
+            double unit = SPlayerStyle.UNIT;
+            assertTrue(Math.abs(toContent - toDialog) <= 2.5 * unit,
+                    "滚动条应居中落在内边距带里：距内容右缘 " + toContent + "，距弹窗右缘 " + toDialog);
+            write(surface, output.resolve("search-scrollbar.png"));
+        }
+    }
+
+    private static void rebuild(MusicSearchOverlay overlay) throws Exception {
+        Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+        rebuild.setAccessible(true);
+        rebuild.invoke(overlay);
+    }
+
+    private static List<AbstractWidget<?>> sections(MusicSearchOverlay overlay) throws Exception {
+        return ((AbstractWidget<?>) get(overlay, "entries")).getChildren();
+    }
+
+    private static void assertLayout(MusicSearchOverlay overlay) throws Exception {
+        double unit = SPlayerStyle.UNIT;
+        assertEquals(560 * unit, (Double) get(overlay, "dialogWidth"), .5, "弹窗宽应为 SPlayer 的 560px");
+
+        AbstractWidget<?> entries = (AbstractWidget<?>) get(overlay, "entries");
+        List<AbstractWidget<?>> sections = entries.getChildren();
+        // [历史标题][历史标签流][热搜标题][热搜 10 行]
+        assertEquals(2 + 1 + 10, sections.size(), "历史与热搜应是各自独立的栏目");
+        assertEquals("搜索历史", text(sections.get(0)));
+        assertEquals("热搜榜", text(sections.get(2)));
+        double px = SPlayerStyle.UNIT;
+        // 栏目的间距由每个子项自带的上外边距表达，所以「上一项的底」与「下一项的顶」必须相接。
+        assertEquals(sections.get(0).getY() + sections.get(0).getHeight(), sections.get(1).getY(), .6,
+                "历史标题与标签流之间不该有缝（间距在标签流自带的上外边距里）");
+        assertEquals(sections.get(1).getY() + sections.get(1).getHeight(), sections.get(2).getY(), .6,
+                "历史标签流与热搜标题之间不该有缝（间距在热搜标题自带的上外边距里）");
+        // 但画出来的内容要真的隔开 12px / 16px，而不是贴在一起。
+        AbstractWidget<?> firstTag = sections.get(1).getChildren().get(0);
+        assertEquals(12 * px, firstTag.getY() - (sections.get(0).getY() + 20 * px), .6,
+                "历史标题文字行到第一枚标签应隔 12px");
+
+        // 历史标签：宽度随文案变化、同一行不重叠、放不下就换行。
+        AbstractWidget<?> flow = sections.get(1);
+        List<AbstractWidget<?>> tags = flow.getChildren();
+        assertEquals(HISTORY.length, tags.size());
+        double narrow = Double.MAX_VALUE;
+        double wide = Double.MIN_VALUE;
+        for (int index = 0; index < tags.size(); index++) {
+            AbstractWidget<?> tag = tags.get(index);
+            assertEquals(SPlayerStyle.px(24), tag.getHeight(), .01, "历史标签高应为 24px");
+            narrow = Math.min(narrow, tag.getWidth());
+            wide = Math.max(wide, tag.getWidth());
+            for (int other = index + 1; other < tags.size(); other++) {
+                assertFalse(overlap(tag, tags.get(other)), "历史标签 " + index + " 与 " + other + " 重叠");
+            }
+        }
+        assertTrue(wide - narrow > SPlayerStyle.px(40),
+                "历史标签宽度应随文案变化，实测最窄 " + narrow + " 最宽 " + wide);
+        // 这组历史只有五枚、总宽小于内容宽：应排成一行，高度正好是一枚标签。
+        assertEquals(SPlayerStyle.px(12 + 24), flow.getHeight(), .6,
+                "五枚短标签放得下时应排成一行，实测高度 " + flow.getHeight());
+
+        // 热搜：左右两格各占一半、互不重叠，名次在固定列内居中。
+        for (int index = 3; index < sections.size(); index++) {
+            AbstractWidget<?> row = sections.get(index);
+            double expectedHeight = index == 3 ? SPlayerStyle.px(12 + 44) : SPlayerStyle.px(44);
+            assertEquals(expectedHeight, row.getHeight(), .01, "热搜行高应为 44px（首行另含 12px 上间距）");
+            assertEquals(2, row.getChildren().size(), "热搜每行应有左右两格");
+            AbstractWidget<?> left = row.getChildren().get(0);
+            AbstractWidget<?> right = row.getChildren().get(1);
+            assertEquals(0, left.getRelativeX(), .01);
+            assertEquals(SPlayerStyle.px(44), left.getHeight(), .01, "热搜格内容高应为 44px");
+            // SPlayer 的 gap-x-2：两列之间留 8px，左右格各退开 4px。
+            double half = row.getWidth() * .5;
+            assertEquals(half - 4 * px, left.getWidth(), .6, "左格应止于中线前 4px");
+            assertEquals(half + 4 * px, right.getRelativeX(), .6, "右格应从中线后 4px 开始");
+            assertEquals(half - 4 * px, right.getWidth(), .6, "右格宽应为半行减 4px");
+            assertFalse(overlap(left, right), "热搜第 " + (index - 2) + " 行左右两格重叠");
+        }
+    }
+
+    /** 两个控件的屏幕矩形是否相交。 */
+    private static boolean overlap(AbstractWidget<?> a, AbstractWidget<?> b) {
+        return a.getX() < b.getX() + b.getWidth() && b.getX() < a.getX() + a.getWidth()
+                && a.getY() < b.getY() + b.getHeight() && b.getY() < a.getY() + a.getHeight();
+    }
+
+    private static String text(AbstractWidget<?> widget) throws Exception {
+        return (String) field(widget, "text").get(widget);
+    }
+
+    private static Field field(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static Object get(Object target, String name) throws Exception {
+        return field(target, name).get(target);
+    }
+
+    private static void set(Object target, String name, Object value) throws Exception {
+        field(target, name).set(target, value);
+    }
+
+    private static void sleep() {
+        sleep(SETTLE_FRAME_SLEEP_MS);
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static Unsafe unsafe() throws Exception {
+        Field field = Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return (Unsafe) field.get(null);
+    }
+
+    private static void write(Surface surface, Path file) throws Exception {
+        try (Image image = surface.makeImageSnapshot(); Data png = EncoderPNG.encode(image)) {
+            assertTrue(png != null && png.getBytes().length > 4096, "PNG 输出为空");
+            Files.write(file, png.getBytes());
+        }
+        System.out.println("[music search probe] " + file.toAbsolutePath());
+    }
+
+    /** 最小宿主：矩阵栈转给 Skija，其余能力这个探针用不到。 */
+    private static void seedApi() {
+        OpenAPI.setInstance(new OpenAPI() {
+            public void registerEvent(EventHandler handler) {}
+            public void unregisterEvent(EventHandler handler) {}
+            public void registerFeature(Object feature) {}
+            public void displayScreen(ExtensionScreen screen) {}
+            public void printMessage(String message) {}
+            public ValueManager getValueManager() { return null; }
+            public GLStateManager getGLStateManager() { return new ProbeGl(); }
+            public ShaderUtil getShaderUtil() { return null; }
+            public FontUtil getFontUtil() { return null; }
+            public RenderUtil getRenderUtil() { return null; }
+        });
+    }
+
+    private static final class ProbeGl implements GLStateManager {
+        public void pushMatrix() { SkijaGfx.pushMatrix(); }
+        public void popMatrix() { SkijaGfx.popMatrix(); }
+        public void pushAttrib() { SkijaGfx.pushAttrib(); }
+        public void popAttrib() { SkijaGfx.popAttrib(); }
+        public void resetColor() { SkijaGfx.resetColor(); }
+        public void translate(double x, double y, double z) { SkijaGfx.translate(x, y); }
+        public void scale(double x, double y, double z) { SkijaGfx.scale(x, y); }
+        public void rotate(float angle, float x, float y, float z) { SkijaGfx.rotateZ(angle); }
+        public void color(float r, float g, float b, float a) { SkijaGfx.setColor(r, g, b, a); }
+        public void alphaFunc(int func, float ref) {}
+        public void blendFunc(int srcFactor, int dstFactor) {}
+        public void tryBlendFuncSeparate(int s, int d, int sa, int da) {}
+        public void shadeModel(int mode) {}
+        public void matrixMode(int mode) {}
+        public void loadIdentity() {}
+        public void ortho(double l, double r, double b, double t, double n, double f) {}
+        public void clear(int mask) {}
+        public void clearColor(float r, float g, float b, float a) {}
+        public void clearDepth(double depth) {}
+        public void viewport(int x, int y, int w, int h) {}
+        public void colorMask(boolean r, boolean g, boolean b, boolean a) {}
+        public void depthMask(boolean flag) {}
+        public void bindTexture(int texture) {}
+        public void deleteTexture(int texture) {}
+        public int generateTexture() { return 0; }
+        public void setActiveTexture(int unit) {}
+        public void callList(int list) {}
+        public void enableBlend() {}
+        public void disableBlend() {}
+        public void enableAlpha() {}
+        public void disableAlpha() {}
+        public void enableTexture2D() {}
+        public void disableTexture2D() {}
+        public void enableDepth() {}
+        public void disableDepth() {}
+        public void enableCull() {}
+        public void disableCull() {}
+        public void enableLighting() {}
+        public void disableLighting() {}
+        public void enableColorMaterial() {}
+    }
+}

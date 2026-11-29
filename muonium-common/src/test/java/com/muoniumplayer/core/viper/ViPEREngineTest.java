@@ -134,4 +134,54 @@ class ViPEREngineTest {
         engine.process(third, 600);
         assertEquals(0.4f, third[256 * 2], 1e-6f);
     }
+
+    @Test
+    @DisplayName("48 kHz 主处理域：ViPERDDC 命中 48k 系数表，混响与电子管随采样率缩放")
+    void sampleRate48kDdcAndTimeConstantEffectsWork() {
+        ViPER engine = new ViPER();
+        engine.setSampleRate(48_000);
+        engine.requestEffectsReset();
+        engine.loadDdcCoefficients(
+                new float[]{1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                new float[]{0.25f, 0.0f, 0.0f, 0.0f, 0.0f},
+                1);
+
+        ViPERParams params = new ViPERParams();
+        params.ddc.enable = true;
+        engine.applyParams(params);
+
+        float[] ddcBuf = constant(512, 0.8f);
+        engine.process(ddcBuf, 512);
+        // 第 256 帧之后跨过限幅器 256 帧前瞻窗口，应得到 0.8 * 0.25 = 0.2。
+        assertEquals(0.2f, ddcBuf[300 * 2], 1e-5f);
+
+        // 启用 48 kHz 混响、电子管与自然清晰度，确认输出保持有限且存在混响尾音。
+        // 注意 applyParams 保存入参引用做差分，需构造新 ViPERParams 快照而不是原地修改。
+        ViPERParams reverbParams = new ViPERParams();
+        reverbParams.reverb.enable = true;
+        reverbParams.reverb.roomSize = 0.7f;
+        reverbParams.reverb.width = 0.8f;
+        reverbParams.reverb.damp = 0.4f;
+        reverbParams.reverb.wet = 0.5f;
+        reverbParams.reverb.dry = 0.5f;
+        reverbParams.tubeSimulator.enable = true;
+        reverbParams.clarity.enable = true;
+        reverbParams.clarity.mode = 0;
+        reverbParams.clarity.gain = 0.5f;
+        engine.applyParams(reverbParams);
+        engine.requestEffectsReset();
+
+        float[] impulse = new float[4096 * 2];
+        for (int i = 0; i < 64 * 2; i++) {
+            impulse[i] = 0.5f;
+        }
+        engine.process(impulse, 4096);
+
+        float tailEnergy = 0.0f;
+        for (int i = 1024 * 2; i < impulse.length; i++) {
+            assertTrue(Float.isFinite(impulse[i]), "样本应保持有限值");
+            tailEnergy += Math.abs(impulse[i]);
+        }
+        assertTrue(tailEnergy > 0.01f, "48 kHz 混响应产生非零尾音");
+    }
 }

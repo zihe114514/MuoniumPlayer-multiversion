@@ -1,0 +1,318 @@
+package com.muoniumplayer.core.screens.ncm.panels;
+
+import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.api.features.ExtensionScreen;
+import com.muoniumplayer.api.interfaces.EventHandler;
+import com.muoniumplayer.api.interfaces.modules.values.ValueManager;
+import com.muoniumplayer.api.interfaces.render.FontUtil;
+import com.muoniumplayer.api.interfaces.render.GLStateManager;
+import com.muoniumplayer.api.interfaces.render.RenderUtil;
+import com.muoniumplayer.api.interfaces.render.ShaderUtil;
+import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ProjectPaths;
+import com.muoniumplayer.testsupport.RequiresSkijaNative;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Data;
+import io.github.humbleui.skija.EncoderPNG;
+import io.github.humbleui.skija.Image;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Surface;
+import net.minecraft.client.Minecraft;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import sun.misc.Unsafe;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 搜索结果页的离屏渲染探针：不出网，直接往列表里塞固定歌曲，验证 SPlayer 的两处版式。
+ *
+ * <ul>
+   <li>{@code STabs type="bar"}：页签宽度随文字自适应、指示条是 24×3 的胶囊落在当前项中心，
+       切换时 320ms 滑过去（不是旧的消失、新的出现）；</li>
+   <li>{@code SongList} 的序号列 {@code w-8 justify-center}：一位数与两位数的序号墨迹中心同 x，
+       之前是右对齐贴着封面，一位数左边空出一大截。</li>
+ * </ul>
+ *
+ * <p>依赖本树的 {@code Minecraft} 类，所以留在 26.3 树内。</p>
+ */
+@RequiresSkijaNative
+@EnabledOnOs(OS.WINDOWS)
+class MusicSearchResultsPanelRenderProbeTest {
+
+    /** 贴近实机：1920 窗口、GUI scale 2 时播放器内容区约 928 逻辑宽。 */
+    private static final int WIDTH = 928;
+    private static final int HEIGHT = 473;
+    private static final int SETTLE_FRAMES = 20;
+    private static final long SETTLE_FRAME_SLEEP_MS = 40L;
+
+    private static Field minecraftSingleton;
+    private static Object previousMinecraft;
+
+    @BeforeAll
+    static void seedScreenHost() throws Exception {
+        Unsafe unsafe = unsafe();
+        for (Field field : Minecraft.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == Minecraft.class) {
+                minecraftSingleton = field;
+                break;
+            }
+        }
+        assertTrue(minecraftSingleton != null, "Minecraft singleton field was not found");
+        previousMinecraft = unsafe.getObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton));
+        Minecraft fake = (Minecraft) unsafe.allocateInstance(Minecraft.class);
+        Field font = Minecraft.class.getDeclaredField("font");
+        unsafe.putObject(fake, unsafe.objectFieldOffset(font), unsafe.allocateInstance(font.getType()));
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), fake);
+    }
+
+    @AfterAll
+    static void restoreScreenHost() throws Exception {
+        if (minecraftSingleton == null) return;
+        Unsafe unsafe = unsafe();
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    private static Unsafe unsafe() throws Exception {
+        Field field = Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return (Unsafe) field.get(null);
+    }
+
+    @Test
+    void tabsSlideAndIndexColumnIsCentered() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-results-probe");
+        Files.createDirectories(output);
+
+        // 不出网：直接把固定歌曲塞进 results 列表，绕开 panel.load() 的异步搜索。
+        MusicSearchResultsPanel panel = new MusicSearchResultsPanel("东北爱情故事",
+                com.muoniumplayer.core.ncm.music.MusicPlatform.NETEASE,
+                com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService.Category.SONG);
+        panel.onInit();
+        ScrollPanel results = (ScrollPanel) get(panel, "results");
+        results.getChildren().clear();
+        PlayList playlist = new PlayList(0L, "东北爱情故事", "", 12, 0L, null, "搜索结果", 0L);
+        playlist.musics = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < 12; i++) playlist.musics.add(track("歌曲 " + (i + 1), "歌手 " + (i + 1)));
+        for (int i = 0; i < playlist.musics.size(); i++) {
+            results.addChild(new MusicWidget(playlist.musics.get(i), playlist, i,
+                    MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
+        }
+        results.invalidateLayout();
+        panel.setBounds(0, 0, WIDTH, HEIGHT);
+        panel.setAlpha(1f);
+
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+                    canvas.clear(0xFFFAF2E0);
+                    panel.renderWidget(-1e6, -1e6, 0);
+                    sleep();
+                }
+            }), "renderTo rejected the canvas");
+            write(surface, output.resolve("songs-928x473.png"));
+
+            byte[] pixels = readPixels(surface);
+            assertIndexColumnIsCentered(pixels, panel);
+            assertTabGeometry(panel);
+        }
+    }
+
+    /** 一位数与两位数的序号，墨迹中心要落在同一个 x 上（{@code w-8 justify-center}）。 */
+    private static void assertIndexColumnIsCentered(byte[] pixels, MusicSearchResultsPanel panel) throws Exception {
+        ScrollPanel results = (ScrollPanel) get(panel, "results");
+        List<AbstractWidget<?>> rows = results.getChildren();
+        assertTrue(rows.size() >= 11, "至少要有 11 行才能比较一位数与两位数，实际 " + rows.size());
+        double one = inkCenterX(pixels, rows.get(0));
+        double two = inkCenterX(pixels, rows.get(10));
+        System.out.printf("[search results probe] index ink center: 1-digit=%.1f 2-digit=%.1f%n", one, two);
+        assertEquals(one, two, 1.5, "序号列应当居中：一位数与两位数的墨迹中心要同 x");
+    }
+
+    /** 量某一行的序号墨迹（行内最左侧那段有颜色的像素）的水平中心。 */
+    private static double inkCenterX(byte[] pixels, AbstractWidget<?> row) {
+        int x0 = (int) Math.floor(row.getX());
+        int x1 = x0 + (int) Math.round(SPlayerStyle.px(48));
+        int y0 = (int) Math.round(row.getY());
+        int y1 = y0 + (int) Math.round(row.getHeight());
+        int background = rgb(pixels, x0 + 2, y0 + 2);
+        int left = -1, right = -1;
+        for (int x = x0; x < x1; x++) {
+            for (int y = y0; y < y1; y++) {
+                if (Math.abs(luminance(pixels, x, y) - luminance(background)) > 60) {
+                    if (left < 0) left = x;
+                    right = x;
+                    break;
+                }
+            }
+        }
+        assertTrue(left >= 0, "第 " + row + " 行没量到序号墨迹");
+        return (left + right) * .5;
+    }
+
+    /** 页签宽度随文字自适应；指示条落在激活项中心，宽 24px。 */
+    private static void assertTabGeometry(MusicSearchResultsPanel panel) throws Exception {
+        List<AbstractWidget<?>> tabs = new ArrayList<>();
+        Object indicator = null;
+        for (AbstractWidget<?> child : panel.getChildren()) {
+            String type = child.getClass().getSimpleName();
+            if (type.equals("CategoryTab")) tabs.add(child);
+            if (type.equals("TabIndicator")) indicator = child;
+        }
+        assertEquals(4, tabs.size(), "应当有 4 个分类页签");
+        assertTrue(indicator != null, "缺少滑动指示条");
+        AbstractWidget<?> first = tabs.get(0), second = tabs.get(1);
+        assertTrue(second.getX() > first.getX() + first.getWidth(),
+                "页签应当按文字宽度依次排开，不该是等宽");
+        double center = (Double) get(indicator, "center");
+        assertEquals(first.getX() + first.getWidth() * .5, center, .5,
+                "指示条中心应当落在激活页签（第一个）的中心");
+    }
+
+    private static Music track(String name, String artist) {
+        List<com.muoniumplayer.core.ncm.music.dto.Artist> artists = List.of(
+                new com.muoniumplayer.core.ncm.music.dto.Artist(1L, artist, List.of(), List.of()));
+        com.muoniumplayer.core.ncm.music.dto.Album album =
+                new com.muoniumplayer.core.ncm.music.dto.Album(1L, "专辑", "", List.of());
+        return new Music(name, name, "", (long) name.hashCode(), artists, List.of(), album,
+                200_000L, 0L, 0L, List.of());
+    }
+
+    private static void sleep() {
+        try {
+            Thread.sleep(SETTLE_FRAME_SLEEP_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static byte[] readPixels(Surface surface) {
+        Bitmap bitmap = new Bitmap();
+        bitmap.allocPixels(ImageInfo.makeN32Premul(WIDTH, HEIGHT));
+        assertTrue(surface.readPixels(bitmap, 0, 0), "readPixels 失败");
+        byte[] pixels = bitmap.readPixels();
+        bitmap.close();
+        return pixels;
+    }
+
+    private static int rgb(byte[] pixels, int x, int y) {
+        int index = (y * WIDTH + x) * 4;
+        return ((pixels[index + 2] & 0xFF) << 16) | ((pixels[index + 1] & 0xFF) << 8) | (pixels[index] & 0xFF);
+    }
+
+    private static int luminance(byte[] pixels, int x, int y) {
+        int c = rgb(pixels, x, y);
+        return (((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114) / 1000;
+    }
+
+    private static int luminance(int c) {
+        return (((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114) / 1000;
+    }
+
+    private static Object get(Object target, String name) throws Exception {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+                // 往父类找。
+            }
+        }
+        throw new NoSuchFieldException(target.getClass().getSimpleName() + "." + name);
+    }
+
+    private static void write(Surface surface, Path file) throws Exception {
+        try (Image image = surface.makeImageSnapshot(); Data png = EncoderPNG.encode(image)) {
+            assertTrue(png != null && png.getBytes().length > 2048, "PNG 输出为空");
+            Files.write(file, png.getBytes());
+        }
+        System.out.println("[search results probe] " + file.toAbsolutePath());
+    }
+
+    private static void seedApi() {
+        OpenAPI.setInstance(new OpenAPI() {
+            public void registerEvent(EventHandler handler) {}
+            public void unregisterEvent(EventHandler handler) {}
+            public void registerFeature(Object feature) {}
+            public void displayScreen(ExtensionScreen screen) {}
+            public void printMessage(String message) {}
+            public ValueManager getValueManager() { return null; }
+            public GLStateManager getGLStateManager() { return new ProbeGl(); }
+            public ShaderUtil getShaderUtil() { return null; }
+            public FontUtil getFontUtil() { return null; }
+            public RenderUtil getRenderUtil() { return null; }
+        });
+    }
+
+    private static final class ProbeGl implements GLStateManager {
+        public void pushMatrix() { SkijaGfx.pushMatrix(); }
+        public void popMatrix() { SkijaGfx.popMatrix(); }
+        public void pushAttrib() { SkijaGfx.pushAttrib(); }
+        public void popAttrib() { SkijaGfx.popAttrib(); }
+        public void resetColor() { SkijaGfx.resetColor(); }
+        public void translate(double x, double y, double z) { SkijaGfx.translate(x, y); }
+        public void scale(double x, double y, double z) { SkijaGfx.scale(x, y); }
+        public void rotate(float angle, float x, float y, float z) { SkijaGfx.rotateZ(angle); }
+        public void color(float r, float g, float b, float a) { SkijaGfx.setColor(r, g, b, a); }
+        public void alphaFunc(int func, float ref) {}
+        public void blendFunc(int srcFactor, int dstFactor) {}
+        public void tryBlendFuncSeparate(int s, int d, int sa, int da) {}
+        public void shadeModel(int mode) {}
+        public void matrixMode(int mode) {}
+        public void loadIdentity() {}
+        public void ortho(double l, double r, double b, double t, double n, double f) {}
+        public void clear(int mask) {}
+        public void clearColor(float r, float g, float b, float a) {}
+        public void clearDepth(double depth) {}
+        public void viewport(int x, int y, int w, int h) {}
+        public void colorMask(boolean r, boolean g, boolean b, boolean a) {}
+        public void depthMask(boolean flag) {}
+        public void bindTexture(int texture) {}
+        public void deleteTexture(int texture) {}
+        public int generateTexture() { return 0; }
+        public void setActiveTexture(int unit) {}
+        public void callList(int list) {}
+        public void enableBlend() {}
+        public void disableBlend() {}
+        public void enableAlpha() {}
+        public void disableAlpha() {}
+        public void enableTexture2D() {}
+        public void disableTexture2D() {}
+        public void enableDepth() {}
+        public void disableDepth() {}
+        public void enableCull() {}
+        public void disableCull() {}
+        public void enableLighting() {}
+        public void disableLighting() {}
+        public void enableColorMaterial() {}
+    }
+}

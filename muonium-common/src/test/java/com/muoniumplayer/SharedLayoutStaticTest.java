@@ -21,9 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.muoniumplayer.testsupport.ProjectPaths;
 
 /**
- * 共享层的形状守卫（这份在五棵树各跑一遍）。
+ * 共享层的形状守卫（这份在七棵树各跑一遍）。
  *
- * <p>{@code muonium-common/} 是五棵树的同一份编译输入。「版本差异只留各树的 compat/ 与
+ * <p>{@code muonium-common/} 是七棵树的同一份编译输入。「版本差异只留各树的 compat/ 与
  * mixin/」这条规矩能不能守住，取决于三件事有没有人半夜偷偷破：
  *
  * <ol>
@@ -36,12 +36,12 @@ import com.muoniumplayer.testsupport.ProjectPaths;
  * </ol>
  *
  * <p>名单来自 {@code tools/share-trees.py} 的分类结果：那个脚本负责搬，本测试负责事后不走样。
- * 要动这张表，就同时去 {@code muonium-common/SHARE-MANIFEST.md} 与脚本的 REASONS 里补一句
- * 「为什么不能共享」——三个地方一起改，正是为了让改这件事变得不划算。
+ * 要动这张表，须在目录/子系统规范与脚本的 REASONS 中说明为什么不能共享。
+ * 脚本当前被 Git 忽略，交付时须说明；{@code SHARE-MANIFEST.md} 仅为历史迁移记录，不手改或重跑迁移。
  */
 class SharedLayoutStaticTest {
 
-    /** 五棵树都必须各自持有的版本差异层。 */
+    /** 七棵树都必须各自持有的版本差异层。 */
     private static final Set<String> REQUIRED_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
             // --- Minecraft / LWJGL 的 API 差异，本就该各树一份 ---
             "com/muoniumplayer/compat/gl/GL11.java",
@@ -56,9 +56,10 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/GuiTextField.java",
             "com/muoniumplayer/compat/mc/ScaledResolution.java",
             "com/muoniumplayer/compat/mc/ScreenCapture.java",
-            // --- 按键显示名：KeyMapping 是 MC 类，且取名字的 API 各代不同名；
-            //     共享层只调 displayName()，七树各一份 ---
-            "com/muoniumplayer/compat/mc/KeyMappingProbe.java",
+            // --- 设置模型的三处 MC 触点：窗口像素高 / 打开模板预设 / 打开公告。
+            //     「取当前界面」「打开界面」从 26.2 起改了名（26.3、26.2 用 gui.screen()/gui.setScreen，
+            //     26.1.2 及更早用 screen/setScreen）。共享的 HudSettingsModel 只调这里的三个名字，七树各一份 ---
+            "com/muoniumplayer/compat/mc/SettingsHostAccess.java",
             // --- 3D 世界歌词：相机/公告牌/桥全是 MC 触点，各树一份（共享层只放语义）---
             "com/muoniumplayer/compat/mc/CameraAccess.java",
             "com/muoniumplayer/compat/mc/WorldBillboard.java",
@@ -78,8 +79,9 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/api/impl/GLStateManagerImpl.java",
             "com/muoniumplayer/api/impl/OpenAPIImpl.java",
             // --- 功能集还没对齐的（差异是历史欠账，不是 API 逼的）---
-            "com/muoniumplayer/core/settings/HudConfig.java",
-            "com/muoniumplayer/core/settings/HudSetting.java",
+            // HudConfig / HudSetting / HudSettingsModel 曾列在这里，2026-11-28 起七树共用共享根的一份：
+            // 三者的七份副本之间没有任何版本能力差异，只有摆放位置、注释和两处 MC 屏幕调用不同；
+            // 后者收进了各树的 compat/mc/SettingsHostAccess。新增设置项从此只改共享根一处。
             "com/muoniumplayer/core/screens/ncm/CoverflowOverlay.java",
             // --- 26.x 改了取当前屏幕的方法名 ---
             "com/muoniumplayer/core/rendering/IslandAmbientStatus.java",
@@ -87,18 +89,12 @@ class SharedLayoutStaticTest {
             // --- 聊天音乐卡：onPress/onButton 描述符与 26.3 SDL 按键状态桥各树适配 ---
             "com/muoniumplayer/mixin/ChatIslandMouseMixin.java",
             "com/muoniumplayer/core/screens/GuiAnnouncements.java",
-            "com/muoniumplayer/core/screens/GuiFfmpegNotice.java",
             "com/muoniumplayer/core/screens/GuiUpdateNotice.java",
             "com/muoniumplayer/core/screens/RenderLayerNotice.java",
-            "com/muoniumplayer/core/screens/TitleMenuAnnouncementButton.java",
-            "com/muoniumplayer/core/screens/hud/HudSettingsModel.java"));
+            "com/muoniumplayer/core/screens/TitleMenuAnnouncementButton.java"));
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
-            // --- MuoniumConfig 下载/更新提示块：原版 GUI 绘制，两代文字 API
-            //     （GuiGraphics.drawString 与 GuiGraphicsExtractor.text）拼不成一份共享源码，
-            //     七树各一份；本表只登记"存在即可"，不要求每棵树都有 ---
-            "com/muoniumplayer/core/screens/MuoniumConfigNotice.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
             "com/muoniumplayer/mixin/RenderTargetPresentMixin.java",
@@ -150,7 +146,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/mixin/LevelRendererLateStageMixin.java",
             "com/muoniumplayer/party/net/MpPayloads.java"));
 
-    /** 五棵树各自的版本差异测试（ProjectPaths 例外，它已经收进共享层）。 */
+    /** 七棵树各自的版本差异测试（ProjectPaths 例外，它已经收进共享层）。 */
     private static final Set<String> REQUIRED_TEST_JAVA = new LinkedHashSet<String>(Arrays.asList(
             "com/muoniumplayer/compat/lwjgl2/Lwjgl2KeycodeProbeTest.java",
             "com/muoniumplayer/core/update/UpdateCheckStaticTest.java",
@@ -171,7 +167,31 @@ class SharedLayoutStaticTest {
             // 26.x present/NativeImage 接口不同于旧树，仅主开发树运行真实版本探针。
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPixelsTest.java",
+            // 并行用户测试：只依赖 26.3 树内包可见的 WorldBillboard.CanvasPictureCache；
+            // 其余六树未定义该内部 API。检查 Picture/纹理身份、像素尺寸及失效契约。
+            // 仅登记版本归属，不代表本次已运行，也不属于设置中心验证成果。
+            "com/muoniumplayer/compat/mc/WorldBillboardCanvasPictureCacheTest.java",
             "com/muoniumplayer/render/skija/SkijaTrailGpuTest.java",
+            "com/muoniumplayer/core/lyrics3d/SonnetGpuProbeTest.java",
+            // SPlayer 全局设置弹层的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
+            // 只验证首帧行布局与版式，登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/SPlayerSettingsRenderProbeTest.java",
+            // 设置弹层「搜索结果」的 raster 探针：同一夹具；验证结果行带行内控件、不重叠、
+            // 点行内开关不触发跳转，并出图。登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/SPlayerSettingsSearchProbeTest.java",
+            // 搜索弹窗的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
+            // 只验证历史标签流与热搜双列的版式，登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/MusicSearchOverlayRenderProbeTest.java",
+            // SPlayer 播放栏两个浮层（音量悬停浮层、播放列表弹层）的 raster 探针：
+            // 同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija，只出图供人眼核对几何，
+            // 不做像素断言。登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/panels/ControlsBarRenderProbeTest.java",
+            // 搜索结果页的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
+            // 只验证 STabs 页签几何与 SongList 序号列居中，登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/panels/MusicSearchResultsPanelRenderProbeTest.java",
+            // 歌单页「批量管理」的 raster 探针：同样依赖本树夹具与 Windows 原生 Skija。进批量模式后
+            // 真渲染、真点击（勾选 / 全选 / 反选 / 退出），登记不代表游戏内交互已验收。
+            "com/muoniumplayer/core/screens/ncm/panels/PlaylistBatchRenderProbeTest.java",
             "com/muoniumplayer/render/skija/RasterFrames.java"));
 
     // 仅铺设 Kotlin 源根，不迁移既有 Java 留守类；未来新增差异类需同步登记工具与本表。
@@ -297,7 +317,7 @@ class SharedLayoutStaticTest {
     }
 
     @Test
-    @DisplayName("清单里标「五树都要」的文件，本树确实有一份")
+    @DisplayName("清单里标「七树都要」的文件，本树确实有一份")
     void requiredRetainedFilesArePresent() throws IOException {
         List<String> missing = new ArrayList<String>();
         for (String rel : REQUIRED_MAIN_JAVA) {
@@ -340,7 +360,7 @@ class SharedLayoutStaticTest {
                 + " 个主源码文件，与「中立部分全部进共享」不符");
         assertTrue(treeMain <= REQUIRED_MAIN_JAVA.size() + OPTIONAL_MAIN_JAVA.size(),
                 "本树版本差异层有 " + treeMain + " 个文件，超出留守清单");
-        assertTrue(sharedTest > 90, "共享测试根只有 " + sharedTest + " 个文件，五树共用的断言不该这么少");
+        assertTrue(sharedTest > 90, "共享测试根只有 " + sharedTest + " 个文件，七树共用的断言不该这么少");
     }
 
     @Test
@@ -358,7 +378,7 @@ class SharedLayoutStaticTest {
                     loader + "/build.gradle 没挂共享资源根：字体与纹理会找不到");
             if (loader.equals("fabric")) {
                 assertTrue(build.contains("rootProject.file('../muonium-common/src/test/java')"),
-                        "fabric/build.gradle 没挂共享测试根：五树共用的断言一条都不会跑");
+                        "fabric/build.gradle 没挂共享测试根：七树共用的断言一条都不会跑");
             }
         }
     }

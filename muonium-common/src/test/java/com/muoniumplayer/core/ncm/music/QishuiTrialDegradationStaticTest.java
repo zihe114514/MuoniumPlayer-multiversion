@@ -105,7 +105,7 @@ class QishuiTrialDegradationStaticTest {
                 "试听播放路径要点亮试听标记（UI 徽标的依据）");
         assertTrue(init.contains("lastStreamIncomplete = false"),
                 "试听继续播就不算播放失败——不能触发后续换源救援文案");
-        assertTrue(init.contains("musicFile.delete()"),
+        assertTrue(init.contains("AudioCacheFiles.invalidatePlayableAudio(musicFile)"),
                 "换源开启（或非汽水）时维持现状：删试听缓存，防止旧键命中坏缓存");
         // automix 两条预备路径同判据
         String arm = methodBody(cloud, "private void armTrack(");
@@ -196,8 +196,8 @@ class QishuiTrialDegradationStaticTest {
         assertTrue(badge.contains("QishuiMusicService.membershipBadgeText()"),
                 "汽水侧经服务层门面取文案（SessionStore 包私有，不直接暴露）");
         // 底板三件套的显隐与文案都跟随该方法，宽度假定过 null 收 alpha。
-        assertTrue(nav.contains("membershipBadgeText() != null"),
-                "底板/图标的 alpha 必须按文案判空收放");
+        assertTrue(nav.contains("String badge = membershipBadgeText();") && nav.contains("if (badge != null)"),
+                "会员标必须按文案判空显隐（普通用户不亮）");
 
         String service = read(MUSIC + "QishuiMusicService.java");
         String facade = methodBody(service, "public static String membershipBadgeText()");

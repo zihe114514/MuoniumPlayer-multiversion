@@ -15,6 +15,7 @@ import io.github.humbleui.skija.FontEdging;
 import io.github.humbleui.skija.FontHinting;
 import io.github.humbleui.skija.FontMetrics;
 import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.RSXform;
 import io.github.humbleui.skija.Shader;
 import io.github.humbleui.skija.TextBlob;
 import io.github.humbleui.skija.TextBlobBuilder;
@@ -24,6 +25,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.io.Closeable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -661,7 +663,7 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 }
             }
             if (blob != null) {
-                drawBlob(canvas, blob, x, y - 2.0, baseArgb, glowSigma, shader);
+                drawBlob(canvas, blob, x, y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0), baseArgb, glowSigma, shader);
             }
             return true;
         }
@@ -730,7 +732,123 @@ public class CFontRenderer implements Closeable, SharedConstants {
         return true;
     }
 
+    /**
+     * Draws cached plain-text geometry with a caller-owned paint. The caller controls
+     * outline/screen blending without changing the shared GUI paint or blend state.
+     * No native object ownership is transferred; use only on the render thread.
+     */
+    public boolean drawPlainTextWithPaintOn(Canvas canvas, String text, float x, float y, Paint paint) {
+        if (canvas == null || paint == null || text == null || text.isEmpty()
+                || text.length() > 1024 || text.indexOf('\u00a7') >= 0 || skFonts.length == 0) return false;
+        TextBlob blob = plainTextBlobs.get(text);
+        if (blob == null) {
+            blob = buildPlainBlob(text);
+            if (blob != null) plainTextBlobs.put(text, blob);
+        }
+        if (blob == null) return false;
+        canvas.drawTextBlob(blob, x, y - 2f + (needsUnicodeShaping(text) ? baselineOffset : 0), paint);
+        return true;
+    }
+
+    /** Builds transformed plain BMP graphemes into one blob; the caller owns the result. */
+    public TextBlob buildTransformedPlainTextBlob(String[] graphemes, float[] x, float[] y,
+                                                  float[] rotation, float[] anchorX, float[] anchorY) {
+        int count = graphemes == null ? 0 : graphemes.length;
+        if (count == 0 || x == null || y == null || rotation == null || anchorX == null || anchorY == null
+                || x.length != count || y.length != count || rotation.length != count
+                || anchorX.length != count || anchorY.length != count || skFonts.length == 0) return null;
+        short[] glyphIds = new short[count];
+        int[] fontIndices = new int[count];
+        RSXform[] transforms = new RSXform[count];
+        for (int i = 0; i < count; i++) {
+            String grapheme = graphemes[i];
+            if (grapheme == null || grapheme.length() != 1 || needsUnicodeShaping(grapheme)
+                    || grapheme.charAt(0) == '\u00a7') return null;
+            GlyphRef ref = glyphRef(grapheme.charAt(0));
+            if (ref.fontIndex < 0) return null;
+            glyphIds[i] = ref.glyphId;
+            fontIndices[i] = ref.fontIndex;
+            float localY = anchorY[i] + baselineOffset;
+            float cos = (float) Math.cos(rotation[i]), sin = (float) Math.sin(rotation[i]);
+            float targetX = x[i] + cos * anchorX[i] - sin * localY;
+            float targetY = y[i] + sin * anchorX[i] + cos * localY;
+            transforms[i] = RSXform.makeFromRadians(1f, rotation[i], targetX, targetY, 0, 0);
+        }
+        try (TextBlobBuilder builder = new TextBlobBuilder()) {
+            int start = 0;
+            while (start < count) {
+                int end = start + 1;
+                while (end < count && fontIndices[end] == fontIndices[start]) end++;
+                builder.appendRunRSXform(skFonts[fontIndices[start]],
+                        java.util.Arrays.copyOfRange(glyphIds, start, end),
+                        java.util.Arrays.copyOfRange(transforms, start, end));
+                start = end;
+            }
+            return builder.build();
+        }
+    }
+
+    /** Unicode shaping for a complete grapheme; the caller owns and closes the returned line. */
+    public io.github.humbleui.skija.TextLine shapeUnicodeLine(String text) {
+        if (text == null || text.isEmpty() || skFonts.length == 0) return null;
+        int selected = 0, most = -1;
+        int[] codePoints = text.codePoints().toArray();
+        for (int i = 0; i < skTypefaces.length; i++) {
+            int coverage = 0;
+            for (int cp : codePoints) if (skTypefaces[i].getUTF32Glyph(cp) != 0) coverage++;
+            if (coverage > most) { most = coverage; selected = i; }
+            if (coverage == codePoints.length) break;
+        }
+        return io.github.humbleui.skija.TextLine.make(text, skFonts[selected]);
+    }
+
+    /** Draw cached glyph geometry as a true Skia stroke; used for 3D lyric outline cells. */
+    public boolean drawGlyphsOutlineOn(Canvas canvas, String s, double x, double y,
+                                       int argb, float strokeWidth) {
+        if (s == null || s.isEmpty() || canvas == null || skFonts.length == 0) return true;
+        if (s.length() > 1024 || s.indexOf('\u00a7') >= 0 || s.indexOf('\n') >= 0) return false;
+        TextBlob blob = plainTextBlobs.get(s);
+        if (blob == null) {
+            blob = buildPlainBlob(s);
+            if (blob != null) plainTextBlobs.put(s, blob);
+        }
+        if (blob != null) {
+            canvas.drawTextBlob(blob, (float) x, (float) (y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0)),
+                    SkijaGfx.stroke(argb, Math.max(0.1f, strokeWidth)));
+        }
+        return true;
+    }
+
+    private static final ThreadLocal<java.text.BreakIterator> UNICODE_CLUSTERS =
+            ThreadLocal.withInitial(java.text.BreakIterator::getCharacterInstance);
+
+    private static boolean needsUnicodeShaping(String text) {
+        if (text.indexOf('\n') >= 0) return false;
+        boolean complex = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            int type = Character.getType(c);
+            if (Character.isSurrogate(c) || type == Character.NON_SPACING_MARK
+                    || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK) {
+                complex = true;
+                break;
+            }
+        }
+        if (!complex) return false;
+        // One font can shape one connected grapheme. Keep multi-font sentences on
+        // the existing run/fallback path rather than choosing a single face for all text.
+        java.text.BreakIterator clusters = UNICODE_CLUSTERS.get();
+        clusters.setText(text);
+        clusters.first();
+        return clusters.next() == text.length();
+    }
+
     private TextBlob buildPlainBlob(String text) {
+        if (needsUnicodeShaping(text)) {
+            try (io.github.humbleui.skija.TextLine line = shapeUnicodeLine(text)) {
+                return line == null ? null : line.getTextBlob();
+            }
+        }
         RunAccumulator runs = new RunAccumulator(0f, null);
         try {
             double penX = 0.0;
@@ -1010,9 +1128,19 @@ public class CFontRenderer implements Closeable, SharedConstants {
         if (f != null)
             return f;
 
+        String plain = stripControlCodes(text);
+        if (needsUnicodeShaping(plain)) {
+            try (io.github.humbleui.skija.TextLine line = shapeUnicodeLine(plain)) {
+                if (line == null) return 0;
+                double width = line.getWidth();
+                if (this.stringWidthMapD.size() >= STRING_WIDTH_CACHE_LIMIT) this.stringWidthMapD.clear();
+                this.stringWidthMapD.put(text, width);
+                return width;
+            }
+        }
         boolean shouldntAdd = false;
 
-        char[] c = stripControlCodes(text).toCharArray();
+        char[] c = plain.toCharArray();
         double currentLine = 0;
         double maxPreviousLines = 0;
         for (int i = 0; i < c.length; i++) {

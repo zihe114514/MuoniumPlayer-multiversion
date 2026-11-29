@@ -108,8 +108,8 @@ public final class WindowAdaptiveScale {
     /**
      * 强制进入固定布局，不看玩家的「窗口自适应缩放」开关。
      *
-     * <p>消费方是两类「固定设计」的渲染：HUD 编辑器（GuiHudEditorPro 的面板排版常量只有
-     * 在同一坐标系里才成立，预览还必须与真实 HUD 同轴），以及 HUD 覆盖层自身的括号
+     * <p>消费方是两类「固定设计」的渲染：HUD 工作室（面板排版常量只有在同一坐标系里
+     * 才成立，预览还必须与真实 HUD 同轴），以及 HUD 覆盖层自身的括号
      * （灵动岛/频谱/Automix 动画的渲染入口各自包一层，见各 render 方法的 ownedLayout 守卫）。
      * 这一轴是「物理窗口归一到 ≤1920 宽再对折」，与 GUI Scale 无关 —— 正如浏览器里的字
      * 不会因为 Minecraft 的缩放档位而变化。配套的矩阵层是 {@link #correctionX()}：
@@ -276,8 +276,8 @@ public final class WindowAdaptiveScale {
     /**
      * GUI 坐标 → 布局轴，无视「窗口自适应缩放」开关的 {@link #toLayoutX(double)}。
      *
-     * <p>HUD 编辑器（GuiHudEditorPro）是固定设计界面，且真实 HUD 覆盖层已经无条件按布局轴
-     * 渲染 —— 编辑器的预览与命中必须同轴，否则玩家关掉自适应开关后编辑器里鼠标点不中预览。
+     * <p>HUD 工作室是固定设计界面，且真实 HUD 覆盖层已经无条件按布局轴渲染 ——
+     * 工作室的预览与命中必须同轴，否则玩家关掉自适应开关后工作室里鼠标点不中预览。
      * 普通播放器界面继续用带开关闸的版本。</p>
      */
     public static double toLayoutXForced(double x) {

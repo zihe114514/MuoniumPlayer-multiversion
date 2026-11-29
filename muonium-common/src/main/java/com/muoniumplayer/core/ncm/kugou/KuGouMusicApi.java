@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -138,6 +139,14 @@ public final class KuGouMusicApi {
         public final Map<String, Boolean> vipLockedByQuality = new LinkedHashMap<String, Boolean>();
 
         /**
+         * 概念版「免费听」可用的标准档 hash（{@code trans_param.ogg_128_hash}）。
+         *
+         * <p>由 {@link KuGouMusicService} 的档位探测从 {@link Privilege#freeListenOggHash} 合并进来；
+         * 没探测过或上游不给时为空串，取流阶梯据此判断有没有这条权益可走。</p>
+         */
+        public String freeListenOggHash = "";
+
+        /**
          * 取流时该传的 {@code album_audio_id}。
          *
          * <p>只认 {@code MixSongID} 那一套 ID 空间，取不到就返回空串、由调用方传 {@code 0}。
@@ -157,6 +166,16 @@ public final class KuGouMusicApi {
      * <p>{@link #id} 是「取曲目时该用哪个端点」的主键，{@link #kind} 说明它是什么。
      * 两者一起决定 {@code KuGouMusicService} 怎么拼 {@code platformPlaylistId}。</p>
      */
+    public static final class SearchPage<T> {
+        public final List<T> items;
+        public final int total;
+
+        SearchPage(List<T> items, int total) {
+            this.items = Collections.unmodifiableList(new ArrayList<T>(items));
+            this.total = Math.max(0, total);
+        }
+    }
+
     public static final class Playlist {
         /** 主键。歌单是 gid 或 specialid，榜单是 rankid，专辑是 albumid，歌手是 authorid。 */
         public String id = "";
@@ -174,6 +193,14 @@ public final class KuGouMusicApi {
         public String collectionId = "";
         /** 歌单发布者昵称，用于副标题。 */
         public String creator = "";
+        /** 搜索结果的播放量；仅部分酷狗搜索类型提供。 */
+        public long playCount;
+        /** 歌手搜索独有的歌曲数，不能与专辑数共用 trackCount。 */
+        public int songCount;
+        /** 歌手搜索独有的专辑数。 */
+        public int albumCount;
+        /** 歌手搜索的粉丝数；只有歌手搜索提供。 */
+        public long fanCount;
     }
 
     public static final String KIND_PLAYLIST = "playlist";
@@ -290,38 +317,15 @@ public final class KuGouMusicApi {
 
     /** 搜索公开歌单。返回项的 {@code gid} 是云端主键，取曲目要走 {@link #collectionTracks}。 */
     public static List<Playlist> searchPlaylists(String keyword, int limit) {
-        List<Playlist> result = new ArrayList<Playlist>();
-        if (KuGouSign.isBlank(keyword)) return result;
+        return searchPlaylists(keyword, limit, 1);
+    }
 
-        Map<String, String> params = KuGouHttp.deviceParams();
-        params.put("keyword", keyword.trim());
-        params.put("page", "1");
-        params.put("pagesize", String.valueOf(clampPageSize(limit)));
-        params.put("plat", KuGouHttp.PLAT_ANDROID);
-        params.put("platform", "AndroidFilter");
-        params.put("albumhide", "0");
-        params.put("iscorrection", "1");
-        params.put("nocollect", "0");
+    public static List<Playlist> searchPlaylists(String keyword, int limit, int page) {
+        return searchPlaylistsPage(keyword, limit, page).items;
+    }
 
-        JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, "/v1/search/special", params,
-                KuGouHttp.Sign.ANDROID, router("complexsearch.kugou.com"));
-        JsonArray lists = array(object(root, "data"), "lists");
-        if (lists == null) return result;
-        for (JsonElement element : lists) {
-            if (element == null || !element.isJsonObject()) continue;
-            JsonObject item = element.getAsJsonObject();
-            Playlist playlist = new Playlist();
-            playlist.collectionId = text(item, "gid");
-            playlist.id = KuGouSign.isBlank(playlist.collectionId) ? text(item, "specialid") : playlist.collectionId;
-            playlist.name = firstText(item, "specialname", "name");
-            playlist.coverTemplate = firstText(item, "img", "imgurl", "pic", "cover");
-            playlist.description = firstText(item, "intro", "nickname");
-            playlist.creator = text(item, "nickname");
-            playlist.trackCount = integer(item, "song_count", "songcount", "count", "musiccount");
-            if (KuGouSign.isBlank(playlist.id) || KuGouSign.isBlank(playlist.name)) continue;
-            result.add(playlist);
-        }
-        return result;
+    public static SearchPage<Playlist> searchPlaylistsPage(String keyword, int limit, int page) {
+        return searchPage(SearchType.PLAYLIST, keyword, limit, page);
     }
 
     /**
@@ -370,12 +374,20 @@ public final class KuGouMusicApi {
 
     /** 搜索专辑。返回项的 {@code kind} 是 {@link #KIND_ALBUM}，取曲目走 {@link #albumSongs}。 */
     public static List<Playlist> searchAlbums(String keyword, int limit) {
-        return searchPlaylists(SearchType.ALBUM, keyword, limit);
+        return searchAlbums(keyword, limit, 1);
+    }
+
+    public static List<Playlist> searchAlbums(String keyword, int limit, int page) {
+        return searchPlaylists(SearchType.ALBUM, keyword, limit, page);
     }
 
     /** 搜索歌手。返回项的 {@code kind} 是 {@link #KIND_ARTIST}，取曲目走 {@link #artistSongs}。 */
     public static List<Playlist> searchArtists(String keyword, int limit) {
-        return searchPlaylists(SearchType.ARTIST, keyword, limit);
+        return searchArtists(keyword, limit, 1);
+    }
+
+    public static List<Playlist> searchArtists(String keyword, int limit, int page) {
+        return searchPlaylists(SearchType.ARTIST, keyword, limit, page);
     }
 
     /** 按歌词搜歌：条目结构与单曲一致，直接能拿去播。 */
@@ -391,12 +403,20 @@ public final class KuGouMusicApi {
      * 它们走 {@link #searchSongs(SearchType, String, int)}。</p>
      */
     public static List<Playlist> searchPlaylists(SearchType type, String keyword, int limit) {
+        return searchPlaylists(type, keyword, limit, 1);
+    }
+
+    public static List<Playlist> searchPlaylists(SearchType type, String keyword, int limit, int page) {
+        return searchPage(type, keyword, limit, page).items;
+    }
+
+    public static SearchPage<Playlist> searchPage(SearchType type, String keyword, int limit, int page) {
         List<Playlist> result = new ArrayList<Playlist>();
-        if (type == null || KuGouSign.isBlank(keyword)) return result;
+        if (type == null || KuGouSign.isBlank(keyword)) return new SearchPage<Playlist>(result, 0);
 
         Map<String, String> params = KuGouHttp.deviceParams();
         params.put("keyword", keyword.trim());
-        params.put("page", "1");
+        params.put("page", String.valueOf(Math.max(1, page)));
         params.put("pagesize", String.valueOf(clampPageSize(limit)));
         params.put("plat", KuGouHttp.PLAT_ANDROID);
         params.put("platform", "AndroidFilter");
@@ -413,8 +433,21 @@ public final class KuGouMusicApi {
 
         JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, type.path(), params,
                 KuGouHttp.Sign.ANDROID, router("complexsearch.kugou.com"));
-        JsonArray lists = array(object(root, "data"), "lists", "info");
-        if (lists == null) return result;
+        return parseSearchPage(root, type);
+    }
+
+    /**
+     * 解析搜索响应（{@code data.lists[]}），不碰网络。抽成纯函数是为了能用真实响应结构做单测：
+     * 搜索类故障几乎都是「上游回了数据、解析没对上」，而那种失败在上游不报错、在日志里也没痕迹。
+     *
+     * @param root 网关返回的整个 JSON 对象；{@code null} 视同空响应
+     */
+    static SearchPage<Playlist> parseSearchPage(JsonObject root, SearchType type) {
+        List<Playlist> result = new ArrayList<Playlist>();
+        JsonObject data = object(root, "data");
+        JsonArray lists = array(data, "lists", "info");
+        int total = integer(data, "total", "count", "percount");
+        if (lists == null) return new SearchPage<Playlist>(result, total);
         for (JsonElement element : lists) {
             if (element == null || !element.isJsonObject()) continue;
             JsonObject item = element.getAsJsonObject();
@@ -428,11 +461,17 @@ public final class KuGouMusicApi {
                 playlist.trackCount = integer(item, "songcount", "song_count", "total");
                 playlist.description = firstText(item, "intro", "desc");
             } else if (type == SearchType.ARTIST) {
-                playlist.id = firstText(item, "authorid", "author_id", "singerid", "id");
+                // 2026-11 实测 /v1/search/author 的行键是首字母大写的
+                // AuthorId / AuthorName / Avatar / AlbumCount / AudioCount / FansNum。
+                // 原先只读全小写键，上游明明回了 30 条，一条都解析不出来（页面表现为「搜不到歌手」）。
+                playlist.id = firstText(item, "AuthorId", "authorid", "author_id", "singerid", "id");
                 playlist.kind = KIND_ARTIST;
-                playlist.name = firstText(item, "authorname", "author_name", "singername", "name");
-                playlist.coverTemplate = firstText(item, "authorpic", "img", "sizable_avatar", "avatar", "cover");
-                playlist.trackCount = integer(item, "album_count", "song_count", "fansnums");
+                playlist.name = firstText(item, "AuthorName", "authorname", "author_name", "singername", "name");
+                playlist.coverTemplate = firstText(item, "Avatar", "authorpic", "img", "sizable_avatar", "avatar", "cover");
+                playlist.songCount = integer(item, "AudioCount", "song_count", "audio_count");
+                playlist.albumCount = integer(item, "AlbumCount", "album_count");
+                playlist.fanCount = longValue(item, "FansNum", "fans_count", "fansnums");
+                playlist.trackCount = playlist.songCount;
                 playlist.description = firstText(item, "intro", "desc");
             } else {
                 playlist.collectionId = text(item, "gid");
@@ -444,11 +483,12 @@ public final class KuGouMusicApi {
                 playlist.description = firstText(item, "intro", "nickname");
                 playlist.creator = text(item, "nickname");
                 playlist.trackCount = integer(item, "song_count", "songcount", "count", "musiccount");
+                playlist.playCount = longValue(item, "play_count", "total_play_count", "listennum");
             }
             if (KuGouSign.isBlank(playlist.id) || KuGouSign.isBlank(playlist.name)) continue;
             result.add(playlist);
         }
-        return result;
+        return new SearchPage<Playlist>(result, Math.max(total, result.size()));
     }
 
     /** 按歌词搜歌：条目结构与单曲一致，直接能拿去播。 */
@@ -588,6 +628,45 @@ public final class KuGouMusicApi {
             Track track = parseFlatTrack(item);
             if (track == null) track = parseAudioInfoTrack(item);
             if (track == null) track = parseLayeredTrack(item);
+            if (track != null) result.add(track);
+        }
+        return result;
+    }
+
+    /**
+     * 酷狗概念版「免费听」推荐流。
+     *
+     * <p>该端点属于概念版客户端的 {@code concepts/v1} 网关，即使当前没有概念版凭证也要
+     * 用概念版 appid、clientver 和 Android 盐签名。已登录概念版时才附带对应 token；标准版
+     * token 不能混进这条请求，否则会出现签名可计算但接口静默不给数据的身份错位。</p>
+     *
+     * <p>上游返回的曲目放在 {@code data.list}，歌曲元数据又嵌在 {@code audio_info} 内，
+     * 与普通每日推荐的扁平结构不同，因此这里保留独立入口，仍复用 {@link Track} 模型。</p>
+     */
+    public static List<Track> conceptFreeListen(int page, int limit) {
+        List<Track> result = new ArrayList<Track>();
+        int safePage = Math.max(1, page);
+        int pageSize = clampPageSize(limit);
+
+        JsonObject body = new JsonObject();
+        body.addProperty("apiver", 2);
+        body.addProperty("source", 2);
+        body.addProperty("pagesize", pageSize);
+        body.addProperty("page", safePage);
+
+        Map<String, String> params = conceptDeviceParams();
+        JsonObject root = KuGouHttp.postJson(KuGouHttp.GATEWAY, "/concepts/v1/ai/recommend_song",
+                params, body.toString(), KuGouHttp.Sign.ANDROID, null, KuGouProfile.CONCEPT);
+        if (!isOk(root)) return result;
+
+        JsonArray list = array(object(root, "data"), "list", "songs", "info");
+        if (list == null) return result;
+        for (JsonElement element : list) {
+            if (element == null || !element.isJsonObject()) continue;
+            JsonObject item = element.getAsJsonObject();
+            Track track = parseAudioInfoTrack(item);
+            if (track == null) track = parseLayeredTrack(item);
+            if (track == null) track = parseFlatTrack(item);
             if (track != null) result.add(track);
         }
         return result;
@@ -1242,35 +1321,67 @@ public final class KuGouMusicApi {
     // ── 专辑 / 歌手 ─────────────────────────────────────────────────────────
 
     /**
-     * 专辑曲目。
+     * {@code /v1/album_audio/lite} 的单页上限。2026-11 实测：{@code pagesize} 传 20、50 正常返回，
+     * 传 300 直接回 {@code error_code=20010 invalid param}——不报「页太大」，只说参数非法。
+     * 原先这里用 {@link #clampPageSize} 夹到 300，于是每张专辑的曲目都取不到，页面表现为空专辑。
+     */
+    private static final int ALBUM_SONG_PAGE_SIZE = 50;
+
+    /** 专辑曲目最多取多少页，防止上游对越界页返回重复内容时无限翻下去。 */
+    private static final int ALBUM_SONG_MAX_PAGES = 200;
+
+    /**
+     * 专辑曲目，<b>分页取全</b>（每页 {@value #ALBUM_SONG_PAGE_SIZE} 首）。
      *
      * <p>响应分三层：{@code base}（歌名/歌手）、{@code audio_info}（三个 hash 与时长）、
      * {@code album_info}（专辑名与封面）。<b>没有任何一层是扁平的</b>，直接按搜索的字段名读会全部落空。</p>
+     *
+     * <p>停止条件不依赖响应里的 {@code total}（上游不保证回它）：空页即停、整页与上一页相同即停、
+     * 到 {@code limit} 即停。{@code limit} 是载入总量上限，传 0 取全。</p>
+     *
+     * @param limit 要载入的最大曲目数；0 表示不设上限
      */
     public static List<Track> albumSongs(String albumId, int limit) {
         List<Track> result = new ArrayList<Track>();
         if (KuGouSign.isBlank(albumId)) return result;
 
-        JsonObject body = new JsonObject();
-        body.addProperty("album_id", albumId.trim());
-        body.addProperty("is_buy", "");
-        body.addProperty("page", 1);
-        body.addProperty("pagesize", clampPageSize(limit));
+        List<String> previousHashes = null;
+        for (int page = 1; page <= ALBUM_SONG_MAX_PAGES; page++) {
+            JsonObject body = new JsonObject();
+            body.addProperty("album_id", albumId.trim());
+            body.addProperty("is_buy", "");
+            body.addProperty("page", page);
+            body.addProperty("pagesize", ALBUM_SONG_PAGE_SIZE);
 
-        Map<String, String> headers = router("openapi.kugou.com");
-        headers.put("kg-tid", "255");
-        JsonObject root = KuGouHttp.postJson(KuGouHttp.GATEWAY, "/v1/album_audio/lite",
-                KuGouHttp.deviceParams(), body.toString(), KuGouHttp.Sign.ANDROID, headers);
-        if (!isOk(root)) return result;
+            Map<String, String> headers = router("openapi.kugou.com");
+            headers.put("kg-tid", "255");
+            JsonObject root = KuGouHttp.postJson(KuGouHttp.GATEWAY, "/v1/album_audio/lite",
+                    KuGouHttp.deviceParams(), body.toString(), KuGouHttp.Sign.ANDROID, headers);
+            // 中途某页失败：已经取到的部分照常交付，不把「没取全」伪装成报错。
+            if (!isOk(root)) break;
 
-        JsonArray songs = array(object(root, "data"), "songs");
-        if (songs == null) return result;
-        for (JsonElement element : songs) {
-            if (element == null || !element.isJsonObject()) continue;
-            Track track = parseLayeredTrack(element.getAsJsonObject());
-            if (track != null) result.add(track);
+            JsonArray songs = array(object(root, "data"), "songs");
+            int rawCount = songs == null ? 0 : songs.size();
+            if (rawCount == 0) break;
+
+            List<String> pageHashes = new ArrayList<String>(rawCount);
+            for (JsonElement element : songs) {
+                if (element == null || !element.isJsonObject()) continue;
+                JsonObject row = element.getAsJsonObject();
+                pageHashes.add(text(object(row, "audio_info"), "hash"));
+                Track track = parseLayeredTrack(row);
+                if (track != null) result.add(track);
+            }
+            // 上游对越界页的行为没有承诺，可能把最后一页原样再交一遍。
+            if (pageHashes.equals(previousHashes)) break;
+            previousHashes = pageHashes;
+
+            if (limit > 0 && result.size() >= limit) break;
+            // 页没取满说明已经是最后一页。
+            if (rawCount < ALBUM_SONG_PAGE_SIZE) break;
         }
-        return result;
+        return limit > 0 && result.size() > limit
+                ? new ArrayList<Track>(result.subList(0, limit)) : result;
     }
 
     /** 专辑信息（免签）。 */
@@ -1296,13 +1407,29 @@ public final class KuGouMusicApi {
 
     /** 歌手单曲。这个端点直接连 {@code openapi.kugou.com}，不经过主网关。 */
     public static List<Track> artistSongs(String authorId, int limit) {
+        return artistSongs(authorId, 1, limit);
+    }
+
+    /**
+     * 分页读取酷狗歌手单曲；页码从 1 开始。
+     *
+     * <p><b>保持 GET</b>（参数放查询串）：2026-11 实测这个写法正常返回（同请求另见
+     * {@link #artistInfo}/{@link #artistAlbums}，那两个才是只注册了 POST 的）。</p>
+     *
+     * <p><b>{@code error_code=20028} 的含义是「本次请求需要验证」</b>——上游的风控拦截，不是
+     * 参数错误，也不是「不支持 POST」：同一时间 GET 直接 HTTP 失败、POST 回 20028，
+     * {@code sort}/{@code pagesize}/{@code page} 怎么组合都一样，而同一后端的歌手资料与专辑
+     * 接口照常可用。短时间内对酷狗连续发几十个请求就会触发；触发后不要换请求方式去绕，
+     * 那只会延长拦截。</p>
+     */
+    public static List<Track> artistSongs(String authorId, int page, int limit) {
         List<Track> result = new ArrayList<Track>();
         if (KuGouSign.isBlank(authorId)) return result;
 
         Map<String, String> params = KuGouHttp.deviceParams();
         params.put("author_id", authorId.trim());
         params.put("pagesize", String.valueOf(clampPageSize(limit)));
-        params.put("page", "1");
+        params.put("page", String.valueOf(Math.max(1, page)));
         // sort=2 是按热度，比默认的时间序更符合「歌手页」的期待。
         params.put("sort", "2");
         params.put("area_code", "all");
@@ -1462,7 +1589,19 @@ public final class KuGouMusicApi {
         for (KuGouQuality quality : KuGouQuality.ladderFrom(requested)) {
             String hash = hashFor(track, quality);
             if (KuGouSign.isBlank(hash)) continue;
+            // 概念版「免费听」：付费/会员曲的标准档对非会员也开放，但上游交的是另一个文件
+            // （trans_param.ogg_128_hash），所以要拿那个 hash 走 auth 链路，而不是被下面的
+            // 跳档逻辑直接略过。只有概念版身份才有这条权益，标准版身份照旧跳过。
+            if (quality == KuGouQuality.STANDARD && authFirst
+                    && !KuGouSign.isBlank(track.freeListenOggHash)) {
+                Stream free = KuGouAuth.resolveViaAuth(track, track.freeListenOggHash,
+                        KuGouQuality.STANDARD.key(), true);
+                if (free != null) return free;
+            }
             if (isVipLockedForCurrentAccount(track, quality)) continue;
+            // 蝰蛇三档要超级VIP，豪华与概念VIP 都不够：权益已就绪且不够时提前跳过，
+            // 省一次注定被拒的请求；未就绪时不下结论，照常让上游裁决。
+            if (isViper(quality) && KuGouMembership.isReady() && !KuGouMembership.unlocksViper()) continue;
             String lower = KuGouSign.lower(hash);
             if (authFirst) {
                 Stream stream = KuGouAuth.resolveViaAuth(track, lower, quality.key());
@@ -1479,7 +1618,41 @@ public final class KuGouMusicApi {
             Stream stream = KuGouAuth.resolveViaAuth(track, lower, KuGouQuality.STANDARD.key());
             if (stream != null) return stream;
         }
-        return resolveViaGateway(track, lower, "128");
+        // 标准版身份：/v5/url 全档都拿不到时，再让 auth 链路逐档试一遍（见 resolveAuthLadder）。
+        // 概念版的 auth 主路径在上面已经优先试过，不再重复。
+        Stream last = resolveViaGateway(track, lower, "128");
+        if (last != null) return last;
+        if (authFirst) return null;
+        return resolveAuthLadder(track, requested);
+    }
+
+    /**
+     * 标准版身份下 {@code /v5/url} 全档失败后的 auth 链路二次兜底。
+     *
+     * <p>概念版在 {@link #songUrl(Track, KuGouQuality)} 的主循环里已经 auth 优先，所以这里只补
+     * 「标准版身份 + {@code /v5/url} 全档都拿不到」那一种情况。auth 三个端点的 {@code key}、盐值与
+     * {@code appid} 本来就跟随 {@link KuGouProfile}（见 {@link KuGouAuth}），协议形态与概念版一致，
+     * 不需要另写一套。</p>
+     *
+     * <p><b>排序理由</b>：标准版身份下这条链路<b>没有实测结论</b>，所以它排在所有已验证路径
+     * （auth 主路径、{@code /v5/url} 阶梯）之后。{@code user_verify} 对标准版 token 是否回
+     * {@code valid=1} 未确认；回不到时 {@link KuGouAuth#resolveViaAuth} 返回 {@code null}，
+     * 整条链路静默结束，对已有行为没有影响。</p>
+     *
+     * @return 拿不到返回 {@code null}
+     */
+    private static Stream resolveAuthLadder(Track track, KuGouQuality requested) {
+        if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isKuGouAuthStreamEnabled()) return null;
+        if (!KuGouDevice.isLoggedIn()) return null;
+        for (KuGouQuality quality : KuGouQuality.ladderFrom(requested)) {
+            // 二次兜底不再跳「非会员的会员档」：能走到这里说明常规链路已经全败，
+            // 让 auth 链路对每一档都问一次，由上游裁决——这一步本来就是「死马当活马医」。
+            String hash = hashFor(track, quality);
+            if (KuGouSign.isBlank(hash)) continue;
+            Stream stream = KuGouAuth.resolveViaAuth(track, KuGouSign.lower(hash), quality.key());
+            if (stream != null) return stream;
+        }
+        return null;
     }
 
     /**
@@ -1493,9 +1666,18 @@ public final class KuGouMusicApi {
     private static boolean isVipLockedForCurrentAccount(Track track, KuGouQuality quality) {
         Boolean locked = track.vipLockedByQuality.get(quality.key());
         if (locked == null || !locked || KuGouDevice.isVip()) return false;
+        // 上面的布尔判据认的是顶层 vip_type。权益快照就绪时以它为准：有的账号 vip_type 不是
+        // 常见会员值、但 busi_vip[] 里有生效的概念VIP/畅听VIP，那种账号对会员曲是有授权的。
+        if (KuGouMembership.isReady() && KuGouMembership.unlocksCatalog()) return false;
         System.err.println("[Music/KuGou] 跳过 " + quality.label() + "（" + quality.key()
                 + "）：探测到该档需要会员，当前账号非会员");
         return true;
+    }
+
+    /** 这一档是不是蝰蛇系列（臻品全景声 / 超清 / 母带）：只有超级VIP 能播。 */
+    static boolean isViper(KuGouQuality quality) {
+        return quality == KuGouQuality.ATMOS || quality == KuGouQuality.CLEAR
+                || quality == KuGouQuality.TAPE;
     }
 
     /**
@@ -1623,6 +1805,26 @@ public final class KuGouMusicApi {
          */
         public final Map<String, Boolean> vipLockedByQuality = new LinkedHashMap<String, Boolean>();
 
+        /**
+         * 概念版「免费听」可用的标准档 hash（{@code trans_param.ogg_128_hash}）。
+         *
+         * <p>概念版客户端对付费/会员曲放的就是这个 ogg 文件：非会员也能拿到标准音质。
+         * 它与 128 档的 mp3 hash <b>不是同一个文件</b>，取流时要配 {@code need_ogg=1} 的 auth 链路。
+         * 上游不给（非概念版资源、或老曲库）时为空串。</p>
+         */
+        public String freeListenOggHash = "";
+
+        /** 概念版 320 档的 ogg hash（{@code trans_param.ogg_320_hash}）；与 {@link #freeListenOggHash} 同理。 */
+        public String ogg320Hash = "";
+
+        /** 资源级错误码：{@code 6} 表示 mediastore 已下架该资源的索引（tracker 仍可能映射得到文件）。 */
+        public int resourceErrno = -1;
+
+        /** 这一首在概念版口径下是否有「免费听」可用的标准档。 */
+        public boolean hasFreeListen() {
+            return !KuGouSign.isBlank(freeListenOggHash);
+        }
+
         /** 这份结果里最高的可用档位；一个 hash 都没探到时返回 {@link KuGouQuality#STANDARD}。 */
         public KuGouQuality bestQuality() {
             KuGouQuality best = KuGouQuality.STANDARD;
@@ -1674,6 +1876,8 @@ public final class KuGouMusicApi {
         privilege.privilege = privilegeFromDownload(node);
         privilege.vip = privilege.privilege == 10;
         parseRelateGoods(node, privilege);
+        parseFreeListenHashes(node, privilege);
+        privilege.resourceErrno = integer(node, "_errno");
         collectQualityFields(node, privilege, 0);
         if (privilege.hash.isEmpty() && privilege.name.isEmpty()) return null;
         return privilege;
@@ -1703,6 +1907,26 @@ public final class KuGouMusicApi {
             if (quality == null) continue;
             privilege.vipLockedByQuality.put(quality.key(), integer(item, "privilege") != 0);
         }
+    }
+
+    /**
+     * 读 {@code trans_param} 里概念版「免费听」用的 ogg hash。
+     *
+     * <p>对照参考实现 {@code privilege_lite.js} 的 {@code oggOf}：128 取
+     * {@code ogg_128_hash}、320 取 {@code ogg_320_hash}，无损及以上没有 ogg 版本。
+     * 这两个值只在<b>概念版身份</b>下由 auth 链路核销；标准版身份读到了也不用
+     * （那边的取流端点不认 ogg 档）。</p>
+     *
+     * <p>包级可见只为了单测。</p>
+     */
+    static void parseFreeListenHashes(JsonObject node, Privilege privilege) {
+        if (node == null || privilege == null) return;
+        JsonObject transParam = object(node, "trans_param");
+        if (transParam == null) return;
+        String ogg128 = text(transParam, "ogg_128_hash");
+        String ogg320 = text(transParam, "ogg_320_hash");
+        if (isHashValue(ogg128)) privilege.freeListenOggHash = KuGouSign.lower(ogg128);
+        if (isHashValue(ogg320)) privilege.ogg320Hash = KuGouSign.lower(ogg320);
     }
 
     private static void collectQualityFields(JsonObject node, Privilege privilege, int depth) {
@@ -3079,7 +3303,8 @@ public final class KuGouMusicApi {
             track.hash = KuGouSign.lower(firstText(audio, "hash", "hash_128"));
             track.hash320 = KuGouSign.lower(text(audio, "hash_320"));
             track.hashLossless = KuGouSign.lower(firstText(audio, "hash_flac", "hash_super"));
-            track.durationMillis = normalizedDuration(audio, "duration", "duration_128");
+            track.durationMillis = normalizedDuration(audio, "duration", "duration_128", "timelength", "timelen");
+            if (track.privilege == 0) track.privilege = firstPrivilege(audio, "privilege", "pay_type");
         }
         JsonObject album = object(item, "album_info");
         if (album != null) {
@@ -3087,6 +3312,9 @@ public final class KuGouMusicApi {
             track.coverTemplate = firstText(album, "sizable_cover", "cover");
         }
         track.privilege = privilegeFromDownload(item);
+        if (track.privilege == 0 && audio != null) {
+            track.privilege = firstPrivilege(audio, "privilege", "pay_type");
+        }
         track.vip = track.privilege == 10;
         if (KuGouSign.isBlank(track.hash)) return null;
         return KuGouSign.isBlank(track.name) ? null : track;
@@ -3418,6 +3646,22 @@ public final class KuGouMusicApi {
 
     private static int clampPageSize(int limit) {
         return Math.max(1, Math.min(MAX_PAGE_SIZE, limit <= 0 ? 30 : limit));
+    }
+
+    /** 概念版免费听使用概念版签名；只有概念版凭证才把登录态附到请求里。 */
+    private static Map<String, String> conceptDeviceParams() {
+        Map<String, String> params = KuGouHttp.params();
+        params.put("dfid", KuGouDevice.dfid());
+        params.put("mid", KuGouDevice.mid());
+        params.put("uuid", "-");
+        params.put("appid", KuGouProfile.CONCEPT.appId());
+        params.put("clientver", KuGouProfile.CONCEPT.clientVer());
+        params.put("clienttime", String.valueOf(System.currentTimeMillis() / 1000L));
+        if (KuGouProfile.active() == KuGouProfile.CONCEPT && KuGouDevice.isLoggedIn()) {
+            params.put("token", KuGouDevice.token());
+            params.put("userid", KuGouDevice.userId());
+        }
+        return params;
     }
 
     private static String firstUrl(JsonArray urls) {

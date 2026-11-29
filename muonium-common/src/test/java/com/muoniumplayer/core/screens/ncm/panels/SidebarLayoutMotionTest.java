@@ -60,13 +60,44 @@ class SidebarLayoutMotionTest {
         assertTrue(motion.isFinished());
     }
     @Test void sourceScopedDiscoveryChangesButSharedRowsKeepTheirIdentity() {
-        assertNotEquals(SidebarLayoutMotion.rowKey("nav:hot", "NETEASE"),
-                SidebarLayoutMotion.rowKey("nav:hot", "KUGOU"));
+        // 「最近播放」在网易云和酷狗下各是一行：同一个栏目键，按音源区分身份。
+        assertNotEquals(SidebarLayoutMotion.rowKey("nav:recent", "NETEASE"),
+                SidebarLayoutMotion.rowKey("nav:recent", "KUGOU"));
         assertNotEquals(SidebarLayoutMotion.rowKey("section:discovery", "GD:netease"),
                 SidebarLayoutMotion.rowKey("section:discovery", "GD:qq"));
-        for (String key : new String[]{"nav:home", "section:local", "hint:local-empty",
-                "local:123:mix", "imported:123:mix"}) {
+        for (String key : new String[]{"nav:home", "nav:stats", "nav:liked", "nav:favorites",
+                "section:local", "section:account", "hint:local-empty", "local:123:mix", "imported:123:mix"}) {
             assertEquals(SidebarLayoutMotion.rowKey(key, "NETEASE"), SidebarLayoutMotion.rowKey(key, "KUGOU"));
         }
+    }
+    @Test void largeGapFillUsesReflowTravelAndDelayedSchedule() {
+        SidebarLayoutMotion motion = new SidebarLayoutMotion(
+                new SidebarLayoutMotion.Snapshot(300, 1f), 42L,
+                SidebarLayoutMotion.REFLOW_MAX_TRAVEL, SidebarLayoutMotion.EntranceStyle.DEFAULT);
+        motion.tick(1_000, 100, 300);
+        assertEquals(200.0, motion.offset(), .00001);
+        motion.tick(1_042, 100, 300); // 延迟阶段保持原视觉位置不动
+        assertEquals(200.0, motion.offset(), .00001);
+        motion.tick(1_342, 100, 300);
+        assertEquals(0.0, motion.offset(), .00001);
+        assertTrue(motion.isFinished());
+    }
+    @Test void distributedEntranceStylesDifferAndConvergeCleanly() {
+        SidebarLayoutMotion slide = new SidebarLayoutMotion(
+                null, 0L, SidebarLayoutMotion.REFLOW_MAX_TRAVEL, SidebarLayoutMotion.EntranceStyle.SLIDE_IN);
+        SidebarLayoutMotion bloom = new SidebarLayoutMotion(
+                null, 0L, SidebarLayoutMotion.REFLOW_MAX_TRAVEL, SidebarLayoutMotion.EntranceStyle.GENTLE_BLOOM);
+        slide.tick(1_000, 100, 300);
+        bloom.tick(1_000, 100, 300);
+        assertTrue(slide.offsetX() < 0.0 && Math.abs(slide.scale() - 1.0) < 0.001);
+        assertTrue(bloom.scale() < 1.0 && Math.abs(bloom.offsetX()) < 0.001);
+        slide.tick(1_300, 100, 300);
+        bloom.tick(1_300, 100, 300);
+        assertEquals(0.0, slide.offsetX());
+        assertEquals(1.0, slide.scale());
+        assertEquals(1.0, bloom.scale());
+        assertTrue(slide.isFinished() && bloom.isFinished());
+        assertNotEquals(SidebarLayoutMotion.entranceStyleFor("section:discovery", true, 0),
+                SidebarLayoutMotion.entranceStyleFor("hint:local-empty", true, 1));
     }
 }

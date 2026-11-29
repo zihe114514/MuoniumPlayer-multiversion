@@ -132,6 +132,25 @@ public final class WsolaStretchSample extends FloatSample {
         this.engaged = false;
     }
 
+    /**
+     * 输出下标 {@code index} 对应的<b>源</b>帧，带小数。
+     *
+     * <p>没接管时是直通，源帧就等于输出帧。接管后交给 {@link WsolaTimeStretch#sourceFrameAt}；
+     * 查询本身不推进读头、不改任何状态，可以从任意线程调。</p>
+     *
+     * <p> {@code engaged} 只在这里读一次就定分支：调用方若自己先问 {@link #isEngaged()} 再调本方法，
+     * 两次读之间它可能恰好翻转（{@link #resync} 置回、或读头就地接管），落进与自己的判断相反的分支。
+     * 要「源位置」就直接调这一处，不要再在外面包一层判断。</p>
+     */
+    public double sourceFrameAt(int index) {
+        if (!engaged) return channels() <= 0 ? 0.0 : (double) (index / channels());
+        return stretch.sourceFrameAt(index);
+    }
+
+    private int channels() {
+        return getChannelsPerFrame();
+    }
+
     @Override
     public double readDouble(int index) {
         if (!engaged) {

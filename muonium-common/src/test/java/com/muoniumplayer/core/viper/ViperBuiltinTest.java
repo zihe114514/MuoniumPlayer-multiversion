@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.viper;
 
+import com.muoniumplayer.core.audio.AudioProcessingSettings;
+import com.muoniumplayer.core.audio.AudioResampler;
 import com.muoniumplayer.core.viper.dsp.WavReader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -90,6 +92,10 @@ class ViperBuiltinTest {
             assertTrue(wav.frameCount >= 16, "内核帧数过短：" + kernelFile);
             assertTrue(wav.channels == 1 || wav.channels == 2 || wav.channels == 4,
                     "内核声道数不受支持：" + kernelFile);
+            AudioResampler.Result prepared = AudioResampler.resampleInterleaved(
+                    wav.samples, wav.frameCount, wav.channels,
+                    wav.sampleRate, AudioProcessingSettings.SAMPLE_RATE);
+            assertTrue(prepared.frames() >= 16, "内核应可转入统一处理域：" + kernelFile);
         }
     }
 }

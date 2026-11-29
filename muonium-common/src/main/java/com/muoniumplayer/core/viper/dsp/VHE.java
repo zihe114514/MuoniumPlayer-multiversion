@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.viper.dsp;
 
+import com.muoniumplayer.core.audio.AudioResampler;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -94,121 +96,21 @@ public final class VHE {
             return;
         }
 
-        if (samplingRate_ != 44100 && samplingRate_ != 48000) {
-            // Unsupported sampling rate: do not load a kernel.
-            return;
-        }
-
-        final float[] arrLeft;
-        final float[] arrRight;
-        float gain;
-
-        switch (effectLevel_) {
-            case 0: {
-                switch (samplingRate_) {
-                    case 44100: {
-                        arrLeft = loadF32("L0_44100_L.f32");
-                        arrRight = loadF32("L0_44100_R.f32");
-                        gain = 2.94595f;
-                        break;
-                    }
-                    case 48000: {
-                        arrLeft = loadF32("L0_48000_L.f32");
-                        arrRight = loadF32("L0_48000_R.f32");
-                        gain = 2.94595f;
-                        break;
-                    }
-                    default: {
-                        return;
-                    }
-                }
-                break;
-            }
-            case 1: {
-                switch (samplingRate_) {
-                    case 44100: {
-                        arrLeft = loadF32("L1_44100_L.f32");
-                        arrRight = loadF32("L1_44100_R.f32");
-                        gain = 0.944061f;
-                        break;
-                    }
-                    case 48000: {
-                        arrLeft = loadF32("L1_48000_L.f32");
-                        arrRight = loadF32("L1_48000_R.f32");
-                        gain = 0.944061f;
-                        break;
-                    }
-                    default: {
-                        return;
-                    }
-                }
-                break;
-            }
-            case 2: {
-                switch (samplingRate_) {
-                    case 44100: {
-                        arrLeft = loadF32("L2_44100_L.f32");
-                        arrRight = loadF32("L2_44100_R.f32");
-                        gain = 1.544582f;
-                        break;
-                    }
-                    case 48000: {
-                        arrLeft = loadF32("L2_48000_L.f32");
-                        arrRight = loadF32("L2_48000_R.f32");
-                        gain = 1.531516f;
-                        break;
-                    }
-                    default: {
-                        return;
-                    }
-                }
-                break;
-            }
-            case 3: {
-                switch (samplingRate_) {
-                    case 44100: {
-                        arrLeft = loadF32("L3_44100_L.f32");
-                        arrRight = loadF32("L3_44100_R.f32");
-                        gain = 1.584257f;
-                        break;
-                    }
-                    case 48000: {
-                        arrLeft = loadF32("L3_48000_L.f32");
-                        arrRight = loadF32("L3_48000_R.f32");
-                        gain = 1.567789f;
-                        break;
-                    }
-                    default: {
-                        return;
-                    }
-                }
-                break;
-            }
-            case 4: {
-                switch (samplingRate_) {
-                    case 44100: {
-                        arrLeft = loadF32("L4_44100_L.f32");
-                        arrRight = loadF32("L4_44100_R.f32");
-                        gain = 1.466681f;
-                        break;
-                    }
-                    case 48000: {
-                        arrLeft = loadF32("L4_48000_L.f32");
-                        arrRight = loadF32("L4_48000_R.f32");
-                        gain = 1.487227f;
-                        break;
-                    }
-                    default: {
-                        return;
-                    }
-                }
-                break;
-            }
-            default: {
-                // Unsupported effect level.
-                return;
-            }
-        }
+        // The extracted resources only ship at 44.1/48 kHz. For the unified
+        // high-fidelity domain use the 48 kHz table and resample it before the
+        // partitioned convolver is built, preserving the IR's real duration.
+        final int sourceRate = samplingRate_ == 44100 ? 44100 : 48000;
+        final String resourceRate = sourceRate == 44100 ? "44100" : "48000";
+        final float[] arrLeft = loadF32("L" + effectLevel_ + "_" + resourceRate + "_L.f32");
+        final float[] arrRight = loadF32("L" + effectLevel_ + "_" + resourceRate + "_R.f32");
+        final float gain = switch (effectLevel_) {
+            case 0 -> 2.94595f;
+            case 1 -> 0.944061f;
+            case 2 -> sourceRate == 44100 ? 1.544582f : 1.531516f;
+            case 3 -> sourceRate == 44100 ? 1.584257f : 1.567789f;
+            case 4 -> sourceRate == 44100 ? 1.466681f : 1.487227f;
+            default -> 0.0f;
+        };
 
         // If either channel resource is missing/unreadable, mirror the upstream
         // "do not load kernel" path: leave the convolvers unusable (bypass).
@@ -216,8 +118,23 @@ public final class VHE {
             return;
         }
 
-        convLeft_.loadKernel(arrLeft, gain, arrLeft.length, CONV_SIZE);
-        convRight_.loadKernel(arrRight, gain, arrRight.length, CONV_SIZE);
+        if (samplingRate_ == sourceRate) {
+            convLeft_.loadKernel(arrLeft, gain, arrLeft.length, CONV_SIZE);
+            convRight_.loadKernel(arrRight, gain, arrRight.length, CONV_SIZE);
+        } else {
+            final AudioResampler.Result preparedLeft;
+            final AudioResampler.Result preparedRight;
+            try {
+                preparedLeft = AudioResampler.resampleInterleaved(
+                        arrLeft, arrLeft.length, 1, sourceRate, samplingRate_);
+                preparedRight = AudioResampler.resampleInterleaved(
+                        arrRight, arrRight.length, 1, sourceRate, samplingRate_);
+            } catch (RuntimeException invalidKernel) {
+                return;
+            }
+            convLeft_.loadKernel(preparedLeft.samples(), gain, preparedLeft.frames(), CONV_SIZE);
+            convRight_.loadKernel(preparedRight.samples(), gain, preparedRight.frames(), CONV_SIZE);
+        }
         convSize_ = CONV_SIZE;
     }
 

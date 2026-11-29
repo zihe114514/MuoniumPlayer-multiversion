@@ -257,9 +257,32 @@ class RoomPrefetchStaticTest {
                 "profile 键含音频文件绝对路径：必须建在实播会用到的那个文件上（AAC 是 .decoded.wav 边车），"
                         + "否则预热写出去的 profile 真交接时命不中");
 
-        // 让路：真人那一次分析在跑时不启动新的一首。
-        assertTrue(source.contains("AUTOMIX_ANALYSIS_BUSY.set(true)"), "armTrack 开工置位");
-        assertTrue(source.contains("AUTOMIX_ANALYSIS_BUSY.set(false)"), "armTrack 收工复位（在 finally 里）");
+        // 真人分析的 busy 生命周期由共享任务队列持有，不再由 CloudMusic 手动置位/清位。
+        String busy = region(source, "public static boolean automixAnalysisBusy()",
+                "static File existingPlayableAudioFile(");
+        assertTrue(busy.contains("AutomixWork.isBusy()"),
+                "房间预热必须能看见 AUTOMIX 队列/独占分析的真实忙碌状态");
+        assertTrue(busy.contains("((PlayThread) active).arming"),
+                "队列任务尚未开始前，播放牌预备阶段也必须挡住房间预热");
+        assertFalse(busy.contains("AUTOMIX_ANALYSIS_BUSY"),
+                "不得再用一份易漏清的手动标志复制任务队列状态");
+
+        String work = read(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "automix", "inference", "AutomixWork.java")));
+        String workBusy = region(work, "public static boolean isBusy()", "public static <T> T runExclusive(");
+        assertTrue(workBusy.contains("QUEUE.isBusy()") && workBusy.contains("ANALYSIS_LOCK.isLocked()"),
+                "共享 busy 入口必须覆盖排队/运行任务和同步独占分析两种所有权");
+        String exclusive = region(work, "public static <T> T runExclusive(", "public static void shutdown()");
+        assertTrue(exclusive.contains("ANALYSIS_LOCK.lockInterruptibly();")
+                        && exclusive.contains("finally {")
+                        && exclusive.contains("ANALYSIS_LOCK.unlock();"),
+                "同步独占分析必须在 finally 释放 busy 锁，包括分析抛错或取消时");
+        String queue = read(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "automix", "inference", "AutomixTaskQueue.java")));
+        String queueBusy = region(queue, "boolean isBusy()", "@Override");
+        assertTrue(queueBusy.contains("executor.getActiveCount() > 0")
+                        && queueBusy.contains("!executor.getQueue().isEmpty()"),
+                "队列 busy 必须覆盖正在执行与等待执行的任务，结束后由 executor 状态自然清除");
 
         String prefetch = codeOf(roomPrefetch());
         assertTrue(prefetch.contains("CloudMusic.automixAnalysisBusy()"), "预热要让路，不抢");

@@ -29,7 +29,7 @@ public class MuoniumPlayerExtension {
 
     public static final String NAME = "MuoniumPlayer";
     public static final String AUTHOR = "MuoniumPlayer Contributors";
-    public static final String VERSION = "2.6.1";
+    public static final String VERSION = "2.7.0";
 
     @Getter
     private static final MuoniumPlayerExtension instance = new MuoniumPlayerExtension();
@@ -54,7 +54,6 @@ public class MuoniumPlayerExtension {
         // 在异步账号引导可能创建 AudioPlayer 之前，先恢复所有播放器偏好。
         // 这包括 mod 自有的持久化音量。
         HudConfig.load();
-        com.muoniumplayer.core.screens.hud.HudInitialSelection.initialize();
         // Folia 背景的独立配置（config/muonium/folia_lyrics_background.json）。
         com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundConfig.load();
         this.musicInfo.volume.setValue((double) HudConfig.playerVolume);

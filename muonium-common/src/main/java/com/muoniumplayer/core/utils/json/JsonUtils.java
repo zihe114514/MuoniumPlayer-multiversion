@@ -13,6 +13,27 @@ public class JsonUtils {
 
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
 
+    /**
+     * 把 JSON 读成通用 {@code Object} 树时使用的数字策略。
+     *
+     * <p>Gson 默认策略是 {@link ToNumberPolicy#DOUBLE}：{@code fromJson(json, Object.class)}
+     * 在读入那一刻就把所有数字存成 {@code Double}，整数 {@code 6452} 序列化出来成了
+     * {@code "6452.0"}，超出 2^53 的 id（网易云的 picId / 歌曲 id 等）在读入时就已丢精度，
+     * 事后无法还原。上游的标识字段是纯整数文本，这里按「整数给 Long、小数给 Double」读，
+     * 保证 id 字段原样往返。</p>
+     */
+    private final Gson exactNumberGson = new GsonBuilder()
+            .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
+            .create();
+
+    /**
+     * 读成通用对象树（Map / List / 基本类型），数字不丢整数精度。
+     * 只给「随后还要按文本取 id」的响应体解析用；带类型的 {@link #parse(String, Class)} 走原 {@link #gson}。
+     */
+    public Object parseTree(String json) {
+        return exactNumberGson.fromJson(json, Object.class);
+    }
+
     public JsonObject toJsonObject(String json) {
         return gson.fromJson(json, JsonObject.class);
     }

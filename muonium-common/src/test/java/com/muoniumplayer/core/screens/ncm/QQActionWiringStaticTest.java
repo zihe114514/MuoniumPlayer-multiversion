@@ -33,7 +33,7 @@ class QQActionWiringStaticTest {
         String source = read("com/muoniumplayer/core/screens/ncm/panels/NavigateBar.java");
         String qq = method(source, "if (qqMode) {", "if (qishuiMode) {");
         assertTrue(qq.contains("nav:fm") && qq.contains("new PersonalFmPanel()"));
-        assertTrue(qq.contains("nav:radio") && qq.contains("RadioHubPanel::new"));
+        assertTrue(qq.contains("nav:radio") && qq.contains("new RadioHubPanel()"));
     }
 
     @Test

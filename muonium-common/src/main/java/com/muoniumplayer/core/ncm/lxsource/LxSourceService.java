@@ -6,9 +6,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.settings.ConfigPaths;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -16,8 +18,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 自定义源对宿主的唯一入口。
@@ -36,6 +40,8 @@ public final class LxSourceService {
 
     private static final Object LOCK = new Object();
     private static volatile LxRuntime runtime;
+    private static volatile boolean bundledRefreshStarted;
+    private static volatile boolean bundledLoading;
 
     private LxSourceService() {
     }
@@ -72,10 +78,69 @@ public final class LxSourceService {
 
     // ════════════════════════════ 生命周期 ════════════════════════════
 
-    /** 游戏启动时调一次。没有启用任何脚本时什么都不做（不会去碰 Rhino 与 Closure）。 */
+    /**
+     * 游戏启动时调一次。
+     *
+     * <p>内置链接的刷新在守护线程上进行：有缓存时当前脚本先照常启动，不为了等网络卡住播放；
+     * 首次安装没有缓存时，第一个成功下载的内置源会自动启用。整个过程都不在渲染线程上。</p>
+     */
     public static void init() {
+        startBundledRefresh();
         if (LxSourceStore.getActiveId().isEmpty()) return;
         ensureStarted();
+    }
+
+    /** 面板展示用：内置链接后台刷新还没结束。 */
+    public static boolean isBundledLoading() {
+        return bundledLoading;
+    }
+
+    private static void startBundledRefresh() {
+        final boolean firstUse;
+        synchronized (LOCK) {
+            if (bundledRefreshStarted) return;
+            bundledRefreshStarted = true;
+            bundledLoading = true;
+            // 必须在 store.load() 之前判断：老存档里的空列表代表玩家主动关掉/删掉过源，
+            // 不能把升级当成首次安装再自动替玩家启用。
+            firstUse = !ConfigPaths.LX_SOURCES.isFile();
+        }
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String activeBefore = LxSourceStore.getActiveId();
+                boolean changed = false;
+                Set<String> changedIds = new HashSet<>();
+                try {
+                    for (LxBundledSources.Source source : LxBundledSources.all()) {
+                        if (!LxSourceStore.shouldProvisionBundled(source.id)) continue;
+                        String downloaded = downloadBundled(source);
+                        if (downloaded == null) continue;
+                        try {
+                            LxSourceStore.BundledUpdate update = LxSourceStore.upsertBundledSource(
+                                    source.id, downloaded, firstUse);
+                            if (update != null && update.changed) {
+                                changed = true;
+                                changedIds.add(source.id);
+                                revision++;
+                            }
+                        } catch (Throwable broken) {
+                            System.err.println("[LX] 内置音源「" + source.displayName
+                                    + "」内容无效：" + describe(broken));
+                        }
+                    }
+                    String activeAfter = LxSourceStore.getActiveId();
+                    if (changed && (!activeBefore.equals(activeAfter)
+                            || changedIds.contains(activeAfter))) {
+                        reload();
+                    }
+                } finally {
+                    bundledLoading = false;
+                }
+            }
+        }, "MuoniumPlayer-LxBundledSources");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     /** 切换启用的脚本；传空字符串表示关闭。 */
@@ -718,6 +783,25 @@ public final class LxSourceService {
      * location 取直链），而这里下载的是一个文件，raw.githubusercontent 之类的镜像几乎都要跳一次。</p>
      */
     private static String download(String url) {
+        try {
+            return downloadText(url);
+        } catch (Throwable broken) {
+            fail("下载失败：" + describe(broken));
+            return null;
+        }
+    }
+
+    private static String downloadBundled(LxBundledSources.Source source) {
+        try {
+            return downloadText(source.url);
+        } catch (Throwable broken) {
+            System.err.println("[LX] 内置音源「" + source.displayName + "」下载失败："
+                    + describe(broken));
+            return null;
+        }
+    }
+
+    private static String downloadText(String url) throws IOException {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url).openConnection();
@@ -727,8 +811,7 @@ public final class LxSourceService {
             connection.setRequestProperty("User-Agent", "MuoniumPlayer/LxSource");
             int status = connection.getResponseCode();
             if (status / 100 != 2) {
-                fail("下载失败：服务器返回 " + status);
-                return null;
+                throw new IOException("服务器返回 " + status);
             }
             InputStream stream = connection.getInputStream();
             try {
@@ -738,17 +821,14 @@ public final class LxSourceService {
                 while ((read = stream.read(chunk)) > 0) {
                     out.write(chunk, 0, read);
                     if (out.size() > MAX_SCRIPT_BYTES) {
-                        fail("这个链接返回的内容超过 " + (MAX_SCRIPT_BYTES / 1024 / 1024) + " MB，不像是脚本");
-                        return null;
+                        throw new IOException("内容超过 " + (MAX_SCRIPT_BYTES / 1024 / 1024)
+                                + " MB，不像是脚本");
                     }
                 }
                 return new String(out.toByteArray(), StandardCharsets.UTF_8);
             } finally {
                 stream.close();
             }
-        } catch (Throwable broken) {
-            fail("下载失败：" + describe(broken));
-            return null;
         } finally {
             if (connection != null) connection.disconnect();
         }

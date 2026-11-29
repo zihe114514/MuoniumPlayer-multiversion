@@ -51,6 +51,16 @@ Kotlin 根可按需创建；不要用空业务类占目录。Java/资源由各 l
 - 现有树内留守类仍按守卫维护；收敛历史副本须单独评估其 API 与行为差异，不机械合并。
 - Mixin 留树内并校验注入阶段与描述符；源码碰巧相同不构成共享理由。
 
+### 3.1 全局设置与 HUD 工作室（2026-11-29）
+
+- 设置界面只有一份，位于共享根：`core/screens/ncm/SPlayerSettings*`（应用内弹层）与 `core/screens/hudstudio/`（全屏 HUD 工作室）。入口是播放器顶栏菜单的「全局设置」，经 `NCMScreen.openSettings()` 打开；没有独立按键，也不是独立 Screen。
+- `core/screens/hud/` 现在只保留 `HudSettingsModel`、`GuiPresetSettings` 与 `PresetSettings{Actions,Layout,Panel}`：它们是设置内容模型与模板预设界面，不是旧设置中心。不要按目录名把整个 `hud/` 当成遗留界面，也不要往里加回设置入口。
+- 设置条目只来自 `HudSettingsModel`；弹层、设置搜索与预设域共用它。增删条目要重新生成 `HudSettingsInventoryTest` 基线并同步 `HudSettingsTaxonomyStaticTest` 的条数。
+- 旧 Skija 设置中心（`configskija/`、`assets/muoniumconfigskija/`、`ConfigToastMouseMixin`、各树 `configskija/host/*`）、旧 HUD 编辑器与独立设置 MOD/ModernUI 的桥接已移除，不再在 `SharedLayoutStaticTest` 登记。`KeyMappingProbe` 随其唯一调用方一并移除。需要按键显示名时按实际调用方重新评估，不从旧代码恢复。
+- 树内与设置相关的 MC 触点只有 `compat/mc/SettingsHostAccess`（四个静态方法，七树同名同签名）。共享 UI/model 不直接注册 loader 事件、不另建渲染上下文；入口线程、调用阶段和资源释放按实际调用链核实。
+
+- 并行用户的 `26.3/src/test/.../WorldBillboardCanvasPictureCacheTest.java` 只引用本树包可见内部 API `WorldBillboard.CanvasPictureCache`；其他六树当前未定义该类型。该测试检查 Picture/纹理对象身份、像素尺寸和失效规则，按版本差异测试登记 OPTIONAL_TEST；不是直接调用原版 MC 新 API 的证据。本轮只读确认归属，未执行或改动测试，不计入设置中心验证成果。
+
 ## 4. 新文件与归属变更
 
 ### 4.1 日常新增版本中立文件

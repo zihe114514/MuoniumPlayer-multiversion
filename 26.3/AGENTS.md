@@ -61,3 +61,23 @@
 ```
 
 保留 `Port263StaticTest`、布局、输入、渲染与打包守卫。按影响实测启动/切歌/切屏、SDL 输入、resize/失焦、世界歌词/光影及资源释放；性能结论记录场景、基线和测量数据。
+
+
+### 商籁文字平面验证（2026-11-23）
+
+商籁主体位于共享 `core/lyrics3d/Sonnet*`；正常渲染为透明 Skija Picture，经本树既有 `drawGpuTrailCanvas` / CPU 回放口送进 3D 平面，不新增背景或 MC 挂点。字体、Picture、画笔、滤镜在渲染线程拥有/释放，`WorldLyricsBridge` 关闭/无世界/无歌词及 `SkijaHost.shutdown` 均接入共享清理。
+
+`SonnetGpuProbeTest` 留在本树：它依赖本树 `SkijaTrailGpuTest` 的隐藏 SDL/OpenGL 和 MC RenderSystem 夹具，并实际执行 GPU 回读对照。需要显式 `-Dmuonium.ci.skipSkijaNative=false -Dmuonium.test.gpuTrails=true` 传进测试 JVM；普通 test 跳过它不构成 GPU 通过。此探针与源码/单测通过仍不等于 Minecraft 实际场景、光影或其他版本/加载器实测通过。验证范围仍遵守用户当轮授权，禁止自行扩展构建。
+
+
+2026-11-24：普通世界通路的商籁整幅画布使用 `WorldBillboard.SONNET_CANVAS_PIPELINE` 与本树已有 `worldlyrics_text` shaders，避免 vanilla `text.fsh` 的 alpha<0.1 裁剪吞掉细线/入退场尾部。SonnetGpuProbeTest 同时核对实际管线对象及编译其资源着色器后的低 alpha 合成；光影包继续按既有 beacon/final-present 分发，探针不代替光影/天气游戏实测。
+
+## 全局设置与 HUD 工作室（2026-11-29）
+
+设置界面没有本树专属代码：`SPlayerSettings*` 弹层与 `hudstudio/` 工作室都在共享根，由两侧既有 sourceSets 挂载，边界见根规范 6.2 与 `muonium-common/AGENTS.md` 3.1。本树只有 `compat/mc/SettingsHostAccess` 这一处 MC 触点：取当前屏幕与打开界面用 `Minecraft.getInstance().gui.screen()` / `gui.setScreen(...)`；26.1.2 及更早的树直接读 `screen` 字段、调 `setScreen(...)`，改垫片时逐树核实，不跨树套用。
+
+本树 raster 探针留本树并登记 OPTIONAL_TEST：`core/screens/ncm/SPlayerSettingsRenderProbeTest` 与 `SPlayerSettingsSearchProbeTest` 依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija，只验证离屏版式，登记不代表游戏内交互已验收。HUD 工作室的单元测试在共享测试根，随七树 Fabric 测试执行。
+
+旧 Skija 设置中心的六个适配触点、`mixin/configskija/ConfigToastMouseMixin`、两侧 `muonium.mixins.json` 的对应注册项以及 `MConfigHudRenderProbeTest` 已随旧界面移除，不再登记。`MuoniumPlayerClient` 里不再有 H 键分派、`dev_open_hud` 触发器或 `SkijaConfigService` 的 tick/HUD/屏幕回调；`isHudEditorScreen` 只认 `HudStudioScreen`。
+
+`WorldBillboardCanvasPictureCacheTest` 依赖本树 `WorldBillboard` 包可见嵌套类型 `CanvasPictureCache`（其他六树未定义），按版本差异测试登记 OPTIONAL_TEST；它与设置界面无关。

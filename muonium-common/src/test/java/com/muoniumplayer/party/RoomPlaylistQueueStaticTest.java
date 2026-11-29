@@ -181,30 +181,25 @@ class RoomPlaylistQueueStaticTest {
     }
 
     @Test
-    @DisplayName("歌单页那颗「排进房间」只在房间里出现")
+    @DisplayName("歌单页「…」里的「排进房间」只在房间里出现")
     void playlistPanelEntryIsRoomGated() throws IOException {
         String panel = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer",
                 "core", "screens", "ncm", "panels", "PlaylistPanel.java")));
 
-        String body = region(panel, "RoundedButtonWidget btnParty",
-                "RoundedButtonWidget btnCoverflow");
-        assertTrue(body.contains("MpPartyClient.playlistSupported()"),
-                "不在房间里（或老服务端）这颗按钮整个不出现，而不是按下去没反应");
-        assertTrue(body.contains("MpPartyClient.requestPlaylist(playList)"),
+        // 页头按 SPlayer 重做之后，「排进房间」不再是页头上一颗常驻按钮，而是收在「…」的下拉菜单里。
+        // 出现条件不变，而且比原来更干脆：菜单项是每次打开菜单时现取的，不在房间里（或老服务端）
+        // 这一项根本不列出来 —— 既不是「列出来按下去没反应」，也没有「藏掉之后长不回来」的问题
+        // （那一类问题只属于用 setHidden 藏起来的常驻控件）。
+        String menu = region(panel, "private List<DropdownMenu.Item> moreMenuItems()",
+                "private String sourceIcon()");
+        assertTrue(menu.contains("if (MpPartyClient.playlistSupported()) {"),
+                "「排进房间」没有守着 playlistSupported：不在房间里时它不该出现在菜单里");
+        assertTrue(menu.contains("MpPartyClient.requestPlaylist(this.playList)"),
                 "按下去交给房间那一条批量路径，不在界面里自己拼帧");
-        // 显隐必须走 alpha：renderWidget 对 setHidden 的控件整帧跳过，挂在它身上的
-        // 回调也就不再执行 —— 一旦建页那一瞬还没进房，setHidden(true) 之后这颗按钮
-        // 就永远没有机会把自己显示回来（只能靠换一张歌单重建面板）。
-        assertFalse(body.contains("btnParty.setHidden("),
-                "「排进房间」不许用 setHidden 控制显隐：隐藏后回调停跑，进房也救不回来");
-        assertTrue(body.contains("partyFade[0]"),
-                "显隐走 alpha 淡入淡出，进房后按钮自己长出来，不惊动正在翻的歌单");
-
-        String coverflow = region(panel, "RoundedButtonWidget btnCoverflow",
-                "btnCoverflow.setOnClickCallback");
-        assertTrue(coverflow.contains("partyFade[0]"),
-                "链式定位按淡出进度连续过渡：那一颗收起来时后面那排平滑顶回原位，"
-                        + "不按布尔跳变瞬移、也不留一块空");
+        // 触发它的「…」是常驻的：Coverflow 恒在，所以这颗按钮从不隐藏，进房后打开菜单就看得见这一项。
+        String trigger = region(panel, "SPlayerButton more =", "SPlayerSearchField search =");
+        assertFalse(trigger.contains("more.setHidden("),
+                "「…」不许用 setHidden 控制显隐：隐藏后回调停跑，进房后这一项就永远长不出来");
     }
 
     @Test

@@ -31,6 +31,15 @@ final class DynamicIslandLayoutCalculator {
                                 String noticeTitleValue, String noticeBodyValue, String speedValue,
                                 boolean preview, double configuredScale, double screenWidth,
                                 double compactWidth, double minAutoTextScale, double maxAutoTextScale) {
+        return calculate(style, noticeMode, volumeNotice, false, noticeTitleValue, noticeBodyValue,
+                speedValue, preview, configuredScale, screenWidth, compactWidth,
+                minAutoTextScale, maxAutoTextScale);
+    }
+
+    static LayoutData calculate(DynamicIslandStyle style, boolean noticeMode, boolean volumeNotice,
+                                boolean transcodeNotice, String noticeTitleValue, String noticeBodyValue,
+                                String speedValue, boolean preview, double configuredScale, double screenWidth,
+                                double compactWidth, double minAutoTextScale, double maxAutoTextScale) {
         String title;
         String value;
         if (noticeMode) {
@@ -68,7 +77,7 @@ final class DynamicIslandLayoutCalculator {
         double configuredTextScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandTextScale,
                 minAutoTextScale, maxAutoTextScale);
         double sideReserve = styleSideReserve(style);
-        if (!noticeMode) {
+        if (!noticeMode || transcodeNotice) {
             sideReserve += Math.max(31.0, FontManager.pf12bold.getStringWidthD("100%")
                     * configuredTextScale + 14.0);
         }

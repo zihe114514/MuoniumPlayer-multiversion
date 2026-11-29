@@ -1515,21 +1515,39 @@ public final class QishuiMusicService {
         }
     }
 
+    /**
+     * 账号歌单里那张系统建的「我喜欢的音乐」。汽水登录后固定返回这个名字的歌单，红心集合与
+     * 侧栏固定栏目「我喜欢的音乐」都认它 —— 全仓唯一的识别口径（同网易
+     * {@code likedNeteasePlaylist} 的先例）。未登录 / 快照未到齐 / 快照失败时返回 {@code null}。
+     */
+    private static PlayList findLikedAccountPlaylist() {
+        for (PlayList playlist : getUserPlaylistsSnapshot()) {
+            String name = playlist.getName();
+            String pid = playlist.getPlatformPlaylistId();
+            if (name == null || pid == null || !name.contains("我喜欢")
+                    || !pid.startsWith(ACCOUNT_PLAYLIST_PREFIX)) {
+                continue;
+            }
+            return playlist;
+        }
+        return null;
+    }
+
+    /** 侧栏固定栏目「我喜欢的音乐」在汽水源下开的那张单；识别口径见 {@link #findLikedAccountPlaylist()}。 */
+    public static PlayList likedQishuiPlaylist() {
+        return findLikedAccountPlaylist();
+    }
+
     /** 登录后异步拉一次「我喜欢的音乐」歌单,把红心集合装进本地缓存。 */
     public static void ensureLikedTrackIdsLoaded() {
         if (likedTrackIdsLoadAttempted || !QishuiSessionStore.isLoggedIn()) return;
         likedTrackIdsLoadAttempted = true;
         MultiThreadingUtil.runAsync(() -> {
             try {
-                for (PlayList playlist : getUserPlaylistsSnapshot()) {
-                    String name = playlist.getName();
-                    String pid = playlist.getPlatformPlaylistId();
-                    if (name == null || pid == null || !name.contains("我喜欢")
-                            || !pid.startsWith(ACCOUNT_PLAYLIST_PREFIX)) {
-                        continue;
-                    }
+                PlayList liked = findLikedAccountPlaylist();
+                if (liked != null) {
                     List<Music> tracks = accountPlaylistTracks(
-                            pid.substring(ACCOUNT_PLAYLIST_PREFIX.length()), 500);
+                            stripAccountPrefix(liked.getPlatformPlaylistId()), 500);
                     Set<String> ids = new HashSet<>();
                     for (Music music : tracks) ids.add(music.getSourceId());
                     likedTrackIds = ids;

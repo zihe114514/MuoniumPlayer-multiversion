@@ -109,6 +109,35 @@ class NcmExpressivePaletteTest {
                 NcmExpressivePalette.contrast(0xFF775522, 0xFFF5F5F5), 1e-9);
     }
 
+    /**
+     * 浮层底色（{@code SPlayerStyle.bright()} 取的 {@code container}）必须是主题自己的那一档：
+     * 比页面亮，但色相不能被洗掉。之前它朝白混 55%，在低饱和的深色主题上算出一块中性灰
+     * （#9B979B），压在紫红主题上像从别的应用贴过来的。
+     */
+    @Test
+    void containerLiftsThePageWithoutWashingOutItsHue() {
+        List<Executable> checks = new ArrayList<>();
+        for (NCMTheme.ThemePreset preset : NCMTheme.ThemePreset.values()) {
+            NcmExpressivePalette palette = fromPreset(preset);
+            int page = palette.background(), container = palette.container();
+            checks.add(() -> assertTrue(chroma(container) >= chroma(page) * .5 - 1,
+                    preset.name() + " 的浮层色相被洗掉了：页面 #" + Integer.toHexString(page & 0xFFFFFF)
+                            + " 色度 " + chroma(page) + "，浮层 #" + Integer.toHexString(container & 0xFFFFFF)
+                            + " 色度 " + chroma(container)));
+            boolean darkPage = luminance(page) < .35;
+            checks.add(() -> assertTrue(darkPage ? luminance(container) > luminance(page)
+                            : luminance(container) >= luminance(page) - .02,
+                    preset.name() + " 的浮层没有比页面亮"));
+        }
+        assertAll("Popup surface follows the theme hue", checks);
+    }
+
+    /** 通道极差：越大越有彩色，0 就是中性灰。 */
+    private static int chroma(int color) {
+        int r = (color >>> 16) & 255, g = (color >>> 8) & 255, b = color & 255;
+        return Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+    }
+
     private static NcmExpressivePalette fromPreset(NCMTheme.ThemePreset preset) {
         return NcmExpressivePalette.fromColors(
                 preset.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),

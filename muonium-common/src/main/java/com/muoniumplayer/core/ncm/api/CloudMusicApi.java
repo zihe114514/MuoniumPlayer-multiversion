@@ -242,17 +242,18 @@ public class CloudMusicApi {
 
     @SneakyThrows
     public RequestUtil.RequestAnswer cloudSearch(String keyWord, @NonNull SearchType type) {
+        return cloudSearch(keyWord, type, 0, 100);
+    }
 
+    @SneakyThrows
+    public RequestUtil.RequestAnswer cloudSearch(String keyWord, @NonNull SearchType type, int offset, int limit) {
         Map<String, Object> data = new HashMap<>();
-
-        data.put("s", keyWord);
+        data.put("s", keyWord == null ? "" : keyWord.trim());
         data.put("type", type.getId());
-        data.put("limit", 100);
-        data.put("offset", 0);
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
         data.put("total", true);
-
         return RequestUtil.createRequest("/api/cloudsearch/pc", data, OptionsUtil.createOptions());
-
     }
 
     /**
@@ -275,6 +276,49 @@ public class CloudMusicApi {
         data.put("limit", Math.max(1, Math.min(200, limit)));
         data.put("offset", Math.max(0, offset));
         return RequestUtil.createRequest("/api/v1/cloud/get", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** SPlayer artist search contract: cloudsearch type 100 with bounded paging. */
+    public RequestUtil.RequestAnswer searchArtists(String keyword, int offset, int limit) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("s", keyword == null ? "" : keyword.trim());
+        data.put("type", SearchType.Singer.getId());
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/cloudsearch/pc", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** Artist detail plus the provider's hot-song preview. */
+    public RequestUtil.RequestAnswer artistInfo(String artistId) {
+        String id = artistId == null ? "" : artistId.trim();
+        if (!id.matches("[0-9]+")) throw new IllegalArgumentException("网易云歌手 ID 无效");
+        return RequestUtil.createRequest("/api/v1/artist/" + id, new HashMap<>(), OptionsUtil.createOptions("weapi"));
+    }
+
+    /** Artist albums with a bounded page size. */
+    public RequestUtil.RequestAnswer artistAlbums(String artistId, int offset, int limit) {
+        String id = artistId == null ? "" : artistId.trim();
+        if (!id.matches("[0-9]+")) throw new IllegalArgumentException("网易云歌手 ID 无效");
+        Map<String, Object> data = new HashMap<>();
+        data.put("limit", Math.max(1, Math.min(200, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/artist/albums/" + id, data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** Paged artist songs. */
+    public RequestUtil.RequestAnswer artistSongs(String artistId, String order, int offset, int limit) {
+        String id = artistId == null ? "" : artistId.trim();
+        if (!id.matches("[0-9]+")) throw new IllegalArgumentException("网易云歌手 ID 无效");
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", id);
+        data.put("private_cloud", "true");
+        data.put("work_type", 1);
+        data.put("order", "time".equals(order) ? "time" : "hot");
+        data.put("offset", Math.max(0, offset));
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        return RequestUtil.createRequest("/api/v1/artist/songs", data, OptionsUtil.createOptions("weapi"));
     }
 
     public enum SearchType {
@@ -998,6 +1042,228 @@ public class CloudMusicApi {
         return RequestUtil.createRequest("/api/playlist/" + (sub ? "subscribe" : "unsubscribe"), data, OptionsUtil.createOptions("weapi"));
     }
 
+    /**
+     * 心动模式（智能播放）：以种子歌曲 {@code id} 加「我喜欢的音乐」歌单 {@code pid}，
+     * 返回一批按听歌口味排序的推荐曲目。对应 SPlayer 的 {@code playmode/intelligence}。
+     * 参数与 {@code api-enhanced/module/playmode_intelligence_list.js} 一致：{@code startMusicId} 缺省即种子 id，
+     * {@code count} 是每批返回的曲目数。
+     */
+    public RequestUtil.RequestAnswer playmodeIntelligence(long songId, long playlistId) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("songId", songId);
+        data.put("type", "fromPlayOne");
+        data.put("playlistId", playlistId);
+        data.put("startMusicId", songId);
+        data.put("count", 20);
+        return RequestUtil.createRequest("/api/playmode/intelligence/list", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** 歌单创建、改名、改简介、删除这类写操作的业务结果：HTTP 与响应 {@code code} 都要成功才算成功。 */
+    public static final class PlaylistWriteResult {
+        private final boolean success;
+        private final String message;
+
+        public PlaylistWriteResult(boolean success, String message) {
+            this.success = success;
+            this.message = message;
+        }
+
+        public boolean isSuccess() {
+            return this.success;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+    }
+
+    /**
+     * 智能播放的结果：只认 {@code code == 200} 且带非空 {@code data} 的响应；网络、风控或无推荐都算失败。
+     */
+    public static final class HeartModeResult {
+        private final boolean success;
+        private final List<Long> trackIds;
+        private final String message;
+
+        public HeartModeResult(boolean success, List<Long> trackIds, String message) {
+            this.success = success;
+            this.trackIds = trackIds;
+            this.message = message;
+        }
+
+        public boolean isSuccess() {
+            return success;
+        }
+
+        public List<Long> getTrackIds() {
+            return trackIds;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+    }
+
+
+    /** 单次写操作的 HTTP 与业务状态校验。 */
+    private PlaylistWriteResult awaitWriteResult(RequestUtil.RequestAnswer answer) {
+        if (answer == null) return new PlaylistWriteResult(false, "网络请求失败");
+        int status = answer.getStatus();
+        int code = -1;
+        String message = "";
+        try {
+            JsonObject body = answer.toJsonObject();
+            code = getInt(body, "code", -1);
+            message = getMessage(body);
+        } catch (Exception ignored) {
+            // 非 JSON 响应保留 HTTP 状态；下面据此给出可读提示。
+        }
+        boolean ok = status >= 200 && status < 300 && code == 200;
+        return new PlaylistWriteResult(ok,
+                ok ? "" : resolvePlaylistOperationFailureMessage(status, code, message));
+    }
+
+    /**
+     * 给服务层用的简化版：空串表示上游已确认成功，否则是给用户看的原因。
+     * HTTP 与响应 {@code code} 两个条件缺一不可，所以不能只看请求有没有抛异常。
+     */
+    public String awaitNeteaseWrite(RequestUtil.RequestAnswer answer) {
+        return awaitWriteResult(answer).getMessage();
+    }
+
+    /**
+     * 解析智能播放响应：{@code data[].songInfo.id}。HTTP 2xx 且 {@code code == 200} 且至少解析出一首
+     * 才算成功；无推荐、风控与非 JSON 响应都返回失败并带原因。
+     */
+    public HeartModeResult parseHeartModeResponse(RequestUtil.RequestAnswer answer) {
+        if (answer == null) return new HeartModeResult(false, Collections.emptyList(), "网络请求失败");
+        int status = answer.getStatus();
+        JsonObject body;
+        try {
+            body = answer.toJsonObject();
+        } catch (Exception e) {
+            body = null;
+        }
+        if (body == null) {
+            return new HeartModeResult(false, Collections.emptyList(),
+                    resolvePlaylistOperationFailureMessage(status, -1, ""));
+        }
+        int code = getInt(body, "code", -1);
+        JsonArray data = body.has("data") && body.get("data").isJsonArray() ? body.getAsJsonArray("data") : null;
+        if (data == null) {
+            return new HeartModeResult(false, Collections.emptyList(),
+                    resolvePlaylistOperationFailureMessage(status, code, getMessage(body)));
+        }
+        List<Long> ids = new ArrayList<>();
+        for (JsonElement entry : data) {
+            if (!entry.isJsonObject()) continue;
+            JsonObject item = entry.getAsJsonObject();
+            JsonElement song = item.get("songInfo");
+            if (song == null || !song.isJsonObject()) continue;
+            long id = getLong(song.getAsJsonObject(), "id");
+            if (id > 0L && !ids.contains(id)) ids.add(id);
+        }
+        if (ids.isEmpty()) {
+            return new HeartModeResult(false, Collections.emptyList(),
+                    code == 200 ? "网易云没有返回推荐曲目"
+                            : resolvePlaylistOperationFailureMessage(status, code, getMessage(body)));
+        }
+        return new HeartModeResult(true, ids, "");
+    }
+
+    private long getLong(JsonObject object, String key) {
+        if (object == null || !object.has(key) || object.get(key).isJsonNull()) return 0L;
+        try {
+            return object.get(key).getAsLong();
+        } catch (Exception ignored) {
+            return 0L;
+        }
+    }
+
+    private static String joinIds(List<Long> ids) {
+        StringBuilder joined = new StringBuilder();
+        for (Long id : ids) {
+            if (joined.length() > 0) joined.append(',');
+            joined.append(id);
+        }
+        return joined.toString();
+    }
+
+    /** 读一次歌单详情，返回其 {@code playlist.trackIds} 的 id 集合；读不到返回 {@code null}。 */
+    private Set<Long> readPlaylistTrackIds(long playlistId) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", playlistId);
+        data.put("n", 100000);
+        data.put("s", 8);
+        RequestUtil.RequestAnswer answer = RequestUtil.createRequest(
+                "/api/v6/playlist/detail", data, OptionsUtil.createOptions());
+        if (answer.getStatus() < 200 || answer.getStatus() >= 300) return null;
+        try {
+            JsonObject playlist = answer.toJsonObject().getAsJsonObject("playlist");
+            if (playlist == null || !playlist.has("trackIds") || !playlist.get("trackIds").isJsonArray()) {
+                return null;
+            }
+            Set<Long> ids = new HashSet<>();
+            for (JsonElement entry : playlist.getAsJsonArray("trackIds")) {
+                if (entry.isJsonObject()) {
+                    long id = getLong(entry.getAsJsonObject(), "id");
+                    if (id > 0L) ids.add(id);
+                }
+            }
+            return ids;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 批量加/删曲目。沿用单曲加入的校验口径：写入后再读一次歌单 trackIds，只有全部目标曲目
+     * 确实出现/消失才报成功。
+     */
+    public PlaylistWriteResult manipulateTracks(long playlistId, List<Long> trackIds, boolean add) {
+        if (playlistId <= 0L || trackIds == null || trackIds.isEmpty()) {
+            return new PlaylistWriteResult(false, "目标歌单或曲目 ID 无效");
+        }
+        RequestUtil.RequestAnswer answer = playlistTracks(add ? "add" : "del", playlistId, joinIds(trackIds));
+        PlaylistWriteResult accepted = awaitWriteResult(answer);
+        if (!accepted.isSuccess()) return accepted;
+        Set<Long> after = readPlaylistTrackIds(playlistId);
+        if (after == null) {
+            return new PlaylistWriteResult(false, "请求已发送，但无法读取目标歌单内容");
+        }
+        List<Long> mismatched = new ArrayList<>();
+        for (Long id : trackIds) {
+            if (after.contains(id) != add) mismatched.add(id);
+        }
+        if (mismatched.isEmpty()) return new PlaylistWriteResult(true, "");
+        return new PlaylistWriteResult(false, add
+                ? "网易云未确认 " + mismatched.size() + " 首歌曲已加入，请重试"
+                : "网易云未确认 " + mismatched.size() + " 首歌曲已移除，请重试");
+    }
+
+    /** 歌单改名，对应 {@code playlist_name_update}。 */
+    public RequestUtil.RequestAnswer playlistNameUpdate(long id, String name) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", id);
+        data.put("name", name);
+        return RequestUtil.createRequest("/api/playlist/update/name", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /** 歌单改简介，对应 {@code playlist_desc_update}。 */
+    public RequestUtil.RequestAnswer playlistDescUpdate(long id, String desc) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", id);
+        data.put("desc", desc);
+        return RequestUtil.createRequest("/api/playlist/desc/update", data, OptionsUtil.createOptions());
+    }
+
+    /** 歌单删除，对应 {@code playlist_delete}。 */
+    public RequestUtil.RequestAnswer playlistDelete(long id) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("ids", "[" + id + "]");
+        return RequestUtil.createRequest("/api/playlist/remove", data, OptionsUtil.createOptions("weapi"));
+    }
+
     private final String ID_XOR_KEY_1 = "3go8&$8*3*3h0k(2)2";
 
     private String ncmDllEncodeId(String someId) {
@@ -1193,6 +1459,35 @@ public class CloudMusicApi {
         data.put("offset", Math.max(0, offset));
         data.put("total", true);
         return RequestUtil.createRequest("/api/djradio/get/subed", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /**
+     * 我收藏的专辑列表（{@code /api/album/sublist}），需要登录。参数与 {@link #djSublist} 同形。
+     *
+     * <p>端点与参数取自 {@code api-enhanced/module/album_sublist.js}（{@code limit} / {@code offset} /
+     * {@code total}，weapi）。<b>未做线上实测</b>：响应按 {@code data}（专辑数组）加可选的 {@code hasMore}
+     * 解析，字段对不上时调用方拿到空列表而不是崩。</p>
+     */
+    public RequestUtil.RequestAnswer albumSublist(int limit, int offset) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/album/sublist", data, OptionsUtil.createOptions("weapi"));
+    }
+
+    /**
+     * 我收藏的歌手列表（{@code /api/artist/sublist}），需要登录。参数与 {@link #djSublist} 同形。
+     *
+     * <p>端点与参数取自 {@code api-enhanced/module/artist_sublist.js}。<b>未做线上实测</b>，解析约定同
+     * {@link #albumSublist}。</p>
+     */
+    public RequestUtil.RequestAnswer artistSublist(int limit, int offset) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("limit", Math.max(1, Math.min(100, limit)));
+        data.put("offset", Math.max(0, offset));
+        data.put("total", true);
+        return RequestUtil.createRequest("/api/artist/sublist", data, OptionsUtil.createOptions("weapi"));
     }
 
     /** 最近播放-播客（{@code /api/play-record/djradio/list}），需要登录。 */

@@ -158,8 +158,10 @@ class PersonalFmLayoutStaticTest {
         // 整张卡连文字都不能永远空着。
         assertTrue(body.contains("< 1200.0"),
                 "等新封面的那道闸没有时限：封面下载失败时这一页就永久是空的");
-        assertTrue(body.contains("if (fresh.contains(keys.get(index))) row.setEntranceAnimation(this.revealQueue)"),
-                "进场又回到按整列指纹挂：刚点了一枚标签，底下十几行会一起重演一次逐条落进来");
+        assertTrue(body.contains("if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()")
+                        && body.contains("fresh.contains(keys.get(index)))")
+                        && body.contains("row.setEntranceAnimation(this.revealQueue);"),
+                "非 SPlayer 样式下进场应按 fresh key 逐行挂入队列，并在 SPlayer 样式下禁用缩放错峰");
         assertTrue(body.contains("historySeen.retainAll(keys)"),
                 "没有把演过的收回到当前这一列：上限之外再也认不出谁是新的");
         assertTrue(body.contains("if (!fresh.isEmpty()) this.revealQueue.restart()"),
@@ -170,7 +172,7 @@ class PersonalFmLayoutStaticTest {
     @DisplayName("页眉与别的页同一条线，重新进入这一页要重演进场")
     void headerSharesTheLineAndReentryReplays() throws IOException {
         String body = read(PANEL);
-        // 主页、排行榜、热搜的标题都写在 y=12；这一页原来写在 31，侧栏点下来页眉会上下跳 20 像素。
+        // 主页、排行榜的标题都写在 y=12；这一页原来写在 31，侧栏点下来页眉会上下跳 20 像素。
         assertTrue(body.contains("HEADER_TOP = 12.0"),
                 "页眉又回到自己那一档高度：切页时标题会上下跳");
         assertTrue(body.contains("setPosition(MARGIN, HEADER_TOP)"),

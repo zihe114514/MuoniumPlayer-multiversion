@@ -1,0 +1,229 @@
+package com.muoniumplayer.core.screens.ncm.panels;
+
+import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.api.features.ExtensionScreen;
+import com.muoniumplayer.api.interfaces.EventHandler;
+import com.muoniumplayer.api.interfaces.modules.values.ValueManager;
+import com.muoniumplayer.api.interfaces.render.FontUtil;
+import com.muoniumplayer.api.interfaces.render.GLStateManager;
+import com.muoniumplayer.api.interfaces.render.RenderUtil;
+import com.muoniumplayer.api.interfaces.render.ShaderUtil;
+import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ProjectPaths;
+import com.muoniumplayer.testsupport.RequiresSkijaNative;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Data;
+import io.github.humbleui.skija.EncoderPNG;
+import io.github.humbleui.skija.Surface;
+import net.minecraft.client.Minecraft;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import sun.misc.Unsafe;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * SPlayer 播放栏两个浮层的离屏渲染探针：音量悬停浮层与播放列表弹层。
+ *
+ * <p>只出图供人眼核对，不做像素断言——这两处的问题都是「位置/尺寸不对」一类的几何错误，
+ * 看图比读数快。宿主尺寸沿用设置弹层探针的那一档（1920×1080、GUI scale 2）。</p>
+ */
+@RequiresSkijaNative
+@EnabledOnOs(OS.WINDOWS)
+class ControlsBarRenderProbeTest {
+
+    private static final int WIDTH = 928;
+    private static final int HEIGHT = 473;
+    private static Field minecraftSingleton;
+    private static Object previousMinecraft;
+    private static NCMPlayerConfig.UiStyle previousStyle;
+
+    @BeforeAll
+    static void seedHost() throws Exception {
+        Unsafe unsafe = unsafe();
+        for (Field field : Minecraft.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == Minecraft.class) {
+                minecraftSingleton = field;
+                break;
+            }
+        }
+        assertNotNull(minecraftSingleton, "Minecraft singleton field was not found");
+        previousMinecraft = unsafe.getObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton));
+        Minecraft fake = (Minecraft) unsafe.allocateInstance(Minecraft.class);
+        Field font = Minecraft.class.getDeclaredField("font");
+        unsafe.putObject(fake, unsafe.objectFieldOffset(font), unsafe.allocateInstance(font.getType()));
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), fake);
+
+        previousStyle = NCMPlayerConfig.getUiStyle();
+        NCMPlayerConfig.setUiStyle(NCMPlayerConfig.UiStyle.SPLAYER);
+
+        OpenAPI.setInstance(new OpenAPI() {
+            public void registerEvent(EventHandler handler) {}
+            public void unregisterEvent(EventHandler handler) {}
+            public void registerFeature(Object feature) {}
+            public void displayScreen(ExtensionScreen screen) {}
+            public void printMessage(String message) {}
+            public ValueManager getValueManager() { return null; }
+            public GLStateManager getGLStateManager() { return new ProbeGl(); }
+            public ShaderUtil getShaderUtil() { return null; }
+            public FontUtil getFontUtil() { return null; }
+            public RenderUtil getRenderUtil() { return null; }
+        });
+    }
+
+    @AfterAll
+    static void restoreHost() throws Exception {
+        NCMPlayerConfig.setUiStyle(previousStyle);
+        if (minecraftSingleton == null) return;
+        Unsafe unsafe = unsafe();
+        unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
+                unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    @Test
+    void rendersBarVolumePopoverAndQueuePopover() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        FontManager.loadFonts();
+
+        Path output = ProjectPaths.versionRoot().resolve("build/controls-bar-probe");
+        Files.createDirectories(output);
+
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            ControlsBar bar = new ControlsBar();
+            bar.onInit();
+            // 播放栏贴在宿主底部，高 80 CSS 像素。
+            double barHeight = com.muoniumplayer.core.screens.ncm.SPlayerStyle.px(80);
+            bar.setBounds(0, HEIGHT - barHeight, WIDTH, barHeight);
+
+            double[] mouseX = {-1e6}, mouseY = {-1e6};
+            render(canvas, bar, 40, mouseX, mouseY);
+            write(surface, output.resolve("bar.png"));
+
+            // 音量键悬停：指针放到那颗键的中心，多走几帧等浮层展开。
+            AbstractWidget<?> anchor = (AbstractWidget<?>) field(field(bar, "volumePopover"), "anchor");
+            double anchorX = anchor.getX() + anchor.getWidth() * .5;
+            double anchorY = anchor.getY() + anchor.getHeight() * .5;
+            mouseX[0] = anchorX;
+            mouseY[0] = anchorY;
+            render(canvas, bar, 40, mouseX, mouseY);
+            AbstractWidget<?> popover = (AbstractWidget<?>) field(bar, "volumePopover");
+            System.out.printf("[controls-bar probe] volume popover x=%.1f y=%.1f w=%.1f h=%.1f anchor=(%.1f, %.1f)%n",
+                    popover.getX(), popover.getY(), popover.getWidth(), popover.getHeight(), anchorX, anchorY);
+            write(surface, output.resolve("volume-open.png"));
+        }
+
+        // 播放列表弹层：与宿主同框，右缘贴「待播」键。
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            QueuePopover queue = new QueuePopover();
+            queue.onInit();
+            queue.setBounds(0, 0, WIDTH, HEIGHT);
+            queue.setAnchorRight(WIDTH - com.muoniumplayer.core.screens.ncm.SPlayerStyle.px(12)
+                    - com.muoniumplayer.core.screens.ncm.SPlayerStyle.px(40));
+            queue.setOpen(true);
+            double[] mouseX = {-1e6}, mouseY = {-1e6};
+            render(canvas, queue, 40, mouseX, mouseY);
+            AbstractWidget<?> surfaceWidget = (AbstractWidget<?>) field(queue, "surface");
+            System.out.printf("[controls-bar probe] queue popover x=%.1f y=%.1f w=%.1f h=%.1f%n",
+                    surfaceWidget.getX(), surfaceWidget.getY(), surfaceWidget.getWidth(), surfaceWidget.getHeight());
+            write(surface, output.resolve("queue-open.png"));
+        }
+    }
+
+    private static void render(Canvas canvas, AbstractWidget<?> widget, int frames,
+                               double[] mouseX, double[] mouseY) {
+        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+            for (int frame = 0; frame < frames; frame++) {
+                canvas.clear(0xFF101014);
+                widget.renderWidget(mouseX[0], mouseY[0], 0);
+            }
+        }), "renderTo rejected the canvas");
+    }
+
+    private static void write(Surface surface, Path path) throws Exception {
+        try (Data data = EncoderPNG.encode(surface.makeImageSnapshot());
+             java.io.OutputStream out = Files.newOutputStream(path)) {
+            out.write(data.getBytes());
+        }
+        System.out.println("[controls-bar probe] wrote " + path);
+    }
+
+    private static Object field(Object target, String name) throws Exception {
+        Class<?> type = target.getClass();
+        while (type != null) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name + " on " + target.getClass());
+    }
+
+    private static Unsafe unsafe() throws Exception {
+        Field field = Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return (Unsafe) field.get(null);
+    }
+
+    private static final class ProbeGl implements GLStateManager {
+        public void pushMatrix() { SkijaGfx.pushMatrix(); }
+        public void popMatrix() { SkijaGfx.popMatrix(); }
+        public void pushAttrib() { SkijaGfx.pushAttrib(); }
+        public void popAttrib() { SkijaGfx.popAttrib(); }
+        public void resetColor() { SkijaGfx.resetColor(); }
+        public void translate(double x, double y, double z) { SkijaGfx.translate(x, y); }
+        public void scale(double x, double y, double z) { SkijaGfx.scale(x, y); }
+        public void rotate(float angle, float x, float y, float z) { SkijaGfx.rotateZ(angle); }
+        public void color(float r, float g, float b, float a) { SkijaGfx.setColor(r, g, b, a); }
+        public void alphaFunc(int func, float ref) {}
+        public void blendFunc(int srcFactor, int dstFactor) {}
+        public void tryBlendFuncSeparate(int s, int d, int sa, int da) {}
+        public void shadeModel(int mode) {}
+        public void matrixMode(int mode) {}
+        public void loadIdentity() {}
+        public void ortho(double l, double r, double b, double t, double n, double f) {}
+        public void clear(int mask) {}
+        public void clearColor(float r, float g, float b, float a) {}
+        public void clearDepth(double depth) {}
+        public void viewport(int x, int y, int w, int h) {}
+        public void colorMask(boolean r, boolean g, boolean b, boolean a) {}
+        public void depthMask(boolean flag) {}
+        public void bindTexture(int texture) {}
+        public void deleteTexture(int texture) {}
+        public int generateTexture() { return 0; }
+        public void setActiveTexture(int unit) {}
+        public void callList(int list) {}
+        public void enableBlend() {}
+        public void disableBlend() {}
+        public void enableAlpha() {}
+        public void disableAlpha() {}
+        public void enableTexture2D() {}
+        public void disableTexture2D() {}
+        public void enableDepth() {}
+        public void disableDepth() {}
+        public void enableCull() {}
+        public void disableCull() {}
+        public void enableLighting() {}
+        public void disableLighting() {}
+        public void enableColorMaterial() {}
+    }
+}

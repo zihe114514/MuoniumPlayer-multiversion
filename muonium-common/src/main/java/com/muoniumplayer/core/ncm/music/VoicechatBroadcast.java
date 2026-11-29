@@ -70,6 +70,9 @@ public final class VoicechatBroadcast {
     static boolean testIoHooked;
     /** 开关（默认关）。只在锁内写；音频线程与麦克风线程无锁读。 */
     private static volatile boolean enabled;
+    /** 96 kHz source graph: one pending mono frame feeds the exact 2:1 SVC decimator. */
+    private static boolean pendingDownsample;
+    private static double pendingDownsampleSample;
 
     /** 幂等挂接标记；挂接动作发生在音频装载点，见 {@link #ensureInstalled()}。 */
     private static volatile boolean tapInstalled;
@@ -108,29 +111,51 @@ public final class VoicechatBroadcast {
     static void capture(double[] interleaved, int channels, int sampleRate) {
         try {
             if (channels <= 0 || interleaved == null || interleaved.length == 0) return;
-            if (sampleRate != SAMPLE_RATE || !shouldCapture()) return;
+            if ((sampleRate != SAMPLE_RATE && sampleRate != 96_000) || !shouldCapture()) return;
 
             // 失焦压低是本观察者之后的最后一级，这里把它除回去：听友不该跟着你切窗口听歌变小声。
             // gain() 与压低级同线程同缓冲内先后执行，时序差是纳秒级；压到 0 视作 1（广播满音量）。
             float restore = FocusVolumeDucker.gain();
             float scale = BROADCAST_GAIN / (restore <= 1.0E-4f ? 1.0f : restore);
 
+            int frames = interleaved.length / channels;
+            int emittedFrames = sampleRate == SAMPLE_RATE ? frames : frames / 2;
             long write = WRITE_SEQ.get();
             long read = READ_SEQ.get();
-            if (write - read + interleaved.length > CAPACITY) {
+            if (write - read + emittedFrames > CAPACITY) {
                 // 满了：读侧没有消费者（SVC 不在/没连上/没在回调）。整缓冲丢弃，等读侧自己追。
                 return;
             }
-            int n = interleaved.length;
-            for (int i = 0; i < n; i++) {
-                double v = interleaved[i] * scale;
-                short s = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, (int) Math.round(v * 32767.0)));
-                RING[(int) ((write + i) & MASK)] = s;
+            int emitted = 0;
+            for (int frame = 0; frame < frames; frame++) {
+                int base = frame * channels;
+                double mono = interleaved[base];
+                for (int channel = 1; channel < channels; channel++) mono += interleaved[base + channel];
+                mono /= channels;
+                if (sampleRate == SAMPLE_RATE) {
+                    RING[(int) ((write + emitted) & MASK)] = pcm16(mono * scale);
+                    emitted++;
+                } else if (!pendingDownsample) {
+                    pendingDownsampleSample = mono;
+                    pendingDownsample = true;
+                } else {
+                    // Exact 2:1 decimation. The short averaging kernel removes the
+                    // upper SVC band before the 48 kHz microphone stream consumes it.
+                    double downsampled = (pendingDownsampleSample + mono) * .5;
+                    RING[(int) ((write + emitted) & MASK)] = pcm16(downsampled * scale);
+                    emitted++;
+                    pendingDownsample = false;
+                }
             }
-            WRITE_SEQ.set(write + n);
+            WRITE_SEQ.set(write + emitted);
         } catch (Throwable ignored) {
             // 采集炸了不许连累播放主循环。
         }
+    }
+
+    private static short pcm16(double value) {
+        return (short) Math.max(Short.MIN_VALUE,
+                Math.min(Short.MAX_VALUE, (int) Math.round(value * 32767.0)));
     }
 
     // ════════════════════════ 读侧（SVC 麦克风线程） ════════════════════════
@@ -215,6 +240,8 @@ public final class VoicechatBroadcast {
             tapInstalled = false;
             WRITE_SEQ.set(0L);
             READ_SEQ.set(0L);
+            pendingDownsample = false;
+            pendingDownsampleSample = 0.0;
             java.util.Arrays.fill(RING, (short) 0);
         }
     }

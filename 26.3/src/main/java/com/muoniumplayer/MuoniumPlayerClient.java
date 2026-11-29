@@ -6,19 +6,12 @@ import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.MusicHotkeys;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
-import com.muoniumplayer.core.ncm.music.FfmpegNotice;
-import com.muoniumplayer.core.rendering.AutomixTransitionAnimation;
+import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
-import com.muoniumplayer.core.screens.GuiFfmpegNotice;
 import com.muoniumplayer.core.screens.GuiUpdateNotice;
-import com.muoniumplayer.core.screens.hud.GuiHudEditorPro;
-import com.muoniumplayer.core.screens.hud.MConfigHudScreen;
-import com.muoniumplayer.core.screens.hud.ModernUiHudBridge;
-import com.muoniumplayer.core.screens.hud.OneConfigHudBridge;
-import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.IslandSearchOverlay;
 import com.muoniumplayer.core.screens.ncm.MusicCardOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -64,7 +57,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "2.6.1";
+    public static final String MOD_VERSION = "2.7.0";
 
     /**
      * 本工程对应的 Minecraft 版本。刻意写死而不是问原版要：共享源码不许引用加载器 API，
@@ -72,6 +65,7 @@ public final class MuoniumPlayerClient {
      * minecraft_version 一致，改一处漏另一处会直接构建失败。
      */
     public static final String MC_VERSION = "26.3";
+    static final String PLAYER_HUD_PATH = "player_hud";
 
     /**
      * 加载器 id（{@code fabric} / {@code forge} / {@code neoforge}），由入口外壳在 {@link #init()}
@@ -108,8 +102,6 @@ public final class MuoniumPlayerClient {
     // 由 createKeyMappings() 构造、由各加载器注册；tick 里只读。
     /** 打开网易云音乐主界面，默认右 Shift。可在「选项 → 控制」中修改。 */
     public static KeyMapping keyOpenMusic;
-    /** 打开 HUD 位置/缩放编辑器，默认 H。可在「选项 → 控制」中修改。 */
-    public static KeyMapping keyEditHud;
     /** 世界声源放置/移除（单键智能切换），默认不占键位。可在「选项 → 控制」中修改。 */
     public static KeyMapping keySpeakerPlace;
     /** 切换到上一曲，默认 Page Up。可在「选项 → 控制」中修改。 */
@@ -149,7 +141,6 @@ public final class MuoniumPlayerClient {
      */
     public static List<KeyMapping> createKeyMappings() {
         keyOpenMusic = key("key.muonium.open_music", Keyboard.KEY_RSHIFT);
-        keyEditHud = key("key.muonium.edit_hud", Keyboard.KEY_H);
         // Page Up / Page Down 避开原版移动与物品栏按键，
         // 同时仍可在「选项 → 控制」中完全重绑定。
         keyPreviousTrack = key("key.muonium.previous_track", Keyboard.KEY_PRIOR);
@@ -166,7 +157,7 @@ public final class MuoniumPlayerClient {
         // 世界声源放置/移除（单键智能切换）：默认不占键位,同 keyAmbientNow 的理由 ——
         // 玩家自己决定要不要把音乐「放进世界」。
         keySpeakerPlace = key("key.muonium.speaker_place", Keyboard.KEY_NONE);
-        return List.of(keyOpenMusic, keyEditHud, keyPreviousTrack, keyNextTrack,
+        return List.of(keyOpenMusic, keyPreviousTrack, keyNextTrack,
                 keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch, keyAmbientNow,
                 keySpeakerPlace);
     }
@@ -199,11 +190,6 @@ public final class MuoniumPlayerClient {
         // 2. 初始化 MuoniumPlayer 音乐扩展（注册事件处理器、模块、Widget）
         MuoniumPlayerExtension.getInstance().init(this.api);
 
-        // 3. 动态封面与 B 站音频解析都要外部 ffmpeg。这里只是在守护线程上探一次并把结论缓存下来：
-        //    缺少时由 GuiFfmpegNotice 在主菜单弹一次全屏提示，同时也让 HUD 编辑器的「未检测到 ffmpeg」
-        //    标签在用户放第一首歌之前就有结论。探测会创建子进程，绝不能放在主线程上。
-        FfmpegNotice.beginProbe();
-
         // 4. 更新检查：守护线程上最多拉一次远端版本清单（结果缓存 30 分钟，失败静默），
         //    有新版本时由 GuiUpdateNotice 在主菜单弹一次提示。检查不可关闭，用户只能「先不更新」有限几次。
         UpdateChecker.beginCheck(MOD_VERSION, MC_VERSION, loaderId);
@@ -227,24 +213,21 @@ public final class MuoniumPlayerClient {
      * 客户端 Tick（对应 1.8.9 的 {@code TickEvent.ClientTickEvent} END 阶段）：
      *  - 驱动 OpenAPI EventHandler.onLoop()
      *  - 驱动所有模块（含模块自身的 eventHandler）的 onTick()
-     *  - 检测可配置按键绑定（打开音乐界面 / HUD 编辑器）
+     *  - 检测可配置按键绑定（打开音乐界面等播放器快捷键）
      */
     public void onClientTick(Minecraft mc) {
         if (this.api == null) {
             return;
         }
 
-        // MuoniumConfig 的「常用」页在 client init 时可能注册不上（它的嵌套 jar 那时还没进
-        // 类加载器）。这里每 tick 试一次，成功后就只是空判断。
-        com.muoniumplayer.core.screens.hud.MuoniumFavorites.ensureRegistered();
-
-        // ---- Gnetum 共存兼容：检测 + 自动关其「muonium」HUD 元素缓存 + 聊天栏告知 ----
+        // ---- Gnetum 共存兼容：检测 + 自动关 Muonium HUD 元素缓存 + 聊天栏告知 ----
         // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
         // 帧末合成的旁路渲染，它的缓存 FBO 里没有我们的像素，回调被跳帧 = HUD 整块消失
-        //（闪烁）。进世界后第一个 tick 查一次，改 gnetum.json 并反射 reload 即时生效。
+        //（闪烁）。Fabric 走完整元素 ID，原地更新 Gnetum 缓存开关以保留分帧计时。
         // 内部自带「本次启动只查一次」「已关就不说话」闸门，未装 Gnetum 时零成本。
         com.muoniumplayer.core.thirdparty.GnetumCompat.clientTick(
-                mc.player != null && mc.level != null, this.api);
+                mc.player != null && mc.level != null, this.api,
+                "fabric".equals(loaderId) ? MOD_ID + ":" + PLAYER_HUD_PATH : null);
 
         // ---- 驱动所有注册的 EventHandler（如 MuoniumPlayerEventHandler 的调度队列）----
         for (EventHandler handler : this.api.getEventHandlers()) {
@@ -282,15 +265,7 @@ public final class MuoniumPlayerClient {
             mc.player.setXRot(spinPitch);
         }
 
-        // ---- 缺少 ffmpeg 的一次性全屏提示 ----
-        // 每 tick 问一次而不是在界面切换事件里换掉主菜单：探测在后台线程上跑，主菜单出现的那一刻
-        // 结论往往还没出来，换 GUI 只有一次机会，轮询则下一 tick 再问一次就行。内部自带
-        // 「本次启动只弹一次」与「永不展示」两道闸，条件不满足时只是一次布尔判断。
-        GuiFfmpegNotice.tickAutoShow(mc);
-
         // ---- 有新版本的一次性主菜单提示 ----
-        // 与上面 ffmpeg 那条同构，闸门也一样在内部：本次启动只弹一次 / 先不更新有次数上限。
-        // ffmpeg 提示已经占住界面时，这里读到的当前界面不是主菜单，本 tick 直接跳过 —— 两个提示天然排队。
         GuiUpdateNotice.tickAutoShow(mc);
 
         // ---- 有未读公告时的一次性主菜单提示 ----
@@ -308,12 +283,6 @@ public final class MuoniumPlayerClient {
         // 而首启的覆盖层与引导必须真的开出来才看得到效果。这条只补「按那一下」，
         // 走的还是同一个 OnboardingManager.openPlayerEntry()，不绕任何状态闸；文件用完即删。
         devOpenPlayerEntry(mc);
-
-        // ---- 【只给开发验证】一个文件等价于按一次 H（打开 HUD 设置界面）----
-        // 同 dev_open_player 的理由：自动化环境驱动不了 KeyMapping，而「按键 → 桥 →
-        // MuoniumConfig 界面 → Skia 绘制」这条链路只有真的开出来才算验过。
-        devOpenHudEntry(mc);
-
         // ---- 系统播放器镜像（SMTC）----
         // 主线程每 tick 问一次：换歌检测、解析结果落地、命令回执播报都在里面。真正的耗时
         // 部分（起进程、联网搜曲库）都在这个调用返回之后由后台线程做，这里只是一次内存读
@@ -357,11 +326,6 @@ public final class MuoniumPlayerClient {
         com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController.onClientTick(
                 com.muoniumplayer.compat.mc.AmbientProbe.captureOrNull(mc));
 
-        // ---- ModernUI 控制中心的页签注册 ----
-        // 每 tick 问一次、闸门在桥里（没装 / 本树没面板 / 已挂过 都是一次布尔比较）：
-        // ModernUI 的初始化时机不由我们掌握，注册晚了就赶不上第一次打开控制中心。
-        ModernUiHudBridge.registerActionCenterTab();
-
         // ---- 可配置按键检测（仅在未打开 GUI 时响应，避免与界面内输入冲突）----
         // 1.8.9 的 KeyMapping.isPressed() 是上升沿触发；现在同语义的方法叫 consumeClick()
         // （isDown() 表示「当前按住」，用它会导致按住时每 tick 重复触发）。
@@ -371,9 +335,6 @@ public final class MuoniumPlayerClient {
         if (mc.player != null && mc.gui.screen() == null) {
             if (keyOpenMusic.consumeClick()) {
                 MuoniumPlayerExtension.getInstance().musicPlayerModule.setEnabled(true);
-            }
-            if (keyEditHud.consumeClick()) {
-                openHudEditor(mc);
             }
 
             // 复用与上一曲/下一曲按钮完全相同的播放器控制路径。
@@ -429,7 +390,6 @@ public final class MuoniumPlayerClient {
             // 打开 GUI 时把这一 tick 积累的边沿消费掉，避免关掉界面的瞬间一次性全部触发。
             // 1.8.9 靠 Forge 的按键处理天然不会积累；现在 consumeClick 的计数会留到下次读取。
             keyOpenMusic.consumeClick();
-            keyEditHud.consumeClick();
             keyPreviousTrack.consumeClick();
             keyNextTrack.consumeClick();
             keyVolumeUp.consumeClick();
@@ -510,9 +470,6 @@ public final class MuoniumPlayerClient {
         }
         try {
             RenderLayerNotice.draw(graphics, onScreen);
-            // MuoniumConfig 自动下载提示：同一挂点、同一代际 API；钉在左上角，
-            // 与左下角的渲染层停用提示同时出现也不叠。
-            com.muoniumplayer.core.screens.MuoniumConfigNotice.draw(graphics, onScreen);
         } catch (Throwable t) {
             noticeRenderDisabled = true;
             System.err.println("[MuoniumPlayer] 停用提示渲染已关闭：" + t);
@@ -559,10 +516,11 @@ public final class MuoniumPlayerClient {
      * 所以编辑器打开时要在这里显式停掉真实 HUD，否则它和编辑器的实时预览同屏各画一份。</p>
      */
     public void onHudRender() {
-        if (hudRenderDisabled || this.api == null) {
+        if (this.api == null) {
             return;
         }
         try {
+            if (hudRenderDisabled) return;
             inSkijaFrame(this::onHudRenderUnguarded);
         } catch (Throwable t) {
             hudRenderDisabled = true;
@@ -580,35 +538,23 @@ public final class MuoniumPlayerClient {
      * 压一层能把影响限制在本帧（宿主层每帧还会再兜一次底）。
      */
     /**
-     * 当前 Screen 是不是 HUD 编辑器。
+     * 当前 Screen 是不是 HUD 工作室。
      *
-     * <p>只认白名单类名，别的一律返回 false（HUD 不画）。这里刻意不用
-     * 「继承自 GuiScreen 且类名含 Hud」这种宽口径：一旦把背包、聊天或别的 mod 的界面
-     * 误判成编辑器，HUD 就会叠上去挡住操作，那个 bug 比「编辑器里没有预览」严重得多。</p>
-     *
-     * <p>外部编辑器（MuoniumConfig 的 HUD 设计器）在编译期不可见，只能按类名认；
-     * 它改名或换实现时这里会静默失效，表现回到「编辑器里看不到预览」，不会更糟。</p>
+     * <p>工作室需要看到真实 HUD，否则进去反而一片空白。</p>
      */
     private static boolean isHudEditorScreen(Screen screen) {
-        if (screen instanceof GuiHudEditorPro || screen instanceof MConfigHudScreen) {
-            return true;
-        }
-        String name = screen.getClass().getName();
-        return name.equals("org.polyfrost.oneconfig.internal.ui.compose.impls.HudEditorUIScreen");
+        // SPlayer 的 HUD 工作室（HudStudioScreen）要看到真实 HUD，进了工作室反而一片空白。
+        return screen instanceof com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
     }
 
     private void onHudRenderUnguarded() {
         // 26.x 的 HUD 回调在 Screen 打开期间照常触发。两头要区别对待：
-        // 1) HUD 编辑器需要看到真实 HUD —— 编辑器的意义就是「一边拖一边看效果」。
-        //    外部编辑器（OneConfig / MuoniumConfig）尤其必要：它的 Hud 对象是我们通过
-        //    NormalizedHudProvider 接进去的空壳（Content() 不画东西），真正画 HUD 的
-        //    仍是本方法；不放行就是一片空白。
+        // 1) HUD 工作室需要看到真实 HUD —— 工作室的意义就是「一边拖一边看效果」。
+        //    工作室按实际类型放行。
         // 2) 背包/原版设置/聊天等任何其它界面——mod 的 HUD 附加层叠在上面既挡操作又无意义
         //   （全屏播放器 NCMScreen 不走这条回调，自己管理岛与频谱；下载进度灵动岛保留，
         //    它是用户主动触发的进度反馈，跟随界面消失反而丢失状态）。
         //
-        // 判断刻意只认白名单类名：认不出就按「不是编辑器」处理，宁可编辑器里看不到预览，
-        // 也不能让 HUD 盖到背包/聊天上——后者会挡住操作，更容易被当成 bug 报上来。
         Screen open = Minecraft.getInstance().gui.screen();
         // MusicCardOverlay：音乐胶囊迷你卡的全透明输入浮层，岛在它底下照常画迷你卡。
         if (open != null && !(open instanceof NCMScreen) && !(open instanceof MusicCardOverlay)
@@ -654,39 +600,6 @@ public final class MuoniumPlayerClient {
             } catch (Throwable ignored) {
             }
         }
-    }
-
-    /**
-     * 【只给开发验证】存在 {@code config/muonium/dev_open_hud} 就等价于按了一次 H。
-     *
-     * <p>走的是与真实按键完全相同的 {@code openHudEditor(mc)}，不绕任何闸门：
-     * 桥的可用性判断、MuoniumConfig 的加载状态、兜底界面的回退，全都照常生效。
-     * 文件用完即删；删不掉也不会每 tick 重开一次界面。</p>
-     */
-    private void devOpenHudEntry(Minecraft mc) {
-        if (devHudTriggerUsed) {
-            return;
-        }
-        java.io.File trigger = com.muoniumplayer.core.settings.ConfigPaths.DEV_OPEN_HUD;
-        if (!trigger.isFile()) {
-            return;
-        }
-        // 与 devOpenPlayerEntry 同一道闸：界面真的挂在屏幕上、且不在别的 Screen 里，
-        // 否则当场换屏会被原版随后的 setScreen 顶掉，触发文件白吃。
-        net.minecraft.client.gui.screens.Screen current = mc.gui.screen();
-        boolean atMainMenu = current instanceof net.minecraft.client.gui.screens.TitleScreen;
-        boolean inGameIdle = current == null && mc.level != null && mc.player != null;
-        if (!atMainMenu && !inGameIdle) {
-            return;
-        }
-        devHudTriggerUsed = true;
-        try {
-            java.nio.file.Files.delete(trigger.toPath());
-        } catch (java.io.IOException stuck) {
-            System.out.println("[MuoniumPlayer] dev_open_hud 删不掉，本次启动不再触发: " + stuck);
-        }
-        System.out.println("[MuoniumPlayer] dev_open_hud 触发：openHudEditor()");
-        openHudEditor(mc);
     }
 
     /**
@@ -753,42 +666,18 @@ public final class MuoniumPlayerClient {
     private boolean devTriggerUsed;
     private long devTriggerSeenAt;
     private long devTriggerDelayNanos;
-    /** dev_open_hud 的「本次启动已触发」闸，与 devTriggerUsed 分开：两者互不影响。 */
-    private boolean devHudTriggerUsed;
-
-    /**
-     * 按用户选择打开 HUD 设置。
-     *
-     * <p>默认走 MuoniumConfig（本项目魔改的 OneConfig，界面与条目统一在那边维护），由
-     * {@link OneConfigHudBridge#open()} 打开它的 Compose 界面。它没装时——首次启动正在下载、
-     * 或玩家手动删了——退回自绘界面，让玩家至少还能调 HUD，而不是按 H 没反应。
-     * 选择内置界面或其他界面不可用时使用自绘界面。</p>
-     */
-    private void openHudEditor(Minecraft mc) {
-        if (HudConfig.HUD_EDITOR_UI_MODERNUI.equals(HudConfig.hudEditorUi)
-                && ModernUiHudBridge.open()) {
-            return;
-        }
-        // "oneconfig" 与 "mconfig" 都指向同一个界面：前者是玩家自己装的 OneConfig，
-        // 后者是本项目魔改并自动下载的那一份，两者 API 相同，由 OneConfigHudBridge 统一接。
-        if (!HudConfig.HUD_EDITOR_UI_BUILTIN.equals(HudConfig.hudEditorUi)
-                && OneConfigHudBridge.open()) {
-            return;
-        }
-        // MuoniumConfig 不在：兜底的自绘界面，只为了让玩家还能动 HUD
-        mc.gui.setScreen(new GuiHudEditorPro());
-    }
 
     /**
      * Screen 顶层覆盖（对应 1.8.9 的 {@code GuiScreenEvent.DrawScreenEvent.Post}）：
      * 灵动岛不再由 NCMScreen 调用，因此玩家打开播放器、背包或其他界面时
-     * 都使用同一套全局坐标和尺寸。HUD 编辑器已经绘制专用实时预览，避免重复叠加。
+     * 都使用同一套全局坐标和尺寸。工作室里常驻岛由下方按既有规则处理。
      */
     public void onScreenRendered(Screen screen) {
-        if (screenRenderDisabled || this.api == null) {
+        if (this.api == null) {
             return;
         }
         try {
+            if (screenRenderDisabled) return;
             onScreenRenderedUnguarded(screen);
         } catch (Throwable t) {
             screenRenderDisabled = true;
@@ -801,8 +690,7 @@ public final class MuoniumPlayerClient {
         RenderSystem.refreshResolution();
         Interpolations.calcFrameDelta();
 
-        boolean editorOrOtherUi = screen instanceof GuiHudEditorPro
-                || (screen != null && !(screen instanceof NCMScreen));
+        boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
         if (editorOrOtherUi && !DownloadDynamicIsland.isDownloadActive()
                 && !DownloadDynamicIsland.needsChatOverlay()
                 && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;
