@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /** Ensures the two player shells remain selectable without changing the shared lyric renderer. */
 class PlayerUiStyleStaticTest {
@@ -18,12 +19,22 @@ class PlayerUiStyleStaticTest {
     private static final Path JAVA = ProjectPaths.sharedJava();
 
     @Test
-    @DisplayName("布局样式默认保留 Classic，并独立持久化")
-    void classicIsTheCompatibilityDefault() throws IOException {
+    @DisplayName("新装与升级默认使用 Muonium Next，经典可切回，且只迁移一次")
+    void muoniumNextIsTheDefaultAndClassicStaysReachable() throws IOException {
         String source = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java");
-        assertTrue(source.contains("CLASSIC(\"classic\", \"当前布局\")"));
-        assertTrue(source.contains("private static UiStyle uiStyle = UiStyle.CLASSIC;"));
+        assertTrue(source.contains("CLASSIC(\"classic\", \"经典\")"));
+        assertTrue(source.contains("SPLAYER(\"splayer\", \"Muonium Next\")"));
+        assertTrue(source.contains("private static UiStyle uiStyle = UiStyle.SPLAYER;"));
         assertTrue(source.contains("object.addProperty(\"uiStyle\", getUiStyle().getId())"));
+        // 老存档显式写着 classic：第一次进新版本要切到 Muonium Next。
+        assertTrue(source.contains("if (!uiStyleMigrated) {"));
+        assertTrue(source.contains("uiStyle = UiStyle.SPLAYER;"));
+        // 迁移标记必须落盘，否则玩家切回经典后每次启动都会被再次迁走。
+        assertTrue(source.contains("object.addProperty(\"uiStyleMigrated\", uiStyleMigrated)"));
+        assertTrue(source.contains("if (migratedThisLoad) save();"));
+        // 存档里没有 / 认不出 uiStyle 时，也落到新样式而不是经典。
+        assertTrue(source.contains("return SPLAYER;"));
+        assertFalse(source.contains("\"当前布局\""), "旧显示名「当前布局」不应残留");
     }
 
     @Test

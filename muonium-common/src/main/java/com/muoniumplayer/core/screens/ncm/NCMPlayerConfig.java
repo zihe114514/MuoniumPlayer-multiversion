@@ -15,12 +15,13 @@ import com.muoniumplayer.core.settings.JsonConfigStorage;
 public final class NCMPlayerConfig {
 
     /**
-     * 播放器主界面布局。Classic 保留 dev 当前布局，SPlayer 使用 Yousa 分支的主界面皮肤。
+     * 播放器主界面布局。Muonium Next 是新布局（存档 id 仍为 splayer，兼容已选新布局的存档），
+     * 经典保留旧布局。
      * 主题色（{@link NCMTheme}）与布局样式分开保存，切换布局不会覆盖用户调色。
      */
     public enum UiStyle {
-        CLASSIC("classic", "当前布局"),
-        SPLAYER("splayer", "SPlayer 风格");
+        CLASSIC("classic", "经典"),
+        SPLAYER("splayer", "Muonium Next");
 
         private final String id;
         private final String displayName;
@@ -42,7 +43,7 @@ public final class NCMPlayerConfig {
             for (UiStyle style : values()) {
                 if (style.id.equalsIgnoreCase(id) || style.name().equalsIgnoreCase(id)) return style;
             }
-            return CLASSIC;
+            return SPLAYER;
         }
     }
 
@@ -59,8 +60,13 @@ public final class NCMPlayerConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private static float playerScale = 1.0f;
-    /** 默认保留 dev 当前布局；SPlayer 通过播放器设置菜单显式启用。 */
-    private static UiStyle uiStyle = UiStyle.CLASSIC;
+    /** 新装与升级默认使用 Muonium Next；经典布局可在播放器设置里切回。 */
+    private static UiStyle uiStyle = UiStyle.SPLAYER;
+    /**
+     * 2.7.0 之前的版本把布局显式写成 classic 存盘。这里只迁移一次：老用户第一次进 2.7.0
+     * 时切到 Muonium Next，之后玩家再手动切回经典不会被反复改掉。
+     */
+    private static boolean uiStyleMigrated;
     /**
      * 播放器与播放器设置页是否按“物理游戏窗口尺寸”推导一套连续缩放。
      *
@@ -142,6 +148,7 @@ public final class NCMPlayerConfig {
                     trackLoudnessNormalizationEnabled);
             return;
         }
+        boolean migratedThisLoad = false;
         try {
             JsonObject object = JsonConfigStorage.readObject(FILE, GSON);
             if (object != null && object.has("playerScale")) {
@@ -149,6 +156,14 @@ public final class NCMPlayerConfig {
             }
             if (object != null && object.has("uiStyle")) {
                 uiStyle = UiStyle.fromId(object.get("uiStyle").getAsString());
+            }
+            if (object != null && object.has("uiStyleMigrated")) {
+                uiStyleMigrated = object.get("uiStyleMigrated").getAsBoolean();
+            }
+            if (!uiStyleMigrated) {
+                uiStyle = UiStyle.SPLAYER;
+                uiStyleMigrated = true;
+                migratedThisLoad = true;
             }
             if (object != null && object.has("windowAdaptiveScale")) {
                 windowAdaptiveScale = object.get("windowAdaptiveScale").getAsBoolean();
@@ -196,6 +211,7 @@ public final class NCMPlayerConfig {
         }
         com.muoniumplayer.core.ncm.music.TrackLoudnessNormalization.setEnabled(
                 trackLoudnessNormalizationEnabled);
+        if (migratedThisLoad) save();
     }
 
     public static synchronized float getPlayerScale() {
@@ -214,7 +230,7 @@ public final class NCMPlayerConfig {
 
     public static synchronized void setUiStyle(UiStyle style) {
         load();
-        UiStyle next = style == null ? UiStyle.CLASSIC : style;
+        UiStyle next = style == null ? UiStyle.SPLAYER : style;
         if (uiStyle == next) return;
         uiStyle = next;
         save();
@@ -483,6 +499,7 @@ public final class NCMPlayerConfig {
             JsonObject object = new JsonObject();
             object.addProperty("playerScale", playerScale);
             object.addProperty("uiStyle", getUiStyle().getId());
+            object.addProperty("uiStyleMigrated", uiStyleMigrated);
             object.addProperty("windowAdaptiveScale", windowAdaptiveScale);
             object.addProperty("audioQuality", getAudioQuality().name());
             object.addProperty("trackLoudnessNormalizationEnabled", trackLoudnessNormalizationEnabled);
