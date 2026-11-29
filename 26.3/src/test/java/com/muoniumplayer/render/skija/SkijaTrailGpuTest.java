@@ -3,10 +3,17 @@ package com.muoniumplayer.render.skija;
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.BackendRenderTarget;
+import io.github.humbleui.skija.ColorSpace;
+import io.github.humbleui.skija.ColorType;
 import io.github.humbleui.skija.DirectContext;
+import io.github.humbleui.skija.FramebufferFormat;
+import io.github.humbleui.skija.ImageInfo;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.Picture;
 import io.github.humbleui.skija.PictureRecorder;
+import io.github.humbleui.skija.Surface;
+import io.github.humbleui.skija.SurfaceOrigin;
 import io.github.humbleui.types.Rect;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -14,6 +21,8 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.sdl.SDLError;
@@ -291,6 +300,111 @@ class SkijaTrailGpuTest {
                 GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
                 assertArrayEquals(new int[] {2, 3, 41, 37}, viewport);
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            }
+        }
+    }
+
+    @Test
+    void skijaGpuWorkPreservesIndexedTargetsAndSplitFbos() throws Exception {
+        try (Gpu gpu = new Gpu(); Paint paint = new Paint()) {
+            int readFbo = GL30.glGenFramebuffers();
+            try {
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFbo);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, gpu.fbo);
+                GL30.glDisablei(GL11.GL_BLEND, 0);
+                GL30.glEnablei(GL11.GL_BLEND, 1);
+                GL30.glColorMaski(0, true, false, true, false);
+                GL30.glColorMaski(1, false, true, false, true);
+                assertTrue(SkijaHost.renderOffscreen(() -> {
+                    try (Surface layer = Surface.makeRenderTarget(gpu.context, false, ImageInfo.makeN32Premul(64, 64));
+                         BackendRenderTarget window = BackendRenderTarget.makeGL(64, 64, 0, 0, 0, FramebufferFormat.GR_GL_RGBA8);
+                         Surface output = Surface.wrapBackendRenderTarget(gpu.context, window, SurfaceOrigin.BOTTOM_LEFT,
+                                 ColorType.RGBA_8888, ColorSpace.getSRGB())) {
+                        layer.getCanvas().clear(0);
+                        layer.getCanvas().drawRect(Rect.makeXYWH(2, 2, 48, 48), paint.setColor(0xCC334455));
+                        try (var image = layer.makeImageSnapshot()) {
+                            output.getCanvas().drawImage(image, 0f, 0f);
+                            gpu.context.flushAndSubmit(output);
+                        }
+                    }
+                }));
+                assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+                assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+                int[] mask = new int[4];
+                GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, mask);
+                assertArrayEquals(new int[]{1, 0, 1, 0}, mask);
+                GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 1, mask);
+                assertArrayEquals(new int[]{0, 1, 0, 1}, mask);
+                assertEquals(readFbo, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                GL30.glDeleteFramebuffers(readFbo);
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "muonium.debug.glass", matches = "true")
+    void glassCapturePreservesSourceReadBufferAndCallerDrawTargets() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            int sourceFbo = GL30.glGenFramebuffers();
+            try {
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, gpu.fbo);
+                for (int index = 0; index < 2; index++) {
+                    GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0 + index,
+                            GL11.GL_TEXTURE_2D, gpu.texture, 0);
+                }
+                GL20.glDrawBuffers(new int[]{GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT1});
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFbo);
+                GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                        GL11.GL_TEXTURE_2D, gpu.texture, 0);
+                GL11.glReadBuffer(GL11.GL_NONE);
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+                GL30.glColorMaski(1, false, true, false, true);
+                long previousCaptures = GlassBackdrop.captures();
+
+                GlassBackdrop.captureTopmostNow(sourceFbo, 64, 64);
+
+                assertEquals(previousCaptures + 1, GlassBackdrop.captures());
+                assertEquals(0, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                assertEquals(GL30.GL_COLOR_ATTACHMENT1, GL11.glGetInteger(GL20.GL_DRAW_BUFFER1));
+                int[] mask = new int[4];
+                GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 1, mask);
+                assertArrayEquals(new int[]{0, 1, 0, 1}, mask);
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFbo);
+                assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL11.GL_READ_BUFFER));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                GlassBackdrop.invalidate();
+                GL30.glDeleteFramebuffers(sourceFbo);
+            }
+        }
+    }
+
+    @Test
+    void restoringVaoDoesNotRebindItsDeletedIndexBufferByName() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            int vao = GL30.glGenVertexArrays();
+            int ebo = GL15.glGenBuffers();
+            try {
+                GL30.glBindVertexArray(vao);
+                GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ebo);
+                GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, 16, GL15.GL_STATIC_DRAW);
+                GL30.glBindVertexArray(0);
+                GL15.glDeleteBuffers(ebo);
+                GL30.glBindVertexArray(vao);
+                assertFalse(GL15.glIsBuffer(ebo));
+                assertEquals(ebo, GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING));
+
+                assertTrue(SkijaHost.renderOffscreen(() -> GL30.glBindVertexArray(0)));
+
+                assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+                assertEquals(ebo, GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                GL30.glDeleteVertexArrays(vao);
             }
         }
     }

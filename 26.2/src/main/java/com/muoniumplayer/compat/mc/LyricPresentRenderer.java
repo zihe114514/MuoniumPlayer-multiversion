@@ -228,7 +228,6 @@ final class LyricPresentRenderer {
         Batch b = batches[front];
         if (b.quadCount == 0 || segCount == 0) return;
         scanVertexZ(b);
-        if (!ensureGlResources()) return;
         try {
             // MVP = P·B·view·bobConj（bobConjugate=null 时与旧行为同源）。
             // 投影带 bob 合成（P·B）时共轭阵 M = viewᵀ·B⁻¹·view 把 B 精确对消：
@@ -243,7 +242,8 @@ final class LyricPresentRenderer {
             int prevActiveTex = org.lwjgl.opengl.GL13.glGetInteger(org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE);
             org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             int prevTex0 = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D);
-            boolean prevBlend = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
+            int prevSampler0 = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL33.GL_SAMPLER_BINDING);
+            boolean prevBlend = org.lwjgl.opengl.GL30.glIsEnabledi(org.lwjgl.opengl.GL11.GL_BLEND, 0);
             int pSrcRgb = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_SRC_RGB);
             int pDstRgb = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_DST_RGB);
             int pSrcA = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_SRC_ALPHA);
@@ -256,11 +256,12 @@ final class LyricPresentRenderer {
             int prevDrawFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
 
             try {
+                if (!ensureGlResources()) return;
                 // 目标恒为窗口默认帧缓冲：此刻画面已 blit 进来，只差交换
-                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, 0);
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, 0);
                 org.lwjgl.opengl.GL11.glViewport(0, 0, windowW, windowH);
-                // 原版/光影留在纹理单元上的 sampler 会盖掉贴图过滤 —— 解开（原版每画必重绑）
-                for (int unit = 0; unit < 4; unit++) org.lwjgl.opengl.GL33.glBindSampler(unit, 0);
+                // Only Sampler0 is used by this shader.
+                org.lwjgl.opengl.GL33.glBindSampler(0, 0);
 
                 org.lwjgl.opengl.GL20.glUseProgram(glProgram);
                 try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
@@ -274,7 +275,7 @@ final class LyricPresentRenderer {
                 org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
                 org.lwjgl.opengl.GL11.glDepthMask(false);
                 org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_CULL_FACE);
-                org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
+                org.lwjgl.opengl.GL30.glEnablei(org.lwjgl.opengl.GL11.GL_BLEND, 0);
                 org.lwjgl.opengl.GL14.glBlendFuncSeparate(
                         org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA,
                         org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -283,7 +284,6 @@ final class LyricPresentRenderer {
                 org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, glVbo);
                 org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
                         uploadData(b), org.lwjgl.opengl.GL15.GL_STREAM_DRAW);
-                org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER, glEbo);
 
                 int drawn = 0;
                 TextureManager tm = Minecraft.getInstance().getTextureManager();
@@ -320,41 +320,25 @@ final class LyricPresentRenderer {
                     drawn += segQuads;
                 }
                 lastDrawnQuads = drawn;
-
-                org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
-                org.lwjgl.opengl.GL30.glBindVertexArray(0);
-                org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, 0);
-                org.lwjgl.opengl.GL20.glUseProgram(0);
             } finally {
                 org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
                 org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, prevTex0);
+                org.lwjgl.opengl.GL33.glBindSampler(0, prevSampler0);
                 org.lwjgl.opengl.GL13.glActiveTexture(prevActiveTex);
-                if (prevBlend) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
-                else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_BLEND);
+                if (prevBlend) org.lwjgl.opengl.GL30.glEnablei(org.lwjgl.opengl.GL11.GL_BLEND, 0);
+                else org.lwjgl.opengl.GL30.glDisablei(org.lwjgl.opengl.GL11.GL_BLEND, 0);
                 org.lwjgl.opengl.GL14.glBlendFuncSeparate(pSrcRgb, pDstRgb, pSrcA, pDstA);
                 org.lwjgl.opengl.GL11.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
                 org.lwjgl.opengl.GL20.glUseProgram(prevProgram);
                 org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, prevVbo);
                 org.lwjgl.opengl.GL30.glBindVertexArray(prevVao);
-                // 深度/掩码/剔除走 GlStateManager 还：这类状态带「值相等即短路」缓存，
-                // 上面裸 GL 改过硬件值，缓存还停在改后的值 —— 先 dummy 双调刷掉缓存
-                // 差异，真值才能落到硬件。漏还任何一项，深度缓冲的清屏与测试都会
-                // 失常（glClear 受深度掩码约束），观感为世界随移动闪烁。
-                com.mojang.blaze3d.opengl.GlStateManager._disableDepthTest();
-                if (prevDepthTest) {
-                    com.mojang.blaze3d.opengl.GlStateManager._enableDepthTest();
-                }
-                com.mojang.blaze3d.opengl.GlStateManager._depthMask(false);
-                com.mojang.blaze3d.opengl.GlStateManager._depthMask(prevDepthMask);
-                com.mojang.blaze3d.opengl.GlStateManager._disableCull();
-                if (prevCull) {
-                    com.mojang.blaze3d.opengl.GlStateManager._enableCull();
-                }
-                // FBO 绑定走 GlStateManager 缓存口径还回去（dummy 双绑防短路）
-                com.mojang.blaze3d.opengl.GlStateManager._glBindFramebuffer(
-                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, 0);
-                com.mojang.blaze3d.opengl.GlStateManager._glBindFramebuffer(
-                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, prevDrawFbo);
+                // The draw used raw GL, so the original Minecraft cache is still intact.
+                if (prevDepthTest) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+                else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+                org.lwjgl.opengl.GL11.glDepthMask(prevDepthMask);
+                if (prevCull) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_CULL_FACE);
+                else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_CULL_FACE);
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
             }
             // 采集缓冲已消费：交换双缓冲
             front = 1 - front;
@@ -439,9 +423,6 @@ final class LyricPresentRenderer {
                     .allocateDirect(idx.length * 4).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
             ib.put(idx).flip();
             org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER, ib, org.lwjgl.opengl.GL15.GL_STATIC_DRAW);
-            org.lwjgl.opengl.GL30.glBindVertexArray(0);
-            org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, 0);
-            org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER, 0);
             org.lwjgl.opengl.GL20.glDeleteShader(vs);
             org.lwjgl.opengl.GL20.glDeleteShader(fs);
             return true;

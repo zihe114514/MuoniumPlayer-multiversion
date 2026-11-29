@@ -375,13 +375,9 @@ public final class GlassBackdrop {
 
         int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
-        int previousDrawBuffer = GL11.glGetInteger(GL11.GL_DRAW_BUFFER);
         int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        java.nio.ByteBuffer maskBuffer = java.nio.ByteBuffer.allocateDirect(4);
-        GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, maskBuffer);
-        boolean[] previousColorMask = {maskBuffer.get(0) != 0, maskBuffer.get(1) != 0,
-                maskBuffer.get(2) != 0, maskBuffer.get(3) != 0};
+        int[] previousColorMask = new int[4];
+        GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, previousColorMask);
         float[] previousClearColor = new float[4];
         GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE, previousClearColor);
         boolean previousScissor = GL11.glGetBoolean(GL11.GL_SCISSOR_TEST);
@@ -390,8 +386,9 @@ public final class GlassBackdrop {
         while (GL11.glGetError() != 0) {
             // 丢弃
         }
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFramebuffer);
+        int sourceReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
         try {
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFramebuffer);
             // Minecraft changes the default framebuffer's read buffer during the live world
             // pipeline. If we inherit GL_NONE / a stale attachment, the blit succeeds but copies
             // black. Pause/menu rendering happens to leave GL_BACK selected, which is why this bug
@@ -406,13 +403,14 @@ public final class GlassBackdrop {
         } finally {
             // 绑定必须原样还回去：合成随后要把写侧绑到窗口默认帧缓冲，
             // 残留成我们的目标就会把 HUD 贴进背景纹理里，症状是「玻璃越来越亮地糊住自己」。
+            // Read-buffer selection belongs to the source FBO. The caller's draw
+            // selection never changed; glDrawBuffer here would erase its MRT layout.
+            GL11.glReadBuffer(sourceReadBuffer);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
-            GL11.glReadBuffer(previousReadBuffer);
-            GL11.glDrawBuffer(previousDrawBuffer);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
-            GL11.glColorMask(previousColorMask[0], previousColorMask[1],
-                    previousColorMask[2], previousColorMask[3]);
+            GL30.glColorMaski(0, previousColorMask[0] != 0, previousColorMask[1] != 0,
+                    previousColorMask[2] != 0, previousColorMask[3] != 0);
             GL11.glClearColor(previousClearColor[0], previousClearColor[1],
                     previousClearColor[2], previousClearColor[3]);
             if (previousScissor) {
@@ -468,7 +466,7 @@ public final class GlassBackdrop {
     private static void forceOpaqueAlpha() {
         // glClear 受 scissor 裁剪：MC 游戏内常留着 scissor，不关会把整张图刷漏。
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
-        GL11.glColorMask(false, false, false, true);
+        GL30.glColorMaski(0, false, false, false, true);
         GL11.glClearColor(0f, 0f, 0f, 1f);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
     }
@@ -686,7 +684,7 @@ public final class GlassBackdrop {
             return false;
         }
         int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        int previousFramebuffer = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        int previousFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         try {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.textureId);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
@@ -696,10 +694,10 @@ public final class GlassBackdrop {
             GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(),
                     backdropWidth(), backdropHeight(), 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
                     (java.nio.ByteBuffer) null);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target.framebufferId);
-            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.framebufferId);
+            GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                     GL11.GL_TEXTURE_2D, target.textureId, 0);
-            if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)
+            if (GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER)
                     != GL30.GL_FRAMEBUFFER_COMPLETE) {
                 blurBroken = true;
                 releaseBlurTarget(target);
@@ -707,7 +705,7 @@ public final class GlassBackdrop {
                 return false;
             }
         } finally {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFramebuffer);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousFramebuffer);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
         }
         DirectContext context = SkijaHost.context();
@@ -1189,6 +1187,7 @@ public final class GlassBackdrop {
             return false;
         }
         int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         try {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.textureId);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
@@ -1199,17 +1198,17 @@ public final class GlassBackdrop {
                     GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);
 
             target.framebufferId = GL30.glGenFramebuffers();
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target.framebufferId);
-            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.framebufferId);
+            GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                     GL11.GL_TEXTURE_2D, target.textureId, 0);
-            if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)
+            if (GL30.glCheckFramebufferStatus(GL30.GL_DRAW_FRAMEBUFFER)
                     != GL30.GL_FRAMEBUFFER_COMPLETE) {
                 broken = true;
                 System.out.println(TAG + "背景采集目标不完整，已停用");
                 return false;
             }
         } finally {
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
         }
         target.width = width;

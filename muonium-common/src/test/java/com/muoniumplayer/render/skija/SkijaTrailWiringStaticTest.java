@@ -22,7 +22,10 @@ class SkijaTrailWiringStaticTest {
             assertTrue(start >= 0 && end > start, port);
             String frame = host.substring(start, end);
             assertTrue(frame.contains("SNAPSHOT.capture()") && frame.contains("restoreMinecraftState()"), port);
-            assertTrue(frame.contains("finally") && frame.contains("GL_READ_FRAMEBUFFER"), port);
+            int cleanup = frame.indexOf("finally");
+            assertTrue(cleanup >= 0 && frame.indexOf("restoreMinecraftState()", cleanup) > cleanup, port);
+            assertTrue(host.contains("GL_READ_FRAMEBUFFER_BINDING") && host.contains("GL_READ_FRAMEBUFFER,")
+                    && host.contains("GL_DRAW_FRAMEBUFFER,"), port + ": snapshot must restore both FBO bindings");
             assertFalse(frame.contains("pendingComposite = true"), port + ": GPU work must not create an empty UI pass");
             int shutdown = host.indexOf("public static void shutdown()");
             int release = host.indexOf("SkijaTrailRenderer.release()", shutdown);

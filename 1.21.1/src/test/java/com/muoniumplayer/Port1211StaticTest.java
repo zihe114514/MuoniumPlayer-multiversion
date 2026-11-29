@@ -147,8 +147,8 @@ class Port1211StaticTest {
         String host = stripComments(read(SKIJA_HOST));
         assertTrue(host.contains("com.mojang.blaze3d.platform.GlStateManager"),
                 "1.21.1 的 GlStateManager 仍在 blaze3d.platform 包下（1.21.11 才搬去 blaze3d.opengl）");
-        assertTrue(host.contains("BufferUploader.reset()"),
-                "官方名里 BufferRenderer 叫 BufferUploader，漏掉 reset() 会让驱动报 Array object is not active");
+        assertTrue(host.contains("BufferUploader.invalidate()") && !host.contains("BufferUploader.reset()"),
+                "BufferUploader 的缓存仍需失效，但不能解绑刚恢复的 VAO");
         assertTrue(host.contains("GL_UNPACK_ROW_LENGTH") && host.contains("GL_UNPACK_SKIP_ROWS"),
                 "NativeImage#upload 改了 unpack 布局且不还原，不复位会让 Skia 字形图集错位（症状：文字缺大半字符）");
     }
