@@ -118,19 +118,23 @@ public final class VHE {
             return;
         }
 
-        final AudioResampler.Result preparedLeft;
-        final AudioResampler.Result preparedRight;
-        try {
-            preparedLeft = AudioResampler.resampleInterleaved(
-                    arrLeft, arrLeft.length, 1, sourceRate, samplingRate_);
-            preparedRight = AudioResampler.resampleInterleaved(
-                    arrRight, arrRight.length, 1, sourceRate, samplingRate_);
-        } catch (RuntimeException invalidKernel) {
-            return;
+        if (samplingRate_ == sourceRate) {
+            convLeft_.loadKernel(arrLeft, gain, arrLeft.length, CONV_SIZE);
+            convRight_.loadKernel(arrRight, gain, arrRight.length, CONV_SIZE);
+        } else {
+            final AudioResampler.Result preparedLeft;
+            final AudioResampler.Result preparedRight;
+            try {
+                preparedLeft = AudioResampler.resampleInterleaved(
+                        arrLeft, arrLeft.length, 1, sourceRate, samplingRate_);
+                preparedRight = AudioResampler.resampleInterleaved(
+                        arrRight, arrRight.length, 1, sourceRate, samplingRate_);
+            } catch (RuntimeException invalidKernel) {
+                return;
+            }
+            convLeft_.loadKernel(preparedLeft.samples(), gain, preparedLeft.frames(), CONV_SIZE);
+            convRight_.loadKernel(preparedRight.samples(), gain, preparedRight.frames(), CONV_SIZE);
         }
-
-        convLeft_.loadKernel(preparedLeft.samples(), gain, preparedLeft.frames(), CONV_SIZE);
-        convRight_.loadKernel(preparedRight.samples(), gain, preparedRight.frames(), CONV_SIZE);
         convSize_ = CONV_SIZE;
     }
 

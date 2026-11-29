@@ -6,7 +6,23 @@ final class IslandNoticeRules {
     }
 
     static boolean completionUsesBubble(boolean downloadCompletion, boolean inferenceSuccess) {
-        return downloadCompletion || inferenceSuccess;
+        return completionUsesBubble(downloadCompletion, inferenceSuccess, false);
+    }
+
+    static boolean completionUsesBubble(boolean downloadCompletion, boolean inferenceSuccess,
+                                        boolean transcodeSuccess) {
+        return downloadCompletion || inferenceSuccess || transcodeSuccess;
+    }
+
+    /**
+     * 成功气泡只是「刚才发生了什么」的告知，没有可操作内容。播放器界面本身就在显示歌曲、
+     * 进度与队列，再在它上面叠一个带底板的气泡只会压住标题区。播放器打开时这类气泡不画，
+     * 也不消耗它的展示时间；错误与即时状态通知不经过这里，仍按原优先级展示。
+     */
+    static boolean completionUsesBubble(boolean downloadCompletion, boolean inferenceSuccess,
+                                        boolean transcodeSuccess, boolean playerUiOpen) {
+        return !playerUiOpen
+                && completionUsesBubble(downloadCompletion, inferenceSuccess, transcodeSuccess);
     }
 
     static boolean downloadCompletionUsesBubble(boolean completing, boolean enabled, boolean cardOwnsSurface,
@@ -15,7 +31,12 @@ final class IslandNoticeRules {
     }
 
     static boolean activityBorderActive(boolean inferenceActive, boolean downloadActive) {
-        return inferenceActive || downloadActive;
+        return activityBorderActive(inferenceActive, downloadActive, false);
+    }
+
+    static boolean activityBorderActive(boolean inferenceActive, boolean downloadActive,
+                                        boolean transcodeActive) {
+        return inferenceActive || downloadActive || transcodeActive;
     }
 
     static boolean bubblePresentationReady(boolean active, boolean backendReady, float visibility,

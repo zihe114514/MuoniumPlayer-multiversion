@@ -53,6 +53,10 @@ final class AudioCacheFiles {
         return NativeAudioPreparation.isReusable(source, decoded);
     }
 
+    static boolean isReusableDecodedWavFast(File source, File decoded) {
+        return NativeAudioPreparation.isReusableFast(source, decoded);
+    }
+
     static File findCachedAudioFile(File directory, String key, String reportedType) {
         List<String> types = new ArrayList<>();
         String reported = AudioContainerSupport.normalizeReportedContainer(reportedType);
@@ -63,6 +67,9 @@ final class AudioCacheFiles {
         for (String type : types) {
             File candidate = new File(directory, key + "." + type);
             if (!candidate.isFile()) continue;
+            if (isReusableDecodedWavFast(candidate, getDecodedWavFile(candidate))) {
+                return candidate;
+            }
             String actual = AudioContainerSupport.detectContainer(candidate);
             // A failed native load/probe must not turn cache lookup into destructive cleanup.
             if (!AudioContainerSupport.isSupportedContainer(actual)) continue;

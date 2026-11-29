@@ -99,6 +99,10 @@ class MusicCardWiringStaticTest {
         assertTrue(standardBranch.contains("if (activityBorderActive) drawInferenceCapsuleMarquee("));
         assertTrue(standardBranch.contains("if (completionBubble) drawCapsuleCompletionBubble("));
         assertTrue(island.contains("activeNotice && sourceNoticeType == IslandNoticeType.MODEL_INFERENCE"));
+        assertTrue(island.contains("boolean transcodeStatusActive = activeNotice && sourceNoticeType == IslandNoticeType.TRANSCODING;"));
+        assertTrue(island.contains("boolean transcodeBorderActive = !cardOwnsFrame && transcodeStatusActive;"));
+        assertTrue(island.contains("sourceNoticeType == IslandNoticeType.TRANSCODE_SUCCESS"));
+        assertTrue(island.contains("transcodeSuccessBubble ? \"转码完成\""));
         assertTrue(island.contains("IslandNoticeRules.bubblePresentationReady(completionBubble"));
         assertTrue(island.contains("MODEL_INFERENCE_TIMEOUT_MILLIS = 240_000L"));
         assertTrue(island.contains("\"下一首就绪 · \""));

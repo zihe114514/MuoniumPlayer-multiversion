@@ -1672,7 +1672,7 @@ public final class HudSettingsModel {
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled
                                                 || HudConfig.dynamicIslandStyle == 2),
                                 // 「音乐胶囊」样式的专属参数：换了别的样式就没有这一项，收起。
-                                slider(HudSetting.ISLAND_MUSIC_CAPSULE_MAX_WIDTH, "歌词短时胶囊跟着变宽，最长到这里为止，再长就滚动显示。",
+                                slider(HudSetting.ISLAND_MUSIC_CAPSULE_MAX_WIDTH, "短歌词伸展时胶囊跟着变宽，最大长度到这里为止，超出就滚动显示。",
                                         () -> HudConfig.dynamicIslandEnabled && HudConfig.dynamicIslandStyle == 8),
                                 slider(HudSetting.DYNAMIC_ISLAND_PROGRESS_HEIGHT, "下载进度条的粗细。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),

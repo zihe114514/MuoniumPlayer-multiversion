@@ -33,15 +33,16 @@ class NativeAudioPreparationTest {
         float[] samples = {1.0f / (1 << 24), -1.0f / (1 << 25), 0.1234567f, 1.25f, -1.5f, -0.0f};
         Path source = directory.resolve("source.wav");
         Path decoded = directory.resolve("decoded.wav");
-        Files.write(source, wave(96000, 2, samples));
+        Files.write(source, wave(48000, 2, samples));
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         ByteBuffer pcm = ByteBuffer.wrap(Files.readAllBytes(decoded)).order(ByteOrder.LITTLE_ENDIAN);
-        assertEquals(96000, pcm.getInt(24));
+        assertEquals(48000, pcm.getInt(24));
         assertEquals(2, pcm.getShort(22));
         for (int index = 0; index < samples.length; index++) {
             assertEquals(Float.floatToRawIntBits(samples[index]), pcm.getInt(56 + index * 4));
         }
         assertTrue(NativeAudioPreparation.isReusable(source.toFile(), decoded.toFile()));
+        assertTrue(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
         assertEquals(source.toFile().getCanonicalFile(), NativeAudioPreparation.originalSource(decoded.toFile()));
     }
 
@@ -202,10 +203,49 @@ class NativeAudioPreparationTest {
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         ByteBuffer output = ByteBuffer.wrap(Files.readAllBytes(decoded)).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals("5.1(side)", NativeAudioPreparation.probe(source.toFile()).sourceChannelLayout());
-        assertEquals(96_000, output.getInt(24));
+        assertEquals(48_000, output.getInt(24));
         assertEquals(2, output.getShort(22));
-        assertEquals(64, output.getInt(44));
+        assertEquals(32, output.getInt(44));
         assertTrue(NativeAudioPreparation.isReusable(source.toFile(), decoded.toFile()));
+        assertTrue(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+    }
+
+    @Test void fastCacheValidationRejectsStaleSourceAndTruncatedOrOldDecoded() throws Exception {
+        Path source = directory.resolve("fast-source.wav");
+        Path decoded = directory.resolve("fast-decoded.wav");
+        Files.write(source, wave(48000, 1, new float[1_024]));
+        NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
+        assertTrue(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+
+        byte[] originalDecoded = Files.readAllBytes(decoded);
+        Files.write(decoded, Arrays.copyOf(originalDecoded, originalDecoded.length - 1));
+        assertFalse(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+
+        Files.write(decoded, originalDecoded);
+        byte[] version = NativeAudioPreparation.CACHE_VERSION.getBytes(StandardCharsets.US_ASCII);
+        for (int index = 0; index <= originalDecoded.length - version.length; index++) {
+            if (Arrays.equals(Arrays.copyOfRange(originalDecoded, index, index + version.length), version)) {
+                byte[] wrongVersion = originalDecoded.clone();
+                wrongVersion[index + version.length - 1] = '0';
+                Files.write(decoded, wrongVersion);
+                break;
+            }
+        }
+        assertFalse(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+
+        Files.write(decoded, originalDecoded);
+        assertTrue(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+
+        FileTime mtime = Files.getLastModifiedTime(source);
+        Files.setLastModifiedTime(source, FileTime.fromMillis(mtime.toMillis() + 5_000L));
+        assertFalse(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+
+        Files.setLastModifiedTime(source, mtime);
+        assertTrue(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
+
+        Files.write(source, wave(48000, 1, new float[1_025]));
+        Files.setLastModifiedTime(source, mtime);
+        assertFalse(NativeAudioPreparation.isReusableFast(source.toFile(), decoded.toFile()));
     }
 
     private void assertNoPartial() throws IOException {

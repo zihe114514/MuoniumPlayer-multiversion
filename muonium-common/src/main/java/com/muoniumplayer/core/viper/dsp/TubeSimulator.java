@@ -4,6 +4,8 @@ package com.muoniumplayer.core.viper.dsp;
 // 逐行移植自 ViPERDSP/viper/effects/TubeSimulator.h/.cpp
 public final class TubeSimulator {
     private boolean enable_;
+    private int samplingRate_ = 44100;
+    private double alpha_ = 0.5;
 
     private final double[] acc_ = new double[2];
 
@@ -17,10 +19,17 @@ public final class TubeSimulator {
         if (!enable_) return;
 
         for (int i = 0; i < frames; i++) {
-            acc_[0] = (acc_[0] + buffer[i * 2]) / 2.0;
-            acc_[1] = (acc_[1] + buffer[i * 2 + 1]) / 2.0;
+            acc_[0] += alpha_ * (buffer[i * 2] - acc_[0]);
+            acc_[1] += alpha_ * (buffer[i * 2 + 1] - acc_[1]);
             buffer[i * 2] = (float) acc_[0];
             buffer[i * 2 + 1] = (float) acc_[1];
+        }
+    }
+
+    public void setSampleRate(int samplingRate) {
+        if (samplingRate > 0 && samplingRate_ != samplingRate) {
+            samplingRate_ = samplingRate;
+            alpha_ = samplingRate == 44100 ? 0.5 : 1.0 - Math.pow(0.5, 44100.0 / samplingRate);
         }
     }
 

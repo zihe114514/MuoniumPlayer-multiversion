@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class NativeFlacPreparationTest {
     private static final int BLOCK_SIZE = 16;
     private static final int CHANNELS = 2;
-    private static final int SAMPLE_RATE = 96000;
+    private static final int SAMPLE_RATE = 48000;
     private static final int METADATA_BYTES = 42;
 
     @TempDir

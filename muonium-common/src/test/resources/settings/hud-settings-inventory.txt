@@ -123,7 +123,7 @@
 1 × SLIDER | 面板模糊 | setting=BLOSSOM_BLUR | 卡片背景糊不糊。
 1 × SLIDER | 面板模糊倍率 | setting=GLASS_BLUR_PLAYER | 单独调播放器面板这一面的模糊程度，是在上面「玻璃模糊」的基础上再乘的倍数。1 是和全局一样。只在「播放器面板用真玻璃」打开时有效。
 1 × SLIDER | 音乐卡缩放 | setting=ISLAND_MINI_CARD_SCALE | 五款灵动岛展开音乐卡的整体大小。
-1 × SLIDER | 音乐胶囊最大长度 | setting=ISLAND_MUSIC_CAPSULE_MAX_WIDTH | 歌词短时胶囊跟着变宽，最长到这里为止，再长就滚动显示。
+1 × SLIDER | 音乐胶囊最大长度 | setting=ISLAND_MUSIC_CAPSULE_MAX_WIDTH | 短歌词伸展时胶囊跟着变宽，最大长度到这里为止，超出就滚动显示。
 1 × SLIDER | 频谱透明度 | setting=SPECTRUM_OPACITY | 频谱有多透明。一直开着的话，调低一点不那么挡视线。
 1 × SLIDER | 频谱高度 | setting=SPECTRUM_HEIGHT | 频谱有多高。
 1 × THEME_GRID | 配色预设 | setting=- | 点击色卡立即切换；左上角是页面底色，中间是强调色。

@@ -3371,43 +3371,41 @@ public class CloudMusic implements SharedConstants {
 
         private static File resolvePlayableAudioFileLocked(File sourceFile, Music song) {
             File decodedFile = AudioCacheFiles.getDecodedWavFile(sourceFile);
-            if (AudioCacheFiles.isReusableDecodedWav(sourceFile, decodedFile)) return decodedFile;
-            String container = AudioContainerSupport.detectContainer(sourceFile);
-            if (container == null) {
-                // Preserve the native failure/cause rather than calling a load error "bad extension".
-                try {
-                    NativeAudioPreparation.probe(sourceFile);
-                } catch (IOException | LinkageError failure) {
-                    throw new IllegalStateException("Native audio probe failed: " + sourceFile.getName(), failure);
-                }
-                throw new IllegalStateException("Native audio probe returned no container: " + sourceFile.getName());
-            }
+            if (AudioCacheFiles.isReusableDecodedWavFast(sourceFile, decodedFile)) return decodedFile;
             long transcodeStartedAt = System.currentTimeMillis();
             String trackName = trackDisplayName(song, null);
             String targetFormat = audioFileExtension(decodedFile.getName());
             final boolean quietTranscode = quietDownload();
-            if (!quietTranscode) {
-                DownloadDynamicIsland.beginTranscode(trackName, container, targetFormat);
-            }
+            final String[] openedContainer = new String[1];
             try {
                 final java.util.function.DoubleConsumer transcodeProgress = progress -> {
                     if (!quietTranscode) {
                         DownloadDynamicIsland.updateTranscodeProgress(trackName, progress);
                     }
                 };
-                // All inputs, including MP3/WAV and audio tracks in video containers, use one decoder.
-                NativeAudioPreparation.decodeToWav(sourceFile, decodedFile, transcodeProgress);
+                // Open, probe and decode in one native session without a duplicate upfront probe.
+                NativeAudioPreparation.decodeToWav(sourceFile, decodedFile, transcodeProgress, info -> {
+                    String container = AudioContainerSupport.containerFromDemuxer(info.container());
+                    openedContainer[0] = container;
+                    if (!quietTranscode) {
+                        DownloadDynamicIsland.beginTranscode(trackName, container, targetFormat);
+                    }
+                }, new com.muoniumplayer.core.audio.ffmpeg.CancellationToken());
             } catch (IOException | LinkageError failure) {
                 if (!quietTranscode) {
-                    DownloadDynamicIsland.cancelTranscode(trackName);
+                    if (openedContainer[0] != null) {
+                        DownloadDynamicIsland.cancelTranscode(trackName);
+                    }
                 }
                 // The transaction owns only its .part; source and previous completed PCM survive.
                 throw new IllegalStateException("Native audio decode failed: " + sourceFile.getName(), failure);
             }
             MusicAudioCache.enforceLimitAsync();
             if (!quietTranscode) {
-                DownloadDynamicIsland.finishTranscode(trackName, container, targetFormat,
-                        System.currentTimeMillis() - transcodeStartedAt);
+                if (openedContainer[0] != null) {
+                    DownloadDynamicIsland.finishTranscode(trackName, openedContainer[0], targetFormat,
+                            System.currentTimeMillis() - transcodeStartedAt);
+                }
             }
             return decodedFile;
         }
@@ -5777,7 +5775,7 @@ public class CloudMusic implements SharedConstants {
         if (cached == null || !cached.isFile()) return null;
         try {
             File decoded = AudioCacheFiles.getDecodedWavFile(cached);
-            return AudioCacheFiles.isReusableDecodedWav(cached, decoded) ? decoded : null;
+            return AudioCacheFiles.isReusableDecodedWavFast(cached, decoded) ? decoded : null;
         } catch (Throwable ignored) {
             return null;
         }

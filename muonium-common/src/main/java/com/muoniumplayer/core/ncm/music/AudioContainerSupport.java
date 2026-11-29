@@ -45,19 +45,22 @@ public final class AudioContainerSupport {
     public static String detectContainer(File source) {
         if (source == null || !source.isFile() || source.length() == 0) return null;
         try {
-            String demuxer = NativeAudioPreparation.probe(source).container();
-            if (demuxer == null) return null;
-            List<String> names = List.of(demuxer.toLowerCase(Locale.ROOT).split(","));
-            if (names.contains("mov") || names.contains("mp4")) return "mp4";
-            if (names.contains("matroska") || names.contains("webm")) return "mkv";
-            if (names.contains("mpegts")) return "ts";
-            for (String name : names) {
-                if (isSupportedContainer(name)) return name;
-            }
-            // A successful audio-track/decoder probe may expose an uncommon enabled demuxer.
-            return "audio";
+            return containerFromDemuxer(NativeAudioPreparation.probe(source).container());
         } catch (IOException | LinkageError failure) {
             return null;
         }
+    }
+
+    static String containerFromDemuxer(String demuxer) {
+        if (demuxer == null) return null;
+        List<String> names = List.of(demuxer.toLowerCase(Locale.ROOT).split(","));
+        if (names.contains("mov") || names.contains("mp4")) return "mp4";
+        if (names.contains("matroska") || names.contains("webm")) return "mkv";
+        if (names.contains("mpegts")) return "ts";
+        for (String name : names) {
+            if (isSupportedContainer(name)) return name;
+        }
+        // A successful audio-track/decoder probe may expose an uncommon enabled demuxer.
+        return "audio";
     }
 }

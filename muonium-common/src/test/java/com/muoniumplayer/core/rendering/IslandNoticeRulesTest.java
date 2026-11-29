@@ -8,15 +8,27 @@ class IslandNoticeRulesTest {
     void downloadAndInferenceSuccessUseBubblesButFailureAndCoveredSurfacesDoNot() {
         assertTrue(IslandNoticeRules.completionUsesBubble(true, false));
         assertTrue(IslandNoticeRules.completionUsesBubble(false, true));
+        assertTrue(IslandNoticeRules.completionUsesBubble(false, false, true));
         assertFalse(IslandNoticeRules.completionUsesBubble(false, false));
+        assertFalse(IslandNoticeRules.completionUsesBubble(false, false, false));
         assertTrue(IslandNoticeRules.downloadCompletionUsesBubble(true, true, false, false, 0));
         assertTrue(IslandNoticeRules.downloadCompletionUsesBubble(true, true, false, true, 1));
         assertFalse(IslandNoticeRules.downloadCompletionUsesBubble(true, true, false, true, 2));
         assertFalse(IslandNoticeRules.downloadCompletionUsesBubble(true, false, false, false, 0));
         assertFalse(IslandNoticeRules.downloadCompletionUsesBubble(true, true, true, false, 0));
+        // 播放器界面打开时，成功气泡不叠在主界面上；三种成功气泡一视同仁。
+        assertFalse(IslandNoticeRules.completionUsesBubble(true, false, false, true));
+        assertFalse(IslandNoticeRules.completionUsesBubble(false, true, false, true));
+        assertFalse(IslandNoticeRules.completionUsesBubble(false, false, true, true));
+        assertTrue(IslandNoticeRules.completionUsesBubble(true, false, false, false));
+        assertTrue(IslandNoticeRules.completionUsesBubble(false, true, false, false));
+        assertTrue(IslandNoticeRules.completionUsesBubble(false, false, true, false));
+        assertFalse(IslandNoticeRules.completionUsesBubble(false, false, false, false));
         assertTrue(IslandNoticeRules.activityBorderActive(true, false));
         assertTrue(IslandNoticeRules.activityBorderActive(false, true));
+        assertTrue(IslandNoticeRules.activityBorderActive(false, false, true));
         assertFalse(IslandNoticeRules.activityBorderActive(false, false));
+        assertFalse(IslandNoticeRules.activityBorderActive(false, false, false));
         assertTrue(IslandNoticeRules.bubblePresentationReady(true, true, 1f, true));
         assertFalse(IslandNoticeRules.bubblePresentationReady(true, false, 1f, true));
         assertFalse(IslandNoticeRules.bubblePresentationReady(true, true, .5f, true));
@@ -116,5 +128,15 @@ class IslandNoticeRulesTest {
         assertEquals(1_800L, IslandNoticeRules.minimumVisibleMillis(3, false));
         assertEquals(500L, IslandNoticeRules.minimumVisibleMillis(2, true));
         assertEquals(1_000L, IslandNoticeRules.minimumVisibleMillis(1, false));
+    }
+
+    @Test
+    void rendererFeedsThePlayerUiFlagIntoTheCompletionBubbleGate() throws Exception {
+        java.nio.file.Path source = com.muoniumplayer.testsupport.ProjectPaths.sharedJava().resolve(
+                java.nio.file.Paths.get("com", "muoniumplayer", "core", "rendering",
+                        "DownloadDynamicIsland.java"));
+        String renderer = java.nio.file.Files.readString(source, java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(renderer.contains("inferenceSuccessBubble, transcodeSuccessBubble, scene.playerUiOpen);"),
+                "成功气泡的门禁必须读 scene.playerUiOpen，否则播放器打开时气泡会压住主界面");
     }
 }

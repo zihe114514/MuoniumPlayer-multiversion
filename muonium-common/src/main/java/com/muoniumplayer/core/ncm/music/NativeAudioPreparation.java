@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,6 +25,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Properties;
+import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
 
 /**
@@ -40,9 +42,11 @@ import java.util.function.DoubleConsumer;
  * or an existing destination. Source content is checked again before publishing.
  */
 final class NativeAudioPreparation {
-    static final String CACHE_VERSION = "javacpp-8.1.2-1.5.14-f32-96k-stereo-v2";
+    static final String CACHE_VERSION = "javacpp-8.1.2-1.5.14-f32-48k-stereo-v3";
     static final long MAX_PCM_BYTES = Integer.MAX_VALUE - 65_536L; // legacy JSyn signed chunk size
     private static final int HEADER_BYTES = 56; // RIFF, fmt(16), fact(4), data
+    private static final int DECODE_BLOCK_FRAMES = 16_384;
+    private static final int IO_BUFFER_BYTES = 262_144;
     private static final byte[] FLOAT_SUBTYPE = {3, 0, 0, 0, 0, 0, 16, 0,
             (byte) 128, 0, 0, (byte) 170, 0, 56, (byte) 155, 113};
     private static final int MAX_MANIFEST_BYTES = 65_536;
@@ -60,11 +64,16 @@ final class NativeAudioPreparation {
     }
 
     static File decodeToWav(File source, File destination, DoubleConsumer progress) throws IOException {
-        return decodeToWav(source, destination, progress, new CancellationToken());
+        return decodeToWav(source, destination, progress, null, new CancellationToken());
     }
 
     static File decodeToWav(File source, File destination, DoubleConsumer progress,
                             CancellationToken token) throws IOException {
+        return decodeToWav(source, destination, progress, null, token);
+    }
+
+    static File decodeToWav(File source, File destination, DoubleConsumer progress,
+                            Consumer<AudioInfo> onOpen, CancellationToken token) throws IOException {
         requireWorker();
         requireSource(source);
         if (destination == null) throw new IOException("Missing decoded audio destination");
@@ -84,7 +93,8 @@ final class NativeAudioPreparation {
                     OutputSpec.stereo(AudioProcessingSettings.SAMPLE_RATE), token);
                  FloatWaveWriter writer = new FloatWaveWriter(candidate, decoder.info(), decoder.outputChannelMask())) {
                 AudioInfo info = decoder.info();
-                PcmBlock block = new PcmBlock(4096, info.outputChannels());
+                if (onOpen != null) onOpen.accept(info);
+                PcmBlock block = new PcmBlock(DECODE_BLOCK_FRAMES, info.outputChannels());
                 int frames;
                 while ((frames = decoder.read(block)) >= 0) {
                     token.throwIfCancelled();
@@ -98,10 +108,10 @@ final class NativeAudioPreparation {
                 token.throwIfCancelled();
                 writer.finish(manifest);
             }
-            if (!identity.equals(SourceIdentity.read(source, token))) {
+            if (!identity.matchesStat(source)) {
                 throw new IOException("Audio source changed during decode");
             }
-            if (!validate(candidate.toFile(), identity, token)) {
+            if (!validate(candidate.toFile(), identity, token, false)) {
                 throw new IOException("Native decoded audio failed complete artifact validation");
             }
             token.throwIfCancelled();
@@ -124,7 +134,22 @@ final class NativeAudioPreparation {
         try {
             requireWorker();
             CancellationToken token = new CancellationToken();
-            return validate(decoded, SourceIdentity.read(source, token), token);
+            return validate(decoded, SourceIdentity.read(source, token), token, true);
+        } catch (IOException | IllegalArgumentException failure) {
+            return false;
+        }
+    }
+
+    /** Fast playback cache hit check: verifies WAV/mnat structure and source stat without full-file SHA-256. */
+    static boolean isReusableFast(File source, File decoded) {
+        if (source == null || decoded == null || !source.isFile() || !decoded.isFile()) return false;
+        try {
+            requireWorker();
+            CancellationToken token = new CancellationToken();
+            Properties metadata = inspect(decoded, token, false);
+            return source.getCanonicalPath().equals(metadata.getProperty("source.path"))
+                    && Long.toString(source.length()).equals(metadata.getProperty("source.size"))
+                    && Long.toString(source.lastModified()).equals(metadata.getProperty("source.modified"));
         } catch (IOException | IllegalArgumentException failure) {
             return false;
         }
@@ -140,14 +165,15 @@ final class NativeAudioPreparation {
         }
     }
 
-    private static boolean validate(File decoded, SourceIdentity source, CancellationToken token)
-            throws IOException {
-        Properties metadata = inspect(decoded, token, true);
+    private static boolean validate(File decoded, SourceIdentity source, CancellationToken token,
+                                    boolean checkPcm) throws IOException {
+        Properties metadata = inspect(decoded, token, checkPcm);
         Properties expected = source.properties();
         for (String key : expected.stringPropertyNames()) {
             if (!expected.getProperty(key).equals(metadata.getProperty(key))) return false;
         }
-        return true;
+        String pcmHash = metadata.getProperty("pcm.sha256");
+        return pcmHash != null && pcmHash.length() == 64;
     }
 
     /** Accept only complete products of this adapter, not arbitrary WAV-looking headers. */
@@ -256,7 +282,7 @@ final class NativeAudioPreparation {
             long modified = source.lastModified();
             MessageDigest hash = NativeAudioPreparation.sha256();
             try (InputStream input = Files.newInputStream(source.toPath())) {
-                byte[] buffer = new byte[65536];
+                byte[] buffer = new byte[IO_BUFFER_BYTES];
                 int count;
                 while ((count = input.read(buffer)) >= 0) {
                     token.throwIfCancelled();
@@ -268,6 +294,10 @@ final class NativeAudioPreparation {
             }
             return new SourceIdentity(source.getCanonicalPath(), size, modified,
                     HexFormat.of().formatHex(hash.digest()));
+        }
+        boolean matchesStat(File source) throws IOException {
+            return source.isFile() && source.length() == size && source.lastModified() == modified
+                    && source.getCanonicalPath().equals(path);
         }
         Properties properties() {
             Properties p = new Properties();
@@ -288,7 +318,10 @@ final class NativeAudioPreparation {
         private final boolean extensible;
         private final int headerBytes;
         private final MessageDigest digest = sha256();
-        private final ByteBuffer buffer;
+        private final byte[] writeBuffer = new byte[IO_BUFFER_BYTES];
+        private final FloatBuffer floatView = ByteBuffer.wrap(writeBuffer)
+                .order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+        private int bufferedFloats;
         private long frames;
 
         FloatWaveWriter(Path destination, AudioInfo info, long channelMask) throws IOException {
@@ -305,7 +338,6 @@ final class NativeAudioPreparation {
                 throw new IOException("Legacy disk PCM adapter requires an explicit WAVE speaker mask");
             }
             headerBytes = extensible ? 80 : HEADER_BYTES;
-            buffer = ByteBuffer.allocate(4096 * info.outputChannels() * 4).order(ByteOrder.LITTLE_ENDIAN);
             file = new RandomAccessFile(destination.toFile(), "rw");
             try {
                 file.setLength(headerBytes);
@@ -317,21 +349,37 @@ final class NativeAudioPreparation {
         }
         void write(float[] samples, int count) throws IOException {
             int channels = info.outputChannels();
-            long bytes = (long) count * channels * 4;
-            if (count <= 0 || count > 4096 || count * channels > samples.length
-                    || (frames + count) * channels * 4 > MAX_PCM_BYTES) {
+            int totalFloats = count * channels;
+            if (count <= 0 || count > DECODE_BLOCK_FRAMES || totalFloats > samples.length
+                    || (frames + count) * channels * 4L > MAX_PCM_BYTES) {
                 throw new IOException("Native PCM exceeds the legacy disk adapter limit");
             }
-            buffer.clear();
-            for (int index = 0; index < count * channels; index++) {
+            for (int index = 0; index < totalFloats; index++) {
                 if (!Float.isFinite(samples[index])) throw new IOException("Non-finite decoded PCM");
-                buffer.putFloat(samples[index]);
             }
-            file.write(buffer.array(), 0, (int) bytes);
-            digest.update(buffer.array(), 0, (int) bytes);
+            int capacityFloats = writeBuffer.length / 4;
+            int offset = 0;
+            while (offset < totalFloats) {
+                int chunk = Math.min(totalFloats - offset, capacityFloats - bufferedFloats);
+                floatView.position(bufferedFloats);
+                floatView.put(samples, offset, chunk);
+                bufferedFloats += chunk;
+                offset += chunk;
+                if (bufferedFloats == capacityFloats) {
+                    flushBuffer();
+                }
+            }
             frames += count;
         }
+        private void flushBuffer() throws IOException {
+            if (bufferedFloats == 0) return;
+            int bytes = bufferedFloats * 4;
+            file.write(writeBuffer, 0, bytes);
+            digest.update(writeBuffer, 0, bytes);
+            bufferedFloats = 0;
+        }
         void finish(Properties manifest) throws IOException {
+            flushBuffer();
             if (frames == 0) throw new IOException("No audio samples decoded");
             manifest.setProperty("data.offset", Integer.toString(headerBytes));
             manifest.setProperty("channel.mask", Long.toString(channelMask));
@@ -365,7 +413,6 @@ final class NativeAudioPreparation {
             header.put(new byte[]{'f','a','c','t'}).putInt(4).putInt((int) frames);
             header.put(new byte[]{'d','a','t','a'}).putInt((int) dataBytes);
             file.write(header.array());
-            file.getFD().sync();
         }
         @Override public void close() throws IOException { file.close(); }
     }

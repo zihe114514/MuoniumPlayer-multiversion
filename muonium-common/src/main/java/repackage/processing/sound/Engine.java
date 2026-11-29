@@ -157,9 +157,9 @@ public class Engine {
 	// 用于控制全局输出音量的每个输出通道的乘数
 	private Multiply[] volume;
 
-	// 主音乐图的统一高保真域。源文件在后台由 libswresample 一次性转到此率，
-	// 播放读头不再在音频线程上承担线性插值；最终设备可自行回落到硬件原生率。
-	private int sampleRate = 96000;
+	// 主音乐图的统一高保真域（48 kHz）。44.1k/Hi-Res 源文件在后台由 libswresample 一次性带限转到此率，
+	// 播放读头按 1:1 相位读取不再在音频线程线性插值，并与 OpenAL/SVC/ViPER 原生率对齐。
+	private int sampleRate = 48000;
 
 	protected int inputDevice = -1;
 	protected int outputDevice = -1;

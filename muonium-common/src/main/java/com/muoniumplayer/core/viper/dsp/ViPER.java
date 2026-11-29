@@ -112,6 +112,7 @@ public final class ViPER {
         stereoImager_.reset();
 
         reverberation_.setEnable(false);
+        reverberation_.setSampleRate(samplingRate_);
         reverberation_.reset();
 
         playbackGain_.setEnable(false);
@@ -156,6 +157,7 @@ public final class ViPER {
         cure_.reset();
 
         tubeSimulator_.setEnable(false);
+        tubeSimulator_.setSampleRate(samplingRate_);
         tubeSimulator_.reset();
 
         analogX_.setEnable(false);
@@ -331,6 +333,7 @@ public final class ViPER {
         stereoImager_.setSampleRate(samplingRate_);
         stereoImager_.reset();
 
+        reverberation_.setSampleRate(samplingRate_);
         reverberation_.reset();
 
         playbackGain_.setSampleRate(samplingRate_);
@@ -366,6 +369,7 @@ public final class ViPER {
         cure_.setSampleRate(samplingRate_);
         cure_.reset();
 
+        tubeSimulator_.setSampleRate(samplingRate_);
         tubeSimulator_.reset();
 
         analogX_.setSampleRate(samplingRate_);
@@ -396,6 +400,7 @@ public final class ViPER {
     public void resetBuffers() {
         adaptiveBuffer_.flushBuffer();
         waveBuffer_.reset();
+        reverberation_.setSampleRate(samplingRate_);
         reverberation_.reset();
     }
 
