@@ -8,6 +8,7 @@ import com.muoniumplayer.api.interfaces.render.FontUtil;
 import com.muoniumplayer.api.interfaces.render.GLStateManager;
 import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
+import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
@@ -40,6 +41,9 @@ import sun.misc.Unsafe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -364,6 +368,127 @@ class SPlayerSettingsRenderProbeTest {
     }
 
     /**
+     * 数值框在「没人碰它」的时候也要像个数值框：框里显示着当前的值，而且从弹层的真实点击入口
+     * （{@code onMouseClickReceived}）点下去能进入编辑。
+     *
+     * <p>为什么单独钉这个：上面的用例直接调 {@code slider.onMouseClicked}，绕过了控件树的派发，
+     * 于是「点击根本到不了滑块」「平时框里是空的」这两种坏法它都发现不了 —— 而这两样恰恰都出过。
+     * 这里一律走弹层入口，坐标取控件渲染后的真实位置。</p>
+     *
+     * <p>离屏环境里鼠标并没有真的按着，所以「按下期间会不会被输入框自己的失焦逻辑打断」这一段
+     * 不在它的验证范围内；那一条由 SPlayerSettingsSheetStaticTest 的焦点守卫负责。</p>
+     */
+    @Test
+    void sliderValueFieldShowsItsValueAndOpensEditingThroughTheRealClickPath() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        long[] nanos = {0L};
+        SPlayerSettingsMotion.clock(() -> nanos[0]);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            // 常规设置页的第一节就是两条滑条（界面淡入淡出速度 / 界面切换动画速度）。
+            selectCategory(sheet, 0);
+            for (int ms = 0; ms <= 900; ms += 16) renderAt(canvas, sheet, nanos, ms);
+
+            Object slider = null;
+            HudSetting setting = null;
+            for (Object row : (Iterable<?>) invoke(field(sheet, "body"), "getChildren")) {
+                if (!row.getClass().getSimpleName().equals("SettingRow")) continue;
+                HudSettingsModel.Entry entry = (HudSettingsModel.Entry) field(row, "entry");
+                if (entry == null || entry.kind != HudSettingsModel.Kind.SLIDER || !entry.isVisible()) continue;
+                for (Object child : (Iterable<?>) invoke(row, "getChildren")) {
+                    if (child.getClass().getSimpleName().equals("SliderControl")) {
+                        slider = child;
+                        setting = entry.setting;
+                    }
+                }
+                if (slider != null) break;
+            }
+            assertNotNull(slider, "常规设置页里没找到滑条");
+            assertFalse((Boolean) invoke(slider, "isHidden"), "滑条控件不应是隐藏的");
+
+            // ── 平时：框里显示带后缀的当前值（不是空的）──
+            TextFieldWidget valueField = (TextFieldWidget) field(slider, "field");
+            String shown = valueField.getText();
+            assertEquals(HudSettingsModel.formatValue(setting, setting.getValue()), shown,
+                    "没进入编辑时，数值框里应显示当前的值");
+            assertFalse((Boolean) invoke(valueField, "isHidden"), "数值框平时也要显示");
+            assertFalse((Boolean) field(slider, "editing"), "还没点，不该是编辑态");
+
+            // ── 从弹层的真实入口点数值框：按真实的时序走 —— 按下、派发点击、按住期间渲染几帧、松开 ──
+            // 「按住期间渲染」这一步不能省：输入框自己的失焦逻辑、拖动逻辑都是在渲染时看鼠标状态的，
+            // 只派发点击不渲染的话，那些路径根本不会跑。26.3 的 Mouse 读的是一块可投喂的位图，不查硬件。
+            double x = (Double) invoke(valueField, "getX") + (Double) invoke(valueField, "getWidth") * .5;
+            double y = (Double) invoke(valueField, "getY") + (Double) invoke(valueField, "getHeight") * .5;
+            // 先把鼠标挪过去渲染一帧：悬停状态是上一帧算出来的，真实使用时也是如此。
+            sheet.renderWidget(x, y, 0);
+            try {
+                Mouse.setButtonPressed(0, true);
+                sheet.onMouseClickReceived(x, y, 0);
+                assertTrue((Boolean) field(slider, "editing"),
+                        "从弹层入口点数值框应进入编辑态（滑条位置 [" + invoke(slider, "getX") + ", "
+                                + (Double) invoke(slider, "getX") + (Double) invoke(slider, "getWidth") + "]，点在 x=" + x + "）");
+                // 鼠标还按着：这一帧是「点进去之后」的第一帧，也是最容易被打断的一帧。
+                for (int frame = 0; frame < 5; frame++) {
+                    nanos[0] += 16_000_000L;
+                    sheet.renderWidget(x, y, 0);
+                }
+                assertTrue(valueField.isFocused(), "鼠标还按着的那几帧里，输入框不应失去焦点");
+                assertTrue((Boolean) field(slider, "editing"), "鼠标还按着的那几帧里，不应退出编辑态");
+            } finally {
+                Mouse.setButtonPressed(0, false);
+            }
+            // 松开后再渲染：退出了编辑、或者被拖动了滑条，都是坏的。
+            for (int frame = 0; frame < 5; frame++) {
+                nanos[0] += 16_000_000L;
+                sheet.renderWidget(x, y, 0);
+            }
+            assertTrue((Boolean) field(slider, "editing"), "松开鼠标后应仍在编辑态");
+            assertTrue(valueField.isFocused(), "进入编辑态时输入框应聚焦");
+            assertFalse((Boolean) field(slider, "dragging"), "点的是数值框，不是轨道：滑条不应进入拖动");
+            assertEquals(trimUnit(HudSettingsModel.formatValue(setting, setting.getValue())), valueField.getText(),
+                    "进入编辑时框里应是去掉后缀的数值");
+            assertSame(slider, field(sheet, "editingSlider"), "弹层应登记正在编辑的滑条");
+
+            // ── 点到卡片外面（右栏第一张卡片上方的空白：分区标题以下、卡片以上没有可点的东西）
+            // = 点到框外，提交并退出编辑 ──
+            float before = setting.getValue();
+            valueField.setText(trimUnit(HudSettingsModel.formatValue(setting, setting.getValue())));
+            double unit = (Double) field(sheet, "unit");
+            double dialogX = (Double) invoke(field(sheet, "dialog"), "getX");
+            double dialogY = (Double) invoke(field(sheet, "dialog"), "getY");
+            double outsideX = dialogX + unit * (SPlayerSettingsGeometry.SIDEBAR + SPlayerSettingsGeometry.CONTENT_X + 4);
+            double outsideY = dialogY + unit * 6;
+            sheet.renderWidget(outsideX, outsideY, 0);
+            sheet.onMouseClickReceived(outsideX, outsideY, 0);
+            assertFalse((Boolean) field(slider, "editing"), "点到别处应退出编辑态");
+            assertNull(field(sheet, "editingSlider"), "退出后弹层不该再记着它");
+            assertEquals(before, setting.getValue(), 1e-5f, "没改数值就点到别处，值不应变");
+
+            // ── 点滑条轨道：拖动，而不是进入编辑 ──
+            double trackX = (Double) invoke(slider, "getX") + (Double) invoke(slider, "getWidth") * .25;
+            double midY = (Double) invoke(slider, "getY") + (Double) invoke(slider, "getHeight") * .5;
+            sheet.renderWidget(trackX, midY, 0);
+            sheet.onMouseClickReceived(trackX, midY, 0);
+            assertFalse((Boolean) field(slider, "editing"), "点轨道不应进入编辑态");
+            assertTrue((Boolean) field(slider, "dragging"), "点轨道应开始拖动滑条");
+        } finally {
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    /** 把格式化值末尾的非数字后缀去掉（{@code 1.25×} → {@code 1.25}），与控件进编辑时填的内容同口径。 */
+    private static String trimUnit(String formatted) {
+        int end = formatted.length();
+        while (end > 0 && !Character.isDigit(formatted.charAt(end - 1)) && formatted.charAt(end - 1) != '.') end--;
+        return formatted.substring(0, end);
+    }
+
+    /**
      * 取色器按 SColor 的弹层重做：SV 饱和度/明度面板 + 色相条 + 可输入的 HEX 框。
      * 验证拖 SV 改饱和度与明度、拖色相条改色相、HEX 合法输入写入、非法输入回退、Esc 取消。
      */
@@ -399,6 +524,10 @@ class SPlayerSettingsRenderProbeTest {
                 }
             }
             assertTrue(colorEntry != null, "找不到可见的 COLOR 条目");
+            // 3D 歌词的取色条目在「3D 歌词」关着时是锁死的（点不开）。HudConfig 的默认值是关，
+            // 所以探针要自己把它打开，否则「点色块应打开取色弹层」永远不成立。测完还原，不动用户配置。
+            boolean originalWorldLyrics = com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled;
+            com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled = true;
             // Entry.getColor() 先查 lyrics() 再看目标：离屏时歌词控件为 null，读出来永远是兜底灰 9AA6B8。
             // 所以断言直接读真正的存储位置 HudConfig.worldLyricsGlowColorRgb。
             int original = com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorRgb;
@@ -500,6 +629,7 @@ class SPlayerSettingsRenderProbeTest {
                 write(surface, output.resolve("color-after.png"));
             } finally {
                 com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorRgb = original;
+                com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled = originalWorldLyrics;
             }
         } finally {
             SPlayerSettingsMotion.clock(null);

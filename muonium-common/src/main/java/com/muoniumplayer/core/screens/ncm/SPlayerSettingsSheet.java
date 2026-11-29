@@ -1674,13 +1674,19 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             // 数值框里的字始终由子控件 TextField 画（平时显示带后缀的值，编辑中显示输入的数字）。
             // 只有一条画文字的路，两种状态的左沿、基线、选区与光标就天然对得上 —— 以前非编辑态是
             // SPlayerStyle.text 贴着框的左沿画、编辑态才是带 6px 内边距的 TextField，一进编辑数字就横跳一下。
+            // 平时每帧把当前值写进去：值会跟着滑条拖动、模板套用、别处的联动变，不能只在进编辑时写一次。
+            if (!editing) field.setText(HudSettingsModel.formatValue(setting, setting.getValue()));
             field.setHidden(false);
-            field.setBounds(fx + u(6), fy, Math.max(1.0, fieldW - u(12)), fh);
+            // 位置是「相对本控件」的偏移，不能用上面的 fx/fy：那是屏幕绝对坐标（画外框用的），
+            // 里面已经含了本控件自己的位置，再当偏移传进去就会被加第二遍，输入框被甩到数值框右边很远的地方。
+            // 以前就是这样错的 —— 而那时输入框平时是隐藏的，所以只看得出「数字贴着框的左沿、不居中」。
+            field.setBounds(getWidth() - fieldW + u(6), (getHeight() - u(34)) * .5,
+                    Math.max(1.0, fieldW - u(12)), fh);
             field.setColor(SPlayerSettingsPalette.onSurface());
             // 未聚焦时 TextField 用的是「未启用色」，平时显示的值会发暗：把它也指到正常文字色。
             field.setDisabledTextColor(SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
             field.setAlpha(alpha);
-            // 非编辑态不响应点击：点击落到本控件，由它决定是进编辑还是拖滑条。
+            // 非编辑态不接收点击：点击落到本控件，由它决定是进编辑还是拖滑条。
             field.setClickable(editing);
         }
 
