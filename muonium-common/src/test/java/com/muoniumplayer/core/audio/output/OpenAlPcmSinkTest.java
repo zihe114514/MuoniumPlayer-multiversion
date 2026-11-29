@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -217,6 +218,98 @@ class OpenAlPcmSinkTest {
         assertTrue(caps.supportsPcm16(6));
     }
 
+    @Test void deviceLostAndDefaultChangedTriggerAutomaticReopenAndPreserveState() throws Exception {
+        FakeDriver first = new FakeDriver();
+        first.deviceName = "USB Headset";
+        FakeDriver second = new FakeDriver();
+        second.deviceName = "Realtek Speakers";
+        FakeDriver third = new FakeDriver();
+        third.deviceName = "USB Headset";
+        List<FakeDriver> drivers = List.of(first, second, third);
+        AtomicInteger index = new AtomicInteger();
+
+        try (OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, () -> drivers.get(index.getAndIncrement()))) {
+            sink.setGain(0.35f);
+            sink.write(new float[] {0.25f, -0.25f}, 0, 1);
+            sink.drain();
+            assertEquals("USB Headset", sink.currentDeviceName());
+
+            first.health = PcmOutputDriver.Health.DEVICE_LOST;
+            await(() -> second.opens == 1 && first.closes == 1);
+            assertEquals(0.35f, second.gain);
+            assertFalse(second.paused);
+            assertEquals("Realtek Speakers", sink.currentDeviceName());
+
+            sink.pause();
+            second.health = PcmOutputDriver.Health.DEFAULT_CHANGED;
+            await(() -> third.opens == 1 && second.closes == 1);
+            assertTrue(third.paused);
+            assertEquals(0.35f, third.gain);
+            assertEquals("USB Headset", sink.currentDeviceName());
+
+            sink.resume();
+            sink.write(new float[] {0.5f, -0.5f}, 0, 1);
+            sink.drain();
+            assertEquals(List.of(0.5f, -0.5f), third.received);
+        }
+        assertEquals(1, third.closes);
+    }
+
+    @Test void threeSecondStallWatchdogReopensAndFailsOnlyIfReplacementAlsoStalls() throws Exception {
+        FakeDriver stalled = new FakeDriver();
+        stalled.consume = false;
+        stalled.deviceName = "Stalled Device";
+        FakeDriver recovered = new FakeDriver();
+        recovered.consume = true;
+        recovered.deviceName = "Recovered Device";
+        List<FakeDriver> recoverySequence = List.of(stalled, recovered);
+        AtomicInteger idx1 = new AtomicInteger();
+
+        try (OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, () -> recoverySequence.get(idx1.getAndIncrement()))) {
+            sink.write(new float[4096], 0, 2048);
+            await(() -> recovered.opens == 1 && stalled.closes == 1, 6);
+            sink.write(new float[] {0.75f, -0.75f}, 0, 1);
+            sink.drain();
+            assertTrue(recovered.received.contains(0.75f));
+        }
+
+        FakeDriver dead1 = new FakeDriver();
+        dead1.consume = false;
+        FakeDriver dead2 = new FakeDriver();
+        dead2.consume = false;
+        List<FakeDriver> hopelessSequence = List.of(dead1, dead2);
+        AtomicInteger idx2 = new AtomicInteger();
+
+        OpenAlPcmSink doomed = OpenAlPcmSink.open(48000, 2, () -> hopelessSequence.get(idx2.getAndIncrement()));
+        IOException failure = assertThrows(IOException.class,
+                () -> doomed.write(new float[40000], 0, 20000));
+        assertTrue(failure.getMessage().contains("stopped consuming"));
+        assertThrows(IOException.class, doomed::close);
+        assertEquals(1, dead1.closes);
+        assertEquals(1, dead2.closes);
+    }
+
+    @Test void manualReloadReopensActiveSinkAndUpdatesDeviceName() throws Exception {
+        FakeDriver first = new FakeDriver();
+        first.deviceName = "Old Device";
+        FakeDriver second = new FakeDriver();
+        second.deviceName = "New Default Device";
+        List<FakeDriver> drivers = List.of(first, second);
+        AtomicInteger index = new AtomicInteger();
+
+        try (OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, () -> drivers.get(index.getAndIncrement()))) {
+            sink.setGain(0.6f);
+            OpenAlPcmSink.ReloadSummary summary = OpenAlPcmSink.reloadAllActive();
+            assertEquals(1, summary.reloaded());
+            assertEquals(0, summary.failed());
+            assertEquals("New Default Device", summary.deviceName());
+            assertEquals("New Default Device", sink.currentDeviceName());
+            assertEquals(1, first.closes);
+            assertEquals(1, second.opens);
+            assertEquals(0.6f, second.gain);
+        }
+    }
+
     private static Thread blockedWriter(OpenAlPcmSink sink, AtomicReference<Throwable> result) {
         Thread writer = new Thread(() -> {
             try { sink.write(new float[(OpenAlPcmSink.RING_FRAMES + 1) * sink.channels()], 0, OpenAlPcmSink.RING_FRAMES + 1); }
@@ -228,7 +321,11 @@ class OpenAlPcmSinkTest {
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        await(condition, 3);
+    }
+
+    private static void await(BooleanSupplier condition, int seconds) throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         while (!condition.getAsBoolean()) {
             if (System.nanoTime() >= until) fail("Condition did not become true");
             Thread.sleep(1);
@@ -238,6 +335,8 @@ class OpenAlPcmSinkTest {
     static final class FakeDriver implements PcmOutputDriver {
         Thread owner;
         volatile boolean paused;
+        volatile Health health = Health.OK;
+        String deviceName = "";
         boolean consume = true;
         boolean failOpen;
         boolean failSubmit;
@@ -258,6 +357,8 @@ class OpenAlPcmSinkTest {
         @Override public PcmOutputCapabilities capabilities() { check(); return new PcmOutputCapabilities(326, 326, true); }
         @Override public int outputChannels() { check(); return channels; }
         @Override public boolean usesFloat32() { check(); return true; }
+        @Override public Health pollHealth() { check(); return health; }
+        @Override public String deviceName() { return deviceName; }
         @Override public int freeBuffers() {
             check();
             if (!paused && consume) { pending = 0; pendingFrames = 0; }

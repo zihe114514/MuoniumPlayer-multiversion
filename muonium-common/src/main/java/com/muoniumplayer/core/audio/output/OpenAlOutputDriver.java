@@ -13,9 +13,11 @@ import org.lwjgl.openal.ALC;
 import org.lwjgl.openal.ALC10;
 import org.lwjgl.openal.ALCapabilities;
 import org.lwjgl.openal.ALCCapabilities;
+import org.lwjgl.openal.EXTDisconnect;
 import org.lwjgl.openal.EXTFloat32;
 import org.lwjgl.openal.EXTMCFormats;
 import org.lwjgl.openal.EXTThreadLocalContext;
+import org.lwjgl.openal.EnumerateAllExt;
 import org.lwjgl.openal.SOFTLoopback;
 import org.lwjgl.openal.SOFTDirectChannels;
 import org.lwjgl.openal.SOFTDirectChannelsRemix;
@@ -47,6 +49,10 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
     private int format;
     private boolean float32;
     private boolean paused;
+    private boolean disconnectSupported;
+    private boolean enumerateAllSupported;
+    private String openedDefaultDevice = "";
+    private String openedDeviceName = "";
     private ALCapabilities ownedAl;
     private ALCCapabilities ownedAlc;
     private PcmOutputCapabilities capabilities;
@@ -71,6 +77,12 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
             ALCCapabilities alc = ALC.createCapabilities(device);
             ownedAlc = alc;
             capabilitiesChanged = true;
+            if (!loopback) {
+                disconnectSupported = alc.ALC_EXT_disconnect;
+                enumerateAllSupported = ALC10.alcIsExtensionPresent(0L, "ALC_ENUMERATE_ALL_EXT");
+                openedDefaultDevice = queryDefaultDeviceName(enumerateAllSupported);
+                openedDeviceName = queryOpenedDeviceName(device, enumerateAllSupported);
+            }
             if (!alc.ALC_EXT_thread_local_context) {
                 throw new IOException("OpenAL requires ALC_EXT_thread_local_context; process context fallback is unsafe");
             }
@@ -196,6 +208,62 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
     @Override public PcmOutputCapabilities capabilities() { return capabilities; }
     @Override public int outputChannels() { return outputChannels; }
     @Override public boolean usesFloat32() { return float32; }
+    @Override public String deviceName() { return openedDeviceName.isEmpty() ? openedDefaultDevice : openedDeviceName; }
+
+    @Override
+    public Health pollHealth() {
+        checkOwner();
+        if (loopback || device == 0 || ownedAlc == null) return Health.OK;
+        ALCCapabilities saved = currentAlc();
+        try {
+            ALC.setCapabilities(ownedAlc);
+            if (disconnectSupported
+                    && ALC10.alcGetInteger(device, EXTDisconnect.ALC_CONNECTED) == ALC10.ALC_FALSE) {
+                return Health.DEVICE_LOST;
+            }
+            String currentDefault = queryDefaultDeviceName(enumerateAllSupported);
+            if (!openedDefaultDevice.isEmpty() && !currentDefault.isEmpty()
+                    && !currentDefault.equals(openedDefaultDevice)) {
+                return Health.DEFAULT_CHANGED;
+            }
+            return Health.OK;
+        } finally {
+            ALC.setCapabilities(saved);
+        }
+    }
+
+    static boolean isDefaultOutputAvailable() {
+        ALCCapabilities saved = currentAlc();
+        long probe = 0;
+        try {
+            long candidate = ALC10.alcOpenDevice((ByteBuffer) null);
+            if (candidate == 0) return false;
+            probe = candidate;
+            ALCCapabilities alc = ALC.createCapabilities(candidate);
+            return alc.ALC_EXT_thread_local_context;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (probe != 0) {
+                try { ALC10.alcCloseDevice(probe); } catch (Throwable ignored) {}
+            }
+            ALC.setCapabilities(saved);
+        }
+    }
+
+    private static String queryDefaultDeviceName(boolean enumerateAll) {
+        String name = enumerateAll
+                ? ALC10.alcGetString(0L, EnumerateAllExt.ALC_DEFAULT_ALL_DEVICES_SPECIFIER)
+                : ALC10.alcGetString(0L, ALC10.ALC_DEFAULT_DEVICE_SPECIFIER);
+        return name == null ? "" : name.trim();
+    }
+
+    private static String queryOpenedDeviceName(long device, boolean enumerateAll) {
+        String name = enumerateAll
+                ? ALC10.alcGetString(device, EnumerateAllExt.ALC_ALL_DEVICES_SPECIFIER)
+                : ALC10.alcGetString(device, ALC10.ALC_DEVICE_SPECIFIER);
+        return name == null ? "" : name.trim();
+    }
 
     @Override public int freeBuffers() throws IOException {
         bind();

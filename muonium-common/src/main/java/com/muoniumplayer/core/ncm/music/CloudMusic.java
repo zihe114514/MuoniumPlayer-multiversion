@@ -30,6 +30,8 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
+import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
+import com.muoniumplayer.core.audio.output.OpenAlPcmSink;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
@@ -1519,6 +1521,10 @@ public class CloudMusic implements SharedConstants {
             return PlayPauseResult.UNAVAILABLE;
         }
         if (activePlayer.isPausing()) {
+            if (repackage.processing.sound.Engine.isCreated()
+                    && !repackage.processing.sound.Engine.isOutputRunning()) {
+                reloadAudioOutput(false);
+            }
             activePlayer.unpause();
             notePlaybackEvent();
             return PlayPauseResult.RESUMED;
@@ -1526,6 +1532,78 @@ public class CloudMusic implements SharedConstants {
         activePlayer.pause();
         notePlaybackEvent();
         return PlayPauseResult.PAUSED;
+    }
+
+    private static final Object AUDIO_RELOAD_LOCK = new Object();
+
+    /** 异步重载音频输出并在灵动岛回报结果（供设置页、播放栏菜单与输出信息弹层调用）。 */
+    public static void reloadAudioOutputAsync() {
+        MultiThreadingUtil.runAsync(() -> reloadAudioOutput(true));
+    }
+
+    /**
+     * 重新打开当前默认音频输出设备，保留当前解码位置与播放/暂停状态。
+     * 先对活的 OpenAL sink 做原地重建；若 JSyn 引擎线程先前已因硬件掉线退出，则重启引擎并重挂当前 deck。
+     */
+    public static boolean reloadAudioOutput(boolean showNotice) {
+        synchronized (AUDIO_RELOAD_LOCK) {
+            OpenAlPcmSink.ReloadSummary summary = OpenALAudioDevice.reloadActiveOutputs();
+            boolean engineRestarted = false;
+            Throwable engineFailure = null;
+            if (repackage.processing.sound.Engine.isCreated()
+                    && !repackage.processing.sound.Engine.isOutputRunning()) {
+                if (!OpenALAudioDevice.hasDefaultOutputDevice()) {
+                    engineFailure = new IOException("未检测到可用的音频输出设备");
+                } else {
+                    try {
+                        engineRestarted = repackage.processing.sound.Engine.restartSynthIfStopped();
+                        if (engineRestarted) {
+                            synchronized (PLAYER_STATE_LOCK) {
+                                AudioPlayer active = player;
+                                AudioPlayer fading = fadingOutPlayer;
+                                if (active != null) active.reattachAfterEngineRestart();
+                                if (fading != null && fading != active) fading.reattachAfterEngineRestart();
+                            }
+                        }
+                    } catch (Throwable failure) {
+                        engineFailure = failure;
+                    }
+                }
+            }
+
+            boolean success = engineFailure == null && summary.failed() == 0
+                    && (summary.reloaded() > 0 || engineRestarted || OpenALAudioDevice.hasDefaultOutputDevice());
+            if (showNotice) {
+                String device = formatAudioDeviceName(
+                        summary.deviceName().isEmpty() ? OpenALAudioDevice.activeDeviceName() : summary.deviceName());
+                String detail;
+                if (success) {
+                    if (summary.reloaded() > 0 || engineRestarted) {
+                        detail = device.isEmpty() ? "已重新打开默认音频输出" : "已切换到「" + device + "」";
+                    } else {
+                        detail = device.isEmpty() ? "默认音频输出设备正常" : "当前默认设备「" + device + "」可用";
+                    }
+                } else {
+                    Throwable cause = engineFailure != null ? engineFailure : summary.failure();
+                    String message = cause == null || cause.getMessage() == null ? "" : cause.getMessage().trim();
+                    detail = message.isEmpty() ? "未检测到可用的音频输出设备" : "重建失败：" + message;
+                }
+                try {
+                    DownloadDynamicIsland.showModelOperationResult("音频输出", detail, success);
+                } catch (Throwable ignored) {
+                }
+            }
+            return success;
+        }
+    }
+
+    public static String formatAudioDeviceName(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("OpenAL Soft on ")) {
+            trimmed = trimmed.substring("OpenAL Soft on ".length()).trim();
+        }
+        return trimmed;
     }
 
     /** {@link #togglePlayPause()} 的结果，供界面与快捷键决定要不要给反馈。 */
@@ -2075,6 +2153,7 @@ public class CloudMusic implements SharedConstants {
          * {@link #holdSeamForFreshCue(AudioPlayer)}。
          */
         private volatile long seamHoldUntil;
+        private volatile long lastEngineRecoveryProbeAt;
 
 
         /** 包内播放牌方法的宿主适配；不在此计算曲线，也不改变原有直写路径。 */
@@ -2720,6 +2799,17 @@ public class CloudMusic implements SharedConstants {
                 // 用新时钟去查旧时间轴查出来的行必然是错的（这就是"切歌歌词不同步"的根因）。
                 if (CloudMusic.lyricsMatchCurrentTrack()) {
                     CloudMusic.updateCurrentLyric(activePlayer.getCurrentTimeMillis());
+                }
+                if (repackage.processing.sound.Engine.isCreated()
+                        && !repackage.processing.sound.Engine.isOutputRunning()
+                        && !activePlayer.isPausing() && !activePlayer.isFinished()) {
+                    long nowMillis = System.currentTimeMillis();
+                    if (nowMillis - lastEngineRecoveryProbeAt >= 500L) {
+                        lastEngineRecoveryProbeAt = nowMillis;
+                        if (OpenALAudioDevice.hasDefaultOutputDevice()) {
+                            CloudMusic.reloadAudioOutput(false);
+                        }
+                    }
                 }
                 NeteasePlaybackHistoryReporter.observe(activePlayer);
                 KuGouPlaybackReporter.observe(activePlayer);

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 
 import java.util.List;
@@ -29,10 +30,13 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     private static final double BUTTON_HEIGHT = SPlayerStyle.px(36);
     private static final double BUTTON_RADIUS = SPlayerStyle.px(6);
 
+    private final SPlayerSettingsMotion.Tween reloadHover =
+            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
     private final SPlayerSettingsMotion.Tween closeHover =
             new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
 
     private double mouseInX, mouseInY;
+    private double reloadLeft, reloadTop, reloadWidth;
     private double closeLeft, closeTop, closeWidth;
 
     public OutputInfoOverlay() {
@@ -79,6 +83,11 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
         double x = mouseX - getX();
         double y = mouseY - getY();
+        if (mouseButton == 0 && x >= reloadLeft && x <= reloadLeft + reloadWidth
+                && y >= reloadTop && y <= reloadTop + BUTTON_HEIGHT) {
+            CloudMusic.reloadAudioOutputAsync();
+            return;
+        }
         if (mouseButton == 0 && x >= closeLeft && x <= closeLeft + closeWidth
                 && y >= closeTop && y <= closeTop + BUTTON_HEIGHT) {
             requestClose();
@@ -119,6 +128,17 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         this.closeTop = dialogY() + dialogHeight() - FOOTER_BOTTOM - BUTTON_HEIGHT;
         this.closeWidth = SPlayerStyle.px(72);
         this.closeLeft = right - this.closeWidth;
+        this.reloadTop = this.closeTop;
+        this.reloadWidth = SPlayerStyle.px(88);
+        this.reloadLeft = this.closeLeft - SPlayerStyle.px(8) - this.reloadWidth;
+        boolean reloadHovered = this.mouseInX >= reloadLeft && this.mouseInX <= reloadLeft + reloadWidth
+                && this.mouseInY >= reloadTop && this.mouseInY <= reloadTop + BUTTON_HEIGHT;
+        double rh = reloadHover.update(reloadHovered ? 1 : 0, now);
+        SPlayerStyle.fill(reloadLeft, reloadTop, reloadWidth, BUTTON_HEIGHT, BUTTON_RADIUS,
+                SPlayerStyle.a(palette.primary(), .16 + .08 * rh, alpha));
+        SPlayerStyle.textCentered(SPlayerStyle.textSm(false), "重载输出", reloadLeft,
+                reloadTop + BUTTON_HEIGHT * .5, reloadWidth, SPlayerStyle.a(palette.primary(), 1.0, alpha));
+
         boolean hover = this.mouseInX >= closeLeft && this.mouseInX <= closeLeft + closeWidth
                 && this.mouseInY >= closeTop && this.mouseInY <= closeTop + BUTTON_HEIGHT;
         double h = closeHover.update(hover ? 1 : 0, now);

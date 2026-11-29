@@ -1165,6 +1165,33 @@ public class AudioPlayer {
     }
 
     /**
+     * 音频引擎线程因硬件掉线退出后，在引擎重启完成后把这路 deck 重新接回当前采样位置并恢复播/停状态。
+     */
+    synchronized void reattachAfterEngineRestart() {
+        if (closed || replacementStopped || !isUsable()) return;
+        SoundFile deck = this.player;
+        boolean wasFinished = this.finished;
+        boolean shouldPlay = this.playRequested && !wasFinished;
+        float positionMs = getCurrentTimeMillis();
+        try {
+            deck.stop();
+        } catch (RuntimeException ignored) {
+        }
+        if (wasFinished) return;
+        if (shouldPlay) {
+            playFrom(positionMs);
+        } else {
+            try {
+                cueTo(positionMs);
+                attachAutomixChain();
+            } catch (RuntimeException ignored) {
+            }
+            this.playRequested = false;
+        }
+        applyComposed(false);
+    }
+
+    /**
      * 返回解码器是否暴露了一个非空、可度量的采样。
      */
     public boolean isUsable() {

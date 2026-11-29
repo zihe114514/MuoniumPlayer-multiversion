@@ -112,6 +112,7 @@ class OpenAlOutputNativeTest {
             driver.resume(); ambient.assertCurrent();
             driver.renderForTest(BufferUtils.createFloatBuffer(256), 128); ambient.assertCurrent();
             driver.freeBuffers(); ambient.assertCurrent();
+            driver.pollHealth(); ambient.assertCurrent();
             driver.clear(); ambient.assertCurrent();
             driver.close(); ambient.assertCurrent();
         }

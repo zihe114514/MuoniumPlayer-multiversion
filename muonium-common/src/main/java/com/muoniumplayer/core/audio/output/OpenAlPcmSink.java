@@ -2,9 +2,15 @@ package com.muoniumplayer.core.audio.output;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * One owned OpenAL output with a bounded float ring. The dedicated worker is the
@@ -15,7 +21,15 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     static final int BLOCK_FRAMES = 1024;
     static final int RING_FRAMES = BLOCK_FRAMES * 8;
     private static final long CONTROL_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
-    private static final long STALL_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static final long STALL_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(3);
+    private static final long HEALTH_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+    private static final long REOPEN_RETRY_WINDOW_NANOS = TimeUnit.SECONDS.toNanos(2);
+    private static final long REOPEN_RETRY_SLEEP_MILLIS = 200L;
+
+    private static final Set<OpenAlPcmSink> ACTIVE_SINKS =
+            Collections.newSetFromMap(new IdentityHashMap<>());
+
+    public record ReloadSummary(int reloaded, int failed, String deviceName, IOException failure) { }
 
     private final int sampleRate;
     private final int channels;
@@ -23,13 +37,15 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     private final Object producer = new Object();
     private final float[] ring;
     private final float[] block;
-    private final PcmOutputDriver driver;
+    private final PcmOutputDriver initialDriver;
+    private final Supplier<PcmOutputDriver> driverFactory;
     private final CountDownLatch ready = new CountDownLatch(1);
     private final CountDownLatch finished = new CountDownLatch(1);
     private final Thread worker;
-    private PcmOutputCapabilities capabilities;
-    private int outputChannels;
-    private boolean float32;
+    private volatile PcmOutputCapabilities capabilities;
+    private volatile int outputChannels;
+    private volatile boolean float32;
+    private volatile String deviceName = "";
     private int readSample;
     private int writeSample;
     private int bufferedFrames;
@@ -40,6 +56,9 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     private long clearApplied;
     private long controlRequested;
     private long controlApplied;
+    private long reopenRequested;
+    private long reopenApplied;
+    private IOException reopenError;
     private boolean paused;
     private float gain = 1f;
     private boolean accepting = true;
@@ -48,17 +67,28 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
 
     /** Requires ALC_EXT_thread_local_context; never changes the process context. */
     public static OpenAlPcmSink open(int sampleRate, int channels) throws IOException {
-        return open(sampleRate, channels, new OpenAlOutputDriver());
+        return open(sampleRate, channels, (Supplier<PcmOutputDriver>) OpenAlOutputDriver::new);
     }
 
     static OpenAlPcmSink open(int sampleRate, int channels, PcmOutputDriver driver) throws IOException {
+        return openInternal(sampleRate, channels, Objects.requireNonNull(driver), null);
+    }
+
+    static OpenAlPcmSink open(int sampleRate, int channels, Supplier<PcmOutputDriver> driverFactory) throws IOException {
+        Objects.requireNonNull(driverFactory, "driverFactory");
+        PcmOutputDriver first = Objects.requireNonNull(driverFactory.get(), "driver");
+        return openInternal(sampleRate, channels, first, driverFactory);
+    }
+
+    private static OpenAlPcmSink openInternal(int sampleRate, int channels, PcmOutputDriver initialDriver,
+                                              Supplier<PcmOutputDriver> driverFactory) throws IOException {
         if (sampleRate <= 0 || sampleRate > 768000) {
             throw new IllegalArgumentException("Invalid sample rate: " + sampleRate);
         }
         if (!PcmOutputCapabilities.validChannels(channels)) {
             throw new IllegalArgumentException("Expected 1/2/6/8 channels; remap the layout upstream");
         }
-        OpenAlPcmSink sink = new OpenAlPcmSink(sampleRate, channels, Objects.requireNonNull(driver));
+        OpenAlPcmSink sink = new OpenAlPcmSink(sampleRate, channels, initialDriver, driverFactory);
         sink.worker.start();
         try {
             if (!sink.ready.await(10, TimeUnit.SECONDS)) {
@@ -77,14 +107,80 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
         throw sink.failure != null ? sink.failure : new IOException("OpenAL output closed during initialization");
     }
 
-    private OpenAlPcmSink(int sampleRate, int channels, PcmOutputDriver driver) {
+    private OpenAlPcmSink(int sampleRate, int channels, PcmOutputDriver initialDriver,
+                          Supplier<PcmOutputDriver> driverFactory) {
         this.sampleRate = sampleRate;
         this.channels = channels;
-        this.driver = driver;
+        this.initialDriver = initialDriver;
+        this.driverFactory = driverFactory;
         ring = new float[RING_FRAMES * channels];
         block = new float[BLOCK_FRAMES * channels];
         worker = new Thread(this::run, "muonium-openal-output");
         worker.setDaemon(true);
+    }
+
+    public static boolean hasDefaultOutputDevice() {
+        return OpenAlOutputDriver.isDefaultOutputAvailable();
+    }
+
+    public static ReloadSummary reloadAllActive() {
+        List<OpenAlPcmSink> snapshot;
+        synchronized (ACTIVE_SINKS) {
+            snapshot = new ArrayList<>(ACTIVE_SINKS);
+        }
+        int reloaded = 0;
+        int failed = 0;
+        String latestDevice = "";
+        IOException firstFailure = null;
+        for (OpenAlPcmSink sink : snapshot) {
+            try {
+                if (sink.reloadOutput()) {
+                    reloaded++;
+                    String name = sink.currentDeviceName();
+                    if (!name.isEmpty()) latestDevice = name;
+                }
+            } catch (IOException e) {
+                failed++;
+                if (firstFailure == null) firstFailure = e;
+            }
+        }
+        return new ReloadSummary(reloaded, failed, latestDevice, firstFailure);
+    }
+
+    public static String activeDeviceNameSummary() {
+        List<OpenAlPcmSink> snapshot;
+        synchronized (ACTIVE_SINKS) {
+            snapshot = new ArrayList<>(ACTIVE_SINKS);
+        }
+        for (OpenAlPcmSink sink : snapshot) {
+            String name = sink.currentDeviceName();
+            if (!name.isEmpty()) return name;
+        }
+        return "";
+    }
+
+    public String currentDeviceName() {
+        return deviceName;
+    }
+
+    /** Reopens the underlying output driver on the owner thread and waits for acknowledgement. */
+    public boolean reloadOutput() throws IOException {
+        if (driverFactory == null) return false;
+        long command;
+        synchronized (state) {
+            if (closing || failure != null) return false;
+            reopenError = null;
+            command = ++reopenRequested;
+            state.notifyAll();
+            long until = System.nanoTime() + CONTROL_TIMEOUT_NANOS;
+            while (reopenApplied < command) {
+                if (failure != null) throw failure;
+                if (closing) return false;
+                awaitDeadline(until, "OpenAL reload timed out");
+            }
+            if (reopenError != null) throw reopenError;
+            return true;
+        }
     }
 
     @Override public int sampleRate() { return sampleRate; }
@@ -236,36 +332,96 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     }
 
     private void run() {
+        PcmOutputDriver activeDriver = initialDriver;
         try {
-            driver.open(sampleRate, channels);
-            capabilities = driver.capabilities();
-            outputChannels = driver.outputChannels();
-            float32 = driver.usesFloat32();
+            activeDriver.open(sampleRate, channels);
+            capabilities = activeDriver.capabilities();
+            outputChannels = activeDriver.outputChannels();
+            float32 = activeDriver.usesFloat32();
+            deviceName = safeDeviceName(activeDriver);
+            synchronized (ACTIVE_SINKS) {
+                ACTIVE_SINKS.add(this);
+            }
             ready.countDown();
             long lastProgress = System.nanoTime();
+            long lastHealthCheck = lastProgress;
             int previousNativeFrames = 0;
+            boolean stalledSinceReopen = false;
+            boolean errorSinceReopen = false;
             for (;;) {
+                long targetReopen = 0L;
+                boolean manualReopen = false;
                 synchronized (state) {
                     if (closing) break;
-                    if (clearApplied != clearRequested) {
-                        driver.clear();
-                        bufferedFrames = inFlightFrames = nativeFrames = 0;
-                        readSample = writeSample = 0;
-                        clearApplied = clearRequested;
-                        lastProgress = System.nanoTime();
-                    }
-                    if (controlApplied != controlRequested) {
-                        driver.setGain(gain);
-                        if (paused || !accepting) driver.pause(); else driver.resume();
-                        controlApplied = controlRequested;
-                        state.notifyAll();
+                    if (reopenApplied != reopenRequested && driverFactory != null) {
+                        manualReopen = true;
+                        targetReopen = reopenRequested;
+                    } else {
+                        if (clearApplied != clearRequested) {
+                            activeDriver.clear();
+                            bufferedFrames = inFlightFrames = nativeFrames = 0;
+                            readSample = writeSample = 0;
+                            clearApplied = clearRequested;
+                            lastProgress = System.nanoTime();
+                        }
+                        if (controlApplied != controlRequested) {
+                            activeDriver.setGain(gain);
+                            if (paused || !accepting) activeDriver.pause(); else activeDriver.resume();
+                            controlApplied = controlRequested;
+                            state.notifyAll();
+                        }
                     }
                 }
-                int free = driver.freeBuffers();
-                int queued = driver.queuedFrames();
+                if (manualReopen) {
+                    activeDriver = reopenDriver(activeDriver, "manual reload", true, targetReopen);
+                    lastProgress = System.nanoTime();
+                    lastHealthCheck = lastProgress;
+                    previousNativeFrames = 0;
+                    stalledSinceReopen = false;
+                    errorSinceReopen = false;
+                    continue;
+                }
+                long now = System.nanoTime();
+                if (driverFactory != null && now - lastHealthCheck >= HEALTH_POLL_NANOS) {
+                    lastHealthCheck = now;
+                    PcmOutputDriver.Health health = activeDriver.pollHealth();
+                    if (health != PcmOutputDriver.Health.OK) {
+                        String reason = health == PcmOutputDriver.Health.DEVICE_LOST
+                                ? "audio device lost" : "default audio device changed";
+                        activeDriver = reopenDriver(activeDriver, reason, false, reopenRequested);
+                        lastProgress = System.nanoTime();
+                        lastHealthCheck = lastProgress;
+                        previousNativeFrames = 0;
+                        stalledSinceReopen = false;
+                        errorSinceReopen = false;
+                        continue;
+                    }
+                }
+                int free;
+                int queued;
+                try {
+                    free = activeDriver.freeBuffers();
+                    queued = activeDriver.queuedFrames();
+                } catch (IOException io) {
+                    if (driverFactory != null && !errorSinceReopen) {
+                        errorSinceReopen = true;
+                        activeDriver = reopenDriver(activeDriver, "output query failed", false, reopenRequested);
+                        lastProgress = System.nanoTime();
+                        lastHealthCheck = lastProgress;
+                        previousNativeFrames = 0;
+                        stalledSinceReopen = false;
+                        continue;
+                    }
+                    throw io;
+                }
                 int frames = 0;
+                boolean needStallReopen = false;
                 synchronized (state) {
                     nativeFrames = queued;
+                    if (queued < previousNativeFrames) {
+                        stalledSinceReopen = false;
+                        errorSinceReopen = false;
+                    }
                     if (!paused && accepting && free > 0 && bufferedFrames > 0) {
                         frames = Math.min(bufferedFrames, BLOCK_FRAMES);
                         int samples = frames * channels;
@@ -281,18 +437,49 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                     }
                     previousNativeFrames = queued;
                     if (System.nanoTime() - lastProgress > STALL_TIMEOUT_NANOS) {
-                        throw new IOException("OpenAL output stopped consuming PCM (device unavailable)");
+                        if (driverFactory != null && !stalledSinceReopen) {
+                            needStallReopen = true;
+                        } else {
+                            throw new IOException("OpenAL output stopped consuming PCM (device unavailable)");
+                        }
                     }
                     state.notifyAll();
-                    if (frames == 0 && !closing && controlApplied == controlRequested) {
+                    if (!needStallReopen && frames == 0 && !closing
+                            && controlApplied == controlRequested
+                            && reopenApplied == reopenRequested) {
                         state.wait(2L);
                     }
                 }
+                if (needStallReopen) {
+                    stalledSinceReopen = true;
+                    activeDriver = reopenDriver(activeDriver, "3s stall watchdog", false, reopenRequested);
+                    lastProgress = System.nanoTime();
+                    lastHealthCheck = lastProgress;
+                    previousNativeFrames = 0;
+                    continue;
+                }
                 if (frames > 0) {
-                    driver.submit(block, frames);
+                    try {
+                        activeDriver.submit(block, frames);
+                    } catch (IOException io) {
+                        synchronized (state) {
+                            inFlightFrames = 0;
+                            state.notifyAll();
+                        }
+                        if (driverFactory != null && !errorSinceReopen) {
+                            errorSinceReopen = true;
+                            activeDriver = reopenDriver(activeDriver, "output submit failed", false, reopenRequested);
+                            lastProgress = System.nanoTime();
+                            lastHealthCheck = lastProgress;
+                            previousNativeFrames = 0;
+                            stalledSinceReopen = false;
+                            continue;
+                        }
+                        throw io;
+                    }
                     lastProgress = System.nanoTime();
                     synchronized (state) {
-                        nativeFrames = driver.queuedFrames();
+                        nativeFrames = activeDriver.queuedFrames();
                         inFlightFrames = 0;
                         state.notifyAll();
                     }
@@ -301,7 +488,12 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
         } catch (Throwable e) {
             fail(e);
         } finally {
-            try { driver.close(); } catch (Throwable e) { fail(e); }
+            synchronized (ACTIVE_SINKS) {
+                ACTIVE_SINKS.remove(this);
+            }
+            if (activeDriver != null) {
+                try { activeDriver.close(); } catch (Throwable e) { fail(e); }
+            }
             synchronized (state) {
                 closing = true;
                 accepting = false;
@@ -310,6 +502,96 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
             }
             ready.countDown();
             finished.countDown();
+        }
+    }
+
+    private PcmOutputDriver reopenDriver(PcmOutputDriver oldDriver, String reason,
+                                         boolean singleTry, long targetReopen) throws IOException {
+        if (oldDriver != null) {
+            try { oldDriver.close(); } catch (Throwable ignored) { }
+        }
+        float currentGain;
+        boolean currentPaused;
+        boolean currentAccepting;
+        synchronized (state) {
+            nativeFrames = 0;
+            inFlightFrames = 0;
+            currentGain = gain;
+            currentPaused = paused;
+            currentAccepting = accepting;
+            state.notifyAll();
+        }
+        long deadline = singleTry ? System.nanoTime() : System.nanoTime() + REOPEN_RETRY_WINDOW_NANOS;
+        IOException lastError = null;
+        for (;;) {
+            synchronized (state) {
+                if (closing) {
+                    throw interrupted("OpenAL output closed during reload", null);
+                }
+            }
+            PcmOutputDriver next = null;
+            try {
+                next = Objects.requireNonNull(driverFactory.get(), "driver");
+                next.open(sampleRate, channels);
+                next.setGain(currentGain);
+                if (currentPaused || !currentAccepting) next.pause(); else next.resume();
+                capabilities = next.capabilities();
+                outputChannels = next.outputChannels();
+                float32 = next.usesFloat32();
+                deviceName = safeDeviceName(next);
+                synchronized (state) {
+                    if (clearApplied != clearRequested) {
+                        bufferedFrames = 0;
+                        readSample = writeSample = 0;
+                        clearApplied = clearRequested;
+                    }
+                    controlApplied = controlRequested;
+                    reopenError = null;
+                    if (targetReopen > reopenApplied) {
+                        reopenApplied = targetReopen;
+                    }
+                    state.notifyAll();
+                }
+                System.out.println("[MuoniumPlayer/Audio] Reloaded OpenAL output (" + reason + ")"
+                        + (deviceName.isEmpty() ? "" : ": " + deviceName));
+                return next;
+            } catch (Throwable problem) {
+                if (next != null) {
+                    try { next.close(); } catch (Throwable ignored) { }
+                }
+                lastError = problem instanceof IOException ? (IOException) problem
+                        : new IOException("OpenAL output reload failed", problem);
+                if (singleTry || System.nanoTime() >= deadline) {
+                    synchronized (state) {
+                        reopenError = lastError;
+                        if (targetReopen > reopenApplied) {
+                            reopenApplied = targetReopen;
+                        }
+                        state.notifyAll();
+                    }
+                    throw lastError;
+                }
+                synchronized (state) {
+                    if (closing) {
+                        throw interrupted("OpenAL output closed during reload", null);
+                    }
+                    try {
+                        state.wait(REOPEN_RETRY_SLEEP_MILLIS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw interrupted("OpenAL reload interrupted", interrupted);
+                    }
+                }
+            }
+        }
+    }
+
+    private static String safeDeviceName(PcmOutputDriver driver) {
+        try {
+            String name = driver.deviceName();
+            return name == null ? "" : name.trim();
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 

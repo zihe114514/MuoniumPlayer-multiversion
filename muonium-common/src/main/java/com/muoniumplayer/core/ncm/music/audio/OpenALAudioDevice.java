@@ -25,6 +25,12 @@ public final class OpenALAudioDevice implements AudioDeviceManager {
      */
     public static AudioDeviceManager createIfAvailable() { return new OpenALAudioDevice(); }
 
+    public static boolean hasDefaultOutputDevice() { return OpenAlPcmSink.hasDefaultOutputDevice(); }
+
+    public static OpenAlPcmSink.ReloadSummary reloadActiveOutputs() { return OpenAlPcmSink.reloadAllActive(); }
+
+    public static String activeDeviceName() { return OpenAlPcmSink.activeDeviceNameSummary(); }
+
     @Override public int getDeviceCount() { return 1; }
     @Override public String getDeviceName(int id) { return "OpenAL music output"; }
     @Override public String getName() { return "OpenAL"; }

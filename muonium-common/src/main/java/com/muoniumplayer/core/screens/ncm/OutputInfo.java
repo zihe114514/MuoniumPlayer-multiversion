@@ -8,6 +8,7 @@ import com.muoniumplayer.core.ncm.music.PlaybackSpeedMath;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.TrackLoudnessNormalization;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings;
+import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.viper.ViperRuntime;
 
@@ -70,6 +71,8 @@ public final class OutputInfo {
             output.add(new Field("时长", clock(CloudMusic.positionMsNow()) + " / " + clock(total)));
         }
         output.add(new Field("音量", Math.round(CloudMusic.displayVolume() * 100.0f) + "%"));
+        String device = CloudMusic.formatAudioDeviceName(OpenALAudioDevice.activeDeviceName());
+        if (!device.isEmpty()) output.add(new Field("输出设备", device));
         sections.add(new Section("输出信息", output));
 
         List<Field> dsp = new ArrayList<>();

@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.automix.config.AutomixSettings;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
 import com.muoniumplayer.automix.model.FoliaModelManager;
@@ -1193,7 +1194,11 @@ public final class HudSettingsModel {
                         new Group("语音广播", HudSettingsIcons.TUNE,
                                 toggle("语音广播", "让你附近的玩家也听到你在放的歌。需要你和服务器都装了 Simple Voice Chat。",
                                         VoicechatBroadcast::isEnabled,
-                                        () -> VoicechatBroadcast.setEnabled(!VoicechatBroadcast.isEnabled())))
+                                        () -> VoicechatBroadcast.setEnabled(!VoicechatBroadcast.isEnabled()))),
+                        new Group("音频输出", HudSettingsIcons.TUNE,
+                                action("重载音频输出",
+                                        "插拔耳机或切换系统默认音频设备后没有声音时，用当前默认设备重新打开输出并保持播放进度。",
+                                        CloudMusic::reloadAudioOutputAsync))
                 ),
                 new Category("歌词设置", "屏幕下方的桌面歌词：样式、颜色、发光与逐字效果", 0xFF8C7CFF, HudSettingsIcons.MIC,
                         new Group("样式与大小", HudSettingsIcons.RULER,

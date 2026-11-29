@@ -93,6 +93,8 @@ public final class TrackMenu {
                     () -> NCMScreen.getInstance().openOutputInfo()));
             items.add(DropdownMenu.Item.separated(SPlayerIcons.GAUGE, "播放速度",
                     () -> NCMScreen.getInstance().openPlaybackSpeed()));
+            items.add(DropdownMenu.Item.item(SPlayerIcons.AUDIO_LINES, "重载音频输出",
+                    CloudMusic::reloadAudioOutputAsync));
         }
         items.add(DropdownMenu.Item.separated(SPlayerIcons.SEARCH, "同名搜索",
                 () -> NCMScreen.getInstance().searchSameName(music)));

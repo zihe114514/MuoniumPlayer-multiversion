@@ -241,26 +241,34 @@ public class Engine {
 	/**
 	 * 停止合成器并删除所有ChannelOuts
 	 */
-	private void stopSynth() {
-		if (this.synth.isRunning()) {
+	private synchronized void stopSynth() {
+		if (this.synth != null) {
 			this.synth.stop();
-			// 负责选择输出设备并启动合成器！
+		}
+		if (this.output != null) {
 			for (ChannelOut c : this.output) {
-				c.stop();
-				c.input.disconnectAll();
-				this.synth.remove(c);
+				if (c != null) {
+					c.stop();
+					c.input.disconnectAll();
+					this.synth.remove(c);
+				}
 			}
 			this.output = null;
+		}
+		if (this.volume != null) {
 			for (Multiply m : this.volume) {
-				m.stop();
-				m.inputA.disconnectAll();
-				this.synth.remove(m);
+				if (m != null) {
+					m.stop();
+					m.inputA.disconnectAll();
+					this.synth.remove(m);
+				}
 			}
 			this.volume = null;
 		}
+		this.addedUnits.clear();
 	}
 
-	private void startSynth() {
+	private synchronized void startSynth() {
 		// 它看起来像一些合成错误（例如阻止API未在
 		// TODO 清理旧的输出/音量/整个合成器网络（若有）？ 
 		// *总是*清除整个合成器，而不仅仅是停止/启动它...
@@ -285,6 +293,27 @@ public class Engine {
 		this.synth.start(this.sampleRate,
 				this.inputDevice, inputChannels,
 				this.outputDevice, this.synth.getAudioDeviceManager().getMaxOutputChannels(this.outputDevice));
+	}
+
+	/** 是否已经创建过引擎单例。 */
+	public static boolean isCreated() {
+		return Engine.singleton != null;
+	}
+
+	/** 引擎线程当前是否仍在运行。 */
+	public static boolean isOutputRunning() {
+		Engine engine = Engine.singleton;
+		return engine != null && engine.synth != null && engine.synth.isRunning();
+	}
+
+	/** 若引擎线程已因输出故障退出，则用当前默认输出重新启动合成器。 */
+	public static synchronized boolean restartSynthIfStopped() {
+		Engine engine = Engine.singleton;
+		if (engine == null || engine.synth == null || engine.synth.isRunning()) {
+			return false;
+		}
+		engine.startSynth();
+		return engine.synth.isRunning();
 	}
 
 
@@ -473,9 +502,10 @@ public class Engine {
 	}
 
 	protected void setVolume(double volume) {
+		if (this.volume == null) return;
 		if (Engine.checkRange(volume, "volume")) {
 			for (Multiply m : this.volume) {
-				m.inputB.set(volume);
+				if (m != null) m.inputB.set(volume);
 			}
 		}
 	}
