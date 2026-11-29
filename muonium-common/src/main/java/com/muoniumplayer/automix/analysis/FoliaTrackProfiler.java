@@ -16,6 +16,8 @@ import com.muoniumplayer.core.settings.ConfigPaths;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Arrays;
 
 /** Folia 规划器的持久化 profile 服务。 */
@@ -37,10 +39,21 @@ public final class FoliaTrackProfiler {
         String key = cacheKey(source, outgoing);
         FoliaTrackProfile cached = read(key);
         if (cached != null && cached.isUsable()) return cached;
-        FoliaTrackProfile profile = analyse(player, source, key, outgoing);
-        if (profile != null) write(key, profile);
-        return profile;
+        // 同一份（文件 × 角色）的 profile 同时只算一次。节拍可视化、交接预备、房间预热
+        // 是三条互不知情的入口。后来者不排队也不等待，直接按「这次没有 profile」继续：
+        // 等待会把独占分析线程占住，而每条调用方本来就能处理没有 profile 的情况。
+        if (!IN_FLIGHT.add(key)) return null;
+        try {
+            FoliaTrackProfile profile = analyse(player, source, key, outgoing);
+            if (profile != null) write(key, profile);
+            return profile;
+        } finally {
+            IN_FLIGHT.remove(key);
+        }
     }
+
+    /** 正在分析的（文件 × 角色）键；只去重，不排队。 */
+    private static final Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
 
     /**
      * 这份 profile 的人声素材缓存。

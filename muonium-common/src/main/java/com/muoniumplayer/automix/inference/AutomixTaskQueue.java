@@ -58,6 +58,11 @@ final class AutomixTaskQueue implements AutoCloseable {
         return executor.getActiveCount() > 0 || !executor.getQueue().isEmpty();
     }
 
+    /** 队列里是否还排着没开始的任务（不含正在执行的那一个）。 */
+    boolean hasQueued() {
+        return !executor.getQueue().isEmpty();
+    }
+
     @Override
     public void close() {
         for (Runnable task : executor.shutdownNow()) {

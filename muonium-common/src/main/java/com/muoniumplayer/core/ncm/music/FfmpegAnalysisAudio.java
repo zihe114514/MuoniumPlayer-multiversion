@@ -5,6 +5,7 @@ import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.audio.ffmpeg.FfmpegAudioDecoder;
 import com.muoniumplayer.core.audio.ffmpeg.OutputSpec;
 import com.muoniumplayer.core.audio.ffmpeg.PcmBlock;
+import com.muoniumplayer.automix.inference.FoliaInferenceBudget;
 
 import java.io.File;
 import java.io.IOException;
@@ -100,6 +101,9 @@ final class FfmpegAnalysisAudio implements AnalysisAudio {
             while ((frames = decoder.read(block)) >= 0) {
                 token.throwIfCancelled();
                 if (frames == 0) throw new IOException("Native decoder made no progress");
+                // 整曲测量是分钟级的连续占核；块与块之间把 CPU 让给渲染线程，
+                // 与包络扫描、模型推理用的是同一个让步点。
+                FoliaInferenceBudget.yieldToGame();
                 for (int frame = 0; frame < frames; frame++) {
                     float left = block.samples()[frame * channels];
                     float right = channels == 2 ? block.samples()[frame * channels + 1] : 0;

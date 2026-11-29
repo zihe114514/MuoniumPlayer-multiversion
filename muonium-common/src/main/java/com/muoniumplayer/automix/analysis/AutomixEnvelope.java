@@ -2,6 +2,7 @@ package com.muoniumplayer.automix.analysis;
 
 import com.muoniumplayer.core.ncm.music.AnalysisAudio;
 import com.muoniumplayer.core.ncm.music.AnalysisAudioSource;
+import com.muoniumplayer.automix.inference.FoliaInferenceBudget;
 
 import com.muoniumplayer.core.settings.ConfigPaths;
 
@@ -395,6 +396,9 @@ public final class AutomixEnvelope {
 
             long cursor = 0L;          // 已消费的采样数，用于把块内位置换算成全局帧号
             for (long start = 0L; start < durationMillis; start += CHUNK_MILLIS) {
+                // 整曲解码是分钟级的连续占核；块与块之间把 CPU 让给渲染线程，
+                // 与模型推理分块用的是同一个让步点。被取消时后续 readMono 自己会返回空。
+                FoliaInferenceBudget.yieldToGame();
                 long length = Math.min(CHUNK_MILLIS, durationMillis - start);
                 float[] chunk = audio.readMono(start, length);
                 if (chunk == null || chunk.length == 0) break;   // 读不到就到此为止，剩下的帧留 0

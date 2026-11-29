@@ -21,6 +21,17 @@ public final class AutomixWork {
         return QUEUE.isBusy() || ANALYSIS_LOCK.isLocked();
     }
 
+    /**
+     * 是否有<b>别的</b>分析在排队或持有着独占闸。
+     *
+     * <p>给已经排进队列的低优先级任务自查用（比如节拍可视化的 profile 预热）：它此刻自己
+     * 就占着那唯一的工作线程，{@link #isBusy()} 对它恒为真。这里只看「后面还排着几个」
+     * 与「独占闸是不是在别的线程手里」。</p>
+     */
+    public static boolean hasWorkQueuedOrLockedByOther() {
+        return QUEUE.hasQueued() || (ANALYSIS_LOCK.isLocked() && !ANALYSIS_LOCK.isHeldByCurrentThread());
+    }
+
     /** 房间预热等同步入口也共用这一道闸，防止两份模型同时争抢 CPU 和缓存文件。 */
     public static <T> T runExclusive(Callable<T> action) throws Exception {
         checkCancelled();

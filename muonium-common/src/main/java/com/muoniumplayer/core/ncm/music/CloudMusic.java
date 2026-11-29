@@ -2860,6 +2860,8 @@ public class CloudMusic implements SharedConstants {
                 maybeArmNextTrack(activePlayer);
                 maybePrepareNextForCrossfade(activePlayer);
                 maybePrefetchNextTrackAudio(activePlayer);
+                // 包络预热排在所有预备之后：它只服务于下一次交接，不该抢在真正要出声的那一张牌前面。
+                flushPairSearchEnvelopeWarmup(activePlayer);
                 // 复查接缝必须排在预卷之前：它可能在这一个 tick 里换掉入点，而预卷是按
                 // plan.fireMillis − preRollMillis 判的。顺序反了就会先按旧入点出声、再被换掉。
                 maybeReplanArmedTrack(activePlayer);
@@ -3938,6 +3940,10 @@ public class CloudMusic implements SharedConstants {
                 deck.setVolume(CloudMusic.getVolume());
                 applyPlaybackSpeedTo(deck);
                 deck.setFadeGain(0.0f);
+                // 这张牌要一直静默等到交接点。把它所在的组在淘汰账本上置顶：同期另一次
+                // 下载触发的容量淘汰不该把它挤出去——deck 持有句柄时整组改不了名固然删不掉，
+                // 但它一旦在交接前被取消释放，那份刚解码好的缓存就该还留在盘上供下一次预备复用。
+                MusicAudioCache.touch(file);
                 // 第三方搜索结果不带时长；解码器现在知道真实时长了。
                 long decodedMillis = (long) deck.getTotalTimeMillis();
                 song.applyDecodedDuration(decodedMillis);
@@ -5789,7 +5795,19 @@ public class CloudMusic implements SharedConstants {
         return AutomixEnvelope.load(source) != null;
     }
 
-    /** 普通 Folia 起播后异步扫描出场包络，后台池/播放 tick 以外执行。 */
+    /**
+     * 整曲包络预热最早的提交位置。起播后头几秒是解码收尾、封面、歌词、响度测量挤在一起
+     * 的时候，而这一份整曲扫描只服务于「下一次交接」——晚一点没人受影响，挤在起播
+     * 那一刻就是一次可感知的卡顿。所以这里不立刻提交，只登记；由监督 tick 播到这个位置
+     * 再真正排进独占队列（见 {@link #submitPairSearchEnvelopeWarmup}）。
+     */
+    private static final long PAIR_ENVELOPE_WARMUP_AFTER_MILLIS = 8_000L;
+
+    /** 已登记、等播放位置到了再提交的包络预热；键与在途集合同构。 */
+    private static final java.util.Set<String> PAIR_ENVELOPE_PENDING =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** 普通 Folia 起播后异步扫描出场包络；这里只登记，提交由监督 tick 择机完成。 */
     static void warmPairSearchEnvelope(AudioPlayer deck) {
         if (!AutomixSettings.isEnabled() || !AutomixSettings.isFoliaEngine() || deck == null) return;
         final File source = deck.getSourceFile();
@@ -5801,6 +5819,27 @@ public class CloudMusic implements SharedConstants {
         } catch (Throwable unavailable) {
             return;
         }
+        PAIR_ENVELOPE_PENDING.add(key);
+    }
+
+    /** 监督 tick 每轮问一句：播过了错峰位置，就把登记过的包络预热排进独占队列。 */
+    private static void flushPairSearchEnvelopeWarmup(AudioPlayer activePlayer) {
+        if (PAIR_ENVELOPE_PENDING.isEmpty() || activePlayer == null) return;
+        File source = activePlayer.getSourceFile();
+        if (source == null) return;
+        final String key;
+        try {
+            key = AutomixEnvelope.cacheKey(source);
+        } catch (Throwable unavailable) {
+            return;
+        }
+        if (!PAIR_ENVELOPE_PENDING.contains(key)) return;
+        if (activePlayer.getCurrentTimeMillis() < PAIR_ENVELOPE_WARMUP_AFTER_MILLIS) return;
+        if (!PAIR_ENVELOPE_PENDING.remove(key)) return;   // 到点了；别的路径可能刚抢走
+        submitPairSearchEnvelopeWarmup(source, (long) activePlayer.getTotalTimeMillis(), key);
+    }
+
+    private static void submitPairSearchEnvelopeWarmup(File source, long duration, String key) {
         if (!PAIR_ENVELOPE_IN_FLIGHT.add(key)) return;
         try {
             CompletableFuture<Void> future = AutomixWork.submit(() -> {

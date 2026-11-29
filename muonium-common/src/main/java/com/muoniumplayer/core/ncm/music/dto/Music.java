@@ -3,6 +3,10 @@ package com.muoniumplayer.core.ncm.music.dto;
 import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
 import lombok.Data;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.Setter;
+import lombok.ToString;
 import com.muoniumplayer.core.music.source.Track;
 import com.muoniumplayer.core.ncm.RequestUtil;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
@@ -1171,15 +1175,108 @@ public class Music {
      * 走的是它自己平台的官方链路，恢复旧落点只会让徽标归因到本次根本没参与供流的平台。</p>
      */
     public Tuple<String, String> getPlayUrl() {
+        // 同一首歌同时只解析一次。交接预备、预备期换源救援与真正轮到它时的实播解析
+        // 常常前后脚打到同一首歌上，各自把三档音质探测 + 取流重跑一遍（实机日志里
+        // 同一秒内两条线程对同一首歌发了十次请求）。直链按分钟过期，所以只合并「此刻
+        // 在飞」的那一次，绝不缓存结果。
+        final Object lock = playUrlLock();
+        PlayUrlResolution own = null;
+        while (true) {
+            PlayUrlResolution resolution;
+            synchronized (lock) {
+                if (playUrlInFlight == null) {
+                    // 没人在飞：本次成为首请求者，下面由自己真正去解析。
+                    own = new PlayUrlResolution();
+                    playUrlInFlight = own;
+                    break;
+                }
+                resolution = playUrlInFlight;
+                try {
+                    lock.wait(PLAY_URL_RESOLVE_TIMEOUT_SECONDS * 1000L
+                            + GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS * 1000L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            // 首请求者被取消（切歌、预备作废）时它的 null 不代表这首歌取不到流：回到循环
+            // 顶上重新看一眼，此刻票据已被它清掉，于是由自己重解析一次。
+            if (resolution.cancelled) continue;
+            // 超时先到而它还没算完：不干等，按「这次没拿到」交给调用方的既有兜底。
+            return resolution.playUrl;
+        }
+        try {
+            own.playUrl = resolvePlayUrlWithBadge();
+            return own.playUrl;
+        } catch (Throwable failure) {
+            // 抛出（多半是中断）同样不是「没流」的结论，不能交给等待者当成解析结果。
+            own.cancelled = true;
+            throw failure;
+        } finally {
+            // 解析器多把中断吞成「返回 null」，所以以自己的中断位为准：被取消的那一次
+            // 的 null 不代表这首歌取不到流。
+            if (Thread.currentThread().isInterrupted()) own.cancelled = true;
+            synchronized (lock) {
+                // 只有仍然是本次的票据才清：finally 之前不会有新的首请求者，但别靠这个假设。
+                if (playUrlInFlight == own) playUrlInFlight = null;
+                lock.notifyAll();
+            }
+        }
+    }
+
+    /** 一次在飞解析的票据：首请求者执行，其余等它的结果。 */
+    private static final class PlayUrlResolution {
+        Tuple<String, String> playUrl;
+        /** 首请求者被取消/异常退出；其结果不作数，等待者需自行重解析。 */
+        boolean cancelled;
+    }
+
+    /**
+     * 解析在途合并用的锁。不能写成 {@code = new Object()} 的字段初始化式：Gson 经
+     * {@code Unsafe.allocateInstance} 建 DTO 时不执行任何初始化式，那把锁就是 null，
+     * {@code synchronized (null)} 会让每一首从歌单解析出来的歌都播不了。
+     * 与 {@link #getPlaybackQuality()} / {@link #getSource()} 同一套惰性兜底写法。
+     */
+    @ToString.Exclude
+    private transient Object playUrlLock;
+    @ToString.Exclude
+    private transient PlayUrlResolution playUrlInFlight;
+
+    private Object playUrlLock() {
+        Object current = playUrlLock;
+        if (current != null) return current;
+        synchronized (Music.class) {
+            if (playUrlLock == null) playUrlLock = new Object();
+            return playUrlLock;
+        }
+    }
+
+    private Tuple<String, String> resolvePlayUrlWithBadge() {
         String switchedBadge = crossSourceSwitched ? getUnblockedSourceLabel() : "";
         MusicPlatform landed = crossSourceLandedPlatform;
-        Tuple<String, String> playUrl = resolvePlayUrl();
+        Tuple<String, String> playUrl = playUrlResolveHook != null
+                ? playUrlResolveHook.resolve() : resolvePlayUrl();
         if (playUrl != null && !switchedBadge.trim().isEmpty() && crossSourceSwitched
                 && landed == getSource()
                 && getUnblockedSourceLabel().trim().isEmpty()) {
             this.unblockedSourceLabel = switchedBadge;
         }
         return playUrl;
+    }
+
+    /** 解析在途合并的行为测试用：替换掉真正触网的那一步，让并发时序可控。生产路径恒为 null。 */
+    interface PlayUrlResolveHook {
+        Tuple<String, String> resolve();
+    }
+
+    @ToString.Exclude
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private transient PlayUrlResolveHook playUrlResolveHook;
+
+    /** 只给同包的行为测试用；生产代码没有任何调用方。 */
+    void setPlayUrlResolveHookForTest(PlayUrlResolveHook hook) {
+        this.playUrlResolveHook = hook;
     }
 
     private Tuple<String, String> resolvePlayUrl() {

@@ -34,7 +34,7 @@ package com.muoniumplayer.automix.inference;
  * 之后，交接点之前），时间预算本该宽裕；交接点等不到计划时会退回普通切歌，功能不会坏。
  * 而掉帧是每一帧都在发生的、用户直接看得见的东西。
  */
-final class FoliaInferenceBudget {
+public final class FoliaInferenceBudget {
 
     /**
      * 单次推理的算子级线程上限。
@@ -107,8 +107,11 @@ final class FoliaInferenceBudget {
      * 「交接点之前算没算完」没有影响。
      *
      * <p>被打断时立即返回：中断意味着这次预备已经被取消（换歌、退出世界），继续拖时间没有意义。
+     *
+     * <p>public 是给 {@code analysis} 包的整曲扫描（包络、响度）复用的：它们和模型推理一样
+     * 是分钟级的连续占核，用的是同一个让步点与同一个取值理由。
      */
-    static void yieldToGame() {
+    public static void yieldToGame() {
         try {
             Thread.sleep(YIELD_MILLIS);
         } catch (InterruptedException interrupted) {
