@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
 
 import javax.imageio.ImageIO;
@@ -17,6 +18,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// 探针本体只用 AWT，但第 39 行触碰 WorldLyricsRenderer.Host 会连带初始化带 Skija 静态块的类型；
+// 无头 CI 加载不了原生库（UnsatisfiedLinkError）。只在 gradle 显式声明跳过时整类跳过，
+// 本机 Windows 不设该属性，探针照常运行。
+@DisabledIfSystemProperty(named = "muonium.ci.skipSkijaNative", matches = "true")
 class SonnetDecorationProbeTest {
 
     private static final int WIDTH = 1440;
