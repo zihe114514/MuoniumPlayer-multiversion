@@ -380,16 +380,12 @@ public class NavigateBar extends NCMPanel {
             this.playlistPanel = this.classicDelegate.playlistPanel;
             return;
         }
-        if (previous != null && !this.sourceChanged) {
+        if (previous != null) {
             this.playlistPanel.actualScrollOffset = previous.playlistPanel.actualScrollOffset;
             this.playlistPanel.targetScrollOffset = previous.playlistPanel.targetScrollOffset;
             this.suggestDismissedFor = previous.suggestDismissedFor;
         }
         this.layout();
-        // 行级动画整趟静默（silentBuild），换代的故事由这两个整块讲：旧列滑出淡出、
-        // 新列滑入。必须排在 layout() 之后——retirementLayer 的视口回调要在装配完成后
-        // 才有正确的 top。
-        if (this.sourceChanged) this.handoffWholeColumn(previous);
         if (previous != null && previous.indicatorPlaced) {
             this.indicatorTop = previous.indicatorTop;
             this.indicatorBottom = previous.indicatorBottom;
@@ -409,7 +405,7 @@ public class NavigateBar extends NCMPanel {
 
     /**
      * 让下一次侧栏重建静默换代：不演行进场、不演旧行退场。
-     * 只给音源切换用（见 {@link #silentBuild}）；常驻的刷新/账号变化仍保留原有的进场动画。
+     * 常驻的刷新/音源切换默认保留逐项差量动画，仅明确需要静音重建时调用。
      */
     public static void suppressNextBuildAnimations() {
         silentNextBuild = true;
@@ -436,17 +432,43 @@ public class NavigateBar extends NCMPanel {
 
     private void armRelocation(String key, AbstractWidget<?> widget, boolean enterIfNew) {
         // 静默换代：位置/透明度都直接落到最终值，不装位移与淡入变换。
-        if (this.silentBuild) return;
+        if (this.silentBuild || widget.isHidden()) return;
         SidebarLayoutMotion.Snapshot old = this.previousGeometry.get(key);
         if (old == null && (!rowsAnnounced || !enterIfNew)) return;
-        SidebarLayoutMotion motion = new SidebarLayoutMotion(old);
+        int order = Math.max(0, this.sidebarEntries.size() - 1);
+        SidebarLayoutMotion.EntranceStyle style = SidebarLayoutMotion.entranceStyleFor(
+                key, this.sourceChanged, order);
+        long delayMillis = old == null
+                ? (this.sourceChanged ? 45L : 0L) + Math.min(order, 12) * 18L
+                : Math.min(order, 10) * 14L;
+        SidebarLayoutMotion motion = new SidebarLayoutMotion(
+                old, delayMillis, SidebarLayoutMotion.REFLOW_MAX_TRAVEL, style);
         this.relocations.put(key, motion);
         if (old == null) widget.setAlpha(0f);
+        applyRelocationTransform(widget, motion, 900.0 / SheetClock.speed());
+    }
+
+    static void applyRelocationTransform(AbstractWidget<?> widget, SidebarLayoutMotion motion, double durationMillis) {
         widget.setTransformations(() -> {
-            motion.tick(System.currentTimeMillis(), widget.getRelativeY(), 900.0 / SheetClock.speed());
+            motion.tick(System.currentTimeMillis(), widget.getRelativeY(), durationMillis);
             widget.setAlpha(motion.alpha());
-            SharedConstants.api.getGLStateManager().translate(0.0, motion.offset(), 0.0);
-            if (motion.isFinished()) widget.setTransformations(null);
+            if (motion.isFinished()) {
+                widget.setTransformations(null);
+                return;
+            }
+            double offsetX = motion.offsetX();
+            double offsetY = motion.offset();
+            double scale = motion.scale();
+            if (offsetX != 0.0 || offsetY != 0.0) {
+                SharedConstants.api.getGLStateManager().translate(offsetX, offsetY, 0.0);
+            }
+            if (scale != 1.0) {
+                double cx = widget.getX() + widget.getWidth() * 0.5;
+                double cy = widget.getY() + widget.getHeight() * 0.5;
+                SharedConstants.api.getGLStateManager().translate(cx, cy, 0.0);
+                SharedConstants.api.getGLStateManager().scale(scale, scale, 1.0);
+                SharedConstants.api.getGLStateManager().translate(-cx, -cy, 0.0);
+            }
         });
     }
 
@@ -489,7 +511,8 @@ public class NavigateBar extends NCMPanel {
     /**
      * 把一行挂进侧栏，并且只在「上一次侧栏里没有这一行」时给它装一次进场。
      *
-     * <p>侧栏走的是整树重建，所以判断新旧只能靠行签名，见 {@link #announcedRows}。</p>
+     * <p>侧栏走的是整树重建，所以判断新旧只能靠行签名，见 {@link #announcedRows}；
+     * 相同键位且高度未变的固定栏目保持静止，空位由后续条目上滑平滑补齐，新增条目按分布式动效插入。</p>
      */
     private PlaylistItem addSidebarRow(String key, PlaylistItem item) {
         key = SidebarLayoutMotion.rowKey(key, this.sourceIdentity);
@@ -504,26 +527,41 @@ public class NavigateBar extends NCMPanel {
         };
         this.sidebarRows.put(key, item);
         this.sidebarEntries.put(key, item);
-        item.setBounds(Math.max(1, this.getWidth() - 8), 16);
-        // 第一次装配既不演进场也不演退场：SPlayer 侧栏保持静态落位、零条目缩放下落。
-        this.armRelocation(key, item, false);
+        item.setBounds(Math.max(1, this.getWidth() - SPlayerStyle.px(24)), item.rowHeight());
+        this.armRelocation(key, item, true);
         this.playlistPanel.addChild(item);
         return item;
     }
 
     /**
-     * 把上一次有、这一次没有的行交给新侧栏继续画完退场。
-     *
-     * <p>照换页转场那条老路（{@code NCMScreen} 里的 {@code prevAnimatingPanel}）：旧的不是「消失」，
-     * 而是被留住、和新的一起画，各自淡。原来这里只有后者 —— 换音源时旧那一列是<b>凭空不见</b>的。</p>
-     *
-     * <p>它们挂到侧栏自己身上而不是列表容器里：列表是自动堆叠的，多挂一行就会把新行往下顶一格。
-     * 挂在自己身上就只是「按上一次的绝对 y 再画一遍」，不占槽位；点击也一并收掉，退场中的行不该还能按。</p>
+     * 把上一次有、这一次没有的行交给新侧栏在独立裁剪层里快速错峰淡出退场；
+     * 新建或保留下来的同级/后续栏目不中断动画，缺位会通过 FLIP 顺滑上滑补齐。
      */
     private void retireRows(Collection<PlaylistItem> leaving) {
         for (PlaylistItem stale : new ArrayList<>(this.retiringRows)) this.retirementLayer.getChildren().remove(stale);
         this.retiringRows.clear();
         this.retiringStartedAt = 0L;
+        if (leaving == null || leaving.isEmpty()) return;
+
+        double leftInset = SPlayerStyle.px(12);
+        for (PlaylistItem row : leaving) {
+            if (row == null || row.isHidden() || row.getWidgetAlpha() <= .01f
+                    || row.getY() + row.getHeight() <= this.previousViewportTop
+                    || row.getY() >= this.previousViewportBottom) continue;
+            row.retireAbsY = row.getY();
+            row.retireAlpha = row.getWidgetAlpha();
+            row.entranceQueue = null;
+            row.setClickable(false);
+            row.setShouldOverrideMouseCursor(false);
+            row.setTransformations(() -> {
+                PanelItemEntrance.applyTransform(row.entranceEased,
+                        row.getX() + row.getWidth() * .5, row.getY() + row.getHeight() * .5);
+                SharedConstants.api.getGLStateManager().translate(-RETIRE_SLIDE_X * row.retireOut, 0.0, 0.0);
+            });
+            this.retiringRows.add(row);
+            this.retirementLayer.addChild(row);
+            row.setPosition(leftInset, 0);
+        }
     }
 
     /** 每帧推进退场：旧行向左淡出，旧标题淡出；演完就从裁剪层摘掉。 */
@@ -533,16 +571,14 @@ public class NavigateBar extends NCMPanel {
         if (this.retiringStartedAt <= 0L) this.retiringStartedAt = now;
         long elapsed = now - this.retiringStartedAt;
 
+        double leftInset = SPlayerStyle.px(12);
         for (int index = this.retiringRows.size() - 1; index >= 0; index--) {
             PlaylistItem row = this.retiringRows.get(index);
             // 裁剪层此时已经完成本帧布局，重新钉住原来的绝对位置。
-            row.setPosition(4, row.retireAbsY - this.retirementLayer.getY());
+            row.setPosition(leftInset, row.retireAbsY - this.retirementLayer.getY());
             long delay = Math.min(index, RETIRE_STAGGER_LIMIT) * RETIRE_STAGGER_MILLIS;
             double progress = Math.max(0.0, Math.min(1.0, (elapsed - delay) / (double) RETIRE_MILLIS));
-            // 保留退场起点的进场姿态，只向左淡出，不让旧行突然上下跳动。
-            // 不透明度<b>先掉后缓</b>：线性淡出的头两三帧还接近满的，而那正是和新列叠在一起的时候。
-            // 幂次取 .35 是让第一帧就落到一半以下，剩下的时间慢慢收干净 —— 残影只当余光里的一点动静。
-            row.retireOut = Math.pow(Math.max(0.0, progress), .35);
+            row.retireOut = Math.pow(Math.max(0.0, progress), .38);
             row.setAlpha((float) (row.retireAlpha * (1.0 - row.retireOut)));
             if (progress >= 1.0) {
                 this.retiringRows.remove(index);
@@ -726,6 +762,10 @@ public class NavigateBar extends NCMPanel {
         this.setOnKeyTypedCallback((character, keyCode) -> {
 
             if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_F)) {
+                if (NCMPlayerConfig.isSPlayerUiEnabled()) {
+                    NCMScreen.getInstance().openMusicSearch();
+                    return true;
+                }
                 this.searchField.setFocused(true);
                 this.searchField.getTextField().selectAll();
                 return true;
@@ -1467,7 +1507,7 @@ public class NavigateBar extends NCMPanel {
             // 即使可见源已经显示为网易云/QQ。
             NeteaseMusicService.setCurrentPlatform(platform);
             if (changed) {
-                NCMScreen.getInstance().markDirty();
+                NCMScreen.getInstance().handleSourceChanged();
             }
             return true;
         });
@@ -1904,33 +1944,13 @@ public class NavigateBar extends NCMPanel {
             screen.setCurrentPanel(new ArtistSearchPanel(searchPlatform, query));
         } else if (searchPlaylists) {
             final long ticket = screen.beginContentRequest();
-            final boolean kugouSearch = searchPlatform == MusicPlatform.KUGOU;
-            final boolean qishuiSearch = searchPlatform == MusicPlatform.QISHUI;
             MultiThreadingUtil.runAsync(() -> {
-                List<PlayList> results = bodianSearch
-                        ? BodianMusicService.searchPlaylists(query, 50)
-                        : bilibiliSearch
-                        // B 站没有歌单库这个对象：搜的是稿件，再把其中带合集或分 P 数 >1 的筛成歌单。
-                        ? BilibiliPlaylistService.searchPlaylists(query, 30)
-                        : qishuiSearch
-                        ? QishuiMusicService.searchPlaylists(query, 50)
-                        : kugouSearch ? KuGouMusicService.searchPlaylists(query, 50)
-                        : spotifySearch
-                        // Spotify 的公开歌单也走关键词搜索；本人歌单与喜欢的歌另在发现页列出。
-                        ? spotifyPlaylistSearch(query)
-                        : appleSearch
-                        // Apple 的 catalog 公开歌单走 AMP 关键词搜索；资料库歌单另在发现页列出。
-                        ? applePlaylistSearch(query)
-                        : searchNeteasePlaylists(query);
-                String title = (bodianSearch ? "波点歌单搜索" : bilibiliSearch ? "B 站合集 / 分P搜索"
-                        : qishuiSearch ? "汽水歌单搜索" : kugouSearch ? "酷狗歌单搜索"
-                        : spotifySearch ? "Spotify 歌单搜索" : appleSearch ? "Apple 歌单搜索"
-                        : "歌单搜索")
-                        + " · " + query + " · " + results.size();
+                List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(searchPlatform, query);
+                String title = UnifiedMusicSearchService.playlistSearchTitle(searchPlatform, query, results.size());
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!screen.isContentRequestCurrent(ticket)
                             || NeteaseMusicService.getCurrentPlatform() != searchPlatform) return;
-                    NCMScreen.getInstance().setCurrentPanel(new HomePanel(results, title));
+                    NCMScreen.getInstance().setCurrentPanel(HomePanel.playlistSearch(results, title, query));
                 });
             });
         } else {
@@ -1940,7 +1960,7 @@ public class NavigateBar extends NCMPanel {
             // 只有搜索框产生的列表才走"起播后接最近播放"，发现页复用 searchMode 的那些列表不受影响。
             playList.setSearchResultList(true);
             playList.musics = new CopyOnWriteArrayList<>();
-            PlaylistPanel panel = new PlaylistPanel(playList);
+            PlaylistPanel panel = new PlaylistPanel(playList).setSearchQuery(query);
             screen.setCurrentPanel(panel);
             final long ticket = screen.beginContentRequest();
             MultiThreadingUtil.runAsync(() -> {
@@ -2260,6 +2280,7 @@ public class NavigateBar extends NCMPanel {
             this.title = title;
             this.divider = divider;
             this.setClickable(false);
+            this.setBounds(1, this.headerHeight());
             this.setBeforeRenderCallback(() -> {
                 double inset = SPlayerStyle.px(12);
                 this.setBounds(Math.max(1, this.getParentWidth() - inset * 2), this.headerHeight());

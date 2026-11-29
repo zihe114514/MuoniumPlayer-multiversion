@@ -1733,22 +1733,53 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /**
      * 音源切换后的视觉交接：内容区「清底淡入」，侧栏整列<b>整块交接</b>。
      *
-     * <p>调用方（音源浮层）已经先改好 {@code NeteaseMusicService} 的当前平台。这里把三件事收成
+     * <p>调用方（音源浮层）已经先改好 {@code NeteaseMusicService} 的当前平台。这里把两件事收成
      * 一个动作：</p>
      * <ul>
      *   <li>旧页直接收掉（不交叉淡入）—— 另一个平台的内容不该在本平台的新页淡入时还留在屏幕上；</li>
-     *   <li>侧栏重建时跳过<b>行级</b>进场/退场动画 —— 换源本来就会让几乎每一行同时「新出现 + 旧消失」，
-     *       两套动画叠在一起就是满屏幽灵行，那正是「上一层的残留」；侧栏的故事改由
-     *       {@code NavigateBar} 的<b>整块交接</b>来讲（旧列整块滑出淡出、新列滑入），不再原地瞬移；</li>
+     *   <li>保留侧栏逐项差量动画（不变栏目静止、缺位上滑补齐、新增项分布式入场），仅刷新非搜索内容页；</li>
      *   <li>仍走正常换页时钟（默认约 140ms），新页从内容区底色里淡入，节奏与其它栏目一致。</li>
      * </ul>
      */
     public void switchSourcePanel(NCMPanel panel) {
         this.clearKeepAliveCache();
         this.panelSoloFadeRequested = true;
-        NavigateBar.suppressNextBuildAnimations();
         this.setCurrentPanel(panel);
         this.markDirty();
+    }
+
+    /**
+     * 音源切换后保留用户当前搜索上下文：
+     * 停留在任意搜索结果页（统一搜索 / 单曲列表搜索 / 歌手搜索 / 歌单搜索）时原位切换音源并自动重搜；
+     * 非搜索页才切到新音源主页。侧栏同时按差量 diff 做分布式动画，不动固定栏目。
+     */
+    public void handleSourceChanged() {
+        NCMPanel current = this.currentPanel;
+        if (current instanceof com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel) {
+            this.clearKeepAliveCache();
+            ((com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel) current).reloadForCurrentSource();
+            this.markDirty();
+            return;
+        }
+        if (current instanceof com.muoniumplayer.core.screens.ncm.panels.ArtistSearchPanel) {
+            this.clearKeepAliveCache();
+            ((com.muoniumplayer.core.screens.ncm.panels.ArtistSearchPanel) current).reloadForCurrentSource();
+            this.markDirty();
+            return;
+        }
+        if (current instanceof PlaylistPanel && ((PlaylistPanel) current).isSearchResultsPage()) {
+            this.clearKeepAliveCache();
+            ((PlaylistPanel) current).reloadSearchForCurrentSource();
+            this.markDirty();
+            return;
+        }
+        if (current instanceof HomePanel && ((HomePanel) current).isPlaylistSearchPage()) {
+            this.clearKeepAliveCache();
+            ((HomePanel) current).reloadPlaylistSearchForCurrentSource();
+            this.markDirty();
+            return;
+        }
+        this.switchSourcePanel(new HomePanel());
     }
 
     /** Finish visual state before a dropped page can be reused from navigation history. */
@@ -2592,6 +2623,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.addToPlaylistOverlay != null) {
             if (keyCode == Keyboard.KEY_ESCAPE)
                 this.addToPlaylistOverlay.requestClose();
+            return;
+        }
+
+        if (this.isSPlayerLayout() && this.musicLyricsPanel == null
+                && com.muoniumplayer.core.utils.KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_F)) {
+            this.openMusicSearch();
             return;
         }
 

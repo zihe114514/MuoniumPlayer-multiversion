@@ -14,6 +14,7 @@ import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.QishuiBackend;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.TextureManager;
@@ -51,11 +52,12 @@ public class HomePanel extends NCMPanel {
     /** Current dev home retained as a delegate when Classic layout is selected. */
     private ClassicHomePanel classicDelegate;
 
-    private final MusicPlatform platform;
-    private final String platformAccountId;
+    private MusicPlatform platform;
+    private String platformAccountId;
     /** 固定结果集由播放器内歌单搜索使用，而不触碰首页缓存。 */
-    private final List<PlayList> fixedPlaylists;
-    private final String fixedRecommendationTitle;
+    private List<PlayList> fixedPlaylists;
+    private String fixedRecommendationTitle;
+    private String searchPlaylistQuery;
     private final Map<Long, Runnable> fixedPlaylistActions;
     private final Supplier<AsyncCardsResult> asyncCardsLoader;
     private final String asyncEmptyIcon;
@@ -133,6 +135,80 @@ public class HomePanel extends NCMPanel {
                                      Supplier<AsyncCardsResult> loader) {
         return new HomePanel(Collections.emptyList(), initialTitle, Collections.emptyMap(),
                 loader, emptyIcon, emptyMessage);
+    }
+
+    /** 构建带有搜索关键词标记的歌单搜索结果页，供切换音源后原位重搜同一关键词。 */
+    public static HomePanel playlistSearch(List<PlayList> playlists, String title, String query) {
+        HomePanel panel = new HomePanel(playlists, title, Collections.emptyMap(), null, null, null);
+        panel.searchPlaylistQuery = query == null ? null : query.trim();
+        return panel;
+    }
+
+    public boolean isPlaylistSearchPage() {
+        return this.searchPlaylistQuery != null && !this.searchPlaylistQuery.isEmpty();
+    }
+
+    /** 切换音源后停留在歌单搜索结果页并按新音源自动重搜同一关键词。 */
+    public void reloadPlaylistSearchForCurrentSource() {
+        if (!this.isPlaylistSearchPage()) return;
+        final String query = this.searchPlaylistQuery;
+        final MusicPlatform targetPlatform = NeteaseMusicService.getCurrentPlatform();
+        final String targetAccountId = targetPlatform == MusicPlatform.BODIAN ? BodianMusicService.getAccountId() : "";
+        this.platform = targetPlatform;
+        this.platformAccountId = targetAccountId;
+        if (!UnifiedMusicSearchService.supportsPlaylistSearch(targetPlatform)) {
+            this.fixedPlaylists = Collections.emptyList();
+            this.fixedRecommendationTitle = targetPlatform.getDisplayName() + " 暂不支持歌单搜索 · " + query;
+            if (this.classicDelegate != null) {
+                this.classicDelegate = new ClassicHomePanel(this.fixedPlaylists, this.fixedRecommendationTitle, this.fixedPlaylistActions);
+                this.getChildren().clear();
+                this.addChild(this.classicDelegate);
+                this.classicDelegate.setBeforeRenderCallback(() ->
+                        this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
+            }
+            this.onInit();
+            return;
+        }
+        if (this.classicDelegate != null) {
+            final long ticket = NCMScreen.getInstance().beginContentRequest();
+            MultiThreadingUtil.runAsync(() -> {
+                List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(targetPlatform, query);
+                String title = UnifiedMusicSearchService.playlistSearchTitle(targetPlatform, query, results.size());
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!NCMScreen.getInstance().isContentRequestCurrent(ticket)
+                            || NeteaseMusicService.getCurrentPlatform() != targetPlatform
+                            || NCMScreen.getInstance().getCurrentPanel() != this) {
+                        return;
+                    }
+                    this.fixedPlaylists = new ArrayList<>(results);
+                    this.fixedRecommendationTitle = title;
+                    this.classicDelegate = new ClassicHomePanel(this.fixedPlaylists, title, this.fixedPlaylistActions);
+                    this.getChildren().clear();
+                    this.addChild(this.classicDelegate);
+                    this.classicDelegate.setBeforeRenderCallback(() ->
+                            this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
+                    this.classicDelegate.onInit();
+                });
+            });
+            return;
+        }
+        this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
+        this.layoutPlaceholder("正在从 " + targetPlatform.getDisplayName() + " 搜索歌单…", true, false);
+        final UiTicket ticket = this.requestTicket;
+        MultiThreadingUtil.runAsync(() -> {
+            List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(targetPlatform, query);
+            String title = UnifiedMusicSearchService.playlistSearchTitle(targetPlatform, query, results.size());
+            this.publishCallback(ticket, () -> {
+                this.fixedPlaylists = new ArrayList<>(results);
+                this.fixedRecommendationTitle = title;
+                if (results.isEmpty()) {
+                    this.layoutPlaceholder("未在 " + targetPlatform.getDisplayName() + " 找到相关歌单", false, false);
+                } else {
+                    this.requestLayout(this.fixedPlaylists, title);
+                    this.applyPendingLayout();
+                }
+            });
+        });
     }
 
     @Override

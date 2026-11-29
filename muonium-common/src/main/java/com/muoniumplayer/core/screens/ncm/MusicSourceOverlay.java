@@ -2267,14 +2267,12 @@ public final class MusicSourceOverlay extends NcmSheet {
     }
 
     /**
-     * 换来源等于换「当前面板能渲染什么」。
+     * 换来源等于换「当前面板或当前搜索结果能展示什么」。
      *
-     * <p>先回主页再重建导航栏，而不是把上一个来源的搜索 / 发现面板留在屏幕上。整段交接交给
-     * {@link NCMScreen#switchSourcePanel}：旧源内容不参与交叉淡入、侧栏静默换代，避免两套内容
-     * 与两批行动画同时叠在屏幕上。</p>
+     * <p>若当前停留在搜索结果页，保留页面并自动用新来源重搜；否则回到新来源主页。
+     * 左栏不整列强刷、不硬切淡出：不变的固定栏目保持静止，缺失项向上平滑补齐，新增项按分布式动效入场。</p>
      */
     private void resetToHomeForCurrentSource() {
-        // 换源会重建左栏，但搜索框本身会被 NavigateBar 复用；旧源的异步结果同时失效。
-        NCMScreen.getInstance().switchSourcePanel(new HomePanel());
+        NCMScreen.getInstance().handleSourceChanged();
     }
 }

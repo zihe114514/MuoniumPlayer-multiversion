@@ -2,6 +2,8 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.music.ArtistCatalogService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -20,7 +22,7 @@ import java.util.List;
 /** Search and disambiguate artist names before opening a provider-backed artist profile. */
 public final class ArtistSearchPanel extends NCMPanel {
     private static final double MARGIN = SPlayerStyle.px(18);
-    private final MusicPlatform platform;
+    private MusicPlatform platform;
     private final String keyword;
     private final ScrollPanel results = new ScrollPanel();
     private List<ArtistCatalogService.ArtistRef> artists = new ArrayList<>();
@@ -29,8 +31,23 @@ public final class ArtistSearchPanel extends NCMPanel {
     private long requestTicket;
 
     public ArtistSearchPanel(MusicPlatform platform, String keyword) {
-        this.platform = platform;
+        this.platform = platform == null ? MusicPlatform.NETEASE : platform;
         this.keyword = keyword == null ? "" : keyword.trim();
+    }
+
+    /** 切换音源后停留在歌手搜索页并按当前音源自动重新搜索（不支持的平台明确提示空态）。 */
+    public void reloadForCurrentSource() {
+        this.platform = NeteaseMusicService.getCurrentPlatform();
+        if (!UnifiedMusicSearchService.supports(this.platform)) {
+            ++this.requestTicket;
+            this.artists = new ArrayList<>();
+            this.loading = false;
+            this.status = this.platform.getDisplayName() + " 暂不支持歌手搜索";
+            this.renderResults();
+            return;
+        }
+        this.results.scrollToOffsetImmediately(0);
+        this.load();
     }
 
     /** History DTO artist IDs may be name hashes, so resolve every provider route through search. */

@@ -80,6 +80,129 @@ public final class UnifiedMusicSearchService {
                 || platform == MusicPlatform.KUGOU;
     }
 
+    public static boolean supportsPlaylistSearch(MusicPlatform platform) {
+        return platform == MusicPlatform.NETEASE || platform == MusicPlatform.QQ
+                || platform == MusicPlatform.KUGOU || platform == MusicPlatform.QISHUI
+                || platform == MusicPlatform.BILIBILI || platform == MusicPlatform.BODIAN
+                || platform == MusicPlatform.SPOTIFY || platform == MusicPlatform.APPLE;
+    }
+
+    /** 跨平台补充搜索：供非三大源平台在同一搜索结果页内按「单曲 / 歌单」切换音源后重搜使用。 */
+    public static Page searchFallback(MusicPlatform platform, Category category, String keyword) {
+        String query = keyword == null ? "" : keyword.trim();
+        if (query.isEmpty() || platform == null) return emptyPage();
+        if (category == Category.SONG) {
+            List<Music> songs = CloudMusic.search(query);
+            if (songs == null) return emptyPage();
+            for (Music song : songs) {
+                if (song != null && song.getSource() == null) song.setSource(platform);
+            }
+            return new Page(songItems(songs), songs.size(), false);
+        }
+        if (category == Category.PLAYLIST && supportsPlaylistSearch(platform)) {
+            List<PlayList> playlists = searchPlaylistsForPlatform(platform, query);
+            List<Item> items = new ArrayList<>(playlists.size());
+            for (PlayList playlist : playlists) {
+                if (playlist != null) items.add(fromPlayList(platform, Category.PLAYLIST, playlist));
+            }
+            return new Page(items, items.size(), false);
+        }
+        return emptyPage();
+    }
+
+    /** 各平台公开歌单关键词搜索的统一分发入口。 */
+    public static List<PlayList> searchPlaylistsForPlatform(MusicPlatform platform, String keyword) {
+        String query = keyword == null ? "" : keyword.trim();
+        if (query.isEmpty() || platform == null) return Collections.emptyList();
+        if (platform == MusicPlatform.BODIAN) return BodianMusicService.searchPlaylists(query, 50);
+        if (platform == MusicPlatform.BILIBILI) return BilibiliPlaylistService.searchPlaylists(query, 30);
+        if (platform == MusicPlatform.QISHUI) return QishuiMusicService.searchPlaylists(query, 50);
+        if (platform == MusicPlatform.KUGOU) return KuGouMusicService.searchPlaylists(query, 50);
+        if (platform == MusicPlatform.QQ) {
+            MuQQApi.SearchCatalogPage page = NeteaseMusicService.searchQQPlaylists(query, 1, 50);
+            List<PlayList> list = new ArrayList<>(page.items.size());
+            for (MuQQApi.SearchCatalogItem item : page.items) {
+                PlayList playlist = new PlayList(numericId(item.id), item.name, item.coverUrl,
+                        item.itemCount, item.playCount, null, item.creator, 0L);
+                playlist.setPlatform(MusicPlatform.QQ);
+                playlist.setPlatformPlaylistId(item.id);
+                list.add(playlist);
+            }
+            return list;
+        }
+        if (platform == MusicPlatform.SPOTIFY) {
+            List<PlayList> list = new ArrayList<>();
+            for (com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.Playlist p
+                    : com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.searchPlaylists(query, 30)) {
+                PlayList card = com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.toPlayListCard(p);
+                if (card != null) list.add(card);
+            }
+            return list;
+        }
+        if (platform == MusicPlatform.APPLE) {
+            List<PlayList> list = new ArrayList<>();
+            for (com.muoniumplayer.core.ncm.apple.AppleMusicService.Playlist p
+                    : com.muoniumplayer.core.ncm.apple.AppleMusicService.searchPlaylists(query, 25)) {
+                PlayList card = com.muoniumplayer.core.ncm.apple.AppleMusicService.toPlayListCard(p);
+                if (card != null) list.add(card);
+            }
+            return list;
+        }
+        if (platform == MusicPlatform.NETEASE) return searchNeteasePlaylistsPublic(query);
+        return Collections.emptyList();
+    }
+
+    public static String playlistSearchTitle(MusicPlatform platform, String query, int count) {
+        String prefix;
+        if (platform == MusicPlatform.BODIAN) prefix = "波点歌单搜索";
+        else if (platform == MusicPlatform.BILIBILI) prefix = "B 站合集 / 分P搜索";
+        else if (platform == MusicPlatform.QISHUI) prefix = "汽水歌单搜索";
+        else if (platform == MusicPlatform.KUGOU) prefix = "酷狗歌单搜索";
+        else if (platform == MusicPlatform.QQ) prefix = "QQ 歌单搜索";
+        else if (platform == MusicPlatform.SPOTIFY) prefix = "Spotify 歌单搜索";
+        else if (platform == MusicPlatform.APPLE) prefix = "Apple 歌单搜索";
+        else prefix = "歌单搜索";
+        return prefix + " · " + query + " · " + count;
+    }
+
+    private static List<PlayList> searchNeteasePlaylistsPublic(String keyword) {
+        List<PlayList> results = new ArrayList<>();
+        try {
+            NeteaseMusicService.initialize(OptionsUtil.getCookie());
+            JsonObject response = CloudMusicApi.cloudSearch(keyword, CloudMusicApi.SearchType.Playlist).toJsonObject();
+            JsonObject result = object(response, "result");
+            JsonArray playlists = array(result, "playlists");
+            if (playlists == null) return results;
+            for (JsonElement element : playlists) {
+                if (element == null || !element.isJsonObject()) continue;
+                try {
+                    JsonObject obj = element.getAsJsonObject();
+                    if ((!obj.has("coverImgUrl") || obj.get("coverImgUrl").isJsonNull())
+                            && obj.has("picUrl") && !obj.get("picUrl").isJsonNull()) {
+                        obj.addProperty("coverImgUrl", obj.get("picUrl").getAsString());
+                    }
+                    if ((!obj.has("playCount") || obj.get("playCount").isJsonNull())
+                            && obj.has("playcount") && !obj.get("playcount").isJsonNull()) {
+                        obj.addProperty("playCount", obj.get("playcount").getAsLong());
+                    }
+                    PlayList playlist = JsonUtils.parse(obj, PlayList.class);
+                    if (playlist == null || playlist.getId() == 0L || playlist.getName() == null
+                            || playlist.getName().trim().isEmpty() || playlist.getCoverUrl() == null
+                            || playlist.getCoverUrl().trim().isEmpty()) {
+                        continue;
+                    }
+                    playlist.setPlatform(MusicPlatform.NETEASE);
+                    results.add(playlist);
+                } catch (Throwable ignored) {
+                    // 单个畸形项不能使其余搜索结果失效。
+                }
+            }
+        } catch (Throwable throwable) {
+            System.err.println("[Music/Search] NetEase playlist search failed: " + throwable.getMessage());
+        }
+        return results;
+    }
+
     /** 缓存保留多久。与 SPlayer 一致（2 分钟）：够覆盖来回切分类/平台的重复请求，又不会让结果明显过期。 */
     static final long CACHE_TTL_MILLIS = 2 * 60 * 1000L;
     /** 缓存条目上限（LRU）。与 SPlayer 一致。 */

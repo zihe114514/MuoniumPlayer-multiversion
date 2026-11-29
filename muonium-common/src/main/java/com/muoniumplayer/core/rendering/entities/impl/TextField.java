@@ -57,6 +57,8 @@ public class TextField implements SharedConstants {
     private boolean canLoseFocus = true;
     @Getter
     private boolean isFocused;
+    /** 焦点在鼠标按下期间被赋予时（如点击搜索栏打开浮窗），松手前不把同一次按下当成"点到框外"来失焦。 */
+    private boolean ignoreMouseDownUntilRelease;
     @Getter
     @Setter
     private boolean isEnabled = true;
@@ -490,8 +492,10 @@ public class TextField implements SharedConstants {
 
         if (lmbPressed && !Mouse.isButtonDown(0))
             lmbPressed = false;
+        if (ignoreMouseDownUntilRelease && !Mouse.isButtonDown(0))
+            ignoreMouseDownUntilRelease = false;
 
-        if (isFocused && !lmbPressed && !dragging && !isHovered && Mouse.isButtonDown(0)) {
+        if (canLoseFocus && !ignoreMouseDownUntilRelease && isFocused && !lmbPressed && !dragging && !isHovered && Mouse.isButtonDown(0)) {
             setFocused(false);
         }
 
@@ -641,14 +645,18 @@ public class TextField implements SharedConstants {
         if (focused && !isFocused) {
             cursorForceShowTimer.reset();
             cursorCounter = 0;
+            ignoreMouseDownUntilRelease = Mouse.isButtonDown(0);
             Keyboard.enableRepeatEvents(true);
             // 自绘输入框的焦点 IMBlocker 不可见；点亮时把窗口 IME 挂回去
             //（覆盖 alt-tab 回窗后它按「游戏界面」重新摘掉 IME 的情况）。
             IMBlockerCompat.keepIMEOn();
         }
 
-        if (!focused && isFocused) {
-            Keyboard.enableRepeatEvents(false);
+        if (!focused) {
+            ignoreMouseDownUntilRelease = false;
+            if (isFocused) {
+                Keyboard.enableRepeatEvents(false);
+            }
         }
 
         isFocused = focused;

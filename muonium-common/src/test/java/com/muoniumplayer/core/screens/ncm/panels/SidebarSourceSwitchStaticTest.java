@@ -42,12 +42,15 @@ class SidebarSourceSwitchStaticTest {
         String nav = read(NAV);
         String source = read(SOURCE);
         String screen = read(SCREEN);
-        // 换源后回到主页，并且必须走「音源切换专场」：普通换页会做两页交叉淡入，
-        // 于是另一个平台的内容会在新页淡入时还留在屏幕上 —— 那正是「上一层的残留」。
-        assertTrue(source.contains("switchSourcePanel(new HomePanel())"),
-                "换源没有回到主页，或没走音源切换专场（旧源内容会残留）");
-        assertTrue(source.contains("NCMScreen.getInstance().switchSourcePanel"),
-                "换源没有经过 NCMScreen 的专场入口");
+        // 换源保留当前搜索上下文（在搜索页则原位切换平台重搜），仅非搜索页才回到主页。
+        assertTrue(source.contains("NCMScreen.getInstance().handleSourceChanged()"),
+                "音源切换应交由 NCMScreen.handleSourceChanged 统一决定保留搜索还是回主页");
+        assertTrue(screen.contains("public void handleSourceChanged()")
+                        && screen.contains("reloadForCurrentSource()")
+                        && screen.contains("reloadSearchForCurrentSource()")
+                        && screen.contains("reloadPlaylistSearchForCurrentSource()")
+                        && screen.contains("switchSourcePanel(new HomePanel())"),
+                "NCMScreen.handleSourceChanged 未覆盖各类搜索页原位重搜与非搜索页回主页");
         assertTrue(screen.contains("this.navigationRequests.invalidate()"));
         assertTrue(nav.contains("screen.isContentRequestCurrent(ticket)"));
         // 换页加载不再由 NCMScreen 自己收结果（那是盖着旧页转圈的旧 navigateAsync），而是交给
@@ -64,14 +67,18 @@ class SidebarSourceSwitchStaticTest {
     void sourceChangeAnimatesRowsAndSectionsWithoutMovingClickGeometry() throws Exception {
         String nav = read(NAV);
         assertTrue(nav.contains("SidebarLayoutMotion"));
-        assertTrue(nav.contains("this.armRelocation(key, item, false)"));
+        assertTrue(nav.contains("this.armRelocation(key, item, true)"));
+        assertTrue(nav.contains("SidebarLayoutMotion.REFLOW_MAX_TRAVEL"));
+        assertTrue(nav.contains("SidebarLayoutMotion.entranceStyleFor"));
         assertTrue(nav.contains("this.addSidebarSection(\"section:discovery\""));
         assertTrue(nav.contains("this.retireSections()"));
-        assertTrue(nav.contains("sourceMotion.offset()"));
+        assertTrue(nav.contains("this.retireRows(leaving)"));
+        assertTrue(nav.contains("motion.offsetX()"));
+        assertTrue(nav.contains("motion.scale()"));
         assertTrue(nav.contains("ScissorClipManager.begin(getX(), getY(), getWidth(), getHeight())"));
         assertTrue(nav.contains("this.previousSections.clear()"));
         assertTrue(nav.contains("this.retirementLayer.getChildren().remove(section.widget)"));
-        assertTrue(nav.contains("setTransformations(null)"));
+        assertTrue(nav.contains("widget.setTransformations(null)"));
     }
 
     @Test

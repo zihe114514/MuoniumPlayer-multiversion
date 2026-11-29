@@ -128,7 +128,7 @@ public final class MusicSearchOverlay extends NCMPanel {
 
     public MusicSearchOverlay() {
         MusicPlatform selected = NeteaseMusicService.getCurrentPlatform();
-        this.platform = UnifiedMusicSearchService.supports(selected) ? selected : MusicPlatform.NETEASE;
+        this.platform = selected == null ? MusicPlatform.NETEASE : selected;
     }
 
     @Override
@@ -168,6 +168,7 @@ public final class MusicSearchOverlay extends NCMPanel {
             // ESC 由 NCMScreen 抢先处理；其余按键交给聚焦的输入框。
             return this.searchField.isFocused();
         });
+        this.searchField.getTextField().setCanLoseFocus(false);
         this.searchField.setFocused(true);
 
         this.entries.setAlignment(ScrollPanel.Alignment.VERTICAL);
@@ -374,6 +375,9 @@ public final class MusicSearchOverlay extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (!this.closing && !this.searchField.isFocused()) {
+            this.searchField.setFocused(true);
+        }
         this.advanceSuggestions();
         long now = SPlayerSettingsMotion.now();
         double shown = this.closing ? 0.0 : 1.0;
@@ -429,7 +433,7 @@ public final class MusicSearchOverlay extends NCMPanel {
         this.searchField.setColor(palette.text());
         this.searchField.setAlpha(dialogAlpha);
         // 占位文案自己画：输入框内置占位的字号与颜色走的是另一套，和 SPlayer 对不上。
-        if (this.searchField.isFocused() && this.searchField.getText().isEmpty()) {
+        if (this.searchField.getText().isEmpty()) {
             SPlayerStyle.text(SPlayerStyle.textBase(false), PLACEHOLDER, x + textX,
                     y + fieldY + FIELD_HEIGHT * .5, Math.max(1.0, fieldX + fieldWidth - textX - INSET),
                     SPlayerStyle.a(palette.muted(), .40, dialogAlpha));

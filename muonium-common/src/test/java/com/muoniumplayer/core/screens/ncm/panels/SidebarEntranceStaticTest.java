@@ -44,37 +44,31 @@ class SidebarEntranceStaticTest {
     }
 
     @Test
-    @DisplayName("SPlayer 侧栏行保持静态落位，禁用条目缩放下拉与旧行左滑")
-    void rowsStayStaticAndDropStaggeredEntrance() throws IOException {
+    @DisplayName("SPlayer 侧栏按分布式差量重排：不变项静止、缺位上滑、新增多种入场并清理退场")
+    void rowsUseDistributedMotionAndCleanlyRetireLeavingItems() throws IOException {
         String body = read(NAVIGATE);
         String helper = between(body, "private PlaylistItem addSidebarRow", "private void retireRows");
         assertTrue(helper.contains("this.sidebarRows.put(key, item)"),
                 "这一行没被记下来，选中状态与布局映射会失去键名");
-        assertFalse(helper.contains("armEntrance("),
-                "SPlayer 侧栏行不许再挂 PanelItemEntrance 逐行缩放下拉");
+        assertTrue(helper.contains("item.rowHeight()"),
+                "新增行首帧必须带真实 rowHeight 参与布局，否则 FLIP 目标 Y 会慢一帧");
+        assertTrue(helper.contains("this.armRelocation(key, item, true)"),
+                "新增行应接入 SidebarLayoutMotion 分布式入场与 FLIP 重排");
+
+        String ctor = between(body, "public NavigateBar(NavigateBar previous)", "private static String currentSourceIdentity");
+        assertFalse(ctor.contains("this.handoffWholeColumn("),
+                "音源切换不应整列强刷重绘，应保留不变栏目并做逐项差量重排");
+
+        String arm = between(body, "private void armRelocation", "private void addSidebarSection");
+        assertTrue(arm.contains("SidebarLayoutMotion.REFLOW_MAX_TRAVEL")
+                        && arm.contains("SidebarLayoutMotion.entranceStyleFor"),
+                "重排需启用大跨度补位行程与多态分布式入场样式");
 
         String retire = between(body, "private void retireRows", "private void advanceRetiringRows");
-        assertFalse(retire.contains("-RETIRE_SLIDE_X"),
-                "SPlayer 侧栏退场不许左滑残影，切源走整列纯淡入淡出");
-        assertFalse(retire.contains("PanelItemEntrance.applyTransform"),
-                "SPlayer 侧栏退场不许应用条目缩放变换");
-    }
-
-    @Test
-    @DisplayName("音源切换走纯透明度 out-in 整列交接，无缩放无下拉")
-    void sourceSwitchColumnHandoffIsPureFade() throws IOException {
-        String body = read(NAVIGATE);
-        String handoff = between(body, "private void handoffWholeColumn", "private void renderColumnEnter");
-        assertTrue(handoff.contains("this.retirementLayer.addChild(oldPanel)")
-                        && handoff.contains("this.playlistPanel.setAlpha(0f)"),
-                "整列交接没有先把旧列挂入退场层并把新列置为全透明");
-
-        String enter = between(body, "private void renderColumnEnter", "private void advanceColumnHandoff");
-        assertFalse(enter.contains("scale(") || enter.contains("COLUMN_HANDOFF_START_SCALE")
-                        || enter.contains("COLUMN_HANDOFF_DROP_PX"),
-                "SPlayer 侧栏切源新列入场应为纯透明度 out-in，禁止缩放或竖直下拉");
-        assertTrue(enter.contains("this.playlistPanel.setAlpha((float) eased);"),
-                "新列入场未驱动纯透明度缓入");
+        assertTrue(retire.contains("this.retiringRows.add(row)")
+                        && retire.contains("this.retirementLayer.addChild(row)")
+                        && retire.contains("row.setClickable(false)"),
+                "退场行必须挂入裁剪退场层并禁用点击");
     }
 
     @Test

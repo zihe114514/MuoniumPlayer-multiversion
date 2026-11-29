@@ -382,7 +382,11 @@ class BilibiliFeatureStaticTest {
         assertTrue(overlay.contains("哔哩哔哩 App"), "扫码提示没写用哪个 App");
 
         String navigate = read(PANELS_DIR, "NavigateBar.java");
-        assertTrue(navigate.contains("BilibiliPlaylistService.searchPlaylists"), "侧栏没有合集/分P搜索");
+        String unifiedSearch = read(MUSIC_DIR, "UnifiedMusicSearchService.java");
+        assertTrue(navigate.contains("UnifiedMusicSearchService.searchPlaylistsForPlatform"),
+                "侧栏未走统一歌单搜索分发");
+        assertTrue(unifiedSearch.contains("BilibiliPlaylistService.searchPlaylists"),
+                "统一搜索未接入 B 站合集/分P搜索");
         assertTrue(navigate.contains("BilibiliFavoriteService.getUserPlaylistsSnapshot"), "侧栏没有收藏夹");
         String home = read(PANELS_DIR, "HomePanel.java");
         assertTrue(home.contains("BilibiliFavoriteService.userPlaylists"), "首页没有 B 站内容");

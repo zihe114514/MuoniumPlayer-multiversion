@@ -38,6 +38,7 @@ import com.muoniumplayer.party.MpPartyClient;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
 /**
@@ -56,9 +57,72 @@ public class PlaylistPanel extends NCMPanel {
     private boolean asyncFailed;
     private String asyncErrorDetail;
     private SPlayerContentSlot contentSlot;
+    private String searchQuery;
 
     public PlaylistPanel(PlayList playlist) {
         this(playlist, (String) null);
+    }
+
+    public PlaylistPanel setSearchQuery(String searchQuery) {
+        this.searchQuery = searchQuery == null ? null : searchQuery.trim();
+        return this;
+    }
+
+    public boolean isSearchResultsPage() {
+        return this.searchQuery != null && !this.searchQuery.isEmpty()
+                && this.playList != null && this.playList.isSearchResultList();
+    }
+
+    /** 切换音源后保留歌曲搜索结果页，并按新音源自动重新搜索同一关键词。 */
+    public void reloadSearchForCurrentSource() {
+        if (!this.isSearchResultsPage()) return;
+        final String query = this.searchQuery;
+        final NCMScreen screen = NCMScreen.getInstance();
+        final MusicPlatform targetPlatform = NeteaseMusicService.getCurrentPlatform();
+        if (this.playList.musics == null) {
+            this.playList.musics = new CopyOnWriteArrayList<>();
+        } else {
+            this.playList.musics.clear();
+        }
+        this.playList.setPlatform(targetPlatform);
+        this.playList.musicsQueried = true;
+        this.playList.musicsLoaded = false;
+        if (this.musicsPanel != null) {
+            this.musicsPanel.getChildren().clear();
+            this.musicsPanel.scrollToOffsetImmediately(0);
+        }
+        this.pendingMusicBuild = null;
+        this.pendingMusicIndex = 0;
+        this.emptyMusicMessageAdded = false;
+        this.listTailSpacerAdded = false;
+        this.musicsLoading = true;
+        if (this.contentSlot != null) {
+            this.contentSlot.showLoading(null);
+        }
+        final long generation = ++this.asyncLoadGeneration;
+        final long hostGeneration = screen.getContentHostGeneration();
+        final long ticket = screen.beginContentRequest();
+        MultiThreadingUtil.runAsync(() -> {
+            List<Music> search = CloudMusic.search(query);
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (generation != this.asyncLoadGeneration
+                        || hostGeneration != screen.getContentHostGeneration()
+                        || !screen.isContentPanelActive(this)
+                        || !screen.isContentRequestCurrent(ticket)
+                        || NeteaseMusicService.getCurrentPlatform() != targetPlatform) {
+                    return;
+                }
+                this.playList.musics.clear();
+                if (search != null) {
+                    for (Music song : search) {
+                        if (song != null && song.getSource() == null) song.setSource(targetPlatform);
+                    }
+                    this.playList.musics.addAll(search);
+                }
+                this.playList.musicsLoaded = true;
+                this.deliverLoadedTracks(this.playList.musics, false);
+            });
+        });
     }
 
     /**

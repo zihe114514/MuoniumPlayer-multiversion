@@ -13,6 +13,7 @@ import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
 import com.muoniumplayer.core.ncm.music.BilibiliPlaylistService;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
@@ -325,16 +326,12 @@ public class ClassicNavigateBar extends NCMPanel {
         this.previousViewportTop = previous == null ? 0 : previous.playlistPanel.getY();
         this.previousViewportBottom = previous == null ? 0
                 : previousViewportTop + previous.playlistPanel.getHeight();
-        if (previous != null && !this.sourceChanged) {
+        if (previous != null) {
             this.playlistPanel.actualScrollOffset = previous.playlistPanel.actualScrollOffset;
             this.playlistPanel.targetScrollOffset = previous.playlistPanel.targetScrollOffset;
             this.suggestDismissedFor = previous.suggestDismissedFor;
         }
         this.layout();
-        // 行级动画整趟静默（silentBuild），换代的故事由这两个整块讲：旧列滑出淡出、
-        // 新列滑入。必须排在 layout() 之后——retirementLayer 的视口回调要在装配完成后
-        // 才有正确的 top。
-        if (this.sourceChanged) this.handoffWholeColumn(previous);
         if (previous != null && previous.indicatorPlaced) {
             this.indicatorTop = previous.indicatorTop;
             this.indicatorBottom = previous.indicatorBottom;
@@ -354,7 +351,7 @@ public class ClassicNavigateBar extends NCMPanel {
 
     /**
      * 让下一次侧栏重建静默换代：不演行进场、不演旧行退场。
-     * 只给音源切换用（见 {@link #silentBuild}）；常驻的刷新/账号变化仍保留原有的进场动画。
+     * 常驻的刷新/音源切换默认保留逐项差量动画，仅明确需要静音重建时调用。
      */
     public static void suppressNextBuildAnimations() {
         silentNextBuild = true;
@@ -380,18 +377,20 @@ public class ClassicNavigateBar extends NCMPanel {
 
     private void armRelocation(String key, AbstractWidget<?> widget, boolean enterIfNew) {
         // 静默换代：位置/透明度都直接落到最终值，不装位移与淡入变换。
-        if (this.silentBuild) return;
+        if (this.silentBuild || widget.isHidden()) return;
         SidebarLayoutMotion.Snapshot old = this.previousGeometry.get(key);
         if (old == null && (!rowsAnnounced || !enterIfNew)) return;
-        SidebarLayoutMotion motion = new SidebarLayoutMotion(old);
+        int order = Math.max(0, this.sidebarEntries.size() - 1);
+        SidebarLayoutMotion.EntranceStyle style = SidebarLayoutMotion.entranceStyleFor(
+                key, this.sourceChanged, order);
+        long delayMillis = old == null
+                ? (this.sourceChanged ? 45L : 0L) + Math.min(order, 12) * 18L
+                : Math.min(order, 10) * 14L;
+        SidebarLayoutMotion motion = new SidebarLayoutMotion(
+                old, delayMillis, SidebarLayoutMotion.REFLOW_MAX_TRAVEL, style);
         this.relocations.put(key, motion);
         if (old == null) widget.setAlpha(0f);
-        widget.setTransformations(() -> {
-            motion.tick(System.currentTimeMillis(), widget.getRelativeY(), 900.0 / SheetClock.speed());
-            widget.setAlpha(motion.alpha());
-            SharedConstants.api.getGLStateManager().translate(0.0, motion.offset(), 0.0);
-            if (motion.isFinished()) widget.setTransformations(null);
-        });
+        NavigateBar.applyRelocationTransform(widget, motion, 900.0 / SheetClock.speed());
     }
 
     private void addSidebarSection(String key, AbstractWidget<?> widget) {
@@ -449,14 +448,7 @@ public class ClassicNavigateBar extends NCMPanel {
         this.sidebarRows.put(key, item);
         this.sidebarEntries.put(key, item);
         item.setBounds(Math.max(1, this.getWidth() - 8), 16);
-        // 第一次装配既不演进场也不演退场：那一趟是 prewarm 建的（{@code NCMScreen#prewarmLayout}
-        // 之后紧跟的那次 checkDirty 会跳过重建，所以开界面用的就是这一棵）。用户还没见过任何一行，
-        // 「新出现的行」和「被换下去的行」在这里都没有意义，而打开播放器自己有转场负责。
-        if (!this.silentBuild && rowsAnnounced && !announcedRows.containsKey(key)) {
-            item.armEntrance(this.entranceReveal);
-        } else {
-            this.armRelocation(key, item, false);
-        }
+        this.armRelocation(key, item, true);
         this.playlistPanel.addChild(item);
         return item;
     }
@@ -2004,7 +1996,7 @@ public class ClassicNavigateBar extends NCMPanel {
             // 即使可见源已经显示为网易云/QQ。
             NeteaseMusicService.setCurrentPlatform(platform);
             if (changed) {
-                NCMScreen.getInstance().markDirty();
+                NCMScreen.getInstance().handleSourceChanged();
             }
             return true;
         });
@@ -2811,33 +2803,13 @@ public class ClassicNavigateBar extends NCMPanel {
                 || appleSearch);
         if (searchPlaylists) {
             final long ticket = screen.beginContentRequest();
-            final boolean kugouSearch = searchPlatform == MusicPlatform.KUGOU;
-            final boolean qishuiSearch = searchPlatform == MusicPlatform.QISHUI;
             MultiThreadingUtil.runAsync(() -> {
-                List<PlayList> results = bodianSearch
-                        ? BodianMusicService.searchPlaylists(query, 50)
-                        : bilibiliSearch
-                        // B 站没有歌单库这个对象：搜的是稿件，再把其中带合集或分 P 数 >1 的筛成歌单。
-                        ? BilibiliPlaylistService.searchPlaylists(query, 30)
-                        : qishuiSearch
-                        ? QishuiMusicService.searchPlaylists(query, 50)
-                        : kugouSearch ? KuGouMusicService.searchPlaylists(query, 50)
-                        : spotifySearch
-                        // Spotify 的公开歌单也走关键词搜索；本人歌单与喜欢的歌另在发现页列出。
-                        ? spotifyPlaylistSearch(query)
-                        : appleSearch
-                        // Apple 的 catalog 公开歌单走 AMP 关键词搜索；资料库歌单另在发现页列出。
-                        ? applePlaylistSearch(query)
-                        : searchNeteasePlaylists(query);
-                String title = (bodianSearch ? "波点歌单搜索" : bilibiliSearch ? "B 站合集 / 分P搜索"
-                        : qishuiSearch ? "汽水歌单搜索" : kugouSearch ? "酷狗歌单搜索"
-                        : spotifySearch ? "Spotify 歌单搜索" : appleSearch ? "Apple 歌单搜索"
-                        : "歌单搜索")
-                        + " · " + query + " · " + results.size();
+                List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(searchPlatform, query);
+                String title = UnifiedMusicSearchService.playlistSearchTitle(searchPlatform, query, results.size());
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!screen.isContentRequestCurrent(ticket)
                             || NeteaseMusicService.getCurrentPlatform() != searchPlatform) return;
-                    NCMScreen.getInstance().setCurrentPanel(new HomePanel(results, title));
+                    NCMScreen.getInstance().setCurrentPanel(HomePanel.playlistSearch(results, title, query));
                 });
             });
         } else {
@@ -2847,7 +2819,7 @@ public class ClassicNavigateBar extends NCMPanel {
             // 只有搜索框产生的列表才走"起播后接最近播放"，发现页复用 searchMode 的那些列表不受影响。
             playList.setSearchResultList(true);
             playList.musics = new CopyOnWriteArrayList<>();
-            PlaylistPanel panel = new PlaylistPanel(playList);
+            PlaylistPanel panel = new PlaylistPanel(playList).setSearchQuery(query);
             screen.setCurrentPanel(panel);
             final long ticket = screen.beginContentRequest();
             MultiThreadingUtil.runAsync(() -> {
