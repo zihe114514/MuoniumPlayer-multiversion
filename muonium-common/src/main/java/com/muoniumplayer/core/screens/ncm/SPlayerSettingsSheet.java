@@ -4,7 +4,6 @@ import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.screens.ncm.search.SettingsSearch;
-import com.muoniumplayer.core.screens.ncm.search.SettingsPinyin;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -145,6 +144,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             closeColorEditor();
             return;
         }
+        // 数值框正在输入时，Esc 的意思是「不要刚才输的」，不是关掉整个设置。
+        // 输入框自己会把 Esc 放行上来（TextFieldWidget 不吃 ESC），所以一定会走到这里。
+        if (editingSlider != null) {
+            editingSlider.cancelEdit();
+            return;
+        }
         dispose();
     }
 
@@ -153,7 +158,21 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         this.openChoice = null;
         this.editingColor = null;
         this.colorDragChannel = COLOR_DRAG_NONE;
+        // 输到一半的数值：按「失焦即提交」处理，别把草稿丢掉。
+        if (editingSlider != null) editingSlider.commitEdit();
         commit();
+    }
+
+    /** 当前正在输入数值的滑块控件；没有则为 null。同一时刻至多一个。 */
+    private SliderControl editingSlider;
+
+    /**
+     * 有滑块进入/退出编辑时同步登记；换人了就把上一个按「点到框外」提交掉。
+     * 面板靠这一个引用做三件事：Esc 回滚、点到别处提交、关闭时提交。
+     */
+    private void editingSlider(SliderControl control) {
+        if (editingSlider != null && editingSlider != control) editingSlider.commitEdit();
+        editingSlider = control;
     }
 
     /**
@@ -802,12 +821,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     for (HudSettingsModel.Entry entry : group.entries) {
                         if (!entry.isVisible()) continue;
                         String enumName = entry.setting != null ? entry.setting.name() : null;
-                        // 额外键：滑条的枚举名（OSD_WIDTH 这种）、拼音首字母与全拼。
-                        // 于是「ldd」「lingdongdao」都能搜到「灵动岛」，英文与数字照原样参与。
+                        // 额外键：滑条的枚举名（OSD_WIDTH 这种），旧搜索一直能按它找，不能丢。
+                        // 拼音走 withPinyin：标签与说明都带，且命中能换算回原文位置 —— 于是输「ldd」
+                        // 或「lingdongdao」都能搜到「灵动岛」，输说明里的词的拼音也能搜到，命中处还会点亮。
                         String label = entry.getLabel();
-                        documents.add(new SettingsSearch.Document(label, entry.description,
-                                group.title, category.title, enumName,
-                                SettingsPinyin.initials(label), SettingsPinyin.full(label)));
+                        documents.add(SettingsSearch.Document.withPinyin(label, entry.description,
+                                group.title, category.title, enumName));
                         entries.add(entry);
                         owners.add(category);
                     }
@@ -1008,12 +1027,59 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             drawLabel(entry.getLabel(), x, y + u(10), w, alpha);
             if (entry.description != null && !entry.description.isBlank()) {
                 y += u(20);
-                SPlayerStyle.text(font(u(12), false), entry.description, x, y + u(8), w,
-                        SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .50, alpha));
+                drawDescription(entry.description, x, y + u(8), w, alpha);
             }
             if (inline != null) {
                 // 位置已在 measureNow() 里设好；这里只同步透明度（行随弹层淡入淡出，控件要跟着）。
                 inline.setAlpha(alpha);
+            }
+        }
+
+        /**
+         * 结果行的说明：命中的词用强调色；命中处在说明后半段时，从命中处前面一点开始显示，而不是从头截断。
+         *
+         * <p>说明往往比一行宽，只能显示开头一段。可是「为什么搜到这一条」的词经常在后半句 ——
+         * 从头截断的话，用户看到的是一句和查询毫无关系的话。所以先看命中在哪：在放得下的范围内就照常从头画；
+         * 超出了就裁一段以命中处开头（最前面补一个省略号表示前面还有字），高亮区间跟着平移。</p>
+         */
+        private void drawDescription(String description, double x, double centerY, double maxWidth, float alpha) {
+            CFontRenderer font = font(u(12), false);
+            int plain = SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .50, alpha);
+            if (hit == null || !hit.highlightsDescription()) {
+                SPlayerStyle.text(font, description, x, centerY, maxWidth, plain);
+                return;
+            }
+            int marked = SPlayerStyle.a(SPlayerStyle.primary(), .95, alpha);
+            // 从头画放得下第一处命中吗？放得下就不必裁。
+            int first = hit.firstDescriptionHit();
+            String ellipsis = "…";
+            boolean scroll = font.getStringWidthD(description.substring(0, first)) > maxWidth;
+            String shown = description;
+            int offset = 0;
+            if (scroll) {
+                // 省略号占掉一点宽度，所以裁出来的那段要比整行略短。
+                double budget = maxWidth - font.getStringWidthD(ellipsis);
+                String tail = description.substring(first);
+                shown = SPlayerStyle.truncate(font, tail, budget);
+                offset = first;
+            } else {
+                shown = SPlayerStyle.truncate(font, description, maxWidth);
+            }
+            double cursor = x;
+            if (scroll) {
+                SPlayerStyle.text(font, ellipsis, cursor, centerY, maxWidth, plain);
+                cursor += font.getStringWidthD(ellipsis);
+            }
+            double budget = x + maxWidth - cursor;
+            for (int[] segment : hit.descriptionSegments(shown.length() + offset)) {
+                int start = segment[0] - offset, end = segment[1] - offset;
+                if (end <= 0 || start >= shown.length()) continue;
+                String part = shown.substring(Math.max(0, start), Math.min(shown.length(), end));
+                if (part.isEmpty()) continue;
+                SPlayerStyle.text(font, part, cursor, centerY, budget, segment[2] == 1 ? marked : plain);
+                double width = font.getStringWidthD(part);
+                cursor += width;
+                budget -= width;
             }
         }
 
@@ -1519,6 +1585,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             setShouldOverrideMouseCursor(true);
             field.setEnabled(true).setFocused(false).drawUnderline(false);
             field.getTextField().setMaxStringLength(12);
+            // 焦点由本控件管：进编辑时给、提交或回滚时收。输入框自己的「点到框外就失焦」在这里会误判 ——
+            // 它是在被点中的那一帧才从隐藏变成显示的，位置要等本帧 onRender 才写进去，那一帧它量出来的
+            // 悬停是假的，于是刚聚焦就失焦，下一帧 onRender 看到「编辑中却没焦点」立刻提交：点进去什么都打不了。
+            field.getTextField().setCanLoseFocus(false);
             // 只放行数字、小数点、正负号：输入框里不该出现别的字符。
             field.getTextField().setPredicate(text -> text.matches("[0-9.\\-+]*"));
             field.setOnKeyTypedCallback((character, keyCode) -> {
@@ -1551,8 +1621,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     commit();
                 }
             }
-            // 编辑中失焦（点到别处）= 提交，和 SNumberInput 的 update-on="blur" 一致。
-            if (editing && !field.isFocused()) commitEdit();
+            // 编辑中要关掉整层（切屏、按关闭）：输入框的焦点没人收，下一次打开会带着半截草稿。关掉即提交。
+            if (editing && closing) commitEdit();
 
             float alpha = getAlpha();
             double fieldW = u(FIELD_CSS), gap = u(FIELD_GAP_CSS);
@@ -1601,17 +1671,17 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 SPlayerStyle.stroke(fx, fy, fieldW, fh, u(SPlayerSettingsGeometry.RADIUS_LG) + u(2), u(2),
                         SPlayerStyle.a(SPlayerStyle.primary(), .20 * focus, alpha));
             }
-            // 不在编辑时显示带后缀的格式化值；编辑中由 TextField 显示纯数字。
-            if (!editing) {
-                String value = HudSettingsModel.formatValue(setting, setting.getValue());
-                SPlayerStyle.text(font(u(14), false), value, fx, fy + fh * .5, fieldW,
-                        SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
-            }
-            // 子控件：编辑中才可点，平时整块都是滑条/数值框的热区由本控件统一分发。
-            field.setHidden(!editing);
+            // 数值框里的字始终由子控件 TextField 画（平时显示带后缀的值，编辑中显示输入的数字）。
+            // 只有一条画文字的路，两种状态的左沿、基线、选区与光标就天然对得上 —— 以前非编辑态是
+            // SPlayerStyle.text 贴着框的左沿画、编辑态才是带 6px 内边距的 TextField，一进编辑数字就横跳一下。
+            field.setHidden(false);
             field.setBounds(fx + u(6), fy, Math.max(1.0, fieldW - u(12)), fh);
             field.setColor(SPlayerSettingsPalette.onSurface());
+            // 未聚焦时 TextField 用的是「未启用色」，平时显示的值会发暗：把它也指到正常文字色。
+            field.setDisabledTextColor(SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
             field.setAlpha(alpha);
+            // 非编辑态不响应点击：点击落到本控件，由它决定是进编辑还是拖滑条。
+            field.setClickable(editing);
         }
 
         private float ratio(HudSetting setting) {
@@ -1622,21 +1692,25 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
-            if (mouseButton != 0 || !usable()) return false;
+            if (mouseButton != 0) return false;
+            // 编辑中：落在数值框里的点击交给输入框（定位光标、拖选）；落在别处的点击 = 点到框外，提交并收起编辑。
+            // 焦点是本控件管的（见构造器），「点到框外就提交」只能在这里做。
+            if (editing) {
+                if (relativeX >= getWidth() - u(FIELD_CSS)) return true;
+                commitEdit();
+                if (!usable()) return true;
+            } else if (!usable()) {
+                return false;
+            }
             double fieldW = u(FIELD_CSS);
             if (relativeX >= getWidth() - fieldW) {
                 // 点数值框：进入编辑，填入去掉后缀的当前值。
-                if (!editing) {
-                    editing = true;
-                    field.setText(trimSuffix(HudSettingsModel.formatValue(entry.setting, entry.setting.getValue())));
-                    field.setFocused(true);
-                    // SNumberInput 聚焦即全选：直接打字就替换掉旧值。
-                    field.getTextField().selectAll();
-                }
-                return true;
-            }
-            if (editing) {
-                commitEdit();
+                editing = true;
+                editingSlider(this);
+                field.setText(trimSuffix(HudSettingsModel.formatValue(entry.setting, entry.setting.getValue())));
+                field.setFocused(true);
+                // SNumberInput 聚焦即全选：直接打字就替换掉旧值。
+                field.getTextField().selectAll();
                 return true;
             }
             dragging = true;
@@ -1644,13 +1718,23 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             return true;
         }
 
+        /** 屏幕坐标 {@code (mouseX, mouseY)} 是否落在本控件的数值框里（只有编辑中才可能为 true）。 */
+        private boolean hitValueField(double mouseX, double mouseY) {
+            if (!editing) return false;
+            double fx = getX() + getWidth() - u(FIELD_CSS), fy = getY() + (getHeight() - u(34)) * .5;
+            return mouseX >= fx && mouseX <= fx + u(FIELD_CSS)
+                    && mouseY >= fy && mouseY <= fy + u(34);
+        }
+
         /** 提交编辑：解析输入 → 换算回存储值 → 夹到范围 → 写值落盘；解析不了就什么都不做。 */
         private void commitEdit() {
             if (!editing) return;
             editing = false;
+            editingSlider(null);
             field.setFocused(false);
             Float parsed = parseNumber(field.getText());
             // 解析失败就保持原值：草稿是四舍五入后的显示值，写回去会把 1.0115 变成 1.01。
+            // 锁死途中也不写（比如编辑时切了主题）：收起编辑，值不动。
             if (parsed == null || !usable()) return;
             float value = displayToValue(parsed);
             changed(() -> {
@@ -1665,6 +1749,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private void cancelEdit() {
             if (!editing) return;
             editing = false;
+            editingSlider(null);
             field.setFocused(false);
         }
 
@@ -2357,6 +2442,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         }
         // 退场途中 NCMPanel 会把输入整个吞掉；这里只在正常状态才让浮层们收到点击。
         if (isDismissing()) return;
+        // 有数值框正在输入时，点到别处就意味着「点到框外了」，先提交掉。被点的正是它自己的数值框时不算：
+        // 那一下要交给它自己处理（定位光标、拖选），否则编辑中再点一下框就会被提交并重新全选，光标定不到位。
+        if (editingSlider != null && !editingSlider.hitValueField(mouseX, mouseY)) {
+            editingSlider.commitEdit();
+        }
         super.onMouseClickReceived(mouseX, mouseY, mouseButton);
     }
 
