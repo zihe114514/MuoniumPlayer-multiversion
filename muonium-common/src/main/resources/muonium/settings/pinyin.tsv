@@ -25,6 +25,7 @@
 么	me
 义	yi
 之	zhi
+乎	hu
 乐	le
 乘	cheng
 也	ye
@@ -33,6 +34,7 @@
 事	shi
 二	er
 于	yu
+云	yun
 互	hu
 五	wu
 些	xie
@@ -79,6 +81,7 @@
 信	xin
 修	xiu
 倍	bei
+候	hou
 值	zhi
 倾	qing
 偏	pian
@@ -127,6 +130,7 @@
 划	hua
 列	lie
 则	ze
+刚	gang
 初	chu
 删	shan
 判	pan
@@ -157,6 +161,7 @@
 区	qu
 匿	ni
 十	shi
+升	sheng
 半	ban
 华	hua
 协	xie
@@ -169,6 +174,7 @@
 卸	xie
 厂	chang
 历	li
+厉	li
 压	ya
 原	yuan
 去	qu
@@ -207,6 +213,7 @@
 启	qi
 吸	xi
 告	gao
+周	zhou
 呼	hu
 命	ming
 和	he
@@ -277,6 +284,7 @@
 定	ding
 实	shi
 审	shen
+害	hai
 家	jia
 容	rong
 宽	kuan
@@ -299,8 +307,11 @@
 屏	ping
 展	zhan
 属	shu
+岚	lan
 岛	dao
+岫	xiu
 崩	beng
+川	chuan
 工	gong
 左	zuo
 巨	ju
@@ -317,6 +328,7 @@
 干	gan
 平	ping
 并	bing
+幻	huan
 广	guang
 序	xu
 库	ku
@@ -344,6 +356,7 @@
 彼	bi
 往	wang
 径	jing
+很	hen
 律	lu
 得	de
 循	xun
@@ -360,6 +373,7 @@
 恢	hui
 息	xi
 情	qing
+想	xiang
 意	yi
 感	gan
 慢	man
@@ -400,6 +414,7 @@
 挂	gua
 指	zhi
 按	an
+挑	tiao
 挡	dang
 挤	ji
 挪	nuo
@@ -458,15 +473,18 @@
 显	xian
 晃	huang
 晕	yun
+晨	chen
 普	pu
 景	jing
 晰	xi
+晴	qing
 智	zhi
 暂	zan
 暖	nuan
 暗	an
 暴	bao
 曝	pu
+曦	xi
 曲	qu
 更	geng
 替	ti
@@ -542,6 +560,7 @@
 求	qiu
 沉	chen
 没	mei
+沧	cang
 沿	yan
 法	fa
 泡	pao
@@ -569,6 +588,7 @@
 游	you
 湿	shi
 源	yuan
+溟	ming
 溢	yi
 滑	hua
 滚	gun
@@ -576,6 +596,7 @@
 滤	lu
 漏	lou
 演	yan
+潜	qian
 潮	chao
 激	ji
 火	huo
@@ -584,6 +605,7 @@
 炎	yan
 点	dian
 烘	hong
+烟	yan
 热	re
 焙	bei
 焦	jiao
@@ -598,11 +620,14 @@
 独	du
 猜	cai
 率	lu
+玉	yu
 玩	wan
 环	huan
 现	xian
 玻	bo
 珀	po
+珍	zhen
+珠	zhu
 理	li
 琉	liu
 琥	hu
@@ -686,6 +711,7 @@
 红	hong
 约	yue
 级	ji
+纨	wan
 纯	chun
 纹	wen
 线	xian
@@ -706,6 +732,7 @@
 维	wei
 绿	lu
 缀	zhui
+缃	xiang
 缓	huan
 编	bian
 缘	yuan
@@ -733,6 +760,7 @@
 胖	pang
 胶	jiao
 能	neng
+脂	zhi
 脆	cui
 脉	mai
 脑	nao
@@ -743,6 +771,7 @@
 舍	she
 舒	shu
 航	hang
+般	ban
 色	se
 节	jie
 芯	xin
@@ -839,8 +868,10 @@
 轨	gui
 转	zhuan
 轮	lun
+软	ruan
 轻	qing
 载	zai
+较	jiao
 辅	fu
 辉	hui
 辑	ji
@@ -882,6 +913,7 @@
 都	dou
 配	pei
 采	cai
+釉	you
 释	shi
 里	li
 重	zhong
@@ -934,7 +966,9 @@
 零	ling
 雷	lei
 需	xu
+霜	shuang
 露	lu
+青	qing
 静	jing
 非	fei
 靠	kao

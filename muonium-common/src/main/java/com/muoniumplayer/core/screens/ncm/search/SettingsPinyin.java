@@ -4,7 +4,9 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -41,28 +43,93 @@ public final class SettingsPinyin {
         return keys(text)[0];
     }
 
-    /** {@code [首字母, 全拼]}；没有中文时两者都只含原文字母数字。 */
-    public static synchronized String[] keys(String text) {
-        if (text == null || text.isEmpty()) return new String[] {"", ""};
-        String[] cached = CACHE.get(text);
+    /**
+     * 一段文字展开成的拼音串（首字母或全拼），外加「每个字母来自原文第几个字」的对照表。
+     *
+     * <p>给搜索高亮用：知道查询词命中了拼音串的哪一段，再顺着对照表换算回<b>原文里是哪几个字</b>，
+     * 于是输 {@code zmgc} 能搜到「桌面歌词」的同时，还能把「桌面歌词」整段点亮。</p>
+     */
+    public static final class Key {
+        /** 拼音串（已小写）。 */
+        public final String text;
+        /** 与 {@link #text} 逐位对应：第 i 个字母来自原文的第 {@code owner[i]} 个字符。 */
+        private final int[] owner;
+
+        Key(String text, int[] owner) {
+            this.text = text;
+            this.owner = owner;
+        }
+
+        /**
+         * 拼音串里 {@code [from, to)} 这一段「碰到」的原文区间 {@code [start, end)}。
+         *
+         * <p>全拼的一个字母只对应一个字的一部分，所以按「触及」算：首字母和最后一个字母各属于哪个字，
+         * 中间的字全算进来。{@code ingdao} 命中「灵动岛」的后两个字多一点，点亮的就是「动岛」再带上「灵」。
+         * 范围不合法时返回 {-1, -1}。</p>
+         */
+        public int[] sourceRange(int from, int to) {
+            if (from < 0 || to > text.length() || from >= to) return new int[] {-1, -1};
+            return new int[] {owner[from], owner[to - 1] + 1};
+        }
+    }
+
+    /** 展开结果的缓存：标签与说明都不长但每敲一个字都要重问，而且同一批文本会反复用到。 */
+    private static final Map<String, Key[]> POSITION_CACHE = new HashMap<String, Key[]>();
+
+    /**
+     * 一段文字的拼音键：{@code [首字母串, 全拼串]}，各带「每个字母来自原文第几个字」的对照。
+     *
+     * <p>与 {@link #keys} 同一套展开规则，结果缓存。没有中文时两串都只含原文字母数字。</p>
+     */
+    static synchronized Key[] expand(String text) {
+        if (text == null || text.isEmpty()) {
+            return new Key[] {new Key("", new int[0]), new Key("", new int[0])};
+        }
+        Key[] cached = POSITION_CACHE.get(text);
         if (cached != null) return cached;
         Map<Character, String> map = table();
         StringBuilder initials = new StringBuilder(text.length());
         StringBuilder full = new StringBuilder(text.length() * 2);
+        List<Integer> initialsOwner = new ArrayList<Integer>();
+        List<Integer> fullOwner = new ArrayList<Integer>();
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
             if (isAsciiWord(c)) {
                 char lower = Character.toLowerCase(c);
                 initials.append(lower);
+                initialsOwner.add(i);
                 full.append(lower);
+                fullOwner.add(i);
                 continue;
             }
             String pinyin = map.get(c);
             if (pinyin == null || pinyin.isEmpty()) continue;   // 空白、标点、表里没有的字
             initials.append(pinyin.charAt(0));
-            full.append(pinyin);
+            initialsOwner.add(i);
+            for (int j = 0; j < pinyin.length(); j++) {
+                full.append(pinyin.charAt(j));
+                fullOwner.add(i);
+            }
         }
-        String[] keys = new String[] {initials.toString(), full.toString()};
+        Key[] keys = {new Key(initials.toString(), toIntArray(initialsOwner)),
+                new Key(full.toString(), toIntArray(fullOwner))};
+        POSITION_CACHE.put(text, keys);
+        return keys;
+    }
+
+    private static int[] toIntArray(List<Integer> values) {
+        int[] out = new int[values.size()];
+        for (int i = 0; i < out.length; i++) out[i] = values.get(i);
+        return out;
+    }
+
+    /** {@code [首字母, 全拼]}；没有中文时两者都只含原文字母数字。 */
+    public static synchronized String[] keys(String text) {
+        if (text == null || text.isEmpty()) return new String[] {"", ""};
+        String[] cached = CACHE.get(text);
+        if (cached != null) return cached;
+        Key[] expanded = expand(text);
+        String[] keys = {expanded[0].text, expanded[1].text};
         CACHE.put(text, keys);
         return keys;
     }

@@ -30,8 +30,12 @@ import java.util.regex.Pattern;
  * 对本界面用到的全部字符（汉字、ASCII、常用全角标点）成立。</p>
  *
  * <h2>拼音</h2>
- * {@link Document} 的额外键是「除标签外还能被搜到的文本」（拼音全拼、首字母、别名、英文键名），
- * 匹配逻辑对待它们和标签同档。拼音怎么来（查表、离线生成、暂不提供）不影响这一层。</p>
+ * {@link Document} 的额外键是「除标签外还能被搜到的文本」（别名、英文键名），匹配逻辑对待它们和标签同档，
+ * 但命中的字对不上原标签里的哪几个字，所以不高亮。</p>
+ *
+ * <p>用 {@link Document#withPinyin} 建的文档另外带<b>可定位的拼音</b>：标签与说明各自的「首字母串 / 全拼串」
+ * 都记着每个字母来自原文第几个字，于是拼音命中也能换算回原文的一段（{@code zmgc} 点亮「桌面歌词」）。
+ * 分数与纯文本额外键完全一致，所以有没有可定位拼音，排序结果都一样。</p>
  */
 public final class SettingsSearch {
 
@@ -56,26 +60,88 @@ public final class SettingsSearch {
             List<String> safe = new ArrayList<>();
             if (keys != null) for (String key : keys) if (key != null && !key.isEmpty()) safe.add(key);
             this.keys = List.copyOf(safe);
+            this.labelPinyin = null;
+            this.descriptionPinyin = null;
+        }
+        /**
+         * 标签与说明各自的拼音键（可定位的那一种）：{@code [首字母, 全拼]}，命中后能换算回原文的哪几个字，
+         * 用来高亮。没有设置时为 null，匹配器只走纯文本额外键，行为与以前完全一样。
+         */
+        private final SettingsPinyin.Key[] labelPinyin;
+        private final SettingsPinyin.Key[] descriptionPinyin;
+
+        private Document(String label, String description, String group, String category, List<String> keys,
+                         SettingsPinyin.Key[] labelPinyin, SettingsPinyin.Key[] descriptionPinyin) {
+            this.label = label == null ? "" : label;
+            this.description = description == null ? "" : description;
+            this.group = group == null ? "" : group;
+            this.category = category == null ? "" : category;
+            this.keys = List.copyOf(keys);
+            this.labelPinyin = labelPinyin;
+            this.descriptionPinyin = descriptionPinyin;
+        }
+
+        /**
+         * 同 {@link #Document(String, String, String, String, String...)}，但标签与说明都带拼音，
+         * 于是输拼音能搜到，而且命中处能在原文上点亮。
+         *
+         * <p>{@code extraKeys} 仍是纯文本额外键（英文枚举名之类），与以前同义。</p>
+         */
+        public static Document withPinyin(String label, String description, String group, String category,
+                                          String... extraKeys) {
+            List<String> safe = new ArrayList<>();
+            if (extraKeys != null) for (String key : extraKeys) if (key != null && !key.isEmpty()) safe.add(key);
+            return new Document(label, description, group, category, safe,
+                    SettingsPinyin.expand(label), SettingsPinyin.expand(description));
         }
     }
 
-    /** 一条命中：是哪个文档、总分多少、每个词在标签里的起止位置（给高亮用）。 */
+    /** 一条命中：是哪个文档、总分多少、每个词在标签与说明里的起止位置（给高亮用）。 */
     public static final class Hit {
         /** 在传入列表里的下标。 */
         public final int index;
         public final int score;
         /** 与查询词同序；{@code [start, end)} 是该词在<b>原始标签</b>里的位置，{-1, -1} 表示没命中标签。 */
         public final int[][] labelSpans;
+        /** 与查询词同序；{@code [start, end)} 是该词在<b>原始说明</b>里的位置，{-1, -1} 表示没命中说明。 */
+        public final int[][] descriptionSpans;
 
-        Hit(int index, int score, int[][] labelSpans) {
+        Hit(int index, int score, int[][] labelSpans, int[][] descriptionSpans) {
             this.index = index;
             this.score = score;
             this.labelSpans = labelSpans;
+            this.descriptionSpans = descriptionSpans;
         }
 
         /** 某个查询词在标签里的起止；没命中标签时返回 {-1, -1}。 */
         public int[] span(int wordIndex) {
             return Arrays.copyOf(labelSpans[wordIndex], 2);
+        }
+
+        /** 某个查询词在说明里的起止；没命中说明时返回 {-1, -1}。 */
+        public int[] descriptionSpan(int wordIndex) {
+            return Arrays.copyOf(descriptionSpans[wordIndex], 2);
+        }
+
+        /** 有没有任何一个词命中了标签（决定这条结果的标题要不要高亮）。 */
+        public boolean highlightsLabel() {
+            for (int[] span : labelSpans) if (span[0] >= 0) return true;
+            return false;
+        }
+
+        /** 有没有任何一个词命中了说明（决定这条结果的说明要不要高亮）。 */
+        public boolean highlightsDescription() {
+            for (int[] span : descriptionSpans) if (span[0] >= 0) return true;
+            return false;
+        }
+
+        /** 说明里第一处命中的起点；说明里没有命中时返回 -1（调用方据此决定要不要把说明滚到命中处）。 */
+        public int firstDescriptionHit() {
+            int first = -1;
+            for (int[] span : descriptionSpans) {
+                if (span[0] >= 0 && (first < 0 || span[0] < first)) first = span[0];
+            }
+            return first;
         }
 
         /**
@@ -91,10 +157,9 @@ public final class SettingsSearch {
             return SettingsSearch.segments(labelSpans, length);
         }
 
-        /** 有没有任何一个词命中了标签（决定这条结果要不要高亮）。 */
-        public boolean highlightsLabel() {
-            for (int[] span : labelSpans) if (span[0] >= 0) return true;
-            return false;
+        /** 同 {@link #segments}，但切的是说明里的命中区间。 */
+        public int[][] descriptionSegments(int length) {
+            return SettingsSearch.segments(descriptionSpans, length);
         }
     }
 
@@ -104,6 +169,8 @@ public final class SettingsSearch {
     private static final int BONUS_EXACT = 200;
     /** 词在标签里越靠前越加分：每靠后一个字扣 4，扣完为止。 */
     private static final int PREFIX_BONUS = 40;
+    /** 短于这个长度的词不拿去匹配说明的拼音：单字母会落进几乎每条说明里。 */
+    private static final int MIN_PINYIN_FOR_DESCRIPTION = 2;
 
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
@@ -190,43 +257,77 @@ public final class SettingsSearch {
 
     private static Hit match(Document doc, int index, String[] words) {
         String label = fold(doc.label);
+        // 说明准备两份：判定命中用压过空白的（说明里多打一个空格不该让人搜不到），
+        // 算高亮位置用只小写的原文 —— 它与原始说明逐位等长，下标才能直接拿去切原文。
         String description = normalize(doc.description);
+        String descriptionFolded = fold(doc.description);
         String group = normalize(doc.group);
         String category = normalize(doc.category);
-        List<String> keys = new ArrayList<>(doc.keys.size());
-        for (String key : doc.keys) keys.add(normalize(key));
 
         int score = 0;
         int[][] spans = new int[words.length][];
+        int[][] descriptionSpans = new int[words.length][];
         for (int w = 0; w < words.length; w++) {
             String word = words[w];
-            int best = Integer.MIN_VALUE;
-            int start = -1;
 
+            // 标签：字面命中最优先，其次是标签自己的拼音，最后是纯文本额外键（英文枚举名、别名）。
+            int best = Integer.MIN_VALUE;
+            int[] labelSpan = {-1, -1};
             int at = label.indexOf(word);
             if (at >= 0) {
                 best = WEIGHT_LABEL + Math.max(0, PREFIX_BONUS - at * 4);
                 if (label.equals(word)) best += BONUS_EXACT;
-                start = at;
+                labelSpan = new int[] {at, at + word.length()};
             }
-            for (String key : keys) {
+            if (doc.labelPinyin != null) {
+                // 拼音与标签同档但低 1 分（字面优先）；命中能换算回原文的哪几个字，所以能高亮。
+                for (SettingsPinyin.Key key : doc.labelPinyin) {
+                    int k = key.text.indexOf(word);
+                    if (k < 0) continue;
+                    int value = WEIGHT_LABEL + Math.max(0, PREFIX_BONUS - k * 4) - 1;
+                    if (key.text.equals(word)) value += BONUS_EXACT;
+                    if (value > best) {
+                        best = value;
+                        labelSpan = key.sourceRange(k, k + word.length());
+                    }
+                }
+            }
+            for (String raw : doc.keys) {
+                String key = normalize(raw);
                 int k = key.indexOf(word);
                 if (k < 0) continue;
-                // 额外键（拼音/别名）与标签同档，但低 1 分：字面命中优先于拼音命中。
                 int value = WEIGHT_LABEL + Math.max(0, PREFIX_BONUS - k * 4) - 1;
                 if (key.equals(word)) value += BONUS_EXACT;
                 if (value > best) {
                     best = value;
-                    start = -1;       // 拼音命中的字不对应原标签里的哪几个字，不高亮
+                    labelSpan = new int[] {-1, -1};   // 别名命中的字不对应原标签里的哪几个字，不高亮
                 }
             }
             if (group.contains(word)) best = Math.max(best, WEIGHT_GROUP);
             if (category.contains(word)) best = Math.max(best, WEIGHT_CATEGORY);
-            if (description.contains(word)) best = Math.max(best, WEIGHT_DESCRIPTION);
+
+            // 说明：值说明那一档分，不参与标签的排序。字面优先，字面没命中再看拼音。
+            int[] descriptionSpan = {-1, -1};
+            int descriptionAt = description.indexOf(word);
+            if (descriptionAt >= 0) {
+                // 只在「原文里也连续」时才给位置：靠压空白才连上的词，在原文里对不上任何一段，不高亮。
+                int folded = descriptionFolded.indexOf(word);
+                if (folded >= 0) descriptionSpan = new int[] {folded, folded + word.length()};
+            } else if (doc.descriptionPinyin != null && word.length() >= MIN_PINYIN_FOR_DESCRIPTION) {
+                // 说明的拼音只在词够长时才算：单字母几乎会落进每条说明的拼音里，结果会被噪声淹掉。
+                for (int which = 0; which < doc.descriptionPinyin.length && descriptionSpan[0] < 0; which++) {
+                    SettingsPinyin.Key key = doc.descriptionPinyin[which];
+                    int k = key.text.indexOf(word);
+                    if (k >= 0) descriptionSpan = key.sourceRange(k, k + word.length());
+                }
+            }
+            if (descriptionSpan[0] >= 0) best = Math.max(best, WEIGHT_DESCRIPTION);
+
             if (best == Integer.MIN_VALUE) return null;      // 这个词哪里都没有：整条不命中
             score += best;
-            spans[w] = new int[] {start, start < 0 ? -1 : start + word.length()};
+            spans[w] = labelSpan;
+            descriptionSpans[w] = descriptionSpan;
         }
-        return new Hit(index, score, spans);
+        return new Hit(index, score, spans, descriptionSpans);
     }
 }
