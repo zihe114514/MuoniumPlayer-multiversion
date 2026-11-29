@@ -2,10 +2,16 @@ package com.muoniumplayer.core.audio.ffmpeg;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FfmpegNativeStagingTest {
@@ -31,5 +37,91 @@ class FfmpegNativeStagingTest {
     }
     @Test void desktopKeepsVerifiedInstallDirectory() throws Exception {
         assertEquals(temp, FfmpegNativeStaging.prepare(temp, "linux-x86_64"));
+    }
+
+    @Test void stagesEmbeddedWindowsNativesFromNonFileProtocolWithoutRewritingValidFiles() throws Exception {
+        assertTrue(FfmpegRuntime.needsEmbeddedStagingProtocol("union"));
+        assertTrue(FfmpegRuntime.needsEmbeddedStagingProtocol("jij"));
+        assertFalse(FfmpegRuntime.needsEmbeddedStagingProtocol("jar"));
+        assertFalse(FfmpegRuntime.needsEmbeddedStagingProtocol("FILE"));
+        assertFalse(FfmpegRuntime.needsEmbeddedStagingProtocol(null));
+
+        byte[] avutilBytes = new byte[] {10, 20, 30, 40};
+        byte[] javacppBytes = new byte[] {50, 60, 70};
+        String avutilHash = sha256Hex(avutilBytes);
+        String javacppHash = sha256Hex(javacppBytes);
+        String manifest = """
+                {
+                  "schemaVersion": 1,
+                  "platform": "windows-x86_64",
+                  "files": {
+                    "ffmpeg/windows-x86_64/jniavutil.dll": {
+                      "bytes": %d,
+                      "sha256": "%s"
+                    },
+                    "javacpp/windows-x86_64/jnijavacpp.dll": {
+                      "sha256": "%s",
+                      "bytes": %d
+                    }
+                  }
+                }
+                """.formatted(avutilBytes.length, avutilHash, javacppHash, javacppBytes.length);
+        Map<String, byte[]> resources = Map.of(
+                FfmpegNativeStaging.EMBEDDED_WINDOWS_MANIFEST, manifest.getBytes(StandardCharsets.UTF_8),
+                "/org/bytedeco/ffmpeg/windows-x86_64/jniavutil.dll", avutilBytes,
+                "/org/bytedeco/javacpp/windows-x86_64/jnijavacpp.dll", javacppBytes);
+
+        Path target = temp.resolve("embedded/windows-x86_64");
+        AtomicInteger opens = new AtomicInteger();
+        FfmpegNativeStaging.ResourceOpener opener = path -> {
+            opens.incrementAndGet();
+            byte[] payload = resources.get(path);
+            return payload == null ? null : new ByteArrayInputStream(payload);
+        };
+
+        assertEquals(target, FfmpegNativeStaging.stageEmbedded(target, opener));
+        assertEquals(3, opens.get());
+        assertArrayEquals(avutilBytes, Files.readAllBytes(target.resolve("jniavutil.dll")));
+        assertArrayEquals(javacppBytes, Files.readAllBytes(target.resolve("jnijavacpp.dll")));
+
+        opens.set(0);
+        assertEquals(target, FfmpegNativeStaging.stageEmbedded(target, opener));
+        assertEquals(1, opens.get(), "Valid cached DLLs must not be reopened or overwritten");
+
+        Files.write(target.resolve("jniavutil.dll"), new byte[] {9, 9, 9, 9});
+        opens.set(0);
+        assertEquals(target, FfmpegNativeStaging.stageEmbedded(target, opener));
+        assertEquals(2, opens.get());
+        assertArrayEquals(avutilBytes, Files.readAllBytes(target.resolve("jniavutil.dll")));
+    }
+
+    @Test void rejectsUnsafeOrMismatchedEmbeddedManifestEntries() throws Exception {
+        assertThrows(IOException.class, () -> FfmpegNativeStaging.parseEmbeddedManifest(
+                "{\"files\":{\"../escape.dll\":{\"bytes\":4,\"sha256\":\"" + "0".repeat(64) + "\"}}}"));
+        assertThrows(IOException.class, () -> FfmpegNativeStaging.parseEmbeddedManifest(
+                "{\"files\":{\"ffmpeg/windows-x86_64/a.dll\":{\"bytes\":4,\"sha256\":\"" + "0".repeat(64)
+                        + "\"},\"javacpp/windows-x86_64/a.dll\":{\"bytes\":4,\"sha256\":\"" + "0".repeat(64) + "\"}}}"));
+
+        String manifest = "{\"files\":{\"ffmpeg/windows-x86_64/jniavutil.dll\":{\"bytes\":4,\"sha256\":\""
+                + "a".repeat(64) + "\"}}}";
+        assertThrows(IOException.class, () -> FfmpegNativeStaging.stageEmbedded(
+                temp.resolve("bad"), path -> FfmpegNativeStaging.EMBEDDED_WINDOWS_MANIFEST.equals(path)
+                        ? new ByteArrayInputStream(manifest.getBytes(StandardCharsets.UTF_8))
+                        : new ByteArrayInputStream(new byte[] {1, 2, 3, 4})));
+    }
+
+    @Test void parsesLargeMultiEntryManifestWithoutRegexStackOverflow() throws Exception {
+        StringBuilder sb = new StringBuilder("{\"schemaVersion\":1,\"files\":{");
+        for (int i = 0; i < 100; i++) {
+            if (i > 0) sb.append(',');
+            sb.append("\"ffmpeg/windows-x86_64/lib-").append(i).append(".dll\":{\"bytes\":1024,\"sha256\":\"")
+                    .append("a".repeat(64)).append("\"}");
+        }
+        sb.append("}}");
+        assertEquals(100, FfmpegNativeStaging.parseEmbeddedManifest(sb.toString()).size());
+    }
+
+    private static String sha256Hex(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 }

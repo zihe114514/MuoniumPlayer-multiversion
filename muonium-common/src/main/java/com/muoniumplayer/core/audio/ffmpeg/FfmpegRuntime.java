@@ -3,6 +3,7 @@ package com.muoniumplayer.core.audio.ffmpeg;
 import org.bytedeco.javacpp.Loader;
 
 import java.io.IOException;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -30,7 +31,16 @@ public final class FfmpegRuntime {
         }
         String platform = platform();
         // Installation must finish before any JavaCPP global class can poison its initializer.
-        Path directory = EMBEDDED_NATIVE ? null : FfmpegNativeStaging.prepare(FfmpegNativeAssets.ensureInstalled(platform), platform);
+        Path directory = requiresEmbeddedStaging(platform)
+                ? FfmpegNativeStaging.stageEmbedded(
+                        FfmpegNativeAssets.versionRoot().resolve("embedded").resolve(platform),
+                        resource -> org.bytedeco.ffmpeg.global.avutil.class.getResourceAsStream(resource))
+                : (EMBEDDED_NATIVE ? null : FfmpegNativeStaging.prepare(FfmpegNativeAssets.ensureInstalled(platform), platform));
+        if (directory != null) {
+            // Must be set before Loader's static initializer caches pathsFirst=false so recursive
+            // Loader.load() calls resolve staged libraries on disk before non-file resource URLs.
+            System.setProperty("org.bytedeco.javacpp.pathsFirst", "true");
+        }
         Properties properties = null;
         String oldLink = null;
         String oldPreload = null;
@@ -93,6 +103,14 @@ public final class FfmpegRuntime {
                     : platform.startsWith("macosx") ? "libjniavutil.dylib" : "libjniavutil.so";
             return FfmpegRuntime.class.getResource("/org/bytedeco/ffmpeg/" + platform + "/" + jni) != null;
         } catch (IOException unsupported) { return false; }
+    }
+    private static boolean requiresEmbeddedStaging(String platform) {
+        if (!EMBEDDED_NATIVE || !"windows-x86_64".equals(platform)) return false;
+        URL probe = org.bytedeco.ffmpeg.global.avutil.class.getResource("/org/bytedeco/ffmpeg/windows-x86_64/jniavutil.dll");
+        return needsEmbeddedStagingProtocol(probe == null ? null : probe.getProtocol());
+    }
+    static boolean needsEmbeddedStagingProtocol(String protocol) {
+        return protocol != null && !"file".equalsIgnoreCase(protocol) && !"jar".equalsIgnoreCase(protocol);
     }
     public static boolean hasEmbeddedNative() { return EMBEDDED_NATIVE; }
     public static boolean isLoaded() { return loaded; }
