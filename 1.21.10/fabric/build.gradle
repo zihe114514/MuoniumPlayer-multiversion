@@ -2,8 +2,6 @@ plugins {
     id 'fabric-loom' version '1.17.20'
     // 只用它的 ShadowJar 任务给 rhino 做 relocate；不用它打 fat-jar。
     id 'com.gradleup.shadow' version '8.3.11'
-    id 'org.jetbrains.kotlin.jvm'
-    id 'org.jetbrains.kotlin.plugin.lombok'
 }
 
 base {
@@ -153,8 +151,6 @@ dependencies {
     // 不再挂 libs/music-api-0.1.1.jar。
 
     // ==================== Skija（渲染层）====================
-    // Kotlin 运行时由 Fabric Language Kotlin 统一提供，不再随本 mod 打包。
-    implementation "net.fabricmc:fabric-language-kotlin:${project.fabric_language_kotlin_version}"
     implementation include('io.github.humbleui:skija-shared:0.143.17')
     implementation include('io.github.humbleui:types:0.2.0')
     // 开发期 runClient 用：只进运行时类路径，不进成品 jar（成品全平台走伴生包自动下载）
@@ -210,15 +206,13 @@ processResources {
     inputs.property 'minecraft_version', project.minecraft_version
     inputs.property 'loader_version', project.loader_version
     inputs.property 'loader_min_version', project.loader_min_version
-    inputs.property 'fabric_language_kotlin_version', project.fabric_language_kotlin_version
     filteringCharset 'UTF-8'
 
     filesMatching('fabric.mod.json') {
         expand 'version': project.version,
                 'minecraft_version': project.minecraft_version,
                 'loader_version': project.loader_version,
-                'loader_min_version': project.loader_min_version,
-                'fabric_language_kotlin_version': project.fabric_language_kotlin_version
+                'loader_min_version': project.loader_min_version
     }
 }
 
@@ -235,8 +229,6 @@ java {
     toolchain.languageVersion = JavaLanguageVersion.of(targetJavaVersion)
     withSourcesJar()
 }
-
-apply from: rootProject.file('../gradle/kotlin-support.gradle')
 
 jar {
     from(rootProject.file('LICENSE.txt')) {

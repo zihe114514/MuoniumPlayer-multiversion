@@ -5,10 +5,8 @@ plugins {
     // 那个补丁最高只发到 1.21+build.6。ModDevGradle 直接用 Mojang 官方名，与共享源码一致。
     id 'net.neoforged.moddev' version '2.0.144'
     // skija-shared / types 已改走 MDG 内置的 JarJar（见下面 dependencies 的 jarJar 段），
-    // shadow 只剩 zxing / rhino / music-api 这批还解包平铺的库。shadowJar 官方任务仍禁用。
+    // shadow 只剩 zxing / rhino 这批还解包平铺的库。shadowJar 官方任务仍禁用。
     id 'com.gradleup.shadow' version '8.3.11'
-    id 'org.jetbrains.kotlin.jvm'
-    id 'org.jetbrains.kotlin.plugin.lombok'
 }
 
 base {
@@ -71,14 +69,12 @@ repositories {
     maven { url = 'https://maven.aliyun.com/repository/public' }
     maven { url = 'https://maven.aliyun.com/repository/google' }
     maven { url = 'https://maven.neoforged.net/releases' }
-    maven { url = 'https://thedarkcolour.github.io/KotlinForForge/' }
     flatDir { dirs rootProject.file('libs') }
 }
 
 // ==================== 第三方库：shadow 打进 jar ====================
 // 与 Fabric 侧 include() 的那一批完全一致，只是手段不同。刻意不做 relocate：
 //   * skija 是 JNI 库，原生符号里写死了类名，relocate 会让 native 方法找不到；
-//   * music-api 是 Kotlin 编译产物，relocate kotlin.* 容易踩到反射/元数据。
 // 代价是与其它同样自带这些库的 mod 可能撞版本，出现时再按需 relocate 非 JNI 的那几个。
 configurations {
     devSkija {
@@ -188,8 +184,6 @@ dependencies {
     runtimeOnly 'io.github.humbleui:skija-windows-x64:0.143.17'
     // skija 的原生库不随主包内置：Windows 与其余六个平台一样走伴生包自动下载
 
-    // Kotlin 运行时由前置统一提供，不再随本 mod 打包。
-    implementation "thedarkcolour:kotlinforforge-neoforge:${project.kotlinforforge_version}"
 
     compileOnly 'org.projectlombok:lombok:1.18.30'
     annotationProcessor 'org.projectlombok:lombok:1.18.30'
@@ -213,7 +207,7 @@ def shadeEmbeddedLibs = tasks.register('shadeEmbeddedLibs', com.github.jengelman
 tasks.named('shadowJar').configure { enabled = false }
 
 // ==================== 压平 Multi-Release jar ====================
-// embeddedLibs 里的 skija-shared / types / gson / kotlin-stdlib 都是 Multi-Release jar：
+// embeddedLibs 里的 skija-shared / types / gson 都是 Multi-Release jar：
 // 根目录下那份类是 Java 8 实现，META-INF/versions/9/ 下才是 Java 9+ 实现，
 // 由清单里的 Multi-Release: true 告诉 JVM 该用哪一份。
 //
@@ -257,17 +251,12 @@ dependencies {
 
 // ==================== 开发期：把 embedded libs 提取到编译输出目录 ====================
 // 为什么不用 additionalRuntimeClasspath：
-//   additionalRuntimeClasspath 把 jar 放进游戏的 legacyClassPath，由 AppClassLoader 加载。
-//   而 KotlinForForge 的 kotlin-stdlib 走 JiJ，由 TransformingClassLoader（子加载器）加载。
-//   双亲委派下 AppClassLoader 看不到子加载器的类，于是 music-api（Kotlin 编译产物，
-//   字节码引用 kotlin.NoWhenBranchMatchedException）静态初始化时抛 NoClassDefFoundError，
-//   连带 NeteaseMusicService 类初始化失败，最终客户端 tick 崩溃。
-//   若反过来把 kotlin-stdlib 也加进 additionalRuntimeClasspath，则 JPMS 模块解析阶段报
-//   "reads more than one module named kotlin.stdlib"，游戏连启动都做不到。
+//   additionalRuntimeClasspath 把 jar 放进游戏的 legacyClassPath，由 AppClassLoader 加载；
+//   mod 业务类由 TransformingClassLoader 加载。两套类加载视图会让第三方库和引用它的
+//   mod 类分家，JPMS/双亲委派下都容易踩到 NoClassDefFoundError。
 //
 // 正确做法：把 flattenEmbeddedLibs 的类直接提取到 sourceSets.main.output.classesDirs，
-// 它们就成为 mod 类的一部分，由 TransformingClassLoader 加载，与 kotlin-stdlib 同处
-// 一个类加载器，music-api 自然能解析到 kotlin.NoWhenBranchMatchedException。
+// 它们就成为 mod 类的一部分，与业务代码同处一个类加载器。
 // jar 任务不再需要显式 from(flattenEmbeddedLibs)：编译输出目录已含这些类，
 // jar 默认会打包 sourceSets.main.output。
 tasks.named('classes') {
@@ -275,7 +264,7 @@ tasks.named('classes') {
     doLast {
         copy {
             from(zipTree(flattenEmbeddedLibs.get().archiveFile))
-            // Kotlin 增加第二个类输出目录，不能用 classesDirs.singleFile；仍提取到原 Java 输出目录。
+            // 主类输出目录可能不止一个，不能假定 classesDirs.singleFile；仍提取到原 Java 输出目录。
             into tasks.named('compileJava', JavaCompile).get().destinationDirectory.get().asFile
             includeEmptyDirs = false
             duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -292,15 +281,13 @@ processResources {
     inputs.property 'minecraft_version', project.minecraft_version
     inputs.property 'neoforge_version', project.neoforge_version
     inputs.property 'neoforge_min_version', project.neoforge_min_version
-    inputs.property 'kotlinforforge_version', project.kotlinforforge_version
     filteringCharset 'UTF-8'
 
     filesMatching('META-INF/neoforge.mods.toml') {
         expand 'version': project.version,
                 'minecraft_version': project.minecraft_version,
                 'neoforge_version': project.neoforge_version,
-                'neoforge_min_version': project.neoforge_min_version,
-                'kotlinforforge_version': project.kotlinforforge_version
+                'neoforge_min_version': project.neoforge_min_version
     }
 }
 
@@ -315,8 +302,6 @@ java {
     toolchain.languageVersion = JavaLanguageVersion.of(targetJavaVersion)
     withSourcesJar()
 }
-
-apply from: rootProject.file('../gradle/kotlin-support.gradle')
 
 jar {
     from(rootProject.file('LICENSE.txt')) {

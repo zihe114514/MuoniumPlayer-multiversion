@@ -21,8 +21,6 @@
 | Fabric Loader 开发 / 下限 | `0.19.5` / `0.19.3` |
 | Fabric API | `0.161.0+26.3` |
 | NeoForge 开发 / 下限 | `26.3.0.16-beta` / `26.3.0.0-beta` |
-| FLK / KFF | `1.14.1+kotlin.2.4.20` / `6.4.0` |
-| Kotlin 编译器 / 语言与 API / stdlib | `2.4.21` / `2.4` / `2.4.0`；仓库根 `gradle/kotlin-support.gradle` |
 | Fabric / NeoForge 插件 | `net.fabricmc.fabric-loom 1.17.20` / `net.neoforged.moddev 2.0.147` |
 
 ## 新功能开发顺序
@@ -40,7 +38,7 @@
 - Screen 使用 `GuiGraphicsExtractor`/`extractRenderState`；渲染状态采集、世界提交、Skija 最终合成不是同一个阶段。改挂点前确认顺序和 GL/纹理拥有者。
 - GL/GPU/相机等类路径按本树真实 API；不能仅因同属 26.x 就直接覆盖 26.1.2/26.2。
 - NeoForge 当前依赖为 **beta**，交付时如实说明。MDG `2.0.147` 用于解决旧插件面对上游 HolderSet 访问变化的重编译问题，不能回退到 `2.0.144` 来“统一版本”。
-- FLK/KFF 运行时版本较新也不能抬高共享 Kotlin 基线或额外打包标准库。
+- Kotlin 前置已移除；不要在 loader 元数据或构建里重新加回 FLK/KFF 或 kotlin-stdlib。
 - 真实 GPU/性能探针有运行环境要求；跳过或环境不满足时明确报告，不将普通单元测试冒充 GPU 验收。
 
 ## 验证
@@ -57,7 +55,6 @@
 ```powershell
 .\gradlew.bat :fabric:runClient
 .\gradlew.bat :neoforge:runClient
-.\gradlew.bat :fabric:kotlinSmokeTest :neoforge:kotlinSmokeTest --no-parallel --max-workers=1
 ```
 
 保留 `Port263StaticTest`、布局、输入、渲染与打包守卫。按影响实测启动/切歌/切屏、SDL 输入、resize/失焦、世界歌词/光影及资源释放；性能结论记录场景、基线和测量数据。

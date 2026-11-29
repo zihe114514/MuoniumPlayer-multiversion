@@ -412,7 +412,7 @@ Windows / Linux / macOS / Android，电脑和手机启动器都能跑。
 ## 安装：三步装好
 
 1. **选好版本与加载器** —— 不确定就去看启动器里整合包的详情
-2. **装前置** —— Fabric 侧：Fabric API + Fabric Language Kotlin；Forge / NeoForge 侧：Kotlin for Forge
+2. **装前置** —— Fabric 侧装 Fabric API；Forge / NeoForge 侧无需额外前置
 3. **丢进 mods，开听** —— jar 放进 `.minecraft/mods/`，进游戏按 **右 Shift** 打开播放器
 
 Windows 开箱即用；Linux 与安卓首次启动自动补齐组件，按提示重启即可。

@@ -161,7 +161,7 @@ class MultiLoaderStaticTest {
     @Test
     @DisplayName("第三方库压平了 Multi-Release jar：不能让 skija 落回 Java 8 实现")
     void 第三方库压平了多版本jar() throws IOException {
-        // skija-shared / types / gson / kotlin-stdlib 都是 Multi-Release jar：根目录那份类是
+        // skija-shared / types / gson 都是 Multi-Release jar：根目录那份类是
         // Java 8 实现，META-INF/versions/9/ 下才是 Java 9+ 实现，靠清单里的 Multi-Release: true
         // 选择。shadow 合并时 exclude 掉了输入 jar 的 MANIFEST.MF，属性随之丢失，
         // 运行期只剩 Java 8 那份 —— skija 的 Cleanable 基线实现要 sun.misc.Cleaner

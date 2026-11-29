@@ -82,7 +82,7 @@ class WorldLyricsStaticTest {
     void commonLyrics3dPackageIsMcFree() throws IOException {
         Path dir = ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/lyrics3d");
         assertTrue(Files.isDirectory(dir), "core/lyrics3d 包必须在共享层");
-        for (Path root : java.util.Arrays.asList(ProjectPaths.sharedJava(), ProjectPaths.sharedKotlin())) {
+        for (Path root : java.util.Collections.singletonList(ProjectPaths.sharedJava())) {
             Path packageDir = root.resolve("com/muoniumplayer/core/lyrics3d");
             if (!Files.isDirectory(packageDir)) {
                 continue;
