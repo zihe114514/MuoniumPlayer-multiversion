@@ -157,9 +157,9 @@ public class Engine {
 	// 用于控制全局输出音量的每个输出通道的乘数
 	private Multiply[] volume;
 
-	// 48kHz:现代声卡/蓝牙耳机的原生档 —— 44.1k 会被系统重采样(劣化+延迟)。
-	// 引擎全部延迟线/混响按此走;JavaSound 对不支持的设备会自行重采样兜底。
-	private int sampleRate = 48000;
+	// 主音乐图的统一高保真域。源文件在后台由 libswresample 一次性转到此率，
+	// 播放读头不再在音频线程上承担线性插值；最终设备可自行回落到硬件原生率。
+	private int sampleRate = 96000;
 
 	protected int inputDevice = -1;
 	protected int outputDevice = -1;

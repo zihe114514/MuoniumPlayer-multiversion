@@ -6,6 +6,7 @@ import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.audio.ffmpeg.FfmpegAudioDecoder;
 import com.muoniumplayer.core.audio.ffmpeg.OutputSpec;
 import com.muoniumplayer.core.audio.ffmpeg.PcmBlock;
+import com.muoniumplayer.core.audio.AudioProcessingSettings;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -28,8 +29,9 @@ import java.util.function.DoubleConsumer;
 /**
  * File adapter for the shared JavaCPP FFmpeg decoder. All work, including cache validation,
  * belongs on preparation/analysis workers, never the client, render or audio callback thread.
- * Decode preserves source rate, channels and float32 headroom. JSyn temporarily consumes the
- * disk WAV; its existing downstream channel policy is outside this adapter.
+ * Decode preserves float32 headroom and converts the main music graph to one
+ * canonical stereo processing rate. JSyn therefore reads exactly at its engine
+ * rate instead of performing linear interpolation in the audio callback.
  *
  * A cache is a single RIFF file: float32 PCM plus a bounded mnat metadata chunk containing
  * version, source path/size/mtime/SHA-256, selected track/layout and PCM SHA-256. A unique .part
@@ -38,7 +40,7 @@ import java.util.function.DoubleConsumer;
  * or an existing destination. Source content is checked again before publishing.
  */
 final class NativeAudioPreparation {
-    static final String CACHE_VERSION = "javacpp-8.1.2-1.5.14-f32-v1";
+    static final String CACHE_VERSION = "javacpp-8.1.2-1.5.14-f32-96k-stereo-v2";
     static final long MAX_PCM_BYTES = Integer.MAX_VALUE - 65_536L; // legacy JSyn signed chunk size
     private static final int HEADER_BYTES = 56; // RIFF, fmt(16), fact(4), data
     private static final byte[] FLOAT_SUBTYPE = {3, 0, 0, 0, 0, 0, 16, 0,
@@ -79,7 +81,7 @@ final class NativeAudioPreparation {
             report(progress, 0);
             Properties manifest = identity.properties();
             try (FfmpegAudioDecoder decoder = FfmpegAudioDecoder.open(AudioInput.file(source.toPath()),
-                    OutputSpec.preserveSource(), token);
+                    OutputSpec.stereo(AudioProcessingSettings.SAMPLE_RATE), token);
                  FloatWaveWriter writer = new FloatWaveWriter(candidate, decoder.info(), decoder.outputChannelMask())) {
                 AudioInfo info = decoder.info();
                 PcmBlock block = new PcmBlock(4096, info.outputChannels());

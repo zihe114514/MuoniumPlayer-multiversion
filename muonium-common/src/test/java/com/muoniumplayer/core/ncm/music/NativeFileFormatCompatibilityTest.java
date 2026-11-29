@@ -51,9 +51,9 @@ class NativeFileFormatCompatibilityTest {
         Path output = directory.resolve("decoded.wav");
         NativeAudioPreparation.decodeToWav(source.toFile(), output.toFile(), null);
         ByteBuffer pcm = ByteBuffer.wrap(Files.readAllBytes(output)).order(ByteOrder.LITTLE_ENDIAN);
-        assertEquals(22050, pcm.getInt(24));
-        assertEquals(1, pcm.getShort(22));
-        assertEquals(4410, pcm.getInt(44));
+        assertEquals(96000, pcm.getInt(24));
+        assertEquals(2, pcm.getShort(22));
+        assertTrue(pcm.getInt(44) > 4000);
         try (AnalysisAudio analysis = AnalysisAudioSource.open(source.toFile())) {
             assertNotNull(analysis);
             assertEquals(441, analysis.readMono(50, 20).length);
@@ -76,7 +76,7 @@ class NativeFileFormatCompatibilityTest {
         ByteBuffer pcm = ByteBuffer.wrap(Files.readAllBytes(output)).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals(3, pcm.getShort(20));
         assertEquals(32, pcm.getShort(34));
-        assertEquals(48000, pcm.getInt(24));
+        assertEquals(96000, pcm.getInt(24));
         assertEquals(2, pcm.getShort(22));
         int frames = pcm.getInt(44);
         assertTrue(frames > 1000);

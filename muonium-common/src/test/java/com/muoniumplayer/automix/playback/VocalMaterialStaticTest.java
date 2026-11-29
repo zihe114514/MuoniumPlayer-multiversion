@@ -109,11 +109,11 @@ class VocalMaterialStaticTest {
     }
 
     @Test
-    @DisplayName("采样率对不上就不接；素材窗口盖不住接缝前半段也不接")
+    @DisplayName("素材按自身采样率高质量转入播放域；窗口盖不住接缝前半段就不接")
     void refusesWhenItCannotAlignOrDoesNotCover() throws Exception {
         String stem = read(music("FoliaVocalStem.java"));
-        assertTrue(stem.contains("if (deckRate != FoliaStemProfile.MATERIAL_RATE)"),
-                "两次插值叠加会留下错位的残差，比不启用更糟 —— 只能同率相减");
+        assertTrue(stem.contains("AudioResampler.resampleInterleaved"),
+                "44.1k 素材进入 96k 播放域必须走带限重采样，避免错位残差");
         assertTrue(stem.contains("!stems.hasVocalMaterial()"), "投影系数不可信时整条路放弃");
         assertTrue(stem.contains("file.length() != frames * FLOAT_BYTES"),
                 "半截素材当好的用，减下去的位置就是错的");

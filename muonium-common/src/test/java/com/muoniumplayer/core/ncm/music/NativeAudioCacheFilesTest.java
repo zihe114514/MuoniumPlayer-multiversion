@@ -34,7 +34,7 @@ class NativeAudioCacheFilesTest {
         Path managed = managedDirectory();
         try {
             Path source = managed.resolve("preview.mp3");
-            Files.write(source, NativeAudioPreparationTest.wave(22050, 1, new float[]{0.1f, 0.2f}));
+            Files.write(source, NativeAudioPreparationTest.wave(22050, 1, new float[1_024]));
             Path decoded = AudioCacheFiles.getDecodedWavFile(source.toFile()).toPath();
             NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
             assertTrue(AudioCacheFiles.isReusableDecodedWav(source.toFile(), decoded.toFile()));

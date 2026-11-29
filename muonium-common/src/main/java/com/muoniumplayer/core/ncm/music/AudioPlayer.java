@@ -3,6 +3,7 @@ package com.muoniumplayer.core.ncm.music;
 import com.muoniumplayer.automix.inference.FoliaStemProfile;
 
 import com.muoniumplayer.automix.config.AutomixSettings;
+import com.muoniumplayer.core.audio.AudioProcessingSettings;
 import com.muoniumplayer.automix.playback.FoliaVocalStem;
 
 import lombok.Getter;
@@ -1189,7 +1190,8 @@ public class AudioPlayer {
         if (audioDeviceFallbackChecked) return;
         AudioDeviceFactory.setInstance(OpenALAudioDevice.createIfAvailable());
         audioDeviceFallbackChecked = true;
-        System.out.println("[MuoniumPlayer/Audio] Music output: OpenAL (private thread-local context)");
+        System.out.println("[MuoniumPlayer/Audio] Music output: OpenAL (private thread-local context)"
+                + " · DSP " + AudioProcessingSettings.SAMPLE_RATE + " Hz");
     }
 
     private static SoundFile loadUsableSoundFile(File file) {

@@ -19,13 +19,13 @@ class NativePreparedPlaybackTest {
         float[] values = new float[12034];
         for (int i = 0; i < values.length; i++) values[i] = (i % 701 - 350) / 512.0f;
         Path source = directory.resolve("source.wav");
-        Files.write(source, NativeAudioPreparationTest.wave(48000, 2, values));
+        Files.write(source, NativeAudioPreparationTest.wave(96000, 2, values));
         Path decoded = directory.resolve("prepared.wav");
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         FloatSample sample = SampleLoader.loadStreamedFloatSample(decoded.toFile());
         try {
             assertEquals(values.length / 2, sample.getNumFrames());
-            assertEquals(48000, sample.getFrameRate());
+            assertEquals(96000, sample.getFrameRate());
             for (int i = 0; i < values.length; i++) {
                 assertEquals(values[i], (float) sample.readDouble(i), 0.0f, "interleaved sample " + i);
             }

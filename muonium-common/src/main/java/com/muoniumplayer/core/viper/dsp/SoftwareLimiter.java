@@ -1,5 +1,5 @@
 // 逐行移植自 ViPERDSP/viper/effects/SoftwareLimiter.{h,cpp}（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
-// 256 样本前瞻 / 80ms 释放 / 44100 固定系数（与上游一致）；arr512_ 为最大堆树、arr256_ 为延迟线。
+// 256 样本前瞻 / 80ms 释放；释放系数按实际处理率计算，arr512_ 为最大堆树、arr256_ 为延迟线。
 package com.muoniumplayer.core.viper.dsp;
 
 public final class SoftwareLimiter {
@@ -11,11 +11,9 @@ public final class SoftwareLimiter {
     private static final float K_RELEASE_TAU_SEC = 0.080f;
     private static final float K_DENORM_FIX = 1e-25f;
 
-    /** 上游文件级常量：1 - exp(-1 / (tau * fs))，以 44100 固定计算一次。 */
-    private static final float K_RELEASE_COEFF =
-            1.0f - (float) Math.exp(-1.0f / (K_RELEASE_TAU_SEC * (float) DEFAULT_SAMPLING_RATE));
-
     private boolean ready_;
+    private int samplingRate_ = DEFAULT_SAMPLING_RATE;
+    private float releaseCoeff_ = releaseCoefficient(DEFAULT_SAMPLING_RATE);
 
     private int writeIndex_;
 
@@ -49,7 +47,7 @@ public final class SoftwareLimiter {
 
         final float targetGain = windowPeak > gate_ ? gate_ / windowPeak : 1.0f;
         final float released =
-                gainEnvelope_ + K_RELEASE_COEFF * (1.0f - gainEnvelope_) + K_DENORM_FIX;
+                gainEnvelope_ + releaseCoeff_ * (1.0f - gainEnvelope_) + K_DENORM_FIX;
         float gain = targetGain < released ? targetGain : released;
         if (gain > 1.0f) {
             gain = 1.0f;
@@ -86,5 +84,16 @@ public final class SoftwareLimiter {
     /** Mirror of {@code void SoftwareLimiter::SetGate(float gate)}. */
     public void setGate(float gate) {
         gate_ = gate;
+    }
+
+    /** Keeps the upstream 80 ms release time when the processing domain changes. */
+    public void setSampleRate(int samplingRate) {
+        if (samplingRate <= 0 || samplingRate_ == samplingRate) return;
+        samplingRate_ = samplingRate;
+        releaseCoeff_ = releaseCoefficient(samplingRate);
+    }
+
+    private static float releaseCoefficient(int samplingRate) {
+        return 1.0f - (float) Math.exp(-1.0f / (K_RELEASE_TAU_SEC * (float) samplingRate));
     }
 }

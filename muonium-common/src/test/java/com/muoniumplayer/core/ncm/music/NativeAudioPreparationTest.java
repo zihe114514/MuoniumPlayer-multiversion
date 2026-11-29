@@ -48,10 +48,13 @@ class NativeAudioPreparationTest {
     @Test void sourceHashInvalidatesSameSizeAndMtimeReplacement() throws Exception {
         Path source = directory.resolve("same.wav");
         Path decoded = directory.resolve("decoded.wav");
-        Files.write(source, wave(48000, 1, new float[]{0.1f, 0.2f, 0.3f, 0.4f}));
+        float[] first = new float[1_024];
+        float[] second = first.clone();
+        second[0] = 0.2f;
+        Files.write(source, wave(48000, 1, first));
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         FileTime time = Files.getLastModifiedTime(source);
-        Files.write(source, wave(48000, 1, new float[]{0.2f, 0.2f, 0.3f, 0.4f}));
+        Files.write(source, wave(48000, 1, second));
         Files.setLastModifiedTime(source, time);
         assertFalse(NativeAudioPreparation.isReusable(source.toFile(), decoded.toFile()));
     }
@@ -59,7 +62,7 @@ class NativeAudioPreparationTest {
     @Test void pcmCorruptionAndTruncationCannotPassCacheValidation() throws Exception {
         Path source = directory.resolve("source.wav");
         Path decoded = directory.resolve("decoded.wav");
-        Files.write(source, wave(48000, 1, new float[]{0.1f, 0.2f, 0.3f, 0.4f}));
+        Files.write(source, wave(48000, 1, new float[1_024]));
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         byte[] bytes = Files.readAllBytes(decoded);
         bytes[56] ^= 1;
@@ -72,7 +75,7 @@ class NativeAudioPreparationTest {
     @Test void oldCacheVersionCannotBeReused() throws Exception {
         Path source = directory.resolve("source.wav");
         Path decoded = directory.resolve("decoded.wav");
-        Files.write(source, wave(48000, 1, new float[]{0.1f, 0.2f, 0.3f, 0.4f}));
+        Files.write(source, wave(48000, 1, new float[1_024]));
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         byte[] bytes = Files.readAllBytes(decoded);
         byte[] version = NativeAudioPreparation.CACHE_VERSION.getBytes(StandardCharsets.US_ASCII);
@@ -179,7 +182,7 @@ class NativeAudioPreparationTest {
         assertNoPartial();
     }
 
-    @Test void surroundLayoutIsPreservedAsAWaveExtensibleSpeakerMask() throws Exception {
+    @Test void mainMusicSurroundInputIsConvertedToTheCanonicalStereoDomain() throws Exception {
         int channels = 6;
         int mask = 0x60f; // FL FR FC LFE SL SR: 5.1(side), not the default 5.1(back).
         float[] samples = new float[channels * 32];
@@ -198,10 +201,10 @@ class NativeAudioPreparationTest {
         Files.write(source, input.array());
         NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
         ByteBuffer output = ByteBuffer.wrap(Files.readAllBytes(decoded)).order(ByteOrder.LITTLE_ENDIAN);
-        assertEquals(0xfffe, Short.toUnsignedInt(output.getShort(20)));
-        assertEquals(mask, output.getInt(40));
-        assertEquals("5.1(side)", NativeAudioPreparation.probe(decoded.toFile()).sourceChannelLayout());
-        for (int i = 0; i < samples.length; i++) assertEquals(samples[i], output.getFloat(80 + i * 4));
+        assertEquals("5.1(side)", NativeAudioPreparation.probe(source.toFile()).sourceChannelLayout());
+        assertEquals(96_000, output.getInt(24));
+        assertEquals(2, output.getShort(22));
+        assertEquals(64, output.getInt(44));
         assertTrue(NativeAudioPreparation.isReusable(source.toFile(), decoded.toFile()));
     }
 

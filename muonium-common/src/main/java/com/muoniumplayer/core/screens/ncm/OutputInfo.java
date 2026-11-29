@@ -45,7 +45,7 @@ public final class OutputInfo {
         if (player != null) {
             int sampleRate = player.sampleRate();
             if (sampleRate > 0) {
-                cards.add(new Card("采样率", String.format(Locale.ROOT, "%.1f kHz", sampleRate / 1000.0)));
+                cards.add(new Card("处理采样率", String.format(Locale.ROOT, "%.1f kHz", sampleRate / 1000.0)));
             }
             int channels = player.channels();
             if (channels > 0) {

@@ -171,6 +171,7 @@ public final class ViPER {
         jdspReverb_.reset();
 
         for (SoftwareLimiter limiter : softwareLimiters_) {
+            limiter.setSampleRate(samplingRate_);
             limiter.reset();
         }
     }

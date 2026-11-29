@@ -1,5 +1,6 @@
 package com.muoniumplayer.automix.playback;
 
+import com.muoniumplayer.core.audio.AudioResampler;
 import com.muoniumplayer.automix.inference.FoliaStemProfile;
 
 import com.muoniumplayer.automix.analysis.FoliaTrackProfile;
@@ -48,7 +49,7 @@ public final class FoliaVocalStem {
      * <p>调用点在预备（arm）线程上，那里本来就要从磁盘拉第一个流式窗口，所以这里可以同步读盘；
      * 界面线程与音频线程都不许调它。</p>
      *
-     * @param deckRate 播放素材的采样率；和素材的采样率不一致时整条路放弃（见方法体注释）
+     * @param deckRate 播放素材的采样率；素材按自身 44.1 kHz 元数据做离线带限转换到该率
      */
     public static FoliaVocalStem load(File source, int deckRate) {
         try {
@@ -56,20 +57,17 @@ public final class FoliaVocalStem {
             FoliaTrackProfile profile = FoliaTrackProfiler.peek(source, false);
             FoliaStemProfile stems = profile == null ? null : profile.stems;
             if (stems == null || !stems.hasVocalMaterial()) return null;
-            // 素材是模型在 44.1k 上算的（输入从原采样率线性插值上来）。把它再插值回 48k 去减 48k
-            // 的原曲，两次插值误差叠加，残差里会留一条人声的幽灵 —— 听起来像伴奏被啃掉一块，
-            // 比不启用素材更糟。所以采样率对不上就整个不接，让抵消器继续管这条 deck。
-            if (deckRate != FoliaStemProfile.MATERIAL_RATE) {
-                System.out.println("[Automix/VocalMaterial] 未启用：素材 44100 / 播放 " + deckRate
-                        + " · " + source.getName());
-                return null;
-            }
             File file = FoliaTrackProfiler.stemFile(profile.cacheKey);
             long frames = stems.materialFrames;
             if (file == null || !file.isFile() || frames <= 0L || frames > MAX_FRAMES
                     || file.length() != frames * FLOAT_BYTES) return null;
             float[] samples = readLittleEndianFloats(file, frames);
             if (samples == null) return null;
+            if (deckRate != FoliaStemProfile.MATERIAL_RATE) {
+                AudioResampler.Result prepared = AudioResampler.resampleInterleaved(
+                        samples, samples.length, 1, FoliaStemProfile.MATERIAL_RATE, deckRate);
+                samples = prepared.samples();
+            }
             // 帧号换算与 PcmWindowReader#readMono 用同一个式子（毫秒整除，向下取整）。分析窗口
             // 现在恒从 0 起，两者一样；留个不一致以后加出场素材就会差上一帧 —— 一帧就是 22 µs，
             // 高倍频率上差一帧的相位移足以让人声减不干净。

@@ -3,6 +3,8 @@
 // 数值类型严格镜像上游（float 保持 float，uint32_t 以 Java int 承载；采样率/帧数等均为非负量）。
 package com.muoniumplayer.core.viper.dsp;
 
+import com.muoniumplayer.core.audio.AudioResampler;
+
 import java.util.Objects;
 
 public final class Convolver {
@@ -133,9 +135,19 @@ public final class Convolver {
         }
         final boolean supported =
                 wav.channels == 1 || wav.channels == 2 || wav.channels == 4;
-        final boolean loaded = supported && wav.frameCount >= 16
+        if (!supported || wav.frameCount < 16 || wav.sampleRate <= 0) {
+            return;
+        }
+        final AudioResampler.Result prepared;
+        try {
+            prepared = AudioResampler.resampleInterleaved(
+                    wav.samples, wav.frameCount, wav.channels, wav.sampleRate, sampling_rate_);
+        } catch (RuntimeException invalidKernel) {
+            return;
+        }
+        final boolean loaded = prepared.frames() >= 16
                 && matrix_.loadInterleaved(
-                        wav.samples, wav.frameCount, wav.channels, sampling_rate_);
+                        prepared.samples(), prepared.frames(), wav.channels, sampling_rate_);
         if (!loaded) {
             return;
         }

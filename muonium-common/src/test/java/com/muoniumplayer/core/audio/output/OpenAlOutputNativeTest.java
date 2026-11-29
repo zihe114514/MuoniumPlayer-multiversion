@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.audio.output;
 
+import com.muoniumplayer.core.audio.AudioProcessingSettings;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -46,6 +47,22 @@ class OpenAlOutputNativeTest {
             driver.renderForTest(result, 1024);
             assertEquals(0.75f, result.get(1900), 0.005f);
             assertEquals(-0.75f, result.get(1901), 0.005f);
+        }
+    }
+
+    @Test void loopbackHighFidelityStereoUsesTheCanonicalProcessingRate() throws Exception {
+        requireLoopback();
+        try (OpenAlOutputDriver driver = new OpenAlOutputDriver(true)) {
+            driver.open(AudioProcessingSettings.SAMPLE_RATE, 2);
+            assertTrue(driver.usesFloat32(), "96 kHz loopback should retain float PCM");
+            float[] samples = new float[1024 * 2];
+            for (int i = 0; i < samples.length; i++) samples[i] = i % 2 == 0 ? .125f : -.125f;
+            driver.submit(samples, 1024);
+            FloatBuffer result = BufferUtils.createFloatBuffer(1024 * 2);
+            driver.renderForTest(result, 1024);
+            for (int i = 0; i < result.capacity(); i++) {
+                assertTrue(Float.isFinite(result.get(i)));
+            }
         }
     }
 

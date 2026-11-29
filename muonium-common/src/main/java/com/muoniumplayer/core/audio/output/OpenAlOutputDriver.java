@@ -78,7 +78,7 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
             if (previousContext != 0 && previousAl == null) {
                 throw new IOException("Existing native TLS context has no matching LWJGL capabilities");
             }
-            IntBuffer attributes = null;
+            IntBuffer attributes;
             if (loopback) {
                 int layout = channels == 6 ? SOFTLoopback.ALC_5POINT1_SOFT
                         : channels == 8 ? SOFTLoopback.ALC_7POINT1_SOFT : SOFTLoopback.ALC_STEREO_SOFT;
@@ -86,8 +86,16 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
                 attributes.put(SOFTLoopback.ALC_FORMAT_CHANNELS_SOFT).put(layout)
                         .put(SOFTLoopback.ALC_FORMAT_TYPE_SOFT).put(SOFTLoopback.ALC_FLOAT_SOFT)
                         .put(ALC10.ALC_FREQUENCY).put(sampleRate).put(0).flip();
+            } else {
+                // Ask the device mixer to run at the same domain as the buffers. If a
+                // backend cannot honor the hint, OpenAL still owns the final conversion.
+                attributes = BufferUtils.createIntBuffer(3);
+                attributes.put(ALC10.ALC_FREQUENCY).put(sampleRate).put(0).flip();
             }
             context = ALC10.alcCreateContext(device, attributes);
+            if (context == 0 && !loopback) {
+                context = ALC10.alcCreateContext(device, (IntBuffer) null);
+            }
             if (context == 0) throw new IOException("OpenAL context creation failed");
             if (!EXTThreadLocalContext.alcSetThreadContext(context)) {
                 throw new IOException("Cannot bind OpenAL thread-local context");
@@ -95,6 +103,11 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
             contextBound = true;
             if (EXTThreadLocalContext.alcGetThreadContext() != context) {
                 throw new IOException("OpenAL thread-local context verification failed");
+            }
+            int contextRate = ALC10.alcGetInteger(device, ALC10.ALC_FREQUENCY);
+            if (contextRate > 0 && contextRate != sampleRate) {
+                System.out.println("[MuoniumPlayer/Audio] OpenAL context " + contextRate
+                        + "Hz, PCM buffers " + sampleRate + "Hz");
             }
             // LWJGL sources verify that createCapabilities selects setCurrentThread
             // only when the extension exists AND a nonzero native TLS context is bound.

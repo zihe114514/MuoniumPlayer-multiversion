@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class NativeFlacPreparationTest {
     private static final int BLOCK_SIZE = 16;
     private static final int CHANNELS = 2;
-    private static final int SAMPLE_RATE = 44100;
+    private static final int SAMPLE_RATE = 96000;
     private static final int METADATA_BYTES = 42;
 
     @TempDir
@@ -163,7 +163,7 @@ class NativeFlacPreparationTest {
         for (int index = 0; index < frames; index++) {
             ByteArrayOutputStream frame = new ByteArrayOutputStream();
             int depthCode = bits == 8 ? 1 : bits == 16 ? 4 : 6;
-            frame.write(new byte[]{(byte) 0xff, (byte) 0xf8, 0x69,
+            frame.write(new byte[]{(byte) 0xff, (byte) 0xf8, 0x60,
                     (byte) (0x10 | (depthCode << 1)), (byte) index, BLOCK_SIZE - 1});
             frame.write(crc(frame.toByteArray(), 8, 0x07));
             for (int channel = 0; channel < CHANNELS; channel++) {
