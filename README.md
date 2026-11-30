@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.0-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.1-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -83,14 +83,13 @@
 
 ## 功能
 
-### 2.7.0 更新
+### 2.7.1 更新
 
-- **播放器界面**：主界面按 SPlayer 重做，搜索、歌单、歌手、收藏、播放历史、统计页全部更新，可在设置里切回 Classic
-- **设置**：直接内置于播放器，从顶栏设置菜单打开全局设置；共 12 个分类，设置搜索支持拼音，新增全屏 HUD 编辑器
-- **世界歌词**：新增商籁文字 PV 动效，七种装饰设计随节拍出现
-- **音源**：内置「野草」「野花」自定义音源自动就绪；酷狗补齐概念版权益；取流改为本平台线路优先
-- **音频**：解码统一走内置原生解码，不再依赖外部 FFmpeg；AUTOMIX 重构并降低推理负载
-- **修复**：QQ 音乐搜索不可用、酷狗歌手与专辑搜不出、网易云歌手主页与专辑打不开、有会员的歌被自定义音源抢先换掉等问题
+- **灵动岛**：播放器打开时不再叠显音乐胶囊、下载进度和完成提示，返回游戏界面后继续显示
+- **酷狗音乐**：主线路失败时自动尝试备用线路或标准音质，并给出看得懂的失败提示
+- **世界歌词**：修复部分版本显示异常、特效回退和卡顿，七个版本表现保持一致
+- **界面显示**：修复切换播放器、玻璃界面或世界歌词时的偶发闪烁、错位
+- **安装**：不再需要额外安装 Kotlin 前置
 
 ### 10 个聚合音源，一个播放器
 
@@ -412,7 +411,7 @@ Windows / Linux / macOS / Android，电脑和手机启动器都能跑。
 ## 安装：三步装好
 
 1. **选好版本与加载器** —— 不确定就去看启动器里整合包的详情
-2. **装前置** —— Fabric 侧：Fabric API + Fabric Language Kotlin；Forge / NeoForge 侧：Kotlin for Forge
+2. **装前置** —— Fabric 侧装 Fabric API；Forge / NeoForge 侧无需额外前置
 3. **丢进 mods，开听** —— jar 放进 `.minecraft/mods/`，进游戏按 **右 Shift** 打开播放器
 
 Windows 开箱即用；Linux 与安卓首次启动自动补齐组件，按提示重启即可。

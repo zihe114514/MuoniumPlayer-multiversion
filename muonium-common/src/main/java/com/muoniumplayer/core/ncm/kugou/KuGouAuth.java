@@ -178,30 +178,17 @@ public final class KuGouAuth {
     /**
      * 概念版 auth 取流。
      *
-     * <p>失败返回 {@code null}，调用方（{@link KuGouMusicApi} 的阶梯）回退 {@code /v5/url}。
-     * 成功但交付 ogg 时也返回 {@code null}：播放链路不支持 ogg 容器，这一档按不可用处理，
-     * 原因写进日志。</p>
+     * <p>失败交回取流阶梯；交付 ogg 时与普通网关共用容器与文件身份校验。</p>
      *
      * @param track   曲目元数据（album_id / album_audio_id 用于请求与交付校验）
      * @param hash    与 {@code quality} <b>成对</b>的 hash（与 {@code /v5/url} 同一约束）
      * @param quality 酷狗音质字面量（{@code 128}/{@code flac}/…）
      */
-    public static KuGouMusicApi.Stream resolveViaAuth(KuGouMusicApi.Track track, String hash, String quality) {
-        return resolveViaAuth(track, hash, quality, false);
-    }
-
-    /**
-     * 概念版 auth 取流，可指定这一档是不是「免费听」的 ogg 文件。
-     *
-     * @param freeListen {@code true} 表示 {@code hash} 是 {@code trans_param.ogg_128_hash} 那个
-     *        <b>另一个文件</b>（非会员也能拿的标准档）。此时交付的必然是 ogg，不算异常
-     */
-    public static KuGouMusicApi.Stream resolveViaAuth(KuGouMusicApi.Track track, String hash, String quality,
-                                                      boolean freeListen) {
-        if (track == null || KuGouSign.isBlank(hash) || KuGouSign.isBlank(quality)) return null;
+    static KuGouMusicApi.PlaybackResult resolveViaAuth(KuGouMusicApi.Track track, String hash, KuGouQuality quality) {
+        if (track == null || KuGouSign.isBlank(hash) || quality == null) return null;
         String cleanHash = KuGouSign.lower(hash.trim());
         String songAuthorization = songAuth(cleanHash, track.requestAlbumAudioId());
-        if (songAuthorization.isEmpty()) return null;
+        if (songAuthorization.isEmpty() || Thread.currentThread().isInterrupted()) return null;
         int separator = songAuthorization.indexOf('|');
         if (separator <= 0) return null;
         String auth = songAuthorization.substring(0, separator);
@@ -233,7 +220,7 @@ public final class KuGouAuth {
         params.put("page_id", profile.streamPageId());
         params.put("auth", auth);
         params.put("mtype", "0");
-        params.put("quality", quality);
+        params.put("quality", quality.key());
         params.put("album_audio_id", track.requestAlbumAudioId().isEmpty() ? "0" : track.requestAlbumAudioId());
         params.put("behavior", "play");
         params.put("pid", profile.streamPid());
@@ -248,29 +235,15 @@ public final class KuGouAuth {
         // 带 Android 签名、不带 x-router（对照 song_url_auth.js：它的 notSign 标志在上游
         // request.js 里是死参数，签名照算——与 /v5/url 的行为一致；x-router 则真的没有）。
         JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, "/tracker/v5/url", params, KuGouHttp.Sign.ANDROID, null);
-        if (root == null || intOf(root, "status") != 1) {
-            System.err.println("[Music/KuGou][auth] 取流被拒 " + track.name + " (" + quality + ")："
-                    + describeFailure(root));
-            return null;
+        // 地址优先于状态码的兼容证据仅来自普通 /v5/url，不扩展到 auth 端点。
+        KuGouMusicApi.PlaybackResult result = root != null && intOf(root, "status") == 1
+                ? KuGouMusicApi.parsePlaybackResponse(root, cleanHash, quality)
+                : KuGouMusicApi.PlaybackResult.failed(KuGouMusicApi.playbackFailure(root));
+        if (result.stream() == null && root != null) {
+            System.err.printf("[Music/KuGou][auth] 未交付 %s (%s): %s status=%d error_code=%d%n",
+                    shortHash(cleanHash), quality.key(), result.failure(), intOf(root, "status"), intOf(root, "error_code"));
         }
-        String url = firstUrlOf(root);
-        if (KuGouSign.isBlank(url)) return null;
-        String format = KuGouSign.nonNull(trim(root, "extName")).trim();
-        if (KuGouSign.isBlank(format)) format = inferFormatOf(url);
-        // 概念版的 128/320 档交付的就是 ogg（need_ogg=1 是概念版客户端的原生行为），无损及以上
-        // 没有 ogg 版本。宿主的容器白名单已含 ogg/opus（AudioContainerSupport），所以这里不再
-        // 把 ogg 当成「不可用」弃掉——那会把非会员的免费听与会员的 128/320 一起关死。
-        // 格式以地址后缀为准：有的响应 extName 按请求档位填（请求 flac 回 ogg 时仍是 flac）。
-        if (isOggFormat(format, url)) format = "ogg";
-        // 交付身份校验与 /v5/url 同判据：请求的 hash 取不到文件时上游不报错，而是交回别人的歌。
-        // 免费听那一档请求的就是 ogg_128_hash，交付的也应是它，判据不变。
-        String delivered = deliveredHashOf(root, url);
-        if (!delivered.isEmpty() && !delivered.equals(cleanHash)) {
-            System.err.println("[Music/KuGou][auth] 上游换了文件，弃用这一档 " + track.name + " (" + quality
-                    + ")：请求 " + cleanHash + "，实得 " + delivered);
-            return null;
-        }
-        return new KuGouMusicApi.Stream(url, format);
+        return result;
     }
 
     // ── 解析辅助（与 KuGouMusicApi 的私有辅助同判据，独立一份避免改可见性） ─────────
@@ -318,38 +291,6 @@ public final class KuGouAuth {
     }
 
     /**
-     * 从响应里取第一条可用地址，字段优先级与 {@code /v5/url} 路径一致：{@code url[]} →
-     * {@code backupdownurl}。两个名字都兼容数组与标量两种形态——{@code cdnBackup=1} 的响应里
-     * 备份地址通常是数组（对照 {@code KuGouMusicApi} 侧 {@code array(root, "url", "backupdownurl")}），
-     * 只按标量读会在 url[] 为空时把本可成功的取流误判为失败。
-     */
-    private static String firstUrlOf(JsonObject root) {
-        for (String name : new String[]{"url", "backupdownurl"}) {
-            com.google.gson.JsonElement element = root.get(name);
-            if (element == null || element.isJsonNull()) continue;
-            if (element.isJsonArray()) {
-                for (com.google.gson.JsonElement item : element.getAsJsonArray()) {
-                    if (item == null || !item.isJsonPrimitive()) continue;
-                    String candidate = item.getAsString();
-                    if (!KuGouSign.isBlank(candidate)) return candidate.trim();
-                }
-            } else if (element.isJsonPrimitive()) {
-                String candidate = element.getAsString();
-                if (!KuGouSign.isBlank(candidate)) return candidate.trim();
-            }
-        }
-        return "";
-    }
-
-    private static String inferFormatOf(String url) {
-        String clean = KuGouSign.lower(KuGouSign.nonNull(url));
-        int query = clean.indexOf('?');
-        if (query >= 0) clean = clean.substring(0, query);
-        int dot = clean.lastIndexOf('.');
-        return dot >= 0 && dot < clean.length() - 1 ? clean.substring(dot + 1) : "mp3";
-    }
-
-    /**
      * 交付的是不是 ogg 容器。
      *
      * <p>同时看 {@code extName} 与地址后缀：有的响应 {@code extName} 按请求档位填
@@ -361,33 +302,6 @@ public final class KuGouAuth {
         int query = clean.indexOf('?');
         if (query >= 0) clean = clean.substring(0, query);
         return clean.endsWith(".ogg");
-    }
-
-    private static String deliveredHashOf(JsonObject root, String url) {
-        String reported = KuGouSign.lower(KuGouSign.nonNull(trim(root, "hash")));
-        if (!reported.isEmpty()) return reported;
-        String address = KuGouSign.lower(KuGouSign.nonNull(url));
-        int marker = address.indexOf("/v3/");
-        if (marker < 0) return "";
-        int start = marker + 4;
-        int end = address.length();
-        for (int index = start; index < address.length(); index++) {
-            char current = address.charAt(index);
-            if (current == '/' || current == '?' || current == '&') {
-                end = index;
-                break;
-            }
-        }
-        return address.substring(start, end);
-    }
-
-    private static String describeFailure(JsonObject root) {
-        if (root == null) return "无响应";
-        int status = intOf(root, "status");
-        int errorCode = intOf(root, "error_code");
-        String raw = root.toString();
-        if (raw.length() > 240) raw = raw.substring(0, 240) + "…";
-        return "status=" + status + " error_code=" + errorCode + " " + raw;
     }
 
     private static String shortHash(String hash) {

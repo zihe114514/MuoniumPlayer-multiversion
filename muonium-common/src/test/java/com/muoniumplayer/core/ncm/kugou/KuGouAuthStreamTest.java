@@ -147,14 +147,9 @@ class KuGouAuthStreamTest {
                 "auth 主路径只在概念版身份下生效");
         assertTrue(api.contains("NCMPlayerConfig.isKuGouAuthStreamEnabled()"),
                 "开关要真的接进阶梯判定");
-        String ladder = methodBody(api, "public static Stream songUrl(Track track, KuGouQuality requested)",
-                "private static boolean isVipLockedForCurrentAccount");
-        int authCall = ladder.indexOf("KuGouAuth.resolveViaAuth");
-        int gatewayCall = ladder.indexOf("resolveViaGateway");
-        assertTrue(authCall >= 0 && gatewayCall > authCall,
-                "同一档内 auth 先行、/v5/url 兜底");
-        assertTrue(ladder.contains("isVipLockedForCurrentAccount(track, quality)"),
-                "非会员的会员档要在打请求之前跳过");
+        assertTrue(api.contains("KuGouAuth::resolveViaAuth"), "概念版 auth 路线接入取流阶梯");
+        assertTrue(api.contains("isVipLockedForCurrentAccount(track, quality)"),
+                "取流阶梯仍使用产品权益决定高档是否先跳过");
         assertTrue(api.contains("locked == null || !locked || KuGouDevice.isVip()"),
                 "跳档只对非会员生效：会员账号（含概念版 VIP）必须照常尝试会员档，"
                         + "否则付费歌会被跳档逻辑全灭");

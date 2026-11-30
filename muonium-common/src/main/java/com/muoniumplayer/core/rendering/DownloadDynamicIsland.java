@@ -553,17 +553,25 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
     }
 
-    /** 播放器屏幕不显示常驻岛，只为通知、下载、退场尾帧与混音内容打开顶层通道。 */
+    /** 播放器占据屏幕时不为全局岛开启顶层通道；摘屏后仍可接回交接尾帧。 */
     public static boolean needsScreenOverlay() {
+        return needsScreenOverlay(IslandVisibilityGate.capture());
+    }
+
+    static boolean needsScreenOverlay(IslandVisibilityGate.Scene scene) {
         advanceQueuedNotice(System.currentTimeMillis());
-        if (playerSurfaceTransition) {
+        if (playerSurfaceTransition || !allowLiveSurface(scene)) {
             pauseNoticeClock();
             INSTANCE.completionVisibleClock.pause();
-            return needsTrackNoticeOverlay();
+            return false;
         }
-        return INSTANCE.visibility > .001f || playerAbsorbImpact || isDownloadActive()
+        return INSTANCE.visibility > .001f || playerAbsorbImpact
                 || noticeType != IslandNoticeType.NONE || AutomixTransitionAnimation.islandFrame() != null
                 || needsTrackNoticeOverlay();
+    }
+
+    private static boolean allowLiveSurface(IslandVisibilityGate.Scene scene) {
+        return !scene.playerUiOpen && IslandVisibilityGate.allowSurface(scene);
     }
 
     /** 紧凑岛屿的基础颜色，在 t=0 时被播放器形变使用。 */
@@ -574,13 +582,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         suppressPlayerEntryAnimation = true;
     }
 
-    /**
-     * 播放器展开动画结束：恢复全局岛渲染，让播放器界面里的即时通知继续可见。
-     *
-     * <p>常驻状态仍由 {@link IslandVisibilityGate#allowAmbient} 在播放器界面隐藏；这里只解除
-     * 展开形变对所有内容的拦截，并清掉展开前遗留的常驻可见状态，避免展开结束时先闪一下旧
-     * 常驻岛再收起。</p>
-     */
+    /** 播放器展开结束后清理形变状态；全局岛仍须等玩家离开播放器界面才可绘制。 */
     public static void finishPlayerSurfaceTransition() {
         if (!playerSurfaceTransition) return;
         playerSurfaceTransition = false;
@@ -1797,10 +1799,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             sourceNoticePersistent=noticePersistent; sourceNoticeQueueMode=noticeUsesQueueInterval;
         }
 
-        // 场合门控：游戏外（主菜单/未进世界）与玩家列表打开时整块不画；播放器界面里只放通知，
-        // 常驻状态栏让位。判定见 IslandVisibilityGate。
+        // 合成回调可能晚于调度，也可能由独立混音圆环开启；实际绘制时仍使用相同场合门禁。
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
-        if (!IslandVisibilityGate.allowSurface(scene)) {
+        if (!allowLiveSurface(scene)) {
             // 直接把动画状态归零而不是原地冻结：下次允许显示时照常播一次入场，
             // 不会从上次被打断的半展开姿态突然跳出来。
             visibility = 0f;
@@ -1990,7 +1991,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean surfaceBlocked = musicCardSurfaceBlockedNow();
         tickMusicCardState(surfaceBlocked, frameDelta * 10.0);
         final boolean cardOwnsFrame = musicCardClaimsSurface();
-        final AutomixIslandRenderer.Frame mixFrame = !cardOwnsFrame && enabled && !activeDownload && !holdingCompletion
+        /*
+         * 下载生命周期（上方进度插值、完成判定与动画状态机）始终读真实状态，不随场合改写。
+         * 从这里起改用「本帧对岛生效」的一对标志：播放器界面里下载进度与完成停留不画
+         * （判据见 IslandNoticeRules.downloadContentVisible）。显示理由与内容归属必须同时消费它——
+         * 只挡显示理由的话，下载中排队的普通通知仍会被它压住内容位，岛却因那条通知点亮，
+         * 内容落进下载兜底文案。完成停留的时钟在绘制回执里随之保持暂停，关掉播放器后
+         * 剩余停留时间照常展示。
+         */
+        final boolean downloadContentVisible = IslandNoticeRules.downloadContentVisible(scene.playerUiOpen);
+        final boolean frameActiveDownload = activeDownload && downloadContentVisible;
+        final boolean frameHoldingCompletion = holdingCompletion && downloadContentVisible;
+        final AutomixIslandRenderer.Frame mixFrame = !cardOwnsFrame && enabled && !frameActiveDownload && !frameHoldingCompletion
                 && (!activeNotice || allowsAutomixCurves(sourceNoticeType))
                 ? AutomixTransitionAnimation.islandFrame() : null;
         boolean mixMode = mixFrame != null;
@@ -2000,20 +2012,21 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 && sourceNoticeType == IslandNoticeType.MODEL_INFERENCE_SUCCESS;
         boolean transcodeSuccessBubble = activeNotice && enabled
                 && sourceNoticeType == IslandNoticeType.TRANSCODE_SUCCESS;
-        boolean downloadCompletionBubble = IslandNoticeRules.downloadCompletionUsesBubble(holdingCompletion,
+        boolean downloadCompletionBubble = IslandNoticeRules.downloadCompletionUsesBubble(frameHoldingCompletion,
                 enabled, cardOwnsFrame, activeNotice, sourceNoticePriority);
         boolean completionBubble = enabled && !cardOwnsFrame
                 && IslandNoticeRules.completionUsesBubble(downloadCompletionBubble,
                 inferenceSuccessBubble, transcodeSuccessBubble, scene.playerUiOpen);
         boolean noticeMode = !inferenceSuccessBubble && !transcodeSuccessBubble
                 && IslandNoticeRules.ownsSurface(activeNotice,
-                sourceNoticePriority, activeDownload, holdingCompletion, cardOwnsFrame);
+                sourceNoticePriority, frameActiveDownload, frameHoldingCompletion, cardOwnsFrame);
         boolean handoffShowsAmbient = handoffAmbient && !activeDownload && !holdingCompletion && !activeNotice;
         boolean ambientMode = !cardOwnsFrame && !mixMode && (handoffShowsAmbient
-                || IslandAmbientStatus.isAmbient(enabled, alwaysOn, activeDownload, holdingCompletion, noticeMode));
+                || IslandAmbientStatus.isAmbient(enabled, alwaysOn, frameActiveDownload,
+                frameHoldingCompletion, noticeMode));
         IslandAmbientStatus.Snapshot ambient = ambientSnapshot;
-        boolean shown = cardOwnsFrame ? enabled : IslandAmbientStatus.shouldShow(enabled, alwaysOn, activeDownload,
-                holdingCompletion, activeNotice);
+        boolean shown = cardOwnsFrame ? enabled : IslandAmbientStatus.shouldShow(enabled, alwaysOn,
+                frameActiveDownload, frameHoldingCompletion, activeNotice);
         if (playerAbsorbImpact || mixMode) shown = enabled;
         double expansionGoal = musicCapsuleRow && !surfaceBlocked ? 1.0
                 : completionBubble ? 0.0
@@ -2054,7 +2067,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 ambientMode ? 1.0 : 0.0, com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MOTION.at(
                         Math.max(0.0, Math.min(1.0, frameDelta * 3.0)))));
         successMorph = Interpolations.interpolate(successMorph,
-                enabled && holdingCompletion && !noticeMode && !completionBubble ? 1f : 0f, successRate);
+                enabled && frameHoldingCompletion && !noticeMode && !completionBubble ? 1f : 0f, successRate);
 
         spinnerRotation = (spinnerRotation + frameDelta * 7.2
                 * DynamicIslandMath.clamp(HudConfig.dynamicIslandSpinnerSpeed, .30, 3.0)) % 360.0;
@@ -2075,7 +2088,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         final float renderedContentTransition = DynamicIslandMath.clamp01f(contentTransition);
         final String speed = downloadSpeed;
         final boolean renderNotice = noticeMode;
-        final boolean renderedHoldingCompletion = !cardOwnsFrame && holdingCompletion;
+        final boolean renderedHoldingCompletion = !cardOwnsFrame && frameHoldingCompletion;
         final long renderedCardRevision = musicCardInteraction.eventRevision();
         final IslandNoticeType renderedNoticeType = sourceNoticeType;
         final String renderedNoticeTitle = sourceNoticeTitle;
@@ -2106,7 +2119,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         renderedNoticeCopyTransition, renderedNoticeProgress, renderedNoticePersistent,
                         renderedAmbient, renderedAmbientBlend, mixFrame, renderedShouldShow,
                         activeNotice && sourceNoticeType == IslandNoticeType.MODEL_INFERENCE,
-                        activeDownload, transcodeStatusActive,
+                        frameActiveDownload, transcodeStatusActive,
                         completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
                         renderedCompletionBubbleText, renderedCompletionBubbleStart,
                         renderedCompletionCapsuleRow, allowCapsuleRow);
@@ -2135,12 +2148,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         visibility, expansion, contentAlpha, contentTransition,
                         renderedNoticeCopyTransition, isInstantStateChannel(renderedNoticeType));
                 recordNoticePresentation(sourceNoticeRevision, noticePresented, System.currentTimeMillis());
+                // 完成停留只有在本帧确实画出来时才计入停留时长。被播放器界面挡住、或被气泡/
+                // 曲线占住内容位时必须显式 pause：这个时钟按「距上次打点的墙钟时间」累计，
+                // 只是停止打点的话，回到 HUD 后的第一帧会把中间的间隔（截到 250ms）偷算进去。
                 if (renderedHoldingCompletion && !inferenceSuccessBubble && !transcodeSuccessBubble
                         && bubblePresented && mixFrame == null
                         && !downloading && downloadCompletedAt == sourceCompletedAt
                         && backendReady) {
                     completionVisibleClock.record(System.currentTimeMillis());
-                } else if (renderedHoldingCompletion) completionVisibleClock.pause();
+                } else if (holdingCompletion) completionVisibleClock.pause();
             }
         }, true);
     }

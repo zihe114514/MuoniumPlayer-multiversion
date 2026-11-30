@@ -121,7 +121,10 @@ public final class WorldLyricsBridge {
      * private，{@code LevelRenderer} 不实现 collector 接口）。
      */
     public static void worldRenderCollect(OrderedSubmitNodeCollector collector) {
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) {
+            WorldLyricsHudDraw.beginWorldFrame();
+            WorldLyricsRenderer.releaseResources();
+        }
         if (broken || !HudConfig.worldLyricsEnabled) return;
         if (collector == null) return;
         try {
@@ -137,6 +140,7 @@ public final class WorldLyricsBridge {
             // 0. 光影包探测（帧头一次，本帧内渲染层读缓存值）：
             //    光影包激活时 WorldBillboard 改走信标全亮程序（ShaderPackProbe 类注释）
             ShaderPackProbe.refresh();
+            WorldLyricsHudDraw.beginWorldFrame();
             boolean shaderActiveNow = ShaderPackProbe.isActive();
             if (TRACE) {
                 if (shaderActiveNow != tracedShaderActive) {
@@ -189,7 +193,6 @@ public final class WorldLyricsBridge {
         // 画质档同步（幂等）：自动档按当前帧缓冲高度解析——用户改窗口大小后
         // 下一次渲染自然跟上；手动档 setBakeScale 同值直接短路，零成本
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
-        WorldLyricsBridge.currentSettings = settings;
 
         if (!WorldLyricsState.hasLyrics()) {
             WorldLyricsRenderer.releaseResources();
@@ -218,6 +221,7 @@ public final class WorldLyricsBridge {
 
         WorldBillboard.INSTANCE.begin(poseStack, mc,
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
+        WorldLyricsBridge.currentSettings = settings;
         try {
             WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
                     WorldBillboard.INSTANCE, System.nanoTime());

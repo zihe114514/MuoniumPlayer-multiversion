@@ -311,6 +311,7 @@ public final class SkijaHost {
                 canvas = beginOffscreen(pixelWidth, pixelHeight);
             }
             if (canvas == null) {
+                restoreMinecraftState();
                 return null;
             }
 
@@ -327,6 +328,13 @@ public final class SkijaHost {
             SkijaClip.resetFrame();
             return canvas;
         } catch (Throwable t) {
+            inFrame = false;
+            canvas = null;
+            try {
+                closeDirect();
+            } finally {
+                restoreMinecraftState();
+            }
             fail("beginFrame 失败", t);
             return null;
         }
@@ -568,8 +576,11 @@ public final class SkijaHost {
             fail("endFrame 失败", t);
         } finally {
             canvas = null;
-            closeDirect();
-            restoreMinecraftState();
+            try {
+                closeDirect();
+            } finally {
+                restoreMinecraftState();
+            }
         }
     }
 
@@ -799,7 +810,7 @@ public final class SkijaHost {
         private int program;
         private int vertexArray;
         private int arrayBuffer;
-        private int elementArrayBuffer;
+        private int readFramebuffer;
 
         private int activeTexture;
         private final int[] boundTextures = new int[UNITS];
@@ -851,13 +862,13 @@ public final class SkijaHost {
         private int unpackAlignment;
 
         void capture() {
+            valid = false;
+            readFramebuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
             program = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
             vertexArray = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
             arrayBuffer = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER_BINDING);
-            elementArrayBuffer = org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
 
             activeTexture = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE);
@@ -953,11 +964,8 @@ public final class SkijaHost {
                 return;
             }
             org.lwjgl.opengl.GL20.glUseProgram(program);
-            // 顺序有讲究：GL_ELEMENT_ARRAY_BUFFER 的绑定属于 VAO 状态，
-            // 必须先把 VAO 绑回去，否则会把 index buffer 写到错误的 VAO 上。
+            // Restoring the VAO restores its EBO without rebinding a retired buffer name.
             org.lwjgl.opengl.GL30.glBindVertexArray(vertexArray);
-            org.lwjgl.opengl.GL15.glBindBuffer(
-                    org.lwjgl.opengl.GL15.GL_ELEMENT_ARRAY_BUFFER, elementArrayBuffer);
             org.lwjgl.opengl.GL15.glBindBuffer(
                     org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, arrayBuffer);
 
@@ -1104,9 +1112,12 @@ public final class SkijaHost {
      * 因此不需要再对任何一项做「设反值再设回」的强制刷新。
      */
     private static void restoreMinecraftState() {
+        if (!SNAPSHOT.valid) return;
         try {
             org.lwjgl.opengl.GL30.glBindFramebuffer(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, savedFbo);
+                    org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, SNAPSHOT.readFramebuffer);
+            org.lwjgl.opengl.GL30.glBindFramebuffer(
+                    org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, savedFbo);
             // _viewport 还要把值写进 GlStateManager 的静态字段（Minecraft 靠它回答
             // getViewportWidth 之类的查询），所以两边都设。
             GlStateManager._viewport(SAVED_VIEWPORT[0], SAVED_VIEWPORT[1],
@@ -1115,14 +1126,7 @@ public final class SkijaHost {
                     SAVED_VIEWPORT[2], SAVED_VIEWPORT[3]);
 
             SNAPSHOT.restore();
-
-            // 1.20.1 时这里要调 net.minecraft.client.render.BufferRenderer.reset()：那个类单独缓存
-            // 「当前绑定的 VertexBuffer」，不经过 GlStateManager，漏掉就会让驱动报
-            // "GL_INVALID_OPERATION: Array object is not active"。
-            //
-            // 1.21.11 里 BufferRenderer 整个类已经删除，顶点缓冲的绑定由 GlCommandEncoder /
-            // RenderPass 在每个 pass 里自己管。加上 GlSnapshot 是「原样还原」——VAO 与两个 buffer
-            // 都回到 Skia 运行前的值——所以不存在需要额外失效的第三方缓存。
+            SNAPSHOT.valid = false;
         } catch (Throwable t) {
             fail("restoreMinecraftState 失败", t);
         }
@@ -1159,7 +1163,6 @@ public final class SkijaHost {
         savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
         org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
         SNAPSHOT.capture();
-        int readFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
         int renderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
         float[] clearColor = new float[4];
         org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, clearColor);
@@ -1174,7 +1177,6 @@ public final class SkijaHost {
             else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
             org.lwjgl.opengl.GL11.glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             restoreMinecraftState();
-            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, readFbo);
             org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, renderbuffer);
         }
     }

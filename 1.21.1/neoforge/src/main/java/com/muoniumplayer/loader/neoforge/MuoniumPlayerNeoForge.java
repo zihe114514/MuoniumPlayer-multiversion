@@ -41,6 +41,7 @@ public final class MuoniumPlayerNeoForge {
         // ---- mod 总线（加载期一次性事件）----
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeyMappings);
+        modBus.addListener(this::onRegisterShaders);
 
         // 一起听通道：负载登记也在 mod 总线上，因此把总线传进去。
         MpNetNeoForge.register(modBus);
@@ -73,6 +74,18 @@ public final class MuoniumPlayerNeoForge {
             MuoniumPlayerClient.setLoaderId("neoforge");
             MuoniumPlayerClient.getInstance().init();
         });
+    }
+
+    private void onRegisterShaders(net.neoforged.neoforge.client.event.RegisterShadersEvent event) {
+        try {
+            event.registerShader(new net.minecraft.client.renderer.ShaderInstance(event.getResourceProvider(),
+                            com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,
+                            com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP),
+                    com.muoniumplayer.compat.mc.WorldBillboard::setSonnetShader);
+        } catch (java.io.IOException failure) {
+            com.muoniumplayer.compat.mc.WorldBillboard.setSonnetShader(null);
+            System.err.println("[MuoniumPlayer/Sonnet] Cannot load canvas shader: " + failure);
+        }
     }
 
     private void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {

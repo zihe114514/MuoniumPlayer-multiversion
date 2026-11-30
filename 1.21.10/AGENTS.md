@@ -21,8 +21,6 @@
 | Fabric Loader 开发 / 下限 | `0.19.3` / `0.17.0` |
 | Fabric API | `0.138.4+1.21.10` |
 | NeoForge 开发 / 下限 | `21.10.64` / `21.10.0` |
-| FLK / KFF | `1.13.12+kotlin.2.4.0` / `6.0.0` |
-| Kotlin 编译器 / 语言与 API / stdlib | `2.4.21` / `2.2` / `2.2.20`；仓库根 `gradle/kotlin-support.gradle` |
 | Fabric / NeoForge 插件 | `fabric-loom 1.17.20` / `net.neoforged.moddev 2.0.144` |
 
 ## 过渡车道的适配规则
@@ -31,7 +29,7 @@
 - Screen 本树使用 `GuiGraphics`/`render`；输入已使用 `KeyEvent`、`MouseButtonEvent` 等封装类型。这些边界不能用一句“旧 GUI”或“新输入”概括并批量覆盖。
 - 世界/实体渲染、RenderType、GPU 与输入分别核对本树源码/字节码；不要从 1.21.1 复制整套 compat，也不要从 1.21.11/26.x 推导注入描述符。
 - `RenderTypeCreateAccessor` 有本版四参 `create` 形态；不能替换为 26.x 的 `RenderSetup` 形态 accessor。改时同时核查 mixin 配置和真正调用处。
-- Java 目标仍为 21；Kotlin 本树语言/API 2.2，共享 Kotlin 仍按 1.8。
+- Java 目标仍为 21。
 - ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、mVUS 构件与仓库、`fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 - 此树必须参与共享改动的七树验收；不能因为旧规范漏列 1.21.10 而跳过。
 
@@ -49,7 +47,6 @@
 ```powershell
 .\gradlew.bat :fabric:runClient
 .\gradlew.bat :neoforge:runClient
-.\gradlew.bat :fabric:kotlinSmokeTest :neoforge:kotlinSmokeTest --no-parallel --max-workers=1
 ```
 
 保留 `Port12110StaticTest`、按键与渲染层守卫。GUI/输入变化实测字符输入、组合键、鼠标按住/释放、滚轮和 resize；世界渲染变化检查正确绘制阶段及光影兼容。

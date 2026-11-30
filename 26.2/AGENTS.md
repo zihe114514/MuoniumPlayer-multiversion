@@ -21,8 +21,6 @@
 | Fabric Loader 开发 / 下限 | `0.19.3` / `0.18.4` |
 | Fabric API | `0.158.0+26.2` |
 | NeoForge 开发 / 下限 | `26.2.0.72` / `26.2.0` |
-| FLK / KFF | `1.13.12+kotlin.2.4.0` / `6.3.0` |
-| Kotlin 编译器 / 语言与 API / stdlib | `2.4.21` / `2.4` / `2.4.0`；仓库根 `gradle/kotlin-support.gradle` |
 | Fabric / NeoForge 插件 | `net.fabricmc.fabric-loom 1.17.20` / `net.neoforged.moddev 2.0.144` |
 
 ## 本树适配重点
@@ -48,7 +46,6 @@
 ```powershell
 .\gradlew.bat :fabric:runClient
 .\gradlew.bat :neoforge:runClient
-.\gradlew.bat :fabric:kotlinSmokeTest :neoforge:kotlinSmokeTest --no-parallel --max-workers=1
 ```
 
 保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证；共享改动仍须七树验收。

@@ -85,6 +85,7 @@ public final class WorldLyricsBridge {
      * 由两个加载器的 END_MAIN/AfterLevel 事件调用，无参数 —— 相机与矩阵自己取。
      */
     public static void worldRenderEnd() {
+        hudCameraValid = false;
         if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
         if (broken || !HudConfig.worldLyricsEnabled) return;
         try {
@@ -137,19 +138,20 @@ public final class WorldLyricsBridge {
                 hudCameraValid = hudProjectionSlice != null;
                 // 连续多帧 HUD 直画都没完成（异常/回调缺失）→ 世界阶段兜底重画：
                 // 光影加工总比整句消失强。hudDrawMisses 在 hudPhaseDraw 画完时清零。
-                if (hudDrawMisses < 12) {
+                if (hudCameraValid && hudDrawMisses < 12) {
                     hudDrawMisses++;
                     return;
                 }
                 if (hudDrawMisses == 12) {
+                    hudDrawMisses++;
+                    WorldLyricsRenderer.clearBrokenLatch();
                     // 首次兜底无条件打印（用户侧排障不依赖 -D 开关）
                     System.out.println("[MuoniumPlayer/WorldLyrics] HUD 直画连续 12 帧未完成，"
                             + "已回退到世界阶段绘制（光影会加工歌词；开着更激进的适配却没生效"
                             + "多半是 HUD 阶段绘制在此环境不可用）");
                 }
-            } else {
-                hudCameraValid = false;
-            }
+            } else hudDrawMisses = 0;
+            hudCameraValid = false;
 
             // 1. 镜头转向自己算（相机朝向独立计算）
             Matrix4f basePose = new Matrix4f()
@@ -248,10 +250,8 @@ public final class WorldLyricsBridge {
                         + com.muoniumplayer.core.lyrics3d.WorldLyricsState.activeLineDebugPos());
             }
         }
-        if (!hudCameraValid) {
-            hudDrawMisses = 0;
-            return;
-        }
+        if (!hudCameraValid) return;
+        hudCameraValid = false;
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
@@ -263,16 +263,17 @@ public final class WorldLyricsBridge {
             if (camera == null) return;
             com.mojang.blaze3d.buffers.GpuBufferSlice slice = hudProjectionSlice;
             if (slice == null) return;
-            hudCameraValid = false; // 每帧只画一次；世界阶段下一帧会重新置位
 
             // 备份 GUI 的正交切片（GuiRenderer.render 在本回调之后执行，会自己
             // setProjectionMatrix 正交 —— 备份是防御性的，还原让状态干净退出）
             RenderSystem.backupProjectionMatrix();
-            RenderSystem.setProjectionMatrix(slice, com.mojang.blaze3d.ProjectionType.PERSPECTIVE);
+            boolean rendered;
+            try {
+                RenderSystem.setProjectionMatrix(slice, com.mojang.blaze3d.ProjectionType.PERSPECTIVE);
+                bobFreeApply(mc, camera, false);
 
             // bob 防抖：捕获的关卡切片含 bob 合成，歌词直画同样换成纯 fov 透视
             //（失败则保留含 bob 切片 = 旧行为）
-            boolean bobFreed = bobFreeApply(mc, camera);
 
             // 1.21.11：getModelViewStack 返回的栈就是渲染用的栈，就地改即生效
             RenderSystem.getModelViewStack().pushMatrix();
@@ -286,8 +287,8 @@ public final class WorldLyricsBridge {
             GlCompat.activeTexture(GL13.GL_TEXTURE0);
 
             try {
-                WorldBillboard.forceVanillaType = true;                renderInner(hudBasePose, mc, camera);
-                hudDrawMisses = 0;
+                WorldBillboard.forceVanillaType = true;
+                rendered = renderInner(hudBasePose, mc, camera);
             } finally {
                 WorldBillboard.forceVanillaType = false;
                 GlCompat.depthTest(true);
@@ -295,10 +296,12 @@ public final class WorldLyricsBridge {
                 GlCompat.cull(true);
                 GlCompat.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
                         GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                if (bobFreed) bobFreeRestore();
                 RenderSystem.getModelViewStack().popMatrix();
+            }
+            } finally {
                 RenderSystem.restoreProjectionMatrix();
             }
+            if (rendered) hudDrawMisses = 0;
         } catch (Throwable t) {
             // 刻意不置 broken：HUD 直画失败只损失本帧，下一帧世界阶段照常兜底 ——
             // 若这里也锁死整个 3D 歌词，用户连关掉开关都救不回来。
@@ -350,6 +353,10 @@ public final class WorldLyricsBridge {
      * 配对调 {@link #bobFreeRestore()}。
      */
     private static boolean bobFreeApply(Minecraft mc, Camera camera) {
+        return bobFreeApply(mc, camera, true);
+    }
+
+    private static boolean bobFreeApply(Minecraft mc, Camera camera, boolean backup) {
         if (bobFreeProjFailed) return false;
         try {
             net.minecraft.client.renderer.GameRenderer gr = mc.gameRenderer;
@@ -377,7 +384,7 @@ public final class WorldLyricsBridge {
                 bobFreeProjBuffer = new net.minecraft.client.renderer.PerspectiveProjectionMatrixBuffer(
                         "muonium-worldlyrics-bobfree");
             }
-            RenderSystem.backupProjectionMatrix();
+            if (backup) RenderSystem.backupProjectionMatrix();
             RenderSystem.setProjectionMatrix(bobFreeProjBuffer.getBuffer(pure),
                     com.mojang.blaze3d.ProjectionType.PERSPECTIVE);
             return true;
@@ -405,15 +412,14 @@ public final class WorldLyricsBridge {
                 && Float.isFinite(m.m33());
     }
 
-    private static void renderInner(Matrix4f basePose, Minecraft mc, Camera camera) {
+    private static boolean renderInner(Matrix4f basePose, Minecraft mc, Camera camera) {
         CameraAccess cameraAccess = CameraAccess.capture(0f);
-        if (cameraAccess == null) return;
+        if (cameraAccess == null) return false;
         WorldLyricsSettings settings = WorldLyricsSettings.snapshot();
-        if (!settings.enabled) return;
+        if (!settings.enabled) return true;
         // 画质档同步（幂等）：自动档按当前帧缓冲高度解析——用户改窗口大小后
         // 下一次渲染自然跟上；手动档 setBakeScale 同值直接短路，零成本
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
-        WorldLyricsBridge.currentSettings = settings;
 
         if (!WorldLyricsState.hasLyrics()) {
             WorldLyricsRenderer.releaseResources();
@@ -423,7 +429,7 @@ public final class WorldLyricsBridge {
                         + "（trackKey=" + com.muoniumplayer.core.ncm.music.CloudMusic.lyricsTrackKey
                         + "，行数=" + com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.size() + "）");
             }
-            return;
+            return true;
         }
         if (TRACE && !tracedReady) {
             tracedReady = true;
@@ -443,13 +449,15 @@ public final class WorldLyricsBridge {
         WorldBillboard.INSTANCE.begin(poseStack,
                 mc.renderBuffers().bufferSource(),
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
+        WorldLyricsBridge.currentSettings = settings;
         try {
-            WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
+            boolean rendered = WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
                     WorldBillboard.INSTANCE, System.nanoTime());
-            if (TRACE && !tracedRendered) {
+            if (rendered && TRACE && !tracedRendered) {
                 tracedRendered = true;
                 System.out.println("[WorldLyrics/trace] 首次 update+render 编排完成（active/fading 组帧）");
             }
+            return rendered;
         } finally {
             WorldLyricsBridge.currentSettings = null;
             WorldBillboard.INSTANCE.end();

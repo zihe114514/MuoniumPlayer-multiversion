@@ -27,6 +27,10 @@ public class MuoniumPlayerMod implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback.EVENT.register(context ->
+                context.register(com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,
+                        com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                        com.muoniumplayer.compat.mc.WorldBillboard::setSonnetShader));
         MuoniumPlayerClient client = MuoniumPlayerClient.getInstance();
 
         // 1. OpenAPI 单例 + 扩展初始化（顺序见 MuoniumPlayerClient 的调用契约）

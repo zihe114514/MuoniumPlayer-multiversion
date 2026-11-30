@@ -131,6 +131,8 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
 
         PageTexture(int width, int height) {
             super(width, height, true);
+            // GL storage is uninitialized until the zeroed CPU image is uploaded once.
+            upload();
             // 构造器分配时已绑定本纹理，顺手设边缘钳制（UV 恒在格内，REPEAT 也不出错，
             // CLAMP 只是保险）。MIN/MAG 不在这里设——shard 每次 bind 都会经 setFilter 落。
             com.muoniumplayer.compat.gl.GL11.glTexParameteri(

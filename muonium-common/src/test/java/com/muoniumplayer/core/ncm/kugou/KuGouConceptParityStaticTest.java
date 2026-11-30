@@ -223,10 +223,9 @@ class KuGouConceptParityStaticTest {
                 "Hi-Res 对应高品无损");
         assertTrue(service.contains("case LOSSLESS:") && service.contains("KuGouQuality.FLAC"),
                 "无损对应 flac");
-        // 旧的三档折叠要留着当兜底，主链路改成按档
-        assertTrue(service.contains("KuGouMusicApi.songUrl(track, target)"), "主链路按档位取流");
-        assertTrue(service.contains("KuGouMusicApi.songUrl(track, tier(requestedQuality))"),
-                "三档旧链路仍作为兜底，档位探测失败时不至于放不出");
+        assertTrue(service.contains("KuGouMusicApi.resolvePlayback(track, target,"), "主链路按档位取流");
+        assertTrue(read(KUGOU, "KuGouMusicApi.java").contains("KuGouMusicApi::resolveViaLegacyCdn"),
+                "老 CDN 仍接在统一阶梯里兜底");
     }
 
     @Test

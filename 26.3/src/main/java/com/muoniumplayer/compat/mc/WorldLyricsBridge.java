@@ -118,7 +118,10 @@ public final class WorldLyricsBridge {
      * @param collector 本帧的世界 submit 收集器（原版 submitFeatures 同款）
      */
     public static void collectWorldLyrics(SubmitNodeCollector collector) {
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) {
+            WorldLyricsHudDraw.beginWorldFrame();
+            WorldLyricsRenderer.releaseResources();
+        }
         if (broken || !HudConfig.worldLyricsEnabled || collector == null) return;
         // always-on-top 门旗标（见 fabric 侧 LyricOnTopSubmitter.submittedThisFrame 的
         // 注释）：帧头复位 —— 本帧没提交就保持 vanilla 门。fabric 的
@@ -137,6 +140,7 @@ public final class WorldLyricsBridge {
             // 0. 光影包探测（帧头一次，本帧内渲染层读缓存值）：
             //    光影包激活时 WorldBillboard 改走信标全亮程序（ShaderPackProbe 类注释）
             ShaderPackProbe.refresh();
+            WorldLyricsHudDraw.beginWorldFrame();
             boolean shaderActiveNow = ShaderPackProbe.isActive();
             if (TRACE) {
                 if (shaderActiveNow != tracedShaderActive) {
@@ -190,8 +194,6 @@ public final class WorldLyricsBridge {
         // 画质档同步（幂等）：自动档按当前帧缓冲高度解析——用户改窗口大小后
         // 下一次渲染自然跟上；手动档 setBakeScale 同值直接短路，零成本
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
-        WorldLyricsBridge.currentSettings = settings;
-
         if (!WorldLyricsState.hasLyrics()) {
             WorldLyricsRenderer.releaseResources();
             if (TRACE && !tracedNoLyrics) {
@@ -219,6 +221,7 @@ public final class WorldLyricsBridge {
 
         WorldBillboard.INSTANCE.begin(poseStack, collector,
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
+        WorldLyricsBridge.currentSettings = settings;
         try {
             WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
                     WorldBillboard.INSTANCE, System.nanoTime());

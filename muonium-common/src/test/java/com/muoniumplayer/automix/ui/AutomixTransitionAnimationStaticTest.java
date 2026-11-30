@@ -27,7 +27,9 @@ class AutomixTransitionAnimationStaticTest {
         assertTrue(island.contains("else if (!surfaceActive || !musicCapsule && !hasAmbient"));
         assertTrue(island.contains("targetExpandedWidth = compactWidth;"),
                 "退场不能重新扩大成下载兜底卡片");
-        assertTrue(island.contains("!activeDownload && !holdingCompletion"));
+        // 曲线让位于下载与完成停留；这两项读场合门禁后的 frame* 标志（播放器界面里下载不画，
+        // 也不占内容位），在游戏 HUD 上与真实下载状态一致。
+        assertTrue(island.contains("!frameActiveDownload && !frameHoldingCompletion"));
         assertTrue(island.contains("allowsAutomixCurves(sourceNoticeType)"));
         int matrix = island.indexOf("scaleAtPos(centerX, topMargin, configuredScale)");
         int anchor = island.indexOf("LIVE_ANCHOR_BOUNDS[0] = centerX", matrix);

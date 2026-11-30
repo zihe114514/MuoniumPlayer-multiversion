@@ -1,7 +1,9 @@
 package com.muoniumplayer.core.lyrics3d;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import io.github.humbleui.skija.TextBlob;
 
 /** A measured shot and reusable playback poses. No native resources or frame-history state. */
@@ -154,6 +156,25 @@ final class SonnetTextScene {
     final float width, height, baseFont;
     /** One time-independent placement for the whole measured layout, never a PV camera. */
     final float layoutCenterX, layoutCenterY, layoutScale;
+    private boolean colorsReady, gradient;
+    private int textRgb, fixedGlowRgb;
+    private int[] palette;
+    private String keywords;
+
+    /** Palette is an owned snapshot; retain only the colors of this measured shot. */
+    boolean updateColors(int textRgb, int fixedGlowRgb, boolean gradient, int[] palette, String keywords) {
+        if (colorsReady && this.textRgb == textRgb && this.fixedGlowRgb == fixedGlowRgb
+                && this.gradient == gradient && Arrays.equals(this.palette, palette)
+                && Objects.equals(this.keywords, keywords)) return false;
+        this.textRgb = textRgb;
+        this.fixedGlowRgb = fixedGlowRgb;
+        this.gradient = gradient;
+        this.palette = palette;
+        this.keywords = keywords;
+        SonnetCanvasRenderer.applySegmentColors(this, textRgb, fixedGlowRgb, gradient, palette, keywords);
+        colorsReady = true;
+        return true;
+    }
 
     SonnetTextScene(SonnetProgram.Shot shot, SonnetTextFonts fonts, float width, float height) {
         this.shot = shot; this.width = width; this.height = height;

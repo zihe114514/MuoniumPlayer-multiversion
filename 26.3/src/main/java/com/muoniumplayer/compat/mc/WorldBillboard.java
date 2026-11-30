@@ -229,6 +229,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         Minecraft mc = Minecraft.getInstance();
         for (Identifier rl : retiredTextures) {
             mc.getTextureManager().release(rl);
+            SONNET_CANVAS_TYPES.remove(rl);
         }
         retiredTextures.clear();
     }
@@ -818,9 +819,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             return;
         }
 
-        WorldLyricsSettings canvasSettings = WorldLyricsBridge.currentSettings;
-        RenderType renderType = canvasSettings != null && canvasSettings.sonnet
-                ? sonnetCanvasType(rl) : currentWorldTextType(rl);
+        RenderType renderType = currentWorldTextType(rl);
         // 提交进 alwaysOnTop 相位（submit 拷走提交时的 pose，pushPose/popPose
         // 维持栈平衡；回调在世界渲染的稍后阶段才被调用，四角全部在回调里展开）。
         poseStack.pushPose();
@@ -911,13 +910,13 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
 
     // 按槽位各持一张画布纹理：同一帧 active 行 + 淡出行都进拖尾窗口时
     //（短句/seek），若共用一张纹理，后上传的行会覆盖先提交 quad 的像素
-    private static final Identifier[] trailCanvasRl = new Identifier[4];
-    private static final TrailTexture[] trailCanvasTex = new TrailTexture[4];
-    private static final int[] trailCanvasW = new int[4];
-    private static final int[] trailCanvasH = new int[4];
+    private static final Identifier[] trailCanvasRl = new Identifier[5];
+    private static final TrailTexture[] trailCanvasTex = new TrailTexture[trailCanvasRl.length];
+    private static final int[] trailCanvasW = new int[trailCanvasRl.length];
+    private static final int[] trailCanvasH = new int[trailCanvasRl.length];
     private static final CanvasPictureCache[] trailCanvasPictureCache = {
             new CanvasPictureCache(), new CanvasPictureCache(),
-            new CanvasPictureCache(), new CanvasPictureCache()
+            new CanvasPictureCache(), new CanvasPictureCache(), new CanvasPictureCache()
     };
     private static boolean trailCanvasError;
     private static int trailCanvasErrSlot = -1;
@@ -962,6 +961,16 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     @Override
+    public boolean supportsSonnetCanvas() { return supportsGpuTrailCanvas(); }
+
+    @Override
+    public boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
+                                    float x, float y, float width, float height, float alpha) {
+        return drawTrailCanvas(null, picture, w, h, x, y, width, height, alpha,
+                com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT);
+    }
+
+    @Override
     public boolean drawGpuTrailCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                       float planeX, float planeY, float planeW, float planeH,
                                       float alpha, int slot) {
@@ -979,7 +988,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private boolean drawTrailCanvas(int[] px, io.github.humbleui.skija.Picture picture, int w, int h,
                                     float planeX, float planeY, float planeW, float planeH,
                                     float alpha, int slot) {
-        if (poseStack == null || collector == null || trailCanvasError
+        boolean sonnet = slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT;
+        if (poseStack == null || collector == null || (!sonnet && trailCanvasError)
                 || (px == null && picture == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
         Identifier rl = trailCanvasRl[slot];
@@ -1005,7 +1015,12 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 trailCanvasW[slot] = capW;
                 trailCanvasH[slot] = capH;
             }
-            if (picture != null) {
+            if (sonnet) {
+                var gpuTexture = tex.getTexture();
+                int glId = ((com.mojang.renderpearl.backend.opengl.GlTexture) gpuTexture).glId();
+                if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
+                        gpuTexture, glId, trailCanvasW[slot], trailCanvasH[slot])) return false;
+            } else if (picture != null) {
                 Object gpuTexture = tex.getTexture();
                 CanvasPictureCache cache = trailCanvasPictureCache[slot];
                 if (!cache.matches(picture, gpuTexture, w, h)) {
@@ -1021,6 +1036,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 tex.uploadSub(px, w, h);
             }
         } catch (Throwable t) {
+            if (sonnet) throw t;
             if (picture != null) {
                 trailCanvasPictureCache[slot].invalidate();
                 return false;
@@ -1044,7 +1060,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                     argb);
             return true;
         }
-        RenderType renderType = currentWorldTextType(rl);
+        RenderType renderType = sonnet && !ShaderPackProbe.isActive() ? sonnetCanvasType(rl) : currentWorldTextType(rl);
         // 提交进 alwaysOnTop 相位（submit 拷走提交时的 pose，pushPose/popPose
         // 维持栈平衡；回调在世界渲染的稍后阶段才被调用，四角全部在回调里展开）。
         // 渲染层先逐字 halo、再整块画布、最后字形 —— submit 顺序即绘制顺序，

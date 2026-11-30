@@ -21,8 +21,6 @@
 | Fabric Loader 开发 / 下限 | `0.19.3` / `0.15.11` |
 | Fabric API | `0.116.15+1.21.1` |
 | NeoForge 开发 / 下限 | `21.1.249` / `21.1.0` |
-| FLK / KFF | `1.13.12+kotlin.2.4.0` / `5.9.0` |
-| Kotlin 编译器 / 语言与 API / stdlib | `2.4.21` / `2.0` / `2.0.0`；仓库根 `gradle/kotlin-support.gradle` |
 | Fabric / NeoForge 插件 | `fabric-loom 1.17.20` / `net.neoforged.moddev 2.0.144` |
 
 ## 本树边界
@@ -32,7 +30,7 @@
 - 此版 Screen 输入及世界/实体渲染按本树真实签名适配；不要把 1.21.10/11 的事件 record、较新渲染阶段或 26.3 SDL 代码回贴到此树。
 - NeoForge 开发期模块路径可能暴露依赖 split package，不能因新树启动正常就删此树打包隔离；共享库能力与 Fabric 对齐，但嵌包方式按外壳维护。
 - `HudConfig`、`HudSetting`、`HudSettingsModel` 自 2026-11-28 起是共享根的一份，本树只留 `compat/mc/SettingsHostAccess` 这个 MC 触点垫片。改设置键/default/schema 直接改共享根，并用本树的 `:fabric:test` 验证；不要在本树加回副本。
-- Kotlin 本树 API 上限为 2.0；共享 Kotlin 仍是 1.8，不因为本树能编译就用共享的新语言特性。
+- 本树不再编译 Kotlin；共享源码只受 Java 17 基线限制。
 - ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、`compileOnly` 构件、`maven.izzel.io` 仓库与 `fabric.mod.json` 的 `modernui` suggests）及外仓 MuoniumConfig 开发期加载说明已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 
 ## 验证
@@ -49,7 +47,6 @@
 ```powershell
 .\gradlew.bat :fabric:runClient
 .\gradlew.bat :neoforge:runClient
-.\gradlew.bat :fabric:kotlinSmokeTest :neoforge:kotlinSmokeTest --no-parallel --max-workers=1
 ```
 
 保留 `Port1211StaticTest` 等版本守卫；测试通过不代表新 Mixin 运行时已命中。共享改动按根规范扩展到七树，不以本树单点验收代替。

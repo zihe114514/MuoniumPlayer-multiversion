@@ -432,29 +432,33 @@ public final class KuGouMusicService {
 
     /** @return {@code (url, format)}；解析不到返回 {@code null} */
     public static Tuple<String, String> getSongUrl(Music music, Quality requestedQuality) {
-        if (music == null || !music.isKuGou()) return null;
+        KuGouMusicApi.Stream stream = resolvePlayback(music, requestedQuality).stream();
+        return stream == null ? null : Tuple.of(stream.url, stream.format);
+    }
+
+    /** 后台取流；直链、备份和失败原因只属于这一次请求。 */
+    public static KuGouMusicApi.PlaybackResult resolvePlayback(Music music, Quality requestedQuality) {
+        if (music == null || !music.isKuGou()) {
+            return new KuGouMusicApi.PlaybackResult(null, KuGouMusicApi.PlaybackFailure.UNAVAILABLE);
+        }
         try {
             KuGouMusicApi.Track track = music.toKuGouTrack();
             KuGouQuality target = of(requestedQuality);
-            // 无损以上（高品无损 / 臻品系列 / 母带）的 hash 列表端点基本不给，
-            // 先花一次请求问清楚这首到底有什么档，再按阶梯取。探测结果按 hash 缓存，
-            // 同一首歌切音质不会重复问。
-            //
-            // 概念版身份下不论目标档位都要探：免费听用的 ogg hash 只在这次探测里带回来，
-            // 而非会员恰恰听的就是标准档——只在高档位才探的话，免费听永远拿不到它的 hash。
-            // 标准版身份没有这条权益，维持「只在高档位才探」，不多打这一次请求。
             boolean concept = KuGouProfile.active() == KuGouProfile.CONCEPT;
-            if (target.rank() > KuGouQuality.FLAC.rank() || concept) probeQualities(track);
-            KuGouMusicApi.Stream stream = KuGouMusicApi.songUrl(track, target);
-            if (stream == null) {
-                // 高档探不到不等于这首放不出来：退回旧的三档链路，保证不比修复前差。
-                stream = KuGouMusicApi.songUrl(track, tier(requestedQuality));
+            // 概念版需预先查免费听；标准版常规档先走快速路径，无链才补查新 hash。
+            boolean probeFirst = target.rank() > KuGouQuality.FLAC.rank() || concept;
+            if (probeFirst) probeQualities(track);
+            KuGouMusicApi.PlaybackResult result = KuGouMusicApi.resolvePlayback(track, target,
+                    probeFirst ? null : () -> probeQualities(track));
+            if (result.stream() == null && !KuGouMusicApi.stopsAccountRetries(result.failure())
+                    && !Thread.currentThread().isInterrupted()) {
+                KuGouMusicApi.Stream stream = privUrlFallback(track, target);
+                if (stream != null) return new KuGouMusicApi.PlaybackResult(stream, null);
             }
-            if (stream == null) stream = privUrlFallback(track, target);
-            return stream == null ? null : new Tuple<String, String>(stream.url, stream.format);
-        } catch (Throwable throwable) {
-            System.err.println("[Music/KuGou] 取流失败 " + music.getStableKey() + ": " + throwable.getMessage());
-            return null;
+            return result;
+        } catch (RuntimeException failure) {
+            System.err.println("[Music/KuGou] 取流异常 " + music.getStableKey() + ": " + failure.getClass().getSimpleName());
+            return new KuGouMusicApi.PlaybackResult(null, KuGouMusicApi.PlaybackFailure.UNAVAILABLE);
         }
     }
 
@@ -478,6 +482,7 @@ public final class KuGouMusicService {
             if (quality != null && !ladder.contains(quality)) ladder.add(quality);
         }
         for (KuGouQuality quality : ladder) {
+            if (Thread.currentThread().isInterrupted()) return null;
             KuGouMusicApi.Stream stream = KuGouMusicApi.privUrl(track, quality);
             if (stream != null) {
                 System.out.println("[Music/KuGou] /v6 备选拿到了 " + quality.key() + " 档（身份 "
@@ -552,7 +557,14 @@ public final class KuGouMusicService {
             return;
         }
         if (probed == null || probed.isEmpty()) return;
-        KuGouMusicApi.Privilege privilege = probed.get(0);
+        KuGouMusicApi.Privilege privilege = null;
+        for (KuGouMusicApi.Privilege candidate : probed) {
+            if (track.hash.equalsIgnoreCase(candidate.hash)) {
+                privilege = candidate;
+                break;
+            }
+        }
+        if (privilege == null) return;
         ProbedQualities value = new ProbedQualities();
         value.hashes.putAll(privilege.hashesByQuality);
         value.vipLocked.putAll(privilege.vipLockedByQuality);
@@ -642,23 +654,6 @@ public final class KuGouMusicService {
             default:
                 return KuGouQuality.STANDARD;
         }
-    }
-
-    /**
-     * 旧的三档折叠，保留作兜底。
-     *
-     * <p>主路径已经改成 {@link #of(Quality)} + 按档取流。这里留着是因为老链路只用曲目自带的
-     * 三个 hash，在任何「新链路一个地址都没拿到」的情况下它都可能拿到（例如档位探测被限流）。</p>
-     */
-    private static int tier(Quality quality) {
-        if (quality == Quality.LOSSLESS || quality == Quality.HIRES
-                || quality == Quality.JYEFFECT || quality == Quality.JYMASTER) {
-            return 2;
-        }
-        if (quality == Quality.HIGHER || quality == Quality.EXHIGH || quality == Quality.SKY) {
-            return 1;
-        }
-        return 0;
     }
 
     /**

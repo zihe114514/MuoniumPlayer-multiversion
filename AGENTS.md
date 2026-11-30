@@ -12,7 +12,7 @@
 
 **规则分工**：本文管全局；目录规范补充局部约束；子系统实现约定管算法、线程、接口及生命周期。局部规则不能自行豁免共享中立性、版本基线、镜像只读等全局底线。发现矛盾时先核对实现与历史，修正文档，不静默挑一份执行。
 
-**事实来源**：版本与依赖看各树 `gradle.properties`；工程/插件看 `settings.gradle`、加载器 `build.gradle`；Kotlin 基线看 `gradle/kotlin-support.gradle`；源码归属看实际源根和 `SharedLayoutStaticTest`。更改这些事实时同步更新对应规范。本文不维护源码数量、测试数量等易失效统计。
+**事实来源**：版本与依赖看各树 `gradle.properties`；工程/插件看 `settings.gradle`、加载器 `build.gradle`；源码归属看实际源根和 `SharedLayoutStaticTest`。更改这些事实时同步更新对应规范。本文不维护源码数量、测试数量等易失效统计。
 
 ### 1.1 API 与版本事实：禁止猜测，禁止臆造（强制）
 
@@ -73,14 +73,14 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 | 路径 | 职责与约束 |
 | --- | --- |
-| `muonium-common/` | 七树主体 Java/Kotlin、资源及共用测试；版本/加载器中立，见目录规范 |
-| `<树>/src/main/{java,kotlin}/` | 两加载器共用的本树版本差异层；不是第二份业务主体 |
+| `muonium-common/` | 七树主体 Java、资源及共用测试；版本/加载器中立，见目录规范 |
+| `<树>/src/main/java/` | 两加载器共用的本树版本差异层；不是第二份业务主体 |
 | `<树>/<加载器>/src/main/` | 加载器入口、事件、网络、元数据、AW/AT 等宿主配置 |
 | `<树>/src/main/resources/` | 本树资源，现有语言文件等；不要与共享/外壳资源重复覆盖 |
-| `<树>/src/test/{java,kotlin}/` | 版本特有测试；共用测试放共享根 |
+| `<树>/src/test/java/` | 版本特有测试；共用测试放共享根 |
 | `mpparty-common/` | 一起听客户端、直连与局域网集成；协议/宿主边界见目录规范 |
 | `mpserver-core/` | 服务端 core **只读镜像**，只能走 `tools/sync-mpserver-core.ps1` 单向同步 |
-| `gradle/` | 受版本控制的共用构建支持与 Kotlin smoke；不是另一套 Gradle 根工程 |
+| `gradle/` | 受版本控制的共用构建支持；不是另一套 Gradle 根工程 |
 | `tools/` | 本机维护工具；当前被 gitignore，改动不能默认算作已纳入版本控制 |
 | `docs/` | 内部实现约定、维护总纲、方案与审查报告；当前被 gitignore，不公开 |
 | `.zcode/` 等会话目录 | 临时计划/会话产物，不是权威规范 |
@@ -94,14 +94,14 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 ## 5. 代码分层的硬规则
 
-1. **共享层零加载器符号**：禁止 `net.fabricmc.*`、`net.neoforged.*`、`net.minecraftforge.*`、`cpw.mods.*` 的 import、全限定调用及 Kotlin alias。不能用反射绕过边界。
+1. **共享层零加载器符号**：禁止 `net.fabricmc.*`、`net.neoforged.*`、`net.minecraftforge.*`、`cpw.mods.*` 的 import 与全限定调用。不能用反射绕过边界。
 2. **版本差异收敛到 compat/宿主桥**：七树提供相同的共享调用契约，内部适配真实 API；共享层不堆 MC 版本判断。
-3. **一份归属**：共享根、本树根、外壳不得定义同一个类或重复资源；Java/Kotlin 跨语言同名也不允许。
+3. **一份归属**：共享根、本树根、外壳不得定义同一个类或重复资源。
 4. **只适配，不复制业务**：不能为解决一个 MC 方法差异，把整份播放器/渲染/设置逻辑搬回七树。
 5. **遗留留守不是新模板**：现存部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。`HudConfig`、`HudSetting`、`HudSettingsModel` 已于 2026-11-28 收为共享根的一份（版本触点在各树 `compat/mc/SettingsHostAccess`），不要再往树内加回副本。
 6. **Mixin 默认树内维护**：注入目标、阶段、签名、元数据逐树核实；文本相同不代表注入契约相同。新增项同时更新对应 mixin 配置和归属守卫。
-7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17；共享 Kotlin 语言/API 不超过 1.8、标准库不超过 1.8.22，并遵守 Java 17 API 上限。26.3 编译通过不代表七树通过。
-8. 保持现有 Java 入口和 Mixin；Kotlin 是渐进增量，不以新语言接入为由重写既有业务、引入协程或更换线程模型。
+7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17，并遵守 Java 17 API 上限。26.3 编译通过不代表七树通过。
+8. **本项目不使用 Kotlin**：保持现有 Java 入口和 Mixin；未来暂不考虑引入 Kotlin、协程或更换线程模型。
 
 共享文件新增、归属变更、`SharedLayoutStaticTest` 留守表和历史迁移工具的正确用法见 `muonium-common/AGENTS.md`。
 
@@ -168,7 +168,6 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 .\gradlew.bat :fabric:test
 .\gradlew.bat :fabric:build :neoforge:build       # 1.20.1 改为 :forge:build
 .\gradlew.bat :fabric:runClient                  # 或 :neoforge:runClient / :forge:runClient
-.\gradlew.bat :fabric:kotlinSmokeTest :neoforge:kotlinSmokeTest --no-parallel --max-workers=1
 ```
 
 ### 8.2 最低验收范围
@@ -178,7 +177,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 | 仅 Markdown 规范 | 路径/命令/版本矩阵与源码配置对照、链接及 `git diff --check`；无需为纯文档重跑游戏构建 |
 | 共享业务、资源或共用测试 | 七树 `:fabric:test`；共享生产代码/依赖改动还需七树双加载器构建 |
 | 单树 compat/入口/Mixin | 该树 `:fabric:test` + 两加载器构建；涉及入口/渲染/输入/网络时补对应客户端实测 |
-| 共用构建、打包、Kotlin 接线 | 七树测试 + 14 目标构建；涉及 Kotlin 配置时跑 `python -I tools\kotlin-support-tests.py` 并检查双侧 smoke |
+| 共用构建、打包 | 七树测试 + 14 目标构建 |
 | 设置模型/设置入口 | 七树 `:fabric:test` + 游戏内打开全局设置、进入 HUD 工作室、模板预设页实测 |
 
 Fabric 子工程挂载七树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
@@ -191,7 +190,7 @@ UI/音频/网络改动按影响补测：首次启动与重进、切歌/暂停/�
 
 ## 9. 依赖、版本号、产物与提交
 
-- 新增第三方库先判断 MC 是否自带、JNI/模块/服务资源是否允许 relocation。沿用既有 include/JarJar/relocate 分类；不要重新打包 `kotlin.*` 或 MC 自带库。
+- 新增第三方库先判断 MC 是否自带、JNI/模块/服务资源是否允许 relocation。沿用既有 include/JarJar/relocate 分类；不要重新打包 MC 自带库，也不要重新引入 `kotlin.*`。
 - Fabric 与另一 loader 的库集合/能力应对齐，但实现方式无需强行相同。改打包后检查**最终发布 jar**；开发 classpath 正常不是发布成功。
 - mod 版本只通过 `bump-version.bat` / `tools/bump-version.ps1` 修改。当前每树三处版本落点加共享 `MuoniumPlayerExtension.VERSION`，不要手工维护散落常量或 UI 字面量。
 - 子集热修前检查脚本实际逻辑：当前按 `Trees.Count >= 5` 自动同步 Extension，**不是按是否恰好覆盖全部七树判断**。不能照旧帮助文字假定子集一定不动共享版本。

@@ -21,8 +21,6 @@
 | Fabric Loader 开发 / 下限 | `0.19.3` / `0.17.3` |
 | Fabric API | `0.141.6+1.21.11` |
 | NeoForge 开发 / 下限 | `21.11.45` / `21.11.0` |
-| FLK / KFF | `1.13.12+kotlin.2.4.0` / `6.0.0` |
-| Kotlin 编译器 / 语言与 API / stdlib | `2.4.21` / `2.2` / `2.2.20`；仓库根 `gradle/kotlin-support.gradle` |
 | Fabric / NeoForge 插件 | `fabric-loom 1.17.20` / `net.neoforged.moddev 2.0.144` |
 
 ## 本树的版本边界
@@ -32,7 +30,7 @@
 - **实体渲染不能当成 1.20.1/1.21.1**：本树已有渲染状态提取/提交体系。通透/陀螺等注入逐项确认，旧文档将 1.21.11 归为 `EntityRenderDispatcher.render` 的描述已不可靠。
 - GL 类路径、GPU 对象、FBO/纹理生命周期看本树 `SkijaHost` 与 mixin；既不能因还叫 1.21 就全用老 API，也不能推导为 26.x `renderpearl`。
 - 不把 26.3 SDL/scancode 窗口输入实现复制到此树。
-- Java 目标 21；Kotlin 本树 API 2.2；共享 Kotlin 继续按 1.8。
+- Java 目标 21。
 - ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、mVUS 构件与仓库、`fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 
 ## 验证
@@ -49,7 +47,6 @@
 ```powershell
 .\gradlew.bat :fabric:runClient
 .\gradlew.bat :neoforge:runClient
-.\gradlew.bat :fabric:kotlinSmokeTest :neoforge:kotlinSmokeTest --no-parallel --max-workers=1
 ```
 
 保留 `Port121StaticTest`、按键与渲染层守卫。Mixin/渲染改动检查运行时命中和合成阶段，不能以“与旧树同文”替代验证；共享改动仍须七树验收。

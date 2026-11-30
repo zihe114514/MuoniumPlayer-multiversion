@@ -22,12 +22,43 @@ class SkijaTrailWiringStaticTest {
             assertTrue(start >= 0 && end > start, port);
             String frame = host.substring(start, end);
             assertTrue(frame.contains("SNAPSHOT.capture()") && frame.contains("restoreMinecraftState()"), port);
-            assertTrue(frame.contains("finally") && frame.contains("GL_READ_FRAMEBUFFER"), port);
+            int cleanup = frame.indexOf("finally");
+            assertTrue(cleanup >= 0 && frame.indexOf("restoreMinecraftState()", cleanup) > cleanup, port);
+            assertTrue(host.contains("GL_READ_FRAMEBUFFER_BINDING") && host.contains("GL_READ_FRAMEBUFFER,")
+                    && host.contains("GL_DRAW_FRAMEBUFFER,"), port + ": snapshot must restore both FBO bindings");
             assertFalse(frame.contains("pendingComposite = true"), port + ": GPU work must not create an empty UI pass");
             int shutdown = host.indexOf("public static void shutdown()");
             int release = host.indexOf("SkijaTrailRenderer.release()", shutdown);
             int contextClose = host.indexOf("context.close()", shutdown);
             assertTrue(release > shutdown && contextClose > release, port);
+        }
+    }
+
+    @Test
+    void immediatePortsNeverFlushAnUnallocatedCanvasTexture() throws Exception {
+        for (String port : PORTS.subList(0, 4)) {
+            String host = source(port, "compat/mc/WorldBillboard.java");
+            int start = host.indexOf("private boolean drawTrailCanvas(int[] px,");
+            int end = host.indexOf("int argb =", start);
+            assertTrue(start >= 0 && end > start, port);
+            assertTrue(host.substring(start, end).contains("if (rl != null && pendingEffectRl == rl)"),
+                    port + ": an empty slot and empty pending batch are not a matching texture");
+        }
+    }
+
+    @Test
+    void fullSonnetHasADedicatedGpuSlotAndCompositeOnAllPorts() throws Exception {
+        for (String port : PORTS) {
+            String host = source(port, "compat/mc/WorldBillboard.java");
+            int draw = host.indexOf("private boolean drawTrailCanvas(int[] px,");
+            int end = host.indexOf("return true;", host.indexOf("sonnetCanvasType(rl)", draw));
+            assertTrue(draw > 0 && end > draw, port);
+            String canvas = host.substring(draw, end);
+            assertTrue(host.contains("public boolean supportsSonnetCanvas()"), port);
+            assertTrue(host.contains("public boolean drawSonnetCanvas("), port);
+            assertTrue(canvas.contains("SONNET_SLOT") && canvas.contains("renderSonnet(picture"), port);
+            assertTrue(canvas.contains("sonnetCanvasType(rl)"), port);
+            assertTrue(canvas.contains("(!sonnet && trailCanvasError)"), port);
         }
     }
 

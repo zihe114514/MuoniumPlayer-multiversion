@@ -15,9 +15,8 @@
 | 路径 | 职责 |
 | --- | --- |
 | `src/main/java/` | 共享 Java 主体，Java 17 基线 |
-| `src/main/kotlin/` | 按需新增 Kotlin，语言/API 1.8 与 stdlib 1.8.22 基线 |
 | `src/main/resources/` | 共享资源，二进制按字节处理 |
-| `src/test/java/`、`src/test/kotlin/` | 七树 Fabric 子工程执行的共用测试 |
+| `src/test/java/` | 七树 Fabric 子工程执行的共用测试 |
 
 版本差异放各树 compat，加载器注册放各树外壳。共享层零加载器符号；新共享文件直接放这里，不需要先复制七份或运行去重迁移器。
 

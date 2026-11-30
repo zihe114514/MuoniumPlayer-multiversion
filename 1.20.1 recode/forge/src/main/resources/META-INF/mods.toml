@@ -25,13 +25,6 @@ logoFile = "assets/muonium/icon.png"
     side = "CLIENT"
 
 [[dependencies.muonium]]
-    modId = "kotlinforforge"
-    mandatory = true
-    versionRange = "[${kotlinforforge_version},)"
-    ordering = "NONE"
-    side = "CLIENT"
-
-[[dependencies.muonium]]
     modId = "minecraft"
     mandatory = true
     versionRange = "[${minecraft_version},)"

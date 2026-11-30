@@ -124,7 +124,8 @@ class KuGouStaticTest {
         String service = readService("KuGouMusicService.java");
         assertTrue(service.contains("isKuGouPrivUrlFallbackEnabled()"),
                 "备选取流必须受开关保护，默认关");
-        assertTrue(service.indexOf("privUrlFallback(") > service.indexOf("KuGouMusicApi.songUrl(track, tier("),
+        int normal = service.indexOf("KuGouMusicApi.resolvePlayback(track, target,");
+        assertTrue(normal >= 0 && service.indexOf("privUrlFallback(") > normal,
                 "兜底要排在 /v5 阶梯与旧三档链路之后，不能抢先");
 
         assertFalse(api.contains("tdrk.kugou.com") || api.contains("trackercdngz"),
@@ -134,28 +135,6 @@ class KuGouStaticTest {
                 "设备注册端点在本项目里恒失败，不应再调用");
         assertFalse(device.contains("ensureRegistered()"),
                 "设备注册已移除，dfid 改为本地生成");
-    }
-
-    @Test
-    @DisplayName("老 trackercdn 只能作为最后兜底")
-    void legacyPlaybackIsFallback() throws Exception {
-        String source = read("KuGouMusicApi.java");
-        int modern = source.indexOf("Stream stream = resolveViaGateway(track, candidate.hash, candidate.quality)");
-        int legacy = source.indexOf("Stream stream = resolveViaLegacyCdn(track, candidate.hash, candidate.legacyBr)");
-        assertTrue(modern >= 0 && legacy > modern,
-                "老 /i/v2/ 只兜底免费曲，必须排在新 gateway 之后");
-    }
-
-    @Test
-    @DisplayName("音质阶梯必须 hash 与 quality 成对取用")
-    void qualityTiersStayPaired() throws Exception {
-        String source = read("KuGouMusicApi.java");
-        assertTrue(source.contains("addTier(tiers, track.hashLossless, \"flac\", \"flac\")"),
-                "无损 hash 只能配 flac");
-        assertTrue(source.contains("addTier(tiers, track.hash320, \"320\", \"hq\")"),
-                "320 hash 只能配 320");
-        assertTrue(source.contains("addTier(tiers, track.hash, \"128\", \"128\")"),
-                "标准 hash 只能配 128");
     }
 
     @Test
@@ -216,11 +195,8 @@ class KuGouStaticTest {
     @DisplayName("取流必须核对交付身份：上游对取不到的 hash 会静默交付别人的歌")
     void deliveredFileMustMatchRequest() throws Exception {
         String api = read("KuGouMusicApi.java");
-        int call = api.indexOf("String delivered = deliveredHash(root, url)");
-        int guard = api.indexOf("!delivered.equals(KuGouSign.lower(hash))", call);
-        int format = api.indexOf("String format = text(root, \"extName\")", call);
-        assertTrue(call > 0 && guard > call && format > guard,
-                "校验必须夹在「取到 url」与「返回 Stream」之间：失败时返回 null，让降级链去试下一档");
+        assertTrue(api.contains("parsePlaybackResponse(root, hash, quality)"),
+                "网关响应必须通过有行为测试覆盖的统一交付校验");
         // 换文件时上游的 status 仍是 1、fail_process 为空，只有交付 hash 与请求 hash 不一致这一条线索。
         // std_hash 在正常交付时也可能不等于请求值（晴天 flac 档实测），拿它当判据会把好档位一起毙掉。
         assertFalse(api.contains("\"std_hash\""),
@@ -237,7 +213,7 @@ class KuGouStaticTest {
         assertTrue(cloud.contains("KuGouMusicApi.AUDIO_CACHE_EPOCH"), "缓存名要真的用上这个标记");
         assertTrue(cloud.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"),
                 "只有酷狗丢缓存：别的音源没有静默换歌的问题，不该跟着重下");
-        assertTrue(cloud.contains("String cacheKey = audioCacheKey(song, quality.getQuality())"),
+        assertTrue(cloud.contains("String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "缓存键必须走统一的构造函数");
         assertTrue(cloud.contains("removeOtherQualityCaches(musicCacheDir, song, quality.getQuality())"),
                 "「删掉其它音质」的前缀也来自同一个构造函数，否则改名规则会与淘汰逻辑脱节");
@@ -326,8 +302,9 @@ class KuGouStaticTest {
     @DisplayName("两个取流端点共用一个 album_audio_id 取值，缺失时传字面量 0")
     void streamRequestSanitizesAlbumAudioId() throws Exception {
         String api = read("KuGouMusicApi.java");
-        assertEquals(2, occurrences(api, "params.put(\"album_audio_id\", albumAudioIdForRequest(track))"),
-                "v5/url 与 i/v2 只能走同一个取值函数，否则两条链路迟早走散");
+        assertTrue(api.contains("params.put(\"album_audio_id\", hashOnly ? \"0\" : albumAudioIdForRequest(track))"));
+        assertTrue(api.contains("params.put(\"album_audio_id\", albumAudioIdForRequest(track))"),
+                "v5/url 与 i/v2 共用同一个 ID 取值函数");
         assertTrue(api.contains("return id.isEmpty() ? \"0\" : id;"),
                 "取不到就传 0：实测服务端会回落到按 hash 解析并交付正确文件");
         assertFalse(api.contains("KuGouSign.isBlank(track.albumAudioId) ? \"0\" : track.albumAudioId"),

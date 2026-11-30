@@ -27,6 +27,10 @@ public final class SkijaTrailRenderer {
     private static int program, vao, outputFbo, sourceUniform, heightUniform;
     private static boolean unavailable;
     private static boolean logged;
+    public static final int SONNET_SLOT = 4;
+    private static Picture sonnetPicture;
+    private static Object sonnetTexture;
+    private static int sonnetGlId, sonnetWidth, sonnetHeight;
 
     private static final String VERTEX = """
             #version 150
@@ -97,6 +101,23 @@ public final class SkijaTrailRenderer {
         }
     }
 
+    /** Only this path writes the dedicated texture. Reuse a frozen scene without replaying it. */
+    public static boolean renderSonnet(Picture picture, int width, int height, Object textureOwner,
+                                       int texture, int textureWidth, int textureHeight) {
+        if (!available()) return false;
+        if (owner == SkijaHost.context() && sonnetPicture == picture && sonnetTexture == textureOwner
+                && sonnetGlId == texture && sonnetWidth == width && sonnetHeight == height) return true;
+        sonnetPicture = null;
+        sonnetTexture = null;
+        if (!render(picture, width, height, texture, textureWidth, textureHeight, SONNET_SLOT)) return false;
+        sonnetPicture = picture;
+        sonnetTexture = textureOwner;
+        sonnetGlId = texture;
+        sonnetWidth = width;
+        sonnetHeight = height;
+        return true;
+    }
+
     /** Current GL context and state isolation are owned by the caller; also used by GPU tests. */
     static void renderOn(DirectContext context, Picture picture, int width, int height,
                          int texture, int textureWidth, int textureHeight, int slot) {
@@ -106,7 +127,7 @@ public final class SkijaTrailRenderer {
     /** Optional phase timings are supplied only by the native GPU test probe. */
     static void renderOn(DirectContext context, Picture picture, int width, int height,
                          int texture, int textureWidth, int textureHeight, int slot, long[] phaseNanos) {
-        if (context == null || picture == null || texture <= 0 || slot < 0 || slot >= 4
+        if (context == null || picture == null || texture <= 0 || slot < 0 || slot > SONNET_SLOT
                 || width <= 0 || height <= 0 || width > 1600 || height > 1600
                 || textureWidth < width || textureHeight < height
                 || phaseNanos != null && phaseNanos.length < 3) {
@@ -248,6 +269,8 @@ public final class SkijaTrailRenderer {
         if (vao != 0) GL30.glDeleteVertexArrays(vao);
         if (program != 0) GL20.glDeleteProgram(program);
         owner = null;
+        sonnetPicture = null;
+        sonnetTexture = null;
         program = vao = outputFbo = 0;
         unavailable = logged = false;
     }

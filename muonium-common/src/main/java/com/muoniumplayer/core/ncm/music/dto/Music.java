@@ -10,11 +10,14 @@ import lombok.ToString;
 import com.muoniumplayer.core.music.source.Track;
 import com.muoniumplayer.core.ncm.RequestUtil;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
+import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
@@ -260,6 +263,9 @@ public class Music {
 
     /** 为当前播放请求解析出的实际流质量。 */
     private transient volatile PlaybackQuality playbackQuality = PlaybackQuality.UNKNOWN;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private transient volatile KuGouMusicApi.PlaybackFailure kuGouPlaybackFailure;
 
     /** 汽水登录流返回的一次性 play_auth；只在解析到下载完成之间使用，不写配置。 */
     private transient volatile String qishuiPlayAuth = "";
@@ -1282,6 +1288,7 @@ public class Music {
     private Tuple<String, String> resolvePlayUrl() {
         // 绝不显示从上一次失败解析带过来的质量徽标。
         this.playbackQuality = PlaybackQuality.UNKNOWN;
+        this.kuGouPlaybackFailure = null;
 
         // 同理，旧徽标也绝不沿用。第三方链（脚本/解灰）成功会写一枚真实的新徽标；
         // 官方链路成功则什么都不写 —— 留着上一轮「已换源 · X」就是在把本次自己平台
@@ -1884,26 +1891,64 @@ public class Music {
             }
         }, "post-download standard MP3 fallback");
     }
-    /**
-     * 酷狗取流。
-     *
-     * <p>音质降级由 {@code KuGouMusicApi.songUrl} 自己在三个 hash 之间做，所以这里只需要一次调用：
-     * 上游对每个音质是独立授权的，把降级放在能同时看到三个 hash 的那一层，比在这里重复三次请求更省。</p>
-     */
     private Tuple<String, String> resolveKuGouPlayUrl() {
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality;
-        return resolveWithTimeout(new Callable<Tuple<String, String>>() {
-            @Override
-            public Tuple<String, String> call() {
-                Tuple<String, String> resolved = normalizePlayUrl(
-                        com.muoniumplayer.core.ncm.music.KuGouMusicService.getSongUrl(Music.this, requestedQuality));
-                if (resolved != null) {
-                    playbackQuality = detectSourcePlaybackQuality(resolved.getB(), requestedQuality);
-                    considerHighestQuality(resolved.getB(), 0L);
-                }
-                return resolved;
-            }
-        }, "KuGou " + requestedQuality.getQuality());
+        KuGouMusicApi.PlaybackResult result = resolveKuGouStream(requestedQuality);
+        // 只在等待者拿到结果后发布；超时或切歌后的工作线程不能回写徽标或失败原因。
+        if (Thread.currentThread().isInterrupted()) return null;
+        if (result == null || result.stream() == null) {
+            kuGouPlaybackFailure = result == null ? KuGouMusicApi.PlaybackFailure.CONNECTION : result.failure();
+            return null;
+        }
+        KuGouMusicApi.Stream stream = result.stream();
+        KuGouPlayUrl primary = new KuGouPlayUrl(stream);
+        playbackQuality = isLosslessFormat(primary.getB()) ? PlaybackQuality.LOSSLESS
+                : stream.quality == KuGouQuality.HIGH ? PlaybackQuality.HQ : PlaybackQuality.STANDARD;
+        considerHighestQuality(primary.getB(), 0L);
+        return primary;
+    }
+
+    private KuGouMusicApi.PlaybackResult resolveKuGouStream(Quality requestedQuality) {
+        return resolveValueWithTimeout(() -> KuGouMusicService.resolvePlayback(this, requestedQuality),
+                "KuGou " + requestedQuality.getQuality(), PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+    }
+
+    /** 只从酷狗自己的高档流退一级。房间和自定义源返回普通 Tuple，不在这条路径内。 */
+    public Tuple<String, String> kuGouStandardRecoveryUrl(Tuple<String, String> failed) {
+        if (!(failed instanceof KuGouPlayUrl kuGou) || kuGou.quality == null
+                || kuGou.quality == KuGouQuality.STANDARD || Thread.currentThread().isInterrupted()) return null;
+        KuGouMusicApi.PlaybackResult result = resolveKuGouStream(Quality.STANDARD);
+        KuGouMusicApi.Stream stream = result == null ? null : result.stream();
+        if (stream == null || stream.quality != KuGouQuality.STANDARD || stream.url.equals(failed.getA())
+                || Thread.currentThread().isInterrupted()) return null;
+        return new KuGouPlayUrl(stream);
+    }
+
+    private static Tuple<String, String> kuGouPlayUrl(KuGouMusicApi.Stream stream) {
+        Tuple<String, String> normalized = normalizePlayUrl(Tuple.of(stream.url, stream.format));
+        // 地址已通过入口校验；缺失或未知的后缀不能代替下载后的原生探测。
+        return normalized == null ? Tuple.of(stream.url, "audio") : normalized;
+    }
+
+    public String kuGouPlaybackFailureHint() {
+        KuGouMusicApi.PlaybackFailure failure = kuGouPlaybackFailure;
+        return (failure == null ? KuGouMusicApi.PlaybackFailure.UNAVAILABLE : failure).hint();
+    }
+
+    public static List<Tuple<String, String>> kuGouBackupUrls(Tuple<String, String> playUrl) {
+        return playUrl instanceof KuGouPlayUrl kuGou ? kuGou.backups : List.of();
+    }
+
+    /** 备份跟随本次解析结果，不放入曲目、房间协议或持久化缓存。 */
+    private static final class KuGouPlayUrl extends Tuple<String, String> {
+        private final KuGouQuality quality;
+        private final List<Tuple<String, String>> backups;
+
+        private KuGouPlayUrl(KuGouMusicApi.Stream stream) {
+            super(stream.url, kuGouPlayUrl(stream).getB());
+            quality = stream.quality;
+            backups = stream.backups.stream().map(Music::kuGouPlayUrl).toList();
+        }
     }
 
     /** 先按配置档位试一次，再试一条已知可播放的标准 内置音源层流。 */
