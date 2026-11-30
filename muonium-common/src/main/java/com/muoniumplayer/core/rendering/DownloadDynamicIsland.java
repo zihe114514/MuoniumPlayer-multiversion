@@ -553,17 +553,25 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
     }
 
-    /** 播放器屏幕不显示常驻岛，只为通知、下载、退场尾帧与混音内容打开顶层通道。 */
+    /** 播放器占据屏幕时不为全局岛开启顶层通道；摘屏后仍可接回交接尾帧。 */
     public static boolean needsScreenOverlay() {
+        return needsScreenOverlay(IslandVisibilityGate.capture());
+    }
+
+    static boolean needsScreenOverlay(IslandVisibilityGate.Scene scene) {
         advanceQueuedNotice(System.currentTimeMillis());
-        if (playerSurfaceTransition) {
+        if (playerSurfaceTransition || !allowLiveSurface(scene)) {
             pauseNoticeClock();
             INSTANCE.completionVisibleClock.pause();
-            return needsTrackNoticeOverlay();
+            return false;
         }
         return INSTANCE.visibility > .001f || playerAbsorbImpact || isDownloadActive()
                 || noticeType != IslandNoticeType.NONE || AutomixTransitionAnimation.islandFrame() != null
                 || needsTrackNoticeOverlay();
+    }
+
+    private static boolean allowLiveSurface(IslandVisibilityGate.Scene scene) {
+        return !scene.playerUiOpen && IslandVisibilityGate.allowSurface(scene);
     }
 
     /** 紧凑岛屿的基础颜色，在 t=0 时被播放器形变使用。 */
@@ -574,13 +582,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         suppressPlayerEntryAnimation = true;
     }
 
-    /**
-     * 播放器展开动画结束：恢复全局岛渲染，让播放器界面里的即时通知继续可见。
-     *
-     * <p>常驻状态仍由 {@link IslandVisibilityGate#allowAmbient} 在播放器界面隐藏；这里只解除
-     * 展开形变对所有内容的拦截，并清掉展开前遗留的常驻可见状态，避免展开结束时先闪一下旧
-     * 常驻岛再收起。</p>
-     */
+    /** 播放器展开结束后清理形变状态；全局岛仍须等玩家离开播放器界面才可绘制。 */
     public static void finishPlayerSurfaceTransition() {
         if (!playerSurfaceTransition) return;
         playerSurfaceTransition = false;
@@ -1797,10 +1799,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             sourceNoticePersistent=noticePersistent; sourceNoticeQueueMode=noticeUsesQueueInterval;
         }
 
-        // 场合门控：游戏外（主菜单/未进世界）与玩家列表打开时整块不画；播放器界面里只放通知，
-        // 常驻状态栏让位。判定见 IslandVisibilityGate。
+        // 合成回调可能晚于调度，也可能由独立混音圆环开启；实际绘制时仍使用相同场合门禁。
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
-        if (!IslandVisibilityGate.allowSurface(scene)) {
+        if (!allowLiveSurface(scene)) {
             // 直接把动画状态归零而不是原地冻结：下次允许显示时照常播一次入场，
             // 不会从上次被打断的半展开姿态突然跳出来。
             visibility = 0f;

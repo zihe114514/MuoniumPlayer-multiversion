@@ -88,6 +88,19 @@ class IslandNoticeQueueTest {
     }
 
     @Test
+    void openPlayerRejectsTheIslandPassEvenForAnActiveErrorNotice() throws Exception {
+        publish("PLAYBACK_ERROR", "waiting-for-hud");
+        visible(200L);
+        long elapsed = clock().elapsed();
+
+        assertFalse(DownloadDynamicIsland.needsScreenOverlay(new IslandVisibilityGate.Scene(true, false, true)));
+        assertEquals("waiting-for-hud", get("noticeTitle"));
+        assertEquals(elapsed, clock().elapsed());
+        assertEquals(-1L, clockField("lastPresented"));
+        assertTrue(DownloadDynamicIsland.needsScreenOverlay(new IslandVisibilityGate.Scene(true, false, false)));
+    }
+
+    @Test
     void highPriorityEventsNeverCoalesceAndPeersRemainFifo() throws Exception {
         publish("REFRESH_SUCCESS", "ordinary");
         publish("PLAYBACK_ERROR", "error-1");

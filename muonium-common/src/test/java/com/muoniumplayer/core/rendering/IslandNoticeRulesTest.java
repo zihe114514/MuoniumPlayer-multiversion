@@ -139,4 +139,16 @@ class IslandNoticeRulesTest {
         assertTrue(renderer.contains("inferenceSuccessBubble, transcodeSuccessBubble, scene.playerUiOpen);"),
                 "成功气泡的门禁必须读 scene.playerUiOpen，否则播放器打开时气泡会压住主界面");
     }
+
+    @Test
+    void liveDrawRechecksTheOverlayGateBeforeSelectingAnyContent() throws Exception {
+        var source = com.muoniumplayer.testsupport.ProjectPaths.sharedJava().resolve(
+                "com/muoniumplayer/core/rendering/DownloadDynamicIsland.java");
+        String renderer = java.nio.file.Files.readString(source);
+        int liveDraw = renderer.indexOf("private void renderInternal()");
+        int gate = renderer.indexOf("if (!allowLiveSurface(scene))", liveDraw);
+        int chooseContent = renderer.indexOf("boolean activeNotice =", liveDraw);
+        assertTrue(liveDraw >= 0 && gate > liveDraw && chooseContent > gate,
+                "实际绘制必须重新检查场合，不能依赖合成前的调度判定");
+    }
 }
