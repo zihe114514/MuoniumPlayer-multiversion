@@ -35,6 +35,34 @@ class SkijaTrailWiringStaticTest {
     }
 
     @Test
+    void immediatePortsNeverFlushAnUnallocatedCanvasTexture() throws Exception {
+        for (String port : PORTS.subList(0, 4)) {
+            String host = source(port, "compat/mc/WorldBillboard.java");
+            int start = host.indexOf("private boolean drawTrailCanvas(int[] px,");
+            int end = host.indexOf("int argb =", start);
+            assertTrue(start >= 0 && end > start, port);
+            assertTrue(host.substring(start, end).contains("if (rl != null && pendingEffectRl == rl)"),
+                    port + ": an empty slot and empty pending batch are not a matching texture");
+        }
+    }
+
+    @Test
+    void fullSonnetHasADedicatedGpuSlotAndCompositeOnAllPorts() throws Exception {
+        for (String port : PORTS) {
+            String host = source(port, "compat/mc/WorldBillboard.java");
+            int draw = host.indexOf("private boolean drawTrailCanvas(int[] px,");
+            int end = host.indexOf("return true;", host.indexOf("sonnetCanvasType(rl)", draw));
+            assertTrue(draw > 0 && end > draw, port);
+            String canvas = host.substring(draw, end);
+            assertTrue(host.contains("public boolean supportsSonnetCanvas()"), port);
+            assertTrue(host.contains("public boolean drawSonnetCanvas("), port);
+            assertTrue(canvas.contains("SONNET_SLOT") && canvas.contains("renderSonnet(picture"), port);
+            assertTrue(canvas.contains("sonnetCanvasType(rl)"), port);
+            assertTrue(canvas.contains("(!sonnet && trailCanvasError)"), port);
+        }
+    }
+
+    @Test
     void capablePortsKeepTheSameQuadPathAndRasterFallbackWhileLegacyMipStaysIntact() throws Exception {
         for (String port : PORTS) {
             String host = source(port, "compat/mc/WorldBillboard.java");

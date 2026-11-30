@@ -2,6 +2,8 @@ package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.core.utils.logging.LogManager;
+import com.muoniumplayer.core.utils.logging.Logger;
 
 import java.util.List;
 
@@ -166,6 +168,16 @@ public final class WorldLyricsRenderer {
             return false;
         }
 
+        default boolean supportsSonnetCanvas() {
+            return false;
+        }
+
+        /** Synchronously consumes the full Sonnet scene; the host owns the destination texture. */
+        default boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
+                                         float x, float y, float width, float height, float alpha) {
+            return false;
+        }
+
         /** Picture is consumed synchronously; the caller closes it after this method returns. */
         default boolean drawGpuTrailCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                            float planeX, float planeY, float planeW, float planeH,
@@ -238,40 +250,50 @@ public final class WorldLyricsRenderer {
 
     }
 
-    /** 连续绘制失败熔断阈值：超过即整体停用（与 Bridge 的 broken 同一口径）。 */
+    /** 连续绘制失败熔断阈值；只锁定当前共享渲染样式，不触碰宿主的独立锁。 */
     private static final int MAX_CONSECUTIVE_FAILURES = 60;
     private static int consecutiveFailures;
+    private static int lastStyle = -1;
+    private static boolean sonnetCanvasFailed;
+    private static final Logger LOGGER = LogManager.getLogger("MuoniumPlayer/WorldLyrics");
 
     /**
-     * 每帧入口。异常整体吞掉并熔断：
-     * 持续失败（连续 {@value #MAX_CONSECUTIVE_FAILURES} 帧）时置停用旗标并停止
-     * 打日志 —— 以前只 println 不熔断，渲染线程每帧刷一条还永远不桥接
-     * Bridge 的 broken 熔断。
+     * 每帧入口。连续 {@value #MAX_CONSECUTIVE_FAILURES} 帧失败时暂停当前样式，
+     * 切换样式或重新开启世界歌词后可重试。
      */
-    public static void render(WorldLyricsState state, WorldLyricsState.CameraView camera,
+    public static boolean render(WorldLyricsState state, WorldLyricsState.CameraView camera,
                               WorldLyricsSettings settings, Host host, long nowNanos) {
+        int style = (settings.styleModern ? 16 : 0) | (settings.sonnet ? 8 : 0)
+                | (settings.huiguang ? 4 : 0) | (settings.cadenza ? 2 : 0) | (settings.wordPop ? 1 : 0);
+        if (style != lastStyle) {
+            lastStyle = style;
+            clearBrokenLatch();
+        }
         // 帧边界：重置字形图集的帧内烘焙预算。图集自己认不出帧（曾在内部拿
         // nanoTime 当帧标记，条件恒真、预算从未生效），这里每帧一次是唯一可靠
         // 的重置点 —— 见 LyricGlyphAtlas.beginFrame。
-        LyricGlyphAtlas.beginFrame();
         try {
+            if (broken) return false;
+            LyricGlyphAtlas.beginFrame();
             renderGuarded(state, camera, settings, host, nowNanos);
             consecutiveFailures = 0;
+            return true;
         } catch (Throwable t) {
             if (consecutiveFailures == 0) {
-                System.out.println("[MuoniumPlayer/WorldLyrics] 渲染失败，本帧跳过: " + t);
+                LOGGER.warn("3D 歌词渲染失败，本帧跳过", t);
             }
             consecutiveFailures++;
             if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
                 System.out.println("[MuoniumPlayer/WorldLyrics] 连续 " + consecutiveFailures
-                        + " 帧渲染失败，整体停用（重启游戏恢复）");
+                        + " 帧渲染失败，当前样式已停用（切换样式或重新开启 3D 歌词可重试）");
                 consecutiveFailures = 0;
                 broken = true;
             }
+            return false;
         }
     }
 
-    /** 渲染层整体停用旗标（Bridge 一并在入口短路）。 */
+    /** 共享编排器的停用旗标，不影响 Bridge 是否继续接收帧。 */
     private static volatile boolean broken;
 
     /**
@@ -282,10 +304,12 @@ public final class WorldLyricsRenderer {
     public static void clearBrokenLatch() {
         broken = false;
         consecutiveFailures = 0;
+        sonnetCanvasFailed = false;
     }
 
     /** Render-thread teardown before Skija shutdown, on world exit, or when lyrics are disabled. */
     public static void releaseResources() {
+        clearBrokenLatch();
         SonnetCanvasRenderer.release();
     }
 
@@ -300,7 +324,6 @@ public final class WorldLyricsRenderer {
             SonnetCanvasRenderer.release();
             return;
         }
-        if (!settings.sonnet || !settings.styleModern) SonnetCanvasRenderer.release();
         // 一次取整份快照：分开调 getSnapshot()/positionMsNow() 可能跨切歌边界，
         // 「上一首的 playing」配上「下一首的 position」会把换行判定搅乱。
         com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot snap =
@@ -316,13 +339,11 @@ public final class WorldLyricsRenderer {
                 snap.playing, snap.positionMs);
         // Sonnet owns a multi-line scene, including guides BEFORE its first lyric and cleanup AFTER
         // the last line. The legacy active/fading-row gate must never truncate that scene timeline.
-        if (settings.sonnet && settings.styleModern
-                && SonnetCanvasRenderer.render(frame, camera, settings, host, snap, nowNanos)) {
+        if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
             HuiguangTrailCanvas.close();
             return;
         }
         if (frame == null || frame.rows.isEmpty()) {
-            SonnetCanvasRenderer.release();
             if (TRACE && !traceThrottled()) {
                 System.out.println("[WorldLyrics/trace] hasLyrics=true 但本帧无行可画"
                         + "（playing=" + snap.playing + " posMs=" + snap.positionMs + "）");
@@ -348,6 +369,30 @@ public final class WorldLyricsRenderer {
             // 拖尾画布生命周期回收：本帧无行可画或绘光已关，Skija 位图
             // 不再留着常驻（64KB~几百 KB），下一帧需要时 begin 会重建
             HuiguangTrailCanvas.close();
+        }
+    }
+
+    private static boolean renderSonnetCanvas(WorldLyricsState.Frame frame, WorldLyricsState.CameraView camera,
+                                              WorldLyricsSettings settings, Host host,
+                                              com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot snap,
+                                              long nowNanos) {
+        if (!settings.sonnet || !settings.styleModern) {
+            sonnetCanvasFailed = false;
+            SonnetCanvasRenderer.release();
+            return false;
+        }
+        if (sonnetCanvasFailed) return false;
+        try {
+            return SonnetCanvasRenderer.render(frame, camera, settings, host, snap, nowNanos);
+        } catch (RuntimeException | LinkageError failure) {
+            sonnetCanvasFailed = true;
+            try {
+                SonnetCanvasRenderer.release();
+            } catch (RuntimeException | LinkageError cleanup) {
+                if (cleanup != failure) failure.addSuppressed(cleanup);
+            }
+            LOGGER.warn("商籁 GPU 画布失败，改用逐字商籁（切换样式后可重试）", failure);
+            return false;
         }
     }
 

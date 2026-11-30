@@ -145,17 +145,19 @@ public final class WorldLyricsBridge {
                 hudCameraValid = hudProjectionValid;
                 // 连续多帧 HUD 直画都没完成（异常/回调缺失）→ 世界阶段兜底重画：
                 // 光影加工总比整句消失强。hudDrawMisses 在 hudPhaseDraw 成功画完时清零。
-                if (hudDrawMisses < 12) {
+                if (hudCameraValid && hudDrawMisses < 12) {
                     hudDrawMisses++;
                     return;
                 }
                 if (hudDrawMisses == 12) {
+                    hudDrawMisses++;
+                    WorldLyricsRenderer.clearBrokenLatch();
                     // 首次兜底无条件打印（用户侧排障不依赖 -D 开关）
                     System.out.println("[MuoniumPlayer/WorldLyrics] HUD 直画连续 12 帧未完成，"
                             + "已回退到世界阶段绘制（光影会加工歌词；开着更激进的适配却没生效"
                             + "多半是 HUD 阶段绘制在此环境不可用）");
                 }
-            }
+            } else hudDrawMisses = 0;
             hudCameraValid = false;
 
             // 诊断（手机取证用）：hudDraw 开着时每秒一行世界路线的相机/投影/锚点，
@@ -239,10 +241,6 @@ public final class WorldLyricsBridge {
             hudDrawMisses = 0;
             return;
         }
-        if (TRACE && hudDrawMisses > 0) {
-            System.out.println("[WorldLyrics/trace] HUD 直画恢复（此前缺席 " + hudDrawMisses + " 帧）");
-        }
-        hudDrawMisses = 0;
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
@@ -272,6 +270,7 @@ public final class WorldLyricsBridge {
             GlCompat.cull(false);
             GlCompat.activeTexture(GL13.GL_TEXTURE0);
 
+            boolean rendered;
             try {
                 WorldBillboard.forceVanillaType = true;
                 // HUD 直画持有自己的立即提交缓冲，不能继承宿主文字的挂起批次。
@@ -280,7 +279,7 @@ public final class WorldLyricsBridge {
                 try (ByteBufferBuilder storage = new ByteBufferBuilder(1536)) {
                     MultiBufferSource.BufferSource lyricBuffers = MultiBufferSource.immediate(storage);
                     try {
-                        renderInner(hudBasePose, mc, mc.gameRenderer.getMainCamera(), lyricBuffers);
+                        rendered = renderInner(hudBasePose, mc, mc.gameRenderer.getMainCamera(), lyricBuffers);
                     } finally {
                         lyricBuffers.endBatch();
                     }
@@ -302,6 +301,7 @@ public final class WorldLyricsBridge {
                 RenderSystem.applyModelViewMatrix();
                 RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.ORTHOGRAPHIC_Z);
             }
+            if (rendered) hudDrawMisses = 0;
         } catch (Throwable t) {
             // 刻意不置 broken：HUD 直画失败只损失本帧，下一帧世界阶段照常兜底 ——
             // 若这里也锁死整个 3D 歌词，用户连关掉开关都救不回来。
@@ -447,17 +447,16 @@ public final class WorldLyricsBridge {
                 .rotateY((float) Math.toRadians(yawDeg + 180.0));
     }
 
-    private static void renderInner(Matrix4f basePose, Minecraft mc, Camera camera,
+    private static boolean renderInner(Matrix4f basePose, Minecraft mc, Camera camera,
                                     MultiBufferSource.BufferSource lyricBuffers) {
         CameraAccess cameraAccess = CameraAccess.capture(0f);
-        if (cameraAccess == null) return;
+        if (cameraAccess == null) return false;
 
         WorldLyricsSettings settings = WorldLyricsSettings.snapshot();
-        if (!settings.enabled) return;
+        if (!settings.enabled) return true;
         // 画质档同步（幂等）：自动档按当前帧缓冲高度解析——用户改窗口大小后
         // 下一次渲染自然跟上；手动档 setBakeScale 同值直接短路，零成本
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
-        WorldLyricsBridge.currentSettings = settings;
         // 绘光贴图预热（幂等）：惰性生成的首帧成本移出歌内
         if (settings.huiguang) {
             WorldBillboard.INSTANCE.prewarmTextures();
@@ -471,7 +470,7 @@ public final class WorldLyricsBridge {
                         + "（trackKey=" + com.muoniumplayer.core.ncm.music.CloudMusic.lyricsTrackKey
                         + "，行数=" + com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.size() + "）");
             }
-            return;
+            return true;
         }
         if (TRACE && !tracedReady) {
             tracedReady = true;
@@ -491,13 +490,15 @@ public final class WorldLyricsBridge {
         WorldBillboard.INSTANCE.begin(poseStack,
                 lyricBuffers,
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
+        WorldLyricsBridge.currentSettings = settings;
         try {
-            WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
+            boolean rendered = WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
                     WorldBillboard.INSTANCE, System.nanoTime());
-            if (TRACE && !tracedRendered) {
+            if (rendered && TRACE && !tracedRendered) {
                 tracedRendered = true;
                 System.out.println("[WorldLyrics/trace] 首次 update+render 编排完成（active/fading 组帧）");
             }
+            return rendered;
         } finally {
             WorldLyricsBridge.currentSettings = null;
             WorldBillboard.INSTANCE.end();

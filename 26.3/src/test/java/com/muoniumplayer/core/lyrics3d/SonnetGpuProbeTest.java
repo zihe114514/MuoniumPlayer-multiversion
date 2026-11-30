@@ -236,8 +236,6 @@ class SonnetGpuProbeTest {
     void actualWorldCanvasShadersPreserveFaintParticleAlphaOverBrightAndDarkScenes() throws Exception {
         Class<?> fixture = Class.forName("com.muoniumplayer.render.skija.SkijaTrailGpuTest$Gpu");
         java.lang.reflect.Constructor<?> ctor = fixture.getDeclaredConstructor(); ctor.setAccessible(true);
-        java.lang.reflect.Method render = fixture.getDeclaredMethod("render", Picture.class, int.class, int.class, int.class);
-        render.setAccessible(true);
         java.lang.reflect.Field texture = fixture.getDeclaredField("texture"); texture.setAccessible(true);
         try (AutoCloseable gpu = (AutoCloseable) ctor.newInstance();
              SonnetFrameSurface plane = new SonnetFrameSurface();
@@ -248,54 +246,75 @@ class SonnetGpuProbeTest {
                 canvas.drawRect(io.github.humbleui.types.Rect.makeXYWH(strip * 32, 0, 32, 64),
                         paint.setColor(alpha << 24 | 0xFF0000));
             }
-            try (Picture picture = plane.finish()) { render.invoke(gpu, picture, 128, 64, 0); }
+            int sourceTexture = (int) texture.get(gpu);
+            try (Picture picture = plane.finish()) {
+                assertTrue(com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(
+                        picture, 128, 64, gpu, sourceTexture, 2048, 1024));
+            }
             // This is the final world quad shader as shipped in this lane, not the Skija intermediate.
-            try (WorldComposite composite = new WorldComposite((int) texture.get(gpu), 128f / 2048, 64f / 1024)) {
-                for (int background : new int[]{0xEEF6FC, 0x070C16, 0x34592C}) {
-                    int[] result = composite.draw(background);
-                    for (int strip = 0; strip < 4; strip++) {
-                        double alpha = new int[]{8, 20, 64, 255}[strip] / 255.0;
-                        int pixel = result[32 * 128 + strip * 32 + 16];
-                        for (int channel = 0; channel < 3; channel++) {
-                            int shift = channel * 8;
-                            int bg = background >> shift & 255;
-                            int fg = channel == 2 ? 255 : 0;
-                            int expected = (int) Math.round(fg * alpha + bg * (1 - alpha));
-                            assertEquals(expected, pixel >> shift & 255, 2,
-                                    "World shader clipped alpha=" + alpha + " over " + Integer.toHexString(background));
-                        }
-                    }
+            try (WorldComposite composite = new WorldComposite(sourceTexture, referenceShaders(), true)) {
+                verifyFaintAlpha(composite);
+            }
+            String legacyVertex = WorldComposite.shader("/assets/muonium/shaders/core/sonnet_canvas.vsh");
+            String legacyFragment = WorldComposite.shader("/assets/muonium/shaders/core/sonnet_canvas.fsh");
+            try (WorldComposite composite = new WorldComposite(sourceTexture,
+                    new String[]{legacyVertex, legacyFragment}, false)) {
+                verifyFaintAlpha(composite);
+            }
+        }
+    }
+
+    private static void verifyFaintAlpha(WorldComposite composite) {
+        for (int background : new int[]{0xEEF6FC, 0x070C16, 0x34592C}) {
+            int[] result = composite.draw(background);
+            for (int strip = 0; strip < 4; strip++) {
+                double alpha = new int[]{8, 20, 64, 255}[strip] / 255.0;
+                int pixel = result[32 * 128 + strip * 32 + 16];
+                for (int channel = 0; channel < 3; channel++) {
+                    int shift = channel * 8;
+                    int bg = background >> shift & 255;
+                    int fg = channel == 2 ? 255 : 0;
+                    int expected = (int) Math.round(fg * alpha + bg * (1 - alpha));
+                    assertEquals(expected, pixel >> shift & 255, 2,
+                            "World shader clipped alpha=" + alpha + " over " + Integer.toHexString(background));
                 }
             }
         }
     }
 
-    /** Small raw-GL conformance harness for the actual Minecraft resource shader and alpha blend. */
+    private static String[] referenceShaders() throws Exception {
+        java.lang.reflect.Field selected = Class.forName("com.muoniumplayer.compat.mc.WorldBillboard")
+                .getDeclaredField("SONNET_CANVAS_PIPELINE");
+        selected.setAccessible(true);
+        com.mojang.renderpearl.api.pipeline.RenderPipeline pipeline =
+                (com.mojang.renderpearl.api.pipeline.RenderPipeline) selected.get(null);
+        assertEquals(net.minecraft.client.renderer.RenderPipelines.TEXT_SEE_THROUGH.getDepthStencilState(),
+                pipeline.getDepthStencilState(), "The whole plane must stay visible through world geometry");
+        assertSame(com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP, pipeline.getVertexFormatBinding(0));
+        assertEquals(java.util.Optional.of(com.mojang.renderpearl.api.pipeline.BlendFunction.TRANSLUCENT),
+                pipeline.getColorTargetStates().get(0).blendFunction());
+        assertTrue(pipeline.getBindGroupLayouts().contains(net.minecraft.client.renderer.BindGroupLayouts.DYNAMIC_TRANSFORMS));
+        assertTrue(pipeline.getBindGroupLayouts().contains(net.minecraft.client.renderer.BindGroupLayouts.PROJECTION));
+        assertTrue(pipeline.getBindGroupLayouts().contains(net.minecraft.client.renderer.BindGroupLayouts.SAMPLER0));
+        String[] vertex = pipeline.getShaders().get(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX).toString().split(":", 2);
+        String[] fragment = pipeline.getShaders().get(com.mojang.renderpearl.api.pipeline.ShaderType.FRAGMENT).toString().split(":", 2);
+        return new String[]{WorldComposite.shader("/assets/" + vertex[0] + "/shaders/" + vertex[1] + ".vsh"),
+                WorldComposite.shader("/assets/" + fragment[0] + "/shaders/" + fragment[1] + ".fsh")};
+    }
+
+    /** Small raw-GL conformance harness for the actual resource shaders and alpha blend. */
     private static final class WorldComposite implements AutoCloseable {
         final int program, vertexShader, fragmentShader, vao, vertices, dynamic, projection, target, fbo, source;
-        WorldComposite(int source, float uMax, float vMax) throws Exception {
+        WorldComposite(int source, String[] shaders, boolean uniformBlocks) {
             this.source = source;
-            java.lang.reflect.Field selected = Class.forName("com.muoniumplayer.compat.mc.WorldBillboard")
-                    .getDeclaredField("SONNET_CANVAS_PIPELINE");
-            selected.setAccessible(true);
-            com.mojang.renderpearl.api.pipeline.RenderPipeline pipeline =
-                    (com.mojang.renderpearl.api.pipeline.RenderPipeline) selected.get(null);
-            assertEquals(net.minecraft.client.renderer.RenderPipelines.TEXT_SEE_THROUGH.getDepthStencilState(),
-                    pipeline.getDepthStencilState(), "The whole plane must stay visible through world geometry");
-            assertSame(com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP, pipeline.getVertexFormatBinding(0));
-            assertEquals(java.util.Optional.of(com.mojang.renderpearl.api.pipeline.BlendFunction.TRANSLUCENT),
-                    pipeline.getColorTargetStates().get(0).blendFunction());
-            assertTrue(pipeline.getBindGroupLayouts().contains(net.minecraft.client.renderer.BindGroupLayouts.DYNAMIC_TRANSFORMS));
-            assertTrue(pipeline.getBindGroupLayouts().contains(net.minecraft.client.renderer.BindGroupLayouts.PROJECTION));
-            assertTrue(pipeline.getBindGroupLayouts().contains(net.minecraft.client.renderer.BindGroupLayouts.SAMPLER0));
-            String[] vertex = pipeline.getShaders().get(com.mojang.renderpearl.api.pipeline.ShaderType.VERTEX).toString().split(":", 2);
-            String[] fragment = pipeline.getShaders().get(com.mojang.renderpearl.api.pipeline.ShaderType.FRAGMENT).toString().split(":", 2);
-            vertexShader = compile(org.lwjgl.opengl.GL20.GL_VERTEX_SHADER,
-                    shader("/assets/" + vertex[0] + "/shaders/" + vertex[1] + ".vsh"));
-            fragmentShader = compile(org.lwjgl.opengl.GL20.GL_FRAGMENT_SHADER,
-                    shader("/assets/" + fragment[0] + "/shaders/" + fragment[1] + ".fsh"));
+            float uMax = 128f / 2048, vMax = 64f / 1024;
+            vertexShader = compile(org.lwjgl.opengl.GL20.GL_VERTEX_SHADER, shaders[0]);
+            fragmentShader = compile(org.lwjgl.opengl.GL20.GL_FRAGMENT_SHADER, shaders[1]);
             program = org.lwjgl.opengl.GL20.glCreateProgram();
             org.lwjgl.opengl.GL20.glAttachShader(program, vertexShader); org.lwjgl.opengl.GL20.glAttachShader(program, fragmentShader);
+            org.lwjgl.opengl.GL20.glBindAttribLocation(program, 0, "Position");
+            org.lwjgl.opengl.GL20.glBindAttribLocation(program, 1, "Color");
+            org.lwjgl.opengl.GL20.glBindAttribLocation(program, 2, "UV0");
             org.lwjgl.opengl.GL20.glLinkProgram(program);
             assertEquals(org.lwjgl.opengl.GL11.GL_TRUE, org.lwjgl.opengl.GL20.glGetProgrami(program, org.lwjgl.opengl.GL20.GL_LINK_STATUS),
                     org.lwjgl.opengl.GL20.glGetProgramInfoLog(program));
@@ -308,12 +327,20 @@ class SonnetGpuProbeTest {
             org.lwjgl.opengl.GL20.glVertexAttribPointer(1, 4, org.lwjgl.opengl.GL11.GL_FLOAT, false, 36, 12);
             org.lwjgl.opengl.GL20.glVertexAttribPointer(2, 2, org.lwjgl.opengl.GL11.GL_FLOAT, false, 36, 28);
             for (int attr = 0; attr < 3; attr++) org.lwjgl.opengl.GL20.glEnableVertexAttribArray(attr);
-            float[] transforms = new float[40];
-            for (int offset : new int[]{0, 16}) for (int axis = 0; axis < 4; axis++) transforms[offset + axis * 5] = 1;
-            java.util.Arrays.fill(transforms, 32, 36, 1);
-            dynamic = uniform("DynamicTransforms", 0, transforms);
             float[] identity = new float[16]; for (int axis = 0; axis < 4; axis++) identity[axis * 5] = 1;
-            projection = uniform("Projection", 1, identity);
+            if (uniformBlocks) {
+                float[] transforms = new float[40];
+                for (int offset : new int[]{0, 16}) System.arraycopy(identity, 0, transforms, offset, identity.length);
+                java.util.Arrays.fill(transforms, 32, 36, 1);
+                dynamic = uniform("DynamicTransforms", 0, transforms);
+                projection = uniform("Projection", 1, identity);
+            } else {
+                dynamic = projection = 0;
+                org.lwjgl.opengl.GL20.glUseProgram(program);
+                org.lwjgl.opengl.GL20.glUniformMatrix4fv(org.lwjgl.opengl.GL20.glGetUniformLocation(program, "ModelViewMat"), false, identity);
+                org.lwjgl.opengl.GL20.glUniformMatrix4fv(org.lwjgl.opengl.GL20.glGetUniformLocation(program, "ProjMat"), false, identity);
+                org.lwjgl.opengl.GL20.glUniform4f(org.lwjgl.opengl.GL20.glGetUniformLocation(program, "ColorModulator"), 1, 1, 1, 1);
+            }
             target = org.lwjgl.opengl.GL11.glGenTextures(); org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, target);
             org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_RGBA8, 128, 64, 0,
                     org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);

@@ -49,6 +49,7 @@ public final class MuoniumPlayerForge {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeyMappings);
+        modBus.addListener(this::onRegisterShaders);
 
         // ---- 游戏总线（每帧 / 每 tick）----
         IEventBus gameBus = MinecraftForge.EVENT_BUS;
@@ -82,6 +83,18 @@ public final class MuoniumPlayerForge {
             MuoniumPlayerClient.setLoaderId("forge");
             MuoniumPlayerClient.getInstance().init();
         });
+    }
+
+    private void onRegisterShaders(net.minecraftforge.client.event.RegisterShadersEvent event) {
+        try {
+            event.registerShader(new net.minecraft.client.renderer.ShaderInstance(event.getResourceProvider(),
+                            com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,
+                            com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP),
+                    com.muoniumplayer.compat.mc.WorldBillboard::setSonnetShader);
+        } catch (java.io.IOException failure) {
+            com.muoniumplayer.compat.mc.WorldBillboard.setSonnetShader(null);
+            System.err.println("[MuoniumPlayer/Sonnet] Cannot load canvas shader: " + failure);
+        }
     }
 
     private void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {

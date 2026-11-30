@@ -28,6 +28,40 @@ import static org.junit.jupiter.api.Assertions.*;
 class SonnetLivePipelineTest {
     static final WorldLyricsState.CameraView CAMERA = camera(1920, 1080, 70);
 
+    @Test void unavailableRejectedAndThrowingCanvasKeepTheGlyphRouteUsable() throws Exception {
+        try (Harness run = new Harness("[00:01.000]微光穿过夜色\n[00:05.000]再次出现")) {
+            run.gpuAvailable = false;
+            run.frame(2200, true);
+            assertEquals(0, run.gpuAttempts);
+            assertTrue(run.glyphs > 0);
+
+            run.gpuAvailable = true;
+            run.rejectGpu = true;
+            run.frame(2300, true);
+            assertEquals(1, run.gpuAttempts);
+            assertTrue(run.glyphs > 0);
+            run.frame(2400, true);
+            assertEquals(1, run.gpuAttempts, "Temporarily rejected canvas must not be retried every frame");
+
+            run.rejectGpu = false;
+            run.throwGpu = true;
+            run.frame(2500, true);
+            assertEquals(2, run.gpuAttempts);
+            assertTrue(run.glyphs > 0);
+            for (int i = 0; i < 65; i++) run.frame(2500, false);
+            assertEquals(2, run.gpuAttempts, "A throwing canvas is isolated until a style change");
+
+            run.settings.sonnet = false;
+            run.frame(2700, true);
+            assertTrue(run.glyphs > 0, "A canvas exception must not disable ordinary lyrics");
+            run.settings.sonnet = true;
+            run.throwGpu = false;
+            run.frame(2800, true);
+            assertEquals(1, run.submissions, "Returning to Sonnet may retry the full canvas");
+            assertEquals(run.pushes, run.pops);
+        }
+    }
+
     @Test void firstGuidesAndSongEndingReachTheHostEvenWhenTheLegacyFrameHasNoRows() throws Exception {
         try (Harness run = new Harness("[00:01.000]g d light\n[00:03.500]穿过夜色\n[00:06.000]最后一行")) {
             run.frame(800, true);
@@ -246,7 +280,8 @@ class SonnetLivePipelineTest {
         double relX, relY, relZ;
         float billboardScale;
         int[] pixels;
-        int submissions, pushes, pops, width, height;
+        int submissions, pushes, pops, width, height, gpuAttempts, glyphs;
+        boolean gpuAvailable = true, rejectGpu, throwGpu;
         long wallNanos = 10_000_000_000L;
         Harness(String text) throws Exception {
             SonnetCanvasRenderer.release();
@@ -262,8 +297,11 @@ class SonnetLivePipelineTest {
             host = (WorldLyricsRenderer.Host) Proxy.newProxyInstance(WorldLyricsRenderer.Host.class.getClassLoader(),
                     new Class<?>[]{WorldLyricsRenderer.Host.class}, (proxy, method, args) -> {
                 switch (method.getName()) {
-                    case "supportsGpuTrailCanvas": return true;
-                    case "drawGpuTrailCanvas":
+                    case "supportsSonnetCanvas": return gpuAvailable;
+                    case "drawSonnetCanvas":
+                        gpuAttempts++;
+                        if (rejectGpu) return false;
+                        if (throwGpu) throw new IllegalStateException("Simulated GPU submission failure");
                         width = (int) args[1]; height = (int) args[2]; submissions++;
                         pixels = nativePresenter == null ? raster.rasterize((Picture) args[0], width, height).clone()
                                 : nativePresenter.render((Picture) args[0], width, height); return true;
@@ -271,6 +309,9 @@ class SonnetLivePipelineTest {
                         pushes++; relX = (double) args[0]; relY = (double) args[1]; relZ = (double) args[2];
                         billboardScale = (float) args[5]; return null;
                     case "popBillboard": pops++; return null;
+                    case "drawSmoothGlyph": case "drawPixelText": glyphs++; return null;
+                    case "drawGpuTrailCanvas": case "drawTrailCanvas":
+                        throw new AssertionError("Sonnet must not use a Huiguang canvas slot");
                     default:
                         if (method.getReturnType() == float.class) return 9f;
                         if (method.getReturnType() == int.class) return 9;
@@ -281,6 +322,7 @@ class SonnetLivePipelineTest {
         }
         void frame(long positionMs, boolean playing) {
             submissions = 0;
+            glyphs = 0;
             wallNanos += 500_000_000L;
             WorldLyricsRenderer.renderSnapshot(WorldLyricsState.get(), camera, settings, host, wallNanos,
                     new CloudMusic.PlaybackSnapshot(1, 1, positionMs, 20000, playing, null, null));
@@ -319,6 +361,7 @@ class SonnetLivePipelineTest {
             ImageIO.write(contact, "png", Path.of(destination).resolve("live-background-readability.png").toFile());
         }
         @Override public void close() {
+            WorldLyricsRenderer.clearBrokenLatch();
             SonnetCanvasRenderer.release(); raster.close();
             FontManager.pf25bold = previousBold; FontManager.pf25 = previousRegular;
             bold.close(); regular.close();

@@ -25,6 +25,27 @@ class WorldLyricsStaticTest {
     }
 
     @Test
+    void legacyHudOnlyAcknowledgesACompletedDrawAndFlush() throws IOException {
+        for (String lane : java.util.List.of("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode")) {
+            Path java = ProjectPaths.repoRoot().resolve(lane).resolve("src/main/java/com/muoniumplayer");
+            String bridge = read(java.resolve("compat/mc/WorldLyricsBridge.java"));
+            int hud = bridge.indexOf("public static void hudPhaseDraw()");
+            int draw = bridge.indexOf("rendered = renderInner(hudBasePose,", hud);
+            int cleanup = bridge.indexOf("finally", draw);
+            int ack = bridge.indexOf("if (rendered) hudDrawMisses = 0;", cleanup);
+            assertTrue(hud >= 0 && draw > hud && cleanup > draw && ack > cleanup, lane);
+            assertTrue(bridge.contains("if (hudCameraValid && hudDrawMisses < 12)"), lane);
+            if (lane.equals("1.20.1 recode")) {
+                String hook = read(java.resolve("mixin/LevelRendererLateStageMixin.java"));
+                assertTrue(hook.contains("WorldLyricsBridge.worldRenderEnd();") && !hook.contains("defersToHudPhase"));
+                String atlas = read(java.resolve("compat/mc/LyricGlyphAtlasBridge.java"));
+                int upload = atlas.indexOf("upload();", atlas.indexOf("PageTexture(int width"));
+                assertTrue(upload >= 0 && atlas.indexOf("this.mipTop = setupMipChain", upload) > upload);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("3D 歌词的发光必须走 TextGlow 单一入口，不得自写模糊")
     void glowGoesThroughTextGlowOnly() throws IOException {
         String atlas = read(shared("LyricGlyphAtlas.java"));

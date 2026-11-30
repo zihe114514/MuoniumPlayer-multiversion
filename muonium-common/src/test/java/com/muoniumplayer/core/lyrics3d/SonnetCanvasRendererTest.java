@@ -102,6 +102,37 @@ class SonnetCanvasRendererTest {
         } finally { SonnetDecorations.close(); }
     }
 
+    @Test void cachedShotColorsMatchFreshPixelsAndRefreshOnSettingsChange() throws Exception {
+        Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
+        var lines = fixture();
+        String seed = seedFor(lines, SonnetTypography.Kind.TYPE_IMPACT);
+        try (CFontRenderer source = new CFontRenderer(latin, 25, cjk);
+             SonnetCanvasRenderer renderer = new SonnetCanvasRenderer(new SonnetTextFonts(source, source));
+             SonnetCanvasRenderer reference = new SonnetCanvasRenderer(new SonnetTextFonts(source, source));
+             SonnetFrameSurface raster = new SonnetFrameSurface()) {
+            // Isolate color reuse from history-dependent prewarming of native text batches.
+            renderer.stableGlyphBatching = false;
+            reference.stableGlyphBatching = false;
+            var options = settings();
+            options.glowEnabled = true;
+            options.glowStrength = 0.32f;
+            options.glowColorMode = 1;
+            options.keywordColors = "微光:#80C0FF, invalid:not-a-color";
+            renderer.updateProgram(lines, 1, seed);
+            reference.updateProgram(lines, 1, seed);
+            render(renderer, raster, 2100, options);
+            assertArrayEquals(render(reference, raster, 2350, options), render(renderer, raster, 2350, options));
+            int[] old = render(renderer, raster, 2350, options);
+            options.colorCustom = true;
+            options.colorRgb = 0xE08040;
+            options.keywordColors = "微光:#C080FF";
+            reference.updateProgram(lines, 2, seed);
+            int[] refreshed = render(renderer, raster, 2350, options);
+            assertFalse(java.util.Arrays.equals(old, refreshed));
+            assertArrayEquals(render(reference, raster, 2350, options), refreshed);
+        } finally { SonnetDecorations.close(); }
+    }
+
     @Test void prewarmedStableBlobIsPromotedWithoutRebuildingAtTheRevealBoundary() throws Exception {
         Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
         try (CFontRenderer source = new CFontRenderer(latin, 25, cjk);
@@ -236,7 +267,7 @@ class SonnetCanvasRendererTest {
         }
     }
 
-    @Test void gpuRejectionReplaysIdenticalPremultipliedCommandsWithStraightAbgrPixels() {
+    @Test void gpuRejectionDoesNotReplayARasterCanvasOnTheRenderThread() {
         try (SonnetFrameSurface surface = new SonnetFrameSurface()) {
             io.github.humbleui.skija.Canvas canvas = surface.begin(32, 32);
             try (io.github.humbleui.skija.Paint paint = new io.github.humbleui.skija.Paint().setColor(0x80FF4080)) {
@@ -244,18 +275,14 @@ class SonnetCanvasRendererTest {
             }
             try (Picture picture = surface.finish()) {
                 int[] reference = surface.rasterize(picture, 32, 32).clone();
-                final int[][] actual = new int[1][];
                 WorldLyricsRenderer.Host host = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
                         WorldLyricsRenderer.Host.class.getClassLoader(), new Class<?>[]{WorldLyricsRenderer.Host.class},
                         (proxy, method, args) -> {
-                            if (method.getName().equals("supportsGpuTrailCanvas")) return true;
-                            if (method.getName().equals("drawGpuTrailCanvas")) return false;
-                            if (method.getName().equals("drawTrailCanvas")) { actual[0] = ((int[]) args[0]).clone(); return true; }
-                            return null;
+                            if (method.getName().equals("drawSonnetCanvas")) return false;
+                            throw new AssertionError("Unexpected fallback call: " + method.getName());
                         });
-                assertTrue(surface.present(host, picture, 32, 32, 20, 20, 1, 0));
-                assertArrayEquals(reference, actual[0]);
-                assertEquals(0x808040FF, actual[0][6 * 32 + 5], "CPU presentation must use straight ABGR");
+                assertFalse(surface.present(host, picture, 32, 32, 20, 20, 1));
+                assertEquals(0x808040FF, reference[6 * 32 + 5], "Raster reference must use straight ABGR");
             }
         }
     }
@@ -275,10 +302,10 @@ class SonnetCanvasRendererTest {
                     WorldLyricsRenderer.Host.class.getClassLoader(), new Class<?>[]{WorldLyricsRenderer.Host.class},
                     (proxy, method, args) -> {
                         switch (method.getName()) {
-                            case "supportsGpuTrailCanvas": return true;
+                            case "supportsSonnetCanvas": return true;
                             case "pushBillboard": values[0] = (float) args[5]; pushes[0]++; return null;
                             case "popBillboard": pops[0]++; return null;
-                            case "drawGpuTrailCanvas": values[1] = (float) args[7]; return true;
+                            case "drawSonnetCanvas": values[1] = (float) args[7]; return true;
                             default: return null;
                         }
                     });

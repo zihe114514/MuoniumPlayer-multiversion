@@ -45,7 +45,8 @@ public final class WorldLyricsHudDraw {
 
     /** 世界采集连续缺席帧数（present 兜底触发器；present 成功画完即清零）。 */
     private static int presentMisses;
-    private static boolean fallbackLogged;
+    private static boolean awaitingPresent;
+    private static final int MAX_PRESENT_MISSES = 12;
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
     private static boolean tracedCapture;
     private static int diagFrame;
@@ -58,41 +59,31 @@ public final class WorldLyricsHudDraw {
      * 光影激活 + 开关开 = 采集模式；否则照旧 submit 进原版管线。
      */
     public static boolean captureModeThisFrame() {
-        return ShaderPackProbe.isActive() && HudConfig.worldLyricsHudDraw;
+        return ShaderPackProbe.isActive() && HudConfig.worldLyricsHudDraw
+                && !LyricPresentRenderer.VIEW.isFailed() && presentMisses < MAX_PRESENT_MISSES;
     }
 
     /**
-     * 采集帧的收尾（collectInner 完成后调）：本帧采到顶点则标记成功；
-     * 连续 120 帧（约 2~6 秒）没采到才回退世界路由。
-     *
-     * <p>为什么不能太敏感：字形图集按帧预算烘焙（每帧 4 格），换句歌词的最初几帧
-     * 新字还没烘出来、huiguang 模式下静默跳过 —— 采集天然会间歇空几帧
-     * （2026-10-28 真机日志：quads 40→0→13 交替）。12 帧就回退会把这种正常
-     * 窗口误判成通路不可用，造成「回退打印刷屏 + 世界路由双画」。</p>
-     *
-     * @param captured 本帧是否采到顶点
-     * @return true = 采集成功、本帧跳过世界 submit；false = 回退世界路由
+     * 关闭上一帧的提交窗口：有顶点但未消费才算缺席。正常空帧不算失败。
      */
-    public static boolean onCaptureEnd(boolean captured) {
-        if (captured) {
+    static void beginWorldFrame() {
+        if (!HudConfig.worldLyricsEnabled || !ShaderPackProbe.isActive() || !HudConfig.worldLyricsHudDraw) {
             presentMisses = 0;
-            if (TRACE && !tracedCapture) {
-                tracedCapture = true;
-                System.out.println("[WorldLyrics/trace] 更激进的适配（26.x）：首帧采集完成，转 present 兜底直画");
-            }
-            return true;
+        } else if (awaitingPresent && presentMisses < MAX_PRESENT_MISSES
+                && ++presentMisses == MAX_PRESENT_MISSES) {
+            logger.warn("3D 歌词连续未完成最终合成，回退世界阶段绘制");
         }
-        if (presentMisses < 120) {
-            presentMisses++;
-            return true;
+        awaitingPresent = false;
+        snapValid = false;
+        LyricPresentRenderer.reset();
+    }
+
+    public static void onCaptureEnd(boolean captured) {
+        awaitingPresent = captured;
+        if (captured && TRACE && !tracedCapture) {
+            tracedCapture = true;
+            System.out.println("[WorldLyrics/trace] 更激进的适配（26.x）：首帧采集完成，等待最终合成");
         }
-        if (presentMisses == 120) {
-            presentMisses++; // 只打一次；之后保持 >120 恒 false，不再刷屏
-            System.out.println("[MuoniumPlayer/WorldLyrics] present 兜底采集连续 120 帧为空，"
-                    + "已回退到世界阶段绘制（光影会加工歌词；开着更激进的适配却没生效"
-                    + "多半是 present 直画在此环境不可用）");
-        }
-        return false;
     }
 
     /**
@@ -298,12 +289,15 @@ public final class WorldLyricsHudDraw {
      */
     public static void presentComposite() {
         if (!HudConfig.worldLyricsEnabled) {
+            awaitingPresent = false;
+            snapValid = false;
             LyricPresentRenderer.reset();
             return;
         }
         try {
             Minecraft mc = Minecraft.getInstance();
-            if (mc == null || mc.player == null || mc.level == null || !snapValid) {
+            if (mc == null || mc.player == null || mc.level == null) {
+                awaitingPresent = false;
                 LyricPresentRenderer.reset();
                 return;
             }
@@ -316,9 +310,11 @@ public final class WorldLyricsHudDraw {
             // present 直画落在一切之后，画了必然盖在原版 GUI 之上；不画，
             // 歌词与被界面盖住的世界保持同层（GUI 打开时它们一起被盖住）。
             if (mc.gui != null && mc.gui.screen() != null) {
+                awaitingPresent = false;
                 LyricPresentRenderer.reset();
                 return;
             }
+            if (!snapValid) return;
             com.mojang.blaze3d.pipeline.RenderTarget target = mc.gameRenderer.mainRenderTarget();
             if (target == null) {
                 LyricPresentRenderer.reset();
@@ -329,6 +325,11 @@ public final class WorldLyricsHudDraw {
                     snapBobConjValid ? snapBobConj : null,
                     win != null ? win.getWidth() : target.width,
                     win != null ? win.getHeight() : target.height);
+            if (awaitingPresent && LyricPresentRenderer.quadCount() == 0
+                    && LyricPresentRenderer.lastDrawnQuads() > 0 && !LyricPresentRenderer.VIEW.isFailed()) {
+                awaitingPresent = false;
+                presentMisses = 0;
+            }
         } catch (Throwable t) {
             LyricPresentRenderer.reset();
             LyricPresentRenderer.logFailure(t);

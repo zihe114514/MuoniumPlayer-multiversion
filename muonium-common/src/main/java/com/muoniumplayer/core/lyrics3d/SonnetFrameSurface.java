@@ -7,16 +7,13 @@ import io.github.humbleui.skija.Picture;
 import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.types.Rect;
 
-/** One bounded offscreen surface; the same Picture is used for GPU and raster presentation. */
+/** Bounded picture recorder with a raster reference used by the pixel probes. */
 final class SonnetFrameSurface implements AutoCloseable {
     private final PictureRecorder recorder = new PictureRecorder();
     private Bitmap raster;
     private Canvas rasterCanvas;
     private int rasterWidth, rasterHeight;
     private int[] pixels;
-    private String presentationRoute = "尚未提交";
-
-    String presentationRoute() { return presentationRoute; }
 
     Canvas begin(int width, int height) {
         if (width < 1 || height < 1 || width > 1600 || height > 1600) {
@@ -30,23 +27,9 @@ final class SonnetFrameSurface implements AutoCloseable {
     Picture finish() { return recorder.finishRecordingAsPicture(); }
 
     boolean present(WorldLyricsRenderer.Host host, Picture picture, int width, int height,
-                    float designWidth, float designHeight, float alpha, int slot) {
-        if (host.supportsGpuTrailCanvas()) {
-            try {
-                if (host.drawGpuTrailCanvas(picture, width, height,
-                        -designWidth / 2, -designHeight / 2, designWidth, designHeight, alpha, slot)) {
-                    presentationRoute = "GPU";
-                    return true;
-                }
-            } catch (Throwable failure) {
-                // GPU acceleration is optional; raster replays the very same commands below.
-            }
-        }
-        int[] rgba = rasterize(picture, width, height);
-        boolean presented = rgba != null && host.drawTrailCanvas(rgba, width, height,
-                -designWidth / 2, -designHeight / 2, designWidth, designHeight, alpha, slot);
-        presentationRoute = presented ? "CPU" : "提交失败";
-        return presented;
+                    float designWidth, float designHeight, float alpha) {
+        return host.drawSonnetCanvas(picture, width, height,
+                -designWidth / 2, -designHeight / 2, designWidth, designHeight, alpha);
     }
 
     int[] rasterize(Picture picture, int width, int height) {

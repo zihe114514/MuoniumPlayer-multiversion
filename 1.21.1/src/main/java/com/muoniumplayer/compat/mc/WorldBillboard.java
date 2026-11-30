@@ -191,9 +191,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             pendingGlyphPage = null;
             pendingGlyphCount = 0;
             pendingEffectRl = null;
+            this.poseStack = null;
+            this.buffers = null;
         }
-        this.poseStack = null;
-        this.buffers = null;
     }
 
     @Override
@@ -764,12 +764,51 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
 
     // 按槽位各持一张画布纹理：同一帧 active 行 + 淡出行都进拖尾窗口时
     //（短句/seek），若共用一张纹理，后上传的行会覆盖先提交 quad 的像素
-    private static final ResourceLocation[] trailCanvasRl = new ResourceLocation[4];
-    private static final TrailTexture[] trailCanvasTex = new TrailTexture[4];
-    private static final int[] trailCanvasW = new int[4];
-    private static final int[] trailCanvasH = new int[4];
+    public static final ResourceLocation SONNET_SHADER_ID = ResourceLocation.fromNamespaceAndPath("muonium", "sonnet_canvas");
+    private static net.minecraft.client.renderer.ShaderInstance sonnetShader;
+    private static final class SonnetShaderState extends RenderStateShard {
+        static final ShaderStateShard STATE = new ShaderStateShard(() -> sonnetShader);
+
+        private SonnetShaderState() { super("muonium_sonnet_canvas", () -> {}, () -> {}); }
+    }
+    private static final java.util.Map<ResourceLocation, RenderType> SONNET_TYPES = new java.util.HashMap<>();
+
+    public static void setSonnetShader(net.minecraft.client.renderer.ShaderInstance shader) {
+        sonnetShader = shader;
+    }
+
+    private static RenderType sonnetCanvasType(ResourceLocation rl) {
+        return SONNET_TYPES.computeIfAbsent(rl, r -> RenderType.create("muonium_sonnet_canvas",
+                DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP, VertexFormat.Mode.QUADS, 1536, false, true,
+                RenderType.CompositeState.builder()
+                        .setShaderState(SonnetShaderState.STATE)
+                        .setTextureState(new RenderStateShard.TextureStateShard(r, true, false))
+                        .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
+                        .setDepthTestState(RenderStateShard.NO_DEPTH_TEST)
+                        .setCullState(RenderStateShard.NO_CULL)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+                        .createCompositeState(false)));
+    }
+
+    private static final ResourceLocation[] trailCanvasRl = new ResourceLocation[5];
+    private static final TrailTexture[] trailCanvasTex = new TrailTexture[trailCanvasRl.length];
+    private static final int[] trailCanvasW = new int[trailCanvasRl.length];
+    private static final int[] trailCanvasH = new int[trailCanvasRl.length];
     private static boolean trailCanvasError;
     private static int trailCanvasErrSlot = -1;
+
+    @Override
+    public boolean supportsSonnetCanvas() {
+        return (sonnetShader != null || !forceVanillaType && ShaderPackProbe.isActive())
+                && supportsGpuTrailCanvas();
+    }
+
+    @Override
+    public boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
+                                    float x, float y, float width, float height, float alpha) {
+        return drawTrailCanvas(null, picture, w, h, x, y, width, height, alpha,
+                com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT);
+    }
 
     /**
      * 绘光拖尾画布上屏：渲染层用 Skija 在 CPU 端光栅化整句径迹（多层辉光 +
@@ -801,7 +840,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private boolean drawTrailCanvas(int[] px, io.github.humbleui.skija.Picture picture, int w, int h,
                                     float planeX, float planeY, float planeW, float planeH,
                                     float alpha, int slot) {
-        if (poseStack == null || buffers == null || trailCanvasError
+        boolean sonnet = slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT;
+        if (poseStack == null || buffers == null || (!sonnet && trailCanvasError)
                 || (px == null && picture == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
         ResourceLocation rl = trailCanvasRl[slot];
@@ -809,7 +849,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 挂起批次自检：本槽纹理的 quad 还在缓冲里没收批时，必须先收掉再
         // 改写/释放纹理 —— 否则同帧双拖尾行时后行像素覆盖前行 quad（同尺寸）、
         // 或 release 后挂起 quad 引用已删纹理画出缺失纹理（变尺寸）
-        if (pendingEffectRl == rl && buffers != null) {
+        if (rl != null && pendingEffectRl == rl) {
             buffers.endBatch(currentGlyphType(rl));
             pendingEffectRl = null;
         }
@@ -817,6 +857,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) {
                 if (rl != null) {
                     Minecraft.getInstance().getTextureManager().release(rl);
+                    SONNET_TYPES.remove(rl);
                     trailCanvasTex[slot] = null;
                 }
                 int capW = nextPow2(w), capH = nextPow2(h);
@@ -830,7 +871,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 trailCanvasW[slot] = capW;
                 trailCanvasH[slot] = capH;
             }
-            if (picture != null) {
+            if (sonnet) {
+                if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
+                        tex, tex.getId(), trailCanvasW[slot], trailCanvasH[slot])) return false;
+            } else if (picture != null) {
                 int glId = tex.getId();
                 if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.render(picture, w, h,
                         glId, trailCanvasW[slot], trailCanvasH[slot], slot)) return false;
@@ -851,6 +895,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 tex.upload();
             }
         } catch (Throwable t) {
+            if (sonnet) throw t;
             if (picture != null) return false;
             trailCanvasError = true;
             trailCanvasErrSlot = slot;
@@ -858,7 +903,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             return false;
         }
         int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
-        VertexConsumer vc = buffers.getBuffer(currentGlyphType(rl));
+        RenderType type = sonnet && (forceVanillaType || !ShaderPackProbe.isActive())
+                ? sonnetCanvasType(rl) : currentGlyphType(rl);
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         float uMax = (float) w / trailCanvasW[slot];
         float vMax = (float) h / trailCanvasH[slot];
@@ -866,7 +913,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
         putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
         putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
-        flushEffectBatch(rl);
+        if (sonnet) buffers.endBatch(type);
+        else flushEffectBatch(rl);
         return true;
     }
 
