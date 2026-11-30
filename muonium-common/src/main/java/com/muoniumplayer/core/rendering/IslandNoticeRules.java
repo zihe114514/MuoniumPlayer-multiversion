@@ -25,6 +25,18 @@ final class IslandNoticeRules {
                 && completionUsesBubble(downloadCompletion, inferenceSuccess, transcodeSuccess);
     }
 
+    /**
+     * 下载进度与下载完成停留是否在当前场合可见。
+     *
+     * <p>播放器界面打开时不画：两者和 {@link #completionUsesBubble} 挡掉的成功气泡是同一类
+     * 「刚才发生了什么」的告知，没有可操作内容，叠上去只会压住播放器顶栏与搜索框。此前只有
+     * 成功气泡读了 {@code playerUiOpen}，下载主体态仍走 {@code shouldShow} 的独立显示理由，
+     * 于是播放器里照样展开一整块岛。这里不消耗完成停留的展示时间，回到游戏 HUD 后重新展示。</p>
+     */
+    static boolean downloadContentVisible(boolean playerUiOpen) {
+        return !playerUiOpen;
+    }
+
     static boolean downloadCompletionUsesBubble(boolean completing, boolean enabled, boolean cardOwnsSurface,
                                                boolean activeNotice, int noticePriority) {
         return completing && enabled && !cardOwnsSurface && (!activeNotice || noticePriority < 2);

@@ -192,7 +192,10 @@ class MusicCardWiringStaticTest {
         assertFalse(blockers.contains("noticePriority("));
         assertFalse(blockers.contains("AutomixTransitionAnimation.islandFrame()"));
         assertTrue(blockers.contains("IslandVisibilityGate.allowTrackNoticeOverlay("));
-        assertTrue(island.contains("!cardOwnsFrame && enabled && !activeDownload && !holdingCompletion"));
+        // 曲线让位于音乐卡、下载与完成停留。下载两项读的是场合门禁后的 frame* 标志（播放器界面里
+        // 下载不画也不占内容位）；四个因子的顺序与合取关系保持不变，!cardOwnsFrame 仍是最高优先。
+        assertTrue(island.contains("!cardOwnsFrame && enabled && !frameActiveDownload && !frameHoldingCompletion"),
+                "the music card must stay the highest-priority owner ahead of download state");
         assertTrue(island.contains("bounce && (!musicCardOwnsSurface || preview)"),
                 "queued notices must not change the bounce anchor under an active music card");
         assertTrue(island.contains("if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();"));
