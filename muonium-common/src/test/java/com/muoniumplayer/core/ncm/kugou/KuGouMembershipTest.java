@@ -199,8 +199,6 @@ class KuGouMembershipTest {
         String auth = read(KUGOU, "KuGouAuth.java");
         assertFalse(auth.contains("播放链路不支持，降级下一档"),
                 "这条弃用逻辑会把概念版的 128/320 两档一起关死：非会员的免费听与会员的高品质都拿不到");
-        assertTrue(auth.contains("if (isOggFormat(format, url)) format = \"ogg\";"),
-                "交付 ogg 时把格式记成 ogg，让缓存按真实容器落盘");
         assertTrue(auth.contains("need_ogg\", \"1\""), "need_ogg=1 仍是概念版客户端的原生行为，不改");
 
         String music = read(MUSIC, "dto/Music.java");
@@ -215,53 +213,8 @@ class KuGouMembershipTest {
     @DisplayName("交付身份校验不因为放行 ogg 而松动：判据仍是「交付的 hash 等于请求的 hash」")
     void deliveryCheckStillAppliesToOgg() throws Exception {
         String auth = read(KUGOU, "KuGouAuth.java");
-        int oggAccept = auth.indexOf("if (isOggFormat(format, url)) format = \"ogg\";");
-        int deliveryCheck = auth.indexOf("String delivered = deliveredHashOf(root, url);");
-        assertTrue(oggAccept > 0 && deliveryCheck > oggAccept,
-                "交付校验必须在「接受 ogg」之后：放行的是容器，不是「随便给个文件都要」");
-        assertTrue(auth.contains("if (!delivered.isEmpty() && !delivered.equals(cleanHash))"),
-                "判据不变：请求 ogg_128_hash 就该交付它，换成了别的文件照样弃用");
-    }
-
-    @Test
-    @DisplayName("标准版身份的 auth 链路排在 /v5/url 全档失败之后；概念版仍是 auth 优先")
-    void authLadderOrdering() throws Exception {
-        String api = read(KUGOU, "KuGouMusicApi.java");
-        int start = api.indexOf("public static Stream songUrl(Track track, KuGouQuality requested)");
-        int end = api.indexOf("private static Stream resolveAuthLadder", start);
-        assertTrue(start > 0 && end > start, "找不到 songUrl(Track, KuGouQuality) 的方法体");
-        String ladder = api.substring(start, end);
-
-        // 概念版的 auth 优先（既有行为，原样保留）。
-        assertTrue(ladder.contains("KuGouProfile.active() == KuGouProfile.CONCEPT"));
-        assertTrue(ladder.contains("isKuGouAuthStreamEnabled()"));
-        int authFirst = ladder.indexOf("KuGouAuth.resolveViaAuth(track, lower, quality.key())");
-        int gateway = ladder.indexOf("resolveViaGateway(track, lower, quality.key())");
-        assertTrue(authFirst > 0 && gateway > authFirst, "概念版：同一档内 auth 先行、/v5/url 兜底");
-
-        // 标准版的二次兜底：必须在最后一发 /v5/url 之后，且概念版不再重复。
-        int lastGateway = ladder.lastIndexOf("resolveViaGateway(track, lower, \"128\")");
-        int authLadder = ladder.indexOf("return resolveAuthLadder(track, requested);");
-        assertTrue(lastGateway > 0 && authLadder > lastGateway,
-                "标准版的 auth 兜底排在所有已验证路径之后：那条链路对标准版没有实测结论");
-        assertTrue(ladder.contains("if (authFirst) return null;"),
-                "概念版的 auth 主路径已经优先试过，不要再走一遍二次兜底");
-    }
-
-    @Test
-    @DisplayName("免费听：概念版身份 + 探到了 ogg hash 时，用那个 hash 走 auth 链路，而不是被跳档逻辑略过")
-    void freeListenIsTriedBeforeVipSkip() throws Exception {
-        String api = read(KUGOU, "KuGouMusicApi.java");
-        int start = api.indexOf("public static Stream songUrl(Track track, KuGouQuality requested)");
-        int end = api.indexOf("private static Stream resolveAuthLadder", start);
-        String ladder = api.substring(start, end);
-
-        int free = ladder.indexOf("KuGouAuth.resolveViaAuth(track, track.freeListenOggHash,");
-        int skip = ladder.indexOf("if (isVipLockedForCurrentAccount(track, quality)) continue;");
-        assertTrue(free > 0, "要有免费听分支");
-        assertTrue(skip > free, "免费听必须在「非会员跳过会员档」之前：否则非会员永远走不到这个分支");
-        assertTrue(ladder.contains("quality == KuGouQuality.STANDARD && authFirst"),
-                "只有标准档有免费听，且只有概念版身份（authFirst）才有这条权益");
+        assertTrue(auth.contains("parsePlaybackResponse(root, cleanHash, quality)"),
+                "包含免费听在内的 auth 响应必须走统一交付校验");
     }
 
     @Test
@@ -269,8 +222,9 @@ class KuGouMembershipTest {
     void conceptProfileAlwaysProbesQualities() throws Exception {
         String service = read(MUSIC, "KuGouMusicService.java");
         assertTrue(service.contains(
-                        "if (target.rank() > KuGouQuality.FLAC.rank() || concept) probeQualities(track);"),
+                        "boolean probeFirst = target.rank() > KuGouQuality.FLAC.rank() || concept;"),
                 "非会员恰恰听的是标准档；只在高档位才探的话免费听永远拿不到它的 hash");
+        assertTrue(service.contains("if (probeFirst) probeQualities(track);"));
         assertTrue(service.contains("boolean concept = KuGouProfile.active() == KuGouProfile.CONCEPT;"));
         // 探测结果要真的合并进曲目，否则主循环读到的 freeListenOggHash 永远是空串。
         assertTrue(service.contains("mergeFreeListen(track, value);"), "首次探测后合并");

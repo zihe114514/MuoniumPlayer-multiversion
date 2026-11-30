@@ -4,12 +4,15 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 酷狗音乐的接口客户端。
@@ -133,8 +136,7 @@ public final class KuGouMusicApi {
          * {@link KuGouQuality#key()} → 该档是否需要会员（来自 {@code privilegeLite} 的
          * {@code relate_goods} 解析，见 {@link Privilege#vipLockedByQuality}）。
          *
-         * <p>非会员账号上为 true 的档会被 {@link #songUrl(Track, KuGouQuality)} 的阶梯跳过：
-         * 反正上游必拒，先跳过能省一次注定 {@code status=2} 的请求。</p>
+         * <p>已知没有目录权益的账号可跳过锁定的非标准档；标准档仍交给上游裁决。</p>
          */
         public final Map<String, Boolean> vipLockedByQuality = new LinkedHashMap<String, Boolean>();
 
@@ -212,10 +214,46 @@ public final class KuGouMusicApi {
     public static final class Stream {
         public final String url;
         public final String format;
+        public final KuGouQuality quality;
+        public final List<Stream> backups;
 
         Stream(String url, String format) {
+            this(url, format, null, List.of());
+        }
+
+        Stream(String url, String format, KuGouQuality quality, List<Stream> backups) {
             this.url = url;
             this.format = format;
+            this.quality = quality;
+            this.backups = List.copyOf(backups);
+        }
+    }
+
+    public enum PlaybackFailure {
+        UNAVAILABLE("酷狗暂时播不了这首歌，可稍后重试或手动换源"),
+        CONNECTION("暂时连不上酷狗，请检查网络后重试"),
+        ACCOUNT("请在酷狗 App 确认账号能否播放这首歌"),
+        VERIFICATION("酷狗需要安全验证，请在酷狗 App 完成验证后重试"),
+        LOGIN("酷狗登录已失效，请重新登录后重试");
+
+        private final String hint;
+
+        PlaybackFailure(String hint) {
+            this.hint = hint;
+        }
+
+        public String hint() {
+            return hint;
+        }
+    }
+
+    public record PlaybackResult(Stream stream, PlaybackFailure failure) {
+        static PlaybackResult success(Stream stream) {
+            return new PlaybackResult(stream, null);
+        }
+
+        static PlaybackResult failed(PlaybackFailure reason) {
+            return new PlaybackResult(null, reason);
         }
     }
 
@@ -1513,146 +1551,113 @@ public final class KuGouMusicApi {
 
     // ── 取流 ────────────────────────────────────────────────────────────────
 
-    /**
-     * 解析播放地址。
-     *
-     * <p>按音质从高到低依次尝试：上游对每个音质是<b>独立授权</b>的，无损拿不到不代表 320 也拿不到。</p>
-     *
-     * <p>关键约束：<b>每一档必须用同档的 hash</b>。传 128 的 hash 却要 {@code quality=320} 会直接
-     * 返回 {@code status=2}，不会自动升档。所以这里把 (hash, quality) 成对地试。</p>
-     *
-     * @param tier 0 标准、1 高品（320）、2 无损
-     */
-    public static Stream songUrl(Track track, int tier) {
-        if (track == null) return null;
-        for (QualityTier candidate : tiersFor(track, tier)) {
-            Stream stream = resolveViaGateway(track, candidate.hash, candidate.quality);
-            if (stream != null) return stream;
-        }
-        // 现代接口连一首免费曲都拿不到时（例如上游临时故障），退回老 trackercdn。
-        for (QualityTier candidate : tiersFor(track, tier)) {
-            Stream stream = resolveViaLegacyCdn(track, candidate.hash, candidate.legacyBr);
-            if (stream != null) return stream;
-        }
-        return null;
+    public static PlaybackResult resolvePlayback(Track track, KuGouQuality requested, Runnable probeAfterMiss) {
+        boolean authEnabled = com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isKuGouAuthStreamEnabled();
+        boolean authFirst = authEnabled && KuGouProfile.active() == KuGouProfile.CONCEPT;
+        return resolvePlayback(track, requested, probeAfterMiss, authFirst, authEnabled && KuGouDevice.isLoggedIn(),
+                quality -> isVipLockedForCurrentAccount(track, quality)
+                        || (isViper(quality) && KuGouMembership.isReady() && !KuGouMembership.unlocksViper()),
+                KuGouMusicApi::resolveViaGateway, KuGouAuth::resolveViaAuth, KuGouMusicApi::resolveViaLegacyCdn);
     }
 
-    /** 一档音质：hash 与它对应的 {@code quality} 取值必须成对使用。 */
-    private static final class QualityTier {
-        final String hash;
-        final String quality;
-        final String legacyBr;
-
-        QualityTier(String hash, String quality, String legacyBr) {
-            this.hash = hash;
-            this.quality = quality;
-            this.legacyBr = legacyBr;
-        }
+    @FunctionalInterface
+    interface GatewayLookup {
+        PlaybackResult resolve(Track track, String hash, KuGouQuality quality, boolean hashOnly);
     }
 
-    private static List<QualityTier> tiersFor(Track track, int tier) {
-        List<QualityTier> tiers = new ArrayList<QualityTier>();
-        if (tier >= 2) addTier(tiers, track.hashLossless, "flac", "flac");
-        if (tier >= 1) addTier(tiers, track.hash320, "320", "hq");
-        addTier(tiers, track.hash, "128", "128");
-        // 高档位失败时再补一次 320：tier=2 上面只加了无损与标准，中间那一档同样值得试。
-        addTier(tiers, track.hash320, "320", "hq");
-        return tiers;
+    @FunctionalInterface
+    interface StreamLookup {
+        Stream resolve(Track track, String hash, String quality);
     }
 
-    private static void addTier(List<QualityTier> tiers, String hash, String quality, String legacyBr) {
-        if (KuGouSign.isBlank(hash)) return;
-        String lower = KuGouSign.lower(hash);
-        for (QualityTier tier : tiers) {
-            if (tier.hash.equals(lower)) return;
-        }
-        tiers.add(new QualityTier(lower, quality, legacyBr));
+    @FunctionalInterface
+    interface AuthLookup {
+        PlaybackResult resolve(Track track, String hash, KuGouQuality quality);
     }
 
-    /**
-     * 按酷狗自己的音质档位取流。
-     *
-     * <p>与 {@link #songUrl(Track, int)} 的区别只有一件：那一版把宿主的八档折叠成三档，
-     * 这一版按 {@link KuGouQuality} 的阶梯逐档尝试，所以臻品母带 / 全景声这些确实存在的档位
-     * 能拿到地址，不存在时会自动降回无损、320、128。</p>
-     *
-     * <p>两条不变的条件照旧：{@code (hash, quality)} <b>必须成对</b>，且交付的 hash 要和请求的一致
-     * （校验在 {@link #resolveViaGateway} 里，两条链路共用）。</p>
-     *
-     * @param requested 起点档位；{@code null} 按最高档试
-     * @return 拿不到任何档位时返回 {@code null}
-     */
-    public static Stream songUrl(Track track, KuGouQuality requested) {
-        if (track == null) return null;
-        boolean authFirst = KuGouProfile.active() == KuGouProfile.CONCEPT
-                && com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isKuGouAuthStreamEnabled();
-        for (KuGouQuality quality : KuGouQuality.ladderFrom(requested)) {
-            String hash = hashFor(track, quality);
-            if (KuGouSign.isBlank(hash)) continue;
-            // 概念版「免费听」：付费/会员曲的标准档对非会员也开放，但上游交的是另一个文件
-            // （trans_param.ogg_128_hash），所以要拿那个 hash 走 auth 链路，而不是被下面的
-            // 跳档逻辑直接略过。只有概念版身份才有这条权益，标准版身份照旧跳过。
-            if (quality == KuGouQuality.STANDARD && authFirst
-                    && !KuGouSign.isBlank(track.freeListenOggHash)) {
-                Stream free = KuGouAuth.resolveViaAuth(track, track.freeListenOggHash,
-                        KuGouQuality.STANDARD.key(), true);
-                if (free != null) return free;
+    static PlaybackResult resolvePlayback(Track track, KuGouQuality requested, Runnable probeAfterMiss,
+                                          boolean authFirst, boolean authEnabled,
+                                          java.util.function.Predicate<KuGouQuality> locked,
+                                          GatewayLookup gateway, AuthLookup auth, StreamLookup legacy) {
+        if (track == null) return PlaybackResult.failed(PlaybackFailure.UNAVAILABLE);
+        List<KuGouQuality> ladder = new ArrayList<>(KuGouQuality.ladderFrom(requested));
+        // 与旧免费曲兜底一致：标准档无解时也可试已知的 320 文件，不拿 128 hash 冒充。
+        if (!ladder.contains(KuGouQuality.HIGH)) ladder.add(KuGouQuality.HIGH);
+        Set<StreamAttempt> seen = new LinkedHashSet<>();
+        PlaybackFailure failure = PlaybackFailure.UNAVAILABLE;
+        PlaybackFailure standardFailure = null;
+        for (int pass = 0; pass < (probeAfterMiss == null ? 1 : 2); pass++) {
+            if (Thread.currentThread().isInterrupted()) return PlaybackResult.failed(failure);
+            if (pass == 1) probeAfterMiss.run();
+            for (KuGouQuality quality : ladder) {
+                if (Thread.currentThread().isInterrupted()) return PlaybackResult.failed(failure);
+                if (authFirst && quality == KuGouQuality.STANDARD) {
+                    PlaybackResult free = tryAuth(seen, auth, track, track.freeListenOggHash, quality);
+                    if (free != null && (free.stream() != null || stopsAccountRetries(free.failure()))) return free;
+                }
+                // 标准档由服务端裁决，不能因权益快照过期就没有任何尝试。
+                if (quality != KuGouQuality.STANDARD && locked.test(quality)) continue;
+                String hash = hashFor(track, quality);
+                if (KuGouSign.isBlank(hash)) continue;
+                if (authFirst) {
+                    PlaybackResult authorized = tryAuth(seen, auth, track, hash, quality);
+                    if (authorized != null && (authorized.stream() != null || stopsAccountRetries(authorized.failure()))) {
+                        return authorized;
+                    }
+                }
+                if (Thread.currentThread().isInterrupted()) return PlaybackResult.failed(failure);
+                hash = KuGouSign.lower(hash.trim());
+                if (!seen.add(new StreamAttempt("gateway", hash, quality))) continue;
+                PlaybackResult result = gateway.resolve(track, hash, quality, false);
+                if (result.stream() != null || stopsAccountRetries(result.failure())) return result;
+                if (quality == KuGouQuality.STANDARD) standardFailure = result.failure();
+                if (result.failure() == PlaybackFailure.CONNECTION) failure = PlaybackFailure.CONNECTION;
             }
-            if (isVipLockedForCurrentAccount(track, quality)) continue;
-            // 蝰蛇三档要超级VIP，豪华与概念VIP 都不够：权益已就绪且不够时提前跳过，
-            // 省一次注定被拒的请求；未就绪时不下结论，照常让上游裁决。
-            if (isViper(quality) && KuGouMembership.isReady() && !KuGouMembership.unlocksViper()) continue;
-            String lower = KuGouSign.lower(hash);
-            if (authFirst) {
-                Stream stream = KuGouAuth.resolveViaAuth(track, lower, quality.key());
-                if (stream != null) return stream;
-            }
-            Stream stream = resolveViaGateway(track, lower, quality.key());
-            if (stream != null) return stream;
         }
-        // 逐档都拿不到时，最后试一次标准档：它一定有 hash，且是唯一匿名也可用的档位。
+
+        if (standardFailure != null) failure = standardFailure;
+        // 只为同一标准档文件重试一次，不扩大为逐组合、逐档请求矩阵。
         String standard = hashFor(track, KuGouQuality.STANDARD);
-        if (KuGouSign.isBlank(standard)) return null;
-        String lower = KuGouSign.lower(standard);
-        if (authFirst) {
-            Stream stream = KuGouAuth.resolveViaAuth(track, lower, KuGouQuality.STANDARD.key());
-            if (stream != null) return stream;
+        if (standardFailure == PlaybackFailure.UNAVAILABLE && !KuGouSign.isBlank(standard)
+                && (!albumAudioIdForRequest(track).equals("0") || !albumIdForRequest(track).equals("0"))
+                && !Thread.currentThread().isInterrupted()) {
+            PlaybackResult result = gateway.resolve(track, KuGouSign.lower(standard.trim()), KuGouQuality.STANDARD, true);
+            if (result.stream() != null || stopsAccountRetries(result.failure())) return result;
+            failure = result.failure();
         }
-        // 标准版身份：/v5/url 全档都拿不到时，再让 auth 链路逐档试一遍（见 resolveAuthLadder）。
-        // 概念版的 auth 主路径在上面已经优先试过，不再重复。
-        Stream last = resolveViaGateway(track, lower, "128");
-        if (last != null) return last;
-        if (authFirst) return null;
-        return resolveAuthLadder(track, requested);
+        // 标准版 auth 仍是既有的可选兜底，不能抢在现代网关前；概念版在上面已经试过。
+        if (!authFirst && authEnabled) {
+            for (KuGouQuality quality : ladder) {
+                PlaybackResult authorized = tryAuth(seen, auth, track, hashFor(track, quality), quality);
+                if (authorized != null && (authorized.stream() != null || stopsAccountRetries(authorized.failure()))) {
+                    return authorized;
+                }
+            }
+        }
+        if (failure != PlaybackFailure.ACCOUNT) {
+            for (KuGouQuality quality : ladder) {
+                // 老 tracker 保留原先用曲目自带文件标识的兜底；新探到的同档文件不覆盖它。
+                String hash = listedHashFor(track, quality);
+                if (KuGouSign.isBlank(hash) && quality.rank() <= KuGouQuality.FLAC.rank()) hash = hashFor(track, quality);
+                if (Thread.currentThread().isInterrupted() || KuGouSign.isBlank(hash)) continue;
+                Stream stream = legacy.resolve(track, KuGouSign.lower(hash.trim()), quality.legacyBr());
+                if (stream != null) return PlaybackResult.success(new Stream(stream.url, stream.format, quality, stream.backups));
+            }
+        }
+        return PlaybackResult.failed(failure);
     }
 
-    /**
-     * 标准版身份下 {@code /v5/url} 全档失败后的 auth 链路二次兜底。
-     *
-     * <p>概念版在 {@link #songUrl(Track, KuGouQuality)} 的主循环里已经 auth 优先，所以这里只补
-     * 「标准版身份 + {@code /v5/url} 全档都拿不到」那一种情况。auth 三个端点的 {@code key}、盐值与
-     * {@code appid} 本来就跟随 {@link KuGouProfile}（见 {@link KuGouAuth}），协议形态与概念版一致，
-     * 不需要另写一套。</p>
-     *
-     * <p><b>排序理由</b>：标准版身份下这条链路<b>没有实测结论</b>，所以它排在所有已验证路径
-     * （auth 主路径、{@code /v5/url} 阶梯）之后。{@code user_verify} 对标准版 token 是否回
-     * {@code valid=1} 未确认；回不到时 {@link KuGouAuth#resolveViaAuth} 返回 {@code null}，
-     * 整条链路静默结束，对已有行为没有影响。</p>
-     *
-     * @return 拿不到返回 {@code null}
-     */
-    private static Stream resolveAuthLadder(Track track, KuGouQuality requested) {
-        if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isKuGouAuthStreamEnabled()) return null;
-        if (!KuGouDevice.isLoggedIn()) return null;
-        for (KuGouQuality quality : KuGouQuality.ladderFrom(requested)) {
-            // 二次兜底不再跳「非会员的会员档」：能走到这里说明常规链路已经全败，
-            // 让 auth 链路对每一档都问一次，由上游裁决——这一步本来就是「死马当活马医」。
-            String hash = hashFor(track, quality);
-            if (KuGouSign.isBlank(hash)) continue;
-            Stream stream = KuGouAuth.resolveViaAuth(track, KuGouSign.lower(hash), quality.key());
-            if (stream != null) return stream;
-        }
-        return null;
+    private record StreamAttempt(String route, String hash, KuGouQuality quality) {}
+
+    private static PlaybackResult tryAuth(Set<StreamAttempt> seen, AuthLookup lookup,
+                                          Track track, String hash, KuGouQuality quality) {
+        if (Thread.currentThread().isInterrupted() || KuGouSign.isBlank(hash)) return null;
+        String clean = KuGouSign.lower(hash.trim());
+        return seen.add(new StreamAttempt("auth", clean, quality)) ? lookup.resolve(track, clean, quality) : null;
+    }
+
+    public static boolean stopsAccountRetries(PlaybackFailure failure) {
+        return failure == PlaybackFailure.LOGIN || failure == PlaybackFailure.VERIFICATION;
     }
 
     /**
@@ -1690,6 +1695,10 @@ public final class KuGouMusicApi {
         if (track == null || quality == null) return "";
         String probed = track.hashesByQuality.get(quality.key());
         if (!KuGouSign.isBlank(probed)) return probed;
+        return listedHashFor(track, quality);
+    }
+
+    private static String listedHashFor(Track track, KuGouQuality quality) {
         if (quality == KuGouQuality.STANDARD) return track.hash;
         if (quality == KuGouQuality.HIGH) return track.hash320;
         if (quality == KuGouQuality.FLAC) return track.hashLossless;
@@ -1704,7 +1713,7 @@ public final class KuGouMusicApi {
      * <p>这条端点做两件事，都是本类原来没有的能力：</p>
      * <ol>
      *   <li><b>回答「这首有哪些档、每档多大、hash 是什么」</b>。列表端点只会顺手给到无损那一档，
-     *       臻品/母带档必须问它，否则 {@link #songUrl(Track, KuGouQuality)} 的阶梯没有起点依据；</li>
+     *       臻品/母带档必须问它，否则取流阶梯没有起点依据；</li>
      *   <li><b>按 hash 反查曲目</b>。响应带 {@code audio_info} 全套元数据，所以手里只有一个 hash
      *       （分享链接、云盘、其它音源解灰）时不必再靠「歌手 - 歌名」去搜。</li>
      * </ol>
@@ -1906,6 +1915,10 @@ public final class KuGouMusicApi {
             KuGouQuality quality = KuGouQuality.fromKey(text(item, "quality"));
             if (quality == null) continue;
             privilege.vipLockedByQuality.put(quality.key(), integer(item, "privilege") != 0);
+            String hash = text(item, "hash");
+            if (isHashValue(hash)) {
+                privilege.hashesByQuality.putIfAbsent(quality.key(), KuGouSign.lower(hash));
+            }
         }
     }
 
@@ -1929,10 +1942,12 @@ public final class KuGouMusicApi {
         if (isHashValue(ogg320)) privilege.ogg320Hash = KuGouSign.lower(ogg320);
     }
 
-    private static void collectQualityFields(JsonObject node, Privilege privilege, int depth) {
+    static void collectQualityFields(JsonObject node, Privilege privilege, int depth) {
         if (node == null || depth > PRIVILEGE_WALK_DEPTH) return;
         for (Map.Entry<String, JsonElement> entry : node.entrySet()) {
             String field = KuGouSign.lower(KuGouSign.nonNull(entry.getKey()));
+            // 概念版免费听不是普通 128/320 文件，不能按字段名中的数字归档。
+            if (field.equals("ogg_128_hash") || field.equals("ogg_320_hash")) continue;
             JsonElement value = entry.getValue();
             if (value == null || value.isJsonNull()) continue;
             if (value.isJsonObject()) {
@@ -1955,7 +1970,7 @@ public final class KuGouMusicApi {
                 continue;
             }
             String text = text(node, entry.getKey());
-            if (isHashValue(text)) privilege.hashesByQuality.put(quality.key(), KuGouSign.lower(text));
+            if (isHashValue(text)) privilege.hashesByQuality.putIfAbsent(quality.key(), KuGouSign.lower(text));
         }
     }
 
@@ -2008,7 +2023,7 @@ public final class KuGouMusicApi {
      * <p>会员音质完全取决于账号：VIP 账号上 128/320/flac 都能拿到真实地址，
      * 匿名对会员曲会得到 {@code status=2} + {@code fail_process=["pkg","buy"]}。</p>
      */
-    private static Stream resolveViaGateway(Track track, String hash, String quality) {
+    private static PlaybackResult resolveViaGateway(Track track, String hash, KuGouQuality quality, boolean hashOnly) {
         KuGouProfile profile = KuGouProfile.active();
         Map<String, String> params = KuGouHttp.params();
         params.put("dfid", KuGouDevice.dfid());
@@ -2022,14 +2037,14 @@ public final class KuGouMusicApi {
         } else {
             params.put("userid", "0");
         }
-        params.put("album_id", KuGouSign.isBlank(track.albumId) ? "0" : track.albumId);
+        params.put("album_id", hashOnly ? "0" : albumIdForRequest(track));
         params.put("area_code", "1");
         params.put("hash", hash);
         params.put("ssa_flag", "is_fromtrack");
         params.put("version", STREAM_CLIENT_VER);
         params.put("page_id", profile.streamPageId());
-        params.put("quality", quality);
-        params.put("album_audio_id", albumAudioIdForRequest(track));
+        params.put("quality", quality.key());
+        params.put("album_audio_id", hashOnly ? "0" : albumAudioIdForRequest(track));
         params.put("behavior", "play");
         params.put("pid", profile.streamPid());
         params.put("cmd", "26");
@@ -2043,29 +2058,52 @@ public final class KuGouMusicApi {
 
         JsonObject root = KuGouHttp.get(KuGouHttp.GATEWAY, "/v5/url", params,
                 KuGouHttp.Sign.ANDROID, router("trackercdn.kugou.com"));
-        if (root == null || integer(root, "status") != 1) {
-            // 失败的两种原因需要区分：一档音质没授权（换下一档就好），还是整首曲子都要会员。
-            // 后者重试其它档位只是白费请求，早一点把原因写进日志能省掉大量排查时间。
-            String reason = failProcessReason(root);
-            if (!reason.isEmpty()) {
-                System.err.println("[Music/KuGou] 取流被拒 " + track.name + " (" + quality + "): " + reason
-                        + (needsVip(track) ? "；当前账号非会员" : ""));
+        PlaybackResult result = parsePlaybackResponse(root, hash, quality);
+        if (result.stream() == null && root != null) {
+            System.err.printf("[Music/KuGou] 网关未交付 %s (%s, hashOnly=%b): %s status=%d error_code=%d%n",
+                    hash, quality.key(), hashOnly, result.failure(), integer(root, "status"), integer(root, "error_code"));
+        }
+        return result;
+    }
+
+    /** 地址优先于状态码，但已知的交付身份始终必须匹配，不用 std_hash。 */
+    static PlaybackResult parsePlaybackResponse(JsonObject root, String hash, KuGouQuality quality) {
+        if (root == null) return PlaybackResult.failed(PlaybackFailure.CONNECTION);
+        String expected = KuGouSign.lower(hash);
+        String reported = KuGouSign.lower(text(root, "hash").trim());
+        List<Stream> streams = new ArrayList<>();
+        if (reported.isEmpty() || reported.equals(expected)) {
+            Set<String> seen = new LinkedHashSet<>();
+            for (String field : List.of("url", "backup_url", "backupdownurl")) {
+                JsonElement value = root.get(field);
+                if (value == null || value.isJsonNull()) continue;
+                Iterable<JsonElement> entries = value.isJsonArray() ? value.getAsJsonArray() : List.of(value);
+                for (JsonElement entry : entries) {
+                    if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString()) continue;
+                    String url = entry.getAsString().trim();
+                    if (!seen.add(url)) continue;
+                    URI uri;
+                    try {
+                        uri = URI.create(url);
+                    } catch (IllegalArgumentException invalidUrl) {
+                        continue;
+                    }
+                    if (uri.getHost() == null || uri.getRawUserInfo() != null
+                            || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) continue;
+                    String delivered = deliveredHashFromPath(uri.getPath());
+                    if (!delivered.isEmpty() && !delivered.equals(expected)) continue;
+                    String format = text(root, "extName");
+                    if (KuGouAuth.isOggFormat(format, url)) format = "ogg";
+                    if (KuGouSign.isBlank(format)) format = inferFormat(uri.getPath());
+                    streams.add(new Stream(url, format, quality, List.of()));
+                    if (streams.size() == 3) break;
+                }
+                if (streams.size() == 3) break;
             }
-            return null;
         }
-        String url = firstUrl(array(root, "url", "backupdownurl"));
-        if (KuGouSign.isBlank(url)) return null;
-        // 「拿到 url」不等于「拿到这首歌」：请求的 hash 取不到文件时，上游不报错，而是把另一首歌
-        // 完整的文件交回来（status 仍是 1、fail_process 为空、extName 仍按请求的档位填）。
-        // 不核对交付身份的话，错文件会被当成成功采用，并一路写进缓存。
-        String delivered = deliveredHash(root, url);
-        if (!delivered.isEmpty() && !delivered.equals(KuGouSign.lower(hash))) {
-            System.err.println("[Music/KuGou] 上游换了文件，弃用这一档 " + track.name + " (" + quality
-                    + ")：请求 " + KuGouSign.lower(hash) + "，实得 " + delivered);
-            return null;
-        }
-        String format = text(root, "extName");
-        return new Stream(url, KuGouSign.isBlank(format) ? inferFormat(url) : format);
+        if (streams.isEmpty()) return PlaybackResult.failed(playbackFailure(root));
+        Stream first = streams.get(0);
+        return PlaybackResult.success(new Stream(first.url, first.format, quality, streams.subList(1, streams.size())));
     }
 
     /**
@@ -2079,22 +2117,24 @@ public final class KuGouMusicApi {
      * （「晴天」flac 档请求 {@code 5e3dd2d1…}、交付内容核对无误、{@code std_hash} 却是
      * {@code e53255bd…}），拿它比对会把好档位一起毙掉。</p>
      */
-    private static String deliveredHash(JsonObject root, String url) {
-        String reported = KuGouSign.lower(text(root, "hash"));
-        if (!reported.isEmpty()) return reported;
-        String address = KuGouSign.lower(url);
-        int marker = address.indexOf("/v3/");
+    private static String deliveredHashFromPath(String path) {
+        String lower = KuGouSign.lower(path);
+        int marker = lower.indexOf("/v3/");
         if (marker < 0) return "";
         int start = marker + 4;
-        int end = address.length();
-        for (int index = start; index < address.length(); index++) {
-            char current = address.charAt(index);
-            if (current == '/' || current == '?' || current == '&') {
-                end = index;
-                break;
-            }
+        int end = lower.indexOf('/', start);
+        String candidate = lower.substring(start, end < 0 ? lower.length() : end);
+        return isHashValue(candidate) ? candidate : "";
+    }
+
+    private static String deliveredHash(JsonObject node, String url) {
+        String reported = KuGouSign.lower(text(node, "hash").trim());
+        if (!reported.isEmpty()) return reported;
+        try {
+            return deliveredHashFromPath(URI.create(url).getPath());
+        } catch (IllegalArgumentException invalidUrl) {
+            return "";
         }
-        return address.substring(start, end);
     }
 
     /**
@@ -2103,17 +2143,24 @@ public final class KuGouMusicApi {
      * <p>常见的取值：{@code ["pkg","buy"]} 表示需要购买/会员，{@code ["vip"]} 表示需要 VIP，
      * 空数组表示上游没给原因。返回空串表示「这次不是 fail_process 拦的」。</p>
      */
-    private static String failProcessReason(JsonObject root) {
-        if (root == null) return "";
-        JsonArray process = array(root, "fail_process");
-        if (process == null || process.size() == 0) return "";
-        StringBuilder builder = new StringBuilder();
-        for (JsonElement element : process) {
-            if (element == null || !element.isJsonPrimitive()) continue;
-            if (builder.length() > 0) builder.append('+');
-            builder.append(element.getAsString());
+    static PlaybackFailure playbackFailure(JsonObject root) {
+        if (root == null) return PlaybackFailure.CONNECTION;
+        for (String field : List.of("error", "errmsg", "message")) {
+            String message = text(root, field);
+            if (message.contains("安全验证")) return PlaybackFailure.VERIFICATION;
+            if (message.contains("登录失效") || message.contains("登录已失效")
+                    || message.contains("登录过期") || message.contains("请重新登录")) return PlaybackFailure.LOGIN;
         }
-        return builder.toString();
+        JsonElement process = root.get("fail_process");
+        if (process != null && !process.isJsonNull()) {
+            Iterable<JsonElement> entries = process.isJsonArray() ? process.getAsJsonArray() : List.of(process);
+            for (JsonElement entry : entries) {
+                if (!entry.isJsonPrimitive()) continue;
+                String stage = KuGouSign.lower(entry.getAsString().trim());
+                if (stage.equals("pkg") || stage.equals("buy") || stage.equals("vip")) return PlaybackFailure.ACCOUNT;
+            }
+        }
+        return PlaybackFailure.UNAVAILABLE;
     }
 
     /**
@@ -2126,6 +2173,10 @@ public final class KuGouMusicApi {
     private static String albumAudioIdForRequest(Track track) {
         String id = track.requestAlbumAudioId();
         return id.isEmpty() ? "0" : id;
+    }
+
+    private static String albumIdForRequest(Track track) {
+        return KuGouSign.isBlank(track.albumId) ? "0" : track.albumId;
     }
 
     // ── 备选取流：/v6/priv_url ──────────────────────────────────────────────

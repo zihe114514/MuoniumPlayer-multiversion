@@ -320,7 +320,7 @@ class KuGouUiParityStaticTest {
     void hostQualityFoldingUnchanged() throws Exception {
         String service = read(MUSIC, "KuGouMusicService.java");
         String mapping = slice(service, "public static KuGouQuality of(Quality quality) {",
-                "private static int tier(Quality quality)", "音质折叠");
+                "public static boolean needsVip(Music music)", "音质折叠");
         assertTrue(mapping.contains("case LOSSLESS:") && mapping.contains("KuGouQuality.FLAC"),
                 "无损 → flac");
         assertTrue(mapping.contains("case HIRES:") && mapping.contains("KuGouQuality.HI_RES"),

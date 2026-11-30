@@ -2586,8 +2586,10 @@ public class CloudMusic implements SharedConstants {
                     } else if (brokenStream == null && !isPlaybackCancelled() && !playListChanged()) {
                         // 二次救援搜空了却一声不吭 = 用户看着「正在换源」无声死去，
                         // 比「不可换源」分支（上面有归因文案）更差。与手动路径同款说明。
-                        DownloadDynamicIsland.showCrossSourceFailure(song.getName(),
-                                "候选源没有匹配到可播放版本");
+                        if (!song.isKuGou()) {
+                            DownloadDynamicIsland.showCrossSourceFailure(song.getName(),
+                                    "候选源没有匹配到可播放版本");
+                        }
                     }
                 }
             }
@@ -2595,10 +2597,14 @@ public class CloudMusic implements SharedConstants {
                 // Apple 试听兜底（第二触发点）：本机引擎失败 → 二次换源又落空的路径。
                 // 与第一触发点共用同一个方法与同一个开关（Apple 设置页可关）。
                 if (tryApplePreviewFallback(song, session)) return true;
+                if (song.isKuGou() && lastKuGouInitializationFailure != null) {
+                    handlePlayerInitializationError(song, lastKuGouInitializationFailure);
+                }
             }
             if (started && isSessionUsable(session)) {
                 DownloadDynamicIsland.showPlaybackQuality(
-                        song.getPlaybackQuality().getDisplayName(), playUrl.getB());
+                        song.getPlaybackQuality().getDisplayName(),
+                        lastKuGouRecoveryFormat == null ? playUrl.getB() : lastKuGouRecoveryFormat);
             }
             return started;
         }
@@ -2674,24 +2680,29 @@ public class CloudMusic implements SharedConstants {
 
         /** 上一次 {@link #initializeAndPlaySong} 是否因「只有试听片段」中止；只在 Play Thread 上读写。 */
         private boolean lastStreamIncomplete;
+        private Throwable lastKuGouInitializationFailure;
+        private String lastKuGouRecoveryFormat;
 
         private boolean initializeAndPlaySong(Music song, Tuple<String, String> playUrl, PlaybackSession targetSession) {
             MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
             DownloadDynamicIsland.cancelDownload();
             lastStreamIncomplete = false;
+            lastKuGouInitializationFailure = null;
+            lastKuGouRecoveryFormat = null;
 
             File musicFile;
             try {
                 musicFile = getMusicFile(playUrl, song);
             } catch (Throwable e) {
                 if (!isPlaybackCancelled() && isSessionUsable(targetSession)) {
-                    handlePlayerInitializationError(song, e);
+                    reportOrDeferInitializationFailure(song, e);
                 }
                 return false;
             }
 
             // URL 获取、下载或解码期间可能已经切歌。旧线程绝不能覆盖新会话的播放器。
             if (!isSessionUsable(targetSession)) return false;
+            String recoveryFormat = kuGouRecoveryFormat(musicFile);
 
             AudioPlayer preparedPlayer;
             try {
@@ -2699,7 +2710,7 @@ public class CloudMusic implements SharedConstants {
                 preparedPlayer = initializePlayer(musicFile, song);
             } catch (Throwable e) {
                 if (!isPlaybackCancelled() && isSessionUsable(targetSession)) {
-                    handlePlayerInitializationError(song, e);
+                    reportOrDeferInitializationFailure(song, e);
                 }
                 return false;
             }
@@ -2785,6 +2796,10 @@ public class CloudMusic implements SharedConstants {
             // 网盘歌曲额外携带本地缓存文件，用于优先读取音频标签中的内嵌 LRC/YRC。
             loadLyric(song, targetSession, musicFile);
             if (!startPlayback(song, playUrl, musicFile, targetSession)) return false;
+            if (recoveryFormat != null && isSessionUsable(targetSession)) {
+                song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
+                lastKuGouRecoveryFormat = recoveryFormat;
+            }
             targetSession.audioActive = true;
             return true;
         }
@@ -2970,17 +2985,27 @@ public class CloudMusic implements SharedConstants {
         }
 
         private void handleUnplayableSong(Music song) {
+            if (song.isKuGou()) {
+                DownloadDynamicIsland.showPlaybackFailure(song.getName(), song.kuGouPlaybackFailureHint());
+                return;
+            }
             api.printMessage(EnumChatColor.RED + "无法播放: " + song.getName() + " - " + song.getArtistsName());
             DownloadDynamicIsland.showPlaybackFailure(song.getName(), "没有可用音频源");
 
             System.err.printf("%s无法播放: %s - %s, 可能因为该歌曲没有版权\n", EnumChatColor.RED, song.getName(), song.getArtistsName());
         }
 
+        private void reportOrDeferInitializationFailure(Music song, Throwable failure) {
+            if (song.isKuGou()) lastKuGouInitializationFailure = failure;
+            else handlePlayerInitializationError(song, failure);
+        }
+
         private void handlePlayerInitializationError(Music song, Throwable e) {
             e.printStackTrace();
             String message = rootCauseMessage(e);
             DownloadDynamicIsland.showPlaybackFailure(song == null ? "当前歌曲" : song.getName(),
-                    describePlayerInitializationFailure(e, message));
+                    e instanceof KuGouNoStream ? e.getMessage()
+                            : describePlayerInitializationFailure(song, e, message));
             System.err.printf(EnumChatColor.RED + "[NCM] Failed to initiate audio player! Error: %s\n", message);
         }
 
@@ -2989,7 +3014,7 @@ public class CloudMusic implements SharedConstants {
          * to a 1 channel port」）只会让人以为网络坏了；声道不匹配说清是「这份音频的声道
          * 布局播放引擎不支持」，并且提醒删缓存重试（换一档音质往往就是普通立体声流）。
          */
-        private String describePlayerInitializationFailure(Throwable e, String rawMessage) {
+        private String describePlayerInitializationFailure(Music song, Throwable e, String rawMessage) {
             Throwable cause = e;
             while (cause != null) {
                 if (cause instanceof ChannelMismatchException) {
@@ -2997,7 +3022,16 @@ public class CloudMusic implements SharedConstants {
                 }
                 cause = cause.getCause();
             }
+            if (song != null && song.isKuGou()) {
+                return "酷狗音频加载失败，请稍后重试或换一个音乐来源";
+            }
             return rawMessage.isEmpty() ? "音频加载或解码失败" : rawMessage;
+        }
+
+        private static final class KuGouNoStream extends IllegalStateException {
+            private KuGouNoStream(String hint) {
+                super(hint);
+            }
         }
 
         /** 暴露最深层的原因，使解码/内存限制被解释而不是被隐藏。 */
@@ -3051,7 +3085,7 @@ public class CloudMusic implements SharedConstants {
                 // 解码侧的降混层（DownmixSample）已把多声道文件拦在引擎之前，
                 // 这条路径只剩极端兜底语义（见 AudioPlayer.loadUsableSoundFile 的前置校验）。
                 if (!isPlaybackCancelled() && isSessionUsable(targetSession)) {
-                    handlePlayerInitializationError(song, mismatch);
+                    reportOrDeferInitializationFailure(song, mismatch);
                 }
                 return false;
             }
@@ -3098,8 +3132,59 @@ public class CloudMusic implements SharedConstants {
             try {
                 return getCachedOrTempFile(url, reportedType, song);
             } catch (RuntimeException primaryFailure) {
+                for (Tuple<String, String> backup : Music.kuGouBackupUrls(playUrl)) {
+                    if (Thread.currentThread().isInterrupted()) throw primaryFailure;
+                    try {
+                        return getCachedOrTempFile(backup.getA(),
+                                AudioContainerSupport.normalizeReportedContainer(backup.getB()), song, true);
+                    } catch (RuntimeException backupFailure) {
+                        primaryFailure.addSuppressed(backupFailure);
+                    }
+                }
+                Tuple<String, String> recovery = song.kuGouStandardRecoveryUrl(playUrl);
+                if (recovery != null) {
+                    try {
+                        return prepareKuGouRecoveryFile(song, recovery);
+                    } catch (RuntimeException recoveryFailure) {
+                        primaryFailure.addSuppressed(recoveryFailure);
+                    }
+                }
                 return getValidationFallbackFile(song, url, primaryFailure);
             }
+        }
+
+        private static final String KUGOU_RECOVERY_QUALITY = "RecoveryStandard";
+
+        private static File prepareKuGouRecoveryFile(Music song, Tuple<String, String> recovery) {
+            try {
+                return prepareKuGouRecoveryAddress(song, recovery, false);
+            } catch (RuntimeException primaryFailure) {
+                for (Tuple<String, String> backup : Music.kuGouBackupUrls(recovery)) {
+                    if (Thread.currentThread().isInterrupted()) break;
+                    try {
+                        return prepareKuGouRecoveryAddress(song, backup, true);
+                    } catch (RuntimeException backupFailure) {
+                        primaryFailure.addSuppressed(backupFailure);
+                    }
+                }
+                throw primaryFailure;
+            }
+        }
+
+        private static File prepareKuGouRecoveryAddress(Music song, Tuple<String, String> address, boolean forceReload) {
+            String type = AudioContainerSupport.normalizeReportedContainer(address.getB());
+            return resolvePlayableAudioFile(cachedAudioFile(address.getA(), type, song, Quality.STANDARD,
+                    true, forceReload, KUGOU_RECOVERY_QUALITY), song);
+        }
+
+        private static boolean isKuGouRecoveryFile(File prepared) {
+            return prepared != null && prepared.getName().contains("_" + KUGOU_RECOVERY_QUALITY + ".");
+        }
+
+        private static String kuGouRecoveryFormat(File prepared) {
+            if (!isKuGouRecoveryFile(prepared)) return null;
+            File raw = NativeAudioPreparation.originalSource(prepared);
+            return raw == null ? "audio" : audioFileExtension(raw.getName());
         }
 
         /**
@@ -3224,23 +3309,28 @@ public class CloudMusic implements SharedConstants {
 
         private static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
                                             boolean downloadIfMissing, boolean forceReload) {
+            return cachedAudioFile(playUrl, type, song, quality, downloadIfMissing, forceReload, null);
+        }
+
+        private static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
+                                            boolean downloadIfMissing, boolean forceReload, String isolatedQuality) {
             // 只读探测不能被后台下载挡住；半成品不会以音频扩展名暴露。
-            if (!downloadIfMissing) return cachedAudioFileLocked(playUrl, type, song, quality, false, false);
+            if (!downloadIfMissing) return cachedAudioFileLocked(playUrl, type, song, quality, false, false, isolatedQuality);
             // 手动点歌可能与自动预取命中同一曲；复用在途缓存，而不是互删同一个 .download。
             synchronized (audioPreparationLock(song, playUrl)) {
                 if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Audio preparation cancelled");
-                return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload);
+                return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality);
             }
         }
 
         private static File cachedAudioFileLocked(String playUrl, String type, Music song, Quality quality,
-                                                  boolean downloadIfMissing, boolean forceReload) {
+                                                  boolean downloadIfMissing, boolean forceReload, String isolatedQuality) {
             File musicCacheDir = MusicAudioCache.directory();
             if (!musicCacheDir.exists() && !musicCacheDir.mkdirs()) {
                 throw new IllegalStateException("Unable to create music cache directory: " + musicCacheDir.getAbsolutePath());
             }
 
-            String cacheKey = audioCacheKey(song, quality.getQuality());
+            String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality);
             File cachedMusic = forceReload ? null
                     : AudioCacheFiles.findCachedAudioFile(musicCacheDir, cacheKey, type);
             if (cachedMusic != null) {
@@ -3349,7 +3439,7 @@ public class CloudMusic implements SharedConstants {
                 AudioCacheFiles.moveCacheFile(temporaryMusic, music);
             }
 
-            removeOtherQualityCaches(musicCacheDir, song, quality.getQuality());
+            if (isolatedQuality == null) removeOtherQualityCaches(musicCacheDir, song, quality.getQuality());
             MusicAudioCache.touch(music);
             // 目录只会因为下载而变大，所以容量兜底只需要挂在这一处；解码边车在实播那一句产生，
             // 淘汰按组进行，所以这里先执行也不会把边车漏在外面。
@@ -3433,6 +3523,9 @@ public class CloudMusic implements SharedConstants {
                 String allQualitiesPrefix = audioCachePrefix(song);
                 String currentQualityPrefix = allQualitiesPrefix + currentQuality;
                 for (File file : cacheFiles) {
+                    if (song.isKuGou() && file.getName().startsWith(allQualitiesPrefix + KUGOU_RECOVERY_QUALITY + ".")) {
+                        continue; // 独立的应急文件不冒充原音质，由容量上限回收。
+                    }
                     if (file.getName().startsWith(allQualitiesPrefix) && !file.getName().startsWith(currentQualityPrefix)) {
                         file.delete();
                     }
@@ -4887,6 +4980,7 @@ public class CloudMusic implements SharedConstants {
                     }
                     if (replacement == null) {
                         if (streamFailure != null) throw streamFailure;
+                        if (song.isKuGou()) throw new KuGouNoStream(song.kuGouPlaybackFailureHint());
                         throw new IllegalStateException("没有可用音频源");
                     }
                     CrossSourceSwitcher.propagateUnblockLabel(song, replacement.music);
@@ -5367,6 +5461,9 @@ public class CloudMusic implements SharedConstants {
                 }
                 curIdx = track.index;
                 currentlyPlaying = track.song;
+                if (track.song.isKuGou() && isKuGouRecoveryFile(track.file)) {
+                    track.song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
+                }
                 // 无缝交接是一条独立起播路径，销账得在这也做一次，否则用户排过的歌会一直挂在账上。
                 noteQueuedTrackStarted(track.song);
                 nextSession = CloudMusic.beginNewSession(track.song);

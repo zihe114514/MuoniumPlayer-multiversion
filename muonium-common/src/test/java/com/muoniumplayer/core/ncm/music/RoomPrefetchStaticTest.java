@@ -66,7 +66,7 @@ class RoomPrefetchStaticTest {
         // 「audioCacheKey(」= 一处声明 + 一处调用，那一处调用必须就在共用的那条序列里。
         assertEquals(2, count(source, "audioCacheKey("),
                 "缓存键的声明与调用合计只能两处；出现第三处就是有人又拼了一遍键，预下载将永远命中不上");
-        assertEquals(1, count(sequence, "audioCacheKey(song, quality.getQuality())"),
+        assertEquals(1, count(sequence, "audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "唯一的调用点必须在共用的落盘序列里");
         assertEquals(0, count(delegate, "audioCacheKey("), "委托方法不碰键");
 
