@@ -209,14 +209,7 @@ class SPlayerSettingsRenderProbeTest {
                 assertTrue(height > 4, "切换后第一帧有行高接近 0（会叠在一起再撑开）："
                         + java.util.Arrays.toString(firstFrame));
             }
-            // 行的起始 y 必须单调递增：没有叠行。
-            List<double[]> bounds = rowBounds(sheet);
-            for (int i = 1; i < bounds.size(); i++) {
-                if (bounds.get(i)[1] < 0 || bounds.get(i - 1)[1] < 0) continue;
-                assertTrue(bounds.get(i)[1] >= bounds.get(i - 1)[3] - .5,
-                        "切换后第一帧就叠行：第 " + i + " 行顶 " + bounds.get(i)[1]
-                                + " < 上一行底 " + bounds.get(i - 1)[3]);
-            }
+            assertRowsDoNotOverlap(sheet);
             System.out.printf("[SPlayer settings probe] switch: firstFrame=%s settled=%s%n",
                     java.util.Arrays.toString(firstFrame), java.util.Arrays.toString(settled));
         } finally {
@@ -230,6 +223,96 @@ class SPlayerSettingsRenderProbeTest {
             canvas.clear(0xFF101014);
             sheet.renderWidget(-1e6, -1e6, 0);
         }), "renderTo rejected the canvas");
+    }
+
+    @Test
+    void tilesRevealParametersWithoutReflowAndDescriptionsOnlyAfterHover() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] nanos = {0};
+        SPlayerSettingsMotion.clock(() -> nanos[0]);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            renderAt(canvas, sheet, nanos, 0);
+            renderAt(canvas, sheet, nanos, 900);
+            List<?> tiles = (List<?>) field(sheet, "rows");
+            Object tile = tiles.get(1);
+            Object control = field(tile, "control");
+            assertTrue((Boolean) invoke(control, "isHidden"));
+            double x = (Double) invoke(tile, "getX") + 8;
+            double y = (Double) invoke(tile, "getY") + 8;
+            double width = (Double) invoke(tile, "getWidth"), height = (Double) invoke(tile, "getHeight");
+            sheet.onMouseClickReceived(x, y, 1);
+            assertTrue((Boolean) field(tile, "expanded"));
+            for (int ms = 920; ms <= 1200; ms += 16) {
+                nanos[0] = ms * 1_000_000L;
+                assertTrue(SkijaGfx.renderTo(canvas, () -> sheet.renderWidget(x, y, 0)));
+                assertEquals(width, (Double) invoke(tile, "getWidth"));
+                assertEquals(height, (Double) invoke(tile, "getHeight"));
+                assertEquals(0.0, (Double) invoke(field(sheet, "descriptionFade"), "value"), .001);
+            }
+            nanos[0] = 1_500_000_000L;
+            assertTrue(SkijaGfx.renderTo(canvas, () -> sheet.renderWidget(x, y, 0)));
+            nanos[0] = 1_700_000_000L;
+            assertTrue(SkijaGfx.renderTo(canvas, () -> sheet.renderWidget(x, y, 0)));
+            assertTrue((Double) invoke(field(sheet, "descriptionFade"), "value") > .99);
+            assertFalse(((List<?>) field(sheet, "descriptionLines")).isEmpty());
+            Path output = ProjectPaths.versionRoot().resolve("build/splayer-settings-probe");
+            Files.createDirectories(output);
+            write(surface, output.resolve("tile-details.png"));
+            sheet.onMouseClickReceived(x, y, 1);
+            assertFalse((Boolean) field(tile, "expanded"));
+            renderAt(canvas, sheet, nanos, 1900);
+            assertFalse((Boolean) invoke(control, "isHidden"));
+            renderAt(canvas, sheet, nanos, 2150);
+            assertTrue((Boolean) invoke(control, "isHidden"));
+            assertTrue((Double) invoke(field(sheet, "descriptionFade"), "value") < .01);
+        } finally { SPlayerSettingsMotion.clock(null); }
+    }
+
+    @Test
+    void toggleTilesShowAnAnimatedOutlineAndNoSwitch() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] nanos = {0};
+        SPlayerSettingsMotion.clock(() -> nanos[0]);
+        boolean original = NCMPlayerConfig.isWindowAdaptiveScaleEnabled();
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            renderAt(canvas, sheet, nanos, 0);
+            renderAt(canvas, sheet, nanos, 900);
+            Object tile = ((List<?>) field(sheet, "rows")).get(0);
+            Object control = field(tile, "control");
+            assertTrue((Boolean) invoke(control, "isHidden"));
+            double x = (Double) invoke(tile, "getX") + 8, y = (Double) invoke(tile, "getY") + 8;
+            for (int click = 0; click < 2; click++) {
+                int start = 920 + click * 300;
+                assertTrue(SkijaGfx.renderTo(canvas, () -> sheet.renderWidget(x, y, 0)));
+                sheet.onMouseClickReceived(x, y, 0);
+                renderAt(canvas, sheet, nanos, start);
+                renderAt(canvas, sheet, nanos, start + 80);
+                double halfway = (Double) invoke(field(tile, "enabledEdge"), "value");
+                assertTrue(halfway > 0 && halfway < 1);
+                renderAt(canvas, sheet, nanos, start + 200);
+                assertEquals(NCMPlayerConfig.isWindowAdaptiveScaleEnabled() ? 1 : 0,
+                        (Double) invoke(field(tile, "enabledEdge"), "value"), .001);
+                assertTrue((Boolean) invoke(control, "isHidden"));
+            }
+            Path output = ProjectPaths.versionRoot().resolve("build/splayer-settings-probe");
+            Files.createDirectories(output);
+            write(surface, output.resolve("settings-final.png"));
+        } finally {
+            if (NCMPlayerConfig.isWindowAdaptiveScaleEnabled() != original) NCMPlayerConfig.toggleWindowAdaptiveScale();
+            SPlayerSettingsMotion.clock(null);
+        }
     }
 
     private static double scale(SPlayerSettingsSheet sheet) throws Exception {
@@ -395,6 +478,7 @@ class SPlayerSettingsRenderProbeTest {
             for (int ms = 0; ms <= 900; ms += 16) renderAt(canvas, sheet, nanos, ms);
 
             Object slider = null;
+            Object selectedTile = null;
             HudSetting setting = null;
             for (Object row : (Iterable<?>) invoke(field(sheet, "body"), "getChildren")) {
                 if (!row.getClass().getSimpleName().equals("SettingRow")) continue;
@@ -403,13 +487,20 @@ class SPlayerSettingsRenderProbeTest {
                 for (Object child : (Iterable<?>) invoke(row, "getChildren")) {
                     if (child.getClass().getSimpleName().equals("SliderControl")) {
                         slider = child;
+                        selectedTile = row;
                         setting = entry.setting;
                     }
                 }
                 if (slider != null) break;
             }
             assertNotNull(slider, "常规设置页里没找到滑条");
-            assertFalse((Boolean) invoke(slider, "isHidden"), "滑条控件不应是隐藏的");
+            assertTrue((Boolean) invoke(slider, "isHidden"));
+            double tileX = (Double) invoke(selectedTile, "getX") + 8;
+            double tileY = (Double) invoke(selectedTile, "getY") + 8;
+            sheet.onMouseClickReceived(tileX, tileY, 1);
+            assertTrue((Boolean) field(selectedTile, "expanded"));
+            for (int ms = 920; ms <= 1160; ms += 16) renderAt(canvas, sheet, nanos, ms);
+            assertFalse((Boolean) invoke(slider, "isHidden"));
 
             // ── 平时：框里显示带后缀的当前值（不是空的）──
             TextFieldWidget valueField = (TextFieldWidget) field(slider, "field");
@@ -515,7 +606,7 @@ class SPlayerSettingsRenderProbeTest {
                         // CURRENT / NORMAL 的颜色挂在歌词控件上，离屏时 lyrics() 为 null，读写都会被兜底灰拦住。
                         // 只挑直写 HudConfig 的目标，探针里才能真正验证写入。
                         if (entry.kind == HudSettingsModel.Kind.COLOR && entry.isVisible()
-                                && entry.colorTarget.name().startsWith("WORLD_LYRICS")) {
+                                && entry.colorTarget == HudSettingsModel.ColorTarget.WORLD_LYRICS_GLOW) {
                             colorCategory = i;
                             colorEntry = entry;
                             break;
@@ -528,6 +619,10 @@ class SPlayerSettingsRenderProbeTest {
             // 所以探针要自己把它打开，否则「点色块应打开取色弹层」永远不成立。测完还原，不动用户配置。
             boolean originalWorldLyrics = com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled;
             com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled = true;
+            boolean originalGlow = com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowEnabled;
+            int originalMode = com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorMode;
+            com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowEnabled = true;
+            com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorMode = 1;
             // Entry.getColor() 先查 lyrics() 再看目标：离屏时歌词控件为 null，读出来永远是兜底灰 9AA6B8。
             // 所以断言直接读真正的存储位置 HudConfig.worldLyricsGlowColorRgb。
             int original = com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorRgb;
@@ -537,17 +632,25 @@ class SPlayerSettingsRenderProbeTest {
 
             // 找到 ColorControl 并点开弹层。
             Object colorControl = null;
+            Object colorTile = null;
             for (Object child : (Iterable<?>) invoke(field(sheet, "body"), "getChildren")) {
                 if (!child.getClass().getSimpleName().equals("SettingRow")) continue;
                 if (field(child, "entry") != colorEntry) continue;
+                colorTile = child;
                 for (Object c : (Iterable<?>) invoke(child, "getChildren")) {
                     if (c.getClass().getSimpleName().equals("ColorControl")) colorControl = c;
                 }
             }
             assertTrue(colorControl != null, "卡片里没有 ColorControl");
+            Field target = SPlayerSettingsSheet.class.getDeclaredField("scrollTarget");
+            target.setAccessible(true);
+            target.set(sheet, colorEntry);
+            invoke(sheet, "scrollHighlightedIntoView");
+            invoke(colorTile, "onMouseClicked", double.class, double.class, int.class, 4.0, 4.0, 1);
+            for (int ms = 920; ms <= 1160; ms += 16) renderAt(canvas, sheet, nanos, ms);
             invoke(colorControl, "onMouseClicked", double.class, double.class, int.class, 4.0, 4.0, 0);
             assertTrue(field(sheet, "editingColor") == colorEntry, "点色块应打开取色弹层");
-            renderAt(canvas, sheet, nanos, 916);
+            renderAt(canvas, sheet, nanos, 1176);
             Object layoutObj = field(sheet, "colorLayout");
             assertTrue(layoutObj != null, "弹层打开后应有几何缓存");
             Object dialogObj = field(sheet, "dialog");
@@ -630,6 +733,8 @@ class SPlayerSettingsRenderProbeTest {
             } finally {
                 com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorRgb = original;
                 com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled = originalWorldLyrics;
+                com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowEnabled = originalGlow;
+                com.muoniumplayer.core.settings.HudConfig.worldLyricsGlowColorMode = originalMode;
             }
         } finally {
             SPlayerSettingsMotion.clock(null);
@@ -706,12 +811,14 @@ class SPlayerSettingsRenderProbeTest {
             dump.append(String.format("[y=%.1f h=%.1f] ", b[1], b[3] - b[1]));
         }
         System.out.println("[SPlayer settings probe] rows: " + dump);
-        for (int i = 1; i < bounds.size(); i++) {
-            // 只比较视口内的行：滚动区会把视口外的子项挪到 OUTSIDE_VIEWPORT_Y。
-            if (bounds.get(i)[1] < 0 || bounds.get(i - 1)[1] < 0) continue;
-            assertTrue(bounds.get(i)[1] >= bounds.get(i - 1)[3] - .5,
-                    "第 " + i + " 行与上一行重叠：上一行底 " + bounds.get(i - 1)[3]
-                            + "，本行顶 " + bounds.get(i)[1] + "；全部行：" + dump);
+        for (int i = 0; i < bounds.size(); i++) {
+            double[] a = bounds.get(i);
+            for (int j = i + 1; j < bounds.size(); j++) {
+                double[] b = bounds.get(j);
+                boolean overlap = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]) > .5
+                        && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > .5;
+                assertFalse(overlap, "设置方块重叠：" + i + ", " + j + "；" + dump);
+            }
         }
         // 行也不能全是 0 高（那正是「叠在一起」的成因）。
         for (double[] b : bounds) {

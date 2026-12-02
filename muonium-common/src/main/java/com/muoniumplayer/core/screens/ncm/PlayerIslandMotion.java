@@ -1,14 +1,14 @@
 package com.muoniumplayer.core.screens.ncm;
 
 /**
- * Pure, finite-duration critically damped motion in layout coordinates.
+ * Finite-duration motion in layout coordinates.
  * Retargets inherit the displayed position and velocity, not just an easing phase.
  * All times are milliseconds; velocities exposed by {@link Sample} are per second.
  * The owner advances this object once per visible frame on its render thread.
  */
 public final class PlayerIslandMotion {
     public static final double OPEN_MILLIS = 880.0;
-    public static final double CLOSE_MILLIS = 650.0;
+    public static final double CLOSE_MILLIS = 900.0;
     public static final double NEIGHBOR_MILLIS = 1000.0 / 30.0;
 
     /** Caller-owned scratch data. Allocate once and reuse; sampling allocates nothing. */
@@ -50,7 +50,7 @@ public final class PlayerIslandMotion {
             previousNanos = now;
             double elapsed = nanos / 1_000_000.0;
             if (elapsed <= 80.0) return elapsed;
-            // Even the fastest configured close (217ms) retains several visible steps.
+            // Even the fastest configured close (300ms) retains several visible steps.
             // Tiny remaining tails may finish; a stall cannot consume a whole fresh segment.
             return Math.min(NEIGHBOR_MILLIS, durationMillis * .25);
         }
@@ -110,20 +110,19 @@ public final class PlayerIslandMotion {
         double nextDuration = Math.max(1.0, finite(millis));
         pw = Math.max(1.0, finite(pw));
         ph = Math.max(1.0, finite(ph));
-        // A fresh opening starts from rest, unlike an interrupted close. Ease the onset
-        // before the damped response and let width lead height slightly; the container
-        // unfolds instead of immediately scaling every edge at the same speed.
-        boolean unfolding = !closing && alpha.position == 0.0 && alpha.velocity == 0.0
-                && x.velocity == 0.0 && y.velocity == 0.0
+        boolean resting = alpha.velocity == 0.0 && x.velocity == 0.0 && y.velocity == 0.0
                 && width.velocity == 0.0 && height.velocity == 0.0 && radius.velocity == 0.0;
-        x.retarget(finite(px), nextDuration, 8.0, unfolding);
-        y.retarget(finite(py), nextDuration, unfolding ? 6.8 : 8.0, unfolding);
-        width.retarget(pw, nextDuration, 8.0, unfolding);
-        height.retarget(ph, nextDuration, unfolding ? 6.8 : 8.0, unfolding);
+        boolean unfolding = !closing && alpha.position == 0.0 && resting;
+        boolean folding = closing && alpha.position == 1.0 && resting;
+        boolean smooth = unfolding || folding;
+        x.retarget(finite(px), nextDuration, folding ? 6.8 : 8.0, smooth);
+        y.retarget(finite(py), nextDuration, unfolding ? 6.8 : 8.0, smooth);
+        width.retarget(pw, nextDuration, folding ? 6.8 : 8.0, smooth);
+        height.retarget(ph, nextDuration, unfolding ? 6.8 : 8.0, smooth);
         radius.retarget(Math.max(0.0, Math.min(finite(pr), Math.min(pw, ph) * .5)),
-                nextDuration, unfolding ? 6.8 : 8.0, unfolding);
+                nextDuration, unfolding ? 6.8 : 8.0, smooth);
         // Content rises after the surface; on close it vacates that surface earlier.
-        alpha.retarget(unit(finite(pa)), nextDuration, closing ? 9.0 : 5.5, unfolding);
+        alpha.retarget(unit(finite(pa)), nextDuration, closing ? 9.0 : 5.5, smooth);
         elapsedMillis = 0.0;
         durationMillis = nextDuration;
         running = true;
@@ -336,14 +335,17 @@ public final class PlayerIslandMotion {
                 evaluatedVelocity = 0.0;
                 return;
             }
-            double rate = 1.0;
             if (softStart) {
-                double phase = time / seconds;
-                double rest = 1.0 - phase;
-                // Slow only the onset, not the whole animation. This warp is monotonic,
-                // rejoins the original clock at the end, and has an analytic derivative.
-                time = seconds * (phase - .75 * phase * rest * rest * rest);
-                rate = 1.0 - .75 * rest * rest * (1.0 - 4.0 * phase);
+                double delay = Math.max(0.0, (8.0 - omega * seconds) * .05);
+                double end = Math.min(1.0, 8.0 / (omega * seconds));
+                double phase = Math.max(0.0, Math.min(1.0, (time / seconds - delay) / (end - delay)));
+                double p2 = phase * phase, p4 = p2 * p2;
+                double rest = 1.0 - phase, r2 = rest * rest;
+                double blend = p4 * phase * (126.0 + phase * (-420.0 + phase * (540.0 + phase * (-315.0 + 70.0 * phase))));
+                double slope = 630.0 * p4 * r2 * r2 / (seconds * (end - delay));
+                evaluatedPosition = start + (target - start) * blend;
+                evaluatedVelocity = (target - start) * slope;
+                return;
             }
             double a = start - target;
             double b = startVelocity + omega * a;
@@ -365,7 +367,6 @@ public final class PlayerIslandMotion {
                 evaluatedPosition -= residue * p + tail * endVelocity * v + tail * tail * endAcceleration * aBasis;
                 evaluatedVelocity -= residue * dp / tail + endVelocity * dv + tail * endAcceleration * da;
             }
-            evaluatedVelocity *= rate;
         }
     }
 }

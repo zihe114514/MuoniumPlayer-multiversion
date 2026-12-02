@@ -36,7 +36,7 @@ class SPlayerIconsStaticTest {
         for (String name : names) {
             Path path = SPlayerIcons.pathForTest(name);
             assertNotNull(path, name + " 的路径解析不出来");
-            Rect bounds = path.getBounds();
+            Rect bounds = path.computeTightBounds();
             double grid = SPlayerIcons.gridForTest(name);
             double slack = grid / 24.0 * 3.0;
             assertTrue(bounds.getWidth() > 0 || bounds.getHeight() > 0, name + " 没有几何");

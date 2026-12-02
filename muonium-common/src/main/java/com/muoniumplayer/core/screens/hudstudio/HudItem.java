@@ -244,23 +244,8 @@ public enum HudItem {
         };
     }
 
-    /** 灵动岛的挂高（像素，即 {@code dynamicIslandY}）。 */
-    public float islandOffset() {
-        return HudConfig.dynamicIslandY;
-    }
-
     /** 灵动岛挂高的区间，与渲染器 {@code clamp(dynamicIslandY, -20, 400)} 同值。 */
     public static final float ISLAND_Y_MIN = -20f, ISLAND_Y_MAX = 400f;
-
-    /** 灵动岛在 scale = 1 时的占位尺寸：渲染器按样式推算真实尺寸，这里只在没有量到时兜底。 */
-    public static final double ISLAND_BASE_WIDTH = 150, ISLAND_BASE_HEIGHT = 36;
-
-    /**
-     * 没拿到渲染器量出的矩形时，灵动岛用的顶距基准。
-     * 取 {@code DownloadDynamicIsland.TOP_MARGIN}（private，= 6；Bounce 样式是 7），无法引用只能写明来源。
-     * 拖动逻辑不依赖这个数（见 {@code StudioDrag}：按增量直接写挂高）。
-     */
-    public static final double ISLAND_TOP_MARGIN = 6;
 
     /**
      * 此刻在屏幕上的矩形。
@@ -293,11 +278,10 @@ public enum HudItem {
             h = measured[3];
             top = measured[1];
         } else {
-            w = ISLAND_BASE_WIDTH * HudConfig.dynamicIslandScale;
-            h = ISLAND_BASE_HEIGHT * HudConfig.dynamicIslandScale;
-            top = ISLAND_TOP_MARGIN + clamp(HudConfig.dynamicIslandY, ISLAND_Y_MIN, ISLAND_Y_MAX);
+            double[] anchor = com.muoniumplayer.core.rendering.DownloadDynamicIsland.getAnchorBounds();
+            w = anchor[2]; h = anchor[3]; top = anchor[1];
         }
-        return new Rect(screenW * .5 - w * .5, top, w, h);
+        return new Rect(measured != null ? measured[0] : screenW * .5 - w * .5, top, w, h);
     }
 
     private static Rect spectrumBounds(double screenW, double screenH) {
@@ -316,7 +300,7 @@ public enum HudItem {
     public void place(double left, double top, double width, double height,
                       double screenW, double screenH) {
         if (this == ISLAND) {
-            HudConfig.dynamicIslandY = clamp((float) top, ISLAND_Y_MIN, ISLAND_Y_MAX);
+            HudConfig.dynamicIslandY = clamp((float) (top - com.muoniumplayer.core.rendering.DownloadDynamicIsland.TOP_MARGIN), ISLAND_Y_MIN, ISLAND_Y_MAX);
             return;
         }
         if (this != INFO && this != LYRICS) return;

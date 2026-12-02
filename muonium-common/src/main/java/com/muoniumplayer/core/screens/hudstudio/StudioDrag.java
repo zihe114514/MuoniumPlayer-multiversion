@@ -55,7 +55,7 @@ public final class StudioDrag {
     private double pressX, pressY;
     /** 按下那一刻的矩形、缩放与灵动岛挂高：所有增量都从这份快照算，不逐帧累加（逐帧累加会漂移）。 */
     private Rect origin;
-    private float originScale, originIslandY;
+    private float originScale;
     /** 按下那一刻指针相对矩形左上角的偏移，拖动时保持不变。 */
     private double grabX, grabY;
     /** 自上次松手/滚轮之后是否有值得落盘的改动。 */
@@ -202,7 +202,6 @@ public final class StudioDrag {
         pressY = y;
         origin = r;
         originScale = hit.scale();
-        originIslandY = hit.islandOffset();
     }
 
     /** 移动：按增量算新左沿，吸附后写回。 */
@@ -211,7 +210,7 @@ public final class StudioDrag {
         if (r == null) return;
         if (engaged == HudItem.ISLAND) {
             // 只吃纵向，直接按增量写挂高。
-            engaged.place(0, originIslandY + (y - pressY), r.width, r.height, screenW, screenH);
+            engaged.place(0, origin.y + (y - pressY), r.width, r.height, screenW, screenH);
             dirty = true;
             return;
         }

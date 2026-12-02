@@ -1038,9 +1038,9 @@ public abstract class NcmSheet extends NCMPanel {
      * （{@code getHeight()}）摆出来的同一行里，"1.4.1" 会明显比旁边的"已登录"高几像素。</p>
      */
     public static double inkTop(final LabelWidget label, final double centerY) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(label.getFont(), inkProbe(label.getLabel()));
+        io.github.humbleui.types.Rect ink = label.getFont().getGlyphBounds(String.valueOf(inkProbe(label.getLabel())));
         if (ink == null) return centerY - label.getHeight() * .5;
-        return ink.alignCenterY(centerY);
+        return centerY - (ink.getTop() + ink.getBottom()) * .5;
     }
 
     /**
@@ -1050,9 +1050,8 @@ public abstract class NcmSheet extends NCMPanel {
      * "图标多大"迟早和某一行的文字对不上。按旁边那行文字自己的墨迹量，换字体换字号都跟着走。</p>
      */
     public static double labelInkHeight(final LabelWidget label) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(label.getFont(), inkProbe(label.getLabel()));
-        if (ink == null || ink.height <= 0) return label.getHeight();
-        return ink.height;
+        io.github.humbleui.types.Rect ink = label.getFont().getGlyphBounds(String.valueOf(inkProbe(label.getLabel())));
+        return ink == null ? label.getHeight() : ink.getHeight();
     }
 
     /** 优先拿中日韩字符量墨迹带：它们占满字身，按它居中之后夹在中间的数字与拉丁字母也在带内。 */

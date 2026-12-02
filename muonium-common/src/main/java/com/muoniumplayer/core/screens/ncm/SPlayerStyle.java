@@ -2,7 +2,6 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
 import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaShapes;
@@ -219,9 +218,7 @@ public final class SPlayerStyle {
      * 中文、数字、拉丁混排时基线一致，不会因为某一行全是小写字母就往上飘。</p>
      */
     public static double centeredTextY(CFontRenderer font, double centerY) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
-        if (ink == null) return centerY - font.getStringHeight("国") * .5;
-        return ink.alignCenterY(centerY);
+        return font.centeredY(centerY);
     }
 
     /** 在 {@code (x, centerY)} 左对齐、垂直居中地画一行文字，超宽截断。 */
@@ -261,10 +258,7 @@ public final class SPlayerStyle {
         if ((argb >>> 24) == 0 || text == null || text.isEmpty() || scale <= 0) return 0;
         String shown = maxWidth > 0 ? truncate(font, text, maxWidth / scale) : text;
         double textWidth = font.getStringWidthD(shown) * scale;
-        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
-        double baseline = ink == null
-                ? centerY - font.getStringHeight("国") * .5 * scale
-                : centerY - (ink.offsetY + ink.height * .5) * scale;
+        double baseline = centerY + font.centeredY(0) * scale;
         font.drawString(shown, x, baseline, (float) scale, argb);
         return textWidth;
     }
@@ -303,13 +297,7 @@ public final class SPlayerStyle {
 
     /** 文字超宽时按宽度截断并加省略号（truncate）。 */
     public static String truncate(CFontRenderer font, String text, double maxWidth) {
-        if (text == null) return "";
-        if (maxWidth <= 0) return "";
-        if (font.getStringWidthD(text) <= maxWidth) return text;
-        String ellipsis = "…";
-        double budget = maxWidth - font.getStringWidthD(ellipsis);
-        if (budget <= 0) return "";
-        return font.trim(text, budget) + ellipsis;
+        return font.ellipsize(text, maxWidth);
     }
 
     /** 两个颜色之间按比例混合，透明度取前者。 */

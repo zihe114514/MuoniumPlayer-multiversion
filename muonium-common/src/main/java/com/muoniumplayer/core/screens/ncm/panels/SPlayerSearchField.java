@@ -173,9 +173,9 @@ public final class SPlayerSearchField extends Panel {
         // 占位符：没有内容且未聚焦时才出现；垂直公式与 TextField.getRenderOffsetY 相同。
         if (!focused && this.field.getText().isEmpty() && this.field.isEnabled()) {
             CFontRenderer font = SPlayerStyle.textSm(false);
-            font.drawString(PLACEHOLDER, x + PADDING_X + ICON + GAP,
-                    y + h * .5 - font.getFontHeight() * .5,
-                    SPlayerStyle.a(onSurfaceVariant, .40, alpha));
+            SPlayerStyle.text(font, PLACEHOLDER, x + PADDING_X + ICON + GAP, centerY,
+                    Math.max(0, w - PADDING_X * 2 - ICON - GAP),
+                    SPlayerStyle.a(onSurfaceVariant, .55, alpha));
         }
         if (this.clearShown > .01f) {
             SPlayerIcons.draw(SPlayerIcons.CLOSE, x + clearLeft + CLEAR_ICON * .5, centerY, CLEAR_ICON,

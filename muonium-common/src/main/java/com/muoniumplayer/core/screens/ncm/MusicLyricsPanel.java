@@ -2257,7 +2257,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 reAlpha(accent, motionAlpha));
         FontManager.pf12bold.drawString(label,
                 chipX + 31.0 + Math.max(0.0, (chipWidth - 31.0 - labelWidth) * .5),
-                chipY + chipHeight * .5 - FontManager.pf12bold.getFontHeight() * .5 + 1.0,
+                FontManager.pf12bold.centeredY(chipY + chipHeight * .5),
                 hexColor(1, 1, 1, motionAlpha * .92f));
     }
 

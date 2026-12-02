@@ -523,7 +523,7 @@ public class TextField implements SharedConstants {
         
         if (text.isEmpty() && !placeholder.isEmpty() && !isFocused) {
             getFontRenderer().drawString(placeholder, posX, getRenderOffsetY(),
-                    applyAlpha(enabledColor, hoverAlpha));
+                    RenderSystem.reAlpha(enabledColor, .50f * wholeAlpha));
             return;
         }
 
@@ -564,7 +564,7 @@ public class TextField implements SharedConstants {
     }
 
     private double getRenderOffsetY() {
-        return yPosition + height * .5 - getFontRenderer().getFontHeight() * .5;
+        return getFontRenderer().centeredY(yPosition + height * .5);
     }
 
     private void renderSelection(String displayText, double scrollOffset) {
@@ -580,7 +580,8 @@ public class TextField implements SharedConstants {
             float endX = (float) (startX + getFontRenderer().getStringWidthD(
                                 displayText.substring(lowestChar, highestChar)) + 1f);
 
-            RenderSystem.drawRect(startX, getRenderOffsetY() - 1, endX, getRenderOffsetY() + getFontRenderer().getFontHeight() + 1,
+            double center = yPosition + height * .5, half = getFontRenderer().sizePx * .5 + 1;
+            RenderSystem.drawRect(startX, center - half, endX, center + half,
                     applyAlpha(new Color(196, 225, 245).getRGB(), wholeAlpha));
             api.getGLStateManager().color(1, 1, 1, 1);
         }
@@ -591,7 +592,7 @@ public class TextField implements SharedConstants {
     private void renderCursor(String displayText, double posX, double posY, double scrollOffset) {
         String textBeforeCursor = dragStartChar > 0 ?
                 displayText.substring(0, dragStartChar) : "";
-        float cursorX = (float) (xPosition + getFontRenderer().getStringWidthD(textBeforeCursor) - (float) scrollOffset);
+        float cursorX = (float) (getFontRenderer().getStringWidthD(textBeforeCursor) - scrollOffset);
 
         long l = System.currentTimeMillis() / 5 % 255;
         int alpha = (int) Math.min(255,
@@ -604,8 +605,9 @@ public class TextField implements SharedConstants {
         animatedCursorX = Interpolations.interpolate(animatedCursorX, cursorX, .4f);
 
         if (alpha > 127 || !cursorForceShowTimer.isDelayed(750)) {
-            RenderSystem.drawRect(animatedCursorX, posY - 2, animatedCursorX + 0.5f,
-                    posY + getFontRenderer().getFontHeight() + 2, 0xffcdcbcd);
+            double center = yPosition + height * .5, half = getFontRenderer().sizePx * .5 + 1;
+            RenderSystem.drawRect(xPosition + animatedCursorX, center - half, xPosition + animatedCursorX + 0.8f,
+                    center + half, RenderSystem.reAlpha(enabledColor, wholeAlpha));
         }
     }
 

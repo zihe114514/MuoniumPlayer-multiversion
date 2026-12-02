@@ -1,0 +1,6 @@
+Apple Inc. SF Pro and SF Symbols
+Source: https://devimages-cdn.apple.com/design/resources/download/SF-Symbols-27.dmg
+Symbols: SF Pro Text Semibold, original outlines, 117 Unicode glyphs.
+Text: SF Pro Display Medium and Bold, text glyph subsets.
+Unicode names: https://github.com/auramagi/SFSymbolsMetadata/blob/master/CSV/15.0d7e11.csv
+License: sf-symbols-license.rtf

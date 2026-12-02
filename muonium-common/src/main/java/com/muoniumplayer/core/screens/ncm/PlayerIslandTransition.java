@@ -4,7 +4,6 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.GlassLook;
-import com.muoniumplayer.core.rendering.MusicCapsuleCard;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.settings.HudConfig;
 
@@ -26,7 +25,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
 
     private static final int IDLE = 0, OPENING = 1, OPEN = 2, CLOSING = 3;
 
-    /** 默认 3x 下展开约 293ms、关闭约 217ms，正常帧不强制十二步。 */
+    /** 默认 3x 下展开约 293ms、关闭约 300ms，正常帧不强制十二步。 */
     private static final double OPEN_MS = PlayerIslandMotion.OPEN_MILLIS;
     private static final double CLOSE_MS = PlayerIslandMotion.CLOSE_MILLIS;
 
@@ -356,39 +355,8 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         int colorIndex = (int) Math.round(colorMix * COLOR_STEPS);
         Color color = SURFACE_COLOR_CACHE[Math.max(0, Math.min(COLOR_STEPS, colorIndex))];
 
-        // 双层阴影与后面的扫光都是个位数矩形绘制，微秒级：分档摘掉它们的收益
-        // 远小于「所有机器观感不一致」的代价，恒画（fps 分档已整体移除）。
-        GFX.roundedRect(x + 1.0, y + 1.8, width, height, radius, SHADOW_STRONG);
-        GFX.roundedRect(x + 2.0, y + 3.0, width, height, radius, SHADOW_SOFT);
-        boolean liquid;
-        if (openingFromMusicCard) {
-            io.github.humbleui.skija.Canvas canvas = com.muoniumplayer.render.skija.SkijaGfx.canvas();
-            int save = canvas == null ? -1 : canvas.save();
-            try (io.github.humbleui.skija.Path shape = com.muoniumplayer.core.rendering.MusicCardShape.outline(
-                    x, y, width, height, radius)) {
-                if (canvas != null) canvas.clipPath(shape, true);
-                liquid = GlassLook.paintMusicCardTransitionFrost(x, y, width, height, radius);
-                float cardMix = (float) (1.0 - MOTION.at(sub(t, 0.0, .30)));
-                MusicCapsuleCard.INSTANCE.drawTransitionSurface(x, y, width, height, radius, cardMix, color, liquid);
-            } finally {
-                if (canvas != null) canvas.restoreToCount(save);
-            }
-        } else {
-            liquid = GlassLook.paintPlayerTransitionSurface(x, y, width, height, radius, 1f);
-            GFX.roundedRect(x, y, width, height, radius,
-                    liquid ? new Color(GlassLook.tintedArgb(GlassLook.Surface.PLAYER, color.getRGB()), true) : color);
-        }
-        if (openingFromMusicCard && musicCardStartBounds != null) {
-            double amount = 1.0 - MOTION.at(sub(t, .03, .26));
-            if (amount > .001) {
-                double cardWidth = musicCardStartBounds[2];
-                double cardHeight = musicCardStartBounds[3];
-                MusicCapsuleCard.INSTANCE.drawCard(x + (width - cardWidth) * .5,
-                        y + Math.min(0.0, (height - cardHeight) * .5), cardWidth, cardHeight, (float) amount, false);
-            }
-        }
-        if (!liquid && !openingFromMusicCard) GFX.roundedOutline(x, y, width, height, radius, .72,
-                alphaScaled(SURFACE_EDGE, (float) keep));
+        com.muoniumplayer.core.rendering.PulseDynamicIsland.drawTransition(
+                x, y, width, height, radius, t, color.getRGB());
     }
 
     /** 返回同色但 alpha 缩放为 {@code scale} 倍的 Color；scale>=0.999 时原样返回。 */
@@ -452,7 +420,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
     }
 
     private static void captureCapsule() {
-        double[] island = DownloadDynamicIsland.getAnchorBounds();
+        double[] island = DownloadDynamicIsland.getPrimaryAnchorBounds();
         capsuleX = WindowAdaptiveScale.toLayoutX(WindowAdaptiveScale.islandToCurrentX(island[0]));
         capsuleY = WindowAdaptiveScale.toLayoutY(WindowAdaptiveScale.islandToCurrentY(island[1]));
         capsuleWidth = WindowAdaptiveScale.toLayoutWidth(WindowAdaptiveScale.islandToCurrentWidth(island[2]));
@@ -462,7 +430,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
 
     /** 仅在源主题/样式颜色变化时重建小型不可变颜色渐变。 */
     private static void captureSurfacePalette() {
-        int islandColor = openingFromMusicCard ? 0xFF080B11 : DownloadDynamicIsland.getAnchorSurfaceColor();
+        int islandColor = DownloadDynamicIsland.getAnchorSurfaceColor();
         int playerColor = NCMTheme.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND);
         int accentColor = NCMTheme.getAccentColor();
 

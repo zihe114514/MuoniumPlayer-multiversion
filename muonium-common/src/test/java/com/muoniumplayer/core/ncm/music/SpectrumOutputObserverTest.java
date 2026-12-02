@@ -6,6 +6,35 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SpectrumOutputObserverTest {
+    @Test void unscaledReaderSignalSurvivesMutedOutput() throws Exception {
+        for (boolean stereo : new boolean[]{false, true}) {
+            double[] reference = null;
+            for (double volume : new double[]{1, .25, 0}) {
+                SynthesisEngine engine = headless();
+                repackage.com.jsyn.unitgen.VariableRateDataReader reader = stereo
+                        ? new repackage.com.jsyn.unitgen.VariableRateStereoReader()
+                        : new repackage.com.jsyn.unitgen.VariableRateMonoReader();
+                engine.add(reader);
+                float[] material = new float[8192];
+                for (int i = 0; i < material.length; i++) material[i] = (float) Math.sin(i * .08) * .5f;
+                repackage.com.jsyn.data.FloatSample sample = new repackage.com.jsyn.data.FloatSample(material, stereo ? 2 : 1);
+                sample.setFrameRate(44100);
+                double[][] captured = new double[1][];
+                reader.sampleObserver = (pcm, channels, rate) -> captured[0] = pcm.clone();
+                reader.amplitude.set(volume);
+                reader.rate.set(44100);
+                reader.dataQueue.queue(sample);
+                reader.start();
+                engine.generateNextBuffer();
+                reader.generate(0, repackage.com.jsyn.Synthesizer.FRAMES_PER_BLOCK);
+                assertNotNull(captured[0]);
+                assertTrue(java.util.Arrays.stream(captured[0]).anyMatch(value -> Math.abs(value) > .01));
+                if (reference == null) reference = captured[0];
+                else assertArrayEquals(reference, captured[0], .00001);
+                if (volume == 0) for (double value : reader.output.getValues(0)) assertEquals(0, value, .000001);
+            }
+        }
+    }
     private static SynthesisEngine headless() throws Exception {
         SynthesisEngine engine=new SynthesisEngine(null);
         Method setup=SynthesisEngine.class.getDeclaredMethod("setupAudioBuffers",int.class,int.class);

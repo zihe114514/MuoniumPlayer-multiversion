@@ -1,6 +1,7 @@
 // 1.21.10 多加载器构建：共享源码在 src/，加载器外壳在 fabric/ 与 neoforge/。
 pluginManagement {
     repositories {
+        maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
         maven {
             name = 'Fabric'
             url = 'https://maven.fabricmc.net/'

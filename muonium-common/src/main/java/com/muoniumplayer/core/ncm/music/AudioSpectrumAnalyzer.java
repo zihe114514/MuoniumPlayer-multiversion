@@ -8,6 +8,9 @@ import repackage.processing.sound.Engine;
 /** Passive final-mix capture. Only a visible consumer schedules FFT; audio thread only copies PCM. */
 public final class AudioSpectrumAnalyzer {
     public static final int BANDS = SpectrumTransform.BANDS;
+    private static final SpectrumCapture RAW = new SpectrumCapture();
+    private static volatile Frame rawFrame = new Frame(new float[BANDS], 0L);
+    private static repackage.com.jsyn.unitgen.VariableRateDataReader rawReader;
     private static final SpectrumCapture CAPTURE = new SpectrumCapture();
     private static final SpectrumTransform TRANSFORM = new SpectrumTransform();
     private static final float[] LEFT = new float[SpectrumCapture.SIZE], RIGHT = new float[SpectrumCapture.SIZE];
@@ -20,6 +23,10 @@ public final class AudioSpectrumAnalyzer {
     private static long nextAnalysis;
     private static final Runnable ANALYZE = () -> {
         try {
+            if (RAW.requested(System.nanoTime()) && RAW.copyTo(LEFT, RIGHT, METADATA)) {
+                TRANSFORM.analyze(LEFT, RIGHT, (int) METADATA[0], WORK);
+                rawFrame = new Frame(WORK.clone(), METADATA[1]);
+            }
             if (!CAPTURE.requested(System.nanoTime()) || !CAPTURE.copyTo(LEFT,RIGHT,METADATA)) return;
             TRANSFORM.analyze(LEFT,RIGHT,(int)METADATA[0],WORK);
             latest=new Frame(WORK.clone(),METADATA[1]);
@@ -65,6 +72,19 @@ public final class AudioSpectrumAnalyzer {
             }
         } catch (Throwable failure) { unavailable=true; CAPTURE.suspend(); }
         return latest;
+    }
+    public static Frame requestUnscaledFrame(long now, AudioPlayer deck) {
+        repackage.com.jsyn.unitgen.VariableRateDataReader reader = deck.player == null ? null : deck.player.player;
+        if (reader != rawReader) {
+            if (rawReader != null) rawReader.sampleObserver = null;
+            RAW.suspend();
+            rawFrame = new Frame(new float[BANDS], 0L);
+            rawReader = reader;
+            if (reader != null) reader.sampleObserver = (pcm, channels, rate) -> RAW.accept(pcm, channels, rate, System.nanoTime());
+        }
+        RAW.request(now);
+        requestFrame(now);
+        return rawFrame;
     }
     public static void suspend() { CAPTURE.suspend(); }
 }

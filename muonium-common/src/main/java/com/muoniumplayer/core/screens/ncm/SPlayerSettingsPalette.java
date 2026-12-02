@@ -1,37 +1,26 @@
 package com.muoniumplayer.core.screens.ncm;
 
-/**
- * SPlayer 设置弹层用的语义色板，数值逐项取自 SPlayer {@code src/utils/color.ts}：
- * 浅色 {@code SOLID_PALETTE_LIGHT}（Zinc 系）、深色 {@code SOLID_PALETTE_DARK}。
- *
- * <p>为什么不用播放器主题色：SPlayer 的对话框是一套<b>中性</b>面板——白/近黑底、 zinc 灰描边、
- * 只有强调色是有彩度的。播放器主题（曜石红、极光海……）会把卡片底、描边、次要文字全部染色，
- * 弹层于是像「换了个皮肤」而不是 SPlayer。这里底/面/描边/文字按明暗取 SPlayer 原值，
- * 只有 {@link #primary} 跟播放器强调色走，保证和主界面是一套。</p>
- *
- * <p>全部是 0xRRGGBB，不带 alpha；透明度由 {@link SPlayerStyle#a} 在绘制处叠。</p>
- */
 final class SPlayerSettingsPalette {
 
     // ---- 浅色（SOLID_PALETTE_LIGHT）----
-    private static final int L_SURFACE = 0xF6F6F6;
-    private static final int L_SURFACE_ALT = 0xFAFAFB;
+    private static final int L_SURFACE = 0xFAFAFB;
+    private static final int L_SURFACE_ALT = 0xF4F4F6;
     private static final int L_SURFACE_PANEL = 0xFFFFFF;
     private static final int L_SURFACE_BRIGHT = 0xFFFFFF;
-    private static final int L_ON_SURFACE = 0x18181B;
-    private static final int L_ON_SURFACE_VARIANT = 0x71717A;
+    private static final int L_ON_SURFACE = 0x232326;
+    private static final int L_ON_SURFACE_VARIANT = 0x63636C;
     private static final int L_OUTLINE = 0xD4D4D8;
-    private static final int L_OUTLINE_VARIANT = 0xE4E4E7;
+    private static final int L_OUTLINE_VARIANT = 0xEEEEF0;
 
     // ---- 深色（SOLID_PALETTE_DARK）----
-    private static final int D_SURFACE = 0x101014;
-    private static final int D_SURFACE_ALT = 0x27272A;
-    private static final int D_SURFACE_PANEL = 0x18181C;
-    private static final int D_SURFACE_BRIGHT = 0x48484E;
-    private static final int D_ON_SURFACE = 0xE4E4E7;
-    private static final int D_ON_SURFACE_VARIANT = 0xA1A1AA;
-    private static final int D_OUTLINE = 0x52525B;
-    private static final int D_OUTLINE_VARIANT = 0x2E2E33;
+    private static final int D_SURFACE = 0x18181B;
+    private static final int D_SURFACE_ALT = 0x1D1D20;
+    private static final int D_SURFACE_PANEL = 0x202025;
+    private static final int D_SURFACE_BRIGHT = 0x2C2C30;
+    private static final int D_ON_SURFACE = 0xEEEEF0;
+    private static final int D_ON_SURFACE_VARIANT = 0xADAEB7;
+    private static final int D_OUTLINE = 0x6A6A70;
+    private static final int D_OUTLINE_VARIANT = 0x343438;
 
     private SPlayerSettingsPalette() {
     }
@@ -71,7 +60,7 @@ final class SPlayerSettingsPalette {
      * 画出来是一块发白的灰砖。
      */
     static int field() {
-        return SPlayerStyle.mix(panel(), bright(), .40);
+        return SPlayerStyle.mix(surface(), onSurface(), .075);
     }
 
     /** 主要文字。 */

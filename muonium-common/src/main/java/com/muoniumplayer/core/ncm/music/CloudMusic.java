@@ -3466,9 +3466,12 @@ public class CloudMusic implements SharedConstants {
             String trackName = trackDisplayName(song, null);
             String targetFormat = audioFileExtension(decodedFile.getName());
             final boolean quietTranscode = quietDownload();
+            final long decodeToken = quietTranscode ? 0 : DownloadDynamicIsland.beginMusicDecode(foregroundDownload());
+            boolean decoded = false;
             final String[] openedContainer = new String[1];
             try {
                 final java.util.function.DoubleConsumer transcodeProgress = progress -> {
+                    DownloadDynamicIsland.updateMusicDecode(decodeToken, progress);
                     if (!quietTranscode) {
                         DownloadDynamicIsland.updateTranscodeProgress(trackName, progress);
                     }
@@ -3481,6 +3484,8 @@ public class CloudMusic implements SharedConstants {
                         DownloadDynamicIsland.beginTranscode(trackName, container, targetFormat);
                     }
                 }, new com.muoniumplayer.core.audio.ffmpeg.CancellationToken());
+                decoded = true;
+                DownloadDynamicIsland.completeMusicDecode(decodeToken);
             } catch (IOException | LinkageError failure) {
                 if (!quietTranscode) {
                     if (openedContainer[0] != null) {
@@ -3489,6 +3494,8 @@ public class CloudMusic implements SharedConstants {
                 }
                 // The transaction owns only its .part; source and previous completed PCM survive.
                 throw new IllegalStateException("Native audio decode failed: " + sourceFile.getName(), failure);
+            } finally {
+                if (!decoded) DownloadDynamicIsland.finishMusicDownload(decodeToken);
             }
             MusicAudioCache.enforceLimitAsync();
             if (!quietTranscode) {
@@ -5442,6 +5449,7 @@ public class CloudMusic implements SharedConstants {
                 }
 
                 if (selection != null) {
+                    islandRequestNanos = selection.requestNanos;
                     if (selection.naturalAdvance) {
                         naturalSelection = null;
                         naturalPrepareAttempts = 0;
@@ -5676,7 +5684,26 @@ public class CloudMusic implements SharedConstants {
     private static void downloadMusic(String playUrl, File music, Music song) {
         // 只有 YouTube 曲目读取 YouTubeProxySettings；按曲目来源分流，避免按 URL 猜域名。
         MusicDownloadService.downloadMusic(playUrl, music,
-                song != null && song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null, song);
+                song != null && song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null,
+                song, foregroundDownload());
+    }
+
+    private static java.util.function.BooleanSupplier foregroundDownload() {
+        Thread caller = Thread.currentThread();
+        if (playThread instanceof PlayThread owner) {
+            if (caller == owner) {
+                PlaybackSession requested = owner.session;
+                return () -> playThread == owner && requested != null
+                        && owner.session == requested && requested.isActive();
+            }
+            PlayThread.ManualSelection selection = owner.manualSelection;
+            if (selection != null && selection.worker == caller) {
+                return () -> playThread == owner && !owner.isPlaybackCancelled()
+                        && ((owner.manualSelection == selection && selection.session.isActive())
+                        || (owner.manualSelection == null && owner.islandRequestNanos == selection.requestNanos));
+            }
+        }
+        return () -> false;
     }
 
     // ─────────────────── 房间队列的提前下载与 automix profile 预热 ───────────────────

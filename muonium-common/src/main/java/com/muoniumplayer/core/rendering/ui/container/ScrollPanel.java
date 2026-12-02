@@ -1052,10 +1052,14 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         this.indicatorThumbTop = this.getY() + travel * progress;
     }
 
-    /** 画在视口右缘外侧的极细滑块；无轨道、不参与点击。透明度跟主题次要文字色走。 */
+    protected int scrollIndicatorColor() {
+        return NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
+    }
+
+    /** 画在视口右缘外侧的极细滑块；无轨道、不参与点击。 */
     private void drawScrollIndicator() {
         if (this.indicatorAlpha <= .015f || this.indicatorMaximumOffset <= .5) return;
-        final int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
+        final int color = scrollIndicatorColor();
         final double centerX = this.getX() + this.getWidth()
                 + (this.indicatorInsideViewport
                 ? -this.indicatorInsideInset

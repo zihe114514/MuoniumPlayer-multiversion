@@ -211,10 +211,10 @@ class IslandNoticeRulesTest {
         assertTrue(renderer.contains("final boolean downloadContentVisible = "
                         + "IslandNoticeRules.downloadContentVisible(scene.playerUiOpen);"),
                 "下载内容的场合门禁必须读 scene.playerUiOpen");
-        assertTrue(renderer.contains("final boolean frameActiveDownload = activeDownload && downloadContentVisible;")
-                        && renderer.contains("final boolean frameHoldingCompletion = holdingCompletion "
+        assertTrue(renderer.contains("final boolean frameActiveDownload = !playbackOnly && activeDownload && downloadContentVisible;")
+                        && renderer.contains("final boolean frameHoldingCompletion = !playbackOnly && holdingCompletion "
                         + "&& downloadContentVisible;"),
-                "本帧生效的下载标志必须由真实状态与场合门禁相与得到");
+                "下载内容必须同时通过样式和场合门禁");
         assertTrue(renderer.contains("IslandAmbientStatus.shouldShow(enabled, alwaysOn,\n"
                         + "                frameActiveDownload, frameHoldingCompletion, activeNotice);"),
                 "shouldShow 是岛的显示理由，必须消费经过场合门禁的下载标志");

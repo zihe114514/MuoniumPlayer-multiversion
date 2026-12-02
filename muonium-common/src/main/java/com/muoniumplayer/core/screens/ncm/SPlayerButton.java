@@ -263,14 +263,18 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
             }
         } else {
             String glyph = this.icon.get();
-            double content = this.font.getStringWidthD(text) + (glyph != null ? this.iconSize + SPlayerStyle.px(6) : 0);
-            double cursor = x + Math.max(SPlayerStyle.px(10), (width - content) * .5);
+            double inset = SPlayerStyle.px(10);
+            double iconWidth = glyph != null ? this.iconSize + SPlayerStyle.px(6) : 0;
+            double available = Math.max(0, width - inset * 2 - iconWidth);
+            String shown = SPlayerStyle.truncate(this.font, text, available);
+            double content = this.font.getStringWidthD(shown) + iconWidth;
+            double cursor = x + Math.max(inset, (width - content) * .5);
             if (glyph != null) {
                 SPlayerIcons.drawWithFallback(glyph, cursor + this.iconSize * .5, y + height * .5,
                         this.iconSize, inkColor, solid);
                 cursor += this.iconSize + SPlayerStyle.px(6);
             }
-            SPlayerStyle.text(this.font, text, cursor, y + height * .5, x + width - cursor, inkColor);
+            if (!shown.isEmpty()) SPlayerStyle.text(this.font, shown, cursor, centerY, available, inkColor);
         }
 
         if (this.badge.getAsBoolean()) {

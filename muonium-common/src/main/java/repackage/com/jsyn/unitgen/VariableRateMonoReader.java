@@ -75,10 +75,14 @@ public class VariableRateMonoReader extends VariableRateDataReader {
             // 沿线段插值。
             current = ((target - source) * phase) + source;
             outputs[i] = current * amplitudes[i];
+            unscaled[i * 2] = unscaled[i * 2 + 1] = current;
 
             double phaseIncrement = baseIncrement * rates[i];
             phase += limitPhaseIncrement(phaseIncrement);
         }
+
+        SampleObserver observer = sampleObserver;
+        if (observer != null) observer.accept(unscaled, 2, getFrameRate());
 
         if (ranout) {
             ranout = false;

@@ -915,18 +915,6 @@ public final class HudSettingsModel {
                 () -> { HudConfig.worldLyricsSonnetGlyphEffects = !HudConfig.worldLyricsSonnetGlyphEffects; saveNow(); },
                 () -> HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle
                         && HudConfig.worldLyricsSonnet);
-        Entry islandStyleChoice = choice("灵动岛样式", "胶囊长什么样，多种风格可选。",
-                new Supplier<String>() {
-                    public String get() {
-                        return DownloadDynamicIsland.getStyleName();
-                    }
-                }, new Runnable() {
-                    public void run() {
-                        DownloadDynamicIsland.cycleStyle();
-                    }
-                }, islandStyleChoices(), HudSettingsModel::setIslandStyle)
-                // 灵动岛关着时样式选择置灰保留：先看得到有哪些样式，再决定开不开。
-                .lockedWhen(() -> !HudConfig.dynamicIslandEnabled);
         Entry infoCardBackdropChoice = choice("信息卡背景",
                 "歌卡用什么样的底。",
                 new Supplier<String>() {
@@ -1646,201 +1634,30 @@ public final class HudSettingsModel {
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsGlowEnabled
                                                 || HudConfig.worldLyricsGlowColorMode != 1))
                 ),
-                new Category("灵动岛", "顶部胶囊的外观、常驻内容和动画速度", 0xFF65A9FF, HudSettingsIcons.ISLAND,
+                new Category("灵动岛", "律动胶囊的尺寸、位置与交互", 0xFF65A9FF, HudSettingsIcons.ISLAND,
                         new Group("外观与尺寸", HudSettingsIcons.TUNE,
-                                toggle("灵动岛", "顶部那颗胶囊的总开关。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandEnabled = !HudConfig.dynamicIslandEnabled;
-                                                saveNow();
-                                            }
-                                        }),
-                                islandStyleChoice,
-                                // 总开关关着时，下面的参数置灰保留（而不是收起）：先看得到能调什么，再决定开不开。
+                                toggle("灵动岛", "顶部律动胶囊的总开关。",
+                                        () -> HudConfig.dynamicIslandEnabled,
+                                        () -> { HudConfig.dynamicIslandEnabled = !HudConfig.dynamicIslandEnabled; saveNow(); }),
                                 slider(HudSetting.DYNAMIC_ISLAND_SCALE, "胶囊整体大小。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
                                 slider(HudSetting.DYNAMIC_ISLAND_Y, "胶囊挂多高，越大越往下。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                slider(HudSetting.DYNAMIC_ISLAND_TEXT_SCALE, "胶囊里的文字大小。")
+                                slider(HudSetting.DYNAMIC_ISLAND_MAX_WIDTH, "收起时的胶囊宽度。")
+                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled)),
+                        new Group("展开与动画", HudSettingsIcons.SPEED,
+                                toggle("可交互展开", "打开聊天栏时可展开胶囊，操作播放与收藏。",
+                                        () -> HudConfig.islandHoverExpand,
+                                        () -> { HudConfig.islandHoverExpand = !HudConfig.islandHoverExpand; saveNow(); })
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                // 紧凑状态样式的宽度是写死的，这条滑条只对其它几款胶囊生效。
-                                slider(HudSetting.DYNAMIC_ISLAND_MAX_WIDTH, "胶囊平时多宽，内容长了自己撑开。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                                                || HudConfig.dynamicIslandStyle == 2),
-                                // 「音乐胶囊」样式的专属参数：换了别的样式就没有这一项，收起。
-                                slider(HudSetting.ISLAND_MUSIC_CAPSULE_MAX_WIDTH, "短歌词伸展时胶囊跟着变宽，最大长度到这里为止，超出就滚动显示。",
-                                        () -> HudConfig.dynamicIslandEnabled && HudConfig.dynamicIslandStyle == 8),
-                                slider(HudSetting.DYNAMIC_ISLAND_PROGRESS_HEIGHT, "下载进度条的粗细。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                // 音乐卡五款样式都有（展开交互不分样式），所以只在总开关关着时置灰。
-                                slider(HudSetting.ISLAND_MINI_CARD_SCALE, "五款灵动岛展开音乐卡的整体大小。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                toggle("音乐卡 · 显示歌词", "灵动岛上显示正在唱的歌词。关掉则显示歌名和歌手。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.islandMusicShowsLyric;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.islandMusicShowsLyric = !HudConfig.islandMusicShowsLyric;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                toggle("可交互展开", "打开聊天栏时可展开音乐卡，操作播放与收藏；关闭后保持收起。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.islandHoverExpand;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.islandHoverExpand = !HudConfig.islandHoverExpand;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                choice("展开方式", "选择聊天栏中音乐卡的展开方式。",
-                                        HudSettingsModel::islandExpandTriggerName,
-                                        () -> {
-                                            HudConfig.islandExpandTrigger = HudConfig.islandExpandTrigger == 0 ? 1 : 0;
-                                            saveNow();
-                                        }, ISLAND_EXPAND_TRIGGER_CHOICES, HudSettingsModel::setIslandExpandTrigger)
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.islandHoverExpand)),
-                        // 岛内搜索不跟灵动岛总开关走：热键唤出的入口（IslandSearchOverlay.toggle）只看这一个开关，
-                        // 灵动岛关着时照样能用。锁住它会让人以为 Ctrl+F 不能用了。
-                        new Group("岛内搜索", HudSettingsIcons.SEARCH,
-                                toggle("岛内搜索", "游戏里按 Ctrl+F 直接搜歌，按键可以在键位设置里改。灵动岛关着也能用。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.islandSearchEnabled;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.islandSearchEnabled = !HudConfig.islandSearchEnabled;
-                                                saveNow();
-                                            }
-                                        })),
-                        new Group("通知", HudSettingsIcons.NOTE,
-                                toggle("辅助通知", "显示一些不太重要的通知。下载进度这类重要通知不受影响。",
-                                        () -> HudConfig.islandAuxiliaryNotices,
-                                        () -> {
-                                            HudConfig.islandAuxiliaryNotices = !HudConfig.islandAuxiliaryNotices;
-                                            saveNow();
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled).withToggleDefault(false)),
-                        new Group("常驻内容", HudSettingsIcons.TIMER,
-                                toggle("常驻灵动岛", "没下载也没通知时胶囊也一直挂着。下面几项要先开它。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandAlwaysOn;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandAlwaysOn = !HudConfig.dynamicIslandAlwaysOn;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                toggle("常驻 · 帧率", "状态页显示当前帧率。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandAmbientFps;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandAmbientFps = !HudConfig.dynamicIslandAmbientFps;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                                                || !HudConfig.dynamicIslandAlwaysOn),
-                                toggle("常驻 · 延迟", "状态页显示服务器延迟。单机或未进服时显示两个短横。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandAmbientPing;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandAmbientPing = !HudConfig.dynamicIslandAmbientPing;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                                                || !HudConfig.dynamicIslandAlwaysOn),
-                                toggle("常驻 · 时间", "状态页显示系统时间（时:分）。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandAmbientClock;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandAmbientClock = !HudConfig.dynamicIslandAmbientClock;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                                                || !HudConfig.dynamicIslandAlwaysOn),
-                                toggle("常驻 · 正在播放", "把当前歌曲作为一页参与轮换：左侧换成封面，右侧显示歌名与歌手。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandAmbientNowPlaying;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandAmbientNowPlaying = !HudConfig.dynamicIslandAmbientNowPlaying;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                                                || !HudConfig.dynamicIslandAlwaysOn),
-                                toggle("常驻 · 轮换显示", "关掉之后固定停在状态页；状态三项全关时才固定显示正在播放页。",
-                                        new BooleanSupplier() {
-                                            public boolean getAsBoolean() {
-                                                return HudConfig.dynamicIslandAmbientRotate;
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                HudConfig.dynamicIslandAmbientRotate = !HudConfig.dynamicIslandAmbientRotate;
-                                                saveNow();
-                                            }
-                                        }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                                                || !HudConfig.dynamicIslandAlwaysOn),
-                                slider(HudSetting.DYNAMIC_ISLAND_AMBIENT_STATUS,
-                                        "状态页（帧率/延迟/时间）每次停留多久。三个数字扫一眼就够，可以短一些。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.dynamicIslandAlwaysOn
-                                                || !HudConfig.dynamicIslandAmbientRotate),
-                                slider(HudSetting.DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING,
-                                        "正在播放页每次停留多久。要读完歌名与歌手，通常需要比状态页更久。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.dynamicIslandAlwaysOn
-                                                || !HudConfig.dynamicIslandAmbientRotate)),
-                        new Group("动画速度", HudSettingsIcons.SPEED,
-                                slider(HudSetting.DYNAMIC_ISLAND_COMPLETION_HOLD, "下载完成后结果停留多久再收起。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                slider(HudSetting.DYNAMIC_ISLAND_QUEUE_INTERVAL, "排队的两条通知之间至少间隔多久。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                choice("动画速度", "灵动岛弹出、收起、切换内容时的动画快慢。想分开调就选「自定义」。",
-                                        new Supplier<String>() {
-                                            public String get() {
-                                                return islandSpeedName();
-                                            }
-                                        }, new Runnable() {
-                                            public void run() {
-                                                cycleIslandSpeed();
-                                            }
-                                        }, new String[] {"慢", "标准", "快", "自定义"}, HudSettingsModel::setIslandSpeed,
-                                        new String[] {"动画慢一些，更柔和。",
-                                                "默认速度。",
-                                                "动画快一些，更利落。",
-                                                "下面的三个滑块分别调弹出、收起和切换内容。"}),
-                                slider(HudSetting.DYNAMIC_ISLAND_EXPAND_SPEED, "弹出得多快。数值越大越快。",
-                                        HudSettingsModel::islandSpeedCustom),
-                                slider(HudSetting.DYNAMIC_ISLAND_COLLAPSE_SPEED, "收起得多快。数值越大越快。",
-                                        HudSettingsModel::islandSpeedCustom),
-                                slider(HudSetting.DYNAMIC_ISLAND_CONTENT_SPEED, "灵动岛里内容切换的快慢。",
-                                        HudSettingsModel::islandSpeedCustom),
-                                slider(HudSetting.DYNAMIC_ISLAND_ENTRANCE_DURATION, "入场动画的时长。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                slider(HudSetting.DYNAMIC_ISLAND_OVERSHOOT, "入场结束时的回弹幅度，0 为不回弹。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-                                slider(HudSetting.DYNAMIC_ISLAND_SPINNER_SPEED, "加载图标转多快。")
-                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled))
-                ),
+                                choice("展开方式", "打开聊天栏自动展开，或点击胶囊展开。",
+                                        () -> HudConfig.islandExpandTrigger == 0 ? "自动展开" : "点击展开",
+                                        () -> { HudConfig.islandExpandTrigger = 1 - HudConfig.islandExpandTrigger; saveNow(); },
+                                        new String[]{"自动展开", "点击展开"},
+                                        value -> { HudConfig.islandExpandTrigger = "自动展开".equals(value) ? 0 : 1; saveNow(); })
+                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.islandHoverExpand),
+                                slider(HudSetting.DYNAMIC_ISLAND_ENTRANCE_DURATION, "胶囊出现与消失的时长。")
+                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled))),
                 new Category("歌曲信息卡", "左上角那张歌卡的显示、摆放，以及封面与标签", 0xFFFFA971, HudSettingsIcons.ALBUM,
                         // 只有「信息卡背景」跟着总开关置灰（底色是卡片的一部分，卡片不显示时改它没有效果）。
                         new Group("显示与摆放", HudSettingsIcons.VISIBILITY,
@@ -2542,32 +2359,6 @@ public final class HudSettingsModel {
         if (HudConfig.glassBackdropScale == scale) return;
         HudConfig.glassBackdropScale = scale;
         saveNow();
-    }
-
-    private static String[] islandStyleChoices() {
-        DownloadDynamicIsland.DynamicIslandStyle[] styles = DownloadDynamicIsland.DynamicIslandStyle.values();
-        // 手机档剔除「液态玻璃」款：真玻璃在安卓上整体禁用，这个名字留在下拉里只会误导
-        // （判据与渲染兜底见 DownloadDynamicIsland.isStyleSelectable / getStyle）。
-        java.util.ArrayList<String> names = new java.util.ArrayList<String>(styles.length);
-        for (int i = 0; i < styles.length; i++) {
-            if (DownloadDynamicIsland.isStyleSelectable(styles[i])) {
-                names.add(styles[i].getDisplayName());
-            }
-        }
-        return names.toArray(new String[0]);
-    }
-
-    private static void setIslandStyle(String value) {
-        for (DownloadDynamicIsland.DynamicIslandStyle style : DownloadDynamicIsland.DynamicIslandStyle.values()) {
-            if (style.getDisplayName().equals(value)) {
-                // 手机档：直设「液态玻璃」款一律拒绝（下拉里已不出现，这里挡 OneConfig 一类直写口）。
-                if (!DownloadDynamicIsland.isStyleSelectable(style)) return;
-                if (HudConfig.dynamicIslandStyle == style.getId()) return;
-                HudConfig.dynamicIslandStyle = style.getId();
-                saveNow();
-                return;
-            }
-        }
     }
 
     private static final String[] INFO_CARD_BACKDROP_NAMES = {"默认", "液态玻璃", "完全透明"};

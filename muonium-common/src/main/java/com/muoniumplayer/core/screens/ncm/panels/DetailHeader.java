@@ -2,7 +2,6 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
@@ -391,14 +390,14 @@ public final class DetailHeader extends Panel {
         if (this.titleNoteShown) {
             CFontRenderer noteFont = SPlayerStyle.textSm(false);
             int noteColor = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha);
-            GlyphInkMetrics titleInk = GlyphInkMetrics.of(SPlayerStyle.text3xl(), '国');
-            GlyphInkMetrics noteInk = GlyphInkMetrics.of(noteFont, '国');
+            var titleInk = SPlayerStyle.text3xl().getGlyphBounds("国");
+            var noteInk = noteFont.getGlyphBounds("国");
             double centerY = this.getY() + this.titleCenterY;
-            double titleBottom = centerY + (titleInk == null ? 0.0 : titleInk.height * .5 * scale);
-            double noteY = titleBottom - (noteInk == null ? 0.0 : noteInk.offsetY + noteInk.height);
+            double titleBottom = centerY + (titleInk == null ? 0.0 : titleInk.getHeight() * .5 * scale);
+            double noteY = titleBottom - (noteInk == null ? 0.0 : noteInk.getBottom());
             double noteX = left + Math.min(textWidth, this.titleWidth) + TITLE_NOTE_GAP;
             if (this.titleNoteIcon != null) {
-                double iconCenter = noteY + (noteInk == null ? 0.0 : noteInk.offsetY + noteInk.height * .5);
+                double iconCenter = noteY + (noteInk == null ? 0.0 : (noteInk.getTop() + noteInk.getBottom()) * .5);
                 SPlayerIcons.draw(this.titleNoteIcon, noteX + TITLE_NOTE_ICON * .5, iconCenter, TITLE_NOTE_ICON, noteColor);
                 noteX += TITLE_NOTE_ICON + SPlayerStyle.px(4);
             }

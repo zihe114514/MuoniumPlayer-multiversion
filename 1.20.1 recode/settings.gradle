@@ -3,6 +3,7 @@
 // 大版本，社区的 1.20.1 模组生态与整合包也都在 Forge 上；NeoForge 从 1.20.2 才分家。
 pluginManagement {
     repositories {
+        maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
         maven {
             name = 'Fabric'
             url = 'https://maven.fabricmc.net/'

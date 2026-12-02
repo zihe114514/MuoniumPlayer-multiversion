@@ -1,0 +1,11 @@
+islandcn motion engine
+Source: https://github.com/opencoredev/islandcn
+Registry: https://islandcn.dev/r/island-core.json
+Revision: d9ed4d24a79a8eac05f4550976442d9781532f92
+Retrieved: 2026-12-02
+
+The spring solver in PulseDynamicIsland is adapted from lib/island/spring.ts.
+Expansion parameters and content timing are from lib/island/motion.ts.
+Content transforms are adapted from lib/island/surface.tsx.
+The visual layout and artwork rendering remain MuoniumPlayer's.
+See islandcn-LICENSE.txt for the original MIT license.

@@ -84,6 +84,15 @@ public class CFontRenderer implements Closeable, SharedConstants {
             return size() > 256;
         }
     };
+    private static final class FittedText {
+        double width;
+        String text;
+    }
+    private final Map<String, FittedText> fittedText = new java.util.LinkedHashMap<>(256, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, FittedText> eldest) {
+            return size() > 256;
+        }
+    };
     private Font[] sourceFallbacks;
 
     /**
@@ -593,6 +602,31 @@ public class CFontRenderer implements Closeable, SharedConstants {
             TextBlob blob = buildPlainBlob(text);
             if (blob != null) plainTextBlobs.put(text, blob);
         }
+    }
+
+    public double centeredY(double centerY) {
+        io.github.humbleui.types.Rect ink = getGlyphBounds("国");
+        return ink == null ? centerY - getFontHeight() * .5
+                : centerY - (ink.getTop() + ink.getBottom()) * .5;
+    }
+
+    public String ellipsize(String text, double width) {
+        if (width <= 0 || text == null || text.isEmpty()) return "";
+        if (getStringWidthD(text) <= width) return text;
+        FittedText cached = fittedText.get(text);
+        if (cached != null && cached.width == width) return cached.text;
+        double budget = width - getStringWidthD("…");
+        int low = 0, high = text.length();
+        while (low < high) {
+            int middle = (low + high + 1) >>> 1;
+            if (getStringWidthD(text.substring(0, middle)) <= budget) low = middle;
+            else high = middle - 1;
+        }
+        if (low > 0 && Character.isHighSurrogate(text.charAt(low - 1))) low--;
+        if (cached == null) { cached = new FittedText(); fittedText.put(text, cached); }
+        cached.width = width;
+        cached.text = budget < 0 ? "" : text.substring(0, low) + "…";
+        return cached.text;
     }
 
     /** 同一份字形索引、回退链和步进的墨迹盒，相对 drawGlyphsOn 的 (x, y)。 */
@@ -1199,6 +1233,7 @@ public class CFontRenderer implements Closeable, SharedConstants {
         // Font changes invalidate glyph IDs, offsets and kerning in every blob.
         plainTextBlobs.close();
         glyphInkBounds.clear();
+        fittedText.clear();
         for (io.github.humbleui.skija.Font f : skFonts) {
             f.close();
         }

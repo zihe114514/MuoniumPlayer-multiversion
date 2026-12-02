@@ -43,9 +43,9 @@ final class SPlayerSettingsMotion {
     /** 右栏内容切分类时的整块淡入。 */
     static final double FADE_IN_MS = 150;
     /** 分区标题与条目卡的滑入，每项错开这么多。 */
-    static final double ITEM_IN_MS = 250, ITEM_STAGGER_MS = 30;
+    static final double ITEM_IN_MS = 180, ITEM_STAGGER_MS = 12;
     /** 超过这个序号的项并到最后一档一起到场，长列表不能永远排在窗口外。 */
-    static final int ITEM_STAGGER_LIMIT = 15;
+    static final int ITEM_STAGGER_LIMIT = 5;
     /** 下拉弹出 / 收起；箭头旋转；菜单行与卡片的悬停过渡；开关轨道与滑块。 */
     static final double SELECT_IN_MS = 150, SELECT_OUT_MS = 100, CHEVRON_MS = 200;
     static final double HOVER_MS = 250, CARD_MS = 300, SWITCH_MS = 300;

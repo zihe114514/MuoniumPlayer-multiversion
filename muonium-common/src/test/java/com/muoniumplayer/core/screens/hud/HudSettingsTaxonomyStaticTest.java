@@ -41,9 +41,9 @@ class HudSettingsTaxonomyStaticTest {
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 33, 31, 5, 10, 17, 23, 5, 6, 3);
+            8, 26, 32, 33, 7, 5, 10, 17, 23, 5, 6, 3);
 
-    private static final int TOTAL = 199;
+    private static final int TOTAL = 175;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")
@@ -105,7 +105,7 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
-    @DisplayName("滑块条目恰好各出现一次，覆盖 60 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
+    @DisplayName("滑块条目恰好各出现一次，覆盖 47 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
     void slidersAppearExactlyOnce() {
         List<String> settings = new ArrayList<String>();
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
@@ -117,7 +117,7 @@ class HudSettingsTaxonomyStaticTest {
                 }
             }
         }
-        assertEquals(60, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
+        assertEquals(47, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
         assertFalse(settings.contains("GLASS_BLOOM"), "退役的磨砂 bloom 不能作为无效设置暴露");
         assertFalse(settings.contains("GLASS_FUSION"), "参考透镜不使用旧融合描边");
         assertEquals(settings.size(), new HashSet<String>(settings).size(),

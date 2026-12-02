@@ -364,7 +364,7 @@ final class NowPlayingInfo implements SharedRenderingConstants {
                     RGBA.color(pill.rgb, alpha * .07f));
             roundedOutline(cursor, y, pillWidth, PILL_H, PILL_RADIUS, 1.0,
                     awt(pill.rgb, alpha * .32f));
-            font.drawCenteredStringVertical(pill.text, cursor + PILL_PAD, y + PILL_H * .5,
+            font.drawString(pill.text, cursor + PILL_PAD, font.centeredY(y + PILL_H * .5),
                     RGBA.color(pill.rgb, alpha * .86f));
 
             cursor += pillWidth + PILL_GAP;

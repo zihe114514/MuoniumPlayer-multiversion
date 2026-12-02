@@ -2061,7 +2061,7 @@ public class ClassicNavigateBar extends NCMPanel {
                         ? 0xFFFFFF
                         : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
                 this.label.setPosition(this.platformIcon.getRelativeX() + this.platformIcon.getWidth() + 4,
-                        this.getHeight() * .5 - this.label.getHeight() * .5 + 1);
+                        NcmSheet.inkTop(this.label, this.getHeight() * .5));
             });
         }
     }

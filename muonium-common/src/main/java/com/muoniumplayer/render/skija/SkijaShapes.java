@@ -306,6 +306,11 @@ public final class SkijaShapes {
     public static void roundedRectGradient(double x, double y, double width, double height,
                                            double radius, int startArgb, int endArgb,
                                            boolean horizontal) {
+        roundedRectGradient(x, y, width, height, radius, new int[]{startArgb, endArgb}, horizontal);
+    }
+
+    public static void roundedRectGradient(double x, double y, double width, double height,
+                                           double radius, int[] colors, boolean horizontal) {
         if (SkijaClip.recording()) {
             SkijaClip.record(rrect(x, y, width, height, radius));
             return;
@@ -317,7 +322,7 @@ public final class SkijaShapes {
         float x1 = horizontal ? (float) (x + width) : (float) x;
         float y1 = horizontal ? (float) y : (float) (y + height);
         try (Shader shader = Shader.makeLinearGradient((float) x, (float) y, x1, y1,
-                new int[]{startArgb, endArgb})) {
+                colors)) {
             Paint paint = SkijaGfx.fillShader(shader);
             canvas.drawRRect(rrect(x, y, width, height, radius), paint);
             paint.setShader(null);

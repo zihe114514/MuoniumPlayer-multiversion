@@ -63,9 +63,9 @@ class WindowAdaptiveScaleLayoutStaticTest {
     void islandAnchorUsesLayoutAxis() throws IOException {
         String island = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "DownloadDynamicIsland.java")));
-        String anchorStart = island.substring(island.indexOf("public static double[] getAnchorBounds()"));
+        String anchorStart = island.substring(island.indexOf("public static double[] getPrimaryAnchorBounds()"));
         String anchor = anchorStart.substring(0, anchorStart.indexOf("public static double[] getLiveAnchorBounds()"));
-        assertTrue(anchor.contains("RenderSystem.getLayoutWidth() * .5"),
+        assertTrue(anchor.contains("RenderSystem.getLayoutWidth() - width"),
                 "岛锚点必须按布局轴上报（与岛渲染同轴、与 FIXED_SCALE 状态无关）；"
                         + "读 getWidthNotScaled() 会随上下文翻转，转场起终点跟着 GUI Scale 漂移");
     }
@@ -76,10 +76,10 @@ class WindowAdaptiveScaleLayoutStaticTest {
         // 灵动岛：render() 进强制布局括号（owned 守卫），renderIsolated 按路径压/不压 correction。
         String island = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "DownloadDynamicIsland.java")));
-        assertTrue(island.contains("boolean ownedLayout = !RenderSystem.FIXED_SCALE;\n        if (ownedLayout) WindowAdaptiveScale.beginForced();"),
+        assertTrue(island.contains("boolean owned = !RenderSystem.FIXED_SCALE;\n        if (owned) WindowAdaptiveScale.beginForced();"),
                 "灵动岛 render() 必须自带强制布局括号，叠加层大小不得跟随 GUI Scale");
-        assertTrue(island.contains("renderIsolated(new Runnable() {"), "灵动岛真实渲染路径签名变了");
-        assertTrue(island.contains("}, true);") && island.contains("}, false);"),
+        assertTrue(island.contains("renderIsolated(() -> {"), "灵动岛真实渲染路径签名变了");
+        assertTrue(island.contains("}, true);") && island.contains("INSTANCE.draw(true, 1f), false);"),
                 "renderIsolated 的 correction 闸（真实路径 true / 编辑器预览 false）必须成对存在");
         // 频谱与 Automix 动画同理。
         String spectrum = read(ProjectPaths.sourceFile(Paths.get(
@@ -133,6 +133,42 @@ class WindowAdaptiveScaleLayoutStaticTest {
         assertTrue(scale.contains("public static double toLayoutRadius(double radius)"));
         assertTrue(scale.contains("beginLayoutIfNeeded()"),
                 "转换器必须能在 drawScreen 之外临时进入自适应坐标");
+    }
+
+    @Test
+    void playerInputRespectsAdaptiveScaleSwitch() throws IOException {
+        String screen = read(source("NCMScreen.java"));
+        int start = screen.indexOf("public void mouseClicked(int mX, int mY, int mouseButton)");
+        int end = screen.indexOf("if (TouchSettings.ENABLED)", start);
+        String click = screen.substring(start, end);
+        assertTrue(click.contains("WindowAdaptiveScale.toLayoutX((double) mX)"));
+        assertTrue(click.contains("WindowAdaptiveScale.toLayoutY((double) mY)"));
+        int touchStart = screen.indexOf("TouchGestures.get().advance(System.nanoTime(),");
+        int touchEnd = screen.indexOf("Mouse.isButtonDown(0));", touchStart);
+        String touch = screen.substring(touchStart, touchEnd);
+        assertTrue(touch.contains("WindowAdaptiveScale.toLayoutX((double) mX)"));
+        assertTrue(touch.contains("WindowAdaptiveScale.toLayoutY((double) mY)"));
+        String scale = read(source("WindowAdaptiveScale.java"));
+        for (String axis : new String[]{"X", "Y"}) {
+            int convert = scale.indexOf("public static double toLayout" + axis + "(double");
+            int scope = scale.indexOf("boolean ownedLayout", convert);
+            assertTrue(scale.substring(convert, scope).contains("if (!isEnabled()) return " + axis.toLowerCase() + ";"));
+        }
+    }
+
+    @Test
+    void hudIslandPreviewUsesEditorCorrectionAndFullVisibility() throws IOException {
+        String studio = read(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "screens", "hudstudio", "HudStudioScreen.java")));
+        int draw = studio.indexOf("public void drawScreen(");
+        int axis = studio.indexOf("beginAxis();", draw);
+        int correction = studio.indexOf("SkijaGfx.scale(WindowAdaptiveScale.correctionX(), WindowAdaptiveScale.correctionY());", axis);
+        int preview = studio.indexOf("DownloadDynamicIsland.renderEditorPreview();", draw);
+        int stage = studio.indexOf("painter.stage(", correction);
+        assertTrue(axis > draw && correction > axis && preview > correction && stage > preview);
+        String island = read(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "rendering", "DownloadDynamicIsland.java")));
+        assertTrue(island.contains("renderEditorPreview() { INSTANCE.renderIsolated(() -> INSTANCE.draw(true, 1f), false); }"));
     }
 
     private static Path source(String fileName) {

@@ -26,7 +26,6 @@
 1 × CHOICE | 切换频率 | setting=- | 每个镜头多久切一次。拍数越少切得越快，像 MV 快切。副歌部分会自动切得更快一些。
 1 × CHOICE | 动效风格 | setting=- | 给歌词加动画。心象、绘光、商籁要先开「现代化渲染」。
 1 × CHOICE | 动画样式 | setting=- | 交接动画长什么样。EQ 曲线要开着灵动岛才显示。
-1 × CHOICE | 动画速度 | setting=- | 灵动岛弹出、收起、切换内容时的动画快慢。想分开调就选「自定义」。
 1 × CHOICE | 压低到 | setting=- | 切出去时音乐降到多小。选「静音」就完全听不到。
 1 × CHOICE | 原版重叠时长 | setting=- | 两首歌叠在一起的时间。只在「原版」方案下有效，Folia 会自己判断。
 1 × CHOICE | 发光形态 | setting=- | 发光的样子。经典是每个字带一圈亮边，字很清楚；辉光是整行一大团柔光，更亮更梦幻。
@@ -37,7 +36,7 @@
 1 × CHOICE | 头部动作 | setting=- | 乱晃是左右摇加点头；低头旋转是头低着看地面；360°转头是头匀速转圈，四拍一圈。
 1 × CHOICE | 头部给谁看 | setting=- | 「只本机画面」只有你自己看得到。选另一个，别人会看到你整个人跟着甩，可能被封号，风险自负。
 1 × CHOICE | 封面代表色 | setting=- | 歌词的颜色从哪来。
-1 × CHOICE | 展开方式 | setting=- | 选择聊天栏中音乐卡的展开方式。
+1 × CHOICE | 展开方式 | setting=- | 打开聊天栏自动展开，或点击胶囊展开。
 1 × CHOICE | 挂机多久启动 | setting=- | 放着不动多少秒后开始运镜。太短的话，你刚停下来一会儿镜头就自己动了。
 1 × CHOICE | 播放器主题 | setting=- | 一键换整套配色。
 1 × CHOICE | 播放态来源 | setting=- | 由谁来放歌。选「系统播放器镜像」后，这里只跟着显示系统里正在播的歌，自己不出声。
@@ -47,7 +46,6 @@
 1 × CHOICE | 桌面歌词对齐 | setting=- | 每行歌词在歌词框里靠哪边。经典与 Blossom 卡片都适用；对唱行仍按左右分列。
 1 × CHOICE | 桌面歌词样式 | setting=- | 经典是描边文字，Blossom 是毛玻璃卡片。
 1 × CHOICE | 渲染画质 | setting=- | 越高字越清晰，也越吃性能。拿不准就用「自动」。
-1 × CHOICE | 灵动岛样式 | setting=- | 胶囊长什么样，多种风格可选。
 1 × CHOICE | 环境镜头比例 | setting=- | 有多少镜头拍风景（而不是拍玩家和生物）。不合适的镜头会自动跳过。默认 50%。
 1 × CHOICE | 缓存上限 | setting=- | 缓存最多占多少硬盘空间。超了就从最久没听的歌开始删。
 1 × CHOICE | 背景采集分辨率 | setting=- | 玻璃后面的画面用多清晰的图像。调小更省性能，但画面会略糊。电脑卡的话，调小这里比调低「玻璃模糊」更有效。
@@ -71,24 +69,15 @@
 1 × SLIDER | 3D歌词 散开角 | setting=WORLD_LYRICS_SPREAD | 多行歌词铺成扇形的角度。
 1 × SLIDER | 3D歌词 缩放 | setting=WORLD_LYRICS_SCALE | 歌词整体大小。
 1 × SLIDER | 3D歌词 距离 | setting=WORLD_LYRICS_DISTANCE | 歌词飘在眼前多远（格）。
-1 × SLIDER | 入场回弹 | setting=DYNAMIC_ISLAND_OVERSHOOT | 入场结束时的回弹幅度，0 为不回弹。
-1 × SLIDER | 入场时长(ms) | setting=DYNAMIC_ISLAND_ENTRANCE_DURATION | 入场动画的时长。
+1 × SLIDER | 入场时长(ms) | setting=DYNAMIC_ISLAND_ENTRANCE_DURATION | 胶囊出现与消失的时长。
 1 × SLIDER | 全屏逐字发光 | setting=FULLSCREEN_GLOW | 全屏歌词的发光强度。
 1 × SLIDER | 其它行发光 | setting=NORMAL_GLOW | 其它行的发光强度。
-1 × SLIDER | 内容切换速度 | setting=DYNAMIC_ISLAND_CONTENT_SPEED | 灵动岛里内容切换的快慢。
 1 × SLIDER | 副歌词透明 | setting=SECONDARY_OPACITY | 翻译和罗马音有多显眼。
-1 × SLIDER | 加载转速 | setting=DYNAMIC_ISLAND_SPINNER_SPEED | 加载图标转多快。
 1 × SLIDER | 发光扩散 | setting=LYRIC_GLOW_SPREAD | 光散开的范围。
 1 × SLIDER | 可见行数 | setting=BLOSSOM_LINES | 卡片里同时显示几行歌词。
-1 × SLIDER | 完成停留 | setting=DYNAMIC_ISLAND_COMPLETION_HOLD | 下载完成后结果停留多久再收起。
 1 × SLIDER | 对唱分列 | setting=OSD_DUET_SPREAD | 对唱时两行歌词左右分开多远。0 是不分开。
-1 × SLIDER | 常驻歌曲时长(s) | setting=DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING | 正在播放页每次停留多久。要读完歌名与歌手，通常需要比状态页更久。
-1 × SLIDER | 常驻状态时长(s) | setting=DYNAMIC_ISLAND_AMBIENT_STATUS | 状态页（帧率/延迟/时间）每次停留多久。三个数字扫一眼就够，可以短一些。
-1 × SLIDER | 弹出速度 | setting=DYNAMIC_ISLAND_EXPAND_SPEED | 弹出得多快。数值越大越快。
 1 × SLIDER | 弹窗界面缩放 | setting=LYRIC_SEARCH_UI_SCALE | 手动选词那个弹窗的整体大小，文字和间距一起放大。默认偏小，觉得字太小就调大。超过 1.5× 以后弹窗会变得偏扁。改完立刻生效。
 1 × SLIDER | 当前行发光 | setting=CURRENT_GLOW | 正在唱的字的发光强度。
-1 × SLIDER | 排队间隔 | setting=DYNAMIC_ISLAND_QUEUE_INTERVAL | 排队的两条通知之间至少间隔多久。
-1 × SLIDER | 收起速度 | setting=DYNAMIC_ISLAND_COLLAPSE_SPEED | 收起得多快。数值越大越快。
 1 × SLIDER | 整行缩放 | setting=CURRENT_LINE_SCALE | 当前行比其它行大多少。桌面歌词和全屏歌词共用。
 1 × SLIDER | 普通缩放 | setting=NORMAL_SCALE | 其它行的字号。
 1 × SLIDER | 普通透明度 | setting=NORMAL_OPACITY | 其它行有多显眼，越低越不抢戏。
@@ -99,9 +88,8 @@
 1 × SLIDER | 淡出高度 | setting=EDGE_FADE | 离边缘多近开始变淡。
 1 × SLIDER | 滚动柔和 | setting=SCROLL_SMOOTHNESS | 歌词往上滚动有多柔和。
 1 × SLIDER | 灵动岛位置 | setting=DYNAMIC_ISLAND_Y | 胶囊挂多高，越大越往下。
-1 × SLIDER | 灵动岛基础宽度 | setting=DYNAMIC_ISLAND_MAX_WIDTH | 胶囊平时多宽，内容长了自己撑开。
+1 × SLIDER | 灵动岛基础宽度 | setting=DYNAMIC_ISLAND_MAX_WIDTH | 收起时的胶囊宽度。
 1 × SLIDER | 灵动岛大小 | setting=DYNAMIC_ISLAND_SCALE | 胶囊整体大小。
-1 × SLIDER | 灵动岛字体 | setting=DYNAMIC_ISLAND_TEXT_SCALE | 胶囊里的文字大小。
 1 × SLIDER | 灵动岛模糊倍率 | setting=GLASS_BLUR_ISLAND | 单独调灵动岛的模糊倍数。灵动岛很小，太糊会看不清轮廓，所以默认比面板轻一些。只在「灵动岛用真玻璃」打开时有效。
 1 × SLIDER | 玻璃模糊 | setting=GLASS_BLUR | 玻璃后面的画面有多模糊。0 是完全清晰（玻璃效果还在）。
 1 × SLIDER | 玻璃浓度 | setting=GLASS_TINT | 玻璃自己的颜色有多浓。0 是完全透明，1 是几乎看不见后面，字最清楚。
@@ -111,7 +99,6 @@
 1 × SLIDER | 编辑器模糊倍率 | setting=GLASS_BLUR_EDITORS | 单独调 HUD 编辑界面的模糊倍数。编辑时要看清控件，调低一点会更清楚。只在「设置界面用真玻璃」打开时有效。
 1 × SLIDER | 自定义频谱柱数 | setting=SPECTRUM_BAR_COUNT_CUSTOM | 自己定柱子有几根。
 1 × SLIDER | 踩点描边 | setting=BLOSSOM_BORDER | 边框闪多明显。
-1 × SLIDER | 进度条粗细 | setting=DYNAMIC_ISLAND_PROGRESS_HEIGHT | 下载进度条的粗细。
 1 × SLIDER | 逐字KTV动画 | setting=OSD_TRANSITION | 唱过的字和没唱的字之间，过渡有多柔和。
 1 × SLIDER | 逐字动画平滑 | setting=OSD_SMOOTHNESS | 逐字动画有多柔和。
 1 × SLIDER | 逐字鼓动 | setting=OSD_PULSE | 正在唱的字放大多少。要先把上面的「OSD 逐字强调」打开。
@@ -122,8 +109,6 @@
 1 × SLIDER | 面板底色 | setting=BLOSSOM_OPACITY | 卡片底色深不深。
 1 × SLIDER | 面板模糊 | setting=BLOSSOM_BLUR | 卡片背景糊不糊。
 1 × SLIDER | 面板模糊倍率 | setting=GLASS_BLUR_PLAYER | 单独调播放器面板这一面的模糊程度，是在上面「玻璃模糊」的基础上再乘的倍数。1 是和全局一样。只在「播放器面板用真玻璃」打开时有效。
-1 × SLIDER | 音乐卡缩放 | setting=ISLAND_MINI_CARD_SCALE | 五款灵动岛展开音乐卡的整体大小。
-1 × SLIDER | 音乐胶囊最大长度 | setting=ISLAND_MUSIC_CAPSULE_MAX_WIDTH | 短歌词伸展时胶囊跟着变宽，最大长度到这里为止，超出就滚动显示。
 1 × SLIDER | 频谱透明度 | setting=SPECTRUM_OPACITY | 频谱有多透明。一直开着的话，调低一点不那么挡视线。
 1 × SLIDER | 频谱高度 | setting=SPECTRUM_HEIGHT | 频谱有多高。
 1 × THEME_GRID | 配色预设 | setting=- | 点击色卡立即切换；左上角是页面底色，中间是强调色。
@@ -137,7 +122,7 @@
 1 × TOGGLE | 卡点运镜 | setting=- | 放着不动一段时间后，镜头自动跟着音乐节拍切换，像电影一样。你一动就还给你控制。
 1 × TOGGLE | 去人声淡入 | setting=- | 新歌淡入时先只用伴奏进来，避免两首歌的人声同时唱。
 1 × TOGGLE | 发光 | setting=- | 歌词周围带一圈光。
-1 × TOGGLE | 可交互展开 | setting=- | 打开聊天栏时可展开音乐卡，操作播放与收藏；关闭后保持收起。
+1 × TOGGLE | 可交互展开 | setting=- | 打开聊天栏时可展开胶囊，操作播放与收藏。
 1 × TOGGLE | 商籁字形特效 | setting=- | 商籁风格里的描边大字和镜头转场。关掉更省性能，排版和入场动画还在。
 1 × TOGGLE | 商籁文字装饰 | setting=- | 商籁风格里的曲线、丝带和粒子。关掉更省性能，文字动画还在。
 1 × TOGGLE | 回屏保持 | setting=- | 歌词跑出视野时自动滑回你面前，距离不变。
@@ -148,13 +133,6 @@
 1 × TOGGLE | 封闭空间 | setting=- | 在洞里或封闭的房间里时，音乐带回声。
 1 × TOGGLE | 封面渐变 | setting=- | 每个字从左到右在封面代表色之间渐变。要先打开上面的「封面代表色」。
 1 × TOGGLE | 小节对齐 | setting=- | 把交接点挪到最近的节拍线上，让两首歌的鼓点对得齐。
-1 × TOGGLE | 岛内搜索 | setting=- | 游戏里按 Ctrl+F 直接搜歌，按键可以在键位设置里改。灵动岛关着也能用。
-1 × TOGGLE | 常驻 · 帧率 | setting=- | 状态页显示当前帧率。
-1 × TOGGLE | 常驻 · 延迟 | setting=- | 状态页显示服务器延迟。单机或未进服时显示两个短横。
-1 × TOGGLE | 常驻 · 时间 | setting=- | 状态页显示系统时间（时:分）。
-1 × TOGGLE | 常驻 · 正在播放 | setting=- | 把当前歌曲作为一页参与轮换：左侧换成封面，右侧显示歌名与歌手。
-1 × TOGGLE | 常驻 · 轮换显示 | setting=- | 关掉之后固定停在状态页；状态三项全关时才固定显示正在播放页。
-1 × TOGGLE | 常驻灵动岛 | setting=- | 没下载也没通知时胶囊也一直挂着。下面几项要先开它。
 1 × TOGGLE | 当前歌词特效 | setting=- | 唱到的字放大、发光。关掉就只剩换色。
 1 × TOGGLE | 播放器内显示 | setting=- | 在播放器底部和全屏歌词页显示频谱。颜色跟随主题或封面。
 1 × TOGGLE | 播放器面板用真玻璃 | setting=- | 让播放器面板像真正的玻璃，能透出后面的游戏画面。要先把「播放器主题」换成「液态玻璃」或「琉璃」才有效。手机上不能用。
@@ -170,7 +148,7 @@
 1 × TOGGLE | 歌曲信息栏 | setting=- | 在屏幕左上角显示一张歌卡，带封面和歌名。
 1 × TOGGLE | 水面之下 | setting=- | 潜到水下时，音乐听起来是闷闷的。
 1 × TOGGLE | 游戏内显示 | setting=- | 游戏画面底部显示频谱。
-1 × TOGGLE | 灵动岛 | setting=- | 顶部那颗胶囊的总开关。
+1 × TOGGLE | 灵动岛 | setting=- | 顶部律动胶囊的总开关。
 1 × TOGGLE | 灵动岛用真玻璃 | setting=- | 让顶部的灵动岛也用真玻璃。「回弹胶囊」样式不支持。
 1 × TOGGLE | 现代化渲染 | setting=- | 字体更清晰、更好看。「心象」「绘光」「商籁」这三种动效要先开它。
 1 × TOGGLE | 电影黑边 | setting=- | 屏幕上下各加一条黑边，像宽银幕电影。
@@ -184,7 +162,6 @@
 1 × TOGGLE | 距离保持 | setting=- | 走动时歌词跟着你，始终保持那么远。关掉就钉在原地；开着它，「自动避让」不生效。
 1 × TOGGLE | 跳过前奏 | setting=- | 新歌跳过前奏、直接从主体接进来。关掉则从第 0 秒开始淡入。
 1 × TOGGLE | 踩点描边 | setting=- | 边框跟着鼓点亮一下。节拍直接从播放信号上测，不用先开「逐字强调」。
-1 × TOGGLE | 辅助通知 | setting=- | 显示一些不太重要的通知。下载进度这类重要通知不受影响。
 1 × TOGGLE | 边缘淡出 | setting=- | 靠近上下边缘的歌词会渐渐变淡。
 1 × TOGGLE | 过渡动画 | setting=- | 两首歌交接时显示一个动画提示。关掉不影响衔接效果。
 1 × TOGGLE | 进阶模式 | setting=- | 解锁播放队列里的「一键排列」，并让快唱完的那首在人声处让路。
@@ -194,6 +171,5 @@
 1 × TOGGLE | 陀螺模式 | setting=- | 整活特效：跟着音乐节拍，让人物每一拍转一下，默认四拍一圈。什么歌都能自动卡上拍。
 1 × TOGGLE | 降水天气 | setting=- | 下雨、下雪、打雷时，把音乐调小一点，让雨声更清楚。
 1 × TOGGLE | 隐藏 HUD | setting=- | 运镜时隐藏屏幕上的所有界面，退出后恢复。转场效果和黑边仍会显示。
-1 × TOGGLE | 音乐卡 · 显示歌词 | setting=- | 灵动岛上显示正在唱的歌词。关掉则显示歌名和歌手。
 1 × TOGGLE | 音乐频谱 | setting=- | 在屏幕上显示跟着音乐跳动的柱子。关掉不影响播放。
 1 × TOGGLE | 音高跳跃 | setting=- | 两首歌速度对不上时，把其中一首升降一个半音，让调性更合。只在「原版」方案下有效。

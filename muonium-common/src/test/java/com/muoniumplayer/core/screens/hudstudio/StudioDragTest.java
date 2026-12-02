@@ -30,7 +30,24 @@ class StudioDragTest {
     private boolean infoOn, lyricsOn;
 
     private final StudioDrag drag = new StudioDrag();
-    private final Bounds bounds = item -> item.bounds(W, H, null);
+    private final Bounds bounds = item -> item.bounds(W, H, item == HudItem.ISLAND
+            ? new double[]{W * .5 - 88 * HudConfig.dynamicIslandScale,
+                    6 + HudConfig.dynamicIslandY, 176 * HudConfig.dynamicIslandScale,
+                    34 * HudConfig.dynamicIslandScale, 17 * HudConfig.dynamicIslandScale} : null);
+
+    @Test
+    void islandPlacementPreservesMeasuredOriginWithoutOffsetDrift() {
+        Rect measured = HudItem.ISLAND.bounds(W, H, new double[]{123, 86, 152, 34, 17});
+        assertEquals(123, measured.x);
+        assertEquals(86, measured.y);
+        for (int i = 0; i < 3; i++) {
+            HudItem.ISLAND.place(measured.x, measured.y, measured.width, measured.height, W, H);
+            assertEquals(80f, HudConfig.dynamicIslandY);
+            measured = HudItem.ISLAND.bounds(W, H,
+                    new double[]{123, 6 + HudConfig.dynamicIslandY, 152, 34, 17});
+            assertEquals(86, measured.y);
+        }
+    }
 
     @BeforeEach
     void snapshotAndReset() {
@@ -474,9 +491,8 @@ class StudioDragTest {
     @Test
     @DisplayName("靠近另一块的中心线时会吸过去：弱磁吸，不是硬跳")
     void snapsToOtherItemCenterLine() {
-        // 灵动岛中心 y = 6 + 31.68/2 ≈ 21.84。把信息卡拖到上沿 = 24（离它 2.16 像素，阈值内）。
         double islandCenterY = bounds.of(HudItem.ISLAND).y + bounds.of(HudItem.ISLAND).height * .5;
-        double target = 24;
+        double target = islandCenterY + 2.16;
         assertTrue(Math.abs(target - islandCenterY) < StudioDrag.SNAP_THRESHOLD, "夹具前提：确实在吸附范围内");
         frames(true, 0, 50, 20);
         drag.update(true, 0, 50 + 300, 20 + target, bounds);

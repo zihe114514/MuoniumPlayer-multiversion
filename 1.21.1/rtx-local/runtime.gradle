@@ -1,0 +1,5 @@
+gradle.afterProject { p ->
+    if (p.path == ':fabric') {
+        p.dependencies.add('modRuntimeOnly', p.files(p.rootProject.file('rtx-local/rtx-remix-renderer-0.1.1.jar')))
+    }
+}

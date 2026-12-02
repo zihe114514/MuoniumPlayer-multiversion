@@ -21,6 +21,9 @@ import repackage.com.jsyn.ports.UnitInputPort;
 public abstract class VariableRateDataReader extends SequentialDataReader {
     /** 播放速率的缩放因子。名义上为 1.0。 */
     public UnitInputPort rate;
+    public interface SampleObserver { void accept(double[] pcm, int channels, int rate); }
+    public volatile SampleObserver sampleObserver;
+    protected final double[] unscaled = new double[repackage.com.jsyn.Synthesizer.FRAMES_PER_BLOCK * 2];
 
     public VariableRateDataReader() {
         super();

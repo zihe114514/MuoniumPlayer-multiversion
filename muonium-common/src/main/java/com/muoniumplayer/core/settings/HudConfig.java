@@ -22,7 +22,7 @@ public final class HudConfig {
     public static final float SCALE_MAX = 2.0f;
 
     /** 灵动岛样式的最大稳定 ID；1/3/4/5 已移除，不能按枚举数量缩小上限。 */
-    public static final int DYNAMIC_ISLAND_STYLE_MAX = 8;
+    public static final int DYNAMIC_ISLAND_STYLE_MAX = 9;
 
     /** 全屏歌词样式索引上限,与 {@code FullscreenLyricStyle} 的数量保持一致。 */
     public static final int FULLSCREEN_LYRIC_STYLE_MAX = 10;
@@ -507,7 +507,7 @@ public final class HudConfig {
      * 全局灵动岛的视觉预设：0 胶囊、1 玻璃、2 紧凑、3 卡片、4 系统卡片、
      * 5 music focus, 6 liquid glass.
      */
-    public static int dynamicIslandStyle = 2;
+    public static int dynamicIslandStyle = 9;
 
     // 灵动岛动画节奏。1.0 表示历史默认速度,数值越大越快;时长以毫秒计。
     /** 弹出/展开阶段的逼近速度倍率。 */
@@ -836,7 +836,7 @@ public final class HudConfig {
         dynamicIslandProgressHeight = 1.35f;
         dynamicIslandCompletionHoldSeconds = 2.1120691f;
         dynamicIslandQueueIntervalSeconds = 1.9698277f;
-        dynamicIslandStyle = 2;
+        dynamicIslandStyle = 9;
         dynamicIslandExpandSpeed = 1.0f;
         dynamicIslandCollapseSpeed = 1.0f;
         dynamicIslandContentSpeed = 1.0f;

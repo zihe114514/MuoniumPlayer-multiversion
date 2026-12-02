@@ -768,8 +768,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 手势层每帧推进：喂的是与点击分发同一口径的布局坐标。必须在所有消费者
         // （ScrollPanel/歌词页/队列抽屉/延迟点击）之前跑，它们在下面的渲染回调里查询。
         TouchGestures.get().advance(System.nanoTime(),
-                mX / WindowAdaptiveScale.correctionX(),
-                mY / WindowAdaptiveScale.correctionY(),
+                WindowAdaptiveScale.toLayoutX((double) mX),
+                WindowAdaptiveScale.toLayoutY((double) mY),
                 Mouse.isButtonDown(0));
         this.updatePanelScaleAnimation();
         // 两条时钟互不接管：外层从岛展开/收回，内部主页 -> 全屏歌词页。
@@ -2758,12 +2758,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.initialLayoutStage != 0) return;
 
         RenderSystem.refreshResolution();
-        WindowAdaptiveScale.begin();
-        double xScale = WindowAdaptiveScale.correctionX();
-        double yScale = WindowAdaptiveScale.correctionY();
-        double mouseX = mX / xScale;
-        double mouseY = mY / yScale;
-        WindowAdaptiveScale.end();
+        double mouseX = WindowAdaptiveScale.toLayoutX((double) mX);
+        double mouseY = WindowAdaptiveScale.toLayoutY((double) mY);
 
         if (TouchSettings.ENABLED) {
             // 按下只记账（坐标已换算到布局空间，与 dispatchClick 内部口径一致）；

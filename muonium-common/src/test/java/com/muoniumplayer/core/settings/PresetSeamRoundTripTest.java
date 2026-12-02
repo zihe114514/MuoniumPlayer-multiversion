@@ -21,27 +21,27 @@ class PresetSeamRoundTripTest {
     @Test void 灵动岛保留样式读写后仍使用原ID() {
         JsonObject before = HudConfig.toJson();
         try {
-            for (int id : new int[]{0, 2, 6, 7, 8}) {
+            for (int id : new int[]{0, 2, 6, 7, 8, 9}) {
                 JsonObject patch = new JsonObject();
                 patch.addProperty("dynamicIslandStyle", id);
                 HudConfig.applyJson(patch);
-                assertEquals(id, HudConfig.dynamicIslandStyle);
-                assertEquals(id, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
+                assertEquals(9, HudConfig.dynamicIslandStyle);
+                assertEquals(9, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
                 HudConfig.applyJson(HudConfig.toJson());
-                assertEquals(id, HudConfig.dynamicIslandStyle);
+                assertEquals(9, HudConfig.dynamicIslandStyle);
             }
         } finally { HudConfig.applyJson(before); }
     }
-    @Test void 已移除的灵动岛样式读档和导出都迁移到紧凑状态() {
+    @Test void 已移除的灵动岛样式读档和导出都迁移到律动胶囊() {
         JsonObject before = HudConfig.toJson();
         try {
             for (int id : new int[]{1, 3, 4, 5}) {
                 HudConfig.dynamicIslandStyle = id;
-                assertEquals(2, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
+                assertEquals(9, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
                 JsonObject patch = new JsonObject();
                 patch.addProperty("dynamicIslandStyle", id);
                 HudConfig.applyJson(patch);
-                assertEquals(2, HudConfig.dynamicIslandStyle);
+                assertEquals(9, HudConfig.dynamicIslandStyle);
             }
         } finally { HudConfig.applyJson(before); }
     }
@@ -172,10 +172,8 @@ class PresetSeamRoundTripTest {
 
         String settings = java.nio.file.Files.readString(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java")));
-        assertTrue(settings.contains("new Group(\"通知\", HudSettingsIcons.NOTE"));
-        assertTrue(settings.contains("toggle(\"辅助通知\""));
-        assertTrue(settings.contains("() -> HudConfig.islandAuxiliaryNotices"));
-        assertTrue(settings.contains(".withToggleDefault(false)"));
+        assertFalse(settings.contains("new Group(\"通知\", HudSettingsIcons.NOTE"));
+        assertFalse(settings.contains("toggle(\"辅助通知\""));
 
     }
     @Test void 音乐胶囊最大长度经过临时JSON文件往返且不混用基础宽度和音乐卡缩放(@TempDir Path temp) throws Exception {

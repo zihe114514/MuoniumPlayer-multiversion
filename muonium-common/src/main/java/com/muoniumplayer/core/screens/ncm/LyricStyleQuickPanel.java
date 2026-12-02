@@ -1298,7 +1298,7 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
 
         String label = "A-Z";
         double textX = anchorX + (BUTTON_SIZE - FontManager.pf12bold.getStringWidthD(label)) * .5;
-        double textY = anchorY + (BUTTON_SIZE - FontManager.pf12bold.getFontHeight()) * .5;
+        double textY = FontManager.pf12bold.centeredY(anchorY + BUTTON_SIZE * .5);
         FontManager.pf12bold.drawString(label, textX, textY,
                 hexColor(1f, 1f, 1f, alpha * (hover || expanded ? 1f : .82f)));
     }
@@ -1606,7 +1606,7 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
         roundedRect(left, row.y, width, barHeight, 6,
                 hexColor(1f, 1f, 1f, panelAlpha * (hover ? .16f : .08f)));
 
-        double textY = row.y + (barHeight - FontManager.pf12bold.getFontHeight()) * .5;
+        double textY = FontManager.pf12bold.centeredY(row.y + barHeight * .5);
         FontManager.pf12bold.drawString(label, left + 6, textY,
                 hexColor(1f, 1f, 1f, panelAlpha * .82f));
 
@@ -1822,7 +1822,7 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
         double trackY = row.y + (row.height - HSB_TRACK_HEIGHT) * .5;
 
         FontManager.pf12bold.drawString(HSB_LABELS[row.index], rowLeft(row),
-                row.y + (row.height - FontManager.pf12bold.getFontHeight()) * .5,
+                FontManager.pf12bold.centeredY(row.y + row.height * .5),
                 hexColor(1f, 1f, 1f, panelAlpha * .62f));
 
         int segments = row.index == 0 ? HUE_SEGMENTS : RAMP_SEGMENTS;

@@ -73,10 +73,15 @@ public class VariableRateStereoReader extends VariableRateDataReader {
             output0s[i] = current0 * amplitudes[i];
             current1 = ((target1 - source1) * phase) + source1;
             output1s[i] = current1 * amplitudes[i];
+            unscaled[i * 2] = current0;
+            unscaled[i * 2 + 1] = current1;
 
             double phaseIncrement = baseIncrement * rates[i];
             phase += limitPhaseIncrement(phaseIncrement);
         }
+
+        SampleObserver observer = sampleObserver;
+        if (observer != null) observer.accept(unscaled, 2, getFrameRate());
 
         if (ranout) {
             ranout = false;

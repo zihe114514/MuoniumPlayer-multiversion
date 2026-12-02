@@ -91,7 +91,7 @@ public enum MusicPlatform {
     /**
      * @deprecated 只对 {@link #isMuSourceBacked()} 为真的平台有意义；其余平台会落到 NETEASE 兜底。
      */
-    public com.muoniumplayer.core.music.source.MusicSource toMuSource() {
+    public com.muoniumplayer.core.music.source.MusicSource  toMuSource() {
         return this == QQ ? com.muoniumplayer.core.music.source.MusicSource.QQ : com.muoniumplayer.core.music.source.MusicSource.NETEASE;
     }
 

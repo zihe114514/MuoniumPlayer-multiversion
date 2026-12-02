@@ -147,7 +147,7 @@ public final class HudPresetDomain implements PresetDomain {
         int id = value.getAsInt();
         int normalized = DynamicIslandStyle.fromId(id).getId();
         if (normalized == id) return value;
-        report.warn("预设中的灵动岛样式已移除，已改用紧凑状态");
+        report.warn("预设中的灵动岛样式已移除，已改用律动胶囊");
         return new JsonPrimitive(normalized);
     }
     public void apply(JsonObject state, CompatReport report) {

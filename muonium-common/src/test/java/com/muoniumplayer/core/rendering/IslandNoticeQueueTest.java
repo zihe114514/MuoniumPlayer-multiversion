@@ -81,7 +81,7 @@ class IslandNoticeQueueTest {
             assertEquals(elapsed, clock().elapsed());
             assertEquals(-1L, clockField("lastPresented"));
             transition.setBoolean(null, false);
-            assertTrue(DownloadDynamicIsland.needsScreenOverlay());
+            assertFalse(DownloadDynamicIsland.needsScreenOverlay());
         } finally {
             transition.setBoolean(null, previous);
         }
@@ -97,7 +97,7 @@ class IslandNoticeQueueTest {
         assertEquals("waiting-for-hud", get("noticeTitle"));
         assertEquals(elapsed, clock().elapsed());
         assertEquals(-1L, clockField("lastPresented"));
-        assertTrue(DownloadDynamicIsland.needsScreenOverlay(new IslandVisibilityGate.Scene(true, false, false)));
+        assertFalse(DownloadDynamicIsland.needsScreenOverlay(new IslandVisibilityGate.Scene(true, false, false)));
     }
 
     @Test

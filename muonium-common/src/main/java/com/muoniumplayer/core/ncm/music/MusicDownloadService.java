@@ -44,19 +44,29 @@ final class MusicDownloadService {
      */
     @SneakyThrows
     static void downloadMusic(String playUrl, File music, Proxy proxy, Music song) {
+        Thread worker = Thread.currentThread();
+        downloadMusic(playUrl, music, proxy, song, () -> !worker.isInterrupted());
+    }
+
+    @SneakyThrows
+    static void downloadMusic(String playUrl, File music, Proxy proxy, Music song,
+                              java.util.function.BooleanSupplier current) {
         // 一些 CDN 拒绝匿名请求（Bilibili 在没有浏览器
         //User-Agent 加 bilibili Referer 时应答 403），因此主机特定头随传输一起发送。
         Map<String, String> streamHeaders = AudioStreamHeaders.forUrl(playUrl);
         // 房间的提前下载：不碰 musicInfo.downloading（那是当前曲目的下载进度面板的数据源），
         // 也不弹下载卡片。见 CloudMusic#quietDownload 为什么必须按线程记。
         final boolean quiet = CloudMusic.quietDownload();
-        if (!quiet) {
-            MuoniumPlayerExtension.getInstance().musicInfo.downloading = true;
-            MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 0;
-            MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = "0 b/s";
-            DownloadDynamicIsland.beginDownload();
+        final long token = quiet ? 0 : DownloadDynamicIsland.beginMusicDownload(current);
+        synchronized (DownloadDynamicIsland.class) {
+            if (DownloadDynamicIsland.isMusicDownloadCurrent(token)) {
+                MuoniumPlayerExtension.getInstance().musicInfo.downloading = true;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 0;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = "0 b/s";
+            }
         }
 
+        boolean completed = false;
         try {
             InputStream transfer = song != null && song.isYouTube()
                     ? YouTubeMusicService.openStream(song.getSourceId(), playUrl)
@@ -68,12 +78,10 @@ final class MusicDownloadService {
 
                         @Override
                         public void onProgress(double progress) {
-                            if (!quiet) {
+                            synchronized (DownloadDynamicIsland.class) {
+                                if (!DownloadDynamicIsland.isMusicDownloadCurrent(token)) return;
                                 MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = progress;
-                                DownloadDynamicIsland.updateProgress(progress);
-                                if (progress >= 1) {
-                                    MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
-                                }
+                                DownloadDynamicIsland.updateMusicDownload(token, progress);
                             }
                         }
 
@@ -111,9 +119,11 @@ final class MusicDownloadService {
                                 timer.reset();
                                 int diff = (bytesRead - lastBytesRead) * (1000 / checkDelay);
                                 String speed = getSize(diff) + "/s";
-                                if (!quiet) {
-                                    MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = speed;
-                                    DownloadDynamicIsland.updateSpeed(speed);
+                                synchronized (DownloadDynamicIsland.class) {
+                                    if (DownloadDynamicIsland.isMusicDownloadCurrent(token)) {
+                                        MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = speed;
+                                        DownloadDynamicIsland.updateSpeed(speed);
+                                    }
                                 }
                                 lastBytesRead = bytesRead;
                             }
@@ -134,18 +144,23 @@ final class MusicDownloadService {
                 closeQuietly(output);
                 closeQuietly(stream);
             }
-            if (!quiet) {
-                MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 1.0;
-                MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
-                DownloadDynamicIsland.finishDownload();
+            synchronized (DownloadDynamicIsland.class) {
+                if (DownloadDynamicIsland.isMusicDownloadCurrent(token)) {
+                    MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 1.0;
+                    DownloadDynamicIsland.completeMusicDownload(token);
+                }
             }
+            completed = true;
         } catch (Throwable throwable) {
             throwable.printStackTrace();
-            if (!quiet) {
-                MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
-                DownloadDynamicIsland.cancelDownload();
-            }
             music.delete();
+        } finally {
+            synchronized (DownloadDynamicIsland.class) {
+                if (DownloadDynamicIsland.isMusicDownloadCurrent(token)) {
+                    MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
+                }
+                if (!completed) DownloadDynamicIsland.finishMusicDownload(token);
+            }
         }
     }
 

@@ -199,9 +199,6 @@ public class HudStudioScreen extends GuiScreen {
             finish();
             return;
         }
-        // 灵动岛的编辑器预览要显式调一次（真实 HUD 回调只在有下载/通知时才画它）。
-        if (!DownloadDynamicIsland.isDownloadActive()) DownloadDynamicIsland.renderEditorPreview();
-
         toLayout(guiMouseX, guiMouseY);
         long now = System.nanoTime();
         SkijaGfx.pushAttrib();
@@ -224,6 +221,7 @@ public class HudStudioScreen extends GuiScreen {
                     ? panel.layout(focus, frame.panelBody) : null;
             // 布局 × correction = GUI 逻辑。无条件压：只要 GUI 宽 ≠ 布局宽，这一层就不可省。
             SkijaGfx.scale(WindowAdaptiveScale.correctionX(), WindowAdaptiveScale.correctionY());
+            if (HudConfig.dynamicIslandEnabled) DownloadDynamicIsland.renderEditorPreview();
             StudioPainter painter = new StudioPainter(mouseX, mouseY);
             painter.backdrop(layoutW, layoutH, BACKDROP_ALPHA * shown);
             // 舞台的边框与把手画在真实 HUD 之上；界面层最后画，压住一切。

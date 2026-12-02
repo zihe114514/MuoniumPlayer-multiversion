@@ -11,6 +11,33 @@ class PlayerIslandMotionTest {
     private static final double PILL_X = 477.0, PILL_Y = 8.0, PILL_W = 46.0, PILL_H = 14.0;
 
     @Test
+    void settledClosingClearsContentAndHeightBeforeWidth() {
+        double duration = PlayerIslandMotion.CLOSE_MILLIS;
+        PlayerIslandMotion.Sample out = at(closing(1.0), 120, duration * .4);
+        double width = (PANEL_W - out.width) / (PANEL_W - PILL_W);
+        double height = (PANEL_H - out.height) / (PANEL_H - PILL_H);
+        assertTrue(height > width);
+        assertTrue(1.0 - out.contentAlpha > height);
+        out = at(closing(1.0), 120, duration * .05);
+        assertEquals(PANEL_W, out.width);
+        out = at(closing(1.0), 120, duration * .9);
+        assertEquals(0.0, out.contentAlpha);
+    }
+
+    @Test
+    void freshOpeningUnfoldsWidthBeforeHeightAndContent() {
+        double duration = PlayerIslandMotion.OPEN_MILLIS;
+        PlayerIslandMotion.Sample out = at(opening(1.0), 120, duration * .4);
+        double width = (out.width - PILL_W) / (PANEL_W - PILL_W);
+        double height = (out.height - PILL_H) / (PANEL_H - PILL_H);
+        assertTrue(width > height);
+        assertTrue(height > out.contentAlpha);
+        out = at(opening(1.0), 120, duration * .05);
+        assertEquals(PILL_H, out.height);
+        assertEquals(0.0, out.contentAlpha);
+    }
+
+    @Test
     void firstVisibleFrameIsZeroEvenAtNanoTimeZeroAndAfterReset() {
         PlayerIslandMotion.FrameClock clock = new PlayerIslandMotion.FrameClock();
         assertEquals(0.0, clock.step(0L, 880.0 / 3.0));
@@ -89,7 +116,7 @@ class PlayerIslandMotionTest {
         motion.tick(0L);
         int frames = 0;
         while (motion.isRunning() && frames < 30) motion.tick(++frames * 3_000_000_000L);
-        assertEquals(7, frames, "there is no mandatory twelve-step close");
+        assertEquals((int) Math.ceil(PlayerIslandMotion.CLOSE_MILLIS / 3.0 / PlayerIslandMotion.NEIGHBOR_MILLIS), frames);
         assertPill(sample(motion));
     }
 

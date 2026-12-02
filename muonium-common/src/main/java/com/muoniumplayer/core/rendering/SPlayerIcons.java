@@ -197,7 +197,7 @@ public final class SPlayerIcons {
                 if (solid) {
                     canvas.drawPath(stroked, SkijaGfx.fill(argb));
                 }
-                Paint paint = SkijaGfx.stroke(argb, STROKE_WIDTH * grid / GRID);
+                Paint paint = SkijaGfx.stroke(argb, (name.startsWith("island-") ? 2.6 : STROKE_WIDTH) * grid / GRID);
                 paint.setStrokeCap(PaintStrokeCap.ROUND);
                 paint.setStrokeJoin(PaintStrokeJoin.ROUND);
                 canvas.drawPath(stroked, paint);
