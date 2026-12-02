@@ -23,6 +23,8 @@ config/
 *.log
 hs_err_pid*
 replay_pid*
+# LWJGL 运行时把原生库解压到工作目录的 .lwjgl/（各树 <加载器>/ 下，可再生，不入库）
+.lwjgl/
 
 # ---- 反编译参考资料（client jar / fabric-api / JDK，约 470 MB，本地生成）----
 _mcref/
