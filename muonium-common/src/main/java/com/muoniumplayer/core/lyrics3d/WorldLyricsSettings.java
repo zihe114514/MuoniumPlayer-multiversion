@@ -16,6 +16,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     @Override public boolean distanceRandom() { return distanceRandom; }
     @Override public double distanceMin() { return distanceMin; }
     @Override public double distanceMax() { return distanceMax; }
+    @Override public double distanceStepPercent() { return distanceStepPercent; }
     @Override public double spreadDeg() { return spreadDeg; }
     @Override public double scale() { return scale; }
     @Override public boolean facePlayer() { return facePlayer; }
@@ -41,6 +42,8 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     /** 随机距离区间（已归一：下限 ≤ 上限，且都在 3..48 内）。 */
     public double distanceMin = 10.5;
     public double distanceMax = 10.5;
+    /** 相邻两句距离的单次最大变化量（上一句的百分比）；0 = 不限。 */
+    public double distanceStepPercent;
     public boolean facePlayer = true;
     public boolean keepAway = true;
     public double spreadDeg = 30.0;
@@ -113,6 +116,9 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
                 HudConfig.worldLyricsDistanceMax, s.distance);
         s.distanceMin = range[0];
         s.distanceMax = range[1];
+        // 步长百分比：0–100，非法值按 0（不限）处理，保持与加入本项之前一致。
+        double step = HudConfig.worldLyricsDistanceStepPercent;
+        s.distanceStepPercent = Double.isFinite(step) ? Math.max(0.0, Math.min(100.0, step)) : 0.0;
         s.facePlayer = HudConfig.worldLyricsFacePlayer;
         s.keepAway = HudConfig.worldLyricsKeepAway;
         s.spreadDeg = clamp(HudConfig.worldLyricsSpreadDeg, 0.0, 60.0);

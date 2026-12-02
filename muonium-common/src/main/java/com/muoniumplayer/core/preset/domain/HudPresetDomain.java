@@ -32,6 +32,7 @@ public final class HudPresetDomain implements PresetDomain {
             .facet(Facet.BACKGROUND, "fullscreenLyricBackgroundMode", "fullscreenLyricFluidStyle", "fullscreenLyricFluidSaturation",
                     "fullscreenLyricFluidAudio", "fullscreenLyricBackgroundLayers", "fullscreenLyricLayerLatentDither", "fullscreenLyricLayerSora")
             .facet(Facet.WORLD, "worldLyricsDistance", "worldLyricsRandomDistance", "worldLyricsDistanceMin", "worldLyricsDistanceMax",
+                    "worldLyricsDistanceStepPercent",
                     "worldLyricsFacePlayer", "worldLyricsKeepAway", "worldLyricsSpreadDeg", "worldLyricsScale",
                     "worldLyricsScreenAnchor",
                     "worldLyricsModernStyle", "worldLyricsSplitLines", "worldLyricsGlowEnabled", "worldLyricsGlowStrength", "worldLyricsGlowSpread",
@@ -139,7 +140,8 @@ public final class HudPresetDomain implements PresetDomain {
             /* 175 */ "worldLyricsScreenAnchor",
             /* 176 */ "worldLyricsRandomDistance",
             /* 177 */ "worldLyricsDistanceMin",
-            /* 178 */ "worldLyricsDistanceMax"));
+            /* 178 */ "worldLyricsDistanceMax",
+            /* 179 */ "worldLyricsDistanceStepPercent"));
     public String id() { return ID; }
     public String displayName() { return "HUD 与歌词"; }
     public int fragmentVersion() { return 1; }

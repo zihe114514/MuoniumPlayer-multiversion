@@ -37,6 +37,9 @@ import static org.junit.jupiter.api.Assertions.fail;
  *
  * <p>2026-12-02 同一节加入「随机距离」开关与「最近距离」「最远距离」两个滑条（issue #45），
  * 3D 歌词页 34 → 37 条，总数 200 → 203 条；滑条 60 → 62。</p>
+ *
+ * <p>同日再加入「距离步长」滑条（随机距离的单次最大变化量），3D 歌词页 37 → 38 条，
+ * 总数 203 → 204 条；滑条 62 → 63。</p>
  */
 class HudSettingsTaxonomyStaticTest {
 
@@ -47,9 +50,9 @@ class HudSettingsTaxonomyStaticTest {
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 37, 31, 5, 10, 17, 23, 5, 6, 3);
+            8, 26, 32, 38, 31, 5, 10, 17, 23, 5, 6, 3);
 
-    private static final int TOTAL = 203;
+    private static final int TOTAL = 204;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")
@@ -111,7 +114,7 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
-    @DisplayName("滑块条目恰好各出现一次，覆盖 62 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
+    @DisplayName("滑块条目恰好各出现一次，覆盖 63 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
     void slidersAppearExactlyOnce() {
         List<String> settings = new ArrayList<String>();
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
@@ -123,7 +126,7 @@ class HudSettingsTaxonomyStaticTest {
                 }
             }
         }
-        assertEquals(62, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
+        assertEquals(63, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
         assertFalse(settings.contains("GLASS_BLOOM"), "退役的磨砂 bloom 不能作为无效设置暴露");
         assertFalse(settings.contains("GLASS_FUSION"), "参考透镜不使用旧融合描边");
         assertEquals(settings.size(), new HashSet<String>(settings).size(),

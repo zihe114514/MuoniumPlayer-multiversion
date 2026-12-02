@@ -74,6 +74,7 @@
 1 × SLIDER | 3D歌词 最远距离 | setting=WORLD_LYRICS_DISTANCE_MAX | 随机取距离时，离你最远多少格。
 1 × SLIDER | 3D歌词 缩放 | setting=WORLD_LYRICS_SCALE | 歌词整体大小。
 1 × SLIDER | 3D歌词 距离 | setting=WORLD_LYRICS_DISTANCE | 歌词飘在眼前多远（格）。
+1 × SLIDER | 3D歌词 距离步长 | setting=WORLD_LYRICS_DISTANCE_STEP | 相邻两句最多变化上一句距离的这个比例。0 是不限制，每句独立随机；调小就变得平缓。
 1 × SLIDER | 入场回弹 | setting=DYNAMIC_ISLAND_OVERSHOOT | 入场结束时的回弹幅度，0 为不回弹。
 1 × SLIDER | 入场时长(ms) | setting=DYNAMIC_ISLAND_ENTRANCE_DURATION | 入场动画的时长。
 1 × SLIDER | 全屏逐字发光 | setting=FULLSCREEN_GLOW | 全屏歌词的发光强度。

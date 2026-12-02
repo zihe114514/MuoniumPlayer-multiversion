@@ -138,7 +138,9 @@ public enum HudSetting {
     ISLAND_MUSIC_CAPSULE_MAX_WIDTH("音乐胶囊最大长度", 160.0f, 720.0f),
     // ---- 3D 歌词随机距离区间（issue #45）：同样接在枚举末尾，理由见 GLASS_FUSION ----
     WORLD_LYRICS_DISTANCE_MIN("3D歌词 最近距离", 3.0f, 48.0f),
-    WORLD_LYRICS_DISTANCE_MAX("3D歌词 最远距离", 3.0f, 48.0f);
+    WORLD_LYRICS_DISTANCE_MAX("3D歌词 最远距离", 3.0f, 48.0f),
+    /** 相邻两句距离的单次最大变化量（上一句的百分比）；0 = 不限。 */
+    WORLD_LYRICS_DISTANCE_STEP("3D歌词 距离步长", 0.0f, 100.0f);
 
     private final String label;
     private final float min;
@@ -243,6 +245,7 @@ public enum HudSetting {
             case ISLAND_MUSIC_CAPSULE_MAX_WIDTH: return HudConfig.islandMusicCapsuleMaxWidth;
             case WORLD_LYRICS_DISTANCE_MIN: return HudConfig.worldLyricsDistanceMin;
             case WORLD_LYRICS_DISTANCE_MAX: return HudConfig.worldLyricsDistanceMax;
+            case WORLD_LYRICS_DISTANCE_STEP: return HudConfig.worldLyricsDistanceStepPercent;
             case SPIN_STEP: return MusicSpin.stepDegrees();
             case SPIN_BASE_SPEED: return MusicSpin.baseSpeed();
             default: throw new IllegalStateException("Unknown HUD setting: " + this);
@@ -343,6 +346,7 @@ public enum HudSetting {
             case WORLD_LYRICS_DISTANCE_MAX:
                 HudConfig.worldLyricsDistanceMax = Math.max(clamped, HudConfig.worldLyricsDistanceMin);
                 break;
+            case WORLD_LYRICS_DISTANCE_STEP: HudConfig.worldLyricsDistanceStepPercent = clamped; break;
             case SPIN_STEP: MusicSpin.setStepDegrees(clamped); break;
             case SPIN_BASE_SPEED: MusicSpin.setBaseSpeed(clamped); break;
             default: throw new IllegalStateException("Unknown HUD setting: " + this);

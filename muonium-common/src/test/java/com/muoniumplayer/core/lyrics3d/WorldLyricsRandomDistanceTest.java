@@ -58,11 +58,18 @@ class WorldLyricsRandomDistanceTest {
 
     private static WorldLyricsState.Params params(final double distance, final boolean random,
                                                   final double min, final double max) {
+        return params(distance, random, min, max, 0.0);
+    }
+
+    private static WorldLyricsState.Params params(final double distance, final boolean random,
+                                                  final double min, final double max,
+                                                  final double stepPercent) {
         return new WorldLyricsState.Params() {
             @Override public double distance() { return distance; }
             @Override public boolean distanceRandom() { return random; }
             @Override public double distanceMin() { return min; }
             @Override public double distanceMax() { return max; }
+            @Override public double distanceStepPercent() { return stepPercent; }
             @Override public boolean splitLines() { return false; }
             @Override public double spreadDeg() { return 30; }
             @Override public double scale() { return 1; }
@@ -74,6 +81,13 @@ class WorldLyricsRandomDistanceTest {
 
     private static WorldLyricsState.SpawnedLine spawn(WorldLyricsState.Params p, Random random) {
         return WorldLyricsState.spawn(TIMELINE.get(0), TIMELINE, 0, new FlatCamera(), p, random);
+    }
+
+    /** 带「上一句距离」的 spawn：验证单次最大步长。 */
+    private static WorldLyricsState.SpawnedLine spawn(WorldLyricsState.Params p, Random random,
+                                                      double previousDistance) {
+        return WorldLyricsState.spawn(TIMELINE.get(0), TIMELINE, 0, new FlatCamera(), p, random,
+                previousDistance);
     }
 
     private static double distanceOf(WorldLyricsState.SpawnedLine f) {
@@ -329,6 +343,112 @@ class WorldLyricsRandomDistanceTest {
         assertEquals(9.0, WorldLyricsState.targetDistanceOf(f, p), EPS);
         f.spawnDistance = 22.0;
         assertEquals(22.0, WorldLyricsState.targetDistanceOf(f, p), EPS);
+    }
+
+    // ==================== 单次最大步长 ====================
+
+    @Test
+    @DisplayName("步长纯函数：0 不限原样返回；>0 钳进「上一句 ± 上一句×pct%」与区间的交集")
+    void stepLimiterClampsIntoTheWindow() {
+        // 0 = 不限：完全不动
+        assertEquals(40.0, WorldLyricsState.limitDistanceStep(40.0, 10.0, 3.0, 48.0, 0.0), EPS);
+        assertEquals(40.0, WorldLyricsState.limitDistanceStep(40.0, 10.0, 3.0, 48.0, -5.0), EPS,
+                "负值按不限处理");
+
+        // 上一句 10、步长 20% → 窗口 [8, 12]
+        assertEquals(12.0, WorldLyricsState.limitDistanceStep(40.0, 10.0, 3.0, 48.0, 20.0), EPS);
+        assertEquals(8.0, WorldLyricsState.limitDistanceStep(1.0, 10.0, 3.0, 48.0, 20.0), EPS);
+        assertEquals(11.0, WorldLyricsState.limitDistanceStep(11.0, 10.0, 3.0, 48.0, 20.0), EPS,
+                "窗口内的样本原样保留");
+
+        // 没有参照：不限制
+        assertEquals(40.0, WorldLyricsState.limitDistanceStep(40.0, Double.NaN, 3.0, 48.0, 20.0), EPS);
+        assertEquals(40.0, WorldLyricsState.limitDistanceStep(40.0, Double.POSITIVE_INFINITY, 3.0, 48.0, 20.0), EPS);
+
+        // 上一句在区间之外（用户刚改过区间）且窗口与区间不交：交给区间，不硬钳
+        assertEquals(40.0, WorldLyricsState.limitDistanceStep(40.0, 10.0, 30.0, 48.0, 5.0), EPS,
+                "窗口 [9.5, 10.5] 与区间 [30, 48] 不交时不应把样本压到 10.5");
+
+        // 100% 时窗口 = [0, 2×上一句]，仍受区间约束
+        assertEquals(20.0, WorldLyricsState.limitDistanceStep(40.0, 10.0, 3.0, 48.0, 100.0), EPS);
+    }
+
+    @Test
+    @DisplayName("连续采样：步长限定后相邻两句的差不超过上一句的百分比，且仍在区间内")
+    void consecutiveSamplesRespectTheStep() {
+        double lo = 4.0, hi = 40.0, pct = 15.0;
+        Random continuous = new Random(20261202L);
+        double previous = Double.NaN;
+        int limited = 0;
+        for (int i = 0; i < 300; i++) {
+            WorldLyricsState.SpawnedLine f = spawn(params(10.5, true, lo, hi, pct), continuous, previous);
+            double d = f.spawnDistance;
+            assertTrue(d >= lo && d <= hi, "第 " + i + " 句距离越界：" + d);
+            assertEquals(d, distanceOf(f), 1e-9, "落点必须用限定后的距离算");
+            if (Double.isFinite(previous)) {
+                double maxStep = previous * pct / 100.0;
+                assertTrue(Math.abs(d - previous) <= maxStep + 1e-9,
+                        "相邻两句跳变超限：prev=" + previous + " d=" + d + " step=" + maxStep);
+                if (Math.abs(d - previous) < maxStep - 1e-9) limited++;
+            }
+            previous = d;
+        }
+        assertTrue(limited > 0, "从未被限到窗口内部，说明约束没生效");
+    }
+
+    @Test
+    @DisplayName("步长 0 与加入本项之前逐位相同：随机数消耗与落点都不变")
+    void stepZeroKeepsLegacyBehaviour() {
+        CountingRandom a = new CountingRandom(99);
+        CountingRandom b = new CountingRandom(99);
+        WorldLyricsState.SpawnedLine withStep = spawn(params(10.5, true, 4.0, 40.0, 0.0), a, 10.0);
+        WorldLyricsState.SpawnedLine legacy = spawn(params(10.5, true, 4.0, 40.0), b);
+        assertEquals(b.doubles, a.doubles, "步长 0 不得消费额外随机数");
+        assertEquals(legacy.x, withStep.x, 0.0);
+        assertEquals(legacy.y, withStep.y, 0.0);
+        assertEquals(legacy.z, withStep.z, 0.0);
+        assertEquals(legacy.spawnDistance, withStep.spawnDistance, 0.0);
+    }
+
+    @Test
+    @DisplayName("小步长下仍能游走到区间另一端：约束是「每次最多」，不是「永远不动」")
+    void smallStepStillDriftsAcrossTheRange() {
+        double lo = 3.0, hi = 40.0;
+        Random continuous = new Random(7L);
+        double previous = lo;
+        double max = lo;
+        for (int i = 0; i < 2000; i++) {
+            WorldLyricsState.SpawnedLine f = spawn(params(10.5, true, lo, hi, 10.0), continuous, previous);
+            previous = f.spawnDistance;
+            max = Math.max(max, previous);
+        }
+        assertTrue(max > lo + 15.0, "2000 句后仍挤在起点附近，max=" + max);
+    }
+
+    @Test
+    @DisplayName("换歌把步长参照点作废：新歌第一句不受上一首约束")
+    void trackChangeClearsTheStepReference() {
+        double lo = 3.0, hi = 48.0;
+        WorldLyricsState p = state;
+        CloudMusic.lyrics.clear();
+        CloudMusic.lyrics.add(new LyricLine(0L, "一句"));
+        CloudMusic.lyrics.add(new LyricLine(120_000L, "下一句"));
+        WorldLyricsState.Params params = params(10.5, true, lo, hi, 5.0);
+
+        WorldLyricsState.Frame first = p.update(cam, params, T0, true, 100L);
+        assertEquals(1, first.rows.size());
+        double firstDistance = first.rows.get(0).floating.spawnDistance;
+
+        // 换歌：trackKey 变化触发 updateClock 的换歌分支
+        CloudMusic.currentlyPlaying = music();
+        CloudMusic.lyricsTrackKey = CloudMusic.currentlyPlaying.getStableKey() + "#other";
+        WorldLyricsState.Frame second = p.update(cam, params, T0 + 50_000_000L, true, 100L);
+        if (!second.rows.isEmpty()) {
+            double d = second.rows.get(second.rows.size() - 1).floating.spawnDistance;
+            assertTrue(Double.isFinite(d), "新歌第一句应当记录自己的距离");
+            assertTrue(Math.abs(d - firstDistance) <= hi - lo,
+                    "新歌第一句不应被上一首的距离卡住");
+        }
     }
 
     @Test

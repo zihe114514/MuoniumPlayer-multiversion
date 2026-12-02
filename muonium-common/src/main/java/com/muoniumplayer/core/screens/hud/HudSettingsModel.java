@@ -1387,6 +1387,10 @@ public final class HudSettingsModel {
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsRandomDistance),
                                 slider(HudSetting.WORLD_LYRICS_DISTANCE_MAX, "随机取距离时，离你最远多少格。")
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsRandomDistance),
+                                // 单次最大步长：区间拉大时防止相邻两句忽远忽近（读起来像在跳）。
+                                // 0 = 不限＝每句独立随机；数值越大越自由。手感因人而异，交给玩家调。
+                                slider(HudSetting.WORLD_LYRICS_DISTANCE_STEP, "相邻两句最多变化上一句距离的这个比例。0 是不限制，每句独立随机；调小就变得平缓。")
+                                        .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsRandomDistance),
                                 toggle("距离保持", "走动时歌词跟着你，始终保持那么远。关掉就钉在原地；开着它，「自动避让」不生效。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
@@ -2736,8 +2740,8 @@ public final class HudSettingsModel {
             "每句都从视线正前方出现，和现在一样。",
             "每句都贴着屏幕左上角出现。",
             "每句都贴着屏幕右上角出现。",
-            "每句都贴着屏幕左下角出现。",
-            "每句都贴着屏幕右下角出现。",
+            "每句都贴着屏幕左下角出现。开着「不沉入地面」时会被地面限制拉回中线。",
+            "每句都贴着屏幕右下角出现。开着「不沉入地面」时会被地面限制拉回中线。",
             "每句在画面里随机挑个位置出现。"};
 
     /** 当前出现位置的名字（越界按中心读，老配置不会读出空串）。 */
@@ -2982,6 +2986,10 @@ public final class HudSettingsModel {
                 return Math.round(value) + " 行";
             case SPECTRUM_BAR_COUNT_CUSTOM:
                 return Math.round(value) + " 根";
+            // 这一项的取值本身就是 0..100 的百分数（不是 0..1 的系数），不能让上面那条
+            // 「×100 加 %」的分支接住 —— 否则 25 会显示成 2500%。0 表示不限制。
+            case WORLD_LYRICS_DISTANCE_STEP:
+                return value <= 0.5f ? "不限" : Math.round(value) + "%";
             default:
                 return String.format("%.2f", value);
         }

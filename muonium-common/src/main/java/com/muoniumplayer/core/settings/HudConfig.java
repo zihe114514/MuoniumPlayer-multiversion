@@ -355,6 +355,17 @@ public final class HudConfig {
     /** 随机距离区间的上限（格）。默认与固定距离相同。 */
     public static float worldLyricsDistanceMax = 10.5f;
 
+    /**
+     * 相邻两句距离的单次最大变化量，按<b>上一句距离的百分比</b>给；0 = 不限。
+     *
+     * <p>为什么要这一项：区间拉大（比如 4–40）时，纯均匀抽样会让相邻两句忽远忽近，
+     * 读起来像歌词在跳。给一个步长上限就能把它调成「有远近变化但不跳」，而这个手感
+     * 因人而异 —— 交给玩家自己调，省得开发者猜。</p>
+     *
+     * <p>默认 0（不限）＝ 每句独立均匀抽样，与加入本项之前逐位相同。</p>
+     */
+    public static float worldLyricsDistanceStepPercent;
+
     /** 3D 歌词：billboard 朝向跟随玩家。关 = 行首次出现时冻结朝向，绕到侧面被透视压扁。 */
     public static boolean worldLyricsFacePlayer = true;
 
@@ -808,6 +819,7 @@ public final class HudConfig {
         worldLyricsRandomDistance = false;
         worldLyricsDistanceMin = 10.5f;
         worldLyricsDistanceMax = 10.5f;
+        worldLyricsDistanceStepPercent = 0.0f;
         worldLyricsFacePlayer = true;
         worldLyricsKeepAway = true;
         worldLyricsSpreadDeg = 30.0f;
@@ -1030,6 +1042,7 @@ public final class HudConfig {
             worldLyricsRandomDistance = getBoolean(o, "worldLyricsRandomDistance", worldLyricsRandomDistance);
             worldLyricsDistanceMin = clamp(getFloat(o, "worldLyricsDistanceMin", worldLyricsDistanceMin), 3.0f, 48.0f);
             worldLyricsDistanceMax = clamp(getFloat(o, "worldLyricsDistanceMax", worldLyricsDistanceMax), 3.0f, 48.0f);
+            worldLyricsDistanceStepPercent = clamp(getFloat(o, "worldLyricsDistanceStepPercent", worldLyricsDistanceStepPercent), 0.0f, 100.0f);
             worldLyricsFacePlayer = getBoolean(o, "worldLyricsFacePlayer", worldLyricsFacePlayer);
             worldLyricsKeepAway = getBoolean(o, "worldLyricsKeepAway", worldLyricsKeepAway);
             worldLyricsSpreadDeg = clamp(getFloat(o, "worldLyricsSpreadDeg", worldLyricsSpreadDeg), 0.0f, 60.0f);
@@ -1264,6 +1277,7 @@ public final class HudConfig {
             o.addProperty("worldLyricsRandomDistance", worldLyricsRandomDistance);
             o.addProperty("worldLyricsDistanceMin", worldLyricsDistanceMin);
             o.addProperty("worldLyricsDistanceMax", worldLyricsDistanceMax);
+            o.addProperty("worldLyricsDistanceStepPercent", worldLyricsDistanceStepPercent);
             o.addProperty("worldLyricsFacePlayer", worldLyricsFacePlayer);
             o.addProperty("worldLyricsKeepAway", worldLyricsKeepAway);
             o.addProperty("worldLyricsSpreadDeg", worldLyricsSpreadDeg);

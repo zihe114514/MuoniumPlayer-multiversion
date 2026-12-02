@@ -81,6 +81,11 @@ public final class WorldLyricsState {
     private int lastIndex = -1;
     /** 当前 active 句对应的行下标：同句恢复判定用（去抖窗口内换行才重 spawn）。 */
     private int lastSpawnedIdx = -1;
+    /**
+     * 上一句抽到的距离（格）：「随机距离 / 单次最大步长」的参照点。
+     * {@code NaN} = 没有参照（还没生成过、刚换歌、随机档关着）。
+     */
+    private double lastSpawnDistance = Double.NaN;
     /** 暂停检测。 */
     private boolean wasPaused;
     /**
@@ -308,6 +313,17 @@ public final class WorldLyricsState {
         /** 随机距离区间的上限（格）。默认等于 {@link #distance()}，即没有随机。 */
         default double distanceMax() { return distance(); }
 
+        /**
+         * 相邻两句距离的单次最大变化量，按<b>上一句距离的百分比</b>给（0 = 不限）。
+         *
+         * <p>为什么是百分比而不是固定格数：区间跨度 3–48 格是 16 倍，固定「5 格」在近处
+         * 等于没约束（167%）、在远处又过紧（10%）。按百分比给，「变化幅度的观感」在所有
+         * 距离上是一致的，玩家一档调到底就满意。</p>
+         *
+         * <p>默认 0 = 不限，即每句在区间内独立均匀抽样 —— 与加入本项之前逐位相同。</p>
+         */
+        default double distanceStepPercent() { return 0.0; }
+
         /** Above ground：歌词中心不低于眼睛下方 0.5 格（不沉进地面）。 */
         default boolean aboveGround() { return false; }
 
@@ -398,6 +414,18 @@ public final class WorldLyricsState {
     /** 角档向内抖动上限（NDC 比例）：同句多行不叠成一坨字，又不会抖到角外。 */
     static final double ANCHOR_NDC_JITTER = 0.10;
 
+    /**
+     * 角档的舒适度：只走到安全区的这个比例。
+     *
+     * <p>安全区上限是「字面外沿离画面边 6%」，真摆到那儿整句怼着边，长时间看很累。
+     * 0.72 大约等于把字面外沿再往画面里收 12~14% 屏宽，角的感觉还在，边上那股
+     * 压迫感没了。用户反馈「太靠近边缘、不舒服」就是这个系数在调。</p>
+     */
+    static final double ANCHOR_CORNER_COMFORT = 0.72;
+
+    /** 随机档的舒适度：比角档松一点，保留「偶尔靠边」的随机感，但不至于怼边。 */
+    static final double ANCHOR_RANDOM_COMFORT = 0.86;
+
     /** 动效飞字的余量（slack）：按放大后的字面算 NDC 半宽，飞出去也不被边缘裁掉。 */
     static final double ANCHOR_SLACK_BASE = 1.12;
     /** 心象模式：词块位移 + 呼吸/摇摆幅度最大，余量最大。 */
@@ -446,6 +474,19 @@ public final class WorldLyricsState {
     /** 是否选了随机档。 */
     static boolean isRandomAnchor(int anchor) {
         return anchor == ANCHOR_RANDOM;
+    }
+
+    /**
+     * 相机 FOV 的合理区间兜底：NaN / 0 / 极端值一律按 70°。
+     *
+     * <p>宿主的 {@code fovDeg()} 可能来自设置、也可能来自实际投影矩阵反解
+     * （26.3 的 {@code WorldLyricsHudDraw.effectiveVerticalFovDeg}）。任一环节给出
+     * 坏值时视野边界会算成 0 或无穷 —— 角档直接落到画面外、回屏弹簧也会锁死在边上。</p>
+     */
+    static double saneFovDeg(WorldLyricsState.CameraView camera) {
+        double fov = camera.fovDeg();
+        if (!(fov > 10.0) || fov > 175.0) return 70.0;
+        return fov;
     }
 
     // ==================== NDC 屏幕空间投影（出现位置的夹取口径） ====================
@@ -582,9 +623,10 @@ public final class WorldLyricsState {
             double nx = 0.0;
             double ny = 0.0;
             for (int attempt = 0; attempt < ANCHOR_RANDOM_RETRIES; attempt++) {
-                nx = (random.nextDouble() * 2.0 - 1.0) * limitX;
+                nx = (random.nextDouble() * 2.0 - 1.0) * limitX * ANCHOR_RANDOM_COMFORT;
                 double sy = random.nextDouble() * 2.0 - 1.0;
-                ny = sy >= 0.0 ? sy * limitUp : sy * limitDown;
+                ny = sy >= 0.0 ? sy * limitUp * ANCHOR_RANDOM_COMFORT
+                        : sy * limitDown * ANCHOR_RANDOM_COMFORT;
                 if (Math.abs(nx) >= ANCHOR_RANDOM_KEEPOUT_NDC
                         || Math.abs(ny) >= ANCHOR_RANDOM_KEEPOUT_NDC) {
                     break;
@@ -602,11 +644,15 @@ public final class WorldLyricsState {
             case ANCHOR_BOTTOM_RIGHT: sx = 1.0;  limitY = -limitDown; break;
             default: return new double[] {0.0, 0.0};   // 中心档 / 未知档：不偏
         }
-        // 角档向内抖动：同一档的两句不会严丝合缝叠成一行字，又始终留在角上
+        // 角档只走到安全区的 ANCHOR_CORNER_COMFORT：安全区上限意味着「字面外沿刚好
+        // 留 6% 边距」，真摆到那儿整句是怼着画面边的，看久了很难受。往里收一档，
+        // 角的感觉还在，视野边上的压迫感没了。
+        // 再叠 ≤10% 向内抖动：同一档的两句不会严丝合缝叠成一行字，又始终留在角上。
         double jitter = 1.0 - random.nextDouble() * ANCHOR_NDC_JITTER;
+        double k = ANCHOR_CORNER_COMFORT * jitter;
         return new double[] {
-                fromNdcYaw(sx * limitX * jitter, hHalf),
-                fromNdcPitch(limitY * jitter, vHalf)
+                fromNdcYaw(sx * limitX * k, hHalf),
+                fromNdcPitch(limitY * k, vHalf)
         };
     }
 
@@ -1046,7 +1092,11 @@ public final class WorldLyricsState {
                     } else if (idx >= 0 && idx < lines.size()) {
                         LyricLine line = lines.get(idx);
                         if (line != null && !line.isBreakLine && line.lyric != null && !line.lyric.isEmpty()) {
-                            active = WorldLyricsState.spawn(line, lines, idx, camera, params, random);
+                            active = WorldLyricsState.spawn(line, lines, idx, camera, params, random,
+                                    lastSpawnDistance);
+                            // 记住这一句的距离给下一句做步长参照；开关关着时它是 NaN，
+                            // 下一句因此不受约束（等价于每句独立）。
+                            lastSpawnDistance = active.spawnDistance;
                             lastSpawnedIdx = idx;
                             if (resumed) active.resumedAtNanos = nowNanos;
                         } else {
@@ -1262,6 +1312,8 @@ public final class WorldLyricsState {
                 retireActive(nowNanos);
                 lastIndex = -1;
                 lastSpawnedIdx = -1;
+                // 静默退出：下一首的第一句不该受上一首的距离约束
+                lastSpawnDistance = Double.NaN;
             }
             return;
         }
@@ -1273,6 +1325,8 @@ public final class WorldLyricsState {
             retireActive(nowNanos);
             lastIndex = -1;
             lastSpawnedIdx = -1;
+            // 换歌：步长参照点作废，新歌第一句独立随机，不继承上一首的距离
+            lastSpawnDistance = Double.NaN;
             // 换歌后位置从新歌的起点重新起算：旧歌的位置基线作废，
             // 否则新歌第一帧就会被误判成 seek。
             lastFramePosMs = Long.MIN_VALUE;
@@ -1405,6 +1459,27 @@ public final class WorldLyricsState {
     static double targetDistanceOf(SpawnedLine f, Params params) {
         double own = f.spawnDistance;
         return Double.isFinite(own) ? own : params.distance();
+    }
+
+    /**
+     * 把本句抽到的距离限制在「上一句 ± 上一句×percent%」之内，再与区间求交。
+     *
+     * <p>{@code percent <= 0}（默认）、上一句没有记录、或窗口与区间完全不交时原样返回
+     * {@code sampled} —— 后者出现在用户刚改过区间、上一句的距离已落在新区间之外的场合，
+     * 此时按上一句约束没有意义，交给区间本身。</p>
+     *
+     * <p>用「钳制」而不是「重抽到满足」：重抽会消费不确定个随机数，把后面角度抖动的
+     * 序列整体挪位；钳制的随机数消耗恒为 1 次，可预测也可测。</p>
+     */
+    static double limitDistanceStep(double sampled, double previous,
+                                    double lo, double hi, double percent) {
+        if (!(percent > 0.0) || !Double.isFinite(previous)) return sampled;
+        double pct = Math.min(100.0, percent) / 100.0;
+        double maxStep = Math.max(0.0, previous) * pct;
+        double lower = Math.max(lo, previous - maxStep);
+        double upper = Math.min(hi, previous + maxStep);
+        if (!(upper >= lower)) return sampled;
+        return Math.max(lower, Math.min(upper, sampled));
     }
 
     /**
@@ -1544,7 +1619,7 @@ public final class WorldLyricsState {
             groundFloor = Double.NaN;
         }
 
-        double vHalf = Math.max(1.0, camera.fovDeg()) / 2.0;
+        double vHalf = saneFovDeg(camera) / 2.0;
         int wPx = camera.windowWidth();
         int hPx = camera.windowHeight();
         double aspect = (wPx > 0 && hPx > 0) ? (double) wPx / Math.max(1, hPx) : 16.0 / 9.0;
@@ -1763,6 +1838,16 @@ public final class WorldLyricsState {
      */
     static SpawnedLine spawn(LyricLine line, List<LyricLine> lines, int lineIndex, CameraView camera,
                           Params params, Random random) {
+        return spawn(line, lines, lineIndex, camera, params, random, Double.NaN);
+    }
+
+    /**
+     * @param previousDistance 上一句抽到的距离（「单次最大步长」的参照点）；
+     *                         {@code NaN} = 没有参照（第一句、刚换歌、随机档关着），
+     *                         此时不做步长限制
+     */
+    static SpawnedLine spawn(LyricLine line, List<LyricLine> lines, int lineIndex, CameraView camera,
+                          Params params, Random random, double previousDistance) {
         List<String> wrapped = wrap(line.lyric, WRAP_WIDTH);
         long nextMs = nextLineStartMs(lines, lineIndex);
         long[] charTimes = charTimesOf(line, nextMs);
@@ -1784,6 +1869,10 @@ public final class WorldLyricsState {
         if (params.distanceRandom()) {
             double[] range = distanceRange(params.distanceMin(), params.distanceMax(), d);
             d = sampleDistance(range[0], range[1], random);
+            // 单次最大步长：与上一句的差不超过「上一句 × 步长百分比」。默认 0 = 不限，
+            // 此时 limitDistanceStep 原样返回，随机数消耗与落点都不变。
+            d = limitDistanceStep(d, previousDistance, range[0], range[1],
+                    params.distanceStepPercent());
             spawnDistance = d;
         }
         // 散开角随距离收缩：spreadDeg 是为默认 10.5 格标定的（±30° 在近处都在视野内），
@@ -1791,7 +1880,7 @@ public final class WorldLyricsState {
         // 视野边缘之外 —— 回屏弹簧只能把它们拉到视野边缘停住（钳制目标就是边缘），
         // 看起来就是「字生成在背后/拉不回来」。这里把散开角钳到「该距离下可见锥内」：
         // 视野半角 − 字占半角 − 2° 边距，下限 4°（贴着视线也有散落感）。
-        double vHalf = Math.max(1.0, camera.fovDeg()) / 2.0;
+        double vHalf = saneFovDeg(camera) / 2.0;
         double aspect = camera.windowWidth() > 0 && camera.windowHeight() > 0
                 ? (double) camera.windowWidth() / Math.max(1, camera.windowHeight())
                 : 16.0 / 9.0;
@@ -3438,6 +3527,7 @@ public final class WorldLyricsState {
         lastSeenNanos = 0;
         lastIndex = -1;
         lastSpawnedIdx = -1;
+        lastSpawnDistance = Double.NaN;
         lastPlayingNanos = 0;
         wasPaused = false;
         lastFramePosMs = Long.MIN_VALUE;
