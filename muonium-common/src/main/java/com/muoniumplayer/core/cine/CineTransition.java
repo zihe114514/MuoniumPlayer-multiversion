@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.cine;
 
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaShapes;
 import io.github.humbleui.skija.Canvas;
 
@@ -18,8 +18,13 @@ import io.github.humbleui.skija.Canvas;
  * </ol>
  *
  * <h3>渲染路径</h3>
- * <p>树侧 {@code CineHudMixin} 在 HUD 隐藏闸门外提交帧末合成任务，经
- * {@code SkijaHost.deferPostCompositeOverlay} 在最终合成时调用本类。</p>
+ * <p>树侧 {@code CineHudMixin} 在 HUD 隐藏闸门外提交「帧末合成之后」的绘制任务：
+ * 延迟合成的五树经 {@code SkijaHost.deferPostCompositeOverlay}，即时合成的两树经
+ * {@code SkijaHost.deferPostCompositeCineOverlay}（同一个帧末时点，见各树
+ * {@code FramebufferMixin}）。两条路径都在已打开的 Skija 帧里调用本类。</p>
+ *
+ * <p><b>坐标系</b>：画布单位是 GUI 逻辑单位，尺寸取 {@link SkijaHost#guiWidth()} /
+ * {@link SkijaHost#guiHeight()}；不能用布局轴（理由见 {@link CineBars} 的类注释）。</p>
  *
  * <p>遮罩时钟全在 {@link CineDirector}（单消费者），本类只做无状态绘制。</p>
  */
@@ -35,8 +40,8 @@ public final class CineTransition {
         if (!CineDirector.isActive()) return;
         Canvas canvas = SkijaGfx.canvas();
         if (!SkijaGfx.active() || canvas == null) return;
-        double width = RenderSystem.getLayoutWidth();
-        double height = RenderSystem.getLayoutHeight();
+        double width = SkijaHost.guiWidth();
+        double height = SkijaHost.guiHeight();
         if (width <= 0d || height <= 0d) return;
 
         double t = CineShots.smootherstep(frame.progress());

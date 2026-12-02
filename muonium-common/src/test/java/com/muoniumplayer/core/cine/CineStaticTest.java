@@ -1,8 +1,10 @@
 package com.muoniumplayer.core.cine;
 
 import com.muoniumplayer.testsupport.ProjectPaths;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -182,7 +184,13 @@ class CineStaticTest {
     void overlaysStayOnDeferredSkijaPathOutsideHiddenHud() throws Exception {
         String mixin = tree("mixin/CineHudMixin.java");
         assertTrue(mixin.contains("TAIL"));
-        assertTrue(mixin.contains("deferPostCompositeOverlay"));
+        // 两条端口各有自己的帧末登记口：延迟合成端口用 deferPostCompositeOverlay
+        // （与灵动岛同一条帧末链），即时合成端口用 deferPostCompositeCineOverlay
+        // （独立槽，不动灵动岛与玻璃底图）。两者都要求「只登记、不就地开帧」。
+        assertTrue(mixin.contains("deferPostCompositeOverlay")
+                        || mixin.contains("deferPostCompositeCineOverlay"),
+                "运镜覆盖层必须在帧末合成之后才画：Gui.render 的 TAIL 处 GuiGraphics 还没 flush，"
+                        + "就地开帧会被随后的 GUI 提交盖掉一部分");
         assertFalse(mixin.contains("beginFrame"));
         String director = shared("core/cine/CineDirector.java");
         assertTrue(director.contains("CineTransition.render()"));
@@ -204,6 +212,48 @@ class CineStaticTest {
         assertTrue(shared("core/cine/CineSession.java").contains("playback.grid()"));
         assertTrue(shared("core/cine/CineTransition.java").contains("SkijaGfx.canvas()"));
     }
+
+    /**
+     * 每一树都必须有<b>真正的</b>帧末消费点。
+     *
+     * <p>这条守卫是 2026-12-02 补的：此前 1.20.1 recode 与 1.21.1 的
+     * {@code SkijaHost.deferPostCompositeOverlay} 恒返回 false，运镜黑边与转场遮罩
+     * 自 2.4.2 引入起就没显示过；而当时的守卫只查 {@code CineHudMixin} 里出现过
+     * 那个字符串，于是全绿。查「登记」不足以证明「会执行」，这里查消费点本身。</p>
+     */
+    @Test
+    @DisplayName("每棵树都有帧末消费点：覆盖层不许只登记不执行")
+    void everyTreeHasAFrameEndConsumer() throws Exception {
+        Path mixinDir = ProjectPaths.versionJava().resolve(Path.of("com", "muoniumplayer", "mixin"));
+        assertTrue(Files.isDirectory(mixinDir), "找不到本树的 mixin 目录：" + mixinDir);
+        java.util.List<String> consumers = new java.util.ArrayList<String>();
+        try (java.util.stream.Stream<Path> files = Files.walk(mixinDir)) {
+            files.filter(p -> p.getFileName().toString().endsWith(".java")).forEach(p -> {
+                try {
+                    String src = Files.readString(p);
+                    // 延迟端口的消费点调 compositeFrame()；即时端口的调 drawPostCompositeCineOverlay()。
+                    if (src.contains("SkijaHost.compositeFrame()")
+                            || src.contains("SkijaHost.drawPostCompositeCineOverlay()")) {
+                        consumers.add(p.getFileName().toString());
+                    }
+                } catch (IOException failure) {
+                    throw new RuntimeException(failure);
+                }
+            });
+        }
+        assertTrue(!consumers.isEmpty(),
+                "本树没有任何 mixin 调用帧末消费点：运镜覆盖层会被静默丢弃（黑边/转场永远不出现）");
+
+        // 即时端口还必须真的提供这两个方法，否则消费点是空调用。
+        Path host = ProjectPaths.versionJava().resolve(Path.of("com", "muoniumplayer",
+                "render", "skija", "SkijaHost.java"));
+        String hostSrc = Files.readString(host);
+        boolean deferredPort = hostSrc.contains("public static void compositeFrame()");
+        boolean immediatePort = hostSrc.contains("public static void drawPostCompositeCineOverlay()");
+        assertTrue(deferredPort || immediatePort,
+                "SkijaHost 必须提供帧末合成入口（延迟端口 compositeFrame / 即时端口 drawPostCompositeCineOverlay）");
+    }
+
 
     @Test
     void settingsAndBeatAnalysisKeepExistingSingleSource() throws Exception {

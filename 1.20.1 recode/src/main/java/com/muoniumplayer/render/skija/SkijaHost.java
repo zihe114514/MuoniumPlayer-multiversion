@@ -137,6 +137,21 @@ public final class SkijaHost {
      */
     private static float lastImmediateBackdropFrameTime = Float.NaN;
 
+    /**
+     * 帧末（窗口默认帧缓冲已是本帧最终画面）才画的顶层覆盖层 —— 目前只有卡点运镜的
+     * 转场遮罩/电影黑边。
+     *
+     * <p>为什么与灵动岛不共用 {@code deferPostCompositeOverlay}：两棵树是<b>即时合成</b>端口，
+     * 灵动岛在 Screen/HUD 回调里就地开帧、就地合成（观感已经对了，且玻璃底图依赖
+     * {@code beginFrame} 那一刻采主渲染目标）。把整条链路改成帧末会同时改动灵动岛与
+     * 玻璃取景两件已经正常的事。运镜覆盖层需要的只是「这一帧最终画面之上」，所以这里
+     * 只给它一个独立的帧末槽，由 {@code FramebufferMixin} 在
+     * {@code RenderTarget#blitToScreen(II)V} 的出口消费。</p>
+     */
+    private static Runnable postCompositeCineOverlay;
+    /** 运镜覆盖层绘制失败只报一次，且绝不向外抛：调用方是 Mixin 回调，抛出会把游戏带崩。 */
+    private static boolean cineOverlayFailureLogged;
+
     private SkijaHost() {
     }
 
@@ -931,6 +946,58 @@ public final class SkijaHost {
     /** Immediate hosts already render the island after Screen#render. */
     public static boolean deferPostCompositeOverlay(Runnable overlay) {
         return false;
+    }
+
+    /**
+     * 登记一个「帧末合成之后再画」的覆盖层（卡点运镜的转场遮罩/黑边走这条）。
+     *
+     * <p>与 {@link #deferPostCompositeOverlay} 的两点区别：它<b>真的</b>把任务留到帧末
+     * （{@link #drawPostCompositeCineOverlay} 才执行），且只被运镜使用 —— 灵动岛继续走
+     * 即时路径，玻璃底图采集时机不变。</p>
+     *
+     * @return 已登记返回 true；渲染层不可用时返回 false，调用方应当整段跳过（不要回退到
+     *         就地开帧：那一刻 GuiGraphics 还没 flush，画上去会被随后的提交覆盖）
+     */
+    public static boolean deferPostCompositeCineOverlay(Runnable overlay) {
+        if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || offscreen == null) {
+            return false;
+        }
+        postCompositeCineOverlay = overlay;
+        return true;
+    }
+
+    /**
+     * 帧末消费运镜覆盖层：由 {@code FramebufferMixin} 在
+     * {@code RenderTarget#blitToScreen(II)V} 的 TAIL 调用（主渲染目标判等之后）。
+     *
+     * <p>那一刻 {@code mainRenderTarget.unbindWrite()} 已把绑定还原成窗口默认帧缓冲、
+     * 整屏已 blit 过去、而 {@code Window#updateDisplay()}（swapBuffers）还没执行 ——
+     * 唯一「盖在所有内容之上、且不会被本帧任何后续绘制覆盖」的时点。
+     * 因此这里开一帧、画、{@code endFrame()} 就地合成到 {@link #savedFbo}（此时就是
+     * 窗口默认帧缓冲），与即时端口的合成口径完全一致。</p>
+     */
+    public static void drawPostCompositeCineOverlay() {
+        Runnable overlay = postCompositeCineOverlay;
+        postCompositeCineOverlay = null;
+        if (overlay == null || disabled || DEBUG_DRAW_DIRECT
+                || context == null || offscreen == null || inFrame) {
+            return;
+        }
+        if (beginFrame() == null) {
+            return;
+        }
+        try {
+            overlay.run();
+        } catch (Throwable failure) {
+            // 运镜覆盖层只是视觉层：抛出去会让 Mixin 回调把整个游戏带崩，
+            // 也不能顺手停用渲染层（HUD/播放器还在用）。
+            if (!cineOverlayFailureLogged) {
+                cineOverlayFailureLogged = true;
+                log("卡点运镜覆盖层绘制失败，本帧已跳过: " + failure);
+            }
+        } finally {
+            endFrame();
+        }
     }
 
     /** 帧内当前 canvas；不在帧内时为 null。 */
