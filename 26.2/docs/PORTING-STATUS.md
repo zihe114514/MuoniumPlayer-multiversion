@@ -1,4 +1,4 @@
-# 1.8.9 Forge -> 1.20.1 Fabric 移植状态 本工程：`C:\MUSIC\1.20.1\muoniumplayer` ## 结论 移植完成，界面能画、游戏能玩。707 个 java 文件（原 718，删掉 `lain/mods/inputfix` 的 11 个 CoreMod 文件）。 | 项 | 状态 |
+# 1.8.9 Forge -> 1.20.1 Fabric 移植状态 本工程：`1.20.1\muoniumplayer` ## 结论 移植完成，界面能画、游戏能玩。707 个 java 文件（原 718，删掉 `lain/mods/inputfix` 的 11 个 CoreMod 文件）。 | 项 | 状态 |
 | --- | --- |
 | `gradlew build` | 绿。产物 `build/libs/MuoniumPlayer-1.3.0.jar`（44.6 MB，含 9 个 Jar-in-Jar 依赖） |
 | `gradlew test` | 绿。21 条离线探针全过 |
@@ -68,7 +68,7 @@ gl_ModelViewProjectionMatrix` 一个都不存在，**编译直接失败**，而�
 LWJGL2->3 改名：`glGetInteger/Float/Boolean(int,Buffer)` -> `glGetIntegerv/Floatv/Booleanv`、
 `glUniform1/4(int,FloatBuffer)` -> `glUniform1fv/4fv`、`glMultMatrix` -> `glMultMatrixf`。
 `Logger` 不再实现 `org.apache.logging.log4j.Logger`（1.20.1 的接口大得多），
-唯一的使用者 `MuoniumPlayerEventHandler` 改成声明本项目自己的类型。 ## 环境（踩过的坑） - Gradle 守护进程必须 **JDK 21**（`fabric-loom 1.17.19` 硬要求），编译与 `runClient` 用 **JDK 17** toolchain（1.20.1 的目标运行时）。两者都写在 `gradle.properties`。 调 gradlew 前先 `$env:JAVA_HOME='C:\Users\24914\.jdks\ms-21.0.12.1'`。
+唯一的使用者 `MuoniumPlayerEventHandler` 改成声明本项目自己的类型。 ## 环境（踩过的坑） - Gradle 守护进程必须 **JDK 21**（`fabric-loom 1.17.19` 硬要求），编译与 `runClient` 用 **JDK 17** toolchain（1.20.1 的目标运行时）。两者都写在 `gradle.properties`。 调 gradlew 前先 `$env:JAVA_HOME='${JAVA_HOME}'`。
 - `repo.maven.apache.org` 本机直连超时，走 7890 代理时 Gradle 侧 TLS 握手被中断 （curl 同一 URL 走代理却是 200，原因未查明）。`build.gradle` 里把所有 Maven Central 仓库（含 Loom 注入的 `mavenCentral()`）改写到阿里云。
 - `libraries.minecraft.net` 反过来是**必须直连**（走代理会 `Connection was aborted`）， 已写进 `nonProxyHosts`。
 - Gradle 发行包从 `services.gradle.org` 下载约 50KB/s，改用腾讯镜像（4 秒下完 140MB）， 已写进 `gradle-wrapper.properties`。

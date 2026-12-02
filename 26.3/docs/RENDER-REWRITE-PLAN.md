@@ -1,4 +1,4 @@
-# 渲染层重写方案：用 Skija (Skia) 取代自写固定管线模拟层 > 工作目录 `C:\MUSIC\1.20.1 recode`。基线是 `C:\MUSIC\1.20.1\muoniumplayer` 的原样副本，
+# 渲染层重写方案：用 Skija (Skia) 取代自写固定管线模拟层 > 工作目录 `1.20.1 recode`。基线是 `1.20.1\muoniumplayer` 的原样副本，
 > 已作为 git 首个提交（`c5503c2`）固化，任何时候都可以 `git diff c5503c2` 看清改了什么。
 >
 > **范围铁律：只重写渲染层，不动业务逻辑。** 边界定义见第 2 节。 --- ## 1. 可行性已验证（不是估计，是实测） 重写的前提是「Skia 能在 Fabric 环境里工作」。这件事已经用探针
@@ -142,7 +142,7 @@ Skia 的 `TextBlob` 不直接支持「一个 blob 多种颜色」，所以实现
 3. `NCMScreen` / `MusicLyricsPanel` / `KaraokeTextCompositor` / `ScrollText` 的自定义合成 → 逐个改成 `saveLayer` **决策**：`Framebuffer` 整类删除，不保留门面。它的 11 个使用点都在渲染层内部，
 没有业务代码直接依赖，所以不需要冻结签名。 ### 6.8 视觉不会像素级一致 Skia 的抗锯齿、gamma、圆角几何与现在手写 shader 的输出**必然有差异**。
 这不是 bug，但必须被度量而不是被忽略。 **决策：建立截图对照。** 在删除旧实现之前，用基线工程
-（`C:\MUSIC\1.20.1\muoniumplayer`，未改动）截一组参考图，
+（`1.20.1\muoniumplayer`，未改动）截一组参考图，
 recode 侧截同样的图，逐屏人工比对。对照清单见第 8 节。 --- ## 7. 实施顺序 每个阶段结束都要 `gradlew compileJava` 通过 + git 提交。
 **不满足验收标准不进下一阶段。** ### S1 — 宿主层（不改任何现有行为） 写 `SkijaHost` / `SkijaFrame` / `SkijaPaintStack`。
 挂进 `MuoniumPlayerMod` 的两个渲染回调，但**只开一个帧边界，什么都不画**。 **验收**：客户端启动正常，帧率无明显变化，日志无 GL 错误；
@@ -172,7 +172,7 @@ GuiHudEditorPro.java 56 处
 `git diff` 必须显示只改了绘制调用，坐标/进度/命中测试的表达式未变。 ### S8 — 删除旧实现 + 换测试 按第 5 节清单删。`ShaderPortProbeTest` 换成钉 Skia 行为的新测试
 （例如：圆角矩形的四个角像素必须是透明的、文字宽度必须大于 0、颜色码分段数正确）。 **验收**：`gradlew clean build test` 一次过；`git diff c5503c2 --stat` 的改动范围
 落在渲染层内；第 8 节的截图对照清单全部走查完毕。 ### S9 — 性能与收尾 量帧率（基线从来没量过，S1 时先量一次基线值）；补齐四个平台的原生库；
-删除 `SkijaProbe`；写变更说明。 --- ## 8. 截图对照清单（S2 起每阶段都用） 基线截图从未改动的 `C:\MUSIC\1.20.1\muoniumplayer` 取，工具是 `tools\mcdrive.ps1`。
+删除 `SkijaProbe`；写变更说明。 --- ## 8. 截图对照清单（S2 起每阶段都用） 基线截图从未改动的 `1.20.1\muoniumplayer` 取，工具是 `tools\mcdrive.ps1`。
 **窗口要开大**（854x480 + GUI Scale 2 只有 427x240 逻辑分辨率，面板会被边缘裁到，
 那是布局拥挤不是渲染错误）。 | # | 画面 | 关注点 |
 | --- | --- | --- |
@@ -209,4 +209,4 @@ GuiHudEditorPro.java 56 处
 | 性能未知 | 可能掉帧 | S1 先量基线；`saveLayer` 用量要看着 |
 | 原生库体积 46 MB | 分发体积 | 开发期只打本机平台；发布时再全平台 |
 | 打成正式 jar 后原生库加载行为变化 | 发布版起不来 | `SkijaNatives` 的第二条路径已备好；发布前必须测一次真实安装 | **回退点**：git 的 `c5503c2` 是未改动基线。每个阶段一个提交，任何阶段出问题都能单独回退。
-基线工程 `C:\MUSIC\1.20.1\muoniumplayer` 全程不动，随时可对照运行。
+基线工程 `1.20.1\muoniumplayer` 全程不动，随时可对照运行。

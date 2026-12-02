@@ -1,6 +1,6 @@
-# MuoniumPlayer 1.20.1 -> 1.21.1 Fabric 移植记录 工程目录：`C:\MUSIC\1.21.1`
-基线：`C:\MUSIC\1.20.1 recode`（Skija 渲染层版，唯一参考来源）
-旁证：`C:\MUSIC\1.21.11 recode` 是同一份代码到 **1.21.11** 的移植。1.21.11 的 blaze3d 被整体重写，
+# MuoniumPlayer 1.20.1 -> 1.21.1 Fabric 移植记录 工程目录：`1.21.1`
+基线：`1.20.1 recode`（Skija 渲染层版，唯一参考来源）
+旁证：`1.21.11 recode` 是同一份代码到 **1.21.11** 的移植。1.21.11 的 blaze3d 被整体重写，
 那边为此加了 mixin、清空了 AW、改了包名；**本次 1.21.1 完全没有这些问题**，两份记录不要混着看。 --- ## 一、当前状态 | 项 | 结果 |
 | --- | --- |
 | `gradlew compileJava` | 通过（只需改 4 处，全部是签名变更） |
@@ -51,7 +51,7 @@ fabric-api 的 `HudRenderCallback` / `ScreenEvents` / `ClientTickEvents` / `KeyB
 | Maven Central | 直连超时 / 代理握手中断 | 同上 | 保持 `build.gradle` 里改写到阿里云的 `repositories.all(retargetCentral)` | 症状对照：`Could not HEAD 'https://maven.fabricmc.net/...-sources.jar' ... Connection timed out`
 = 第一条；`Execution failed for task ':downloadAssets' ... DownloadException: Failed to download`
 = 第二条（这条报错不打 URL，只能自己拿 `assets/indexes/1.21.1-*.json` 里的哈希去 curl 对比）。 命令（PowerShell）： ```powershell
-cd 'C:\MUSIC\1.21.1'; $env:JAVA_HOME='C:/Users/24914/.jdks/ms-21.0.12.1'
+cd '1.21.1'; $env:JAVA_HOME='${JAVA_HOME}'
 .\gradlew.bat compileJava --console=plain
 .\gradlew.bat test --console=plain
 .\gradlew.bat build --console=plain # 实机：MU_QUICKPLAY 直接进存档，省掉在标题界面盲点鼠标
@@ -66,11 +66,11 @@ Select-String -Path build\runclient.out.log -Pattern 'Skija|GL_INVALID|已停用
 AW 保持无条目；`SkijaHost` 对 `blaze3d.platform.GlStateManager` / `BufferRenderer.reset()` /
 unpack 布局复位这三样的依赖不许被「顺手现代化」。扫源码前先去注释（注释里刻意保留了 1.20.1 的旧写法）。 原有 31 项（`Lwjgl2KeycodeProbeTest` / `DynamicIslandMathProbeTest` / `LyricParserProbeTest` /
 `RenderLayerStaticTest` / `SkijaGeometryStaticTest` / `SkijaTextStaticTest`）**一行未改**，全绿。
-这也从侧面说明业务层与渲染层在本次移植中确实零改动。 --- ## 七、已知遗留 1. **实机只验到「进存档 + Skija 起来 + 零 GL 错误」这一层**。播放器界面 / HUD 编辑器 / 逐字歌词 / 灵动岛 / 封面墙的逐屏视觉对照没做（基线截图在 `C:\MUSIC\1.20.1 recode\build\shot-*.png`）。 由于渲染层与业务层零改动、且渲染路径的自动停用日志为空，风险集中在 MC 侧 GUI 尺寸/缩放语义而不是绘制本身。
+这也从侧面说明业务层与渲染层在本次移植中确实零改动。 --- ## 七、已知遗留 1. **实机只验到「进存档 + Skija 起来 + 零 GL 错误」这一层**。播放器界面 / HUD 编辑器 / 逐字歌词 / 灵动岛 / 封面墙的逐屏视觉对照没做（基线截图在 `1.20.1 recode\build\shot-*.png`）。 由于渲染层与业务层零改动、且渲染路径的自动停用日志为空，风险集中在 MC 侧 GUI 尺寸/缩放语义而不是绘制本身。
 2. 需要真实账号的功能一如基线未验：各平台登录与搜索、解灰、私人 FM、一起听、听歌时长上报、歌单同步。
 3. **Skija 原生库只打 `windows-x64`**（`gradle.properties` 的 `skija_natives`）。发布前需补 linux-x64 / macos-x64 / macos-arm64，四平台合计约 46 MB；`SkijaNatives` 会按 `os.name`/`os.arch` 自动挑路径。
-4. 本工程**没有 git 仓库**（未 init）。基线 `C:\MUSIC\1.20.1 recode` 那边的改动也从未提交。
-5. `docs/PORTING-1.21.11-SKIJA.md` 与 `docs/PORTING-STATUS.md` 是从基线一起带过来的历史文档 （分别是 1.21.11 的交接说明与 1.8.9 -> 1.20.1 的记录），本文只覆盖 1.20.1 -> 1.21.1。 --- ## 八、Fabric Loader 支持范围 **结论：`depends.fabricloader = ">=0.15.11"`，上界不设。** 0.15.11 是本 mod 在 1.21.1 上的真实下界，
+4. 本工程**没有 git 仓库**（未 init）。基线 `1.20.1 recode` 那边的改动也从未提交。
+5. `docs/PORTING-STATUS.md` 是从基线保留的 1.8.9 -> 1.20.1 历史移植记录；本文只覆盖 1.20.1 -> 1.21.1。 --- ## 八、Fabric Loader 支持范围 **结论：`depends.fabricloader = ">=0.15.11"`，上界不设。** 0.15.11 是本 mod 在 1.21.1 上的真实下界，
 不是保守取值；比它更低的 loader 装上去只会变成「装上了但 fabric-api 缺失」这种更难排查的失败。 下界是怎么定出来的（三条都实测过，缺一条都不足以下这个结论）： 1. **fabric-api 是硬依赖，它自己的下限就是天花板。** 解包 `fabric-api-0.116.15+1.21.1.jar`： 根 `fabric.mod.json` 写 `fabricloader >=0.15.11`，内嵌的 **49 个模块逐个核对，无一例外也是 `>=0.15.11`**。 所以 mod 侧再往下写都不会真的多支持一个 loader 版本。
 2. **本 mod 自己用到的 loader 侧能力在 0.15.x 上齐备**：`ClientModInitializer`、 mixin 配置（`minVersion 0.8` / `compatibilityLevel JAVA_21`，且 `client` 数组为空、不做任何注入）、 access widener（无条目）。关键是 JAVA_21 这一项：0.15.11 带的是 `sponge-mixin 0.13.3+mixin.0.8.5`（0.16.9 是 0.15.4、0.19.3 是 0.17.3）， 实测日志明确打出 `Compatibility level set to JAVA_21`，没有报不支持。
 3. **0.15.11 已实机跑通**（把 `loader_version` 临时压到 0.15.11 后 `runClient`）： `Loading Minecraft 1.21.1 with Fabric Loader 0.15.11` -> 进存档 -> `[MuoniumPlayer/SkijaHost] DirectContext 创建成功` / `离屏目标已建立 854x480`， 全程 0 条 `GL_INVALID` / 异常 / 渲染路径自动停用日志。 截图 `build/shot-ncm.png`（游戏内 HUD 信息胶囊：圆角、图标字体、渐变都对）与 `build/shot-hud.png`（H 打开的「音乐 HUD 设置」：侧栏图标字体、中文、开关、搜索框、滚动条、卡片阴影都对）。 上界不设的依据：1.21.1 在 fabric meta 上可用的 loader 一直到 0.19.4，其中 0.19.3 是本工程

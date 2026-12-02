@@ -17,8 +17,7 @@ concurrency:
 jobs:
   # ---------------------------------------------------------------
   # 七棵版本树各自独立 Gradle 构建（JDK / 映射 / 插件各不同，禁止合并）。
-  # gradle.properties 钉了本机 JDK 绝对路径与本机代理（127.0.0.1:7890），
-  # CI 上两者都不存在 —— 由 Sanitize 步骤在工作副本里摘除。
+  # CI 使用 setup-java 提供 JDK；Sanitize 步骤防止本机配置进入构建。
   # ---------------------------------------------------------------
   build-and-test:
     name: ${{ matrix.tree }} - ${{ matrix.loader }}
@@ -92,10 +91,7 @@ jobs:
         shell: bash
         run: |
           cd "${{ matrix.tree }}"
-          # gradle.properties 钉了本机设定，CI 上必须摘除（只改工作副本，不回写仓库）：
-          #   1) org.gradle.java.home=C:/Users/... —— CI 无此路径，Gradle 直接拒启
-          #   2) systemProp.*proxyHost/Port=127.0.0.1:7890 —— CI 无本地代理，
-          #      走它会全军覆没（含 Gradle Central Plugin Portal 拉 shadow 插件）
+          # 防御性移除本机 Java 与代理设置；只改 CI 工作副本。
           sed -i \
             -e '/^org\.gradle\.java\.home=/d' \
             -e '/^systemProp\.http\.proxyHost=/d' \

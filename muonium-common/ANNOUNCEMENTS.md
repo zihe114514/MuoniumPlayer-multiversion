@@ -172,7 +172,7 @@ git diff -- update.json
 ```
 
 6. 用分发仓自身的提交习惯创建内容提交。推送前再次检查 staged diff 与目标分支。不要对 `main` 强推，不要用主仓的旧副本覆盖分发仓。
-7. 推送成功后，把远端 `main` 上的 `update.json` **单向同步到主仓忽略副本**：`C:\MUSIC\tools\update-manifest\update.json`。这是为本地工具/测试保持副本一致，不是回写源文件。
+7. 推送成功后，把远端 `main` 上的 `update.json` **单向同步到主仓忽略副本**：`tools\update-manifest\update.json`。这是为本地工具/测试保持副本一致，不是回写源文件。
 8. 在客户端公告中心点「刷新」复核新内容；镜像缓存可能延迟，首次未更新时先核对远端提交与 JSON，再等 CDN 缓存失效。客户端自动检查仍有 30 分钟本地缓存。
 
 编辑前后至少保留一份本地备份或可恢复的 git diff。撤回错误内容时做一个新的修正提交并递增 revision；不要改写远端历史。

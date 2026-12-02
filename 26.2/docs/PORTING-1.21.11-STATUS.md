@@ -1,6 +1,6 @@
-# MuoniumPlayer 1.21.11 Fabric 移植 — 完成状态 工程目录：`C:\MUSIC\1.21.11 recode`
-基线：`C:\MUSIC\1.20.1 recode`（Skija 渲染层版，**唯一参考来源**）
-本文覆盖 `docs/PORTING-1.21.11-SKIJA.md` 的计划部分；那份是交接说明，这份是实际落地记录。 --- ## 一、当前状态 | 项 | 结果 |
+# MuoniumPlayer 1.21.11 Fabric 移植 — 完成状态 工程目录：`1.21.11 recode`
+基线：`1.20.1 recode`（Skija 渲染层版，**唯一参考来源**）
+本文保留 1.21.11 Fabric 移植的实际落地记录；其中的状态与验证结论仅对应当时的移植阶段。 --- ## 一、当前状态 | 项 | 结果 |
 | --- | --- |
 | `gradlew compileJava` | 通过 |
 | `gradlew test` | **39 项全绿** |
@@ -21,7 +21,7 @@ Skija 渲染层也不再需要动 MC 的附件。Loom 会打印一句
 `Port121StaticTest#accessWidener保持空` 钉住了这条。 代理与仓库配置**原样保留**：`gradle.properties` 里的 `127.0.0.1:7890` 与 nonProxyHosts 白名单、
 `build.gradle` 里把所有 Maven Central 改写到阿里云的 `repositories.all(retargetCentral)` 都不能删
 （本机 repo.maven.apache.org 直连超时、走代理握手被中断）。 --- ## 三、1.21.11 API 差异（全部经 javap 实测，未凭记忆） 实测用的 jar： ```
-C:\Users\24914\.gradle\caches\fabric-loom\minecraftMaven\net\minecraft\minecraft-merged\1.21.11-net.fabricmc.yarn.1_21_11.1.21.11+build.6-v2\minecraft-merged-1.21.11-net.fabricmc.yarn.1_21_11.1.21.11+build.6-v2.jar
+${USER_HOME}\.gradle\caches\fabric-loom\minecraftMaven\net\minecraft\minecraft-merged\1.21.11-net.fabricmc.yarn.1_21_11.1.21.11+build.6-v2\minecraft-merged-1.21.11-net.fabricmc.yarn.1_21_11.1.21.11+build.6-v2.jar
 ``` ### 3.1 blaze3d / GL | 1.20.1 | 1.21.11 |
 | --- | --- |
 | `com.mojang.blaze3d.platform.GlStateManager` | **`com.mojang.blaze3d.opengl.GlStateManager`** |
@@ -90,7 +90,7 @@ public class FramebufferMixin { @Inject(method = "blitToScreen()V", at = @At("TA
 仍然等于快照值，所以真实与缓存天然一致，不需要同样的处理。
 `_pixelStore` 是无缓存直通，也不需要。
 ## 五、实机验证（已过） 启动方式： ```powershell
-cd 'C:\MUSIC\1.21.11 recode'; $env:JAVA_HOME='C:/Users/24914/.jdks/ms-21.0.12.1'
+cd '1.21.11 recode'; $env:JAVA_HOME='${JAVA_HOME}'
 $env:MU_QUICKPLAY='新的世界' # 直接进存档，省去在标题界面盲点鼠标
 .\gradlew.bat runClient --console=plain
 ``` 到进入存档约 80 秒。驱动脚本： ```powershell
@@ -133,11 +133,11 @@ PowerShell 5.1 按 ANSI 读无 BOM 的 `.ps1`，中文注释会让它解析失�
 | `SkijaTextStaticTest` | 4 | 字体覆盖率、度量、CPU/整形光栅有墨迹 |
 | **`Port121StaticTest`**（本轮新增） | **8** | 帧末合成三段链路完整（`FramebufferMixin` 存在 + 注册 + 判等主帧缓冲，且禁止再注册已被证伪的 `GuiRendererMixin`）；`endFrame` 不合成；合成目标是常量 `WINDOW_FRAMEBUFFER` 而非「当前绑定」；`GlSnapshot` 与 unpack 复位未被回退；`GlStateManager` 包名；纹理还原必须同时写缓存和裸 GL；不引用已删除的类；AW 保持空 | `Port121StaticTest` 与 `RenderLayerStaticTest` 扫源码时都会**先去注释**：
 注释里提到 `BufferRenderer` / `Shaders` 之类已删除的旧 API 是刻意保留的移植说明。 跑法： ```powershell
-cd 'C:\MUSIC\1.21.11 recode'; $env:JAVA_HOME='C:/Users/24914/.jdks/ms-21.0.12.1'
+cd '1.21.11 recode'; $env:JAVA_HOME='${JAVA_HOME}'
 .\gradlew.bat test --console=plain
 ``` javac 的错误走 **stderr**；用 `Start-Process -RedirectStandardError` 时记得读 `.err.log`。
 首次编译约 3m40s（含 remap sources），之后约 30s。 --- ## 八、已知遗留 1. **Skija 原生库只打 `windows-x64`**（`gradle.properties` 的 `skija_natives`）。 发布前需补 linux-x64 / macos-x64 / macos-arm64，四平台合计约 46 MB。 `SkijaNatives` 会按 `os.name`/`os.arch` 自动挑资源路径，只需在 `build.gradle` 加 include。
 2. 资源文件已全部就位、与 1.20.1 基线逐字节一致（18 字体 / 11 贴图 / 5 个 yrc / lang / `IngameIME.dll`）， **不需要再迁**。
-3. 本工程**没有 git 仓库**（未 init）。基线 `C:\MUSIC\1.20.1 recode` 那边的改动也从未提交， 回退点 `c5503c2`。
-4. `C:\MUSIC\1.21.11\MuoniumPlayer` 是**坏的旧尝试**，任何情况下都不要参考。
+3. 本工程**没有 git 仓库**（未 init）。基线 `1.20.1 recode` 那边的改动也从未提交， 回退点 `c5503c2`。
+4. `1.21.11\MuoniumPlayer` 是**坏的旧尝试**，任何情况下都不要参考。
 5. `hudRenderDisabled` / `screenRenderDisabled` 兜底闸门仍在：渲染路径首次抛异常时打一条日志 并永久关闭该路径，保证「mod 装上后游戏还能玩」。实机验证时若界面完全不出现， **先去日志里搜这两条**，不要以为是没画。
