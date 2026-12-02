@@ -135,7 +135,10 @@ public enum HudSetting {
     /** 不按节拍时的基础恒速（度/秒）：0 退回纯拍点步进，节拍间完全停住。 */
     SPIN_BASE_SPEED("陀螺模式 过渡转速", 0.0f, 360.0f),
     // ---- 音乐胶囊 ----
-    ISLAND_MUSIC_CAPSULE_MAX_WIDTH("音乐胶囊最大长度", 160.0f, 720.0f);
+    ISLAND_MUSIC_CAPSULE_MAX_WIDTH("音乐胶囊最大长度", 160.0f, 720.0f),
+    // ---- 3D 歌词随机距离区间（issue #45）：同样接在枚举末尾，理由见 GLASS_FUSION ----
+    WORLD_LYRICS_DISTANCE_MIN("3D歌词 最近距离", 3.0f, 48.0f),
+    WORLD_LYRICS_DISTANCE_MAX("3D歌词 最远距离", 3.0f, 48.0f);
 
     private final String label;
     private final float min;
@@ -238,6 +241,8 @@ public enum HudSetting {
             case TRANSPARENT_WIDTH: return TransparentMode.widthPercent();
             case ISLAND_MINI_CARD_SCALE: return HudConfig.islandMiniCardScale;
             case ISLAND_MUSIC_CAPSULE_MAX_WIDTH: return HudConfig.islandMusicCapsuleMaxWidth;
+            case WORLD_LYRICS_DISTANCE_MIN: return HudConfig.worldLyricsDistanceMin;
+            case WORLD_LYRICS_DISTANCE_MAX: return HudConfig.worldLyricsDistanceMax;
             case SPIN_STEP: return MusicSpin.stepDegrees();
             case SPIN_BASE_SPEED: return MusicSpin.baseSpeed();
             default: throw new IllegalStateException("Unknown HUD setting: " + this);
@@ -329,6 +334,14 @@ public enum HudSetting {
             case ISLAND_MINI_CARD_SCALE: HudConfig.islandMiniCardScale = clamped; break;
             case ISLAND_MUSIC_CAPSULE_MAX_WIDTH:
                 if (Float.isFinite(value)) HudConfig.islandMusicCapsuleMaxWidth = clamped;
+                break;
+            // 随机距离的上下限互不越过：拖「最近」超过「最远」会让区间退化成一点，
+            // 看起来像随机失效（与 PARTITA_STAGGER 同一条纪律）。
+            case WORLD_LYRICS_DISTANCE_MIN:
+                HudConfig.worldLyricsDistanceMin = Math.min(clamped, HudConfig.worldLyricsDistanceMax);
+                break;
+            case WORLD_LYRICS_DISTANCE_MAX:
+                HudConfig.worldLyricsDistanceMax = Math.max(clamped, HudConfig.worldLyricsDistanceMin);
                 break;
             case SPIN_STEP: MusicSpin.setStepDegrees(clamped); break;
             case SPIN_BASE_SPEED: MusicSpin.setBaseSpeed(clamped); break;

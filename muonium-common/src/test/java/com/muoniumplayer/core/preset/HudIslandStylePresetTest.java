@@ -299,7 +299,7 @@ class HudIslandStylePresetTest {
         } finally { HudConfig.applyJson(before); }
     }
 
-    @Test void 音乐胶囊最大长度保留公开浮点字段与末尾枚举并以px显示() throws Exception {
+    @Test void 音乐胶囊最大长度保留公开浮点字段与原枚举序号并以px显示() throws Exception {
         try (SavedState ignored = new SavedState()) {
             java.lang.reflect.Field field = HudConfig.class.getField("islandMusicCapsuleMaxWidth");
             assertEquals(float.class, field.getType(), "反射消费方读取的是原生 float 配置字段");
@@ -313,8 +313,13 @@ class HudIslandStylePresetTest {
             assertEquals("音乐胶囊最大长度", slider.getLabel());
             assertEquals(160.0f, slider.getMin());
             assertEquals(720.0f, slider.getMax());
-            assertEquals(slider, HudSetting.values()[HudSetting.values().length - 1],
-                    "已有按枚举序号存档的设置不能被插入新项后移");
+            // 这一条守的是「按序号存档的条目不能被插入的新项往后挤」，不是「它必须是末项」。
+            // 2026-12-02 起 3D 歌词随机距离的两个滑条追加在它之后（同样只在末尾追加），它的序号没变：
+            // 2.7.1 发布时它是第 78 项（0 起算），前一项是 SPIN_BASE_SPEED。
+            assertEquals(78, slider.ordinal(), "已有按枚举序号存档的设置不能被插入新项后移");
+            assertEquals(slider, HudSetting.values()[slider.ordinal()]);
+            assertEquals(HudSetting.SPIN_BASE_SPEED, HudSetting.values()[slider.ordinal() - 1],
+                    "它前面也不许被插入新项（同样会把序号往后挤）");
             assertEquals(1, Collections.frequency(HudSettingsModel.declaredSettings(), slider));
             assertTrue(control.description.contains("短歌词"));
             assertTrue(control.description.contains("伸展"));

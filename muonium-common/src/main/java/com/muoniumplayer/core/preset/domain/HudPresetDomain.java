@@ -31,7 +31,9 @@ public final class HudPresetDomain implements PresetDomain {
                     "pendoloArcAngle", "pendoloActiveScale", "pendoloGearDecor")
             .facet(Facet.BACKGROUND, "fullscreenLyricBackgroundMode", "fullscreenLyricFluidStyle", "fullscreenLyricFluidSaturation",
                     "fullscreenLyricFluidAudio", "fullscreenLyricBackgroundLayers", "fullscreenLyricLayerLatentDither", "fullscreenLyricLayerSora")
-            .facet(Facet.WORLD, "worldLyricsDistance", "worldLyricsFacePlayer", "worldLyricsKeepAway", "worldLyricsSpreadDeg", "worldLyricsScale",
+            .facet(Facet.WORLD, "worldLyricsDistance", "worldLyricsRandomDistance", "worldLyricsDistanceMin", "worldLyricsDistanceMax",
+                    "worldLyricsFacePlayer", "worldLyricsKeepAway", "worldLyricsSpreadDeg", "worldLyricsScale",
+                    "worldLyricsScreenAnchor",
                     "worldLyricsModernStyle", "worldLyricsSplitLines", "worldLyricsGlowEnabled", "worldLyricsGlowStrength", "worldLyricsGlowSpread",
                     "worldLyricsGlowColorRgb", "worldLyricsGlowColorMode", "worldLyricsColorRgb", "worldLyricsColorCustom", "worldLyricsWordPop",
                     "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsSonnet", "worldLyricsSonnetDecorations", "worldLyricsSonnetGlyphEffects", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
@@ -73,6 +75,7 @@ public final class HudPresetDomain implements PresetDomain {
             .enumMax("worldLyricsTranslation", () -> 2)
             .enumMax("worldLyricsGlowTier", () -> 2)
             .enumMax("worldLyricsCoverColorMode", () -> 2)
+            .enumMax("worldLyricsScreenAnchor", () -> 5)
             .enumMax("worldLyricsQualityTier", () -> 7)
             .enumMax("cappellaAvatarSource", () -> 2)
             .enumMax("tiltColorScheme", () -> 3)
@@ -132,7 +135,11 @@ public final class HudPresetDomain implements PresetDomain {
             /* 171 */ "islandMusicCapsuleMaxWidth",
             /* 172 */ "worldLyricsSonnet",
             /* 173 */ "worldLyricsSonnetDecorations",
-            /* 174 */ "worldLyricsSonnetGlyphEffects"));
+            /* 174 */ "worldLyricsSonnetGlyphEffects",
+            /* 175 */ "worldLyricsScreenAnchor",
+            /* 176 */ "worldLyricsRandomDistance",
+            /* 177 */ "worldLyricsDistanceMin",
+            /* 178 */ "worldLyricsDistanceMax"));
     public String id() { return ID; }
     public String displayName() { return "HUD 与歌词"; }
     public int fragmentVersion() { return 1; }

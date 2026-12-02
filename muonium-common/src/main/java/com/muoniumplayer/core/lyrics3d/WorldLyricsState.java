@@ -136,6 +136,12 @@ public final class WorldLyricsState {
         final int lineIndex;
         public double x, y, z;
         public double spawnYawDeg, spawnPitchDeg;
+        /**
+         * 这一句自己的目标距离（格）：随机距离开启时是生成那一刻抽到的值，
+         * 距离保持/回中/避让都收敛到它。{@code NaN} = 未记录（固定距离、以及测试里
+         * 直接构造的句），消费方回落到 {@code Params.distance()}。
+         */
+        public double spawnDistance = Double.NaN;
         /** 回屏保持弹簧的角速度（度/秒）。 */
         public double vYaw, vPitch;
         /** 每个非空白字符出现的时间（相对这句开始，毫秒）——word pop 用。 */
@@ -273,12 +279,34 @@ public final class WorldLyricsState {
         default boolean stayOnScreen() { return false; }
 
         /**
+         * 出现位置预设：{@link #ANCHOR_CENTER}（默认，视线正前方）、四个角或
+         * {@link #ANCHOR_RANDOM}（每句在安全区里随机取点）。
+         * 只决定每句<b>生成时</b>落在画面哪儿（角档贴角、随机档随机、中心档扇形散开）。
+         * 生成后锚点仍钉在世界里，「回屏保持」等机制的语义不受影响。
+         */
+        default int screenAnchor() { return ANCHOR_CENTER; }
+
+        /**
          * 距离保持：移动时歌词锚点随玩家整体平移（含上下），径向距离始终收敛到
          * 设定值 —— 走路/跳跃/飞行时歌词与玩家的距离恒定，不会因走近而糊脸。
          * 开启时 {@link #keepAway()} 与回屏弹簧的「距离回中」都不再参与
          * （距离已由本机制管理）。
          */
         default boolean keepDistance() { return true; }
+
+        /**
+         * 随机距离：开启后每句生成时在 {@link #distanceMin()} 与 {@link #distanceMax()}
+         * 之间均匀抽一个距离，并记在这一句上；之后「距离保持」「回屏回中」「自动避让」
+         * 都收敛到<b>这一句自己的</b>距离，而不是全局设定值。
+         * 默认关（旧实现与测试里的匿名 Params 不必改）；关闭时一切与原先逐位相同。
+         */
+        default boolean distanceRandom() { return false; }
+
+        /** 随机距离区间的下限（格）。默认等于 {@link #distance()}，即没有随机。 */
+        default double distanceMin() { return distance(); }
+
+        /** 随机距离区间的上限（格）。默认等于 {@link #distance()}，即没有随机。 */
+        default double distanceMax() { return distance(); }
 
         /** Above ground：歌词中心不低于眼睛下方 0.5 格（不沉进地面）。 */
         default boolean aboveGround() { return false; }
@@ -326,6 +354,273 @@ public final class WorldLyricsState {
     public static final int GLOW_CLASSIC = 0;
     /** 发光形态：辉光（行级多级金字塔 + 指数色调映射，字芯白热）。 */
     public static final int GLOW_BLOOM = 1;
+
+    // ==================== 出现位置预设（screenAnchor） ====================
+    // 默认的歌词出现在视线正前方（屏幕中心）；四个角档把锚点偏到该角内侧，
+    // 让每一句都贴着一角出现；随机档每句换个位置。
+    //
+    // 角档/随机档的落点不再用「视野半角 − 字面半角 − 边距」这种角度相减，而是走
+    // 「NDC 屏幕空间」：偏角先投影成 NDC（±1 = 画面边缘），在屏幕里扣掉字面半宽/
+    // 半高与安全边距，再反投影回角度。原因与 slack 的含义见 anchorOffsetDeg 的注释。
+
+    /** 出现位置：屏幕中心（默认，视线正前方）。 */
+    public static final int ANCHOR_CENTER = 0;
+    /** 出现位置：左上角。 */
+    public static final int ANCHOR_TOP_LEFT = 1;
+    /** 出现位置：右上角。 */
+    public static final int ANCHOR_TOP_RIGHT = 2;
+    /** 出现位置：左下角。 */
+    public static final int ANCHOR_BOTTOM_LEFT = 3;
+    /** 出现位置：右下角。 */
+    public static final int ANCHOR_BOTTOM_RIGHT = 4;
+    /** 出现位置：随机（每句在 NDC 安全区里随机取点，避开正中一小块）。 */
+    public static final int ANCHOR_RANDOM = 5;
+
+    /**
+     * 角档离画面边缘留的内缩角（度）：字面贴着角但不压线。
+     * 3D 出现位置已改走 NDC 安全边距（{@link #ANCHOR_NDC_MARGIN}），这个角度口径
+     * 仍供商籁文字 PV 的角档构图使用（{@link #anchorRoomDeg}）。
+     */
+    public static final double ANCHOR_EDGE_INSET_DEG = 4.0;
+
+    /** NDC 安全边距：字面（含动效余量）离画面边缘至少留这么多；±1 = 画面边缘。 */
+    public static final double ANCHOR_NDC_MARGIN = 0.06;
+
+    /** 随机档避开的正中死区半宽（NDC）：随机点离中心太近就重采一次。 */
+    static final double ANCHOR_RANDOM_KEEPOUT_NDC = 0.18;
+
+    /** 随机档躲正中死区的重采样上限：超了就接受当前点，别在窄安全区里空转。 */
+    static final int ANCHOR_RANDOM_RETRIES = 4;
+
+    /** 翻译副行与主块之间的空隙（行数）：与绘制层 buildGlyphs 的 0.35 行对齐。 */
+    static final float TRANSLATION_GAP_LINES = 0.35f;
+
+    /** 角档向内抖动上限（NDC 比例）：同句多行不叠成一坨字，又不会抖到角外。 */
+    static final double ANCHOR_NDC_JITTER = 0.10;
+
+    /** 动效飞字的余量（slack）：按放大后的字面算 NDC 半宽，飞出去也不被边缘裁掉。 */
+    static final double ANCHOR_SLACK_BASE = 1.12;
+    /** 心象模式：词块位移 + 呼吸/摇摆幅度最大，余量最大。 */
+    static final double ANCHOR_SLACK_CADENZA = 1.45;
+    /** 绘光模式：逐字飞行 + 径迹拖尾。 */
+    static final double ANCHOR_SLACK_HUIGUANG = 1.25;
+    /** 商籁模式：入场拖尾 + 残影 + 字面装饰。 */
+    static final double ANCHOR_SLACK_SONNET = 1.20;
+
+    /** 出现位置上限（clamp 用；七树共用同一份设置）。 */
+    public static final int ANCHOR_MAX = ANCHOR_RANDOM;
+
+    /**
+     * 角档允许的偏角：返回 {@code {yaw, pitch}}（度，MC 口径：pitch 正 = 向下）。
+     * {@code yawRoom}/{@code pitchRoom} 是「字面中心还能离视线多远」（已扣掉字宽/
+     * 字高与边距）。中心档恒 {@code {0,0}}，未知档也按中心处理。
+     *
+     * <p>3D 出现位置已改走 NDC 安全区（{@link #anchorOffsetDeg}），这里是角度口径的
+     * 老算法，现由商籁文字 PV 的角档构图使用。新代码请用 {@link #anchorOffsetDeg}。</p>
+     */
+    static double[] anchorBiasDeg(int anchor, double yawRoom, double pitchRoom) {
+        double yaw = Math.max(0.0, yawRoom);
+        double pitch = Math.max(0.0, pitchRoom);
+        switch (anchor) {
+            case ANCHOR_TOP_LEFT: return new double[] {-yaw, -pitch};
+            case ANCHOR_TOP_RIGHT: return new double[] {yaw, -pitch};
+            case ANCHOR_BOTTOM_LEFT: return new double[] {-yaw, pitch};
+            case ANCHOR_BOTTOM_RIGHT: return new double[] {yaw, pitch};
+            default: return new double[] {0.0, 0.0};
+        }
+    }
+
+    /**
+     * 角档可用的偏角余量：视野半角 − 字面半角 − 边距，负数按 0 算。
+     * 角度口径的老算法（商籁文字 PV 的角档构图在用）；3D 出现位置走 NDC 安全区。
+     */
+    static double anchorRoomDeg(double halfViewDeg, double textHalfDeg) {
+        return Math.max(0.0, halfViewDeg - textHalfDeg - ANCHOR_EDGE_INSET_DEG);
+    }
+
+    /** 是否选了角档（中心档/随机档/未知档 = false）。 */
+    static boolean isCornerAnchor(int anchor) {
+        return anchor >= ANCHOR_TOP_LEFT && anchor <= ANCHOR_BOTTOM_RIGHT;
+    }
+
+    /** 是否选了随机档。 */
+    static boolean isRandomAnchor(int anchor) {
+        return anchor == ANCHOR_RANDOM;
+    }
+
+    // ==================== NDC 屏幕空间投影（出现位置的夹取口径） ====================
+    // NDC：归一化设备坐标，±1 恰好是画面左右/上下边缘，和窗口像素、FOV 无关。
+    // 偏角与 NDC 的关系是 tan 投影（本函数组就是它的正/反变换），不是线性相减 ——
+    // 这正是老实现「角度相减」会越界的原因：同样 1° 在画面中心与边缘对应的像素
+    // 距离差一个 tan 倍率，越靠边缘差得越多，宽 FOV/宽屏下误差能把整句推到画面外。
+
+    /** tan(半视角) 的兜底：退化视野（极窄/极扁窗口）时不让除法炸成 Infinity。 */
+    private static double tanHalf(double halfDeg) {
+        double t = Math.tan(Math.toRadians(Math.max(0.0, Math.min(89.9, Math.abs(halfDeg)))));
+        return t < 1e-4 ? 1e-4 : t;
+    }
+
+    /** 水平偏角（度）→ NDC 横坐标（±1 = 画面左右边缘）。 */
+    static double toNdcX(double yawOffsetDeg, double hHalfDeg) {
+        return Math.tan(Math.toRadians(yawOffsetDeg)) / tanHalf(hHalfDeg);
+    }
+
+    /** 垂直偏角（度，pitch 正 = 向下）→ NDC 纵坐标（+1 = 画面上边）。 */
+    static double toNdcY(double pitchOffsetDeg, double vHalfDeg) {
+        return -Math.tan(Math.toRadians(pitchOffsetDeg)) / tanHalf(vHalfDeg);
+    }
+
+    /** NDC 横坐标 → 水平偏角（度）；{@link #toNdcX} 的反投影。 */
+    static double fromNdcYaw(double nx, double hHalfDeg) {
+        return Math.toDegrees(Math.atan(nx * tanHalf(hHalfDeg)));
+    }
+
+    /** NDC 纵坐标 → 垂直偏角（度，pitch 正 = 向下）；{@link #toNdcY} 的反投影。 */
+    static double fromNdcPitch(double ny, double vHalfDeg) {
+        return -Math.toDegrees(Math.atan(ny * tanHalf(vHalfDeg)));
+    }
+
+    /** 字面半角（度，恒 ≥ 0）→ NDC 半宽/半高的绝对值（tan 投影，无符号）。 */
+    private static double ndcHalfExtent(double halfDeg, double halfViewDeg) {
+        return Math.tan(Math.toRadians(Math.max(0.0, Math.min(89.0, halfDeg))))
+                / tanHalf(halfViewDeg);
+    }
+
+    /** 一行文字的设计宽度（designAdvance 不可用时按 9px/字兜底）。 */
+    static float advanceOf(String text) {
+        float w = 0f;
+        if (text == null) return w;
+        for (int i = 0; i < text.length(); i++) {
+            float adv = LyricGlyphAtlas.designAdvance(text.charAt(i));
+            w += adv > 0 ? adv : 9f;
+        }
+        return w;
+    }
+
+    /**
+     * 一句歌词的字面范围（度）：{@code {半宽, 向上半高, 向下半高}}。
+     *
+     * <p>为什么上下不对称：主块以锚点为中心，翻译副行排在主块下方
+     * （{@link #TRANSLATION_GAP_LINES} 行空隙 + 每行一整行高），只往下长。
+     * 老实现只按主块的半高算落点，底角时副行就压出画面下沿；副行还可能比主行
+     * 更宽（短句 + 长翻译），横向也得按两边的最大宽度算，否则左右角会裁掉它。</p>
+     */
+    static double[] blockExtentDeg(List<String> lines, List<String> translationLines,
+                                   float sPx, double distance) {
+        float maxW = 0f;
+        int mainCount = lines == null ? 0 : lines.size();
+        if (lines != null) {
+            for (String s : lines) maxW = Math.max(maxW, advanceOf(s));
+        }
+        int transCount = 0;
+        if (translationLines != null) {
+            for (String s : translationLines) {
+                if (s == null || s.isEmpty()) continue;
+                maxW = Math.max(maxW, advanceOf(s));
+                transCount++;
+            }
+        }
+        double mainH = mainCount * LINE_H;
+        double below = transCount == 0 ? 0.0
+                : LINE_H * TRANSLATION_GAP_LINES + transCount * LINE_H;
+        double d = Math.max(1e-3, distance);
+        return new double[] {
+                Math.toDegrees(Math.atan2(maxW * sPx / 2.0, d)),
+                Math.toDegrees(Math.atan2(mainH * 0.5 * sPx, d)),
+                Math.toDegrees(Math.atan2((mainH * 0.5 + below) * sPx, d))
+        };
+    }
+
+    /**
+     * 出现位置的实际偏角 {@code {yawOffsetDeg, pitchOffsetDeg}}（度，MC 口径：
+     * pitch 正 = 向下），相对视线。中心档/未知档恒 {@code {0, 0}}。
+     *
+     * <p><b>为什么用 NDC 夹取而不是角度相减：</b>画面是透视投影，偏角到屏幕位置是
+     * tan 关系 —— 同一个角度在画面中心占的像素宽度小、在边缘占的大。老实现按
+     * 「视野半角 − 字面半角 − 边距」直接减角度，等于默认这种关系是线性的：宽 FOV、
+     * 宽屏、大字号下字面中心会被算到画面外，而「回屏保持」的钳制目标本身就是边缘，
+     * 于是整句停在边缘甚至压出画。改成先把偏角投影到 NDC（±1 = 画面边缘），在屏幕
+     * 空间里扣掉字面半宽/半高与安全边距，再反投影回角度：FOV、窗口宽高比、距离、
+     * 字号怎么变，静态字框都严格留在安全区里。</p>
+     *
+     * <p><b>slack 是给动效飞字留的余量：</b>心象/绘光/商籁会让字飞出自己的静态字框
+     * （词块位移、逐字飞行、径迹与残影），按放大后的字面算 NDC 半宽，飞出去的部分
+     * 也不会被画面边缘裁掉。基础档 {@link #ANCHOR_SLACK_BASE}。</p>
+     *
+     * <p>角档带 ≤10% 的向内抖动（NDC 里乘一个小系数即可，角度上做同样的缩放反而会
+     * 往角外偏）；随机档不叠这道抖动 —— 它本身已经随机。随机档在安全区内均匀取点，
+     * 若落进正中死区（|nx| 与 |ny| 都小于 {@link #ANCHOR_RANDOM_KEEPOUT_NDC}）就重采，
+     * 最多 {@link #ANCHOR_RANDOM_RETRIES} 次，之后接受当前点。</p>
+     */
+    static double[] anchorOffsetDeg(int anchor, double hHalf, double vHalf,
+                                    double textHalfWDeg, double textHalfHDeg,
+                                    double slack, Random random) {
+        return anchorOffsetDeg(anchor, hHalf, vHalf, textHalfWDeg,
+                textHalfHDeg, textHalfHDeg, slack, random);
+    }
+
+    /**
+     * 上下不对称的重载：{@code textUpDeg} 是锚点<b>上方</b>的字面半高、{@code textDownDeg}
+     * 是<b>下方</b>的字面半高（翻译副行只往下长，见 {@link #blockExtentDeg}）。
+     */
+    static double[] anchorOffsetDeg(int anchor, double hHalf, double vHalf,
+                                    double textHalfWDeg, double textUpDeg, double textDownDeg,
+                                    double slack, Random random) {
+        // 字面半角（度）→ NDC 半宽/半高：先换算成「占屏幕的比例」，后面的夹取就与
+        // FOV/距离/字号都无关了。slack 只放大尺寸（动效余量），负数按 0 兜底。
+        double slackAbs = Math.max(0.0, slack);
+        double hx = ndcHalfExtent(textHalfWDeg, hHalf) * slackAbs;
+        double hyUp = ndcHalfExtent(textUpDeg, vHalf) * slackAbs;
+        double hyDown = ndcHalfExtent(textDownDeg, vHalf) * slackAbs;
+        // 安全区：字面中心允许待的范围（扣掉安全边距与字面半尺寸，负数按 0）。
+        // 上下各算一条 —— 翻译副行让下方更挤，底角要收得比顶角更紧。
+        double limitX = Math.max(0.0, 1.0 - ANCHOR_NDC_MARGIN - hx);
+        double limitUp = Math.max(0.0, 1.0 - ANCHOR_NDC_MARGIN - hyUp);
+        double limitDown = Math.max(0.0, 1.0 - ANCHOR_NDC_MARGIN - hyDown);
+
+        if (isRandomAnchor(anchor)) {
+            double nx = 0.0;
+            double ny = 0.0;
+            for (int attempt = 0; attempt < ANCHOR_RANDOM_RETRIES; attempt++) {
+                nx = (random.nextDouble() * 2.0 - 1.0) * limitX;
+                double sy = random.nextDouble() * 2.0 - 1.0;
+                ny = sy >= 0.0 ? sy * limitUp : sy * limitDown;
+                if (Math.abs(nx) >= ANCHOR_RANDOM_KEEPOUT_NDC
+                        || Math.abs(ny) >= ANCHOR_RANDOM_KEEPOUT_NDC) {
+                    break;
+                }
+            }
+            return new double[] {fromNdcYaw(nx, hHalf), fromNdcPitch(ny, vHalf)};
+        }
+
+        double sx;
+        double limitY;
+        switch (anchor) {
+            case ANCHOR_TOP_LEFT:     sx = -1.0; limitY = limitUp; break;
+            case ANCHOR_TOP_RIGHT:    sx = 1.0;  limitY = limitUp; break;
+            case ANCHOR_BOTTOM_LEFT:  sx = -1.0; limitY = -limitDown; break;
+            case ANCHOR_BOTTOM_RIGHT: sx = 1.0;  limitY = -limitDown; break;
+            default: return new double[] {0.0, 0.0};   // 中心档 / 未知档：不偏
+        }
+        // 角档向内抖动：同一档的两句不会严丝合缝叠成一行字，又始终留在角上
+        double jitter = 1.0 - random.nextDouble() * ANCHOR_NDC_JITTER;
+        return new double[] {
+                fromNdcYaw(sx * limitX * jitter, hHalf),
+                fromNdcPitch(limitY * jitter, vHalf)
+        };
+    }
+
+    /**
+     * 角档/随机档的动效余量：动效会把字飞出静态字框，按档位放大 NDC 半尺寸。
+     * 多档同时打开（老配置）时按心象 &gt; 绘光 &gt; 商籁取最大的一档 —— 设置界面是
+     * 互斥单选，正常不会同时命中；真命中时取大的一侧只会把安全区收得更紧，不会越界。
+     */
+    static double anchorSlackOf(Params params) {
+        if (params.cadenza()) return ANCHOR_SLACK_CADENZA;
+        if (params.huiguang()) return ANCHOR_SLACK_HUIGUANG;
+        if (params.sonnet()) return ANCHOR_SLACK_SONNET;
+        return ANCHOR_SLACK_BASE;
+    }
 
     /** 一行歌词这一帧的最终落点与字形状态，渲染层只读。 */
     public static final class Row {
@@ -862,7 +1157,9 @@ public final class WorldLyricsState {
             if (a > 0.01f) {
                 float t = (nowNanos - f.fadeStartNanos) / 1.0E9f;
                 // resolveFrozen：淡出句不走 keepAway 硬推（spawn 位置冻结不被污染）
-                float lift = t * FADE_LIFT;
+                // 上浮方向同理要朝画面内侧：顶角档的余光句再往上浮就顶出画面上沿。
+                boolean aboveViewCenter = f.y < camera.eyeY();
+                float lift = (aboveViewCenter ? -1f : 1f) * t * FADE_LIFT;
                 Row r = WorldLyricsState.resolveFrozen(f, camera, params, a, false, lift);
                 float dim = 1f;
                 if (active != null && !f.huiguangLinger) {
@@ -871,13 +1168,18 @@ public final class WorldLyricsState {
                 }
                 // 旧句让位（folia 换位到上一行槽位）：绘光余光句淡出期间沿 y
                 // 滑开「两行厚度一半 + 间隙」的距离，确保与新句不重叠；
-                // 1.2s 内 easeOutSine 滑完（MC 世界 y 向上 → 旧句向上让位）
+                // 1.2s 内 easeOutSine 滑完。
+                // 滑开方向必须朝画面内侧：出现在顶角的句子再往上滑就出了画面顶边
+                //（旧版恒向上滑，顶角档会把余光句整句推出去）。按这一行相对视线的
+                // 上下位置判方向 —— 在视线上方就往下让，反之往上让。
                 if (f.huiguangLinger && active != null) {
                     float slide = (curH + f.lines.size() * LINE_H) / 2f
                             + PRESET_GAP_FONTS * LYRIC_SIZE;
                     float up = Math.min(1f, t / 1.2f);
                     up = (float) Math.sin(up * Math.PI / 2);
-                    r = new Row(r.floating, r.x, r.y + slide * up * r.scale, r.z,
+                    boolean rowAboveCenter = r.pitchDeg < camera.pitchDeg();
+                    float dirY = rowAboveCenter ? -1f : 1f;
+                    r = new Row(r.floating, r.x, r.y + dirY * slide * up * r.scale, r.z,
                             r.camX, r.camY, r.camZ, r.yawDeg, r.pitchDeg,
                             r.scale, a, lift, r.active, r.protectDim);
                     out.add(r);
@@ -1027,7 +1329,8 @@ public final class WorldLyricsState {
         boolean insane = !Double.isFinite(rx) || !Double.isFinite(ry) || !Double.isFinite(rz)
                 || (rx * rx + ry * ry + rz * rz) > (double) maxLen * maxLen;
         if (!insane) return;
-        double d = params.distance();
+        // 重锚回「这一句自己的」距离（随机距离下各句不同）；没有记录值的句仍是设定值
+        double d = targetDistanceOf(f, params);
         double yaw = camera.yawDeg();
         double pitch = Math.max(-60.0, Math.min(30.0, camera.pitchDeg() - 5.0));
         double yr = Math.toRadians(yaw), pr = Math.toRadians(pitch);
@@ -1055,6 +1358,53 @@ public final class WorldLyricsState {
     static double maxPitchFor(double d) {
         double s = Math.max(0.0, Math.min(1.0, GROUND_MARGIN / Math.max(1e-6, d)));
         return Math.toDegrees(Math.asin(s));
+    }
+
+    // ==================== 随机距离区间（issue #45） ====================
+
+    /** 随机距离区间允许的上下限（格）：与固定距离滑条同一范围。 */
+    public static final double DISTANCE_MIN = 3.0;
+    public static final double DISTANCE_MAX = 48.0;
+
+    /**
+     * 把用户填的区间整理成 {@code {下限, 上限}}：各自钳到 {@link #DISTANCE_MIN}..
+     * {@link #DISTANCE_MAX}，上下限写反就交换，非有限值回落到 {@code fallback}。
+     * 纯函数，设置快照与测试共用。
+     */
+    static double[] distanceRange(double min, double max, double fallback) {
+        double lo = sanitizeDistance(min, fallback);
+        double hi = sanitizeDistance(max, fallback);
+        if (lo > hi) {
+            double t = lo;
+            lo = hi;
+            hi = t;
+        }
+        return new double[] {lo, hi};
+    }
+
+    private static double sanitizeDistance(double value, double fallback) {
+        // NaN / ±Infinity 没有「钳一下」的语义，只能回落到固定距离。
+        // 有限值一律钳进 [DISTANCE_MIN, DISTANCE_MAX]：用户填 0.5 应得 3，而不是被整段忽略。
+        if (!Double.isFinite(value)) {
+            return Double.isFinite(fallback) ? fallback : DISTANCE_MIN;
+        }
+        return Math.max(DISTANCE_MIN, Math.min(DISTANCE_MAX, value));
+    }
+
+    /**
+     * 在 {@code [lo, hi]} 内均匀抽一个距离。{@code lo == hi}（以及任何退化区间）
+     * 直接返回 {@code lo}，<b>不消费随机数</b> —— 固定距离与「上下限相等」的随机档
+     * 因此不改变后面角度抖动的随机序列。
+     */
+    static double sampleDistance(double lo, double hi, Random random) {
+        if (!(hi > lo)) return lo;
+        return lo + (hi - lo) * random.nextDouble();
+    }
+
+    /** 这一句收敛用的目标距离：行内记录值优先，没有（NaN）就回落到设定值。 */
+    static double targetDistanceOf(SpawnedLine f, Params params) {
+        double own = f.spawnDistance;
+        return Double.isFinite(own) ? own : params.distance();
     }
 
     /**
@@ -1114,7 +1464,8 @@ public final class WorldLyricsState {
             double rz = f.z - camera.eyeZ();
             double len = Math.sqrt(rx * rx + ry * ry + rz * rz);
             if (len < 1e-6) return;
-            double target = params.distance();
+            // 收敛到「这一句自己的」距离：随机距离开启时每句抽到的值不同
+            double target = targetDistanceOf(f, params);
             double newLen = glideLen(len, target, dtFrame);
             if (newLen != len) {
                 double k = newLen / len;
@@ -1198,16 +1549,17 @@ public final class WorldLyricsState {
         int hPx = camera.windowHeight();
         double aspect = (wPx > 0 && hPx > 0) ? (double) wPx / Math.max(1, hPx) : 16.0 / 9.0;
         double hHalf = Math.toDegrees(Math.atan(Math.tan(Math.toRadians(vHalf)) * aspect));
+        // 回屏字面半角按「到镜头的实际距离」算（见 springTowardView），与设定值无关；
+        // 这里只需要一个非零的像素/world 比例基准，沿用设定距离即可。
         double s = PX_TO_WORLD * params.scale() * (params.distance() / DISTANCE_NORM);
         double playerYaw = camera.yawDeg();
         double playerPitch = camera.pitchDeg();
 
         // active 与 fading 都 follow（上游同序；fading 句被 turn away 时也要回屏）
         // keepDistance 开启时距离由跟随趟管理，弹簧跳过距离回中（只管角度）
-        double targetLen = params.distance();
         boolean skipRecenter = params.keepDistance();
-        if (active != null) springTowardView(active, camera, targetLen, s, vHalf, hHalf, playerYaw, playerPitch, dt, skipRecenter);
-        for (SpawnedLine f : fading) springTowardView(f, camera, targetLen, s, vHalf, hHalf, playerYaw, playerPitch, dt, skipRecenter);
+        if (active != null) springTowardView(active, camera, targetDistanceOf(active, params), s, vHalf, hHalf, playerYaw, playerPitch, dt, skipRecenter);
+        for (SpawnedLine f : fading) springTowardView(f, camera, targetDistanceOf(f, params), s, vHalf, hHalf, playerYaw, playerPitch, dt, skipRecenter);
     }
 
     /** 单句的回屏弹簧步进。dt 是本帧秒数。skipRecenter = 距离交由距离保持管理。 */
@@ -1273,6 +1625,8 @@ public final class WorldLyricsState {
         // 收进内侧让它明显回到视野中，之后由正常的边缘钳制接管。
         double innerH = Math.max(0.0, hLim - 4.0);
         double innerV = Math.max(0.0, vLim - 4.0);
+        // 回屏目标与「出现位置」无关：越界后一律拉回最近的视野边上，
+        // 出现位置只决定 spawn 时落在画面哪儿（见 spawn 的角档分支）。
         double tYaw = Math.max(-innerH, Math.min(innerH, dYaw));
         double tPitch = lowLim >= -innerV
                 ? Math.max(-innerV, Math.min(lowLim, dPitch))
@@ -1421,6 +1775,17 @@ public final class WorldLyricsState {
                 lineDur * REVEAL_LINE_RATIO);
 
         double d = params.distance();
+        double spawnDistance = Double.NaN;
+        // 随机距离（issue #45）：开启时这一句的距离在区间内均匀抽一次并记在句上。
+        // 区间退化（上下限相等）时 sampleDistance 直接返回端点、<b>不消费随机数</b>，
+        // 但这时仍要记下来 —— 否则 targetDistanceOf 会回落到固定距离滑条的值，
+        // 用户把区间设成「14..14」却看到 6.5 格。默认配置（开关关着）整段不执行，
+        // 随机序列与落点因此逐位不变。
+        if (params.distanceRandom()) {
+            double[] range = distanceRange(params.distanceMin(), params.distanceMax(), d);
+            d = sampleDistance(range[0], range[1], random);
+            spawnDistance = d;
+        }
         // 散开角随距离收缩：spreadDeg 是为默认 10.5 格标定的（±30° 在近处都在视野内），
         // 同样的角度放到 48 格外字占的视角小一半以上，再叠 ±30° 就有一半句子生成在
         // 视野边缘之外 —— 回屏弹簧只能把它们拉到视野边缘停住（钳制目标就是边缘），
@@ -1431,17 +1796,14 @@ public final class WorldLyricsState {
                 ? (double) camera.windowWidth() / Math.max(1, camera.windowHeight())
                 : 16.0 / 9.0;
         double hHalf = Math.toDegrees(Math.atan(Math.tan(Math.toRadians(vHalf)) * aspect));
-        float maxW = 0f;
-        for (String s2 : wrapped) {
-            float w = 0f;
-            for (int i = 0; i < s2.length(); i++) {
-                float adv = LyricGlyphAtlas.designAdvance(s2.charAt(i));
-                w += adv > 0 ? adv : 9f;
-            }
-            maxW = Math.max(maxW, w);
-        }
+        // 翻译副行要提前算：它排在主块下方、字号 0.72 但仍按整行 advance 排版，
+        // 落点必须把「更宽的副行」和「向下多出来的高度」一起算进去，否则左右角会
+        // 裁掉副行、底角会把副行压出画面下沿。
+        List<String> transLines = translationLinesOf(line, params);
         double sPx = PX_TO_WORLD * params.scale() * (d / DISTANCE_NORM);
-        double halfW = Math.toDegrees(Math.atan2(maxW * sPx / 2.0, d));
+        // {半宽, 向上半高, 向下半高}（度）：主块居中，副行只往下长，所以上下不对称
+        double[] extent = blockExtentDeg(wrapped, transLines, (float) sPx, d);
+        double halfW = extent[0];
         // 散开角再乘一道「等视觉散布」钳制：spreadDeg 是为默认 10.5 格标定的观感
         //（横向 ±5.25 格），距离拉远后同样的角度会散出 ±24 格 —— 在宽屏上就是
         // 「字生成在玩家左右侧」。横向偏移钳到 10.5 格基线的量级。
@@ -1456,6 +1818,21 @@ public final class WorldLyricsState {
         double pitchDrop = Math.min(SPAWN_PITCH_DROP
                 + random.nextDouble() * SPAWN_PITCH_RANDOM, vLimSpawn);
         double pitch = clampPitch(camera.pitchDeg() - pitchDrop);
+        // 出现位置预设：角档/随机档把上面算出的「中心 + 扇形散开」生成方向整个
+        // 换成 NDC 安全区里的落点（见 anchorOffsetDeg）。中心档（默认）走上面
+        // 的原逻辑 —— 表达式与随机数取用顺序一行没动，观感逐字不变。
+        int anchor = params.screenAnchor();
+        if (isCornerAnchor(anchor) || isRandomAnchor(anchor)) {
+            // extent 上下不对称（翻译副行只往下长），交给 anchorOffsetDeg 分别夹取；
+            // slack 按动效放大（心象/绘光/商籁的字会飞出静态字框）。
+            double[] off = anchorOffsetDeg(anchor, hHalf, vHalf, halfW,
+                    extent[1], extent[2], anchorSlackOf(params), random);
+            yaw = camera.yawDeg() + off[0];
+            // 角档/随机档不走 clampPitch 的 -60..30 观感带：宽 FOV 下底边能到 45°
+            // 以上，再夹回 30° 就不是「贴底角」了。NDC 安全区已经把落点约束在
+            // 画面内，这里只兜住奇异值。
+            pitch = Math.max(-89.0, Math.min(89.0, camera.pitchDeg() + off[1]));
+        }
         double[] dir = yawPitchDirectionStatic(yaw, pitch);
         // 不沉入地面（aboveGround）：生成时就不让歌词沉到地面下，
         // 之后的回屏弹簧继续把约束维持住
@@ -1463,7 +1840,6 @@ public final class WorldLyricsState {
             pitch = (float) Math.min(pitch, maxPitchFor(d));
             dir = yawPitchDirectionStatic(yaw, pitch);
         }
-        List<String> transLines = translationLinesOf(line, params);
         // 逐字点亮分支的定格：仅 KARAOKE 档算轴；FADE 档轴置 null（整行淡入
         // 路径接管）—— 三档语义自此真正生效。
         boolean transKaraoke = transLines != null
@@ -1485,6 +1861,7 @@ public final class WorldLyricsState {
         }
         f.huiguangBursts = HuiguangMotion.planBursts(lineIndex, charTimes, nonWs,
                 line.lyric != null ? line.lyric.hashCode() : lineIndex, 0.32f, 2);
+        f.spawnDistance = spawnDistance;
         return f;
     }
 
@@ -1887,7 +2264,7 @@ public final class WorldLyricsState {
         // 距离保持开启时跳过 —— 距离由跟随趟的滑锁平滑收敛，这里再硬推会把
         // 平滑锁的中间态瞬间跳掉（观感抽动），且 len 恒 >= 0.6×distance 它本来
         // 也轮不到触发。
-        double minD = params.distance() * KEEP_AWAY_MIN_RATIO;
+        double minD = targetDistanceOf(f, params) * KEEP_AWAY_MIN_RATIO;
         if (allowKeepAway && params.keepAway() && !params.keepDistance()
                 && len > 1e-4 && len < minD) {
             double k = minD / len;
@@ -2540,7 +2917,7 @@ public final class WorldLyricsState {
             }
             float secAlphaMul = alphaMul * 0.95f * (0.5f + 0.5f * secFadeBase);
             if (secAlphaMul > 0.02f) {
-                float ty = y + LINE_H * 0.35f;   // y 已停在主块最后一行基线之后
+                float ty = y + LINE_H * TRANSLATION_GAP_LINES;   // y 已停在主块最后一行基线之后
                 for (String tLine : f.translationLines) {
                     float tw = pixelWidthOf.widthOf(tLine);
                     float tx = -tw / 2f;

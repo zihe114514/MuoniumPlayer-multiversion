@@ -339,6 +339,22 @@ public final class HudConfig {
     /** 3D 歌词：锚点距玩家眼睛的距离（方块）。 */
     public static float worldLyricsDistance = 10.5f;
 
+    /**
+     * 3D 歌词随机距离（issue #45）：开启后每一句生成时在
+     * {@link #worldLyricsDistanceMin} 与 {@link #worldLyricsDistanceMax} 之间随机取一个距离，
+     * 之后这一句的「距离保持 / 回屏回中 / 自动避让」都收敛到它自己的距离。
+     *
+     * <p>默认关：关着时一切与原先逐位相同。只作用于逐句生成的通路；「商籁」文字 PV
+     * 是整幅海报构图，始终用上面的固定距离。</p>
+     */
+    public static boolean worldLyricsRandomDistance;
+
+    /** 随机距离区间的下限（格）。默认与固定距离相同。 */
+    public static float worldLyricsDistanceMin = 10.5f;
+
+    /** 随机距离区间的上限（格）。默认与固定距离相同。 */
+    public static float worldLyricsDistanceMax = 10.5f;
+
     /** 3D 歌词：billboard 朝向跟随玩家。关 = 行首次出现时冻结朝向，绕到侧面被透视压扁。 */
     public static boolean worldLyricsFacePlayer = true;
 
@@ -350,6 +366,18 @@ public final class HudConfig {
 
     /** 3D 歌词：整体缩放。1.0 = 行高约 0.9 方块。 */
     public static float worldLyricsScale = 1.0f;
+
+    /**
+     * 3D 歌词出现位置预设（{@code WorldLyricsState.ANCHOR_*}）：
+     * 0 屏幕中心（默认，歌词出现在视线正前方）/ 1 左上 / 2 右上 / 3 左下 / 4 右下
+     * / 5 随机（每句在中心与四角之间随机抽一个落点）。
+     *
+     * <p>只管「每一句生成时落在画面哪儿」：角档是贴着屏幕那一角出现，偏角按
+     * 当前 FOV、窗口宽高比和这句字面占的视角算，字不会被裁掉；随机档每句单独抽一次，
+     * 抽中哪档就按哪档落。生成之后锚点照旧钉在世界坐标里，所以「回屏保持」
+     * 「距离保持」等机制的语义不受影响。</p>
+     */
+    public static int worldLyricsScreenAnchor = 0;
 
     /** 3D 歌词：现代化渲染风格（Skija 5× 超采样字形 + TextGlow 烘焙发光，随界面字体切换）。
      *  关 = 原版像素字体直绘。渲染通道开关，几何行为不受影响。 */
@@ -777,10 +805,14 @@ public final class HudConfig {
         pendoloGearDecor = true;
         worldLyricsEnabled = false;
         worldLyricsDistance = 10.5f;
+        worldLyricsRandomDistance = false;
+        worldLyricsDistanceMin = 10.5f;
+        worldLyricsDistanceMax = 10.5f;
         worldLyricsFacePlayer = true;
         worldLyricsKeepAway = true;
         worldLyricsSpreadDeg = 30.0f;
         worldLyricsScale = 1.0f;
+        worldLyricsScreenAnchor = 0;
         worldLyricsModernStyle = true;
         worldLyricsSplitLines = true;
         worldLyricsGlowEnabled = true;
@@ -995,10 +1027,14 @@ public final class HudConfig {
             pendoloGearDecor = getBoolean(o, "pendoloGearDecor", pendoloGearDecor);
             worldLyricsEnabled = getBoolean(o, "worldLyricsEnabled", worldLyricsEnabled);
             worldLyricsDistance = clamp(getFloat(o, "worldLyricsDistance", worldLyricsDistance), 3.0f, 48.0f);
+            worldLyricsRandomDistance = getBoolean(o, "worldLyricsRandomDistance", worldLyricsRandomDistance);
+            worldLyricsDistanceMin = clamp(getFloat(o, "worldLyricsDistanceMin", worldLyricsDistanceMin), 3.0f, 48.0f);
+            worldLyricsDistanceMax = clamp(getFloat(o, "worldLyricsDistanceMax", worldLyricsDistanceMax), 3.0f, 48.0f);
             worldLyricsFacePlayer = getBoolean(o, "worldLyricsFacePlayer", worldLyricsFacePlayer);
             worldLyricsKeepAway = getBoolean(o, "worldLyricsKeepAway", worldLyricsKeepAway);
             worldLyricsSpreadDeg = clamp(getFloat(o, "worldLyricsSpreadDeg", worldLyricsSpreadDeg), 0.0f, 60.0f);
             worldLyricsScale = clamp(getFloat(o, "worldLyricsScale", worldLyricsScale), 0.4f, 6.0f);
+            worldLyricsScreenAnchor = clampInt(getInt(o, "worldLyricsScreenAnchor", worldLyricsScreenAnchor), 0, 5);
             worldLyricsModernStyle = getBoolean(o, "worldLyricsModernStyle", worldLyricsModernStyle);
             worldLyricsSplitLines = getBoolean(o, "worldLyricsSplitLines", worldLyricsSplitLines);
             worldLyricsGlowEnabled = getBoolean(o, "worldLyricsGlowEnabled", worldLyricsGlowEnabled);
@@ -1225,10 +1261,14 @@ public final class HudConfig {
             o.addProperty("pendoloGearDecor", pendoloGearDecor);
             o.addProperty("worldLyricsEnabled", worldLyricsEnabled);
             o.addProperty("worldLyricsDistance", worldLyricsDistance);
+            o.addProperty("worldLyricsRandomDistance", worldLyricsRandomDistance);
+            o.addProperty("worldLyricsDistanceMin", worldLyricsDistanceMin);
+            o.addProperty("worldLyricsDistanceMax", worldLyricsDistanceMax);
             o.addProperty("worldLyricsFacePlayer", worldLyricsFacePlayer);
             o.addProperty("worldLyricsKeepAway", worldLyricsKeepAway);
             o.addProperty("worldLyricsSpreadDeg", worldLyricsSpreadDeg);
             o.addProperty("worldLyricsScale", worldLyricsScale);
+            o.addProperty("worldLyricsScreenAnchor", worldLyricsScreenAnchor);
             o.addProperty("worldLyricsModernStyle", worldLyricsModernStyle);
             o.addProperty("worldLyricsSplitLines", worldLyricsSplitLines);
             o.addProperty("worldLyricsGlowEnabled", worldLyricsGlowEnabled);
