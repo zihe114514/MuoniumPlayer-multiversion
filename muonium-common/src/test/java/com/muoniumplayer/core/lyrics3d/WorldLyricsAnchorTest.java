@@ -404,6 +404,62 @@ class WorldLyricsAnchorTest {
         }
     }
 
+    @Test
+    @DisplayName("坏 FOV 一律按 70°：NaN / 0 / 极端值不能把视野边界算成 0 或无穷")
+    void saneFovFallsBackToSeventy() {
+        assertEquals(70.0, WorldLyricsState.saneFovDeg(cameraWithFov(Double.NaN)), 1e-9);
+        assertEquals(70.0, WorldLyricsState.saneFovDeg(cameraWithFov(0.0)), 1e-9);
+        assertEquals(70.0, WorldLyricsState.saneFovDeg(cameraWithFov(200.0)), 1e-9);
+        assertEquals(70.0, WorldLyricsState.saneFovDeg(cameraWithFov(1.0)), 1e-9);
+        assertEquals(110.0, WorldLyricsState.saneFovDeg(cameraWithFov(110.0)), 1e-9);
+    }
+
+    /** 只关心 fovDeg() 的相机假件。 */
+    private static WorldLyricsState.CameraView cameraWithFov(final double fov) {
+        return new WorldLyricsState.CameraView() {
+            @Override public double eyeX() { return 0; }
+            @Override public double eyeY() { return 64; }
+            @Override public double eyeZ() { return 0; }
+            @Override public double lookX() { return 0; }
+            @Override public double lookY() { return 0; }
+            @Override public double lookZ() { return 1; }
+            @Override public double yawDeg() { return 0; }
+            @Override public double pitchDeg() { return 0; }
+            @Override public double fovDeg() { return fov; }
+        };
+    }
+
+    @Test
+    @DisplayName("角档不怼边：字面外沿离画面边至少还有一成画面，看着不累")
+    void cornerAnchorsKeepAComfortableGap() {
+        double hHalf = HALF_H;
+        double vHalf = HALF_V;
+        double textHalfW = 11.7;
+        double textHalfH = 1.5;
+        double slack = WorldLyricsState.ANCHOR_SLACK_BASE;
+        double hx = Math.tan(Math.toRadians(textHalfW)) / Math.tan(Math.toRadians(hHalf)) * slack;
+        double hy = Math.tan(Math.toRadians(textHalfH)) / Math.tan(Math.toRadians(vHalf)) * slack;
+        Random random = new Random(3L);
+        int[] anchors = {
+                WorldLyricsState.ANCHOR_TOP_LEFT, WorldLyricsState.ANCHOR_TOP_RIGHT,
+                WorldLyricsState.ANCHOR_BOTTOM_LEFT, WorldLyricsState.ANCHOR_BOTTOM_RIGHT};
+        for (int anchor : anchors) {
+            for (int seed = 0; seed < 12; seed++) {
+                double[] off = WorldLyricsState.anchorOffsetDeg(anchor, hHalf, vHalf,
+                        textHalfW, textHalfH, slack, random);
+                double nx = Math.abs(WorldLyricsState.toNdcX(off[0], hHalf));
+                double ny = Math.abs(WorldLyricsState.toNdcY(off[1], vHalf));
+                // 字面外沿与画面边的剩余距离（NDC）：边距 0.06 + 舒适度让出来的那一截
+                double gapX = 1.0 - (nx + hx);
+                double gapY = 1.0 - (ny + hy);
+                assertTrue(gapX >= WorldLyricsState.ANCHOR_NDC_MARGIN + 0.08,
+                        "角档横向离画面边太近：" + gapX);
+                assertTrue(gapY >= WorldLyricsState.ANCHOR_NDC_MARGIN + 0.08,
+                        "角档纵向离画面边太近：" + gapY);
+            }
+        }
+    }
+
     /** 锚点到眼睛的距离（相机在 (0,64,0)）。 */
     private static double distanceOf(WorldLyricsState.SpawnedLine f) {
         return Math.sqrt(f.x * f.x + (f.y - 64) * (f.y - 64) + f.z * f.z);

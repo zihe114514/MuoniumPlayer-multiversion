@@ -112,6 +112,26 @@ public final class WorldLyricsHudDraw {
     private static volatile String projSrc = "-";
 
     /**
+     * 这一帧<b>真正</b>用来画世界的垂直 FOV（度）；拿不到返回 0，调用方回退设置值。
+     *
+     * <p>为什么不能直接读设置：世界歌词的落点要按「字面中心落在画面哪儿」算，
+     * 而设置里的 FOV 不等于实际投影 —— 光影包激活时歌词走 HUD 合成（HUD 投影的
+     * 垂直 FOV 固定 70），疾跑/入水/死亡还会乘上修饰系数。拿设置值去算，宽 FOV
+     * 玩家（设置 110）就会把角档算到画面外：中心档偏移 0 看不出问题，四个角与随机
+     * 档却整句飞出视野。这里从实际投影矩阵 P 的 m11 = 1/tan(fov/2) 反解，与画世界
+     * 逐字节同源。</p>
+     */
+    public static float effectiveVerticalFovDeg() {
+        if (!liveProjFresh) return 0f;
+        Matrix4f p = extractProj();
+        if (p == null || !isFinite(p)) return 0f;
+        float m11 = p.m11();
+        if (!(m11 > 1.0E-6f) || !Float.isFinite(m11)) return 0f;
+        double vFov = 2.0 * Math.toDegrees(Math.atan(1.0 / m11));
+        return vFov > 5.0 && vFov < 175.0 ? (float) vFov : 0f;
+    }
+
+    /**
      * ProjectionMatrixBufferMixin 调（getBuffer(Matrix4f) HEAD）：level 实例上
      * 的调用携带 renderLevel 即将上传 UBO 的合成矩阵（extract 透视 × bob ×
      * portal 屏效），与画世界逐字节同源。非本实例的调用（hud3d/Iris 自建缓冲）

@@ -93,8 +93,14 @@ public final class CameraAccess implements WorldLyricsState.CameraView {
 
     @Override
     public double fovDeg() {
-        // 设置里的垂直 FOV（GameRenderer.getFov 是 private，动效/望远镜的瞬时
-        // FOV 拿不到）—— Stay on screen 的视野边界用它；望远镜放大时 FOV 会
+        // 优先用「这一帧真实上传的投影」反解的垂直 FOV（见 WorldLyricsHudDraw
+        // .effectiveVerticalFovDeg）：设置里的 FOV 不等于实际投影 —— 光影包走 HUD
+        // 合成时是固定的 70°，疾跑/入水/死亡还要乘修饰系数。3D 歌词的角档/随机档
+        // 按它把字面夹进画面，读设置值会在宽 FOV 玩家身上把整句算到画面外。
+        float effective = WorldLyricsHudDraw.effectiveVerticalFovDeg();
+        if (effective > 0f) return effective;
+        // 兜底：设置里的垂直 FOV（GameRenderer.getFov 是 private，动效/望远镜的
+        // 瞬时 FOV 拿不到）—— Stay on screen 的视野边界用它；望远镜放大时 FOV 会
         // 显著小于实际视野，弹簧的边界会偏保守（更早回屏），观感可接受
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.options == null) return 70.0;
