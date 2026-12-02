@@ -176,15 +176,68 @@ class PulseDynamicIslandTest {
     }
 
     @Test
-    void onlyCustomStyleRemainsAndOldIdsMigrate() {
-        assertArrayEquals(new DownloadDynamicIsland.DynamicIslandStyle[]{DownloadDynamicIsland.DynamicIslandStyle.PULSE},
+    void bothStylesKeepStableIdsAndRemovedIdsMigrate() {
+        assertArrayEquals(new DownloadDynamicIsland.DynamicIslandStyle[]{
+                        DownloadDynamicIsland.DynamicIslandStyle.CLASSIC_CARD, DownloadDynamicIsland.DynamicIslandStyle.PULSE},
                 DownloadDynamicIsland.DynamicIslandStyle.values());
-        for (int id : new int[]{-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 100}) {
+        assertEquals(DownloadDynamicIsland.DynamicIslandStyle.CLASSIC_CARD, DownloadDynamicIsland.DynamicIslandStyle.fromId(8));
+        for (int id : new int[]{-1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 100}) {
             assertEquals(DownloadDynamicIsland.DynamicIslandStyle.PULSE,
                     DownloadDynamicIsland.DynamicIslandStyle.fromId(id));
         }
         assertFalse(DownloadDynamicIsland.needsMusicCardBackdrop());
         assertFalse(AutomixTransitionAnimation.hasStandaloneOverlay());
+    }
+
+    @Test
+    void classicControlsUseTheHistoricalGeometry() {
+        assertEquals(336, ClassicMusicIsland.WIDTH);
+        assertEquals(148, ClassicMusicIsland.HEIGHT);
+        assertEquals(1, ClassicMusicIsland.targetAt(168, 78));
+        double[] controls = {38, 104, 168, 232, 298};
+        for (int i = 0; i < controls.length; i++) assertEquals(i + 2, ClassicMusicIsland.targetAt(controls[i], 113));
+        assertEquals(0, ClassicMusicIsland.targetAt(105, 29));
+        assertEquals(0, ClassicMusicIsland.targetAt(-1, 113));
+        assertEquals(0, ClassicMusicIsland.targetAt(337, 113));
+        assertEquals(0, ClassicMusicIsland.seekFraction(47));
+        assertEquals(.5, ClassicMusicIsland.seekFraction(168));
+        assertEquals(1, ClassicMusicIsland.seekFraction(289));
+    }
+
+    @Test
+    void switchingStyleCancelsExpandedInputAndUsesTheMatchingGeometry() {
+        PulseDynamicIsland renderer = new PulseDynamicIsland();
+        int saved = HudConfig.dynamicIslandStyle;
+        boolean enabled = HudConfig.dynamicIslandEnabled, hover = HudConfig.islandHoverExpand;
+        int trigger = HudConfig.islandExpandTrigger;
+        try {
+            HudConfig.dynamicIslandEnabled = HudConfig.islandHoverExpand = true;
+            HudConfig.islandExpandTrigger = 0;
+            HudConfig.dynamicIslandStyle = 9;
+            renderer.tickExpansion(true, false, true, 1000, null, null);
+            assertEquals(1, renderer.openness(2000));
+            HudConfig.dynamicIslandStyle = 8;
+            renderer.syncStyle();
+            assertEquals(0, renderer.openness(2000));
+            assertFalse(renderer.hasCapture());
+            assertEquals("经典音乐卡", DownloadDynamicIsland.getStyleName());
+            assertEquals(336, PulseDynamicIsland.designWidth());
+            assertEquals(148, PulseDynamicIsland.designHeight());
+            assertEquals(1, PulseDynamicIsland.selectedTargetAt(168, 78));
+            assertEquals(.5, PulseDynamicIsland.selectedSeekFraction(168));
+            HudConfig.dynamicIslandStyle = 9;
+            renderer.syncStyle();
+            assertEquals("律动胶囊", DownloadDynamicIsland.getStyleName());
+            assertEquals(352, PulseDynamicIsland.designWidth());
+            assertEquals(175, PulseDynamicIsland.designHeight());
+            assertEquals(0, PulseDynamicIsland.selectedTargetAt(168, 78));
+        } finally {
+            HudConfig.dynamicIslandStyle = saved;
+            HudConfig.dynamicIslandEnabled = enabled;
+            HudConfig.islandHoverExpand = hover;
+            HudConfig.islandExpandTrigger = trigger;
+            renderer.reset();
+        }
     }
 
     @Test

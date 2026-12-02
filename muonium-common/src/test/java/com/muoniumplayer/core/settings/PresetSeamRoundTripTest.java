@@ -21,21 +21,21 @@ class PresetSeamRoundTripTest {
     @Test void 灵动岛保留样式读写后仍使用原ID() {
         JsonObject before = HudConfig.toJson();
         try {
-            for (int id : new int[]{0, 2, 6, 7, 8, 9}) {
+            for (int id : new int[]{8, 9}) {
                 JsonObject patch = new JsonObject();
                 patch.addProperty("dynamicIslandStyle", id);
                 HudConfig.applyJson(patch);
-                assertEquals(9, HudConfig.dynamicIslandStyle);
-                assertEquals(9, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
+                assertEquals(id, HudConfig.dynamicIslandStyle);
+                assertEquals(id, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
                 HudConfig.applyJson(HudConfig.toJson());
-                assertEquals(9, HudConfig.dynamicIslandStyle);
+                assertEquals(id, HudConfig.dynamicIslandStyle);
             }
         } finally { HudConfig.applyJson(before); }
     }
     @Test void 已移除的灵动岛样式读档和导出都迁移到律动胶囊() {
         JsonObject before = HudConfig.toJson();
         try {
-            for (int id : new int[]{1, 3, 4, 5}) {
+            for (int id : new int[]{0, 1, 2, 3, 4, 5, 6, 7}) {
                 HudConfig.dynamicIslandStyle = id;
                 assertEquals(9, HudConfig.toJson().get("dynamicIslandStyle").getAsInt());
                 JsonObject patch = new JsonObject();

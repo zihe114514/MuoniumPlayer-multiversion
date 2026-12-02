@@ -101,6 +101,23 @@ public final class PulseDynamicIsland {
     static final PulseDynamicIsland INSTANCE = new PulseDynamicIsland();
     static final long COVER_DURATION = 780;
     static final int EXPANDED_HEIGHT = 175;
+    private DownloadDynamicIsland.DynamicIslandStyle activeStyle = DownloadDynamicIsland.DynamicIslandStyle.PULSE;
+
+    static boolean classicStyle() { return DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.CLASSIC_CARD; }
+    static double designWidth() { return classicStyle() ? ClassicMusicIsland.WIDTH : 352; }
+    static double designHeight() { return classicStyle() ? ClassicMusicIsland.HEIGHT : EXPANDED_HEIGHT; }
+
+    void syncStyle() {
+        DownloadDynamicIsland.DynamicIslandStyle selected = DownloadDynamicIsland.getStyle();
+        if (selected != activeStyle) {
+            reset();
+            activeStyle = selected;
+        }
+    }
+
+    static double selectedSeekFraction(double x) { return classicStyle() ? ClassicMusicIsland.seekFraction(x) : seekFraction(x); }
+    static int selectedTargetAt(double x, double y) { return classicStyle() ? ClassicMusicIsland.targetAt(x, y) : targetAt(x, y); }
+
     private static final long COVER_SWAP = 170;
     private static final double[] CURVE = buildCurve(.22, .80, .25, 1.0);
     private static final double[][] COVER_FRAMES = {
@@ -294,7 +311,7 @@ public final class PulseDynamicIsland {
     double titleVisibility(long now) { return Math.max(0, Math.min(1, expandedTitle.at(now))); }
 
     double surfaceRadius(double w, double h, double scale, long now) {
-        return Math.min(Math.min(w, h) * .5, 17 + (37 * scale - 17) * cornerProgress(now));
+        return Math.min(Math.min(w, h) * .5, 17 + ((classicStyle() ? ClassicMusicIsland.RADIUS : 37) * scale - 17) * cornerProgress(now));
     }
 
     private static double contentBlur(double presence, double peak) {
@@ -302,6 +319,7 @@ public final class PulseDynamicIsland {
     }
 
     void tickExpansion(boolean chat, boolean blocked, boolean hasMusic, long now, double[] mouse, double[] bounds) {
+        syncStyle();
         if (chat && !chatSession) dismissed = false;
         if (!chat || blocked || !HudConfig.islandHoverExpand || !HudConfig.dynamicIslandEnabled
                 || !hasMusic) {
@@ -318,7 +336,7 @@ public final class PulseDynamicIsland {
         expandedTitle.to(open ? 1 : 0, now, open ? .360 : .220, 1, open ? 121 : 17);
         if (seeking && mouse != null && bounds != null) {
             if (com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0)) {
-                seekFraction = seekFraction((mouse[0] - bounds[0]) * 352 / bounds[2]);
+                seekFraction = selectedSeekFraction((mouse[0] - bounds[0]) * designWidth() / bounds[2]);
             } else seeking = false;
         }
     }
@@ -348,10 +366,11 @@ public final class PulseDynamicIsland {
     }
 
     boolean mouseButton(int action, double[] mouse, double[] bounds, long now) {
+        syncStyle();
         if (action == 0) {
             pressedControl = 0;
             if (seeking) {
-                if (mouse != null && bounds != null) seekFraction = seekFraction((mouse[0] - bounds[0]) * 352 / bounds[2]);
+                if (mouse != null && bounds != null) seekFraction = selectedSeekFraction((mouse[0] - bounds[0]) * designWidth() / bounds[2]);
                 CloudMusic.seekToMillis((float) (seekFraction * seekSnapshot.durationMs), seekSnapshot);
             }
             seeking = false;
@@ -380,20 +399,24 @@ public final class PulseDynamicIsland {
         if (snapshot.music == null || snapshot.preparing || drawnSnapshot == null
                 || drawnSnapshot.sessionId != snapshot.sessionId || drawnSnapshot.music == null
                 || !drawnSnapshot.music.getStableKey().equals(snapshot.music.getStableKey())) return true;
-        double x = (mouse[0] - bounds[0]) * 352 / bounds[2];
-        double y = (mouse[1] - bounds[1]) * 352 / bounds[2];
-        int target = targetAt(x, y);
+        double x = (mouse[0] - bounds[0]) * designWidth() / bounds[2];
+        double y = (mouse[1] - bounds[1]) * designHeight() / bounds[3];
+        int target = selectedTargetAt(x, y);
         pressedControl = target >= 2 ? target - 1 : 0;
         if (pressedControl != 0) tapControl(pressedControl - 1, now);
         switch (target) {
             case 1 -> {
-                if (snapshot.durationMs > 0) { seeking = true; seekSnapshot = snapshot; seekFraction = seekFraction(x); }
+                if (snapshot.durationMs > 0) { seeking = true; seekSnapshot = snapshot; seekFraction = selectedSeekFraction(x); }
             }
             case 2 -> favourite(snapshot);
             case 3 -> skip(true);
             case 4 -> CloudMusic.togglePlayPause(snapshot);
             case 5 -> skip(false);
-            case 6 -> AutomixSettings.setEnabled(!AutomixSettings.isEnabled());
+            case 6 -> {
+                if (classicStyle()) {
+                    if (ClassicMusicIsland.modeAvailable(snapshot)) CloudMusic.cyclePlayMode();
+                } else AutomixSettings.setEnabled(!AutomixSettings.isEnabled());
+            }
             default -> {
                 playerFromExpanded = true;
                 PlayerIslandTransition.openFromIslandCard();
@@ -542,6 +565,7 @@ public final class PulseDynamicIsland {
     void draw(double x, double y, double w, double h, float alpha, boolean music,
               String kind, String nextTitle, String nextDetail, double rawProgress,
               boolean hasProgress, boolean preview, long now, Image rasterCover, double restScale) {
+        syncStyle();
         Canvas canvas = SkijaGfx.canvas();
         if (canvas == null || alpha <= .001f) return;
         CloudMusic.PlaybackSnapshot snapshot = CloudMusic.getIslandSnapshot();
@@ -590,13 +614,33 @@ public final class PulseDynamicIsland {
         try (Path outline = compoundSurface(x, y, w, h, radius, expanded, split)) {
             canvas.drawPath(outline, SkijaGfx.fill(color(0x000000, alpha)));
         }
+        if (classicStyle() && expanded > .001) {
+            try (Path outline = surfacePath(x, y, w, h, radius, expanded)) {
+                ClassicMusicIsland.paintSurface(canvas, outline, x, y, w, h, alpha * (float) expanded, snapshot);
+            }
+        }
         int save = canvas.save();
         try {
             try (Path outline = surfacePath(x, y, w, h, radius, expanded)) {
                 canvas.clipPath(outline, true);
             }
             double cy = y + h * .5, size = Math.min(22, h - 10), left = x + 9;
-            if (music) {
+            if (music && classicStyle()) {
+                updateBars(snapshot, preview, now);
+                double sx = w / ClassicMusicIsland.WIDTH, sy = h / ClassicMusicIsland.HEIGHT;
+                double coverSize = size + (48 * Math.min(sx, sy) - size) * expanded;
+                double coverX = left + (x + 16 * sx - left) * expanded;
+                double coverY = cy - size * .5 + (y + 40 * sy - coverSize * .5 - cy + size * .5) * expanded;
+                drawArtwork(canvas, previousCover, cover, coverX, coverY, coverSize, alpha, coverElapsed);
+                if (expanded < .999) {
+                    drawBars(canvas, cover, x + w - 29, cy, alpha * (float) (1 - expanded), now);
+                    drawText(canvas, title, detail, left + size + 10, cy, x + w - 41,
+                            alpha * (float) (1 - expanded), false);
+                }
+                if (expanded > .001) drawExpanded(canvas, previousCover, cover, snapshot, x, y, restScale,
+                        alpha * (float) expandedVisibility(now), 0, coverElapsed, now, false, w, h);
+                if (!preview) drawnSnapshot = snapshot;
+            } else if (music) {
                 updateBars(snapshot, preview, now);
                 double playing = playback(snapshot.playing, now);
                 double scale = restScale, sx = w / (352 * scale), sy = h / (EXPANDED_HEIGHT * scale);
@@ -677,13 +721,20 @@ public final class PulseDynamicIsland {
 
     void drawExpanded(Canvas canvas, Image previous, Image cover, CloudMusic.PlaybackSnapshot snapshot,
                       double x, double y, double scale, float alpha, float blur, long elapsed, long now) {
-        drawExpanded(canvas, previous, cover, snapshot, x, y, scale, alpha, blur, elapsed, now, true, 352 * scale, EXPANDED_HEIGHT * scale);
+        drawExpanded(canvas, previous, cover, snapshot, x, y, scale, alpha, blur, elapsed, now, true, designWidth() * scale, designHeight() * scale);
     }
 
     private void drawExpanded(Canvas canvas, Image previous, Image cover, CloudMusic.PlaybackSnapshot snapshot,
                               double x, double y, double scale, float alpha, float blur, long elapsed, long now,
                               boolean artwork, double liveWidth, double liveHeight) {
         if (alpha <= .001f) return;
+        if (classicStyle()) {
+            double fraction = seeking ? seekFraction : snapshot.durationMs > 0
+                    ? Math.max(0, Math.min(1, snapshot.positionMs / (double) snapshot.durationMs)) : 0;
+            ClassicMusicIsland.drawContent(canvas, this, previous, cover, snapshot, x, y, liveWidth, liveHeight,
+                    alpha, artwork, fraction, seeking, elapsed, now);
+            return;
+        }
         int save = canvas.save();
         try (ImageFilter filter = blur > .01f ? ImageFilter.makeBlur(blur, blur, FilterTileMode.DECAL) : null;
              Paint layer = new Paint().setImageFilter(filter).setAlphaf(alpha)) {
@@ -923,12 +974,16 @@ public final class PulseDynamicIsland {
         int save = canvas.save();
         try (Path shape = surfacePath(x, y, w, h, radius, expanded ? 1 : mix)) {
             canvas.drawPath(shape, SkijaGfx.fill(color));
+            if (classicStyle() && expanded && INSTANCE.drawnSnapshot != null) {
+                ClassicMusicIsland.paintSurface(canvas, shape, x, y, w, h,
+                        (float) (1 - Math.max(0, Math.min(1, mix))), INSTANCE.drawnSnapshot);
+            }
             canvas.clipPath(shape, true);
             float opacity = (float) (1 - curve(Math.min(1, mix / .22)));
             if (opacity > .001f) {
                 if (expanded && INSTANCE.drawnSnapshot != null) {
                     INSTANCE.drawExpanded(canvas, null, coverImage(INSTANCE.coverLocation), INSTANCE.drawnSnapshot,
-                            x, y, w / 352, opacity, (float) (mix * 12), COVER_DURATION, System.currentTimeMillis());
+                            x, y, w / designWidth(), opacity, (float) (mix * 12), COVER_DURATION, System.currentTimeMillis());
                     return;
                 }
                 double size = Math.min(22, h - 10);

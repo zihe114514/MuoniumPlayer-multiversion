@@ -99,7 +99,8 @@ public final class AutomixTransitionAnimation {
 
     /** 宿主在开绘制帧之前判断圆环是否真的占用顶层通道；同时回收已结束的视觉时钟。 */
     public static boolean hasStandaloneOverlay() {
-        if (DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.PULSE) return false;
+        if (DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.PULSE
+                || DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.CLASSIC_CARD) return false;
         Snapshot current = snapshot();
         return current != null && AutomixSettings.getTransitionAnimationStyle()
                 != AutomixSettings.TransitionAnimationStyle.CURVE;
@@ -107,7 +108,8 @@ public final class AutomixTransitionAnimation {
 
     /** 圆环仍是独立覆盖层；曲线只由灵动岛画布绘制，绝不再在屏幕中央弹面板。 */
     public static void render() {
-        if (DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.PULSE) return;
+        if (DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.PULSE
+                || DownloadDynamicIsland.getStyle() == DownloadDynamicIsland.DynamicIslandStyle.CLASSIC_CARD) return;
         Snapshot snapshot = snapshot();
         if (snapshot == null || AutomixSettings.getTransitionAnimationStyle()
                 == AutomixSettings.TransitionAnimationStyle.CURVE) return;

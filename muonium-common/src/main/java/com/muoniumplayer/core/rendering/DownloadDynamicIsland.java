@@ -164,17 +164,23 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     public enum DynamicIslandStyle {
+        CLASSIC_CARD(8, "经典音乐卡"),
         PULSE(9, "律动胶囊");
         private final int id;
         private final String displayName;
         DynamicIslandStyle(int id, String displayName) { this.id = id; this.displayName = displayName; }
         public int getId() { return id; }
         public String getDisplayName() { return displayName; }
-        public static DynamicIslandStyle fromId(int id) { return PULSE; }
+        public static DynamicIslandStyle fromId(int id) { return id == CLASSIC_CARD.id ? CLASSIC_CARD : PULSE; }
     }
 
-    public static DynamicIslandStyle getStyle() { return DynamicIslandStyle.PULSE; }
-    public static String getStyleName() { return DynamicIslandStyle.PULSE.getDisplayName(); }
+    public static DynamicIslandStyle getStyle() { return DynamicIslandStyle.fromId(HudConfig.dynamicIslandStyle); }
+    public static void setStyle(int id) {
+        HudConfig.dynamicIslandStyle = DynamicIslandStyle.fromId(id).getId();
+        PulseDynamicIsland.INSTANCE.syncStyle();
+        java.util.Arrays.fill(LIVE_ANCHOR_BOUNDS, -1);
+    }
+    public static String getStyleName() { return getStyle().getDisplayName(); }
     private DownloadDynamicIsland() {}
 
     public static boolean isMusicCardOpen() {
@@ -304,10 +310,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         double height = preview ? 34 : PulseDynamicIsland.INSTANCE.height(34, now);
         double opening = preview ? 0 : PulseDynamicIsland.INSTANCE.sizeProgress(now, true);
         double openingHeight = preview ? 0 : PulseDynamicIsland.INSTANCE.sizeProgress(now, false);
-        double fit = Math.min(1, Math.min((RenderSystem.getLayoutWidth() / scale - 24) / 352,
-                (RenderSystem.getLayoutHeight() / scale - Math.max(6, top) - 12) / PulseDynamicIsland.EXPANDED_HEIGHT));
-        width += (352 * fit - width) * opening;
-        height += (PulseDynamicIsland.EXPANDED_HEIGHT * fit - height) * openingHeight;
+        double fit = Math.min(1, Math.min((RenderSystem.getLayoutWidth() / scale - 24) / PulseDynamicIsland.designWidth(),
+                (RenderSystem.getLayoutHeight() / scale - Math.max(6, top) - 12) / PulseDynamicIsland.designHeight()));
+        width += (PulseDynamicIsland.designWidth() * fit - width) * opening;
+        height += (PulseDynamicIsland.designHeight() * fit - height) * openingHeight;
         double y = top - (height + 11) * (1 - alpha);
         double x = centerX - width * .5 + PulseDynamicIsland.compactOffset(split);
         double radius = preview ? height * .5 : PulseDynamicIsland.INSTANCE.surfaceRadius(width, height, fit, now);

@@ -93,7 +93,7 @@ class HudSettingsInventoryTest {
         }
         if (entry.inlineButton) id.append(" | inline");
         id.append(" | ").append(entry.description == null ? "" : entry.description);
-        return id.toString();
+        return id.toString().stripTrailing();
     }
 
     /** 只报不一样的地方：少了什么、多了什么，各是哪几条。 */

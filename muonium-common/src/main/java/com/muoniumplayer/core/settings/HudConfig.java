@@ -21,7 +21,7 @@ public final class HudConfig {
     public static final float SCALE_MIN = 0.5f;
     public static final float SCALE_MAX = 2.0f;
 
-    /** 灵动岛样式的最大稳定 ID；1/3/4/5 已移除，不能按枚举数量缩小上限。 */
+    /** 灵动岛样式使用稳定 ID：8 为经典音乐卡，9 为律动胶囊。 */
     public static final int DYNAMIC_ISLAND_STYLE_MAX = 9;
 
     /** 全屏歌词样式索引上限,与 {@code FullscreenLyricStyle} 的数量保持一致。 */

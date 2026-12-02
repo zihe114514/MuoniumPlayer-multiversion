@@ -1634,11 +1634,17 @@ public final class HudSettingsModel {
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsGlowEnabled
                                                 || HudConfig.worldLyricsGlowColorMode != 1))
                 ),
-                new Category("灵动岛", "律动胶囊的尺寸、位置与交互", 0xFF65A9FF, HudSettingsIcons.ISLAND,
+                new Category("灵动岛", "尺寸、位置与交互", 0xFF65A9FF, HudSettingsIcons.ISLAND,
                         new Group("外观与尺寸", HudSettingsIcons.TUNE,
-                                toggle("灵动岛", "顶部律动胶囊的总开关。",
+                                toggle("灵动岛", "顶部灵动岛的总开关。",
                                         () -> HudConfig.dynamicIslandEnabled,
                                         () -> { HudConfig.dynamicIslandEnabled = !HudConfig.dynamicIslandEnabled; saveNow(); }),
+                                choice("灵动岛样式", "",
+                                        DownloadDynamicIsland::getStyleName,
+                                        () -> { DownloadDynamicIsland.setStyle(HudConfig.dynamicIslandStyle == 8 ? 9 : 8); saveNow(); },
+                                        new String[]{"律动胶囊", "经典音乐卡"},
+                                        value -> { DownloadDynamicIsland.setStyle("经典音乐卡".equals(value) ? 8 : 9); saveNow(); })
+                                        .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
                                 slider(HudSetting.DYNAMIC_ISLAND_SCALE, "胶囊整体大小。")
                                         .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
                                 slider(HudSetting.DYNAMIC_ISLAND_Y, "胶囊挂多高，越大越往下。")

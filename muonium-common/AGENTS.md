@@ -132,3 +132,11 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 - 歌曲下载副岛检查：`IslandMusicDownloadTest` 覆盖旧进度/结束回调、会话作废、过期请求晚到、连续 200 次替换和其他活动拥有者；`PulseDynamicIslandRenderTest.downloadActivityShowsOneProgressRingAndRetractsOnCompletion` 检查进度环像素与收回。仅 1.21.1 定向测试及双加载器 assemble 通过，未做游戏实测。（2026-12-02）
 
 - 下载/解码副岛验证（2026-12-02）：`IslandMusicDownloadTest` 覆盖快速完成的逐阶段展示、缓存文件直接解码、失败不勾选及旧任务无法复活；原生副岛测试检查进度环像素、下载勾选、解码、最终勾选与缓慢收回。RShift 播放台收回基准由 650 改为 900 毫秒（默认 3 倍速约 300 毫秒），中断及反向仍继承几何与速度。仅 1.21.1 定向 42 项测试与 Fabric/NeoForge assemble 通过，未做游戏实测。
+
+
+### 灵动岛双样式（2026-12-03）
+
+- 共享 `DownloadDynamicIsland.DynamicIslandStyle` 保留稳定 ID：`8` 为「经典音乐卡」，`9` 为「律动胶囊」（默认）；其他旧 ID 继续迁移到 9。设置选择器由 `HudSettingsModel` 提供，配置与外观预设沿既有 `dynamicIslandStyle` 读写。
+- 两款共用 `PulseDynamicIsland` 的播放快照、权限入口、开合动画和输入生命周期；经典卡的 336×148 几何、五键、封面取色和材质绘制集中在 `ClassicMusicIsland`。律动胶囊保持 352×175。经典卡第五键切换播放模式，经 `CloudMusic.cyclePlayMode()` 的房间拦截；律动胶囊第五键保持 AUTOMIX。
+- 切换样式清除按键捕获、拖动进度、确认弹层、展开状态与绘制缓存；重新绘制前不消费上一样式的歌曲快照。七树共用同一实现，不新增 MC/加载器 API 或入口。
+- `IslandStyleRenderTest` 是显式离屏探针（`-Dmuonium.test.islandStyles=true`），需提供当前平台已验证的 Skija 原生库，输出两款在正常/缩小尺寸的 PNG；不代替客户端实测。设置项清单与分类条数随新增样式选择同步更新。

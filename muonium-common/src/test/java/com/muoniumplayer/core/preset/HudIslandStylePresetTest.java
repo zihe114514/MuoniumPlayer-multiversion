@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class HudIslandStylePresetTest {
     @Test void 保留样式的分享ID不变() {
         HudPresetDomain domain = new HudPresetDomain();
-        for (int id : new int[]{9}) {
+        for (int id : new int[]{8, 9}) {
             CompatReport report = new CompatReport();
             assertEquals(id, domain.sanitize("dynamicIslandStyle", new JsonPrimitive(id), report).getAsInt());
             assertEquals(0, report.warnings().size());
@@ -36,7 +36,7 @@ class HudIslandStylePresetTest {
         PresetEngine engine = new PresetEngine(Collections.singletonList(domain));
         int before = HudConfig.dynamicIslandStyle;
         try {
-            for (int current : new int[]{9}) {
+            for (int current : new int[]{8, 9}) {
                 HudConfig.dynamicIslandStyle = current;
                 for (int removed : new int[]{1, 3, 4, 5}) {
                     CompatReport report = engine.plan(preset(new JsonPrimitive(removed)), EnumSet.of(Facet.ISLAND));
@@ -99,7 +99,7 @@ class HudIslandStylePresetTest {
             assertEquals(1, HudConfig.ISLAND_EXPAND_TRIGGER_MAX);
             HudConfig.dynamicIslandEnabled = true;
             HudConfig.islandHoverExpand = true;
-            for (int id : new int[]{9}) {
+            for (int id : new int[]{8, 9}) {
                 HudConfig.dynamicIslandStyle = id;
                 for (int mode : new int[]{1, 0}) {
                     String selected = trigger.getChoices()[mode];
