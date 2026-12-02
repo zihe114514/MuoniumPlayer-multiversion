@@ -3,6 +3,8 @@
 
 # ---- 构建产物 / 本地缓存 ----
 build/
+# 其他分支存在名为 build 的源码包，不属于 Gradle 输出
+!**/src/**/build/
 # 各版本 buildAll 汇总产物的统一目录（rootProject/dist，由 collectDist 任务写入）
 dist/
 .gradle/
@@ -10,6 +12,16 @@ out/
 .idea/
 .idea_modules/
 *.iml
+.loom-cache/
+.gradletasknamecache
+.cache/
+
+# 编译器 / 编辑器生成的本地文件；保留 Wrapper、libs 和预编译原生依赖
+*.class
+.classpath
+.project
+.settings/
+.vscode/*.local.json
 
 # ---- 运行时目录（含账号 cookie、缓存音频、崩溃报告，绝不上传）----
 run/
@@ -20,6 +32,8 @@ config/
 # 例外：mpserver-core 的 yun/shan/mpsync/config 是 Java 源码包（MpConfig.java），
 # 不是 MC 运行 config —— 曾被上面的规则误伤，clone 后 mpserver-core 编译不过。
 !mpserver-core/src/main/java/yun/shan/mpsync/config/
+# config 也可能是源码包或默认配置资源目录，不能屏蔽 src 下的新文件
+!**/src/**/config/
 *.log
 hs_err_pid*
 replay_pid*
@@ -36,11 +50,52 @@ _viperfx-ref/
 
 # ---- 系统垃圾 ----
 .DS_Store
+._*
 Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+*.tmp
+*.temp
 
 # tools/ 里的 python 脚本被 import 时会留下字节码缓存
 __pycache__/
 *.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Node 工具与自动化的依赖、缓存及报告；不屏蔽包清单和锁文件
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/install-state.gz
+.turbo/
+.parcel-cache/
+.eslintcache
+.stylelintcache
+.nyc_output/
+coverage/
+playwright-report/
+test-results/
+
+# 本机环境变量；示例模板仍可提交
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 
 # 本地排障导出的完整错误报告（含日志、账号环境与第三方 jar，绝不上传）
 error-report-*/
@@ -52,6 +107,7 @@ error-report-*/
 /.scratch/
 # 各版本树自己的草稿区（folia-visual 渲染对比图等），与根 /.scratch/ 同性质
 /*/.scratch/
+/_scratch/
 
 # ---- 开发期草稿 / 本地参考资料（不入库）----
 # 会话临时脚本、探针结果与备份。注意 memory/ 是要入库的，所以只忽略这几个子目录
@@ -152,7 +208,7 @@ error-report-*/
 /go-music-dl/
 
 # Cloudflare wrangler 本地缓存与状态（预览/部署的运行产物，不入库）
-/.wrangler/
+.wrangler/
 
 # Widevine/Apple 许可调试产物（一次性素材，含设备指纹，不入库）
 /g6work/
