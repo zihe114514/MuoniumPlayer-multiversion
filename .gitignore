@@ -35,6 +35,8 @@ _mcref/
 # ---- 迁移到单仓前的旧单版本 git 仓库备份（见 README「历史」）----
 _legacy-git/
 _viperfx-ref/
+# Vivecraft/VR 相关外部工程的逆向分析产物（仅本机查阅，不参与构建）
+_vr-vivecraft-analysis/
 
 # ---- 系统垃圾 ----
 .DS_Store
