@@ -161,7 +161,7 @@ class SearchQueueContinuationTest {
         assertEquals(3, occurrences(cloud, "noteQueuedTrackStarted("),
                 "少一处，播过的歌就会一直挂在账上");
         assertFalse(region(cloud, "private boolean adoptCrossSourceReplacement",
-                        "CoverThemePalette.set(replacement.music.getCoverPalette())")
+                        "publishCoverColors(replacement.music)")
                         .contains("noteQueuedTrackStarted("),
                 "正在播的这一格被替身顶上时不许动账：二次换源的 oldSong 可能是上一轮替身，"
                         + "而那个身份说不定正是用户排在后面待播的那首");

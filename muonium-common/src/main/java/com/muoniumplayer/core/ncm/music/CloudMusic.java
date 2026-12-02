@@ -257,6 +257,9 @@ public class CloudMusic implements SharedConstants {
             // 播放条的大封面/总时长都来自「当前歌的资源预载」，正常点歌路径由 prepareForPlayback
             // 触发；恢复态没有播放线程，谁都不调它的话大封面没纹理、进度条两端全 00:00 ——
             // 看起来就像「记忆的歌丢了元数据」。封面服务自己有磁盘缓存，这里多半只是一次文件读。
+            // 恢复出来的曲目没有封面色（色板是 transient 运行态），发布一次把渐变清回底色；
+            // 封面提取完成后再由封面服务补上真正的色板。
+            publishCoverColors(queue.get(index));
             loadMusicCover(queue.get(index));
             NCMScreen.getInstance().markDirty();
             MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().reloadCurrentPanel());
@@ -677,6 +680,39 @@ public class CloudMusic implements SharedConstants {
     static void noteQueuedTrackStarted(Music song) {
         synchronized (PLAY_NEXT_LOCK) {
             playNextLedger.forget(song);
+        }
+    }
+
+    /**
+     * 把一首曲目的封面色板发布成「当前播放」的活动色板。
+     *
+     * <p>色板本体挂在曲目对象上（{@link Music#getCoverPalette()} /
+     * {@link Music#getRepresentativeColors()}），由封面线程异步提取；渲染层读的却是
+     * {@link CoverThemePalette} 与 {@link CoverGradientColors} 这两份全局快照。所以
+     * <b>每一次「这一首开始播」的迁移都必须发布一次</b>，而且没有第二个口子能把色板
+     * 推上去：漏掉一处，那一首就会整首沿用上一首的封面取色（{@code set} 对空数组是
+     * 静默忽略，不发布等于旧值永远留着）。此前普通起播（{@code prepareAndPlaySong}）
+     * 有发布、无缝交接（{@code performAutomixHandover}）没有，于是「主动切歌」后
+     * 的第一首歌一直跟着上一首变色，直到自动切下一首才被普通起播纠正。</p>
+     *
+     * <p>五处调用点就是「正在播放」的五次迁移：普通起播、无缝交接、自动换源、
+     * 外部镜像接管、直播接管（后两者只清渐变端点，不给主题伪造一张封面）。</p>
+     *
+     * <p>色板还没提出来时：歌词渐变<b>清空</b>（回到底色，绝不继承上一首）；主题色
+     * <b>保持</b>上一次的值（整窗 UI 不为一张还没到的封面来回跳），等当前这首的封面
+     * 提取完成时由 {@code MusicCoverService} 再补一次发布。</p>
+     */
+    static void publishCoverColors(Music song) {
+        int[] themePalette = song == null ? null : song.getCoverPalette();
+        if (themePalette != null && themePalette.length > 0) {
+            CoverThemePalette.set(themePalette);
+        }
+        int[] gradient = song == null ? null : song.getRepresentativeColors();
+        if (gradient != null && gradient.length > 0) {
+            CoverGradientColors.set(gradient);
+        } else {
+            // 空快照会让 effectiveCoverPalette 返回 null，消费方落回设置里的底色。
+            CoverGradientColors.clear();
         }
     }
 
@@ -2452,11 +2488,10 @@ public class CloudMusic implements SharedConstants {
             }
             // 起播即销账：这一首已经轮到它播了，用户为它点的那次"下一首播放"到此兑现。
             noteQueuedTrackStarted(song);
-            // 封面可能已经由上一轮预加载完成；切歌这一刻才把它提升为活动主题色。
-            CoverThemePalette.set(song.getCoverPalette());
-            // 代表色同款提升：否则渐变歌词要等新封面下载完才换色（预加载过的歌
-            // 切过去一直是上一首的渐变）。
-            CoverGradientColors.set(song.getRepresentativeColors());
+            // 封面可能已经由上一轮预加载完成；切歌这一刻才把它提升为活动主题色与歌词渐变
+            // 端点。代表色同款提升：否则渐变歌词要等新封面下载完才换色（预加载过的歌切过去
+            // 一直是上一首的渐变）。发布口只有 publishCoverColors 一个，五条起播路径全走它。
+            publishCoverColors(song);
             // 有了 FM 预备之后，推进不再每首都经过 PersonalFmManager.requestBatch，界面同步必须在这里补。
             if (personalFmActive) PersonalFmManager.noteFmTrackStarted(song);
             // 动态封面查找是可选的，绝不会阻塞音频启动或静态封面渲染。
@@ -2667,8 +2702,7 @@ public class CloudMusic implements SharedConstants {
             // 起播那一刻已经销过账了；而这一格的身份是「正在播」，替身更不该继承任何待播位。
             // 更要紧的是二次换源（直链放不出来那一路）时 oldSong 可能是上一轮的替身，而那个身份
             // 恰好是用户在后面排着队的那首 —— 在这里 forget 一次就会把真待播的那格弄断。
-            CoverThemePalette.set(replacement.music.getCoverPalette());
-            CoverGradientColors.set(replacement.music.getRepresentativeColors());
+            publishCoverColors(replacement.music);
             if (personalFmActive) PersonalFmManager.noteFmTrackStarted(replacement.music);
             loadMusicCover(replacement.music);
             loadDynamicMusicCover(replacement.music);
@@ -5461,6 +5495,11 @@ public class CloudMusic implements SharedConstants {
                 }
                 curIdx = track.index;
                 currentlyPlaying = track.song;
+                // 无缝交接是独立起播路径，色板必须在这里自己发布一次：它不经过
+                // prepareAndPlaySong，而下一首的封面通常已经被 preloadNextCover 提过
+                // （纹理在、色板也在），loadMusicCover 会整条跳过 —— 不发布就整首沿用
+                // 上一首的封面取色。这就是「主动切歌后第一首跟着上一首变色」的病根。
+                publishCoverColors(track.song);
                 if (track.song.isKuGou() && isKuGouRecoveryFile(track.file)) {
                     track.song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
                 }
@@ -6403,6 +6442,8 @@ public class CloudMusic implements SharedConstants {
         standIn.setExternalCoverUrl(radio.coverUrl());
         standIn.setDjProgram(true);
         currentlyPlaying = standIn;
+        // 直播没有可提取的封面色：歌词渐变回到底色，绝不沿用上一首歌的取色。
+        publishCoverColors(standIn);
         playList = new ArrayList<>();
         // 队列换成空列表，「下一首播放」的账也跟着作废：账本按曲目身份记账，残留的话
         // 直播后再播到相同歌曲会凭空长出待播行（与 ExternalPlayback.apply 同一口径）。
@@ -6432,6 +6473,7 @@ public class CloudMusic implements SharedConstants {
     public static void clearExternalMirrorState() {
         player = null;
         currentlyPlaying = null;
+        publishCoverColors(null);
         currentSession = null;
         playList = new ArrayList<Music>();
         curIdx = 0;
@@ -6471,6 +6513,8 @@ public class CloudMusic implements SharedConstants {
         PlaybackSession session = new PlaybackSession(sessionId, music.getStableKey(), music.getId());
         currentSession = session;
         currentlyPlaying = music;
+        // 镜像曲目没有本家封面：宁可回到底色，也不能让歌词渐变留在内部播放的上一首上。
+        publishCoverColors(music);
         playList = new ArrayList<Music>();
         curIdx = 0;
         clearQueuedNext();
