@@ -287,4 +287,27 @@ class FfmpegAudioDecoderTest {
             assertEquals(32, total);
         }
     }
+    @Test void qqMusicLosslessTrailerDecodesFullyAndRemainsSeekable() throws Exception {
+        byte[] audio = AudioTestFixtures.constantFlac(16, 2, 32);
+        String[] trailers = {
+                "f000ff0f44444048463c360e55fff0",
+                "f000ff0f4740384048463c362323252b5f285d5c25433f5555350e55fff0",
+        };
+        for (String hex : trailers) {
+            byte[] trailer = java.util.HexFormat.of().parseHex(hex);
+            byte[] tagged = java.util.Arrays.copyOf(audio, audio.length + trailer.length);
+            System.arraycopy(trailer, 0, tagged, audio.length, trailer.length);
+            try (var decoder = open(tagged, OutputSpec.preserveSource())) {
+                assertEquals("flac", decoder.info().container());
+                assertTrue(decoder.info().seekable());
+                var block = new PcmBlock(7, 2);
+                int count, frames = 0;
+                while ((count = decoder.read(block)) != -1) frames += count;
+                assertEquals(32, frames);
+                decoder.seek(Duration.ofNanos((16 * 1000000000L + 44099) / 44100));
+                assertTrue(decoder.read(block) > 0);
+                assertEquals(16, block.startFrame());
+            }
+        }
+    }
 }

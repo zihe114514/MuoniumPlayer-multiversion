@@ -108,6 +108,25 @@ class MuQQApiSearchCatalogTest {
     }
 
     @Test
+    void vkeyRequestsCarryCommAndUseHexGuid() throws IOException {
+        // 2026-12 实测：取流接口必须带 comm（含 qq/authst）且 guid 必须是 32 位十六进制。
+        // 缺 comm 或 10 位数字 guid 时，已登录账号也会收到 104009 invalidq、purl 为空，
+        // 表现为无损/高品质全部无法播放。离线断不了真实接口，这里锁住请求接线。
+        String source = new String(Files.readAllBytes(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "music", "source", "MuQQApi.java"))),
+                StandardCharsets.UTF_8);
+        assertTrue(source.contains(
+                        "private final String guid = UUID.randomUUID().toString().replace(\"-\", \"\");"),
+                "vkey 的 guid 必须是 32 位十六进制（官方客户端同款）");
+        int vkeyStart = source.indexOf("private JsonObject vkeyRequest");
+        int buildCommStart = source.indexOf("private Map<String, Object> buildComm");
+        assertTrue(vkeyStart >= 0 && buildCommStart > vkeyStart, "应能找到 vkeyRequest 与 buildComm");
+        assertTrue(source.substring(vkeyStart, buildCommStart)
+                        .contains("body.add(\"comm\", GSON.toJsonTree(buildComm(null)));"),
+                "vkeyRequest 必须随请求发送 comm（uin/qq/authst），否则上游返回空 purl");
+    }
+
+    @Test
     void signerMatchesTheSPlayerGoldenVector() {
         // 请求体与期望签名取自 SPlayer request.spec.ts：对实际发送的那串字节签名。
         String body = "{\"comm\":{\"ct\":11,\"cv\":14090008,\"v\":14090008,\"chid\":\"10003505\",\"os_ver\":\"15\","
