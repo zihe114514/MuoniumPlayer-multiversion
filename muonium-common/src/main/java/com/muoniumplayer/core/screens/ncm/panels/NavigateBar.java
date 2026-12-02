@@ -2580,10 +2580,21 @@ public class NavigateBar extends NCMPanel {
             return this.settingsButton.getY() + this.settingsButton.getHeight() + SPlayerStyle.px(6);
         }
 
+        /**
+         * 菜单本帧的视觉顶边：入场动画期间整体从按钮下沿再往下探 {@code px(6)}，随 menuReveal 收回。
+         *
+         * <p>绘制与命中必须同时读这一个值。只补偿绘制（或只补偿悬停）会让刚展开的那十几帧里
+         * 命中行比可见行高出最多 {@code px(6)=3.6} 布局单位（约五分之一行高）：点上一行的下沿
+         * 会命中下一行，看起来就是「点全局设置却开了公告」。</p>
+         */
+        private double menuTop() {
+            return this.menuY() + SPlayerStyle.px(6) * (1f - this.menuReveal);
+        }
+
         /** 命中的菜单项下标；没命中返回 -1。 */
         private int menuEntryAt(double mouseX, double mouseY) {
             double x = this.menuX();
-            double y = this.menuY() + SPlayerStyle.px(4);
+            double y = this.menuTop() + SPlayerStyle.px(4);
             double width = this.menuWidth();
             for (int index = 0; index < this.menuEntries.size(); index++) {
                 MenuEntry entry = this.menuEntries.get(index);
@@ -2631,7 +2642,7 @@ public class NavigateBar extends NCMPanel {
             if (this.menuReveal <= .01f || this.settingsButton == null) return;
             float alpha = this.getAlpha() * this.menuReveal;
             double x = this.menuX();
-            double y = this.menuY() + SPlayerStyle.px(6) * (1f - this.menuReveal);
+            double y = this.menuTop();
             double width = this.menuWidth();
             double height = this.menuHeight();
             // shadow-lg：GPU 上的高斯遮罩，不是预渲染位图。
@@ -2644,7 +2655,7 @@ public class NavigateBar extends NCMPanel {
             SPlayerStyle.fill(x, y, width, height, SPlayerStyle.RADIUS_LG, SPlayerStyle.a(SPlayerStyle.bright(), 1.0, alpha));
             SPlayerStyle.stroke(x, y, width, height, SPlayerStyle.RADIUS_LG, SPlayerStyle.px(1),
                     SPlayerStyle.a(SPlayerStyle.onSurface(), .08, alpha));
-            int hovered = this.menuOpen ? this.menuEntryAt(this.lastMouseX, this.lastMouseY - SPlayerStyle.px(6) * (1f - this.menuReveal)) : -1;
+            int hovered = this.menuOpen ? this.menuEntryAt(this.lastMouseX, this.lastMouseY) : -1;
             CFontRenderer font = SPlayerStyle.textSm(false);
             double rowY = y + SPlayerStyle.px(4);
             double inner = SPlayerStyle.px(4);

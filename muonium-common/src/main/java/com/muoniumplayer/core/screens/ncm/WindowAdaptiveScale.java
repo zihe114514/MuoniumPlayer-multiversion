@@ -65,6 +65,53 @@ public final class WindowAdaptiveScale {
     }
 
     // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // 输入轴：GUI 坐标 → 本帧绘制坐标轴（绘制矩阵与点击换算的唯一来源）
+    // ------------------------------------------------------------------
+
+    /**
+     * 本帧「GUI 坐标 → 绘制坐标轴」的倍率，<b>与 {@code NCMScreen.drawPlayerContents} 的
+     * 矩阵因子是同一个表达式</b>（{@code getWidthNotScaled() / getWidth()}）。
+     *
+     * <p>为什么点击换算必须走这里、不能直接用 {@link #correctionX()}：那个比值恒以
+     * {@link RenderSystem#getLayoutWidth()} 为分母，<b>不看</b>「窗口自适应缩放」开关；
+     * 而 {@link RenderSystem#getWidth()} 会随 {@link RenderSystem#FIXED_SCALE} 翻转——
+     * 开关关掉时绘制因子退化为 1.0（几何留在 GUI 轴），点击却仍除以 layout 比值。
+     * 两者只在 {@code correctionX()==1}（1920 宽窗口 × GUI Scale 2 这类组合）时巧合相等，
+     * 其余组合里鼠标坐标会被整体缩放，越靠右下偏得越远：右上角那颗设置齿轮于是
+     * 「看得见、点不着」，而左上角的控件还能点中。</p>
+     *
+     * <p>必须在 {@link #begin()} / {@link #beginForced()} 括号内调用：那时
+     * {@link RenderSystem#getWidth()} 已经处在与绘制相同的状态。</p>
+     */
+    public static double inputScaleX() {
+        double guiWidth = RenderSystem.getWidthNotScaled();
+        double currentWidth = RenderSystem.getWidth();
+        return guiWidth <= 0.0 || currentWidth <= 0.0 ? 1.0 : guiWidth / currentWidth;
+    }
+
+    /** 同 {@link #inputScaleX()}，纵向。 */
+    public static double inputScaleY() {
+        double guiHeight = RenderSystem.getHeightNotScaled();
+        double currentHeight = RenderSystem.getHeight();
+        return guiHeight <= 0.0 || currentHeight <= 0.0 ? 1.0 : guiHeight / currentHeight;
+    }
+
+    /**
+     * 1 个 GUI 逻辑像素等于多少个布局单位（{@code = 1 / inputScaleX()}）。
+     *
+     * <p>给「阈值按 GUI 像素写死、却被喂布局坐标」的消费者换算用（触屏手势层的拖动阈值）。
+     * 两个轴取较大的那个单位数，宁可放宽一点：拖动判定比点按判定更便宜，误判成拖动
+     * 只是少一次点击，误判成点按会误触播放。</p>
+     */
+    public static double layoutUnitsPerGuiPixel() {
+        double scaleX = inputScaleX();
+        double scaleY = inputScaleY();
+        double smaller = Math.min(scaleX, scaleY);
+        return smaller <= 0.0 ? 1.0 : 1.0 / smaller;
+    }
+
+    // ------------------------------------------------------------------
     // 灵动岛锚点：布局轴 → 当前上下文坐标
     // ------------------------------------------------------------------
 

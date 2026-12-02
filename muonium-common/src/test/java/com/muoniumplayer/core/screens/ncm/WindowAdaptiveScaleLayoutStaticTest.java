@@ -135,6 +135,34 @@ class WindowAdaptiveScaleLayoutStaticTest {
                 "转换器必须能在 drawScreen 之外临时进入自适应坐标");
     }
 
+    @Test
+    @DisplayName("点击换轴与绘制矩阵同源：读 inputScale，不再拿裸 correctionX 换算")
+    void clickConversionSharesTheDrawMatrixFactor() throws IOException {
+        String scale = read(source("WindowAdaptiveScale.java"));
+        assertTrue(scale.contains("public static double inputScaleX()"),
+                "缺少输入轴助手：点击换算必须与 drawPlayerContents 的矩阵因子同一表达式");
+        assertTrue(scale.contains("public static double inputScaleY()"),
+                "缺少输入轴助手（纵向）");
+        assertTrue(scale.contains("public static double layoutUnitsPerGuiPixel()"),
+                "缺少「1 GUI 像素 = 多少布局单位」的换算助手：触屏拖动阈值按 GUI 像素写死");
+        assertTrue(scale.contains("return guiWidth <= 0.0 || currentWidth <= 0.0 ? 1.0 : guiWidth / currentWidth;"),
+                "inputScaleX 必须就是 getWidthNotScaled()/getWidth()，否则又和绘制分叉");
+
+        String screen = read(source("NCMScreen.java"));
+        assertTrue(screen.contains("double xScale = WindowAdaptiveScale.inputScaleX();"),
+                "drawPlayerContents 的矩阵因子必须来自 WindowAdaptiveScale.inputScaleX()");
+        assertTrue(screen.contains("double yScale = WindowAdaptiveScale.inputScaleY();"),
+                "drawPlayerContents 的矩阵因子必须来自 WindowAdaptiveScale.inputScaleY()");
+        assertTrue(!screen.contains("double xScale = WindowAdaptiveScale.correctionX();"),
+                "mouseClicked 又在用裸 correctionX 换算：关掉自适应 + guiScale≠2 时"
+                        + "绘制留在 GUI 轴、点击却除以 layout 比值，越靠右下的控件越点不中");
+        assertTrue(!screen.contains("mX / WindowAdaptiveScale.correctionX()"),
+                "drawScreen 喂手势层的坐标也必须走同一口径");
+        assertTrue(screen.contains("TouchGestures.get().setLayoutUnitsPerGuiPixel(WindowAdaptiveScale.layoutUnitsPerGuiPixel())"),
+                "手势层阈值必须按 GUI 像素换算，否则 guiScale 3/4 下点按容忍度被压成 5.33/4 GUI 像素，"
+                        + "手指的正常漂移会让整次点击被判成拖动而丢掉");
+    }
+
     private static Path source(String fileName) {
         return ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "ncm", fileName));
