@@ -17,6 +17,7 @@ public final class FfmpegNativeCatalog {
     public static final String DESCRIPTOR_RESOURCE = "/muonium/ffmpeg-native.properties";
 
     private static final List<String> MAVEN_MIRRORS = List.of(
+            "https://maven.aliyun.com/repository/central/",
             "https://repo.maven.apache.org/maven2/",
             "https://repo1.maven.org/maven2/");
 
