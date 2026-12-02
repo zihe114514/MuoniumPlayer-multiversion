@@ -184,8 +184,17 @@ class TouchScrollWiringStaticTest {
                 "歌词页拖动符号与滚轮一致而与 ScrollPanel 相反（+= dy）");
         assertTrue(source.contains("scrollTarget += Math.signum(velocity) * distance"),
                 "歌词页甩动延续手指方向（+= signum(v)·distance）");
-        assertTrue(source.contains("tapReleaseEdge"),
-                "歌词行 seek 必须走松手沿点按判定（tapReleaseEdge）");
+        // 2026-12：点击不再走渲染循环的 tapReleaseEdge，改为按下沿锁定绘制帧、松手沿结算。
+        assertTrue(source.contains("boolean pressLyricPointer(") && source.contains("void releaseLyricPointer("),
+                "歌词行 seek 必须在按下沿锁定、松手沿结算（pressLyricPointer/releaseLyricPointer）");
+        assertTrue(source.contains("classicLyricPointer.release(") && source.contains("apple.releaseLyric("),
+                "两种样式都必须在松手沿用按下时锁定的行结算");
+        assertTrue(source.contains("classicLyricPointer.pointerMoved(") && source.contains("appleRenderer().dragLyric("),
+                "拖动必须取消按压，避免把滑动手势结算成 seek");
+        String screen = read(Paths.get("core", "screens", "ncm", "NCMScreen.java").toString());
+        assertTrue(screen.contains("pressLyricPointer(mouseX, mouseY)")
+                        && screen.contains("releaseLyricPointer(mouseX, mouseY)"),
+                "NCMScreen 必须把按下/松手事件接到歌词指针");
         assertTrue(source.contains("this.styleQuickPanel.advanceTouchDrag()"),
                 "快捷面板的触摸滚动由歌词页驱动（先于歌词列认领）");
     }
