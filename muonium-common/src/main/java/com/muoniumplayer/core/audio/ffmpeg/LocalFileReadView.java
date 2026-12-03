@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 /** A seekable native file view excluding recognized trailing metadata, never a codec decoder. */
-record LocalFileReadView(Path path, long endExclusive) {
+public record LocalFileReadView(Path path, long endExclusive) {
     private static final int ID3V1_BYTES = 128;
     private static final int MIN_PADDED_TAG_BYTES = 24;
 
@@ -17,7 +17,7 @@ record LocalFileReadView(Path path, long endExclusive) {
      * Other trailing bytes remain visible to FFmpeg and its strict decoding/error checks.
      * Called only after libavformat has identified the actual raw FLAC demuxer.
      */
-    static LocalFileReadView excludingTrailingTag(Path path, CancellationToken cancellation) throws IOException {
+    public static LocalFileReadView excludingTrailingTag(Path path, CancellationToken cancellation) throws IOException {
         cancellation.throwIfCancelled();
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             long size = channel.size();
@@ -68,7 +68,7 @@ record LocalFileReadView(Path path, long endExclusive) {
         return true;
     }
 
-    String location() {
+    public String location() {
         // FFmpeg 8.1.2 doc/protocols.texi and avio.c's subfile-only inline option parser.
         // Explicit file: keeps drive letters, spaces, commas and Unicode inside a file URL.
         return "subfile,,start,0,end," + endExclusive + ",,:file:" + path.toAbsolutePath();

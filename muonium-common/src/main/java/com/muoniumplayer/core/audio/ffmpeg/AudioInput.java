@@ -34,8 +34,8 @@ public final class AudioInput {
     public AudioInput withOptions(DecodeOptions value) { return new AudioInput(location, file, network, value); }
     public DecodeOptions options() { return options; }
     public boolean network() { return network; }
-    String location() { return location; }
-    Path filePath() { return file; }
+    public String location() { return location; }
+    public Path filePath() { return file; }
     // Avoid exposing signed URLs, credentials and headers in diagnostic messages.
     @Override public String toString() { return network ? "AudioInput[HTTP(S)]" : "AudioInput[file]"; }
 }

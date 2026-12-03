@@ -5,9 +5,9 @@ import java.nio.ByteOrder;
 import java.util.Base64;
 
 /** Generated test tones only; PKCS12 is a self-signed localhost fixture, password test-only. */
-final class AudioTestFixtures {
+public final class AudioTestFixtures {
     private AudioTestFixtures() { }
-    static byte[] pcm16(int rate, int channels, int frames) {
+    public static byte[] pcm16(int rate, int channels, int frames) {
         boolean extended = channels > 2;
         int header = extended ? 68 : 44;
         ByteBuffer b = ByteBuffer.allocate(header + frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);

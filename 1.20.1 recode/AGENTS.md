@@ -33,6 +33,7 @@
 - GUI/实体绘制和输入采用此版 API；不要复制事件 record、extract/submit 或 SDL 实现。已有 compat 将宿主输入转换为共享层约定。
 - 世界歌词相关 protected 访问通过现有 AW/AT 处理；改 Fabric access widener 时检查 Forge access transformer 的对等能力与挂载。
 - Forge dev 的类路径/模块与最终 JarJar 产物是不同路径；改第三方打包必须同时检查 runClient 和最终 jar，防止 split package。
+- FFmpeg 音频运行时（`muonium-ffmpeg-audio`）自 2026-12-03 起是**嵌入资源 + 私有子类加载器**，不走 JarJar/Loom `include`。不要把 `org.bytedeco.*` 放回 MOD 模块：FML 同一 JPMS 层只允许一个 `ModuleClassLoader`，与同样自带 bytedeco 的 mod（如 WaterMedia）会在层定义阶段失败。见 `gradle/ffmpeg-audio.gradle` 与共享 ffmpeg README 的「装载隔离」。
 - ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、`compileOnly` 构件与 `fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
 
 ## 改动与验证

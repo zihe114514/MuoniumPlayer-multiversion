@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.audio.ffmpeg;
+package com.muoniumplayer.ffmpeg.bridge;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,11 +40,11 @@ class FfmpegNativeStagingTest {
     }
 
     @Test void stagesEmbeddedWindowsNativesFromNonFileProtocolWithoutRewritingValidFiles() throws Exception {
-        assertTrue(FfmpegRuntime.needsEmbeddedStagingProtocol("union"));
-        assertTrue(FfmpegRuntime.needsEmbeddedStagingProtocol("jij"));
-        assertFalse(FfmpegRuntime.needsEmbeddedStagingProtocol("jar"));
-        assertFalse(FfmpegRuntime.needsEmbeddedStagingProtocol("FILE"));
-        assertFalse(FfmpegRuntime.needsEmbeddedStagingProtocol(null));
+        assertTrue(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("union"));
+        assertTrue(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("jij"));
+        assertFalse(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("jar"));
+        assertFalse(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("FILE"));
+        assertFalse(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol(null));
 
         byte[] avutilBytes = new byte[] {10, 20, 30, 40};
         byte[] javacppBytes = new byte[] {50, 60, 70};

@@ -19,7 +19,7 @@ public final class PcmBlock {
     public int channels() { return channels; }
     public int frames() { return frames; }
     public long startFrame() { return startFrame; }
-    void startFrame(long value) { startFrame = value; }
+    public void startFrame(long value) { startFrame = value; }
     public int capacityFrames() { return samples.length / channels; }
-    void frames(int value) { frames = value; }
+    public void frames(int value) { frames = value; }
 }

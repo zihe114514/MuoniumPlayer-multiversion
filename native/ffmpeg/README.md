@@ -130,6 +130,13 @@ python -B native/ffmpeg/package-companion.py --candidate <candidate.jar> --platf
 许可原文来自 [`licenses/`](licenses/README.md)，其 inventory 与源锁保留来源及 SHA256，按字节校验/打包；本次未修改 API set 或许可库存。
 stock FFmpeg 共享库可能静态包含额外上游依赖，现有库存不构成其他 stock classifier 的完整许可审定。
 
+## 运行时分发与类加载
+
+最终 MOD 不再把运行时 JAR 作为嵌套 mod/library 交付：它作为普通资源嵌在 MOD 内，游戏内由私有子类加载器加载。
+这样 bytedeco 包不进入 FML 的同一 JPMS 层，可与同样自带 `org.bytedeco.*` 的 mod（如 WaterMedia）共存。
+原因、路径和验收边界见 `muonium-common/src/main/java/com/muoniumplayer/core/audio/ffmpeg/README.md` 的「装载隔离」。
+候选/companion 包格式不变。
+
 ## CI 与验收状态
 
 [独立 workflow](../../.github/workflows/ffmpeg-native.yml) 保持三个源码目标，使用固定 action SHA，候选与证据为内部 artifact；本次未 dispatch CI、上传或发布。

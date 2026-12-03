@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.audio.ffmpeg;
+package com.muoniumplayer.ffmpeg.bridge;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -80,11 +80,11 @@ class FfmpegNativeAssetsTest {
     }
 
     private Path root() { return temp.resolve("native").resolve(FfmpegNativeCatalog.PINNED_VERSION); }
-    private FfmpegNativeAssets.Installer installer(List<Fixture> fixtures, FfmpegNativeAssets.Transport transport) {
-        return new FfmpegNativeAssets.Installer(this::root, fixtures.stream().map(Fixture::pack).toList(),
+    private FfmpegNativeAssetsImpl.Installer installer(List<Fixture> fixtures, FfmpegNativeAssetsImpl.Transport transport) {
+        return new FfmpegNativeAssetsImpl.Installer(this::root, fixtures.stream().map(Fixture::pack).toList(),
                 transport, () -> null, () -> true, System::nanoTime);
     }
-    private FfmpegNativeAssets.Transport copies(List<Fixture> fixtures, AtomicInteger calls) {
+    private FfmpegNativeAssetsImpl.Transport copies(List<Fixture> fixtures, AtomicInteger calls) {
         Map<String, Path> originals = new HashMap<>();
         for (Fixture fixture : fixtures) for (var archive : fixture.pack().archives()) {
             originals.put(archive.fileName(), fixture.archives().resolve(archive.fileName()));
@@ -110,7 +110,7 @@ class FfmpegNativeAssetsTest {
             throw new InterruptedIOException("Fixture cancelled");
         }
     }
-    private static void ready(FfmpegNativeAssets.Installer installer) {
+    private static void ready(FfmpegNativeAssetsImpl.Installer installer) {
         assertTimeoutPreemptively(Duration.ofSeconds(8), () -> {
             while (installer.snapshot().phase() != READY) Thread.sleep(5);
         });
@@ -125,7 +125,7 @@ class FfmpegNativeAssetsTest {
         assertEquals(root().resolve(LINUX), result);
         assertEquals(2, calls.get());
         Set<String> expected = new java.util.HashSet<>(fixture.pack().files());
-        expected.add(FfmpegNativeAssets.MANIFEST);
+        expected.add(FfmpegNativeAssetsImpl.MANIFEST);
         assertEquals(expected, names(result));
         assertEquals(READY, installer.snapshot().phase());
         assertEquals(100, installer.snapshot().percent());
@@ -168,7 +168,7 @@ class FfmpegNativeAssetsTest {
 
     @Test void localOriginalArchivesAreVerifiedAndNeverUseTransport() throws Exception {
         Fixture fixture = fixture(LINUX);
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()),
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
                 (a, p, progress) -> fail("Explicit local source must not use the network"),
                 fixture::archives, () -> true, System::nanoTime);
         assertEquals(root().resolve(LINUX), installer.ensureInstalled(LINUX));
@@ -180,7 +180,7 @@ class FfmpegNativeAssetsTest {
         byte[] data = Files.readAllBytes(archive);
         data[data.length / 2] ^= 1;
         Files.write(archive, data);
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()),
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
                 (a, p, progress) -> fail("Bad local source cannot cause network fallback"),
                 fixture::archives, () -> true, System::nanoTime);
         assertTrue(assertThrows(IOException.class, () -> installer.ensureInstalled(LINUX)).getMessage().contains("SHA-256"));
@@ -369,7 +369,7 @@ class FfmpegNativeAssetsTest {
         CountDownLatch retryStarted = new CountDownLatch(1);
         CountDownLatch retryRelease = new CountDownLatch(1);
         var copy = copies(List.of(fixture), new AtomicInteger());
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()), (a, p, progress) -> {
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()), (a, p, progress) -> {
             calls.incrementAndGet();
             if (fail.get()) throw new IOException("Fixture failure");
             retryStarted.countDown();
@@ -396,7 +396,7 @@ class FfmpegNativeAssetsTest {
 
     @Test void disabledAutomaticDownloadStillAllowsVerifiedCacheButDoesNotFetchMissingCache() throws Exception {
         Fixture fixture = fixture(LINUX);
-        var disabled = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()),
+        var disabled = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
                 (a, p, progress) -> fail("Disabled download must not invoke transport"),
                 () -> null, () -> false, System::nanoTime);
         assertTrue(assertThrows(IOException.class, () -> disabled.ensureInstalled(LINUX)).getMessage().contains("disabled"));
@@ -471,13 +471,13 @@ class FfmpegNativeAssetsTest {
     @ParameterizedTest @ValueSource(strings = {LINUX, ANDROID})
     void singleSlimArchiveInstallsExactlyElevenFlatNativesFromLocalCompanion(String platform) throws Exception {
         Fixture fixture = slimFixture(platform);
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()),
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
                 (a, p, progress) -> fail("Local slim candidate must not access remote stock archives"),
                 fixture::archives, () -> true, System::nanoTime);
         Path result = installer.ensureInstalled(platform);
         assertEquals(11, fixture.pack().files().size());
         Set<String> expected = new java.util.HashSet<>(fixture.pack().files());
-        expected.add(FfmpegNativeAssets.MANIFEST);
+        expected.add(FfmpegNativeAssetsImpl.MANIFEST);
         assertEquals(expected, names(result), "The cache contains exactly eleven natives and its manifest.");
         assertEquals(READY, installer.snapshot().phase());
         assertTrue(fixture.pack().archives().get(0).urls().isEmpty(), "Local candidates do not imply a published URL");
@@ -495,7 +495,7 @@ class FfmpegNativeAssetsTest {
 
     @Test void pendingSlimMetadataFailsExplicitlyWithoutUpstreamFallback() throws Exception {
         var pending = new FfmpegNativeCatalog.Pack(LINUX, List.of());
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(pending),
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(pending),
                 (a, p, progress) -> fail("Missing slim metadata must not cause upstream download"),
                 () -> null, () -> true, System::nanoTime);
         assertTrue(assertThrows(IOException.class, () -> installer.ensureInstalled(LINUX)).getMessage().contains("metadata is not configured"));
@@ -506,7 +506,7 @@ class FfmpegNativeAssetsTest {
     @Test void measuredCandidateCanBeConfiguredAfterPendingFailureWithoutRestartOrCooldown() throws Exception {
         Fixture fixture = slimFixture(LINUX);
         var selected = new java.util.concurrent.atomic.AtomicReference<>(new FfmpegNativeCatalog.Pack(LINUX, List.of()));
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(selected.get()),
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(selected.get()),
                 (a, p, progress) -> fail("Late-configured local slim does not use network"),
                 fixture::archives, () -> true, System::nanoTime, p -> selected.get());
         assertThrows(IOException.class, () -> installer.ensureInstalled(LINUX));
@@ -542,13 +542,13 @@ class FfmpegNativeAssetsTest {
 
     @Test void nativeRootAndAutoDownloadOverridesUseTestOwnedDirectoryWithoutTouchingConfig() {
         Map<String, String> prior = new HashMap<>();
-        prior.put(FfmpegNativeAssets.PROP_NATIVE_ROOT, System.getProperty(FfmpegNativeAssets.PROP_NATIVE_ROOT));
-        prior.put(FfmpegNativeAssets.PROP_AUTO_DOWNLOAD, System.getProperty(FfmpegNativeAssets.PROP_AUTO_DOWNLOAD));
+        prior.put(FfmpegNativeAssetsImpl.PROP_NATIVE_ROOT, System.getProperty(FfmpegNativeAssetsImpl.PROP_NATIVE_ROOT));
+        prior.put(FfmpegNativeAssetsImpl.PROP_AUTO_DOWNLOAD, System.getProperty(FfmpegNativeAssetsImpl.PROP_AUTO_DOWNLOAD));
         try {
-            System.setProperty(FfmpegNativeAssets.PROP_NATIVE_ROOT, temp.resolve("owned").toString());
-            System.setProperty(FfmpegNativeAssets.PROP_AUTO_DOWNLOAD, "false");
-            assertEquals(temp.resolve("owned").resolve(FfmpegNativeCatalog.PINNED_VERSION), FfmpegNativeAssets.versionRoot());
-            assertFalse(FfmpegNativeAssets.enabled());
+            System.setProperty(FfmpegNativeAssetsImpl.PROP_NATIVE_ROOT, temp.resolve("owned").toString());
+            System.setProperty(FfmpegNativeAssetsImpl.PROP_AUTO_DOWNLOAD, "false");
+            assertEquals(temp.resolve("owned").resolve(FfmpegNativeCatalog.PINNED_VERSION), FfmpegNativeAssetsImpl.versionRoot());
+            assertFalse(FfmpegNativeAssetsImpl.enabled());
             assertFalse(Files.exists(temp.resolve("owned")));
         } finally { restore(prior); }
     }
@@ -558,7 +558,7 @@ class FfmpegNativeAssetsTest {
         var archive = fixture.pack().archives().get(0);
         var pack = FfmpegNativeCatalog.slimPack(LINUX, archive.fileName(), archive.bytes(), archive.sha256(),
                 List.of(), Set.of("libssl.so.3"));
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(pack),
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(pack),
                 (a, p, progress) -> fail("Local dependency fixture cannot download"),
                 fixture::archives, () -> true, System::nanoTime);
         assertTrue(assertThrows(IOException.class, () -> installer.ensureInstalled(LINUX)).getMessage().contains("Incomplete"));
@@ -641,7 +641,7 @@ class FfmpegNativeAssetsTest {
         var defaults = descriptor(fixture, mirrorUrls());
         var selected = FfmpegNativeCatalog.packFor(LINUX, defaults, new java.util.Properties());
         AtomicInteger calls = new AtomicInteger();
-        var installer = new FfmpegNativeAssets.Installer(this::root, List.of(selected), (archive, target, progress) -> {
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(selected), (archive, target, progress) -> {
             calls.incrementAndGet();
             assertEquals(mirrorUrls(), archive.urls());
             assertEquals(fixture.pack().archives().get(0).bytes(), archive.bytes());
@@ -653,7 +653,7 @@ class FfmpegNativeAssetsTest {
         assertEquals(1, calls.get());
         defaults.setProperty(LINUX + ".urls", "https://broken-a.example.invalid/slim.zip,https://broken-b.example.invalid/slim.zip");
         var changedMirrors = FfmpegNativeCatalog.packFor(LINUX, defaults, new java.util.Properties());
-        var offline = new FfmpegNativeAssets.Installer(this::root, List.of(changedMirrors),
+        var offline = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(changedMirrors),
                 (archive, target, progress) -> fail("A verified cache must not contact even a broken mirror"),
                 () -> null, () -> true, System::nanoTime);
         assertEquals(installed, offline.ensureInstalled(LINUX));
@@ -662,7 +662,7 @@ class FfmpegNativeAssetsTest {
 
     @Test void badMirrorContentsCannotReplacePreviousVerifiedSlimCache() throws Exception {
         Fixture fixture = slimFixture(LINUX);
-        var first = new FfmpegNativeAssets.Installer(this::root, List.of(fixture.pack()),
+        var first = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
                 (archive, target, progress) -> fail("Initial cache uses the local fixture"),
                 fixture::archives, () -> true, System::nanoTime);
         Path installed = first.ensureInstalled(LINUX);
@@ -670,7 +670,7 @@ class FfmpegNativeAssetsTest {
         var defaults = descriptor(fixture, mirrorUrls());
         defaults.setProperty(LINUX + ".fileName", "replacement-slim.zip");
         var replacement = FfmpegNativeCatalog.packFor(LINUX, defaults, new java.util.Properties());
-        var broken = new FfmpegNativeAssets.Installer(this::root, List.of(replacement), (archive, target, progress) -> {
+        var broken = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(replacement), (archive, target, progress) -> {
             assertEquals(mirrorUrls(), archive.urls());
             byte[] corrupted = Files.readAllBytes(fixture.archives().resolve(fixture.pack().archives().get(0).fileName()));
             corrupted[corrupted.length / 2] ^= 1;
