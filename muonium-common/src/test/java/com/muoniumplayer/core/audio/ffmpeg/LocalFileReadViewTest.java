@@ -61,4 +61,30 @@ class LocalFileReadViewTest {
         byte[] onlyTag = withTag(new byte[0], 128);
         assertNull(LocalFileReadView.excludingTrailingTag(file(onlyTag), new CancellationToken()));
     }
+
+    @Test void stripsQqMusicLosslessTrailerWithoutTouchingAudio() throws Exception {
+        byte[] audio = AudioTestFixtures.constantFlac(16, 2, 32);
+        String[] trailers = {
+                "f000ff0f44444048463c360e55fff0",
+                "f000ff0f4740384048463c362323252b5f285d5c25433f5555350e55fff0",
+        };
+        for (String hex : trailers) {
+            byte[] trailer = java.util.HexFormat.of().parseHex(hex);
+            byte[] tagged = Arrays.copyOf(audio, audio.length + trailer.length);
+            System.arraycopy(trailer, 0, tagged, audio.length, trailer.length);
+            Path path = file(tagged);
+            var view = LocalFileReadView.excludingTrailingTag(path, new CancellationToken());
+            assertNotNull(view);
+            assertEquals(audio.length, view.endExclusive());
+            assertArrayEquals(tagged, Files.readAllBytes(path));
+        }
+    }
+
+    @Test void leavesIncompleteQqTrailerVisible() throws Exception {
+        byte[] audio = AudioTestFixtures.constantFlac(16, 2, 32);
+        byte[] noTail = java.util.HexFormat.of().parseHex("f000ff0f44444048463c360e55ff00");
+        byte[] tagged = Arrays.copyOf(audio, audio.length + noTail.length);
+        System.arraycopy(noTail, 0, tagged, audio.length, noTail.length);
+        assertNull(LocalFileReadView.excludingTrailingTag(file(tagged), new CancellationToken()));
+    }
 }

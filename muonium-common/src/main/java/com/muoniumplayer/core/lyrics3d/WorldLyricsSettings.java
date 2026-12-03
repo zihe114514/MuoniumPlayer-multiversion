@@ -13,6 +13,10 @@ import com.muoniumplayer.core.settings.HudConfig;
 public final class WorldLyricsSettings implements WorldLyricsState.Params {
 
     @Override public double distance() { return distance; }
+    @Override public boolean distanceRandom() { return distanceRandom; }
+    @Override public double distanceMin() { return distanceMin; }
+    @Override public double distanceMax() { return distanceMax; }
+    @Override public double distanceStepPercent() { return distanceStepPercent; }
     @Override public double spreadDeg() { return spreadDeg; }
     @Override public double scale() { return scale; }
     @Override public boolean facePlayer() { return facePlayer; }
@@ -23,6 +27,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     @Override public boolean huiguang() { return huiguang; }
     @Override public boolean sonnet() { return sonnet; }
     @Override public boolean stayOnScreen() { return stayOnScreen; }
+    @Override public int screenAnchor() { return screenAnchor; }
     @Override public boolean aboveGround() { return aboveGround; }
     @Override public boolean keepDistance() { return keepDistance; }
     @Override public int translationMode() { return translation; }
@@ -32,6 +37,13 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
 
     public boolean enabled;
     public double distance = 10.5;
+    /** 随机距离（issue #45）：每句在 [distanceMin, distanceMax] 内抽一个距离。 */
+    public boolean distanceRandom;
+    /** 随机距离区间（已归一：下限 ≤ 上限，且都在 3..48 内）。 */
+    public double distanceMin = 10.5;
+    public double distanceMax = 10.5;
+    /** 相邻两句距离的单次最大变化量（上一句的百分比）；0 = 不限。 */
+    public double distanceStepPercent;
     public boolean facePlayer = true;
     public boolean keepAway = true;
     public double spreadDeg = 30.0;
@@ -67,6 +79,9 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean sonnetGlyphEffects = true;
     /** 回屏保持（stayOnScreen）：转开视角时歌词滑回视野边缘。 */
     public boolean stayOnScreen;
+    /** 出现位置预设（WorldLyricsState.ANCHOR_*）：0 中心 / 1 左上 / 2 右上 / 3 左下 /
+     *  4 右下 / 5 随机（每句在 NDC 安全区里换一个位置）。 */
+    public int screenAnchor = WorldLyricsState.ANCHOR_CENTER;
     /** 距离保持：移动时锚点随玩家整体平移（含上下），径向距离恒收敛到设定值。 */
     public boolean keepDistance = true;
     /** Above ground：歌词中心不低于眼睛下方 0.5 格。 */
@@ -94,6 +109,16 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         WorldLyricsSettings s = new WorldLyricsSettings();
         s.enabled = HudConfig.worldLyricsEnabled;
         s.distance = clamp(HudConfig.worldLyricsDistance, 3.0, 48.0);
+        // 随机距离区间在这里一次性归一（上下限写反就交换、非有限值回落到固定距离），
+        // 状态机拿到的恒是合法区间；「商籁」PV 走自己的锚点，不读这三个字段。
+        s.distanceRandom = HudConfig.worldLyricsRandomDistance;
+        double[] range = WorldLyricsState.distanceRange(HudConfig.worldLyricsDistanceMin,
+                HudConfig.worldLyricsDistanceMax, s.distance);
+        s.distanceMin = range[0];
+        s.distanceMax = range[1];
+        // 步长百分比：0–100，非法值按 0（不限）处理，保持与加入本项之前一致。
+        double step = HudConfig.worldLyricsDistanceStepPercent;
+        s.distanceStepPercent = Double.isFinite(step) ? Math.max(0.0, Math.min(100.0, step)) : 0.0;
         s.facePlayer = HudConfig.worldLyricsFacePlayer;
         s.keepAway = HudConfig.worldLyricsKeepAway;
         s.spreadDeg = clamp(HudConfig.worldLyricsSpreadDeg, 0.0, 60.0);
@@ -117,6 +142,8 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         s.sonnetDecorations = HudConfig.worldLyricsSonnetDecorations;
         s.sonnetGlyphEffects = HudConfig.worldLyricsSonnetGlyphEffects;
         s.stayOnScreen = HudConfig.worldLyricsStayOnScreen;
+        s.screenAnchor = clampInt(HudConfig.worldLyricsScreenAnchor,
+                WorldLyricsState.ANCHOR_CENTER, WorldLyricsState.ANCHOR_MAX);
         s.keepDistance = HudConfig.worldLyricsKeepDistance;
         s.aboveGround = HudConfig.worldLyricsAboveGround;
         s.translation = HudConfig.worldLyricsTranslation;

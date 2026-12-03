@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.audio.ffmpeg;
+package com.muoniumplayer.ffmpeg.bridge;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

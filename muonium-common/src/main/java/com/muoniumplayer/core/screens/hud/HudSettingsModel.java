@@ -1351,8 +1351,46 @@ public final class HudSettingsModel {
                                 sonnetDecorationsToggle,
                                 sonnetGlyphEffectsToggle,
                                 // 3D 歌词关着时，下面的参数置灰保留（而不是收起）：先看得到能调什么，再决定开不开。
+                                // 出现位置：只决定「每句生成时落在画面的哪儿」，中心档就是原来的行为。
+                                choice("出现位置", "歌词出现在屏幕的哪个位置。默认在视线正前方；选四个角就贴着那一角出现。",
+                                        new Supplier<String>() {
+                                            public String get() {
+                                                return worldAnchorName();
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                cycleWorldAnchor();
+                                            }
+                                        }, WORLD_ANCHORS,
+                                        v -> {
+                                            // 直写档位：空 setter 会吞掉所有下拉选择（上游遗留）。
+                                            setWorldAnchor(v);
+                                        },
+                                        WORLD_ANCHOR_HINTS)
+                                        .lockedWhen(() -> !HudConfig.worldLyricsEnabled),
                                 slider(HudSetting.WORLD_LYRICS_DISTANCE, "歌词飘在眼前多远（格）。")
                                         .lockedWhen(() -> !HudConfig.worldLyricsEnabled),
+                                // 随机距离（issue #45）：开关 + 区间两端。关着时两个滑条置灰保留 ——
+                                // 先看得到能调什么，再决定开不开（与同页其余条目同一纪律）。
+                                toggle("随机距离", "每一句在「最近」「最远」之间随机取一个距离，有远有近更有层次。关掉则始终用上面的固定距离。",
+                                        new BooleanSupplier() {
+                                            public boolean getAsBoolean() {
+                                                return HudConfig.worldLyricsRandomDistance;
+                                            }
+                                        }, new Runnable() {
+                                            public void run() {
+                                                HudConfig.worldLyricsRandomDistance = !HudConfig.worldLyricsRandomDistance;
+                                                saveNow();
+                                            }
+                                        }).lockedWhen(() -> !HudConfig.worldLyricsEnabled),
+                                slider(HudSetting.WORLD_LYRICS_DISTANCE_MIN, "随机取距离时，离你最近多少格。")
+                                        .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsRandomDistance),
+                                slider(HudSetting.WORLD_LYRICS_DISTANCE_MAX, "随机取距离时，离你最远多少格。")
+                                        .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsRandomDistance),
+                                // 单次最大步长：区间拉大时防止相邻两句忽远忽近（读起来像在跳）。
+                                // 0 = 不限＝每句独立随机；数值越大越自由。手感因人而异，交给玩家调。
+                                slider(HudSetting.WORLD_LYRICS_DISTANCE_STEP, "相邻两句最多变化上一句距离的这个比例。0 是不限制，每句独立随机；调小就变得平缓。")
+                                        .lockedWhen(() -> !HudConfig.worldLyricsEnabled || !HudConfig.worldLyricsRandomDistance),
                                 toggle("距离保持", "走动时歌词跟着你，始终保持那么远。关掉就钉在原地；开着它，「自动避让」不生效。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
@@ -2690,6 +2728,48 @@ public final class HudSettingsModel {
         saveNow();
     }
 
+    // ---------- 3D 歌词出现位置（中心 + 四角 + 随机单选） ----------
+
+    /**
+     * 出现位置档位名，下标即 {@code HudConfig.worldLyricsScreenAnchor} 的取值
+     * （{@code WorldLyricsState.ANCHOR_*}）：0 中心 / 1 左上 / 2 右上 / 3 左下 / 4 右下 / 5 随机。
+     */
+    private static final String[] WORLD_ANCHORS = {"屏幕中心", "左上", "右上", "左下", "右下", "随机"};
+
+    private static final String[] WORLD_ANCHOR_HINTS = {
+            "每句都从视线正前方出现，和现在一样。",
+            "每句都贴着屏幕左上角出现。",
+            "每句都贴着屏幕右上角出现。",
+            "每句都贴着屏幕左下角出现。开着「不沉入地面」时会被地面限制拉回中线。",
+            "每句都贴着屏幕右下角出现。开着「不沉入地面」时会被地面限制拉回中线。",
+            "每句在画面里随机挑个位置出现。"};
+
+    /** 当前出现位置的名字（越界按中心读，老配置不会读出空串）。 */
+    static String worldAnchorName() {
+        int anchor = HudConfig.worldLyricsScreenAnchor;
+        return anchor >= 0 && anchor < WORLD_ANCHORS.length
+                ? WORLD_ANCHORS[anchor] : WORLD_ANCHORS[0];
+    }
+
+    private static void cycleWorldAnchor() {
+        HudConfig.worldLyricsScreenAnchor =
+                (Math.max(0, HudConfig.worldLyricsScreenAnchor) + 1) % WORLD_ANCHORS.length;
+        saveNow();
+    }
+
+    /** 单选写入：名字 → 档位下标，未知名字回落中心。 */
+    static void setWorldAnchor(String value) {
+        for (int i = 0; i < WORLD_ANCHORS.length; i++) {
+            if (WORLD_ANCHORS[i].equals(value)) {
+                HudConfig.worldLyricsScreenAnchor = i;
+                saveNow();
+                return;
+            }
+        }
+        HudConfig.worldLyricsScreenAnchor = 0;
+        saveNow();
+    }
+
     // ---------- 灵动岛动画速度档位（弹出/收起/内容切换三条共用） ----------
 
     /** 三档预设对应的共用倍率；自定义 = 三条各是各的（或都改过但不成档）。 */
@@ -2906,6 +2986,10 @@ public final class HudSettingsModel {
                 return Math.round(value) + " 行";
             case SPECTRUM_BAR_COUNT_CUSTOM:
                 return Math.round(value) + " 根";
+            // 这一项的取值本身就是 0..100 的百分数（不是 0..1 的系数），不能让上面那条
+            // 「×100 加 %」的分支接住 —— 否则 25 会显示成 2500%。0 表示不限制。
+            case WORLD_LYRICS_DISTANCE_STEP:
+                return value <= 0.5f ? "不限" : Math.round(value) + "%";
             default:
                 return String.format("%.2f", value);
         }

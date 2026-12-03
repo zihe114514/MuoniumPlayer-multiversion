@@ -147,4 +147,36 @@ class TouchGesturesTest {
         g.advance(ms(16), 100, 110, true);
         assertEquals(velocityOnce, g.velocityY(), 1e-12);
     }
+
+    @Test
+    void 拖动阈值按GUI像素换算而不是直接当布局单位() {
+        // 开「窗口自适应缩放」且 guiScale 3 时，1 GUI 像素 = 1.5 布局单位（correctionX = 0.667）。
+        TouchGestures g = TouchGestures.newInstanceForTest();
+        g.setLayoutUnitsPerGuiPixel(1.5);
+        g.advance(ms(0), 100, 100, true);
+        g.advance(ms(16), 100, 111, true);   // 11 布局单位 = 7.33 GUI 像素，仍在 8 GUI 像素阈值内
+        assertEquals(TouchGestures.Axis.NONE, g.axis(), "阈值内的漂移不该锁轴，否则这次点按会被吞");
+        g.advance(ms(32), 100, 113, true);   // 13 布局单位 = 8.67 GUI 像素，越过阈值
+        assertTrue(g.isVerticalDrag());
+        g.advance(ms(48), 100, 113, false);
+        assertFalse(g.consumeTap(), "真正拖过的按压仍然不补发点击");
+
+        // 旧口径（直接拿 8 当布局单位）下，同样 11 布局单位的位移已经是拖动：
+        // 那正是 guiScale 3/4 上「点菜单没反应」的那一次点击。
+        TouchGestures legacy = TouchGestures.newInstanceForTest();
+        legacy.advance(ms(0), 100, 100, true);
+        legacy.advance(ms(16), 100, 109, true);
+        assertTrue(legacy.isVerticalDrag());
+    }
+
+    @Test
+    void 非法刻度被忽略保持上一档() {
+        TouchGestures g = TouchGestures.newInstanceForTest();
+        g.setLayoutUnitsPerGuiPixel(1.5);
+        assertEquals(1.5, g.layoutUnitsPerGuiPixel(), 1e-9);
+        g.setLayoutUnitsPerGuiPixel(Double.NaN);
+        g.setLayoutUnitsPerGuiPixel(0.0);
+        g.setLayoutUnitsPerGuiPixel(-2.0);
+        assertEquals(1.5, g.layoutUnitsPerGuiPixel(), 1e-9);
+    }
 }

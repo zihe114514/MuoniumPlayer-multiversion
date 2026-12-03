@@ -126,8 +126,7 @@ public final class ExternalArtwork {
                     target.setRepresentativeColors(representatives);
                 }
                 if (target == CloudMusic.currentlyPlaying) {
-                    CoverThemePalette.set(palette);
-                    CoverGradientColors.set(representatives);
+                    CloudMusic.publishCoverColors(target);
                 }
                 if (!file.equals(loadedFile)) return;
                 Textures.loadTexture(blurred, MusicCoverService.blurCover(snapshot));

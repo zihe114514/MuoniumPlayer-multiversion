@@ -167,7 +167,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                 anchorZ = camZ + camera.lookZ() * settings.distance;
                 anchorYaw = (float) camera.yawDeg(); anchorPitch = (float) camera.pitchDeg();
             }
-            if (camera != null) offsetNewAnchorFromCenter(camX, camY, camZ, settings);
+            if (camera != null) offsetNewAnchorFromCenter(camX, camY, camZ, camera, settings);
             anchorShot = shotIndex;
         } else if (settings.keepDistance) {
             anchorX += camX - lastCamX;
@@ -240,8 +240,14 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         }
     }
 
-    /** Keeps the canvas at a stable, song-specific off-center position without animating the camera. */
+    /**
+     * Keeps the canvas at a stable, song-specific off-center position without animating the
+     * camera. 出现位置选了角时改用那一角：余量按当前 FOV、宽高比和画布自身占的视角
+     * 算（画布比一行字高得多，余量自然更小），每个镜头重算一次；中心档仍走每首歌
+     * 固定的随机偏位，构图不变。
+     */
     private void offsetNewAnchorFromCenter(double camX, double camY, double camZ,
+                                           WorldLyricsState.CameraView camera,
                                            WorldLyricsSettings settings) {
         double rx = anchorX - camX, ry = anchorY - camY, rz = anchorZ - camZ;
         double distance = Math.sqrt(rx * rx + ry * ry + rz * rz);
@@ -249,10 +255,26 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         double yaw = Math.atan2(-rx, rz);
         double pitch = Math.atan2(-ry, Math.hypot(rx, rz));
         double ratio = WorldLyricsState.PX_TO_WORLD * settings.scale / WorldLyricsState.DISTANCE_NORM;
-        yaw += placementYawSign * Math.min(MAX_PLACEMENT_YAW,
-                Math.atan(DESIGN_WIDTH * ratio * PLACEMENT_X_RATIO));
-        pitch += placementPitchSign * Math.min(MAX_PLACEMENT_PITCH,
-                Math.atan(DESIGN_HEIGHT * ratio * PLACEMENT_Y_RATIO));
+        if (WorldLyricsState.isCornerAnchor(settings.screenAnchor)) {
+            double vertical = Math.max(20, Math.min(150, camera.fovDeg())) * 0.5;
+            double aspect = camera.windowWidth() > 0 && camera.windowHeight() > 0
+                    ? camera.windowWidth() / (double) camera.windowHeight() : 16.0 / 9;
+            double horizontal = Math.toDegrees(Math.atan(Math.tan(Math.toRadians(vertical)) * aspect));
+            double[] bias = WorldLyricsState.anchorBiasDeg(settings.screenAnchor,
+                    WorldLyricsState.anchorRoomDeg(horizontal,
+                            Math.toDegrees(Math.atan(DESIGN_WIDTH * 0.5 * ratio)))
+                            * WorldLyricsState.ANCHOR_CORNER_COMFORT,
+                    WorldLyricsState.anchorRoomDeg(vertical,
+                            Math.toDegrees(Math.atan(DESIGN_HEIGHT * 0.5 * ratio)))
+                            * WorldLyricsState.ANCHOR_CORNER_COMFORT);
+            yaw += Math.toRadians(bias[0]);
+            pitch += Math.toRadians(bias[1]);
+        } else {
+            yaw += placementYawSign * Math.min(MAX_PLACEMENT_YAW,
+                    Math.atan(DESIGN_WIDTH * ratio * PLACEMENT_X_RATIO));
+            pitch += placementPitchSign * Math.min(MAX_PLACEMENT_PITCH,
+                    Math.atan(DESIGN_HEIGHT * ratio * PLACEMENT_Y_RATIO));
+        }
         double cosPitch = Math.cos(pitch);
         anchorX = camX - Math.sin(yaw) * cosPitch * distance;
         anchorY = camY - Math.sin(pitch) * distance;

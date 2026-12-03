@@ -767,9 +767,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         WindowAdaptiveScale.begin();
         // 手势层每帧推进：喂的是与点击分发同一口径的布局坐标。必须在所有消费者
         // （ScrollPanel/歌词页/队列抽屉/延迟点击）之前跑，它们在下面的渲染回调里查询。
+        // 手势层喂的是布局坐标，但 TouchSettings.DRAG_THRESHOLD_PX 的契约是 GUI 像素：
+        // 先把「1 GUI 像素 = 多少布局单位」告诉它，否则 guiScale 3/4（correctionX<1）时
+        // 点按容忍度会被压到 5.33/4.0 GUI 像素，手指的轻微漂移就判成拖动、整次点击被吞。
+        TouchGestures.get().setLayoutUnitsPerGuiPixel(WindowAdaptiveScale.layoutUnitsPerGuiPixel());
         TouchGestures.get().advance(System.nanoTime(),
-                mX / WindowAdaptiveScale.correctionX(),
-                mY / WindowAdaptiveScale.correctionY(),
+                mX / WindowAdaptiveScale.inputScaleX(),
+                mY / WindowAdaptiveScale.inputScaleY(),
                 Mouse.isButtonDown(0));
         this.updatePanelScaleAnimation();
         // 两条时钟互不接管：外层从岛展开/收回，内部主页 -> 全屏歌词页。
@@ -892,8 +896,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         SkijaGfx.setColor(1.0F, 1.0F, 1.0F, 1.0F);
 
         api.getGLStateManager().pushMatrix();
-        double xScale = RenderSystem.getWidthNotScaled() / RenderSystem.getWidth();
-        double yScale = RenderSystem.getHeightNotScaled() / RenderSystem.getHeight();
+        double xScale = WindowAdaptiveScale.inputScaleX();
+        double yScale = WindowAdaptiveScale.inputScaleY();
         double mouseX = mX / xScale;
         double mouseY = mY / yScale;
         if (!PlayerIslandTransition.isRunning()
@@ -2759,11 +2763,20 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
         RenderSystem.refreshResolution();
         WindowAdaptiveScale.begin();
-        double xScale = WindowAdaptiveScale.correctionX();
-        double yScale = WindowAdaptiveScale.correctionY();
+        double xScale = WindowAdaptiveScale.inputScaleX();
+        double yScale = WindowAdaptiveScale.inputScaleY();
         double mouseX = mX / xScale;
         double mouseY = mY / yScale;
         WindowAdaptiveScale.end();
+
+        if (mouseButton == 0 && this.musicLyricsPanel != null) {
+            this.musicLyricsPanel.cancelLyricPointerPress();
+            if (this.musicLyricsPanel.pressLyricPointer(mouseX, mouseY)) {
+                this.pendingClickActive = false;
+                this.pendingClickSponsorOwner = null;
+                return;
+            }
+        }
 
         if (TouchSettings.ENABLED) {
             // 按下只记账（坐标已换算到布局空间，与 dispatchClick 内部口径一致）；
@@ -2909,6 +2922,16 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
 
         if (musicLyricsPanel == null) {
+            // 顶栏设置菜单开着的这一下先归它：header 在渲染顺序里画在联想面板与队列弹层之上
+            // （drawPlayerContents 里 basePanel/内容页/队列 → header → 播放栏），而联想收起层
+            // 铺满顶栏以下的整个面板，菜单条目几乎整块落在它里面。若让 consumeSuggestionClick
+            // 先跑，菜单条目的每一次点击都会被吃成「关掉联想」：菜单画着不动、条目全无反应。
+            // 只前置 consumeOpenMenuClick；header.onMouseClickReceived 留在原位 —— 联想行是
+            // header 的子控件，提前派发会把「选中联想词」变成「收起联想」。
+            if (this.isSPlayerLayout() && this.playlistsPanel != null
+                    && this.playlistsPanel.getHeaderLayer().consumeOpenMenuClick(mouseX, mouseY, mouseButton)) {
+                return;
+            }
             // 质量弹出窗在视觉上与歌曲列表重叠。在分发给列表之前
             //消费其完整边界，防止点击穿透。
             if (this.controlsBar.consumeQualityMenuClick(mouseX, mouseY, mouseButton)) {
@@ -2928,13 +2951,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     suggestionVisible, suggestionRow)) {
                 return;
             }
-            // 顶栏与内容区、侧栏互不重叠（联想下拉已在上面前置消费），先交给它。
+            // 顶栏与内容区、侧栏互不重叠，先交给它。菜单的模态消费已在上面先跑过，
+            // 这里只负责按钮、搜索框与音源胶囊的组件树命中。
             if (this.isSPlayerLayout() && this.playlistsPanel != null) {
-                NavigateBar.HeaderLayer header = this.playlistsPanel.getHeaderLayer();
-                if (header.consumeOpenMenuClick(mouseX, mouseY, mouseButton)) {
-                    return;
-                }
-                header.onMouseClickReceived(mouseX, mouseY, mouseButton);
+                this.playlistsPanel.getHeaderLayer().onMouseClickReceived(mouseX, mouseY, mouseButton);
             }
             // 播放栏的下拉菜单浮在内容区上方：开着时整颗先消费——点条目是动作、点外面只关闭。
             // 不前置这一刀的话，同一次点击会先落到菜单下面的歌曲行（currentPanel 段）、再落到
@@ -2978,6 +2998,19 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     @Override
     public void mouseReleased(int mX, int mY, int state) {
         super.mouseReleased(mX, mY, state);
+        if (state == 0 && this.musicLyricsPanel != null && this.musicLyricsPanel.hasLyricPointerPress()) {
+            if (TouchSettings.ENABLED && !TouchGestures.get().consumeTap()) {
+                this.musicLyricsPanel.cancelLyricPointerPress();
+                return;
+            }
+            RenderSystem.refreshResolution();
+            WindowAdaptiveScale.begin();
+            double mouseX = mX / WindowAdaptiveScale.inputScaleX();
+            double mouseY = mY / WindowAdaptiveScale.inputScaleY();
+            WindowAdaptiveScale.end();
+            this.musicLyricsPanel.releaseLyricPointer(mouseX, mouseY);
+            return;
+        }
         if (!TouchSettings.ENABLED || !this.pendingClickActive || state != this.pendingClickButton) {
             return;
         }

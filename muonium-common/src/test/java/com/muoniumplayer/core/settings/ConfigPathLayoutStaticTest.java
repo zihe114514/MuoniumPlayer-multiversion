@@ -122,7 +122,7 @@ class ConfigPathLayoutStaticTest {
 
     private static Path ffmpegNativeSource() {
         return ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "audio", "ffmpeg", "FfmpegNativeAssets.java"));
+                "com", "muoniumplayer", "ffmpeg", "bridge", "FfmpegNativeAssetsImpl.java"));
     }
     private static Path skijaSource() {
         return ProjectPaths.sourceFile(Paths.get(

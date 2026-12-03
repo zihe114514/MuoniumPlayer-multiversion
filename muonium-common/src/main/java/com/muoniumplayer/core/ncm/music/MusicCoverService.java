@@ -79,6 +79,15 @@ final class MusicCoverService {
             new java.util.concurrent.ConcurrentHashMap<String, Long>();
     /** 匹配结论表的上限，同 {@link #MAX_DYNAMIC_COVER_ATTEMPTS} 的粗粒度防泄漏。 */
     private static final int MAX_NETEASE_COVER_IDS = 512;
+    /**
+     * 已经为「补取色」重新拉过封面的曲目（stableKey）。
+     *
+     * <p>纹理存在而色板不存在是可能出现的：列表缩略图、首页大图这些旁路会直接把图装进
+     * {@code Music#getCoverLocation()}，从不走这里的取色。补取一次之后无论成的败都要记账，
+     * 否则一首没有封面的歌会在每次起播/预载时反复重下同一张图。</p>
+     */
+    private static final Set<String> PALETTE_REFRESH_ATTEMPTS = new HashSet<String>();
+    private static final int MAX_PALETTE_REFRESH_ATTEMPTS = 512;
 
     private MusicCoverService() {
     }
@@ -89,11 +98,28 @@ final class MusicCoverService {
         Location musicCoverBlur = music.getBlurredCoverLocation();
         TextureManager textureManager = TextureManager.getInstance();
 
-        if (shouldLoadCover(textureManager, musicCover, forceReload)) {
+        // 纹理已经在、色板却不在：这张图是被旁路（列表缩略图/首页大图）装上去的，取色从没跑过。
+        // 只判纹理会让这首歌的歌词渐变与频谱永远只有上一首的封面色可用（set 对空数组静默忽略），
+        // 所以这里要为「缺色板」单独补一次完整提取——顺带把 320 的那张重新装上。
+        boolean coverMissing = shouldLoadCover(textureManager, musicCover, forceReload);
+        if (coverMissing || needsPaletteExtraction(music)) {
             loadMainCoverAsync(music, musicCover, musicCoverBlur);
         }
         if (shouldLoadCover(textureManager, musicCoverSmall, forceReload)) {
             loadSmallCoverAsync(music, musicCoverSmall);
+        }
+    }
+
+    /** 这首歌的封面色板是不是还缺着、并且这次值得为它重拉一次封面（每首只补一次）。 */
+    private static boolean needsPaletteExtraction(Music music) {
+        if (music == null) return false;
+        int[] palette = music.getCoverPalette();
+        if (palette != null && palette.length > 0) return false;
+        synchronized (PALETTE_REFRESH_ATTEMPTS) {
+            if (PALETTE_REFRESH_ATTEMPTS.size() >= MAX_PALETTE_REFRESH_ATTEMPTS) {
+                PALETTE_REFRESH_ATTEMPTS.clear();
+            }
+            return PALETTE_REFRESH_ATTEMPTS.add(music.getStableKey());
         }
     }
 
@@ -679,10 +705,14 @@ final class MusicCoverService {
             music.setRepresentativeColors(representatives);
         }
         if (music == CloudMusic.currentlyPlaying) {
-            CoverThemePalette.set(palette);
-            CoverGradientColors.set(representatives);
+            // 唯一发布口：色板挂在曲目上，渲染层读的是全局快照，换歌的发布在
+            // CloudMusic#publishCoverColors；这里只负责「当前这首的封面刚提取完」。
+            CloudMusic.publishCoverColors(music);
         }
         Textures.loadTexture(musicCover, coverImage);
+        if (music != null) {
+            com.muoniumplayer.core.screens.ncm.CoverBackdropArtwork.publish(music.getStableKey(), coverImage);
+        }
         // 低优先级池：31 半径的高斯模糊是纯 CPU 卷积，一张 320×320 的封面就能吃满一个核几十毫秒。
         BackgroundWork.submit(() -> Textures.loadTexture(musicCoverBlur, blurCover(coverImage)));
     }

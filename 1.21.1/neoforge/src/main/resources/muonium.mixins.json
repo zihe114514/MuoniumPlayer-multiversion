@@ -7,6 +7,7 @@
     "MusicManagerAccessor",
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
+    "FramebufferMixin",
     "TransparentEntityMixin",
     "TransparentCameraMixin",
     "CineCameraMixin",

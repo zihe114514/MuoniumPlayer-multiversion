@@ -259,6 +259,11 @@ public final class NCMPlayerConfig {
     }
 
     public static synchronized boolean toggleWindowAdaptiveScale() {
+        // 先落盘读一次再取反：toggle 是设置页与顶栏菜单唯一的入口，而它在 load() 之前
+        // 读字段时拿到的是默认值 true。若磁盘里存的是关（老用户关过），第一次点击会把
+        // !true=false 传给 setter，setter 里 load() 又把字段读回 false，于是
+        // 「值相等就 return」把这次切换整次吞掉：界面按了一次像是没反应。
+        load();
         setWindowAdaptiveScaleEnabled(!windowAdaptiveScale);
         return windowAdaptiveScale;
     }

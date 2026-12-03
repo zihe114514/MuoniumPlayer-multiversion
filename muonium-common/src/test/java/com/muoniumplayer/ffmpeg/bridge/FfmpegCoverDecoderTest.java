@@ -1,5 +1,13 @@
-package com.muoniumplayer.core.audio.ffmpeg;
+package com.muoniumplayer.ffmpeg.bridge;
 
+import com.muoniumplayer.core.audio.ffmpeg.AudioInput;
+import com.muoniumplayer.core.audio.ffmpeg.AudioTestFixtures;
+import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
+import com.muoniumplayer.core.audio.ffmpeg.CoverVideoTestFixtures;
+import com.muoniumplayer.core.audio.ffmpeg.FfmpegAudioDecoder;
+import com.muoniumplayer.core.audio.ffmpeg.FfmpegRuntime;
+import com.muoniumplayer.core.audio.ffmpeg.OutputSpec;
+import com.muoniumplayer.core.audio.ffmpeg.PcmBlock;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,7 +46,7 @@ class FfmpegCoverDecoderTest {
     }
 
     @Test void h264UsesPtsAndFlushesDelayedFramesIntoTwelveRgbaSamples() throws Exception {
-        List<BufferedImage> frames = FfmpegCoverDecoder.decode(file(CoverVideoTestFixtures.h264()));
+        List<BufferedImage> frames = FfmpegCoverDecoderImpl.decode(file(CoverVideoTestFixtures.h264()));
         assertEquals(12, frames.size()); // 1.2 seconds at 10fps, including decoder flush tail.
         for (BufferedImage image : frames) {
             assertEquals(256, image.getWidth()); assertEquals(256, image.getHeight());
@@ -60,7 +68,7 @@ class FfmpegCoverDecoderTest {
     }
 
     @Test void hevcRepeatsLowRatePtsWithoutReopeningAndStopsAtFiftyWithinBudget() throws Exception {
-        FfmpegCoverDecoder decoder = new FfmpegCoverDecoder(file(CoverVideoTestFixtures.hevc()), Duration.ofSeconds(30), System::nanoTime);
+        FfmpegCoverDecoderImpl decoder = new FfmpegCoverDecoderImpl(file(CoverVideoTestFixtures.hevc()), Duration.ofSeconds(30), System::nanoTime);
         List<BufferedImage> frames = decoder.decodeFrames();
         assertEquals(50, frames.size());
         assertTrue((long) frames.size() * 256 * 256 * 4 <= 14L * 1024 * 1024);
@@ -81,7 +89,7 @@ class FfmpegCoverDecoderTest {
     }
 
     @Test void displayMatrixRotationKeepsOrientationAndTransparentPortraitPadding() throws Exception {
-        List<BufferedImage> frames = FfmpegCoverDecoder.decode(file(CoverVideoTestFixtures.rotated()));
+        List<BufferedImage> frames = FfmpegCoverDecoderImpl.decode(file(CoverVideoTestFixtures.rotated()));
         assertEquals(12, frames.size());
         BufferedImage first = frames.get(0);
         assertEquals(0, first.getRGB(63, 128)); assertEquals(0, first.getRGB(192, 128));
@@ -95,7 +103,7 @@ class FfmpegCoverDecoderTest {
     @Test void fragmentedMp4WithNoHeaderDurationStillEndsAndFlushes() throws Exception {
         byte[] bytes = CoverVideoTestFixtures.fragmented();
         assertEquals(0, durationInMovieHeader(bytes));
-        List<BufferedImage> frames = FfmpegCoverDecoder.decode(file(bytes));
+        List<BufferedImage> frames = FfmpegCoverDecoderImpl.decode(file(bytes));
         assertEquals(12, frames.size());
         color(frames.get(11), 32, 96, 255, 255, 255);
     }
@@ -108,14 +116,14 @@ class FfmpegCoverDecoderTest {
                 CoverVideoTestFixtures.oversized(),
                 CoverVideoTestFixtures.dense()}) {
             File video = file(bytes);
-            FfmpegCoverDecoder decoder = new FfmpegCoverDecoder(video, Duration.ofSeconds(30), System::nanoTime);
+            FfmpegCoverDecoderImpl decoder = new FfmpegCoverDecoderImpl(video, Duration.ofSeconds(30), System::nanoTime);
             assertThrows(IOException.class, decoder::decodeFrames);
             assertTrue(decoder.resourcesReleased());
             decoder.close();
             assertTrue(video.delete(), "Native IO handle must be closed even on failure");
         }
-        assertThrows(IOException.class, () -> FfmpegCoverDecoder.decode(temp.resolve("missing.mp4").toFile()));
-        assertThrows(IOException.class, () -> FfmpegCoverDecoder.decode(file(new byte[0])));
+        assertThrows(IOException.class, () -> FfmpegCoverDecoderImpl.decode(temp.resolve("missing.mp4").toFile()));
+        assertThrows(IOException.class, () -> FfmpegCoverDecoderImpl.decode(file(new byte[0])));
     }
 
     @Test void backwardsOrOverflowingPtsCannotProduceAnUnboundedRead() throws Exception {
@@ -128,13 +136,13 @@ class FfmpegCoverDecoderTest {
         int entries = b.getInt(ctts + 8);
         for (int i = 0; i < entries; i++) b.putInt(ctts + 16 + i * 8, (i & 1) == 0 ? Integer.MAX_VALUE : Integer.MIN_VALUE + 1);
         assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
-                assertThrows(IOException.class, () -> FfmpegCoverDecoder.decode(file(bytes))));
+                assertThrows(IOException.class, () -> FfmpegCoverDecoderImpl.decode(file(bytes))));
     }
 
     @Test void deadlineActuallyAbortsFromTheNativeAvioCallbackAndReleasesEverything() throws Exception {
-        AtomicReference<FfmpegCoverDecoder> reference = new AtomicReference<>();
-        FfmpegCoverDecoder decoder = new FfmpegCoverDecoder(file(CoverVideoTestFixtures.h264()), Duration.ofSeconds(30), () -> {
-            FfmpegCoverDecoder current = reference.get();
+        AtomicReference<FfmpegCoverDecoderImpl> reference = new AtomicReference<>();
+        FfmpegCoverDecoderImpl decoder = new FfmpegCoverDecoderImpl(file(CoverVideoTestFixtures.h264()), Duration.ofSeconds(30), () -> {
+            FfmpegCoverDecoderImpl current = reference.get();
             return current != null && current.nativeInterruptChecks() > 0 ? TimeUnit.SECONDS.toNanos(31) : 0;
         });
         reference.set(decoder);
@@ -151,15 +159,15 @@ class FfmpegCoverDecoderTest {
     private void cancelInNativeCallback(boolean interruptOwner) throws Exception {
         File video = file(CoverVideoTestFixtures.h264());
         CountDownLatch inCallback = new CountDownLatch(1), resumeCallback = new CountDownLatch(1);
-        AtomicReference<FfmpegCoverDecoder> decoderRef = new AtomicReference<>();
+        AtomicReference<FfmpegCoverDecoderImpl> decoderRef = new AtomicReference<>();
         AtomicReference<Thread> workerRef = new AtomicReference<>();
         AtomicBoolean gated = new AtomicBoolean();
         var pool = Executors.newSingleThreadExecutor();
         try {
             var result = pool.submit(() -> {
                 workerRef.set(Thread.currentThread());
-                FfmpegCoverDecoder decoder = new FfmpegCoverDecoder(video, Duration.ofSeconds(30), () -> {
-                    FfmpegCoverDecoder current = decoderRef.get();
+                FfmpegCoverDecoderImpl decoder = new FfmpegCoverDecoderImpl(video, Duration.ofSeconds(30), () -> {
+                    FfmpegCoverDecoderImpl current = decoderRef.get();
                     if (current != null && current.nativeInterruptChecks() > 0 && gated.compareAndSet(false, true)) {
                         inCallback.countDown();
                         try {
@@ -180,7 +188,7 @@ class FfmpegCoverDecoderTest {
                 }
             });
             assertTrue(inCallback.await(5, TimeUnit.SECONDS), "Must enter callback from native libavformat IO");
-            FfmpegCoverDecoder decoder = decoderRef.get();
+            FfmpegCoverDecoderImpl decoder = decoderRef.get();
             assertThrows(IOException.class, decoder::decodeFrames);
             assertThrows(IOException.class, decoder::close);
             assertFalse(decoder.resourcesReleased());
@@ -203,8 +211,8 @@ class FfmpegCoverDecoderTest {
             var pool = Executors.newFixedThreadPool(2);
             try {
                 File h264 = file(CoverVideoTestFixtures.h264()), hevc = file(CoverVideoTestFixtures.hevc());
-                var first = pool.submit(() -> FfmpegCoverDecoder.decode(h264));
-                var second = pool.submit(() -> FfmpegCoverDecoder.decode(hevc));
+                var first = pool.submit(() -> FfmpegCoverDecoderImpl.decode(h264));
+                var second = pool.submit(() -> FfmpegCoverDecoderImpl.decode(hevc));
                 assertEquals(12, first.get(10, TimeUnit.SECONDS).size());
                 assertEquals(50, second.get(10, TimeUnit.SECONDS).size());
                 assertTrue(h264.delete()); assertTrue(hevc.delete());
@@ -219,7 +227,7 @@ class FfmpegCoverDecoderTest {
         File failedPath = new File(video.getPath()) {
             @Override public String getAbsolutePath() { throw new OutOfMemoryError("sentinel"); }
         };
-        FfmpegCoverDecoder decoder = new FfmpegCoverDecoder(failedPath, Duration.ofSeconds(30), System::nanoTime);
+        FfmpegCoverDecoderImpl decoder = new FfmpegCoverDecoderImpl(failedPath, Duration.ofSeconds(30), System::nanoTime);
         assertEquals("sentinel", assertThrows(OutOfMemoryError.class, decoder::decodeFrames).getMessage());
         assertTrue(decoder.resourcesReleased());
         decoder.close();
@@ -228,7 +236,7 @@ class FfmpegCoverDecoderTest {
 
     @Test void preInterruptedOwnerKeepsInterruptStatusAndAllocatesNothing() throws Exception {
         File video = file(CoverVideoTestFixtures.h264());
-        FfmpegCoverDecoder decoder = new FfmpegCoverDecoder(video, Duration.ofSeconds(30), System::nanoTime);
+        FfmpegCoverDecoderImpl decoder = new FfmpegCoverDecoderImpl(video, Duration.ofSeconds(30), System::nanoTime);
         Thread.currentThread().interrupt();
         try {
             assertThrows(InterruptedIOException.class, decoder::decodeFrames);

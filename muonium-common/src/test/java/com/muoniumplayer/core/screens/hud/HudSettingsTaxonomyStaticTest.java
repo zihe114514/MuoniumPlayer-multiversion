@@ -31,6 +31,15 @@ import static org.junit.jupiter.api.Assertions.fail;
  * <p>2026-11-28 按 SPlayer 的设置页重排：取消「常用」页，总开关各回自己的分类；同一分类里重复出现的
  * 样式选择器、以及重复的「进阶模式」收成一处；「场景声学」「音乐频谱」「歌曲信息卡」各自独立成页；
  * 新增「关于」（2 条）与「备份与重置」（3 条）。重排前 206 条引用里有 10 条是重复，去重后 199 条。</p>
+ *
+ * <p>2026-12-01 「3D 歌词 / 位置与形态」加入「出现位置」一档（中心 / 左上 / 右上 / 左下 / 右下），
+ * 3D 歌词页 33 → 34 条，总数 199 → 200 条。</p>
+ *
+ * <p>2026-12-02 同一节加入「随机距离」开关与「最近距离」「最远距离」两个滑条（issue #45），
+ * 3D 歌词页 34 → 37 条，总数 200 → 203 条；滑条 60 → 62。</p>
+ *
+ * <p>同日再加入「距离步长」滑条（随机距离的单次最大变化量），3D 歌词页 37 → 38 条，
+ * 总数 203 → 204 条；滑条 62 → 63。</p>
  */
 class HudSettingsTaxonomyStaticTest {
 
@@ -41,9 +50,9 @@ class HudSettingsTaxonomyStaticTest {
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 33, 31, 5, 10, 17, 23, 5, 6, 3);
+            8, 26, 32, 38, 31, 5, 10, 17, 23, 5, 6, 3);
 
-    private static final int TOTAL = 199;
+    private static final int TOTAL = 204;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")
@@ -105,7 +114,7 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
-    @DisplayName("滑块条目恰好各出现一次，覆盖 60 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
+    @DisplayName("滑块条目恰好各出现一次，覆盖 63 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
     void slidersAppearExactlyOnce() {
         List<String> settings = new ArrayList<String>();
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
@@ -117,7 +126,7 @@ class HudSettingsTaxonomyStaticTest {
                 }
             }
         }
-        assertEquals(60, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
+        assertEquals(63, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
         assertFalse(settings.contains("GLASS_BLOOM"), "退役的磨砂 bloom 不能作为无效设置暴露");
         assertFalse(settings.contains("GLASS_FUSION"), "参考透镜不使用旧融合描边");
         assertEquals(settings.size(), new HashSet<String>(settings).size(),

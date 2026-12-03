@@ -112,6 +112,16 @@ public final class TouchGestures {
     private double viewScale = 1;
     private double viewOffsetX;
     private double viewOffsetY;
+    /**
+     * 1 个 GUI 逻辑像素等于多少个<b>喂入单位</b>（布局单位）。
+     *
+     * <p>{@link TouchSettings#DRAG_THRESHOLD_PX} 的契约是 GUI 像素（文档与注释都这么写），
+     * 但 NCM 喂进来的是 {@code WindowAdaptiveScale} 校正后的布局坐标。开着「窗口自适应缩放」
+     * 且 GUI Scale ≥3 时 1 GUI 像素 = 1.5~2 布局单位，若直接拿 8 当布局阈值比较，实际容忍度
+     * 会缩到 5.33/4.0 GUI 像素——一次正常点按的手指漂移就被判成拖动，整次点击被
+     * {@link #consumeTap()} 判成「拖过」而丢掉。乘以这个比值后阈值恒等于 8 GUI 像素。</p>
+     */
+    private double layoutUnitsPerGuiPixel = 1.0;
     /** 长按边沿：仅在跨越阈值的那一次 advance 里为 true。 */
     private boolean longPressEdge;
     private boolean longPressFired;
@@ -239,7 +249,8 @@ public final class TouchGestures {
         }
         double totalDx = lastX - startX;
         double totalDy = lastY - startY;
-        if (Math.hypot(totalDx, totalDy) <= Math.max(1.0, TouchSettings.DRAG_THRESHOLD_PX)) {
+        double threshold = Math.max(1.0, TouchSettings.DRAG_THRESHOLD_PX * this.layoutUnitsPerGuiPixel);
+        if (Math.hypot(totalDx, totalDy) <= threshold) {
             return;
         }
         exceededThreshold = true;
@@ -284,6 +295,22 @@ public final class TouchGestures {
             viewOffsetX = previousX;
             viewOffsetY = previousY;
         }
+    }
+
+    /**
+     * 声明喂入坐标的刻度：1 个 GUI 逻辑像素 = {@code units} 个喂入单位。
+     *
+     * <p>调用方（{@code NCMScreen.drawScreen}）每帧按当前绘制轴喂一次，见
+     * {@link #layoutUnitsPerGuiPixel()} 的字段说明。非法值（NaN / ≤0）忽略，保持上一档。</p>
+     */
+    public void setLayoutUnitsPerGuiPixel(double units) {
+        if (!Double.isFinite(units) || units <= 0.0) return;
+        this.layoutUnitsPerGuiPixel = units;
+    }
+
+    /** 当前刻度：1 GUI 像素 = 多少个喂入单位。单测与消费者换算用。 */
+    public double layoutUnitsPerGuiPixel() {
+        return this.layoutUnitsPerGuiPixel;
     }
 
     /** 按压起点（布局坐标）；无按压时返回值无意义。 */

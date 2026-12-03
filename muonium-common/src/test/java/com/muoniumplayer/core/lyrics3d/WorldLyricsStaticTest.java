@@ -99,6 +99,48 @@ class WorldLyricsStaticTest {
     }
 
     @Test
+    @DisplayName("出现位置只决定 spawn 落点：回屏保持的弹簧不得读 screenAnchor")
+    void screenAnchorOnlyAffectsSpawn() throws IOException {
+        String src = read(shared("WorldLyricsState.java"));
+        String spring = methodBody(src, "private void springTowardView(");
+        assertTrue(!spring.contains("screenAnchor"),
+                "回屏保持的语义是「越界沿最近方向拉回视野边」，与出现位置无关；"
+                        + "把 screenAnchor 接进弹簧会把回屏保持偷偷改成「回角落」");
+        // spawn 有重载（随机距离加了一层委托），按全部同名方法体一起判定
+        String spawn = methodBodies(src, "static SpawnedLine spawn(");
+        assertTrue(spawn.contains("screenAnchor"),
+                "spawn 必须按出现位置决定这一句的生成方向");
+        assertTrue(spawn.contains("anchorOffsetDeg"),
+                "角档/随机档的落点要走 NDC 安全区夹取（anchorOffsetDeg），"
+                        + "不能退回「视野半角 − 字面半角」的角度相减 —— 那在宽 FOV/宽屏下会把字算到画面外");
+    }
+
+    /** 取全部同名重载的方法体（拼接），用于「有没有这处调用」这类判定。 */
+    private static String methodBodies(String src, String signature) {
+        StringBuilder all = new StringBuilder();
+        int from = 0;
+        while (true) {
+            int start = src.indexOf(signature, from);
+            if (start < 0) break;
+            int end = src.indexOf("\n    /**", start + 1);
+            if (end < 0) end = src.length();
+            all.append(src, start, end).append('\n');
+            from = Math.max(end, start + signature.length());
+        }
+        assertTrue(all.length() > 0, "找不到方法：" + signature);
+        return all.toString();
+    }
+
+    /** 取一个方法的方法体（从签名到下一个成员注释之前）。 */
+    private static String methodBody(String src, String signature) {
+        int start = src.indexOf(signature);
+        assertTrue(start >= 0, "找不到方法：" + signature);
+        int end = src.indexOf("\n    /**", start + 1);
+        if (end < 0) end = src.length();
+        return src.substring(start, end);
+    }
+
+    @Test
     @DisplayName("common 的 3D 歌词层不碰 net.minecraft")
     void commonLyrics3dPackageIsMcFree() throws IOException {
         Path dir = ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/lyrics3d");

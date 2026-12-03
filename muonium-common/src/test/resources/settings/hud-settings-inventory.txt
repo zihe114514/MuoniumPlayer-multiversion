@@ -23,6 +23,7 @@
 1 × CHOICE | 全宽频谱柱数 | setting=- | 柱子有多少根，越多越细密。选「自定义」可以用下面的滑块随便调。
 1 × CHOICE | 全屏播放器频谱 | setting=- | 铺满播放器底部，还是分成左右两块。
 1 × CHOICE | 关键字染色 | setting=- | 在「绘光」动效里，把歌词里某些特定的字染成别的颜色。关掉则整句一个颜色。
+1 × CHOICE | 出现位置 | setting=- | 歌词出现在屏幕的哪个位置。默认在视线正前方；选四个角就贴着那一角出现。
 1 × CHOICE | 切换频率 | setting=- | 每个镜头多久切一次。拍数越少切得越快，像 MV 快切。副歌部分会自动切得更快一些。
 1 × CHOICE | 动效风格 | setting=- | 给歌词加动画。心象、绘光、商籁要先开「现代化渲染」。
 1 × CHOICE | 动画样式 | setting=- | 交接动画长什么样。EQ 曲线要开着灵动岛才显示。
@@ -69,8 +70,11 @@
 1 × SLIDER | 3D歌词 发光强度 | setting=WORLD_LYRICS_GLOW_STRENGTH | 发光强度。
 1 × SLIDER | 3D歌词 发光扩散 | setting=WORLD_LYRICS_GLOW_SPREAD | 光散开多远。
 1 × SLIDER | 3D歌词 散开角 | setting=WORLD_LYRICS_SPREAD | 多行歌词铺成扇形的角度。
+1 × SLIDER | 3D歌词 最近距离 | setting=WORLD_LYRICS_DISTANCE_MIN | 随机取距离时，离你最近多少格。
+1 × SLIDER | 3D歌词 最远距离 | setting=WORLD_LYRICS_DISTANCE_MAX | 随机取距离时，离你最远多少格。
 1 × SLIDER | 3D歌词 缩放 | setting=WORLD_LYRICS_SCALE | 歌词整体大小。
 1 × SLIDER | 3D歌词 距离 | setting=WORLD_LYRICS_DISTANCE | 歌词飘在眼前多远（格）。
+1 × SLIDER | 3D歌词 距离步长 | setting=WORLD_LYRICS_DISTANCE_STEP | 相邻两句最多变化上一句距离的这个比例。0 是不限制，每句独立随机；调小就变得平缓。
 1 × SLIDER | 入场回弹 | setting=DYNAMIC_ISLAND_OVERSHOOT | 入场结束时的回弹幅度，0 为不回弹。
 1 × SLIDER | 入场时长(ms) | setting=DYNAMIC_ISLAND_ENTRANCE_DURATION | 入场动画的时长。
 1 × SLIDER | 全屏逐字发光 | setting=FULLSCREEN_GLOW | 全屏歌词的发光强度。
@@ -193,6 +197,7 @@
 1 × TOGGLE | 镜头跟随压扁 | setting=- | 开了以后自己的视角也跟着上下晃，第一人称会颠。关掉则视角不动。
 1 × TOGGLE | 陀螺模式 | setting=- | 整活特效：跟着音乐节拍，让人物每一拍转一下，默认四拍一圈。什么歌都能自动卡上拍。
 1 × TOGGLE | 降水天气 | setting=- | 下雨、下雪、打雷时，把音乐调小一点，让雨声更清楚。
+1 × TOGGLE | 随机距离 | setting=- | 每一句在「最近」「最远」之间随机取一个距离，有远有近更有层次。关掉则始终用上面的固定距离。
 1 × TOGGLE | 隐藏 HUD | setting=- | 运镜时隐藏屏幕上的所有界面，退出后恢复。转场效果和黑边仍会显示。
 1 × TOGGLE | 音乐卡 · 显示歌词 | setting=- | 灵动岛上显示正在唱的歌词。关掉则显示歌名和歌手。
 1 × TOGGLE | 音乐频谱 | setting=- | 在屏幕上显示跟着音乐跳动的柱子。关掉不影响播放。

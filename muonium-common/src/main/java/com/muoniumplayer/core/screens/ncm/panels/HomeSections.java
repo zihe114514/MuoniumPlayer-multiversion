@@ -718,6 +718,13 @@ final class HomeSections {
         if (COVER_REQUESTS.size() > COVER_REQUEST_MEMORY) {
             COVER_REQUESTS.remove(COVER_REQUESTS.keySet().iterator().next());
         }
+        if (large) {
+            // 大图就是「正在播放」用的那张纹理（同一个 Location），必须交给封面服务：
+            // 自己下载只会装纹理、不提取封面色，之后点这首歌时 loadMusicCover 见纹理已在
+            // 就整条跳过 —— 3D 歌词渐变与频谱会整首沿用上一首的取色。
+            CloudMusic.loadMusicCover(music);
+            return;
+        }
         Textures.downloadTextureAndLoadAsync(url, location);
     }
 }

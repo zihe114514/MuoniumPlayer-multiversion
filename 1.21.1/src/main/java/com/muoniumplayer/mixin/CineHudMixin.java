@@ -16,8 +16,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *
  * <p>旧世代的 Gui 没有 Hud 子对象与 isHidden;隐藏走 {@code options.hideGui},
  * 闸门在 {@code Gui.render} 方法<b>中部</b>——TAIL 注入点在闸门之后,运镜开
- * hideGui 时遮罩照画(遮罩比 HUD 更该在)。26.x 的 extractRenderState 形态见
+ * hideGui 时这里照跑(遮罩比 HUD 更该在)。26.x 的 extractRenderState 形态见
  * 26.3 树同名文件。</p>
+ *
+ * <p><b>为什么只登记、不在这里画</b>：1.21.1 的 {@code GuiGraphics} 是延迟提交
+ * （{@code GameRenderer.render} 末尾才 {@code flush}），在 Gui TAIL 就地开一帧画上去，
+ * 会被随后那次 flush 的 HUD 几何盖掉一部分。所以交给
+ * {@link com.muoniumplayer.render.skija.SkijaHost#deferPostCompositeCineOverlay}：
+ * 由树内 {@code FramebufferMixin} 在 {@code RenderTarget#blitToScreen(II)V} 的出口
+ * （已 blit、未 swap）画在最终画面之上。</p>
  */
 @Mixin(Gui.class)
 abstract class CineHudMixin {
@@ -26,12 +33,10 @@ abstract class CineHudMixin {
     private void muonium$cineOverlay(GuiGraphics graphics, DeltaTracker deltaTracker,
                                      CallbackInfo ci) {
         if (!CineDirector.isActive()) return;
-        // 遮罩绘制 defer 到帧末合成后(与灵动岛同链):在 extract/render 收集阶段
-        // 自开 Skija 帧会做 FBO 切换+GL 快照还原,与同帧其它 Skija 调用方交错时
-        // 回滚 MC 收集中间态(实机:偶发方块全黑/画面抽搐)。
         Runnable overlay = CineDirector.cineOverlayRunnable();
         if (overlay != null) {
-            com.muoniumplayer.render.skija.SkijaHost.deferPostCompositeOverlay(overlay);
+            // 渲染层不可用时整段跳过（返回 false）：不要回退到就地开帧，理由见类注释。
+            com.muoniumplayer.render.skija.SkijaHost.deferPostCompositeCineOverlay(overlay);
         }
     }
 }
