@@ -11,7 +11,6 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
@@ -42,7 +41,12 @@ public final class MuQQApi {
     private static final Pattern CODE_RE = Pattern.compile("[?&]code=([^&]+)");
 
     private final MuHttp http = new MuHttp();
-    private final String guid = String.valueOf(1_000_000_000L + new Random().nextLong(9_000_000_000L));
+    /**
+     * 设备 guid。必须是 32 位十六进制（无连字符）——2026-12 实测：老实现的 10 位纯数字
+     * guid 在 UrlGetVkey/CgiGetVkey 上会被上游判 {@code 104009 invalidq}，即使登录态正确；
+     * 32 位十六进制与官方客户端一致，取流正常。
+     */
+    private final String guid = UUID.randomUUID().toString().replace("-", "");
     private final LinkedHashMap<String, String> loginJar = new LinkedHashMap<>();
     private final AtomicLong nonceCounter = new AtomicLong();
 
@@ -1503,6 +1507,10 @@ public final class MuQQApi {
         MuLog.info("QQ vkey req: cookies=" + credentialCookies().keySet()
                 + ", keystPrefix='" + abbreviate(musicKey, 6) + "' guid=" + guid);
         JsonObject body = new JsonObject();
+        // comm 必须随取流请求发送：2026-12 实测 GET 只带 req_0/param（无 comm）时，
+        // 上游对已登录账号也返回空 purl（104009 invalidq）；补上 ct/cv/uin/qq/authst
+        // 这套身份后同一 guid、同一请求路径正常出 purl。与 musicu RPC 共用 buildComm。
+        body.add("comm", GSON.toJsonTree(buildComm(null)));
         JsonObject request = new JsonObject();
         request.addProperty("module", "vkey.GetVkeyServer");
         request.addProperty("method", "CgiGetVkey");
