@@ -21,5 +21,9 @@ class FfmpegRuntimeClassLoaderTest {
                 "runtime must resolve its own JavaCPP, not another mod's copy visible to the layer loader");
         assertNotNull(runtime.getResource("META-INF/muonium/ffmpeg/windows/build-manifest.json"),
                 "runtime resources must be visible from the private loader");
+        assertNotNull(runtime.getResource("org/bytedeco/ffmpeg/windows-x86_64/jniavutil.dll"),
+                "runtime native resources must be visible from the private loader");
+        assertNotNull(runtime.getResource("META-INF/maven/org.bytedeco/ffmpeg/pom.properties"),
+                "runtime maven metadata must not be shadowed by another mod's JavaCPP");
     }
 }

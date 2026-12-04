@@ -123,11 +123,12 @@ final class FfmpegBridge {
         }
     }
 
-    /** Child-first for the bundled JavaCPP/FFmpeg and bridge classes; parent-first for the mod contracts. */
+    /** Child-first for the bundled JavaCPP/FFmpeg, bridge classes and their own maven metadata; parent-first for the mod contracts. */
     private static final class IsolatedLoader extends URLClassLoader {
         private static final String BYTEDECO = "org.bytedeco.";
         private static final String BRIDGE = "com.muoniumplayer.ffmpeg.bridge.";
         private static final String BYTEDECO_RESOURCE = "org/bytedeco/";
+        private static final String BYTEDECO_MAVEN_RESOURCE = "META-INF/maven/org.bytedeco/";
         private static final String RUNTIME_RESOURCE = "META-INF/muonium/ffmpeg/";
 
         IsolatedLoader(String name, URL[] urls, ClassLoader parent) {
@@ -171,7 +172,8 @@ final class FfmpegBridge {
         }
 
         private static boolean isolatedResource(String path) {
-            return path.startsWith(BYTEDECO_RESOURCE) || path.startsWith(RUNTIME_RESOURCE);
+            return path.startsWith(BYTEDECO_RESOURCE) || path.startsWith(BYTEDECO_MAVEN_RESOURCE)
+                    || path.startsWith(RUNTIME_RESOURCE);
         }
     }
 }
