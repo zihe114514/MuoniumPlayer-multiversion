@@ -242,7 +242,6 @@ public final class CineProbe implements CineDirector.SceneProbe {
         for (Mob mob : level.getEntitiesOfClass(Mob.class, box, candidate -> isAllowedMob(candidate, rangeBlocks))) {
             double dx = mob.getX() - mob.xo, dy = mob.getY() - mob.yo, dz = mob.getZ() - mob.zo;
             double movement = Math.max(dx * dx + dy * dy + dz * dz, mob.getDeltaMovement().lengthSqr());
-            if (movement < 4.0e-4d) continue;
             var sight = level.clip(new ClipContext(new Vec3(player.getX(), player.getEyeY(), player.getZ()),
                     new Vec3(mob.getX(), mob.getY() + mob.getBbHeight() * 0.55d, mob.getZ()),
                     ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));

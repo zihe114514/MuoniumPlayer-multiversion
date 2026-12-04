@@ -1,10 +1,7 @@
 package com.muoniumplayer.mixin;
 
-import com.muoniumplayer.core.cine.CineBars;
 import com.muoniumplayer.core.cine.CineDirector;
-import com.muoniumplayer.core.cine.CineTransition;
-import net.minecraft.client.gui.Gui;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.GameRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -13,23 +10,23 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * 「卡点运镜」转场遮罩/电影黑边的绘制入口。
  *
- * <p>旧世代的 Gui 没有 Hud 子对象与 isHidden;隐藏走 {@code options.hideGui},
- * 闸门在 {@code Gui.render} 方法<b>中部</b>——TAIL 注入点在闸门之后,运镜开
- * hideGui 时这里照跑(遮罩比 HUD 更该在)。26.x 的 extractRenderState 形态见
- * 26.3 树同名文件。</p>
+ * <p>1.20.1 的 {@code GameRenderer#render(FJZ)V} 在调用 {@code gui.render(...)} 前会检查
+ * {@code if (!options.hideGui || screen != null)}（已由字节码核对），因此运镜开启
+ * {@code hideHud} 且未打开界面时，{@code Gui#render} 根本不会被执行。这里改为注入
+ * {@code GameRenderer#render(FJZ)V} 的 TAIL：每帧必跑（在 {@code hideGui} 闸门之外），
+ * 且紧邻 {@code mainRenderTarget.unbindWrite()} → {@code blitToScreen(II)V} 之前。</p>
  *
  * <p><b>为什么只登记、不在这里画</b>：1.20.1 的 {@code GuiGraphics} 是延迟提交
- * （{@code GameRenderer.render} 末尾才 {@code flush}），在 Gui TAIL 就地开一帧画上去，
- * 会被随后那次 flush 的 HUD 几何盖掉一部分。所以交给
- * {@link com.muoniumplayer.render.skija.SkijaHost#deferPostCompositeCineOverlay}：
+ * （{@code GameRenderer.render} 末尾才 {@code flush}），这里登记给
+ * {@link com.muoniumplayer.render.skija.SkijaHost#deferPostCompositeCineOverlay}，
  * 由树内 {@code FramebufferMixin} 在 {@code RenderTarget#blitToScreen(II)V} 的出口
  * （已 blit、未 swap）画在最终画面之上。</p>
  */
-@Mixin(Gui.class)
+@Mixin(GameRenderer.class)
 abstract class CineHudMixin {
 
-    @Inject(method = "render", at = @At("TAIL"))
-    private void muonium$cineOverlay(GuiGraphics graphics, float partialTick,
+    @Inject(method = "render(FJZ)V", at = @At("TAIL"))
+    private void muonium$cineOverlay(float partialTick, long nanoTime, boolean renderLevel,
                                      CallbackInfo ci) {
         if (!CineDirector.isActive()) return;
         Runnable overlay = CineDirector.cineOverlayRunnable();

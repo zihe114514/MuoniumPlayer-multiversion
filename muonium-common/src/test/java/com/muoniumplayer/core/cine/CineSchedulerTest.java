@@ -178,6 +178,7 @@ class CineSchedulerTest {
     @Test
     void environmentShotRatioSwitchesOnlyTheShotFamily() {
         CineSettings.setEnvironmentShotPercent(0);
+        CineSettings.setTransitionMask(0);
         activate();
         CinePose previous = session.frame().current();
         for (int i = 0; i < 160; i++) {
@@ -196,6 +197,24 @@ class CineSchedulerTest {
         activate();
         assertTrue(session.frame().active());
         assertEquals(100, CineSettings.environmentShotPercent());
+    }
+
+    @Test
+    void coveredTransitionCutsCameraAtFullCover() {
+        CineSettings.setTransitionMask(0b00001);
+        activate();
+        while (session.frame().transition() == null) tick();
+        while (!session.frame().transition().applied()) {
+            CinePose before = session.frame().current();
+            tick();
+            if (session.frame().transition().applied()) {
+                CinePose after = session.frame().current();
+                assertTrue(distance(before, after) > 0.25d,
+                        "全遮罩切镜瞬间应直接切到新机位，避免黑淡后仍在旧机位原地眨眼");
+                assertFalse(session.frame().transition().at(now).covering());
+                break;
+            }
+        }
     }
 
     @Test
