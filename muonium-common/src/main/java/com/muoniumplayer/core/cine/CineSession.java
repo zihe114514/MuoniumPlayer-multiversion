@@ -245,6 +245,12 @@ final class CineSession {
                 transition = new Transition(transition.effect(), transition.startNanos(), now,
                         now + revealDuration, true);
                 transitionCut = true;
+                if (transition.effect() != 0) {
+                    CinePose cutPose = desiredPose(probe, scene, settings);
+                    resetVelocity();
+                    float bars = settings.showCinematicBars() ? settings.cinematicBarPercent() / 100f : 0f;
+                    frame = new Frame(generation, cutPose, cutPose, transition, bars, Motion.ZERO, Motion.ZERO);
+                }
             }
             if (now >= transition.endNanos()) transition = null;
         }
@@ -452,7 +458,7 @@ final class CineSession {
         shotFovStartMotion = motionSeconds;
         shotSequence++;
         shotMotionStart = motionSeconds;
-        CineDirector.MobSample candidate = settings.enableMobFocus() && shotSequence % 4 == 2
+        CineDirector.MobSample candidate = settings.enableMobFocus() && shotSequence > 0 && shotSequence % 2 == 0
                 ? probe.nearestMovingMob(settings.mobFocusRange()) : null;
         CineShots.Shot mobShot = candidate == null ? null : shotDeck.takeMobIfAvailable();
         if (mobShot != null) {
@@ -495,7 +501,7 @@ final class CineSession {
         return shotFovFrom + (shot.fovOffset - shotFovFrom) * blend;
     }
 
-    private void publish(CineDirector.SceneProbe probe, Scene scene, CineSettings.Snapshot settings) {
+    private CinePose desiredPose(CineDirector.SceneProbe probe, Scene scene, CineSettings.Snapshot settings) {
         Target target = target(scene, settings);
         CineDirector.Vec3Holder safe = probe.clipCamera(scene.x(), scene.eyeY(), scene.z(),
                 target.position().x(), target.position().y(), target.position().z());
@@ -506,10 +512,14 @@ final class CineSession {
         float pitch = (float) -Math.toDegrees(Math.atan2(dy,
                 Math.max(1.0e-5d, Math.hypot(dx, dz))));
         double shotElapsed = Math.max(0d, motionSeconds - shotMotionStart);
-        CinePose desired = new CinePose(safe.x(), safe.y(), safe.z(), CineShots.wrapDegrees(yaw),
+        return new CinePose(safe.x(), safe.y(), safe.z(), CineShots.wrapDegrees(yaw),
                 Math.max(-89.9f, Math.min(89.9f, pitch)),
                 (float) (target.rollDegrees() * CineShots.smootherstep(Math.min(1d, shotElapsed / 2d))),
                 shotFovValue());
+    }
+
+    private void publish(CineDirector.SceneProbe probe, Scene scene, CineSettings.Snapshot settings) {
+        CinePose desired = desiredPose(probe, scene, settings);
         float bars = settings.showCinematicBars() ? settings.cinematicBarPercent() / 100f : 0f;
         publishPose(probe, scene, desired, TICK_SECONDS, bars, transition, settings.trackingSoftness());
     }
