@@ -67,17 +67,21 @@ involved. GIF/image animation remains on the existing image path. Unsupported vi
 codecs retain static artwork. Fifteen actual Windows native cover tests passed;
 Android/Linux device behavior remains separately unverified.
 
-## 装载隔离（2026-12-03）
+## 装载隔离（2026-12-04）
 
 - 公开契约、DTO 与门面留在 `com.muoniumplayer.core.audio.ffmpeg`；所有 bytedeco/JavaCPP 实现位于
   `com.muoniumplayer.ffmpeg.bridge`，由 `gradle/ffmpeg-audio.gradle` 单独编译成
   `muonium-ffmpeg-audio` 运行时 JAR。
 - 该 JAR 作为普通资源 `META-INF/muonium/ffmpeg/muonium-ffmpeg-audio.jar` 嵌在 MOD 内，
-  由 `FfmpegBridge` 解出后用私有 `URLClassLoader` 加载；不再走 JarJar / Loom `include`。
+  由 `FfmpegBridge` 解出后用私有 `IsolatedLoader` 加载；不再走 JarJar / Loom `include`。
 - 原因：FML 把每个嵌套 mod/library JAR 解析进同一 JPMS 层，且整层共用一个 `ModuleClassLoader`。
   同层两个模块只要包含相同包（例如 `org.bytedeco.*`）就会在层定义阶段失败，即使该包并未导出。
   作为资源加载的运行时处于 unnamed module，不参与该层，因而可与 WaterMedia 等同样自带
   bytedeco 的 mod 共存。仅给运行时加 `module-info` 隐藏导出并不能解决同层分包。
+- 私有加载器必须对 `org.bytedeco.*`、bridge 包及其资源 **child-first**：FML 的层类加载器能看到
+  同层其他 mod 的 bytedeco；parent-first 会静默加载对方（例如 `videomod`/WaterMedia）的
+  JavaCPP/FFmpeg，再拿对方的资源路径找本运行时的 native manifest，表现为播放时报
+  `Missing embedded FFmpeg native manifest`。门面、DTO、`ConfigPaths` 等主 MOD 契约仍委派父层。
 - 主 MOD 只引用门面与 DTO；`testImplementation` 仍可在测试 classpath 上直接访问 bridge 包。
   运行时 JAR 的解出路径为 `<ConfigPaths.FFMPEG_NATIVE_ROOT>/bundle/<sha256>.jar`。
 

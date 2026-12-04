@@ -37,6 +37,8 @@ class FfmpegRuntimeIsolationStaticTest {
         Path facadePackage = shared.resolve("com/muoniumplayer/core/audio/ffmpeg");
         try (Stream<Path> files = Files.walk(facadePackage)) {
             for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                // FfmpegBridge names the isolated package as a String prefix; it never links against bytedeco.
+                if (file.getFileName().toString().equals("FfmpegBridge.java")) continue;
                 assertFalse(Files.readString(file, StandardCharsets.UTF_8).contains("org.bytedeco"),
                         "主 MOD 包不得直接引用 bytedeco: " + repo.relativize(file));
             }

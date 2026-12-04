@@ -22,6 +22,11 @@ import java.util.HexFormat;
  * then collide with any other mod bundling them (for example WaterMedia). A plain resource is
  * invisible to the module layer, so the runtime can keep the official JavaCPP packages while
  * living in an unnamed module.
+ *
+ * <p>The private loader is child-first for {@code org.bytedeco.*} and the bridge implementation:
+ * FML's layer class loader can see the bytedeco classes of every mod in the pack, so a parent-first
+ * loader would silently use another mod's JavaCPP/FFmpeg and then look for this runtime's native
+ * resources in that other JAR.
  */
 final class FfmpegBridge {
     private static final String RESOURCE = "/META-INF/muonium/ffmpeg/muonium-ffmpeg-audio.jar";
@@ -64,7 +69,7 @@ final class FfmpegBridge {
         URL embedded = FfmpegBridge.class.getResource(RESOURCE);
         if (embedded == null) throw new IOException("Missing embedded FFmpeg runtime: " + RESOURCE);
         Path jar = extract(embedded);
-        URLClassLoader loader = new URLClassLoader("muonium-ffmpeg",
+        URLClassLoader loader = new IsolatedLoader("muonium-ffmpeg",
                 new URL[]{jar.toUri().toURL()}, FfmpegBridge.class.getClassLoader());
         try {
             Class<?> type = Class.forName(PROVIDER, true, loader);
@@ -115,6 +120,58 @@ final class FfmpegBridge {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
+        }
+    }
+
+    /** Child-first for the bundled JavaCPP/FFmpeg and bridge classes; parent-first for the mod contracts. */
+    private static final class IsolatedLoader extends URLClassLoader {
+        private static final String BYTEDECO = "org.bytedeco.";
+        private static final String BRIDGE = "com.muoniumplayer.ffmpeg.bridge.";
+        private static final String BYTEDECO_RESOURCE = "org/bytedeco/";
+        private static final String RUNTIME_RESOURCE = "META-INF/muonium/ffmpeg/";
+
+        IsolatedLoader(String name, URL[] urls, ClassLoader parent) {
+            super(name, urls, parent);
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith(BYTEDECO) && !name.startsWith(BRIDGE)) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) loaded = findClass(name);
+                if (resolve) resolveClass(loaded);
+                return loaded;
+            }
+        }
+
+        @Override
+        public URL getResource(String name) {
+            String path = resourcePath(name);
+            if (isolatedResource(path)) return findResource(path);
+            return super.getResource(name);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            String path = resourcePath(name);
+            if (isolatedResource(path)) {
+                URL own = findResource(path);
+                if (own == null) return null;
+                try { return own.openStream(); }
+                catch (IOException unreadable) { return null; }
+            }
+            return super.getResourceAsStream(name);
+        }
+
+        private static String resourcePath(String name) {
+            return name.startsWith("/") ? name.substring(1) : name;
+        }
+
+        private static boolean isolatedResource(String path) {
+            return path.startsWith(BYTEDECO_RESOURCE) || path.startsWith(RUNTIME_RESOURCE);
         }
     }
 }
