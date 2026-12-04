@@ -4,7 +4,6 @@ import com.muoniumplayer.core.audio.ffmpeg.FfmpegRuntime;
 import org.bytedeco.javacpp.Loader;
 
 import java.io.IOException;
-import java.net.URL;
 import java.nio.file.Path;
 import java.util.Properties;
 
@@ -101,13 +100,11 @@ public final class FfmpegRuntimeImpl {
             return FfmpegRuntimeImpl.class.getResource("/org/bytedeco/ffmpeg/" + platform + "/" + jni) != null;
         } catch (IOException unsupported) { return false; }
     }
-    private static boolean requiresEmbeddedStaging(String platform) {
-        if (!EMBEDDED_NATIVE || !"windows-x86_64".equals(platform)) return false;
-        URL probe = org.bytedeco.ffmpeg.global.avutil.class.getResource("/org/bytedeco/ffmpeg/windows-x86_64/jniavutil.dll");
-        return needsEmbeddedStagingProtocol(probe == null ? null : probe.getProtocol());
-    }
-    static boolean needsEmbeddedStagingProtocol(String protocol) {
-        return protocol != null && !"file".equalsIgnoreCase(protocol) && !"jar".equalsIgnoreCase(protocol);
+    static boolean requiresEmbeddedStaging(String platform) {
+        // Always stage the embedded Windows runtime. JavaCPP's resource lookup through a private
+        // URLClassLoader is not reliable in large modpacks (FML parent layer + non-ASCII game
+        // paths); a real directory on platform.preloadpath/linkpath is.
+        return "windows-x86_64".equals(platform);
     }
     public static boolean isLoaded() { return loaded; }
     public static Path nativeDirectory() { return nativeDirectory; }

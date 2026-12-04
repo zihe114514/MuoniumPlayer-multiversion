@@ -40,11 +40,9 @@ class FfmpegNativeStagingTest {
     }
 
     @Test void stagesEmbeddedWindowsNativesFromNonFileProtocolWithoutRewritingValidFiles() throws Exception {
-        assertTrue(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("union"));
-        assertTrue(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("jij"));
-        assertFalse(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("jar"));
-        assertFalse(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol("FILE"));
-        assertFalse(FfmpegRuntimeImpl.needsEmbeddedStagingProtocol(null));
+        assertTrue(FfmpegRuntimeImpl.requiresEmbeddedStaging("windows-x86_64"));
+        assertFalse(FfmpegRuntimeImpl.requiresEmbeddedStaging("linux-x86_64"));
+        assertFalse(FfmpegRuntimeImpl.requiresEmbeddedStaging("android-arm64"));
 
         byte[] avutilBytes = new byte[] {10, 20, 30, 40};
         byte[] javacppBytes = new byte[] {50, 60, 70};
