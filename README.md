@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.1-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.3-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -83,13 +83,16 @@
 
 ## 功能
 
-### 2.7.1 更新
+### 2.7.3 紧急修复
 
-- **灵动岛**：播放器打开时不再叠显音乐胶囊、下载进度和完成提示，返回游戏界面后继续显示
-- **酷狗音乐**：主线路失败时自动尝试备用线路或标准音质，并给出看得懂的失败提示
-- **世界歌词**：修复部分版本显示异常、特效回退和卡顿，七个版本表现保持一致
-- **界面显示**：修复切换播放器、玻璃界面或世界歌词时的偶发闪烁、错位
-- **安装**：不再需要额外安装 Kotlin 前置
+- **紧急修复**：与 WaterMedia / videomod 等携带 bytedeco 的模组同装时，FFmpeg 运行时可能被对方的 `avutil` 抢占，或 JavaCPP 在私有加载器里找不到原生库，播放时报 `Missing embedded FFmpeg native manifest` / `no jniavutil in java.library.path`。2.7.3 把 Windows 原生库**始终解出到独立目录**后以预加载路径加载，不再依赖 JavaCPP 的资源查找
+- **验证**：七个 Minecraft 版本、14 个 Fabric / Forge / NeoForge 构建同步到 2.7.3
+
+### 2.7.2 更新
+
+- **全屏歌词**：苹果与逐行滚动两种样式都支持点歌词跳转；未唱行渐进失焦；模糊封面背景加入播放律动（社区贡献者 dishanhai，PR #39）
+- **3D 世界歌词**：新增随机距离区间与「单次最大步长」，支持中心 / 四角 / 随机出现位置；角档与随机档按真实投影 FOV 计算
+- **修复**：1.20.1 / 1.21.1 运镜黑边与转场恢复显示；顶栏设置菜单在特定缩放下点不动；封面取色缺失或沿用上一首；QQ 无损取流与 FLAC 尾部标签
 
 ### 10 个聚合音源，一个播放器
 
