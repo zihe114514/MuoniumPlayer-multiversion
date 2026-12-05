@@ -2,8 +2,6 @@ package com.muoniumplayer.core.screens.onboarding.steps;
 
 import com.muoniumplayer.automix.ui.AutomixModelStep;
 
-import com.muoniumplayer.automix.ui.AutomixModelStep;
-
 import com.muoniumplayer.core.screens.onboarding.OnboardingUi;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -96,18 +94,27 @@ class AutomixModelStepTest {
     }
 
     @Test
-    @DisplayName("沉浸感两张卡与模型卡同顶线（两栏）；窄到单列时排在模型列之后")
-    void immersionCardsShareTheTopLineOrStackBelow() {
+    @DisplayName("沉浸感卡与模型卡同顶线（两栏）；窄到单列时排在模型列之后")
+    void immersionCardSharesTheTopLineOrStacksBelow() {
         // 两栏档（REGULAR 及以上）：两列同顶线，各占左右。
-        double firstCardTop = AutomixModelStep.immersionY(Y);
-        assertEquals(AutomixModelStep.rowY(Y, 0), firstCardTop, 1e-9,
-                "两栏排版时沉浸感列没有和模型列共用顶线，两列会错开");
+        double cardTop = AutomixModelStep.immersionTop(Y, true);
+        assertEquals(AutomixModelStep.rowY(Y, 0), cardTop, 1e-9,
+                "两栏排版时沉浸感卡没有和模型列共用顶线，两列会错开");
 
+        // 只剩场景声学一张卡：它比模型列矮，下沿不能越过模型列底部。
         double cardH = AutomixModelStep.immersionCardHeight();
-        double secondTop = firstCardTop + cardH + OnboardingUi.metric().cardGap;
-        assertTrue(secondTop >= firstCardTop + cardH,
-                "两张沉浸感卡叠在了一起（第一张底边 " + (firstCardTop + cardH)
-                        + "，第二张顶边 " + secondTop + "）");
+        assertTrue(cardH > 0, "沉浸感卡高度必须为正");
+        assertTrue(cardTop + cardH <= AutomixModelStep.rowsBottom(Y) + 1e-9,
+                "沉浸感卡的下沿超出了模型列底部");
+
+        // 单列（紧凑档）：卡排在模型列之后，命中区必须跟着走。
+        // 以前命中测试两个分支都取 immersionY，单列时点不到卡、点下去还会误触第一张模型卡。
+        double stackedTop = AutomixModelStep.immersionTop(Y, false);
+        assertTrue(stackedTop >= AutomixModelStep.rowsBottom(Y),
+                "单列时沉浸感卡没有排在模型列之后（" + stackedTop + " < 模型列底部 "
+                        + AutomixModelStep.rowsBottom(Y) + "）");
+        assertTrue(stackedTop > AutomixModelStep.rowY(Y, 0) + cardH,
+                "单列时沉浸感卡的命中区仍落在第一张模型卡上");
     }
 
     @Test
