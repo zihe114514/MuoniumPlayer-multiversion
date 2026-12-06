@@ -1,0 +1,77 @@
+plugins {
+    id 'java-library'
+    id 'com.gtnewhorizons.retrofuturagradle'
+}
+
+base {
+    archivesName = "MuoniumSync-1.7.10-server"
+}
+
+minecraft {
+    mcVersion = '1.7.10'
+    mcpMappingChannel = 'stable'
+    mcpMappingVersion = '12'
+}
+
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org', 'repo.maven.org'] as Set
+repositories.all { repo ->
+    if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository
+            && repo.url != null && centralHosts.contains(repo.url.host)) {
+        repo.url = 'https://maven.aliyun.com/repository/public'
+    }
+}
+
+repositories {
+    maven { url = 'https://nexus.gtnewhorizons.com/repository/public/' }
+    maven { url = 'https://maven.aliyun.com/repository/public' }
+    maven { url = 'https://maven.minecraftforge.net/' }
+}
+
+sourceSets {
+    main {
+        java.srcDirs = [
+                'src/main/java',
+                rootProject.file('../mpserver-core/src/main/java')
+        ]
+        resources.srcDirs = [
+                'src/main/resources'
+        ]
+    }
+}
+
+configurations.all {
+    resolutionStrategy {
+        // GTNH 2.9.0 运行时已将 Gson 升级到 2.10.1
+        force 'com.google.code.gson:gson:2.10.1'
+    }
+}
+
+dependencies {
+    compileOnly 'com.google.code.gson:gson:2.10.1'
+}
+
+def targetJavaVersion = 17
+tasks.named('compileJava', JavaCompile).configure {
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+    }
+    options.encoding = 'UTF-8'
+    options.release.set(targetJavaVersion)
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'mcversion', project.minecraft_version
+    filteringCharset 'UTF-8'
+    filesMatching('mcmod.info') {
+        expand 'version': project.version, 'mcversion': project.minecraft_version
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    archiveClassifier.set('dev')
+}
+
+tasks.named('reobfJar').configure {
+    archiveClassifier.set('')
+}

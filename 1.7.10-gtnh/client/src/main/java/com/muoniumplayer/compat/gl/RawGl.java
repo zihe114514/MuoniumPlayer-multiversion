@@ -1,0 +1,444 @@
+package com.muoniumplayer.compat.gl;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+
+/**
+ * 绕过 Angelica {@code GLSMRedirector} 字节码重定向的直通 LWJGL 3 OpenGL 调用层。
+ *
+ * <p>为什么必须这样做：Angelica 的 {@code GLSMRedirector} 会把所有直接字节码调用 {@code org/lwjgl/opengl/GL*}
+ * （即使带 {@code @Lwjgl3Aware}）改写到 {@code GLStateManager}。而 {@code SkijaHost} 需要对原生 C++
+ * Skia 修改过的真实 GPU 状态做「快照 → 还原」——如果还原调用被重定向到 {@code GLStateManager}，
+ * 后者会因为自身 Java 缓存未变化而把所有还原调用静默吞成空操作，导致真实 GPU 永久残留 Skia 状态，
+ * 引发 3D 世界漆黑/闪烁或 {@code NoSuchMethodError}。</p>
+ *
+ * <p>本类通过 {@code Class.forName + MethodHandles.findStatic} 在运行期解析真正的 LWJGL 3 静态方法，
+ * 字节码中不含任何 {@code org/lwjgl/opengl/GL*} 方法指令，既 100% 不被重定向，又具备近零开销的 JIT 内联性能。</p>
+ */
+public final class RawGl {
+
+    private static final String GL_PKG = "org.lwjgl.opengl.";
+
+    private static final MethodHandle MH_GL_GET_STRING;
+    private static final MethodHandle MH_GL_GET_INTEGER;
+    private static final MethodHandle MH_GL_GET_INTEGERV;
+    private static final MethodHandle MH_GL_GET_FLOAT;
+    private static final MethodHandle MH_GL_GET_FLOATV;
+    private static final MethodHandle MH_GL_IS_ENABLED;
+    private static final MethodHandle MH_GL_ENABLE;
+    private static final MethodHandle MH_GL_DISABLE;
+    private static final MethodHandle MH_GL_VIEWPORT;
+    private static final MethodHandle MH_GL_SCISSOR;
+    private static final MethodHandle MH_GL_COLOR_MASK;
+    private static final MethodHandle MH_GL_CLEAR_COLOR;
+    private static final MethodHandle MH_GL_CLEAR;
+    private static final MethodHandle MH_GL_DEPTH_MASK;
+    private static final MethodHandle MH_GL_DEPTH_FUNC;
+    private static final MethodHandle MH_GL_DEPTH_RANGE;
+    private static final MethodHandle MH_GL_CULL_FACE;
+    private static final MethodHandle MH_GL_FRONT_FACE;
+    private static final MethodHandle MH_GL_POLYGON_OFFSET;
+    private static final MethodHandle MH_GL_POLYGON_MODE;
+    private static final MethodHandle MH_GL_LOGIC_OP;
+    private static final MethodHandle MH_GL_PIXEL_STOREI;
+    private static final MethodHandle MH_GL_READ_BUFFER;
+    private static final MethodHandle MH_GL_DRAW_BUFFER;
+    private static final MethodHandle MH_GL_GEN_TEXTURES;
+    private static final MethodHandle MH_GL_DELETE_TEXTURES;
+    private static final MethodHandle MH_GL_BIND_TEXTURE;
+    private static final MethodHandle MH_GL_TEX_PARAMETERI;
+    private static final MethodHandle MH_GL_TEX_PARAMETERF;
+    private static final MethodHandle MH_GL_TEX_IMAGE_2D_BYTE;
+    private static final MethodHandle MH_GL_TEX_IMAGE_2D_INT;
+    private static final MethodHandle MH_GL_TEX_SUB_IMAGE_2D_BYTE;
+    private static final MethodHandle MH_GL_TEX_SUB_IMAGE_2D_INT;
+
+    private static final MethodHandle MH_GL_ACTIVE_TEXTURE;
+    private static final MethodHandle MH_GL_BLEND_FUNC_SEPARATE;
+    private static final MethodHandle MH_GL_BLEND_COLOR;
+    private static final MethodHandle MH_GL_BIND_BUFFER;
+
+    private static final MethodHandle MH_GL_USE_PROGRAM;
+    private static final MethodHandle MH_GL_BLEND_EQUATION_SEPARATE;
+    private static final MethodHandle MH_GL_STENCIL_MASK_SEPARATE;
+    private static final MethodHandle MH_GL_STENCIL_FUNC_SEPARATE;
+    private static final MethodHandle MH_GL_STENCIL_OP_SEPARATE;
+    private static final MethodHandle MH_GL_DRAW_BUFFERS_ARR;
+
+    private static final MethodHandle MH_GL_BIND_VERTEX_ARRAY;
+    private static final MethodHandle MH_GL_GEN_FRAMEBUFFERS;
+    private static final MethodHandle MH_GL_DELETE_FRAMEBUFFERS;
+    private static final MethodHandle MH_GL_BIND_FRAMEBUFFER;
+    private static final MethodHandle MH_GL_FRAMEBUFFER_TEXTURE_2D;
+    private static final MethodHandle MH_GL_FRAMEBUFFER_RENDERBUFFER;
+    private static final MethodHandle MH_GL_CHECK_FRAMEBUFFER_STATUS;
+    private static final MethodHandle MH_GL_GEN_RENDERBUFFERS;
+    private static final MethodHandle MH_GL_DELETE_RENDERBUFFERS;
+    private static final MethodHandle MH_GL_BIND_RENDERBUFFER;
+    private static final MethodHandle MH_GL_RENDERBUFFER_STORAGE;
+    private static final MethodHandle MH_GL_GET_INTEGERI;
+    private static final MethodHandle MH_GL_BIND_BUFFER_BASE;
+    private static final MethodHandle MH_GL_BIND_BUFFER_RANGE;
+
+    private static final MethodHandle MH_GL_GET_INTEGER64I;
+    private static final MethodHandle MH_GL_BIND_SAMPLER;
+
+    static {
+        try {
+            MethodHandles.Lookup l = MethodHandles.publicLookup();
+            Class<?> gl11 = Class.forName(GL_PKG + "GL11");
+            Class<?> gl13 = Class.forName(GL_PKG + "GL13");
+            Class<?> gl14 = Class.forName(GL_PKG + "GL14");
+            Class<?> gl15 = Class.forName(GL_PKG + "GL15");
+            Class<?> gl20 = Class.forName(GL_PKG + "GL20");
+            Class<?> gl30 = Class.forName(GL_PKG + "GL30");
+            Class<?> gl32 = Class.forName(GL_PKG + "GL32");
+            Class<?> gl33 = Class.forName(GL_PKG + "GL33");
+
+            MH_GL_GET_STRING = l.findStatic(gl11, "glGetString", MethodType.methodType(String.class, int.class));
+            MH_GL_GET_INTEGER = l.findStatic(gl11, "glGetInteger", MethodType.methodType(int.class, int.class));
+            MH_GL_GET_INTEGERV = l.findStatic(gl11, "glGetIntegerv", MethodType.methodType(void.class, int.class, int[].class));
+            MH_GL_GET_FLOAT = l.findStatic(gl11, "glGetFloat", MethodType.methodType(float.class, int.class));
+            MH_GL_GET_FLOATV = l.findStatic(gl11, "glGetFloatv", MethodType.methodType(void.class, int.class, float[].class));
+            MH_GL_IS_ENABLED = l.findStatic(gl11, "glIsEnabled", MethodType.methodType(boolean.class, int.class));
+            MH_GL_ENABLE = l.findStatic(gl11, "glEnable", MethodType.methodType(void.class, int.class));
+            MH_GL_DISABLE = l.findStatic(gl11, "glDisable", MethodType.methodType(void.class, int.class));
+            MH_GL_VIEWPORT = l.findStatic(gl11, "glViewport", MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_SCISSOR = l.findStatic(gl11, "glScissor", MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_COLOR_MASK = l.findStatic(gl11, "glColorMask", MethodType.methodType(void.class, boolean.class, boolean.class, boolean.class, boolean.class));
+            MH_GL_CLEAR_COLOR = l.findStatic(gl11, "glClearColor", MethodType.methodType(void.class, float.class, float.class, float.class, float.class));
+            MH_GL_CLEAR = l.findStatic(gl11, "glClear", MethodType.methodType(void.class, int.class));
+            MH_GL_DEPTH_MASK = l.findStatic(gl11, "glDepthMask", MethodType.methodType(void.class, boolean.class));
+            MH_GL_DEPTH_FUNC = l.findStatic(gl11, "glDepthFunc", MethodType.methodType(void.class, int.class));
+            MH_GL_DEPTH_RANGE = l.findStatic(gl11, "glDepthRange", MethodType.methodType(void.class, double.class, double.class));
+            MH_GL_CULL_FACE = l.findStatic(gl11, "glCullFace", MethodType.methodType(void.class, int.class));
+            MH_GL_FRONT_FACE = l.findStatic(gl11, "glFrontFace", MethodType.methodType(void.class, int.class));
+            MH_GL_POLYGON_OFFSET = l.findStatic(gl11, "glPolygonOffset", MethodType.methodType(void.class, float.class, float.class));
+            MH_GL_POLYGON_MODE = l.findStatic(gl11, "glPolygonMode", MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_LOGIC_OP = l.findStatic(gl11, "glLogicOp", MethodType.methodType(void.class, int.class));
+            MH_GL_PIXEL_STOREI = l.findStatic(gl11, "glPixelStorei", MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_READ_BUFFER = l.findStatic(gl11, "glReadBuffer", MethodType.methodType(void.class, int.class));
+            MH_GL_DRAW_BUFFER = l.findStatic(gl11, "glDrawBuffer", MethodType.methodType(void.class, int.class));
+            MH_GL_GEN_TEXTURES = l.findStatic(gl11, "glGenTextures", MethodType.methodType(int.class));
+            MH_GL_DELETE_TEXTURES = l.findStatic(gl11, "glDeleteTextures", MethodType.methodType(void.class, int.class));
+            MH_GL_BIND_TEXTURE = l.findStatic(gl11, "glBindTexture", MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_TEX_PARAMETERI = l.findStatic(gl11, "glTexParameteri", MethodType.methodType(void.class, int.class, int.class, int.class));
+            MH_GL_TEX_PARAMETERF = l.findStatic(gl11, "glTexParameterf", MethodType.methodType(void.class, int.class, int.class, float.class));
+            MH_GL_TEX_IMAGE_2D_BYTE = l.findStatic(gl11, "glTexImage2D",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, ByteBuffer.class));
+            MH_GL_TEX_IMAGE_2D_INT = l.findStatic(gl11, "glTexImage2D",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, IntBuffer.class));
+            MH_GL_TEX_SUB_IMAGE_2D_BYTE = l.findStatic(gl11, "glTexSubImage2D",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, ByteBuffer.class));
+            MH_GL_TEX_SUB_IMAGE_2D_INT = l.findStatic(gl11, "glTexSubImage2D",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, IntBuffer.class));
+
+            MH_GL_ACTIVE_TEXTURE = l.findStatic(gl13, "glActiveTexture", MethodType.methodType(void.class, int.class));
+            MH_GL_BLEND_FUNC_SEPARATE = l.findStatic(gl14, "glBlendFuncSeparate",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_BLEND_COLOR = l.findStatic(gl14, "glBlendColor",
+                    MethodType.methodType(void.class, float.class, float.class, float.class, float.class));
+            MH_GL_BIND_BUFFER = l.findStatic(gl15, "glBindBuffer", MethodType.methodType(void.class, int.class, int.class));
+
+            MH_GL_USE_PROGRAM = l.findStatic(gl20, "glUseProgram", MethodType.methodType(void.class, int.class));
+            MH_GL_BLEND_EQUATION_SEPARATE = l.findStatic(gl20, "glBlendEquationSeparate",
+                    MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_STENCIL_MASK_SEPARATE = l.findStatic(gl20, "glStencilMaskSeparate",
+                    MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_STENCIL_FUNC_SEPARATE = l.findStatic(gl20, "glStencilFuncSeparate",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_STENCIL_OP_SEPARATE = l.findStatic(gl20, "glStencilOpSeparate",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_DRAW_BUFFERS_ARR = l.findStatic(gl20, "glDrawBuffers", MethodType.methodType(void.class, int[].class));
+
+            MH_GL_BIND_VERTEX_ARRAY = l.findStatic(gl30, "glBindVertexArray", MethodType.methodType(void.class, int.class));
+            MH_GL_GEN_FRAMEBUFFERS = l.findStatic(gl30, "glGenFramebuffers", MethodType.methodType(int.class));
+            MH_GL_DELETE_FRAMEBUFFERS = l.findStatic(gl30, "glDeleteFramebuffers", MethodType.methodType(void.class, int.class));
+            MH_GL_BIND_FRAMEBUFFER = l.findStatic(gl30, "glBindFramebuffer", MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_FRAMEBUFFER_TEXTURE_2D = l.findStatic(gl30, "glFramebufferTexture2D",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class, int.class));
+            MH_GL_FRAMEBUFFER_RENDERBUFFER = l.findStatic(gl30, "glFramebufferRenderbuffer",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_CHECK_FRAMEBUFFER_STATUS = l.findStatic(gl30, "glCheckFramebufferStatus",
+                    MethodType.methodType(int.class, int.class));
+            MH_GL_GEN_RENDERBUFFERS = l.findStatic(gl30, "glGenRenderbuffers", MethodType.methodType(int.class));
+            MH_GL_DELETE_RENDERBUFFERS = l.findStatic(gl30, "glDeleteRenderbuffers", MethodType.methodType(void.class, int.class));
+            MH_GL_BIND_RENDERBUFFER = l.findStatic(gl30, "glBindRenderbuffer", MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_RENDERBUFFER_STORAGE = l.findStatic(gl30, "glRenderbufferStorage",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, int.class));
+            MH_GL_GET_INTEGERI = l.findStatic(gl30, "glGetIntegeri", MethodType.methodType(int.class, int.class, int.class));
+            MH_GL_BIND_BUFFER_BASE = l.findStatic(gl30, "glBindBufferBase",
+                    MethodType.methodType(void.class, int.class, int.class, int.class));
+            MH_GL_BIND_BUFFER_RANGE = l.findStatic(gl30, "glBindBufferRange",
+                    MethodType.methodType(void.class, int.class, int.class, int.class, long.class, long.class));
+
+            MH_GL_GET_INTEGER64I = l.findStatic(gl32, "glGetInteger64i", MethodType.methodType(long.class, int.class, int.class));
+            MH_GL_BIND_SAMPLER = l.findStatic(gl33, "glBindSampler", MethodType.methodType(void.class, int.class, int.class));
+        } catch (Throwable t) {
+            throw new ExceptionInInitializerError(t);
+        }
+    }
+
+    private RawGl() {
+    }
+
+    private static RuntimeException rethrow(Throwable t) {
+        if (t instanceof RuntimeException) {
+            return (RuntimeException) t;
+        }
+        if (t instanceof Error) {
+            throw (Error) t;
+        }
+        return new RuntimeException(t);
+    }
+
+    public static String glGetString(int name) {
+        try { return (String) MH_GL_GET_STRING.invokeExact(name); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGetInteger(int pname) {
+        try { return (int) MH_GL_GET_INTEGER.invokeExact(pname); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glGetIntegerv(int pname, int[] params) {
+        try { MH_GL_GET_INTEGERV.invokeExact(pname, params); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static float glGetFloat(int pname) {
+        try { return (float) MH_GL_GET_FLOAT.invokeExact(pname); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glGetFloatv(int pname, float[] params) {
+        try { MH_GL_GET_FLOATV.invokeExact(pname, params); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static boolean glIsEnabled(int cap) {
+        try { return (boolean) MH_GL_IS_ENABLED.invokeExact(cap); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glEnable(int cap) {
+        try { MH_GL_ENABLE.invokeExact(cap); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDisable(int cap) {
+        try { MH_GL_DISABLE.invokeExact(cap); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glViewport(int x, int y, int w, int h) {
+        try { MH_GL_VIEWPORT.invokeExact(x, y, w, h); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glScissor(int x, int y, int w, int h) {
+        try { MH_GL_SCISSOR.invokeExact(x, y, w, h); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glColorMask(boolean r, boolean g, boolean b, boolean a) {
+        try { MH_GL_COLOR_MASK.invokeExact(r, g, b, a); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glClearColor(float r, float g, float b, float a) {
+        try { MH_GL_CLEAR_COLOR.invokeExact(r, g, b, a); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glClear(int mask) {
+        try { MH_GL_CLEAR.invokeExact(mask); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDepthMask(boolean flag) {
+        try { MH_GL_DEPTH_MASK.invokeExact(flag); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDepthFunc(int func) {
+        try { MH_GL_DEPTH_FUNC.invokeExact(func); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDepthRange(double nearVal, double farVal) {
+        try { MH_GL_DEPTH_RANGE.invokeExact(nearVal, farVal); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glCullFace(int mode) {
+        try { MH_GL_CULL_FACE.invokeExact(mode); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glFrontFace(int dir) {
+        try { MH_GL_FRONT_FACE.invokeExact(dir); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glPolygonOffset(float factor, float units) {
+        try { MH_GL_POLYGON_OFFSET.invokeExact(factor, units); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glPolygonMode(int face, int mode) {
+        try { MH_GL_POLYGON_MODE.invokeExact(face, mode); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glLogicOp(int op) {
+        try { MH_GL_LOGIC_OP.invokeExact(op); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glPixelStorei(int pname, int param) {
+        try { MH_GL_PIXEL_STOREI.invokeExact(pname, param); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glReadBuffer(int src) {
+        try { MH_GL_READ_BUFFER.invokeExact(src); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDrawBuffer(int buf) {
+        try { MH_GL_DRAW_BUFFER.invokeExact(buf); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGenTextures() {
+        try { return (int) MH_GL_GEN_TEXTURES.invokeExact(); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDeleteTextures(int tex) {
+        try { MH_GL_DELETE_TEXTURES.invokeExact(tex); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindTexture(int target, int tex) {
+        try { MH_GL_BIND_TEXTURE.invokeExact(target, tex); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexParameteri(int target, int pname, int param) {
+        try { MH_GL_TEX_PARAMETERI.invokeExact(target, pname, param); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexParameterf(int target, int pname, float param) {
+        try { MH_GL_TEX_PARAMETERF.invokeExact(target, pname, param); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexImage2D(int target, int level, int internalFormat, int width, int height,
+                                    int border, int format, int type, ByteBuffer pixels) {
+        try { MH_GL_TEX_IMAGE_2D_BYTE.invokeExact(target, level, internalFormat, width, height, border, format, type, pixels); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexImage2D(int target, int level, int internalFormat, int width, int height,
+                                    int border, int format, int type, IntBuffer pixels) {
+        try { MH_GL_TEX_IMAGE_2D_INT.invokeExact(target, level, internalFormat, width, height, border, format, type, pixels); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset,
+                                       int width, int height, int format, int type, ByteBuffer pixels) {
+        try { MH_GL_TEX_SUB_IMAGE_2D_BYTE.invokeExact(target, level, xOffset, yOffset, width, height, format, type, pixels); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset,
+                                       int width, int height, int format, int type, IntBuffer pixels) {
+        try { MH_GL_TEX_SUB_IMAGE_2D_INT.invokeExact(target, level, xOffset, yOffset, width, height, format, type, pixels); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glActiveTexture(int texture) {
+        try { MH_GL_ACTIVE_TEXTURE.invokeExact(texture); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendFuncSeparate(int sRgb, int dRgb, int sAlpha, int dAlpha) {
+        try { MH_GL_BLEND_FUNC_SEPARATE.invokeExact(sRgb, dRgb, sAlpha, dAlpha); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendColor(float r, float g, float b, float a) {
+        try { MH_GL_BLEND_COLOR.invokeExact(r, g, b, a); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindBuffer(int target, int buffer) {
+        try { MH_GL_BIND_BUFFER.invokeExact(target, buffer); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUseProgram(int program) {
+        try { MH_GL_USE_PROGRAM.invokeExact(program); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendEquationSeparate(int modeRgb, int modeAlpha) {
+        try { MH_GL_BLEND_EQUATION_SEPARATE.invokeExact(modeRgb, modeAlpha); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glStencilMaskSeparate(int face, int mask) {
+        try { MH_GL_STENCIL_MASK_SEPARATE.invokeExact(face, mask); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glStencilFuncSeparate(int face, int func, int ref, int mask) {
+        try { MH_GL_STENCIL_FUNC_SEPARATE.invokeExact(face, func, ref, mask); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glStencilOpSeparate(int face, int sfail, int dpfail, int dppass) {
+        try { MH_GL_STENCIL_OP_SEPARATE.invokeExact(face, sfail, dpfail, dppass); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDrawBuffers(int[] bufs) {
+        try { MH_GL_DRAW_BUFFERS_ARR.invokeExact(bufs); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindVertexArray(int array) {
+        try { MH_GL_BIND_VERTEX_ARRAY.invokeExact(array); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGenFramebuffers() {
+        try { return (int) MH_GL_GEN_FRAMEBUFFERS.invokeExact(); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDeleteFramebuffers(int fb) {
+        try { MH_GL_DELETE_FRAMEBUFFERS.invokeExact(fb); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindFramebuffer(int target, int fb) {
+        try { MH_GL_BIND_FRAMEBUFFER.invokeExact(target, fb); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glFramebufferTexture2D(int target, int attachment, int textarget, int texture, int level) {
+        try { MH_GL_FRAMEBUFFER_TEXTURE_2D.invokeExact(target, attachment, textarget, texture, level); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glFramebufferRenderbuffer(int target, int attachment, int rbTarget, int rb) {
+        try { MH_GL_FRAMEBUFFER_RENDERBUFFER.invokeExact(target, attachment, rbTarget, rb); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glCheckFramebufferStatus(int target) {
+        try { return (int) MH_GL_CHECK_FRAMEBUFFER_STATUS.invokeExact(target); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGenRenderbuffers() {
+        try { return (int) MH_GL_GEN_RENDERBUFFERS.invokeExact(); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDeleteRenderbuffers(int rb) {
+        try { MH_GL_DELETE_RENDERBUFFERS.invokeExact(rb); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindRenderbuffer(int target, int rb) {
+        try { MH_GL_BIND_RENDERBUFFER.invokeExact(target, rb); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glRenderbufferStorage(int target, int internalFormat, int width, int height) {
+        try { MH_GL_RENDERBUFFER_STORAGE.invokeExact(target, internalFormat, width, height); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGetIntegeri(int target, int index) {
+        try { return (int) MH_GL_GET_INTEGERI.invokeExact(target, index); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindBufferBase(int target, int index, int buffer) {
+        try { MH_GL_BIND_BUFFER_BASE.invokeExact(target, index, buffer); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
+        try { MH_GL_BIND_BUFFER_RANGE.invokeExact(target, index, buffer, offset, size); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static long glGetInteger64i(int target, int index) {
+        try { return (long) MH_GL_GET_INTEGER64I.invokeExact(target, index); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBindSampler(int unit, int sampler) {
+        try { MH_GL_BIND_SAMPLER.invokeExact(unit, sampler); } catch (Throwable t) { throw rethrow(t); }
+    }
+}

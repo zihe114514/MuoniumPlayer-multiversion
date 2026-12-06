@@ -1,0 +1,13 @@
+[
+  {
+    "modid": "muonium",
+    "name": "MuoniumPlayer",
+    "description": "In-game music player for Minecraft 1.7.10 GTNH (LWJGL3ify + Java 17+) supporting Bilibili, NetEase Cloud Music, QQ Music and listen-together rooms.",
+    "version": "${version}",
+    "mcversion": "${mcversion}",
+    "url": "https://github.com/sablea/MuoniumPlayer-multiversion",
+    "authorList": ["MuoniumPlayer Contributors"],
+    "credits": "Ported for GTNH 2.9.0 (LWJGL3ify + Angelica + Java 17+)",
+    "requiredMods": ["Forge"]
+  }
+]

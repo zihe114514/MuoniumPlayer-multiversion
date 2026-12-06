@@ -1,0 +1,315 @@
+buildscript {
+    repositories {
+        maven { url = 'https://maven.aliyun.com/repository/public' }
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'org.ow2.asm:asm:9.7.1'
+        classpath 'org.ow2.asm:asm-commons:9.7.1'
+    }
+}
+
+plugins {
+    id 'java-library'
+    id 'com.gtnewhorizons.retrofuturagradle'
+    id 'com.gradleup.shadow'
+}
+
+base {
+    archivesName = "${project.archives_base_name}-1.7.10-gtnh"
+}
+
+minecraft {
+    mcVersion = '1.7.10'
+    mcpMappingChannel = 'stable'
+    mcpMappingVersion = '12'
+}
+
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org', 'repo.maven.org'] as Set
+def retargetCentral = { repo ->
+    if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository
+            && repo.url != null && centralHosts.contains(repo.url.host)) {
+        repo.url = 'https://maven.aliyun.com/repository/public'
+    }
+}
+repositories.all(retargetCentral)
+buildscript.repositories.all(retargetCentral)
+
+repositories {
+    maven { url = 'https://nexus.gtnewhorizons.com/repository/public/' }
+    maven { url = 'https://maven.aliyun.com/repository/public' }
+    maven { url = 'https://maven.aliyun.com/repository/google' }
+    maven { url = 'https://maven.minecraftforge.net/' }
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java']
+        }
+        resources.srcDirs = [
+                'src/main/resources',
+                rootProject.file('../muonium-common/src/main/resources')
+        ]
+    }
+}
+
+tasks.named('compileJava', JavaCompile).configure {
+    source(fileTree(rootProject.file('../muonium-common/src/main/java')) {
+        include '**/*.java'
+        exclude 'com/muoniumplayer/ffmpeg/bridge/**'
+        exclude 'com/muoniumplayer/core/utils/KeyboardUtils.java'
+        exclude 'com/muoniumplayer/core/MuoniumPlayerExtension.java'
+        exclude 'com/muoniumplayer/core/screens/onboarding/OnboardingOverlay.java'
+    })
+    source(fileTree(rootProject.file('../mpparty-common/src/main/java')) {
+        include '**/*.java'
+        exclude 'com/muoniumplayer/party/lan/LanMpPlatform.java'
+    })
+    source(fileTree(rootProject.file('../mpserver-core/src/main/java')) {
+        include '**/*.java'
+    })
+}
+
+configurations {
+    embeddedLibs {
+        exclude group: 'com.google.code.gson', module: 'gson'
+        exclude group: 'com.google.errorprone', module: 'error_prone_annotations'
+    }
+    compileClasspath {
+        // 用真实 LWJGL 3.4.3 替换 1.7.10 默认的 LWJGL 2.9.1 编译类路径，
+        // 以便 muonium-common 与 SkijaHost 直接编译针对 LWJGL 3 OpenAL/OpenGL/TinyFD。
+        exclude group: 'org.lwjgl.lwjgl'
+    }
+}
+
+configurations.all {
+    resolutionStrategy {
+        // GTNH 2.9.0 运行时已将 Gson 升级到 2.10.1
+        force 'com.google.code.gson:gson:2.10.1'
+    }
+}
+
+def relocateRhino = tasks.register('relocateRhino', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
+    group = 'shadow'
+    description = '将 rhino 重定位到 muonium.rhino 前缀'
+    destinationDirectory.set(layout.buildDirectory.dir('tmp/relocateRhino'))
+    archiveClassifier.set('rhino-relocated')
+    configurations = [project.configurations.detachedConfiguration(
+            project.dependencies.create('org.mozilla:rhino:1.7.15'))]
+    mergeServiceFiles()
+    exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+    relocate 'org.mozilla.javascript', 'muonium.rhino'
+    relocate 'org.mozilla.classfile', 'muonium.rhino.classfile'
+}
+
+def lwjgl3Ver = project.lwjgl3_version
+def skijaVer = project.skija_version
+
+dependencies {
+    // LWJGL 3.4.3（由 GTNH 2.9.0 运行时提供，仅编译期引用）
+    compileOnly "org.lwjgl:lwjgl:${lwjgl3Ver}"
+    compileOnly "org.lwjgl:lwjgl-opengl:${lwjgl3Ver}"
+    compileOnly "org.lwjgl:lwjgl-openal:${lwjgl3Ver}"
+    compileOnly "org.lwjgl:lwjgl-sdl:${lwjgl3Ver}"
+    compileOnly "org.lwjgl:lwjgl-tinyfd:${lwjgl3Ver}"
+
+    // lwjgl3ify（由 GTNH 2.9.0 运行时提供，提供 org.lwjglx.* 与 @Lwjgl3Aware；
+    // 可选通过 -Plwjgl3ifyJar=<路径> 指定本地 jar，默认从 GTNH Nexus Maven 解析）
+    def customLwjgl3ify = project.findProperty('lwjgl3ifyJar')?.toString()
+    if (customLwjgl3ify && file(customLwjgl3ify).isFile()) {
+        compileOnly files(file(customLwjgl3ify))
+    } else {
+        compileOnly "com.github.GTNewHorizons:lwjgl3ify:${project.lwjgl3ify_version}:dev"
+    }
+
+    // Gson 2.10.1（GTNH 2.9.0 运行时已内置）
+    compileOnly 'com.google.code.gson:gson:2.10.1'
+
+    // VoiceChat API（可选编译期接口，运行时不加载）
+    compileOnly files(rootProject.file('../1.20.1 recode/libs/voicechat-api-2.6.27.jar'))
+
+    // 内嵌第三方库：Skija (+ Windows x64 原生库实现即装即用免二次重启) + Types + ZXing + Relocated Rhino + JNA
+    // 注意：GTNH LaunchClassLoader 将 org.slf4j. 列入 loader exclusion，不能打包 org.slf4j，
+    // 改由下方字节码重映射把 org/slf4j/* 定向到 com/muoniumplayer/compat/slf4j/*（转发至内置 Log4j2）。
+    embeddedLibs "io.github.humbleui:skija-shared:${skijaVer}"
+    embeddedLibs "io.github.humbleui:skija-windows-x64:${skijaVer}"
+    embeddedLibs 'io.github.humbleui:types:0.2.0'
+    embeddedLibs 'com.google.zxing:core:3.5.3'
+    embeddedLibs files(relocateRhino)
+    embeddedLibs 'net.java.dev.jna:jna:5.14.0'
+    embeddedLibs 'net.java.dev.jna:jna-platform:5.14.0'
+
+    compileOnly "io.github.humbleui:skija-shared:${skijaVer}"
+    compileOnly 'io.github.humbleui:types:0.2.0'
+    compileOnly 'com.google.zxing:core:3.5.3'
+    compileOnly files(relocateRhino)
+    compileOnly 'net.java.dev.jna:jna:5.14.0'
+    compileOnly 'net.java.dev.jna:jna-platform:5.14.0'
+    compileOnly 'org.slf4j:slf4j-api:1.7.36'
+
+    compileOnly 'org.projectlombok:lombok:1.18.30'
+    annotationProcessor 'org.projectlombok:lombok:1.18.30'
+    compileOnly 'org.jetbrains:annotations:20.1.0'
+}
+
+def shadeEmbeddedLibs = tasks.register('shadeEmbeddedLibs', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
+    group = 'shadow'
+    description = '合并客户端内嵌第三方库'
+    destinationDirectory.set(layout.buildDirectory.dir('tmp/shadeEmbeddedLibs'))
+    archiveClassifier.set('embedded-libs')
+    configurations = [project.configurations.embeddedLibs]
+    mergeServiceFiles()
+    exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+}
+tasks.named('shadowJar').configure { enabled = false }
+
+// 压平 Multi-Release jar（Skija/Types），让 Java 9+ 类覆盖根部 Java 8 基线类，避免 Java 25 下 sun.misc.Cleaner 崩溃
+def flattenEmbeddedLibs = tasks.register('flattenEmbeddedLibs', Jar) {
+    dependsOn(shadeEmbeddedLibs)
+    group = 'shadow'
+    description = '压平 Multi-Release jar 的 META-INF/versions/N 到根目录'
+    destinationDirectory.set(layout.buildDirectory.dir('tmp/flattenEmbeddedLibs'))
+    archiveClassifier.set('embedded-libs-flat')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    includeEmptyDirs = false
+
+    from({ zipTree(shadeEmbeddedLibs.get().archiveFile) }) {
+        include 'META-INF/versions/**'
+        exclude '**/module-info.class'
+        eachFile { it.path = it.path.replaceFirst('^META-INF/versions/\\d+/', '') }
+    }
+    from({ zipTree(shadeEmbeddedLibs.get().archiveFile) }) {
+        exclude 'META-INF/versions/**'
+    }
+}
+
+def targetJavaVersion = 17
+tasks.named('compileJava', JavaCompile).configure {
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+    }
+    options.encoding = 'UTF-8'
+    options.release.set(targetJavaVersion)
+    options.compilerArgs.addAll(['-Xmaxerrs', '200'])
+}
+
+// ==================== @Lwjgl3Aware 自动标注 & SLF4J 重映射任务 ====================
+// 1. lwjgl3ify 的 LwjglRedirectTransformer 会把普通 1.7.10 mod 的 org/lwjgl/* 重定向到 org/lwjglx/*，
+//    为 com/muoniumplayer/**/*.class 写入 RuntimeVisible @me.eigenraven.lwjgl3ify.api.Lwjgl3Aware。
+// 2. GTNH LaunchClassLoader 排除了 org.slf4j.，将共享源码里的 org/slf4j/* 重映射到
+//    com/muoniumplayer/compat/slf4j/*（底层直接转发到内置 Log4j2）。
+def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
+    dependsOn tasks.named('compileJava')
+    def classesDir = tasks.named('compileJava', JavaCompile).flatMap { it.destinationDirectory }
+    inputs.dir(classesDir)
+    doLast {
+        int tagged = 0
+        int skipped = 0
+        int remappedSlf4j = 0
+        def desc = 'Lme/eigenraven/lwjgl3ify/api/Lwjgl3Aware;'
+        classesDir.get().asFile.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
+            if (!f.name.endsWith('.class')) return
+            def rel = classesDir.get().asFile.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+            if (!rel.startsWith('com/muoniumplayer/')) return
+            byte[] bytes = f.bytes
+            boolean alreadyTagged = false
+            boolean touchedSlf4j = false
+            def remapper = new org.objectweb.asm.commons.Remapper() {
+                @Override
+                String map(String internalName) {
+                    if (internalName != null && internalName.startsWith('org/slf4j/')) {
+                        touchedSlf4j = true
+                        return 'com/muoniumplayer/compat/slf4j/' + internalName.substring('org/slf4j/'.length())
+                    }
+                    return internalName
+                }
+            }
+            def cr = new org.objectweb.asm.ClassReader(bytes)
+            def cw = new org.objectweb.asm.ClassWriter(0)
+            def remapCv = new org.objectweb.asm.commons.ClassRemapper(cw, remapper)
+            def cv = new org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9, remapCv) {
+                @Override
+                org.objectweb.asm.AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+                    if (desc == descriptor) alreadyTagged = true
+                    return super.visitAnnotation(descriptor, visible)
+                }
+                @Override
+                void visitEnd() {
+                    if (!alreadyTagged) {
+                        def av = super.visitAnnotation(desc, true)
+                        if (av != null) av.visitEnd()
+                    }
+                    super.visitEnd()
+                }
+            }
+            cr.accept(cv, 0)
+            if (touchedSlf4j) remappedSlf4j++
+            if (alreadyTagged && !touchedSlf4j) {
+                skipped++
+            } else {
+                f.bytes = cw.toByteArray()
+                if (!alreadyTagged) tagged++
+            }
+        }
+        logger.lifecycle("[MuoniumPlayer/1.7.10] 字节码后处理完成：新增 @Lwjgl3Aware ${tagged} 个，跳过 ${skipped} 个，重映射 SLF4J ${remappedSlf4j} 个")
+    }
+}
+
+tasks.named('classes').configure {
+    dependsOn(tagLwjgl3Aware)
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'mcversion', project.minecraft_version
+    filteringCharset 'UTF-8'
+    filesMatching('mcmod.info') {
+        expand 'version': project.version, 'mcversion': project.minecraft_version
+    }
+}
+
+// 复用仓库共用的内嵌 FFmpeg 音频运行时打包脚本
+apply from: rootProject.file('../gradle/ffmpeg-audio.gradle')
+apply from: rootProject.file('../gradle/resources-hygiene.gradle')
+
+tasks.named('compileFfmpegBridgeJava', JavaCompile).configure {
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+    }
+    options.encoding = 'UTF-8'
+    options.release.set(targetJavaVersion)
+}
+
+// 1. jar 任务仅打包本工程编译类（dev MCP 名），不含大体积内嵌库和 FFmpeg，便于 reobfJar 快速重映射
+tasks.named('jar', Jar).configure {
+    dependsOn(tagLwjgl3Aware)
+    archiveClassifier.set('dev-slim')
+    exclude 'META-INF/muonium/ffmpeg/**'
+}
+
+// 2. reobfJar 仅重映射本工程类（MCP -> SRG）
+tasks.named('reobfJar').configure {
+    archiveClassifier.set('srg-slim')
+}
+
+// 3. releaseJar 合并：已重映射的本工程类 + 压平后的第三方库 + 内嵌 FFmpeg 音频包
+def releaseJar = tasks.register('releaseJar', Jar) {
+    group = 'build'
+    description = '组装最终 1.7.10 GTNH 客户端发布 jar（含 SRG 重映射类、压平第三方库与内嵌 FFmpeg）'
+    dependsOn(tasks.named('reobfJar'), flattenEmbeddedLibs, tasks.named('bundleFfmpegAudio'))
+    archiveClassifier.set('')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    includeEmptyDirs = false
+
+    from({ zipTree(tasks.named('reobfJar').get().archiveFile) })
+    from({ zipTree(flattenEmbeddedLibs.get().archiveFile) })
+    from(tasks.named('bundleFfmpegAudio')) {
+        into 'META-INF/muonium/ffmpeg'
+        rename { 'muonium-ffmpeg-audio.jar' }
+    }
+}
+
+tasks.named('assemble').configure {
+    dependsOn(releaseJar)
+}

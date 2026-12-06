@@ -1,0 +1,101 @@
+package com.muoniumplayer.loader.forge;
+
+import com.muoniumplayer.MuoniumPlayerClient;
+import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
+import com.muoniumplayer.party.lan.LanNetForge;
+import com.muoniumplayer.party.net.MpNetForge;
+import cpw.mods.fml.client.registry.ClientRegistry;
+import cpw.mods.fml.common.FMLCommonHandler;
+import cpw.mods.fml.common.Mod;
+import cpw.mods.fml.common.event.FMLInitializationEvent;
+import cpw.mods.fml.common.event.FMLPreInitializationEvent;
+import cpw.mods.fml.common.event.FMLServerStartingEvent;
+import cpw.mods.fml.common.event.FMLServerStoppedEvent;
+import cpw.mods.fml.common.eventhandler.SubscribeEvent;
+import cpw.mods.fml.common.gameevent.TickEvent;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.settings.KeyBinding;
+import net.minecraftforge.client.event.GuiScreenEvent;
+import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.common.MinecraftForge;
+
+/**
+ * 1.7.10 GTNH Forge 客户端入口。
+ */
+@Mod(
+        modid = MuoniumPlayerClient.MOD_ID,
+        name = MuoniumPlayerClient.MOD_NAME,
+        version = MuoniumPlayerClient.MOD_VERSION,
+        acceptableRemoteVersions = "*"
+)
+public final class MuoniumPlayerForge {
+
+    @Mod.EventHandler
+    public void onPreInit(FMLPreInitializationEvent event) {
+        if (!event.getSide().isClient()) {
+            return;
+        }
+        MpNetForge.register();
+        LanNetForge.register(event.getModConfigurationDirectory());
+    }
+
+    @Mod.EventHandler
+    public void onInit(FMLInitializationEvent event) {
+        if (!event.getSide().isClient()) {
+            return;
+        }
+        for (KeyBinding key : MuoniumPlayerClient.createKeyBindings()) {
+            ClientRegistry.registerKeyBinding(key);
+        }
+        MuoniumPlayerClient.setLoaderId("forge-gtnh");
+        MuoniumPlayerClient.getInstance().init();
+
+        FMLCommonHandler.instance().bus().register(this);
+        MinecraftForge.EVENT_BUS.register(this);
+    }
+
+    @Mod.EventHandler
+    public void onServerStarting(FMLServerStartingEvent event) {
+        LanNetForge.onServerStarting(event);
+    }
+
+    @Mod.EventHandler
+    public void onServerStopped(FMLServerStoppedEvent event) {
+        LanNetForge.onServerStopped();
+    }
+
+    @SubscribeEvent
+    public void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getMinecraft());
+    }
+
+    @SubscribeEvent
+    public void onRenderOverlay(RenderGameOverlayEvent.Post event) {
+        if (event.type != RenderGameOverlayEvent.ElementType.ALL) {
+            return;
+        }
+        MuoniumPlayerClient.getInstance().onHudRender();
+        MuoniumPlayerClient.getInstance().onRenderLayerNotice(false);
+    }
+
+    private boolean chatLeftDown;
+
+    @SubscribeEvent
+    public void onScreenRendered(GuiScreenEvent.DrawScreenEvent.Post event) {
+        if (event.gui instanceof net.minecraft.client.gui.GuiChat) {
+            boolean down = com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0);
+            if (down != chatLeftDown) {
+                chatLeftDown = down;
+                DownloadDynamicIsland.handleMusicCardMouseButton(0, down ? 1 : 0);
+            }
+        } else if (chatLeftDown) {
+            chatLeftDown = false;
+            DownloadDynamicIsland.handleMusicCardMouseButton(0, 0);
+        }
+        MuoniumPlayerClient.getInstance().onScreenRendered(event.gui);
+        MuoniumPlayerClient.getInstance().onRenderLayerNotice(true);
+    }
+}

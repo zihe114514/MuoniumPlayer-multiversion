@@ -1,0 +1,12 @@
+[
+  {
+    "modid": "mpsync",
+    "name": "MuoniumSync",
+    "description": "Lightweight server-side listen-together room sync mod for MuoniumPlayer on Minecraft 1.7.10 GTNH.",
+    "version": "${version}",
+    "mcversion": "${mcversion}",
+    "url": "https://github.com/sablea/MuoniumPlayer-multiversion",
+    "authorList": ["MuoniumPlayer Contributors"],
+    "requiredMods": ["Forge"]
+  }
+]
