@@ -194,11 +194,14 @@ tasks.named('compileJava', JavaCompile).configure {
     options.compilerArgs.addAll(['-Xmaxerrs', '200'])
 }
 
-// ==================== @Lwjgl3Aware 自动标注 & SLF4J 重映射任务 ====================
+// ==================== @Lwjgl3Aware 自动标注 & SLF4J / RawGl 重映射任务 ====================
 // 1. lwjgl3ify 的 LwjglRedirectTransformer 会把普通 1.7.10 mod 的 org/lwjgl/* 重定向到 org/lwjglx/*，
 //    为 com/muoniumplayer/**/*.class 写入 RuntimeVisible @me.eigenraven.lwjgl3ify.api.Lwjgl3Aware。
 // 2. GTNH LaunchClassLoader 排除了 org.slf4j.，将共享源码里的 org/slf4j/* 重映射到
 //    com/muoniumplayer/compat/slf4j/*（底层直接转发到内置 Log4j2）。
+// 3. Angelica 的 GLSMRedirector 会改写共享 Skija 类（GlassBackdrop / SkijaTrailRenderer）中的
+//    org/lwjgl/opengl/GL* 调用并导致缺失方法崩溃（如 GLSMQueries.glGetIntegeri_v），
+//    将其直接重路由到 com/muoniumplayer/compat/gl/RawGl 直通 LWJGL 3。
 def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
     dependsOn tasks.named('compileJava')
     def classesDir = tasks.named('compileJava', JavaCompile).flatMap { it.destinationDirectory }
@@ -207,14 +210,18 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
         int tagged = 0
         int skipped = 0
         int remappedSlf4j = 0
+        int remappedRawGl = 0
         def desc = 'Lme/eigenraven/lwjgl3ify/api/Lwjgl3Aware;'
         classesDir.get().asFile.eachFileRecurse(groovy.io.FileType.FILES) { File f ->
             if (!f.name.endsWith('.class')) return
             def rel = classesDir.get().asFile.toPath().relativize(f.toPath()).toString().replace('\\', '/')
             if (!rel.startsWith('com/muoniumplayer/')) return
+            boolean routeRawGl = rel.startsWith('com/muoniumplayer/render/skija/GlassBackdrop') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/SkijaTrailRenderer')
             byte[] bytes = f.bytes
             boolean alreadyTagged = false
             boolean touchedSlf4j = false
+            boolean touchedRawGl = false
             def remapper = new org.objectweb.asm.commons.Remapper() {
                 @Override
                 String map(String internalName) {
@@ -235,6 +242,26 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
                     return super.visitAnnotation(descriptor, visible)
                 }
                 @Override
+                org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String descriptor,
+                                                            String signature, String[] exceptions) {
+                    def mv = super.visitMethod(access, name, descriptor, signature, exceptions)
+                    if (!routeRawGl || mv == null) return mv
+                    return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9, mv) {
+                        @Override
+                        void visitMethodInsn(int opcode, String owner, String mName, String mDesc, boolean isInterface) {
+                            if (opcode == org.objectweb.asm.Opcodes.INVOKESTATIC
+                                    && owner != null
+                                    && owner.startsWith('org/lwjgl/opengl/GL')
+                                    && owner != 'org/lwjgl/opengl/GL') {
+                                touchedRawGl = true
+                                super.visitMethodInsn(opcode, 'com/muoniumplayer/compat/gl/RawGl', mName, mDesc, false)
+                                return
+                            }
+                            super.visitMethodInsn(opcode, owner, mName, mDesc, isInterface)
+                        }
+                    }
+                }
+                @Override
                 void visitEnd() {
                     if (!alreadyTagged) {
                         def av = super.visitAnnotation(desc, true)
@@ -245,14 +272,15 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             }
             cr.accept(cv, 0)
             if (touchedSlf4j) remappedSlf4j++
-            if (alreadyTagged && !touchedSlf4j) {
+            if (touchedRawGl) remappedRawGl++
+            if (alreadyTagged && !touchedSlf4j && !touchedRawGl) {
                 skipped++
             } else {
                 f.bytes = cw.toByteArray()
                 if (!alreadyTagged) tagged++
             }
         }
-        logger.lifecycle("[MuoniumPlayer/1.7.10] 字节码后处理完成：新增 @Lwjgl3Aware ${tagged} 个，跳过 ${skipped} 个，重映射 SLF4J ${remappedSlf4j} 个")
+        logger.lifecycle("[MuoniumPlayer/1.7.10] 字节码后处理完成：新增 @Lwjgl3Aware ${tagged} 个，跳过 ${skipped} 个，重映射 SLF4J ${remappedSlf4j} 个，重路由 RawGl ${remappedRawGl} 个")
     }
 }
 

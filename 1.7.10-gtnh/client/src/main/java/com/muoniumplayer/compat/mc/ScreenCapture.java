@@ -1,5 +1,6 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.compat.gl.RawGl;
 import com.muoniumplayer.compat.lwjgl2.Display;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -54,15 +55,15 @@ public final class ScreenCapture {
                 return;
             }
             ByteBuffer buf = BufferUtils.createByteBuffer(width * height * 4);
-            int prevAlign = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
-            int prevRowLen = GL11.glGetInteger(GL11.GL_PACK_ROW_LENGTH);
-            GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-            GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
+            int prevAlign = RawGl.glGetInteger(GL11.GL_PACK_ALIGNMENT);
+            int prevRowLen = RawGl.glGetInteger(GL11.GL_PACK_ROW_LENGTH);
+            RawGl.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+            RawGl.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
             try {
-                GL11.glReadPixels(0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+                RawGl.glReadPixels(0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
             } finally {
-                GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, prevAlign);
-                GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, prevRowLen);
+                RawGl.glPixelStorei(GL11.GL_PACK_ALIGNMENT, prevAlign);
+                RawGl.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, prevRowLen);
             }
             byte[] rgba = new byte[width * height * 4];
             buf.get(rgba);

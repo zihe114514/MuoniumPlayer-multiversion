@@ -142,7 +142,11 @@ public final class SkijaHost {
 
             long now = System.nanoTime();
             if (now - lastBackdropCaptureNanos >= BACKDROP_GATE_NANOS) {
-                GlassBackdrop.captureNow(savedFbo, pixelWidth, pixelHeight, false);
+                try {
+                    GlassBackdrop.captureNow(savedFbo, pixelWidth, pixelHeight, false);
+                } catch (Throwable backdropErr) {
+                    log("GlassBackdrop 采集失败（已降级，不影响播放器界面）: " + backdropErr);
+                }
                 lastBackdropCaptureNanos = now;
             }
             context.resetAll();
