@@ -232,6 +232,15 @@ public final class MpPartyOverlay extends NCMPanel {
     /** 进度条正在被拖：拖动过程不下发 seek，松手那一下才发（否则全房一直重新对齐）。 */
     private boolean barDragging;
     private double barOverride = -1.0;
+    /**
+     * 上一帧左键是否处于按下态。
+     *
+     * <p>初值以及切回房间页 / 重建总览时都设为 {@code true}：从「一起听」面板点击「服务器房间」
+     * 切进来时，桌面端按下即切层，进房首帧左键往往还没松开；进度条几何又与「服务器房间」卡片
+     * 中上部重合（含 6px 扩大命中与 12px 入场上滑），若只看电平会把上一层的点击误吃成起拖、
+     * 松手直接触发全房 seek。要求必须先见到松开后的新按下沿（{@code down && !barPrevDown}）。</p>
+     */
+    private boolean barPrevDown = true;
 
     /** {@code MpTrack} → {@code Music} 的界面级缓存：封面位置要靠 Music 算，不能每帧新建一个。 */
     private final Map<String, Music> musicCache = new HashMap<String, Music>();
@@ -321,6 +330,7 @@ public final class MpPartyOverlay extends NCMPanel {
         field = null;
         pendingTab = null;
         paneFade = 1.0;
+        resetProgressBarDrag();
         // 回过大厅之后，直连页的返回键就该回大厅了；「来自二级菜单」只在 openDirect
         // 落地的第一屏成立。
         directCameFromMenu = false;
@@ -352,9 +362,8 @@ public final class MpPartyOverlay extends NCMPanel {
             roomBoxes[0].setHidden(inRoom);
             roomBoxes[1].setHidden(!inRoom);
 
-            if (!inRoom) {
-                barDragging = false;
-                barOverride = -1.0;
+            if (!inRoom || tab != Tab.ROOM) {
+                resetProgressBarDrag();
             }
         });
 
@@ -1435,24 +1444,11 @@ public final class MpPartyOverlay extends NCMPanel {
             public void onRender(double mouseX, double mouseY) {
                 super.onRender(mouseX, mouseY);
 
-                boolean down = Mouse.isButtonDown(0);
-                boolean controller = MpPartyClient.hasControl() && MpPartyClient.durationMs() > 0L;
-                if (!controller) {
-                    barDragging = false;
-                    barOverride = -1.0;
-                    return;
-                }
-                if (!barDragging && down && this.testHovered(mouseX, mouseY, 6)) {
-                    barDragging = true;
-                }
-                if (barDragging) {
-                    double delta = Math.max(0, Math.min(this.getWidth(), mouseX - this.getX()));
-                    barOverride = this.getWidth() <= 0 ? 0 : delta / this.getWidth();
-                    if (!down) {
-                        barDragging = false;
-                        MpPartyClient.seek((long) (barOverride * MpPartyClient.durationMs()));
-                        barOverride = -1.0;
-                    }
+                double fraction = this.getWidth() <= 0 ? 0.0 : clamp01((mouseX - this.getX()) / this.getWidth());
+                double commit = stepProgressBar(Mouse.isButtonDown(0), this.testHovered(mouseX, mouseY, 6),
+                        !closing && MpPartyClient.hasControl() && MpPartyClient.durationMs() > 0L, fraction);
+                if (commit >= 0.0) {
+                    MpPartyClient.seek((long) (commit * MpPartyClient.durationMs()));
                 }
             }
         };
@@ -1487,6 +1483,44 @@ public final class MpPartyOverlay extends NCMPanel {
             knob.setColor(0xFFFFFF);
             knob.setAlpha((float) (hover[0] * .95));
         });
+    }
+
+    void resetProgressBarDrag() {
+        barDragging = false;
+        barOverride = -1.0;
+        barPrevDown = true;
+    }
+
+    /**
+     * 推进一帧房间进度条的拖动状态。
+     *
+     * @return 松手确认跳转时返回 {@code [0, 1]} 的目标进度比；其余帧返回 {@code -1.0}
+     */
+    double stepProgressBar(boolean down, boolean hovered, boolean controller, double pointerFraction) {
+        boolean pressEdge = down && !barPrevDown;
+        barPrevDown = down;
+        if (!controller) {
+            barDragging = false;
+            barOverride = -1.0;
+            return -1.0;
+        }
+        if (!barDragging && pressEdge && hovered) {
+            barDragging = true;
+        }
+        if (barDragging) {
+            barOverride = clamp01(pointerFraction);
+            if (!down) {
+                barDragging = false;
+                double target = barOverride;
+                barOverride = -1.0;
+                return target;
+            }
+        }
+        return -1.0;
+    }
+
+    boolean isBarDragging() {
+        return barDragging;
     }
 
     private double playedPercent() {

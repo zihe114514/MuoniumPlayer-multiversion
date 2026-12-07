@@ -1098,6 +1098,11 @@ public class ControlsBar extends NCMPanel {
     private final class ProgressStrip extends AbstractWidget<ProgressStrip> {
         private boolean pressed;
         private boolean dragging;
+        /**
+         * 上一帧左键是否处于按下态：初值置 {@code true}，仅在松开后的新按下沿（{@code leftDown && !prevLeftDown}）
+         * 才允许起拖，避免点遮罩关闭模态浮层或从外部按住滑入进度条时把残留左键误吃成 seek。
+         */
+        private boolean prevLeftDown = true;
         private double dragFraction;
         private float hover;
 
@@ -1125,6 +1130,8 @@ public class ControlsBar extends NCMPanel {
 
             boolean hovered = this.testHovered(mouseX, mouseY);
             boolean leftDown = Mouse.isButtonDown(0);
+            boolean pressEdge = leftDown && !this.prevLeftDown;
+            this.prevLeftDown = leftDown;
             boolean modalOpen = NCMScreen.getInstance().isModalOverlayActive();
 
             if (presentation.preparing) {
@@ -1148,7 +1155,7 @@ public class ControlsBar extends NCMPanel {
                 this.pressed = false;
                 this.dragging = false;
             } else if (leftDown) {
-                if (!this.pressed && hovered && seekable) {
+                if (!this.pressed && pressEdge && hovered && seekable) {
                     this.pressed = true;
                 }
                 if (this.pressed) {
