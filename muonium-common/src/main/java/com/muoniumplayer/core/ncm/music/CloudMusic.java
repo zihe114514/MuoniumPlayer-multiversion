@@ -2724,30 +2724,24 @@ public class CloudMusic implements SharedConstants {
             lastKuGouInitializationFailure = null;
             lastKuGouRecoveryFormat = null;
 
-            File musicFile;
-            try {
-                musicFile = getMusicFile(playUrl, song);
-            } catch (Throwable e) {
-                if (!isPlaybackCancelled() && isSessionUsable(targetSession)) {
-                    reportOrDeferInitializationFailure(song, e);
-                }
-                return false;
-            }
-
-            // URL 获取、下载或解码期间可能已经切歌。旧线程绝不能覆盖新会话的播放器。
-            if (!isSessionUsable(targetSession)) return false;
-            String recoveryFormat = kuGouRecoveryFormat(musicFile);
-
+            File selectedFile = null;
             AudioPlayer preparedPlayer;
             try {
-                // 解码/设备初始化只操作尚未发布的播放器，绝不占住 UI 选曲也要获取的状态锁。
-                preparedPlayer = initializePlayer(musicFile, song);
+                // Saved resumes and synchronized rooms still use the established seekable path.
+                preparedPlayer = startOffsetMillis > 0L ? null : tryProgressivePlayer(playUrl, song);
+                if (preparedPlayer == null) {
+                    selectedFile = getMusicFile(playUrl, song);
+                    if (!isSessionUsable(targetSession)) return false;
+                    preparedPlayer = initializePlayer(selectedFile, song);
+                }
             } catch (Throwable e) {
                 if (!isPlaybackCancelled() && isSessionUsable(targetSession)) {
                     reportOrDeferInitializationFailure(song, e);
                 }
                 return false;
             }
+            final File musicFile = selectedFile;
+            String recoveryFormat = kuGouRecoveryFormat(musicFile);
             boolean accepted;
             synchronized (PLAYER_STATE_LOCK) {
                 accepted = isSessionUsable(targetSession);
@@ -2758,8 +2752,9 @@ public class CloudMusic implements SharedConstants {
                 }
             }
             if (!accepted) {
-                preparedPlayer.stopForReplacement();
-                AudioPlayer.releaseLater(() -> closeQuietly(preparedPlayer));
+                final AudioPlayer rejected = preparedPlayer;
+                rejected.stopForReplacement();
+                AudioPlayer.releaseLater(() -> closeQuietly(rejected));
                 return false;
             }
 
@@ -2769,7 +2764,7 @@ public class CloudMusic implements SharedConstants {
             // 长度，所以在歌词/进度消费者读取它之前记录下来。
             AudioPlayer startedPlayer = ownedPlayer;
             long decodedMillis = startedPlayer == null ? 0L : (long) startedPlayer.getTotalTimeMillis();
-            if (startedPlayer != null) {
+            if (startedPlayer != null && !startedPlayer.isProgressive()) {
                 song.applyDecodedDuration(decodedMillis);
             }
 
@@ -2781,7 +2776,7 @@ public class CloudMusic implements SharedConstants {
             boolean trialClip = CrossSourceSwitcher.isIncompleteStream(song.getDuration(), decodedMillis)
                     || (song.durationCameFromDecoder()
                     && CrossSourceSwitcher.isDecoderBackedShortStream(song.getDuration(), decodedMillis));
-            if (trialClip) {
+            if (trialClip && (startedPlayer == null || !startedPlayer.isProgressive())) {
                 // 汽水在自动换源关闭时的特殊约定：试听也是用户此刻真实能拿到的东西——
                 // 后端未就绪/未登录只是暂时的，30 秒片段照常播完比掐断更尊重「我就想听听」。
                 // 文件照留（权益世代在缓存键里，世代一翻它自然失配），界面常驻「仅试听」标识
@@ -3137,6 +3132,9 @@ public class CloudMusic implements SharedConstants {
             callbackPlayer.setAfterPlayed(() -> {
                 // 已被下一首复用/替换的播放器回调不能结束新会话。
                 if (ownedPlayer == callbackPlayer && isSessionUsable(targetSession)) {
+                    if (callbackPlayer.progressiveFailure() != null) {
+                        DownloadDynamicIsland.showPlaybackFailure(song.getName(), "音频下载中断");
+                    }
                     this.notifyWaitLock();
                 }
             });
@@ -3572,6 +3570,51 @@ public class CloudMusic implements SharedConstants {
             if (name != null && !name.trim().isEmpty()) return name;
             return file == null || file.getName() == null ? "当前歌曲" : file.getName();
         }
+        private AudioPlayer tryProgressivePlayer(Tuple<String, String> address, Music song)
+                throws InterruptedException {
+            if (address == null || song == null || MpPartyClient.inRoom() || NeteaseListenTogetherService.isActive()
+                    || !(song.isNetease() || song.isQQ() || song.isGd() || song.isKuwo())
+                    || song.isCloudSong() || song.isQqTrialResolve()
+                    || !Boolean.parseBoolean(System.getProperty("muonium.progressivePlayback", "true"))) return null;
+            String url = address.getA();
+            String type = AudioContainerSupport.normalizeReportedContainer(address.getB());
+            if (!ProgressiveMusic.supports(url, type, song.getDuration())
+                    || cachedAudioFile(url, type, song, quality, false) != null) return null;
+            ProgressiveMusic stream = null;
+            final Quality selectedQuality = quality;
+            final File directory = MusicAudioCache.directory();
+            try {
+                stream = ProgressiveMusic.open(url, AudioStreamHeaders.forUrl(url), song.getDuration(),
+                        directory.toPath(), (raw, actualType) -> {
+                            synchronized (audioPreparationLock(song, url)) {
+                                if (selectedQuality != quality || Thread.currentThread().isInterrupted()) return;
+                                File target = new File(directory, audioCacheKey(song, selectedQuality.getQuality())
+                                        + "." + actualType);
+                                if (!target.exists()) AudioCacheFiles.moveCacheFile(raw.toFile(), target);
+                                MusicAudioCache.touch(target);
+                                MusicAudioCache.enforceLimitAsync();
+                            }
+                        });
+                AudioPlayer deck = new AudioPlayer(stream);
+                stream = null; // deck owns cancellation and spool retirement now
+                try {
+                    deck.setVolume(CloudMusic.getVolume());
+                    applyPlaybackSpeedTo(deck);
+                    deck.setTrackName(trackDisplayName(song, null));
+                    return deck;
+                } catch (RuntimeException | LinkageError setupFailure) {
+                    closeQuietly(deck);
+                    throw setupFailure;
+                }
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                System.out.println("[MuoniumPlayer/Stream] Falling back to complete download: "
+                        + failure.getClass().getSimpleName());
+                return null;
+            } finally {
+                if (stream != null) stream.close();
+            }
+        }
+
         private AudioPlayer initializePlayer(File musicFile, Music song) {
             // 每次普通切歌都创建独立 deck；提交阶段才替换 CloudMusic.player。
             // 这样解码、声卡初始化和上一首的 close 都不在全局状态锁内发生。
@@ -4959,19 +5002,23 @@ public class CloudMusic implements SharedConstants {
                     Throwable streamFailure = null;
                     if (url != null) {
                         try {
-                            File file = getMusicFile(url, song);
-                            if (!selectionCurrent(selection, natural)) return;
-                            deck = new AudioPlayer(file);
+                            File file = null;
+                            if (!natural) deck = tryProgressivePlayer(url, song);
+                            if (deck == null) {
+                                file = getMusicFile(url, song);
+                                if (!selectionCurrent(selection, natural)) return;
+                                deck = new AudioPlayer(file);
+                            }
                             deck.setTrackName(trackDisplayName(song, file));
                             deck.setVolume(CloudMusic.getVolume());
                             applyPlaybackSpeedTo(deck);
                             deck.setFadeGain(0f);
                             long duration = (long) deck.getTotalTimeMillis();
-                            song.applyDecodedDuration(duration);
+                            if (!deck.isProgressive()) song.applyDecodedDuration(duration);
                             if (!selectionCurrent(selection, natural)) return;
-                            if (CrossSourceSwitcher.isIncompleteStream(song.getDuration(), duration)
+                            if (!deck.isProgressive() && (CrossSourceSwitcher.isIncompleteStream(song.getDuration(), duration)
                                     || (song.durationCameFromDecoder()
-                                    && CrossSourceSwitcher.isDecoderBackedShortStream(song.getDuration(), duration))) {
+                                    && CrossSourceSwitcher.isDecoderBackedShortStream(song.getDuration(), duration)))) {
                                 if (!CrossSourceSwitcher.canAutoSwitch(song) && song.isQishui()) {
                                     song.setQishuiTrialResolve(true);
                                 } else {
@@ -5538,6 +5585,9 @@ public class CloudMusic implements SharedConstants {
             final PlaybackSession callbackSession = nextSession;
             incoming.setAfterPlayed(() -> {
                 if (ownedPlayer == callbackPlayer && isSessionUsable(callbackSession)) {
+                    if (callbackPlayer.progressiveFailure() != null) {
+                        DownloadDynamicIsland.showPlaybackFailure(track.song.getName(), "音频下载中断");
+                    }
                     this.notifyWaitLock();
                 }
             });
