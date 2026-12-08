@@ -24,6 +24,17 @@ class MpPartyProgressBarClickThroughTest {
             .getParent().resolve(Paths.get("mpparty-common", "src", "main", "java",
                     "com", "muoniumplayer", "party", "ui", "MpPartyOverlay.java"));
 
+    /**
+     * 读源码并把行尾统一成 {@code \n}。
+     *
+     * <p>{@code .gitattributes} 是 {@code * text=auto}，Windows 上按 {@code core.autocrlf=true}
+     * 签出后工作区是 CRLF。跨行的静态断言若直接 {@code contains("…\n…")} 会只在 Linux CI 通过、
+     * 本地七树 {@code :fabric:test} 变红。与 {@code PartyIdentityReportingStaticTest} 等既有守卫同一写法。</p>
+     */
+    private static String read(Path path) throws IOException {
+        return Files.readString(path, StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+
     @Test
     @DisplayName("刚打开服务器房间时上层残留的左键按住不会触发拖动或 seek")
     void carriedOverMouseDownOnOpenDoesNotSeekOnRelease() {
@@ -111,15 +122,14 @@ class MpPartyProgressBarClickThroughTest {
     @Test
     @DisplayName("房间进度条与底栏进度条均已接入上升沿闸门")
     void progressBarsWirePressEdgeGuards() throws IOException {
-        String partySource = Files.readString(PARTY_OVERLAY, StandardCharsets.UTF_8);
+        String partySource = read(PARTY_OVERLAY);
         assertTrue(partySource.contains("stepProgressBar(Mouse.isButtonDown(0)"),
                 "MpPartyOverlay.buildProgressBar 必须走 stepProgressBar 上升沿判定");
         assertTrue(partySource.contains("if (!inRoom || tab != Tab.ROOM) {\n                resetProgressBarDrag();"),
                 "离房或离开房间页签时必须复位进度条按压态");
 
-        String controlsSource = Files.readString(
-                ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java")),
-                StandardCharsets.UTF_8);
+        String controlsSource = read(
+                ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java")));
         assertTrue(controlsSource.contains("boolean pressEdge = leftDown && !this.prevLeftDown;"),
                 "ControlsBar.ProgressStrip 必须按上升沿判定起拖");
         assertTrue(controlsSource.contains("if (!this.pressed && pressEdge && hovered && seekable)"),
