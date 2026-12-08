@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.3-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.4-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -83,11 +83,19 @@
 
 ## 功能
 
+### 2.7.4 更新
+
+- **安装包更小**：图标字体合并、正文改用系统自带字体（Windows 微软雅黑 / macOS 苹方 / Linux Noto），单个 jar 减少约 4.3 MB
+- **安卓开箱即用**：音频组件随模组一起打包，不用再单独下载
+- **一起听误切歌**：进房间时鼠标正按着可能误触进度条跳到别处；现在必须重新按下才算拖动
+- **首次引导更简单**：不再出现「环境选曲」卡，需要时可在音效工作台「选曲」页手动开启
+- **光影下的歌词提示**：1.20.1 / 1.21.1 / 1.21.10 / 1.21.11 开光影时，聊天栏也会提示一次
+- 七个 Minecraft 版本同步到 2.7.4，共 14 个 Fabric / Forge / NeoForge 构建
+
 ### 2.7.3 紧急修复
 
 - **紧急修复**：装了 WaterMedia 等视频模组的整合包，可能出现放歌失败、没声音；2.7.3 已修复，播放恢复正常
 - **同时包含 2.7.2 的更新**：全屏歌词点按跳转与未唱行失焦、封面律动；3D 歌词随机距离与出现位置；运镜黑边、顶栏菜单、封面取色、QQ 无损等修复
-- 七个 Minecraft 版本同步到 2.7.3，共 14 个 Fabric / Forge / NeoForge 构建
 
 ### 10 个聚合音源，一个播放器
 
