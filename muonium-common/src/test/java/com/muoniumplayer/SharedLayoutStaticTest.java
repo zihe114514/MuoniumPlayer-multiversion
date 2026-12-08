@@ -364,7 +364,7 @@ class SharedLayoutStaticTest {
     }
 
     @Test
-    @DisplayName("字体只存在于共享层 —— 21.5 MB 五份重复就是当初要搬家的理由")
+    @DisplayName("字体只存在于共享层 —— 主包图标字体 3 份 + 测试夹具 4 份")
     void fontsLiveOnlyInSharedLayer() throws IOException {
         long inTree = filesUnder(ProjectPaths.versionResources()).stream()
                 .filter(p -> p.toString().replace('\\', '/').contains("muonium/fonts/"))
@@ -373,7 +373,14 @@ class SharedLayoutStaticTest {
         long inShared = filesUnder(ProjectPaths.sharedResources()).stream()
                 .filter(p -> p.toString().replace('\\', '/').contains("muonium/fonts/"))
                 .count();
-        assertTrue(inShared >= 15, "共享层的字体只有 " + inShared + " 个，字体会画不出来");
+        // 2026-12-08 文本字体（苹方/SF Pro）移到 src/test/resources 做测试夹具、正文改走
+        // 系统字体栈后，主包只剩三个图标字体（icomoon / music / 合并的 muonium-icons）。
+        assertEquals(3, inShared, "共享层主资源的字体应为 3 份图标字体，多了少了都说明资源漂移");
+        long inTestShared = filesUnder(ProjectPaths.repoRoot().resolve(
+                java.nio.file.Paths.get("muonium-common", "src", "test", "resources"))).stream()
+                .filter(p -> p.toString().replace('\\', '/').contains("muonium/fonts/"))
+                .count();
+        assertEquals(4, inTestShared, "共享层测试资源应带 4 份文本字体夹具（苹方两份 + SF Pro 两份）");
     }
 
     private static void checkOnlyExpected(Path root, String label, Set<String> allowed)

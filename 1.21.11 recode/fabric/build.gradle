@@ -57,6 +57,10 @@ sourceSets {
                 rootProject.file('../muonium-common/src/test/java'),   // 五树共享测试
                 rootProject.file('src/test/java')                      // 本树版本差异测试
         ]
+        resources.srcDirs = [
+                rootProject.file('../muonium-common/src/test/resources'), // 共享测试资源（字体夹具等）
+                rootProject.file('src/test/resources')                    // 本树测试资源
+        ]
     }
 }
 

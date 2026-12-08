@@ -16,49 +16,42 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 完整字体自动下载的不变量：钉子对不对、镜像指向对不对、主包里是不是子集、接线是不是齐的。
+ * 韩文字体自动下载的不变量：钉子对不对、镜像指向对不对、主包不带韩文、接线是不是齐的。
  *
  * <p>与 {@code SkijaCompanionDownloadStaticTest} 同一路数：下载器本体在这里不起线程、
  * 不发网络请求。钉四件错了不会在编译期报红、却会在玩家机器上出事的事：</p>
  * <ol>
  *   <li>{@link FontAssetDownload#PACKS} 的字节数与 sha256（与清单仓库 fonts/ 目录对拍）；</li>
  *   <li>镜像 URL 指向公开清单仓库的 fonts/ 目录；</li>
- *   <li>主包资源里是<b>精简子集</b>（苹方两份）——体积必须显著小于钉住的全量值，
- *       否则等于把全量字体又塞回了主包（瘦身白做）；韩文两份则<b>必须不</b>在主包里；</li>
- *   <li>接线：启动要触发下载、加载要缓存优先、装好要在渲染线程热启用（含韩文进链）、
+ *   <li>韩文两份<b>必须不</b>在主包里（首启动下载）；苹方/SF Pro 已于 2026-12-08 随
+ *       主包文本字体整体移除（正文走系统字体栈），资源目录里也不该再出现它们；</li>
+ *   <li>接线：启动要触发下载、加载要缓存优先、装好要在渲染线程热启用（韩文进链）、
  *       进度要走灵动岛。</li>
  * </ol>
  */
 class FontAssetDownloadStaticTest {
 
-    /** 主包资源里的两份字体（精简子集形态）。 */
+    /** 主包资源里的图标字体目录（苹方/SF Pro 不应再出现在这里）。 */
     private static final Path RESOURCE_FONTS = ProjectPaths.repoRoot().resolve(
             Paths.get("muonium-common", "src", "main", "resources", "muonium", "fonts"));
 
     @Test
-    @DisplayName("四份字体一个不少：苹方两份 + 韩文两份，钉住字节数与 sha256")
+    @DisplayName("两份韩文一个不少，钉住字节数与 sha256；苹方已随文本字体移除")
     void packsTableMatchesShippedFontNames() {
-        assertEquals(4, FontAssetDownload.PACKS.size(), "下载苹方常规/中黑 + 韩文 Noto Sans KR 常规/粗体");
+        assertEquals(2, FontAssetDownload.PACKS.size(), "只下载韩文 Noto Sans KR 常规/粗体两份");
         for (int i = 0; i < 2; i++) {
             FontAssetDownload.Pack pack = FontAssetDownload.PACKS.get(i);
-            assertTrue(pack.fileName().startsWith("pf_") && pack.fileName().endsWith(".ttf"),
-                    "前两份是苹方，文件名必须与 FontManager 的资源路径同名：" + pack.fileName());
-            assertTrue(pack.bytes() > 5_000_000L, "全量中文字体至少 5 MB 量级：" + pack.fileName());
-            assertSha256Shape(pack);
-        }
-        for (int i = 2; i < 4; i++) {
-            FontAssetDownload.Pack pack = FontAssetDownload.PACKS.get(i);
             assertTrue(pack.fileName().startsWith("notosanskr_") && pack.fileName().endsWith(".ttf"),
-                    "后两份是韩文 Noto Sans KR：" + pack.fileName());
+                    "两份都是韩文 Noto Sans KR：" + pack.fileName());
             assertTrue(pack.bytes() > 1_000_000L, "全量韩文字体至少 1 MB 量级：" + pack.fileName());
             assertSha256Shape(pack);
         }
-        assertEquals("pf_normal.ttf", FontAssetDownload.PACKS.get(0).fileName());
-        assertEquals("pf_middleblack.ttf", FontAssetDownload.PACKS.get(1).fileName());
-        assertEquals("notosanskr_regular.ttf", FontAssetDownload.PACKS.get(2).fileName());
-        assertEquals("notosanskr_bold.ttf", FontAssetDownload.PACKS.get(3).fileName());
+        assertEquals("notosanskr_regular.ttf", FontAssetDownload.PACKS.get(0).fileName());
+        assertEquals("notosanskr_bold.ttf", FontAssetDownload.PACKS.get(1).fileName());
         // 不在下载表里的文件名要老实返回 -1（readFontBytes 靠它判断走不走缓存路径）
         assertEquals(-1L, FontAssetDownload.pinnedBytes("arial.ttf"));
+        assertEquals(-1L, FontAssetDownload.pinnedBytes("pf_normal.ttf"),
+                "苹方全量包已移除：正文由系统字体绘制，不能再回到下载补包的路线");
         assertEquals(-1L, FontAssetDownload.pinnedBytes("不存在的字体.ttf"));
     }
 
@@ -106,29 +99,33 @@ class FontAssetDownloadStaticTest {
     }
 
     @Test
-    @DisplayName("苹方主包里必须是精简子集；韩文必须不进主包（首启动下载）")
+    @DisplayName("韩文必须不进主包（首启动下载）；打包文本字体已移除、只剩图标字体")
     void bundledFontsAreSubsetsNotFullCopies() throws IOException {
-        // 苹方两份：主包子集兜底，体积必须落在「大于子集下限、小于全量一半」的窗里。
-        for (int i = 0; i < 2; i++) {
-            FontAssetDownload.Pack pack = FontAssetDownload.PACKS.get(i);
-            Path file = RESOURCE_FONTS.resolve(pack.fileName());
-            assertTrue(Files.isRegularFile(file), "主包里必须带着子集兜底：" + file);
-            long size = Files.size(file);
-            assertTrue(size < pack.bytes() / 2,
-                    pack.fileName() + " 的主包副本（" + size + " 字节）超过了全量钉值的一半——"
-                            + "是不是把全量字体又塞回了资源目录？瘦身就不成立了");
-            assertTrue(size > 500_000L,
-                    pack.fileName() + " 的主包副本只剩 " + size + " 字节——子集切过头，"
-                            + "首启动连常用字都兜不住");
-            assertSfnt(file, pack.fileName());
-        }
         // 韩文两份：主包刻意不带（首启动下载，见 FontAssetDownload 类注释）——
         // 资源目录里出现同名文件反而是事故（把 6 MB 全量塞回了主包）。
-        for (int i = 2; i < 4; i++) {
+        for (int i = 0; i < FontAssetDownload.PACKS.size(); i++) {
             FontAssetDownload.Pack pack = FontAssetDownload.PACKS.get(i);
             assertFalse(Files.exists(RESOURCE_FONTS.resolve(pack.fileName())),
                     pack.fileName() + " 不该出现在主包资源里：韩文走首启动下载，"
                             + "带进主包等于每个发行渠道都背上 6 MB");
+        }
+        // 苹方/SF Pro 已随系统字体栈改造移除；主包只剩三个图标字体。
+        for (String removed : new String[]{"pf_normal.ttf", "pf_middleblack.ttf",
+                "sfregular.otf", "sfbold.otf"}) {
+            assertFalse(Files.exists(RESOURCE_FONTS.resolve(removed)),
+                    removed + " 已随 2026-12-08 的文本字体瘦身移除（正文走系统字体栈），"
+                            + "不该再回到主包资源里");
+        }
+        // 图标字体：合并后的三个文件必须在，且都是合法 sfnt。
+        for (String icon : new String[]{"icomoon.ttf", "music.ttf", "muonium-icons.ttf"}) {
+            Path file = RESOURCE_FONTS.resolve(icon);
+            assertTrue(Files.isRegularFile(file), "主包必须带着图标字体：" + file);
+            assertSfnt(file, icon);
+        }
+        try (var stream = Files.list(RESOURCE_FONTS)) {
+            long count = stream.count();
+            assertEquals(3, count, "主包字体目录只应有三个图标字体（icomoon/music/muonium-icons），"
+                    + "多了说明打包文本字体回来了");
         }
     }
 
@@ -149,13 +146,11 @@ class FontAssetDownloadStaticTest {
         int bootstrap = fontManager.indexOf("UiFontLibrary.bootstrap();");
         int ensure = fontManager.indexOf("FontAssetDownload.ensureFonts();");
         assertTrue(bootstrap >= 0 && ensure > bootstrap,
-                "init 里要在界面字体装好之后触发完整字体下载（顺序：bootstrap → ensureFonts）");
+                "init 里要在界面字体装好之后触发韩文字体下载（顺序：bootstrap → ensureFonts）");
         assertTrue(fontManager.contains("FontAssetDownload.pinnedBytes(fileName)"),
                 "readFontBytes 必须先问下载表有没有缓存副本（缓存目录优先）");
-        assertTrue(fontManager.contains("public static boolean applyFullFontAssets("),
-                "缺热启用入口 applyFullFontAssets");
-        int swapDef = fontManager.indexOf("swapBuiltinFallback(oldNormal, newNormal, oldBold, newBold);");
-        assertTrue(swapDef >= 0, "TEXT_SLOTS 的内置回退也要跟着热启用换，否则用户之后换字体又拿回子集");
+        assertTrue(fontManager.contains("public static boolean applyKoreanFallback("),
+                "缺韩文热接入入口 applyKoreanFallback");
 
         String renderer = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "rendering", "font", "CFontRenderer.java")));
@@ -166,12 +161,14 @@ class FontAssetDownloadStaticTest {
 
         String downloader = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "management", "FontAssetDownload.java")));
-        assertTrue(downloader.contains("applyFullFontAssets(fonts[0], fonts[1], fonts[2], fonts[3])"),
-                "热启用必须把四份字体（苹方两份 + 韩文两份）一起交给 FontManager");
+        assertTrue(downloader.contains("FontManager.applyFullFontAssets(null, null, fonts[0], fonts[1])"),
+                "热启用要把两份韩文交给 FontManager（苹方参数已废弃，传 null）");
         assertTrue(fontManager.contains("applyKoreanFallback("),
                 "FontManager 要有韩文热接入入口");
         assertTrue(fontManager.contains("builtinKoreanPath"),
                 "韩文回退要有自己的资源路径（缓存优先读取走 readFontBytes 的钉值判断）");
+        assertTrue(fontManager.contains("SystemTextFonts"),
+                "正文要由系统字体栈装配（2026-12-08 起不再打包文本字体）");
 
         String island = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "rendering", "DownloadDynamicIsland.java")));

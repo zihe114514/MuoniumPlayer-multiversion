@@ -519,7 +519,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     public static void render() {
-        // 完整字体就绪后在渲染线程热接入；转场期间延后，播放器稳定帧也维护同一钩子。
+        // 韩文字体就绪后在渲染线程热接入；转场期间延后，播放器稳定帧也维护同一钩子。
         if (!com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()) {
             com.muoniumplayer.core.management.FontAssetDownload.pollFromRenderThread();
         }
@@ -851,26 +851,26 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     /**
-     * 完整字体包的下载进度卡。持久卡、同频道替换式更新（与歌单同步的
+     * 韩文字体包的下载进度卡。持久卡、同频道替换式更新（与歌单同步的
      * REFRESHING 同一形态）：下载线程节流推送，界面想看随时能看到走到哪了。
      */
     public static void showFontAssetProgress(int percent) {
         int safePercent = Math.max(0, Math.min(100, percent));
         publishNotice(IslandNoticeType.FONT_ASSET, "字体资源",
-                safePercent >= 100 ? "下载完成，正在启用完整字体…" : "正在下载完整字体 " + safePercent + "%",
+                safePercent >= 100 ? "下载完成，正在启用韩文字体…" : "正在下载韩文字体 " + safePercent + "%",
                 true);
     }
 
-    /** 完整字体下载/启用失败：一句人话 + 冷却后自动重试的指引。 */
+    /** 韩文字体下载/启用失败：一句人话 + 冷却后自动重试的指引。 */
     public static void showFontAssetFailure(String reason) {
         completePersistentNotice(IslandNoticeType.FONT_ASSET, IslandNoticeType.FONT_ASSET_ERROR,
                 "字体资源下载失败", safeNoticeValue(reason, "网络不可用") + " · 稍后自动重试");
     }
 
-    /** 完整字体已热启用：本次会话起生僻字、繁体与韩文即刻可用。 */
+    /** 韩文字体已热启用：本次会话起韩文即刻可显示。 */
     public static void showFontAssetReady() {
         completePersistentNotice(IslandNoticeType.FONT_ASSET, IslandNoticeType.FONT_ASSET_SUCCESS,
-                "字体资源", "完整字体已启用 · 生僻字/韩文可用");
+                "字体资源", "韩文字体已启用 · 韩文可显示");
     }
 
     /**
@@ -4629,9 +4629,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         AUTOMIX_BLENDING,
         PLAY_NEXT,
         PLAYBACK_TOGGLE,
-        /** 完整字体包下载中（持久卡，与 REFRESHING 同形态：转子 + 进度百分比）。 */
+        /** 韩文字体包下载中（持久卡，与 REFRESHING 同形态：转子 + 进度百分比）。 */
         FONT_ASSET,
-        /** 完整字体已热启用。 */
+        /** 韩文字体已热启用。 */
         FONT_ASSET_SUCCESS,
         /** 完整字体下载失败（会自动重试）。 */
         FONT_ASSET_ERROR,
