@@ -156,6 +156,73 @@ public final class LyricSearchService {
         return hits;
     }
 
+    /** Automatic ranking is independent of the manual search UI and never treats its first hit as evidence. */
+    static LyricMatchScore.Result autoEvidence(LyricMatchScore.Target target, LyricSearchHit hit) {
+        List<String> artists;
+        if (hit.source == LyricSearchSource.NETEASE && hit.payload != null) {
+            artists = artistNames(hit.payload);
+        } else if (hit.source == LyricSearchSource.QQ && hit.payload != null) {
+            artists = qqArtistNames(hit.payload);
+        } else {
+            artists = Collections.singletonList(hit.artists);
+        }
+        return evaluate(target, hit.title, artists, hit.album, hit.durationMillis);
+    }
+
+    /** Same-platform ID only; deliberately does not fall through to a metadata search. */
+    static List<LyricLine> exactQqLyrics(Music music) {
+        if (!QQQrcLyricService.isEnabled()) return Collections.emptyList();
+        long id = parseLong(music.getSourceId());
+        if (id <= 0 && music.isQQ()) id = parseLong(music.getSourceMid());
+        if (id <= 0 && music.isGd()) id = parseLong(music.getGdLyricId());
+        if (id <= 0) return Collections.emptyList();
+        JsonObject exact = new JsonObject();
+        exact.addProperty("songid", id);
+        exact.addProperty("songname", safe(music.getName()));
+        exact.addProperty("albumname", albumOf(music));
+        exact.addProperty("interval", music.getDuration() / 1000L);
+        JsonArray singers = new JsonArray();
+        JsonObject singer = new JsonObject();
+        singer.addProperty("name", artistsOf(music));
+        singers.add(singer);
+        exact.add("singer", singers);
+        return QQQrcLyricService.manualResolve(exact);
+    }
+
+    static List<LyricLine> exactKuGouLyrics(Music music) {
+        return fetchKuGouExact(music.getSourceId(), music.getDuration(), true);
+    }
+
+    /** Confidently selecting a recording hash must not turn into another keyword match on an API miss. */
+    static List<LyricLine> fetchAutoLyrics(LyricSearchHit hit) {
+        if (hit.source == LyricSearchSource.KUGOU) {
+            return fetchKuGouExact(hit.trackId, hit.durationMillis, false);
+        }
+        if (hit.source == LyricSearchSource.AMLL && hit.payload != null) {
+            String ttml = text(hit.payload, "autoTtml");
+            if (!ttml.isEmpty()) {
+                List<LyricLine> lines = new ArrayList<LyricLine>();
+                LyricParser.parseTtml(ttml, lines);
+                return lines;
+            }
+        }
+        return fetchLyrics(hit);
+    }
+
+    private static List<LyricLine> fetchKuGouExact(String hash, long duration, boolean lineFallback) {
+        if (safe(hash).trim().isEmpty() || interrupted()) return Collections.emptyList();
+        KrcLyrics.Decoded decoded = KuGouMusicApi.lyric(hash, duration, "");
+        List<LyricLine> lines = new ArrayList<LyricLine>();
+        if (decoded != null && !decoded.yrc.isEmpty()) {
+            LyricParser.parseYrc(decoded.yrc, lines);
+            if (!decoded.translation.isEmpty()) LyricParser.applyQrcSidecar(decoded.translation, lines, true);
+            if (!lines.isEmpty()) return lines;
+        }
+        if (!lineFallback || interrupted()) return Collections.emptyList();
+        String lrc = KuGouMusicApi.lyricLrc(hash, duration, "");
+        return lrc.isEmpty() ? Collections.<LyricLine>emptyList() : LyricParser.parseLyricText(lrc, "", "");
+    }
+
     /** 网易云：云搜索的候选对象里就带着取词要的一切（{@code id} 直接喂 {@code /api/song/lyric/v1}）。 */
     private static List<LyricSearchHit> searchNetease(String keyword, LyricMatchScore.Target target) {
         List<LyricSearchHit> hits = new ArrayList<LyricSearchHit>();
@@ -254,6 +321,14 @@ public final class LyricSearchService {
      * 加上两个上游各 5 条，整档最多 14 次请求，都在词库 25ms 的最小间隔约束下。</p>
      */
     private static List<LyricSearchHit> searchAmll(LyricMatchScore.Target target) {
+        return searchAmll(target, false);
+    }
+
+    static List<LyricSearchHit> searchAmllAuto(LyricMatchScore.Target target) {
+        return searchAmll(target, true);
+    }
+
+    private static List<LyricSearchHit> searchAmll(LyricMatchScore.Target target, boolean auto) {
         List<LyricSearchHit> hits = new ArrayList<LyricSearchHit>();
         if (target == null || LyricMatchText.isBlank(target.title)) return hits;
 
@@ -281,11 +356,13 @@ public final class LyricSearchService {
             if (entry == null) continue;
 
             String entryId = text(entry, "id");
+            JsonObject payload = amllPayload(entry, candidate);
+            if (auto) payload.addProperty("autoTtml", text(entry, "lyrics"));
             hits.add(new LyricSearchHit(LyricSearchSource.AMLL,
                     entryId.isEmpty() ? candidate.trackId : entryId,
                     candidate.platform, candidate.title, candidate.artists, candidate.album,
                     candidate.durationMillis, candidate.coverUrl, candidate.score,
-                    candidate.durationMatched(), amllPayload(entry, candidate)));
+                    candidate.durationMatched(), payload));
         }
         return hits;
     }

@@ -8,16 +8,15 @@ import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.screens.ncm.LyricParser;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 网络、内嵌标签和内置 YRC 的歌词解析。
@@ -25,16 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>结果刻意不在此处发布。CloudMusic 保留会话校验、
  * 跨线程状态发布和主线程时间线应用。</p>
  *
- * <p><b>优先级。</b>网易云官方接口（lyricNew）先取一次——一次请求同时带回 lrc / yrc /
- * 翻译轨三样东西。它自带的 yrc 是 songId 精确取回的逐字时间轴，存在就直接采用，连
- * 第三方源都不必问；只有平台没有逐字时，才按内容质量与匹配可靠性逐个尝试第三方逐字源：
- * QQ 的 QRC 与酷狗的 KRC 覆盖面最大、质量最高，排最前；AMLL 词库是人工投稿（覆盖率有限）
- * 排其后；汽水只对自家曲目有货，放最后。第三方源的匹配结果必须再过一道
- * {@link LyricContentCheck} 内容比对——用平台行级歌词当身份指纹，同名不同曲
- * （现场版、翻唱）在元数据打分擦边通过时在这里被拦下。两个逐字源之下的一切
- * （云盘歌词、内嵌标签、统一提供方
- * 模型、网易云歌词 API、内置 YRC 文件）都是行级兜底，且
- * 当前一步已产出真实逐字时间时，每一步仍会被跳过。</p>
+ * <p>Manual pins and fixed-source choices precede exact native lyrics. A platform's
+ * line track is preserved unless a third-party word track passes recording validation.</p>
  */
 final class LyricLoadService {
 
@@ -71,6 +62,20 @@ final class LyricLoadService {
     /** 上一轮实际服务了这首歌的来源，只用于界面把「当前用的是哪个源」显示出来。 */
     private static final Map<String, Integer> SERVED = new ConcurrentHashMap<String, Integer>();
 
+    private static final String ALGORITHM = "|matcher2";
+    private static final long SEARCH_BUDGET_MS = 2_800L;
+    private static final int FETCH_LIMIT_PER_PROVIDER = 3;
+    private static final AtomicInteger SEARCH_THREAD = new AtomicInteger();
+    // Shared by playback and queue prefetch; neither slow requests nor skips can create unbounded workers.
+    private static final ThreadPoolExecutor AUTO_SEARCH = new ThreadPoolExecutor(4, 4, 20L, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<Runnable>(8), work -> {
+                Thread thread = new Thread(work, "Muonium Lyric Match " + SEARCH_THREAD.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
+
+    enum Confidence { PINNED, EXACT, VERIFIED, STRONG_METADATA, FALLBACK }
+
     private LyricLoadService() {
     }
 
@@ -82,18 +87,33 @@ final class LyricLoadService {
      */
     static LyricLoadResult load(Music music, long songId, long profileId, File embeddedLyricFile) {
         final String trackKey = music.getStableKey();
-        final String cacheKey = cacheKey(trackKey);
+        final String cacheKey = cacheKeyFor(trackKey, LyricSourceMemory.read(trackKey),
+                manualSuffix(firstReadablePin(music, trackKey)));
 
-        List<LyricLine> cached = LyricCacheStore.load(cacheKey);
-        if (!cached.isEmpty()) {
+        LyricCacheStore.CachedLyrics cached = LyricCacheStore.loadEntry(cacheKey);
+        if (cached != null && !cached.lines.isEmpty()) {
             System.out.println("[Music/Cache] Loaded lyrics from disk cache for " + trackKey);
-            return new LyricLoadResult(new JsonObject(), cached);
+            if (cached.source >= 0) SERVED.put(trackKey, cached.source);
+            return new LyricLoadResult(cached.rawJson, cached.lines, cached.source, cached.confidence);
         }
 
         LyricLoadResult result = resolve(music, songId, profileId, embeddedLyricFile);
         if (result.lines != null && !result.lines.isEmpty()) {
             markChorus(music, songId, result.lines);
-            LyricCacheStore.store(cacheKey, result.lines);
+            int preference = LyricSourceMemory.read(trackKey);
+            boolean missingPin = firstReadablePin(music, trackKey) != null && result.confidence != Confidence.PINNED;
+            boolean missingFixedSource = preference != LyricSourceMemory.AUTO && preference != result.source
+                    && result.confidence != Confidence.PINNED;
+            if (!missingPin && !missingFixedSource && !Thread.currentThread().isInterrupted()
+                    && (!music.isCloudSong() || profileId > 0L)) {
+                // An exact line or metadata-only selection may be upgraded after a transient outage.
+                long ttl = result.confidence == Confidence.FALLBACK ? 0L
+                        : result.confidence == Confidence.STRONG_METADATA ? 15 * 60_000L
+                        : result.confidence == Confidence.EXACT && !LyricParser.hasWordByWordTiming(result.lines)
+                        ? 15 * 60_000L : Long.MAX_VALUE;
+                if (ttl > 0) LyricCacheStore.store(cacheKey, result.lines, result.source, ttl,
+                        result.rawJson, result.confidence);
+            }
         }
         return result;
     }
@@ -108,7 +128,7 @@ final class LyricLoadService {
     }
 
     private static String cacheKeyFor(String trackKey, int source, String manualSuffix) {
-        return trackKey + "|a" + (AmllTtmlLyricService.isEnabled() ? 1 : 0)
+        return trackKey + ALGORITHM + "|a" + (AmllTtmlLyricService.isEnabled() ? 1 : 0)
                 + "q" + (QQQrcLyricService.isEnabled() ? 1 : 0)
                 + "s" + source + manualSuffix;
     }
@@ -121,8 +141,11 @@ final class LyricLoadService {
      * 换一条候选就是一个新键，自动那份原样留在原地，取消钉住时不必重新联网。</p>
      */
     private static String manualSuffix(String trackKey) {
-        LyricManualMemory.Pin pin = LyricManualMemory.read(trackKey);
-        return pin == null ? "" : "|m" + pin.source.id + ':' + pin.trackId;
+        return manualSuffix(LyricManualMemory.read(trackKey));
+    }
+
+    private static String manualSuffix(LyricManualMemory.Pin pin) {
+        return pin == null ? "" : "|m" + pin.source.id + ':' + pin.platform + ':' + pin.trackId;
     }
 
     /**
@@ -143,7 +166,7 @@ final class LyricLoadService {
     static void invalidateAll(Music music) {
         if (music == null) return;
         final String trackKey = music.getStableKey();
-        final String manual = manualSuffix(trackKey);
+        final String manual = manualSuffix(firstReadablePin(music, trackKey));
         for (int source : ALL_SOURCES) {
             // 钉住与未钉住两种键各清一遍:只清当前的那一种,取消钉住后就会命中另一份留在盘上的旧结果。
             LyricCacheStore.invalidate(cacheKeyFor(trackKey, source, ""));
@@ -251,304 +274,188 @@ final class LyricLoadService {
     }
 
     private static LyricLoadResult resolve(Music music, long songId, long profileId, File embeddedLyricFile) {
-        final String trackKey = music.getStableKey();
-        JsonObject rawJson = new JsonObject();
-        List<LyricLine> parsed = Collections.emptyList();
-        boolean cloudLyricsLoaded = false;
-
-        // ── 0) 用户手动选定的那一条 ────────────────────────────────────────────
-        // 人工确认过的结果压过一切自动判断:按钉住的源与候选 id 精确重取,不再走匹配、不再看别的源。
-        // 取不回来(候选下架、凭据过期)时才落回下面的正常链路,并留一行日志说明发生了什么。
-        // 换源兜底：正在播替身而用户当初从原曲行钉的词（本会话内 key 对不上）时，
-        // 沿配对键找到原曲那份钉词 —— 用户视角「我钉过的词」不该因自动换源失灵。
-        final LyricManualMemory.Pin manualPin = firstReadablePin(music, trackKey);
-        if (manualPin != null) {
-            List<LyricLine> pinnedLyrics = LyricSearchService.fetchLyrics(manualPin);
-            if (pinnedLyrics != null && !pinnedLyrics.isEmpty()) {
-                System.out.println("[Music/Manual] 使用手动钉住的歌词 " + manualPin.describe()
-                        + " for " + trackKey);
-                SERVED.put(trackKey, servedSourceOf(manualPin.source));
-                return new LyricLoadResult(rawJson, pinnedLyrics);
+        String key = music.getStableKey();
+        LyricManualMemory.Pin manual = firstReadablePin(music, key);
+        if (manual != null) {
+            List<LyricLine> lines = LyricSearchService.fetchLyrics(manual);
+            if (hasLyrics(lines)) {
+                return served(key, new JsonObject(), lines, servedSourceOf(manual.source), Confidence.PINNED,
+                        "manual ID " + manual.describe());
             }
-            System.out.println("[Music/Manual] 钉住的那一条这次取不回来,回落正常链路: "
-                    + manualPin.describe() + " / " + trackKey);
         }
-
-        // ── 1) 用户给这首歌指定的来源 ──────────────────────────────────────────
-        // 「指定」是偏好而非硬绑定：那一个源这次没有逐字结果时，记一行日志然后照常走自动链路。
-        // 宁可给一份别的源的歌词，也不要因为用户挑的那个源恰好缺条目而留一片空白。
-        final int pinned = LyricSourceMemory.read(trackKey);
-        if (pinned != LyricSourceMemory.AUTO && pinned != LyricSourceMemory.PLATFORM) {
-            List<LyricLine> pinnedLyrics = wordSource(pinned, music);
-            if (LyricParser.hasWordByWordTiming(pinnedLyrics)) {
-                System.out.println("[Music/Source] " + LyricSourceMemory.displayName(pinned)
-                        + " served word-by-word lyrics for " + trackKey + " (用户指定)");
-                SERVED.put(trackKey, pinned);
-                return new LyricLoadResult(rawJson, pinnedLyrics);
-            }
-            System.out.println("[Music/Source] 指定的 " + LyricSourceMemory.displayName(pinned)
-                    + " 这次没有逐字结果,回落自动链路: " + trackKey);
-        }
-
-        // ── 1.6) YouTube 自己的歌词 ────────────────────────────────────────────
-        // 排在自动逐字匹配<b>之前</b>：这是「正在放的这条视频」的官方歌词，而 AMLL / QQ QRC /
-        // 酷狗 KRC 都是拿歌名加歌手去别的库里猜。内容对不对得上，比有没有逐字更要紧——
-        // 现场版、翻唱与录音室版同名不同曲时，逐字匹配给出的是另一版的词。
-        if (music.isYouTube()) {
-            LyricLoadResult youtube = youTubeLyrics(music);
-            if (youtube != null) {
-                return youtube;
+        int fixed = LyricSourceMemory.read(key);
+        if (fixed != LyricSourceMemory.AUTO && fixed != LyricSourceMemory.PLATFORM) {
+            List<LyricLine> lines = wordSource(fixed, music);
+            if (LyricParser.hasWordByWordTiming(lines)) {
+                return served(key, new JsonObject(), lines, fixed, Confidence.PINNED, "fixed source");
             }
         }
 
-        // ── 1.7) Apple 自己的 TTML 歌词 ────────────────────────────────────────
-        // 与 YouTube 早段同一哲学：Apple 行的 catalog id 精确对应一条官方逐词时间轴，
-        // 拿 id 取词不存在「匹配错版本」的问题；AMLL 的按标题匹配只该给它兜空。
-        // 账号态（media-user-token）在时拿到的是逐词/逐音节版，游客态经常为空 ——
-        // 空串按「这一源没有结果」处理，照常落到 AMLL 兜底，不挡链路。
-        if (music.isApple()) {
-            LyricLoadResult apple = appleTtmlLyrics(music);
-            if (apple != null) {
-                return apple;
-            }
+        PlatformLyrics platform = nativeLyrics(music, songId, profileId, embeddedLyricFile);
+        if (platform != null && (fixed == LyricSourceMemory.PLATFORM ||
+                LyricParser.hasWordByWordTiming(platform.lines))) {
+            return served(key, platform.rawJson, platform.lines, LyricSourceMemory.PLATFORM,
+                    Confidence.EXACT, "native identifier");
         }
 
-        // ── 1.8) 平台自己的歌词（网易云 lyricNew），一次请求三用 ─────────────────
-        // 这一个请求同时带回 yrc（平台逐字）、lrc（行级正文）与翻译轨：
-        //   · yrc 是 songId 精确取回的逐字时间轴——绝不匹配错，存在就直接采用，
-        //     连第三方逐字源都不必问；
-        //   · lrc 在平台没有逐字时当 LyricContentCheck 的身份指纹，去把关第三方源的匹配；
-        //   · 都用不上时留到下面的行级兜底，原来的 lyricNew 请求就不必再发。
-        // 钉在「平台官方」时整段跳过——那正是用户点这一档想要的效果（第三方逐字源匹配错了，
-        // 就要一份平台自己的行级歌词，逐字再漂亮也是错的）。
-        PlatformLyrics platform = null;
-        boolean platformFetchFailed = false;
-        if (music.isNetease() && songId > 0L && pinned != LyricSourceMemory.PLATFORM) {
-            try {
-                String lyricResponse = CloudMusicApi.lyricNew(songId).toString();
-                // 上游偶尔夹 U+2000..U+200A 这类宽空格，解析器会把它当成正文的一部分。
-                lyricResponse = lyricResponse.replaceAll("[\\u2000-\\u200a]", " ");
-                JsonObject lyricJson = JsonUtils.toJsonObject(lyricResponse);
-                if (lyricJson != null && hasLyricPayload(lyricJson)) {
-                    List<LyricLine> platformLines = LyricParser.parse(lyricJson);
-                    platform = new PlatformLyrics(lyricJson, platformLines);
-                    if (LyricParser.hasRealWordTiming(platformLines)) {
-                        System.out.println("[Music/Platform] Platform carries word-by-word (yrc), "
-                                + "serving it before any third-party source for " + trackKey);
-                        SERVED.put(trackKey, LyricSourceMemory.PLATFORM);
-                        return new LyricLoadResult(lyricJson, platformLines);
-                    }
-                }
-            } catch (Throwable throwable) {
-                // 早取失败只影响这一首的指纹与短路，链路照常往下走；别在行级兜底再补一次请求——
-                // 刚失败过一次的接口马上重试只会多等一个超时。
-                platformFetchFailed = true;
-                System.err.println("[Music/Platform] lyricNew fetch failed for " + trackKey + ": "
-                        + throwable.getMessage());
-            }
-        }
-
-        // ── 1.9) 本地文件的嵌入歌词 ────────────────────────────────────────────
-        // 排在自动逐字匹配<b>之前</b>，理由与 YouTube/Apple 早段同一哲学：文件标签里那份
-        // （USLT / Vorbis LYRICS / ©lyr，可能是逐字 awlrc）就是这首歌的第一手歌词，不存在
-        // 「匹配错版本」的问题；拿歌名去在线词库匹配只该给它兜空。逐字轨照常交给
-        // {@code LyricParser.parseLyricText} 的格式嗅探（LRC / awlrc / WEBVTT 都认）。
-        if (music.isLocal() && embeddedLyricFile != null) {
-            try {
-                String embeddedText = EmbeddedLyricsReader.read(embeddedLyricFile);
-                if (!embeddedText.isEmpty()) {
-                    List<LyricLine> embedded = LyricParser.parseLyricText(embeddedText, "", "");
-                    if (!embedded.isEmpty()) {
-                        System.out.println("[Music/Local] Loaded embedded lyrics ("
-                                + embedded.size() + " 行) for " + trackKey);
-                        SERVED.put(trackKey, LyricSourceMemory.PLATFORM);
-                        return new LyricLoadResult(createEmbeddedLyricJson(embeddedText), embedded);
-                    }
-                }
-            } catch (Throwable throwable) {
-                System.err.println("[Music/Local] Embedded lyric read failed for " + trackKey + ": "
-                        + throwable.getMessage());
-            }
-        }
-
-        // ── 2) 自动：逐字歌词永远优先于普通歌词 ────────────────────────────────
-        // 每个第三方源的结果都要过 LyricContentCheck：平台行级歌词（songId 精确取回，
-        // 绝无匹配错）当身份指纹，拦下同名不同曲的擦边匹配。
-        if (pinned != LyricSourceMemory.PLATFORM) {
-            WordSource wordByWord = autoWordSource(music, platform);
-            if (LyricParser.hasWordByWordTiming(wordByWord.lines)) {
-                SERVED.put(trackKey, wordByWord.source);
-                return new LyricLoadResult(rawJson, wordByWord.lines);
-            }
-        }
-
-        if (music.isCloudSong() && profileId > 0L) {
-            try {
-                JsonObject cloudJson = normalizeCloudLyricResponse(
-                        CloudMusicApi.cloudLyricGet(profileId, songId).toJsonObject());
-                List<LyricLine> cloudLyrics = LyricParser.parse(cloudJson);
-                if (!cloudLyrics.isEmpty()) {
-                    rawJson = cloudJson;
-                    parsed = cloudLyrics;
-                    cloudLyricsLoaded = true;
-                    System.out.println("[Music] Loaded cloud-drive lyrics for " + trackKey);
-                }
-            } catch (Throwable throwable) {
-                System.err.println("[Music] Cloud-drive lyric API failed for " + trackKey + ": "
-                        + throwable.getMessage());
-            }
-        }
-
-        // 本地文件的嵌入歌词已在 1.9 早段取过（当时有逐字轨就直接短路了），不重复读一遍文件。
-        if (!cloudLyricsLoaded && !music.isLocal() && embeddedLyricFile != null) {
-            try {
-                String embeddedText = EmbeddedLyricsReader.read(embeddedLyricFile);
-                if (!embeddedText.isEmpty()) {
-                    JsonObject embeddedJson = createEmbeddedLyricJson(embeddedText);
-                    // 走格式嗅探而不是只认 LRC:本地文件里除了普通 LRC，还可能是洛雪导出的
-                    // `[awlrc:...]` 容器（带逐字轨）、卡拉OK 的 WEBVTT 字幕、或 awlrc 逐字轨。
-                    List<LyricLine> embedded = LyricParser.parseLyricText(embeddedText, "", "");
-                    if (!embedded.isEmpty()) {
-                        rawJson = embeddedJson;
-                        parsed = embedded;
-                        cloudLyricsLoaded = true;
-                        System.out.println("[Music] Loaded embedded lyrics for cloud song " + trackKey
-                                + " from " + embeddedLyricFile.getName());
-                    }
-                }
-            } catch (Throwable throwable) {
-                System.err.println("[Music] Embedded lyric read failed for " + trackKey + ": "
-                        + throwable.getMessage());
-            }
-        }
-
-        if (parsed.isEmpty()) {
-            try {
-                com.muoniumplayer.core.music.source.Lyric muLyric = NeteaseMusicService.getLyric(music);
-                if (muLyric != null) {
-                    parsed = LyricParser.fromMuSource(muLyric, music.getDuration(), false);
-                }
-            } catch (Throwable throwable) {
-                System.err.println("[Music/Netease] Unified lyric conversion failed for " + trackKey + ": "
-                        + throwable.getMessage());
-            }
-        }
-
-        // 酷狗的普通歌词兜底:上面那条统一 provider 链路对酷狗返回 null,行级 LRC 只能从这里补。
-        if (parsed.isEmpty() && music.isKuGou()) {
-            try {
-                String lrc = KuGouMusicService.getFallbackLrc(music);
-                if (!lrc.isEmpty()) {
-                    JsonObject lrcJson = createEmbeddedLyricJson(lrc);
-                    // 同样走嗅探:酷狗偶尔返回的其实是一份带 <偏移,时长> 音节的逐字文本,
-                    // 只按普通 LRC 解会把这些音节整段当正文丢掉。
-                    List<LyricLine> lines = LyricParser.parseLyricText(lrc, "", "");
-                    if (!lines.isEmpty()) {
-                        rawJson = lrcJson;
-                        parsed = lines;
-                        System.out.println("[Music/KuGou] Loaded line-level LRC lyrics for " + trackKey);
-                    }
-                }
-            } catch (Throwable throwable) {
-                System.err.println("[Music/KuGou] LRC fallback failed for " + trackKey + ": "
-                        + throwable.getMessage());
-            }
-        }
-
-        // ── 行级兜底：平台行级歌词 ─────────────────────────────────────────────
-        // lyricNew 已经在 1.8 步提前取过（响应里 lrc/yrc/翻译同包），这里直接复用那份
-        // 解析结果，不再发第二个请求——早取失败过一次的接口马上重试只会多等一个超时。
-        if (music.isNetease() && !cloudLyricsLoaded && !LyricParser.hasRealWordTiming(parsed)) {
-            if (platform != null && !platform.parsed.isEmpty()) {
-                // 早取已解析过：真逐字已经短路过，走到这里的只有行级结果（或为空）。
-                if (LyricParser.hasRealWordTiming(platform.parsed) || parsed.isEmpty()) {
-                    rawJson = platform.rawJson;
-                    parsed = platform.parsed;
-                }
-            } else if (platform == null && !platformFetchFailed) {
-                // 没走到早取（理论上只剩 pinned==PLATFORM 或非网易云，前者已被门控挡住），
-                // 保守补一次请求，行为与旧链路一致。
-                try {
-                    String lyricResponse = CloudMusicApi.lyricNew(songId).toString();
-                    lyricResponse = lyricResponse.replaceAll("[\\u2000-\\u200a]", " ");
-                    rawJson = JsonUtils.toJsonObject(lyricResponse);
-                    List<LyricLine> fallback = LyricParser.parse(rawJson);
-                    if (LyricParser.hasRealWordTiming(fallback) || parsed.isEmpty()) {
-                        parsed = fallback;
-                    }
-                } catch (Throwable throwable) {
-                    System.err.println("[NCM] Legacy lyric fallback failed for " + trackKey + ": "
-                            + throwable.getMessage());
+        if (fixed != LyricSourceMemory.PLATFORM) {
+            List<LyricLine> reference = platform == null ? null : platform.lines;
+            // An explicit instrumental placeholder is an official verdict, not a missing fingerprint.
+            if (reference == null || !reference.stream().anyMatch(line -> line != null
+                    && LyricContentCheck.isPlaceholderLine(line.lyric))) {
+                WordSource best = autoWordSource(music, reference);
+                if (best != null) {
+                    if (reference != null) preserveSidecars(reference, best.lines);
+                    return served(key, platform == null ? new JsonObject() : platform.rawJson, best.lines,
+                            best.source, best.confidence, best.reason);
                 }
             }
         }
 
-        if (music.isNetease() && !cloudLyricsLoaded && !LyricParser.hasRealWordTiming(parsed)) {
-            InputStream stream = LyricLoadService.class.getResourceAsStream("/muonium/yrc/" + songId + ".yrc");
-            if (stream != null) {
-                try {
-                    ByteArrayOutputStream output = new ByteArrayOutputStream();
-                    MusicDownloadService.writeTo(stream, output);
-                    String yrc = new String(output.toByteArray(), StandardCharsets.UTF_8);
-                    List<LyricLine> embedded = new ArrayList<>();
-                    LyricParser.parseYrc(yrc, embedded);
-                    if (LyricParser.hasRealWordTiming(embedded)) {
-                        parsed = embedded;
-                    }
-                } catch (Throwable throwable) {
-                    System.err.println("[NCM] Embedded YRC fallback failed for " + trackKey + ": "
-                            + throwable.getMessage());
-                } finally {
-                    try {
-                        stream.close();
-                    } catch (IOException ignored) {
-                    }
-                }
-            }
+        if (platform != null) {
+            return served(key, platform.rawJson, platform.lines, LyricSourceMemory.PLATFORM,
+                    Confidence.EXACT, "native reference retained");
         }
 
-        // ── 最后一级：自定义源（LX 脚本）给的歌词 ──────────────────────────────
-        // 内置链路一条都没给出歌词时才问它，而且默认根本不问（宿主扩展开关，见
-        // LxSourceService#isExtraActionsEnabled）。与取流相反 —— 取流那边自定义源排在
-        // 最前面，因为用户导入它就是为了取流；歌词这边平台自己那份（带翻译）几乎总是更准。
-        // rlyric 是罗马音，正好对上 parseLyricText 的第三个参数；lxlyric 是洛雪自家的
-        // 逐字格式，本播放器没有解析器，交给 parseLyricText 的格式嗅探去认（认不出就按行级用）。
-        if (parsed.isEmpty()) {
-            try {
-                com.muoniumplayer.core.ncm.lxsource.LxSourceService.Lyrics scriptLyrics = music.resolveLxLyrics();
-                if (scriptLyrics != null && scriptLyrics.lyric != null && !scriptLyrics.lyric.trim().isEmpty()) {
-                    List<LyricLine> fromScript = LyricParser.parseLyricText(scriptLyrics.lyric,
-                            scriptLyrics.tlyric == null ? "" : scriptLyrics.tlyric,
-                            scriptLyrics.rlyric == null ? "" : scriptLyrics.rlyric);
-                    if (!fromScript.isEmpty()) {
-                        rawJson = createEmbeddedLyricJson(scriptLyrics.lyric);
-                        parsed = fromScript;
-                        System.out.println("[Music/LX] 自定义源给出了歌词 for " + trackKey);
-                    }
-                }
-            } catch (Throwable throwable) {
-                System.err.println("[Music/LX] 自定义源歌词失败 for " + trackKey + ": "
-                        + throwable.getMessage());
+        try {
+            com.muoniumplayer.core.ncm.lxsource.LxSourceService.Lyrics script = music.resolveLxLyrics();
+            if (script != null && script.lyric != null && !script.lyric.trim().isEmpty()) {
+                List<LyricLine> lines = LyricParser.parseLyricText(script.lyric,
+                        script.tlyric == null ? "" : script.tlyric, script.rlyric == null ? "" : script.rlyric);
+                if (hasLyrics(lines)) return served(key, createEmbeddedLyricJson(script.lyric), lines,
+                        LyricSourceMemory.PLATFORM, Confidence.FALLBACK, "user-supplied script");
             }
+        } catch (Exception failure) {
+            System.err.println("[Music/LX] " + key + " " + failure.getMessage());
         }
-
-        // 走到这里的都是「不是逐字」的兜底结果（云盘 / 内嵌 / 统一提供方 / 官方 / 内置 YRC）。
-        // 界面上统一报成「平台官方」：用户需要区分的是「逐字源」与「平台自己那份」，
-        // 再往下细分到具体哪个兜底分支，对选源没有指导意义。
-        SERVED.put(trackKey, LyricSourceMemory.PLATFORM);
-        return new LyricLoadResult(rawJson, parsed);
+        SERVED.remove(key);
+        return LyricLoadResult.empty();
     }
 
-    /** 只问用户指定的那一个逐字源，别的源一个都不碰。 */
-    /**
-     * YouTube 官方歌词。
-     *
-     * <p>实测留了个前提：匿名态下那一跳拿到的全是「没有歌词」的占位面板（连参考实现自己
-     * 测试用的 videoId 也一样），所以这里<b>未登录就直接跳过</b>，不去白打两个请求。
-     * 用户粘好 Cookie 之后这条才真正亮起来。</p>
-     *
-     * @return 拿不到歌词时返回 null，调用方继续走正常链路
-     */
+    private static PlatformLyrics nativeLyrics(Music music, long songId, long profileId, File embedded) {
+        final String key = music.getStableKey();
+        // A cloud-drive recording or an embedded lyric is tied to the actual playing file, not its title.
+        if (music.isCloudSong() && profileId > 0L) {
+            PlatformLyrics found = tryNative(key, "cloud track ID", () -> {
+                JsonObject json = normalizeCloudLyricResponse(
+                        CloudMusicApi.cloudLyricGet(profileId, songId).toJsonObject());
+                return platform(json, LyricParser.parse(json));
+            });
+            if (found != null) return found;
+        }
+        if (embedded != null) {
+            PlatformLyrics found = tryNative(key, "embedded", () -> {
+                String content = EmbeddedLyricsReader.read(embedded);
+                return content.isEmpty() ? null : platform(createEmbeddedLyricJson(content),
+                        LyricParser.parseLyricText(content, "", ""));
+            });
+            if (found != null) return found;
+        }
+
+        String id = music.getSourceId();
+        if (music.isNetease() && songId > 0L) {
+            PlatformLyrics found = tryNative(key, "Netease song ID", () -> {
+                String response = CloudMusicApi.lyricNew(songId).toString().replaceAll("[\u2000-\u200a]", " ");
+                JsonObject json = JsonUtils.toJsonObject(response);
+                return json == null || !hasLyricPayload(json) ? null : platform(json, LyricParser.parse(json));
+            });
+            if (found != null && LyricParser.hasWordByWordTiming(found.lines)) return found;
+            PlatformLyrics bundled = tryNative(key, "bundled YRC by Netease song ID", () -> {
+                try (InputStream stream = LyricLoadService.class.getResourceAsStream("/muonium/yrc/" + songId + ".yrc")) {
+                    if (stream == null) return null;
+                    String yrc = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                    List<LyricLine> lyrics = new ArrayList<>();
+                    LyricParser.parseYrc(yrc, lyrics);
+                    if (!LyricParser.hasWordByWordTiming(lyrics)) return null;
+                    if (found != null) {
+                        LyricContentCheck.Result check = LyricContentCheck.check(found.lines, lyrics);
+                        if (!check.accepted) return null;
+                        preserveSidecars(found.lines, lyrics);
+                    }
+                    return platform(createEmbeddedLyricJson(yrc), lyrics);
+                }
+            });
+            return bundled != null ? bundled : found;
+        }
+        if (music.isYouTube()) {
+            LyricLoadResult own = youTubeLyrics(music);
+            return own == null ? null : platform(own.rawJson, own.lines);
+        }
+        if (music.isApple()) {
+            LyricLoadResult own = appleTtmlLyrics(music);
+            return own == null ? null : platform(own.rawJson, own.lines);
+        }
+        final String gd = music.isGd() && music.getGdPlatform() != null
+                ? music.getGdPlatform().toLowerCase(java.util.Locale.ROOT) : "";
+        if (music.isQQ() || gd.equals("tencent")) {
+            PlatformLyrics found = tryNative(key, "QQ song ID", () ->
+                    platform(new JsonObject(), LyricSearchService.exactQqLyrics(music)));
+            if (found != null && LyricParser.hasWordByWordTiming(found.lines)) return found;
+            if (music.isQQ()) {
+                if (found != null) return found;
+                return unifiedNative(music);
+            }
+            if (found != null) return found;
+        }
+        if (music.isKuGou() || gd.equals("kugou")) {
+            PlatformLyrics found = tryNative(key, "KuGou recording hash", () ->
+                    platform(new JsonObject(), LyricSearchService.exactKuGouLyrics(music)));
+            if (found != null || music.isKuGou()) return found;
+        }
+        if (music.isQishui() && id != null && !id.trim().isEmpty()) {
+            return tryNative(key, "Qishui track ID", () ->
+                    platform(new JsonObject(), QishuiMusicService.getWordByWordLyrics(music)));
+        }
+        if (music.isBilibili() || music.isBodian()) return unifiedNative(music);
+        if (music.isGd()) {
+            return tryNative(key, "same-provider lyric ID", () -> {
+                com.muoniumplayer.core.utils.Tuple<String, String> response =
+                        GdStudioMusicService.getLyric(gd, music.getGdLyricId());
+                if (response == null || response.getA() == null || response.getA().trim().isEmpty()) return null;
+                return platform(createEmbeddedLyricJson(response.getA()),
+                        LyricParser.parseLyricText(response.getA(), response.getB(), ""));
+            });
+        }
+        return null;
+    }
+
+    private static PlatformLyrics unifiedNative(Music music) {
+        return tryNative(music.getStableKey(), "same-platform track ID", () -> {
+            com.muoniumplayer.core.music.source.Lyric source = NeteaseMusicService.getLyric(music);
+            return source == null ? null : platform(new JsonObject(),
+                    LyricParser.fromMuSource(source, music.getDuration(), false));
+        });
+    }
+
+    private static PlatformLyrics tryNative(String key, String source, Callable<PlatformLyrics> action) {
+        try {
+            return action.call();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception failure) {
+            System.err.println("[Music/Platform] " + key + " " + source + ": " + failure.getMessage());
+        }
+        return null;
+    }
+
+    private static boolean hasLyrics(List<LyricLine> lines) {
+        return lines != null && lines.stream().anyMatch(line -> line != null && line.lyric != null
+                && !line.lyric.trim().isEmpty()
+                && !LyricContentCheck.isMetaLine(line.lyric) && !LyricContentCheck.isCreditLine(line.lyric));
+    }
+
+    private static PlatformLyrics platform(JsonObject raw, List<LyricLine> lines) {
+        return hasLyrics(lines) ? new PlatformLyrics(raw, lines) : null;
+    }
+
+    private static LyricLoadResult served(String key, JsonObject raw, List<LyricLine> lines,
+                                        int source, Confidence confidence, String reason) {
+        SERVED.put(key, source);
+        System.out.println("[Music/LyricMatch] " + key + " " + LyricSourceMemory.displayName(source)
+                + " confidence=" + confidence + " " + reason);
+        return new LyricLoadResult(raw, lines, source, confidence);
+    }
+
     private static LyricLoadResult youTubeLyrics(Music music) {
         if (!YouTubeSessionStore.isLoggedIn()) return null;
         String videoId = music.getSourceId();
@@ -573,10 +480,7 @@ final class LyricLoadService {
     /**
      * Apple 官方 TTML → 共享时间轴。
      *
-     * <p>解析走 {@code LyricParser.parseTtml}（AMLL 同一条路），返回前用
-     * {@code hasWordByWordTiming} 自检：Apple 游客态经常只给行级甚至空串，行级 TTML
-     * 不算数 —— 按 null 处理，照常落到 AMLL 兜底，绝不拿一份没有逐字的时间轴去喂
-     * 逐词渲染器。缓存 JSON 直接包 TTML 原文，与内嵌歌词同一形态。</p>
+     * <p>保留通过 catalog ID 取到的行级 TTML 作为比对依据；空响应才视为未命中。</p>
      */
     private static LyricLoadResult appleTtmlLyrics(Music music) {
         String songId = music.getSourceId();
@@ -586,7 +490,7 @@ final class LyricLoadService {
             if (ttml == null || ttml.trim().isEmpty()) return null;
             List<LyricLine> parsed = new ArrayList<>();
             LyricParser.parseTtml(ttml, parsed);
-            if (!LyricParser.hasWordByWordTiming(parsed)) return null;
+            if (!hasLyrics(parsed)) return null;
             System.out.println("[Music/Apple] 官方 TTML 歌词 " + parsed.size() + " 行 for "
                     + music.getStableKey());
             return new LyricLoadResult(createEmbeddedLyricJson(ttml), parsed);
@@ -623,84 +527,232 @@ final class LyricLoadService {
         }
     }
 
-    /**
-     * 自动链路的四个逐字源，按「覆盖面 → 人工词库 → 平台专有」取第一个真的是逐字的。
-     *
-     * <p>QQ 的 QRC 与酷狗的 KRC 覆盖面最大、质量最高，排最前；AMLL 词库是人工投稿
-     * （覆盖率有限，但条目质量极高）排其后，前两个源都空手时仍有机会；汽水只对自家曲目
-     * 有货，放最后。每个源的结果除了「真的是逐字」之外，还要过
-     * {@link LyricContentCheck}——拿平台行级歌词当身份指纹，把元数据打分擦边放行的
-     * 同名不同曲（现场版、翻唱）拦下来；判否按「这个源这次没有逐字」处理，链路继续。</p>
-     *
-     * <p>{@code platform} 为 {@code null}（非网易云曲目、早取失败、钉了平台官方）时
-     * 没有指纹可比，跳过内容比对——与旧行为一致，不能因为没有参考就把逐字全毙了。</p>
-     */
-    private static WordSource autoWordSource(Music music, PlatformLyrics platform) {
-        final String trackKey = music.getStableKey();
-        final List<LyricLine> reference = platform == null ? null : platform.parsed;
+    private static WordSource autoWordSource(Music music, List<LyricLine> reference) {
+        if (Thread.currentThread().isInterrupted()) return null;
+        final LyricMatchScore.Target target = LyricSearchService.targetOf(music);
+        final String query = LyricSearchService.defaultQuery(music);
+        final String key = music.getStableKey();
+        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SEARCH_BUDGET_MS);
+        final BlockingQueue<WordSource> events = new LinkedBlockingQueue<>();
+        final List<Future<?>> jobs = new ArrayList<>();
+        final List<WordSource> found = new ArrayList<>();
+        for (LyricSearchSource source : LyricSearchSource.values()) {
+            if (source == LyricSearchSource.QQ && !QQQrcLyricService.isEnabled()) continue;
+            if (source == LyricSearchSource.AMLL && !AmllTtmlLyricService.isEnabled()) continue;
+            if (source == LyricSearchSource.NETEASE && music.isNetease()) continue;
+            try {
+                jobs.add(AUTO_SEARCH.submit(() -> {
+                    try {
+                        if (expired(deadline)) return;
+                        if (source == LyricSearchSource.AMLL) {
+                            WordSource exact = directAmll(music, reference);
+                            if (exact != null && !expired(deadline)) {
+                                events.offer(exact);
+                                return;
+                            }
+                        }
+                        if (expired(deadline) || query.trim().isEmpty()) return;
+                        List<LyricSearchHit> hits = source == LyricSearchSource.AMLL
+                                ? LyricSearchService.searchAmllAuto(target)
+                                : LyricSearchService.search(source, query, target);
+                        int fetched = 0;
+                        java.util.Set<String> seen = new java.util.HashSet<>();
+                        for (LyricSearchHit hit : hits) {
+                            if (expired(deadline) || fetched >= FETCH_LIMIT_PER_PROVIDER) break;
+                            if (!seen.add(hit.platform + ":" + hit.trackId)) continue;
+                            LyricMatchScore.Result evidence = LyricSearchService.autoEvidence(target, hit);
+                            if (evidence.versionConflict || (!evidence.accepted()
+                                    && (reference == null || !evidence.titleMatched ||
+                                    !(evidence.artistMatched || Boolean.TRUE.equals(evidence.albumMatched))))) continue;
+                            ++fetched;
+                            if (expired(deadline)) break;
+                            try {
+                                List<LyricLine> lines = LyricSearchService.fetchAutoLyrics(hit);
+                                WordSource candidate = acceptWordSource(servedSourceOf(source), lines, reference,
+                                        evidence, hit.durationMatched, key, source.id + ":" + hit.trackId);
+                                if (candidate != null && !expired(deadline)) events.offer(candidate);
+                            } catch (RuntimeException failure) {
+                                System.err.println("[Music/LyricMatch] " + source.id + " candidate "
+                                        + hit.trackId + ": " + failure.getMessage());
+                            }
+                        }
+                    } catch (RuntimeException failure) {
+                        System.err.println("[Music/LyricMatch] " + source.id + ": " + failure.getMessage());
+                    } finally {
+                        events.offer(WordSource.DONE);
+                    }
+                }));
+            } catch (RejectedExecutionException full) {
+                // Queue is shared with prefetch. Preserve the native reference rather than growing it.
+            }
+        }
+        int pending = jobs.size();
+        try {
+            while (pending > 0) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) break;
+                WordSource event = events.poll(remaining, TimeUnit.NANOSECONDS);
+                if (event == null) break;
+                if (event == WordSource.DONE) --pending;
+                else {
+                    found.add(event);
+                    // A vetted exact ID outranks every text-search candidate when no native track exists.
+                    if (reference == null && event.confidence == Confidence.EXACT) break;
+                }
+            }
+            for (WordSource ready; (ready = events.poll()) != null;) {
+                if (ready != WordSource.DONE) found.add(ready);
+            }
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            for (Future<?> job : jobs) if (!job.isDone()) job.cancel(true);
+            AUTO_SEARCH.purge();
+        }
 
-        WordSource accepted = acceptWordSource(LyricSourceMemory.QQ, QQQrcLyricService.resolve(music),
-                reference, trackKey);
-        if (accepted != null) return accepted;
-
-        accepted = acceptWordSource(LyricSourceMemory.KUGOU, KuGouMusicService.getWordByWordLyrics(music),
-                reference, trackKey);
-        if (accepted != null) return accepted;
-
-        accepted = acceptWordSource(LyricSourceMemory.AMLL, AmllTtmlLyricService.resolve(music),
-                reference, trackKey);
-        if (accepted != null) return accepted;
-
-        accepted = acceptWordSource(LyricSourceMemory.QISHUI, QishuiMusicService.getWordByWordLyrics(music),
-                reference, trackKey);
-        if (accepted != null) return accepted;
-
-        return new WordSource(LyricSourceMemory.AUTO, Collections.<LyricLine>emptyList());
+        found.sort(java.util.Comparator.comparingDouble((WordSource match) -> match.rank).reversed()
+                .thenComparing(match -> match.reason));
+        if (found.isEmpty()) return null;
+        WordSource best = found.get(0);
+        if (best.confidence == Confidence.STRONG_METADATA) {
+            for (WordSource other : found) {
+                if (other == best || best.rank - other.rank > 6.0) continue;
+                LyricContentCheck.Result compare = LyricContentCheck.check(best.lines, other.lines);
+                if (compare.verdict != LyricContentCheck.Verdict.VERIFIED) {
+                    System.out.println("[Music/LyricMatch] " + key
+                            + " ambiguous recording: " + best.reason + " vs " + other.reason);
+                    return null;
+                }
+            }
+        }
+        return best;
     }
 
-    /**
-     * 采纳一个逐字源的结果：真的是逐字、且内容比对（有参考时）确认是同一首歌。
-     * 不满足返回 {@code null}，调用方落到下一个源。
-     */
-    private static WordSource acceptWordSource(int source, List<LyricLine> lines,
-                                               List<LyricLine> reference, String trackKey) {
-        if (!LyricParser.hasWordByWordTiming(lines)) return null;
+    private static boolean expired(long deadline) {
+        return Thread.currentThread().isInterrupted() || deadline - System.nanoTime() <= 0L;
+    }
 
+    private static WordSource directAmll(Music music, List<LyricLine> reference) {
+        String id = music.getSourceId();
+        String param = null;
+        if (music.isNetease() && music.getId() > 0L) {
+            param = "ncmMusicId";
+            id = Long.toString(music.getId());
+        } else if (music.isQQ()) {
+            param = "qqMusicId";
+            if (music.getSourceMid() != null && !music.getSourceMid().isEmpty()) id = music.getSourceMid();
+        } else if (music.isApple()) {
+            param = "appleMusicId";
+        } else if (music.isSpotify()) {
+            param = "spotifyId";
+        } else if (music.isGd() && music.getGdPlatform() != null) {
+            switch (music.getGdPlatform().toLowerCase(java.util.Locale.ROOT)) {
+                case "netease": param = "ncmMusicId"; break;
+                case "tencent": param = "qqMusicId"; break;
+                case "apple": param = "appleMusicId"; break;
+                case "spotify": param = "spotifyId"; break;
+                default: break;
+            }
+        }
+        if (param == null || id == null || id.trim().isEmpty()) return null;
+        List<LyricLine> timed = AmllTtmlLyricService.manualResolveByPlatformId(param, id);
+        return acceptWordSource(LyricSourceMemory.AMLL, timed, reference, null, false,
+                music.getStableKey(), "amll explicit ID " + param + ":" + id);
+    }
+
+    private static WordSource acceptWordSource(int source, List<LyricLine> lines, List<LyricLine> reference,
+                                               LyricMatchScore.Result evidence, boolean durationMatched,
+                                               String key, String id) {
+        if (!hasLyrics(lines) || (evidence != null && evidence.versionConflict)) return null;
+        double wordCoverage = wordCoverage(lines);
+        boolean word = wordCoverage > 0.0 && LyricParser.hasWordByWordTiming(lines);
+        String reason = id + " " + (evidence == null ? "same recording ID" : evidence.describe());
         if (reference != null) {
-            LyricContentCheck.Result check = LyricContentCheck.check(reference, lines);
-            if (!check.accepted) {
-                System.out.println("[Music/ContentCheck] " + LyricSourceMemory.displayName(source)
-                        + " word-by-word lyrics rejected for " + trackKey + ": " + check.describe());
+            if (!word) return null;
+            LyricContentCheck.Result compare = LyricContentCheck.check(reference, lines);
+            reason += " " + compare.describe();
+            if (compare.verdict != LyricContentCheck.Verdict.VERIFIED) {
+                System.out.println("[Music/LyricMatch] " + key + " held reference; rejected " + reason);
                 return null;
             }
-            System.out.println("[Music/ContentCheck] " + LyricSourceMemory.displayName(source)
-                    + " word-by-word lyrics verified for " + trackKey + ": " + check.describe());
+            return new WordSource(source, lines, Confidence.VERIFIED,
+                    220.0 + compare.score * 38.0 + wordCoverage * 17.0
+                            + (evidence == null ? 100 : evidence.score) * 0.25, reason);
         }
 
-        System.out.println("[Music/" + LyricSourceMemory.displayName(source)
-                + "] Loaded word-by-word lyrics for " + trackKey);
-        return new WordSource(source, lines);
+        if (evidence == null) {
+            return word ? new WordSource(source, lines, Confidence.EXACT, 205.0 + wordCoverage * 10, reason) : null;
+        }
+        boolean albumAndTime = Boolean.TRUE.equals(evidence.albumMatched) && durationMatched;
+        if (!evidence.accepted() || !evidence.titleMatched || !durationMatched
+                || !(evidence.confidence == LyricMatchScore.Confidence.HIGH
+                || (albumAndTime && evidence.titleSimilarity >= .93))) return null;
+        if (!word && source != LyricSourceMemory.PLATFORM) return null;
+        return new WordSource(source, lines, Confidence.STRONG_METADATA,
+                evidence.score + wordCoverage * 8.0 + (word ? 8 : 0), reason);
     }
 
-    /** 平台歌词的早取结果：原始响应 + 解析出的行（可能带 yrc 逐字，也可能只有行级）。 */
+    private static double wordCoverage(List<LyricLine> lines) {
+        int total = 0, timed = 0;
+        for (LyricLine line : lines) {
+            if (line == null || line.lyric == null || line.lyric.trim().isEmpty() || line.isBreakLine
+                    || LyricContentCheck.isMetaLine(line.lyric) || LyricContentCheck.isCreditLine(line.lyric)) continue;
+            ++total;
+            if (line.hasTimedWords()) ++timed;
+        }
+        return total > 0 ? timed / (double) total : 0.0;
+    }
+
+    /** Preserve native sidecars only on the same normalized line and nearby timestamp. */
+    private static void preserveSidecars(List<LyricLine> reference, List<LyricLine> selected) {
+        java.util.Map<String, List<LyricLine>> matches = new java.util.HashMap<>();
+        for (LyricLine line : reference) {
+            if (line == null || (line.translationText == null && line.romanizationText == null)) continue;
+            String normalized = LyricMatchText.normalize(line.lyric);
+            if (!normalized.isEmpty()) matches.computeIfAbsent(normalized, key -> new ArrayList<>()).add(line);
+        }
+        for (LyricLine line : selected) {
+            if (line == null || (line.translationText != null && line.romanizationText != null)) continue;
+            String normalized = LyricMatchText.normalize(line.lyric);
+            LyricLine closest = null;
+            long difference = 1201L;
+            for (LyricLine candidate : matches.getOrDefault(normalized, Collections.emptyList())) {
+                long distance = Math.abs(line.timestamp - candidate.timestamp);
+                if (distance < difference) {
+                    closest = candidate;
+                    difference = distance;
+                }
+            }
+            if (closest != null) {
+                if (line.translationText == null) line.translationText = closest.translationText;
+                if (line.romanizationText == null) line.romanizationText = closest.romanizationText;
+            }
+        }
+    }
+
     private static final class PlatformLyrics {
         final JsonObject rawJson;
-        final List<LyricLine> parsed;
-
-        PlatformLyrics(JsonObject rawJson, List<LyricLine> parsed) {
+        final List<LyricLine> lines;
+        PlatformLyrics(JsonObject rawJson, List<LyricLine> lines) {
             this.rawJson = rawJson;
-            this.parsed = parsed;
+            this.lines = lines;
         }
     }
 
-    /** 逐字源的解析结果 + 它来自哪一个源。 */
     private static final class WordSource {
+        static final WordSource DONE = new WordSource(-1, Collections.emptyList(), Confidence.FALLBACK, 0.0, "");
         final int source;
         final List<LyricLine> lines;
-
-        WordSource(int source, List<LyricLine> lines) {
+        final Confidence confidence;
+        final double rank;
+        final String reason;
+        WordSource(int source, List<LyricLine> lines, Confidence confidence, double rank, String reason) {
             this.source = source;
             this.lines = lines;
+            this.confidence = confidence;
+            this.rank = rank;
+            this.reason = reason;
         }
     }
 
@@ -760,9 +812,18 @@ final class LyricLoadService {
         final JsonObject rawJson;
         final List<LyricLine> lines;
 
+        final int source;
+        final Confidence confidence;
+
         private LyricLoadResult(JsonObject rawJson, List<LyricLine> lines) {
+            this(rawJson, lines, LyricSourceMemory.PLATFORM, Confidence.EXACT);
+        }
+
+        private LyricLoadResult(JsonObject rawJson, List<LyricLine> lines, int source, Confidence confidence) {
             this.rawJson = rawJson;
             this.lines = lines;
+            this.source = source;
+            this.confidence = confidence;
         }
 
         /** 加载彻底失败时的空结果：调用方仍然要提交一次，好让歌词时间轴的归属推进到当前歌曲。 */

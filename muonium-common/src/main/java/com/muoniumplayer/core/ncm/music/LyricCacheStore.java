@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class LyricCacheStore {
 
     /** 缓存格式版本。任何字段语义变化都要 +1，旧版本会被当成未命中。 */
-    private static final int FORMAT_VERSION = 1;
+    private static final int FORMAT_VERSION = 2;
 
     /** 缓存文件上限。一首歌大约 5~15 KB，2000 首约 20 MB。 */
     private static final int MAX_ENTRIES = 2000;
@@ -51,6 +51,7 @@ final class LyricCacheStore {
     private static final int PRUNE_INTERVAL = 128;
 
     private static final AtomicInteger WRITES_SINCE_PRUNE = new AtomicInteger();
+    private static final Object CACHE_WRITE_LOCK = new Object();
 
     /** 预取去重：同一首已经在预取中就不再起第二个线程。 */
     private static final Object PREFETCH_LOCK = new Object();
@@ -61,59 +62,110 @@ final class LyricCacheStore {
 
     // ── 读 / 写 ─────────────────────────────────────────────────────────────
 
-    /** 写入一首歌的时间轴。失败一律静默——缓存写不进去不影响这次播放。 */
     static void store(String stableKey, List<LyricLine> lines) {
-        if (stableKey == null || stableKey.trim().isEmpty() || lines == null || lines.isEmpty()) return;
+        store(stableKey, lines, -1, Long.MAX_VALUE, new JsonObject(), LyricLoadService.Confidence.EXACT);
+    }
+
+    /** Write only selected results; metadata-only and native-line results may intentionally expire. */
+    static void store(String stableKey, List<LyricLine> lines, int source, long ttlMillis,
+                      JsonObject rawJson, LyricLoadService.Confidence confidence) {
+        if (stableKey == null || stableKey.trim().isEmpty() || lines == null || lines.isEmpty()
+                || ttlMillis <= 0L) return;
+        java.nio.file.Path temporary = null;
         try {
             File directory = ConfigPaths.LYRIC_CACHE;
-            if (!directory.isDirectory() && !directory.mkdirs()) return;
-
+            if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) return;
             JsonObject root = serialize(stableKey, lines);
-            File target = fileFor(stableKey);
-            // 先写临时文件再原子替换：写到一半被杀不会留下一个半截 JSON 被当成缓存命中。
-            File temporary = new File(directory, target.getName() + ".tmp");
-            Files.write(temporary.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
-            try {
-                Files.move(temporary.toPath(), target.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException atomicUnsupported) {
-                Files.move(temporary.toPath(), target.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            root.addProperty("source", source);
+            root.addProperty("confidence", confidence.name());
+            if (rawJson != null && rawJson.size() > 0 && rawJson.toString().length() <= 256_000) {
+                root.add("raw", rawJson);
             }
-
+            if (ttlMillis != Long.MAX_VALUE) root.addProperty("expires", System.currentTimeMillis() + ttlMillis);
+            File target = fileFor(stableKey);
+            // Playback and prefetch can arrive simultaneously; use an exclusive staging path per writer.
+            temporary = Files.createTempFile(directory.toPath(), target.getName(), ".tmp");
+            Files.write(temporary, root.toString().getBytes(StandardCharsets.UTF_8));
+            synchronized (CACHE_WRITE_LOCK) {
+                CachedLyrics previous = loadEntry(stableKey);
+                if (previous != null && priority(previous.lines, previous.source, previous.confidence)
+                        > priority(lines, source, confidence)) return;
+                try {
+                    Files.move(temporary, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                    Files.move(temporary, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
             if (WRITES_SINCE_PRUNE.incrementAndGet() >= PRUNE_INTERVAL) {
                 WRITES_SINCE_PRUNE.set(0);
                 prune();
             }
         } catch (Throwable failure) {
             System.err.println("[Music/LyricCache] 写入失败 " + stableKey + ": " + failure.getMessage());
+        } finally {
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); } catch (IOException ignored) {}
+            }
         }
     }
 
-    /**
-     * 读一首歌的缓存。
-     *
-     * @return 未命中、版本不符、内容损坏时返回空列表；调用方据此回退到常规加载链
-     */
-    static List<LyricLine> load(String stableKey) {
-        if (stableKey == null || stableKey.trim().isEmpty()) return Collections.emptyList();
-        File source = fileFor(stableKey);
-        if (!source.isFile()) return Collections.emptyList();
+    /** Prevent a late prefetch/resolve from overwriting a better same-key result. */
+    private static int priority(List<LyricLine> lines, int source, LyricLoadService.Confidence confidence) {
+        switch (confidence) {
+            case PINNED: return 6;
+            case EXACT:
+                if (!com.muoniumplayer.core.screens.ncm.LyricParser.hasWordByWordTiming(lines)) return 3;
+                return source == LyricSourceMemory.PLATFORM ? 5 : 4;
+            case VERIFIED: return 4;
+            case STRONG_METADATA: return 2;
+            default: return 1;
+        }
+    }
 
+    static final class CachedLyrics {
+        final List<LyricLine> lines;
+        final int source;
+        final JsonObject rawJson;
+        final LyricLoadService.Confidence confidence;
+        CachedLyrics(List<LyricLine> lines, int source, JsonObject rawJson, LyricLoadService.Confidence confidence) {
+            this.lines = lines;
+            this.source = source;
+            this.rawJson = rawJson;
+            this.confidence = confidence;
+        }
+    }
+
+    static List<LyricLine> load(String stableKey) {
+        CachedLyrics cache = loadEntry(stableKey);
+        return cache == null ? Collections.<LyricLine>emptyList() : cache.lines;
+    }
+
+    static CachedLyrics loadEntry(String stableKey) {
+        if (stableKey == null || stableKey.trim().isEmpty()) return null;
+        File source = fileFor(stableKey);
+        if (!source.isFile()) return null;
         try {
             String text = new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8);
             JsonElement parsed = new JsonParser().parse(text);
-            if (parsed == null || !parsed.isJsonObject()) return Collections.emptyList();
+            if (parsed == null || !parsed.isJsonObject()) {
+                invalidate(stableKey);
+                return null;
+            }
             JsonObject root = parsed.getAsJsonObject();
-            if (intOf(root, "version", -1) != FORMAT_VERSION) return Collections.emptyList();
-            // 哈希撞了不要紧,但绝不能把别的歌的歌词交出去。
-            if (!stableKey.equals(stringOf(root, "key"))) return Collections.emptyList();
-            return deserialize(root);
+            if (!stableKey.equals(stringOf(root, "key"))) return null;
+            if (intOf(root, "version", -1) != FORMAT_VERSION
+                    || longOf(root, "expires", Long.MAX_VALUE) <= System.currentTimeMillis()) {
+                return null;
+            }
+            LyricLoadService.Confidence confidence = LyricLoadService.Confidence.valueOf(
+                    stringOf(root, "confidence"));
+            JsonElement raw = root.get("raw");
+            return new CachedLyrics(deserialize(root), intOf(root, "source", -1),
+                    raw != null && raw.isJsonObject() ? raw.getAsJsonObject() : new JsonObject(), confidence);
         } catch (Throwable failure) {
-            // 读坏了就当没有,顺手删掉,免得每次加载都踩一次。
             invalidate(stableKey);
-            return Collections.emptyList();
+            return null;
         }
     }
 
@@ -143,7 +195,7 @@ final class LyricCacheStore {
 
         final String key = next.getStableKey();
         if (key == null || key.isEmpty()) return;
-        if (fileFor(key).isFile()) return;
+        if (next.isCloudSong() || next.isLocal() || loadEntry(LyricLoadService.cacheKey(key)) != null) return;
 
         synchronized (PREFETCH_LOCK) {
             if (key.equals(prefetchingKey)) return;
@@ -155,11 +207,8 @@ final class LyricCacheStore {
             public void run() {
                 try {
                     // 与正常加载完全同一条链路:预取到的歌词和真正轮到这首歌时用的是同一份。
-                    LyricLoadService.LyricLoadResult result =
-                            LyricLoadService.load(next, next.getId(), 0L, null);
-                    if (result != null && result.lines != null && !result.lines.isEmpty()) {
-                        store(key, result.lines);
-                    }
+                    // The load path applies matching version, user pins, expiry, and confidence rules.
+                    LyricLoadService.load(next, next.getId(), 0L, null);
                 } catch (Throwable failure) {
                     System.err.println("[Music/LyricCache] 预取失败 " + key + ": " + failure.getMessage());
                 } finally {
