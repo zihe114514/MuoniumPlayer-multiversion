@@ -204,6 +204,17 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(plan.contains("0L, 0f, \"natural quick mix\", null, 0f, 0f, false"));
     }
 
+    @Test
+    void naturalAdvanceDoesNotCutCurrentTrackEarlyWhenAutomixIsDisabled() throws Exception {
+        String cloud = source();
+        String naturalBlock = region(cloud, "if (natural != null && natural.ready != null) {",
+                "if (!playing.get()) {");
+        assertTrue(naturalBlock.contains("boolean allowEarlyOverlap = AutomixSettings.isEnabled();"),
+                "关闭无缝切换时只允许在当前曲自然播完后切下一首，不提前截断尾奏");
+        assertTrue(naturalBlock.contains("allowEarlyOverlap && remaining <= NATURAL_QUICK_MIX_MILLIS"),
+                "提前 1.2s 自然交叠仅在开启无缝切换时触发");
+    }
+
     private static String region(String source, String from, String to) {
         int start = source.indexOf(from);
         assertTrue(start >= 0, from);

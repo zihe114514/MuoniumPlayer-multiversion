@@ -2956,8 +2956,10 @@ public class CloudMusic implements SharedConstants {
                 if (natural != null && natural.ready != null) {
                     long remaining = (long) activePlayer.getTotalTimeMillis()
                             - (long) activePlayer.getCurrentTimeMillis();
+                    // 关闭无缝切换时保留下一首预备以实现零等待切歌，但不再提前 1.2s 截断当前曲目尾部。
+                    boolean allowEarlyOverlap = AutomixSettings.isEnabled();
                     if ((activePlayer.isFinished() || !playing.get()
-                            || remaining <= NATURAL_QUICK_MIX_MILLIS)
+                            || (allowEarlyOverlap && remaining <= NATURAL_QUICK_MIX_MILLIS))
                             && tryNaturalSelectionHandover(activePlayer, natural)) {
                         automixHandover = true;
                         return;
