@@ -343,6 +343,46 @@ class RoomPrefetchStaticTest {
         assertTrue(MpRoomPrefetch.selectPrefetchTargets(queue, null, 0, now).isEmpty());
     }
 
+    @Test
+    @DisplayName("服务端单独下发的 next 直链会并入预热目标：兼容老服务端与关闭无缝交接场景")
+    void nextTrackStreamUrlIsMergedIntoPrefetchTargets() throws IOException {
+        long now = 1_700_000_000_000L;
+        MpTrack bareFirst = track("301", "", 0L);
+        MpTrack bareSecond = track("302", "", 0L);
+        MpTrack nextWithUrl = track("301", "http://cdn/301.mp3", now + 10 * 60_000L);
+
+        // 老服务端（queue 不带 url，仅 next 带 url）：合并后队首用 next 补齐直链，能被选进预下载。
+        List<MpTrack> merged = MpRoomPrefetch.mergeQueueWithNext(
+                Arrays.asList(bareFirst, bareSecond), nextWithUrl);
+        List<MpTrack> picked = MpRoomPrefetch.selectPrefetchTargets(merged, null, 10, now);
+        assertEquals(1, picked.size(), "老服务端只带 next 直链时也必须能提前下载下一首");
+        assertSame(nextWithUrl, picked.get(0));
+
+        // 新服务端（queue 前瞻窗内已带直链）：保留原条目并去重，不重复排两次。
+        MpTrack queueFirst = track("301", "http://cdn/301-queue.mp3", now + 10 * 60_000L);
+        MpTrack queueSecond = track("302", "http://cdn/302-queue.mp3", now + 10 * 60_000L);
+        List<MpTrack> mergedFresh = MpRoomPrefetch.mergeQueueWithNext(
+                Arrays.asList(queueFirst, queueSecond), nextWithUrl);
+        List<MpTrack> pickedFresh = MpRoomPrefetch.selectPrefetchTargets(mergedFresh, null, 10, now);
+        assertEquals(2, pickedFresh.size());
+        assertSame(queueFirst, pickedFresh.get(0));
+        assertSame(queueSecond, pickedFresh.get(1));
+
+        // 队列暂缺 next（或空队列）时，next 置顶也能被预热。
+        MpTrack standaloneNext = track("303", "http://cdn/303.mp3", now + 10 * 60_000L);
+        List<MpTrack> prepended = MpRoomPrefetch.mergeQueueWithNext(
+                Collections.singletonList(bareSecond), standaloneNext);
+        assertEquals(2, prepended.size());
+        assertSame(standaloneNext, prepended.get(0));
+
+        // 收帧入口契约：S_ROOM_STATE 与 S_QUEUE 都要把 next 一并传给 MpRoomPrefetch，不绑死 Automix。
+        String partyClient = codeOf(read(PARTY.resolve("MpPartyClient.java")));
+        assertTrue(partyClient.contains("MpRoomPrefetch.onQueue(queue(), MpTrack.fromJson(MpProto.obj(MpProto.obj(msg, \"room\"), \"next\")))"),
+                "S_ROOM_STATE 要把快照里的 next 一起喂给 MpRoomPrefetch");
+        assertTrue(partyClient.contains("MpRoomPrefetch.onQueue(queue(), MpTrack.fromJson(staged))"),
+                "S_QUEUE 要把预告的 next 一起喂给 MpRoomPrefetch");
+    }
+
     // ───────────────────────────── 工具 ─────────────────────────────
 
     /** 造一条队列条目：走协议那份 JSON，和收帧时构造出来的一模一样。 */

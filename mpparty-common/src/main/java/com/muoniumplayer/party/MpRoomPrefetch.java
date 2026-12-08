@@ -93,6 +93,9 @@ public final class MpRoomPrefetch {
     /** 最新一份待播队列；由收帧线程整体替换，盘点线程只读。 */
     private static volatile List<MpTrack> latestQueue = Collections.emptyList();
 
+    /** 服务端单独预告的「下一首」（老服务端只在 next 字段带直链，queue 里不带）。 */
+    private static volatile MpTrack latestNext;
+
     /** 这一轮房间里已经排过/下过的条目：{@code 曲目键 + '|' + 直链}。换房即清。 */
     private static final Set<String> attempted = ConcurrentHashMap.newKeySet();
 
@@ -119,9 +122,21 @@ public final class MpRoomPrefetch {
      * 不在房间里时直接作废并返回，一条任务都不排。</p>
      */
     public static void onQueue(List<MpTrack> queue) {
+        onQueue(queue, null);
+    }
+
+    /**
+     * 收到一份房间歌单与服务端预告的「下一首」（{@code S_QUEUE} / {@code S_ROOM_STATE}）。
+     *
+     * <p>老版服务端只在 {@code next} 字段带直链、{@code queue} 里不带；关闭无缝交接（Automix）
+     * 时 {@link MpPlayback#stageNext} 也会直接短路。把 {@code next} 一起喂进预热，无论是否开启
+     * 无缝交接、无论服务端新旧，下一首都能在当前曲播放期间后台缓存好。</p>
+     */
+    public static void onQueue(List<MpTrack> queue, MpTrack next) {
         latestQueue = queue == null
                 ? Collections.<MpTrack>emptyList()
                 : new ArrayList<MpTrack>(queue);
+        latestNext = next;
         if (!MpPartyClient.inRoom()) {
             invalidate();
             return;
@@ -144,6 +159,7 @@ public final class MpRoomPrefetch {
         generation.incrementAndGet();
         attempted.clear();
         warmed.clear();
+        latestNext = null;
         lastStopReason = "";
         roomToken = "";
     }
@@ -154,7 +170,8 @@ public final class MpRoomPrefetch {
     private static void pass(long token) {
         MpRoom room = MpPartyClient.room();
         List<MpTrack> queue = latestQueue;
-        if (room == null || queue.isEmpty()) {
+        MpTrack next = latestNext;
+        if (room == null || (queue.isEmpty() && next == null)) {
             invalidate();
             return;
         }
@@ -167,7 +184,8 @@ public final class MpRoomPrefetch {
         }
         if (token != generation.get()) return;
 
-        List<MpTrack> targets = selectPrefetchTargets(queue, MpPartyClient.currentTrack(),
+        List<MpTrack> merged = mergeQueueWithNext(queue, next);
+        List<MpTrack> targets = selectPrefetchTargets(merged, MpPartyClient.currentTrack(),
                 PREFETCH_LIMIT, System.currentTimeMillis());
         if (targets.isEmpty()) return;
 
@@ -311,6 +329,40 @@ public final class MpRoomPrefetch {
     }
 
     // ─────────────────────── 纯函数（单测钉住） ───────────────────────
+
+    /**
+     * 把服务端单独下发的 {@code next} 合并进待播队列：
+     * <ul>
+     *   <li>若 {@code queue} 中已有同曲目且本身无直链，而 {@code next} 带着直链，就地替换为 {@code next}，
+     *       既保留原队列顺位，也让老服务端（只给 {@code next} 发直链）能命中预下载；</li>
+     *   <li>若 {@code queue} 中原本没有 {@code next}，则放到列表最前，保证下一首最优先下载。</li>
+     * </ul>
+     */
+    public static List<MpTrack> mergeQueueWithNext(List<MpTrack> queue, MpTrack next) {
+        if (next == null) {
+            return queue == null ? Collections.<MpTrack>emptyList() : queue;
+        }
+        boolean nextHasUrl = next.url != null && !next.url.trim().isEmpty();
+        if (queue == null || queue.isEmpty()) {
+            return Collections.singletonList(next);
+        }
+        List<MpTrack> out = new ArrayList<MpTrack>(queue.size() + 1);
+        boolean matched = false;
+        String nextKey = next.key();
+        for (MpTrack track : queue) {
+            if (track != null && !matched && nextKey.equals(track.key())) {
+                matched = true;
+                boolean trackHasUrl = track.url != null && !track.url.trim().isEmpty();
+                out.add(!trackHasUrl && nextHasUrl ? next : track);
+            } else {
+                out.add(track);
+            }
+        }
+        if (!matched) {
+            out.add(0, next);
+        }
+        return out;
+    }
 
     /**
      * 从待播队列里挑出「当前这首之后、最多 {@code limit} 首、而且条目自带可用直链」的那些。
