@@ -272,7 +272,7 @@ class NativeBundleGuards(unittest.TestCase):
 
     def test_source_platforms_and_distribution_policy(self):
         self.assertEqual(recipe.CAP["platforms"], ["windows-x86_64", "linux-x86_64", "android-arm64"])
-        self.assertEqual(recipe.CAP["bundleClassifierPolicy"], "windows-embedded-other-on-demand")
+        self.assertEqual(recipe.CAP["bundleClassifierPolicy"], "windows-and-android-embedded-other-on-demand")
         self.assertEqual(set(recipe.CAP["platforms"]) & set(recipe.CAP["onDemandStockPlatforms"]), set())
 
     def test_audio_inventory_retained_with_only_two_video_decoders(self):

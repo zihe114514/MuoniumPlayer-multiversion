@@ -58,7 +58,54 @@ public final class FfmpegNativeAssetsImpl {
 
     private static final Installer DEFAULT = new Installer(FfmpegNativeAssetsImpl::versionRoot,
             FfmpegNativeCatalog.packs(), FfmpegNativeAssetsImpl::fetchRemote,
-            () -> propertyPath(PROP_COMPANION_DIR), FfmpegNativeAssetsImpl::enabled, System::nanoTime, FfmpegNativeCatalog::packFor);
+            () -> propertyPath(PROP_COMPANION_DIR), FfmpegNativeAssetsImpl::enabled, System::nanoTime,
+            FfmpegNativeCatalog::packFor, FfmpegNativeAssetsImpl::embeddedArchive);
+
+    /** Runtime resource holding the Android slim companion; written by gradle/ffmpeg-audio.gradle. */
+    static final String EMBEDDED_COMPANION_RESOURCE = "/META-INF/muonium/ffmpeg/embedded/android-arm64/muonium-ffmpeg-companion.zip";
+    /** Extracted copy of the embedded companion; the pinned hash keeps a stale file from being reused. */
+    private static final String EMBEDDED_COMPANION_CACHE = "muonium-ffmpeg-companion.zip";
+
+    /**
+     * Materialises the embedded companion so the normal verify-then-extract path can read it.
+     * Returns null when this platform has no embedded archive, leaving the lane download-only.
+     */
+    static Path embeddedArchive(FfmpegNativeCatalog.Pack pack) throws IOException {
+        if (!EMBEDDED_COMPANION_RESOURCE.contains("/" + pack.platform() + "/")) return null;
+        FfmpegNativeCatalog.Archive archive = pack.archives().size() == 1 ? pack.archives().get(0) : null;
+        if (archive == null || !archive.artifact().equals("slim")) return null;
+        try (InputStream stream = FfmpegNativeAssetsImpl.class.getResourceAsStream(EMBEDDED_COMPANION_RESOURCE)) {
+            if (stream == null) return null;
+            Path root = versionRoot().resolve("embedded").resolve(pack.platform());
+            Files.createDirectories(root);
+            Path target = root.resolve(EMBEDDED_COMPANION_CACHE);
+            if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == archive.bytes()
+                    && hash(target).equals(archive.sha256())) {
+                return target;
+            }
+            Path incoming = Files.createTempFile(root, ".incoming-companion-", ".part");
+            try (var out = Files.newOutputStream(incoming, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                byte[] buffer = new byte[64 * 1024];
+                long written = 0;
+                int read;
+                while ((read = stream.read(buffer)) != -1) {
+                    checkCancelled();
+                    written += read;
+                    if (written > archive.bytes()) throw new IOException("Embedded FFmpeg companion exceeds its pinned length");
+                    out.write(buffer, 0, read);
+                }
+            }
+            try {
+                if (Files.size(incoming) != archive.bytes() || !hash(incoming).equals(archive.sha256())) {
+                    throw new IOException("Embedded FFmpeg companion does not match its pinned length or SHA-256");
+                }
+                atomicMove(incoming, target);
+            } finally {
+                Files.deleteIfExists(incoming);
+            }
+            return target;
+        }
+    }
 
     /**
      * Blocking, idempotent preparation-worker operation. Only the supplied classifier is considered.
@@ -122,6 +169,12 @@ public final class FfmpegNativeAssetsImpl {
         void fetch(FfmpegNativeCatalog.Archive archive, Path target, IntConsumer progress) throws IOException;
     }
 
+    /** Resolves the archive that ships inside the runtime JAR, or null when the lane is download-only. */
+    @FunctionalInterface
+    interface EmbeddedArchive {
+        Path resolve(FfmpegNativeCatalog.Pack pack) throws IOException;
+    }
+
     /** Instance seam keeps fixtures isolated from user configuration and production state. Root includes version. */
     static final class Installer {
         private final Supplier<Path> root;
@@ -132,6 +185,7 @@ public final class FfmpegNativeAssetsImpl {
         private final Supplier<Path> companionDir;
         private final BooleanSupplier enabled;
         private final LongSupplier clock;
+        private final EmbeddedArchive embedded;
         private final AtomicBoolean retryQueued = new AtomicBoolean();
         private volatile FfmpegNativeAssets.Snapshot state = new FfmpegNativeAssets.Snapshot(FfmpegNativeAssets.Phase.IDLE, 0, null, null, null);
 
@@ -139,9 +193,17 @@ public final class FfmpegNativeAssetsImpl {
                   Supplier<Path> companionDir, BooleanSupplier enabled, LongSupplier clock) {
             this(root, packs, transport, companionDir, enabled, clock, null);
         }
+        /** Test seam: no embedded archive, so a fixture can never silently read the production resource. */
         Installer(Supplier<Path> root, List<FfmpegNativeCatalog.Pack> packs, Transport transport,
                   Supplier<Path> companionDir, BooleanSupplier enabled, LongSupplier clock,
                   java.util.function.Function<String, FfmpegNativeCatalog.Pack> resolver) {
+            this(root, packs, transport, companionDir, enabled, clock, resolver, pack -> null);
+        }
+        /** Embedded archives are resolved once per install attempt; a null supplier means the lane is download-only. */
+        Installer(Supplier<Path> root, List<FfmpegNativeCatalog.Pack> packs, Transport transport,
+                  Supplier<Path> companionDir, BooleanSupplier enabled, LongSupplier clock,
+                  java.util.function.Function<String, FfmpegNativeCatalog.Pack> resolver,
+                  EmbeddedArchive embedded) {
             this.root = root;
             Map<String, FfmpegNativeCatalog.Pack> indexed = new HashMap<>();
             for (var pack : packs) {
@@ -154,6 +216,7 @@ public final class FfmpegNativeAssetsImpl {
             this.companionDir = companionDir;
             this.enabled = enabled;
             this.clock = clock;
+            this.embedded = embedded;
         }
         FfmpegNativeAssets.Snapshot snapshot() { return state; }
 
@@ -234,7 +297,10 @@ public final class FfmpegNativeAssetsImpl {
             }
             if (complete(directory, pack)) return directory;
             checkCancelled();
-            if (!enabled.getAsBoolean()) throw new IOException("FFmpeg native auto-download is disabled (" + PROP_AUTO_DOWNLOAD + "=false)");
+            // An embedded archive is not a download, so the auto-download switch must not disable it.
+            // Resolved before the gate so an embedded lane keeps working with autoDownload=false.
+            Path embeddedArchive = embedded.resolve(pack);
+            if (embeddedArchive == null && !enabled.getAsBoolean()) throw new IOException("FFmpeg native auto-download is disabled (" + PROP_AUTO_DOWNLOAD + "=false)");
             synchronized (slot) {
                 if (slot.failure != null && (slot.attempts >= MAX_ATTEMPTS || clock.getAsLong() < slot.nextAttempt)) {
                     throw new IOException("FFmpeg native retry is cooling down or exhausted; use retryAsync()", slot.failure);
@@ -252,7 +318,10 @@ public final class FfmpegNativeAssetsImpl {
                 for (var archive : pack.archives()) {
                     checkCancelled();
                     Path target = work.resolve(archive.fileName());
-                    if (local != null) {
+                    if (embeddedArchive != null) {
+                        // Same pinned archive the downloader would fetch, read from the runtime JAR.
+                        copyBounded(embeddedArchive, target, archive.bytes());
+                    } else if (local != null) {
                         Path source = local.resolve(archive.fileName());
                         // Exact original filename only, no platform scanning and no remote fallback for a bad local source.
                         verifyArchive(source, archive);

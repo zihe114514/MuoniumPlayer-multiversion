@@ -493,6 +493,46 @@ class FfmpegNativeAssetsTest {
         assertEquals(READY, installer.snapshot().phase());
     }
 
+    @Test void embeddedCompanionIsInstalledWithoutTransportOrAutoDownload() throws Exception {
+        Fixture fixture = slimFixture(ANDROID);
+        Path archive = fixture.archives().resolve(fixture.pack().archives().get(0).fileName());
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
+                (a, p, progress) -> fail("An embedded companion must never reach the transport"),
+                () -> null, () -> false, System::nanoTime,
+                platform -> fixture.pack(), pack -> archive);
+        Path result = installer.ensureInstalled(ANDROID);
+        assertEquals(11, fixture.pack().files().size());
+        Set<String> expected = new java.util.HashSet<>(fixture.pack().files());
+        expected.add(FfmpegNativeAssetsImpl.MANIFEST);
+        assertEquals(expected, names(result));
+        assertEquals(READY, installer.snapshot().phase());
+        assertEquals(result, installer.ensureInstalled(ANDROID), "The installed cohort is reused, not re-extracted");
+    }
+
+    @Test void embeddedCompanionWithWrongBytesFailsInsteadOfInstalling() throws Exception {
+        Fixture fixture = slimFixture(ANDROID);
+        // Right length, wrong content: the hash check, not the length check, has to reject it.
+        Path archive = Files.createTempFile(temp, "corrupt-", ".zip");
+        Files.write(archive, new byte[(int) fixture.pack().archives().get(0).bytes()]);
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
+                (a, p, progress) -> fail("A corrupt embedded companion must not fall back to the network"),
+                () -> null, () -> true, System::nanoTime,
+                platform -> fixture.pack(), pack -> archive);
+        assertTrue(assertThrows(IOException.class, () -> installer.ensureInstalled(ANDROID))
+                .getMessage().contains("SHA-256"));
+        assertFalse(Files.exists(root().resolve(ANDROID)));
+    }
+
+    @Test void embeddedCompanionForAnotherPlatformDoesNotEnableADownloadlessInstall() throws Exception {
+        Fixture fixture = slimFixture(LINUX);
+        var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(fixture.pack()),
+                (a, p, progress) -> fail("Auto-download is disabled"),
+                () -> null, () -> false, System::nanoTime,
+                platform -> fixture.pack(), pack -> null);
+        assertTrue(assertThrows(IOException.class, () -> installer.ensureInstalled(LINUX))
+                .getMessage().contains("disabled"));
+    }
+
     @Test void pendingSlimMetadataFailsExplicitlyWithoutUpstreamFallback() throws Exception {
         var pending = new FfmpegNativeCatalog.Pack(LINUX, List.of());
         var installer = new FfmpegNativeAssetsImpl.Installer(this::root, List.of(pending),

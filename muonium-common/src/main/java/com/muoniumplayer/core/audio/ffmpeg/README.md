@@ -74,6 +74,9 @@ Android/Linux device behavior remains separately unverified.
   `muonium-ffmpeg-audio` 运行时 JAR。
 - 该 JAR 作为普通资源 `META-INF/muonium/ffmpeg/muonium-ffmpeg-audio.jar` 嵌在 MOD 内，
   由 `FfmpegBridge` 解出后用私有 `IsolatedLoader` 加载；不再走 JarJar / Loom `include`。
+- Android companion ZIP 也在该运行时 JAR 内（`META-INF/muonium/ffmpeg/embedded/android-arm64/`），
+  与 `org.bytedeco/`、`META-INF/muonium/ffmpeg/` 一样对私有加载器 **child-first**：bridge 包内的
+  `FfmpegNativeAssetsImpl` 用 `getResourceAsStream` 读它，不会落到同层其他 mod 的同名资源上。
 - 原因：FML 把每个嵌套 mod/library JAR 解析进同一 JPMS 层，且整层共用一个 `ModuleClassLoader`。
   同层两个模块只要包含相同包（例如 `org.bytedeco.*`）就会在层定义阶段失败，即使该包并未导出。
   作为资源加载的运行时处于 unnamed module，不参与该层，因而可与 WaterMedia 等同样自带
@@ -151,11 +154,16 @@ options are observable in `AudioInfo`. TLS verification cannot be disabled throu
 `FfmpegRuntime` loads JavaCPP avutil, swresample, avcodec and avformat bindings. It
 starts FFmpeg network support once for the process lifetime, with no concurrent
 network deinitialization and no executable, JavaCV or external codec fallback.
-The one MOD embeds the slim Windows x64 runtime, including swscale and only the
-H.264/HEVC cover-video decoders. `FfmpegNativeAssets` installs
-Android arm64/Linux x64 slim companions on first background use, before any JavaCPP
-native initializer. The public `/muonium/ffmpeg-native.properties` descriptor pins
-one archive identity and multiple HTTPS mirrors per platform. Existing
+The one MOD embeds the slim Windows x64 runtime (unpacked DLLs), including swscale
+and only the H.264/HEVC cover-video decoders, plus the Android arm64 slim companion
+ZIP as a resource. `FfmpegNativeAssets` installs that embedded Android archive — and
+the Linux x64 slim companion, which still downloads — on first background use, before
+any JavaCPP native initializer. An embedded archive skips `transport.fetch` only: it
+is still length- and SHA-256-verified, still extracted into
+`config/muonium/native/ffmpeg`, and still staged into a launcher-private directory on
+Android; `muonium.ffmpeg.autoDownload=false` does not block it. The public
+`/muonium/ffmpeg-native.properties` descriptor pins one archive identity and multiple
+HTTPS mirrors per platform. Existing
 `HttpDownloadRace` handles mirror racing; cache and extraction validate lengths,
 SHA-256, required libraries and transaction boundaries. Download state is exposed
 in the existing dependency manager. No object-storage credential is shipped.

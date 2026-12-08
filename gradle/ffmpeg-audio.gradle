@@ -1,4 +1,11 @@
-// Java bindings plus the verified audio and video-cover Windows runtime. Other natives install on first use.
+// Java bindings plus the verified audio and video-cover runtime for Windows x64 and Android arm64.
+// Other ABIs install on first use.
+//
+// Windows ships its five DLLs unpacked under org/bytedeco/. Android ships the pinned slim companion
+// ZIP as an opaque resource under META-INF/muonium/ffmpeg/embedded/android-arm64/: the installer
+// reads those bytes instead of downloading, but still extracts them into config/muonium and still
+// copies the .so cohort into a launcher-private directory, because Android's linker refuses to
+// dlopen from external storage.
 //
 // The runtime JAR is embedded as a plain resource and loaded by
 // com.muoniumplayer.core.audio.ffmpeg.FfmpegBridge in a private URLClassLoader.
@@ -52,9 +59,12 @@ tasks.named('compileFfmpegBridgeJava').configure {
 def windowsRoot = rootProject.file('../native/ffmpeg/prebuilt/windows-x86_64')
 def windowsManifest = new File(windowsRoot, 'manifest.json')
 if (!windowsManifest.isFile()) throw new GradleException('Missing verified Windows FFmpeg native build input')
+def androidRoot = rootProject.file('../native/ffmpeg/prebuilt/android-arm64')
+def androidManifest = new File(androidRoot, 'manifest.json')
+if (!androidManifest.isFile()) throw new GradleException('Missing verified Android FFmpeg native build input')
 def runtimeTask = tasks.register('bundleFfmpegAudio', Jar) {
     group = 'build'
-    description = 'Bundles the JavaCPP bridge and the slim Windows runtime; other platforms download on demand'
+    description = 'Bundles the JavaCPP bridge and the slim Windows and Android runtimes; other platforms download on demand'
     archiveBaseName = 'muonium-ffmpeg-audio'
     archiveVersion = runtimeVersion
     destinationDirectory = layout.buildDirectory.dir('ffmpeg-runtime')
@@ -62,8 +72,12 @@ def runtimeTask = tasks.register('bundleFfmpegAudio', Jar) {
     includeEmptyDirs = false
     preserveFileTimestamps = false
     reproducibleFileOrder = true
+    // No explicit deflate level here: Gradle's Jar task does not expose one (only
+    // entryCompression STORED/DEFLATED), and remeasuring showed the default level is
+    // within ~8 KB of level 9 for this jar's content mix. The meaningful compression
+    // lever is inside the companion ZIP, which recipe.write_jar now pins to level 9.
     manifest.attributes('Muonium-FFmpeg-Version': ffmpegVersion,
-            'Muonium-Native-Provenance': 'windows-source-slim-other-platforms-on-demand')
+            'Muonium-Native-Provenance': 'windows-and-android-source-slim-other-platforms-on-demand')
     from(sourceSets.ffmpegBridge.output)
     from({ configurations.ffmpegJava.collect { zipTree(it) } }) {
         exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
@@ -75,8 +89,17 @@ def runtimeTask = tasks.register('bundleFfmpegAudio', Jar) {
     }
     from(windowsRoot) { include '**/*.dll'; into 'org/bytedeco' }
     from(windowsManifest) { into 'META-INF/muonium/ffmpeg/windows'; rename { 'build-manifest.json' } }
+    // The Android slim companion stays a ZIP: the installer verifies its pinned length and SHA-256
+    // before extracting, exactly as it would a downloaded one.
+    from(androidRoot) {
+        include '**/*.zip'
+        into 'META-INF/muonium/ffmpeg/embedded/android-arm64'
+        rename { 'muonium-ffmpeg-companion.zip' }
+    }
+    from(androidManifest) { into 'META-INF/muonium/ffmpeg/embedded/android-arm64'; rename { 'build-manifest.json' } }
     from(rootProject.file('../native/ffmpeg/licenses')) { into 'META-INF/muonium/ffmpeg/licenses'; exclude '.gitattributes' }
     inputs.file(windowsManifest)
+    inputs.file(androidManifest)
     doFirst {
         def metadata = new groovy.json.JsonSlurper().parse(windowsManifest)
         metadata.files.each { relative, expected ->
@@ -85,8 +108,14 @@ def runtimeTask = tasks.register('bundleFfmpegAudio', Jar) {
             def digest = java.security.MessageDigest.getInstance('SHA-256').digest(input.bytes).encodeHex().toString()
             if (digest != expected.sha256) throw new GradleException("FFmpeg native input hash mismatch: ${relative}")
         }
+        def android = new groovy.json.JsonSlurper().parse(androidManifest)
+        def companion = new File(androidRoot, android.companion.file)
+        if (!companion.isFile() || companion.length() != android.companion.bytes)
+            throw new GradleException("Missing or incomplete Android FFmpeg companion: ${android.companion.file}")
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(companion.bytes).encodeHex().toString()
+        if (digest != android.companion.sha256) throw new GradleException("Android FFmpeg companion hash mismatch: ${android.companion.file}")
     }
-    doLast { logger.lifecycle("Windows-slim FFmpeg audio runtime: ${archiveFile.get().asFile.length()} bytes; other platforms install on first use") }
+    doLast { logger.lifecycle("FFmpeg audio runtime: ${archiveFile.get().asFile.length()} bytes (Windows slim + Android slim embedded); other platforms install on first use") }
 }
 
 dependencies {

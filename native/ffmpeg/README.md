@@ -3,7 +3,8 @@
 适用范围：MuoniumPlayer 的音频解码、容器、重采样及进程内视频封面最小能力；核对日期：2026-11-25。
 本目录是独立原生工具链，不是第八棵 Gradle 工程。版本锁为 FFmpeg `8.1.2-1.5.14` / JavaCPP `1.5.14`，共享 Java 基线仍为 17。
 
-**当前分发：Windows x64 内置；其他 ABI 首次使用按需下载。** 本轮源码精简仅覆盖 Windows x64、Linux x64、Android arm64。
+**当前分发：Windows x64 与 Android arm64 内置；Linux x64 及其他 ABI 首次使用按需下载。** 本轮源码精简仅覆盖 Windows x64、Linux x64、Android arm64。
+Windows 的五个 DLL 解包放在运行时 JAR 的 `org/bytedeco/`；Android 的源码精简 companion ZIP 作为不透明资源放在 `META-INF/muonium/ffmpeg/embedded/android-arm64/`，由安装器按锁定的长度/SHA256 校验后解压（2026-12-08 起包内条目显式压缩级 9：`recipe.write_jar` 传 `ZipInfo` 给 `writestr` 时构造器的 compresslevel 不传导，此前静默落默认级别、每包虚耗约 0.23 MB）。两者都不进入 FML 模块层。
 Linux arm64、macOS x64/arm64、Android x64 保留按需使用官方 stock classifier 的入口；它们不属于本轮源码精简目标。
 `windows-arm64` 没有对应锁定版本 FFmpeg classifier，不声明支持。每个 MC/加载器仍只交付一个 MOD，不再将七 ABI universal 作为当前最终分发。
 
