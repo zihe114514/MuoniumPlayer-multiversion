@@ -168,6 +168,24 @@ public class UnitDataQueuePort extends UnitPort {
         return (currentBlock != null) || (!blocks.isEmpty());
     }
 
+    /**
+     * -1: natural end; 0: pending data (do not increment position); 1: read normally.
+     * Invoked only on the render thread. Ordinary queue entries never invoke a gate.
+     */
+    public int nextFrameAvailability() {
+        QueueDataCommand block = currentBlock != null ? currentBlock : blocks.peekFirst();
+        if (block == null) return -1;
+        if (block.frameAvailability == null) return 1;
+        int ready = block.frameAvailability.applyAsInt(currentBlock == null ? block.getStartFrame() : frameIndex);
+        if (ready < 0) {
+            checkBlock();
+            finishingBlock = currentBlock;
+            autoStopPending = currentBlock.isAutoStop();
+            setCurrentBlock(null);
+        }
+        return ready;
+    }
+
     private void checkBlock() {
         if (currentBlock == null) {
             synchronized (blocks) {

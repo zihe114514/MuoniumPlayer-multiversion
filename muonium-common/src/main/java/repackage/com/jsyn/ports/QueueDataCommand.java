@@ -70,6 +70,10 @@ public abstract class QueueDataCommand extends QueueDataEvent implements Schedul
 
     private static final long serialVersionUID = -1185274459972359536L;
     private UnitDataQueueCallback callback;
+    java.util.function.IntUnaryOperator frameAvailability;
+    public void setFrameAvailability(java.util.function.IntUnaryOperator gate) {
+        this.frameAvailability = gate;
+    }
 
     public QueueDataCommand(UnitDataQueuePort port, SequentialData sequentialData, int startFrame,
             int numFrames) {
