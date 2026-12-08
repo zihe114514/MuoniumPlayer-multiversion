@@ -18,10 +18,24 @@ public final class FfmpegRuntime {
         FfmpegBridge.service().ensureVideoLoaded();
     }
 
-    /** The embedded runtime carries only the verified Windows x64 natives; other platforms install on demand. */
+    /** Windows ships its DLLs unpacked in the runtime; Android ships a pinned companion ZIP in the same JAR. */
     public static boolean hasEmbeddedNative() {
         try {
-            return "windows-x86_64".equals(platform());
+            String platform = platform();
+            return "windows-x86_64".equals(platform) || "android-arm64".equals(platform);
+        } catch (IOException unsupported) {
+            return false;
+        }
+    }
+
+    /**
+     * True when the natives ship inside the MOD but still have to be extracted and staged on first use.
+     * Android's linker refuses to load from external storage, so its embedded archive is not load-ready
+     * until the installer has copied the cohort into a launcher-private directory.
+     */
+    public static boolean embeddedNativeNeedsInstall() {
+        try {
+            return "android-arm64".equals(platform());
         } catch (IOException unsupported) {
             return false;
         }

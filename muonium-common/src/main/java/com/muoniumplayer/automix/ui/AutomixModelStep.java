@@ -52,12 +52,14 @@ public final class AutomixModelStep implements OnboardingStepView {
     /** 状态框的最小宽度：再窄就只剩一枚图标，那不如不画。 */
     private static final double NOTE_MIN_W = 96;
 
-    /** 沉浸感那两张卡。 */
-    private static final String[] IMMERSION_TITLES = {"场景声学", "环境选曲"};
-    private static final String[] IMMERSION_NOTES = {
-            "水下、室内、雨天各有自己的混响与闷响 · 默认关闭",
-            "按周围环境的心情自动换歌（洞穴、森林、夜晚）· 默认关闭"
-    };
+    /**
+     * 沉浸感那张卡：只留场景声学。
+     *
+     * <p>环境选曲是「会替换播放列表」的自动行为，放进首次引导等于让新玩家在还没听过一首歌
+     * 之前就授权它改队列；它改为只在音效工作台的环境选曲页里手动打开。</p>
+     */
+    private static final String IMMERSION_TITLE = "场景声学";
+    private static final String IMMERSION_NOTE = "水下、室内、雨天各有自己的混响与闷响 · 默认关闭";
 
     private volatile FoliaModelManager.Kind activeKind;
     private volatile String message = "模型是可选组件；不下载仍可使用原版智能淡化。";
@@ -69,12 +71,12 @@ public final class AutomixModelStep implements OnboardingStepView {
                        double x, double y, double width, double height,
                        double mouseX, double mouseY) {
         OnboardingUi.drawHeader("AUTOMIX · IMMERSION", "让音乐跟着世界一起变",
-                "Folia 在本机分析节拍与乐段；声学与环境选曲决定音乐要不要回应你所处的环境。", x, y);
+                "Folia 在本机分析节拍与乐段；场景声学决定音乐要不要回应你所处的环境。", x, y);
 
-        // 这一页有两组彼此独立的东西：三张模型卡（要下载、要点）和两张沉浸感开关卡。
-        // 竖着排下来在常规档要多占 74 逻辑像素，主按钮会被挤出内容带 —— 而 854×480 正是
+        // 这一页有两组彼此独立的东西：三张模型卡（要下载、要点）和一张沉浸感开关卡。
+        // 竖着排下来在常规档要多占一截，主按钮会被挤出内容带 —— 而 854×480 正是
         // 真机最常用的一档。所以分成左右两栏：左栏模型（窄一点，它本来也只要一行字 + 一个按钮），
-        // 右栏两张开关卡。窄到排不开两栏时（compact）才退回竖排，那时两张开关卡会被裁掉下半截，
+        // 右栏那张开关卡。窄到排不开两栏时（compact）才退回竖排，那时开关卡可能被裁掉下半截，
         // 由内容带下沿那道渐隐交代 —— 但主按钮永远在第一屏。
         boolean twoColumns = OnboardingUi.metric().cardColumns() > 1;
         if (!twoColumns) {
@@ -86,7 +88,7 @@ public final class AutomixModelStep implements OnboardingStepView {
         double leftW = Math.max(0, (width - gap) * .62);
         double rightW = width - gap - leftW;
         renderModels(controller, x, y, leftW, height, mouseX, mouseY);
-        renderImmersion(controller, x + leftW + gap, immersionY(y), rightW, mouseX, mouseY);
+        renderImmersion(controller, x + leftW + gap, immersionTop(y, true), rightW, mouseX, mouseY);
         renderActionBar(controller, x, y, width, height, mouseX, mouseY);
     }
 
@@ -97,8 +99,7 @@ public final class AutomixModelStep implements OnboardingStepView {
         renderModels(controller, x, y, width, 0, mouseX, mouseY);
         // 竖排时沉浸感排在模型列<b>之后</b>：起点是模型列下沿再加一道栏间距。
         // （两栏时它才与模型卡共用顶线，见 render 里那条。）
-        renderImmersion(controller, x, rowsBottom(y) + OnboardingUi.metric().cardGap,
-                width, mouseX, mouseY);
+        renderImmersion(controller, x, immersionTop(y, false), width, mouseX, mouseY);
         renderActionBar(controller, x, y, width, height, mouseX, mouseY);
     }
 
@@ -144,33 +145,28 @@ public final class AutomixModelStep implements OnboardingStepView {
     }
 
     /**
-     * 两张沉浸感开关卡：场景声学、环境选曲。
+     * 沉浸感开关卡：场景声学。
      *
-     * <p>两张都是「总开关」粒度，不做分项（水下/室内/降水）——引导要的是「你要不要这个方向」，
+     * <p>「总开关」粒度，不做分项（水下/室内/降水）——引导要的是「你要不要这个方向」，
      * 细项留给 HUD 设置。分项全默认开着，所以总开关一开就是完整效果。</p>
      */
     private void renderImmersion(OnboardingController controller,
                                  double x, double top, double width,
                                  double mouseX, double mouseY) {
         double cardH = immersionCardHeight();
-        double gap = OnboardingUi.metric().cardGap;
-        for (int i = 0; i < 2; i++) {
-            double cardY = top + i * (cardH + gap);
-            boolean on = i == 0 ? controller.acousticsEnabled() : controller.ambientEnabled();
-            boolean hover = OnboardingUi.inside(mouseX, mouseY, x, cardY, width, cardH);
-            int accent = i == 0 ? OnboardingUi.AQUA : OnboardingUi.VIOLET;
-            OnboardingUi.CardState state = on ? OnboardingUi.CardState.SELECTED
-                    : (hover ? OnboardingUi.CardState.HOVER : OnboardingUi.CardState.IDLE);
-            double[] content = OnboardingUi.card(x, cardY, width, cardH, state, accent);
-            double textX = OnboardingUi.cardIcon(
-                    i == 0 ? FoliaLucideIcons.RUNTIME : FoliaLucideIcons.SPARKLE,
-                    i == 0 ? PartyIcons.FRAME : PartyIcons.NOTE,
-                    content, Math.min(28, content[3] * .6), accent, state);
-            double switchW = Math.min(20, content[3] * .62) * 1.75;
-            OnboardingUi.cardText(content, textX, IMMERSION_TITLES[i],
-                    IMMERSION_NOTES[i], switchW + 10, state);
-            OnboardingUi.cardSwitch(content, on, accent);
-        }
+        boolean on = controller.acousticsEnabled();
+        boolean hover = OnboardingUi.inside(mouseX, mouseY, x, top, width, cardH);
+        int accent = OnboardingUi.AQUA;
+        OnboardingUi.CardState state = on ? OnboardingUi.CardState.SELECTED
+                : (hover ? OnboardingUi.CardState.HOVER : OnboardingUi.CardState.IDLE);
+        double[] content = OnboardingUi.card(x, top, width, cardH, state, accent);
+        double textX = OnboardingUi.cardIcon(
+                FoliaLucideIcons.RUNTIME, PartyIcons.FRAME,
+                content, Math.min(28, content[3] * .6), accent, state);
+        double switchW = Math.min(20, content[3] * .62) * 1.75;
+        OnboardingUi.cardText(content, textX, IMMERSION_TITLE,
+                IMMERSION_NOTE, switchW + 10, state);
+        OnboardingUi.cardSwitch(content, on, accent);
     }
 
     /** 主行动条：按钮 + 右边状态框。 */
@@ -236,36 +232,40 @@ public final class AutomixModelStep implements OnboardingStepView {
         }
     }
 
-    /** 沉浸感每张卡的高度。跟排版档走，但比模型行矮一点（它们没有按钮）。 */
+    /** 沉浸感卡的高度。跟排版档走，但比模型行矮一点（它没有按钮）。 */
     public static double immersionCardHeight() {
         return Math.max(46, OnboardingUi.metric().cardHeight - 4);
     }
 
-    /** 沉浸感两张卡的起点：与模型卡<b>同一条顶线</b>（两栏排版时它们是并排的两列）。 */
+    /** 沉浸感开关卡的起点：与模型卡<b>同一条顶线</b>（两栏排版时它们是并排的两列）。 */
     public static double immersionY(double y) {
         return rowY(y, 0);
     }
 
-    /** 沉浸感那两张卡占的总高（含中间那道缝）。 */
+    /**
+     * 沉浸感卡的顶边：两栏时与模型卡同顶线，单列（紧凑档）时排在模型列之后。
+     *
+     * <p>绘制与命中测试都读这一份。命中测试以前两个分支都取了 {@link #immersionY}，
+     * 单列时卡画在模型列下方、点击区却留在模型首行 —— 看得见点不到，点下去还会误触下载。</p>
+     */
+    public static double immersionTop(double y, boolean twoColumns) {
+        return twoColumns ? immersionY(y) : rowsBottom(y) + OnboardingUi.metric().cardGap;
+    }
+
+    /** 沉浸感那张卡占的总高。 */
     static double immersionHeight() {
-        return immersionCardHeight() * 2 + OnboardingUi.metric().cardGap;
+        return immersionCardHeight();
     }
 
     /**
      * 这一页最后一行的下沿。
      *
-     * <p>两栏排版时取两列里<b>更高的那一列</b>：模型列三张卡、沉浸感列两张卡，谁长听谁的。
-     * 竖排（紧凑档）时两列首尾相接，所以是加起来的。</p>
+     * <p>两栏排版时取两列里<b>更高的那一列</b>：模型列三张卡、沉浸感列一张卡，谁长听谁的；
+     * 竖排（紧凑档）时沉浸感卡本来就排在模型列之后，下沿自然是它的底边。</p>
      */
     static double contentBottom(double y) {
-        double models = rowsBottom(y);
-        double immersion = immersionY(y) + immersionHeight();
         boolean twoColumns = OnboardingUi.metric().cardColumns() > 1;
-        if (twoColumns) {
-            return Math.max(models, immersion);
-        }
-        // 竖排：沉浸感排在模型行之后，中间留一道栏间距。
-        return models + OnboardingUi.metric().cardGap + immersionHeight();
+        return Math.max(rowsBottom(y), immersionTop(y, twoColumns) + immersionHeight());
     }
 
     public static double rowY(double y, int index) {
@@ -285,7 +285,7 @@ public final class AutomixModelStep implements OnboardingStepView {
         return KINDS.length;
     }
 
-    /** 整页要占多高：三张模型卡 + 两张沉浸感卡 + 主行动条。 */
+    /** 整页要占多高：三张模型卡 + 沉浸感卡 + 主行动条。 */
     static double contentHeight() {
         return contentBottom(0) + CTA_GAP + CTA_H;
     }
@@ -299,7 +299,7 @@ public final class AutomixModelStep implements OnboardingStepView {
      * 主行动条的 y（相对页顶）。
      *
      * <p>钉在内容带<b>底部</b>，而不是跟在卡片流后面：这一页是全引导最高的一页
-     * （三张模型卡 + 两张沉浸感卡 + 主按钮），在 427×240、640×360@70% 这类又宽又矮的
+     * （三张模型卡 + 沉浸感卡 + 主按钮），在 427×240、640×360@70% 这类又宽又矮的
      * 档位上，卡片流会超到内容带外面去。主按钮是这一页唯一必须点得到的东西，
      * 所以它反着算——从带子底部往上留 {@link #CTA_BOTTOM_GAP}，卡片流超出的部分由
      * {@code clipStep} 裁掉（裁卡片只是「窗口太小」，丢掉主按钮才是「这页没法完成」）。</p>
@@ -328,7 +328,6 @@ public final class AutomixModelStep implements OnboardingStepView {
         double leftW = twoColumns ? Math.max(0, (width - gap) * .62) : width;
         double rightX = twoColumns ? x + leftW + gap : x;
         double rightW = twoColumns ? width - gap - leftW : width;
-        double rightTop = twoColumns ? y : immersionY(y);
 
         for (int i = 0; i < KINDS.length; i++) {
             if (OnboardingUi.inside(mouseX, mouseY, x, rowY(y, i), leftW, rowHeight())) {
@@ -336,19 +335,12 @@ public final class AutomixModelStep implements OnboardingStepView {
                 return true;
             }
         }
-        // 两张沉浸感开关卡：点整张卡都能翻，不必非得点中那枚胶囊。
+        // 沉浸感开关卡：点整张卡都能翻，不必非得点中那枚胶囊。
         double immersionH = immersionCardHeight();
-        double immersionTop = twoColumns ? immersionY(y) : rightTop;
-        for (int i = 0; i < 2; i++) {
-            double cardY = immersionTop + i * (immersionH + OnboardingUi.metric().cardGap);
-            if (OnboardingUi.inside(mouseX, mouseY, rightX, cardY, rightW, immersionH)) {
-                if (i == 0) {
-                    controller.setAcousticsEnabled(!controller.acousticsEnabled());
-                } else {
-                    controller.setAmbientEnabled(!controller.ambientEnabled());
-                }
-                return true;
-            }
+        double cardTop = immersionTop(y, twoColumns);
+        if (OnboardingUi.inside(mouseX, mouseY, rightX, cardTop, rightW, immersionH)) {
+            controller.setAcousticsEnabled(!controller.acousticsEnabled());
+            return true;
         }
         if (OnboardingUi.inside(mouseX, mouseY, x, ctaY(y, height), ctaWidth(width), CTA_H)) {
             if (allInstalled()) {

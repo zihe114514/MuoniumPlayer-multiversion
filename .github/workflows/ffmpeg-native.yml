@@ -1,6 +1,6 @@
 name: FFmpeg audio and video-cover native candidates (Windows, Android arm64, Linux x64)
 
-# Three source targets only; Windows embedded and other ABIs on demand. No publishing/device claim.
+# Three source targets only; Windows and Android arm64 embedded, other ABIs on demand. No publishing/device claim.
 "on":
   workflow_dispatch:
   pull_request:

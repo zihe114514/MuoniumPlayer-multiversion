@@ -47,15 +47,10 @@ public interface OnboardingController {
 
     void adjustHudSetting(HudSetting setting, float delta);
 
-    // ------------------------------------------------ 沉浸感（声学 + 环境选曲）
+    // ------------------------------------------------ 沉浸感（场景声学）
 
-    /** 场景声学总开关。默认关闭——这是引导里唯一「开箱不问就不会被打开」的一组功能。 */
+    /** 场景声学总开关。默认关闭——这是引导里唯一「开箱不问就不会被打开」的功能。 */
     boolean acousticsEnabled();
 
     void setAcousticsEnabled(boolean value);
-
-    /** 环境选曲总开关，默认关闭。 */
-    boolean ambientEnabled();
-
-    void setAmbientEnabled(boolean value);
 }

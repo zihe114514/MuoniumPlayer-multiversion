@@ -8,9 +8,9 @@ import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
 /**
  * 播放器里用图标字体绘制的几枚控件图标。
  *
- * <p>「下一首播放」来自 {@code muonium/fonts/player-queue-icons.ttf}（圆角播放三角 + 加号角标，
- * 码位 U+E309）；「添加到歌单」与「下一首播放列表」来自另一批 fontello 导出
- * {@code muonium/fonts/player-action-icons.ttf}（U+E113 方框加号、U+E144 播放三角 + 列表）。
+ * <p>「下一首播放」来自合并图标字体 {@code muonium/fonts/muonium-icons.ttf}（圆角播放三角 + 加号角标，
+ * E040 段，原 player-queue-icons U+E309）；「添加到歌单」与「下一首播放列表」在 E050 段
+ * （原 player-action-icons 的 U+E113 方框加号、U+E144 播放三角 + 列表）。
  * 三枚共用同一套"按实测墨迹挑字号 + 按墨迹居中"的构造逻辑，所以放在同一个工厂里。</p>
  *
  * <p>为什么用字体而不是贴图：「下一首播放」此前是把同一个字形烘成 96×96 PNG 再按 20×20 画出来的，
@@ -19,20 +19,20 @@ import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
  * 也和项目里其它图标字体（icomoon / music / music-brand-icons / qq-music-icons）走同一条渲染链、
  * 同样可以跟随主题染色。</p>
  *
- * <p>码位放在独立字体里而不是并入既有的 {@code fontello.ttf}：那份字体已经占用了
- * U+E001..U+E004、U+E800..U+E802、U+F127、U+F234，混进同一个文件迟早撞码。这也是
- * {@code music-brand-icons} 与 {@code qq-music-icons} 各自独立成包的原因。</p>
+ * <p>历史上码位放在独立字体里（{@code fontello.ttf} 已占用 U+E001..E004 / E800..E802 /
+ * F127 / F234，混进同一份迟早撞码）。2026-12-08 合并字体按源字体分块重映射，撞码消除；
+ * PLAY_NEXT 与另两枚常量仍来自不同的段，绘制时按各自档位配对。</p>
  *
  * <p>三枚的对齐与大小都是量出来的，不是估的，见 {@link #newPlayNextButton(double)} 的说明。</p>
  */
 public final class PlayerQueueIcons {
 
     /** 圆角播放三角 + 加号角标（歌曲行的「下一首播放」）。 */
-    public static final String PLAY_NEXT = "\ue309";
+    public static final String PLAY_NEXT = "\ue040";
     /** 方框加号 + 上方一横（歌曲行的「添加到歌单」）。 */
-    public static final String ADD_TO_PLAYLIST = "\ue113";
+    public static final String ADD_TO_PLAYLIST = "\ue050";
     /** 播放三角 + 三条横线（播放条右下角的「下一首播放列表」抽屉开关）。 */
-    public static final String PLAY_QUEUE = "\ue144";
+    public static final String PLAY_QUEUE = "\ue051";
 
     /**
      * 墨迹高度占按钮边长的目标比例。

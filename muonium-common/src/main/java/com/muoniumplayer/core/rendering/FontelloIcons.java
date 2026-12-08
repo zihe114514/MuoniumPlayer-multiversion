@@ -6,15 +6,15 @@ package com.muoniumplayer.core.rendering;
  */
 public final class FontelloIcons {
 
-    public static final String QQ = "\ue001";
-    public static final String TEXT_SIZE = "\ue002";
-    public static final String BACK = "\ue003";
-    public static final String WECHAT = "\ue004";
-    public static final String LINK = "\ue800";
-    public static final String WARNING = "\ue801";
-    public static final String LEADERBOARD = "\ue802";
-    public static final String UNLINK = "\uf127";
-    public static final String ACCOUNT_ADD = "\uf234";
+    public static final String QQ = "\ue000";
+    public static final String TEXT_SIZE = "\ue001";
+    public static final String BACK = "\ue002";
+    public static final String WECHAT = "\ue003";
+    public static final String LINK = "\ue004";
+    public static final String WARNING = "\ue005";
+    public static final String LEADERBOARD = "\ue006";
+    public static final String UNLINK = "\ue007";
+    public static final String ACCOUNT_ADD = "\ue008";
 
     private FontelloIcons() {
     }

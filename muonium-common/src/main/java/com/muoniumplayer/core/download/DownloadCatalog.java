@@ -171,7 +171,7 @@ public final class DownloadCatalog {
         Status status = complete ? Status.INSTALLED : downloading
                 ? (HttpDownloadRace.networkState().waitingTasks() > 0 ? Status.WAITING_NETWORK : Status.DOWNLOADING)
                 : FontAssetDownload.hasFailed() ? Status.FAILED : Status.NOT_INSTALLED;
-        items.add(item("fonts", "完整字体", "苹方 + Noto Sans KR · 4 个字体文件",
+        items.add(item("fonts", "韩文字体", "Noto Sans KR · 2 个字体文件（界面正文用系统字体，无需下载）",
                 FontAssetDownload.fontCacheDir().getAbsolutePath(), Group.FONTS, status,
                 FontAssetDownload.catalogProgress(), FontAssetDownload.catalogFailure(), false, "", null));
     }
@@ -226,8 +226,10 @@ public final class DownloadCatalog {
         FfmpegNativeAssets.Snapshot state = FfmpegNativeAssets.snapshot();
         Status status;
         boolean embedded = FfmpegRuntime.hasEmbeddedNative();
+        // An embedded Android archive still has to be installed into a launcher-private directory.
+        boolean installable = FfmpegRuntime.embeddedNativeNeedsInstall();
         if (FfmpegRuntime.linkageFailure() != null) status = Status.FAILED;
-        else if (embedded || FfmpegRuntime.isLoaded() || state.phase() == FfmpegNativeAssets.Phase.READY) status = Status.INSTALLED;
+        else if ((embedded && !installable) || FfmpegRuntime.isLoaded() || state.phase() == FfmpegNativeAssets.Phase.READY) status = Status.INSTALLED;
         else status = switch (state.phase()) {
             case DOWNLOADING -> HttpDownloadRace.networkState().waitingTasks() > 0 ? Status.WAITING_NETWORK : Status.DOWNLOADING;
             case INSTALLING -> Status.INSTALLING;
@@ -235,13 +237,14 @@ public final class DownloadCatalog {
             case UNSUPPORTED -> Status.UNSUPPORTED;
             default -> Status.NOT_INSTALLED;
         };
-        boolean canPrepare = !embedded && FfmpegRuntime.linkageFailure() == null
+        boolean canPrepare = (!embedded || installable) && FfmpegRuntime.linkageFailure() == null
                 && (status == Status.NOT_INSTALLED || status == Status.FAILED);
         String message = FfmpegRuntime.linkageFailure() == null ? state.detail() : "原生音频初始化失败，修复依赖后请重启游戏";
         String location = embedded ? "随 MOD 内置" : ConfigPaths.FFMPEG_NATIVE_ROOT.getAbsolutePath();
-        items.add(item("ffmpeg-native", "音频解码引擎", "FFmpeg 8.1.2 · JavaCPP · "
-                        + (embedded ? "Windows 精简版" : "首次使用按需下载"), location, Group.AUDIO,
-                status, state.percent(), message, false, canPrepare ? "下载/修复" : "",
+        String source = installable ? "精简版 · 内置，首次使用解压"
+                : embedded ? "Windows 精简版" : "首次使用按需下载";
+        items.add(item("ffmpeg-native", "音频解码引擎", "FFmpeg 8.1.2 · JavaCPP · " + source, location, Group.AUDIO,
+                status, state.percent(), message, false, canPrepare ? "解压/修复" : "",
                 canPrepare ? FfmpegNativeAssets::retryAsync : null));
     }
 

@@ -5,7 +5,7 @@
   "javaCppVersion": "1.5.14",
   "ffmpegMavenVersion": "8.1.2-1.5.14",
   "minimumJava": 17,
-  "bundleClassifierPolicy": "windows-embedded-other-on-demand",
+  "bundleClassifierPolicy": "windows-and-android-embedded-other-on-demand",
   "platforms": [
     "windows-x86_64",
     "linux-x86_64",

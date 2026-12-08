@@ -1,7 +1,8 @@
 package com.muoniumplayer.core.rendering;
 
 /**
- * 单独打包的音源品牌图标字体的码位，以及<b>取不到矢量字标时的兜底字标</b>。
+ * 音源品牌图标字形的码位（合并图标字体 {@code muonium/fonts/muonium-icons.ttf}：网易云 E011、
+ * 私人 FM E012、QQ 音乐 E030、YouTube E020 段），以及<b>取不到矢量字标时的兜底字标</b>。
  *
  * <p>酷狗、哔哩哔哩、汽水三家都已经有真正的矢量标识了（见 {@link BrandVectorIcons}），下面留着的
  * 三个单字常量在正常路径上不再出现：矢量路径解析不出来时才会被画出来，免得卡片上留下一块空白。
@@ -10,10 +11,10 @@ package com.muoniumplayer.core.rendering;
  */
 public final class MusicBrandIcons {
 
-    /** 来自 fontello-54446a4c 的 QQ 音乐品牌字形；与 QQ 登录图标分开。 */
-    public static final String QQ_MUSIC = "\ue888";
+    /** 来自 fontello-54446a4c 的 QQ 音乐品牌字形（原 qq-music-icons U+E888）。 */
+    public static final String QQ_MUSIC = "\ue030";
 
-    public static final String NETEASE_CLOUD_MUSIC = "\ue801";
+    public static final String NETEASE_CLOUD_MUSIC = "\ue011";
 
     /**
      * 酷狗音乐的兜底字标。
@@ -24,10 +25,10 @@ public final class MusicBrandIcons {
      * 它已经让位给 {@link BrandVectorIcons} 里的矢量字标。</p>
      */
     public static final String KUGOU_MONOGRAM = "酷";
-    public static final String PERSONAL_FM = "\ue802";
+    public static final String PERSONAL_FM = "\ue012";
 
     /** 来自内置 youtube-icons 字体的 YouTube 播放按钮标识。 */
-    public static final String YOUTUBE = "\ue803";
+    public static final String YOUTUBE = "\ue020";
 
     /**
      * 哔哩哔哩的兜底字标，理由同 {@link #KUGOU_MONOGRAM}：两份图标字体里都没有 B 站的字形。

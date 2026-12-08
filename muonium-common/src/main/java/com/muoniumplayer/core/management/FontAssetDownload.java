@@ -20,17 +20,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 完整界面字体（苹方常规/中黑 + 韩文 Noto Sans KR 常规/粗体）的自动下载器。
+ * 韩文回退字体（Noto Sans KR 常规/粗体）的自动下载器。
  *
  * <h2>为什么需要它</h2>
- * 两份全量中文字体各约 10 MB，打进主包要让十个发行渠道每个都背上约 17 MB（压缩后）。
- * 主包里因此只留<b>精简子集</b>（GB2312 全部汉字 + 假名 + 常用标点，每份约 2.2 MB），
- * 首启动够用；本类把完整版从公开的清单仓库拉到 {@code config/muonium/fonts/}，
- * 校验字节数与 sha256 后<b>热启用</b>——{@link FontManager#applyFullFontAssets}
- * 在渲染线程上换掉所有渲染器回退链里的子集实例，不重启、不重建控件树。
- *
- * <p>韩文两份（Noto Sans KR，各约 6 MB）主包<b>完全不</b>带：韩文界面文字本来就少，
- * 首启动等几十秒下载即可，不值得每个发行渠道都背上这份体积。下载完成后由
+ * 韩文 Noto Sans KR 两份各约 6 MB，打进主包要让每个发行渠道都背上这份多数玩家
+ * 用不到的体积；本类把它们从公开的清单仓库拉到 {@code config/muonium/fonts/}，
+ * 校验字节数与 sha256 后<b>热启用</b>——{@link FontManager#applyKoreanFallback}
+ * 在渲染线程上把它们挂进所有正文渲染器的回退链尾，不重启、不重建控件树。
+ * 韩文界面文字本来就少，首启动等几十秒下载即可。下载完成后由
  * {@link FontManager#applyKoreanFallback} 追加进正文渲染器的回退链尾，同一会话内
  * 韩文即刻可显示。</p>
  *
@@ -45,15 +42,15 @@ import java.util.Locale;
  *
  * <h2>触发条件（同时满足才下载）</h2>
  * <ol>
- *   <li>缓存目录里四份字体没有全部就位（存在但大小不符钉值视为未就位，会重下那一份）；</li>
+ *   <li>缓存目录里两份韩文没有全部就位（存在但大小不符钉值视为未就位，会重下那一份）；</li>
  *   <li>没有被 {@value #PROP_ENABLED} 显式关掉；</li>
  *   <li>不在下载中，且本会话的尝试预算与冷却时间还允许。</li>
  * </ol>
  *
  * <h2>钉死字节数与 sha256</h2>
- * 换字体文件时三处必须一起改：清单仓库 {@code fonts/} 目录里的文件、本类的
- * {@link #PACKS}、主包资源里的精简子集（苹方两份才有主包子集；韩文两份刻意不进主包，
- * 子集必须<b>小于</b>钉住的全量字节数，静态测试会盯）。
+ * 换字体文件时两处必须一起改：清单仓库 {@code fonts/} 目录里的文件、本类的
+ * {@link #PACKS}。韩文两份刻意不进主包，
+
  * {@code -Dmuonium.fonts.dir=...} 可从本地目录取包（离线核对用），
  * 校验判据与网络路径完全一致。
  */
@@ -100,16 +97,13 @@ public final class FontAssetDownload {
     }
 
     /**
-     * 四份完整字体，与清单仓库 {@code fonts/} 目录里实际托管的文件一致
-     * （sha256 以仓库文件为准，发布时由静态测试对拍）。前两份是苹方（主包带精简子集），
-     * 后两份是韩文 Noto Sans KR（Google Fonts 静态字重 400/700，OFL 许可，
-     * 主包刻意不带——首启动下载，见类注释）。
+     * 两份韩文字体，与清单仓库 {@code fonts/} 目录里实际托管的文件一致
+     * （sha256 以仓库文件为准，发布时由静态测试对拍）。韩文 Noto Sans KR
+     * （Google Fonts 静态字重 400/700，OFL 许可）主包不带——首启动下载。
+     * 苹方全量包已随主包文本字体一起移除（2026-12-08）：中文由系统字体绘制，
+     * 不再需要任何下载补包。
      */
     static final List<Pack> PACKS = List.of(
-            new Pack("pf_normal.ttf", 10_757_580L,
-                    "4e8f76364b3473e758f39ccba589655edd279de70e3dfd8d62c63727c801f0db"),
-            new Pack("pf_middleblack.ttf", 10_606_736L,
-                    "ebf0c40a72eb8f1ebca9713853556e85276d3d227dde985cb24c1f5e9eca3d7c"),
             new Pack("notosanskr_regular.ttf", 6_191_364L,
                     "b4a747e78805bc25b610dcfc3003cb5fb2e2ec034763774b24216ed15889eef4"),
             new Pack("notosanskr_bold.ttf", 6_189_424L,
@@ -136,7 +130,7 @@ public final class FontAssetDownload {
     /** 全部就位后置位；渲染线程在 {@link #pollFromRenderThread()} 里取走并热启用。 */
     private static volatile boolean pendingSwap;
     /**
-     * 下载线程上先行解析好的四个全量 {@code Font} 实例（苹方两份 + 韩文两份，已登记 Skija）。
+     * 下载线程上先行解析好的两份韩文全量 {@code Font} 实例（已登记 Skija）。
      * 解析 30 MB 字体要几百毫秒，放下载线程做，渲染线程只做引用替换，
      * 热启用那一帧不掉帧。
      */
@@ -245,7 +239,7 @@ public final class FontAssetDownload {
     /**
      * 渲染线程每帧的钩子（挂在灵动岛的渲染入口上，五棵版本树零改动）：
      * <ol>
-     *   <li>完整字体已就位且本会话还没启用 → 读出字节、{@link FontManager#applyFullFontAssets}
+     *   <li>韩文字体已就位且本会话还没启用 → 读出字节、经 {@link FontManager#applyFullFontAssets}
      *       热启用、灵动岛报一次「已就绪」；</li>
      *   <li>否则按 {@link #REPOLL_INTERVAL_NANOS} 节流地重评下载（网络恢复后的会话内重试）。</li>
      * </ol>
@@ -262,9 +256,9 @@ public final class FontAssetDownload {
                 ensureFonts();
             }
         } catch (Throwable failure) {
-            // 钩子挂在每帧渲染路径上，任何异常都不许向上冒——字体最多保持子集，
+            // 钩子挂在每帧渲染路径上，任何异常都不许向上冒——最坏情况是本会话没有韩文回退，
             // 下次启动走正常加载路径。
-            System.out.println("[MuoniumPlayer/FontAsset] 渲染线程热启用失败，保持精简子集："
+            System.out.println("[MuoniumPlayer/FontAsset] 渲染线程韩文热启用失败："
                     + failure);
             pendingSwap = false;
         }
@@ -276,7 +270,7 @@ public final class FontAssetDownload {
         if (fonts == null || fonts.length != PACKS.size()) {
             return false;
         }
-        boolean applied = FontManager.applyFullFontAssets(fonts[0], fonts[1], fonts[2], fonts[3]);
+        boolean applied = FontManager.applyFullFontAssets(null, null, fonts[0], fonts[1]);
         if (!applied) {
             // 字体缓存还没填好（FontManager 尚未 init）：实例不消费，下一帧再试，
             // 否则这一份解析结果会被扔掉、本会话只能停在子集。
@@ -284,12 +278,12 @@ public final class FontAssetDownload {
         }
         pendingFonts = null;
         com.muoniumplayer.core.rendering.DownloadDynamicIsland.showFontAssetReady();
-        System.out.println("[MuoniumPlayer/FontAsset] 完整字体已热启用（本会话内生僻字/繁体/韩文即刻可用）");
+        System.out.println("[MuoniumPlayer/FontAsset] 韩文回退已热启用（本会话内韩文即刻可显示）");
         return true;
     }
 
     /**
-     * 下载线程的收尾：读出四份已校验的字体字节（苹方两份 + 韩文两份）、解析成 AWT Font
+     * 下载线程的收尾：读出两份已校验的韩文字体字节、解析成 AWT Font
      * 并登记 Skija，然后置位待热启用。解析失败按整体失败处理（文件在磁盘上，冷却重试时
      * 只会重走这一步而不会重新下载）。
      */
@@ -391,7 +385,7 @@ public final class FontAssetDownload {
             for (String mirror : MIRRORS) {
                 urls.add(mirror + pack.fileName());
             }
-            // 四份字体共享一张进度卡：领先路字节加上前几份的 baseBytes 再换算总百分比。
+            // 两份字体共享一张进度卡：领先路字节加上前一份的 baseBytes 再换算总百分比。
             HttpDownloadRace.fetch(urls, pack.bytes(), pack.sha256(), part, raceDone -> {
                 long overall = Math.min(totalBytes, baseBytes + raceDone);
                 announceProgress((int) Math.min(100L, overall * 100L / totalBytes));

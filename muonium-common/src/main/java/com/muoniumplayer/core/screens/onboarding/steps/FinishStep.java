@@ -89,14 +89,9 @@ public final class FinishStep implements OnboardingStepView {
         }
     }
 
-    /** 沉浸感那一行摘要：两项都开、只开一项、都没开。 */
+    /** 沉浸感那一行摘要：场景声学开/关。 */
     private static String immersionSummary(OnboardingController controller) {
-        boolean acoustics = controller.acousticsEnabled();
-        boolean ambient = controller.ambientEnabled();
-        if (acoustics && ambient) return "声学 + 环境选曲";
-        if (acoustics) return "场景声学";
-        if (ambient) return "环境选曲";
-        return "保持关闭";
+        return controller.acousticsEnabled() ? "场景声学" : "保持关闭";
     }
 
     /** 摘要卡的高度：跟排版档走，比正文卡矮一点（它只有一行）。 */

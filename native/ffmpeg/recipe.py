@@ -234,10 +234,13 @@ def license_entries():
 
 def write_jar(path, entries):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as jar:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as jar:
         for name, data in sorted(entries.items()):
             info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            # writestr 里传 ZipInfo 时构造器的 compresslevel 不会传导，必须逐条目显式给；
+            # 漏掉这条会静默落回实现默认级别（实测 .so 内层每包差约 0.23 MB）。
+            info.compress_level = 9
             info.external_attr = 0o644 << 16
             jar.writestr(info, data)
 
@@ -424,7 +427,7 @@ def aggregate(args):
     report = {"schemaVersion": 1, "provenance": PROVENANCE, "platforms": platform_report,
               "releaseReady": False, "androidRuntime": "not-verified-by-host-CI",
               "tlsHardening": next(iter(profiles)), "tlsSecurityProductionVerified": False,
-              "distribution": "internal source-candidate aggregate; Windows embedded, other ABIs on demand"}
+              "distribution": "internal source-candidate aggregate; Windows and Android embedded, other ABIs on demand"}
     entries["META-INF/muonium/ffmpeg/bundle-report.json"] = (json.dumps(report, indent=2) + "\n").encode()
     write_jar(args.output, entries)
     dump(args.output.with_suffix(".report.json"), {**report, "bundleBytes": args.output.stat().st_size, "sha256": sha(args.output)})

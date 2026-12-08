@@ -61,6 +61,31 @@ public final class WorldLyricsBridge {
     private static boolean tracedShaderActive;
     private static boolean tracedHudDraw;
 
+    /** 光影包激活的聊天警告只发一次（跨状态翻转不重复打扰）。 */
+    private static boolean shaderChatWarned;
+
+    /**
+     * 光影包激活首检 → 聊天栏警告。3D 歌词在光影下默认通路（信标程序/世界阶段）
+     * 可能被包的后处理加工（打光/变暗），开「更激进的适配」（present 直画）可
+     * 完全绕开；未开则一并提示开启路径。只发一次。
+     */
+    private static void warnShaderPackIfNeeded(boolean shaderActive) {
+        if (!shaderActive || shaderChatWarned) return;
+        shaderChatWarned = true;
+        try {
+            String hint = HudConfig.worldLyricsHudDraw
+                    ? "检测到光影包：3D 歌词已走「更激进的适配」（直画最终画面）。"
+                    + "若歌词仍异常请反馈。"
+                    : "检测到光影包：3D 歌词可能被光影后处理影响（变暗/忽明忽暗）。"
+                            + "如遇异常，请在 播放器设置 → 歌词样式 中开启「更激进的适配」。";
+            Minecraft.getInstance().gui.getChat()
+                    .addMessage(net.minecraft.network.chat.Component.literal(hint));
+        } catch (Throwable t) {
+            // 聊天栏不可用（极早期/异常界面状态）不打扰渲染：只留一行日志。
+            logger.info("光影包聊天警告未送达: " + t);
+        }
+    }
+
     private WorldLyricsBridge() {
     }
 
@@ -109,6 +134,7 @@ public final class WorldLyricsBridge {
             // 0. 光影包探测（帧头一次，本帧内渲染层读缓存值）：
             //    光影包激活时 WorldBillboard 改走信标全亮程序（ShaderPackProbe 类注释）
             ShaderPackProbe.refresh();
+            warnShaderPackIfNeeded(ShaderPackProbe.isActive());
             // 「更激进的适配」关闭沿检测：HUD 阶段的连续失败可能把渲染器锁死，
             // 用户关掉开关回到世界阶段路径时立即恢复（不用重启游戏）。
             if (tracedHudDraw && !HudConfig.worldLyricsHudDraw) {

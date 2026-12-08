@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "platform": "android-arm64",
+  "ffmpegVersion": "8.1.2",
+  "javaCppVersion": "1.5.14",
+  "provenance": "source-built-android-audio-and-cover-with-official-jni",
+  "companion": {
+    "file": "muonium-ffmpeg-android-arm64-8.1.2-1.5.14-81fee037bea0afa5.zip",
+    "bytes": 5403484,
+    "sha256": "81fee037bea0afa501c02905cfc226e5960d86c07351d56f60a26e6c444b6386"
+  },
+  "nativeCount": 11,
+  "targetRuntimeTested": false,
+  "files": {
+    "libavcodec.so": {
+      "bytes": 2187296,
+      "sha256": "78bfce81a8d375fbfc7ca35980f477f5f3ef6702fabe6fbf63df00c23e9bd5ba"
+    },
+    "libavformat.so": {
+      "bytes": 5800360,
+      "sha256": "091d13dea6f6ebe2827105e73efb9ee50b0aeacc08cb4c3f307b2cd16fe99ece"
+    },
+    "libavutil.so": {
+      "bytes": 553384,
+      "sha256": "878dedfe3e80e0dcbb8474b60225550f0836eebf0bf8fbc3bd0036aadf13ec8f"
+    },
+    "libjniavcodec.so": {
+      "bytes": 909784,
+      "sha256": "4cb440fa1fe602325041dc20166a2f67b2121dfc35bbf48ee3063930f0d5f055"
+    },
+    "libjniavformat.so": {
+      "bytes": 827520,
+      "sha256": "358114811aa0b3e316754c3ab8f854f26be2852b054e057abd6cbf111471bc7e"
+    },
+    "libjniavutil.so": {
+      "bytes": 1570744,
+      "sha256": "e395e7d4c411fe2085da610e7174bcbe4aeed747b03cacae0fd2c87b192d54f5"
+    },
+    "libjnijavacpp.so": {
+      "bytes": 503400,
+      "sha256": "8eb59b63a85575692d803be379593a08059d92321b8b3f1f642dc95acebd281f"
+    },
+    "libjniswresample.so": {
+      "bytes": 340760,
+      "sha256": "b25b4e7019705a6c67e370ba49ba9ec07bca2f18612cc1955c8154d763a8ac39"
+    },
+    "libjniswscale.so": {
+      "bytes": 388320,
+      "sha256": "667eb515e72a77c76022210963652373ae0e61b25a83674a6665ba2efdbc778b"
+    },
+    "libswresample.so": {
+      "bytes": 74424,
+      "sha256": "2363d88f4ecc3b03f572cb6a9c52d3155d2f744c495b067c14658b575a860d31"
+    },
+    "libswscale.so": {
+      "bytes": 563824,
+      "sha256": "878cfc1516e46f88cd5dbf8906721a4ef60453234ee2bcd088765be0ed5e8c64"
+    }
+  }
+}

@@ -998,16 +998,6 @@ public final class OnboardingScreen extends ExtensionScreen
         com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.setEnabled(value);
     }
 
-    @Override
-    public boolean ambientEnabled() {
-        return com.muoniumplayer.core.ncm.music.ambient.AmbientSettings.isEnabled();
-    }
-
-    @Override
-    public void setAmbientEnabled(boolean value) {
-        com.muoniumplayer.core.ncm.music.ambient.AmbientSettings.setEnabled(value);
-    }
-
     private void saveConfiguration() {
         NeteaseMusicService.setCurrentPlatform(selectedPlatform);
         NCMTheme.setCurrent(selectedTheme);

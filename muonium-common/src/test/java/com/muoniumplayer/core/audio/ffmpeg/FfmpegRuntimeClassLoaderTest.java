@@ -25,5 +25,9 @@ class FfmpegRuntimeClassLoaderTest {
                 "runtime native resources must be visible from the private loader");
         assertNotNull(runtime.getResource("META-INF/maven/org.bytedeco/ffmpeg/pom.properties"),
                 "runtime maven metadata must not be shadowed by another mod's JavaCPP");
+        assertNotNull(runtime.getResource("META-INF/muonium/ffmpeg/embedded/android-arm64/muonium-ffmpeg-companion.zip"),
+                "the Android slim companion must ship inside the runtime JAR");
+        assertNotNull(runtime.getResource("META-INF/muonium/ffmpeg/embedded/android-arm64/build-manifest.json"),
+                "the Android companion manifest must be readable by the installer");
     }
 }
