@@ -2725,11 +2725,13 @@ public class CloudMusic implements SharedConstants {
             lastKuGouRecoveryFormat = null;
 
             File selectedFile = null;
-            AudioPlayer preparedPlayer;
+            final AudioPlayer preparedPlayer;
             try {
                 // Saved resumes and synchronized rooms still use the established seekable path.
-                preparedPlayer = startOffsetMillis > 0L ? null : tryProgressivePlayer(playUrl, song);
-                if (preparedPlayer == null) {
+                AudioPlayer progressivePlayer = startOffsetMillis > 0L ? null : tryProgressivePlayer(playUrl, song);
+                if (progressivePlayer != null) {
+                    preparedPlayer = progressivePlayer;
+                } else {
                     selectedFile = getMusicFile(playUrl, song);
                     if (!isSessionUsable(targetSession)) return false;
                     preparedPlayer = initializePlayer(selectedFile, song);
@@ -2752,9 +2754,8 @@ public class CloudMusic implements SharedConstants {
                 }
             }
             if (!accepted) {
-                final AudioPlayer rejected = preparedPlayer;
-                rejected.stopForReplacement();
-                AudioPlayer.releaseLater(() -> closeQuietly(rejected));
+                preparedPlayer.stopForReplacement();
+                AudioPlayer.releaseLater(() -> closeQuietly(preparedPlayer));
                 return false;
             }
 
