@@ -12,14 +12,11 @@ def distDir = rootProject.file('../dist')
 
 tasks.register('collectDist', Copy) {
     group = 'build'
-    description = "复制 1.7.10 GTNH 客户端与服务端产物到 ${distDir}"
-    dependsOn ':client:build', ':server:build'
+    description = "复制 1.7.10 GTNH 客户端产物到 ${distDir}"
+    dependsOn ':client:build'
 
     from(project(':client').layout.buildDirectory.dir('libs')) {
         include "MuoniumPlayer-1.7.10-gtnh-${project.mod_version}.jar"
-    }
-    from(project(':server').layout.buildDirectory.dir('libs')) {
-        include "MuoniumSync-1.7.10-server-${project.mod_version}.jar"
     }
     into distDir
 
@@ -30,6 +27,6 @@ tasks.register('collectDist', Copy) {
 
 tasks.register('buildAll') {
     group = 'build'
-    description = '构建 1.7.10 GTNH 客户端和服务端 jar 并输出到 dist/'
-    dependsOn ':client:build', ':server:build', 'collectDist'
+    description = '构建 1.7.10 GTNH 客户端 jar 并输出到 dist/'
+    dependsOn ':client:build', 'collectDist'
 }

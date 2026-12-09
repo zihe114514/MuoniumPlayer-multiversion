@@ -27,7 +27,9 @@ public final class RenderLayerNotice {
     }
 
     public static void draw(boolean onScreen) {
-        if (!SkijaHost.isSuspended()) {
+        boolean downloadVisible = SkijaNatives.nativeDownloadVisible();
+        boolean restartPending = SkijaNatives.companionRestartPending();
+        if (!SkijaHost.isSuspended() && !downloadVisible && !restartPending) {
             return;
         }
         Minecraft mc = Minecraft.getMinecraft();
@@ -35,10 +37,11 @@ public final class RenderLayerNotice {
             return;
         }
         FontRenderer font = mc.fontRenderer;
-        boolean downloadVisible = SkijaNatives.nativeDownloadVisible();
         int downloadPercent = SkijaNatives.nativeDownloadPercent();
         List<String> lines = new ArrayList<>();
-        if (downloadVisible) {
+        if (restartPending) {
+            lines.add("MuoniumPlayer: Skija 渲染库已下载完成，请重启游戏生效");
+        } else if (downloadVisible) {
             lines.add("MuoniumPlayer: 正在下载 Skija 渲染库 (" + Math.max(0, Math.min(100, downloadPercent)) + "%)...");
         } else {
             String reason = SkijaHost.suspendReason();

@@ -54,7 +54,8 @@ public final class Display {
     }
 
     /**
-     * 通过 SDL3 属性获取 Windows HWND（用于 CursorUtils 切换鼠标指针样式）。
+     * 获取 Windows HWND（用于 CursorUtils 切换鼠标指针样式）。
+     * 优先走 SDL3（lwjgl3ify 3.x），失败时自动回退 GLFW（旧版 lwjgl3ify 2.x）；
      * 非 Windows 或获取失败时返回 0，调用方会自动走安全降级。
      */
     public static long getHwnd() {
@@ -66,12 +67,19 @@ public final class Display {
             Class<?> sdlVideo = Class.forName("org.lwjgl.sdl.SDLVideo");
             Class<?> sdlProps = Class.forName("org.lwjgl.sdl.SDLProperties");
             int props = (int) sdlVideo.getMethod("SDL_GetWindowProperties", long.class).invoke(null, handle);
-            if (props == 0) {
-                return 0L;
+            if (props != 0) {
+                String propName = (String) sdlVideo.getField("SDL_PROP_WINDOW_WIN32_HWND_POINTER").get(null);
+                long hwnd = (long) sdlProps.getMethod("SDL_GetPointerProperty", int.class, CharSequence.class, long.class)
+                        .invoke(null, props, propName, 0L);
+                if (hwnd != 0L) {
+                    return hwnd;
+                }
             }
-            String propName = (String) sdlVideo.getField("SDL_PROP_WINDOW_WIN32_HWND_POINTER").get(null);
-            return (long) sdlProps.getMethod("SDL_GetPointerProperty", int.class, CharSequence.class, long.class)
-                    .invoke(null, props, propName, 0L);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> glfwWin32 = Class.forName("org.lwjgl.glfw.GLFWNativeWin32");
+            return (long) glfwWin32.getMethod("glfwGetWin32Window", long.class).invoke(null, handle);
         } catch (Throwable ignored) {
             return 0L;
         }

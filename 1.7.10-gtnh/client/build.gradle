@@ -129,11 +129,15 @@ dependencies {
     // VoiceChat API（可选编译期接口，运行时不加载）
     compileOnly files(rootProject.file('../1.20.1 recode/libs/voicechat-api-2.6.27.jar'))
 
-    // 内嵌第三方库：Skija (+ Windows x64 原生库实现即装即用免二次重启) + Types + ZXing + Relocated Rhino + JNA
+    // 内嵌第三方库：Skija Java API + Types + ZXing + Relocated Rhino + JNA
+    // 默认与主仓其余车道一致，不内嵌平台专属原生库，交由 SkijaCompanionDownload 按平台自动下载（兼容 Win/Linux/macOS）；
+    // 如需本地构建 Windows 免重启单包，可传 -PbundleSkijaWindows=true。
     // 注意：GTNH LaunchClassLoader 将 org.slf4j. 列入 loader exclusion，不能打包 org.slf4j，
     // 改由下方字节码重映射把 org/slf4j/* 定向到 com/muoniumplayer/compat/slf4j/*（转发至内置 Log4j2）。
     embeddedLibs "io.github.humbleui:skija-shared:${skijaVer}"
-    embeddedLibs "io.github.humbleui:skija-windows-x64:${skijaVer}"
+    if (Boolean.parseBoolean(project.findProperty('bundleSkijaWindows')?.toString() ?: 'false')) {
+        embeddedLibs "io.github.humbleui:skija-windows-x64:${skijaVer}"
+    }
     embeddedLibs 'io.github.humbleui:types:0.2.0'
     embeddedLibs 'com.google.zxing:core:3.5.3'
     embeddedLibs files(relocateRhino)

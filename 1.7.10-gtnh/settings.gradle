@@ -21,4 +21,3 @@ plugins {
 
 rootProject.name = 'MuoniumPlayer-1.7.10-gtnh'
 include 'client'
-include 'server'
