@@ -17,6 +17,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Bitmap;
@@ -97,6 +98,12 @@ class MusicSearchResultsPanelRenderProbeTest {
                 unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
     }
 
+    /** 还回测试前那一格 OpenAPI 与 SharedConstants.api：进程级单例不还原会污染后面的类。 */
+    @AfterAll
+    static void restoreApiHost() {
+        if (apiSeeded) ApiHost.restore(previousApi);
+    }
+
     private static Unsafe unsafe() throws Exception {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
@@ -126,6 +133,10 @@ class MusicSearchResultsPanelRenderProbeTest {
                     MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
         }
         results.invalidateLayout();
+        // onInit 会真的发一次搜索，把内容槽切进「搜索中」态：状态层盖在上面，
+        // 行就算塞进 results 也画不出来。探针自己把内容层切成可见。
+        ((com.muoniumplayer.core.screens.ncm.panels.SPlayerContentSlot) get(panel, "contentSlot"))
+                .snapToContent();
         panel.setBounds(0, 0, WIDTH, HEIGHT);
         panel.setAlpha(1f);
 
@@ -177,6 +188,9 @@ class MusicSearchResultsPanelRenderProbeTest {
         assertTrue(left >= 0, "第 " + row + " 行没量到序号墨迹");
         return (left + right) * .5;
     }
+
+    private static OpenAPI previousApi;
+    private static boolean apiSeeded;
 
     /** 页签宽度随文字自适应；指示条落在激活项中心，宽 24px。 */
     private static void assertTabGeometry(MusicSearchResultsPanel panel) throws Exception {
@@ -259,7 +273,7 @@ class MusicSearchResultsPanelRenderProbeTest {
     }
 
     private static void seedApi() {
-        OpenAPI.setInstance(new OpenAPI() {
+        OpenAPI stub = new OpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}
@@ -270,7 +284,9 @@ class MusicSearchResultsPanelRenderProbeTest {
             public ShaderUtil getShaderUtil() { return null; }
             public FontUtil getFontUtil() { return null; }
             public RenderUtil getRenderUtil() { return null; }
-        });
+        };
+        if (!apiSeeded) { previousApi = OpenAPI.getInstance(); apiSeeded = true; }
+        ApiHost.install(stub);
     }
 
     private static final class ProbeGl implements GLStateManager {

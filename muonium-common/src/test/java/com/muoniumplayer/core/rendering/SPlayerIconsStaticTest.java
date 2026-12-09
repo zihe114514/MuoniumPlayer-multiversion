@@ -36,7 +36,9 @@ class SPlayerIconsStaticTest {
         for (String name : names) {
             Path path = SPlayerIcons.pathForTest(name);
             assertNotNull(path, name + " 的路径解析不出来");
-            Rect bounds = path.getBounds();
+            // 用紧致边界而不是 getBounds()：后者是控制点盒，圆弧的控制点落在圆外，
+            // 10 半径的饼图两条弧就能把盒子撑到 -5.5 / 29.5，几何其实老老实实在 2..22 里。
+            Rect bounds = path.computeTightBounds();
             double grid = SPlayerIcons.gridForTest(name);
             double slack = grid / 24.0 * 3.0;
             assertTrue(bounds.getWidth() > 0 || bounds.getHeight() > 0, name + " 没有几何");

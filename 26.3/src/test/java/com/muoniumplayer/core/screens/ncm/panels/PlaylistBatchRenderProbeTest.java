@@ -19,6 +19,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Bitmap;
@@ -95,6 +96,12 @@ class PlaylistBatchRenderProbeTest {
         Unsafe unsafe = unsafe();
         unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
                 unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    /** 还回测试前那一格 OpenAPI 与 SharedConstants.api：进程级单例不还原会污染后面的类。 */
+    @AfterAll
+    static void restoreApiHost() {
+        if (apiSeeded) ApiHost.restore(previousApi);
     }
 
     private static Unsafe unsafe() throws Exception {
@@ -218,6 +225,9 @@ class PlaylistBatchRenderProbeTest {
         click(panel, x, y);
     }
 
+    private static OpenAPI previousApi;
+    private static boolean apiSeeded;
+
     /** 走面板自己的点击分发（iterateChildrenMouseClick），与游戏里点一下是同一条路。 */
     private static void click(PlaylistPanel panel, double x, double y) throws Exception {
         Method method = findMethod(panel.getClass(), "iterateChildrenMouseClick",
@@ -288,7 +298,7 @@ class PlaylistBatchRenderProbeTest {
     }
 
     private static void seedApi() {
-        OpenAPI.setInstance(new OpenAPI() {
+        OpenAPI stub = new OpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}
@@ -299,7 +309,9 @@ class PlaylistBatchRenderProbeTest {
             public ShaderUtil getShaderUtil() { return null; }
             public FontUtil getFontUtil() { return null; }
             public RenderUtil getRenderUtil() { return null; }
-        });
+        };
+        if (!apiSeeded) { previousApi = OpenAPI.getInstance(); apiSeeded = true; }
+        ApiHost.install(stub);
     }
 
     private static final class ProbeGl implements GLStateManager {

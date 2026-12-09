@@ -13,6 +13,7 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Canvas;
@@ -50,6 +51,8 @@ class ControlsBarRenderProbeTest {
     private static Field minecraftSingleton;
     private static Object previousMinecraft;
     private static NCMPlayerConfig.UiStyle previousStyle;
+    private static OpenAPI previousApi;
+    private static boolean apiSeeded;
 
     @BeforeAll
     static void seedHost() throws Exception {
@@ -72,7 +75,7 @@ class ControlsBarRenderProbeTest {
         previousStyle = NCMPlayerConfig.getUiStyle();
         NCMPlayerConfig.setUiStyle(NCMPlayerConfig.UiStyle.SPLAYER);
 
-        OpenAPI.setInstance(new OpenAPI() {
+        OpenAPI stub = new OpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}
@@ -83,7 +86,10 @@ class ControlsBarRenderProbeTest {
             public ShaderUtil getShaderUtil() { return null; }
             public FontUtil getFontUtil() { return null; }
             public RenderUtil getRenderUtil() { return null; }
-        });
+        };
+        previousApi = OpenAPI.getInstance();
+        apiSeeded = true;
+        ApiHost.install(stub);
     }
 
     @AfterAll
@@ -93,6 +99,12 @@ class ControlsBarRenderProbeTest {
         Unsafe unsafe = unsafe();
         unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
                 unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    /** 还回测试前那一格 OpenAPI 与 SharedConstants.api：进程级单例不还原会污染后面的类。 */
+    @AfterAll
+    static void restoreApiHost() {
+        if (apiSeeded) ApiHost.restore(previousApi);
     }
 
     @Test
