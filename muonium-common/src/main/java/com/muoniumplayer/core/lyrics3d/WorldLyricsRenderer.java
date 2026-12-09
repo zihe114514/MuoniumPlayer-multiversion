@@ -365,6 +365,13 @@ public final class WorldLyricsRenderer {
             drawRow(row, settings, host, songNowMs, canvasSlot);
             canvasSlot++;
         }
+        // Same gate as the per-glyph Ultra glow cells (drawRow: modern style, glow on, not the
+        // row-level bloom form). The atlas itself skips frames that already baked anything.
+        if (anyDrawn && settings.styleModern && settings.glowEnabled && settings.glowStrength > 0.02f
+                && settings.glowTier == com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA
+                && settings.glowMode() != WorldLyricsState.GLOW_BLOOM) {
+            LyricGlyphAtlas.prewarmBloomFields(state.upcomingLyricText(), settings.glowSpread);
+        }
         if (!anyDrawn || !settings.huiguang) {
             // 拖尾画布生命周期回收：本帧无行可画或绘光已关，Skija 位图
             // 不再留着常驻（64KB~几百 KB），下一帧需要时 begin 会重建
