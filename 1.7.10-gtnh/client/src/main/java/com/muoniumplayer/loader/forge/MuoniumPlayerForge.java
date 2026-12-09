@@ -1,7 +1,10 @@
 package com.muoniumplayer.loader.forge;
 
 import com.muoniumplayer.MuoniumPlayerClient;
+import com.muoniumplayer.compat.mc.SpeakerRenderBridge;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
+import com.muoniumplayer.core.screens.GuiAnnouncements;
+import com.muoniumplayer.core.screens.TitleMenuAnnouncementButton;
 import com.muoniumplayer.party.lan.LanNetForge;
 import com.muoniumplayer.party.net.MpNetForge;
 import cpw.mods.fml.client.registry.ClientRegistry;
@@ -17,6 +20,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraftforge.client.event.GuiScreenEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
 /**
@@ -97,5 +101,26 @@ public final class MuoniumPlayerForge {
         }
         MuoniumPlayerClient.getInstance().onScreenRendered(event.gui);
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(true);
+    }
+
+    @SubscribeEvent
+    public void onRenderWorldLast(RenderWorldLastEvent event) {
+        SpeakerRenderBridge.render();
+    }
+
+    @SuppressWarnings("unchecked")
+    @SubscribeEvent
+    public void onInitGuiPost(GuiScreenEvent.InitGuiEvent.Post event) {
+        if (event.gui != null && TitleMenuAnnouncementButton.appliesTo(event.gui) && event.buttonList != null) {
+            event.buttonList.add(TitleMenuAnnouncementButton.create(event.gui));
+        }
+    }
+
+    @SubscribeEvent
+    public void onActionPerformed(GuiScreenEvent.ActionPerformedEvent.Post event) {
+        if (event.gui != null && TitleMenuAnnouncementButton.appliesTo(event.gui)
+                && event.button != null && event.button.id == TitleMenuAnnouncementButton.BUTTON_ID) {
+            GuiAnnouncements.open(event.gui);
+        }
     }
 }

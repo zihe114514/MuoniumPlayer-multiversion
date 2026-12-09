@@ -9,8 +9,10 @@ import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.ncm.AnnouncementOverlay;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
 import com.muoniumplayer.core.settings.TouchSettings;
+import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiMainMenu;
 
 import java.io.IOException;
 
@@ -40,6 +42,20 @@ public class GuiAnnouncements extends GuiScreen {
             resolvedParent = HostGuiScreen.wrap((GuiScreen) parent);
         }
         mc.displayGuiScreen(HostGuiScreen.wrap(new GuiAnnouncements(resolvedParent)));
+    }
+
+    public static void tickAutoShow(Minecraft mc) {
+        if (mc == null || !AnnouncementChecker.shouldShow()) {
+            return;
+        }
+        net.minecraft.client.gui.GuiScreen current = mc.currentScreen;
+        boolean atMainMenu = current instanceof GuiMainMenu;
+        boolean inGameIdle = current == null && mc.theWorld != null && mc.thePlayer != null;
+        if (!atMainMenu && !inGameIdle) {
+            return;
+        }
+        AnnouncementChecker.markShownThisSession();
+        mc.displayGuiScreen(HostGuiScreen.wrap(new GuiAnnouncements(atMainMenu ? current : null)));
     }
 
     @Override

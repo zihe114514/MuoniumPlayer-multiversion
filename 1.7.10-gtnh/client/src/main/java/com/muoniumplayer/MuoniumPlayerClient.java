@@ -10,20 +10,30 @@ import com.muoniumplayer.api.interfaces.EventHandler;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.compat.lwjgl2.Display;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
+import com.muoniumplayer.compat.mc.AmbientProbe;
 import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.compat.mc.HostGuiScreen;
+import com.muoniumplayer.compat.mc.ListenerProbe;
+import com.muoniumplayer.compat.mc.SpeakerManager;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.MusicHotkeys;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntime;
+import com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics;
+import com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
+import com.muoniumplayer.core.screens.GuiAnnouncements;
+import com.muoniumplayer.core.screens.GuiUpdateNotice;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
 import com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
 import com.muoniumplayer.core.screens.ncm.IslandSearchOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.update.AnnouncementChecker;
+import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
@@ -67,6 +77,8 @@ public final class MuoniumPlayerClient {
     public static KeyBinding keyVolumeDown;
     public static KeyBinding keyTogglePause;
     public static KeyBinding keyQuickSearch;
+    public static KeyBinding keyAmbientNow;
+    public static KeyBinding keySpeakerPlace;
 
     private static final MuoniumPlayerClient INSTANCE = new MuoniumPlayerClient();
 
@@ -96,8 +108,11 @@ public final class MuoniumPlayerClient {
         keyVolumeDown = new KeyBinding("key.muonium.volume_down", Keyboard.KEY_SUBTRACT, KEY_CATEGORY);
         keyTogglePause = new KeyBinding("key.muonium.toggle_pause", Keyboard.KEY_MULTIPLY, KEY_CATEGORY);
         keyQuickSearch = new KeyBinding("key.muonium.quick_search", Keyboard.KEY_F, KEY_CATEGORY);
+        keyAmbientNow = new KeyBinding("key.muonium.ambient_now", Keyboard.KEY_NONE, KEY_CATEGORY);
+        keySpeakerPlace = new KeyBinding("key.muonium.speaker_place", Keyboard.KEY_NONE, KEY_CATEGORY);
         return Arrays.asList(keyOpenMusic, keyPreviousTrack, keyNextTrack,
-                keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch);
+                keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch,
+                keyAmbientNow, keySpeakerPlace);
     }
 
     public void init() {
@@ -105,6 +120,9 @@ public final class MuoniumPlayerClient {
         this.api = new OpenAPIImpl();
         OpenAPI.setInstance(this.api);
         MuoniumPlayerExtension.getInstance().init(this.api);
+        UpdateChecker.beginCheck(MOD_VERSION, MC_VERSION, loaderId);
+        AnnouncementChecker.beginFetch(MOD_VERSION, MC_VERSION, loaderId);
+        SpeakerManager.init();
     }
 
     public boolean isReady() {
@@ -132,6 +150,30 @@ public final class MuoniumPlayerClient {
         ExternalPlayback.onClientTick();
         FocusVolumeDucker.onClientTick(Display.isActive());
         duckVanillaMusicIfPlaying(mc);
+        GuiUpdateNotice.tickAutoShow(mc);
+        GuiAnnouncements.tickAutoShow(mc);
+
+        // ---- 场景声学 + 世界声源 ----
+        SpeakerManager.tick();
+        AcousticsRuntime.onClientTick(ListenerProbe.of(mc));
+        if (mc.thePlayer != null) {
+            float lpYaw = mc.thePlayer.rotationYaw * ((float) Math.PI / 180f);
+            float lpPitch = mc.thePlayer.rotationPitch * ((float) Math.PI / 180f);
+            double eyeY = mc.thePlayer.boundingBox != null
+                    ? mc.thePlayer.boundingBox.minY + mc.thePlayer.getEyeHeight()
+                    : mc.thePlayer.posY;
+            SceneAcoustics.setListenerPose(
+                    mc.thePlayer.posX, eyeY, mc.thePlayer.posZ,
+                    (float) (-Math.sin(lpYaw) * Math.cos(lpPitch)),
+                    (float) (-Math.sin(lpPitch)),
+                    (float) (Math.cos(lpYaw) * Math.cos(lpPitch)),
+                    (float) (-Math.sin(lpYaw) * Math.sin(lpPitch)),
+                    (float) Math.cos(lpPitch),
+                    (float) (Math.cos(lpYaw) * Math.sin(lpPitch)));
+        }
+
+        // ---- 环境选曲 ----
+        AmbientMusicController.onClientTick(AmbientProbe.captureOrNull(mc));
 
         if (keyOpenMusic == null) {
             return;
@@ -165,6 +207,12 @@ public final class MuoniumPlayerClient {
                     IslandSearchOverlay.toggle();
                 }
             }
+            if (keyAmbientNow != null && keyAmbientNow.isPressed()) {
+                MusicHotkeys.triggerAmbientNow();
+            }
+            if (keySpeakerPlace != null && keySpeakerPlace.isPressed()) {
+                SpeakerManager.toggle();
+            }
         } else {
             // 打开 GUI 时消费按键计数，避免关闭界面瞬间误触发
             keyOpenMusic.isPressed();
@@ -174,6 +222,8 @@ public final class MuoniumPlayerClient {
             keyVolumeDown.isPressed();
             keyTogglePause.isPressed();
             keyQuickSearch.isPressed();
+            if (keyAmbientNow != null) keyAmbientNow.isPressed();
+            if (keySpeakerPlace != null) keySpeakerPlace.isPressed();
         }
     }
 
