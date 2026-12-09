@@ -1775,7 +1775,7 @@ public final class MpPartyClient {
             }
         } else if (MpProto.S_ROOM_STATE.equals(op)) {
             applySnapshot(msg);
-            MpRoomPrefetch.onQueue(queue());
+            MpRoomPrefetch.onQueue(queue(), MpTrack.fromJson(MpProto.obj(MpProto.obj(msg, "room"), "next")));
         } else if (MpProto.S_QUEUE.equals(op)) {
             MpRoom r = room;
             if (r != null) {
@@ -1784,10 +1784,11 @@ public final class MpPartyClient {
             }
             // 服务端把「下一首」连直链一起预告过来，好让本机在它轮到之前就下载解码完。
             // 队列一改这里就重来一次，所以队首变了会自然换成新的那一首。
-            // next 里可能还带着房主算出的交接计划（plan），一起交给播放层。
+            // next 里可能还带着房主算出的交接计划（plan），一起交给播放层；同时也交给
+            // MpRoomPrefetch，保证未开启无缝交接或连接老服务端时也能提前把下一首下载进缓存。
             JsonObject staged = MpProto.obj(msg, "next");
             MpPlayback.stageNext(MpTrack.fromJson(staged), MpProto.obj(staged, "plan"));
-            MpRoomPrefetch.onQueue(queue());
+            MpRoomPrefetch.onQueue(queue(), MpTrack.fromJson(staged));
         } else if (MpProto.S_PLAY.equals(op)) {
             MpTrack track = MpTrack.fromJson(MpProto.obj(msg, "track"));
             if (track == null) return;
