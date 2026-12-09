@@ -13,7 +13,7 @@ import java.util.Set;
 public final class FfmpegNativeCatalog {
     public static final String JAVACPP_VERSION = "1.5.14";
     public static final String FFMPEG_VERSION = "8.1.2-1.5.14";
-    public static final String PINNED_VERSION = FFMPEG_VERSION + "-media.1";
+    public static final String PINNED_VERSION = FFMPEG_VERSION + "-media.2";
     public static final String DESCRIPTOR_RESOURCE = "/muonium/ffmpeg-native.properties";
 
     private static final List<String> MAVEN_MIRRORS = List.of(

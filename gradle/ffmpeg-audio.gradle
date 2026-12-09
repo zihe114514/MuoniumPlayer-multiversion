@@ -18,7 +18,7 @@
 // colliding with any other mod bundling them.
 def ffmpegVersion = '8.1.2-1.5.14'
 def javaCppVersion = '1.5.14'
-def runtimeVersion = '8.1.2-1.5.14-media.1'
+def runtimeVersion = '8.1.2-1.5.14-media.2'
 if (providers.gradleProperty('muoniumAudioRepository').isPresent()) {
     def localAudioRepository = repositories.maven { url = uri(providers.gradleProperty('muoniumAudioRepository').get()) }
     repositories.exclusiveContent {
@@ -114,6 +114,17 @@ def runtimeTask = tasks.register('bundleFfmpegAudio', Jar) {
             throw new GradleException("Missing or incomplete Android FFmpeg companion: ${android.companion.file}")
         def digest = java.security.MessageDigest.getInstance('SHA-256').digest(companion.bytes).encodeHex().toString()
         if (digest != android.companion.sha256) throw new GradleException("Android FFmpeg companion hash mismatch: ${android.companion.file}")
+        // The five core Windows DLLs carry process-unique base names (muoavutil.dll, ...).
+        // A stock name here means another mod bundling bytedeco FFmpeg could capture our
+        // JNI imports by base-name collision.
+        def stockNames = ['avutil-60.dll', 'swresample-6.dll', 'avcodec-62.dll', 'avformat-62.dll', 'swscale-9.dll']
+        def nativeDir = new File(windowsRoot, 'ffmpeg/windows-x86_64')
+        stockNames.each { name ->
+            if (new File(nativeDir, name).exists()) throw new GradleException("Windows FFmpeg native still uses the stock base name: ${name}")
+        }
+        ['muoavutil.dll', 'muoresampler.dll', 'muocodec62.dll', 'muoformat62.dll', 'muoscale9.dll'].each { name ->
+            if (!new File(nativeDir, name).isFile()) throw new GradleException("Missing renamed Windows FFmpeg native: ${name}")
+        }
     }
     doLast { logger.lifecycle("FFmpeg audio runtime: ${archiveFile.get().asFile.length()} bytes (Windows slim + Android slim embedded); other platforms install on first use") }
 }

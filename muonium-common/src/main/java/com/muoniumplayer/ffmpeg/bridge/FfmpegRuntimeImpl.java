@@ -9,6 +9,18 @@ import java.util.Properties;
 
 /** Installs this platform on first background use, then loads the JavaCPP audio and bounded video-cover bindings. */
 public final class FfmpegRuntimeImpl {
+    /**
+     * Windows core libraries in dependency order, renamed to process-unique base names.
+     *
+     * <p>Windows resolves a DLL's imports by base name against modules already loaded in the
+     * process. Another mod bundling stock bytedeco FFmpeg (for example thefool_video) loads
+     * {@code avutil-60.dll}/{@code avcodec-62.dll}/... first; our JNI bindings would then bind
+     * to that older copy, which lacks newer exports, and fail with "The specified procedure
+     * could not be found". Keep in sync with {@code native/ffmpeg/windows_rename.py}.
+     */
+    static final String[] WINDOWS_PRELOAD = {
+            "muoavutil.dll", "muoresampler.dll", "muocodec62.dll", "muoformat62.dll", "muoscale9.dll"
+    };
     private static volatile boolean loaded;
     /* The runtime JAR is loaded through a child class loader; JavaCPP still verifies the embedded lane. */
     private static final boolean EMBEDDED_NATIVE = detectEmbeddedNative();
@@ -61,6 +73,12 @@ public final class FfmpegRuntimeImpl {
                 properties.setProperty("platform.linkpath", prepend(directory, oldLink));
                 properties.setProperty("platform.preloadpath", prepend(directory, oldPreload));
             }
+            if (directory != null && "windows-x86_64".equals(platform)) {
+                // Load our uniquely named core libraries by absolute path first. JavaCPP would
+                // otherwise still load whatever module the process already holds under a stock
+                // name, and the JNI bindings would bind to that older copy.
+                preloadWindowsCohort(directory);
+            }
             Loader.load(org.bytedeco.ffmpeg.global.avutil.class, properties, true);
             org.bytedeco.ffmpeg.global.avutil.av_log_set_level(org.bytedeco.ffmpeg.global.avutil.AV_LOG_ERROR);
             Loader.load(org.bytedeco.ffmpeg.global.swresample.class, properties, true);
@@ -84,6 +102,31 @@ public final class FfmpegRuntimeImpl {
 
     /** Cover preparation shares the verified native cohort and all installation/owner constraints. */
     public static void ensureVideoLoaded() throws IOException { ensureLoaded(); }
+
+    /**
+     * Loads the five uniquely named Windows core libraries by absolute path, in dependency order.
+     *
+     * <p>The module stays resident, so the JNI bindings loaded afterwards always resolve their
+     * imports to this cohort instead of a stock-named copy another mod already loaded.
+     */
+    private static void preloadWindowsCohort(Path directory) throws IOException {
+        for (String name : WINDOWS_PRELOAD) {
+            Path library = directory.resolve(name);
+            if (!java.nio.file.Files.isRegularFile(library)) {
+                throw new IOException("Missing Windows FFmpeg native: " + library);
+            }
+            try {
+                System.load(library.toAbsolutePath().toString());
+            } catch (UnsatisfiedLinkError failure) {
+                // A test classpath can expose the same runtime through two loaders; the module is
+                // then already resident from this exact path, which is what the preload needs.
+                String message = failure.getMessage() == null ? "" : failure.getMessage();
+                if (message.contains("already loaded in another classloader")) continue;
+                throw new IOException("Cannot load Windows FFmpeg native " + library
+                        + "; another mod may have loaded an incompatible same-named library", failure);
+            }
+        }
+    }
 
     private static String prepend(Path directory, String old) {
         return directory.toAbsolutePath() + (old == null || old.isBlank() ? "" : java.io.File.pathSeparator + old);
