@@ -3341,6 +3341,36 @@ public class CloudMusic implements SharedConstants {
             return cachedAudioFile(playUrl, type, song, quality, downloadIfMissing, false);
         }
 
+        /**
+         * 边下边播的落盘回调：把已经完整下载的临时实体收进共用序列算出的那个缓存键位。
+         * 只收实体路径与探测到的容器，键由唯一那条序列自己算——预下载与实播必须命中同一份。
+         */
+        @FunctionalInterface
+        interface ProgressivePublisher {
+            void publish(java.nio.file.Path raw, String container);
+        }
+
+        /** 边下边播：只问磁盘，命中与否都交给唯一那条序列算键。 */
+        static File progressiveCacheProbe(Music song, Quality quality) {
+            return cachedAudioFile(null, null, song, quality, false);
+        }
+
+        /** 边下边播：把完整实体落到共用序列的键位上（不触发下载，只做收尾记账）。 */
+        static ProgressivePublisher progressivePublisher(Music song, Quality quality) {
+            return (raw, container) -> {
+                if (raw == null) return;
+                File file = raw.toFile();
+                if (!file.isFile()) return;
+                try {
+                    cachedAudioFile(null, container, song, quality, false, false, null, file);
+                } catch (RuntimeException cacheFailure) {
+                    // 落盘失败不影响这次播放：边下边播的 PCM 已经在内存映射里，缓存只是下次加速。
+                    System.err.println("[MuoniumPlayer/Stream] Cache publication failed: "
+                            + cacheFailure.getClass().getSimpleName());
+                }
+            };
+        }
+
         private static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
                                             boolean downloadIfMissing, boolean forceReload) {
             return cachedAudioFile(playUrl, type, song, quality, downloadIfMissing, forceReload, null);
@@ -3348,23 +3378,54 @@ public class CloudMusic implements SharedConstants {
 
         private static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
                                             boolean downloadIfMissing, boolean forceReload, String isolatedQuality) {
+            return cachedAudioFile(playUrl, type, song, quality, downloadIfMissing, forceReload,
+                    isolatedQuality, null);
+        }
+
+        /**
+         * @param publishRaw 边下边播已经完整下载好的临时实体。非空时只做「收进缓存键位」的收尾
+         *                   （探测容器、记账、清理其余音质、容量兜底），绝不发第二次下载。
+         */
+        private static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
+                                            boolean downloadIfMissing, boolean forceReload,
+                                            String isolatedQuality, File publishRaw) {
             // 只读探测不能被后台下载挡住；半成品不会以音频扩展名暴露。
-            if (!downloadIfMissing) return cachedAudioFileLocked(playUrl, type, song, quality, false, false, isolatedQuality);
+            if (!downloadIfMissing) return cachedAudioFileLocked(playUrl, type, song, quality, false, false, isolatedQuality, publishRaw);
             // 手动点歌可能与自动预取命中同一曲；复用在途缓存，而不是互删同一个 .download。
             synchronized (audioPreparationLock(song, playUrl)) {
                 if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Audio preparation cancelled");
-                return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality);
+                return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality, publishRaw);
             }
         }
 
         private static File cachedAudioFileLocked(String playUrl, String type, Music song, Quality quality,
                                                   boolean downloadIfMissing, boolean forceReload, String isolatedQuality) {
+            return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality, null);
+        }
+
+        private static File cachedAudioFileLocked(String playUrl, String type, Music song, Quality quality,
+                                                  boolean downloadIfMissing, boolean forceReload, String isolatedQuality,
+                                                  File publishRaw) {
             File musicCacheDir = MusicAudioCache.directory();
             if (!musicCacheDir.exists() && !musicCacheDir.mkdirs()) {
                 throw new IllegalStateException("Unable to create music cache directory: " + musicCacheDir.getAbsolutePath());
             }
 
             String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality);
+            if (publishRaw != null) {
+                // 边下边播：实体已经完整落在 publishRaw，按真实字节定名后收进同一个键位。
+                String actualType = AudioContainerSupport.normalizeReportedContainer(type);
+                if (!AudioContainerSupport.isSupportedContainer(actualType)) {
+                    actualType = AudioContainerSupport.detectContainer(publishRaw);
+                }
+                if (!AudioContainerSupport.isSupportedContainer(actualType)) return null;
+                File music = new File(musicCacheDir, cacheKey + "." + actualType);
+                if (!music.exists()) AudioCacheFiles.moveCacheFile(publishRaw, music);
+                if (isolatedQuality == null) removeOtherQualityCaches(musicCacheDir, song, quality.getQuality());
+                MusicAudioCache.touch(music);
+                MusicAudioCache.enforceLimitAsync();
+                return music;
+            }
             File cachedMusic = forceReload ? null
                     : AudioCacheFiles.findCachedAudioFile(musicCacheDir, cacheKey, type);
             if (cachedMusic != null) {
@@ -3581,22 +3642,14 @@ public class CloudMusic implements SharedConstants {
             String url = address.getA();
             String type = AudioContainerSupport.normalizeReportedContainer(address.getB());
             if (!ProgressiveMusic.supports(url, type, song.getDuration())
-                    || cachedAudioFile(url, type, song, quality, false) != null) return null;
+                    || PlayThread.progressiveCacheProbe(song, quality) != null) return null;
             ProgressiveMusic stream = null;
             final Quality selectedQuality = quality;
             final File directory = MusicAudioCache.directory();
             try {
+                ProgressiveMusic.Publish publish = PlayThread.progressivePublisher(song, selectedQuality)::publish;
                 stream = ProgressiveMusic.open(url, AudioStreamHeaders.forUrl(url), song.getDuration(),
-                        directory.toPath(), (raw, actualType) -> {
-                            synchronized (audioPreparationLock(song, url)) {
-                                if (selectedQuality != quality || Thread.currentThread().isInterrupted()) return;
-                                File target = new File(directory, audioCacheKey(song, selectedQuality.getQuality())
-                                        + "." + actualType);
-                                if (!target.exists()) AudioCacheFiles.moveCacheFile(raw.toFile(), target);
-                                MusicAudioCache.touch(target);
-                                MusicAudioCache.enforceLimitAsync();
-                            }
-                        });
+                        directory.toPath(), publish);
                 AudioPlayer deck = new AudioPlayer(stream);
                 stream = null; // deck owns cancellation and spool retirement now
                 try {
