@@ -29,12 +29,20 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         @Override void close();
     }
 
+    /**
+     * 26.x 的确定性 unmap 后端优先；它只在 Java 25 树里存在（{@code java.lang.foreign} 不在
+     * Java 17 基线内），缺失时回落到共享的 {@link MappedProgressivePcmStorage}，让七树都能启用边下边播。
+     */
     private static java.lang.reflect.Constructor<? extends Storage> findBackend() {
         try {
             return Class.forName("repackage.com.jsyn.data.Java25ProgressivePcmStorage", false,
                     ProgressivePcmSample.class.getClassLoader()).asSubclass(Storage.class).getConstructor();
         } catch (ReflectiveOperationException | LinkageError unavailable) {
-            return null;
+            try {
+                return MappedProgressivePcmStorage.class.getConstructor();
+            } catch (NoSuchMethodException baselineMissing) {
+                return null;
+            }
         }
     }
 
