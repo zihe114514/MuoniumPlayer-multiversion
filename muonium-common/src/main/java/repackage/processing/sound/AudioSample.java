@@ -455,14 +455,18 @@ public class AudioSample extends SoundObject {
 	}
 
 	private void playInternal() {
-		this.playInternal(this.startFrame, this.frames() - this.startFrame);
+		this.playInternal(this.startFrame, this.queuedFrameLimit() - this.startFrame);
 	}
+
+	protected int queuedFrameLimit() { return frames(); }
+	protected void configurePlaybackCommand(QueueDataCommand command) {}
 
 	private void playInternal(int startFrame, int numFrames) {
 		super.play(); // 添加玩家
 		this.setStartFrameCountOffset();
 		// 只有queueImmediate()保证对.hasMore()的直接后续调用返回true
 		QueueDataCommand cmd = this.player.dataQueue.createQueueDataCommand(this.sample, startFrame, numFrames);
+		configurePlaybackCommand(cmd);
 		cmd.setCallback(new PlaybackFinishedCallback());
 		this.player.getSynthesizer().queueCommand(cmd);
 		this.isPlayingAtLeastUntil = System.currentTimeMillis() + 50;

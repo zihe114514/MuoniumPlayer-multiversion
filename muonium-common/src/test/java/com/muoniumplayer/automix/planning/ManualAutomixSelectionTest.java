@@ -343,7 +343,7 @@ class ManualAutomixSelectionTest {
         CountDownLatch cleanupEntered, releaseCleanup, cleanupFinished;
         volatile boolean stopped;
 
-        private BlockingPlayer() { super(null); }
+        private BlockingPlayer() { super((java.io.File) null); }
         @Override void stopForReplacement() { stopped = true; }
         @Override public synchronized void close() {
             cleanupEntered.countDown();

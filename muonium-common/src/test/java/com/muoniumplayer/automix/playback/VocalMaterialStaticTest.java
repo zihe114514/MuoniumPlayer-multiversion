@@ -37,8 +37,10 @@ class VocalMaterialStaticTest {
     @DisplayName("取源链的组装顺序：原始素材 → 素材层 → 伸缩层 → 读头")
     void materialLayerSitsUnderTheStretchLayer() throws Exception {
         String sound = read(ProjectPaths.sourceFile(Paths.get("repackage", "processing", "sound", "SoundFile.java")));
-        int material = sound.indexOf("new VocalMaterialSample(SampleLoader.loadStreamedFloatSample");
+        int material = sound.indexOf("new VocalMaterialSample(input)");
         assertTrue(material >= 0, "素材层要直接包住刚加载的原始素材，中间不能再接别的层");
+        assertTrue(sound.contains("this(SampleLoader.loadStreamedFloatSample(new File(path)), null, 0)"),
+                "公开构造器必须把刚加载的采样原样交给私有构造器，不能先接别的层");
         int stretched = sound.indexOf("WsolaStretchSample.wrap(this.vocalMaterial)");
         assertTrue(stretched > material, "伸缩层要在素材层之上：变速要作用在已经减过人声的素材上");
     }

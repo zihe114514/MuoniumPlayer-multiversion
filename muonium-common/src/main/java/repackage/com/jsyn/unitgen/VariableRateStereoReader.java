@@ -92,7 +92,15 @@ public class VariableRateStereoReader extends VariableRateDataReader {
 
     private double advanceToNextFrame() {
         dataQueue.firePendingCallbacks();
-        if (dataQueue.hasMore()) {
+        int availability = dataQueue.nextFrameAvailability();
+        if (availability == 0) {
+            starved = true;
+            phase = 0.0;
+            source0 = target0 = current0 = 0;
+            source1 = target1 = current1 = 0;
+            return 0.0;
+        }
+        if (availability > 0) {
             starved = false;
 
             dataQueue.beginFrame(getFramePeriod());
