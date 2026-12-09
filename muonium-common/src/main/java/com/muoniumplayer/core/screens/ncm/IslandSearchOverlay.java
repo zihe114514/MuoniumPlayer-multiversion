@@ -223,22 +223,15 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         this.surfaceAlpha = alpha;
         this.surfaceRadius = radius;
 
-        // ---- 布局轴：与播放器 drawScreen 同款 —— 除以修正因子后按 scale 画，命中与绘制同轴。
+        // ---- 布局轴：与播放器 drawScreen 同款 —— Skija 画布基变换已是 pixel/guiScaled，
+        //      GLStateManagerImpl.scale() 直接作用于 SkijaGfx，乘一次 xScale(=guiScaled/layout)
+        //      即可落到 pixel/layout（与 NCMScreen / HudStudioScreen / GuiAnnouncements 同口径）。
         // 先复位到已知 2D 状态：透明浮层叠在游戏画面上，不能继承上一段绘制留下的混合与颜色。
         SkijaGfx.pushMatrix();
         SkijaGfx.setBlendMode(io.github.humbleui.skija.BlendMode.SRC_OVER);
         SkijaGfx.setColor(1.0F, 1.0F, 1.0F, 1.0F);
-        // ★ Skija 画布基变换是「帧缓冲像素 / MC GUI 宽」，而本浮层的几何全是播放器布局轴。
-        //   两者只在「布局宽 == GUI 宽」的档位碰巧相等；GUI Scale 3x/1x 下所有内容都会错位
-        //   放大（真机：胶囊顶满半屏、文字画出可视区）。这里给 Skija 乘上同一条换算，
-        //   与下面 GL 矩阵的 scale 成对——Skija 绘制（文字/圆角/玻璃）跟 GL 绘制同轴落地。
-        //   推导：canvas 基 B = pixel/guiScaled；目标 pixel/layout = B·E ⇒ E = xScale/B，
-        //   其中 xScale = notScaled/layout。布局==GUI 的档位上 xScale==B，E=1 恒等不跳。
         double xScale = RenderSystem.getWidthNotScaled() / RenderSystem.getWidth();
         double yScale = RenderSystem.getHeightNotScaled() / RenderSystem.getHeight();
-        double skijaExtraX = xScale / SkijaGfx.guiScale();
-        double skijaExtraY = yScale / SkijaGfx.guiScale();
-        SkijaGfx.scale(skijaExtraX, skijaExtraY);
         api.getGLStateManager().pushMatrix();
         api.getGLStateManager().scale(xScale, yScale, 1);
         double mx = mouseX / xScale;

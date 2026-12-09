@@ -32,7 +32,16 @@ public final class LanNetForge {
     }
 
     private static void onC2s(EntityPlayerMP sender, byte[] data) {
-        LanMpParty.onC2sFrame(sender.getUniqueID(), data);
+        if (sender == null || data == null) {
+            return;
+        }
+        final java.util.UUID uuid = sender.getUniqueID();
+        final LanMpPlatform p = activePlatform;
+        if (p != null) {
+            p.execute(() -> LanMpParty.onC2sFrame(uuid, data));
+        } else {
+            LanMpParty.onC2sFrame(uuid, data);
+        }
     }
 
     public static void onServerStarting(FMLServerStartingEvent event) {

@@ -181,6 +181,7 @@ public class GLStateManagerImpl implements GLStateManager {
 
     @Override
     public void deleteTexture(int texture) {
+        SkijaImages.invalidate(texture);
         com.muoniumplayer.compat.gl.GL11.glDeleteTextures(texture);
     }
 
