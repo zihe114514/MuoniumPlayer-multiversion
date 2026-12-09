@@ -3,9 +3,19 @@ package com.muoniumplayer.core.lyrics3d;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.FilterBlurMode;
+import io.github.humbleui.skija.Image;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.MaskFilter;
 import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.SamplingMode;
 import io.github.humbleui.skija.TextBlob;
+import io.github.humbleui.types.Rect;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,11 +101,55 @@ final class SonnetTextFonts implements AutoCloseable {
         canvas.save();
         try {
             canvas.scale(scale, scale);
-            TextGlow.drawGlowOn(canvas, font(role), text, glyph.originX, glyph.originY,
-                    glowRgb, inkRgb, strength, spread, tier);
+            if (!cachedGlow) {
+                TextGlow.drawGlowOn(canvas, font(role), text, glyph.originX, glyph.originY,
+                        glowRgb, inkRgb, strength, spread, tier);
+                return;
+            }
+            CFontRenderer font = font(role);
+            int layers = TextGlow.glowLayerCount(tier);
+            for (int layer = 0; layer < layers; layer++) {
+                int argb = TextGlow.glowLayerArgb(glowRgb, inkRgb, strength, tier, layer);
+                if (argb == 0) continue;
+                float sigma = TextGlow.glowLayerSigma(font.sizePx, spread, tier, layer);
+                GlowMasks.Mask mask = glowMasks.glyph(font, role == SonnetTypography.Role.DECORATION,
+                        text, sigma);
+                if (mask != null) {
+                    glowMasks.draw(canvas, mask, glyph.originX, glyph.originY, argb);
+                } else {
+                    drawLiveGlowLayer(canvas, font, text, glyph.originX, glyph.originY, argb, sigma);
+                }
+            }
         } finally {
             canvas.restore();
         }
+    }
+
+    /** One live blur layer, byte-for-byte the call {@link TextGlow#drawGlowOn} makes per layer. */
+    private static void drawLiveGlowLayer(Canvas canvas, CFontRenderer font, String text,
+                                          float x, float y, int argb, float sigma) {
+        BlendMode previous = SkijaGfx.blendMode();
+        SkijaGfx.setBlendMode(BlendMode.PLUS);
+        try {
+            font.drawGlyphsOn(canvas, text, x, y, argb, 255, sigma, null);
+        } finally {
+            SkijaGfx.setBlendMode(previous);
+        }
+    }
+
+    /**
+     * Ultra/High glow used to re-run Skia's CPU mask blur for every moving glyph on every
+     * frame (GPU backends fall back to a software mask for blurred text paths, and the cache
+     * misses because the transform changes each frame). Wide layers are now blurred once in
+     * vector space and replayed as tinted A8 images; narrow layers stay live for crisp cores.
+     * Package-visible for pixel/perf probes; not a user setting.
+     */
+    boolean cachedGlow = true;
+    private final GlowMasks glowMasks = new GlowMasks();
+
+    /** Frame boundary: drops masks of stable-prefix blobs that were closed (render thread). */
+    void beginFrame() {
+        glowMasks.beginFrame();
     }
 
     TextBlob stablePrefix(List<SonnetTextScene.Glyph> glyphs, int count,
@@ -135,10 +189,231 @@ final class SonnetTextFonts implements AutoCloseable {
         canvas.save();
         try {
             canvas.scale(fontSize / VECTOR_SIZE, fontSize / VECTOR_SIZE);
-            TextGlow.drawGlowBlobOn(canvas, blob, font(role).sizePx, 0, 0,
-                    glowRgb, inkRgb, strength, spread, tier);
+            if (!cachedGlow) {
+                TextGlow.drawGlowBlobOn(canvas, blob, font(role).sizePx, 0, 0,
+                        glowRgb, inkRgb, strength, spread, tier);
+                return;
+            }
+            float sizePx = font(role).sizePx;
+            int layers = TextGlow.glowLayerCount(tier);
+            for (int layer = 0; layer < layers; layer++) {
+                int argb = TextGlow.glowLayerArgb(glowRgb, inkRgb, strength, tier, layer);
+                if (argb == 0) continue;
+                float sigma = TextGlow.glowLayerSigma(sizePx, spread, tier, layer);
+                GlowMasks.Mask mask = glowMasks.blob(blob, sigma);
+                if (mask != null) {
+                    glowMasks.draw(canvas, mask, 0, 0, argb);
+                } else {
+                    canvas.drawTextBlob(blob, 0, 0, glowPaint(argb, sigma));
+                }
+            }
         } finally {
             canvas.restore();
+        }
+    }
+
+    /** Same paint {@link TextGlow#drawGlowBlobOn} builds for a live layer (PLUS, quantized blur). */
+    private static Paint glowPaint(int argb, float sigma) {
+        BlendMode previous = SkijaGfx.blendMode();
+        SkijaGfx.setBlendMode(BlendMode.PLUS);
+        try {
+            return SkijaGfx.fillBlurred(argb, sigma);
+        } finally {
+            SkijaGfx.setBlendMode(previous);
+        }
+    }
+
+    /**
+     * Pre-blurred glow coverage masks (A8, vector space), replayed with the layer color.
+     *
+     * <p>Equivalence: Skia's blur MaskFilter respects the CTM, so a mask blurred in local space
+     * and drawn through the same transform is the same Gaussian, up to bilinear resampling.
+     * Only layers with sigma ≥ {@link #MIN_SIGMA} local px are cached: their spectrum is far
+     * below the sampling rate at every Sonnet display scale, while the narrow core/ring layers
+     * keep the exact live path. Sigma is quantized exactly as {@code SkijaGfx.fillBlurred}.</p>
+     *
+     * <p>Lifetime: render thread only. Recorded Pictures hold their own native ref to each
+     * Image, so evicting/closing here never invalidates a picture already handed to the host.
+     * Bakes are not budgeted per frame on purpose: a frame must not depend on cache warmth (a direct
+     * seek reproduces the same pixels), and a cold frame costs about what every frame used to.</p>
+     */
+    static final class GlowMasks implements AutoCloseable {
+        static final float MIN_SIGMA = 8f;
+        private static final int MAX_SIDE = 2048;
+        private static final long BYTE_BUDGET = 24L << 20;
+        private static final int MAX_ENTRIES = 512;
+
+        static final class Mask {
+            final Bitmap bitmap;
+            final Image image;
+            final float left, top;
+            final int width, height;
+
+            Mask(Bitmap bitmap, Image image,
+                 float left, float top, int width, int height) {
+                this.bitmap = bitmap; this.image = image;
+                this.left = left; this.top = top; this.width = width; this.height = height;
+            }
+
+            void close() {
+                image.close();
+                bitmap.close();
+            }
+        }
+
+        private final Map<Object, Mask> masks = new LinkedHashMap<>(64, 0.75f, true);
+        private final Paint paint = new Paint().setAntiAlias(true)
+                .setBlendMode(BlendMode.PLUS);
+        private long bytes;
+
+        void beginFrame() {
+            if (blobMasks == 0) return;
+            // A stable prefix blob is closed when it grows or the segment resets; its mask can
+            // never hit again (the key holds the Java object, so identity is never reused).
+            Iterator<Map.Entry<Object, Mask>> it = masks.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<Object, Mask> e = it.next();
+                if (e.getKey() instanceof BlobKey && ((BlobKey) e.getKey()).blob.isClosed()) {
+                    forget(e.getKey(), e.getValue());
+                    it.remove();
+                }
+            }
+        }
+
+        private int blobMasks;
+
+        private void forget(Object key, Mask mask) {
+            bytes -= (long) mask.width * mask.height;
+            if (key instanceof BlobKey) blobMasks--;
+            mask.close();
+        }
+
+        /** Mask of a single plain glyph string drawn at the font's (originX, originY)口径. */
+        Mask glyph(CFontRenderer font, boolean thin, String text, float sigma) {
+            if (sigma < MIN_SIGMA || text == null || text.isEmpty()) return null;
+            int q = quantize(sigma);
+            Object key = new GlyphKey(thin, text, q);
+            Mask cached = masks.get(key);
+            if (cached != null) return cached;
+            float sigmaQ = q / 16f;
+            // getGlyphBounds uses the same baseline (baselineOffset - 2) the plain draw lands on.
+            float pad = (float) Math.ceil(3f * sigmaQ) + 2f + Math.max(2f, font.lineBox() * 0.25f);
+            Rect ink = font.getGlyphBounds(text);
+            float l, t, r, b;
+            if (ink != null) {
+                l = ink.getLeft(); t = ink.getTop(); r = ink.getRight(); b = ink.getBottom();
+            } else {
+                l = 0; t = -2f; r = (float) font.getStringWidthD(text); b = font.lineBox();
+            }
+            Mask made = bake(l - pad, t - pad, r + pad, b + pad, sigmaQ,
+                    (canvas, blurPaint) -> font.drawPlainTextWithPaintOn(canvas, text, 0, 0, blurPaint));
+            if (made != null) remember(key, made);
+            return made;
+        }
+
+        /** Mask of a whole pre-positioned blob (stable prefix), keyed by blob identity. */
+        Mask blob(TextBlob blob, float sigma) {
+            if (sigma < MIN_SIGMA || blob == null || blob.isClosed()) return null;
+            int q = quantize(sigma);
+            Object key = new BlobKey(blob, q);
+            Mask cached = masks.get(key);
+            if (cached != null) return cached;
+            float sigmaQ = q / 16f;
+            float pad = (float) Math.ceil(3f * sigmaQ) + 2f;
+            Rect bounds = blob.getBounds();   // conservative, already in blob space
+            if (bounds == null) return null;
+            Mask made = bake(bounds.getLeft() - pad, bounds.getTop() - pad,
+                    bounds.getRight() + pad, bounds.getBottom() + pad, sigmaQ,
+                    (canvas, blurPaint) -> { canvas.drawTextBlob(blob, 0, 0, blurPaint); return true; });
+            if (made != null) remember(key, made);
+            return made;
+        }
+
+        void draw(Canvas canvas, Mask mask, float x, float y, int argb) {
+            paint.setColor(argb);
+            canvas.drawImageRect(mask.image,
+                    Rect.makeWH(mask.width, mask.height),
+                    Rect.makeXYWH(x + mask.left, y + mask.top, mask.width, mask.height),
+                    SamplingMode.LINEAR, paint, true);
+        }
+
+        private interface Painter {
+            boolean paint(Canvas canvas, Paint blurPaint);
+        }
+
+        private Mask bake(float l, float t, float r, float b, float sigma, Painter painter) {
+            int left = (int) Math.floor(l), top = (int) Math.floor(t);
+            int width = (int) Math.ceil(r) - left, height = (int) Math.ceil(b) - top;
+            if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) return null;
+            Bitmap bitmap = new Bitmap();
+            boolean keep = false;
+            try {
+                if (!bitmap.allocPixels(ImageInfo.makeA8(width, height))) return null;
+                boolean drawn;
+                try (Canvas canvas = new Canvas(bitmap);
+                     MaskFilter blur = MaskFilter.makeBlur(
+                             FilterBlurMode.NORMAL, sigma);
+                     Paint blurPaint = new Paint().setAntiAlias(true).setColor(0xFFFFFFFF).setMaskFilter(blur)) {
+                    canvas.clear(0);
+                    canvas.translate(-left, -top);
+                    drawn = painter.paint(canvas, blurPaint);
+                }
+                if (!drawn) return null;
+                bitmap.setImmutable();
+                Image image = Image.makeRasterFromBitmap(bitmap);
+                if (image == null) return null;
+                keep = true;
+                return new Mask(bitmap, image, left, top, width, height);
+            } finally {
+                if (!keep) bitmap.close();
+            }
+        }
+
+        private void remember(Object key, Mask mask) {
+            Mask old = masks.put(key, mask);
+            if (old != null) forget(key, old);
+            bytes += (long) mask.width * mask.height;
+            if (key instanceof BlobKey) blobMasks++;
+            Iterator<Map.Entry<Object, Mask>> it = masks.entrySet().iterator();
+            while ((bytes > BYTE_BUDGET || masks.size() > MAX_ENTRIES) && it.hasNext()) {
+                Map.Entry<Object, Mask> eldest = it.next();
+                if (eldest.getValue() == mask) continue;
+                forget(eldest.getKey(), eldest.getValue());
+                it.remove();
+            }
+        }
+
+        /** Same quantization as SkijaGfx.blurMask, so cached and live layers share one sigma. */
+        private static int quantize(float sigma) {
+            return Math.max(1, Math.round(sigma * 16f));
+        }
+
+        @Override public void close() {
+            for (Mask mask : masks.values()) mask.close();
+            masks.clear();
+            bytes = 0;
+            blobMasks = 0;
+            paint.close();
+        }
+
+        private static final class GlyphKey {
+            final boolean thin; final String text; final int sigma;
+            GlyphKey(boolean thin, String text, int sigma) { this.thin = thin; this.text = text; this.sigma = sigma; }
+            @Override public boolean equals(Object o) {
+                return o instanceof GlyphKey && ((GlyphKey) o).thin == thin && ((GlyphKey) o).sigma == sigma
+                        && ((GlyphKey) o).text.equals(text);
+            }
+            @Override public int hashCode() { return (text.hashCode() * 31 + sigma) * 2 + (thin ? 1 : 0); }
+        }
+
+        /** Identity key: a stable-prefix blob is immutable and replaced (never mutated) on growth. */
+        private static final class BlobKey {
+            final TextBlob blob; final int sigma;
+            BlobKey(TextBlob blob, int sigma) { this.blob = blob; this.sigma = sigma; }
+            @Override public boolean equals(Object o) {
+                return o instanceof BlobKey && ((BlobKey) o).blob == blob && ((BlobKey) o).sigma == sigma;
+            }
+            @Override public int hashCode() { return System.identityHashCode(blob) * 31 + sigma; }
         }
     }
 
@@ -147,6 +422,7 @@ final class SonnetTextFonts implements AutoCloseable {
     }
 
     @Override public void close() {
+        glowMasks.close();
         geometry.clear();
         bold.close();
         regular.close();

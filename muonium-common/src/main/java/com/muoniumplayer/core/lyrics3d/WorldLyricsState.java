@@ -79,6 +79,25 @@ public final class WorldLyricsState {
     private long lastSeenNanos;
     /** 换行检测：上一句的行下标。 */
     private int lastIndex = -1;
+    /** Timeline the last {@code update} indexed (render thread); only read for cache prewarming. */
+    private List<LyricLine> lastTimelineLines;
+
+    /**
+     * Text of the next sung line after the current timeline index, or null. Render thread only;
+     * a hint for idle-frame cache prewarming, never used for layout or timing decisions.
+     */
+    String upcomingLyricText() {
+        List<LyricLine> lines = lastTimelineLines;
+        if (lines == null) return null;
+        int end = Math.min(lines.size(), Math.max(0, lastIndex + 1) + 3);
+        for (int i = Math.max(0, lastIndex + 1); i < end; i++) {
+            LyricLine line = lines.get(i);
+            if (line != null && !line.isBreakLine && line.lyric != null && !line.lyric.isEmpty()) {
+                return line.lyric;
+            }
+        }
+        return null;
+    }
     /** 当前 active 句对应的行下标：同句恢复判定用（去抖窗口内换行才重 spawn）。 */
     private int lastSpawnedIdx = -1;
     /**
@@ -1016,6 +1035,7 @@ public final class WorldLyricsState {
         // 行切换 / 暂停 / 恢复：
         // idx 即使暂停也算（indexAt 按时间戳二分），恢复时 idx==lastIndex 才算「恢复」而不是「换行」。
         List<LyricLine> lines = effectiveLines(params.splitLines());
+        lastTimelineLines = lines;
         int idx = indexAtTimestamp(lines, snapshotPositionMs);
         // 单句停留门禁：一句话的「当前行」区间超过上限（时间轴稀疏/末句挂到曲尾，
         // 或平台返回恒在的占位行漏过了过滤）就正常退场 —— 走 retire 的标准淡出，

@@ -144,6 +144,33 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void prewarmPreparesOneShapePerIdleFrameWithoutTouchingPagesAndIsReusedByTheBake() throws Exception {
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmBloomFields("AB", .5f);
+        LyricGlyphAtlas.prewarmBloomFields("AB", .5f);
+        assertEquals(1, fields().size(), "At most one convolution per frame");
+        assertTrue(host.pixels.isEmpty(), "Prewarm is a CPU cache: no cell upload");
+        assertTrue(((List<?>) field("PAGES").get(null)).isEmpty(), "Prewarm must not allocate atlas pages");
+
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmBloomFields("A B", .5f);   // whitespace skipped, A already warm
+        assertEquals(2, fields().size());
+        Object b = fields().get(LyricGlyphAtlas.bloomFieldKey('B', .5f));
+        assertNotNull(b);
+
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getGlowCell('C', .45f, .5f, 0xFF8040, 0x804020, TextGlow.GLOW_TIER_ULTRA));
+        LyricGlyphAtlas.prewarmBloomFields("D", .5f);
+        assertNull(fields().get(LyricGlyphAtlas.bloomFieldKey('D', .5f)),
+                "A frame that already baked on demand must not also prewarm");
+
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getGlowCell('B', .45f, .5f, 0xFF8040, 0x804020, TextGlow.GLOW_TIER_ULTRA));
+        assertSame(b, fields().get(LyricGlyphAtlas.bloomFieldKey('B', .5f)),
+                "The on-demand bake must consume the prewarmed shape instead of convolving again");
+    }
+
+    @Test
     void lruAndFloatBudgetBoundMemoryEvenWhenKeysKeepChanging() throws Exception {
         float[] mask = new float[64 * 64];
         for (int y = 20; y < 40; y++) for (int x = 24; x < 32; x++) mask[y * 64 + x] = 1f;

@@ -226,6 +226,7 @@ public final class LyricGlyphAtlas {
             inkBakeNanosThisFrame = 0;
             decorBakesThisFrame = 0;
             decorBakeNanosThisFrame = 0;
+            prewarmedThisFrame = false;
             if (!RETIRED_PAGES.isEmpty()) {
                 retired = new ArrayList<>(RETIRED_PAGES);
                 RETIRED_PAGES.clear();
@@ -772,6 +773,56 @@ public final class LyricGlyphAtlas {
         }
     }
 
+    private static boolean prewarmedThisFrame;
+    /** Last text whose fields were all present (skips per-frame key building once a line is warm). */
+    private static String prewarmDoneText;
+    private static float prewarmDoneSpread = Float.NaN;
+    private static int prewarmDoneGeneration = -1;
+    /** Chars whose shape cannot be prepared (no advance/mask): never retried for the same key. */
+    private static final java.util.Set<String> PREWARM_SKIP = new java.util.HashSet<>();
+
+    /**
+     * Idle-frame prewarm of Ultra bloom convolution fields for upcoming text.
+     *
+     * <p>A field depends only on (char, exact spread, font generation) — not on color, strength
+     * or ink — so the line that is about to be sung can be prepared before its colors are known.
+     * When the line starts, each glow cell then costs only tint + upload instead of mask raster +
+     * convolution (≈1.5 ms of the ≈2 ms per new character).</p>
+     *
+     * <p>Never stacks on a busy frame: does nothing if this frame already baked any ink or glow
+     * cell, and prepares at most one field per frame. Fields are a pure CPU cache bounded by
+     * {@link #BLOOM_FIELD_ENTRIES}/{@link #BLOOM_FIELD_FLOAT_BUDGET}; no page or texture is
+     * touched, so this cannot evict live cells. Render thread, same lock as baking.</p>
+     */
+    public static void prewarmBloomFields(String text, float glowSpread) {
+        if (text == null || text.isEmpty() || host == null) return;
+        synchronized (LOCK) {
+            if (prewarmedThisFrame || bakesThisFrame > 0 || inkBakesThisFrame > 0) return;
+            if (text.equals(prewarmDoneText) && Float.floatToIntBits(glowSpread)
+                    == Float.floatToIntBits(prewarmDoneSpread) && prewarmDoneGeneration == fontGeneration) {
+                return;
+            }
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (Character.isWhitespace(ch) || Character.isSurrogate(ch)) continue;
+                String key = bloomFieldKey(ch, glowSpread);
+                if (BLOOM_FIELDS.containsKey(key) || PREWARM_SKIP.contains(key)) continue;
+                prewarmedThisFrame = true;
+                BloomGlyph glyph = prepareBloomGlyphLocked(ch, glowSpread);
+                if (glyph != null) {
+                    rememberBloomFieldLocked(key, glyph);
+                } else {
+                    if (PREWARM_SKIP.size() >= 256) PREWARM_SKIP.clear();
+                    PREWARM_SKIP.add(key);
+                }
+                return;
+            }
+            prewarmDoneText = text;
+            prewarmDoneSpread = glowSpread;
+            prewarmDoneGeneration = fontGeneration;
+        }
+    }
+
     /** Ultra convolution is cached before tinting; final cells retain the original color/strength keys. */
     private static GlyphCell bakeBloomLocked(Host h, char ch,
                                              float glowStrength, float glowSpread, int glowColorRgb) {
@@ -784,11 +835,15 @@ public final class LyricGlyphAtlas {
             rememberBloomFieldLocked(key, glyph);
         }
         int cellW = glyph.field.width, cellH = glyph.field.height;
+        // Probe first: while the atlas is full and eviction is debounced the probe fails every
+        // frame, and tinting + dilating a whole 4× cell only to drop it burned the bake budget.
+        // The probe only reads free space (commit happens after upload), so a later failure
+        // leaves nothing reserved — same order as the legacy path.
+        int[] at = probeOrMakePageLocked(h, cellW, cellH);
+        if (at == null) return null;
         int[] pixelsArgb = TextGlow.shadeBloomGlowPixels(glyph.field, glowStrength, glowColorRgb & 0xFFFFFF);
         if (pixelsArgb == null) return null;
         dilateTransparentRgb(pixelsArgb, cellW, cellH);
-        int[] at = probeOrMakePageLocked(h, cellW, cellH);
-        if (at == null) return null;
         Page page = PAGES.get(at[2]);
         try {
             h.uploadCell(page.handle, at[0], at[1], cellW, cellH, pixelsArgb);
