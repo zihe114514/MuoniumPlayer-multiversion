@@ -304,7 +304,7 @@ class NativeBundleGuards(unittest.TestCase):
 
     def test_all_source_targets_require_swscale_library_and_jni(self):
         self.assertEqual(recipe.MODULES, ("avutil", "swresample", "avcodec", "avformat", "swscale"))
-        for platform, native, jni in (("windows-x86_64", "swscale-9.dll", "jniswscale.dll"),
+        for platform, native, jni in (("windows-x86_64", recipe.RENAMES["swscale-9.dll"], "jniswscale.dll"),
                                       ("linux-x86_64", "libswscale.so.9", "libjniswscale.so"),
                                       ("android-arm64", "libswscale.so", "libjniswscale.so")):
             with self.subTest(platform=platform):
@@ -313,6 +313,52 @@ class NativeBundleGuards(unittest.TestCase):
                 self.assertIn(prefix + native, names)
                 self.assertIn(prefix + jni, names)
                 self.assertEqual(len(names), 12 if platform.startswith("windows") else 11)
+
+    def test_windows_base_names_are_unique_and_same_length(self):
+        for stock, unique in recipe.RENAMES.items():
+            self.assertEqual(len(stock), len(unique), "in-place PE patching needs equal lengths: " + stock)
+            self.assertNotIn(unique, recipe.RENAMES)
+        self.assertEqual(set(recipe.windows_rename.PRELOAD_ORDER), set(recipe.RENAMES.values()))
+
+    def test_prebuilt_windows_manifest_pins_the_renamed_cohort(self):
+        import json
+        manifest = json.loads((recipe.ROOT / "prebuilt/windows-x86_64/manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("windowsBaseNames"), "process-unique")
+        self.assertEqual(manifest.get("windowsBaseNameMap"), recipe.RENAMES)
+        names = {name.rsplit("/", 1)[-1] for name in manifest["files"]}
+        self.assertTrue(set(recipe.RENAMES.values()) <= names)
+        self.assertFalse(set(recipe.RENAMES) & names)
+
+    def test_windows_import_rewrite_keeps_file_size(self):
+        import struct
+        name = b"avutil-60.dll" + bytes(1)
+        data = bytearray(0x400)
+        struct.pack_into("<H", data, 0, 0x5A4D)
+        struct.pack_into("<I", data, 0x3C, 0x40)
+        data[0x40:0x44] = b"PE" + bytes(2)
+        coff = 0x44
+        struct.pack_into("<H", data, coff, 0x8664)              # machine
+        struct.pack_into("<H", data, coff + 2, 1)               # sections
+        struct.pack_into("<H", data, coff + 16, 0xF0)           # PE32+ optional header size
+        optional = coff + 20                                    # 0x58
+        struct.pack_into("<H", data, optional, 0x20B)
+        struct.pack_into("<I", data, optional + 112 + 8, 0x1000)  # import directory RVA
+        section = optional + 0xF0                               # 0x148
+        data[section:section + 8] = b".rdata" + bytes(2)
+        struct.pack_into("<I", data, section + 8, 0x200)        # virtual size
+        struct.pack_into("<I", data, section + 12, 0x1000)      # RVA
+        struct.pack_into("<I", data, section + 16, 0x200)       # raw size
+        struct.pack_into("<I", data, section + 20, 0x200)       # raw pointer
+        struct.pack_into("<I", data, 0x200 + 12, 0x1040)        # import descriptor Name RVA
+        struct.pack_into("<I", data, 0x200 + 16, 0)             # terminating descriptor
+        data[0x240:0x240 + len(name)] = name
+        path = self.root / "avutil-60.dll"
+        path.write_bytes(bytes(data))
+        self.assertEqual(["avutil-60.dll"], recipe.windows_rename.stock_imports(path))
+        self.assertEqual(1, recipe.windows_rename.patch_imports(path))
+        self.assertEqual(len(data), path.stat().st_size)
+        self.assertEqual([], recipe.windows_rename.stock_imports(path))
+        self.assertIn(b"muoavutil.dll", path.read_bytes())
 
     def test_missing_swscale_library_or_jni_is_rejected_by_assembly(self):
         for suffix in ("/libswscale.so", "/libjniswscale.so"):
@@ -473,20 +519,23 @@ class NativeBundleGuards(unittest.TestCase):
         for platform in recipe.CAP["platforms"]:
             with self.subTest(platform=platform):
                 work = self.root / ("stage-" + platform)
+                reverse = {new: old for old, new in recipe.RENAMES.items()}
                 for name in recipe.expected_native_entries(platform):
                     short = name.rsplit("/", 1)[-1]
+                    source = reverse.get(short, short)  # the build emits stock names; packaging renames them
                     if "jnijavacpp" in short:
-                        path = work / "jni-runtime" / short
-                    elif "jni" in short or short == "libwinpthread-1.dll":
-                        path = work / "jni" / short
+                        path = work / "jni-runtime" / source
+                    elif "jni" in short or source == "libwinpthread-1.dll":
+                        path = work / "jni" / source
                     else:
-                        path = work / "install/lib" / short
+                        path = work / "install/lib" / source
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(b"synthetic staging fixture: " + name.encode())
                 config = work / "ffmpeg-build/ffbuild/config.mak"
                 config.parent.mkdir(parents=True)
                 config.write_bytes((self.config() / "ffbuild/config.mak").read_bytes())
-                candidate = recipe.package_platform(work, platform)
+                candidate = recipe.package_platform(work, platform, synthetic=True)
+                # Windows import tables are checked on the real prebuilt cohort by WindowsBaseNameGuard.
                 with zipfile.ZipFile(candidate) as archive:
                     self.assertTrue(recipe.expected_native_entries(platform) <= set(archive.namelist()))
                     report = json.loads(archive.read(companion.REPORT_PREFIX + platform + ".json"))

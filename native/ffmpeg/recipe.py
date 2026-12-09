@@ -15,6 +15,9 @@ import tarfile
 import urllib.request
 import zipfile
 
+import windows_rename
+from windows_rename import RENAMES, rename_cohort, verify_cohort
+
 ROOT = Path(__file__).resolve().parent
 CAP = json.loads((ROOT / "capabilities.json").read_text(encoding="utf-8"))
 LOCK = json.loads((ROOT / "sources.lock.json").read_text(encoding="utf-8"))
@@ -245,26 +248,30 @@ def write_jar(path, entries):
             jar.writestr(info, data)
 
 
+def native_file_name(platform, module, major):
+    """Resource name of a core FFmpeg library; Windows uses a process-unique base name."""
+    if platform.startswith("windows"):
+        return RENAMES[f"{module}-{major}.dll"]
+    if platform.startswith("macosx"):
+        return f"lib{module}.{major}.dylib"
+    return f"lib{module}.so" + ("" if platform.startswith("android") else f".{major}")
+
+
 def expected_native_entries(platform):
     prefix = "" if platform.startswith("windows") else "lib"
     ext = ".dll" if platform.startswith("windows") else ".dylib" if platform.startswith("macosx") else ".so"
     ffmpeg = "org/bytedeco/ffmpeg/" + platform + "/"
     entries = {ffmpeg + prefix + "jni" + module + ext for module in MODULES}
     for module, major in CAP["libraries"].items():
-        if platform.startswith("windows"):
-            filename = f"{module}-{major}.dll"
-        elif platform.startswith("macosx"):
-            filename = f"lib{module}.{major}.dylib"
-        else:
-            filename = f"lib{module}.so" + ("" if platform.startswith("android") else f".{major}")
-        entries.add(ffmpeg + filename)
+        entries.add(ffmpeg + native_file_name(platform, module, major))
     if platform.startswith("windows"):
         entries.add(ffmpeg + "libwinpthread-1.dll")
     entries.add("org/bytedeco/javacpp/" + platform + "/" + prefix + "jnijavacpp" + ext)
     return entries
 
 
-def package_platform(work, platform, tls_hardening=False):
+def package_platform(work, platform, tls_hardening=False, synthetic=False):
+    # ``synthetic`` is for layout/naming fixtures only: they carry no PE import tables.
     stage = work / "stage"
     prefix = work / "install"
     native = stage / "org/bytedeco/ffmpeg" / platform
@@ -272,17 +279,17 @@ def package_platform(work, platform, tls_hardening=False):
     native.mkdir(parents=True, exist_ok=True)
     runtime.mkdir(parents=True, exist_ok=True)
     if platform.startswith("windows"):
-        names = {f"{mod}-{version}.dll" for mod, version in CAP["libraries"].items()}
-        names |= {"libwinpthread-1.dll"}  # actual preset preload; MinGW runtime, copied from toolchain
+        stock = {f"{mod}-{version}.dll" for mod, version in CAP["libraries"].items()}
+        stock |= {"libwinpthread-1.dll"}  # actual preset preload; MinGW runtime, copied from toolchain
         ext = ".dll"
     elif platform.startswith("macosx"):
-        names = {f"lib{mod}.{version}.dylib" for mod, version in CAP["libraries"].items()}
+        stock = {f"lib{mod}.{version}.dylib" for mod, version in CAP["libraries"].items()}
         ext = ".dylib"
     else:
-        names = {f"lib{mod}.so" + ("" if platform.startswith("android") else f".{version}")
+        stock = {f"lib{mod}.so" + ("" if platform.startswith("android") else f".{version}")
                  for mod, version in CAP["libraries"].items()}
         ext = ".so"
-    for name in sorted(names):
+    for name in sorted(stock):
         candidates = [prefix / "lib" / name, prefix / "bin" / name, work / "jni" / name]
         source = next((path for path in candidates if path.is_file()), None)
         if source is None:
@@ -294,6 +301,11 @@ def package_platform(work, platform, tls_hardening=False):
         shutil.copyfile(work / "jni" / name, native / name)
     name = jni_prefix + "jnijavacpp" + ext
     shutil.copyfile(work / "jni-runtime" / name, runtime / name)
+    if platform.startswith("windows"):
+        # Process-unique base names: another mod bundling stock bytedeco FFmpeg must not
+        # capture our JNI bindings' imports by base-name collision.
+        rename_cohort(native, patch_imports_first=not synthetic)
+        verify_cohort(native, inspect_imports=not synthetic)
     report_dir = stage / "META-INF/muonium/ffmpeg/platforms"
     enabled = audit_config(work / "ffmpeg-build")
     files = {str(path.relative_to(stage)).replace(os.sep, "/"): {"sha256": sha(path), "bytes": path.stat().st_size}
@@ -310,8 +322,10 @@ def package_platform(work, platform, tls_hardening=False):
               "files": files, "configuredComponents": enabled,
               "libraries": {module: {"major": major, "provenance": PROVENANCE,
                                      "nativeCompilation": "completed",
+                                     "file": native_file_name(platform, module, major),
                                      "jniProvenance": "source-built-against-locked-java"}
                             for module, major in CAP["libraries"].items()},
+              "windowsBaseNames": "process-unique" if platform.startswith("windows") else "loader-default",
               "videoCoverRuntimeSmoke": "not-run",
               "androidDeviceVerification": "not-run" if platform.startswith("android") else "not-applicable",
               "requiredBeforeRelease": ["per-platform JNI/media runtime smoke", "TLS/stream failure and cancellation checks",
