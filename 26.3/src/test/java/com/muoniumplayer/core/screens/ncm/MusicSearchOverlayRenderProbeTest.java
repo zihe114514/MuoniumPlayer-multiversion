@@ -14,6 +14,7 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Bitmap;
@@ -64,7 +65,7 @@ class MusicSearchOverlayRenderProbeTest {
     private static final int SETTLE_FRAMES = 12;
     private static final long SETTLE_FRAME_SLEEP_MS = 60L;
 
-    private static final String[] HISTORY = {"孙淼姿", "就是爱你", "老男孩", "fengyuewenmeishao", "饶晗子嘛"};
+    private static final String[] HISTORY = {"孙淼姿", "就是爱你", "老男孩", "time machine", "晚风"};
     private static final String[] HOT = {
             "汤令山", "主角", "一起听", "Time Machine", "降温", "晚风", "我好想你", "九张机",
             "time machine (feat. aren park)", "传奇", "趁早", "天龙八部之宿敌", "一眼万年", "99",
@@ -100,6 +101,12 @@ class MusicSearchOverlayRenderProbeTest {
         Unsafe unsafe = unsafe();
         unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
                 unsafe.staticFieldOffset(minecraftSingleton), previousMinecraft);
+    }
+
+    /** 还回测试前那一格 OpenAPI 与 SharedConstants.api：进程级单例不还原会污染后面的类。 */
+    @AfterAll
+    static void restoreApiHost() {
+        if (apiSeeded) ApiHost.restore(previousApi);
     }
 
     @Test
@@ -448,7 +455,7 @@ class MusicSearchOverlayRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
         Files.createDirectories(output);
 
-        String[] longHistory = new String[14];
+        String[] longHistory = new String[60];
         for (int index = 0; index < longHistory.length; index++) {
             longHistory[index] = index % 3 == 0 ? "time machine (feat. aren park)" : "关键词" + index;
         }
@@ -519,7 +526,7 @@ class MusicSearchOverlayRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
         Files.createDirectories(output);
 
-        String[] longHistory = new String[14];
+        String[] longHistory = new String[60];
         for (int index = 0; index < longHistory.length; index++) {
             longHistory[index] = index % 3 == 0 ? "time machine (feat. aren park)" : "关键词" + index;
         }
@@ -539,18 +546,24 @@ class MusicSearchOverlayRenderProbeTest {
             assertTrue(entries.getHeight() > 1, "滚动区应有高度");
 
             // 滚一下让指示条出现，再多跑几帧等它淡入到位。
-            final boolean[] scrolled = {false};
+            // 指示条的淡入按「帧时长」推进，而探针里没有宿主在每帧喂 delta：
+            // 不显式给一个，alpha 永远停在 0，画面上根本不会有滚动条。
+            double oldDelta = com.muoniumplayer.core.rendering.rendersystem.RenderSystem.getFrameDeltaTime();
+            com.muoniumplayer.core.rendering.rendersystem.RenderSystem.setFrameDeltaTime(1.6);
+            try {
             assertTrue(SkijaGfx.renderTo(canvas, () -> {
-                if (!scrolled[0]) {
-                    entries.forwardWheel(-120);
-                    scrolled[0] = true;
-                }
+                // 每帧都滚一下：指示条的「最近滚动」窗口按真实时钟算，探针的离屏渲染一帧
+                // 可能就花掉几十毫秒，只在第一帧滚一次会让它在淡入途中就过期。
                 for (int frame = 0; frame < 25; frame++) {
+                    entries.forwardWheel(-120);
                     canvas.clear(0xFF17171A);
                     overlay.renderWidget(-1e6, -1e6, 0);
                     sleep(4L);
                 }
             }), "renderTo rejected the canvas");
+            } finally {
+                com.muoniumplayer.core.rendering.rendersystem.RenderSystem.setFrameDeltaTime(oldDelta);
+            }
             byte[] pixels = readPixels(surface);
 
             double dialogX = (Double) get(overlay, "dialogX");
@@ -570,13 +583,14 @@ class MusicSearchOverlayRenderProbeTest {
 
             int barLeft = -1, barRight = -1;
             for (int x = bandLeft; x <= bandRight && x < WIDTH; x++) {
-                // 滚动条是一根竖线：在正文的多个高度上都有墨迹。文字不会贯穿整段正文。
+                // 滚动条是一根竖线。滑块长度随内容比例变化，滚到底时它只盖住正文下半段，
+                // 所以按「多处有墨迹」找列，再沿这一列确认墨迹连续，而不是要求贯穿整段正文。
                 int hits = 0;
                 for (int probe = 0; probe < 12; probe++) {
                     int y = bodyTop + (bodyBottom - bodyTop) * probe / 12;
                     if (Math.abs(luminance(pixels, x, y) - background) > inkThreshold) hits++;
                 }
-                if (hits >= 10) {
+                if (hits >= 4) {
                     if (barLeft < 0) barLeft = x;
                     barRight = x;
                 }
@@ -595,17 +609,23 @@ class MusicSearchOverlayRenderProbeTest {
                 }
             }
             assertTrue(clearLeft >= 0, "没找到清空按钮的墨迹");
-            assertTrue(clearRight < barLeft,
+            // 清空按钮的右缘本来就贴着内容右缘，滚动条中心在内容右缘之外 2.4px：
+            // 两者的抗锯齿边可以相接，但不能互相压住。
+            assertTrue(clearRight <= barLeft,
                     "滚动条压到了清空按钮：按钮墨迹右缘 " + clearRight + "，滚动条左缘 " + barLeft);
 
-            // 右列热度值的墨迹：在槽左侧的内容区最右 60px 里，逐行取最靠右的墨迹。
+            // 右列热度值的墨迹：只扫此刻真的落在视口里的热搜行（长历史会把前几行顶出去），
+            // 在槽左侧的内容区最右 60px 里逐行取最靠右的墨迹。
             int heatRight = -1;
             for (AbstractWidget<?> section : sections(overlay)) {
                 if (section.getChildren().size() != 2) continue;
                 AbstractWidget<?> right = section.getChildren().get(1);
                 if (right.isHidden()) continue;
-                int y0 = (int) Math.floor(right.getY() + 14);
-                int y1 = (int) Math.ceil(right.getY() + right.getHeight() - 14);
+                // 行高是 44 CSS px（=26 逻辑单位），内缩也必须走同一把尺子；
+                // 直接减 14 个逻辑单位会把扫描区间减成负的，什么都扫不到。
+                int y0 = (int) Math.floor(right.getY() + SPlayerStyle.px(14));
+                int y1 = (int) Math.ceil(right.getY() + right.getHeight() - SPlayerStyle.px(14));
+                if (y1 <= bodyTop || y0 >= bodyBottom) continue;
                 for (int x = contentRight - 1; x >= contentRight - 60 && x >= 0; x--) {
                     if (columnHasInk(pixels, x, y0, y1, background, inkThreshold)) {
                         heatRight = Math.max(heatRight, x);
@@ -617,13 +637,14 @@ class MusicSearchOverlayRenderProbeTest {
             assertTrue(heatRight < barLeft,
                     "滚动条压到了热度值：热度值右缘 " + heatRight + "，滚动条左缘 " + barLeft);
 
-            // 滚动条应居中落在「内容右缘 ↔ 弹窗右缘」的带子里，而不是贴着某一边。
+            // 指示条落在 bodyWidth 为它预留的那条槽里（宽 SCROLL_GUTTER = 8 CSS px），
+            // 槽之外还有 INSET 的页面内边距；要求它居中于「内容右缘↔弹窗右缘」整条带子
+            // 会把它推进内边距里，反而贴着弹窗。
             double barCenter = (barLeft + barRight) * .5;
             double toContent = barCenter - contentRight;
-            double toDialog = dialogRight - barCenter;
-            double unit = SPlayerStyle.UNIT;
-            assertTrue(Math.abs(toContent - toDialog) <= 2.5 * unit,
-                    "滚动条应居中落在内边距带里：距内容右缘 " + toContent + "，距弹窗右缘 " + toDialog);
+            double gutter = SPlayerStyle.px(8);
+            assertTrue(toContent >= 0 && toContent <= gutter,
+                    "滚动条应落在内容右缘外的滚动条槽里：距内容右缘 " + toContent + "，槽宽 " + gutter);
             write(surface, output.resolve("search-scrollbar.png"));
         }
     }
@@ -749,9 +770,12 @@ class MusicSearchOverlayRenderProbeTest {
         System.out.println("[music search probe] " + file.toAbsolutePath());
     }
 
+    private static OpenAPI previousApi;
+    private static boolean apiSeeded;
+
     /** 最小宿主：矩阵栈转给 Skija，其余能力这个探针用不到。 */
     private static void seedApi() {
-        OpenAPI.setInstance(new OpenAPI() {
+        OpenAPI stub = new OpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}
@@ -762,7 +786,9 @@ class MusicSearchOverlayRenderProbeTest {
             public ShaderUtil getShaderUtil() { return null; }
             public FontUtil getFontUtil() { return null; }
             public RenderUtil getRenderUtil() { return null; }
-        });
+        };
+        if (!apiSeeded) { previousApi = OpenAPI.getInstance(); apiSeeded = true; }
+        ApiHost.install(stub);
     }
 
     private static final class ProbeGl implements GLStateManager {

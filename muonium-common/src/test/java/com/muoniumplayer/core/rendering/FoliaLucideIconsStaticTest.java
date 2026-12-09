@@ -13,6 +13,7 @@ import io.github.humbleui.skija.PaintStrokeJoin;
 import io.github.humbleui.skija.Path;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.Rect;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -167,10 +168,13 @@ class FoliaLucideIconsStaticTest {
     @DisplayName("产物与生成脚本同源：图标清单与锁定的 lucide 版本都对得上")
     void generatedFileMatchesTheScript() throws IOException {
         String source = readGeneratedSource();
-        String script = new String(Files.readAllBytes(
-                        ProjectPaths.versionRoot().getParent().toAbsolutePath()
-                                .resolve("tools").resolve("make_lucide_icons.py")),
-                StandardCharsets.UTF_8);
+        // tools/ 被 gitignore：树内签出可能根本没有生成脚本。没有就跳过同源核对，
+        // 不能因此让整类在 CI 上红（Linux CI 本来就跳过整个 @RequiresSkijaNative 类）。
+        java.nio.file.Path scriptPath = ProjectPaths.versionRoot().getParent().toAbsolutePath()
+                .resolve("tools").resolve("make_lucide_icons.py");
+        Assumptions.assumeTrue(Files.isRegularFile(scriptPath),
+                "没有 tools/make_lucide_icons.py，跳过生成脚本同源核对");
+        String script = new String(Files.readAllBytes(scriptPath), StandardCharsets.UTF_8);
 
         String version = script.replaceAll("(?s).*LUCIDE_VERSION = \"([0-9.]+)\".*", "$1");
         assertTrue(version.matches("\\d+\\.\\d+\\.\\d+"), "没从脚本里读出 lucide 版本：" + version);

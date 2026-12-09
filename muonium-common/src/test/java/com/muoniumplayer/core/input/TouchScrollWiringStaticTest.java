@@ -26,7 +26,9 @@ class TouchScrollWiringStaticTest {
     private static String read(String relative) throws Exception {
         Path path = ProjectPaths.sharedJava().resolve(
                 Paths.get("com", "muoniumplayer").resolve(relative));
-        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+        // .gitattributes 允许按平台签出（Windows 上是 CRLF）；源码锚点里的 "\n" 必须先归一，
+        // 否则同一条守卫只在 Linux CI 上能过。
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     @Test
