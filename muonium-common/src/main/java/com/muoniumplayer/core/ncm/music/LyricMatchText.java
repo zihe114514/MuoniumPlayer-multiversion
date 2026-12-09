@@ -1,6 +1,9 @@
 package com.muoniumplayer.core.ncm.music;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -8,28 +11,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * 歌词自动匹配用的文本归一化与相似度工具。
- *
- * <p>跨平台搜到的同一首歌,标题与歌手写法几乎总是不一致:港台区是繁体、日文曲名写假名、各平台的
- * 标点与空格习惯不同、多歌手的连接符各异。这里先把这些差异抹平,上层的 {@link LyricMatchScore}
- * 才是在比较「内容」而不是「写法」。</p>
- *
- * <p>归一化做三件事(与上游参考实现的匹配打分对齐):</p>
- * <ol>
- *   <li><b>假名 → 罗马音</b>:{@code ヨルシカ} 与 {@code Yorushika} 归一化后是同一个串。注意这只对
- *       假名有效,汉字(如 {@code 米津玄師})不转——和 wanakana 的行为一致。</li>
- *   <li><b>繁体 → 简体</b>:内置 OpenCC {@code TSCharacters} 的单字映射表(2966 组),台版/港版曲名
- *       不再因为字形不同被判 0 分。</li>
- *   <li><b>大小写、标点、符号、空白全部抹掉</b>。</li>
- * </ol>
- *
- * <p>标题另有一条专用规则:括号里的 {@code feat. / ft.} 一律丢掉,但括号里的<b>版本标记</b>
- * ({@code live / remix / instrumental / 伴奏 / カラオケ / remaster ...})必须保留。否则
- * {@code Song (Live ver.)} 会被当成 {@code Song},把演唱会版的时间轴贴到录音室版上。</p>
- *
- * <p>本类只做纯计算,不持有状态、不发起网络请求,任何输入都不抛异常。</p>
- */
+/** Unicode normalization and order-sensitive matching for song metadata and lyric text. */
 final class LyricMatchText {
 
     private LyricMatchText() {
@@ -228,15 +210,19 @@ final class LyricMatchText {
 
     // ── 归一化 ─────────────────────────────────────────────────────────────
 
-    /** 通用归一化:假名转罗马音 → 繁转简 → 小写 → 只保留字母与数字。 */
+    static String simplified(String value) {
+        String lower = Normalizer.normalize(value, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        StringBuilder builder = new StringBuilder(lower.length());
+        for (int i = 0; i < lower.length(); i++) builder.append(toSimplified(lower.charAt(i)));
+        return builder.toString();
+    }
+
+    /** NFKC first so half-width kana and full-width Latin characters take the same path. */
     static String normalize(String value) {
-        if (value == null || value.isEmpty()) return "";
-        String romanized = toRomaji(value);
+        if (isBlank(value)) return "";
+        String romanized = Normalizer.normalize(toRomaji(simplified(value)), Normalizer.Form.NFD);
         StringBuilder builder = new StringBuilder(romanized.length());
-        for (int i = 0; i < romanized.length(); i++) {
-            char character = toSimplified(Character.toLowerCase(romanized.charAt(i)));
-            if (Character.isLetterOrDigit(character)) builder.append(character);
-        }
+        romanized.codePoints().filter(Character::isLetterOrDigit).forEach(builder::appendCodePoint);
         return builder.toString();
     }
 
@@ -246,162 +232,249 @@ final class LyricMatchText {
             Pattern.compile("(?iu)\\b(?:feat|featuring|ft)\\.?\\s+.*$");
     private static final Pattern BRACKET =
             Pattern.compile("[(\\[（【]([^)\\]）】]+)[)\\]）】]");
-    /** 命中这些词的括号内容要保留,否则原曲与 Live/Remix/伴奏版会被判成同一首。 */
-    private static final Pattern VERSION_MARKER = Pattern.compile(
-            "(?iu)(instrumental|inst|off\\s*vocal|karaoke|remix|mix|version|ver\\.?|cover|live"
-                    + "|edit|arrange|伴奏|カラオケ|インスト|リミックス|remaster|remastered)");
+    // A factual annotation isn't an alternate song title; preserve ordinary parenthetical subtitles as evidence.
+    private static final Pattern DESCRIPTIVE_BRACKET = Pattern.compile(
+            "(?iu)主题曲|片尾曲|插曲|オープニングテーマ|エンディングテーマ|ending theme|opening theme|(?:tv|drama|anime|movie)(?:[ -]drama)?[ -]theme|theme song|official (?:audio|video)");
 
-    /**
-     * 标题专用归一化:{@code (feat. xxx)} 丢掉,含版本标记的括号保留,其余括号内容也丢掉。
-     */
-    static String normalizeTitle(String value) {
-        if (value == null || value.isEmpty()) return "";
-        String withoutFeat = FEAT_BRACKET.matcher(value).replaceAll("");
-        withoutFeat = FEAT_TAIL.matcher(withoutFeat).replaceAll("");
-
-        Matcher bracket = BRACKET.matcher(withoutFeat);
-        StringBuffer buffer = new StringBuffer(withoutFeat.length() + 16);
+    private static String cleanTitle(String base) {
+        String value = FEAT_TAIL.matcher(FEAT_BRACKET.matcher(base).replaceAll(" ")).replaceAll("");
+        Matcher bracket = BRACKET.matcher(value);
+        StringBuffer result = new StringBuffer();
         while (bracket.find()) {
-            String content = bracket.group(1);
-            String replacement = VERSION_MARKER.matcher(content).find()
-                    ? Matcher.quoteReplacement(bracket.group())
-                    : "";
-            bracket.appendReplacement(buffer, replacement);
+            if (DESCRIPTIVE_BRACKET.matcher(bracket.group(1)).find()) bracket.appendReplacement(result, " ");
         }
-        bracket.appendTail(buffer);
-        return normalize(buffer.toString());
+        bracket.appendTail(result);
+        return normalize(result.toString());
     }
 
-    /** 去掉全部括号段落,只用于搜索兜底——搜索要的是更宽的词,匹配判定不能用这个。 */
+    static String normalizeTitle(String value) {
+        LyricVersion.Title title = LyricVersion.read(value);
+        String normalized = cleanTitle(title.base());
+        if (title.kinds().isEmpty()) return normalized;
+        StringBuilder key = new StringBuilder(normalized);
+        title.kinds().stream().sorted().forEach(kind -> key.append(':').append(kind.name().toLowerCase(Locale.ROOT)));
+        if (!title.year().isEmpty()) key.append(':').append(title.year());
+        if (!title.rate().isEmpty()) key.append(':').append(title.rate());
+        return key.toString();
+    }
+
+    /** 去掉全部括号段落，只用于搜索兜底。 */
     static String dropBrackets(String value) {
         if (value == null) return "";
         String stripped = BRACKET.matcher(value).replaceAll(" ").trim();
         return stripped.isEmpty() ? value : stripped;
     }
 
-    // ── 相似度 ─────────────────────────────────────────────────────────────
-
     static double similarity(String left, String right) {
         return similarity(left, right, false);
     }
 
-    /**
-     * 三级相似度,与 Folia 一致:
-     * <ol>
-     *   <li>归一化后完全相等 → 1.0</li>
-     *   <li>互为子串 → 短串长度 / 长串长度(比布尔式的 contains 更细腻)</li>
-     *   <li>否则 → 字符集合的 Jaccard 系数,能容忍错字与语序差异</li>
-     * </ol>
-     *
-     * @param titleMode 为 true 时用 {@link #normalizeTitle},即保留括号里的版本标记
-     */
     static double similarity(String left, String right, boolean titleMode) {
-        String first = titleMode ? normalizeTitle(left) : normalize(left);
-        String second = titleMode ? normalizeTitle(right) : normalize(right);
-        if (first.isEmpty() || second.isEmpty()) return 0.0;
-        if (first.equals(second)) return 1.0;
-        if (first.contains(second) || second.contains(first)) {
-            int shorter = Math.min(first.length(), second.length());
-            int longer = Math.max(first.length(), second.length());
-            return (double) shorter / (double) longer;
+        if (!titleMode) {
+            String a = normalize(left), b = normalize(right);
+            return readingSimilarity(left, right, a, b);
         }
-        return jaccard(first, second);
+        LyricVersion.Title a = LyricVersion.read(left);
+        LyricVersion.Title b = LyricVersion.read(right);
+        if (!LyricVersion.conflict(a, b).isEmpty()) return 0.0;
+        return baseTitleSimilarity(a.base(), b.base());
     }
 
-    private static double jaccard(String first, String second) {
-        boolean[] inSecond = new boolean[Character.MAX_VALUE + 1];
-        int secondSize = 0;
-        for (int i = 0; i < second.length(); i++) {
-            char character = second.charAt(i);
-            if (inSecond[character]) continue;
-            inSecond[character] = true;
-            secondSize++;
-        }
-
-        boolean[] inFirst = new boolean[Character.MAX_VALUE + 1];
-        int firstSize = 0;
-        int intersection = 0;
-        for (int i = 0; i < first.length(); i++) {
-            char character = first.charAt(i);
-            if (inFirst[character]) continue;
-            inFirst[character] = true;
-            firstSize++;
-            if (inSecond[character]) intersection++;
-        }
-
-        int union = firstSize + secondSize - intersection;
-        return union == 0 ? 0.0 : (double) intersection / (double) union;
+    static double baseTitleSimilarity(String left, String right) {
+        String a = cleanTitle(left);
+        String b = cleanTitle(right);
+        double direct = readingSimilarity(left, right, a, b);
+        if (direct >= .93) return direct;
+        return Math.max(direct, Math.max(bracketAlias(left, b), bracketAlias(right, a)));
     }
 
-    // ── 歌手 ───────────────────────────────────────────────────────────────
-
-    /**
-     * 按连接符与 feat/ft 把歌手串拆成 token。注意 {@code featuring} 必须排在 {@code feat} 前面,
-     * 否则 "featuring" 会被切成 "feat" + 残留的 "uring"。
-     */
-    private static final Pattern ARTIST_SEPARATOR = Pattern.compile(
-            "(?iu)\\s*[,&、/／＆;；|·]\\s*|\\s+\\b(?:featuring|feat|ft)\\b\\.?\\s*");
-
-    /** 拆出归一化后的歌手 token,空串与纯标点会被丢掉。 */
-    static List<String> splitArtists(String artists) {
-        List<String> tokens = new ArrayList<String>();
-        if (artists == null || artists.trim().isEmpty()) return tokens;
-        for (String part : ARTIST_SEPARATOR.split(artists)) {
-            String normalized = normalize(part);
-            if (!normalized.isEmpty()) tokens.add(normalized);
-        }
-        return tokens;
-    }
-
-    /**
-     * 歌手相似度。先把两侧都拆成 token 集合逐对比较,再对<b>主歌手</b>(第一个 token)命中额外给
-     * {@code 0.7} 的加成——跨平台的多歌手顺序与写法经常不一致,只看第一个会漏掉一堆正确的候选,
-     * 而完全不看主歌手又会把翻唱版当原唱。
-     *
-     * @param targetArtists       本地歌曲的歌手串,可能是 {@code "A feat. B"} 这种
-     * @param candidateArtistNames 候选方给出的歌手名列表
-     */
-    static double artistSimilarity(String targetArtists, List<String> candidateArtistNames) {
-        String target = targetArtists == null ? "" : targetArtists.trim();
-        if (target.isEmpty()) return 1.0;   // 本地拿不到歌手信息,无法判断,不因此否决候选
-
-        List<String> targetTokens = splitArtists(target);
-        if (targetTokens.isEmpty()) return 1.0;
-
-        StringBuilder raw = new StringBuilder();
-        List<String> candidateTokens = new ArrayList<String>();
-        if (candidateArtistNames != null) {
-            for (String name : candidateArtistNames) {
-                if (name == null || name.trim().isEmpty()) continue;
-                if (raw.length() > 0) raw.append(", ");
-                raw.append(name.trim());
-                candidateTokens.addAll(splitArtists(name));
+    // Handle common transliteration/translation metadata only when the alias is explicitly delimited and
+    // there is a script change. Don't erase same-script subtitles like "Home (Reprise)".
+    private static double bracketAlias(String source, String other) {
+        Matcher bracket = BRACKET.matcher(source);
+        while (bracket.find()) {
+            String part = bracket.group(1);
+            if (DESCRIPTIVE_BRACKET.matcher(part).find() || FEAT_TAIL.matcher(part).find()) continue;
+            String main = (source.substring(0, bracket.start()) + source.substring(bracket.end())).strip();
+            if (differentScripts(main, part)) {
+                if (aliasesSimilarity(normalize(part), other) >= .97
+                        || aliasesSimilarity(normalize(main), other) >= .97) return .96;
             }
         }
-        if (candidateTokens.isEmpty()) return 0.0;
+        return 0.0;
+    }
 
-        int matches = 0;
-        for (String target1 : targetTokens) {
-            for (String candidate : candidateTokens) {
-                if (artistTokenMatches(target1, candidate)) {
-                    matches++;
-                    break;
+    private static boolean differentScripts(String a, String b) {
+        return (hasEastAsian(a) && !hasEastAsian(b) && latin(b))
+                || (hasEastAsian(b) && !hasEastAsian(a) && latin(a));
+    }
+
+    private static boolean hasEastAsian(String value) {
+        return value.codePoints().anyMatch(c -> switch (Character.UnicodeScript.of(c)) {
+            case HAN, HIRAGANA, KATAKANA, HANGUL -> true;
+            default -> false;
+        });
+    }
+
+    private static boolean latin(String value) {
+        return value.codePoints().anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN);
+    }
+
+    private static double aliasesSimilarity(String first, String second) {
+        return normalizedSimilarity(first, second);
+    }
+
+    private static final Pattern KANA = Pattern.compile("[\\p{InHiragana}\\p{InKatakana}\\p{InKatakanaPhoneticExtensions}\\uFF66-\\uFF9F]");
+    private static final Pattern LONG_VOWELS = Pattern.compile("aa|ii|uu|ee|oo|ou|ei");
+
+    private static String compactRomaji(String normalized) {
+        Matcher m = LONG_VOWELS.matcher(normalized);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) m.appendReplacement(out, m.group().substring(0, 1));
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    private static double readingSimilarity(String left, String right, String a, String b) {
+        double score = normalizedSimilarity(a, b);
+        if (a.length() >= 4 && b.length() >= 4 && score < .96 && left != null && right != null
+                && (KANA.matcher(left).find() != KANA.matcher(right).find())
+                && compactRomaji(a).equals(compactRomaji(b))) return .96;
+        return score;
+    }
+
+    /** 2-row Levenshtein and multiset bigram Dice; cap only the expensive fuzzy path. */
+    static double normalizedSimilarity(String first, String second) {
+        if (first.isEmpty() || second.isEmpty()) return 0.0;
+        if (first.equals(second)) return 1.0;
+        int[] a = first.codePoints().limit(240).toArray();
+        int[] b = second.codePoints().limit(240).toArray();
+        int[] prev = new int[b.length + 1], next = new int[b.length + 1];
+        for (int j = 0; j <= b.length; j++) prev[j] = j;
+        for (int i = 1; i <= a.length; i++) {
+            next[0] = i;
+            for (int j = 1; j <= b.length; j++) {
+                next[j] = Math.min(Math.min(prev[j] + 1, next[j - 1] + 1),
+                        prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            }
+            int[] t = prev; prev = next; next = t;
+        }
+        double edit = 1.0 - (double) prev[b.length] / Math.max(a.length, b.length);
+        if (a.length < 2 || b.length < 2) return edit * .85;
+        // Typically under 20 code points. Avoid a 65,536-entry table allocation per comparison.
+        Map<Long, Integer> bigrams = new HashMap<>();
+        for (int i = 1; i < a.length; i++) bigrams.merge(bigram(a[i - 1], a[i]), 1, Integer::sum);
+        int shared = 0;
+        for (int i = 1; i < b.length; i++) {
+            long key = bigram(b[i - 1], b[i]);
+            int available = bigrams.getOrDefault(key, 0);
+            if (available > 0) {
+                shared++;
+                if (available == 1) bigrams.remove(key);
+                else bigrams.put(key, available - 1);
+            }
+        }
+        double dice = 2.0 * shared / (a.length + b.length - 2);
+        double score = .68 * edit + .32 * dice;
+        return a.length == 240 || b.length == 240 ? Math.min(.95, score) : score;
+    }
+
+    private static long bigram(int first, int second) {
+        return ((long) first << 21) | second;
+    }
+
+    private static final Pattern ARTIST_SEPARATOR = Pattern.compile(
+            "(?iu)\\s*[,、/／;；|•∙‧]\\s*|\\s*[&＆×+]\\s*|\\s+\\b(?:featuring|feat|ft|with)\\b\\.?\\s+");
+    private static final Pattern PLACEHOLDER = Pattern.compile(
+            "(?iu)^(?:unknown(?: artist)?|various(?: artists)?|n/a|null|artist|未(?:知|填写)(?:艺人|歌手)?|无|不明|歌手不明|アーティスト不明)$");
+
+    static List<String> splitArtists(String artists) {
+        List<String> result = new ArrayList<>();
+        for (Artist credit : credits(artists)) result.add(credit.primary());
+        return result;
+    }
+
+    private record Artist(String primary, Set<String> variants) {}
+
+    private static List<Artist> credits(String line) {
+        if (isBlank(line) || PLACEHOLDER.matcher(simplified(line).strip()).matches()) return List.of();
+        List<Artist> result = new ArrayList<>();
+        String normalized = Normalizer.normalize(line.strip(), Normalizer.Form.NFKC);
+        for (String part : ARTIST_SEPARATOR.split(normalized)) {
+            String raw = part.strip();
+            if (PLACEHOLDER.matcher(simplified(raw)).matches()) continue;
+            String primary = normalize(raw);
+            if (primary.isEmpty()) continue;
+            Set<String> variants = new LinkedHashSet<>();
+            variants.add(primary);
+            if (KANA.matcher(raw).find()) variants.add(compactRomaji(primary));
+            Matcher matches = BRACKET.matcher(raw);
+            while (matches.find()) {
+                String alias = matches.group(1);
+                String main = (raw.substring(0, matches.start()) + raw.substring(matches.end())).strip();
+                if (differentScripts(main, alias)
+                    || alias.matches("(?iu)^(?:aka|a\\.k\\.a\\.|别名|別名|alias)\\s+.+$")) {
+                    variants.add(normalize(main));
+                    variants.add(normalize(alias.replaceFirst("(?iu)^(?:aka|a\\.k\\.a\\.|别名|別名|alias)\\s+", "")));
+                }
+            }
+            variants.remove("");
+            if (result.stream().noneMatch(a -> a.primary.equals(primary))) {
+                result.add(new Artist(primary, Set.copyOf(variants)));
+                if (result.size() == 12) break;
+            }
+        }
+        return result;
+    }
+
+    static boolean hasArtist(String artist) { return !credits(artist).isEmpty(); }
+
+    static boolean hasArtists(List<String> artists) {
+        return artists != null && artists.stream().limit(20).anyMatch(LyricMatchText::hasArtist);
+    }
+
+    static double artistSimilarity(String targetArtists, List<String> candidateArtistNames) {
+        List<Artist> a = credits(targetArtists);
+        List<Artist> b = new ArrayList<>();
+        if (candidateArtistNames != null) for (String source : candidateArtistNames) {
+            for (Artist credit : credits(source)) {
+                if (b.stream().noneMatch(old -> old.primary.equals(credit.primary))) b.add(credit);
+                if (b.size() == 12) break;
+            }
+            if (b.size() == 12) break;
+        }
+        if (a.isEmpty() || b.isEmpty()) return 0.0;
+        if (candidateArtistNames.size() == 1 && normalize(targetArtists).equals(normalize(candidateArtistNames.get(0)))) {
+            return 1.0;
+        }
+        double[][] pair = new double[a.size()][b.size()];
+        for (int i = 0; i < a.size(); i++) {
+            for (int j = 0; j < b.size(); j++) {
+                for (String left : a.get(i).variants) for (String right : b.get(j).variants) {
+                    double similarity = aliasesSimilarity(left, right);
+                    if (similarity >= .78) pair[i][j] = Math.max(pair[i][j], similarity);
                 }
             }
         }
-
-        double tokenSimilarity = (double) matches / (double) Math.max(targetTokens.size(), candidateTokens.size());
-        double bonus = artistTokenMatches(targetTokens.get(0), candidateTokens.get(0))
-                ? Math.max(tokenSimilarity, 0.7)
-                : tokenSimilarity;
-        return Math.max(bonus, similarity(target, raw.toString()));
-    }
-
-    private static boolean artistTokenMatches(String left, String right) {
-        if (left.equals(right)) return true;
-        // 短于 3 个字符的串互为子串没有意义("a" 会命中一切),所以只有够长时才算包含。
-        if (left.length() >= 3 && right.contains(left)) return true;
-        return right.length() >= 3 && left.contains(right);
+        double lead = pair[0][0];
+        boolean[] usedA = new boolean[a.size()], usedB = new boolean[b.size()];
+        double sum = 0;
+        for (int step = 0; step < Math.min(a.size(), b.size()); step++) {
+            int bestI = -1, bestJ = -1;
+            double best = 0;
+            for (int i = 0; i < a.size(); i++) if (!usedA[i]) {
+                for (int j = 0; j < b.size(); j++) if (!usedB[j] && pair[i][j] > best) {
+                    best = pair[i][j];
+                    bestI = i; bestJ = j;
+                }
+            }
+            if (bestI < 0) break;
+            usedA[bestI] = usedB[bestJ] = true;
+            sum += best;
+        }
+        double shared = sum / Math.max(a.size(), b.size());
+        if (lead > 0.0) shared = Math.max(shared, .7 * lead);
+        return shared;
     }
 
     // ── 检索词 ─────────────────────────────────────────────────────────────

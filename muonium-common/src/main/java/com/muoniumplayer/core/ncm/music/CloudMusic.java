@@ -7081,22 +7081,28 @@ public class CloudMusic implements SharedConstants {
      * <p>容量封顶（LRU 64）：负缓存是会话级的纠错手段而不是事实记录，放满后
      * 淘汰最老的条目即可 —— 真没词的歌被挤出后无非是再失败一次、再登记回来。</p>
      *
-     * <p>只在 {@code loadLyric} 最外圈设卡，不深入解析链内部：成功（含落盘缓存
-     * 命中）即移除登记；「重取歌词」「换来源」「钉词」这类用户显式动作在
-     * {@code reloadLyrics} 里主动移除登记解禁。守卫本身不做超时重试 ——
-     * 会话内失败过就不再自动重发。</p>
+     * <p>暂时抑制同一首的重复请求，但网路故障、请求时限和暂时空结果不能缓存一整局。
+     * 手动重取仍会立即清掉这条记录。</p>
      */
-    private static final Map<String, Boolean> FAILED_LYRIC_KEYS =
-            Collections.synchronizedMap(new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+    private static final long LYRIC_MISS_TTL_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(45);
+    private static final Map<String, Long> FAILED_LYRIC_KEYS =
+            Collections.synchronizedMap(new LinkedHashMap<String, Long>(64, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
                     return size() > 64;
                 }
             });
 
-    /** 这一首的歌词加载已在本会话内确认失败（负缓存命中）？测试用。 */
+    /** Negative cache applies to the next attempt, not to the rest of the session. */
     static boolean isLyricLoadFailed(String trackKey) {
-        return trackKey != null && FAILED_LYRIC_KEYS.containsKey(trackKey);
+        if (trackKey == null) return false;
+        synchronized (FAILED_LYRIC_KEYS) {
+            Long miss = FAILED_LYRIC_KEYS.get(trackKey);
+            if (miss == null) return false;
+            if (System.nanoTime() - miss < LYRIC_MISS_TTL_NANOS) return true;
+            FAILED_LYRIC_KEYS.remove(trackKey);
+            return false;
+        }
     }
 
     /** 供测试：清空歌词负缓存（重置会话纠错状态）。 */
@@ -7122,8 +7128,8 @@ public class CloudMusic implements SharedConstants {
     private static void loadLyric(Music music, PlaybackSession session, File playbackFile) {
         final long songId = music.getId();
         final String trackKey = music.getStableKey();
-        if (trackKey != null && FAILED_LYRIC_KEYS.containsKey(trackKey)) {
-            // 负缓存命中：这首歌刚才已经完整试过一轮且拿不到词，本会话内不再重发。
+        if (isLyricLoadFailed(trackKey)) {
+            // 这首歌刚刚试过一轮，暂不重发。
             // 时间轴归属照旧由会话校验链路推进（失败那次已经提交过空结果）。
             return;
         }
@@ -7159,9 +7165,9 @@ public class CloudMusic implements SharedConstants {
             session.pendingLyrics = committedLyrics;
             if (committedLyrics.isEmpty()) {
                 // 结果确认为空（解析链给出了空、或失败兜底）：登记负缓存，
-                // 本会话内同一首不再重发请求。走空结果的上屏流程不可省 ——
+                // 短期内压住重复请求。走空结果的上屏流程不可省 ——
                 // 归属键要推进到这首歌，歌词区才能显示「暂无歌词」而不是空白。
-                if (trackKey != null) FAILED_LYRIC_KEYS.put(trackKey, Boolean.TRUE);
+                if (trackKey != null) FAILED_LYRIC_KEYS.put(trackKey, System.nanoTime());
             } else {
                 // 上一轮失败过、这一轮拿到了词（用户换了来源/重取）：解除登记。
                 FAILED_LYRIC_KEYS.remove(trackKey);

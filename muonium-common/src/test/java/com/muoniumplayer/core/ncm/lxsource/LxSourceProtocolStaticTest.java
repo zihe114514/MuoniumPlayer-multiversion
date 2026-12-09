@@ -426,12 +426,18 @@ public class LxSourceProtocolStaticTest {
         String lyricLoader = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
                 "music", "LyricLoadService.java").toString());
         assertTrue(lyricLoader.contains("music.resolveLxLyrics()"), "歌词链路没有接自定义源");
-        // 必须是「内置为空才问」，否则脚本给的歌词会盖掉平台自己那份带翻译的。
+        // 必须是「内置一条都没有才问」，否则脚本给的歌词会盖掉平台自己那份带翻译的。
+        // 现在的结构是：nativeLyrics() 先取（含统一提供方 unifiedNative），平台结果原样返回；
+        // 自动逐字源也不中之后，才轮到脚本。
         int insert = lyricLoader.indexOf("music.resolveLxLyrics()");
-        assertTrue(lyricLoader.lastIndexOf("if (parsed.isEmpty()) {", insert) > 0,
-                "自定义源歌词必须只在 parsed 为空时才问");
-        assertTrue(lyricLoader.indexOf("NeteaseMusicService.getLyric(music)") < insert,
-                "自定义源歌词必须排在统一提供方之后");
+        int nativeAt = lyricLoader.indexOf("PlatformLyrics platform = nativeLyrics(music");
+        assertTrue(nativeAt > 0 && nativeAt < insert, "自定义源歌词必须排在内置取词之后");
+        assertTrue(lyricLoader.lastIndexOf("if (platform != null) {", insert) > nativeAt,
+                "有平台歌词时必须先返回，脚本只能兜空");
+        int auto = lyricLoader.indexOf("WordSource best = autoWordSource(music, reference);");
+        assertTrue(auto > 0 && auto < insert, "自定义源歌词必须排在自动逐字匹配之后");
+        assertTrue(lyricLoader.indexOf("NeteaseMusicService.getLyric(music)") > 0,
+                "统一提供方仍在链路里（现在位于 nativeLyrics 的统一原生分支）");
 
         String covers = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
                 "music", "MusicCoverService.java").toString());
