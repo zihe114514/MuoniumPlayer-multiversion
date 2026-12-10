@@ -78,6 +78,18 @@ public final class SkijaHost {
     private static int offscreenWidth;
     private static int offscreenHeight;
 
+    // ---- HUD 缓存离屏目标（仅承载游戏内 HUD，按 SkijaHudCache 节流重绘）----
+    private static Surface hudOffscreen;
+    private static int hudOffscreenWidth;
+    private static int hudOffscreenHeight;
+
+    // ---- 复用的帧缓冲包装目标（避免每帧新建 BackendRenderTarget / Surface）----
+    private static BackendRenderTarget compositeTarget;
+    private static Surface compositeSurface;
+    private static int compositeTargetFbo = -1;
+    private static int compositeTargetWidth;
+    private static int compositeTargetHeight;
+
     // ---- 自持离屏目标（Android GL 翻译层上 canvas.clear() 会整帧丢失，见 beginOffscreen）----
     private static int ownedFbo;
     private static int ownedTexture;
@@ -514,22 +526,190 @@ public final class SkijaHost {
     /** 把离屏纹理作为一张图片画到 Minecraft 当前的 FBO 上。 */
     private static void composite() {
         context.flush(offscreen);
+        compositeSurface(offscreen, offscreenWidth, offscreenHeight, savedFbo);
+    }
+
+    private static void compositeSurface(Surface source, int width, int height, int targetFbo) {
+        Surface targetSurface = ensureCompositeSurface(targetFbo, width, height);
+        if (source == null || targetSurface == null) {
+            return;
+        }
         // makeImageSnapshot 在 GPU 目标上通常只是加一次纹理引用，不做像素拷贝。
-        try (Image snapshot = offscreen.makeImageSnapshot();
-             BackendRenderTarget mcTarget = BackendRenderTarget.makeGL(
-                     offscreenWidth, offscreenHeight, 0, 0, savedFbo,
-                     FramebufferFormat.GR_GL_RGBA8);
-             Surface mcSurface = Surface.wrapBackendRenderTarget(context, mcTarget,
-                     // BOTTOM_LEFT 告诉 Skia 这个 FBO 是 GL 的左下原点，
-                     // 于是它内部翻转，canvas 的 (0,0) 在视觉上仍是左上角。
-                     SurfaceOrigin.BOTTOM_LEFT, ColorType.RGBA_8888, ColorSpace.getSRGB())) {
-            if (snapshot == null || mcSurface == null) {
+        try (Image snapshot = source.makeImageSnapshot()) {
+            if (snapshot == null) {
                 return;
             }
             // 离屏是 TOP_LEFT 原点的 Skia 自有目标，主 FBO 是 BOTTOM_LEFT，
             // 翻转由 SurfaceOrigin 处理，这里直接 1:1 贴上去即可。
-            mcSurface.getCanvas().drawImage(snapshot, 0f, 0f);
-            context.flushAndSubmit(mcSurface);
+            targetSurface.getCanvas().drawImage(snapshot, 0f, 0f);
+            context.flushAndSubmit(targetSurface);
+        }
+    }
+
+    private static Surface ensureCompositeSurface(int targetFbo, int width, int height) {
+        if (compositeSurface != null
+                && compositeTargetFbo == targetFbo
+                && compositeTargetWidth == width
+                && compositeTargetHeight == height) {
+            return compositeSurface;
+        }
+        closeCompositeSurface();
+        compositeTarget = BackendRenderTarget.makeGL(
+                width, height, 0, 0, targetFbo, FramebufferFormat.GR_GL_RGBA8);
+        if (compositeTarget == null) {
+            return null;
+        }
+        compositeSurface = Surface.wrapBackendRenderTarget(
+                context, compositeTarget, SurfaceOrigin.BOTTOM_LEFT,
+                ColorType.RGBA_8888, ColorSpace.getSRGB());
+        if (compositeSurface == null) {
+            compositeTarget.close();
+            compositeTarget = null;
+            return null;
+        }
+        compositeTargetFbo = targetFbo;
+        compositeTargetWidth = width;
+        compositeTargetHeight = height;
+        return compositeSurface;
+    }
+
+    /**
+     * 渲染游戏内 HUD：按 {@link SkijaHudCache} 节流重绘到专用离屏表面，
+     * 跳帧时直接复用缓存纹理贴回当前 FBO，省去全部 Skia 绘制与清屏开销。
+     */
+    public static boolean renderCachedHud(boolean bypassThrottle, Runnable draw,
+                                          double fallbackDelta,
+                                          java.util.function.DoubleConsumer applyDelta) {
+        if (inFrame) {
+            return false;
+        }
+        if (disabled) {
+            maybeResume();
+            if (disabled) {
+                return false;
+            }
+        }
+        Minecraft client = Minecraft.getInstance();
+        Window window = client == null ? null : client.getWindow();
+        if (window == null) {
+            return false;
+        }
+        int guiWidth = window.getGuiScaledWidth();
+        int guiHeight = window.getGuiScaledHeight();
+        int pixelWidth = window.getWidth();
+        int pixelHeight = window.getHeight();
+        if (guiWidth <= 0 || guiHeight <= 0 || pixelWidth <= 0 || pixelHeight <= 0) {
+            return false;
+        }
+        if (!SkijaNatives.ensureLoaded()) {
+            return false;
+        }
+        if (context == null) {
+            if (beginFrame() == null) {
+                return false;
+            }
+            endFrame();
+        }
+        if (DEBUG_DRAW_DIRECT || !SkijaHudCache.isEnabled()) {
+            if (beginFrame() == null) {
+                return false;
+            }
+            try {
+                draw.run();
+            } finally {
+                endFrame();
+            }
+            return true;
+        }
+        if (!SkijaHudCache.shouldRedraw(bypassThrottle, pixelWidth, pixelHeight, hudOffscreen != null)) {
+            try {
+                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
+                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+                SNAPSHOT.capture();
+                context.resetAll();
+                resetPixelUnpackLayout();
+                compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, savedFbo);
+                return true;
+            } catch (Throwable t) {
+                SkijaHudCache.invalidate();
+                fail("renderCachedHud 合成失败", t);
+                return false;
+            } finally {
+                restoreMinecraftState();
+            }
+        }
+
+        boolean deltaOverridden = false;
+        try {
+            savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
+                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+            SNAPSHOT.capture();
+            context.resetAll();
+            resetPixelUnpackLayout();
+
+            frameGuiWidth = guiWidth;
+            frameGuiHeight = guiHeight;
+            frameGuiScale = (double) pixelWidth / (double) guiWidth;
+
+            if (hudOffscreen == null || hudOffscreenWidth != pixelWidth || hudOffscreenHeight != pixelHeight) {
+                closeHudOffscreen();
+                hudOffscreen = Surface.makeRenderTarget(context, false,
+                        ImageInfo.makeN32Premul(pixelWidth, pixelHeight));
+                if (hudOffscreen == null) {
+                    restoreMinecraftState();
+                    return false;
+                }
+                hudOffscreenWidth = pixelWidth;
+                hudOffscreenHeight = pixelHeight;
+            }
+            Canvas c = hudOffscreen.getCanvas();
+            c.clear(0x00000000);
+            canvas = c;
+            canvas.save();
+            float scale = (float) pixelWidth / (float) guiWidth;
+            canvas.scale(scale, scale);
+
+            inFrame = true;
+            SkijaGfx.beginFrame();
+            SkijaClip.resetFrame();
+
+            double hudDelta = SkijaHudCache.beginDraw(pixelWidth, pixelHeight, fallbackDelta);
+            if (applyDelta != null) {
+                applyDelta.accept(hudDelta);
+                deltaOverridden = true;
+            }
+            draw.run();
+            SkijaHudCache.markValid();
+            return true;
+        } catch (Throwable t) {
+            SkijaHudCache.invalidate();
+            fail("renderCachedHud 失败", t);
+            return false;
+        } finally {
+            if (deltaOverridden) {
+                applyDelta.accept(fallbackDelta);
+            }
+            if (inFrame) {
+                inFrame = false;
+                try {
+                    GlassEdgeBatch.abandonIfOpen();
+                    SkijaGfx.restoreDepthTo(0);
+                    SkijaGfx.endFrame();
+                    SkijaClip.resetFrame();
+                    if (canvas != null) {
+                        canvas.restore();
+                    }
+                    if (hudOffscreen != null) {
+                        context.flush(hudOffscreen);
+                        compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, savedFbo);
+                    }
+                } catch (Throwable t) {
+                    fail("renderCachedHud 收尾失败", t);
+                } finally {
+                    canvas = null;
+                    restoreMinecraftState();
+                }
+            }
         }
     }
 
@@ -1060,6 +1240,32 @@ public final class SkijaHost {
         offscreenWidth = 0;
         offscreenHeight = 0;
         destroyOwnedOffscreenGl();
+        closeHudOffscreen();
+        closeCompositeSurface();
+    }
+
+    private static void closeHudOffscreen() {
+        SkijaHudCache.invalidate();
+        if (hudOffscreen != null) {
+            hudOffscreen.close();
+            hudOffscreen = null;
+        }
+        hudOffscreenWidth = 0;
+        hudOffscreenHeight = 0;
+    }
+
+    private static void closeCompositeSurface() {
+        if (compositeSurface != null) {
+            compositeSurface.close();
+            compositeSurface = null;
+        }
+        if (compositeTarget != null) {
+            compositeTarget.close();
+            compositeTarget = null;
+        }
+        compositeTargetFbo = -1;
+        compositeTargetWidth = 0;
+        compositeTargetHeight = 0;
     }
 
     private static void closeDirect() {
@@ -1124,6 +1330,7 @@ public final class SkijaHost {
 
     private static void fail(String message, Throwable t) {
         disabled = true;
+        SkijaHudCache.invalidate();
         resumeAtNanos = System.nanoTime() + RESUME_INTERVAL_NANOS;
         suspendReason = message;
         log("已停用 Skia 渲染层: " + message);

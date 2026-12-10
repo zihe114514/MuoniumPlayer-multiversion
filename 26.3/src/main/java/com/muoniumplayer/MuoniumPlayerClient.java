@@ -515,13 +515,37 @@ public final class MuoniumPlayerClient {
      * 注意 26.x 起 Screen 打开期间这条回调照常触发（不再有 1.8.9 的「开界面即停 HUD」），
      * 所以编辑器打开时要在这里显式停掉真实 HUD，否则它和编辑器的实时预览同屏各画一份。</p>
      */
+    /** 标记本帧是否已在 HUD 通道中绘制了灵动岛（无 Screen 打开时跳过二次 postCompositeOverlay）。 */
+    private boolean hudHandledIslandThisFrame;
+
     public void onHudRender() {
+        hudHandledIslandThisFrame = false;
         if (this.api == null) {
             return;
         }
         try {
             if (hudRenderDisabled) return;
-            inSkijaFrame(this::onHudRenderUnguarded);
+            Screen open = Minecraft.getInstance().gui.screen();
+            if (open != null && !(open instanceof NCMScreen) && !(open instanceof MusicCardOverlay)
+                    && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                return;
+            }
+            boolean noScreen = open == null;
+            boolean bypassThrottle = !noScreen;
+            double currentDelta = RenderSystem.getFrameDeltaTime();
+            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, () -> {
+                onHudRenderUnguarded();
+                if (noScreen) {
+                    DownloadDynamicIsland.maintainMusicCardContext();
+                    RenderSystem.refreshResolution();
+                    DownloadDynamicIsland.render();
+                    AutomixTransitionAnimation.render();
+                }
+            }, currentDelta, RenderSystem::setFrameDeltaTime);
+            if (handled && noScreen) {
+                hudHandledIslandThisFrame = true;
+            }
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
@@ -696,6 +720,11 @@ public final class MuoniumPlayerClient {
                 && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;
         if (screen instanceof NCMScreen && !DownloadDynamicIsland.needsScreenOverlay()
                 && !AutomixTransitionAnimation.hasStandaloneOverlay()) return;
+        if (screen == null && hudHandledIslandThisFrame) {
+            hudHandledIslandThisFrame = false;
+            return;
+        }
+        hudHandledIslandThisFrame = false;
         Runnable islandOverlay = () -> {
             if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
                     || DownloadDynamicIsland.needsChatOverlay()

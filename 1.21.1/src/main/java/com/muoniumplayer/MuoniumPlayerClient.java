@@ -492,13 +492,37 @@ public final class MuoniumPlayerClient {
      * 打开 GuiScreen 时 HUD 不渲染，界面之上的灵动岛由 {@link #onScreenRendered(Screen)} 负责，
      * 因此同一帧只更新一次动画。
      */
+    /** 标记本帧是否已在 HUD 通道中绘制了灵动岛（无 Screen 打开时跳过二次 Skija 通道）。 */
+    private boolean hudHandledIslandThisFrame;
+
     public void onHudRender() {
+        hudHandledIslandThisFrame = false;
         if (this.api == null) {
             return;
         }
         try {
             if (hudRenderDisabled) return;
-            inSkijaFrame(this::onHudRenderUnguarded);
+            Screen open = currentScreen();
+            if (open != null && !(open instanceof NCMScreen)
+                    && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                return;
+            }
+            boolean noScreen = open == null;
+            boolean bypassThrottle = !noScreen;
+            double currentDelta = RenderSystem.getFrameDeltaTime();
+            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, () -> {
+                onHudRenderUnguarded();
+                if (noScreen) {
+                    DownloadDynamicIsland.maintainMusicCardContext();
+                    RenderSystem.refreshResolution();
+                    DownloadDynamicIsland.render();
+                    AutomixTransitionAnimation.render();
+                }
+            }, currentDelta, RenderSystem::setFrameDeltaTime);
+            if (handled && noScreen) {
+                hudHandledIslandThisFrame = true;
+            }
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
@@ -664,6 +688,12 @@ public final class MuoniumPlayerClient {
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;
             if (screen instanceof NCMScreen && !DownloadDynamicIsland.needsScreenOverlay()
                     && !AutomixTransitionAnimation.hasStandaloneOverlay()) return;
+            if (screen == null && hudHandledIslandThisFrame) {
+                hudHandledIslandThisFrame = false;
+                Interpolations.calcFrameDelta();
+                return;
+            }
+            hudHandledIslandThisFrame = false;
             inSkijaFrame(() -> onScreenRenderedUnguarded(screen));
         } catch (Throwable t) {
             screenRenderDisabled = true;
