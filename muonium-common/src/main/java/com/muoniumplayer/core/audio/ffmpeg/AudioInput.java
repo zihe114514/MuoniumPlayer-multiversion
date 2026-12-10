@@ -11,16 +11,21 @@ public final class AudioInput {
     private final Path file;
     private final boolean network;
     private final DecodeOptions options;
+    private final java.io.InputStream sequential;
+    private final long length;
 
-    private AudioInput(String location, Path file, boolean network, DecodeOptions options) {
+    private AudioInput(String location, Path file, boolean network, DecodeOptions options,
+                       java.io.InputStream sequential, long length) {
         this.location = location;
         this.file = file;
         this.network = network;
+        this.sequential = sequential;
+        this.length = length;
         this.options = Objects.requireNonNull(options);
     }
     public static AudioInput file(Path path) {
         Path absolute = Objects.requireNonNull(path).toAbsolutePath();
-        return new AudioInput(absolute.toString(), absolute, false, DecodeOptions.defaults());
+        return new AudioInput(absolute.toString(), absolute, false, DecodeOptions.defaults(), null, -1);
     }
     public static AudioInput uri(URI uri) {
         Objects.requireNonNull(uri, "uri");
@@ -29,9 +34,16 @@ public final class AudioInput {
         if ((!scheme.equals("http") && !scheme.equals("https")) || uri.getHost() == null || uri.getFragment() != null) {
             throw new IllegalArgumentException("Expected a file or absolute HTTP(S) URI without fragment");
         }
-        return new AudioInput(uri.toASCIIString(), null, true, DecodeOptions.defaults());
+        return new AudioInput(uri.toASCIIString(), null, true, DecodeOptions.defaults(), null, -1);
     }
-    public AudioInput withOptions(DecodeOptions value) { return new AudioInput(location, file, network, value); }
+    public AudioInput withOptions(DecodeOptions value) { return new AudioInput(location, file, network, value, sequential, length); }
+    /** Caller owns the stream, and closes it after the decoder. Uses no nested protocols. */
+    public static AudioInput sequential(java.io.InputStream input, long contentLength) {
+        return new AudioInput("", null, true, DecodeOptions.defaults(),
+                Objects.requireNonNull(input), contentLength);
+    }
+    public java.io.InputStream sequentialStream() { return sequential; }
+    public long contentLength() { return length; }
     public DecodeOptions options() { return options; }
     public boolean network() { return network; }
     public String location() { return location; }

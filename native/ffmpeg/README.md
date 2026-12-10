@@ -128,6 +128,17 @@ python -B native/ffmpeg/package-companion.py --candidate <candidate.jar> --platf
 `source/platform-report.json` 保存原始报告，`source/` 保留锁定补丁；确定性 ZIP 文件名带内容 hash，不上传。
 这些静态校验只能约束报告和文件的一致性，不替代编译日志、符号闭包及目标机加载证据。
 
+## Windows 基名唯一化
+
+`windows_rename.py` 把五个 Windows 核心库改成进程内唯一基名（`muoavutil.dll` 等，长度不变），
+并原地改写所有 DLL 的 PE 导入表；`recipe.package_platform` 对每个 Windows 候选自动执行，
+`--verify` 可单独检查一个目录。原因与运行时预加载见 `prebuilt/windows-x86_64/README.md`。
+
+```text
+python -B native/ffmpeg/windows_rename.py <含 DLL 的目录>          # 改名 + 改写导入表
+python -B native/ffmpeg/windows_rename.py <含 DLL 的目录> --verify  # 只检查
+```
+
 许可原文来自 [`licenses/`](licenses/README.md)，其 inventory 与源锁保留来源及 SHA256，按字节校验/打包；本次未修改 API set 或许可库存。
 stock FFmpeg 共享库可能静态包含额外上游依赖，现有库存不构成其他 stock classifier 的完整许可审定。
 

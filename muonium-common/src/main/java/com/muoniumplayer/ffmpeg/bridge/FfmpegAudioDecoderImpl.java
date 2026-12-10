@@ -58,6 +58,10 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
     private AVChannelLayout sourceLayout;
     private AVChannelLayout outputLayout;
     private AVIOInterruptCB.Callback_Pointer interruptCallback;
+    private AVIOContext sequentialIo;
+    private Read_packet_Pointer_BytePointer_int sequentialRead;
+    private Seek_Pointer_long_int sequentialSeek;
+    private IOException sequentialFailure;
     private PointerPointer<Pointer> outputPlanes;
     private PointerPointer<Pointer> trimmedInputPlanes;
     private FloatPointer converted;
@@ -185,10 +189,11 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
         requirePointer(format, "avformat_alloc_context");
         // This is an embedded borrowed struct; only the callback owns a JavaCPP allocation.
         format.interrupt_callback().callback(interruptCallback).opaque(null);
+        if (input.sequentialStream() != null) installSequentialIo();
         AVDictionary options = new AVDictionary((Pointer) null);
         Map<String, String> unused = new LinkedHashMap<>();
         try {
-            set(options, "protocol_whitelist", input.network() ? "http,https,tcp,tls,crypto" : "file,subfile,http,https,tcp,tls,crypto");
+            set(options, "protocol_whitelist", input.sequentialStream() != null ? "file" : input.network() ? "http,https,tcp,tls,crypto" : "file,subfile,http,https,tcp,tls,crypto");
             set(options, "rw_timeout", Long.toString(Math.max(1, input.options().readTimeout().toNanos() / 1000)));
             set(options, "probesize", "8388608");
             set(options, "analyzeduration", "5000000");
@@ -206,6 +211,11 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
                 input.options().headers().forEach((name, value) -> headers.append(name).append(": ").append(value).append("\r\n"));
                 set(options, "headers", headers.toString());
             }
+            if (sequentialIo != null) {
+                // Only self-contained, sequential audio demuxers; no playlists or secondary URLs.
+                set(options, "protocol_whitelist", "muonium_custom_io");
+                set(options, "format_whitelist", "mp3,flac,ogg,wav,aac");
+            }
             check("avformat_open_input", avformat_open_input(format, location, null, options));
             AVDictionaryEntry entry = null;
             while ((entry = av_dict_get(options, "", entry, AV_DICT_IGNORE_SUFFIX)) != null && !entry.isNull()) {
@@ -215,6 +225,41 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
             av_dict_free(options);
         }
         return unused;
+    }
+
+    private void installSequentialIo() throws IOException {
+        final byte[] bytes = new byte[8192];
+        sequentialRead = new Read_packet_Pointer_BytePointer_int() {
+            @Override public int call(Pointer ignored, BytePointer out, int requested) {
+                try {
+                    checkInterrupted();
+                    int n = input.sequentialStream().read(bytes, 0, Math.min(requested, bytes.length));
+                    if (n < 0) return AVERROR_EOF;
+                    if (n == 0) throw new IOException("Sequential audio reader made no progress");
+                    out.put(bytes, 0, n);
+                    return n;
+                } catch (IOException | RuntimeException failure) {
+                    sequentialFailure = failure instanceof IOException io ? io : new IOException(failure);
+                    return -5; // EIO
+                }
+            }
+        };
+        sequentialSeek = new Seek_Pointer_long_int() {
+            @Override public long call(Pointer ignored, long offset, int mode) {
+                return mode == AVSEEK_SIZE && input.contentLength() > 0 ? input.contentLength() : -38;
+            }
+        };
+        BytePointer buffer = new BytePointer(av_malloc(bytes.length));
+        requirePointer(buffer, "av_malloc AVIO buffer");
+        sequentialIo = avio_alloc_context(buffer, bytes.length, 0, null, sequentialRead, null, sequentialSeek);
+        if (sequentialIo == null || sequentialIo.isNull()) {
+            av_free(buffer);
+            throw new IOException("Could not allocate sequential audio IO");
+        }
+        sequentialIo.seekable(0);
+        format.pb(sequentialIo);
+        // AVFMT_FLAG_CUSTOM_IO: the format must not free caller-owned IO.
+        format.flags(format.flags() | 0x80);
     }
 
     private void configureFromFirstFrame() throws IOException {
@@ -386,6 +431,7 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
                 LockSupport.parkNanos(1000000); // bounded retry; cancellation/timeout checked above
                 continue;
             }
+            if (sequentialFailure != null) throw sequentialFailure;
             if (result == AVERROR_EOF) { demuxEof = true; continue; }
             check("av_read_frame", result);
             if (packet.stream_index() != streamIndex) { av_packet_unref(packet); continue; }
@@ -454,6 +500,13 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
         if (codec != null && !codec.isNull()) avcodec_free_context(codec);
         // close_input releases IO and the format. open_input already frees/nulls on failure.
         if (format != null && !format.isNull()) avformat_close_input(format);
+        if (sequentialIo != null && !sequentialIo.isNull()) {
+            av_free(sequentialIo.buffer());
+            sequentialIo.buffer(null);
+            avio_context_free(sequentialIo);
+        }
+        if (sequentialRead != null) sequentialRead.close();
+        if (sequentialSeek != null) sequentialSeek.close();
         if (sourceLayout != null) { av_channel_layout_uninit(sourceLayout); sourceLayout.close(); }
         if (outputLayout != null) { av_channel_layout_uninit(outputLayout); outputLayout.close(); }
         if (outputPlanes != null) outputPlanes.close();

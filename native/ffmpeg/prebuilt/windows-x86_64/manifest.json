@@ -7,45 +7,45 @@
   "ffmpegSourceSha256": "464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c",
   "tlsBackend": "schannel",
   "files": {
-    "ffmpeg/windows-x86_64/avcodec-62.dll": {
+    "ffmpeg/windows-x86_64/muocodec62.dll": {
       "bytes": 2809856,
-      "sha256": "1ba851c56a66cba6a72bf48b95d95e07b34af5ff0e36b93bbd1e7be64f977faf"
+      "sha256": "06d06538b63989acc9cad886e6a89d38a689ad17e69fe2d0e27e3fd6b6738cb0"
     },
-    "ffmpeg/windows-x86_64/avformat-62.dll": {
+    "ffmpeg/windows-x86_64/muoformat62.dll": {
       "bytes": 708096,
-      "sha256": "42aac5af7e927191466b19876424fec718ce66b8a6bfef8614da1cfdbd8c742c"
+      "sha256": "b33b0abffb6cbe1786b6dbc0acdef30320be6ff6a8990e5f80f17b9b2b6397d9"
     },
-    "ffmpeg/windows-x86_64/avutil-60.dll": {
+    "ffmpeg/windows-x86_64/muoavutil.dll": {
       "bytes": 666112,
       "sha256": "48ebb4f8065f3ab72ff6e76b0eaeebd529d3bc9b61b456a5632195a0e6180585"
     },
     "ffmpeg/windows-x86_64/jniavcodec.dll": {
       "bytes": 654848,
-      "sha256": "f9c5b3a083b3e1fae097d39578acfa49697a00d5480afe0da683d8845e7572ce"
+      "sha256": "037a1e48fcfe94f5f0c3aa9b92f590f886de6dea2a910785b58745b95b8f432e"
     },
     "ffmpeg/windows-x86_64/jniavformat.dll": {
       "bytes": 587776,
-      "sha256": "07688a5c0c1ad1f5184f3bc86eb10818cc7643482639aff345bfe385c1bfd982"
+      "sha256": "e026de0752db1bce527280507629c38b31d8f881806b510d61ee623b3eb89c26"
     },
     "ffmpeg/windows-x86_64/jniavutil.dll": {
       "bytes": 1165824,
-      "sha256": "0778d2e58c9dba29e02dd8bb7daf9592475f6a1ec0283080d27bcd71d3f20610"
+      "sha256": "ec26105688c0e62f7fa05343e7ee2dcd41b5e25a1dd2597963ac1388ac50bde9"
     },
     "ffmpeg/windows-x86_64/jniswresample.dll": {
       "bytes": 205824,
-      "sha256": "8143ace18e2abb01500c9551a55c1ae3004f03fe7d556ade40a9aef3851f0768"
+      "sha256": "952c809c7145d300cc3fadaa3dfeab9f3088eca03e0d796a72e61ee9fc7f7ac7"
     },
     "ffmpeg/windows-x86_64/jniswscale.dll": {
       "bytes": 243712,
-      "sha256": "b96fb82a1cf7a636b0acdae707788df3d1e4f0f9224e8e8a214d21a594f56f56"
+      "sha256": "2ed0d7e50413c829143c6b52a302f05fa54dd815cfd5f485fc3ed1e1a247ca2c"
     },
-    "ffmpeg/windows-x86_64/swresample-6.dll": {
+    "ffmpeg/windows-x86_64/muoresampler.dll": {
       "bytes": 101376,
-      "sha256": "0de1f259e8138b6fb6a6144bd61ae7f77c85de4b2e432761f387c706d7717253"
+      "sha256": "ce0cf92d7bada40d228ecc4bd6b30adbea150799ebd147eae0ba515f1f74a591"
     },
-    "ffmpeg/windows-x86_64/swscale-9.dll": {
+    "ffmpeg/windows-x86_64/muoscale9.dll": {
       "bytes": 846848,
-      "sha256": "d4579fc2a032d61ff641d78552aef08ad93f25361771efe735cf49c1fd2efadb"
+      "sha256": "d9858dc49b89e3f8f6d927d4ddb57248423b2c187c9bea63329c76cfbe591c50"
     },
     "javacpp/windows-x86_64/api-ms-win-core-console-l1-1-0.dll": {
       "bytes": 22872,
@@ -263,5 +263,13 @@
     ],
     "pixelConversion": "swscale",
     "noExternalExecutable": true
+  },
+  "windowsBaseNames": "process-unique",
+  "windowsBaseNameMap": {
+    "avutil-60.dll": "muoavutil.dll",
+    "swresample-6.dll": "muoresampler.dll",
+    "avcodec-62.dll": "muocodec62.dll",
+    "avformat-62.dll": "muoformat62.dll",
+    "swscale-9.dll": "muoscale9.dll"
   }
 }

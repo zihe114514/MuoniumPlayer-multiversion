@@ -134,7 +134,14 @@ public class FontManager extends AbstractManager {
      */
     private static final class TextSlot {
         private final CFontRenderer renderer;
+        /** 粗体字号档的选择器：韩文回退选档与用户换字体选档都按它分流。 */
         private final boolean bold;
+        /**
+         * 内置（系统字体栈）的假粗状态，按档记录：设备直载路径粗体文件缺位时粗体档
+         * 也是描边假粗，{@link #restoreBuiltinTextFonts} 换回内置时按它还原，
+         * 不能一律写 false。
+         */
+        private final boolean builtinFakeBold;
         private final Font builtinMain;
         /**
          * 韩文回退（Noto Sans KR）。主包刻意不带：首启动为 {@code null}，字体包下载完成后由
@@ -151,9 +158,10 @@ public class FontManager extends AbstractManager {
          */
         private int lineBox = -1;
 
-        private TextSlot(CFontRenderer renderer, boolean bold, Font builtinMain) {
+        private TextSlot(CFontRenderer renderer, boolean bold, boolean builtinFakeBold, Font builtinMain) {
             this.renderer = renderer;
             this.bold = bold;
+            this.builtinFakeBold = builtinFakeBold;
             this.builtinMain = builtinMain;
         }
 
@@ -200,12 +208,12 @@ public class FontManager extends AbstractManager {
         com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.onFontChanged();
     }
 
-    /** 换回内置正文（系统字体栈）：度量口径不再锁，行盒恢复字体自己的。 */
+    /** 换回内置正文（系统字体栈）：度量口径不再锁，行盒恢复字体自己的；假粗按栈还原。 */
     public static void restoreBuiltinTextFonts() {
         for (TextSlot slot : TEXT_SLOTS) {
             slot.renderer.retarget(slot.builtinMain,
                     withKorean(slot, new Font[0]),
-                    -1, false, null);
+                    -1, slot.builtinFakeBold, null);
         }
         com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.onFontChanged();
     }
@@ -228,7 +236,7 @@ public class FontManager extends AbstractManager {
      */
     public static Font builtinTextMain(boolean bold) {
         SystemTextFonts.Prepared prepared = bold ? SystemTextFonts.bold() : SystemTextFonts.regular();
-        return prepared == null ? null : prepared.awt;
+        return prepared == null ? null : prepared.awt();
     }
 
     /**
@@ -370,6 +378,12 @@ public class FontManager extends AbstractManager {
      * @return 实际重建成功的渲染器个数（诊断用）
      */
     public static int rebuildAllRenderers() {
+        // 正文槽缺失（启动时系统字体栈没解析出来——原生库窗口期或设备直载尚未尝试）
+        // 的场合，refreshSkiaFonts 救不了「渲染器本来就不存在」：先把槽位建出来。
+        if (TEXT_SLOTS.isEmpty() && anyTextRendererMissing()) {
+            System.out.println("[MuoniumPlayer] 渲染层热启用：正文槽缺失，重跑 loadFonts 补建");
+            loadFonts();
+        }
         int rebuilt = 0;
         for (CFontRenderer renderer : getAllFontRenderers()) {
             if (renderer != null && renderer.refreshSkiaFonts()) {
@@ -382,6 +396,12 @@ public class FontManager extends AbstractManager {
         return rebuilt;
     }
 
+    /** 20 个正文字号槽只要有任一字段还是 null，就说明正文没建起来。 */
+    private static boolean anyTextRendererMissing() {
+        return pf11 == null || pf32 == null || pf18 == null || pf65bold == null
+                || pf10bold == null || pf50bold == null;
+    }
+
     public static void loadFonts() {
         // 2026-12-08 起主包不再打包文本字体（苹方子集/SF Pro 随约 3.9 MB 压缩后字节一起移除），
         // 正文改用系统字体栈（{@link SystemTextFonts}）：常规档与粗体档各解析一次，
@@ -392,28 +412,28 @@ public class FontManager extends AbstractManager {
         // 重新加载字体时白名单要跟着重建，否则里面留着一批已经 close() 的渲染器。
         TEXT_SLOTS.clear();
 
-        pf11 = createText(11, regularStack);
-        pf12 = createText(12, regularStack);
-        pf14 = createText(14, regularStack);
-        pf16 = createText(16, regularStack);
-        pf20 = createText(20, regularStack);
-        pf25 = createText(25, regularStack);
-        pf32 = createText(32, regularStack);
-        pf18 = createText(18, regularStack);
+        pf11 = createText(11, regularStack, false);
+        pf12 = createText(12, regularStack, false);
+        pf14 = createText(14, regularStack, false);
+        pf16 = createText(16, regularStack, false);
+        pf20 = createText(20, regularStack, false);
+        pf25 = createText(25, regularStack, false);
+        pf32 = createText(32, regularStack, false);
+        pf18 = createText(18, regularStack, false);
 
-        pf10bold = createText(10, boldStack);
-        pf12bold = createText(12, boldStack);
-        pf14bold = createText(14, boldStack);
-        pf16bold = createText(16, boldStack);
-        pf18bold = createText(18, boldStack);
-        pf20bold = createText(20, boldStack);
-        pf24bold = createText(24, boldStack);
-        pf25bold = createText(25, boldStack);
-        pf28bold = createText(28, boldStack);
-        pf34bold = createText(34, boldStack);
-        pf40bold = createText(40, boldStack);
-        pf50bold = createText(50, boldStack);
-        pf65bold = createText(65, boldStack);
+        pf10bold = createText(10, boldStack, true);
+        pf12bold = createText(12, boldStack, true);
+        pf14bold = createText(14, boldStack, true);
+        pf16bold = createText(16, boldStack, true);
+        pf18bold = createText(18, boldStack, true);
+        pf20bold = createText(20, boldStack, true);
+        pf24bold = createText(24, boldStack, true);
+        pf25bold = createText(25, boldStack, true);
+        pf28bold = createText(28, boldStack, true);
+        pf34bold = createText(34, boldStack, true);
+        pf40bold = createText(40, boldStack, true);
+        pf50bold = createText(50, boldStack, true);
+        pf65bold = createText(65, boldStack, true);
 
         icon30 = create(30, "icomoon");
 
@@ -596,18 +616,18 @@ public class FontManager extends AbstractManager {
      * {@link FontAssetDownload} 下载完成后由 {@link #applyKoreanFallback} 热接入。
      * 此刻渲染还没开始，{@code appendFallbackFont} 与构造器是一回事。</p>
      */
-    private static CFontRenderer createText(float size, SystemTextFonts.Prepared prepared) {
-        if (prepared == null || prepared.awt == null) {
+    private static CFontRenderer createText(float size, SystemTextFonts.Prepared prepared, boolean boldSlot) {
+        if (prepared == null || prepared.awt() == null) {
             System.err.println("[MuoniumPlayer] 系统正文字体解析失败，正文将不可见（界面图标不受影响）");
             return null;
         }
-        CFontRenderer renderer = new CFontRenderer(prepared.awt, size * 0.5f);
-        boolean bold = prepared.fakeBold;
-        Font korean = koreanFontOrNull(bold);
+        CFontRenderer renderer = new CFontRenderer(prepared.awt(), size * 0.5f);
+        boolean bold = prepared.fakeBold();
+        Font korean = koreanFontOrNull(boldSlot);
         if (korean != null) {
             renderer.appendFallbackFont(korean);
         }
-        TextSlot slot = new TextSlot(renderer, bold, prepared.awt);
+        TextSlot slot = new TextSlot(renderer, boldSlot, bold, prepared.awt());
         slot.koreanFallback = korean;
         TEXT_SLOTS.add(slot);
         return renderer;

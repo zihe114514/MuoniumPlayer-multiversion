@@ -834,31 +834,58 @@ public final class TextGlow {
         try {
             int t = Math.max(GLOW_TIER_STANDARD, Math.min(GLOW_TIER_ULTRA, tier));
             double[] sigmas = TIER_SIGMAS[t];
-            double[] alphas = TIER_ALPHAS[t];
-            int light = rgb & 0xFFFFFF;
-            int inkC = ink & 0xFFFFFF;
             for (int layer = 0; layer < sigmas.length; layer++) {
-                double layerAlpha = clampedStrength * alphas[layer];
-                if (layerAlpha <= .003) {
+                int argb = glowLayerArgb(rgb, ink, clampedStrength, t, layer);
+                if (argb == 0) {
                     continue;
                 }
-                int layerRgb = light;
-                if (t == GLOW_TIER_HIGH && layer == 1 && inkC != 0) {
-                    layerRgb = mixRgb(light, inkC, 0.55f);   // 内亮环：墨回收
-                }
-                if (t == GLOW_TIER_ULTRA && layer == 2 && inkC != 0) {
-                    int recovered = mixRgb(light, inkC, 0.55f);
-                    layerRgb = mixRgb(recovered, 0xFFFFFF, 0.35f);   // 亮环 + 白芯
-                }
-                if (t == GLOW_TIER_ULTRA && layer == 3) {
-                    layerRgb = 0xFFFFFF;                          // 极窄白芯
-                }
-                font.drawGlyphsOn(canvas, text, x, y, withAlpha(layerRgb, layerAlpha), 255,
+                font.drawGlyphsOn(canvas, text, x, y, argb, 255,
                         (float) (scale * sigmas[layer]), null);
             }
         } finally {
             SkijaGfx.setBlendMode(previousBlend);
         }
+    }
+
+    /** 指定档的发光层数（{@link #glowLayerArgb}/{@link #glowLayerSigma} 的下标上限）。 */
+    public static int glowLayerCount(int tier) {
+        return TIER_SIGMAS[Math.max(GLOW_TIER_STANDARD, Math.min(GLOW_TIER_ULTRA, tier))].length;
+    }
+
+    /**
+     * 第 layer 层的高斯 σ（与 {@link #drawGlowOn} 同口径：字号 × spread × 层比例，
+     * 局部坐标 —— MaskFilter 默认随 CTM 缩放）。
+     */
+    public static float glowLayerSigma(double fontSizePx, double spread, int tier, int layer) {
+        int t = Math.max(GLOW_TIER_STANDARD, Math.min(GLOW_TIER_ULTRA, tier));
+        return (float) (fontSizePx * Math.max(.05, spread) * TIER_SIGMAS[t][layer]);
+    }
+
+    /**
+     * 第 layer 层的 ARGB（光色/墨回收/白芯 + 层 alpha × 强度），与 {@link #drawGlowOn}
+     * 逐层同值。层被跳过（alpha ≤ 0.003）时返回 0 —— 非跳过层 alpha 至少为 1，
+     * 不会与 0 混淆。供按层选择绘制方式（缓存遮罩 / 实时模糊）的调用方使用。
+     */
+    public static int glowLayerArgb(int rgb, int ink, double strength, int tier, int layer) {
+        int t = Math.max(GLOW_TIER_STANDARD, Math.min(GLOW_TIER_ULTRA, tier));
+        double layerAlpha = clamp01(strength) * TIER_ALPHAS[t][layer];
+        if (layerAlpha <= .003) {
+            return 0;
+        }
+        int light = rgb & 0xFFFFFF;
+        int inkC = ink & 0xFFFFFF;
+        int layerRgb = light;
+        if (t == GLOW_TIER_HIGH && layer == 1 && inkC != 0) {
+            layerRgb = mixRgb(light, inkC, 0.55f);   // 内亮环：墨回收
+        }
+        if (t == GLOW_TIER_ULTRA && layer == 2 && inkC != 0) {
+            int recovered = mixRgb(light, inkC, 0.55f);
+            layerRgb = mixRgb(recovered, 0xFFFFFF, 0.35f);   // 亮环 + 白芯
+        }
+        if (t == GLOW_TIER_ULTRA && layer == 3) {
+            layerRgb = 0xFFFFFF;                          // 极窄白芯
+        }
+        return withAlpha(layerRgb, layerAlpha);
     }
 
     /** Same glow stack as drawGlowOn, applied to one pre-positioned glyph batch. */
@@ -874,20 +901,10 @@ public final class TextGlow {
         try {
             int t = Math.max(GLOW_TIER_STANDARD, Math.min(GLOW_TIER_ULTRA, tier));
             double[] sigmas = TIER_SIGMAS[t];
-            double[] alphas = TIER_ALPHAS[t];
-            int light = rgb & 0xFFFFFF;
-            int inkC = ink & 0xFFFFFF;
             for (int layer = 0; layer < sigmas.length; layer++) {
-                double layerAlpha = clampedStrength * alphas[layer];
-                if (layerAlpha <= .003) continue;
-                int layerRgb = light;
-                if (t == GLOW_TIER_HIGH && layer == 1 && inkC != 0) layerRgb = mixRgb(light, inkC, 0.55f);
-                if (t == GLOW_TIER_ULTRA && layer == 2 && inkC != 0) {
-                    int recovered = mixRgb(light, inkC, 0.55f);
-                    layerRgb = mixRgb(recovered, 0xFFFFFF, 0.35f);
-                }
-                if (t == GLOW_TIER_ULTRA && layer == 3) layerRgb = 0xFFFFFF;
-                Paint paint = SkijaGfx.fillBlurred(withAlpha(layerRgb, layerAlpha), (float) (scale * sigmas[layer]));
+                int argb = glowLayerArgb(rgb, ink, clampedStrength, t, layer);
+                if (argb == 0) continue;
+                Paint paint = SkijaGfx.fillBlurred(argb, (float) (scale * sigmas[layer]));
                 canvas.drawTextBlob(blob, (float) x, (float) y, paint);
             }
         } finally {

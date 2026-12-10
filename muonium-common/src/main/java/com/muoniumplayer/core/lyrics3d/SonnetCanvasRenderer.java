@@ -329,6 +329,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             scenes.put(index, scene);
         }
         scene.update(timeMs);
+        fonts.beginFrame();
         prepareGlowMasks(settings);
         if (stableGlyphBatching) prewarmStableBlobs(scene, timeMs, settings.sonnetGlyphEffects);
         resolveTransition(index, timeMs, settings.sonnetGlyphEffects);

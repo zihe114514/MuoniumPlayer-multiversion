@@ -120,17 +120,16 @@ public class ExternalMediaStaticTest {
     // ── 曲库采纳判据 ────────────────────────────────────────────────────────────
 
     @Test
-    public void durationMustAgreeWithinFifteenSeconds() {
+    public void durationRequiresRecordingLevelAgreement() {
         assertTrue(ExternalTrackMatcher.durationAgrees(269_000L, 269_000L));
-        assertTrue(ExternalTrackMatcher.durationAgrees(269_000L, 262_000L));
+        assertFalse(ExternalTrackMatcher.durationAgrees(269_000L, 262_000L));
         assertFalse(ExternalTrackMatcher.durationAgrees(269_000L, 240_000L),
                 "差 29 秒多半是 Live / 剪辑版，那种词的时间轴跟正在播的这份不是一回事");
     }
 
     @Test
-    public void missingExternalDurationFallsBackToTitleOnlyMatching() {
-        // 少数播放器不填 timeline。没有时长这条硬证据时退回"曲名相同即可"，
-        // 而不是要求相等 —— 否则这些播放器整个用不了。
+    public void missingDurationIsNeutralNotPositiveEvidence() {
+        // 缺时长时，时长门限不否决，但整体候选仍需独立身份佐证。
         assertTrue(ExternalTrackMatcher.durationAgrees(269_000L, 0L));
         assertFalse(ExternalTrackMatcher.durationAgrees(0L, 269_000L),
                 "曲库那条没时长、外部有时长时不采纳：没有可比的东西");

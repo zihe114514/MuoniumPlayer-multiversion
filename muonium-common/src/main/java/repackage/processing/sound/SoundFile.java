@@ -26,22 +26,63 @@ public class SoundFile extends AudioSample {
 	 * 没有预留的层就只能重新解码整首曲子。</p>
 	 */
 	private final VocalMaterialSample vocalMaterial;
+    private final repackage.com.jsyn.data.ProgressivePcmSample progressive;
+    private final int estimatedFrames;
 
-	public SoundFile(String path) {
-		super();
+    public SoundFile(String path) {
+        this(SampleLoader.loadStreamedFloatSample(new File(path)), null, 0);
+    }
 
-		// 使用JSyn加载WAV或AIF
-		// 再包一层「变速不变调」。tempo=1 时是真直通（readDouble 直接转发内层），
-		// 所以正常听歌那条路和没有这层时逐采样一致；只有 automix 交接真的要变速时才会接管。
-		// 包不了（声道数不对、曲子太短）时 wrap() 原样还回来，链路完全不变。
-		//
-		// 人声素材层必须在伸缩层*里面*：交接期的变速要作用在已经减过人声的素材上，
-		// 反过来则会让 WSOLA 的接缝把残差搬来搬去，减的位置每块都不一样。
-		this.vocalMaterial = new VocalMaterialSample(SampleLoader.loadStreamedFloatSample(new File(path)));
-		this.sample = WsolaStretchSample.wrap(this.vocalMaterial);
+    public SoundFile(repackage.com.jsyn.data.ProgressivePcmSample pcm, int estimatedFrames) {
+        this(pcm, pcm, estimatedFrames);
+    }
 
-		this.initiatePlayer();
-	}
+    private SoundFile(FloatSample input, repackage.com.jsyn.data.ProgressivePcmSample progressive,
+                      int estimatedFrames) {
+        super();
+        this.progressive = progressive;
+        this.estimatedFrames = estimatedFrames;
+        this.vocalMaterial = new VocalMaterialSample(input);
+        this.sample = WsolaStretchSample.wrap(this.vocalMaterial);
+        this.initiatePlayer();
+    }
+
+    @Override public int frames() {
+        if (progressive == null) return super.frames();
+        if (progressive.ended()) return Math.max(1, progressive.availableFrames());
+        return Math.min(progressive.getNumFrames(), Math.max(estimatedFrames, progressive.availableFrames() + 1));
+    }
+
+    @Override public int positionFrame() {
+        if (progressive == null) return super.positionFrame();
+        long frame = startFrame + player.dataQueue.getFrameCount() - startFrameCountOffset;
+        return (int) Math.max(0, Math.min(progressive.getNumFrames() - 1, frame));
+    }
+
+    @Override protected int queuedFrameLimit() {
+        return progressive == null ? super.queuedFrameLimit() : progressive.getNumFrames();
+    }
+
+    @Override protected void configurePlaybackCommand(repackage.com.jsyn.ports.QueueDataCommand command) {
+        if (progressive == null) return;
+        command.setFrameAvailability(new java.util.function.IntUnaryOperator() {
+            private boolean buffering = true;
+            private boolean started;
+            @Override public int applyAsInt(int frame) {
+                int feedFrame = frame;
+                if (started && sample instanceof WsolaStretchSample stretch && stretch.isEngaged()) {
+                    feedFrame = (int) Math.ceil(stretch.sourceFrameAt(frame * 2));
+                }
+                boolean ended = progressive.ended();
+                int ahead = progressive.availableFrames() - feedFrame;
+                if (ended) return ahead > 0 ? 1 : -1;
+                int minimum = buffering ? 24_000 : 8_192;
+                buffering = ahead < minimum;
+                if (!buffering) started = true;
+                return buffering ? 0 : 1;
+            }
+        });
+    }
 
 	/**
 	 * 把这首歌的人声素材接上（交接期用它把人声减掉）。
@@ -287,9 +328,6 @@ public class SoundFile extends AudioSample {
 	 * @ webBrief返回此声音文件的帧数。
 	 * @return 此声音文件的帧数。
 	 **/
-	public int frames() {
-		return super.frames();
-	}
 
 	public void play() {
 		super.play();

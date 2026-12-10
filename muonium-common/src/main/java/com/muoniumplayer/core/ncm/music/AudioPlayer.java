@@ -109,6 +109,10 @@ public class AudioPlayer {
      * 在音频线程下去挪动那个窗口会直接毁掉播放。
      */
     private volatile File sourceFile;
+    private ProgressiveMusic progressive;
+
+    boolean isProgressive() { return progressive != null; }
+    java.io.IOException progressiveFailure() { return progressive == null ? null : progressive.failure(); }
     /** 供非音频状态界面使用的、人类可读的曲目元数据。 */
     private volatile String trackName;
 
@@ -154,8 +158,17 @@ public class AudioPlayer {
     }
 
     public AudioPlayer(File file) {
+        this(loadUsableSoundFile(file), file, null);
+    }
+
+    AudioPlayer(ProgressiveMusic stream) {
+        this(stream.soundFile(), null, stream);
+    }
+
+    private AudioPlayer(SoundFile sound, File file, ProgressiveMusic progressive) {
+        this.progressive = progressive;
         finished = false;
-        this.player = loadUsableSoundFile(file);
+        this.player = sound;
         this.sourceFile = file;
         this.setListeners();
         this.closed = false;
@@ -207,6 +220,10 @@ public class AudioPlayer {
         this.sourceFile = file;
         TrackLoudnessNormalization.trackChanged(this, file);
         dispose(previous);
+        if (progressive != null) {
+            progressive.close();
+            progressive = null;
+        }
     }
 
     public void setListeners() {
@@ -1054,7 +1071,11 @@ public class AudioPlayer {
         }
         this.playRequested = false;
         releaseAutomixChain();
-        dispose(this.player);
+        try {
+            dispose(this.player);
+        } finally {
+            if (progressive != null) progressive.close();
+        }
     }
 
     /**

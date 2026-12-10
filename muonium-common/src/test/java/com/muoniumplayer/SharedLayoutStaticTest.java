@@ -146,6 +146,9 @@ class SharedLayoutStaticTest {
             //     Fabulous 半透明合成之前），水/玻璃会盖住歌词；这颗 mixin 把绘制
             //     挪到 renderLevel 真正返回之后（仅 1.20.1）---
             "com/muoniumplayer/mixin/LevelRendererLateStageMixin.java",
+            // --- 边下边播：26.x（Java 25）的 Arena 映射后端。共享层回落 MappedProgressivePcmStorage，
+            //     所以这里只是「这两棵树用确定性 unmap」的版本差异，不是功能开关（仅 26.2/26.3）---
+            "repackage/com/jsyn/data/Java25ProgressivePcmStorage.java",
             "com/muoniumplayer/party/net/MpPayloads.java"));
 
     /** 七棵树各自的版本差异测试（ProjectPaths 例外，它已经收进共享层）。 */

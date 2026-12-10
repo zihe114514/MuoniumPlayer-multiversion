@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,8 @@ class WorldLyricsLineFilterTest {
         @Override public double yawDeg() { return 0; }
         @Override public double pitchDeg() { return 0; }
     };
+
+    private static com.muoniumplayer.api.OpenAPI previousApi;
 
     private static final WorldLyricsState.Params PARAMS = new WorldLyricsState.Params() {
         @Override public double distance() { return 6.5; }
@@ -86,6 +89,8 @@ class WorldLyricsLineFilterTest {
         CloudMusic.lyricsTrackKey = null;
         CloudMusic.currentlyPlaying = null;
         state.resetForTest();
+        if (previousApi != null) ApiHost.restore(previousApi);
+        previousApi = null;
     }
 
     private static Music music() {
@@ -447,8 +452,10 @@ class WorldLyricsLineFilterTest {
      * 是纯内存的），其余注册口空操作 —— 与 2D 同一数据口的采集路径因此可测。
      */
     private static void installOpenApiStub() {
-        if (com.muoniumplayer.api.OpenAPI.getInstance() != null) return;
-        com.muoniumplayer.api.OpenAPI.setInstance(new com.muoniumplayer.api.OpenAPI() {
+        // 不能只看 getInstance() != null 就跳过：别的探针可能先装了一个只够自己用的桩，
+        // 这里要的是带真 ValueManager 的那一个（副行开关就在里面）。每次覆盖并记住旧值。
+        previousApi = com.muoniumplayer.api.OpenAPI.getInstance();
+        com.muoniumplayer.api.OpenAPI stub = new com.muoniumplayer.api.OpenAPI() {
             @Override public void registerEvent(com.muoniumplayer.api.interfaces.EventHandler handler) { }
             @Override public void unregisterEvent(com.muoniumplayer.api.interfaces.EventHandler handler) { }
             @Override public void registerFeature(Object feature) { }
@@ -461,7 +468,8 @@ class WorldLyricsLineFilterTest {
             @Override public com.muoniumplayer.api.interfaces.render.ShaderUtil getShaderUtil() { return null; }
             @Override public com.muoniumplayer.api.interfaces.render.FontUtil getFontUtil() { return null; }
             @Override public com.muoniumplayer.api.interfaces.render.RenderUtil getRenderUtil() { return null; }
-        });
+        };
+        ApiHost.install(stub);
     }
 
     @Test

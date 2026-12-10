@@ -7,40 +7,23 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 把系统媒体会话报来的「曲名 + 歌手」换回一条真正的曲库曲目。
- *
- * <p>这一步是整个镜像功能值不值得做的关键。SMTC 只给身份与时钟，不给封面也不给歌词；
- * 而本模组已经有一套久经考验的链路：{@link CrossSourceSwitcher#searchPlatform} 按曲名歌手
- * 检索（自带「带艺人搜空了就退纯曲名再搜一次」的降级），拿回来的 {@link Music} 有真 songId，
- * 于是歌词（AMLL/TTML、KRC、逐字、手动选词）、静态与动态封面、收藏标记全部原样可用。
- * 换句话说镜像不是"另做一套显示"，而是把外部播放器变成我们曲库里一首歌的遥控器。</p>
- *
- * <p>判据里最关键的一条是<b>时长</b>：SMTC 给的时长是外部播放器实际解码出来的，硬证据。
- * 曲名歌手对上但时长差 15 秒以上的，几乎一定是 Live / Acoustic / 翻唱 / 剪辑版，
- * 那种歌的歌词时间轴跟正在播的这份不是一回事，宁可显示"没匹配到"也不要滚错词 ——
- * 外部那套 LyricSync 就是因为只按"搜到第一条"落地，才把整首歌的配错。</p>
- */
-final class ExternalTrackMatcher {
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.concurrent.*;
 
-    /** 采纳一条匹配所需的时长吻合容差。 */
-    private static final long DURATION_TOLERANCE_MS = 15_000L;
-    /**
-     * 依次问哪几个平台。
-     *
-     * <p>网易云排第一是因为它的歌词与动态封面保真度最好，但实测<b>未登录时它的搜索直接
-     * 返回空</b>（本机三个关键词全 0 命中，cookie 长度为 0）。镜像的匹配不能绑在登录上：
-     * 玩家可能只是想看外部播放器那首歌的歌词，压根没打算登录网易云。所以后面还接酷狗
-     * （匿名可搜，且我们本来就有它的逐字 KRC 链路）与 B 站。</p>
-     *
-     * <p>实测同一首《晴天》：酷狗首条 269000ms、B 站 270000ms，与外部报来的 269000ms
-     * 都在容差内；而汽水首条是 75840ms 的片段、YouTube 是 319000ms 的 MV，都会被
-     * {@link #durationAgrees} 拒掉 —— 这两条就没进列表。</p>
-     */
+/** Matches external playback metadata to a recording, not merely to a search title. */
+final class ExternalTrackMatcher {
     private static final MusicPlatform[] MATCH_ORDER = {
             MusicPlatform.NETEASE, MusicPlatform.KUGOU, MusicPlatform.BILIBILI};
+    private static final ThreadPoolExecutor SEARCH = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(6), runnable -> {
+                Thread t = new Thread(runnable, "Muonium-external-track");
+                t.setDaemon(true);
+                return t;
+            });
+    private static final long SEARCH_BUDGET_MS = 2100;
     /** 没匹配上时的记性：同一首别反复去搜。 */
-    private static final long NEGATIVE_TTL_MS = 10L * 60L * 1_000L;
+    private static final long NEGATIVE_TTL_MS = 15_000L;
     /** 命中项的存活时间。曲库里同一首歌不会变，但换版本、上下架要能跟得上。 */
     private static final long POSITIVE_TTL_MS = 6L * 60L * 60L * 1_000L;
     private static final int CACHE_LIMIT = 96;
@@ -49,10 +32,12 @@ final class ExternalTrackMatcher {
     private static final class Entry {
         final Music music;
         final long resolvedAtMs;
+        final MusicPlatform platform;
 
-        Entry(Music music, long resolvedAtMs) {
+        Entry(Music music, long resolvedAtMs, MusicPlatform platform) {
             this.music = music;
             this.resolvedAtMs = resolvedAtMs;
+            this.platform = platform;
         }
     }
 
@@ -81,18 +66,23 @@ final class ExternalTrackMatcher {
         String key = cacheKey(snapshot);
         long now = System.currentTimeMillis();
         Entry cached = CACHE.get(key);
-        if (cached != null && isStillValid(cached, now)) return cached.music;
+        if (cached != null && isStillValid(cached, now)) {
+            matchedPlatform = cached.platform;
+            return cached.music;
+        }
 
-        Music matched = search(title, artistHint(snapshot), snapshot.durationMs());
+        Match choice = search(snapshot, CrossSourceSwitcher::searchPlatform);
+        Music matched = choice == null ? null : choice.music;
+        matchedPlatform = choice == null ? null : choice.platform;
         if (CACHE.size() > CACHE_LIMIT) CACHE.clear();   // 缓存只是加速，宁可全丢也别无界增长
-        CACHE.put(key, new Entry(matched, now));
+        if (!Thread.currentThread().isInterrupted()) CACHE.put(key, new Entry(matched, now, choice == null ? null : choice.platform));
         if (matched == null) {
             System.out.println("[Music/SMTC] 曲库里没匹配到: " + title + " / " + snapshot.artist()
                     + "（外部时长 " + snapshot.durationMs() + "ms，问过 "
                     + MATCH_ORDER.length + " 个平台）");
         } else {
             System.out.println("[Music/SMTC] 匹配到真曲目: " + title + " -> " + matched.getStableKey()
-                    + "（" + (matchedPlatform == null ? "?" : matchedPlatform.getDisplayName()) + "）");
+                    + "（" + (matchedPlatform == null ? "?" : matchedPlatform.getDisplayName()) + "；" + choice.result.describe() + "）");
         }
         return matched;
     }
@@ -117,49 +107,107 @@ final class ExternalTrackMatcher {
         return entry.music == null ? age <= NEGATIVE_TTL_MS : age <= POSITIVE_TTL_MS;
     }
 
-    private static Music search(String title, String artist, long externalDurationMs) {
-        String keyword = artist.isEmpty() ? title : title + " " + artist;
-        for (MusicPlatform platform : MATCH_ORDER) {
-            List<Music> results;
-            try {
-                results = CrossSourceSwitcher.searchPlatform(platform, keyword, title, artist);
-            } catch (Throwable failure) {
-                System.err.println("[Music/SMTC] " + platform + " 检索失败: " + failure);
-                continue;
-            }
-            Music picked = pick(results, title, externalDurationMs);
-            if (picked != null) {
-                matchedPlatform = platform;
-                return picked;
-            }
-        }
-        matchedPlatform = null;
-        return null;
+    record Match(Music music, MusicPlatform platform, LyricMatchScore.Result result) {}
+
+    @FunctionalInterface
+    interface TrackSearch {
+        List<Music> load(MusicPlatform platform, String keyword, String title, String artist);
     }
 
-    /** 从一次搜索结果里挑出「同一首歌」：曲名必须真是那句，时长要过容差那一关。 */
-    private static Music pick(List<Music> results, String title, long externalDurationMs) {
-        if (results == null || results.isEmpty()) return null;
-        String wantedTitle = normalize(title);
-        for (Music candidate : results) {
-            if (candidate == null) continue;
-            // 曲名必须真的是同一句：搜索结果里同名不同歌的情况靠时长那一关挡不住。
-            if (!normalize(candidate.getName()).equals(wantedTitle)) continue;
-            if (durationAgrees(candidate.getDuration(), externalDurationMs)) return candidate;
+    static Match search(ExternalSnapshot snapshot, TrackSearch lookup) {
+        String title = snapshot.title().trim();
+        String artist = snapshot.normalizedArtist().isEmpty() ? artistHint(snapshot) : snapshot.normalizedArtist();
+        String queryArtist = primaryArtist(artist);
+        String keyword = queryArtist.isEmpty() ? title : title + " " + queryArtist;
+        var target = new LyricMatchScore.Target(title, artist, snapshot.album(), snapshot.durationMs());
+        var completions = new ExecutorCompletionService<List<Match>>(SEARCH);
+        var pending = new ArrayList<Future<List<Match>>>();
+        var matches = new ArrayList<Match>();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SEARCH_BUDGET_MS);
+        try {
+            for (MusicPlatform platform : MATCH_ORDER) {
+                try {
+                    pending.add(completions.submit(() -> rank(
+                            lookup.load(platform, keyword, title, queryArtist), platform, target)));
+                } catch (RejectedExecutionException busy) {
+                    break;
+                }
+            }
+            for (int i = 0; i < pending.size(); i++) {
+                var ready = completions.poll(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                if (ready == null) break;
+                try { matches.addAll(ready.get()); }
+                catch (ExecutionException e) {
+                    System.err.println("[Music/SMTC] provider failed: " + e.getCause().getClass().getSimpleName());
+                }
+            }
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            for (var item : pending) if (!item.isDone()) item.cancel(true);
+            SEARCH.purge();
         }
-        // 外部播放器没给时长（少数播放器不填 timeline）时放宽到曲名相同的第一条。
-        if (externalDurationMs <= 0L) {
-            for (Music candidate : results) {
-                if (candidate != null && normalize(candidate.getName()).equals(wantedTitle)) return candidate;
+        matches.sort(Comparator.<Match>comparingInt(m -> m.result.score).reversed()
+                .thenComparingInt(m -> m.platform.ordinal()).thenComparing(m -> m.music.getStableKey()));
+        if (matches.isEmpty()) return null;
+        Match best = matches.get(0);
+        for (int i = 1; i < matches.size() && best.result.score - matches.get(i).result.score < 6; i++) {
+            Match other = matches.get(i);
+            if (!compatibleEvidence(best, other)) {
+                System.out.println("[Music/SMTC] ambiguous recording: " + best.result.describe());
+                return null;
             }
         }
-        return null;
+        return best;
+    }
+
+    private static List<Match> rank(List<Music> results, MusicPlatform platform, LyricMatchScore.Target target) {
+        if (results == null || results.isEmpty()) return List.of();
+        var found = new ArrayList<Match>();
+        for (int i = 0; i < Math.min(results.size(), 10); i++) {
+            Music candidate = results.get(i);
+            if (candidate == null) continue;
+            String artists = normalize(candidate.getArtistsName());
+            if ("unknown".equals(artists)) artists = "";
+            var result = LyricMatchScore.evaluate(target,
+                    LyricMatchScore.Candidate.of(candidate.getName(), List.of(artists), album(candidate), candidate.getDuration()));
+            boolean durationKnown = target.durationMillis > 0 && candidate.getDuration() > 0;
+            boolean albumConfirmed = Boolean.TRUE.equals(result.albumMatched);
+            if (result.accepted() && result.titleSimilarity >= .82
+                    && ((result.artistMatched && !target.artist.isEmpty() && (durationKnown || albumConfirmed))
+                        || (albumConfirmed && durationKnown && target.artist.isEmpty()))
+                    && (!durationKnown || durationAgrees(candidate.getDuration(), target.durationMillis))) {
+                found.add(new Match(candidate, platform, result));
+            }
+        }
+        return found;
+    }
+
+    private static String album(Music music) {
+        return music.getAlbum() == null ? "" : normalize(music.getAlbum().getName());
+    }
+
+    private static boolean compatibleEvidence(Match first, Match second) {
+        Music a = first.music;
+        Music b = second.music;
+        if (a.getStableKey().equals(b.getStableKey())) return true;
+        if (LyricMatchText.similarity(a.getName(), b.getName(), false) < .96
+                || LyricMatchText.artistSimilarity(a.getArtistsName(), List.of(normalize(b.getArtistsName()))) < .92
+                || a.getDuration() <= 0 || b.getDuration() <= 0
+                || Math.abs(a.getDuration() - b.getDuration()) > 1200) return false;
+        String leftAlbum = album(a);
+        String rightAlbum = album(b);
+        return !leftAlbum.isEmpty() && !rightAlbum.isEmpty()
+                ? LyricMatchText.similarity(leftAlbum, rightAlbum, true) >= .75
+                : first.platform != second.platform;
     }
 
     static boolean durationAgrees(long libraryDurationMs, long externalDurationMs) {
         if (externalDurationMs <= 0L) return true;
         if (libraryDurationMs <= 0L) return false;
-        return Math.abs(libraryDurationMs - externalDurationMs) <= DURATION_TOLERANCE_MS;
+        long tolerance = Math.min(4500L, Math.max(1250L, externalDurationMs / 65L));
+        return Math.abs(libraryDurationMs - externalDurationMs) <= tolerance;
     }
 
     /**
@@ -181,8 +229,8 @@ final class ExternalTrackMatcher {
 
     private static String cacheKey(ExternalSnapshot snapshot) {
         // 键与检索词同源（artistHint）：Artist 空而 Subtitle 有值的两首歌，必须各查各的。
-        return snapshot.normalizedTitle() + "|" + artistHint(snapshot)
-                + "|" + (snapshot.durationMs() / 1000L);
+        return snapshot.trackKey() + "|" + normalize(snapshot.album()) + "|" + artistHint(snapshot)
+                + "|" + snapshot.trackNumber() + "|" + (snapshot.durationMs() / 250L);
     }
 
     static String normalize(String value) {

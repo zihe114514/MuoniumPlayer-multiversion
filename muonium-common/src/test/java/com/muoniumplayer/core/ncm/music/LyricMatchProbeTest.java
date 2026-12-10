@@ -97,8 +97,11 @@ class LyricMatchProbeTest {
     @Test
     void artistSimilarityHandlesMainArtistAndCrossPlatformSpelling() {
         assertEquals(1.0, LyricMatchText.artistSimilarity("周杰伦", Arrays.asList("周杰倫")));
-        // 本地没有歌手元数据时不能因此否决候选（Music 会用 "Unknown" 占位，调用方已过滤成空串）。
-        assertEquals(1.0, LyricMatchText.artistSimilarity("", Arrays.asList("任何人")));
+        // Missing metadata is not recording evidence.
+        assertEquals(0.0, LyricMatchText.artistSimilarity("", Arrays.asList("任何人")));
+        assertEquals(0.0, LyricMatchText.artistSimilarity("Unknown", Arrays.asList("任何人")));
+        assertEquals(1.0, LyricMatchText.artistSimilarity("A&B", Arrays.asList("B", "A")));
+        assertEquals(1.0, LyricMatchText.artistSimilarity("周杰伦 (Jay Chou)", List.of("Jay Chou")));
         // 多歌手写法顺序不同：命中主歌手就给 0.7 的加成。
         assertEquals(0.7, LyricMatchText.artistSimilarity("A feat. B", Arrays.asList("A")));
         // 完全对不上时必须低于打分门槛，否则会把别人的歌词贴上来。
@@ -124,9 +127,13 @@ class LyricMatchProbeTest {
         // 差 2s：前奏裁剪，仍然采用。
         assertTrue(LyricMatchScore.evaluate(target, candidate("晴天", Arrays.asList("周杰伦"), "叶惠美", 271_000L))
                 .accepted());
-        // 差 4s：正好落在 0.75 档，100 × 0.75 = 75，卡在门槛上。
-        assertEquals(75, LyricMatchScore.evaluate(target, candidate("晴天", Arrays.asList("周杰伦"), "叶惠美", 273_000L))
-                .score);
+        // With all other evidence present a marginal timing delta is allowed but ranked below the exact track.
+        LyricMatchScore.Result marginal = LyricMatchScore.evaluate(
+                target, candidate("晴天", List.of("周杰伦"), "叶惠美", 273_000L));
+        assertTrue(marginal.accepted());
+        assertTrue(marginal.score < 100);
+        assertFalse(LyricMatchScore.evaluate(target("Song", "A", "EP", 30_000L),
+                candidate("Song", List.of("A"), "EP", 34_000L)).accepted());
         // 差 20s：原曲 vs Remix / 加长版就是这个量级，必须拒绝，否则整行歌词的时间轴都会错位。
         assertFalse(LyricMatchScore.evaluate(target, candidate("晴天", Arrays.asList("周杰伦"), "叶惠美", 289_000L))
                 .accepted());
@@ -153,35 +160,39 @@ class LyricMatchProbeTest {
     }
 
     @Test
-    void candidateWithoutAlbumOrDurationIsNotPenalised() {
-        // AMLL 的搜索结果不带时长，专辑也是 Apple Music 的写法，两者都不该把正确候选压到门槛之下。
+    void exactTitleAndArtistStillAcceptWithoutAlbumOrDuration() {
+        // AMLL can lack duration; exact identity remains usable without pretending we have timing proof.
         LyricMatchScore.Result result = LyricMatchScore.evaluate(
                 target("晴天", "周杰伦", "叶惠美", 269_000L),
                 candidate("晴天", Arrays.asList("周杰伦"), "", 0L));
 
-        assertEquals(90, result.score);
+        assertEquals(78, result.score);
+        assertEquals(LyricMatchScore.Confidence.MEDIUM, result.confidence);
         assertTrue(result.accepted());
     }
 
     @Test
-    void mismatchedAlbumOnlyCostsHalfTheWeight() {
+    void mismatchedAlbumDoesNotVetoOtherStrongEvidence() {
         // 跨平台的精选集/引进版专辑名对不上很常见，不该因此拒掉一首正确的歌。
         LyricMatchScore.Result result = LyricMatchScore.evaluate(
                 target("晴天", "周杰伦", "叶惠美", 269_000L),
                 candidate("晴天", Arrays.asList("周杰伦"), "周杰伦精选集", 269_000L));
 
-        assertEquals(85, result.score);
+        assertTrue(result.score >= 90 && result.score < 100);
         assertTrue(result.accepted());
     }
 
     @Test
-    void localSongWithoutArtistKeepsTheOldLenientBehaviour() {
-        // 曲名对上、本地没有歌手信息时，旧实现是接受的；新模型必须保持这一点，不能变成更严的回归。
+    void missingIdentityIsNotPromotedButAlbumAndDurationCanCorroborate() {
+        // A title alone is not enough to select lyrics for a recording.
         LyricMatchScore.Result result = LyricMatchScore.evaluate(
                 target("晴天", "", "", 0L),
                 candidate("晴天", Collections.<String>emptyList(), "", 0L));
 
-        assertTrue(result.accepted());
+        assertFalse(result.accepted());
+        assertEquals(LyricMatchScore.Confidence.LOW, result.confidence);
+        assertTrue(LyricMatchScore.evaluate(target("晴天", "Unknown", "叶惠美", 269_000L),
+                candidate("晴天", List.of("周杰伦"), "叶惠美", 269_150L)).accepted());
     }
 
     @Test
@@ -235,6 +246,31 @@ class LyricMatchProbeTest {
         assertEquals("晴天", LyricMatchText.dropBrackets("晴天 (Live ver.)"));
         // 注意这是「放宽检索词」用的，匹配判定必须走 normalizeTitle，两者不能混用。
         assertTrue(LyricMatchText.similarity("晴天 (Live ver.)", "晴天", true) < 0.65);
+    }
+
+    @Test
+    void versionEvidenceCannotHideBehindAnUnmarkedAlias() {
+        LyricMatchScore.Target studio = target("Salt in the Air", "A", "EP", 180_000L);
+        assertTrue(LyricMatchScore.evaluate(studio, new LyricMatchScore.Candidate(
+                List.of("Salt in the Air", "Salt in the Air (Remix)"), List.of("A"), "EP", 180_000L))
+                .versionConflict);
+        assertTrue(LyricMatchScore.evaluate(target("云 (现场版)", "A", "EP", 180_000L),
+                new LyricMatchScore.Candidate(List.of("云", "云 (Live)"), List.of("A"), "EP", 180_000L))
+                .accepted());
+        assertTrue(LyricMatchScore.evaluate(target("夜空 (DJ Oak Remix)", "A", "EP", 180_000L),
+                candidate("夜空 (DJ Pine Remix)", List.of("A"), "EP", 180_000L)).versionConflict);
+        assertTrue(LyricMatchScore.evaluate(target("夜空 (1.25x)", "A", "EP", 180_000L),
+                candidate("夜空 1.5x", List.of("A"), "EP", 180_000L)).versionConflict);
+    }
+
+    @Test
+    void benignAnnotationAndUnicodeAvoidFalseVersionConflict() {
+        assertEquals(1.0, LyricMatchText.similarity("Blue Morning (TV Drama Theme)", "Blue Morning", true));
+        assertEquals(1.0, LyricMatchText.similarity("ﾖﾙｼｶ", "Yorushika", true));
+        assertTrue(LyricMatchText.similarity("こうちゃ", "Kōcha", true) >= .95);
+        assertTrue(LyricMatchText.similarity("Live Forever", "Live Forever (Original)", true) >= .95);
+        assertFalse(LyricVersion.read("ドライブ").marked());
+        assertTrue(LyricMatchText.similarity("Time After Time", "After Time Time", true) < .75);
     }
 
     // ── 工具 ───────────────────────────────────────────────────────────────

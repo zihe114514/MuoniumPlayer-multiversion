@@ -94,6 +94,30 @@ Android/Linux device behavior remains separately unverified.
 - 主 MOD 只引用门面与 DTO；`testImplementation` 仍可在测试 classpath 上直接访问 bridge 包。
   运行时 JAR 的解出路径为 `<ConfigPaths.FFMPEG_NATIVE_ROOT>/bundle/<sha256>.jar`。
 
+### Windows 进程内唯一基名（2026-12-09）
+
+- Windows 按**基名**把 DLL 导入解析到进程内已加载的模块，而不是按完整路径。整合包里
+  `thefool_video` 自带 stock bytedeco FFmpeg 8.0.1（`avutil-60.dll` 等），在主菜单视频解码时
+  先于本 MOD 加载；我们的 slim 8.1.2 JNI 仍按同名导入，于是绑定到旧版，缺
+  `av_alpha_mode_name` 等 8.1 新增符号，报 `jniavutil.dll: 找不到指定的程序`，
+  随后 JavaCPP 兜底解压 `~/.javacpp/cache` 又被对方已加载文件锁住。非 ASCII 安装路径不是原因：
+  ASCII 路径同样复现，中文路径下单独加载整个 cohort 也正常。
+- 修复：自带的五个 FFmpeg 核心库改为进程内唯一基名，且**保持字节长度不变**以便原地改写 PE
+  导入表：`avutil-60.dll→muoavutil.dll`、`swresample-6.dll→muoresampler.dll`、
+  `avcodec-62.dll→muocodec62.dll`、`avformat-62.dll→muoformat62.dll`、`swscale-9.dll→muoscale9.dll`。
+  工具是 `native/ffmpeg/windows_rename.py`，由 `recipe.package_platform` 在打包时调用，
+  `native/ffmpeg/prebuilt/windows-x86_64/` 中的预编译文件已按此改名。
+- 运行时在 JavaCPP 初始化前用 `System.load(绝对路径)` 按依赖顺序预加载这五个库
+  （`FfmpegRuntimeImpl.WINDOWS_PRELOAD`）。只改文件名不够：JavaCPP 的 JNI 加载仍按
+  `jniavutil` 等名字解析，若进程里已有同名 JNI 或 `~/.javacpp/cache` 里残留旧文件，会失败；
+  预加载后这些模块常驻，JNI 的导入只会绑定到本 cohort。
+- 导入表里 `avutil@.60` 这类 SONAME 字符串（JavaCPP 自己的解析用）与预设类的
+  `link`/`preload` 常量不改：它们不是 Windows 的导入名，改文件名即可消除冲突。
+- 验证（2026-12-09，Windows 11 / JDK 21，真实 PE cohort）：先在进程内加载 stock 8.0.1 cohort
+  再执行本 MOD 的预加载与 JavaCPP 初始化，五个库与 `av_version_info()` 均成功（8.1.2）；
+  反向顺序（先本 MOD、后 stock cohort）同样全部成功。`WindowsBaseNameGuardTest` 读真实导入表，
+  确认无 stock 基名残留、预加载顺序满足依赖。**尚未**在整合包内实机播放验证。
+
 ## Thread and resource ownership
 
 Open, read and seek belong to the opening worker thread. They perform blocking IO

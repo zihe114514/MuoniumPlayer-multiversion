@@ -3,47 +3,20 @@ package com.muoniumplayer.core.ncm.music;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 
-/**
- * 逐字歌词的内容一致性校验：比对候选逐字源的歌词正文与当前平台行级歌词的正文，
- * 判定两边是不是<b>同一首歌</b>。
- *
- * <p>动机：QQ/酷狗的跨源匹配靠「标题 - 歌手 - 专辑 + 时长」打分，同名不同曲（现场版、
- * 翻唱、同名单曲）在元数据高度相似时仍可能被放行。元数据再像也不如正文本身有说服力——
- * 同一首歌的两份歌词对应行几乎逐字相同，不同歌的歌词正文几乎不重叠。所以平台行级
- * 歌词（songId 精确取回，绝无匹配错）在这里当<b>身份指纹</b>用。</p>
- *
- * <h3>正文提取</h3>
- * <p>比对前先剔除三类非正文行，对应「排除歌词前面的商业化内容，只看正文」：</p>
- * <ul>
- *   <li><b>制作人员行</b>——行首「作词：/作曲：/编曲：/Lyricist: …」这类冒号锚定的职务表；
- *       模式与 {@code WorldLyricsState.CREDIT_LINE} 同源（渲染层的私有实现，此处独立持有）；</li>
- *   <li><b>商业声明行</b>——命中关键词表（独家/版权/未经许可/官方渠道/歌词组/www…）的短行；
- *       真实歌词整行都是这类词的情况极少，行长上限挡掉误伤；</li>
- *   <li><b>占位行</b>——「纯音乐，请欣赏」「instrumental」这类恒在的提示行。</li>
- * </ul>
- * <p>{@code [ti:]/[ar:]/[offset:]} 元数据行不需要处理：{@code LyricParser} 解析时就丢弃了。</p>
- *
- * <h3>比对算法</h3>
- * <p>两侧的行各自过 {@link LyricMatchText#normalize}（假名→罗马音、繁→简、小写、仅字母数字，
- * 中日文互译与异体写法在这一步归一），然后对参考侧每一行在候选侧找字符集 Jaccard 最高的一行，
- * 取全部参考行的<b>平均最佳匹配分</b>。同一首歌对应行归一化后几乎全等（≈1.0），不同歌 ≈0.2~0.4。</p>
- *
- * <h3>宁缺毋滥</h3>
- * <p>参考侧或候选侧有效行不足 {@link #MIN_LINES_FOR_VERDICT} 时<b>证据不足，放行</b>：
- * 平台参考歌词可能只是节选（试听版、电台剪辑），候选侧的音节折行可能把一行拆成多行，
- * 用不完整的证据毙掉一份逐字歌词，比放过一次错配代价更大。逐字歌词的坐标、翻译都在行上，
- *毙掉的代价是整首没有逐字，误放行的代价是错词——但错配本身有元数据打分那道 75 分门槛
- * 在前面挡着，这里只是第二道闸。</p>
- */
+/** Align complete sequences, not bags of chorus lines; independently validate the clock. */
 final class LyricContentCheck {
-
-    /** 平均最佳匹配分低于这个值判非同一首歌。同曲实测 ≈0.95+，异曲 ≈0.2~0.4。 */
-    static final double ACCEPT_THRESHOLD = 0.6;
-
-    /** 任一侧有效行少于这个数时证据不足，放行。 */
+    static final double ACCEPT_THRESHOLD = 0.76;
     static final int MIN_LINES_FOR_VERDICT = 4;
+    private static final int MAX_LINES = 240;  // cap quadratic work; never verify a truncated song
+    private static final int MAX_LINE_CHARS = 240;
+    private static final long MAX_TIMESTAMP_MS = 86_400_000;
 
     /** 商业声明行的行长上限：正常歌词行很少整行都是职务/平台声明。 */
     private static final int META_LINE_MAX_LENGTH = 30;
@@ -68,84 +41,284 @@ final class LyricContentCheck {
             "www.", "http://", "https://", " powered by",
     };
 
-    private LyricContentCheck() {
-    }
 
-    /** 一次校验的结论与依据，供调用方打日志。 */
+    private LyricContentCheck() {}
+
+    enum Verdict { VERIFIED, INSUFFICIENT, TEXT_CONFLICT, TIMING_CONFLICT }
+
     static final class Result {
-        /** {@code true} 放行（同一首歌，或证据不足）；{@code false} 判非同一首歌。 */
+        final Verdict verdict;
         final boolean accepted;
-        /** 平均最佳匹配分；证据不足时为 {@code -1}。 */
         final double score;
         final int referenceLines;
         final int candidateLines;
+        final long offsetMs;
+        final long driftMs;
+        final int timingAnchors;
+        final String reason;
 
-        private Result(boolean accepted, double score, int referenceLines, int candidateLines) {
-            this.accepted = accepted;
+        private Result(Verdict verdict, double score, int referenceLines, int candidateLines,
+                       long offsetMs, long driftMs, int timingAnchors, String reason) {
+            this.verdict = verdict;
+            this.accepted = verdict == Verdict.VERIFIED || verdict == Verdict.INSUFFICIENT;
             this.score = score;
             this.referenceLines = referenceLines;
             this.candidateLines = candidateLines;
+            this.offsetMs = offsetMs;
+            this.driftMs = driftMs;
+            this.timingAnchors = timingAnchors;
+            this.reason = reason;
         }
 
         static Result insufficient(int referenceLines, int candidateLines) {
-            return new Result(true, -1.0, referenceLines, candidateLines);
+            return new Result(Verdict.INSUFFICIENT, -1.0, referenceLines, candidateLines, 0, 0, 0,
+                    "too few comparable lines");
         }
 
-        static Result of(boolean accepted, double score, int referenceLines, int candidateLines) {
-            return new Result(accepted, score, referenceLines, candidateLines);
-        }
-
-        /** 一行日志用的描述。 */
         String describe() {
-            return score < 0
-                    ? "insufficient evidence (ref " + referenceLines + " / cand " + candidateLines + " lines)"
-                    : "score=" + String.format(java.util.Locale.ROOT, "%.3f", score)
-                    + " (ref " + referenceLines + " / cand " + candidateLines + " lines)";
+            return String.format(java.util.Locale.ROOT,
+                    "%s: %s (score %.3f, ref %d / cand %d lines, %d anchors, offset %+dms, drift %+dms)",
+                    verdict, reason, score, referenceLines, candidateLines, timingAnchors, offsetMs, driftMs);
         }
     }
 
-    /**
-     * 校验候选逐字歌词与平台参考歌词是否同一首歌。
-     *
-     * @param reference 平台行级歌词（songId 精确取回，作为身份基准）；{@code null} 按证据不足放行
-     * @param candidate 候选逐字歌词（各逐字源解析出的行）
-     */
+    private record Line(String text, long timestamp) {}
+    private record Pair(int ref, int candidate) {}
+    private record Alignment(double score, List<Pair> matches) {}
+
     static Result check(List<LyricLine> reference, List<LyricLine> candidate) {
-        if (reference == null || candidate == null) {
-            return Result.insufficient(0, 0);
+        List<Line> ref = bodyLines(reference);
+        List<Line> cand = bodyLines(candidate);
+        int n = ref.size(), m = cand.size();
+        if (n < MIN_LINES_FOR_VERDICT || m < MIN_LINES_FOR_VERDICT) return Result.insufficient(n, m);
+        if (n > MAX_LINES || m > MAX_LINES) {
+            return result(Verdict.INSUFFICIENT, -1, n, m, 0, 0, 0, "too many lines to verify");
+        }
+        if (disjointScripts(ref, cand)) {
+            return result(Verdict.INSUFFICIENT, -1, n, m, 0, 0, 0, "incomparable writing systems");
         }
 
-        List<String> referenceBody = bodyLines(reference);
-        List<String> candidateBody = bodyLines(candidate);
-        if (referenceBody.size() < MIN_LINES_FOR_VERDICT || candidateBody.size() < MIN_LINES_FOR_VERDICT) {
-            return Result.insufficient(referenceBody.size(), candidateBody.size());
+        Map<String, Integer> refCounts = counts(ref);
+        Map<String, Integer> candCounts = counts(cand);
+        Alignment ordered = align(ref, cand, refCounts, candCounts, false);
+        if (ordered.score < ACCEPT_THRESHOLD) {
+            ordered = align(ref, cand, refCounts, candCounts, true);
+        }
+        if (ordered.score < ACCEPT_THRESHOLD) {
+            return result(Verdict.TEXT_CONFLICT, ordered.score, n, m, 0, 0, 0,
+                    "low bidirectional coverage or changed section order/repeats");
         }
 
-        double total = 0.0;
-        for (String refLine : referenceBody) {
-            double best = 0.0;
-            for (String candLine : candidateBody) {
-                double similarity = LyricMatchText.similarity(refLine, candLine);
-                if (similarity > best) best = similarity;
-                if (best >= 1.0) break;
-            }
-            total += best;
+        // Repeated refrain occurrences participate in text matching, but only unique, substantial
+        // exact lines serve as timing anchors. This prevents alignment to the wrong chorus.
+        List<Pair> anchors = new ArrayList<>();
+        Set<Long> refTimes = new HashSet<>();
+        Set<Long> candTimes = new HashSet<>();
+        for (Pair match : ordered.matches) {
+            Line r = ref.get(match.ref), c = cand.get(match.candidate);
+            if (!r.text.equals(c.text) || r.text.length() < 4 || r.timestamp < 0 || c.timestamp < 0
+                    || r.timestamp > MAX_TIMESTAMP_MS || c.timestamp > MAX_TIMESTAMP_MS
+                    || refCounts.get(r.text) != 1 || candCounts.get(c.text) != 1
+                    || refTimes.contains(r.timestamp) || candTimes.contains(c.timestamp)) continue;
+            refTimes.add(r.timestamp);
+            candTimes.add(c.timestamp);
+            anchors.add(match);
         }
-        double average = total / referenceBody.size();
-        return Result.of(average >= ACCEPT_THRESHOLD, average,
-                referenceBody.size(), candidateBody.size());
+        int count = anchors.size();
+        if (count < 4) {
+            return result(Verdict.INSUFFICIENT, ordered.score, n, m, 0, 0, count, "too few unique timing anchors");
+        }
+        if (!monotonic(ref)) {
+            return result(Verdict.INSUFFICIENT, ordered.score, n, m, 0, 0, count, "unordered reference timestamps");
+        }
+        if (!monotonic(cand)) {
+            return result(Verdict.TIMING_CONFLICT, ordered.score, n, m, 0, 0, count, "unordered candidate timestamps");
+        }
+        long[] offsets = new long[count];
+        long first = ref.get(anchors.get(0).ref).timestamp;
+        long last = ref.get(anchors.get(count - 1).ref).timestamp;
+        for (int i = 0; i < count; i++) {
+            Pair pair = anchors.get(i);
+            offsets[i] = cand.get(pair.candidate).timestamp - ref.get(pair.ref).timestamp;
+        }
+        if (last - first < 12_000) {
+            return result(Verdict.INSUFFICIENT, ordered.score, n, m, 0, 0, count, "anchors cover less than 12s");
+        }
+
+        long offset = median(offsets, 0, count);
+        int portion = Math.max(2, count / 3);
+        long drift = median(offsets, count - portion, count) - median(offsets, 0, portion);
+        long[] errors = new long[count];
+        for (int i = 0; i < count; i++) errors[i] = Math.abs(offsets[i] - offset);
+        Arrays.sort(errors);
+        long p80 = errors[(int) Math.ceil(count * 0.80) - 1];
+
+        if (Math.abs(offset) > 1_600 || Math.abs(drift) > 1_800 || p80 > 1_500) {
+            String reason = Math.abs(offset) > 1_600 ? "large constant offset"
+                    : Math.abs(drift) > 1_800 ? "timebase drift" : "piecewise timing disagreement";
+            return result(Verdict.TIMING_CONFLICT, ordered.score, n, m, offset, drift, count,
+                    reason + "; residual p80 " + p80 + "ms");
+        }
+        return result(Verdict.VERIFIED, ordered.score, n, m, offset, drift, count,
+                "ordered text and timing agree; residual p80 " + p80 + "ms");
     }
 
-    /** 提取归一化后的正文行：过滤非正文行，归一化，去重去空。 */
-    private static List<String> bodyLines(List<LyricLine> lines) {
-        List<String> body = new ArrayList<>();
+    private static boolean monotonic(List<Line> lines) {
+        long previous = -1;
+        for (Line line : lines) {
+            if (line.timestamp < 0) continue;
+            if (line.timestamp < previous) return false;
+            previous = line.timestamp;
+        }
+        return true;
+    }
+
+    private static Result result(Verdict verdict, double score, int n, int m, long offset,
+                                 long drift, int anchors, String reason) {
+        return new Result(verdict, score, n, m, offset, drift, anchors, reason);
+    }
+
+    private static long median(long[] input, int from, int to) {
+        long[] copy = Arrays.copyOfRange(input, from, to);
+        Arrays.sort(copy);
+        int midpoint = copy.length / 2;
+        return copy.length % 2 == 1 ? copy[midpoint] : (copy[midpoint - 1] + copy[midpoint]) / 2;
+    }
+
+    private static Map<String, Integer> counts(List<Line> lines) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (Line line : lines) counts.merge(line.text, 1, Integer::sum);
+        return counts;
+    }
+
+    private static double lineWeight(Line line, Map<String, Integer> counts) {
+        return Math.min(1, line.text.length() / 6.0) / Math.sqrt(counts.get(line.text));
+    }
+
+    private static Alignment align(List<Line> ref, List<Line> cand,
+                                   Map<String, Integer> refCounts, Map<String, Integer> candCounts, boolean fuzzy) {
+        int n = ref.size(), m = cand.size();
+        double[] rw = new double[n + 1], cw = new double[m + 1];
+        String[] refJoined = adjacentText(ref), candJoined = adjacentText(cand);
+        for (int i = 1; i <= n; i++) rw[i] = lineWeight(ref.get(i - 1), refCounts);
+        for (int j = 1; j <= m; j++) cw[j] = lineWeight(cand.get(j - 1), candCounts);
+        double[][] dp = new double[n + 1][m + 1];
+        byte[][] step = new byte[n + 1][m + 1];
+        int[][] editScratch = fuzzy ? new int[2][MAX_LINE_CHARS + 1] : null;
+        for (int i = 1; i <= n; i++) {
+            String a = ref.get(i - 1).text;
+            for (int j = 1; j <= m; j++) {
+                String b = cand.get(j - 1).text;
+                if (dp[i - 1][j] >= dp[i][j - 1]) { dp[i][j] = dp[i - 1][j]; step[i][j] = 1; }
+                else { dp[i][j] = dp[i][j - 1]; step[i][j] = 2; }
+                double quality = a.equals(b) ? 1 : fuzzy ? editQuality(a, b, editScratch) : 0;
+                double pair = dp[i - 1][j - 1] + quality * (rw[i] + cw[j]);
+                if (quality > 0 && pair >= dp[i][j]) { dp[i][j] = pair; step[i][j] = 3; }
+
+                // Flexible but one-use alignment for provider differences in line wrapping.
+                if (i > 1 && b.equals(refJoined[i])) {
+                    double merged = dp[i - 2][j - 1] + 0.98 * (rw[i - 1] + rw[i] + cw[j]);
+                    if (merged > dp[i][j]) { dp[i][j] = merged; step[i][j] = 4; }
+                }
+                if (j > 1 && a.equals(candJoined[j])) {
+                    double merged = dp[i - 1][j - 2] + 0.98 * (rw[i] + cw[j - 1] + cw[j]);
+                    if (merged > dp[i][j]) { dp[i][j] = merged; step[i][j] = 5; }
+                }
+            }
+        }
+        List<Pair> matches = new ArrayList<>();
+        int i = n, j = m;
+        while (i > 0 && j > 0) {
+            switch (step[i][j]) {
+                case 1 -> i--;
+                case 2 -> j--;
+                case 3 -> { matches.add(new Pair(i - 1, j - 1)); i--; j--; }
+                case 4 -> { i -= 2; j--; }
+                case 5 -> { i--; j -= 2; }
+                default -> throw new IllegalStateException("invalid alignment trace");
+            }
+        }
+        java.util.Collections.reverse(matches);
+        return new Alignment(dp[n][m] / (Arrays.stream(rw).sum() + Arrays.stream(cw).sum()), matches);
+    }
+
+    private static String[] adjacentText(List<Line> lines) {
+        String[] joined = new String[lines.size() + 1];
+        for (int i = 2; i <= lines.size(); i++) {
+            Line a = lines.get(i - 2), b = lines.get(i - 1);
+            // Don't merge lyric sections separated by a long pause.
+            if (b.timestamp - a.timestamp <= 12_000) joined[i] = a.text + b.text;
+        }
+        return joined;
+    }
+
+    private static double editQuality(String a, String b, int[][] scratch) {
+        int max = Math.max(a.length(), b.length());
+        if (max < 7) return 0;
+        int limit = Math.min(4, max / 7);
+        if (Math.abs(a.length() - b.length()) > limit
+                || !a.regionMatches(0, b, 0, 2)
+                   && !a.regionMatches(a.length() - 2, b, b.length() - 2, 2)) return 0;
+
+        int[] previous = scratch[0], current = scratch[1];
+        Arrays.fill(previous, 0, Math.min(limit + 2, b.length() + 1), limit + 1);
+        for (int j = 0; j <= Math.min(limit, b.length()); j++) previous[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            int low = Math.max(1, i - limit), high = Math.min(b.length(), i + limit);
+            current[low - 1] = low == 1 ? i : limit + 1;
+            int best = current[low - 1];
+            for (int j = low; j <= high; j++) {
+                current[j] = Math.min(Math.min(previous[j] + 1, current[j - 1] + 1),
+                        previous[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
+                best = Math.min(best, current[j]);
+            }
+            if (high < b.length()) current[high + 1] = limit + 1;
+            if (best > limit) return 0;
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        int distance = previous[b.length()];
+        return distance <= limit ? 1 - distance / (double) max : 0;
+    }
+
+    private static java.util.EnumMap<Character.UnicodeScript, Integer> scriptCounts(List<Line> lines) {
+        var counts = new java.util.EnumMap<Character.UnicodeScript, Integer>(Character.UnicodeScript.class);
+        for (Line line : lines) line.text.codePoints().filter(Character::isLetter).forEach(point -> {
+            var script = Character.UnicodeScript.of(point);
+            if (script != Character.UnicodeScript.COMMON && script != Character.UnicodeScript.INHERITED) {
+                counts.merge(script, 1, Integer::sum);
+            }
+        });
+        return counts;
+    }
+
+    private static boolean disjointScripts(List<Line> left, List<Line> right) {
+        var a = scriptCounts(left);
+        var b = scriptCounts(right);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        int leftLength = a.values().stream().mapToInt(Integer::intValue).sum();
+        int rightLength = b.values().stream().mapToInt(Integer::intValue).sum();
+        for (var entry : a.entrySet()) {
+            if (entry.getValue() * 5 >= leftLength && b.getOrDefault(entry.getKey(), 0) * 5 >= rightLength)
+                return false;
+        }
+        return true;
+    }
+
+    private static List<Line> bodyLines(List<LyricLine> lines) {
+        List<Line> body = new ArrayList<>();
+        if (lines == null) return body;
         for (LyricLine line : lines) {
-            if (line == null || line.lyric == null) continue;
+            if (line == null || line.lyric == null || line.isBreakLine) continue;
             String text = line.lyric.trim();
             if (text.isEmpty() || isCreditLine(text) || isMetaLine(text) || isPlaceholderLine(text)) continue;
-            String normalized = LyricMatchText.normalize(text);
-            if (normalized.isEmpty() || body.contains(normalized)) continue;
-            body.add(normalized);
+            // Never silently reduce very long input to a prefix, which could make unrelated lines tie.
+            if (text.length() > MAX_LINE_CHARS) continue;
+            String normalized = LyricMatchText.normalize(java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC));
+            if (!normalized.isEmpty() && normalized.length() <= MAX_LINE_CHARS)
+                body.add(new Line(normalized, line.timestamp));
+            if (body.size() > MAX_LINES) break;
         }
         return body;
     }
@@ -162,7 +335,7 @@ final class LyricContentCheck {
         if (text.length() > META_LINE_MAX_LENGTH) return false;
         String lowered = text.toLowerCase(java.util.Locale.ROOT);
         for (String keyword : META_KEYWORDS) {
-            if (lowered.contains(keyword)) return true;
+            if (lowered.startsWith(keyword.trim()) || lowered.startsWith("本" + keyword) || lowered.startsWith("由" + keyword)) return true;
         }
         return false;
     }

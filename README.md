@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.4-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.5-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -82,6 +82,14 @@
 ---
 
 ## 功能
+
+### 2.7.5 更新
+
+- **边下边播**：在线歌曲不再等整首下完，缓冲约 0.6 秒就能出声，剩下的边听边下（网易云、QQ、酷狗、GD 音乐台）
+- **歌词匹配重做**：先分辨现场版、翻唱、Remix、变速、伴奏、重录等版本，再按标题、歌手、专辑、时长择优，并核对歌词正文与时间轴
+- **更流畅**：商籁发光不再每帧重算（Ultra 档绘制耗时减半），3D 歌词新字出现时的卡顿明显减少
+- **修复**：与自带 FFmpeg 的视频模组共存时放歌失败；安卓正文看不见；关闭无缝切换时曲尾被截断；一起听房间预热兼容老服务端
+- 七个 Minecraft 版本同步到 2.7.5，共 14 个 Fabric / Forge / NeoForge 构建
 
 ### 2.7.4 更新
 

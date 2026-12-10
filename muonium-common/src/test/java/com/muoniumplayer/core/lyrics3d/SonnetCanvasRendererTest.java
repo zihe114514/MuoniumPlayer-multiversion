@@ -102,6 +102,45 @@ class SonnetCanvasRendererTest {
         } finally { SonnetDecorations.close(); }
     }
 
+    @Test void cachedWideGlowLayersMatchLiveBlurAndDoNotDependOnCacheWarmth() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
+        List<LyricLine> lines = fixture();
+        String seed = seedFor(lines, SonnetTypography.Kind.TYPE_IMPACT);
+        try (CFontRenderer bold = new CFontRenderer(font("/muonium/fonts/sfbold.otf"), 25,
+                font("/muonium/fonts/pf_middleblack.ttf"));
+             CFontRenderer regular = new CFontRenderer(latin, 25, cjk);
+             SonnetFrameSurface raster = new SonnetFrameSurface()) {
+            SonnetTextFonts liveFonts = new SonnetTextFonts(bold, regular);
+            liveFonts.cachedGlow = false;
+            try (SonnetCanvasRenderer cached = new SonnetCanvasRenderer(new SonnetTextFonts(bold, regular));
+                 SonnetCanvasRenderer live = new SonnetCanvasRenderer(liveFonts)) {
+                cached.updateProgram(lines, 1, seed);
+                live.updateProgram(lines, 1, seed);
+                for (int tier : new int[]{com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA,
+                        com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_HIGH}) {
+                    WorldLyricsSettings settings = settings();
+                    settings.glowEnabled = true;
+                    settings.glowStrength = 0.45f;
+                    settings.glowSpread = 1.0f;
+                    settings.glowTier = tier;
+                    WorldLyricsSettings dark = settings();
+                    for (double now : new double[]{1480, 2300, 3100}) {
+                        int[] cold = render(cached, raster, now, settings);
+                        int[] reference = render(live, raster, now, settings);
+                        double glowWeight = premultipliedMeanError(reference, render(live, raster, now, dark));
+                        double error = premultipliedMeanError(cold, reference);
+                        assertTrue(glowWeight > 0.5, "Fixture glow must be visible to compare; weight=" + glowWeight);
+                        assertTrue(error < glowWeight * 0.05, "Cached wide glow drifted from the live blur at "
+                                + now + "ms tier " + tier + ": error=" + error + ", glow weight=" + glowWeight);
+                        assertArrayEquals(cold, render(cached, raster, now, settings),
+                                "A frame must not depend on whether its glow masks were already baked");
+                    }
+                }
+            }
+        } finally { SonnetDecorations.close(); }
+    }
+
     @Test void cachedShotColorsMatchFreshPixelsAndRefreshOnSettingsChange() throws Exception {
         Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
         var lines = fixture();
