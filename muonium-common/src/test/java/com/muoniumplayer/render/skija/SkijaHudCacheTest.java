@@ -47,4 +47,25 @@ class SkijaHudCacheTest {
         assertFalse(SkijaHudCache.isValid(1920, 1080));
         assertTrue(SkijaHudCache.shouldRedrawAt(false, 1920, 1080, true, t1));
     }
+
+    @Test
+    void dropsToIdleRateAfterHoldWindowAndRecoversImmediately() {
+        long t0 = 3_000_000_000L;
+        SkijaHudCache.beginDrawAt(1920, 1080, 1.0, t0);
+        SkijaHudCache.markValid();
+
+        // Enter idle and hold past 1.5s
+        assertFalse(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, t0));
+        long tIdle = t0 + 1_600_000_000L;
+        assertTrue(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, tIdle));
+        SkijaHudCache.beginDrawAt(1920, 1080, 1.0, tIdle);
+        SkijaHudCache.markValid();
+
+        // 50ms later while still idle: skipped under 10Hz idle cap
+        assertFalse(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, tIdle + 50_000_000L));
+        // 110ms later while idle: redrawn
+        assertTrue(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, tIdle + 110_000_000L));
+        // Activity resumes: immediately uses 60Hz interval again
+        assertTrue(SkijaHudCache.shouldRedrawAt(false, false, 1920, 1080, true, tIdle + 50_000_000L));
+    }
 }

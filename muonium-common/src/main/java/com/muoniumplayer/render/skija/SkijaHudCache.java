@@ -19,8 +19,11 @@ public final class SkijaHudCache {
     private static final int HUD_FPS_CAP = clampFps(Integer.getInteger("muonium.skija.hudFps", 60));
     private static final long HUD_INTERVAL_NANOS =
             HUD_FPS_CAP > 0 ? 1_000_000_000L / HUD_FPS_CAP : 0L;
+    private static final long IDLE_INTERVAL_NANOS = 100_000_000L; // 10 Hz when idle
+    private static final long IDLE_HOLD_NANOS = 1_500_000_000L;
 
     private static long lastDrawNanos;
+    private static long idleSinceNanos;
     private static int cachedWidth;
     private static int cachedHeight;
     private static boolean valid;
@@ -64,19 +67,38 @@ public final class SkijaHudCache {
      * @param hasSurface     whether the dedicated HUD offscreen surface currently exists
      */
     public static boolean shouldRedraw(boolean bypassThrottle, int width, int height, boolean hasSurface) {
-        return shouldRedrawAt(bypassThrottle, width, height, hasSurface, System.nanoTime());
+        return shouldRedrawAt(bypassThrottle, false, width, height, hasSurface, System.nanoTime());
+    }
+
+    public static boolean shouldRedraw(boolean bypassThrottle, boolean idle,
+                                       int width, int height, boolean hasSurface) {
+        return shouldRedrawAt(bypassThrottle, idle, width, height, hasSurface, System.nanoTime());
     }
 
     static boolean shouldRedrawAt(boolean bypassThrottle, int width, int height,
                                   boolean hasSurface, long nowNanos) {
+        return shouldRedrawAt(bypassThrottle, false, width, height, hasSurface, nowNanos);
+    }
+
+    static boolean shouldRedrawAt(boolean bypassThrottle, boolean idle, int width, int height,
+                                  boolean hasSurface, long nowNanos) {
         if (HUD_INTERVAL_NANOS <= 0L) {
             return true;
+        }
+        if (!idle) {
+            idleSinceNanos = 0L;
+        } else if (idleSinceNanos == 0L) {
+            idleSinceNanos = nowNanos;
         }
         if (bypassThrottle || !valid || dirty || !hasSurface
                 || width != cachedWidth || height != cachedHeight) {
             return true;
         }
-        return (nowNanos - lastDrawNanos) >= HUD_INTERVAL_NANOS;
+        long interval = HUD_INTERVAL_NANOS;
+        if (idle && idleSinceNanos != 0L && (nowNanos - idleSinceNanos) >= IDLE_HOLD_NANOS) {
+            interval = Math.max(interval, IDLE_INTERVAL_NANOS);
+        }
+        return (nowNanos - lastDrawNanos) >= interval;
     }
 
     /**
@@ -113,6 +135,7 @@ public final class SkijaHudCache {
 
     static void resetForTest() {
         lastDrawNanos = 0L;
+        idleSinceNanos = 0L;
         cachedWidth = 0;
         cachedHeight = 0;
         valid = false;

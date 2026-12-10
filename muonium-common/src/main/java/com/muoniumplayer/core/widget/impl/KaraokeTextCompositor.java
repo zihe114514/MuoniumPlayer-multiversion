@@ -86,6 +86,21 @@ final class KaraokeTextCompositor implements SharedConstants {
 
             Rect bounds = Rect.makeXYWH((float) x, (float) y,
                     (float) logicalWidth, (float) logicalHeight);
+            // 全字词尚未唱到时无需创建离屏图层，直接跳过。
+            if (front <= .001) {
+                return true;
+            }
+            // 全字词已完全实心唱过时无需遮罩，直接绘制免去 saveLayer 离屏合成开销。
+            if (solid >= logicalWidth - .001) {
+                SkijaGfx.pushMatrix();
+                try {
+                    SkijaGfx.translate(x, y);
+                    painter.paint();
+                } finally {
+                    SkijaGfx.popMatrix();
+                }
+                return true;
+            }
             int layer = canvas.saveLayer(bounds, null);
             try {
                 // painter 按局部坐标绘制（左上角 0,0），所以先把原点搬过去。

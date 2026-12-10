@@ -156,6 +156,19 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
      * 轮换跳过（{@code cycleStyle}）、直设拒绝（设置模型 {@code setIslandStyle}），
      * 渲染侧另有 {@link #getStyle()} 的兜底。桌面恒可选。</p>
      */
+    /**
+     * 当前灵动岛是否依赖实时屏幕/世界背景折射或毛玻璃采样。
+     * 为 true 时不能合入按帧率节流的 HUD 离屏缓存，必须走帧末实时背景采集后的顶层通道。
+     */
+    public static boolean needsLivePostCompositeBackdrop() {
+        if (!com.muoniumplayer.render.skija.GlassBackdrop.wanted()) {
+            return false;
+        }
+        DynamicIslandStyle style = getStyle();
+        return style == DynamicIslandStyle.LIQUID_GLASS
+                || com.muoniumplayer.core.settings.HudConfig.glassSurfaceIsland;
+    }
+
     public static boolean isStyleSelectable(DynamicIslandStyle style) {
         return !com.muoniumplayer.core.rendering.GlassMobileTier.active()
                 || style != DynamicIslandStyle.LIQUID_GLASS;
