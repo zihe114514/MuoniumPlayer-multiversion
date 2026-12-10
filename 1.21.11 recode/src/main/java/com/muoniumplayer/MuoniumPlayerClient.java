@@ -516,18 +516,23 @@ public final class MuoniumPlayerClient {
                 return;
             }
             boolean noScreen = open == null;
+            boolean mergeIslandIntoHud = noScreen && !DownloadDynamicIsland.needsLivePostCompositeBackdrop();
             boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
+                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, () -> {
+            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, hudIdle, () -> {
                 onHudRenderUnguarded();
-                if (noScreen) {
+                if (mergeIslandIntoHud) {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();
                     DownloadDynamicIsland.render();
                     AutomixTransitionAnimation.render();
                 }
             }, currentDelta, RenderSystem::setFrameDeltaTime);
-            if (handled && noScreen) {
+            if (handled && mergeIslandIntoHud) {
                 hudHandledIslandThisFrame = true;
             }
         } catch (Throwable t) {

@@ -507,18 +507,23 @@ public final class MuoniumPlayerClient {
                 return;
             }
             boolean noScreen = open == null;
+            boolean mergeIslandIntoHud = noScreen && !DownloadDynamicIsland.needsLivePostCompositeBackdrop();
             boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
+                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, () -> {
+            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, hudIdle, () -> {
                 onHudRenderUnguarded();
-                if (noScreen) {
+                if (mergeIslandIntoHud) {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();
                     DownloadDynamicIsland.render();
                     AutomixTransitionAnimation.render();
                 }
             }, currentDelta, RenderSystem::setFrameDeltaTime);
-            if (handled && noScreen) {
+            if (handled && mergeIslandIntoHud) {
                 hudHandledIslandThisFrame = true;
             }
         } catch (Throwable t) {
@@ -709,17 +714,22 @@ public final class MuoniumPlayerClient {
         // 即时合成的版本可在 Screen 画完后直接刷新底图；避免液态玻璃继续拿到 Screen
         // 出现前缓存的游戏世界。captureTopmostBackdrop 自己限频，失败不影响覆盖层。
         SkijaHost.captureTopmostBackdrop();
-        // HUD 设置界面自己画灵动岛的专用预览，这里再画一次会叠成双层；
-        // 背包/原版设置等其它界面也不叠常驻岛与切换动画（全屏播放器自管）。
-        boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
-            if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
-                    || DownloadDynamicIsland.needsChatOverlay()
-                    || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+        boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+        try {
+            // HUD 设置界面自己画灵动岛的专用预览，这里再画一次会叠成双层；
+            // 背包/原版设置等其它界面也不叠常驻岛与切换动画（全屏播放器自管）。
+            boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
+                if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
+                        || DownloadDynamicIsland.needsChatOverlay()
+                        || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
 
-            DownloadDynamicIsland.render();
-        }
-        if (!editorOrOtherUi) {
-            AutomixTransitionAnimation.render();
+                DownloadDynamicIsland.render();
+            }
+            if (!editorOrOtherUi) {
+                AutomixTransitionAnimation.render();
+            }
+        } finally {
+            com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
         }
     }
 }

@@ -91,6 +91,10 @@ public final class SkijaHost {
     private static Surface hudOffscreen;
     private static int hudOffscreenWidth;
     private static int hudOffscreenHeight;
+    private static int hudOwnedFbo;
+    private static int hudOwnedTexture;
+    private static int hudOwnedDepthStencil;
+    private static boolean hudOffscreenOwned;
     private static boolean pendingHudComposite;
 
     // ---- 复用的帧缓冲包装目标（避免每帧新建 BackendRenderTarget / Surface）----
@@ -671,36 +675,51 @@ public final class SkijaHost {
 
         boolean drawHud = hadHudContent && hudOffscreen != null;
         boolean drawMain = hadContent && offscreen != null;
-        if (drawHud || drawMain) {
+        if (drawHud && !drawMain && hudOffscreenOwned && hudOwnedTexture != 0
+                && SkijaGlBlit.blitPremul(hudOwnedTexture, WINDOW_FRAMEBUFFER,
+                        hudOffscreenWidth, hudOffscreenHeight)) {
+            if (firstCompositeUnlogged) {
+                firstCompositeUnlogged = false;
+                log("首次帧末原生 GL 合成完成 " + hudOffscreenWidth + "x" + hudOffscreenHeight
+                        + " → 窗口默认帧缓冲");
+            }
+        } else if (drawHud || drawMain) {
             int vpW = drawMain ? offscreenWidth : hudOffscreenWidth;
             int vpH = drawMain ? offscreenHeight : hudOffscreenHeight;
-            try {
-                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-                org.lwjgl.opengl.GL11.glGetIntegerv(
-                        org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
-                SNAPSHOT.capture();
-                context.resetAll();
-                resetPixelUnpackLayout();
-                org.lwjgl.opengl.GL30.glBindFramebuffer(
-                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, WINDOW_FRAMEBUFFER);
-                GlStateManager._viewport(0, 0, vpW, vpH);
-                org.lwjgl.opengl.GL11.glViewport(0, 0, vpW, vpH);
-                if (drawHud) {
-                    compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, WINDOW_FRAMEBUFFER);
+            boolean hudBlitted = false;
+            if (drawHud && hudOffscreenOwned && hudOwnedTexture != 0) {
+                hudBlitted = SkijaGlBlit.blitPremul(hudOwnedTexture, WINDOW_FRAMEBUFFER,
+                        hudOffscreenWidth, hudOffscreenHeight);
+            }
+            if ((drawHud && !hudBlitted) || drawMain) {
+                try {
+                    savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
+                            org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+                    org.lwjgl.opengl.GL11.glGetIntegerv(
+                            org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+                    SNAPSHOT.capture();
+                    context.resetAll();
+                    resetPixelUnpackLayout();
+                    org.lwjgl.opengl.GL30.glBindFramebuffer(
+                            org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, WINDOW_FRAMEBUFFER);
+                    GlStateManager._viewport(0, 0, vpW, vpH);
+                    org.lwjgl.opengl.GL11.glViewport(0, 0, vpW, vpH);
+                    if (drawHud && !hudBlitted) {
+                        compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, WINDOW_FRAMEBUFFER);
+                    }
+                    if (drawMain) {
+                        composite(WINDOW_FRAMEBUFFER);
+                    }
+                    if (firstCompositeUnlogged) {
+                        firstCompositeUnlogged = false;
+                        log("首次帧末合成完成 " + vpW + "x" + vpH
+                                + " → 窗口默认帧缓冲");
+                    }
+                } catch (Throwable t) {
+                    fail("compositeFrame 失败", t);
+                } finally {
+                    restoreMinecraftState();
                 }
-                if (drawMain) {
-                    composite(WINDOW_FRAMEBUFFER);
-                }
-                if (firstCompositeUnlogged) {
-                    firstCompositeUnlogged = false;
-                    log("首次帧末合成完成 " + vpW + "x" + vpH
-                            + " → 窗口默认帧缓冲");
-                }
-            } catch (Throwable t) {
-                fail("compositeFrame 失败", t);
-            } finally {
-                restoreMinecraftState();
             }
         }
         if (disabled) return;
@@ -720,6 +739,16 @@ public final class SkijaHost {
      * 跳帧时直接复用缓存纹理在帧末合成，零 Skia 绘制与 GL 快照开销。
      */
     public static boolean renderCachedHud(boolean bypassThrottle, Runnable draw,
+                                          double fallbackDelta,
+                                          java.util.function.DoubleConsumer applyDelta) {
+        return renderCachedHud(bypassThrottle, false, draw, fallbackDelta, applyDelta);
+    }
+
+    /**
+     * 渲染游戏内 HUD：按 {@link SkijaHudCache} 节流重绘到专用离屏表面，
+     * 跳帧时直接复用缓存纹理在帧末通过 {@link SkijaGlBlit} 合成，零 Skia 绘制与 GL 快照开销。
+     */
+    public static boolean renderCachedHud(boolean bypassThrottle, boolean idle, Runnable draw,
                                           double fallbackDelta,
                                           java.util.function.DoubleConsumer applyDelta) {
         if (inFrame) {
@@ -763,7 +792,7 @@ public final class SkijaHost {
             }
             return true;
         }
-        if (!SkijaHudCache.shouldRedraw(bypassThrottle, pixelWidth, pixelHeight, hudOffscreen != null)) {
+        if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
             pendingHudComposite = true;
             return true;
         }
@@ -780,14 +809,21 @@ public final class SkijaHost {
 
             if (hudOffscreen == null || hudOffscreenWidth != pixelWidth || hudOffscreenHeight != pixelHeight) {
                 closeHudOffscreen();
-                hudOffscreen = Surface.makeRenderTarget(context, false,
-                        ImageInfo.makeN32Premul(pixelWidth, pixelHeight));
+                hudOffscreen = wrapHudOwnedOffscreen(pixelWidth, pixelHeight);
+                if (hudOffscreen == null) {
+                    hudOffscreen = Surface.makeRenderTarget(context, false,
+                            ImageInfo.makeN32Premul(pixelWidth, pixelHeight));
+                    hudOffscreenOwned = false;
+                }
                 if (hudOffscreen == null) {
                     restoreMinecraftState();
                     return false;
                 }
                 hudOffscreenWidth = pixelWidth;
                 hudOffscreenHeight = pixelHeight;
+            }
+            if (hudOffscreenOwned) {
+                clearHudOwnedRaw();
             }
             Canvas c = hudOffscreen.getCanvas();
             c.clear(0x00000000);
@@ -828,7 +864,7 @@ public final class SkijaHost {
                         canvas.restore();
                     }
                     if (hudOffscreen != null) {
-                        context.flush(hudOffscreen);
+                        context.flushAndSubmit(hudOffscreen);
                     }
                 } catch (Throwable t) {
                     fail("renderCachedHud 收尾失败", t);
@@ -837,6 +873,88 @@ public final class SkijaHost {
                     restoreMinecraftState();
                 }
             }
+        }
+    }
+
+    private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
+        try {
+            hudOwnedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
+            org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
+            org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
+            org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL12.GL_TEXTURE_WRAP_S, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
+            org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL12.GL_TEXTURE_WRAP_T, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
+            org.lwjgl.opengl.GL11.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA8, pixelWidth, pixelHeight, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE,
+                    (java.nio.ByteBuffer) null);
+
+            hudOwnedDepthStencil = org.lwjgl.opengl.GL30.glGenRenderbuffers();
+            org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER,
+                    hudOwnedDepthStencil);
+            org.lwjgl.opengl.GL30.glRenderbufferStorage(org.lwjgl.opengl.GL30.GL_RENDERBUFFER,
+                    org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8, pixelWidth, pixelHeight);
+
+            hudOwnedFbo = org.lwjgl.opengl.GL30.glGenFramebuffers();
+            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, hudOwnedFbo);
+            org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER,
+                    org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    hudOwnedTexture, 0);
+            org.lwjgl.opengl.GL30.glFramebufferRenderbuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER,
+                    org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT,
+                    org.lwjgl.opengl.GL30.GL_RENDERBUFFER, hudOwnedDepthStencil);
+            int status = org.lwjgl.opengl.GL30.glCheckFramebufferStatus(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER);
+            org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, 0);
+            if (status != org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_COMPLETE) {
+                destroyHudOwnedGl();
+                return null;
+            }
+            BackendRenderTarget target = BackendRenderTarget.makeGL(pixelWidth, pixelHeight,
+                    0, 8, hudOwnedFbo, FramebufferFormat.GR_GL_RGBA8);
+            Surface s = Surface.wrapBackendRenderTarget(context, target, SurfaceOrigin.BOTTOM_LEFT,
+                    ColorType.RGBA_8888, ColorSpace.getSRGB());
+            if (s == null) {
+                target.close();
+                destroyHudOwnedGl();
+                return null;
+            }
+            hudOffscreenOwned = true;
+            return s;
+        } catch (Throwable t) {
+            destroyHudOwnedGl();
+            return null;
+        }
+    }
+
+    private static void clearHudOwnedRaw() {
+        float[] previousClearColor = new float[4];
+        org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, previousClearColor);
+        org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, hudOwnedFbo);
+        org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+        org.lwjgl.opengl.GL11.glColorMask(true, true, true, true);
+        org.lwjgl.opengl.GL11.glClearColor(0f, 0f, 0f, 0f);
+        org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
+        org.lwjgl.opengl.GL11.glClearColor(previousClearColor[0], previousClearColor[1],
+                previousClearColor[2], previousClearColor[3]);
+    }
+
+    private static void destroyHudOwnedGl() {
+        hudOffscreenOwned = false;
+        if (hudOwnedFbo != 0) {
+            org.lwjgl.opengl.GL30.glDeleteFramebuffers(hudOwnedFbo);
+            hudOwnedFbo = 0;
+        }
+        if (hudOwnedDepthStencil != 0) {
+            org.lwjgl.opengl.GL30.glDeleteRenderbuffers(hudOwnedDepthStencil);
+            hudOwnedDepthStencil = 0;
+        }
+        if (hudOwnedTexture != 0) {
+            org.lwjgl.opengl.GL11.glDeleteTextures(hudOwnedTexture);
+            hudOwnedTexture = 0;
         }
     }
 
@@ -850,6 +968,7 @@ public final class SkijaHost {
     private static void renderPostCompositeOverlay(Runnable overlay) {
         if (overlay == null || disabled || (offscreen == null && hudOffscreen == null) || context == null) return;
         if (beginFrame() == null) return;
+        boolean prevTopmost = GlassBackdrop.pushTopmost();
         try {
             overlay.run();
         } catch (Throwable failure) {
@@ -858,6 +977,7 @@ public final class SkijaHost {
                 log("顶层灵动岛绘制失败，本帧已跳过: " + failure);
             }
         } finally {
+            GlassBackdrop.popTopmost(prevTopmost);
             endFrame();
         }
         if (!pendingComposite || disabled) {
@@ -1410,6 +1530,7 @@ public final class SkijaHost {
         // 上下文没了之后那些 id 就是别人的了，必须在这里一起丢掉（GL 还是 current 的，
         // 所以现在删才删得掉）。丢掉之后 broken 也复位，重载完成的那一帧会重新建。
         SkijaTrailRenderer.release();
+        SkijaGlBlit.release();
         GlassLiquidSurface.release();
         GlassRefraction.release();
         GlassBackdrop.invalidate();
@@ -1445,6 +1566,7 @@ public final class SkijaHost {
         }
         hudOffscreenWidth = 0;
         hudOffscreenHeight = 0;
+        destroyHudOwnedGl();
     }
 
     private static void closeCompositeSurface() {
