@@ -43,6 +43,11 @@ public final class SkijaGlBlit {
     private static int uTexLocation = -1;
     private static boolean unavailable;
     private static boolean loggedFailure;
+    private static boolean capabilitiesChecked;
+    private static boolean gl32Supported;
+    private static boolean samplersSupported;
+    private static final int[] PREV_COLOR_MASK = new int[4];
+    private static final int[] PREV_VIEWPORT = new int[4];
 
     private SkijaGlBlit() {
     }
@@ -60,7 +65,13 @@ public final class SkijaGlBlit {
         if (unavailable || textureId <= 0 || width <= 0 || height <= 0) {
             return false;
         }
-        if (!GL.getCapabilities().OpenGL32) {
+        if (!capabilitiesChecked) {
+            capabilitiesChecked = true;
+            var caps = GL.getCapabilities();
+            gl32Supported = caps.OpenGL32;
+            samplersSupported = caps.OpenGL33 || caps.GL_ARB_sampler_objects;
+        }
+        if (!gl32Supported) {
             unavailable = true;
             return false;
         }
@@ -70,7 +81,7 @@ public final class SkijaGlBlit {
         int prevActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        boolean hasSamplers = GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects;
+        boolean hasSamplers = samplersSupported;
         int prevSampler0 = hasSamplers ? GL11.glGetInteger(GL33.GL_SAMPLER_BINDING) : 0;
 
         boolean prevBlend = GL30.glIsEnabledi(GL11.GL_BLEND, 0);
@@ -84,9 +95,9 @@ public final class SkijaGlBlit {
         boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
 
-        int[] prevColorMask = new int[4];
+        int[] prevColorMask = PREV_COLOR_MASK;
         GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, prevColorMask);
-        int[] prevViewport = new int[4];
+        int[] prevViewport = PREV_VIEWPORT;
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, prevViewport);
         int prevDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
 

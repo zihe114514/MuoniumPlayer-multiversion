@@ -698,7 +698,9 @@ public final class SkijaHost {
                 clearHudOwnedRaw();
             }
             Canvas c = hudOffscreen.getCanvas();
-            c.clear(0x00000000);
+            if (!hudOffscreenOwned) {
+                c.clear(0x00000000);
+            }
             canvas = c;
             canvas.save();
             float scale = (float) pixelWidth / (float) guiWidth;
@@ -1211,6 +1213,21 @@ public final class SkijaHost {
     /** Isolated GPU work outside a UI frame; it neither clears nor composites the UI target. */
     static boolean renderOffscreen(Runnable draw) {
         if (draw == null || inFrame || disabled || context == null) return false;
+        if (inOffscreenBatch) {
+            if (!offscreenBatchCaptured) {
+                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+                org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+                batchRenderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
+                org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, batchClearColor);
+                batchDither = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
+                SNAPSHOT.capture();
+                offscreenBatchCaptured = true;
+            }
+            context.resetAll();
+            resetPixelUnpackLayout();
+            draw.run();
+            return true;
+        }
         savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
         org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
         SNAPSHOT.capture();
@@ -1234,6 +1251,33 @@ public final class SkijaHost {
 
     static DirectContext context() {
         return context;
+    }
+
+    private static boolean inOffscreenBatch;
+    private static boolean offscreenBatchCaptured;
+    private static int batchRenderbuffer;
+    private static final float[] batchClearColor = new float[4];
+    private static boolean batchDither;
+
+    /** Starts a lazy offscreen GL-state batch so multiple trail/Sonnet updates share one snapshot. */
+    public static void beginOffscreenBatch() {
+        inOffscreenBatch = true;
+        offscreenBatchCaptured = false;
+    }
+
+    /** Restores Minecraft GL state once if any offscreen GPU work ran inside the batch. */
+    public static void endOffscreenBatch() {
+        inOffscreenBatch = false;
+        if (!offscreenBatchCaptured) {
+            return;
+        }
+        offscreenBatchCaptured = false;
+        if (batchDither) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
+        else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
+        org.lwjgl.opengl.GL11.glClearColor(batchClearColor[0], batchClearColor[1],
+                batchClearColor[2], batchClearColor[3]);
+        restoreMinecraftState();
+        org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, batchRenderbuffer);
     }
 
     /**

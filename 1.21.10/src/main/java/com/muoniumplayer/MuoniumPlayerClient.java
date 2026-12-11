@@ -543,7 +543,7 @@ public final class MuoniumPlayerClient {
                     Interpolations.calcFrameDelta();
                     DownloadDynamicIsland.renderPostCompositeHudIsland();
                 };
-                if (!SkijaHost.deferPostCompositeOverlay(islandOverlay)) inSkijaFrame(islandOverlay);
+                if (!SkijaHost.deferHudPostCompositeOverlay(islandOverlay)) inSkijaFrame(islandOverlay);
             }
         } catch (Throwable t) {
             hudRenderDisabled = true;

@@ -178,6 +178,18 @@ public final class WorldLyricsRenderer {
             return false;
         }
 
+        default void beginTrailBatch() {
+        }
+
+        default void endTrailBatch() {
+        }
+
+        /** Reuses the previously uploaded trail texture quad when throttled. */
+        default boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                         float planeW, float planeH, float alpha, int slot) {
+            return false;
+        }
+
         /** Picture is consumed synchronously; the caller closes it after this method returns. */
         default boolean drawGpuTrailCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                            float planeX, float planeY, float planeW, float planeH,
@@ -310,7 +322,22 @@ public final class WorldLyricsRenderer {
     /** Render-thread teardown before Skija shutdown, on world exit, or when lyrics are disabled. */
     public static void releaseResources() {
         clearBrokenLatch();
+        invalidateTrailCache();
         SonnetCanvasRenderer.release();
+    }
+
+    private static final int TRAIL_FPS_CAP = Math.max(0, Integer.getInteger("muonium.lyrics3d.trailFps", 60));
+    private static final long TRAIL_INTERVAL_NANOS = TRAIL_FPS_CAP > 0 ? 1_000_000_000L / TRAIL_FPS_CAP : 0L;
+    private static final int MAX_TRAIL_SLOTS = 4;
+    private static final Object[] trailSlotOwner = new Object[MAX_TRAIL_SLOTS];
+    private static final long[] trailSlotNanos = new long[MAX_TRAIL_SLOTS];
+    private static final int[] trailSlotW = new int[MAX_TRAIL_SLOTS];
+    private static final int[] trailSlotH = new int[MAX_TRAIL_SLOTS];
+    private static final boolean[] trailSlotCached = new boolean[MAX_TRAIL_SLOTS];
+
+    private static void invalidateTrailCache() {
+        java.util.Arrays.fill(trailSlotCached, false);
+        java.util.Arrays.fill(trailSlotOwner, null);
     }
 
     /** GUI heartbeat releases the word plane after world rendering has stopped (e.g. title screen). */
@@ -337,45 +364,64 @@ public final class WorldLyricsRenderer {
                                com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot snap) {
         WorldLyricsState.Frame frame = state.update(camera, settings, nowNanos,
                 snap.playing, snap.positionMs);
-        // Sonnet owns a multi-line scene, including guides BEFORE its first lyric and cleanup AFTER
-        // the last line. The legacy active/fading-row gate must never truncate that scene timeline.
-        if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
-            HuiguangTrailCanvas.close();
-            return;
-        }
-        if (frame == null || frame.rows.isEmpty()) {
-            if (TRACE && !traceThrottled()) {
-                System.out.println("[WorldLyrics/trace] hasLyrics=true 但本帧无行可画"
-                        + "（playing=" + snap.playing + " posMs=" + snap.positionMs + "）");
+        host.beginTrailBatch();
+        try {
+            // Sonnet owns a multi-line scene, including guides BEFORE its first lyric and cleanup AFTER
+            // the last line. The legacy active/fading-row gate must never truncate that scene timeline.
+            if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
+                HuiguangTrailCanvas.close();
+                invalidateTrailCache();
+                return;
             }
-            return;
-        }
+            if (frame == null || frame.rows.isEmpty()) {
+                invalidateTrailCache();
+                if (TRACE && !traceThrottled()) {
+                    System.out.println("[WorldLyrics/trace] hasLyrics=true 但本帧无行可画"
+                            + "（playing=" + snap.playing + " posMs=" + snap.positionMs + "）");
+                }
+                return;
+            }
 
-        long songNowMs = snap.positionMs;
+            long songNowMs = snap.positionMs;
 
-        // 淡出中的先画（下层），active 后画（上层）。
-        // 画布槽位：active 行 0、淡出行从 1 起 —— 同帧两行都进拖尾窗口时
-        //（短句/seek），26 系延迟提交的宿主按槽位各持纹理，后上传不串位。
-        boolean anyDrawn = false;
-        int canvasSlot = 0;
-        for (int i = 0; i < frame.rows.size(); i++) {
-            WorldLyricsState.Row row = frame.rows.get(i);
-            if (row.alpha <= 0.01f) continue;
-            anyDrawn = true;
-            drawRow(row, settings, host, songNowMs, canvasSlot);
-            canvasSlot++;
-        }
-        // Same gate as the per-glyph Ultra glow cells (drawRow: modern style, glow on, not the
-        // row-level bloom form). The atlas itself skips frames that already baked anything.
-        if (anyDrawn && settings.styleModern && settings.glowEnabled && settings.glowStrength > 0.02f
-                && settings.glowTier == com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA
-                && settings.glowMode() != WorldLyricsState.GLOW_BLOOM) {
-            LyricGlyphAtlas.prewarmBloomFields(state.upcomingLyricText(), settings.glowSpread);
-        }
-        if (!anyDrawn || !settings.huiguang) {
-            // 拖尾画布生命周期回收：本帧无行可画或绘光已关，Skija 位图
-            // 不再留着常驻（64KB~几百 KB），下一帧需要时 begin 会重建
-            HuiguangTrailCanvas.close();
+            // 淡出中的先画（下层），active 后画（上层）。
+            // 画布槽位：active 行 0、淡出行从 1 起 —— 同帧两行都进拖尾窗口时
+            //（短句/seek），26 系延迟提交的宿主按槽位各持纹理，后上传不串位。
+            boolean anyDrawn = false;
+            int canvasSlot = 0;
+            for (int i = 0; i < frame.rows.size(); i++) {
+                WorldLyricsState.Row row = frame.rows.get(i);
+                if (row.alpha <= 0.01f) continue;
+                anyDrawn = true;
+                drawRow(row, settings, host, songNowMs, nowNanos, canvasSlot);
+                canvasSlot++;
+            }
+            // Same gate as the per-glyph Ultra glow cells (drawRow: modern style, glow on, not the
+            // row-level bloom form). The atlas itself skips frames that already baked anything.
+            if (anyDrawn && settings.styleModern) {
+                String upcoming = state.upcomingLyricText();
+                if (upcoming != null && !upcoming.isEmpty()) {
+                    boolean glowOn = settings.glowEnabled && settings.glowStrength > 0.02f
+                            && settings.glowMode() != WorldLyricsState.GLOW_BLOOM;
+                    if (glowOn && settings.glowTier == com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA) {
+                        LyricGlyphAtlas.prewarmBloomFields(upcoming, settings.glowSpread);
+                    }
+                    int baseInkRgb = settings.colorCustom ? settings.colorRgb : WorldLyricsState.TEXT_RGB;
+                    int coverMain = coverMainColor(settings);
+                    if (coverMain >= 0) baseInkRgb = coverMain;
+                    int prewarmGlowRgb = glowOn ? resolveGlowColor(settings, baseInkRgb, 0, 0) : 0;
+                    LyricGlyphAtlas.prewarmUpcomingCells(upcoming, baseInkRgb, glowOn,
+                            settings.glowStrength, settings.glowSpread, prewarmGlowRgb, settings.glowTier);
+                }
+            }
+            if (!anyDrawn || !settings.huiguang) {
+                // 拖尾画布生命周期回收：本帧无行可画或绘光已关，Skija 位图
+                // 不再留着常驻（64KB~几百 KB），下一帧需要时 begin 会重建
+                HuiguangTrailCanvas.close();
+                invalidateTrailCache();
+            }
+        } finally {
+            host.endTrailBatch();
         }
     }
 
@@ -405,7 +451,7 @@ public final class WorldLyricsRenderer {
 
     /** 画一句（帧布局 + 逐字形布局的精化版）。canvasSlot 是拖尾画布槽位。 */
     private static void drawRow(WorldLyricsState.Row row, WorldLyricsSettings settings,
-                                Host host, long songNowMs, int canvasSlot) {
+                                Host host, long songNowMs, long nowNanos, int canvasSlot) {
         // 镜头相对坐标 rx/ry/rz = 世界坐标 − 相机位置。
         // 视图矩阵已被 Bridge 换成单位矩阵、相机旋转在 basePose 里，所以顶点必须
         // 用「相对眼睛、未旋转」的坐标 —— 传世界坐标就是几万格外的视锥外。
@@ -627,7 +673,10 @@ public final class WorldLyricsRenderer {
                 //      只在径迹存活窗口内分配/上传（folia drawTracks 的「彻底消失」
                 //      条款同样约束画布：窗口外整帧零成本，不画空气 quad）。
                 boolean trailCanvasActive = false;
+                boolean trailCanvasReused = false;
                 boolean gpuTrailCanvas = false;
+                float trailBx0 = 0f, trailBy0 = 0f, trailBw = 0f, trailBh = 0f;
+                int trailCw = 0, trailCh = 0;
                 boolean trailWindow = glyphs.huiguangElapsedMs
                         <= HuiguangMotion.ENTRY_WINDOW_MS
                                 + HuiguangMotion.TRACK_TIME_S * 1000f;
@@ -671,11 +720,25 @@ public final class WorldLyricsRenderer {
                     // 尺寸安全阀按**画布设备像素**（设计×2 超采样）封顶：SS=2 下
                     // 1600 设计 px 是 3200² 设备 = 10.2M px ≈ 40MB 纹理 + 单帧
                     // 上百 MB 瞬时分配，必须拦；正常句 ≤600 设计 → 1200² 设备
-                    if (bw * HuiguangTrailCanvas.superSample() <= 1600f
-                            && bh * HuiguangTrailCanvas.superSample() <= 1600f) {
-                        gpuTrailCanvas = host.supportsGpuTrailCanvas()
-                                && HuiguangTrailCanvas.beginRecording(bw, bh, bx0, by0);
-                        trailCanvasActive = gpuTrailCanvas || HuiguangTrailCanvas.begin(bw, bh, bx0, by0);
+                    float ss = HuiguangTrailCanvas.superSample();
+                    if (bw * ss <= 1600f && bh * ss <= 1600f) {
+                        trailBx0 = bx0; trailBy0 = by0; trailBw = bw; trailBh = bh;
+                        trailCw = Math.max(8, (int) Math.ceil(bw * ss));
+                        trailCh = Math.max(8, (int) Math.ceil(bh * ss));
+                        if (TRAIL_INTERVAL_NANOS > 0L && canvasSlot >= 0 && canvasSlot < MAX_TRAIL_SLOTS
+                                && trailSlotCached[canvasSlot]
+                                && trailSlotOwner[canvasSlot] == row.floating
+                                && trailSlotW[canvasSlot] == trailCw
+                                && trailSlotH[canvasSlot] == trailCh
+                                && nowNanos > 0L && trailSlotNanos[canvasSlot] > 0L
+                                && (nowNanos - trailSlotNanos[canvasSlot]) < TRAIL_INTERVAL_NANOS
+                                && host.reuseTrailCanvas(trailCw, trailCh, bx0, by0, bw, bh, 1f, canvasSlot)) {
+                            trailCanvasReused = true;
+                        } else {
+                            gpuTrailCanvas = host.supportsGpuTrailCanvas()
+                                    && HuiguangTrailCanvas.beginRecording(bw, bh, bx0, by0);
+                            trailCanvasActive = gpuTrailCanvas || HuiguangTrailCanvas.begin(bw, bh, bx0, by0);
+                        }
                     }
                 }
                 // ---- 绘光预通道：径迹 + 逐字光晕（folia 层序 spots<track<halos<glyphs：
@@ -690,7 +753,7 @@ public final class WorldLyricsRenderer {
                     boolean trailAlive = glyphs.huiguangElapsedMs
                             <= HuiguangMotion.ENTRY_WINDOW_MS
                                     + HuiguangMotion.TRACK_TIME_S * 1000f;
-                        if (fl != null && fl.valid && trailAlive) {
+                        if (!trailCanvasReused && fl != null && fl.valid && trailAlive) {
                             int n = HuiguangMotion.TRACK_SAMPLES + 1;
                             // 一次采样同时得到绘制点和无抖动路径强度：原先这里先
                             // 求 21 点拖尾，再用同一时刻完整回溯 21 点算强度，换句时
@@ -777,6 +840,15 @@ public final class WorldLyricsRenderer {
                         }
                     } else {
                         accepted = presentTrailCanvas(host, null, canvasSlot);
+                    }
+                    if (canvasSlot >= 0 && canvasSlot < MAX_TRAIL_SLOTS) {
+                        trailSlotCached[canvasSlot] = accepted;
+                        if (accepted) {
+                            trailSlotOwner[canvasSlot] = row.floating;
+                            trailSlotW[canvasSlot] = trailCw;
+                            trailSlotH[canvasSlot] = trailCh;
+                            trailSlotNanos[canvasSlot] = nowNanos;
+                        }
                     }
                     if (accepted) {
                         trailCanvasFailStreak = 0;

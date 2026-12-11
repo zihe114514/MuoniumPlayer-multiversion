@@ -158,6 +158,9 @@ public final class SkijaHost {
     private static boolean pendingComposite;
     /** Screen/island pixels are drawn after the base pass so the lens can sample the true backdrop. */
     private static Runnable postCompositeOverlay;
+    private static boolean postCompositeFromHud;
+    private static boolean hudRedrewThisFrame;
+    private static boolean topHudCacheValid;
     private static boolean postCompositeOverlayFailureLogged;
 
     /**
@@ -247,6 +250,7 @@ public final class SkijaHost {
         if (inFrame) {
             return null;
         }
+        topHudCacheValid = false;
         if (disabled) {
             maybeResume();
             if (disabled) {
@@ -643,7 +647,9 @@ public final class SkijaHost {
      */
     public static void compositeFrame() {
         Runnable topOverlay = postCompositeOverlay;
+        boolean topFromHud = postCompositeFromHud;
         postCompositeOverlay = null;
+        postCompositeFromHud = false;
         boolean hadHudContent = pendingHudComposite;
         pendingHudComposite = false;
         boolean hadContent = pendingComposite;
@@ -711,6 +717,7 @@ public final class SkijaHost {
                         compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, WINDOW_FRAMEBUFFER);
                     }
                     if (drawMain) {
+                        topHudCacheValid = false;
                         composite(WINDOW_FRAMEBUFFER);
                     }
                     if (firstCompositeUnlogged) {
@@ -731,10 +738,23 @@ public final class SkijaHost {
         // exclusively for the island, so its liquid surface can refract the topmost layer
         // without replacing the clean source used by player panels.
         if (topOverlay != null) {
+            boolean canReuseTopHud = topFromHud && !drawMain && !hudRedrewThisFrame
+                    && topHudCacheValid && offscreen != null && offscreenOwned && ownedTexture != 0
+                    && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight();
+            if (canReuseTopHud && SkijaGlBlit.blitPremul(ownedTexture, WINDOW_FRAMEBUFFER,
+                    offscreenWidth, offscreenHeight)) {
+                return;
+            }
             GlassBackdrop.captureTopmostNow(0, window.getWidth(), window.getHeight());
             if (context != null) context.resetAll();
+            renderPostCompositeOverlay(topOverlay);
+            if (topFromHud && !drawMain && offscreenOwned && ownedTexture != 0
+                    && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight()) {
+                topHudCacheValid = true;
+            }
+        } else {
+            topHudCacheValid = false;
         }
-        if (topOverlay != null) renderPostCompositeOverlay(topOverlay);
     }
 
     /**
@@ -796,9 +816,11 @@ public final class SkijaHost {
             return true;
         }
         if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
+            hudRedrewThisFrame = false;
             pendingHudComposite = true;
             return true;
         }
+        hudRedrewThisFrame = true;
 
         boolean deltaOverridden = false;
         try {
@@ -829,7 +851,9 @@ public final class SkijaHost {
                 clearHudOwnedRaw();
             }
             Canvas c = hudOffscreen.getCanvas();
-            c.clear(0x00000000);
+            if (!hudOffscreenOwned) {
+                c.clear(0x00000000);
+            }
             canvas = c;
             canvas.save();
             float scale = (float) pixelWidth / (float) guiWidth;
@@ -965,6 +989,15 @@ public final class SkijaHost {
     public static boolean deferPostCompositeOverlay(Runnable overlay) {
         if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || (offscreen == null && hudOffscreen == null)) return false;
         postCompositeOverlay = overlay;
+        postCompositeFromHud = false;
+        return true;
+    }
+
+    /** Defer a HUD overlay (e.g. liquid-glass island) that shares the HUD cache cadence. */
+    public static boolean deferHudPostCompositeOverlay(Runnable overlay) {
+        if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || (offscreen == null && hudOffscreen == null)) return false;
+        postCompositeOverlay = overlay;
+        postCompositeFromHud = true;
         return true;
     }
 
@@ -989,6 +1022,11 @@ public final class SkijaHost {
             return;
         }
         pendingComposite = false;
+        if (offscreenOwned && ownedTexture != 0
+                && SkijaGlBlit.blitPremul(ownedTexture, WINDOW_FRAMEBUFFER, offscreenWidth, offscreenHeight)) {
+            frameCleared = false;
+            return;
+        }
         try {
             savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
@@ -1470,6 +1508,21 @@ public final class SkijaHost {
     /** Isolated GPU work outside a UI frame; it neither clears nor composites the UI target. */
     static boolean renderOffscreen(Runnable draw) {
         if (draw == null || inFrame || disabled || context == null) return false;
+        if (inOffscreenBatch) {
+            if (!offscreenBatchCaptured) {
+                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+                org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+                batchRenderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
+                org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, batchClearColor);
+                batchDither = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
+                SNAPSHOT.capture();
+                offscreenBatchCaptured = true;
+            }
+            context.resetAll();
+            resetPixelUnpackLayout();
+            draw.run();
+            return true;
+        }
         savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
         org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
         SNAPSHOT.capture();
@@ -1493,6 +1546,33 @@ public final class SkijaHost {
 
     static DirectContext context() {
         return context;
+    }
+
+    private static boolean inOffscreenBatch;
+    private static boolean offscreenBatchCaptured;
+    private static int batchRenderbuffer;
+    private static final float[] batchClearColor = new float[4];
+    private static boolean batchDither;
+
+    /** Starts a lazy offscreen GL-state batch so multiple trail/Sonnet updates share one snapshot. */
+    public static void beginOffscreenBatch() {
+        inOffscreenBatch = true;
+        offscreenBatchCaptured = false;
+    }
+
+    /** Restores Minecraft GL state once if any offscreen GPU work ran inside the batch. */
+    public static void endOffscreenBatch() {
+        inOffscreenBatch = false;
+        if (!offscreenBatchCaptured) {
+            return;
+        }
+        offscreenBatchCaptured = false;
+        if (batchDither) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
+        else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
+        org.lwjgl.opengl.GL11.glClearColor(batchClearColor[0], batchClearColor[1],
+                batchClearColor[2], batchClearColor[3]);
+        restoreMinecraftState();
+        org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, batchRenderbuffer);
     }
 
     /**
