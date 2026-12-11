@@ -106,6 +106,9 @@ public class MuoniumPlayerEventHandler implements EventHandler {
             // 在 isHidden 时跳过 HUD 元素列表,而运镜开着 hideHud —— 遮罩入口被
             // 自己关掉。改走 CineHudMixin(extractRenderState TAIL,闸门之外)。
         };
-        if (!SkijaHost.deferPostCompositeOverlay(islandOverlay)) islandOverlay.run();
+        if (!com.muoniumplayer.core.rendering.DownloadDynamicIsland.needsLivePostCompositeBackdrop()
+                || !SkijaHost.deferPostCompositeOverlay(islandOverlay)) {
+            islandOverlay.run();
+        }
     }
 }
