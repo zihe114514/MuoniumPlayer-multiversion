@@ -492,11 +492,10 @@ public final class MuoniumPlayerClient {
      * 打开 GuiScreen 时 HUD 不渲染，界面之上的灵动岛由 {@link #onScreenRendered(Screen)} 负责，
      * 因此同一帧只更新一次动画。
      */
-    /** 标记本帧是否已在 HUD 通道中绘制了灵动岛（无 Screen 打开时跳过二次 Skija 通道）。 */
-    private boolean hudHandledIslandThisFrame;
+    /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
+    private boolean lastHudScreenOpen;
 
     public void onHudRender() {
-        hudHandledIslandThisFrame = false;
         if (this.api == null) {
             return;
         }
@@ -509,24 +508,38 @@ public final class MuoniumPlayerClient {
                 return;
             }
             boolean noScreen = open == null;
-            boolean mergeIslandIntoHud = noScreen && !DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            boolean screenOpenNow = !noScreen;
+            if (screenOpenNow != lastHudScreenOpen) {
+                lastHudScreenOpen = screenOpenNow;
+                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
+            }
+            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
             boolean bypassThrottle = !noScreen;
             boolean hudIdle = noScreen
                     && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()
                     && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            boolean handled = SkijaHost.renderCachedHud(bypassThrottle, hudIdle, () -> {
-                onHudRenderUnguarded();
-                if (mergeIslandIntoHud) {
+            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            try {
+                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                        currentDelta, RenderSystem::setFrameDeltaTime);
+            } finally {
+                DownloadDynamicIsland.setHudOverlayDeferred(false);
+            }
+            if (deferIsland) {
+                inSkijaFrame(() -> {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();
-                    DownloadDynamicIsland.render();
-                    AutomixTransitionAnimation.render();
-                }
-            }, currentDelta, RenderSystem::setFrameDeltaTime);
-            if (handled && mergeIslandIntoHud) {
-                hudHandledIslandThisFrame = true;
+                    Interpolations.calcFrameDelta();
+                    SkijaHost.captureTopmostBackdrop();
+                    boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+                    try {
+                        DownloadDynamicIsland.renderPostCompositeHudIsland();
+                    } finally {
+                        com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
+                    }
+                });
             }
         } catch (Throwable t) {
             hudRenderDisabled = true;
@@ -693,12 +706,6 @@ public final class MuoniumPlayerClient {
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;
             if (screen instanceof NCMScreen && !DownloadDynamicIsland.needsScreenOverlay()
                     && !AutomixTransitionAnimation.hasStandaloneOverlay()) return;
-            if (screen == null && hudHandledIslandThisFrame) {
-                hudHandledIslandThisFrame = false;
-                Interpolations.calcFrameDelta();
-                return;
-            }
-            hudHandledIslandThisFrame = false;
             inSkijaFrame(() -> onScreenRenderedUnguarded(screen));
         } catch (Throwable t) {
             screenRenderDisabled = true;
