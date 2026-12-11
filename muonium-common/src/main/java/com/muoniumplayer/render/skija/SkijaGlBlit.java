@@ -40,7 +40,6 @@ public final class SkijaGlBlit {
 
     private static int program;
     private static int vao;
-    private static int uTexLocation = -1;
     private static boolean unavailable;
     private static boolean loggedFailure;
     private static boolean capabilitiesChecked;
@@ -79,7 +78,7 @@ public final class SkijaGlBlit {
         int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         int prevActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        if (prevActiveTex != GL13.GL_TEXTURE0) GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int prevTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         boolean hasSamplers = samplersSupported;
         int prevSampler0 = hasSamplers ? GL11.glGetInteger(GL33.GL_SAMPLER_BINDING) : 0;
@@ -117,12 +116,10 @@ public final class SkijaGlBlit {
 
             GL20.glUseProgram(program);
             GL30.glBindVertexArray(vao);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            if (hasSamplers) {
+            if (hasSamplers && prevSampler0 != 0) {
                 GL33.glBindSampler(0, 0);
             }
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureId);
-            GL20.glUniform1i(uTexLocation, 0);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
             return true;
         } catch (Throwable t) {
@@ -134,12 +131,11 @@ public final class SkijaGlBlit {
             release();
             return false;
         } finally {
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex0);
-            if (hasSamplers) {
+            if (hasSamplers && prevSampler0 != 0) {
                 GL33.glBindSampler(0, prevSampler0);
             }
-            GL13.glActiveTexture(prevActiveTex);
+            if (prevActiveTex != GL13.GL_TEXTURE0) GL13.glActiveTexture(prevActiveTex);
 
             if (prevBlend) {
                 GL30.glEnablei(GL11.GL_BLEND, 0);
@@ -194,7 +190,9 @@ public final class SkijaGlBlit {
                 throw new IllegalStateException("Program link failed: " + log);
             }
             program = prog;
-            uTexLocation = GL20.glGetUniformLocation(program, "uTex");
+            // Resource creation is inside blit's GL state guard; initialize only for this link.
+            GL20.glUseProgram(program);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uTex"), 0);
             vao = GL30.glGenVertexArrays();
         } finally {
             GL20.glDeleteShader(vert);
@@ -225,6 +223,5 @@ public final class SkijaGlBlit {
             GL20.glDeleteProgram(program);
             program = 0;
         }
-        uTexLocation = -1;
     }
 }

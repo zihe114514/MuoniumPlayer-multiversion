@@ -96,6 +96,23 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         }
     }
 
+    static void writePagePixels(NativeImage image, int x, int y, int w, int h, int[] pixelsArgb) {
+        long pixelCount = (long) w * h;
+        if (image == null || image.format() != NativeImage.Format.RGBA || pixelsArgb == null
+                || x < 0 || y < 0 || w <= 0 || h <= 0
+                || x > image.getWidth() - w || y > image.getHeight() - h
+                || pixelCount > pixelsArgb.length) {
+            throw new IllegalArgumentException("Invalid glyph atlas cell: " + w + "x" + h);
+        }
+        java.nio.IntBuffer pagePixels = image.getPixelBytes()
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        int pageWidth = image.getWidth();
+        for (int row = 0; row < h; row++) {
+            pagePixels.position((y + row) * pageWidth + x);
+            pagePixels.put(pixelsArgb, row * w, w);
+        }
+    }
+
     /** 图集侧拿到的页句柄：TextureManager 寻址路径 + 纹理对象。 */
     static final class PageHandle {
         final Identifier rl;
@@ -120,10 +137,12 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
      * 26.x 的 {@code GpuDevice.createTexture} 是 texStorage 型单级不可变存储
      * （{@code glGenerateMipmap} 不能扩级），只解 {@code GL_TEXTURE_MAX_LEVEL}
      * 会得到不完整采样链（主流驱动返回不透明黑，整页发黑）——所以 26.x
-     * <b>不生成、不采样 mip</b>，字形平滑由 5× 超采样 + LINEAR 承担。曾试过
-     * 三线性，与特效贴图同期整块发黑，正是这个根因。</p>
+     * <b>不生成、不采样 mip</b>，字形平滑由 5× 超采样 + LINEAR 承担。曾试过三线性，
+     * 与特效贴图同期出现发黑，正是这个根因。</p>
      */
     private static final class PageTexture extends DynamicTexture {
+        private java.nio.ByteBuffer uploadBytes;
+        private java.nio.IntBuffer uploadPixels;
 
         PageTexture(int width, int height) {
             // (String, int, int, boolean) 构造：内部 NativeImage(w,h,true) +
@@ -145,34 +164,26 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
                     com.mojang.renderpearl.api.textures.FilterMode.LINEAR);
         }
 
-        /** 把一格 ARGB int 写进暂存 NativeImage（恰好 w×h）并按格上传显存。 */
+        /** 把一格 ARGB int 写进页镜像并按格上传显存。 */
         void uploadSub(int x, int y, int w, int h, int[] pixelsArgb) {
             RenderSystem.assertOnRenderThread();
-            // 26.x 的 writeToTexture(NativeImage) 6 参重载是「整幅图平移到 (x,y) 上传」：
-            // 越界校验用 image 自己的 getWidth/getHeight（javap 核对），把整页 1024² 的
-            // CPU 镜像直接传进去，除 (0,0) 第一格外必然抛 IllegalArgumentException。
-            // 所以每格切一张恰好 w×h 的暂存图上传 —— 整页 CPU 镜像保留，用于诊断与
-            // 全量重传兜底。
             NativeImage pageImage = this.getPixels();
             if (pageImage == null || this.getTexture() == null) return;
-            try (NativeImage cell = new NativeImage(w, h, true)) {
-                for (int row = 0; row < h; row++) {
-                    int src = row * w;
-                    for (int col = 0; col < w; col++) {
-                        int argb = pixelsArgb[src + col];
-                        int a = (argb >>> 24) & 0xFF;
-                        int r = (argb >>> 16) & 0xFF;
-                        int g = (argb >>> 8) & 0xFF;
-                        int b = argb & 0xFF;
-                        // NativeImage 内存序 ABGR：setPixelABGR 吃 (a<<24)|(b<<16)|(g<<8)|r
-                        cell.setPixelABGR(col, row, (a << 24) | (b << 16) | (g << 8) | r);
-                        pageImage.setPixelABGR(x + col, y + row, (a << 24) | (b << 16) | (g << 8) | r);
-                    }
-                }
-                // 暂存图全尺寸 = 格尺寸，6 参的 (x,y) 平移目标合法。
-                RenderSystem.getDevice().createCommandEncoder()
-                        .writeToTexture(this.getTexture(), cell, 0, 0, x, y);
+            LyricGlyphAtlasBridge.writePagePixels(pageImage, x, y, w, h, pixelsArgb);
+
+            int count = w * h;
+            int bytes = count * Integer.BYTES;
+            if (uploadBytes == null || uploadBytes.capacity() < bytes) {
+                uploadBytes = java.nio.ByteBuffer.allocateDirect(bytes)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                uploadPixels = uploadBytes.asIntBuffer();
             }
+            uploadPixels.clear();
+            uploadPixels.put(pixelsArgb, 0, count);
+            uploadBytes.clear();
+            uploadBytes.limit(bytes);
+            RenderSystem.getDevice().createCommandEncoder()
+                    .writeToTexture(this.getTexture(), uploadBytes, 0, 0, 0, 0, w, h);
         }
     }
 }

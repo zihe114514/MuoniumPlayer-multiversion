@@ -199,8 +199,10 @@ public final class SkijaTrailRenderer {
 
     private static void ensureTarget(DirectContext context, Target target, int width, int height) {
         if (target.surface != null && target.width >= width && target.height >= height) return;
+        // 拖尾与商籁共用这张源表面。只增长不足的轴，否则宽行/高行交替会反复重建 FBO。
+        int capacityWidth = Math.max(target.width, nextPow2(width));
+        int capacityHeight = Math.max(target.height, nextPow2(height));
         target.close();
-        int capacityWidth = nextPow2(width), capacityHeight = nextPow2(height);
         target.texture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.texture);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);

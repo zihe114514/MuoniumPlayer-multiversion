@@ -241,6 +241,69 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void wideAndTallSlotsKeepOneSourceSurfaceAfterGrowingBothAxes() throws Exception {
+        try (Gpu gpu = new Gpu(); Picture picture = recording(113f, 57f, XS, YS, 0xF08030, .75f, false)) {
+            Field targetField = SkijaTrailRenderer.class.getDeclaredField("TARGET");
+            targetField.setAccessible(true);
+            Object target = targetField.get(null);
+            Field surface = target.getClass().getDeclaredField("surface");
+            surface.setAccessible(true);
+
+            gpu.render(picture, 1024, 256, 0);
+            gpu.render(picture, 512, 512, SkijaTrailRenderer.SONNET_SLOT);
+            Object grown = surface.get(target);
+            assertNotNull(grown);
+            for (int i = 0; i < 3; i++) {
+                gpu.render(picture, 1024, 256, 0);
+                assertSame(grown, surface.get(target));
+                gpu.render(picture, 512, 512, SkijaTrailRenderer.SONNET_SLOT);
+                assertSame(grown, surface.get(target));
+            }
+            SkijaTrailRenderer.release();
+            assertNull(surface.get(target));
+            gpu.render(picture, 226, 114, 0);
+            assertNotSame(grown, surface.get(target));
+        }
+    }
+
+    @Test
+    void cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            int source = GL11.glGenTextures();
+            try {
+                ByteBuffer color = ByteBuffer.allocateDirect(4);
+                color.put(new byte[]{(byte) 225, 37, 91, (byte) 255}).flip();
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, source);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 1, 1, 0,
+                        GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, color);
+                gpu.read(1, 1); // Attach the destination, as the HUD host does.
+
+                for (int active : new int[]{GL13.GL_TEXTURE0 + 3, GL13.GL_TEXTURE0, GL13.GL_TEXTURE0 + 3}) {
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, gpu.texture);
+                    GL13.glActiveTexture(active);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, gpu.texture);
+                    if (active == GL13.GL_TEXTURE0) SkijaGlBlit.release();
+                    assertTrue(SkijaGlBlit.blitPremul(source, gpu.fbo, 16, 8));
+                    assertEquals(active, GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE));
+                    assertEquals(gpu.texture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                    assertEquals(gpu.texture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                    ByteBuffer pixel = gpu.read(1, 1);
+                    for (int i = 0; i < 4; i++) assertEquals(color.get(i), pixel.get(i));
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                }
+            } finally {
+                SkijaGlBlit.release();
+                GL11.glDeleteTextures(source);
+            }
+        }
+    }
+
+    @Test
     void conversionMatchesRasterIntegerUnpremultiplyAndRestoresGlStateEvenOnFailure() throws Exception {
         try (Gpu gpu = new Gpu(); PictureRecorder recorder = new PictureRecorder(); Paint paint = new Paint()) {
             Canvas canvas = recorder.beginRecording(Rect.makeWH(64, 32));
