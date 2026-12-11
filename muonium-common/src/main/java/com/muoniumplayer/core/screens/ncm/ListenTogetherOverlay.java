@@ -185,14 +185,14 @@ public final class ListenTogetherOverlay extends NcmSheet {
         addStatusLine(dialog);
     }
 
-    /** 总览页高度：官方区（警告/空闲）+ 常驻两卡，随状态收缩。 */
+    /** 总览页高度：官方区（警告/空闲）+ 常驻三卡（两行），随状态收缩。 */
     private double targetOverviewHeight() {
-        if (!ListenTogetherService.isAvailable()) return 344.0;
+        if (!ListenTogetherService.isAvailable()) return 448.0;
         ListenTogetherService.Phase phase = ListenTogetherService.getPhase();
-        if (phase == ListenTogetherService.Phase.CONNECTING) return 344.0;
-        if (phase == ListenTogetherService.Phase.ACTIVE) return 440.0;
-        // 空闲态：全宽官方卡 + 两张半宽卡（两行）+ 两行脚注。
-        return 344.0;
+        if (phase == ListenTogetherService.Phase.CONNECTING) return 448.0;
+        if (phase == ListenTogetherService.Phase.ACTIVE) return 544.0;
+        // 空闲态：全宽官方卡 + 两张半宽卡 + 一张全宽中继卡 + 两行脚注。
+        return 448.0;
     }
 
     /** 一段内容的容器：本身不画任何东西，只是用来整段切显隐。 */
@@ -461,18 +461,20 @@ public final class ListenTogetherOverlay extends NcmSheet {
                 "官方一起听 · " + ListenTogetherService.backendLabel(),
                 this::officialCardDetail, true, this::showOfficialPage);
 
-        // 脚注挂在常驻两卡（row 1 → 172..268）的下方：官方卡与常驻卡同屏时，
-        // 这两行说明若留在旧位（190/206）会被后渲染的卡片整个压住。
-        addFootnote(host, "受官方接口限制：加入方无法自动跟随主机的暂停与切歌，", 278);
-        addFootnote(host, "需要在房间页点「同步一次」手动对齐当前曲目与进度。", 294);
+        // 脚注挂在常驻三卡（row 1 → 172..268、row 2 → 276..372）的下方。
+        addFootnote(host, "受官方接口限制：加入方无法自动跟随主机的暂停与切歌，", 386);
+        addFootnote(host, "需要在房间页点「同步一次」手动对齐当前曲目与进度。", 402);
     }
 
     /**
-     * 常驻区：服务器房间 / 直连房间两张半宽卡。
+     * 常驻区：服务器房间 / 直连房间 / 中继房间三张卡。
      *
      * <p>不受登录态与音源限制：官方一起听不可用（没登录 / 音源不支持）时，
      * 警告卡与这一排<b>同屏</b>——用户看到「官方用不了」的同时，立刻能看到
      * 还有哪些路可走，而不是整页只有一句警告。</p>
+     *
+     * <p>三张卡分两行：服务器 / 直连在上（row 1），中继独占一整行（row 2）。
+     * 中继是唯一「房主不开端口」的那条路，值得占满一行把差别写清楚。</p>
      */
     private void buildSelfHostedRow(final Panel host) {
         // row 1：y=172，正好接在全宽官方卡（68~164）下方；不可用态警告卡（68~144）
@@ -481,6 +483,9 @@ public final class ListenTogetherOverlay extends NcmSheet {
                 this::serverRoomCardDetail, false, this::openServerRoom);
         addGridCard(host, 1, 1, FontelloIcons.UNLINK, "直连房间",
                 this::directRoomCardDetail, false, this::openDirectRoom);
+        // row 2：y=276。中继整行。
+        addGridCardFull(host, 2, 0, 1.0, FontelloIcons.LINK, "中继房间",
+                this::relayRoomCardDetail, false, this::openRelayRoom);
     }
 
     /** 官方一起听卡的详情：随音源与在房状态走。 */
@@ -683,6 +688,23 @@ public final class ListenTogetherOverlay extends NcmSheet {
         // 与服务器房间同款跳法：先收掉自己再开下一层，两层模态叠在一起会抢键盘与点击。
         dispose();
         NCMScreen.getInstance().openMpDirect();
+    }
+
+    /** 中继房间卡片的副标题：跟着中继状态走。 */
+    private String relayRoomCardDetail() {
+        com.muoniumplayer.party.relay.MpRelay relay = com.muoniumplayer.party.relay.MpRelay.instance();
+        if (relay != null && relay.isHosting()) {
+            return "托管中 · 房间号 " + relay.roomCode() + " · " + Math.max(1, relay.memberCount()) + " 人在听";
+        }
+        if (relay != null && relay.isActive()) {
+            return "已加入中继房间 " + relay.roomCode();
+        }
+        return "服务器只开一个端口：房主建房间、好友凭邀请串加入，房主不用开端口";
+    }
+
+    private void openRelayRoom() {
+        dispose();
+        NCMScreen.getInstance().openMpRelay();
     }
 
     private void addFootnote(final Panel host, String text, final double y) {

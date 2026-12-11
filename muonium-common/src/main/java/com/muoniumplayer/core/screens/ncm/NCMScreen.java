@@ -2430,6 +2430,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.mpPartyOverlay.openDirect();
     }
 
+    /** 打开服务器一起听面板并直接落到「中继房间」页（二级菜单的中继卡片跳进来）。 */
+    public void openMpRelay() {
+        this.listenTogetherOverlay = null;
+        if (this.mpPartyOverlay != null) this.mpPartyOverlay.dispose();
+        this.mpPartyOverlay = new MpPartyOverlay();
+        this.mpPartyOverlay.onInit();
+        this.mpPartyOverlay.openRelay();
+    }
+
     @Override
     public void keyTyped(char typedChar, int keyCode) {
         if (this.initialLayoutStage != 0) {

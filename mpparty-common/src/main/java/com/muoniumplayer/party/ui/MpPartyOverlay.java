@@ -180,7 +180,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private static final int STYLE_ROW_PRIMARY = 5;
     private static final int STYLE_GHOST = 6;
 
-    private enum Page { OVERVIEW, CREATE, JOIN, INVITE, LINK, PLAYLIST, DIRECT }
+    private enum Page { OVERVIEW, CREATE, JOIN, INVITE, LINK, PLAYLIST, DIRECT, RELAY }
 
     private enum Tab { ROOM, QUEUE, MEMBERS, ONLINE, DISCOVER, INVITES }
 
@@ -259,6 +259,15 @@ public final class MpPartyOverlay extends NCMPanel {
     public void openDirect() {
         directCameFromMenu = true;
         showDirectPage();
+    }
+
+    /**
+     * 直接打开到中继房间页（从「一起听」二级菜单的「中继房间」卡片跳进来）。
+     * 与 {@link #openDirect()} 同一条来路约定：左上角「‹ 一起听」回二级菜单。
+     */
+    public void openRelay() {
+        directCameFromMenu = true;
+        showRelayPage();
     }
 
     /** 直连页的返回键行为：true = 上一跳来自「一起听」二级菜单。 */
@@ -2839,6 +2848,302 @@ public final class MpPartyOverlay extends NCMPanel {
                 com.muoniumplayer.core.ncm.music.DirectRoomSettings.setLastHost(host);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    // ──────────────────────────── 中继房间页 ────────────────────────────
+
+    /**
+     * 中继房间：房主在自己 JVM 里跑引擎，成员经服务器 {@code /party} 转发进来。
+     *
+     * <p>与直连页的差别只有一处「谁开端口」：这里房主不开端口、不用内网穿透，
+     * 也不需要知道自己的 IP —— 所以托管态没有地址输入框，只有房间号与邀请串。
+     * 未托管态要填两样：服务器地址（{@code wss://…}）与邀请串（加入时）。</p>
+     *
+     * <p>页面按会话状态分三版（与直连页同构）：托管态 / 已加入态 / 未托管态。
+     * 会话被动终结时由一张透明子件触发重建，避免停在僵尸状态。</p>
+     */
+    private void showRelayPage() {
+        page = Page.RELAY;
+        field = null;
+        hint = "";
+        hintColor = 0xAEB5C4;
+        getChildren().clear();
+
+        com.muoniumplayer.party.relay.MpRelay relay = relayInstance();
+        final boolean hosting = relay != null && relay.isHosting();
+        final boolean joined = relay != null && relay.isActive() && !relay.isHosting();
+
+        final Panel dialog = createDialog(468, () -> hosting ? 286.0 : 316.0, null);
+        if (relay != null && relay.isActive()) {
+            final RectWidget watcher = new RectWidget();
+            dialog.addChild(watcher);
+            watcher.setClickable(false).setBeforeRenderCallback(() -> {
+                watcher.setBounds(0, 0);
+                watcher.setAlpha(0f);
+                com.muoniumplayer.party.relay.MpRelay now = relayInstance();
+                if (now == null || !now.isActive()) showRelayPage();
+            });
+        }
+        addBackButton(dialog, directCameFromMenu ? this::returnToMenu : this::showOverview);
+        addDetailTitle(dialog, "中继房间",
+                hosting ? "把邀请串发给好友，对方在「中继房间」页粘贴即可加入"
+                        : joined ? "已连到房主的中继房间，用「‹ 一起听」返回房间"
+                        : "服务器只需开一个端口：房主建房间、好友凭邀请串加入");
+
+        // ── 托管态 ──────────────────────────────────────────────────────────
+        if (hosting) {
+            LabelWidget status = label(dialog, () -> {
+                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
+                if (r == null) return "";
+                return "房间号 " + r.roomCode()
+                        + "  ·  " + Math.max(1, r.memberCount()) + " 人在听"
+                        + "  ·  引擎 " + (r.engineCode().isEmpty() ? "准备中" : r.engineCode());
+            }, FontManager.pf12bold);
+            status.setBeforeRenderCallback(() -> {
+                status.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+                status.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
+                status.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+                status.setPosition(20, 68);
+            });
+
+            LabelWidget inviteCaption = label(dialog, "邀请串（好友在「中继房间」页粘贴它）",
+                    FontManager.pf10bold);
+            inviteCaption.setBeforeRenderCallback(() -> inviteCaption
+                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
+                    .setPosition(20, 94));
+
+            // 邀请串只读展示：房间号是服务器分配的，输入没有意义。
+            final TextFieldWidget inviteInput = inputField(dialog,
+                    "wss://服务器/party#房间号", 200, 20, 112, -1);
+            inviteInput.setBeforeRenderCallback(() -> {
+                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
+                String text = r == null ? "" : r.inviteString(relayServerUrl());
+                if (!inviteInput.getText().equals(text)) inviteInput.setText(text);
+            });
+
+            dialogHint(dialog, 162);
+
+            btn(dialog, () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
+                            ? PartyIcons.CHECK : PartyIcons.KEY,
+                    () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
+                            ? "已复制邀请串" : "复制邀请串", null, () -> {
+                        String s = text(inviteInput);
+                        if (s.isEmpty()) return;
+                        KeyboardUtils.setClipboardString(s);
+                        copiedAt = System.currentTimeMillis();
+                    }, STYLE_PRIMARY, b -> {
+                        double w = (Math.max(1, dialog.getWidth() - 40) - 10) / 2.0;
+                        b.setBounds(w, 34);
+                        b.setPosition(20, dialog.getHeight() - 96);
+                    });
+
+            btn(dialog, () -> PartyIcons.CANCEL, () -> "关闭中继房间", null, () -> {
+                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
+                if (r != null) r.close();
+                showOverview();
+            }, STYLE_DANGER, b -> {
+                double w = (Math.max(1, dialog.getWidth() - 40) - 10) / 2.0;
+                b.setBounds(w, 34);
+                b.setPosition(20 + w + 10, dialog.getHeight() - 96);
+            });
+            return;
+        }
+
+        // ── 已加入态 ────────────────────────────────────────────────────────
+        if (joined) {
+            LabelWidget status = label(dialog, () -> {
+                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
+                return r == null ? "" : "已加入房间 " + r.roomCode();
+            }, FontManager.pf14bold);
+            status.setBeforeRenderCallback(() -> {
+                status.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+                status.setPosition(20, 72);
+            });
+            LabelWidget sub = label(dialog,
+                    "回房间用左上角的「‹ 返回」或顶部标签栏；想换房间或重连，先断开。",
+                    FontManager.pf12);
+            sub.setBeforeRenderCallback(() -> {
+                sub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+                sub.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
+                sub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+                sub.setPosition(20, 96);
+            });
+
+            dialogHint(dialog);
+
+            btn(dialog, () -> PartyIcons.CANCEL, () -> "断开连接", null, () -> {
+                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
+                if (r != null) r.close();
+                showRelayPage();
+            }, STYLE_DANGER, b -> {
+                b.setBounds(Math.max(1, dialog.getWidth() - 40), 34);
+                b.setPosition(20, dialog.getHeight() - 54);
+            });
+            return;
+        }
+
+        // ── 未托管态 ────────────────────────────────────────────────────────
+        LabelWidget serverCaption = label(dialog, "服务器地址", FontManager.pf10bold);
+        serverCaption.setBeforeRenderCallback(() -> serverCaption
+                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
+                .setPosition(20, 66));
+
+        final TextFieldWidget serverInput = inputField(dialog,
+                "wss://你的服务器（自动补 /party）", 160, 20, 84, -1);
+        serverInput.setText(relaySettingsLastServer());
+
+        LabelWidget joinCaption = label(dialog, "邀请串 · 开房时留空，加入时粘贴好友发你的整串",
+                FontManager.pf10bold);
+        joinCaption.setBeforeRenderCallback(() -> joinCaption
+                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
+                .setPosition(20, 138));
+
+        final TextFieldWidget joinInput = inputField(dialog,
+                "wss://服务器/party#房间号（或只填房间号）", 200, 20, 156, -1);
+        // 上一次进过的房间号预填：断线重进不用再翻聊天记录。
+        String lastRoom = relaySettingsLastRoom();
+        if (!lastRoom.isEmpty()) joinInput.setText(lastRoom);
+
+        dialogHint(dialog, 206);
+
+        btn(dialog, () -> PartyIcons.ADD, () -> "开中继房间", null, () -> {
+            String server = text(serverInput);
+            if (server.isEmpty()) {
+                hint = "请先填服务器地址";
+                hintColor = ERROR_COLOR;
+                return;
+            }
+            String name = selfName();
+            java.util.UUID uuid = selfUuid();
+            String err = relay().hostRoom(server, name, uuid, null, relayConfigDir(), e -> {
+
+                if (e != null) {
+                    hint = e;
+                    hintColor = ERROR_COLOR;
+                } else {
+                    com.muoniumplayer.core.ncm.music.RelayRoomSettings.setLastServer(
+                            com.muoniumplayer.party.relay.MpRelay.partyUrl(server));
+                    showRelayPage();
+                }
+            });
+            if (err != null) {
+                hint = err;
+                hintColor = ERROR_COLOR;
+                return;
+            }
+            hint = "正在开房…";
+            hintColor = 0xAEB5C4;
+        }, STYLE_PRIMARY, b -> {
+            b.setBounds(120, 34);
+            b.setPosition(20, dialog.getHeight() - 54);
+        });
+
+        btn(dialog, () -> PartyIcons.KEY, () -> "加入", null, () -> {
+            String value = text(joinInput);
+            if (value.isEmpty()) {
+                hint = "请先粘贴好友发的邀请串";
+                hintColor = ERROR_COLOR;
+                return;
+            }
+            // 只有房间号时用上一次的服务器地址（解析在 MpRelay 里）。
+            String server = text(serverInput);
+            if (!server.isEmpty()) com.muoniumplayer.party.relay.MpRelay.rememberServer(server);
+            hint = "正在连接中继房间…";
+            hintColor = 0xAEB5C4;
+            String err = relay().joinRoom(value, selfName(), selfUuid(), null, relayConfigDir(), e -> {
+                if (e != null) {
+                    hint = e;
+                    hintColor = ERROR_COLOR;
+                } else {
+                    com.muoniumplayer.party.relay.MpRelay r = relayInstance();
+                    if (r != null) {
+                        com.muoniumplayer.core.ncm.music.RelayRoomSettings.setLastRoom(r.roomCode());
+                    }
+                    showOverview();
+                }
+            });
+            if (err != null) {
+                hint = err;
+                hintColor = ERROR_COLOR;
+            }
+        }, STYLE_GHOST, b -> {
+            double w = Math.max(1, dialog.getWidth() - 40) - 120 - 10;
+            b.setBounds(w, 34);
+            b.setPosition(20 + 120 + 10, dialog.getHeight() - 54);
+        });
+    }
+
+    /** 中继门面（没装就是 null —— 老树里这个包不存在时页面照常画，只是按钮会报错）。 */
+    private static com.muoniumplayer.party.relay.MpRelay relayInstance() {
+        return com.muoniumplayer.party.relay.MpRelay.instance();
+    }
+
+    /** 本机在游戏里的身份：UUID 与名字都问 MC 通道那一侧（与直连握手同一来源）。 */
+    private static java.util.UUID selfUuid() {
+        try {
+            return MpPartyClient.selfUuid();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String selfName() {
+        try {
+            com.muoniumplayer.party.direct.MpHostRouter router =
+                    com.muoniumplayer.party.direct.MpHostRouter.instance();
+            String name = router == null ? null : router.mcSelfName();
+            if (name != null && !name.trim().isEmpty()) return name.trim();
+        } catch (Throwable ignored) {
+        }
+        return "玩家";
+    }
+
+    /**
+     * 首次进页面时装好门面（幂等）。顺手接上客户端桥：正常路径下
+     * {@code MpPartyClient.bind} 已经接过一次，这里只是兜底 —— 桥是无状态转发，
+     * 重复设置没有副作用。
+     */
+    private static com.muoniumplayer.party.relay.MpRelay relay() {
+        com.muoniumplayer.party.relay.MpRelay relay = com.muoniumplayer.party.relay.MpRelay.install();
+        if (relay != null) relay.setClientBridge(new com.muoniumplayer.party.relay.RelayClientBridge());
+        return relay;
+    }
+
+    private static String relaySettingsLastServer() {
+        try {
+            return com.muoniumplayer.core.ncm.music.RelayRoomSettings.lastServer();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String relaySettingsLastRoom() {
+        try {
+            return com.muoniumplayer.core.ncm.music.RelayRoomSettings.lastRoom();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /**
+     * 邀请串里的服务器地址：优先用会话里记住的那一个（{@code MpRelay} 在握手成功时
+     * 记下完整 URL），其次用本地设置。两边都空时邀请串是空的 —— 不会拼出一个
+     * 「#ABC123」这种念给谁都连不上的串。
+     */
+    private static String relayServerUrl() {
+        String live = com.muoniumplayer.party.relay.MpRelay.serverUrl();
+        if (live != null && !live.isEmpty()) return live;
+        return relaySettingsLastServer();
+    }
+
+    /** 引擎配置目录（{@code config/muonium}）；拿不到返回 null，引擎会用默认值。 */
+    private static java.nio.file.Path relayConfigDir() {
+        try {
+            java.io.File dir = com.muoniumplayer.core.settings.ConfigPaths.RELAY_ROOM.getParentFile();
+            return dir == null ? null : dir.toPath();
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

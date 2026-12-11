@@ -207,6 +207,13 @@ public final class MpPartyClient {
     /** 由各版本的 {@code party/net/MpNet} 在客户端初始化时调用一次。 */
     public static synchronized void bind(MpHost newHost) {
         host = newHost;
+        // 中继房间的门面在这里装好：它要往 MpHostRouter 换绑，而路由是 bind 之后才存在的。
+        // install 幂等，各版本初始化重复调用无害。
+        try {
+            com.muoniumplayer.party.relay.MpRelay relay = com.muoniumplayer.party.relay.MpRelay.install();
+            if (relay != null) relay.setClientBridge(new com.muoniumplayer.party.relay.RelayClientBridge());
+        } catch (Throwable ignored) {
+        }
         if (ticker != null) return;
         ScheduledExecutorService service = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
             @Override
@@ -227,9 +234,11 @@ public final class MpPartyClient {
 
     /** 进入世界：向服务端打招呼（没装服务端 mod 时什么都不会发生）。 */
     public static void onWorldJoin() {
-        // 直连房间活跃时不探测 MC 通道：帧走 socket，这 worlds join 与它无关，
-        // 探测只会把 hello 打到第三方服务器上。
+        // 直连 / 中继房间活跃时不探测 MC 通道：帧走 socket 或中继连接，这次 world join
+        // 与它无关，探测只会把 hello 打到第三方服务器上（也白烧试探配额）。
         if (com.muoniumplayer.party.direct.MpDirect.isActive()) return;
+        if (com.muoniumplayer.party.relay.MpRelay.instance() != null
+                && com.muoniumplayer.party.relay.MpRelay.instance().isActive()) return;
         // 会话级残留要在这里清：普通换服走 DISCONNECT→onDisconnect 已清；但经代理
         // （Velocity 后端切换）时客户端→代理的连接不变、JOIN 不重触发也就罢了——
         // 一旦某环境 JOIN 确实再触发（或同一连接重进），上一台服务器的房间快照、
@@ -278,10 +287,12 @@ public final class MpPartyClient {
     private static final int HELLO_PROBE_LIMIT = 30;
 
     public static void onDisconnect() {
-        // 直连房间活跃时不清理：玩家退出第三方 MC 服务器会触发 MC 通道的 DISCONNECT
-        // 事件，但直连房间独立于游戏服务器存活（引擎在客户端 JVM 里）——
-        // 清掉它就是把正在放的一起听一起杀掉。关房/断开时 MpDirect 会自己调一次本方法。
+        // 直连 / 中继会话活跃时不清理：玩家退出第三方 MC 服务器会触发 MC 通道的 DISCONNECT
+        // 事件，但这两条会话独立于游戏服务器存活（引擎在客户端 JVM 里）——
+        // 清掉它就是把正在放的一起听一起杀掉。关房/断开时各自的门面会自己调一次本方法。
         if (com.muoniumplayer.party.direct.MpDirect.isActive()) return;
+        if (com.muoniumplayer.party.relay.MpRelay.instance() != null
+                && com.muoniumplayer.party.relay.MpRelay.instance().isActive()) return;
         boolean had = room != null;
         clearServerScopeState();
         reset();
@@ -648,17 +659,31 @@ public final class MpPartyClient {
     // ── 写接口 ───────────────────────────────────────────────────────────────
 
     public static void createRoom(String name) {
-        if (officialRoomConflict() || directRoomConflict()) return;
+        if (officialRoomConflict() || directRoomConflict() || relayRoomConflict()) return;
         JsonObject m = MpProto.msg(MpProto.C_CREATE);
         if (name != null && !name.trim().isEmpty()) m.addProperty("name", name.trim());
         send(m);
     }
 
     public static void joinRoom(String code) {
-        if (officialRoomConflict() || directRoomConflict()) return;
+        if (officialRoomConflict() || directRoomConflict() || relayRoomConflict()) return;
         JsonObject m = MpProto.msg(MpProto.C_JOIN);
         m.addProperty("code", code == null ? "" : code.trim());
         send(m);
+    }
+
+    /**
+     * 中继会话内部用：按房主回报的引擎房间码进房。
+     *
+     * <p>与 {@link #joinRoom(String)} 的差别只有一处：<b>不过中继守卫</b>。
+     * 这条调用恰恰发生在中继活跃期间（房主的 {@code ready} 帧到了），守卫会把它自己挡掉。
+     * 它不发往 MC 服务器 —— 路由此刻指向中继连接，帧被包成 {@code c2s} 送给房主引擎。</p>
+     */
+    public static void joinRelayEngineRoom(String code) {
+        if (code == null || code.trim().isEmpty()) return;
+        JsonObject m = MpProto.msg(MpProto.C_JOIN);
+        m.addProperty("code", code.trim());
+        sendQuiet(m);
     }
 
     /**
@@ -693,6 +718,26 @@ public final class MpPartyClient {
         }
         if (!com.muoniumplayer.party.direct.MpDirect.isActive()) return false;
         note("直连房间正在进行：房间操作请到直连房间页进行", true);
+        return true;
+    }
+
+    /**
+     * 中继会话中挡住「服务器房间」页的创建/加入 —— 与 {@link #directRoomConflict()}
+     * 同一条理由：中继活跃时发送路由指向房主本机引擎（或成员的中继连接），
+     * 再点「创建房间」会在同一个引擎里凭空开出第二个房间。
+     *
+     * <p>建连窗口（{@code pending}）同样要挡：此刻路由仍指 MC 通道，放进来的
+     * {@code C_CREATE} 会在真实 MC 服务器上开一间房，等中继落地后又被静默拽出。</p>
+     */
+    private static boolean relayRoomConflict() {
+        com.muoniumplayer.party.relay.MpRelay relay = com.muoniumplayer.party.relay.MpRelay.instance();
+        if (relay == null) return false;
+        if (relay.isPending()) {
+            note("正在连接中继房间，请等连接完成或超时", true);
+            return true;
+        }
+        if (!relay.isActive()) return false;
+        note("中继房间正在进行：房间操作请到中继房间页进行", true);
         return true;
     }
 
@@ -1670,17 +1715,22 @@ public final class MpPartyClient {
 
     /** 由 {@code MpNet} 对每一帧 S2C 调用；可以在任意线程上调用。 */
     public static void onFrame(byte[] data) {
-        // 接收侧闸门：直连会话活跃时，MC 通道来的 S2C 一律丢弃。路由只管发送侧，
-        // 接收是各树 MpNet 直接回调本方法——不拦的话，玩家连着服务器的同时开直连，
+        // 接收侧闸门：直连 / 中继会话活跃时，MC 通道来的 S2C 一律丢弃。路由只管发送侧，
+        // 接收是各树 MpNet 直接回调本方法——不拦的话，玩家连着服务器的同时开直连/中继，
         // 两个房间的快照会互相覆盖（UI 在两个房间之间跳变）。
-        // 直连 socket 的帧由 DirectClient 回调进来，带 directSource 标记放行。
+        // 直连 socket 的帧由 DirectClient 回调进来，带 directSource 标记放行；
+        // 中继的帧由 RelayClient 回调进来，带 relaySource 标记放行。
         boolean direct = directSource.get();
+        boolean relay = relaySource.get();
         if (com.muoniumplayer.party.direct.MpDirect.isActive() && !direct) return;
+        if (com.muoniumplayer.party.relay.MpRelay.instance() != null
+                && com.muoniumplayer.party.relay.MpRelay.instance().isActive() && !relay) return;
         // 带标记的直连帧还要过一道会话存活校验：close()/onSessionClosed 先复位 active
         // 再关 socket，readLoop 里的最后一两帧可能在那之后才投到——此时闸门两个条件都
         // 不成立，帧会穿透进 dispatch，把刚被 onDisconnect 清零的 room/时钟覆写成一份
         // 死房间快照。会话已终结（这条连接不再是当前 client/回环）的迟到帧按过期丢弃。
         if (direct && !com.muoniumplayer.party.direct.MpDirect.frameSinkLive()) return;
+        if (relay && !com.muoniumplayer.party.relay.MpRelay.instance().frameSinkLive()) return;
         JsonObject msg = MpProto.decode(data);
         if (msg == null) return;
         applyingRemote = true;
@@ -1696,6 +1746,9 @@ public final class MpPartyClient {
     /** 直连 socket 送来的帧标记：直连活跃时 MC 通道的帧被闸门丢弃，这一路放行。 */
     private static final ThreadLocal<Boolean> directSource = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
+    /** 中继 WebSocket 送来的帧标记（与 directSource 同理，两条传输各自一个）。 */
+    private static final ThreadLocal<Boolean> relaySource = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
     /** 由 {@code DirectClient} 在投递直连帧前打标记（见 {@link #onFrame} 的闸门）。 */
     public static void markDirectSource() {
         directSource.set(Boolean.TRUE);
@@ -1703,6 +1756,15 @@ public final class MpPartyClient {
 
     public static void clearDirectSource() {
         directSource.set(Boolean.FALSE);
+    }
+
+    /** 由 {@code RelayClient} 在投递中继帧前打标记。 */
+    public static void markRelaySource() {
+        relaySource.set(Boolean.TRUE);
+    }
+
+    public static void clearRelaySource() {
+        relaySource.set(Boolean.FALSE);
     }
 
     private static void dispatch(JsonObject msg) {
@@ -2593,6 +2655,9 @@ public final class MpPartyClient {
      * 离开提示），再清本机状态。直连房间自己（{@code MpDirect.isActive()} 为 true）
      * 时不做任何事——那次的清理由直连会话自己的生命周期负责。</p>
      *
+     * <p>中继会话（{@link #resetForRelaySession()}）走同一份清理体，只是守卫换成
+     * {@code MpRelay.isActive()}。两者与 {@link #onDisconnect()} 的三道守卫互相对应。</p>
+     *
      * <p>清理范围与 {@link #onDisconnect()} 对齐（{@link #clearServerScopeState()}）：
      * 只清房间不足以甩掉上一个服务器的痕迹 —— 封禁横幅、公开房间列表、待处理邀请
      * 都不属于「房间」，却会整段挂进直连会话（公开房被直连配置关掉后不会再被刷新，
@@ -2600,6 +2665,23 @@ public final class MpPartyClient {
      */
     public static void resetForDirectSession() {
         if (com.muoniumplayer.party.direct.MpDirect.isActive()) return;
+        resetForExternalSession();
+    }
+
+    /**
+     * 显式清理服务器房间的客户端状态（中继开房 / 加入前调用）。
+     *
+     * <p>与 {@link #resetForDirectSession()} 同一条理由，只是守卫换成了中继：
+     * 中继会话活跃时不清（那次的清理由中继自己的生命周期负责）。</p>
+     */
+    public static void resetForRelaySession() {
+        if (com.muoniumplayer.party.relay.MpRelay.instance() != null
+                && com.muoniumplayer.party.relay.MpRelay.instance().isActive()) return;
+        resetForExternalSession();
+    }
+
+    /** 两条外部会话（直连 / 中继）共用的清理体。 */
+    private static void resetForExternalSession() {
         boolean had = room != null;
         if (had) {
             // 通知服务端离房（fire-and-forget：发出去了就行，不等回执）。

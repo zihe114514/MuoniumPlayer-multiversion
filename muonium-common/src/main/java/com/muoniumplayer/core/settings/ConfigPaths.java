@@ -229,6 +229,14 @@ public final class ConfigPaths {
     public static final File DIRECT_ROOM = new File(CONFIG_DIRECTORY, "direct_room.json");
 
     /**
+     * 中继一起听（{@code /party}）的本地状态：上次的服务器地址与房间号。
+     *
+     * <p>与 {@link #DIRECT_ROOM} 同理单独一个文件：读失败的代价只是要重填地址，
+     * 不该有机会影响播放器主配置的读写。</p>
+     */
+    public static final File RELAY_ROOM = new File(CONFIG_DIRECTORY, "relay_room.json");
+
+    /**
      * 网易云灰色歌曲解灰的行为开关。
      *
      * <p>与 {@link #LISTEN_TOGETHER} 同理单独一个文件：这些开关只在「官方链路已经取不到流」

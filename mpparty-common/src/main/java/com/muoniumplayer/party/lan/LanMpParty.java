@@ -95,12 +95,12 @@ public final class LanMpParty {
             lastConfigDir = null;
             return;
         }
-        if (com.muoniumplayer.party.direct.MpDirect.isHosting()) {
+        if (com.muoniumplayer.party.direct.MpDirect.isHosting() || relayHosting()) {
             heldByDirect = true;
             rememberMount(platform, configDir, integrated);
             // warn 而不是 info：加入者在这台主机上会一直显示「服务端没有应答握手」，
-            // 主机自己的日志里得能查到原因 —— 引擎不是没装，是被直连托管占着。
-            LanLog.warn("[muonium-lan] 直连房间托管中，一起听引擎已由直连持有，本世界的局域网一起听让位；关闭直连房间后自动恢复");
+            // 主机自己的日志里得能查到原因 —— 引擎不是没装，是被直连/中继托管占着。
+            LanLog.warn("[muonium-lan] 直连或中继房间托管中，一起听引擎已由其持有，本世界的局域网一起听让位；关闭后自动恢复");
             return;
         }
         active = true;
@@ -185,7 +185,18 @@ public final class LanMpParty {
 
     /** 引擎当前是否由直连房间托管（LAN 桥让位的判据，与 onServerStarting 同源）。 */
     private static boolean directOwnsEngine() {
-        return com.muoniumplayer.party.direct.MpDirect.isHosting();
+        return com.muoniumplayer.party.direct.MpDirect.isHosting() || relayHosting();
+    }
+
+    /** 中继房主托管中（引擎在中继手里）。 */
+    private static boolean relayHosting() {
+        try {
+            com.muoniumplayer.party.relay.MpRelay r = com.muoniumplayer.party.relay.MpRelay.instance();
+            return r != null && r.isHosting();
+        } catch (Throwable ignored) {
+            // 中继包不在（老树 / 裁剪构建）：当作没有。
+            return false;
+        }
     }
 
     // ── 引擎归还：直连接管（纯单人放行场景）释放后，把引擎重新装配回 LAN ──
@@ -203,9 +214,9 @@ public final class LanMpParty {
     }
 
     /**
-     * 直连房间释放引擎后调用：LAN 桥还激活着（同一个世界没退），但引擎已被
-     * 直连 shutdown——此时按原装配参数重挂一次，局域网一起听立刻恢复，
-     * 不用重进世界。engineGone 由 MpDirect 的会话回收路径触发。
+     * 直连 / 中继房间释放引擎后调用：LAN 桥还激活着（同一个世界没退），但引擎已被
+     * 它们 shutdown——此时按原装配参数重挂一次，局域网一起听立刻恢复，
+     * 不用重进世界。引擎回收由各自的会话生命周期触发。
      *
      * <p>两种等待者都能被唤醒：正常挂载后让位的（{@code active} 为真），以及
      * 「直连托管中换过存档」、从未在新世界挂上过的（{@code heldByDirect} 为真、
@@ -215,6 +226,7 @@ public final class LanMpParty {
     public static void onDirectReleased() {
         if (lastPlatform == null) return;
         if (com.muoniumplayer.party.direct.MpDirect.isHosting()) return;
+        if (relayHosting()) return;
         if (!active && !heldByDirect) return;
         try {
             MpParty.init(lastPlatform, lastConfigDir);
