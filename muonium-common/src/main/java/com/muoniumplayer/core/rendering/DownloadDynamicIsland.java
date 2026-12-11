@@ -522,8 +522,27 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     // 布局轴几何 + 自带的 correction 矩阵层：一单位 = 恒定物理像素，与 GUI Scale 档位无关。
     // 括号由本方法自己进出（owned 守卫防嵌套），调用方零改动；HUD 编辑器的预览路径
     // （renderEditorPreview）不走这里 —— 编辑器已提供同一层外层矩阵，再包就是双乘。
+    private static boolean hudOverlayDeferred;
+
+    /** Marks whether the in-game island is deferred to the post-composite pass this frame. */
+    public static void setHudOverlayDeferred(boolean deferred) {
+        hudOverlayDeferred = deferred;
+    }
+
+    /** Renders the in-game island and transition ring inside a post-composite pass. */
+    public static void renderPostCompositeHudIsland() {
+        maintainMusicCardContext();
+        if (!IslandVisibilityGate.capture().anyScreenOpen) {
+            render();
+            if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
+        }
+    }
+
     /** HUD 与 Screen 二选一绘制；切歌时不能在聊天栏下方再合成旧的一帧卡片。 */
     public static void renderHudOverlay() {
+        if (hudOverlayDeferred) {
+            return;
+        }
         maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
