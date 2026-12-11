@@ -25,6 +25,7 @@ public final class SkijaTrailRenderer {
     private static final Target TARGET = new Target();
     private static DirectContext owner;
     private static int program, vao, outputFbo, sourceUniform, heightUniform;
+    private static int lastCheckedOutputTexture;
     private static boolean unavailable;
     private static boolean logged;
     public static final int SONNET_SLOT = 4;
@@ -162,8 +163,11 @@ public final class SkijaTrailRenderer {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, texture, 0);
         try {
-            if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                throw new IllegalStateException("GPU trail destination FBO is incomplete");
+            if (lastCheckedOutputTexture != texture) {
+                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                    throw new IllegalStateException("GPU trail destination FBO is incomplete");
+                }
+                lastCheckedOutputTexture = texture;
             }
             GL11.glViewport(0, 0, width, height);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -271,7 +275,7 @@ public final class SkijaTrailRenderer {
         owner = null;
         sonnetPicture = null;
         sonnetTexture = null;
-        program = vao = outputFbo = 0;
+        program = vao = outputFbo = lastCheckedOutputTexture = 0;
         unavailable = logged = false;
     }
 }

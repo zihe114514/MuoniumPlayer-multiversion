@@ -30,6 +30,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private static final double MAX_PLACEMENT_YAW = Math.toRadians(11), MAX_PLACEMENT_PITCH = Math.toRadians(4);
     private static final double STABLE_BLOB_PREWARM_LEAD_MS = 240.0;
     private static final int STABLE_BLOB_PREWARM_BUDGET = 2;
+    private static final int SONNET_FPS_CAP = Math.max(0, Integer.getInteger("muonium.lyrics3d.sonnetFps", 60));
+    private static final long SONNET_INTERVAL_NANOS = SONNET_FPS_CAP > 0 ? 1_000_000_000L / SONNET_FPS_CAP : 0L;
     private static SonnetCanvasRenderer instance;
     private static String reportedRoute;
     private final SonnetFrameSurface surface = new SonnetFrameSurface();
@@ -65,6 +67,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private float anchorYaw, anchorPitch;
     private long lastSongTime = Long.MIN_VALUE;
     private long lastRenderNanos;
+    private long lastRecordNanos;
     private long lastAnchorNanos;
     private long rejectedAtNanos;
     private boolean submitRejected;
@@ -143,8 +146,17 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         float edge = minimumStageStroke(camera, settings);
         long options = optionsKey(settings) * 31 + Float.floatToIntBits(edge);
         readabilityStroke = edge;
-        if (picture == null || pictureTime != snap.positionMs || pictureOptions != options
-                || pictureShot != shotIndex || pictureWidth != width) {
+        boolean throttleHit = SONNET_INTERVAL_NANOS > 0L
+                && picture != null
+                && pictureOptions == options
+                && pictureShot == shotIndex
+                && pictureWidth == width
+                && nowNanos > 0L
+                && lastRecordNanos > 0L
+                && (nowNanos - lastRecordNanos) < SONNET_INTERVAL_NANOS
+                && Math.abs(snap.positionMs - pictureTime) < 100L;
+        if (!throttleHit && (picture == null || pictureTime != snap.positionMs || pictureOptions != options
+                || pictureShot != shotIndex || pictureWidth != width)) {
             Picture next = record(shotIndex, snap.positionMs, settings, width, height);
             if (picture != null) picture.close();
             picture = next;
@@ -152,6 +164,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             pictureOptions = options;
             pictureShot = shotIndex;
             pictureWidth = width;
+            lastRecordNanos = nowNanos;
         }
         boolean seek = lastSongTime != Long.MIN_VALUE && snap.positionMs < lastSongTime - 300;
         double jump = Math.sqrt(Math.pow(camX - lastCamX, 2) + Math.pow(camY - lastCamY, 2)
