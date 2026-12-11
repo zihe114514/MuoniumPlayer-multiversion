@@ -221,6 +221,8 @@ final class LyricPresentRenderer {
     // 写进投影矩阵（MVP=0 → 整帧被近平面裁剪）。矩阵现在由调用方传入
     // CameraRenderState 快照（官方通路已验证能出画面），不再读任何显存。
 
+    private static final org.joml.Matrix4f TMP_MVP = new org.joml.Matrix4f();
+
     static void drawToFbo0(org.joml.Matrix4f projection, org.joml.Matrix4f viewRotation,
                            org.joml.Matrix4f bobConjugate,
                            int windowW, int windowH) {
@@ -232,9 +234,10 @@ final class LyricPresentRenderer {
             // MVP = P·B·view·bobConj（bobConjugate=null 时与旧行为同源）。
             // 投影带 bob 合成（P·B）时共轭阵 M = viewᵀ·B⁻¹·view 把 B 精确对消：
             // P·B·view·M = P·view —— 歌词钉在无摇晃视角上（世界照旧抖，防晕 3D）。
-            org.joml.Matrix4f mvp = bobConjugate == null
-                    ? new org.joml.Matrix4f(projection).mul(viewRotation)
-                    : new org.joml.Matrix4f(projection).mul(viewRotation).mul(bobConjugate);
+            org.joml.Matrix4f mvp = TMP_MVP.set(projection).mul(viewRotation);
+            if (bobConjugate != null) {
+                mvp.mul(bobConjugate);
+            }
 
             int prevProgram = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
             int prevVao = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
@@ -282,10 +285,11 @@ final class LyricPresentRenderer {
 
                 org.lwjgl.opengl.GL30.glBindVertexArray(glVao);
                 org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, glVbo);
-                org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
-                        uploadData(b), org.lwjgl.opengl.GL15.GL_STREAM_DRAW);
+                org.lwjgl.opengl.GL15.glBufferSubData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
+                        0L, uploadData(b));
 
                 int drawn = 0;
+                boolean currentAdditive = false;
                 TextureManager tm = Minecraft.getInstance().getTextureManager();
                 for (int s = 0; s < segCount; s++) {
                     int segQuads = segQuadCount[s];
@@ -295,15 +299,18 @@ final class LyricPresentRenderer {
                     AbstractTexture tex = tm.getTexture(segRl);
                     if (tex == null || tex.getTexture() == null) continue;
                     // 晕格段 = 加色（srcAlpha,one）：只增不减，光晕真正「照亮」背景；
-                    // 墨格段 = 标准 alpha。段间差一次 glBlendFuncSeparate，其余状态不动
-                    if (segAdditive[s]) {
-                        org.lwjgl.opengl.GL14.glBlendFuncSeparate(
-                                org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE,
-                                org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
-                    } else {
-                        org.lwjgl.opengl.GL14.glBlendFuncSeparate(
-                                org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA,
-                                org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    // 墨格段 = 标准 alpha。仅在段间混合模式变化时切换，避免冗余状态调用
+                    if (segAdditive[s] != currentAdditive) {
+                        currentAdditive = segAdditive[s];
+                        if (currentAdditive) {
+                            org.lwjgl.opengl.GL14.glBlendFuncSeparate(
+                                    org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE,
+                                    org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+                        } else {
+                            org.lwjgl.opengl.GL14.glBlendFuncSeparate(
+                                    org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA,
+                                    org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+                        }
                     }
                     int glId;
                     try {
@@ -404,6 +411,9 @@ final class LyricPresentRenderer {
             org.lwjgl.opengl.GL30.glBindVertexArray(glVao);
             glVbo = org.lwjgl.opengl.GL15.glGenBuffers();
             org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, glVbo);
+            org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
+                    (long) MAX_QUADS * FLOATS_PER_QUAD * Float.BYTES,
+                    org.lwjgl.opengl.GL15.GL_DYNAMIC_DRAW);
             // stride 36B：pos3 + color4 + uv2（与采集缓冲逐字节一致）
             org.lwjgl.opengl.GL20.glEnableVertexAttribArray(0);
             org.lwjgl.opengl.GL20.glVertexAttribPointer(0, 3, org.lwjgl.opengl.GL11.GL_FLOAT, false, FLOATS_PER_VERTEX * 4, 0);
