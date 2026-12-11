@@ -843,6 +843,39 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     public boolean supportsSonnetCanvas() { return supportsGpuTrailCanvas(); }
 
     @Override
+    public void beginTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
+    }
+
+    @Override
+    public void endTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
+    }
+
+    @Override
+    public boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                    float planeW, float planeH, float alpha, int slot) {
+        if (poseStack == null || buffers == null || trailCanvasError
+                || w <= 0 || h <= 0 || alpha <= 0.01f
+                || slot < 0 || slot >= trailCanvasRl.length) return false;
+        ResourceLocation rl = trailCanvasRl[slot];
+        TrailTexture tex = trailCanvasTex[slot];
+        if (rl == null || tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) return false;
+        int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
+        var type = currentEffectType(rl);
+        VertexConsumer vc = buffers.getBuffer(type);
+        Matrix4f mat = poseStack.last().pose();
+        float uMax = (float) w / trailCanvasW[slot];
+        float vMax = (float) h / trailCanvasH[slot];
+        putHaloVertex(vc, mat, planeX, planeY, 0f, 0f, argb);
+        putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
+        putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
+        putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
+        flushEffectBatch(rl);
+        return true;
+    }
+
+    @Override
     public boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                     float x, float y, float width, float height, float alpha) {
         return drawTrailCanvas(null, picture, w, h, x, y, width, height, alpha,

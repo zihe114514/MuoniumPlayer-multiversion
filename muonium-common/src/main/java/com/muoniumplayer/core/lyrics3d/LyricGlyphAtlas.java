@@ -169,8 +169,8 @@ public final class LyricGlyphAtlas {
      * <p>这三个数字是<b>实测标定</b>的，不是拍的（本机 CJK 50px 墨格：
      * 光栅化 + readPixels ≈ 0.58ms/格；Ultra 晕格 bloom 管线 ≈ 8ms/格）。</p>
      */
-    private static final int BAKES_PER_FRAME_BUDGET = 4;
-    private static final long BAKE_NANOS_BUDGET = 8_000_000L;
+    private static final int BAKES_PER_FRAME_BUDGET = 2;
+    private static final long BAKE_NANOS_BUDGET = 2_000_000L;
     /**
      * 墨格的独立预算（比晕格宽，但<b>受毫秒闸硬约束</b>）。
      *
@@ -186,10 +186,22 @@ public final class LyricGlyphAtlas {
      * 闸内；30 字的一句摊到 4 帧补齐（~66ms），完全淹没在换句的逐字飞行动画
      * （700ms）里，肉眼不可辨。毫秒闸兜住更慢的机器/更大的字号。</p>
      */
-    private static final int INK_BAKES_PER_FRAME_BUDGET = 8;
-    private static final long INK_BAKE_NANOS_BUDGET = 5_000_000L;
-    private static final int DECOR_BAKES_PER_FRAME_BUDGET = 2;
-    private static final long DECOR_BAKE_NANOS_BUDGET = 1_500_000L;
+    private static final int INK_BAKES_PER_FRAME_BUDGET = 4;
+    private static final long INK_BAKE_NANOS_BUDGET = 2_000_000L;
+    private static final int DECOR_BAKES_PER_FRAME_BUDGET = 1;
+    private static final long DECOR_BAKE_NANOS_BUDGET = 1_000_000L;
+    private static final long TOTAL_BAKE_NANOS_BUDGET = resolveTotalBakeNanosBudget();
+
+    private static long resolveTotalBakeNanosBudget() {
+        int us = Integer.getInteger("muonium.lyrics3d.bakeBudgetUs", 2000);
+        if (us < 500) us = 500;
+        else if (us > 15000) us = 15000;
+        return us * 1000L;
+    }
+
+    private static long totalBakeNanosThisFrameLocked() {
+        return inkBakeNanosThisFrame + bakeNanosThisFrame + decorBakeNanosThisFrame;
+    }
     /**
      * 预算记账。帧边界由 {@link #beginFrame()} 显式重置 —— <b>不能用 nanoTime
      * 当帧标记</b>：之前写的是「每次取格现读 nanoTime，与上次不相同就认为换了
@@ -371,9 +383,10 @@ public final class LyricGlyphAtlas {
                 return cell;
             }
 
-            // ---- 帧内烘焙预算（墨格用独立宽额度，见 INK_BAKES_PER_FRAME_BUDGET）----
+            // ---- 帧内烘焙预算（墨格用独立宽额度，并受总毫秒闸硬约束）----
             if (inkBakesThisFrame >= INK_BAKES_PER_FRAME_BUDGET
-                    || inkBakeNanosThisFrame >= INK_BAKE_NANOS_BUDGET) {
+                    || inkBakeNanosThisFrame >= INK_BAKE_NANOS_BUDGET
+                    || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
                 return null;
             }
             inkBakesThisFrame++;
@@ -414,7 +427,8 @@ public final class LyricGlyphAtlas {
                 return cell;
             }
             if (decorBakesThisFrame >= DECOR_BAKES_PER_FRAME_BUDGET
-                    || decorBakeNanosThisFrame >= DECOR_BAKE_NANOS_BUDGET) {
+                    || decorBakeNanosThisFrame >= DECOR_BAKE_NANOS_BUDGET
+                    || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
                 return null;
             }
             decorBakesThisFrame++;
@@ -456,8 +470,10 @@ public final class LyricGlyphAtlas {
                 return cell;
             }
 
-            // ---- 帧内烘焙预算（与墨格共享同一预算池，帧边界由 beginFrame 给）----
-            if (bakesThisFrame >= BAKES_PER_FRAME_BUDGET || bakeNanosThisFrame >= BAKE_NANOS_BUDGET) {
+            // ---- 帧内烘焙预算（与墨格共享总毫秒闸，帧边界由 beginFrame 给）----
+            if (bakesThisFrame >= BAKES_PER_FRAME_BUDGET
+                    || bakeNanosThisFrame >= BAKE_NANOS_BUDGET
+                    || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
                 return null;
             }
             bakesThisFrame++;
@@ -820,6 +836,99 @@ public final class LyricGlyphAtlas {
             prewarmDoneText = text;
             prewarmDoneSpread = glowSpread;
             prewarmDoneGeneration = fontGeneration;
+        }
+    }
+
+    private static String prewarmCellsDoneText;
+    private static int prewarmCellsDoneInk;
+    private static boolean prewarmCellsDoneGlow;
+    private static float prewarmCellsDoneStrength = Float.NaN;
+    private static float prewarmCellsDoneSpread = Float.NaN;
+    private static int prewarmCellsDoneGlowRgb;
+    private static int prewarmCellsDoneTier = -1;
+    private static int prewarmCellsDoneGeneration = -1;
+
+    /**
+     * Idle-frame prewarm of GPU atlas ink and glow cells for the upcoming lyric line.
+     * Prepares at most one missing cell per idle frame (when nothing was baked or prewarmed yet)
+     * so switching to the next line hits an already-warm atlas instead of stalling.
+     */
+    public static void prewarmUpcomingCells(String text, int inkRgb,
+                                            boolean glowOn, float glowStrength, float glowSpread,
+                                            int glowColorRgb, int tier) {
+        if (text == null || text.isEmpty()) return;
+        Host h = host;
+        if (h == null) return;
+        synchronized (LOCK) {
+            if (prewarmedThisFrame || bakesThisFrame > 0 || inkBakesThisFrame > 0 || decorBakesThisFrame > 0) {
+                return;
+            }
+            ensureBakeFontLocked();
+            CFontRenderer font = bakeFont;
+            if (font == null || font.fontHeight <= 0) return;
+
+            int maskedInk = inkRgb & 0xFFFFFF;
+            int maskedGlow = glowColorRgb & 0xFFFFFF;
+            boolean wantGlow = glowOn && glowStrength > 0.004f;
+            if (text.equals(prewarmCellsDoneText)
+                    && maskedInk == prewarmCellsDoneInk
+                    && wantGlow == prewarmCellsDoneGlow
+                    && Float.floatToIntBits(glowStrength) == Float.floatToIntBits(prewarmCellsDoneStrength)
+                    && Float.floatToIntBits(glowSpread) == Float.floatToIntBits(prewarmCellsDoneSpread)
+                    && maskedGlow == prewarmCellsDoneGlowRgb
+                    && tier == prewarmCellsDoneTier
+                    && prewarmCellsDoneGeneration == fontGeneration) {
+                return;
+            }
+
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (Character.isWhitespace(ch) || Character.isSurrogate(ch)) continue;
+
+                String inkKeyStr = inkKey(ch, maskedInk);
+                if (!CELLS.containsKey(inkKeyStr) && !PREWARM_SKIP.contains(inkKeyStr)) {
+                    prewarmedThisFrame = true;
+                    inkBakesThisFrame++;
+                    long start = System.nanoTime();
+                    GlyphCell made = bakeInkLocked(h, font, inkKeyStr, ch, maskedInk);
+                    inkBakeNanosThisFrame += System.nanoTime() - start;
+                    if (made != null) {
+                        CELLS.put(inkKeyStr, made);
+                    } else {
+                        if (PREWARM_SKIP.size() >= 256) PREWARM_SKIP.clear();
+                        PREWARM_SKIP.add(inkKeyStr);
+                    }
+                    return;
+                }
+
+                if (wantGlow) {
+                    String glowKeyStr = glowKey(ch, glowStrength, glowSpread, maskedGlow, maskedInk, tier);
+                    if (!CELLS.containsKey(glowKeyStr) && !PREWARM_SKIP.contains(glowKeyStr)) {
+                        prewarmedThisFrame = true;
+                        bakesThisFrame++;
+                        long start = System.nanoTime();
+                        GlyphCell made = bakeGlowLocked(h, font, glowKeyStr, ch, glowStrength,
+                                glowSpread, maskedGlow, maskedInk, tier);
+                        bakeNanosThisFrame += System.nanoTime() - start;
+                        if (made != null) {
+                            CELLS.put(glowKeyStr, made);
+                        } else {
+                            if (PREWARM_SKIP.size() >= 256) PREWARM_SKIP.clear();
+                            PREWARM_SKIP.add(glowKeyStr);
+                        }
+                        return;
+                    }
+                }
+            }
+
+            prewarmCellsDoneText = text;
+            prewarmCellsDoneInk = maskedInk;
+            prewarmCellsDoneGlow = wantGlow;
+            prewarmCellsDoneStrength = glowStrength;
+            prewarmCellsDoneSpread = glowSpread;
+            prewarmCellsDoneGlowRgb = maskedGlow;
+            prewarmCellsDoneTier = tier;
+            prewarmCellsDoneGeneration = fontGeneration;
         }
     }
 
