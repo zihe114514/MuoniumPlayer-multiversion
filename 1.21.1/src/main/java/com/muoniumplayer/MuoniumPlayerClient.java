@@ -492,13 +492,55 @@ public final class MuoniumPlayerClient {
      * 打开 GuiScreen 时 HUD 不渲染，界面之上的灵动岛由 {@link #onScreenRendered(Screen)} 负责，
      * 因此同一帧只更新一次动画。
      */
+    /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
+    private boolean lastHudScreenOpen;
+
     public void onHudRender() {
         if (this.api == null) {
             return;
         }
         try {
             if (hudRenderDisabled) return;
-            inSkijaFrame(this::onHudRenderUnguarded);
+            Screen open = currentScreen();
+            if (open != null && !(open instanceof NCMScreen)
+                    && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                return;
+            }
+            boolean noScreen = open == null;
+            boolean screenOpenNow = !noScreen;
+            if (screenOpenNow != lastHudScreenOpen) {
+                lastHudScreenOpen = screenOpenNow;
+                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
+            }
+            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
+                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            double currentDelta = RenderSystem.getFrameDeltaTime();
+            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            try {
+                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                        currentDelta, RenderSystem::setFrameDeltaTime);
+            } finally {
+                DownloadDynamicIsland.setHudOverlayDeferred(false);
+            }
+            if (deferIsland) {
+                inSkijaFrame(() -> {
+                    DownloadDynamicIsland.maintainMusicCardContext();
+                    RenderSystem.refreshResolution();
+                    Interpolations.calcFrameDelta();
+                    SkijaHost.captureTopmostBackdrop();
+                    boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+                    try {
+                        DownloadDynamicIsland.renderPostCompositeHudIsland();
+                    } finally {
+                        com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
+                    }
+                });
+            }
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
@@ -678,17 +720,22 @@ public final class MuoniumPlayerClient {
         // 即时合成的版本可在 Screen 画完后直接刷新底图；避免液态玻璃继续拿到 Screen
         // 出现前缓存的游戏世界。captureTopmostBackdrop 自己限频，失败不影响覆盖层。
         SkijaHost.captureTopmostBackdrop();
-        // HUD 设置界面自己画灵动岛的专用预览，这里再画一次会叠成双层；
-        // 背包/原版设置等其它界面也不叠常驻岛与切换动画（全屏播放器自管）。
-        boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
-            if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
-                    || DownloadDynamicIsland.needsChatOverlay()
-                    || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+        boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+        try {
+            // HUD 设置界面自己画灵动岛的专用预览，这里再画一次会叠成双层；
+            // 背包/原版设置等其它界面也不叠常驻岛与切换动画（全屏播放器自管）。
+            boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
+                if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
+                        || DownloadDynamicIsland.needsChatOverlay()
+                        || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
 
-            DownloadDynamicIsland.render();
-        }
-        if (!editorOrOtherUi) {
-            AutomixTransitionAnimation.render();
+                DownloadDynamicIsland.render();
+            }
+            if (!editorOrOtherUi) {
+                AutomixTransitionAnimation.render();
+            }
+        } finally {
+            com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
         }
     }
 }

@@ -499,13 +499,50 @@ public final class MuoniumPlayerClient {
      * 打开 GuiScreen 时 HUD 不渲染，界面之上的灵动岛由 {@link #onScreenRendered(Screen)} 负责，
      * 因此同一帧只更新一次动画。
      */
+    /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
+    private boolean lastHudScreenOpen;
+
     public void onHudRender() {
         if (this.api == null) {
             return;
         }
         try {
             if (hudRenderDisabled) return;
-            inSkijaFrame(this::onHudRenderUnguarded);
+            Screen open = currentScreen();
+            if (open != null && !(open instanceof NCMScreen)
+                    && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                return;
+            }
+            boolean noScreen = open == null;
+            boolean screenOpenNow = !noScreen;
+            if (screenOpenNow != lastHudScreenOpen) {
+                lastHudScreenOpen = screenOpenNow;
+                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
+            }
+            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
+                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            double currentDelta = RenderSystem.getFrameDeltaTime();
+            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            try {
+                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                        currentDelta, RenderSystem::setFrameDeltaTime);
+            } finally {
+                DownloadDynamicIsland.setHudOverlayDeferred(false);
+            }
+            if (deferIsland) {
+                Runnable islandOverlay = () -> {
+                    DownloadDynamicIsland.maintainMusicCardContext();
+                    RenderSystem.refreshResolution();
+                    Interpolations.calcFrameDelta();
+                    DownloadDynamicIsland.renderPostCompositeHudIsland();
+                };
+                if (!SkijaHost.deferPostCompositeOverlay(islandOverlay)) inSkijaFrame(islandOverlay);
+            }
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);

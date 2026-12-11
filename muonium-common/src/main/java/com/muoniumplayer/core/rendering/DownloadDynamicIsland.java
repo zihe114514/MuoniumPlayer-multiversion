@@ -156,6 +156,19 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
      * 轮换跳过（{@code cycleStyle}）、直设拒绝（设置模型 {@code setIslandStyle}），
      * 渲染侧另有 {@link #getStyle()} 的兜底。桌面恒可选。</p>
      */
+    /**
+     * 当前灵动岛是否依赖实时屏幕/世界背景折射或毛玻璃采样。
+     * 为 true 时不能合入按帧率节流的 HUD 离屏缓存，必须走帧末实时背景采集后的顶层通道。
+     */
+    public static boolean needsLivePostCompositeBackdrop() {
+        if (!com.muoniumplayer.render.skija.GlassBackdrop.wanted()) {
+            return false;
+        }
+        DynamicIslandStyle style = getStyle();
+        return style == DynamicIslandStyle.LIQUID_GLASS
+                || com.muoniumplayer.core.settings.HudConfig.glassSurfaceIsland;
+    }
+
     public static boolean isStyleSelectable(DynamicIslandStyle style) {
         return !com.muoniumplayer.core.rendering.GlassMobileTier.active()
                 || style != DynamicIslandStyle.LIQUID_GLASS;
@@ -509,8 +522,27 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     // 布局轴几何 + 自带的 correction 矩阵层：一单位 = 恒定物理像素，与 GUI Scale 档位无关。
     // 括号由本方法自己进出（owned 守卫防嵌套），调用方零改动；HUD 编辑器的预览路径
     // （renderEditorPreview）不走这里 —— 编辑器已提供同一层外层矩阵，再包就是双乘。
+    private static boolean hudOverlayDeferred;
+
+    /** Marks whether the in-game island is deferred to the post-composite pass this frame. */
+    public static void setHudOverlayDeferred(boolean deferred) {
+        hudOverlayDeferred = deferred;
+    }
+
+    /** Renders the in-game island and transition ring inside a post-composite pass. */
+    public static void renderPostCompositeHudIsland() {
+        maintainMusicCardContext();
+        if (!IslandVisibilityGate.capture().anyScreenOpen) {
+            render();
+            if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
+        }
+    }
+
     /** HUD 与 Screen 二选一绘制；切歌时不能在聊天栏下方再合成旧的一帧卡片。 */
     public static void renderHudOverlay() {
+        if (hudOverlayDeferred) {
+            return;
+        }
         maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
