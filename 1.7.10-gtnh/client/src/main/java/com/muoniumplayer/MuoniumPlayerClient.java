@@ -15,6 +15,7 @@ import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.compat.mc.HostGuiScreen;
 import com.muoniumplayer.compat.mc.ListenerProbe;
 import com.muoniumplayer.compat.mc.SpeakerManager;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.MusicHotkeys;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -123,6 +124,7 @@ public final class MuoniumPlayerClient {
         UpdateChecker.beginCheck(MOD_VERSION, MC_VERSION, loaderId);
         AnnouncementChecker.beginFetch(MOD_VERSION, MC_VERSION, loaderId);
         SpeakerManager.init();
+        WorldLyricsBridge.install();
     }
 
     public boolean isReady() {

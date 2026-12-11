@@ -2,6 +2,7 @@ package com.muoniumplayer.loader.forge;
 
 import com.muoniumplayer.MuoniumPlayerClient;
 import com.muoniumplayer.compat.mc.SpeakerRenderBridge;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.TitleMenuAnnouncementButton;
@@ -77,6 +78,14 @@ public final class MuoniumPlayerForge {
     }
 
     @SubscribeEvent
+    public void onRenderOverlayPre(RenderGameOverlayEvent.Pre event) {
+        if (event.type != RenderGameOverlayEvent.ElementType.ALL) {
+            return;
+        }
+        WorldLyricsBridge.hudPhaseDraw();
+    }
+
+    @SubscribeEvent
     public void onRenderOverlay(RenderGameOverlayEvent.Post event) {
         if (event.type != RenderGameOverlayEvent.ElementType.ALL) {
             return;
@@ -105,6 +114,7 @@ public final class MuoniumPlayerForge {
 
     @SubscribeEvent
     public void onRenderWorldLast(RenderWorldLastEvent event) {
+        WorldLyricsBridge.worldRenderEnd(event.partialTicks);
         SpeakerRenderBridge.render();
     }
 

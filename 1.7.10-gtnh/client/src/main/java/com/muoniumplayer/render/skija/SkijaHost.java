@@ -83,6 +83,7 @@ public final class SkijaHost {
     }
 
     public static Canvas beginFrame() {
+        com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseIdleResources();
         if (inFrame) {
             return null;
         }
