@@ -282,6 +282,40 @@ class PresetSeamRoundTripTest {
         finally { FoliaBackgroundConfig.applyJson(before); }
     }
 
+    /**
+     * 「更激进的适配」出厂值由 false 改成 true 之后，老配置必须真的跟着变。
+     *
+     * <p>{@code applyJson} 的缺键语义是「保留当前值」，老档里这个键一定在、值是 false，
+     * 所以只改字段初值等于对老玩家从未生效。迁移只在本机读档那条路上跑一次，且只认旧出厂值。</p>
+     */
+    @Test void 默认值迁移把老档的更激进适配改成开启且只迁一次() {
+        try (SavedState ignored = new SavedState()) {
+            assertTrue(HudConfig.defaultsJson().get("worldLyricsHudDraw").getAsBoolean(),
+                    "出厂快照里这一项应当已经是开启");
+
+            JsonObject legacy = new JsonObject();
+            legacy.addProperty("worldLyricsHudDraw", false);
+            assertTrue(HudConfig.migrateHudDefaults(legacy), "落后一代的旧档应当被迁移");
+            assertTrue(legacy.get("worldLyricsHudDraw").getAsBoolean(), "老档里的旧出厂值要改成开启");
+            assertEquals(2, legacy.get("hudDefaultsVersion").getAsInt(), "迁移后代数要记账");
+
+            JsonObject current = legacy.deepCopy();
+            assertFalse(HudConfig.migrateHudDefaults(current), "已经迁过的档不许再动");
+
+            // 用户迁完再手动关掉，下一次读档必须尊重这个选择。
+            JsonObject userOff = new JsonObject();
+            userOff.addProperty("hudDefaultsVersion", 2);
+            userOff.addProperty("worldLyricsHudDraw", false);
+            assertFalse(HudConfig.migrateHudDefaults(userOff));
+            assertFalse(userOff.get("worldLyricsHudDraw").getAsBoolean(), "用户关掉之后不许被默认值翻回来");
+
+            // 没有这个键的配置（比该字段还老）不受影响，仍然走「缺键用当前值」。
+            JsonObject older = new JsonObject();
+            assertTrue(HudConfig.migrateHudDefaults(older));
+            assertFalse(older.has("worldLyricsHudDraw"), "老到没有这个键的档不该凭空多写一个值");
+        }
+    }
+
     private static final class SavedState implements AutoCloseable {
         private final JsonObject before = HudConfig.toJson();
 

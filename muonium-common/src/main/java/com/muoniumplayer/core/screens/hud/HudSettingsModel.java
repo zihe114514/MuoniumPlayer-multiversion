@@ -1532,7 +1532,7 @@ public final class HudSettingsModel {
                                             }
                                         }).lockedWhen(() -> !HudConfig.worldLyricsEnabled
                                                 || HudConfig.worldLyricsTranslation != 2),
-                                toggle("更激进的适配", "开了光影后歌词不显示或花屏时再开。开了以后歌词会被其它界面元素挡住。",
+                                toggle("更激进的适配", "光影下歌词不显示、发暗或花屏时保持开启；歌词被其它界面挡住时可关掉。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
                                                 return HudConfig.worldLyricsHudDraw;
@@ -1542,7 +1542,8 @@ public final class HudSettingsModel {
                                                 HudConfig.worldLyricsHudDraw = !HudConfig.worldLyricsHudDraw;
                                                 saveNow();
                                             }
-                                        }).lockedWhen(() -> !HudConfig.worldLyricsEnabled),
+                                        }).lockedWhen(() -> !HudConfig.worldLyricsEnabled)
+                                        .withToggleDefault(true),
                                 toggle("现代化渲染", "字体更清晰、更好看。「心象」「绘光」「商籁」这三种动效要先开它。",
                                         new BooleanSupplier() {
                                             public boolean getAsBoolean() {
