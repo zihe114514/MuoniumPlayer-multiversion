@@ -96,6 +96,13 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         }
     }
 
+    /**
+     * 把一格 ARGB 像素写进一张 RGBA 页（整页 CPU 镜像，或格大小的暂存图）。
+     *
+     * <p>{@link NativeImage} 的内存序是每像素 R、G、B、A 四个字节，小端读成整型就是
+     * {@code (a&lt;&lt;24)|(b&lt;&lt;16)|(g&lt;&lt;8)|r}（{@code setPixelABGR} 吃的那个字）。
+     * 不能把 ARGB 整型原样写进它的内存 —— 那样红蓝互换。</p>
+     */
     static void writePagePixels(NativeImage image, int x, int y, int w, int h, int[] pixelsArgb) {
         long pixelCount = (long) w * h;
         if (image == null || image.format() != NativeImage.Format.RGBA || pixelsArgb == null
@@ -104,12 +111,14 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
                 || pixelCount > pixelsArgb.length) {
             throw new IllegalArgumentException("Invalid glyph atlas cell: " + w + "x" + h);
         }
-        java.nio.IntBuffer pagePixels = image.getPixelBytes()
-                .order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-        int pageWidth = image.getWidth();
         for (int row = 0; row < h; row++) {
-            pagePixels.position((y + row) * pageWidth + x);
-            pagePixels.put(pixelsArgb, row * w, w);
+            int src = row * w;
+            int pageY = y + row;
+            for (int col = 0; col < w; col++) {
+                int argb = pixelsArgb[src + col];
+                image.setPixelABGR(x + col, pageY,
+                        (argb & 0xFF00FF00) | ((argb & 0xFF) << 16) | ((argb >>> 16) & 0xFF));
+            }
         }
     }
 
@@ -141,8 +150,6 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
      * 与特效贴图同期出现发黑，正是这个根因。</p>
      */
     private static final class PageTexture extends DynamicTexture {
-        private java.nio.ByteBuffer uploadBytes;
-        private java.nio.IntBuffer uploadPixels;
 
         PageTexture(int width, int height) {
             // (String, int, int, boolean) 构造：内部 NativeImage(w,h,true) +
@@ -164,26 +171,30 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
                     com.mojang.renderpearl.api.textures.FilterMode.LINEAR);
         }
 
-        /** 把一格 ARGB int 写进页镜像并按格上传显存。 */
+        /**
+         * 把一格 ARGB int 写进页镜像，并按格上传显存。
+         *
+         * <p>上传走 26.x 的子矩形重载 {@code writeToTexture(GpuTexture, NativeImage,
+         * mip, depthLayer, x, y)}：越界校验用的是 image 自己的宽高，所以每格切一张恰好
+         * w×h 的暂存图（javap 核对 26.3：{@code FrontendCommandEncoder} 最后把
+         * {@code image.getPixelBytes()} 原样交给字节缓冲重载，行距 = image 宽）。</p>
+         *
+         * <p><b>不要为了省掉这张暂存图改成直接上传字节缓冲</b>（2026-12-11 的回归）：
+         * 字节缓冲重载的参数是 {@code (mip, depthOrLayer, destX, destY, width, height)}，
+         * 当时把目标坐标写成了 (0,0)，所有字被写进图集左上角；像素又按 ARGB 小端整型写入，
+         * 内存成了 B,G,R,A —— 26.3 上 3D 歌词文字整体消失、只剩拖尾。每帧上传次数受
+         * 烘焙预算约束（个位数），这张格大小的暂存图不是热点。</p>
+         */
         void uploadSub(int x, int y, int w, int h, int[] pixelsArgb) {
             RenderSystem.assertOnRenderThread();
             NativeImage pageImage = this.getPixels();
             if (pageImage == null || this.getTexture() == null) return;
             LyricGlyphAtlasBridge.writePagePixels(pageImage, x, y, w, h, pixelsArgb);
-
-            int count = w * h;
-            int bytes = count * Integer.BYTES;
-            if (uploadBytes == null || uploadBytes.capacity() < bytes) {
-                uploadBytes = java.nio.ByteBuffer.allocateDirect(bytes)
-                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                uploadPixels = uploadBytes.asIntBuffer();
+            try (NativeImage cell = new NativeImage(w, h, true)) {
+                LyricGlyphAtlasBridge.writePagePixels(cell, 0, 0, w, h, pixelsArgb);
+                RenderSystem.getDevice().createCommandEncoder()
+                        .writeToTexture(this.getTexture(), cell, 0, 0, x, y);
             }
-            uploadPixels.clear();
-            uploadPixels.put(pixelsArgb, 0, count);
-            uploadBytes.clear();
-            uploadBytes.limit(bytes);
-            RenderSystem.getDevice().createCommandEncoder()
-                    .writeToTexture(this.getTexture(), uploadBytes, 0, 0, 0, 0, w, h);
         }
     }
 }
