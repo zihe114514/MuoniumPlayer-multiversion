@@ -68,7 +68,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private double camX, camY, camZ;
     // 同页字形合批：当前挂起的页句柄与字形数（endBatch 延迟到页切换/帧尾）
     private Object pendingGlyphPage;
-    private int pendingGlyphCount;
     private boolean tracedOnce;
     private boolean tracedSmooth;
 
@@ -168,7 +167,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (pendingEffectRl != null || pendingGlyphPage != null) {
             pendingEffectRl = null;
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
         }
     }
 
@@ -189,7 +187,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             }
         } finally {
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
             pendingEffectRl = null;
             this.poseStack = null;
             this.buffers = null;
@@ -312,9 +309,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
             }
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
         }
-        pendingGlyphCount++;
 
         // 烘焙像素 → 设计像素。字形顶点 (x, y) 是「字位框左上角」在<b>行内坐标</b>里的位置
         // （buildGlyphs 逐字推进的坐标），格内墨迹原点 (inkX, inkY) 对到它 —— quad 四角
@@ -373,7 +368,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             buffers.endBatch(currentGlyphType(
                     ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
         }
         VertexConsumer svc = buffers.getBuffer(shadowType);
         Matrix4f smat = poseStack.last().pose();
@@ -443,9 +437,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 就是副行末字。
         if (pendingGlyphPage != cell.page) {
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
         }
-        pendingGlyphCount++;
 
         if (TRACE && !tracedSmooth) {
             tracedSmooth = true;
@@ -494,9 +486,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
             }
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
         }
-        pendingGlyphCount++;
 
         float inv = 1f / cell.scale;
         float left = x - cell.inkX * inv;
@@ -640,6 +630,12 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         int w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
         int h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
         if (w <= 0 || h <= 0 || px.length < w * h) return;
+        // 同一张纹理更新像素/重建前，先收掉仍引用旧内容的挂起 quad。否则
+        // 同帧后一行写入新像素后，前一行已提交的顶点会采样到新内容而闪帧。
+        if (glowRl != null && glowRl.equals(pendingEffectRl) && buffers != null) {
+            buffers.endBatch(currentGlyphType(glowRl));
+            pendingEffectRl = null;
+        }
         // 两步式生命周期（与 26.3 标杆同构）：容量不足才 release+重建 ——
         // 卡拉OK逐字点亮中 key 每帧变，若走重建路径，同帧已挂起 quad 会握着
         // 释放掉的纹理（黑紫方块闪帧）；key 变更只重传像素。

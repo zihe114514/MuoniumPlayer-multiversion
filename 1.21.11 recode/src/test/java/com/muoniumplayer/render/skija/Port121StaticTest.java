@@ -38,6 +38,8 @@ class Port121StaticTest {
     private static final Path MAIN_RESOURCES = ProjectPaths.sharedResources();
     private static final Path SKIJA_HOST =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "render", "skija", "SkijaHost.java"));
+    private static final Path WORLD_BILLBOARD =
+            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "compat", "mc", "WorldBillboard.java"));
     private static final Path COMPOSITE_MIXIN =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "mixin", "FramebufferMixin.java"));
     // mixin 配置与 access widener 是 Fabric 侧独有的资源，多加载器化之后从共享的
@@ -169,6 +171,24 @@ class Port121StaticTest {
         assertTrue(host.contains("org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0)"),
                 "bindTextureExactly 在快照值为 0 时必须用裸 glBindTexture 兜底："
                         + "此时缓存可能已经是 0 而被跳过");
+    }
+
+    @Test
+    @DisplayName("缓冲失效名与特效批次身份都有防线")
+    void 动态缓冲与特效批次不留下幽灵顶点() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        assertTrue(host.contains("glIsVertexArray(vertexArray)")
+                        && host.contains("glIsBuffer(buffer)")
+                        && host.contains("restoreArrayBuffer(arrayBuffer)"),
+                "1.21.11 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertTrue(billboard.contains("pendingEffectType")
+                        && billboard.contains("prepareEffectBatch("),
+                "特效批次必须记录实际取批的 RenderType，不能收批时重新计算类型");
+        int upload = billboard.indexOf("glowTex.upload();");
+        int flush = billboard.lastIndexOf("flushPendingEffect();", upload);
+        assertTrue(upload > 0 && flush >= 0 && flush < upload,
+                "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 
     @Test

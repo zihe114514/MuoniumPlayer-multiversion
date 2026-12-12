@@ -67,7 +67,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private double camX, camY, camZ;
     // 同页字形合批：当前挂起的页句柄与字形数（endBatch 延迟到页切换/帧尾）
     private Object pendingGlyphPage;
-    private int pendingGlyphCount;
+    private net.minecraft.client.renderer.rendertype.RenderType pendingGlyphType;
     private boolean tracedOnce;
     private boolean tracedSmooth;
     private WorldBillboard() {
@@ -179,7 +179,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (pendingEffectRl != null || pendingGlyphPage != null) {
             pendingEffectRl = null;
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
+            pendingGlyphType = null;
+            pendingEffectType = null;
         }
     }
 
@@ -189,17 +190,13 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 下一帧 —— 否则下一帧 begin 丢弃记录后，这批孤儿顶点会被原版在任意时点
         // 以错误状态冲刷（幽灵字形）。
         try {
-            if (buffers != null && pendingGlyphPage != null) {
-                buffers.endBatch(currentGlyphType(
-                        ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
-            }
-            if (buffers != null && pendingEffectRl != null) {
-                buffers.endBatch(currentEffectType(pendingEffectRl));
-            }
+            flushPendingGlyph();
+            flushPendingEffect();
         } finally {
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
+            pendingGlyphType = null;
             pendingEffectRl = null;
+            pendingEffectType = null;
             this.poseStack = null;
             this.buffers = null;
         }
@@ -249,6 +246,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         mc.font.drawInBatch(text, x, y, argb, false, mat, buffers,
                 Font.DisplayMode.SEE_THROUGH, 0, LightTexture.FULL_BRIGHT);
         buffers.endBatch();
+        pendingGlyphPage = null;
+        pendingGlyphType = null;
+        pendingEffectRl = null;
+        pendingEffectType = null;
     }
 
     /**
@@ -313,16 +314,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // textSeeThrough 是 shared batch，getBuffer 同 RenderType 连续 addVertex
         // 天然累积；页切换时 lastSharedType 自动换批的前提是参数不同 —— 同页
         // 参数相同、跨页显式 flush 保证不串页。
-        if (pendingGlyphPage != cell.page) {
-            if (pendingGlyphPage != null) {
-                buffers.endBatch(currentGlyphType(
-                        ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
-            }
-            pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
-        }
-        pendingGlyphCount++;
-
         // 烘焙像素 → 设计像素。字形顶点 (x, y) 是「字位框左上角」在<b>行内坐标</b>里的位置
         // （buildGlyphs 逐字推进的坐标），格内墨迹原点 (inkX, inkY) 对到它 —— quad 四角
         // 必须加上 (x, y) 再进公告牌矩阵。初版漏加，整行所有字都叠在公告牌原点。
@@ -349,10 +340,39 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
 
         int argb = (((int) (alpha * 255f) & 0xFF) << 24) | (rgb & 0xFFFFFF);
 
-        // 1.21.11：textSeeThrough 工厂在 RenderTypes（RenderType 本体只剩 draw/format，
-        // javap 核对），参数类型是 Identifier。
-        // 晕格先画（加色 currentEffectType），墨格后进挂起合批 —— 观感上晕在字下。
-        if (glowRl != null) {
+        net.minecraft.client.renderer.rendertype.RenderType inkType = currentGlyphType(inkRl);
+        if (pendingGlyphPage != cell.page || pendingGlyphType != inkType) {
+            flushPendingGlyph();
+            pendingGlyphPage = cell.page;
+            pendingGlyphType = inkType;
+        }
+
+        // 阴影先画，且与墨格共用同一个无排序 textSeeThrough 批；有晕格时
+        // 换 RenderType 会先收掉这段阴影批，保证「阴影 → 加色晕 → 墨」层序。
+        int shadowArgb = (int) (((argb >>> 24) & 0xFF) * SHADOW_STRENGTH) << 24;
+        float shLeft = qLeft + SHADOW_OFFSET_PX, shTop = qTop + SHADOW_OFFSET_Y_PX;
+        float shRight = qRight + SHADOW_OFFSET_PX, shBottom = qBottom + SHADOW_OFFSET_Y_PX;
+        VertexConsumer svc = buffers.getBuffer(inkType);
+        Matrix4f smat = poseStack.last().pose();
+        putGlyphVertex(svc, smat, shLeft, shTop, cx, cy, cos, sin, s, shadowArgb,
+                cell.x / pageF + halfTexel, cell.y / pageF + halfTexel);
+        putGlyphVertex(svc, smat, shLeft, shBottom, cx, cy, cos, sin, s, shadowArgb,
+                cell.x / pageF + halfTexel, (cell.y + cell.h) / pageF - halfTexel);
+        putGlyphVertex(svc, smat, shRight, shBottom, cx, cy, cos, sin, s, shadowArgb,
+                (cell.x + cell.w) / pageF - halfTexel, (cell.y + cell.h) / pageF - halfTexel);
+        putGlyphVertex(svc, smat, shRight, shTop, cx, cy, cos, sin, s, shadowArgb,
+                (cell.x + cell.w) / pageF - halfTexel, cell.y / pageF + halfTexel);
+
+        boolean hasGlow = glowRl != null;
+        if (hasGlow) {
+            buffers.endBatch(inkType);
+            pendingGlyphPage = null;
+            pendingGlyphType = null;
+        }
+
+        // 晕格其次：加色光垫在阴影上，再把墨格盖在最上面。若先画晕再画阴影，
+        // 半透明黑色阴影会压暗光晕，亮背景下会读成一层灰边。
+        if (hasGlow) {
             float gInv = 1f / glowCell.scale;
             float gLeft = x - glowCell.inkX * gInv;
             float gTop = y - glowCell.inkY * gInv;
@@ -370,29 +390,15 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                     (glowCell.x + glowCell.w) / pageF - halfTexel, (glowCell.y + glowCell.h) / pageF - halfTexel);
             putGlyphVertex(gvc, gmat, gRight, gTop, cx, cy, cos, sin, s, glowArgb,
                     (glowCell.x + glowCell.w) / pageF - halfTexel, glowCell.y / pageF + halfTexel);
-            // 加色批立即收：currentEffectType 与墨格的 textSeeThrough 不同类型，
-            // getBuffer 换类型时原版会自动收前一批，但显式 endBatch 保证晕层
-            // 不与后续特效（halo/burst 同类型）串页
+            // 加色批立即收，保证墨格不会与光晕串批。
             buffers.endBatch(glowType(glowRl));
         }
 
-        // 阴影：墨格同格重画、右下偏移、半透明黑（游戏实测字色压暗在加色晕垫底
-        // 下读作重影）—— 同 text 类型挂起合批，画在晕上、被墨盖住，只露右下缘
-        int shadowArgb = (int) (((argb >>> 24) & 0xFF) * SHADOW_STRENGTH) << 24;
-        float shLeft = qLeft + SHADOW_OFFSET_PX, shTop = qTop + SHADOW_OFFSET_Y_PX;
-        float shRight = qRight + SHADOW_OFFSET_PX, shBottom = qBottom + SHADOW_OFFSET_Y_PX;
-        VertexConsumer svc = buffers.getBuffer(currentGlyphType(inkRl));
-        Matrix4f smat = poseStack.last().pose();
-        putGlyphVertex(svc, smat, shLeft, shTop, cx, cy, cos, sin, s, shadowArgb,
-                cell.x / pageF + halfTexel, cell.y / pageF + halfTexel);
-        putGlyphVertex(svc, smat, shLeft, shBottom, cx, cy, cos, sin, s, shadowArgb,
-                cell.x / pageF + halfTexel, (cell.y + cell.h) / pageF - halfTexel);
-        putGlyphVertex(svc, smat, shRight, shBottom, cx, cy, cos, sin, s, shadowArgb,
-                (cell.x + cell.w) / pageF - halfTexel, (cell.y + cell.h) / pageF - halfTexel);
-        putGlyphVertex(svc, smat, shRight, shTop, cx, cy, cos, sin, s, shadowArgb,
-                (cell.x + cell.w) / pageF - halfTexel, cell.y / pageF + halfTexel);
-
-        VertexConsumer vc = buffers.getBuffer(currentGlyphType(inkRl));
+        if (hasGlow) {
+            pendingGlyphPage = cell.page;
+            pendingGlyphType = inkType;
+        }
+        VertexConsumer vc = buffers.getBuffer(inkType);
         Matrix4f mat = poseStack.last().pose();
         // 四顶点：左上 → 左下 → 右下 → 右上（QUADS 环绕序）
         putGlyphVertex(vc, mat, qLeft, qTop, cx, cy, cos, sin, s, argb,
@@ -436,15 +442,12 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 : LyricGlyphAtlas.getTintCell(c);
         if (cell == null || !(cell.page instanceof LyricGlyphAtlasBridge.PageHandle)) return;
         Identifier rl = ((LyricGlyphAtlasBridge.PageHandle) cell.page).resourceLocation();
-        if (pendingGlyphPage != cell.page) {
-            if (pendingGlyphPage != null) {
-                buffers.endBatch(currentGlyphType(
-                        ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
-            }
+        net.minecraft.client.renderer.rendertype.RenderType type = currentGlyphType(rl);
+        if (pendingGlyphPage != cell.page || pendingGlyphType != type) {
+            flushPendingGlyph();
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
+            pendingGlyphType = type;
         }
-        pendingGlyphCount++;
 
         float inv = 1f / cell.scale;
         float left = x - cell.inkX * inv;
@@ -464,7 +467,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         float v1 = (cell.y + cell.h) / (float) LyricGlyphAtlas.PAGE_SIZE - halfTexel;
         int argb = (((int) (Math.max(0f, Math.min(1f, alpha)) * 255f) & 0xFF) << 24)
                 | (rgb & 0xFFFFFF);
-        VertexConsumer vc = buffers.getBuffer(currentGlyphType(rl));
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         putGlyphVertex(vc, mat, left + dx, top + dy, cx + dx, cy + dy, cos, sin, scale, argb, u0, v0);
         putGlyphVertex(vc, mat, left + dx, bottom + dy, cx + dx, cy + dy, cos, sin, scale, argb, u0, v1);
@@ -516,13 +519,13 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         int baseAlpha = (argb >>> 24) & 0xFF;
         int rgb = argb & 0xFFFFFF;
 
-        // 1.21.11：textSeeThrough 工厂在 RenderTypes（RenderType 本体只剩 draw/format，
-        // javap 核对），参数类型是 Identifier。
-        VertexConsumer vc = buffers.getBuffer(currentEffectType(rl));
+        // 特效批次按取批时的 RenderType 对象收，不能在收批时重算类型。
+        net.minecraft.client.renderer.rendertype.RenderType type = currentEffectType(rl);
+        prepareEffectBatch(rl, type);
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         emitTrail(vc, mat, xs, ys, count, half, baseAlpha, rgb, 1f, 1f);
         emitTrail(vc, mat, xs, ys, count, half * 3f, baseAlpha, rgb, 1f, 0.35f);
-        flushEffectBatch(rl);
     }
 
     /** 发一段径迹折线的 quad 带（widthScale/alphaScale 用于泛光外层）。 */
@@ -676,14 +679,13 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 两步式生命周期（与 26.3 标杆同构）：容量不足才 release+重建 ——
         // 卡拉OK逐字点亮中 key 每帧变，若走重建路径，同帧已挂起 quad 会握着
         // 释放掉的纹理（黑紫方块闪帧）；重建前先收掉本纹理的挂起批。
+        // 同一张纹理在更新像素/重建前必须收掉引用它的挂起 quad；否则后一行更新
+        // 像素后，前行已提交的顶点会采到新内容，表现为行间闪一下旧光晕。
+        flushPendingEffect();
         if (glowTex == null || glowW < w || glowH < h) {
             try {
                 int capW = nextPow2(w), capH = nextPow2(h);
                 NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
-                if (glowRl != null && glowRl.equals(pendingEffectRl) && buffers != null) {
-                    buffers.endBatch(glowType(glowRl));
-                    pendingEffectRl = null;
-                }
                 if (glowTex != null) {
                     Minecraft.getInstance().getTextureManager().release(glowRl);
                     glowTex = null;
@@ -728,7 +730,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         float y0 = -(planeH * 0.5f);
         int argb = ((int) (Math.min(1f, alpha) * 255f) << 24) | (glowColor & 0xFFFFFF);
 
-        VertexConsumer vc = buffers.getBuffer(currentEffectType(glowRl));
+        net.minecraft.client.renderer.rendertype.RenderType type = currentEffectType(glowRl);
+        prepareEffectBatch(glowRl, type);
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         float uMax = (float) w / glowW;
         float vMax = (float) h / glowH;
@@ -736,7 +740,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         putHaloVertex(vc, mat, x0, y0 + planeH, 0f, vMax, argb);
         putHaloVertex(vc, mat, x0 + planeW, y0 + planeH, uMax, vMax, argb);
         putHaloVertex(vc, mat, x0 + planeW, y0, uMax, 0f, argb);
-        flushEffectBatch(glowRl);
     }
 
     /**
@@ -751,13 +754,14 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (rl == null) return;
         float half = Math.max(1f, sizePx * 0.5f);
 
-        VertexConsumer vc = buffers.getBuffer(currentEffectType(rl));
+        net.minecraft.client.renderer.rendertype.RenderType type = currentEffectType(rl);
+        prepareEffectBatch(rl, type);
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         putHaloVertex(vc, mat, cx - half, cy - half, 0f, 0f, argb);
         putHaloVertex(vc, mat, cx - half, cy + half, 0f, 1f, argb);
         putHaloVertex(vc, mat, cx + half, cy + half, 1f, 1f, argb);
         putHaloVertex(vc, mat, cx + half, cy - half, 1f, 0f, argb);
-        flushEffectBatch(rl);
     }
 
     /**
@@ -767,12 +771,44 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
      * （深度测试已关），BufferSource 跨类型自动换批保证不串纹理，零视觉变化。
      */
     private Identifier pendingEffectRl;
+    private net.minecraft.client.renderer.rendertype.RenderType pendingEffectType;
 
-    private void flushEffectBatch(Identifier newRl) {
-        if (pendingEffectRl != null && pendingEffectRl != newRl) {
-            buffers.endBatch(currentEffectType(pendingEffectRl));
+    /**
+     * 取批之前先按“取批时那个 RenderType 对象”收掉上一批。BufferSource 按对象
+     * 身份移除 builder，事后重算一个看似相同的类型可能留下孤儿顶点，延迟到错误
+     * 矩阵或错误 pass 才被原版冲刷。
+     */
+    private void prepareEffectBatch(Identifier rl,
+                                    net.minecraft.client.renderer.rendertype.RenderType type) {
+        if (pendingEffectRl != null
+                && (!pendingEffectRl.equals(rl) || pendingEffectType != type)) {
+            buffers.endBatch(pendingEffectType != null
+                    ? pendingEffectType : currentEffectType(pendingEffectRl));
+            pendingEffectRl = null;
+            pendingEffectType = null;
         }
-        pendingEffectRl = newRl;
+        if (rl != null) {
+            pendingEffectRl = rl;
+            pendingEffectType = type;
+        }
+    }
+
+    private void flushPendingEffect() {
+        if (buffers == null || pendingEffectRl == null) return;
+        buffers.endBatch(pendingEffectType != null
+                ? pendingEffectType : currentEffectType(pendingEffectRl));
+        pendingEffectRl = null;
+        pendingEffectType = null;
+    }
+
+    private void flushPendingGlyph() {
+        if (buffers == null || pendingGlyphPage == null) return;
+        net.minecraft.client.renderer.rendertype.RenderType type = pendingGlyphType != null
+                ? pendingGlyphType
+                : currentGlyphType(((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation());
+        buffers.endBatch(type);
+        pendingGlyphPage = null;
+        pendingGlyphType = null;
     }
 
     /** 光晕 quad 顶点（1.21.11 顶点链，同 {@link #putTrailVertex} 口径）。 */
@@ -853,7 +889,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         TrailTexture tex = trailCanvasTex[slot];
         if (rl == null || tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) return false;
         int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
-        var type = currentEffectType(rl);
+        net.minecraft.client.renderer.rendertype.RenderType type = currentEffectType(rl);
+        prepareEffectBatch(rl, type);
         VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         float uMax = (float) w / trailCanvasW[slot];
@@ -862,7 +899,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
         putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
         putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
-        flushEffectBatch(rl);
         return true;
     }
 
@@ -913,8 +949,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 改写/释放纹理 —— 否则同帧双拖尾行时后行像素覆盖前行 quad（同尺寸）、
         // 或 release 后挂起 quad 引用已删纹理画出缺失纹理（变尺寸）
         if (rl != null && pendingEffectRl == rl) {
-            buffers.endBatch(currentEffectType(rl));
-            pendingEffectRl = null;
+            flushPendingEffect();
+        } else if (rl != null && pendingEffectRl != null && pendingEffectRl.equals(rl)) {
+            flushPendingEffect();
         }
         try {
             if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) {
@@ -972,8 +1009,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             return false;
         }
         int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
-        var type = sonnet && (forceVanillaType || !ShaderPackProbe.isActive())
+        net.minecraft.client.renderer.rendertype.RenderType type =
+                sonnet && (forceVanillaType || !ShaderPackProbe.isActive())
                 ? sonnetCanvasType(rl) : currentEffectType(rl);
+        prepareEffectBatch(rl, type);
         VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         float uMax = (float) w / trailCanvasW[slot];
@@ -982,8 +1021,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
         putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
         putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
-        if (sonnet) buffers.endBatch(type);
-        else flushEffectBatch(rl);
+        if (sonnet) {
+            buffers.endBatch(type);
+            pendingEffectRl = null;
+            pendingEffectType = null;
+        }
         return true;
     }
 
@@ -1041,13 +1083,14 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 贴图旋转（folia star.rotation）：绕星心转四角
         float cos = (float) Math.cos(Math.toRadians(rotDeg));
         float sin = (float) Math.sin(Math.toRadians(rotDeg));
-        VertexConsumer vc = buffers.getBuffer(currentEffectType(rl));
+        net.minecraft.client.renderer.rendertype.RenderType type = currentEffectType(rl);
+        prepareEffectBatch(rl, type);
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         putHaloVertex(vc, mat, cx + rot2(-half, -half, cos, sin)[0], cy + rot2(-half, -half, cos, sin)[1], 0f, 0f, argb);
         putHaloVertex(vc, mat, cx + rot2(-half, half, cos, sin)[0], cy + rot2(-half, half, cos, sin)[1], 0f, 1f, argb);
         putHaloVertex(vc, mat, cx + rot2(half, half, cos, sin)[0], cy + rot2(half, half, cos, sin)[1], 1f, 1f, argb);
         putHaloVertex(vc, mat, cx + rot2(half, -half, cos, sin)[0], cy + rot2(half, -half, cos, sin)[1], 1f, 0f, argb);
-        flushEffectBatch(rl);
     }
 
     /** 局部偏移 (ox, oy) 旋转 rot 后的分量。 */
@@ -1138,9 +1181,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         float sin = (float) Math.sin(Math.toRadians(rotDeg));
         float hw = Math.max(0.5f, width * 0.5f);
         float hh = Math.max(0.5f, height * 0.5f);
-        // 1.21.11：textSeeThrough 工厂在 RenderTypes（RenderType 本体只剩 draw/format，
-        // javap 核对），参数类型是 Identifier。
-        VertexConsumer vc = buffers.getBuffer(currentEffectType(rl));
+        net.minecraft.client.renderer.rendertype.RenderType type = currentEffectType(rl);
+        prepareEffectBatch(rl, type);
+        VertexConsumer vc = buffers.getBuffer(type);
         Matrix4f mat = poseStack.last().pose();
         // 四角 = 中心 ± 长轴半宽·轴向 ± 短轴半宽·法向（旋转由 cos/sin 合成）
         float axX = cos, axY = sin;
@@ -1149,7 +1192,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         putBurstVertex(vc, mat, cx - axX * hw + nX * hh, cy - axY * hw + nY * hh, 0f, 1f, argb);
         putBurstVertex(vc, mat, cx + axX * hw + nX * hh, cy + axY * hw + nY * hh, 1f, 1f, argb);
         putBurstVertex(vc, mat, cx + axX * hw - nX * hh, cy + axY * hw - nY * hh, 1f, 0f, argb);
-        flushEffectBatch(rl);
     }
 
     /** 爆闪条纹 quad 顶点（1.21.11 顶点链，同 {@link #putHaloVertex} 口径）。 */

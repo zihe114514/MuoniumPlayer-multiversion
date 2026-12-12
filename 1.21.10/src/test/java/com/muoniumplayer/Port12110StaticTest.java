@@ -50,6 +50,8 @@ class Port12110StaticTest {
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "GuiUpdateNotice.java"));
     private static final Path SKIJA_HOST =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "render", "skija", "SkijaHost.java"));
+    private static final Path WORLD_BILLBOARD =
+            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "compat", "mc", "WorldBillboard.java"));
     private static final Path ATLAS_BRIDGE =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "compat", "mc", "LyricGlyphAtlasBridge.java"));
 
@@ -308,6 +310,24 @@ class Port12110StaticTest {
             assertTrue(offenders.isEmpty(),
                     "共享源码里还有地方在用 AWT 剪贴板，headless 下必然是空操作：" + offenders);
         }
+    }
+
+    @Test
+    @DisplayName("动态缓冲失效名与特效批次身份都有防线")
+    void 缓冲恢复与特效收批不会留下幽灵顶点() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        assertTrue(host.contains("glIsVertexArray(vertexArray)")
+                        && host.contains("glIsBuffer(buffer)")
+                        && host.contains("restoreArrayBuffer(arrayBuffer)"),
+                "1.21.10 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertTrue(billboard.contains("pendingEffectType")
+                        && billboard.contains("prepareEffectBatch("),
+                "特效批次必须记录实际取批的 RenderType，不能收批时重新计算类型");
+        int upload = billboard.indexOf("glowTex.upload();");
+        int flush = billboard.lastIndexOf("flushPendingEffect();", upload);
+        assertTrue(upload > 0 && flush >= 0 && flush < upload,
+                "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 
     private static boolean usesAwtClipboard(Path file) {

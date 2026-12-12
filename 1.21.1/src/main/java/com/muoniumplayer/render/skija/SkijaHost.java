@@ -1047,9 +1047,12 @@ public final class SkijaHost {
             }
             org.lwjgl.opengl.GL20.glUseProgram(program);
             // Restoring the VAO restores its EBO without rebinding a retired buffer name.
-            org.lwjgl.opengl.GL30.glBindVertexArray(vertexArray);
-            org.lwjgl.opengl.GL15.glBindBuffer(
-                    org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, arrayBuffer);
+            if (vertexArray != 0 && !org.lwjgl.opengl.GL30.glIsVertexArray(vertexArray)) {
+                org.lwjgl.opengl.GL30.glBindVertexArray(0);
+            } else {
+                org.lwjgl.opengl.GL30.glBindVertexArray(vertexArray);
+            }
+            restoreArrayBuffer(arrayBuffer);
 
             // 纹理单元：这一项刻意走 GlStateManager，让它的缓存与真实状态一起回到快照值。
             for (int unit = 0; unit < UNITS; unit++) {
@@ -1112,6 +1115,19 @@ public final class SkijaHost {
             } else {
                 org.lwjgl.opengl.GL11.glDisable(cap);
             }
+        }
+
+        /**
+         * 1.21.x 的动态 BufferSource 会在还能持有旧 VAO 的同一帧里回收瞬时 buffer。
+         * 快照取到的名字可能已失效；直接 glBindBuffer 会触发 NVIDIA 的
+         * "Unknown buffer name"（GL_INVALID_OPERATION）。绑定前用 glIsBuffer
+         * 验证，失效名字退回 0，既保留状态又不再把驱动错误留到下一帧。
+         */
+        private static void restoreArrayBuffer(int buffer) {
+            int safe = buffer != 0 && !org.lwjgl.opengl.GL15.glIsBuffer(buffer)
+                    ? 0 : buffer;
+            org.lwjgl.opengl.GL15.glBindBuffer(
+                    org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, safe);
         }
 
         /**

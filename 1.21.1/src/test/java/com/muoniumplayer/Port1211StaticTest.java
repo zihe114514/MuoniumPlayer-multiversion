@@ -43,6 +43,8 @@ class Port1211StaticTest {
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "GuiUpdateNotice.java"));
     private static final Path SKIJA_HOST =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "render", "skija", "SkijaHost.java"));
+    private static final Path WORLD_BILLBOARD =
+            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "compat", "mc", "WorldBillboard.java"));
 
     @Test
     @DisplayName("版本声明一致：1.21.1 / fabric-api / neoforge 21.1 / Java 21")
@@ -502,6 +504,21 @@ class Port1211StaticTest {
                 "从标题界面进入的 ExtensionScreen 必须记住主菜单返回目标");
         assertTrue(api.contains("mc.setScreen(returnScreen)"),
                 "关闭播放器时应恢复标题界面，而不是清成空屏");
+    }
+
+    @Test
+    @DisplayName("动态缓冲失效名与行辉光批次都有防线")
+    void 缓冲恢复与辉光刷新不会留下幽灵顶点() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        assertTrue(host.contains("glIsVertexArray(vertexArray)")
+                        && host.contains("glIsBuffer(buffer)")
+                        && host.contains("restoreArrayBuffer(arrayBuffer)"),
+                "1.21.1 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        int upload = billboard.indexOf("glowTex.upload();");
+        int flush = billboard.lastIndexOf("pendingEffectRl != null", upload);
+        assertTrue(upload > 0 && flush >= 0 && flush < upload,
+                "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 
     private static boolean usesAwtClipboard(Path file) {
