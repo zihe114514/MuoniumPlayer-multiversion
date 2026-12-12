@@ -11,8 +11,6 @@ import com.muoniumplayer.api.interfaces.modules.values.ModeValue;
 import com.muoniumplayer.api.interfaces.modules.values.NumberValue;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
-
-import java.util.Map;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -36,11 +34,8 @@ import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.core.utils.WidgetWrapper;
 
 import java.awt.Color;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Map;
 
-/**
- */
 public class MusicLyricsWidget extends ExtensionModule implements SharedConstants, SharedRenderingConstants, EventHandler {
     public ModeValue alignMode = api.getValueManager().createModes("Align Mode", "Center", new String[]{ "Left", "Center", "Right" });
 
@@ -97,13 +92,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         graceScroll.setHiddenPredicate(() -> singleLine.getValue());
         showRoman.setHiddenPredicate(() -> !showTranslation.getValue());
         dynIsland.setHiddenPredicate(() -> !Reflection.DYNAMIC_ISLAND_SUPPORTED);
-        
-        /**
-     * 拖动跳转绝不能复用来自无关时间戳的动画位置。
-     * 将缓存位置标记为无效，可使下一帧先把每个可见行布局到新位置，
-     * 然后再恢复平滑跟随动画。
-     */
-        // 相同的响应式视口。在此保留 NumberValues 以保持包装器兼容性。
+
         this.addValues(alignMode, lyricHeight, lyricColor, currentLyricColor, shadow, singleLine, graceScroll, showRoman, dynIsland, preferAmllLyrics, preferQqQrcLyrics);
 
         // 对齐值由 HudSettingsModel 维护；模块值仅保留为共享 API 镜像。
@@ -226,10 +215,18 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                     com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale.correctionY(), 1);
         }
         api.getGLStateManager().pushMatrix();
-        api.getGLStateManager().translate(hudX, hudY, 0);
-        api.getGLStateManager().scale(hudScale, hudScale, 1);
-        api.getGLStateManager().translate(-hudX, -hudY, 0);
+        try {
+            api.getGLStateManager().translate(hudX, hudY, 0);
+            api.getGLStateManager().scale(hudScale, hudScale, 1);
+            api.getGLStateManager().translate(-hudX, -hudY, 0);
+            renderContents();
+        } finally {
+            api.getGLStateManager().popMatrix();
+            if (needCorrection) api.getGLStateManager().popMatrix();
+        }
+    }
 
+    private void renderContents() {
         // 镜像态下没有内部引擎：进度取快照，否则这一行先 NPE，桌面歌词也永远出不来。
         float songProgress = (float) CloudMusic.positionMsNow();
 
@@ -237,7 +234,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
 
         handleSingleLineMode(shouldNotDisplayOtherLyrics);
         if (Reflection.DYNAMIC_ISLAND_SUPPORTED && dynIsland.getValue()) {
-//            String property = System.getProperty("ncm.dynIslandLyrics");
             LyricLine currentLine = CloudMusic.currentLyric;
             if (currentLine != null) {
 
@@ -251,50 +247,18 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 }
 
                 if (CloudMusic.haveNoWords || currentLine.words.isEmpty()) {
-                    // words 为空时不能走逐字分支：calculateCurrentWordInfo 会返回下标 0，
-                    // 紧接着的 words.get(0) 直接 IndexOutOfBounds —— 而这是每帧执行的渲染路径。
                     setDynIslandLyrics(EnumChatColor.WHITE + currentLine.getLyric());
                 } else {
-                    WordInfo wordInfo = calculateCurrentWordInfo(currentLine, songProgress);
-
-                    String left = EnumChatColor.WHITE + "";
-                    String right = EnumChatColor.GRAY + "";
-
-                    int leftEndIdx = wordInfo.currentIndex;
-                    int rightStartIdx = wordInfo.currentIndex + 1;
-
-// 只高亮其中一行会让另一行看起来已唱完，而且"当前"行
-// 会在两位演唱者之间明显跳动。
-// 保持活动歌词块居中。在较窄的 HUD 将其折成多行
-// 文本时，这一点尤为重要。
-// 单行模式仍显示完整合唱：该模式的目的是隐藏
-// 未在演唱的行，而在合唱中两行都在唱。
-// 可见行数由视口高度而非固定数值设置决定。
-// 裁剪范围外的行仍保留在布局阶段，使其
-// 滚动时的运动和边缘淡出保持连续。
-
-                    for (int i = 0; i <= leftEndIdx - 1; i++) {
-                        left += currentLine.words.get(i).word;
-                    }
-
-                    LyricLine.Word current = currentLine.words.get(wordInfo.currentIndex);
-                    double value = Math.max(0, Math.min(1, (songProgress - current.timestamp) / (double) (current.duration)));
-
+                    int index = currentWordIndex(currentLine, songProgress);
+                    LyricLine.Word current = currentLine.words.get(index);
+                    double value = Math.max(0, Math.min(1, (songProgress - current.timestamp) / (double) current.duration));
                     String word = current.word;
-
-                    if (value > 0) {
-                        int endIndex = word.length() > 1 ? (int) (word.length() * value) : 1;
-                        left += word.substring(0, endIndex);
-                        right += word.substring(endIndex);
-                    } else {
-                        right += word;
-                    }
-
-                    for (int i = rightStartIdx; i < currentLine.words.size(); i++) {
-                        right += currentLine.words.get(i).word;
-                    }
-
-                    setDynIslandLyrics(left + right);
+                    int split = value > 0 && word.length() == 1 ? 1 : (int) (word.length() * value);
+                    StringBuilder text = new StringBuilder().append(EnumChatColor.WHITE);
+                    for (int i = 0; i < index; i++) text.append(currentLine.words.get(i).word);
+                    text.append(word, 0, split).append(EnumChatColor.GRAY).append(word, split, word.length());
+                    for (int i = index + 1; i < currentLine.words.size(); i++) text.append(currentLine.words.get(i).word);
+                    setDynIslandLyrics(text.toString());
                 }
             } else {
                 setDynIslandLyrics("");
@@ -330,21 +294,13 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         if (ClientSettings.DEBUG_MODE) {
             LyricLine currentLine = CloudMusic.currentLyric;
             if (currentLine != null && !CloudMusic.haveNoWords && !currentLine.words.isEmpty()) {
-                WordInfo wordInfo = calculateCurrentWordInfo(currentLine, songProgress);
-
-                LyricLine.Word current = currentLine.words.get(wordInfo.currentIndex);
+                LyricLine.Word current = currentLine.words.get(currentWordIndex(currentLine, songProgress));
                 FontManager.pf28bold.drawStringWithShadow("Current word: " + current.word, 100, 100, -1);
                 double value = (songProgress - current.timestamp) / (double) (current.duration);
                 FontManager.pf28bold.drawStringWithShadow("Perc: " + value, 100, 120, -1);
                 FontManager.pf28bold.drawStringWithShadow("Dur: " + current.duration, 100, 140, -1);
                 FontManager.pf28bold.drawStringWithShadow("Pos: " + (songProgress - current.timestamp), 100, 160, -1);
             }
-        }
-
-        api.getGLStateManager().popMatrix();
-        if (needCorrection) {
-            // 弹掉真实 HUD 路径压入的 correction 层（见入口注释；预览路径没有这一层）。
-            api.getGLStateManager().popMatrix();
         }
     }
 
@@ -381,6 +337,8 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         }
     }
 
+    private int lastCurrentIndex = -1;
+
     private void renderAllLyrics(boolean singleLineMode, float songProgress) {
         synchronized (CloudMusic.lyrics) {
             this.currentBlockOverflows = false;
@@ -388,19 +346,15 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 return;
             }
 
-            int currentIndex = CloudMusic.lyrics.indexOf(CloudMusic.currentLyric);
-            if (currentIndex < 0) {
-                return;
+            LyricLine current = CloudMusic.currentLyric;
+            int currentIndex = lastCurrentIndex;
+            if (currentIndex < 0 || currentIndex >= CloudMusic.lyrics.size()
+                    || CloudMusic.lyrics.get(currentIndex) != current) {
+                lastCurrentIndex = currentIndex = CloudMusic.lyrics.indexOf(current);
             }
+            if (currentIndex < 0) return;
 
-            // 字 token，但没有持续时间时每个 token 会同时解析，
-            // 从而错误地给整行重新着色。
-            /**
-     * 保留每个 YRC 字的计时，同时生成与 HUD 所用相同的响应式物理行。
-     * 比 HUD 更宽的字会被拆成带计时的片段，因此组件调整大小时
-     * KTV 高亮绝不会溢出。
-     */
-            // KaraokeLayout 仅由解析出的字级计时创建。每当该计时可用时，
+            // 对唱组同时居中；单行模式只隐藏组外的歌词。
             int groupStart = LyricDuetGroups.groupStart(CloudMusic.lyrics, currentIndex);
             int groupEnd = LyricDuetGroups.groupEnd(CloudMusic.lyrics, currentIndex);
             int groupSize = groupEnd - groupStart + 1;
@@ -432,44 +386,20 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             }
             this.currentBlockOverflows = blockHeight > viewportHeight;
 
-            // 绝不能替换其从左到右的填充。
-            // 基础文本、辉光、模板裁剪和移动高亮必须共用同一个变换。
             double blockTop = this.currentBlockOverflows
                     ? viewportTop
                     : viewportTop + (viewportHeight - blockHeight) * .5;
 
-            if (singleLineMode) {
-                // 否则当前行缩放会使着色层偏离字形。
-                /** 返回从带计时字的起点到某码点偏移处的渲染前进量。 */
-                double y = blockTop;
-                for (int i = 0; i < groupSize; i++) {
-                    renderLyricLine(CloudMusic.lyrics.get(groupStart + i), true, y,
-                            groupLayouts[i], songProgress);
-                    y += groupLayouts[i].rowHeight;
-                }
-                return;
-            }
-
-            /*
-         * 此处不要使用嵌套模板。桌面 OSD 渲染到 Minecraft 共享的 HUD 帧缓冲中，
-         * OptiFine/其他模组的一道渲染过程可能使模板附件或其测试状态不可用。
-         * 那种情况下整个高亮的字都会显示到屏幕上，看起来像瞬间整行换色。
-         *
-         * 投影裁剪矩形跟随当前 HUD 缩放矩阵，并与任何父级裁剪矩形取交集。
-         * 因此它将辉光和字形绘制裁剪到实际移动的 KTV 填充宽度，
-         * 而不改变外部视口裁剪或外来渲染状态。
-         */
-            // 翻译文本有意使用与原文相同的解析样式。
-            // 其更小的字体仍是唯一的视觉区别；没有隐藏的 0.45/0.34
-            double fadePadding = getEdgeFadeSize();
+            double fadePadding = singleLineMode ? 0 : getEdgeFadeSize();
             double y = blockTop;
-            for (int i = groupStart - 1; i >= 0; i--) {
-                LyricLayout layout = createLyricLayout(CloudMusic.lyrics.get(i));
-                y -= layout.rowHeight;
-                if (y + layout.visualHeight < viewportTop - fadePadding) {
-                    break;
+            if (!singleLineMode) {
+                for (int i = groupStart - 1; i >= 0; i--) {
+                    LyricLine line = CloudMusic.lyrics.get(i);
+                    LyricLayout layout = createLyricLayout(line);
+                    y -= layout.rowHeight;
+                    if (y + layout.visualHeight < viewportTop - fadePadding) break;
+                    renderLyricLine(line, false, y, layout, songProgress);
                 }
-                renderLyricLine(CloudMusic.lyrics.get(i), false, y, layout, songProgress);
             }
 
             y = blockTop;
@@ -479,6 +409,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 y += groupLayouts[i].rowHeight;
             }
 
+            if (singleLineMode) return;
             for (int i = groupEnd + 1; i < CloudMusic.lyrics.size(); i++) {
                 if (y > viewportBottom + fadePadding) {
                     break;
@@ -504,11 +435,8 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             return;
         }
 
-        LyricRenderInfo renderInfo = new LyricRenderInfo();
-        renderInfo.yPosition = animatedY;
-        renderInfo.visibilityAlpha = edgeAlpha;
         updateLyricAnimation(line, isCurrent, edgeAlpha);
-        renderLyricText(line, renderInfo, isCurrent, layout, songProgress);
+        renderLyricText(line, animatedY, edgeAlpha, isCurrent, layout, songProgress);
     }
 
     private double updateLineY(LyricLine line, double targetY) {
@@ -516,11 +444,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         if (line.offsetY == Double.MIN_VALUE || Math.abs(line.offsetY - targetY) > resetDistance) {
             line.offsetY = targetY;
         } else if (this.graceScroll.getValue()) {
-            /**
-     * HUD 编辑器负责歌词外观的持久化。在绘制时从 HudConfig 解析颜色，
-     * 使当前颜色选择器绝不可能通过旧版 ClickGUI ColorValue 实例
-     * 修改普通歌词颜色。
-     */
             float follow = 0.35f - HudConfig.scrollSmoothness * 0.26f;
             line.offsetY = Interpolations.interpolate(line.offsetY, targetY, follow);
         } else {
@@ -538,15 +461,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         double center = y + visualHeight * .5;
         double distanceToEdge = Math.min(center - top, bottom - center);
         double progress = Math.max(0.0, Math.min(1.0, distanceToEdge / getEdgeFadeSize()));
-        /** 当前颜色专门保留给被裁剪的、带计时的 KTV 前景字形。 */
         return progress * progress * (3.0 - 2.0 * progress);
     }
 
     private double getEdgeFadeSize() {
-        /**
-     * 解析当前正在播放的带计时字。保留此项是为了 Dynamic Island
-     * 文本桥接和诊断；OSD 绘制本身使用上面的逐码点 KTV 路径。
-     */
         return Math.max(6.0, Math.min(HudConfig.edgeFadeSize, wpsInterface.getHeight() * .48));
     }
 
@@ -554,7 +472,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
      * 当前歌词块（对唱时是整组）是否高于 HUD 视口。
      *
      * <p>为真时块顶对齐视口顶部，并且这一组的行不允许被边缘淡出吃掉。用字段而不是给
-     * {@link #renderLyricLine} 加参数：它有四个调用点，其中三个与这件事无关。渲染只在渲染线程上
+     * {@link #renderLyricLine} 加参数：只有当前组需要这个下限。渲染只在渲染线程上
      * 发生，每帧在 {@link #renderAllLyrics} 开头重置。</p>
      */
     private boolean currentBlockOverflows;
@@ -753,14 +671,14 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         return LyricDuetGroups.rightAligned(line.duetSlot) ? "Right" : "Left";
     }
 
-    private void renderLyricText(LyricLine line, LyricRenderInfo renderInfo,
+    private void renderLyricText(LyricLine line, double y, double visibilityAlpha,
                                  boolean isCurrent, LyricLayout layout,
                                  float songProgress) {
         // KaraokeLayout 仅从解析的逐字时序创建。只要该时序可用，
         // 当前 OSD 行必须使用唯一的 KTV 渲染器；可选的旧效果
         // 绝不能替代其从左到右的填充。
         boolean useKaraoke = isCurrent && layout.karaokeLayout != null;
-        int effectAlpha = (int) (255 * line.lineAlpha * renderInfo.visibilityAlpha);
+        int effectAlpha = (int) (255 * line.lineAlpha * visibilityAlpha);
 
         // 对唱段落：两位歌手同时在唱，两行分别偏左、偏右，一眼能分出这一句是谁的。
         // 偏移幅度由 HudConfig.osdDuetSpread 决定（见 applyDuetSpread），默认往中间收一些。
@@ -769,19 +687,20 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             if (useKaraoke) {
                 // 基础文字、辉光、模板裁剪和移动高亮必须共享同一个变换。
                 // 否则当前行缩放会使着色层偏离字形。
-                renderKaraokeBlock(layout, renderInfo.yPosition, songProgress, effectAlpha);
+                renderKaraokeBlock(layout, y, songProgress, effectAlpha);
             } else {
-                renderWrappedPrimary(layout.primaryLines, renderInfo.yPosition,
-                        getConfiguredLyricColor(line, effectAlpha), isCurrent, songProgress, true);
+                // 当前色只留给逐字前景；普通整行和翻译始终使用基础色。
+                renderWrapped(layout.primaryLines, y, getBaseLyricColor(effectAlpha), isCurrent,
+                        getFontRenderer(), PRIMARY_LINE_SPACING);
             }
 
             if (layout.secondaryLines.length > 0) {
-                int secondaryAlpha = (int) (255 * line.lineAlpha * renderInfo.visibilityAlpha
+                int secondaryAlpha = (int) (255 * line.lineAlpha * visibilityAlpha
                         * HudConfig.secondaryOpacity);
-                double secondaryY = renderInfo.yPosition + layout.primaryVisualHeight
+                double secondaryY = y + layout.primaryVisualHeight
                         + PRIMARY_TO_SECONDARY_SPACING;
-                renderWrappedSecondary(layout.secondaryLines, secondaryY,
-                        getConfiguredLyricColor(line, secondaryAlpha), isCurrent, songProgress);
+                renderWrapped(layout.secondaryLines, secondaryY, getBaseLyricColor(secondaryAlpha), isCurrent,
+                        getSmallFontRenderer(), SECONDARY_LINE_SPACING);
             }
         } finally {
             this.duetAlignOverride = null;
@@ -1389,39 +1308,16 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         return KaraokeAnimationMath.wordProgress(word, songProgress);
     }
 
-    private void renderWrappedPrimary(String[] lines, double y, int color, boolean isCurrent,
-                                      float songProgress, boolean applyGlow) {
+    private void renderWrapped(String[] lines, double y, int color, boolean isCurrent,
+                               CFontRenderer font, double spacing) {
+        LyricVisualStyle style = getLyricVisualStyle(isCurrent);
+        String align = activeAlignMode();
+        double step = font.getHeight() + spacing;
         for (int i = 0; i < lines.length; i++) {
-            renderPrimaryLine(lines[i], y + i * (getFontRenderer().getHeight() + PRIMARY_LINE_SPACING),
-                    color, isCurrent, songProgress, applyGlow);
+            String text = lines[i];
+            double width = font.getStringWidthD(text);
+            renderScaledText(text, alignmentX(width, align), y + i * step, color, font, width, style);
         }
-    }
-
-    private void renderWrappedSecondary(String[] lines, double y, int color, boolean isCurrent,
-                                        float songProgress) {
-        for (int i = 0; i < lines.length; i++) {
-            renderSecondaryLine(lines[i], y + i * (getSmallFontRenderer().getHeight() + SECONDARY_LINE_SPACING),
-                    color, isCurrent, songProgress);
-        }
-    }
-
-    private void renderPrimaryLine(String text, double y, int color, boolean isCurrent,
-                                   float songProgress, boolean applyGlow) {
-        double x = calculateTextX(text, getFontRenderer(), activeAlignMode());
-        LyricVisualStyle visualStyle = getLyricVisualStyle(isCurrent);
-        renderScaledText(text, x, y, color, getFontRenderer(), visualStyle.scale,
-                applyGlow ? visualStyle.glowStrength : 0.0, false);
-    }
-
-    private void renderSecondaryLine(String text, double y, int color, boolean isCurrent,
-                                     float songProgress) {
-        double x = calculateTextX(text, getSmallFontRenderer(), activeAlignMode());
-        // 翻译有意使用与原文相同的已解析样式。
-        // 其较小的字体是唯一的视觉区别；不允许隐藏的 0.45/0.34
-        // 乘数将 HUD 编辑器滑块拆分为两个不相关的效果。
-        LyricVisualStyle visualStyle = getLyricVisualStyle(isCurrent);
-        renderScaledText(text, x, y, color, getSmallFontRenderer(), visualStyle.scale,
-                visualStyle.glowStrength, false);
     }
 
     /** 解析原文和翻译文字共享的当前/普通视觉配置。 */
@@ -1447,11 +1343,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     }
 
     private void renderScaledText(String text, double x, double y, int color, CFontRenderer font,
-                                  double scale, double glowStrength, boolean forceNoShadow) {
+                                  double textWidth, LyricVisualStyle style) {
         // 缩放锚点必须夹在裁剪框内，理由见 renderKaraokeBlock 上方的说明：贴边的行（对唱被强制
         // 贴左/贴右，译文跟随同一列）按自身中心放大时，放大量整份落到外侧，会被裁剪框切掉。
-        double textWidth = font.getStringWidthD(text);
-        double safeScale = clampScaleToClip(textWidth, scale);
+        double safeScale = clampScaleToClip(textWidth, style.scale);
         double centerX = clampScaleAnchorX(x, textWidth, safeScale);
         double centerY = y + font.getHeight() * .5;
         api.getGLStateManager().pushMatrix();
@@ -1459,8 +1354,8 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         api.getGLStateManager().scale(safeScale, safeScale, 1);
         api.getGLStateManager().translate(-centerX, -centerY, 0);
         try {
-            renderTextGlow(font, text, x, y, color, glowStrength);
-            if (!forceNoShadow && this.shadow.getValue()) {
+            renderTextGlow(font, text, x, y, color, style.glowStrength);
+            if (this.shadow.getValue()) {
                 font.drawStringWithShadow(text, x, y, color);
             } else {
                 font.drawString(text, x, y, color);
@@ -1487,16 +1382,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 glowStrength, HudConfig.lyricGlowSpread);
     }
 
-    private double calculateTextX(String text, CFontRenderer font, String alignMode) {
-        double textWidth = font.getStringWidthD(text);
-        if ("Right".equals(alignMode)) {
-            return applyDuetSpread(getContentLeft() + getContentWidth() - textWidth, textWidth);
-        }
-        if ("Center".equals(alignMode)) {
-            return applyDuetSpread(getContentLeft() + (getContentWidth() - textWidth) * .5, textWidth);
-        }
-        return applyDuetSpread(getContentLeft(), textWidth);
-    }
     /**
      * HUD 编辑器拥有歌词外观的持久化。在绘制时从 HudConfig 解析颜色，
      * 使当前颜色选择器永远无法通过旧版 ClickGUI ColorValue 实例
@@ -1558,25 +1443,11 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
      * 解析当前正在播放的定时词。保留此项用于灵动岛文字桥接
      * 和诊断；OSD 绘制本身使用上述逐码点 KTV 路径。
      */
-    private WordInfo calculateCurrentWordInfo(LyricLine line, float songProgress) {
-        WordInfo info = new WordInfo();
-        if (line.words.isEmpty()) {
-            return info;
-        }
-
+    private static int currentWordIndex(LyricLine line, float songProgress) {
         for (int k = 0; k < line.words.size(); k++) {
-            LyricLine.Word word = line.words.get(k);
-            if (word.timestamp > songProgress) {
-                info.currentIndex = Math.max(0, k - 1);
-                return info;
-            }
+            if (line.words.get(k).timestamp > songProgress) return Math.max(0, k - 1);
         }
-        info.currentIndex = line.words.size() - 1;
-        return info;
-    }
-
-    private double calculateAlignmentX(String text, String alignMode) {
-        return alignmentX(getFontRenderer().getStringWidthD(text), alignMode);
+        return line.words.size() - 1;
     }
 
     /**
@@ -1622,15 +1493,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         return centered + (alignedX - centered) * spread;
     }
 
-    /**
-     * 活动颜色专用于已裁剪的 KTV 前景层。用它渲染整个当前行
-     * 会绕过词时序，看起来像硬切换颜色，因此未填充的基础
-     * 始终使用普通歌词颜色。
-     */
-    private int getConfiguredLyricColor(LyricLine line, int alpha) {
-        return getBaseLyricColor(alpha);
-    }
-
     private void cleanupRender() {
         api.getGLStateManager().popMatrix();
         wpsInterface.setWidth(HudConfig.lyricWidth);
@@ -1662,11 +1524,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             return Math.abs(newScale - this.scale) < 1e-9 ? this
                     : new LyricVisualStyle(newScale, glowStrength);
         }
-    }
-
-    private static class LyricRenderInfo {
-        double yPosition;
-        double visibilityAlpha = 1.0;
     }
 
     /** 响应式换行后一个逻辑歌词行的缓存几何数据。 */
@@ -1702,10 +1559,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         }
     }
 
-    private static class WordInfo {
-        int currentIndex;
-    }
-
     private static CFontRenderer getFontRenderer() {
         return FontManager.pf28bold;
     }
@@ -1721,43 +1574,4 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             getFontRenderer().drawString(text, x, y, color);
         }
     }
-
-    private void bigFrStringCentered(String text, double x, double y, int color) {
-        if (this.shadow.getValue()) {
-            getFontRenderer().drawCenteredStringWithShadow(text, x, y, color);
-        } else {
-            getFontRenderer().drawCenteredString(text, x, y, color);
-        }
-    }
-
-    private void smallFrString(String text, double x, double y, int color) {
-        if (this.shadow.getValue()) {
-            getSmallFontRenderer().drawStringWithShadow(text, x, y, color);
-        } else {
-            getSmallFontRenderer().drawString(text, x, y, color);
-        }
-    }
-
-    private void smallFrStringCentered(String text, double x, double y, int color) {
-        if (this.shadow.getValue()) {
-            getSmallFontRenderer().drawCenteredStringWithShadow(text, x, y, color);
-        } else {
-            getSmallFontRenderer().drawCenteredString(text, x, y, color);
-        }
-    }
-
-    private static LyricLine.Word getPrevWord(int cur, int j, LyricLine line) {
-        LyricLine.Word prev;
-        if (cur - 1 < 0) {
-            if (j - 1 < 0) {
-                prev = line.words.get(0);
-            } else {
-                prev = CloudMusic.lyrics.get(j - 1).words.get(CloudMusic.lyrics.get(j - 1).words.size() - 1);
-            }
-        } else {
-            prev = line.words.get(cur - 1);
-        }
-        return prev;
-    }
-
 }

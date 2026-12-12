@@ -13,6 +13,7 @@ import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.settings.DesktopLyricSetting;
 import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.core.widget.impl.BlossomLayout.Row;
 import com.muoniumplayer.render.skija.SkijaEffects;
 import com.muoniumplayer.render.skija.SkijaShapes;
 
@@ -22,6 +23,9 @@ import java.awt.Color;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+
+import static com.muoniumplayer.core.widget.impl.BlossomLayout.endMs;
 
 /**
  * 桌面歌词的「Blossom」样式：把 modernMP 的浮动歌词挂件整套搬过来。
@@ -125,7 +129,11 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private boolean lineSpringInit;
     /** 整行缩放弹簧，以及它们各自的当前目标。 */
     private SpringAnimation[] scaleSpring = new SpringAnimation[0];
-    private double[] scaleTarget = new double[0];
+    private int scaleAnchor;
+    private double scaleEmphasis;
+    private boolean scalePlaying;
+    private boolean linesMoving;
+    private boolean scalesMoving;
     private boolean scaleSpringInit;
     private int springAnchorPrev = Integer.MIN_VALUE;
     private long springLastNs;
@@ -138,8 +146,12 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private long singleScaleLastNs;
 
     // ── 缓存 ──────────────────────────────────────────────────────────────────
-    private final Map<LyricLine, LineLayout> layoutCache = new IdentityHashMap<LyricLine, LineLayout>();
-    private final Map<LyricLine, float[]> wordWidthCache = new IdentityHashMap<LyricLine, float[]>();
+    private BlossomLayout layout;
+    private long lastRevision = Long.MIN_VALUE;
+    private int lastLineCount;
+    private CFontRenderer cachedFont;
+    private long cachedFontRevision;
+    private double cachedBoxHeight;
     private final Map<LyricLine, float[]> wordLiftCache = new IdentityHashMap<LyricLine, float[]>();
     /** 排版缓存是按这套几何建的；任何一项变了就整批作废。 */
     private double cachedWrapW = Double.NaN;
@@ -149,28 +161,11 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private String lastTrackKey;
 
     // 逐帧复用的暂存数组（只增不减），避免每帧分配
-    private double[] lineTops = new double[0];
-    private double[] lineHeights = new double[0];
-    private double[] lineCenter = new double[0];
     private double[] wordX = new double[0];
     private int[] wordRow = new int[0];
-    private double[] wordLift = new double[0];
 
     private float beatPulse;
     private long beatLastNs;
-
-    /** 一行的折行结果。译文不参与——mp 的浮动挂件不显示译文。 */
-    private static final class LineLayout {
-        /** 每个物理行起始的字词下标，长度 = 行数 + 1；行级歌词为 null。 */
-        int[] rowStart;
-        /** 行级歌词折行后的每一行文本；逐字歌词为 null。 */
-        String[] plainRows;
-        int mainRows;
-        /** 这一行占掉的总纵向高度。 */
-        double height;
-        /** 主文本块的垂直中心，滚动锚点与缩放锚点都用它。 */
-        double mainCenter;
-    }
 
     private static final String[] EMPTY_ROWS = new String[0];
 
@@ -209,21 +204,17 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      */
     private static CFontRenderer fontForRow(double rowH) {
         CFontRenderer[] ladder = fontLadder();
-        CFontRenderer picked = ladder[0];
-        for (int i = 0; i < ladder.length; i++) {
+        for (int i = ladder.length - 1; i >= 0; i--) {
             CFontRenderer candidate = ladder[i];
-            if (candidate == null || candidate.getHeight() <= 0) {
-                continue;
-            }
-            if (candidate.getHeight() * ROW_SLOT_RATIO <= rowH) {
-                picked = candidate;
-            }
+            if (candidate == null) continue;
+            int height = candidate.getHeight();
+            if (height > 0 && height * ROW_SLOT_RATIO <= rowH) return candidate;
         }
-        return picked;
+        return ladder[0];
     }
 
     /** 当前帧选中的字体。每帧在 {@link #render} 开头定下来，本类其它方法都读它。 */
-    private CFontRenderer font = FontManager.pf28bold;
+    private CFontRenderer font;
     /**
      * 画一帧。调用方负责已经把 HUD 的位置与缩放矩阵压好。
      *
@@ -250,6 +241,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         int vis = singleLineMode ? 1 : clampInt(HudConfig.blossomVisibleLines, 1, 5);
         double rowH = bh / vis;
         font = fontForRow(rowH);
+        if (font == null) return;
         double glyphH = font.getHeight();
         if (glyphH <= 0) {
             return;
@@ -258,39 +250,20 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         final double corner = Math.min(CORNER_MAX, Math.max(CORNER_MIN, bh * CORNER_RATIO));
         drawPanel(rx, ry, bw, bh, corner, highRgb);
 
-        invalidateOnTrackChange();
-
         long posMs = CloudMusic.positionMsNow();
         double px = bw * PAD_X_RATIO;
         double wrapW = Math.max(1.0, (bw - px * 2.0) * WRAP_RATIO);
         double mainStep = glyphH * MAIN_STEP_RATIO;
-        invalidateOnGeometryChange(wrapW, rowH, glyphH);
+        ensureLayout(lyrics, bh, wrapW, rowH, glyphH, mainStep);
+        int activeIdx = layout.activeIndex(posMs);
 
-        // 当前行 = 第一条「还没唱完」的行。按结束时间而不是下一行的开始时间切换，
-        // 两行之间有间隙时才不会出现一段谁都不亮的空窗。
-        int activeIdx = n - 1;
-        for (int i = 0; i < n; i++) {
-            if (posMs < endMs(lyrics.get(i))) {
-                activeIdx = i;
-                break;
-            }
-        }
-
-        final double clipX = rx;
-        final double clipY = ry;
-        final double clipW = bw;
-        final double clipH = bh;
-        StencilClipManager.beginClip(new Runnable() {
-            public void run() {
-                SkijaShapes.roundedRect(clipX, clipY, clipW, clipH, corner, -1);
-            }
-        });
+        StencilClipManager.beginClip(() -> SkijaShapes.roundedRect(rx, ry, bw, bh, corner, -1));
         try {
             if (vis == 1) {
-                drawSingleLine(lyrics, activeIdx, posMs, rx, ry, bw, bh, px, wrapW, rowH,
+                drawSingleLine(lyrics, activeIdx, posMs, rx, ry, bh, px, wrapW,
                         mainStep, baseRgb, highRgb);
             } else {
-                drawList(lyrics, activeIdx, vis, posMs, rx, ry, bw, bh, px, wrapW, rowH,
+                drawList(lyrics, activeIdx, vis, posMs, rx, ry, bh, px, wrapW, rowH,
                         mainStep, baseRgb, highRgb);
             }
         } finally {
@@ -369,63 +342,42 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         }
     }
 
-    /**
-     * 换歌时重新播种。
-     *
-     * <p>{@code CloudMusic.lyrics} 是个 final 的列表实例，换歌是清空重填而不是换引用，
-     * 所以不能像 mp 那样比较列表身份，要比 {@link CloudMusic#lyricsTrackKey}。不重置的话
-     * 弹簧会停在上一首的偏移上，新歌开头每一行都被滚出卡片外面。</p>
-     */
-    private void invalidateOnTrackChange() {
+    /** 同一首歌也能换歌词源；同高的字体换字族也可能改变所有折行点。 */
+    private void ensureLayout(List<LyricLine> lyrics, double bh, double wrapW,
+                              double rowH, double glyphH, double mainStep) {
         String key = CloudMusic.lyricsTrackKey;
-        if (key == null ? lastTrackKey == null : key.equals(lastTrackKey)) {
-            return;
+        long revision = CloudMusic.lyricsRevision;
+        if (revision != lastRevision || !Objects.equals(key, lastTrackKey) || lastLineCount != lyrics.size()) {
+            lastTrackKey = key;
+            lastRevision = revision;
+            lastLineCount = lyrics.size();
+            layout = null;
+            wordLiftCache.clear();
+            lineSpringInit = scaleSpringInit = singleScaleInit = false;
+            springAnchorPrev = Integer.MIN_VALUE;
         }
-        lastTrackKey = key;
-        layoutCache.clear();
-        wordWidthCache.clear();
-        wordLiftCache.clear();
-        lineSpringInit = false;
-        scaleSpringInit = false;
-        singleScaleInit = false;
-        springAnchorPrev = Integer.MIN_VALUE;
-        lastRestOffset = Double.NaN;
-    }
-
-    /** 盒子被拖过、行数被改过或字体换过档，折行结果就不再成立。 */
-    private void invalidateOnGeometryChange(double wrapW, double rowH, double glyphH) {
-        if (Math.abs(wrapW - cachedWrapW) < .01 && Math.abs(rowH - cachedRowH) < .01
-                && Math.abs(glyphH - cachedGlyphH) < .01) {
-            return;
-        }
+        long metrics = font.metricsRevision();
+        if (layout != null && cachedFont == font && cachedFontRevision == metrics
+                && cachedBoxHeight == bh && Math.abs(wrapW - cachedWrapW) < .01
+                && Math.abs(rowH - cachedRowH) < .01 && Math.abs(glyphH - cachedGlyphH) < .01) return;
+        cachedFont = font;
+        cachedFontRevision = metrics;
+        cachedBoxHeight = bh;
         cachedWrapW = wrapW;
         cachedRowH = rowH;
         cachedGlyphH = glyphH;
-        layoutCache.clear();
-        wordWidthCache.clear();
+        layout = new BlossomLayout(lyrics, bh, line -> measureLine(line, wrapW, rowH, mainStep));
     }
 
     // ── 多行列表 ──────────────────────────────────────────────────────────────
 
     private void drawList(List<LyricLine> lyrics, int activeIdx, int vis, long posMs,
-                          double rx, double ry, double bw, double bh, double px,
+                          double rx, double ry, double bh, double px,
                           double wrapW, double rowH, double mainStep, int baseRgb, int highRgb) {
         int n = lyrics.size();
-        ensureLineArrays(n);
-        for (int i = 0; i < n; i++) {
-            LineLayout lay = layoutFor(lyrics.get(i), wrapW, rowH, mainStep);
-            lineHeights[i] = lay.height;
-            lineCenter[i] = lay.mainCenter;
-        }
-        // 起点留 0.7 个盒高：第一行也要能从卡片下缘滑进来，而不是一开始就贴在中线上。
-        double cum = bh * .7;
-        for (int i = 0; i < n; i++) {
-            lineTops[i] = cum;
-            cum += lineHeights[i];
-        }
-
+        if (layout.prepareList()) lastRestOffset = Double.NaN;
         double centerY = ry + bh * .5;
-        double restOffset = centerY - (lineTops[activeIdx] + lineCenter[activeIdx]);
+        double restOffset = centerY - (layout.top(activeIdx) + layout.row(activeIdx).mainCenter);
         ensureSprings(n);
 
         long nowNs = System.nanoTime();
@@ -440,12 +392,10 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
 
         retarget(lyrics, activeIdx, restOffset, ry, rowH);
 
-        // 每一根都要走，包括画不到的：它们的排队延迟得继续跑，滑进来时才对得上相位。
+        // 级联队列里还有目标的弹簧也必须推进；整组静止以后才停止遍历。
         if (springDt > 0) {
-            for (int i = 0; i < n; i++) {
-                lineSpring[i].update(springDt);
-                scaleSpring[i].update(springDt);
-            }
+            if (linesMoving) linesMoving = advanceSprings(lineSpring, springDt);
+            if (scalesMoving) scalesMoving = advanceSprings(scaleSpring, springDt);
         }
         updateScaleTargets(n, activeIdx);
 
@@ -454,11 +404,11 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         int hi = Math.min(n - 1, activeIdx + (vis - 1 - half) + 1);
         for (int i = lo; i <= hi; i++) {
             double drawY = lineSpring[i].getCurrentPosition();
-            if (drawY + lineHeights[i] < ry || drawY > ry + bh) {
+            Row lay = layout.row(i);
+            if (drawY + lay.height < ry || drawY > ry + bh) {
                 continue;
             }
             LyricLine line = lyrics.get(i);
-            LineLayout lay = layoutFor(line, wrapW, rowH, mainStep);
             long prevEnd = i == 0 ? Long.MIN_VALUE / 2 : endMs(lyrics.get(i - 1));
             double activeK = computeActiveK(line, posMs, prevEnd);
             double baseAlpha = Math.max(MIN_ALPHA, IDLE_ALPHA + (1.0 - IDLE_ALPHA) * activeK);
@@ -466,13 +416,14 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                     baseRgb, highRgb, scaleSpring[i].getCurrentPosition(), wrapW);
         }
     }
-    private void ensureLineArrays(int n) {
-        if (lineTops.length == n) {
-            return;
+
+    private static boolean advanceSprings(SpringAnimation[] springs, double dt) {
+        boolean moving = false;
+        for (SpringAnimation spring : springs) {
+            spring.update(dt);
+            if (!moving && !spring.isArrived()) moving = true;
         }
-        lineTops = new double[n];
-        lineHeights = new double[n];
-        lineCenter = new double[n];
+        return moving;
     }
 
     private void ensureSprings(int n) {
@@ -485,10 +436,8 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         }
         if (scaleSpring.length != n) {
             scaleSpring = new SpringAnimation[n];
-            scaleTarget = new double[n];
             for (int i = 0; i < n; i++) {
                 scaleSpring[i] = new SpringAnimation(SCALE_SPRING);
-                scaleTarget[i] = Double.NaN;
             }
             scaleSpringInit = false;
         }
@@ -510,7 +459,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         boolean layoutMoved = Double.isNaN(lastRestOffset)
                 || Math.abs(restOffset - lastRestOffset) > .5;
         boolean bigJump = lineSpringInit
-                && Math.abs(restOffset + lineTops[0] - lineSpring[0].getCurrentPosition()) > rowH * 3.0;
+                && Math.abs(restOffset + layout.top(0) - lineSpring[0].getCurrentPosition()) > rowH * 3.0;
         if (!anchorMoved && !layoutMoved && !bigJump) {
             return;
         }
@@ -529,14 +478,15 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         springAnchorPrev = activeIdx;
         lastRestOffset = restOffset;
 
+        linesMoving = lineSpringInit && !bigJump;
         double delay = 0.0;
         double baseDelay = LINE_DELAY_S;
         for (int i = 0; i < n; i++) {
-            double restTop = restOffset + lineTops[i];
-            if (lineSpringInit && !bigJump) {
+            double restTop = restOffset + layout.top(i);
+            if (linesMoving) {
                 lineSpring[i].setTargetPosition(restTop, delay);
             } else {
-                lineSpring[i].setPosition(restTop);
+                lineSpring[i].snapTo(restTop);
             }
             // 只有还在卡片里（或下方）的行才累加延迟；越过锚点之后步长收紧，下面的行因此抱团。
             if (restTop >= ry) {
@@ -552,23 +502,27 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     /**
      * 整行缩放的目标：当前行放大到「整行缩放」的读数，其它播放中的行 0.97，暂停时全部 1.0。
      *
-     * <p>目标没变就不重新下达。Mu 的弹簧在 {@code setTargetPosition} 里无条件重建解析解，
-     * 每帧调用等于每帧把时钟归零。</p>
+     * <p>仅播放状态切换时整组重定向；正常换行只更新前后两个锚点。</p>
      */
     private void updateScaleTargets(int n, int activeIdx) {
         boolean playing = CloudMusic.isAudibleNow();
         double emphasis = HudConfig.currentLineScale;
-        for (int i = 0; i < n; i++) {
-            double target = !playing ? 1.0 : (i == activeIdx ? emphasis : SCALE_ASPECT);
-            if (!scaleSpringInit) {
-                scaleSpring[i].setPosition(target);
-                scaleTarget[i] = target;
-            } else if (target != scaleTarget[i]) {
-                scaleSpring[i].setTargetPosition(target);
-                scaleTarget[i] = target;
+        if (!scaleSpringInit || playing != scalePlaying) {
+            for (int i = 0; i < n; i++) {
+                double target = !playing ? 1.0 : (i == activeIdx ? emphasis : SCALE_ASPECT);
+                if (scaleSpringInit) scaleSpring[i].setTargetPosition(target);
+                else scaleSpring[i].setPosition(target);
             }
+            scalesMoving = scaleSpringInit;
+            scaleSpringInit = true;
+        } else if (playing && (scaleAnchor != activeIdx || scaleEmphasis != emphasis)) {
+            if (scaleAnchor != activeIdx) scaleSpring[scaleAnchor].setTargetPosition(SCALE_ASPECT);
+            scaleSpring[activeIdx].setTargetPosition(emphasis);
+            scalesMoving = true;
         }
-        scaleSpringInit = true;
+        scalePlaying = playing;
+        scaleAnchor = activeIdx;
+        scaleEmphasis = emphasis;
     }
 
     // ── 单行模式 ──────────────────────────────────────────────────────────────
@@ -579,11 +533,11 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      * <p>可见行数为 1 时那套级联/滚动弹簧只会产生一次没人要的上飘：本来就没有别的行可以滚。</p>
      */
     private void drawSingleLine(List<LyricLine> lyrics, int activeIdx, long posMs,
-                                double rx, double ry, double bw, double bh, double px,
-                                double wrapW, double rowH, double mainStep,
+                                double rx, double ry, double bh, double px,
+                                double wrapW, double mainStep,
                                 int baseRgb, int highRgb) {
         LyricLine line = lyrics.get(activeIdx);
-        LineLayout lay = layoutFor(line, wrapW, rowH, mainStep);
+        Row lay = layout.singleRow(activeIdx);
         double glyphH = font.getHeight();
         double blockH = (lay.mainRows - 1) * mainStep + glyphH;
         double drawY = ry + (bh - blockH) * .5;
@@ -626,14 +580,14 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private static final int DARK = 1;
     private static final int SWEEPING = 2;
 
-    private void drawScaledLine(LyricLine line, LineLayout lay, double x, double y, long posMs,
+    private void drawScaledLine(LyricLine line, Row lay, double x, double y, long posMs,
                                 double activeK, double baseAlpha, double mainStep,
                                 int baseRgb, int highRgb, double scale, double wrapW) {
         drawScaledLine(line, lay, x, y, posMs, activeK, baseAlpha, mainStep, baseRgb, highRgb,
                 scale, lay.mainCenter, wrapW);
     }
 
-    private void drawScaledLine(LyricLine line, LineLayout lay, double x, double y, long posMs,
+    private void drawScaledLine(LyricLine line, Row lay, double x, double y, long posMs,
                                 double activeK, double baseAlpha, double mainStep,
                                 int baseRgb, int highRgb, double scale, double anchorOffsetY,
                                 double wrapW) {
@@ -643,7 +597,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         scaleAtPos(x + alignAnchor(wrapW), y + anchorOffsetY, scale);
         try {
             if (lay.rowStart != null) {
-                drawWordRow(line, x, y, posMs, activeK, baseAlpha, lay.rowStart, mainStep,
+                drawWordRow(line, x, y, posMs, activeK, baseAlpha, lay, mainStep,
                         baseRgb, highRgb, wrapW);
             } else if (lay.plainRows != null) {
                 int argb = (alpha255(baseAlpha) << 24) | (baseRgb & 0xFFFFFF);
@@ -701,11 +655,12 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      * 右端之外恒为未唱色，正好就是 mp 那个片元着色器的语义，而且一整个词只画一次。</p>
      */
     private void drawWordRow(LyricLine line, double x, double y, long posMs, double activeK,
-                             double baseAlpha, int[] rowStart, double mainStep,
+                             double baseAlpha, Row lay, double mainStep,
                              int baseRgb, int highRgb, double wrapW) {
         List<LyricLine.Word> words = line.words;
         int n = words.size();
-        float[] ww = wordWidths(line, font);
+        float[] ww = lay.wordWidths;
+        int[] rowStart = lay.rowStart;
         if (n <= 0 || ww.length != n) {
             return;
         }
@@ -717,10 +672,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
             int to = Math.min(rowStart[r + 1], n);
             // 每个物理行各算各的宽度再决定起步点：折行之后每行长短不一，整块用一个偏移
             // 只会让短行看起来还是贴左。
-            double rowWidth = 0.0;
-            for (int i = from; i < to; i++) {
-                rowWidth += ww[i];
-            }
+            double rowWidth = lay.rowWidths[r];
             double acc = x + alignOffset(rowWidth, wrapW);
             for (int i = from; i < to; i++) {
                 wordX[i] = acc;
@@ -777,7 +729,6 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                     * liftSpringK((posMs - words.get(i).timestamp) / 1000.0) * activeK;
             double k = target < liftState[i] ? LIFT_RISE_K : LIFT_FALL_K;
             liftState[i] += (float) ((target - liftState[i]) * k);
-            wordLift[i] = liftState[i];
         }
 
         int litArgb = (alpha255(baseAlpha) << 24) | (highRgb & 0xFFFFFF);
@@ -790,7 +741,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                 if (text == null || text.isEmpty()) {
                     continue;
                 }
-                double rowY = y + wordRow[i] * mainStep + wordLift[i];
+                double rowY = y + wordRow[i] * mainStep + liftState[i];
                 int state = sweepState(i, n, sweepWord, sweepRow, headX, fadeW, ww);
                 if (state == SWEEPING && sweep == null) {
                     sweep = Shader.makeLinearGradient((float) (headX - fadeW), 0f, (float) headX, 0f,
@@ -887,80 +838,22 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      * <p>折行阈值是文字列宽的 70% 而不是 100%：mp 刻意留出右侧空白，让「这一行还没结束」
      * 一眼就能看出来，而且当前行放大时不会顶到卡片边缘。</p>
      */
-    private LineLayout layoutFor(LyricLine line, double wrapW, double rowH, double mainStep) {
-        LineLayout cached = layoutCache.get(line);
-        if (cached != null) {
-            return cached;
-        }
-        LineLayout lay = new LineLayout();
-        boolean metricsSuspicious = false;
-        if (hasTimedWords(line)) {
-            float[] ww = wordWidths(line, font);
-            int count = ww.length;
-            int[] starts = new int[count + 2];
-            int used = 0;
-            starts[used++] = 0;
-            double acc = 0;
-            for (int i = 0; i < count; i++) {
-                if (acc > 0 && acc + ww[i] > wrapW) {
-                    starts[used++] = i;
-                    acc = 0;
-                }
-                acc += ww[i];
-            }
-            starts[used++] = count;
-            lay.rowStart = java.util.Arrays.copyOf(starts, used);
-            lay.mainRows = Math.max(1, used - 1);
-            // wordWidths 量到 0 宽（字形还没上传）时这份排版不可信，不进缓存——
-            // 下一帧量到真宽后重算；缓存只收一次可信结果。
-            metricsSuspicious = wordWidthsPending(line);
-        } else {
+    private Row measureLine(LyricLine line, double wrapW, double rowH, double mainStep) {
+        if (CloudMusic.haveNoWords || line.words.size() <= 1 || !line.hasTimedWords()) {
             String text = line.getLyric();
-            lay.plainRows = text == null || text.isEmpty() ? EMPTY_ROWS : font.fitWidth(text, wrapW);
-            lay.mainRows = Math.max(1, lay.plainRows.length);
+            String[] rows = text == null || text.isEmpty() ? EMPTY_ROWS : font.fitWidth(text, wrapW);
+            return new Row(rows, rowH, mainStep);
         }
-        lay.height = rowH + (lay.mainRows - 1) * mainStep;
-        lay.mainCenter = rowH * .5 + (lay.mainRows - 1) * mainStep * .5;
-        if (!metricsSuspicious) {
-            layoutCache.put(line, lay);
+        float[] widths = new float[line.words.size()];
+        boolean pending = false;
+        for (int i = 0; i < widths.length; i++) {
+            LyricLine.Word word = line.words.get(i);
+            if (word == null || word.word == null || word.word.isEmpty()) continue;
+            widths[i] = (float) font.getStringWidthD(word.word);
+            // 字形未就绪时只重试这一行，别把暂时的 0 宽固化到整首歌。
+            if (widths[i] <= 0f) pending = true;
         }
-        return lay;
-    }
-
-    /** 词宽缓存里没有这行 = 刚量过且量出了 0 宽（见 {@link #wordWidths}），本次排版先别固化。 */
-    private boolean wordWidthsPending(LyricLine line) {
-        return hasTimedWords(line) && !wordWidthCache.containsKey(line);
-    }
-
-    private static boolean hasTimedWords(LyricLine line) {
-        return !CloudMusic.haveNoWords && line.words.size() > 1 && line.hasTimedWords();
-    }
-
-    private float[] wordWidths(LyricLine line, CFontRenderer font) {
-        List<LyricLine.Word> words = line.words;
-        int n = words.size();
-        float[] cached = wordWidthCache.get(line);
-        if (cached != null && cached.length == n) {
-            return cached;
-        }
-        float[] widths = new float[n];
-        boolean anyZero = false;
-        for (int i = 0; i < n; i++) {
-            LyricLine.Word word = words.get(i);
-            widths[i] = word == null || word.word == null ? 0f
-                    : (float) font.getStringWidthD(word.word);
-            if (word != null && word.word != null && !word.word.isEmpty() && widths[i] <= 0f) {
-                anyZero = true;
-            }
-        }
-        // 字形按需异步生成：量出 0 宽的词表不可信，不能写进缓存——
-        // wordWidthCache 是 IdentityHashMap、只在换歌/改几何时清，
-        // 一旦固化，错误的折行与 KTV 扫光位置会陪完一整首歌。
-        if (anyZero) {
-            return widths;
-        }
-        wordWidthCache.put(line, widths);
-        return widths;
+        return new Row(widths, pending, wrapW, rowH, mainStep);
     }
 
     /** 逐字上浮的位移要跨帧保留，所以按行存一份，不能每帧新建。 */
@@ -980,13 +873,9 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         }
         wordX = new double[n];
         wordRow = new int[n];
-        wordLift = new double[n];
     }
     // ── 时间轴与曲线 ──────────────────────────────────────────────────────────
 
-    private static long endMs(LyricLine line) {
-        return line.timestamp + Math.max(0L, line.duration);
-    }
 
     /**
      * 这一行的「活动度」0..1：提前 600ms 淡入、唱完 250ms 淡出。

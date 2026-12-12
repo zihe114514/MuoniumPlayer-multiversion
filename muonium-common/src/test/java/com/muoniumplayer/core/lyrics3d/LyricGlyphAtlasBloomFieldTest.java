@@ -171,6 +171,65 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void longUpcomingLineCompletesTheFieldPassEvenWhenItOutgrowsTheLru() throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (char c = '!'; c <= '~'; c++) text.append(c);
+        String line = text.toString();
+        for (int i = 0; i <= line.length(); i++) {
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.prewarmBloomFields(line, .5f);
+            LyricGlyphAtlas.prewarmUpcomingCells(line, 0x123456, false, 0, .5f, 0, 0);
+            if (!host.pixels.isEmpty()) break;
+        }
+        assertTrue(fields().size() <= intField("BLOOM_FIELD_ENTRIES"));
+        assertEquals(1, host.pixels.size(), "evicted prefix must not starve the first ink cell");
+    }
+
+    @Test
+    void prewarmResumesBetweenInkAndGlowAndRestartsOnColorOrFontChange() {
+        String line = "A A\uD83C\uDFB5B";
+        for (int i = 0; i < 6; i++) {
+            LyricGlyphAtlas.beginFrame();
+            for (int j = 0; j < 2; j++) {
+                LyricGlyphAtlas.prewarmUpcomingCells(line, 0x804020, true, .45f, .5f, 0xFF8040,
+                        TextGlow.GLOW_TIER_ULTRA);
+            }
+            assertEquals(Math.min(i + 1, 4), host.pixels.size());
+        }
+        assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xFF804020));
+        assertNotNull(glow('B', .45f, .5f, 0xFF8040));
+        assertEquals(4, host.pixels.size(), "the live lookup must reuse both prewarmed cell types");
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells(line, 0xFFFFFF, true, .45f, .5f, 0xFF8040,
+                TextGlow.GLOW_TIER_ULTRA);
+        assertEquals(5, host.pixels.size());
+        LyricGlyphAtlas.onFontChanged();
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells(line, 0xFFFFFF, true, .45f, .5f, 0xFF8040,
+                TextGlow.GLOW_TIER_ULTRA);
+        assertEquals(6, host.pixels.size());
+        assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xFFFFFF));
+        assertEquals(6, host.pixels.size());
+    }
+
+    @Test
+    void failedSpeculationDoesNotPoisonTheNextLineOrBlockLiveRetries() {
+        LyricGlyphAtlas.beginFrame();
+        host.reject = true;
+        LyricGlyphAtlas.prewarmUpcomingCells("AB", 0xFFFFFF, false, 0, 1, 0, 0);
+        host.reject = false;
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells("AB", 0xFFFFFF, false, 0, 1, 0, 0);
+        assertNotNull(LyricGlyphAtlas.getInkCell('B', 0xFFFFFF));
+        assertEquals(1, host.pixels.size());
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells("AC", 0xFFFFFF, false, 0, 1, 0, 0);
+        assertEquals(2, host.pixels.size());
+        assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xFFFFFF));
+        assertEquals(2, host.pixels.size());
+    }
+
+    @Test
     void lruAndFloatBudgetBoundMemoryEvenWhenKeysKeepChanging() throws Exception {
         float[] mask = new float[64 * 64];
         for (int y = 20; y < 40; y++) for (int x = 24; x < 32; x++) mask[y * 64 + x] = 1f;

@@ -10,6 +10,8 @@ import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.ImageInfo;
 
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +28,7 @@ import java.util.Map;
  * <h2>烘焙与坐标口径</h2>
  * <p>每个字符用烘焙字体（{@link #bakeFont}，界面正文字体的
  * {@code LYRIC_SIZE * BAKE_SCALE = 50px} 派生档，见 {@link CFontRenderer#deriveAtSize}）
- * 在离屏 Skija 位图上光栅化；世界侧绘制时除回 {@link #BAKE_SCALE} 缩到设计像素 ——
+ * 在离屏 Skija 位图上光栅化；世界侧绘制时除回 {@link GlyphCell#scale} 缩到设计像素 ——
  * 5 倍超采样，放大不糊、缩小发丝级抗锯齿。</p>
  *
  * <p>格子内部布局（烘焙像素）：四周 {@code pad} 留白，字位框（lineBox）从
@@ -46,7 +48,7 @@ import java.util.Map;
  * <h2>页与淘汰</h2>
  * <p>格子 shelf-packing 进 1024² 的页，最多 {@link #MAX_PAGES}
  * 页 LRU（按整页逐出，不回收半空页的碎片）。像素留在 Java 堆，纹理的创建/上传/删除
- * 经 {@link Host} 由树侧绑定本树 GL —— 本类纯 CPU、纯 Java，五树共享。</p>
+ * 经 {@link Host} 由树侧绑定本树 GL —— 本类纯 CPU、纯 Java，七树共享。</p>
  */
 public final class LyricGlyphAtlas {
 
@@ -124,7 +126,8 @@ public final class LyricGlyphAtlas {
     /** Detached pages stay alive until deferred world geometry from the frame is consumed. */
     private static final List<RetiredPage> RETIRED_PAGES = new ArrayList<>();
     /** 缓存键 → 格子。 */
-    private static final Map<String, GlyphCell> CELLS = new LinkedHashMap<>(256);
+    private static final Map<CellKey, GlyphCell> CELLS = new HashMap<>(256);
+    private static long useSequence;
     /** Ultra 的形状只依赖字形与真实扩散值，颜色/强度变体不重复光栅化和卷积。 */
     private static final Map<String, BloomGlyph> BLOOM_FIELDS = new LinkedHashMap<>(128, .75f, true);
     private static final int BLOOM_FIELD_ENTRIES = 64;
@@ -162,30 +165,9 @@ public final class LyricGlyphAtlas {
         return fontGeneration;
     }
 
-    /**
-     * 帧内烘焙预算：同一帧最多烘焙多少格 + 多少毫秒（渲染线程帧内同步烘焙的
-     * 掉帧闸）。
-     *
-     * <p>这三个数字是<b>实测标定</b>的，不是拍的（本机 CJK 50px 墨格：
-     * 光栅化 + readPixels ≈ 0.58ms/格；Ultra 晕格 bloom 管线 ≈ 8ms/格）。</p>
-     */
+    /** 按格型分别限制次数和耗时，所有类型另受总耗时闸约束；已开始的单格不抢占。 */
     private static final int BAKES_PER_FRAME_BUDGET = 2;
     private static final long BAKE_NANOS_BUDGET = 2_000_000L;
-    /**
-     * 墨格的独立预算（比晕格宽，但<b>受毫秒闸硬约束</b>）。
-     *
-     * <p>墨格是<b>不可缺</b>的字形本体：返回 null 时宿主会逐字回退像素字
-     * （非绘光档）或静默跳过（绘光档），两种都是肉眼可见的闪烁/吞字 —— 比
-     * 掉一帧难看得多。晕格则可以安全丢弃（只丢光晕、不丢字），所以晕格没有
-     * 独立加宽。</p>
-     *
-     * <p><b>为什么从 24 格 / 24ms 收到 8 格 / 5ms</b>：24 格的额度是按旧代码
-     * 「单格约 1ms」估的，实测 CJK 墨格 0.58ms 时 24 格仍是 14ms —— 换句首帧
-     * 一次性烘完一句生字，单帧直接掉到 ~20fps。这正是「外文歌 + 开翻译换句时
-     * 大幅掉帧」的主因：副行整句都是新字形。8 格 × 0.58ms ≈ 4.6ms 落在 5ms
-     * 闸内；30 字的一句摊到 4 帧补齐（~66ms），完全淹没在换句的逐字飞行动画
-     * （700ms）里，肉眼不可辨。毫秒闸兜住更慢的机器/更大的字号。</p>
-     */
     private static final int INK_BAKES_PER_FRAME_BUDGET = 4;
     private static final long INK_BAKE_NANOS_BUDGET = 2_000_000L;
     private static final int DECOR_BAKES_PER_FRAME_BUDGET = 1;
@@ -279,9 +261,12 @@ public final class LyricGlyphAtlas {
          * 世界侧 quad 尺寸按各自 scale 折算 —— 晕/墨两格域不同，绝不能共用一个除数。 */
         public final int scale;
 
-        GlyphCell(Object page, int x, int y, int w, int h,
+        private final Page owner;
+
+        GlyphCell(Page owner, int x, int y, int w, int h,
                   int inkX, int inkY, float advance, int inkHeight, int scale) {
-            this.page = page;
+            this.owner = owner;
+            this.page = owner.handle;
             this.x = x;
             this.y = y;
             this.w = w;
@@ -302,8 +287,12 @@ public final class LyricGlyphAtlas {
         int shelfX;
         int shelfY;
         int shelfH;
-        /** LRU 触点：最后一次有格子被取用的纳秒时间。 */
-        long lastUseNanos;
+        // 只比较先后顺序。格子持有归属页，命中不再读时钟和遍历所有页。
+        long lastUse;
+
+        void touch() {
+            lastUse = ++useSequence;
+        }
 
         Page(Object handle, int width, int height) {
             this.handle = handle;
@@ -311,14 +300,14 @@ public final class LyricGlyphAtlas {
             this.height = height;
         }
 
+        /** 格间空隙（烘焙像素），与 UV 半像素内缩一起防止渗色。 */
+        static final int CELL_GAP = 2;
+
         /**
          * 在 (w,h) 格子的位置上探一个落点，不真正占用；放不下返回 null。
          * 返回 {x, y}。真正推进游标由 {@link #commit} 做 —— 烘焙成功才占用，
          * 失败不留洞。
          */
-        /** 格间空隙（烘焙像素）：邻格间距，UV 半像素内缩之外的渗色双保险。 */
-        static final int CELL_GAP = 2;
-
         int[] probe(int w, int h) {
             if (w > width || h > height) return null;
             // 当前 shelf 放得下？（格间空隙计入占用）
@@ -376,10 +365,10 @@ public final class LyricGlyphAtlas {
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
 
-            String key = inkKey(ch, inkRgb);
+            CellKey key = inkKey(ch, inkRgb);
             GlyphCell cell = CELLS.get(key);
             if (cell != null) {
-                touchLocked(cell);
+                cell.owner.touch();
                 return cell;
             }
 
@@ -392,7 +381,7 @@ public final class LyricGlyphAtlas {
             inkBakesThisFrame++;
             long inkBakeStart = System.nanoTime();
 
-            GlyphCell made = bakeInkLocked(h, font, key, ch, inkRgb);
+            GlyphCell made = bakeInkLocked(h, font, ch, inkRgb);
             inkBakeNanosThisFrame += System.nanoTime() - inkBakeStart;
             if (made == null) return null;
             CELLS.put(key, made);
@@ -404,16 +393,15 @@ public final class LyricGlyphAtlas {
     public static GlyphCell getOutlineCell(char ch, float strokeWidthDesignPx) {
         if (!Float.isFinite(strokeWidthDesignPx) || strokeWidthDesignPx <= 0f) return null;
         int strokeKey = Math.max(1, Math.round(strokeWidthDesignPx * 32f));
-        return getDecorCell(ch, outlineKey(ch, strokeKey), strokeKey / 32f, true);
+        return getDecorCell(ch, strokeKey);
     }
 
     /** White filled mask for vertex-tinted color-fringe copies; independent of lyric color. */
     public static GlyphCell getTintCell(char ch) {
-        return getDecorCell(ch, tintKey(ch), 0f, false);
+        return getDecorCell(ch, 0);
     }
 
-    private static GlyphCell getDecorCell(char ch, String key, float strokeWidthDesignPx,
-                                         boolean outline) {
+    private static GlyphCell getDecorCell(char ch, int strokeKey) {
         Host h = host;
         if (h == null) return null;
         synchronized (LOCK) {
@@ -421,9 +409,11 @@ public final class LyricGlyphAtlas {
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
 
+            boolean outline = strokeKey > 0;
+            CellKey key = outline ? outlineKey(ch, strokeKey) : tintKey(ch);
             GlyphCell cell = CELLS.get(key);
             if (cell != null) {
-                touchLocked(cell);
+                cell.owner.touch();
                 return cell;
             }
             if (decorBakesThisFrame >= DECOR_BAKES_PER_FRAME_BUDGET
@@ -434,8 +424,8 @@ public final class LyricGlyphAtlas {
             decorBakesThisFrame++;
             long start = System.nanoTime();
             GlyphCell made = outline
-                    ? bakeOutlineLocked(h, font, key, ch, strokeWidthDesignPx)
-                    : bakeInkLocked(h, font, key, ch, 0xFFFFFF);
+                    ? bakeOutlineLocked(h, font, ch, strokeKey / 32f)
+                    : bakeInkLocked(h, font, ch, 0xFFFFFF);
             decorBakeNanosThisFrame += System.nanoTime() - start;
             if (made == null) return null;
             CELLS.put(key, made);
@@ -463,10 +453,10 @@ public final class LyricGlyphAtlas {
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
 
-            String key = glowKey(ch, glowStrength, glowSpread, glowColorRgb, inkRgb, tier);
+            CellKey key = glowKey(ch, glowStrength, glowSpread, glowColorRgb, inkRgb, tier);
             GlyphCell cell = CELLS.get(key);
             if (cell != null) {
-                touchLocked(cell);
+                cell.owner.touch();
                 return cell;
             }
 
@@ -479,7 +469,7 @@ public final class LyricGlyphAtlas {
             bakesThisFrame++;
             long bakeStart = System.nanoTime();
 
-            GlyphCell made = bakeGlowLocked(h, font, key, ch, glowStrength, glowSpread,
+            GlyphCell made = bakeGlowLocked(h, font, ch, glowStrength, glowSpread,
                     glowColorRgb, inkRgb, tier);
             bakeNanosThisFrame += System.nanoTime() - bakeStart;
             if (made == null) return null;
@@ -533,6 +523,8 @@ public final class LyricGlyphAtlas {
             }
             PAGES.clear();
             CELLS.clear();
+            useSequence = 0;
+            upcoming = null;
             BLOOM_FIELDS.clear();
             bloomFieldFloats = 0;
             ADVANCE_CACHE.clear();
@@ -581,65 +573,33 @@ public final class LyricGlyphAtlas {
         }
     }
 
-    /** 缓存键：字符 + 颜色 + 发光参数（量化防滑块抖动）+ 字体世代。 */
-    static String cacheKey(char ch, int inkRgb, float glowStrength, float glowSpread, int glowColorRgb) {
-        return ch
-                + "|" + Integer.toHexString(inkRgb & 0xFFFFFF)
-                + "|" + Math.round(clamp01(glowStrength) * 64f)
-                + "|" + Math.round(clamp01(glowSpread / 1.8f) * 16f)
-                + "|" + Integer.toHexString(glowColorRgb & 0xFFFFFF)
-                + "|" + fontGeneration;
+    // 不同格型用不同的值类型隔离；命中时不拼接字符串和十六进制颜色。
+    interface CellKey {}
+    private record Ink(char ch, int rgb, int generation) implements CellKey {}
+    private record Outline(char ch, int strokeWidth32, int generation) implements CellKey {}
+    private record Tint(char ch, int generation) implements CellKey {}
+    private record Glow(char ch, int strength, int spread, int glowRgb, int inkRgb,
+                        int tier, int pipeline, int generation) implements CellKey {}
+
+    static CellKey inkKey(char ch, int inkRgb) {
+        return new Ink(ch, inkRgb & 0xFFFFFF, fontGeneration);
     }
 
-    /** 墨格键（晕/墨分离后墨格只依赖字与本体色）。"i|" 前缀防与晕格键相撞。 */
-    static String inkKey(char ch, int inkRgb) {
-        return "i|" + ch
-                + "|" + Integer.toHexString(inkRgb & 0xFFFFFF)
-                + "|" + fontGeneration;
+    static CellKey outlineKey(char ch, int strokeWidth32) {
+        return new Outline(ch, strokeWidth32, fontGeneration);
     }
 
-    static String outlineKey(char ch, int strokeWidth32) {
-        return "o|" + ch + "|" + strokeWidth32 + "|" + fontGeneration;
+    static CellKey tintKey(char ch) {
+        return new Tint(ch, fontGeneration);
     }
 
-    static String tintKey(char ch) {
-        return "t|" + ch + "|" + fontGeneration;
-    }
-
-    /**
-     * 晕格键。spread 上限 3.0（16 档量化 → 每档 0.167）；strength 64 档。
-     * 光色烘死进晕格像素。
-     *
-     * <p><b>墨色只进 Ultra 档的键</b>。Ultra 走 HDR bloom 管线
-     * （{@link #bakeBloomLocked}），它只用字形<b>覆盖掩码</b> + 光色，墨色根本不
-     * 参与像素生成 —— 键里带墨色会让「每个字墨色都不同」的场景（封面渐变！
-     * 每字一个 rgbOverride）把同一笔画烘成几十份逐像素相同的晕格。实测一句
-     * 30 字、单格烘焙 ~10ms，等于每次换句多烧 300ms 的同步烘焙。Standard/High
-     * 档走 {@link TextGlow#drawGlowOn} 的分层高斯，内层亮环会混墨色回收，
-     * 所以墨色必须留在那两个档的键里。</p>
-     */
-    static String glowKey(char ch, float glowStrength, float glowSpread, int glowColorRgb,
-                          int inkRgb, int tier) {
-        return "g|" + ch
-                + "|" + Math.round(clamp01(glowStrength) * 64f)
-                + "|" + Math.round(clamp01(glowSpread / 3.0f) * 16f)
-                + "|" + Integer.toHexString(glowColorRgb & 0xFFFFFF)
-                // Ultra 走纯掩码 bloom，墨色不参与像素 —— 不进键（见方法注释）
-                + (tier == TextGlow.GLOW_TIER_ULTRA
-                        ? "" : "|" + Integer.toHexString(inkRgb & 0xFFFFFF))
-                + "|" + tier
-                + "|v" + TextGlow.BLOOM_PIPELINE_VERSION
-                + "|" + fontGeneration;
-    }
-
-    private static void touchLocked(GlyphCell cell) {
-        long now = System.nanoTime();
-        for (Page p : PAGES) {
-            if (p.handle == cell.page) {
-                p.lastUseNanos = now;
-                return;
-            }
-        }
+    /** Ultra 只烘覆盖掩码与光色；Standard/High 的内层亮环还会混入墨色。 */
+    static CellKey glowKey(char ch, float glowStrength, float glowSpread, int glowColorRgb,
+                           int inkRgb, int tier) {
+        return new Glow(ch, Math.round(clamp01(glowStrength) * 64f),
+                Math.round(clamp01(glowSpread / 3f) * 16f), glowColorRgb & 0xFFFFFF,
+                tier == TextGlow.GLOW_TIER_ULTRA ? 0 : inkRgb & 0xFFFFFF,
+                tier, TextGlow.BLOOM_PIPELINE_VERSION, fontGeneration);
     }
 
     /**
@@ -647,13 +607,12 @@ public final class LyricGlyphAtlas {
      * 晕/墨分离：墨格 pad 回到防裁切最小余量，字形边缘由抗锯齿灰阶直接到
      * 格外 —— 晕的可见成分全在独立晕格里。
      */
-    private static GlyphCell bakeInkLocked(Host h, CFontRenderer font, String key, char ch,
+    private static GlyphCell bakeInkLocked(Host h, CFontRenderer font, char ch,
                                            int inkRgb) {
         if (!SkijaNatives.ensureLoaded()) return null;
         float advanceBake = (float) font.getStringWidthD(String.valueOf(ch));
         if (advanceBake <= 0.01f) return null;
         int inkH = Math.max(1, font.lineBox());
-        if (inkH <= 0) return null;
 
         int pad = minPadBake();
         int cellW = (int) Math.ceil(advanceBake) + pad * 2;
@@ -692,18 +651,17 @@ public final class LyricGlyphAtlas {
             return null;
         }
         page.commit(cellX, cellY, cellW, cellH);
-        page.lastUseNanos = System.nanoTime();
-        return new GlyphCell(page.handle, cellX, cellY, cellW, cellH,
+        page.touch();
+        return new GlyphCell(page, cellX, cellY, cellW, cellH,
                 pad, pad, advanceBake, inkH, bakeScale);
     }
 
-    private static GlyphCell bakeOutlineLocked(Host h, CFontRenderer font, String key, char ch,
+    private static GlyphCell bakeOutlineLocked(Host h, CFontRenderer font, char ch,
                                                float strokeWidthDesignPx) {
         if (!SkijaNatives.ensureLoaded()) return null;
         float advanceBake = (float) font.getStringWidthD(String.valueOf(ch));
         if (advanceBake <= 0.01f) return null;
         int inkH = Math.max(1, font.lineBox());
-        if (inkH <= 0) return null;
 
         float strokeBake = strokeWidthDesignPx * bakeScale;
         int pad = minPadBake() + (int) Math.ceil(strokeBake * 0.5f) + 1;
@@ -737,8 +695,8 @@ public final class LyricGlyphAtlas {
             return null;
         }
         page.commit(cellX, cellY, cellW, cellH);
-        page.lastUseNanos = System.nanoTime();
-        return new GlyphCell(page.handle, cellX, cellY, cellW, cellH,
+        page.touch();
+        return new GlyphCell(page, cellX, cellY, cellW, cellH,
                 pad, pad, advanceBake, inkH, bakeScale);
     }
 
@@ -753,7 +711,7 @@ public final class LyricGlyphAtlas {
      * 复用 → 屏幕上是错的色相。回退本身是「bloom 管线已失败」的兜底，观感降级
      * 可接受，但缓存键必须与像素保持一致。</p>
      */
-    private static GlyphCell bakeGlowLocked(Host h, CFontRenderer font, String key, char ch,
+    private static GlyphCell bakeGlowLocked(Host h, CFontRenderer font, char ch,
                                             float glowStrength, float glowSpread, int glowColorRgb,
                                             int inkRgb, int tier) {
         if (tier == TextGlow.GLOW_TIER_ULTRA) {
@@ -763,10 +721,10 @@ public final class LyricGlyphAtlas {
             }
             // 新管线失败（掩码/内存/异常）：回退旧分层烘焙。墨色传 0 —— 键里
             // 没有墨色，像素就不能依赖墨色（见方法注释）。
-            return bakeGlowLegacyLocked(h, font, key, ch, glowStrength, glowSpread,
+            return bakeGlowLegacyLocked(h, font, ch, glowStrength, glowSpread,
                     glowColorRgb, 0, tier);
         }
-        return bakeGlowLegacyLocked(h, font, key, ch, glowStrength, glowSpread,
+        return bakeGlowLegacyLocked(h, font, ch, glowStrength, glowSpread,
                 glowColorRgb, inkRgb, tier);
     }
 
@@ -790,149 +748,116 @@ public final class LyricGlyphAtlas {
     }
 
     private static boolean prewarmedThisFrame;
-    /** Last text whose fields were all present (skips per-frame key building once a line is warm). */
-    private static String prewarmDoneText;
-    private static float prewarmDoneSpread = Float.NaN;
-    private static int prewarmDoneGeneration = -1;
-    /** Chars whose shape cannot be prepared (no advance/mask): never retried for the same key. */
-    private static final java.util.Set<String> PREWARM_SKIP = new java.util.HashSet<>();
+    private static Upcoming upcoming;
+    private static final BitSet SEEN_CHARACTERS = new BitSet();
 
     /**
-     * Idle-frame prewarm of Ultra bloom convolution fields for upcoming text.
-     *
-     * <p>A field depends only on (char, exact spread, font generation) — not on color, strength
-     * or ink — so the line that is about to be sung can be prepared before its colors are known.
-     * When the line starts, each glow cell then costs only tint + upload instead of mask raster +
-     * convolution (≈1.5 ms of the ≈2 ms per new character).</p>
-     *
-     * <p>Never stacks on a busy frame: does nothing if this frame already baked any ink or glow
-     * cell, and prepares at most one field per frame. Fields are a pure CPU cache bounded by
-     * {@link #BLOOM_FIELD_ENTRIES}/{@link #BLOOM_FIELD_FLOAT_BUDGET}; no page or texture is
-     * touched, so this cannot evict live cells. Render thread, same lock as baking.</p>
+     * One forward pass per upcoming line. Rescanning from index zero can livelock when the
+     * line exceeds the convolution LRU: each newly prepared field evicts an earlier one.
+     * Keep only the current line, advance even on failure, and let live draws retry misses.
+     * All access is under LOCK; invalidateAll drops the plan with the old font generation.
      */
+    private static final class Upcoming {
+        final String text;
+        final String characters;
+        int fieldIndex;
+        int fieldSpreadBits;
+        int cellIndex;
+        boolean glowPending;
+        int ink, glow, tier;
+        float strength, spread;
+        boolean glowOn;
+
+        Upcoming(String text) {
+            this.text = text;
+            StringBuilder chars = new StringBuilder(text.length());
+            SEEN_CHARACTERS.clear();
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (!Character.isWhitespace(ch) && !Character.isSurrogate(ch) && !SEEN_CHARACTERS.get(ch)) {
+                    SEEN_CHARACTERS.set(ch);
+                    chars.append(ch);
+                }
+            }
+            characters = chars.toString();
+        }
+
+        void configureCells(int ink, boolean glowOn, float strength, float spread, int glow, int tier) {
+            if (this.ink == ink && this.glowOn == glowOn && (!glowOn || (this.glow == glow
+                    && this.tier == tier && Float.compare(this.strength, strength) == 0
+                    && Float.compare(this.spread, spread) == 0))) return;
+            this.ink = ink;
+            this.glowOn = glowOn;
+            this.strength = strength;
+            this.spread = spread;
+            this.glow = glow;
+            this.tier = tier;
+            cellIndex = 0;
+            glowPending = false;
+        }
+    }
+
+    private static Upcoming upcomingLocked(String text) {
+        if (upcoming == null || !text.equals(upcoming.text)) upcoming = new Upcoming(text);
+        return upcoming;
+    }
+
+    private static boolean canPrewarmLocked() {
+        return !prewarmedThisFrame && bakesThisFrame == 0 && inkBakesThisFrame == 0 && decorBakesThisFrame == 0;
+    }
+
+    /** Prepare one color-independent Ultra convolution on an idle frame; no atlas page upload. */
     public static void prewarmBloomFields(String text, float glowSpread) {
         if (text == null || text.isEmpty() || host == null) return;
         synchronized (LOCK) {
-            if (prewarmedThisFrame || bakesThisFrame > 0 || inkBakesThisFrame > 0) return;
-            if (text.equals(prewarmDoneText) && Float.floatToIntBits(glowSpread)
-                    == Float.floatToIntBits(prewarmDoneSpread) && prewarmDoneGeneration == fontGeneration) {
-                return;
+            if (!canPrewarmLocked()) return;
+            Upcoming plan = upcomingLocked(text);
+            int bits = Float.floatToIntBits(glowSpread);
+            if (plan.fieldSpreadBits != bits) {
+                plan.fieldSpreadBits = bits;
+                plan.fieldIndex = 0;
             }
-            for (int i = 0; i < text.length(); i++) {
-                char ch = text.charAt(i);
-                if (Character.isWhitespace(ch) || Character.isSurrogate(ch)) continue;
+            while (plan.fieldIndex < plan.characters.length()) {
+                char ch = plan.characters.charAt(plan.fieldIndex++);
                 String key = bloomFieldKey(ch, glowSpread);
-                if (BLOOM_FIELDS.containsKey(key) || PREWARM_SKIP.contains(key)) continue;
+                if (BLOOM_FIELDS.containsKey(key)) continue;
                 prewarmedThisFrame = true;
                 BloomGlyph glyph = prepareBloomGlyphLocked(ch, glowSpread);
-                if (glyph != null) {
-                    rememberBloomFieldLocked(key, glyph);
-                } else {
-                    if (PREWARM_SKIP.size() >= 256) PREWARM_SKIP.clear();
-                    PREWARM_SKIP.add(key);
-                }
+                if (glyph != null) rememberBloomFieldLocked(key, glyph);
                 return;
             }
-            prewarmDoneText = text;
-            prewarmDoneSpread = glowSpread;
-            prewarmDoneGeneration = fontGeneration;
         }
     }
 
-    private static String prewarmCellsDoneText;
-    private static int prewarmCellsDoneInk;
-    private static boolean prewarmCellsDoneGlow;
-    private static float prewarmCellsDoneStrength = Float.NaN;
-    private static float prewarmCellsDoneSpread = Float.NaN;
-    private static int prewarmCellsDoneGlowRgb;
-    private static int prewarmCellsDoneTier = -1;
-    private static int prewarmCellsDoneGeneration = -1;
-
-    /**
-     * Idle-frame prewarm of GPU atlas ink and glow cells for the upcoming lyric line.
-     * Prepares at most one missing cell per idle frame (when nothing was baked or prewarmed yet)
-     * so switching to the next line hits an already-warm atlas instead of stalling.
-     */
+    /** Share the idle-frame slot with field preparation. Resume at the next ink or glow cell. */
     public static void prewarmUpcomingCells(String text, int inkRgb,
                                             boolean glowOn, float glowStrength, float glowSpread,
                                             int glowColorRgb, int tier) {
-        if (text == null || text.isEmpty()) return;
-        Host h = host;
-        if (h == null) return;
+        if (text == null || text.isEmpty() || host == null) return;
         synchronized (LOCK) {
-            if (prewarmedThisFrame || bakesThisFrame > 0 || inkBakesThisFrame > 0 || decorBakesThisFrame > 0) {
-                return;
-            }
+            if (!canPrewarmLocked()) return;
             ensureBakeFontLocked();
-            CFontRenderer font = bakeFont;
-            if (font == null || font.fontHeight <= 0) return;
-
-            int maskedInk = inkRgb & 0xFFFFFF;
-            int maskedGlow = glowColorRgb & 0xFFFFFF;
-            boolean wantGlow = glowOn && glowStrength > 0.004f;
-            if (text.equals(prewarmCellsDoneText)
-                    && maskedInk == prewarmCellsDoneInk
-                    && wantGlow == prewarmCellsDoneGlow
-                    && Float.floatToIntBits(glowStrength) == Float.floatToIntBits(prewarmCellsDoneStrength)
-                    && Float.floatToIntBits(glowSpread) == Float.floatToIntBits(prewarmCellsDoneSpread)
-                    && maskedGlow == prewarmCellsDoneGlowRgb
-                    && tier == prewarmCellsDoneTier
-                    && prewarmCellsDoneGeneration == fontGeneration) {
+            if (bakeFont == null || bakeFont.fontHeight <= 0) return;
+            Upcoming plan = upcomingLocked(text);
+            plan.configureCells(inkRgb & 0xFFFFFF, glowOn && glowStrength > 0.004f,
+                    glowStrength, glowSpread, glowColorRgb & 0xFFFFFF, tier);
+            while (plan.cellIndex < plan.characters.length()) {
+                char ch = plan.characters.charAt(plan.cellIndex);
+                boolean glow = plan.glowPending;
+                plan.glowPending = plan.glowOn && !glow;
+                if (!plan.glowPending) plan.cellIndex++;
+                CellKey key = glow ? glowKey(ch, glowStrength, glowSpread, plan.glow, plan.ink, tier)
+                        : inkKey(ch, plan.ink);
+                if (CELLS.containsKey(key)) continue;
+                prewarmedThisFrame = true;
+                // Use the normal bake path, including its budgets, error handling and page ownership.
+                if (glow) getGlowCell(ch, glowStrength, glowSpread, plan.glow, plan.ink, tier);
+                else getInkCell(ch, plan.ink);
                 return;
             }
-
-            for (int i = 0; i < text.length(); i++) {
-                char ch = text.charAt(i);
-                if (Character.isWhitespace(ch) || Character.isSurrogate(ch)) continue;
-
-                String inkKeyStr = inkKey(ch, maskedInk);
-                if (!CELLS.containsKey(inkKeyStr) && !PREWARM_SKIP.contains(inkKeyStr)) {
-                    prewarmedThisFrame = true;
-                    inkBakesThisFrame++;
-                    long start = System.nanoTime();
-                    GlyphCell made = bakeInkLocked(h, font, inkKeyStr, ch, maskedInk);
-                    inkBakeNanosThisFrame += System.nanoTime() - start;
-                    if (made != null) {
-                        CELLS.put(inkKeyStr, made);
-                    } else {
-                        if (PREWARM_SKIP.size() >= 256) PREWARM_SKIP.clear();
-                        PREWARM_SKIP.add(inkKeyStr);
-                    }
-                    return;
-                }
-
-                if (wantGlow) {
-                    String glowKeyStr = glowKey(ch, glowStrength, glowSpread, maskedGlow, maskedInk, tier);
-                    if (!CELLS.containsKey(glowKeyStr) && !PREWARM_SKIP.contains(glowKeyStr)) {
-                        prewarmedThisFrame = true;
-                        bakesThisFrame++;
-                        long start = System.nanoTime();
-                        GlyphCell made = bakeGlowLocked(h, font, glowKeyStr, ch, glowStrength,
-                                glowSpread, maskedGlow, maskedInk, tier);
-                        bakeNanosThisFrame += System.nanoTime() - start;
-                        if (made != null) {
-                            CELLS.put(glowKeyStr, made);
-                        } else {
-                            if (PREWARM_SKIP.size() >= 256) PREWARM_SKIP.clear();
-                            PREWARM_SKIP.add(glowKeyStr);
-                        }
-                        return;
-                    }
-                }
-            }
-
-            prewarmCellsDoneText = text;
-            prewarmCellsDoneInk = maskedInk;
-            prewarmCellsDoneGlow = wantGlow;
-            prewarmCellsDoneStrength = glowStrength;
-            prewarmCellsDoneSpread = glowSpread;
-            prewarmCellsDoneGlowRgb = maskedGlow;
-            prewarmCellsDoneTier = tier;
-            prewarmCellsDoneGeneration = fontGeneration;
         }
     }
 
-    /** Ultra convolution is cached before tinting; final cells retain the original color/strength keys. */
     private static GlyphCell bakeBloomLocked(Host h, char ch,
                                              float glowStrength, float glowSpread, int glowColorRgb) {
         if ((glowColorRgb & 0xFFFFFF) == 0) return null;
@@ -960,8 +885,8 @@ public final class LyricGlyphAtlas {
             return null;
         }
         page.commit(at[0], at[1], cellW, cellH);
-        page.lastUseNanos = System.nanoTime();
-        return new GlyphCell(page.handle, at[0], at[1], cellW, cellH,
+        page.touch();
+        return new GlyphCell(page, at[0], at[1], cellW, cellH,
                 glyph.pad, glyph.pad, glyph.advance, glyph.inkHeight, TextGlow.GLOW_BAKE_SCALE);
     }
 
@@ -974,7 +899,6 @@ public final class LyricGlyphAtlas {
         float advanceBake = (float) font.getStringWidthD(String.valueOf(ch));
         if (advanceBake <= 0.01f) return null;
         int inkH = Math.max(1, font.lineBox());
-        if (inkH <= 0) return null;
         int glowPad = TextGlow.glowPadding(font, glowSpread, TextGlow.GLOW_TIER_ULTRA);
         int pad = Math.max(2 * TextGlow.GLOW_BAKE_SCALE, glowPad);
         int cellW = (int) Math.ceil(advanceBake) + pad * 2;
@@ -1005,14 +929,13 @@ public final class LyricGlyphAtlas {
      * 旧分层烘焙路径（TextGlow.drawGlowOn 的 Skija 高斯分层，5× 域）—— Standard/High 档主路，
      * 也是 Ultra 新管线的兜底。
      */
-    private static GlyphCell bakeGlowLegacyLocked(Host h, CFontRenderer font, String key, char ch,
+    private static GlyphCell bakeGlowLegacyLocked(Host h, CFontRenderer font, char ch,
                                                   float glowStrength, float glowSpread, int glowColorRgb,
                                                   int inkRgb, int tier) {
         if (!SkijaNatives.ensureLoaded()) return null;
         float advanceBake = (float) font.getStringWidthD(String.valueOf(ch));
         if (advanceBake <= 0.01f) return null;
         int inkH = Math.max(1, font.lineBox());
-        if (inkH <= 0) return null;
 
         int glowPad = TextGlow.glowPadding(font, glowSpread, tier);
         int pad = Math.max(minPadBake(), glowPad);
@@ -1052,8 +975,8 @@ public final class LyricGlyphAtlas {
             return null;
         }
         page.commit(cellX, cellY, cellW, cellH);
-        page.lastUseNanos = System.nanoTime();
-        return new GlyphCell(page.handle, cellX, cellY, cellW, cellH,
+        page.touch();
+        return new GlyphCell(page, cellX, cellY, cellW, cellH,
                 pad, pad, advanceBake, inkH, bakeScale);
     }
 
@@ -1100,19 +1023,19 @@ public final class LyricGlyphAtlas {
         return new int[] {at[0], at[1], PAGES.size() - 1};
     }
 
-    /** LRU 逐出一页（最久未用的；本帧正用的页 lastUseNanos 新，不会被选中）。 */
+    /** 按最后使用顺序逐页淘汰，已提交的几何仍可用旧页直到下一帧。 */
     private static void evictLocked() {
         Page oldest = null;
         for (Page p : PAGES) {
-            if (oldest == null || p.lastUseNanos < oldest.lastUseNanos) {
+            if (oldest == null || p.lastUse < oldest.lastUse) {
                 oldest = p;
             }
         }
         if (oldest == null) return;
         PAGES.remove(oldest);
-        Iterator<Map.Entry<String, GlyphCell>> it = CELLS.entrySet().iterator();
+        Iterator<GlyphCell> it = CELLS.values().iterator();
         while (it.hasNext()) {
-            if (it.next().getValue().page == oldest.handle) {
+            if (it.next().owner == oldest) {
                 it.remove();
             }
         }
