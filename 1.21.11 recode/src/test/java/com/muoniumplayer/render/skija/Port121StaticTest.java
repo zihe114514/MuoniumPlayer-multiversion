@@ -179,7 +179,9 @@ class Port121StaticTest {
         String host = stripComments(read(SKIJA_HOST));
         assertTrue(host.contains("glIsVertexArray(vertexArray)")
                         && host.contains("glIsBuffer(buffer)")
-                        && host.contains("restoreArrayBuffer(arrayBuffer)"),
+                        && host.contains("restoreArrayBuffer(arrayBuffer)")
+                        && host.contains("GL_DRAW_FRAMEBUFFER_BINDING")
+                        && host.contains("restoreFramebuffer(SNAPSHOT.drawFramebuffer)"),
                 "1.21.11 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
         String billboard = stripComments(read(WORLD_BILLBOARD));
         assertTrue(billboard.contains("pendingEffectType")

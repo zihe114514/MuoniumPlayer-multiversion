@@ -1070,6 +1070,7 @@ public final class SkijaHost {
         private int vertexArray;
         private int arrayBuffer;
         private int readFramebuffer;
+        private int drawFramebuffer;
 
         private int activeTexture;
         private final int[] boundTextures = new int[UNITS];
@@ -1123,6 +1124,7 @@ public final class SkijaHost {
         void capture() {
             valid = false;
             readFramebuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+            drawFramebuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             program = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
             vertexArray = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
@@ -1392,7 +1394,8 @@ public final class SkijaHost {
             org.lwjgl.opengl.GL30.glBindFramebuffer(
                     org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, SNAPSHOT.readFramebuffer);
             org.lwjgl.opengl.GL30.glBindFramebuffer(
-                    org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, savedFbo);
+                    org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER,
+                    restoreFramebuffer(SNAPSHOT.drawFramebuffer));
             // _viewport 还要把值写进 GlStateManager 的静态字段（Minecraft 靠它回答
             // getViewportWidth 之类的查询），所以两边都设。
             GlStateManager._viewport(SAVED_VIEWPORT[0], SAVED_VIEWPORT[1],
@@ -1405,6 +1408,12 @@ public final class SkijaHost {
         } catch (Throwable t) {
             fail("restoreMinecraftState 失败", t);
         }
+    }
+
+    /** A transient FBO name may be retired while Skia owns the context; never rebind a dead name. */
+    private static int restoreFramebuffer(int framebuffer) {
+        return framebuffer != 0 && !org.lwjgl.opengl.GL30.glIsFramebuffer(framebuffer)
+                ? 0 : framebuffer;
     }
 
     /** GUI 缩放坐标下的画布宽度（帧内有效）。 */

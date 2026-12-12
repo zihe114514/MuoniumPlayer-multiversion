@@ -791,7 +791,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private static final int[] trailCanvasW = new int[trailCanvasRl.length];
     private static final int[] trailCanvasH = new int[trailCanvasRl.length];
     private static boolean trailCanvasError;
-    private static int trailCanvasErrSlot = -1;
 
     @Override
     public boolean supportsSonnetCanvas() {
@@ -927,7 +926,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             if (sonnet) throw t;
             if (picture != null) return false;
             trailCanvasError = true;
-            trailCanvasErrSlot = slot;
             if (TRACE) System.out.println("[WorldLyrics/trace] 拖尾画布纹理失败，径迹退回 quad 带: " + t);
             return false;
         }
