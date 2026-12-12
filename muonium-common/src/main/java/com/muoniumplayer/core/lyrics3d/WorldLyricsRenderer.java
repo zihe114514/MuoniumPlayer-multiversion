@@ -323,6 +323,7 @@ public final class WorldLyricsRenderer {
     public static void releaseResources() {
         clearBrokenLatch();
         invalidateTrailCache();
+        RowGlowSprite.close();
         SonnetCanvasRenderer.release();
     }
 
@@ -340,9 +341,11 @@ public final class WorldLyricsRenderer {
         java.util.Arrays.fill(trailSlotOwner, null);
     }
 
-    /** GUI heartbeat releases the word plane after world rendering has stopped (e.g. title screen). */
+    /** GUI heartbeat also runs after the last world frame (e.g. title screen). */
     public static void releaseIdleResources() {
-        SonnetCanvasRenderer.releaseIfIdle(System.nanoTime());
+        long now = System.nanoTime();
+        RowGlowSprite.releaseIfIdle(now);
+        SonnetCanvasRenderer.releaseIfIdle(now);
     }
 
     private static void renderGuarded(WorldLyricsState state, WorldLyricsState.CameraView camera,
@@ -873,26 +876,15 @@ public final class WorldLyricsRenderer {
             boolean wantBackdrop = settings.glowEnabled && settings.glowStrength > 0.02f
                     && glyphs.glyphs.size() > 0 && (bloomGlow || !smooth);
             if (wantBackdrop) {
-                // 前缀按可见字形的 x 顺序拼，出现间隙（逐字点亮中段未出）即停 ——
-                // 否则会画出「真空带」。
-                StringBuilder vis = new StringBuilder();
-                float right = 0f;
-                int count = 0;
-                for (WorldLyricsState.LyricGlyph g : glyphs.glyphs) {
-                    if (g.alpha <= 0.02f) continue;
-                    if (count > 0 && g.x > right + 0.5f) break;
-                    vis.append(g.c);
-                    right = g.x + widthOf.widthOf(String.valueOf(g.c));
-                    count++;
-                }
-                if (count > 0) {
+                float right = updateBackdropPrefix(f, glyphs.glyphs, widthOf);
+                if (!f.backdropText.isEmpty()) {
                     // 行级晕跟随发光颜色模式；跟随字色档用行首字的墨色派生
                     // （无关键字/渐变的像素档够用）。
                     // 行级垫底同样吃白天过曝抑制（白天 0.45 倍、夜晚全量）——
                     // 它是辉光形态下唯一的晕层，不吃调制白天整团白得更狠。
                     int backdropInk = glyphs.glyphs.get(0).rgbOverride != 0
                             ? glyphs.glyphs.get(0).rgbOverride : (inkRgb & 0xFFFFFF);
-                    host.drawGlowBackdrop(vis.toString(), right,
+                    host.drawGlowBackdrop(f.backdropText, right,
                             resolveGlowColor(settings, backdropInk,
                                     glyphs.glyphs.get(0).keywordRgb,
                                     glyphs.glyphs.get(0).rgbOverride) & 0xFFFFFF,
@@ -1107,6 +1099,29 @@ public final class WorldLyricsRenderer {
         } finally {
             host.popBillboard();
         }
+    }
+
+    /** 每帧复核显现、间隙与右缘；只有内容变化才分配字符串，不借用可变的字形 scratch。 */
+    static float updateBackdropPrefix(WorldLyricsState.SpawnedLine line, List<WorldLyricsState.LyricGlyph> glyphs,
+                                      WorldLyricsState.PixelWidthOf metrics) {
+        String previous = line.backdropText;
+        StringBuilder changed = null;
+        float right = 0;
+        int count = 0;
+        for (int i = 0; i < glyphs.size(); i++) {
+            WorldLyricsState.LyricGlyph glyph = glyphs.get(i);
+            if (glyph.alpha <= .02f) continue;
+            if (count > 0 && glyph.x > right + .5f) break;
+            if (changed == null && (count >= previous.length() || previous.charAt(count) != glyph.c)) {
+                changed = new StringBuilder(glyphs.size()).append(previous, 0, count);
+            }
+            if (changed != null) changed.append(glyph.c);
+            right = glyph.x + metrics.charWidth(glyph.c);
+            count++;
+        }
+        if (changed != null) line.backdropText = changed.toString();
+        else if (count < previous.length()) line.backdropText = previous.substring(0, count);
+        return right;
     }
 
     /** GPU consumes no pixels; a rejected Picture is replayed by CPU in this same frame. */

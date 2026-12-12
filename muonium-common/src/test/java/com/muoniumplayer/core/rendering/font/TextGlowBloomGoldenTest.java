@@ -313,6 +313,24 @@ class TextGlowBloomGoldenTest {
     }
 
     @Test
+    void sparseBordersAndFractionalCoverageKeepClampAndRounding() {
+        for (int[] size : new int[][]{{8, 8}, {17, 57}, {127, 65}, {240, 9}}) {
+            int w = size[0], h = size[1];
+            for (int y : new int[]{0, h / 2, h - 1}) {
+                float[] mask = new float[w * h];
+                for (int i = 0; i < w; i++) mask[y * w + i] = i % 2 == 0 ? i / 255f : i / (float) w;
+                float[] original = mask.clone();
+                for (double spread : new double[]{.05, 1.3, 3}) {
+                    int[] expected = oldBakeBloomGlowPixels(mask, w, h, 40, spread, .71, 0x4CCD8D);
+                    assertNotNull(expected);
+                    assertArrayEquals(expected, TextGlow.bakeBloomGlowPixels(mask, w, h, 40, spread, .71, 0x4CCD8D));
+                    assertArrayEquals(original, mask);
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("可复用光场：不同颜色/强度变体与旧算法逐像素一致，光场不被着色改写")
     void reusableFieldKeepsTheOriginalPixelsForEveryVariant() {
         int[][] sizes = {{61, 84}, {96, 112}, {154, 189}};

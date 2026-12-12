@@ -27,14 +27,20 @@ import java.util.Map;
  */
 public final class RowGlowSprite {
 
-    /** 像素算法版本；缓存策略变化不改变像素，不推进此版本。 */
-    private static final String CACHE_VERSION = "v2";
+    // 两个入口使用不同键类型，防止文本与掩码复用不同尺寸/通道顺序的像素。
+    private interface SpriteKey {}
+    private record TextKey(String text, int rgb, int strength, int spread) implements SpriteKey {}
+    private record MaskKey(int width, int height, long fingerprint, int rgb, int strength,
+                           int spread, float fontPx, float padPx) implements SpriteKey {}
     private static final int SS = 2;
+    // 文字本身按设计字号的 5 倍光栅化。SS 只负责光栅 → 上传，不能拿它换算世界坐标。
+    private static final int FONT_SCALE = 5;
     private static final int CACHE_ENTRIES = 8;
     /** int 像素和可选 float 掩码合计最多 16 MiB，不含唯一的光栅暂存位图。 */
     private static final int CACHE_PIXEL_BUDGET = 4 * 1024 * 1024;
-    private static final Map<String, CachedSprite> CACHE = new LinkedHashMap<>(16, .75f, true);
+    private static final Map<SpriteKey, CachedSprite> CACHE = new LinkedHashMap<>(16, .75f, true);
     private static int cachedPixelCount;
+    private static long lastUseNanos;
     private static int atlasFontGeneration = -1;
 
     private static Bitmap bitmap;
@@ -42,7 +48,7 @@ public final class RowGlowSprite {
     private static int bitmapWidth, bitmapHeight;
     /** 最近一次成功取出的产物尺寸，与光栅暂存位图尺寸分开。 */
     private static int width, height;
-    private static float textW2x;
+    private static float designTextWidth;
     private static CFontRenderer bakeFont;
     private static CFontRenderer bakeFontBase;
 
@@ -50,14 +56,14 @@ public final class RowGlowSprite {
         final int[] pixels;
         final float[] mask;
         final int width, height;
-        final float textW2x;
+        final float designTextWidth;
 
-        CachedSprite(int[] pixels, float[] mask, int width, int height, float textW2x) {
+        CachedSprite(int[] pixels, float[] mask, int width, int height, float designTextWidth) {
             this.pixels = pixels;
             this.mask = mask;
             this.width = width;
             this.height = height;
-            this.textW2x = textW2x;
+            this.designTextWidth = designTextWidth;
         }
 
         int pixelCount() {
@@ -68,23 +74,28 @@ public final class RowGlowSprite {
     private RowGlowSprite() {
     }
 
-    /** 烘一行已显现前缀；像素格式和原金字塔管线保持一致。 */
+    /**
+     * 宿主上传入口：返回 width() × height() 个连续、直通 alpha 的 ABGR 像素。
+     * 金字塔仍在 2× 网格上计算；上传时必须解析完整网格，不能用半宽步长取数组前 1/4。
+     */
     public static int[] bake(String text, int glowColor, float strength, float spread) {
         if (text == null || text.isEmpty() || strength <= 0.02f) return null;
         CFontRenderer font = ensureBakeFont();
         if (font == null) return null;
-        String key = CACHE_VERSION + "|" + atlasFontGeneration + "|" + text
-                + "|" + Integer.toHexString(glowColor & 0xFFFFFF)
-                + "|" + Math.round(strength * 64f) + "|" + Math.round(spread * 16f);
+        lastUseNanos = System.nanoTime();
+        // ensureBakeFont 在字体代数或基准字体更换时已经清空了缓存。
+        TextKey key = new TextKey(text, glowColor & 0xFFFFFF,
+                Math.round(strength * 64f), Math.round(spread * 16f));
         CachedSprite cached = CACHE.get(key);
         if (cached != null) return select(cached);
 
         float textWidth = (float) font.getStringWidthD(text);
-        float widthPx2 = textWidth / SS;
-        float heightPx2 = (float) font.fontHeight / SS;
-        int pad = maxPad(strength, spread);
-        int pw = Math.max(8, ((int) Math.ceil(widthPx2) + pad * 2) * SS);
-        int ph = Math.max(8, ((int) Math.ceil(heightPx2) + pad * 2) * SS);
+        float uploadWidth = textWidth / SS;
+        // fontHeight 为旧 GUI 的两倍行盒；用实际行盒，避免下半张没有墨迹。
+        float uploadHeight = font.lineBox() / (float) SS;
+        int pad = maxPad(spread);
+        int pw = Math.max(8, ((int) Math.ceil(uploadWidth) + pad * 2) * SS);
+        int ph = Math.max(8, ((int) Math.ceil(uploadHeight) + pad * 2) * SS);
         if (pw > 4096 || ph > 256) return null;
 
         try {
@@ -101,30 +112,56 @@ public final class RowGlowSprite {
                 bitmapHeight = ph;
             }
             canvas.clear(0x00000000);
-            // 只画覆盖度，不重复模糊；位置、字号与像素算法不变。
-            font.drawGlyphsOn(canvas, text, pad, pad, 0xFFFFFFFF, 255, 0f, null);
+            // 左右留白与尺寸公式同域；CFontRenderer 对传入的 y 有 -2 的行顶偏移。
+            int inset = pad * SS;
+            font.drawGlyphsOn(canvas, text, inset, inset + 2, 0xFFFFFFFF, 255, 0f, null);
             float[] mask = readCoverage(pw, ph);
             if (mask == null) return null;
             int[] px = TextGlow.bakeRowGlowPixels(mask, pw, ph,
                     font.sizePx, spread, strength, glowColor & 0xFFFFFF);
             if (px == null) return null;
-            return remember(key, px, null, pw, ph, textWidth);
+            return remember(key, resolveUpload(px, pw, ph), null, pw, ph, textWidth / FONT_SCALE);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    /** 现成掩码入口；命中时不重复跑金字塔，也不借用别行的尺寸。 */
+    /** 2×2 box 先按 alpha 加权，再还原直通颜色。透明样点不应把亮边拉黑。 */
+    static int[] resolveUpload(int[] argb, int w, int h) {
+        if (w <= 0 || h <= 0 || ((w | h) & 1) != 0 || (long) w * h != argb.length) {
+            throw new IllegalArgumentException("Invalid 2x row glow raster: " + w + "x" + h);
+        }
+        int[] pixels = new int[argb.length / 4];
+        int out = 0;
+        for (int y = 0; y < h; y += 2) {
+            for (int i = y * w, end = i + w; i < end; i += 2) {
+                int a = argb[i], b = argb[i + 1], c = argb[i + w], d = argb[i + w + 1];
+                int aa = a >>> 24, ab = b >>> 24, ac = c >>> 24, ad = d >>> 24;
+                int sum = aa + ab + ac + ad;
+                int alpha = (sum + 2) >> 2;
+                if (alpha != 0) {
+                    int red = (a >> 16 & 255) * aa + (b >> 16 & 255) * ab + (c >> 16 & 255) * ac + (d >> 16 & 255) * ad;
+                    int green = (a >> 8 & 255) * aa + (b >> 8 & 255) * ab + (c >> 8 & 255) * ac + (d >> 8 & 255) * ad;
+                    int blue = (a & 255) * aa + (b & 255) * ab + (c & 255) * ac + (d & 255) * ad;
+                    pixels[out] = (alpha << 24) | (((blue + sum / 2) / sum) << 16)
+                            | (((green + sum / 2) / sum) << 8) | ((red + sum / 2) / sum);
+                }
+                out++;
+            }
+        }
+        return pixels;
+    }
+
+    /** 现成掩码入口保留原分辨率的 ARGB 算法结果；不是宿主上传入口。 */
     public static int[] bakeFromMask(float[] mask, int w, int h, float fontPx,
                                      float strength, float spread, int glowColor,
                                      float padPx) {
         long count = (long) w * h;
         if (mask == null || w <= 0 || h <= 0 || count > mask.length || strength <= 0.02f) return null;
+        lastUseNanos = System.nanoTime();
         int n = (int) count;
-        String key = CACHE_VERSION + "|m|" + w + "x" + h + "|" + maskHash(mask, n)
-                + "|" + Integer.toHexString(glowColor & 0xFFFFFF)
-                + "|" + Math.round(strength * 64f) + "|" + Math.round(spread * 16f)
-                + "|" + Float.floatToIntBits(fontPx) + "|" + Float.floatToIntBits(padPx);
+        MaskKey key = new MaskKey(w, h, maskHash(mask, n), glowColor & 0xFFFFFF,
+                Math.round(strength * 64f), Math.round(spread * 16f), fontPx, padPx);
         CachedSprite cached = CACHE.get(key);
         // 指纹只作索引，完整比较防止采样碰撞把改过的笔画误判成缓存命中。
         if (cached != null && cached.mask != null
@@ -134,18 +171,18 @@ public final class RowGlowSprite {
         int[] px = TextGlow.bakeRowGlowPixels(mask, w, h, fontPx, spread, strength,
                 glowColor & 0xFFFFFF);
         if (px == null) return null;
-        float textWidth = Math.max(0f, (w / (float) SS - padPx * 2f)) * SS;
+        float textWidth = Math.max(0f, w / (float) SS - padPx * 2f);
         return remember(key, px, mask, w, h, textWidth);
     }
 
     private static int[] select(CachedSprite sprite) {
         width = sprite.width;
         height = sprite.height;
-        textW2x = sprite.textW2x;
+        designTextWidth = sprite.designTextWidth;
         return sprite.pixels;
     }
 
-    private static int[] remember(String key, int[] pixels, float[] mask,
+    private static int[] remember(SpriteKey key, int[] pixels, float[] mask,
                                   int w, int h, float textWidth) {
         int count = w * h;
         long weight = (long) pixels.length + (mask == null ? 0 : count);
@@ -176,10 +213,10 @@ public final class RowGlowSprite {
     }
 
     public static float padPx(float strength, float spread) {
-        return maxPad(strength, spread);
+        return maxPad(spread) * SS / (float) FONT_SCALE;
     }
 
-    private static int maxPad(float strength, float spread) {
+    private static int maxPad(float spread) {
         return Math.max(4, TextGlow.rowGlowPadding(WorldLyricsState.LYRIC_SIZE * SS, spread));
     }
 
@@ -192,7 +229,7 @@ public final class RowGlowSprite {
     }
 
     public static float textWidth() {
-        return textW2x / SS;
+        return designTextWidth;
     }
 
     /** 界面正文 50px 派生档，字体替换和热接入回退链都必须失效。 */
@@ -206,7 +243,7 @@ public final class RowGlowSprite {
         }
         if (bakeFont == null) {
             try {
-                bakeFont = base.deriveAtSize(WorldLyricsState.LYRIC_SIZE * 5);
+                bakeFont = base.deriveAtSize(WorldLyricsState.LYRIC_SIZE * FONT_SCALE);
                 bakeFontBase = base;
             } catch (Throwable t) {
                 return null;
@@ -243,8 +280,14 @@ public final class RowGlowSprite {
         bitmapHeight = 0;
     }
 
-    /** 释放缓存与原生资源；由字体变更的公共入口统一调用。 */
+    /** 切换到逐字晕格、退出世界后可能没有下一次 bake；由 GUI 渲染线程回收。 */
+    static void releaseIfIdle(long nowNanos) {
+        if (lastUseNanos != 0 && nowNanos - lastUseNanos > 3_000_000_000L) close();
+    }
+
+    /** 只释放自己的光栅暂存与派生字体；宿主独立持有上传后的纹理。 */
     public static void close() {
+        lastUseNanos = 0;
         closeBitmap();
         if (bakeFont != null) bakeFont.close();
         bakeFont = null;
@@ -254,6 +297,6 @@ public final class RowGlowSprite {
         atlasFontGeneration = -1;
         width = 0;
         height = 0;
-        textW2x = 0;
+        designTextWidth = 0;
     }
 }

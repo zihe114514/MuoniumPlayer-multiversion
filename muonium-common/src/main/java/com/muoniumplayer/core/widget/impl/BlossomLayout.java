@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
 
 /** One Blossom timeline and viewport. Used only on the render thread under the lyrics lock. */
 final class BlossomLayout {
@@ -89,6 +90,18 @@ final class BlossomLayout {
         final int mainRows;
         final double height;
         final double mainCenter;
+        // Only the first and last words can animate letter by letter. These are invalidated
+        // with this row on font, lyric or viewport changes, not once per animation frame.
+        private LyricWordRun firstWord, lastWord;
+
+        LyricWordRun emphasis(boolean first, String word, ToDoubleFunction<String> widthOf) {
+            if (first) {
+                if (firstWord == null) firstWord = new LyricWordRun(word, widthOf);
+                return firstWord;
+            }
+            if (lastWord == null) lastWord = new LyricWordRun(word, widthOf);
+            return lastWord;
+        }
 
         Row(String[] plainRows, double rowH, double mainStep) {
             this.plainRows = plainRows;

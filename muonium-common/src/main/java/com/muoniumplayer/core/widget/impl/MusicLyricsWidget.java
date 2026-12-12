@@ -71,12 +71,9 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private float editorPreviewY;
     private float editorPreviewScale;
 
-    /**
-     * 桌面歌词的 KTV 离屏合成器（与全屏歌词页同一套做法）。
-     *
-     * <p>持有两张复用的离屏纹理，所以必须是实例字段而不是每帧新建。</p>
-     */
-    private final KaraokeTextCompositor karaokeCompositor = new KaraokeTextCompositor();
+    /** 渲染线程复用。每帧按当前对齐、位置和对唱分列计算一次，不跨帧缓存坐标。 */
+    private double[] karaokeLineLeft = new double[4];
+    private final double[] featherStrip = new double[2];
 
     /**
      * 「Blossom」桌面歌词样式（modernMP 浮动挂件的移植）。
@@ -505,15 +502,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         return createLyricLayout(line, true);
     }
 
-    /**
-     * 桌面歌词 HUD 的行排版缓存。
-     *
-     * <p>这条路径是常驻每帧的（MusicLyricsPanel 有 qplayerPlacementCache、Blossom 有
-     * layoutCache，唯独这里原来每帧对每个可见行全量重建：逐词量宽 + 原文/译文两次
-     * fitWidth）。缓存键包含全部会改变结果的输入：歌词代数（换歌/seek 即失效）、
-     * 行对象本身、是否留译文行、内容宽度与字体尺寸档。窗口大小不变时大多数帧整帧命中。</p>
-     */
+    /** 经典歌词缓存：跟随歌词代数、两档字体、换行视口、译文/音译与行距变化。 */
     private static final int OSD_LAYOUT_CACHE_LIMIT = 64;
+    private CFontRenderer layoutMainFont, layoutSmallFont;
+    private long layoutFontEpoch;
     private final java.util.LinkedHashMap<LyricLayoutKey, LyricLayout> osdLayoutCache =
             new java.util.LinkedHashMap<LyricLayoutKey, LyricLayout>(32, 0.75f, true) {
                 @Override
@@ -522,77 +514,29 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 }
             };
 
-    private static final class LyricLayoutKey {
-        final LyricLine line;
-        final boolean allowSecondary;
-        final long revision;
-        final int widthBucket;
-        final boolean secondaryEnabled;
-        final boolean romanizationEnabled;
-        /** 字体度量代数：UI 字体热切换（UiFontLibrary.select）会整体替换 Skia 字体。 */
-        final long fontRevision;
-        final long smallFontRevision;
-        final int normalSpacingBits;
-
-        LyricLayoutKey(LyricLine line, boolean allowSecondary, long revision,
-                       int widthBucket, boolean secondaryEnabled, boolean romanizationEnabled,
-                       long fontRevision, long smallFontRevision, int normalSpacingBits) {
-            this.line = line;
-            this.allowSecondary = allowSecondary;
-            this.revision = revision;
-            this.widthBucket = widthBucket;
-            this.secondaryEnabled = secondaryEnabled;
-            this.romanizationEnabled = romanizationEnabled;
-            this.fontRevision = fontRevision;
-            this.smallFontRevision = smallFontRevision;
-            this.normalSpacingBits = normalSpacingBits;
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof LyricLayoutKey)) return false;
-            LyricLayoutKey key = (LyricLayoutKey) o;
-            return allowSecondary == key.allowSecondary
-                    && revision == key.revision
-                    && widthBucket == key.widthBucket
-                    && secondaryEnabled == key.secondaryEnabled
-                    && romanizationEnabled == key.romanizationEnabled
-                    && fontRevision == key.fontRevision
-                    && smallFontRevision == key.smallFontRevision
-                    && normalSpacingBits == key.normalSpacingBits
-                    && line == key.line;
-        }
-
-        @Override
-        public int hashCode() {
-            int result = System.identityHashCode(line);
-            result = 31 * result + (allowSecondary ? 1 : 0);
-            result = 31 * result + Long.hashCode(revision);
-            result = 31 * result + widthBucket;
-            result = 31 * result + (secondaryEnabled ? 1 : 0);
-            result = 31 * result + (romanizationEnabled ? 1 : 0);
-            result = 31 * result + Long.hashCode(fontRevision);
-            result = 31 * result + Long.hashCode(smallFontRevision);
-            result = 31 * result + normalSpacingBits;
-            return result;
-        }
-    }
+    private record LyricLayoutKey(LyricLine line, boolean allowSecondary, long revision,
+                                  int widthBucket, boolean secondaryEnabled, boolean romanizationEnabled,
+                                  long fontEpoch, long fontRevision, long smallFontRevision, int normalSpacingBits) {}
 
     private LyricLayout createLyricLayout(LyricLine line, boolean allowSecondary) {
-        // 内容宽度取整进键：wpsInterface 宽度是连续值，直接比 double 会让缓存几乎永不命中；
-        // 1px 粒度下折行点只有在跨过整数边界时才变——与逐像素重排视觉上不可区分。
+        // 仅在宽度跨过整数桶时重排，避免拖动时每个亚像素变化都创建一份布局。
         int widthBucket = (int) Math.round(getContentWidth());
         boolean secondaryEnabled = hasSecondaryLyrics();
         boolean romanizationEnabled = MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue();
         long revision = CloudMusic.lyricsRevision;
         // 字体热切换会换掉 pf28bold/pf18bold 的底层 Skia 字体（metricsRevision++），
         // 键里不带代数的话旧折行会一直命中到换歌（与 LyricLine 的字宽缓存同一约定）。
-        long fontRevision = getFontRenderer().metricsRevision();
-        long smallFontRevision = getSmallFontRenderer().metricsRevision();
+        // 重载整个字体对象时，新旧实例可能具有同一个度量代数。只保留当前字体引用。
+        if (layoutMainFont != getFontRenderer() || layoutSmallFont != getSmallFontRenderer()) {
+            layoutMainFont = getFontRenderer();
+            layoutSmallFont = getSmallFontRenderer();
+            layoutFontEpoch++;
+        }
+        long fontRevision = layoutMainFont.metricsRevision();
+        long smallFontRevision = layoutSmallFont.metricsRevision();
         int normalSpacingBits = Float.floatToIntBits(HudConfig.normalLineSpacing);
         LyricLayoutKey key = new LyricLayoutKey(line, allowSecondary, revision, widthBucket,
-                secondaryEnabled, romanizationEnabled, fontRevision, smallFontRevision,
+                secondaryEnabled, romanizationEnabled, layoutFontEpoch, fontRevision, smallFontRevision,
                 normalSpacingBits);
         LyricLayout cached = osdLayoutCache.get(key);
         if (cached != null) {
@@ -747,10 +691,19 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private void renderKaraokeBlock(LyricLayout layout, double y,
                                      float songProgress, int effectAlpha) {
         LyricVisualStyle visualStyle = getLyricVisualStyle(true);
-        // 整块的真实横向范围（含对齐后的落点），而不是整个内容区：居中对齐的短行不该被
-        // 当成占满整行来限制倍率。
-        double blockLeft = karaokeBlockLeft(layout);
-        double blockWidth = karaokeBlockWidth(layout);
+        KaraokeLayoutBuilder.Layout karaoke = layout.karaokeLayout;
+        int rows = karaoke.primaryLines.length;
+        if (karaokeLineLeft.length < rows) karaokeLineLeft = new double[rows];
+        String align = activeAlignMode();
+        double blockLeft = Double.POSITIVE_INFINITY, right = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < rows; i++) {
+            double advance = karaoke.lineAdvance(i);
+            double left = alignmentX(advance, align);
+            karaokeLineLeft[i] = left;
+            blockLeft = Math.min(blockLeft, left);
+            right = Math.max(right, left + advance);
+        }
+        double blockWidth = Math.max(0, right - blockLeft);
         double scale = clampScaleToClip(blockWidth, visualStyle.scale);
         visualStyle = visualStyle.withScale(scale);
 
@@ -758,95 +711,35 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         double centerY = y + layout.primaryVisualHeight * .5;
 
         api.getGLStateManager().pushMatrix();
-        api.getGLStateManager().translate(centerX, centerY, 0);
-        api.getGLStateManager().scale(scale, scale, 1);
-        api.getGLStateManager().translate(-centerX, -centerY, 0);
         try {
-            renderKaraokeCharacters(layout, y, songProgress, effectAlpha, visualStyle);
+            scaleAtPos(centerX, centerY, scale);
+            renderKaraokeCharacters(karaoke, y, songProgress, effectAlpha, visualStyle);
         } finally {
             api.getGLStateManager().popMatrix();
         }
     }
 
-    /** KTV 块中最靠左的物理行左边缘。 */
-    private double karaokeBlockLeft(LyricLayout layout) {
-        KaraokeLayoutBuilder.Layout karaokeLayout = layout.karaokeLayout;
-        if (karaokeLayout == null || karaokeLayout.primaryLines.length == 0) {
-            return getContentLeft();
-        }
-        String alignMode = activeAlignMode();
-        double left = Double.MAX_VALUE;
-        for (int i = 0; i < karaokeLayout.primaryLines.length; i++) {
-            left = Math.min(left, alignmentX(karaokeLayout.lineAdvance(i), alignMode));
-        }
-        return left == Double.MAX_VALUE ? getContentLeft() : left;
-    }
-
-    /** KTV 块的横向跨度：最右行的右边缘减去最左行的左边缘。 */
-    private double karaokeBlockWidth(LyricLayout layout) {
-        KaraokeLayoutBuilder.Layout karaokeLayout = layout.karaokeLayout;
-        if (karaokeLayout == null || karaokeLayout.primaryLines.length == 0) {
-            return getContentWidth();
-        }
-        String alignMode = activeAlignMode();
-        double left = Double.MAX_VALUE;
-        double right = -Double.MAX_VALUE;
-        for (int i = 0; i < karaokeLayout.primaryLines.length; i++) {
-            double advance = karaokeLayout.lineAdvance(i);
-            double lineLeft = alignmentX(advance, alignMode);
-            left = Math.min(left, lineLeft);
-            right = Math.max(right, lineLeft + advance);
-        }
-        return right <= left ? 0.0 : right - left;
-    }
-
-    /**
-     * 当前 OSD 歌词的 KTV 渲染入口：按「字词」为单位走离屏合成，与全屏歌词页同一套做法。
-     *
-     * <p>为什么要换成离屏合成，见 {@link KaraokeTextCompositor} 的类注释：旧的逐条羽化画法
-     * 会把同一个抗锯齿字形往屏幕上叠十几遍，而且每一条羽化带的 scissor 裁剪框都被向外取整到整
-     * 屏幕像素，于是必然又糊又带硬边竖块（就是肉眼看到的"叠加层模糊、马赛克感"）。</p>
-     *
-     * <p>同一时刻只有一个字词正在被唱：它前面的字词已经唱完（直接一次高亮 + 一次光晕），
-     * 后面的还没唱（直接一次未唱底色）。因此每帧最多只有一个字词需要离屏纹理，成本与全屏歌词
-     * 页完全一致。</p>
-     */
-    private void renderKaraokeCharacters(LyricLayout layout, double y, float songProgress,
-                                         int effectAlpha, LyricVisualStyle visualStyle) {
-        if (KaraokeTextCompositor.isUnavailable()) {
-            renderKaraokeCharactersFallback(layout, y, songProgress, effectAlpha, visualStyle);
-            return;
-        }
-
-        KaraokeLayoutBuilder.Layout karaokeLayout = layout.karaokeLayout;
-        // 未唱底色始终使用普通歌词色；激活色只由已唱部分负责，否则整句看起来都像已经唱过了。
+    /** 合成与逐字回退共享同一次布局和计时。中途合成失败仍从下一帧起整行回退。 */
+    private void renderKaraokeCharacters(KaraokeLayoutBuilder.Layout layout, double y, float songProgress,
+                                         int effectAlpha, LyricVisualStyle style) {
+        boolean fallback = KaraokeTextCompositor.isUnavailable();
         int baseColor = getBaseLyricColor((int) (effectAlpha * .70f));
         int highlightColor = getCurrentLyricColor(effectAlpha);
         double lineStride = getFontRenderer().getHeight() + PRIMARY_LINE_SPACING;
-
-        for (KaraokeLayoutBuilder.Segment segment : karaokeLayout.segments) {
-            if (segment.text.isEmpty()) {
-                continue;
+        double featherLimit = fallback ? Math.min(Math.max(1.5, HudConfig.osdKaraokeTransitionWidth),
+                Math.max(1.5, getFontRenderer().getFontHeight() * .42)) : 0;
+        for (KaraokeLayoutBuilder.Segment segment : layout.segments) {
+            double x = karaokeLineLeft[segment.lineIndex] + segment.offsetX;
+            double top = y + segment.lineIndex * lineStride;
+            double progress = segment.word.getProgress(songProgress);
+            double front = segment.front(progress);
+            double timeline = progress * segment.totalCharacterCount;
+            if (fallback) {
+                renderFallbackSegment(segment, x, top, front, timeline, Math.min(featherLimit, front),
+                        baseColor, highlightColor, style);
+            } else {
+                renderKaraokeSegment(segment, x, top, front, timeline, baseColor, highlightColor, style);
             }
-
-            double segmentX = alignmentX(karaokeLayout.lineAdvance(segment.lineIndex),
-                    activeAlignMode()) + segment.offsetX;
-            double segmentY = y + segment.lineIndex * lineStride;
-
-            double rawProgress = getRawKaraokeProgress(segment.word, songProgress);
-            /*
-             * 一个 timed word 可能被折行拆成多个 Segment。characterOffset 把物理片段映射回原始
-             * timed word，因此填涂前沿跨字、跨换行都保持连续。
-             */
-            double wordWidth = Math.max(.05, getFontRenderer().getStringWidthD(segment.word.word));
-            double segmentWordOffset = getWordPrefixWidth(segment.word.word, segment.characterOffset);
-            double segmentFront = clampKaraokeWidth(wordWidth * rawProgress - segmentWordOffset,
-                    0.0, segment.width);
-            double characterTimeline = Math.max(0.0, Math.min(1.0, rawProgress))
-                    * segment.totalCharacterCount;
-
-            renderKaraokeSegment(segment, segmentX, segmentY, segmentFront, characterTimeline,
-                    baseColor, highlightColor, visualStyle);
         }
     }
 
@@ -865,29 +758,23 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             return;
         }
 
-        double progress = clampKaraokeWidth(front / segment.width, 0.0, 1.0);
+        double progress = front / segment.width;
         boolean sung = front >= segment.width - .02;
         boolean unsung = front <= .02;
 
-        boolean pulseEnabled = HudConfig.osdKaraokeEmphasisEnabled
+        boolean pulseEnabled = progress > 0 && progress < 1 && HudConfig.osdKaraokeEmphasisEnabled
                 && HudConfig.osdKaraokePulseStrength > .001f;
         // 唱到这个字词的一瞬间鼓一下，唱完立刻回到 1.0 倍：长期停在一个非整数倍率上会让字形
         // 一直处于重采样状态（字形图集是按 2 倍超采样、精确 0.5 倍缩小来保证锐利的）。
         double pulse = pulseEnabled ? Math.sin(Math.PI * smoothStep(progress)) : 0.0;
         double scale = 1.0 + Math.min(.15, Math.max(0.0, HudConfig.osdKaraokePulseStrength)) * pulse;
         boolean scaled = scale > 1.0005;
-        double anchorX = x + segment.width * .5;
-        // 用 getFontHeight() 而不是取整过的 getHeight()：锚点偏离字形真实中心会让放大后的字形
-        // 与合成四边形在纵向上错开半个像素。
-        double anchorY = y + getFontRenderer().getFontHeight() * .5;
-
-        if (scaled) {
-            api.getGLStateManager().pushMatrix();
-            api.getGLStateManager().translate(anchorX, anchorY, 0);
-            api.getGLStateManager().scale(scale, scale, 1);
-            api.getGLStateManager().translate(-anchorX, -anchorY, 0);
-        }
+        if (scaled) api.getGLStateManager().pushMatrix();
         try {
+            if (scaled) {
+                // 不取整字高，避免缩放锚点与遮罩错开半像素。
+                scaleAtPos(x + segment.width * .5, y + getFontRenderer().getFontHeight() * .5, scale);
+            }
             if (!sung) {
                 // 唱完的字词不再画未唱底色：底色与激活色不同时，抗锯齿边缘会透出一圈底色（描边感）。
                 bigFrString(segment.text, x, y, baseColor);
@@ -914,10 +801,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     /**
      * 把正在唱的字词合成到屏幕上。
      *
-     * <p>纹理尺寸 = 字词宽度 + 两侧发光留白，并向上对齐到固定台阶（见
-     * {@link KaraokeAnimationMath#alignTextureSize}），这样换字词时几乎不会重建 framebuffer。
-     * 合成四边形的尺寸就等于纹理的逻辑尺寸，纹理与四边形一一对应，不引入额外重采样。</p>
-     *
      * @return {@code false} 表示离屏路径不可用，调用方需要兜底
      */
     private boolean compositeKaraokeSegment(KaraokeLayoutBuilder.Segment segment, double x, double y,
@@ -927,9 +810,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         int logicalWidth = KaraokeAnimationMath.alignTextureSize(segment.width + glowPad * 2 + 2.0, 8);
         int logicalHeight = KaraokeAnimationMath.alignTextureSize(
                 getFontRenderer().getFontHeight() + 6.0 + glowPad * 2, 4);
-        int superSample = KaraokeAnimationMath.superSample(
-                karaokeScreenScale() * Math.max(.1, visualStyle.scale));
-
         double gradientWidth = KaraokeAnimationMath.maskGradientWidth(HudConfig.osdKaraokeTransitionWidth,
                 getFontRenderer().getFontHeight(), segment.width);
         // 遮罩整体右移 glowPad（与 base 纹理里的字形同步），左侧那段留白一并放行，
@@ -942,8 +822,8 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
          * 要让墨迹顶端落在纹理内的 glowPad 处，drawString 的 y 就得是 glowPad + 2；
          * 对应地，合成四边形的左上角要反向平移到 (x - glowPad, y - 2 - glowPad)。
          */
-        return karaokeCompositor.composite(x - glowPad, y - 2.0 - glowPad,
-                logicalWidth, logicalHeight, superSample, highlightColor, solidRight, frontRight,
+        return KaraokeTextCompositor.composite(x - glowPad, y - 2.0 - glowPad,
+                logicalWidth, logicalHeight, solidRight, frontRight,
                 () -> paintKaraokeSegmentInk(segment, glowPad, glowPad + 2.0, characterTimeline,
                         highlightColor, visualStyle));
     }
@@ -959,24 +839,16 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private void paintKaraokeSegmentInk(KaraokeLayoutBuilder.Segment segment, double originX,
                                         double originY, double characterTimeline,
                                         int highlightColor, LyricVisualStyle visualStyle) {
-        int offset = 0;
-        int characterIndex = 0;
-        double prefixWidth = 0.0;
-        while (offset < segment.text.length()) {
-            int next = segment.text.offsetByCodePoints(offset, 1);
-            // 用「前缀宽度之差」步进，理由同上：逐字宽度直接相加会丢掉 kerning。
-            double nextPrefixWidth = getFontRenderer().getStringWidthD(segment.text.substring(0, next));
-            double characterProgress = getCharacterKaraokeProgress(characterTimeline,
-                    segment.characterOffset + characterIndex);
-            drawKaraokeSegmentGlow(segment.text.substring(offset, next), originX + prefixWidth,
-                    originY, highlightColor, visualStyle, characterProgress);
-            prefixWidth = nextPrefixWidth;
-            offset = next;
-            characterIndex++;
+        if (HudConfig.osdKaraokeEmphasisEnabled && visualStyle.glowStrength > .004
+                && RGBA.alpha(highlightColor) > 0) {
+            LyricWordRun run = segment.characters(getFontRenderer());
+            for (int i = 0; i < run.glyphs.length; i++) {
+                double progress = getCharacterKaraokeProgress(characterTimeline, segment.characterOffset + i);
+                drawKaraokeSegmentGlow(run.glyphs[i], originX + run.offsets[i], originY,
+                        highlightColor, visualStyle, progress);
+            }
         }
-
-        // 离屏纹理里不画阴影：base 纹理的清屏色与墨色同色，深色阴影会在纹理边缘混出脏边。
-        // 未唱底色层仍然带阴影，而它就压在合成层下面，所以阴影不会消失。
+        // 墨迹保持整段绘制，不能把逐字光晕的位置当成字形排版。
         getFontRenderer().drawString(segment.text, originX, originY, highlightColor);
     }
 
@@ -1020,74 +892,16 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 RGBA.alpha(color) / 255.0, strength, HudConfig.lyricGlowSpread);
     }
 
-    /**
-     * 兜底：原来的逐字渲染（未唱底色 + 按前沿裁剪的羽化高亮）。
-     *
-     * <p>只在离屏合成不可用时使用。它的画质问题（叠加层模糊、前沿马赛克）是 scissor 向外取整到
-     * 整屏幕像素造成的、无法在这条链路里消除，所以只作为"功能不丢"的保底，不再是默认路径。</p>
-     *
-     * <p>它的底色、高亮和裁剪矩形都在同一个逐字缩放矩阵内产生，遮罩会跟着字形一起放大，
-     * 所以不存在"遮罩放大、字形没放大"的重影与脱节；剩下的只是画质问题。</p>
-     */
-    private void renderKaraokeCharactersFallback(LyricLayout layout, double y, float songProgress,
-                                                 int effectAlpha, LyricVisualStyle visualStyle) {
-        KaraokeLayoutBuilder.Layout karaokeLayout = layout.karaokeLayout;
-        // 未唱底色始终使用普通歌词色；激活色只由下面裁剪过的高亮层负责，
-        // 否则整句看起来都像已经唱过了。
-        int baseColor = getBaseLyricColor((int) (effectAlpha * .70f));
-        int highlightColor = getCurrentLyricColor(effectAlpha);
-        double lineStride = getFontRenderer().getHeight() + PRIMARY_LINE_SPACING;
-        // 羽化窗口必须按 OSD 自己的字号收敛。osdKaraokeTransitionWidth 的量程(4~32)是照全屏
-        // pf65bold 定的，直接套在 pf28bold 上时一个窗口就盖住整整一到两个汉字：整段已唱文本
-        // 于是全部落在半透明的羽化带里、永远到不了实心色，看上去就是"KTV 染色只染了一半"。
-        double featherLimit = Math.min(Math.max(1.5, HudConfig.osdKaraokeTransitionWidth),
-                Math.max(1.5, getFontRenderer().getFontHeight() * .42));
-
-        for (KaraokeLayoutBuilder.Segment segment : karaokeLayout.segments) {
-            if (segment.text.isEmpty()) {
-                continue;
-            }
-
-            double segmentX = alignmentX(karaokeLayout.lineAdvance(segment.lineIndex),
-                    activeAlignMode()) + segment.offsetX;
-            double segmentY = y + segment.lineIndex * lineStride;
-
-            double rawProgress = getRawKaraokeProgress(segment.word, songProgress);
-            double characterTimeline = Math.max(0.0, Math.min(1.0, rawProgress))
-                    * segment.totalCharacterCount;
-
-            /*
-             * 一个 timed word 可能被拆成多个 KaraokeSegment。characterOffset 把物理片段映射
-             * 回原始 timed word，因此填涂前沿跨字、跨换行都保持连续。
-             */
-            double wordWidth = Math.max(.05, getFontRenderer().getStringWidthD(segment.word.word));
-            double segmentWordOffset = getWordPrefixWidth(segment.word.word, segment.characterOffset);
-            double segmentFront = clampKaraokeWidth(wordWidth * rawProgress - segmentWordOffset,
-                    0.0, segment.width);
-            // 羽化窗口按整个片段的前沿计算，这样它可以跨越字与字的边界，
-            // 不会因为改成逐字绘制而在每个字里各自重新淡入一次。
-            double featherWidth = Math.min(featherLimit, segmentFront);
-
-            int offset = 0;
-            int characterIndex = 0;
-            double prefixWidth = 0.0;
-            while (offset < segment.text.length()) {
-                int next = segment.text.offsetByCodePoints(offset, 1);
-                String character = segment.text.substring(offset, next);
-                // 用「前缀宽度之差」步进：drawString 会加入 kerning，逐字宽度直接相加会丢掉
-                // 字距调整并沿行累积偏移，最终让高亮层与字形错开。
-                double nextPrefixWidth = getFontRenderer().getStringWidthD(segment.text.substring(0, next));
-                double characterWidth = nextPrefixWidth - prefixWidth;
-                double characterProgress = getCharacterKaraokeProgress(characterTimeline,
-                        segment.characterOffset + characterIndex);
-                renderKaraokeCharacter(character, segmentX + prefixWidth, segmentY, characterWidth,
-                        segmentFront - prefixWidth, featherWidth, characterProgress,
-                        baseColor, highlightColor, visualStyle);
-
-                prefixWidth = nextPrefixWidth;
-                offset = next;
-                characterIndex++;
-            }
+    /** 离屏合成不可用时，逐字使用同一个片段的前沿与羽化窗口。 */
+    private void renderFallbackSegment(KaraokeLayoutBuilder.Segment segment, double x, double y,
+                                       double front, double timeline, double featherWidth,
+                                       int baseColor, int highlightColor, LyricVisualStyle style) {
+        LyricWordRun run = segment.characters(getFontRenderer());
+        for (int i = 0; i < run.glyphs.length; i++) {
+            double offset = run.offsets[i];
+            double progress = getCharacterKaraokeProgress(timeline, segment.characterOffset + i);
+            renderKaraokeCharacter(run.glyphs[i], x + offset, y, run.width(i), front - offset,
+                    featherWidth, progress, baseColor, highlightColor, style);
         }
     }
 
@@ -1174,7 +988,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         // 羽化带条数按它在屏幕上真正占几个像素来定，避免亚像素窄条被取整撑开后互相重叠。
         int steps = KaraokeAnimationMath.featherSteps(featherWidth,
                 karaokeScreenScale() * visualStyle.scale, KARAOKE_FEATHER_STEPS);
-        double[] strip = new double[2];
+        double[] strip = featherStrip;
         for (int step = 0; step < steps; step++) {
             if (!KaraokeAnimationMath.featherStrip(front, featherWidth, textWidth,
                     step, steps, strip)) {
@@ -1191,21 +1005,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private double karaokeScreenScale() {
         double hudScale = editorPreviewActive ? editorPreviewScale : HudConfig.lyricScale;
         return Math.max(.5, RenderSystem.getScaleFactor() * Math.max(.1, hudScale));
-    }
-
-    /** 返回从定时词开头到码点偏移的已渲染前进宽度。 */
-    private double getWordPrefixWidth(String text, int codePointOffset) {
-        if (text == null || text.isEmpty() || codePointOffset <= 0) {
-            return 0.0;
-        }
-        int codePointCount = text.codePointCount(0, text.length());
-        int safeOffset = Math.min(codePointOffset, codePointCount);
-        int end = text.offsetByCodePoints(0, safeOffset);
-        return getFontRenderer().getStringWidthD(text.substring(0, end));
-    }
-
-    private double clampKaraokeWidth(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
     }
 
     /**
@@ -1298,14 +1097,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private double getCharacterKaraokeProgress(double characterTimeline, int characterIndex) {
         return KaraokeAnimationMath.characterProgress(characterTimeline, characterIndex,
                 HudConfig.osdKaraokeSmoothing);
-    }
-
-    private double getRawKaraokeProgress(LyricLine.Word word, float songProgress) {
-        return word.getProgress(songProgress);
-    }
-
-    private double getKaraokeProgress(LyricLine.Word word, float songProgress) {
-        return KaraokeAnimationMath.wordProgress(word, songProgress);
     }
 
     private void renderWrapped(String[] lines, double y, int color, boolean isCurrent,
@@ -1517,8 +1308,8 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         /**
          * 换一个缩放倍率，其余项不变。
          *
-         * <p>缩放倍率被裁剪框夹小之后，必须把夹过的那一份传给下游：KTV 离屏合成用它决定纹理的
-         * 超采样倍率，兜底路径用它决定羽化条数。只改变换矩阵却不改样式，两者就会对不上。</p>
+         * <p>缩放倍率被裁剪框夹小之后，必须把夹过的那一份传给下游：逐条裁剪回退用它决定
+         * 羽化条数，避免实际缩放与裁剪步长不一致。</p>
          */
         LyricVisualStyle withScale(double newScale) {
             return Math.abs(newScale - this.scale) < 1e-9 ? this

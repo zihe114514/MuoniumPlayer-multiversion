@@ -200,6 +200,8 @@ public final class WorldLyricsState {
             this(lines, null, null, false, startMs, revealMs, -1, x, y, z, spawnYawDeg, spawnPitchDeg, charTimes);
         }
 
+        // 可见字形与位置会变，只有完全相同的文字前缀能跨帧复用。
+        String backdropText = "";
         private TextMetrics textMetrics;
         private Object textMetricsOwner;
         private long textMetricsGeneration = Long.MIN_VALUE;

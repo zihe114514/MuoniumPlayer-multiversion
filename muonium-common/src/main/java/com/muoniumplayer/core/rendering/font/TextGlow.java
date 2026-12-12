@@ -96,15 +96,6 @@ public final class TextGlow {
         return (BLOOM_SIGMA_PRE + BLOOM_SIGMA_M1 * 2 + BLOOM_SIGMA_M2 * 4 + BLOOM_SIGMA_M3 * 8) * k;
     }
 
-    /**
-     * Ultra 档晕格像素烘焙。输入字形覆盖掩码（0..1），输出<b>直通 alpha</b> 的
-     * ARGB int[]（rgb 存满强度光色、alpha 存强度 —— GL (SRC_ALPHA, ONE) 加色下
-     * 贡献 = rgb×alpha 无损；全透明 texel 为 (0,0,0,0)，边缘渗色由调用方做
-     * RGB 延拓）。任何异常返回 null，调用方回退旧分层烘焙。
-     *
-     * @param mask    字形覆盖度，长 w×h
-     * @param fontPx  掩码所在域的字号（像素），σ 按 fontPx/50 等比缩放
-     */
     /** Immutable, color-independent convolution result; callers may share it between glow variants. */
     public static final class BloomGlowField {
         public final int width, height;
@@ -113,14 +104,14 @@ public final class TextGlow {
 
         private BloomGlowField(int width, int height, float[] wide, float[] outer,
                                int outerWidth, int outerHeight, float[] inner,
-                               int innerWidth, int innerHeight, float[] core) {
+                               BilinearGrid innerGrid, float[] core) {
             this.width = width;
             this.height = height;
             this.wide = wide;
             this.outer = outer;
             this.outerGrid = new BilinearGrid(outerWidth, outerHeight, width, height);
             this.inner = inner;
-            this.innerGrid = new BilinearGrid(innerWidth, innerHeight, width, height);
+            this.innerGrid = innerGrid;
             this.core = core;
         }
 
@@ -131,44 +122,80 @@ public final class TextGlow {
         }
     }
 
-    /** Pixel-center sampling tables; exact arithmetic matches upTo and is reused across tints. */
-    private static final class BilinearGrid {
-        final int[] x0, x1, row0, row1;
-        final float[] tx, ty;
+    /**
+     * 像素中心双线性采样。普通放大按 (x+.5)*w/uw 算；帐篷核按 (x+.5)*(w/uw) 算，
+     * 左右采样要从同一个已舍入的中心加减步长，不能直接借相邻像素的中心。
+     */
+    private static final class SamplingAxis {
+        final int[] lo, hi;
+        final float[] mix;
 
-        BilinearGrid(int width, int height, int targetWidth, int targetHeight) {
-            x0 = new int[targetWidth];
-            x1 = new int[targetWidth];
-            tx = new float[targetWidth];
-            row0 = new int[targetHeight];
-            row1 = new int[targetHeight];
-            ty = new float[targetHeight];
-            for (int x = 0; x < targetWidth; x++) {
-                float fx = (x + 0.5f) * width / (float) targetWidth - 0.5f;
-                x0[x] = Math.max(0, Math.min(width - 1, (int) Math.floor(fx)));
-                x1[x] = Math.min(width - 1, x0[x] + 1);
-                tx[x] = Math.max(0f, Math.min(1f, fx - x0[x]));
-            }
-            for (int y = 0; y < targetHeight; y++) {
-                float fy = (y + 0.5f) * height / (float) targetHeight - 0.5f;
-                int y0 = Math.max(0, Math.min(height - 1, (int) Math.floor(fy)));
-                row0[y] = y0 * width;
-                row1[y] = Math.min(height - 1, y0 + 1) * width;
-                ty[y] = Math.max(0f, Math.min(1f, fy - y0));
+        SamplingAxis(int size, int target, int stride, boolean tent) {
+            int count = tent ? target * 3 : target;
+            lo = new int[count];
+            hi = new int[count];
+            mix = new float[count];
+            float step = size / (float) target;
+            for (int i = 0; i < target; i++) {
+                if (tent) {
+                    float center = (i + .5f) * step - .5f;
+                    set(i, center, size, stride);
+                    set(i + target, center - step, size, stride);
+                    set(i + 2 * target, center + step, size, stride);
+                } else {
+                    set(i, (i + .5f) * size / target - .5f, size, stride);
+                }
             }
         }
 
-        long elementCount() {
-            return 3L * (tx.length + ty.length);
-        }
-
-        float sample(float[] pixels, int x, int y) {
-            float wx = tx[x], wy = ty[y];
-            return (pixels[row0[y] + x0[x]] * (1 - wx) + pixels[row0[y] + x1[x]] * wx) * (1 - wy)
-                    + (pixels[row1[y] + x0[x]] * (1 - wx) + pixels[row1[y] + x1[x]] * wx) * wy;
+        private void set(int index, float p, int size, int stride) {
+            int base = clampIdx((int) Math.floor(p), size);
+            lo[index] = base * stride;
+            hi[index] = Math.min(size - 1, base + 1) * stride;
+            mix[index] = Math.max(0f, Math.min(1f, p - base));
         }
     }
 
+    private static final class BilinearGrid {
+        final SamplingAxis columns, rows;
+
+        BilinearGrid(int width, int height, int targetWidth, int targetHeight) {
+            this(width, height, targetWidth, targetHeight, false);
+        }
+
+        BilinearGrid(int width, int height, int targetWidth, int targetHeight, boolean tent) {
+            columns = new SamplingAxis(width, targetWidth, 1, tent);
+            rows = new SamplingAxis(height, targetHeight, width, tent);
+        }
+
+        long elementCount() {
+            return 3L * (columns.mix.length + rows.mix.length);
+        }
+
+        float sample(float[] pixels, int x, int y) {
+            int x0 = columns.lo[x], x1 = columns.hi[x], row0 = rows.lo[y], row1 = rows.hi[y];
+            float wx = columns.mix[x], wy = rows.mix[y];
+            return (pixels[row0 + x0] * (1 - wx) + pixels[row0 + x1] * wx) * (1 - wy)
+                    + (pixels[row1 + x0] * (1 - wx) + pixels[row1 + x1] * wx) * wy;
+        }
+
+        void expand(float[] source, float[] target) {
+            int i = 0;
+            for (int y = 0; y < rows.mix.length; y++) {
+                for (int x = 0; x < columns.mix.length; x++) target[i++] = sample(source, x, y);
+            }
+        }
+    }
+
+    /**
+     * Ultra 档晕格像素烘焙。输入字形覆盖掩码（0..1），输出<b>直通 alpha</b> 的
+     * ARGB int[]（rgb 存满强度光色、alpha 存强度 —— GL (SRC_ALPHA, ONE) 加色下
+     * 贡献 = rgb×alpha 无损；全透明 texel 为 (0,0,0,0)，边缘渗色由调用方做
+     * RGB 延拓）。任何异常返回 null，调用方回退旧分层烘焙。
+     *
+     * @param mask    字形覆盖度，长 w×h
+     * @param fontPx  掩码所在域的字号（像素），σ 按 fontPx/50 等比缩放
+     */
     public static int[] bakeBloomGlowPixels(float[] mask, int w, int h, float fontPx,
                                             double spread, double strength, int lightRgb) {
         if ((float) clamp01(strength) <= .004f || (lightRgb & 0xFFFFFF) == 0) return null;
@@ -185,15 +212,7 @@ public final class TextGlow {
             if (w3 < 1 || h3 < 1) return null;
             int n = w * h;
             float[] blurTmp = new float[n];
-            float[] b = new float[n];
-            for (int i = 0; i < n; i++) {
-                float v = Math.max(0f, mask[i]);
-                if (v <= 1e-4f) continue;
-                float hard = Math.max(v - BLOOM_THRESH, 0);
-                float soft = BLOOM_KNEE * Math.max(0f, Math.min(v - BLOOM_THRESH + BLOOM_KNEE, 2 * BLOOM_KNEE));
-                soft = soft * soft / (4 * BLOOM_KNEE + 1e-4f);
-                b[i] = (float) Math.pow(Math.max(hard, soft), 2.2);
-            }
+            float[] b = brightPass(mask, n);
             gaussBlur(b, w, h, BLOOM_SIGMA_PRE * k, blurTmp);
             float[] m1 = down2(b, w, h);
             gaussBlur(m1, w1, h1, BLOOM_SIGMA_M1 * k, blurTmp);
@@ -201,21 +220,22 @@ public final class TextGlow {
             gaussBlur(m2, w2, h2, BLOOM_SIGMA_M2 * k, blurTmp);
             float[] m3 = down2(m2, w2, h2);
             gaussBlur(m3, w3, h3, BLOOM_SIGMA_M3 * k, blurTmp);
-            float[] u = upTo(m3, w3, h3, w2, h2);
-            addInto(u, m2);
-            gaussBlur(u, w2, h2, BLOOM_SIGMA_UP1 * k, blurTmp);
-            u = upTo(u, w2, h2, w1, h1);
-            addInto(u, m1);
-            gaussBlur(u, w1, h1, BLOOM_SIGMA_UP2 * k, blurTmp);
-            u = upTo(u, w1, h1, w, h);
-            gammaBack(u);
+            // 下行的 m2 不需要保留；更小一级直接叠入。m1 仍要独立保留给内圈着色。
+            expandAndAdd(m3, w3, h3, m2, w2, h2);
+            gaussBlur(m2, w2, h2, BLOOM_SIGMA_UP1 * k, blurTmp);
+            float[] up = m1.clone();
+            expandAndAdd(m2, w2, h2, up, w1, h1);
+            gaussBlur(up, w1, h1, BLOOM_SIGMA_UP2 * k, blurTmp);
+
+            // 最后一次卷积后，原始网格和暂存恰好可分别交给字芯、宽晕；不改写输入掩码。
+            System.arraycopy(mask, 0, b, 0, n);
+            gaussBlur(b, w, h, BLOOM_SIGMA_CORE * k, blurTmp);
+            BilinearGrid innerGrid = new BilinearGrid(w1, h1, w, h);
+            innerGrid.expand(up, blurTmp);
+            gammaBack(blurTmp);
             gammaBack(m3);
             gammaBack(m1);
-            // m1 已自持降采样结果，原网格可直接改作字芯场；不修改调用方的 mask。
-            float[] core = b;
-            System.arraycopy(mask, 0, core, 0, n);
-            gaussBlur(core, w, h, BLOOM_SIGMA_CORE * k, blurTmp);
-            return new BloomGlowField(w, h, u, m3, w3, h3, m1, w1, h1, core);
+            return new BloomGlowField(w, h, blurTmp, m3, w3, h3, m1, innerGrid, b);
         } catch (Throwable failure) {
             return null;
         }
@@ -293,7 +313,7 @@ public final class TextGlow {
     private static void gammaBack(float[] a) {
         for (int i = 0; i < a.length; i++) {
             float v = a[i];
-            a[i] = (float) Math.pow(v < 0 ? 0 : v, 1f / 2.2f);
+            a[i] = v <= 0f ? 0f : (float) Math.pow(v, 1f / 2.2f);
         }
     }
 
@@ -317,6 +337,12 @@ public final class TextGlow {
         if (sigma <= 0.05f) {
             return;
         }
+        // 字形留白很大。只跳过严格全零的首尾行，纵向仍完整覆盖半径 r 的扩散区。
+        int first = 0, last = w * h - 1;
+        while (first <= last && a[first] == 0f) first++;
+        if (first > last) return;
+        while (a[last] == 0f) last--;
+        int top = first / w, bottom = last / w;
         int r = Math.max(1, (int) Math.ceil(sigma * 2.5f));
         float[] k = new float[2 * r + 1];
         float s2 = 2f * sigma * sigma;
@@ -334,7 +360,7 @@ public final class TextGlow {
         float[] t = tmp;
         int midStart = Math.min(r, w);
         int midEnd = Math.max(midStart, w - r);
-        for (int y = 0; y < h; y++) {
+        for (int y = top; y <= bottom; y++) {
             int row = y * w;
             for (int x = 0; x < midStart; x++) {
                 float acc = 0;
@@ -362,10 +388,13 @@ public final class TextGlow {
 
         // ---- 纵 pass：按输出行连续访问，直接写回 a ----
         // 每个像素仍按 -r..r 的核偏移顺序累加，避免第二张整幅累加缓冲。
-        for (int y = 0; y < h; y++) {
+        for (int y = Math.max(0, top - r); y <= Math.min(h - 1, bottom + r); y++) {
             int row = y * w;
             java.util.Arrays.fill(a, row, row + w, 0f);
-            for (int dy = -r; dy <= r; dy++) {
+            // tmp 复用于各级，未写入行可能有旧数据。仅边界本身非空时保留 clamp 延拓。
+            int from = top == 0 ? -r : Math.max(-r, top - y);
+            int to = bottom == h - 1 ? r : Math.min(r, bottom - y);
+            for (int dy = from; dy <= to; dy++) {
                 float kv = k[dy + r];
                 if (kv == 0f) continue;
                 int srow = clampIdx(y + dy, h) * w;
@@ -398,37 +427,38 @@ public final class TextGlow {
         return d;
     }
 
-    /** 双线性放大到任意目标尺寸（上行链每步 ~2×，杜绝碎块）。 */
-    private static float[] upTo(float[] s, int w, int h, int uw, int uh) {
-        float[] d = new float[uw * uh];
+    private static void expandAndAdd(float[] source, int w, int h, float[] target, int uw, int uh) {
+        BilinearGrid grid = new BilinearGrid(w, h, uw, uh);
+        int i = 0;
         for (int y = 0; y < uh; y++) {
-            float fy = (y + 0.5f) * h / (float) uh - 0.5f;
-            int y0 = Math.max(0, Math.min(h - 1, (int) Math.floor(fy)));
-            int y1 = Math.min(h - 1, y0 + 1);
-            float ty = Math.max(0f, Math.min(1f, fy - y0));
-            for (int x = 0; x < uw; x++) {
-                float fx = (x + 0.5f) * w / (float) uw - 0.5f;
-                int x0 = Math.max(0, Math.min(w - 1, (int) Math.floor(fx)));
-                int x1 = Math.min(w - 1, x0 + 1);
-                float tx = Math.max(0f, Math.min(1f, fx - x0));
-                d[y * uw + x] = (s[y0 * w + x0] * (1 - tx) + s[y0 * w + x1] * tx) * (1 - ty)
-                        + (s[y1 * w + x0] * (1 - tx) + s[y1 * w + x1] * tx) * ty;
-            }
-        }
-        return d;
-    }
-
-    private static void addInto(float[] d, float[] s) {
-        for (int i = 0; i < d.length; i++) {
-            d[i] += s[i];
+            for (int x = 0; x < uw; x++) target[i++] += grid.sample(source, x, y);
         }
     }
 
-    /** 带权重的累加（行级辉光上行链用：各级贡献按比例计，避免能量重复叠加）。 */
-    private static void addInto(float[] d, float[] s, float weight) {
-        for (int i = 0; i < d.length; i++) {
-            d[i] += s[i] * weight;
+    /** 字形覆盖通常来自 8 位 alpha；只复用精确匹配的线性值，不量化浮点掩码。 */
+    private static final class Coverage {
+        static final float[] LINEAR = new float[256];
+        static {
+            for (int i = 1; i < LINEAR.length; i++) LINEAR[i] = linearize(i / 255f);
         }
+    }
+
+    private static float linearize(float v) {
+        float hard = Math.max(v - BLOOM_THRESH, 0);
+        float soft = BLOOM_KNEE * Math.max(0f, Math.min(v - BLOOM_THRESH + BLOOM_KNEE, 2 * BLOOM_KNEE));
+        soft = soft * soft / (4 * BLOOM_KNEE + 1e-4f);
+        return (float) Math.pow(Math.max(hard, soft), 2.2);
+    }
+
+    private static float[] brightPass(float[] mask, int n) {
+        float[] base = new float[n];
+        for (int i = 0; i < n; i++) {
+            float v = mask[i];
+            if (v <= 1e-4f) continue;
+            int alpha = Math.round(v * 255f);
+            base[i] = alpha <= 255 && v == alpha / 255f ? Coverage.LINEAR[alpha] : linearize(v);
+        }
+        return base;
     }
 
     // ==================== 行级辉光（指数色调映射管线）====================
@@ -500,7 +530,7 @@ public final class TextGlow {
                                           double spread, double strength, int lightRgb) {
         try {
             float clamped = (float) clamp01(strength);
-            if (mask == null || w <= 0 || h <= 0 || mask.length < w * h || clamped <= .004f) {
+            if (mask == null || w < 2 || h < 2 || (long) w * h > mask.length || clamped <= .004f) {
                 return null;
             }
             if ((lightRgb & 0xFFFFFF) == 0) {
@@ -518,17 +548,7 @@ public final class TextGlow {
 
             // ---- 亮部提取（soft-knee）→ 线性域 ----
             int n = w * h;
-            float[] base = new float[n];
-            for (int i = 0; i < n; i++) {
-                float v = Math.max(0f, mask[i]);
-                if (v <= 1e-4f) {
-                    continue;
-                }
-                float hard = Math.max(v - BLOOM_THRESH, 0);
-                float soft = BLOOM_KNEE * Math.max(0f, Math.min(v - BLOOM_THRESH + BLOOM_KNEE, 2 * BLOOM_KNEE));
-                soft = soft * soft / (4 * BLOOM_KNEE + 1e-4f);
-                base[i] = (float) Math.pow(Math.max(hard, soft), 2.2);
-            }
+            float[] base = brightPass(mask, n);
 
             // 各级共用横 pass 的暂存，纵 pass 就地写回本级。
             float[] blurTmp = new float[n];
@@ -558,11 +578,11 @@ public final class TextGlow {
                 lh[i] = ch;
             }
 
-            // ---- 上行：从小到大逐级叠加（8 点帐篷）----
+            // ---- 上行：从小到大逐级叠加（历史帐篷核）----
             // 口径（标准 bloom 上行）：每级把「更小一级的结果」放大到本级，
             // 乘扩散系数后叠加到<b>本级自身的能量</b>上；本级能量只计一次。
             //
-            // 帐篷滤波是均值型、能量守恒，所以这里不需要再除级数；早期版本
+            // 保留原核与 gain 的组合，不再额外除级数；早期版本
             // 额外给每级乘了 stepGain 的同时又把上一级全额累加，等于「平均 ×
             // 逐级放大」，七级下来 mean 涨到 9 倍，整张画布推进 1-exp 饱和区，
             // 光晕退化成实心白（探针实拍 + 逐级能量表确认）。
@@ -575,13 +595,14 @@ public final class TextGlow {
             for (int i = levels - 2; i >= 0; i--) {
                 // 先把本级内容接过来，再把放大后的模糊级按 gain 叠上去
                 float[] acc = lv[i];
-                addInto(acc, tentUp(up, uw, uh, lw[i], lh[i]), gain);
+                addTent(up, uw, uh, acc, lw[i], lh[i], gain);
                 up = acc;
                 uw = lw[i];
                 uh = lh[i];
             }
-            // 回到原网格
-            float[] energy = (uw == w && uh == h) ? up : upTo(up, uw, uh, w, h);
+            // 回到原网格，复用已经完成下采样的底层缓冲。
+            float[] energy = base;
+            new BilinearGrid(uw, uh, w, h).expand(up, energy);
 
             // ---- 指数色调映射合成 → 直通 alpha ----
             // e 是线性域的累计光能。c = 1 - exp(-e × exposure) 永不硬截断：
@@ -589,11 +610,15 @@ public final class TextGlow {
             int[] out = new int[w * h];
             for (int i = 0; i < out.length; i++) {
                 float e = energy[i] * clamped * ROW_GLOW_EXPOSURE;
-                if (e <= 1e-4f) {
-                    out[i] = 0;
+                if (e <= 1e-4f) continue;
+                float c = 1f - (float) Math.exp(-e);
+                int a = Math.round(Math.min(1f, c) * 255f);
+                if (a <= 0) continue;
+                // 暗尾没有提白，直接使用原始 8 位颜色。白光也不必重复做三通道插值。
+                if (c <= .35f || (lightRgb & 0xFFFFFF) == 0xFFFFFF) {
+                    out[i] = (a << 24) | (lightRgb & 0xFFFFFF);
                     continue;
                 }
-                float c = 1f - (float) Math.exp(-e);
                 // 白热：按「超出中灰的程度」做幂次提白。指数色调映射本身让亮处
                 // 趋近 1，但那只把 <b>亮度</b> 拉满，光色仍留在色相上 —— 红光的
                 // 字芯会停在 (255,120,110) 这种「很亮的红」而不是白。这里用
@@ -604,11 +629,6 @@ public final class TextGlow {
                 float r = lr + (1f - lr) * whiten;
                 float g = lg + (1f - lg) * whiten;
                 float bl = lb + (1f - lb) * whiten;
-                int a = Math.round(Math.min(1f, c) * 255f);
-                if (a <= 0) {
-                    out[i] = 0;
-                    continue;
-                }
                 out[i] = (a << 24)
                         | (Math.min(255, Math.round(r * 255f)) << 16)
                         | (Math.min(255, Math.round(g * 255f)) << 8)
@@ -638,43 +658,25 @@ public final class TextGlow {
     }
 
     /**
-     * 8 点帐篷滤波放大：轴向 4 个 ×1、对角 4 个 ×2，合计 /12。
-     * 比双线性多带一圈对角权重，放大时不出现十字状的方向性台阶。
-     * 均值型、能量守恒 —— 扩散强度和叠加比例由调用方决定，这里不乘任何系数。
+     * 历史帐篷核的右上和左下各出现两次。复用采样但不合并权重、不改变加法顺序，
+     * 保留原版色调映射前的浮点舍入。直接累加到目标级，避免逐级创建临时图。
      */
-    private static float[] tentUp(float[] s, int w, int h, int uw, int uh) {
-        float[] d = new float[uw * uh];
-        float sx = w / (float) uw;
-        float sy = h / (float) uh;
+    static void addTent(float[] source, int w, int h, float[] target, int uw, int uh, float gain) {
+        BilinearGrid grid = new BilinearGrid(w, h, uw, uh, true);
         for (int y = 0; y < uh; y++) {
-            float fy = (y + 0.5f) * sy - 0.5f;
+            int above = y + uh, below = y + 2 * uh;
             for (int x = 0; x < uw; x++) {
-                float fx = (x + 0.5f) * sx - 0.5f;
-                float acc = sample(s, w, h, fx, fy) * 4f
-                        + sample(s, w, h, fx - sx, fy)
-                        + sample(s, w, h, fx + sx, fy)
-                        + sample(s, w, h, fx + sx, fy - sy)
-                        + sample(s, w, h, fx - sx, fy + sy)
-                        + sample(s, w, h, fx - sx, fy - sy) * 2f
-                        + sample(s, w, h, fx + sx, fy - sy) * 2f
-                        + sample(s, w, h, fx + sx, fy + sy) * 2f
-                        + sample(s, w, h, fx - sx, fy + sy) * 2f;
-                d[y * uw + x] = acc / 12f;
+                int left = x + uw, right = x + 2 * uw;
+                float upperRight = grid.sample(source, right, above);
+                float lowerLeft = grid.sample(source, left, below);
+                float acc = grid.sample(source, x, y) * 4f
+                        + grid.sample(source, left, y) + grid.sample(source, right, y)
+                        + upperRight + lowerLeft
+                        + grid.sample(source, left, above) * 2f + upperRight * 2f
+                        + grid.sample(source, right, below) * 2f + lowerLeft * 2f;
+                target[y * uw + x] += (acc / 12f) * gain;
             }
         }
-        return d;
-    }
-
-    /** 双线性采样单点（越界钳到边缘，光能不外泄成空洞）。 */
-    private static float sample(float[] s, int w, int h, float x, float y) {
-        int x0 = Math.max(0, Math.min(w - 1, (int) Math.floor(x)));
-        int y0 = Math.max(0, Math.min(h - 1, (int) Math.floor(y)));
-        int x1 = Math.min(w - 1, x0 + 1);
-        int y1 = Math.min(h - 1, y0 + 1);
-        float tx = Math.max(0f, Math.min(1f, x - x0));
-        float ty = Math.max(0f, Math.min(1f, y - y0));
-        return (s[y0 * w + x0] * (1 - tx) + s[y0 * w + x1] * tx) * (1 - ty)
-                + (s[y1 * w + x0] * (1 - tx) + s[y1 * w + x1] * tx) * ty;
     }
 
     /** Interleaved Gradient Noise（Jimenez 2014）：±0.5 LSB 有序抖动，消 8bit 量化条带。 */

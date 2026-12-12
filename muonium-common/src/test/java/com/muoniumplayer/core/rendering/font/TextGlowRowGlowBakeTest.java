@@ -17,6 +17,43 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TextGlowRowGlowBakeTest {
 
+    @Test
+    void tentGridRetainsTheHistoricalSampleOrderEvenForOddDimensions() {
+        java.util.Random random = new java.util.Random(778);
+        for (int[] size : new int[][]{{3, 3}, {16, 10}, {57, 15}, {257, 39}}) {
+            int uw = size[0], uh = size[1], w = uw / 2, h = uh / 2;
+            float[] source = new float[w * h], actual = new float[uw * uh];
+            for (int i = 0; i < source.length; i++) source[i] = random.nextFloat();
+            for (int i = 0; i < actual.length; i++) actual[i] = random.nextFloat();
+            float[] expected = actual.clone();
+            float sx = w / (float) uw, sy = h / (float) uh, gain = .435f;
+            for (int y = 0; y < uh; y++) {
+                float fy = (y + .5f) * sy - .5f;
+                for (int x = 0; x < uw; x++) {
+                    float fx = (x + .5f) * sx - .5f;
+                    float acc = sample(source, w, h, fx, fy) * 4f
+                            + sample(source, w, h, fx - sx, fy) + sample(source, w, h, fx + sx, fy)
+                            + sample(source, w, h, fx + sx, fy - sy) + sample(source, w, h, fx - sx, fy + sy)
+                            + sample(source, w, h, fx - sx, fy - sy) * 2f + sample(source, w, h, fx + sx, fy - sy) * 2f
+                            + sample(source, w, h, fx + sx, fy + sy) * 2f + sample(source, w, h, fx - sx, fy + sy) * 2f;
+                    expected[y * uw + x] += (acc / 12f) * gain;
+                }
+            }
+            TextGlow.addTent(source, w, h, actual, uw, uh, gain);
+            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, actual);
+        }
+    }
+
+    private static float sample(float[] s, int w, int h, float x, float y) {
+        // 原核只钳整数索引和权重，不提前钳坐标：重复边缘像素的两次乘加仍有舍入。
+        int x0 = Math.max(0, Math.min(w - 1, (int) Math.floor(x)));
+        int y0 = Math.max(0, Math.min(h - 1, (int) Math.floor(y)));
+        int x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1);
+        float tx = Math.max(0f, Math.min(1f, x - x0)), ty = Math.max(0f, Math.min(1f, y - y0));
+        return (s[y0 * w + x0] * (1 - tx) + s[y0 * w + x1] * tx) * (1 - ty)
+                + (s[y1 * w + x0] * (1 - tx) + s[y1 * w + x1] * tx) * ty;
+    }
+
     /** 一条横排亮条（模拟一行字：宽扁，与真实行级掩码同形）。 */
     private static float[] rowMask(int w, int h) {
         float[] m = new float[w * h];

@@ -725,7 +725,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         // 逐字上浮：目标是这个词已经唱了多久对应的弹簧解，往上追得快、回落得慢。
         float[] liftState = wordLifts(line, n);
         for (int i = 0; i < n; i++) {
-            double target = -LIFT_PEAK_PX
+            double target = activeK == 0 ? 0 : -LIFT_PEAK_PX
                     * liftSpringK((posMs - words.get(i).timestamp) / 1000.0) * activeK;
             double k = target < liftState[i] ? LIFT_RISE_K : LIFT_FALL_K;
             liftState[i] += (float) ((target - liftState[i]) * k);
@@ -749,7 +749,8 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                 }
                 double emphasis = emphasizeAmount(word, i, n);
                 if (emphasis > .001) {
-                    drawBulgedWord(font, text, wordX[i], rowY, posMs, word, emphasis, state,
+                    LyricWordRun run = lay.emphasis(i == 0, text, font::getStringWidthD);
+                    drawBulgedWord(run, wordX[i], rowY, posMs, word, emphasis, state,
                             litArgb, darkArgb, sweep);
                 } else if (state == SWEEPING) {
                     font.drawStringShaded(text, wordX[i], rowY, sweep);
@@ -793,40 +794,37 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      * 步进用「前缀宽度之差」而不是逐字宽度相加：后者会丢掉字距并沿词累积偏移，字形会和
      * 渐变前沿错开。</p>
      */
-    private void drawBulgedWord(CFontRenderer font, String text, double x, double y, long posMs,
+    private void drawBulgedWord(LyricWordRun run, double x, double y, long posMs,
                                 LyricLine.Word word, double amount, int state,
                                 int litArgb, int darkArgb, Shader sweep) {
-        int len = text.length();
+        int len = run.glyphs.length;
         double em = font.sizePx;
         double glyphH = font.getHeight();
-        double prefix = 0.0;
-        int offset = 0;
-        int index = 0;
-        while (offset < len) {
-            int next = text.offsetByCodePoints(offset, 1);
-            double nextPrefix = font.getStringWidthD(text.substring(0, next));
-            double cw = Math.max(0.0, nextPrefix - prefix);
+        for (int index = 0; index < len; index++) {
+            double prefix = run.offsets[index];
             double ek = emphasizeK(word.timestamp, word.duration, index, len, posMs);
             double scale = 1.0 + .1 * ek * amount;
             double offX = -ek * .03 * amount * (len / 2.0 - index) * em;
             double offY = -ek * .025 * amount * em;
             double gx = x + prefix + offX;
             double gy = y + offY;
-            String glyph = text.substring(offset, next);
-            api.getGLStateManager().pushMatrix();
-            scaleAtPos(gx + cw * .5, gy + glyphH * .5, scale);
+            String glyph = run.glyphs[index];
+            // 入场前和回落后保留逐字落点，但不再为恒等变换重复进出原生矩阵栈。
+            boolean transformed = ek != 0.0;
+            if (transformed) api.getGLStateManager().pushMatrix();
             try {
+                if (transformed) {
+                    double cw = Math.max(0.0, run.width(index));
+                    scaleAtPos(gx + cw * .5, gy + glyphH * .5, scale);
+                }
                 if (state == SWEEPING) {
                     font.drawStringShaded(glyph, gx, gy, sweep);
                 } else {
                     font.drawString(glyph, gx, gy, state == LIT ? litArgb : darkArgb);
                 }
             } finally {
-                api.getGLStateManager().popMatrix();
+                if (transformed) api.getGLStateManager().popMatrix();
             }
-            prefix = nextPrefix;
-            offset = next;
-            index++;
         }
     }
 

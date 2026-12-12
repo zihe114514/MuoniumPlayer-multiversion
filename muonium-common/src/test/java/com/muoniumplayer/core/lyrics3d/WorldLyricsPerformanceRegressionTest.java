@@ -72,6 +72,32 @@ class WorldLyricsPerformanceRegressionTest {
     }
 
     @Test
+    void rowGlowPrefixReusesTextButRechecksPositionsVisibilityAndChanges() {
+        var line = new WorldLyricsState.SpawnedLine(List.of("ABC"), 0, 900, 0, 0, 0, 0, 0, timesFor("ABC"));
+        WorldLyricsState.PixelWidthOf width = text -> 5 * text.length();
+        var glyphs = WorldLyricsState.buildGlyphs(line, 5000, 1, false, false, width, false).glyphs;
+        for (int i = 0; i < 3; i++) glyphs.get(i).x = i * 5;
+        assertEquals(15f, WorldLyricsRenderer.updateBackdropPrefix(line, glyphs, width));
+        String original = line.backdropText;
+        assertEquals("ABC", original);
+        glyphs.get(2).x = 10.5f;
+        assertEquals(15.5f, WorldLyricsRenderer.updateBackdropPrefix(line, glyphs, width));
+        assertSame(original, line.backdropText);
+        glyphs.get(1).c = '字';
+        WorldLyricsRenderer.updateBackdropPrefix(line, glyphs, width);
+        assertEquals("A字C", line.backdropText);
+        glyphs.get(2).x = 10.6f;
+        assertEquals(10f, WorldLyricsRenderer.updateBackdropPrefix(line, glyphs, width));
+        assertEquals("A字", line.backdropText);
+        glyphs.get(0).alpha = .02f;
+        WorldLyricsRenderer.updateBackdropPrefix(line, glyphs, width);
+        assertEquals("字", line.backdropText);
+        for (var glyph : glyphs) glyph.alpha = 0;
+        assertEquals(0, WorldLyricsRenderer.updateBackdropPrefix(line, glyphs, width));
+        assertEquals("", line.backdropText);
+    }
+
+    @Test
     @DisplayName("多语言字符宽度按字体世代复用，owner 或 generation 变化时完整失效")
     void textMetricsCacheSeparatesLanguagesAndInvalidates() {
         AtomicInteger calls = new AtomicInteger();

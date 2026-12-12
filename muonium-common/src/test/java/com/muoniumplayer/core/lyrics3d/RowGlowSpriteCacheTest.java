@@ -140,6 +140,64 @@ class RowGlowSpriteCacheTest {
     }
 
     @Test
+    void textSpriteCoversBothEndsAndUsesTheUploadStrideNotTheRasterStride() {
+        CFontRenderer previous = FontManager.pf25bold;
+        try (CFontRenderer base = new CFontRenderer(latin, 12.5f);
+             CFontRenderer reference = base.deriveAtSize(WorldLyricsState.LYRIC_SIZE * 5)) {
+            FontManager.pf25bold = base;
+            RowGlowSprite.close();
+            String text = "MMMMMMMM";
+            int[] pixels = RowGlowSprite.bake(text, 0xFF3020, .7f, 1.3f);
+            assertNotNull(pixels);
+            int width = RowGlowSprite.width(), height = RowGlowSprite.height();
+            assertEquals(width * height, pixels.length);
+            assertEquals(reference.getStringWidthD(text) / 5, RowGlowSprite.textWidth(), .001);
+            assertEquals(width * 2 / 5.0, RowGlowSprite.textWidth() + 2 * RowGlowSprite.padPx(.7f, 1.3f), .41);
+            int[] quadrants = new int[4];
+            int warm = 0;
+            for (int i = 0; i < pixels.length; i++) {
+                int pixel = pixels[i];
+                if (pixel >>> 24 < 8) continue;
+                quadrants[(i % width >= width / 2 ? 1 : 0) + (i / width >= height / 2 ? 2 : 0)]++;
+                if ((pixel & 255) > (pixel >>> 16 & 255)) warm++;
+            }
+            for (int count : quadrants) assertTrue(count > 0, "row must not lose its right/bottom half");
+            assertTrue(warm > 0, "red light must remain red in the host ABGR buffer");
+        } finally {
+            RowGlowSprite.close();
+            FontManager.pf25bold = previous;
+        }
+    }
+
+    @Test
+    void idleAndRendererTeardownFreeOnlyTheDerivedRowResources() throws Exception {
+        CFontRenderer previous = FontManager.pf25bold;
+        try (CFontRenderer base = new CFontRenderer(latin, 12.5f)) {
+            FontManager.pf25bold = base;
+            RowGlowSprite.close();
+            int[] first = RowGlowSprite.bake("Fade", 0xFFFF80, .7f, 1f);
+            assertNotNull(first);
+            long last = field("lastUseNanos").getLong(null);
+            RowGlowSprite.releaseIfIdle(last + 3_000_000_000L);
+            assertNotNull(field("canvas").get(null));
+            RowGlowSprite.releaseIfIdle(last + 3_000_000_001L);
+            assertNull(field("bitmap").get(null));
+            assertNull(field("canvas").get(null));
+            assertNull(field("bakeFont").get(null));
+            assertEquals(0, field("cachedPixelCount").getInt(null));
+            assertArrayEquals(first, RowGlowSprite.bake("Fade", 0xFFFF80, .7f, 1f));
+            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseResources();
+            assertNull(field("bakeFont").get(null));
+            assertEquals(0, RowGlowSprite.width());
+            assertTrue(base.getStringWidthD("Fade") > 0, "the borrowed base font must remain usable");
+        } finally {
+            RowGlowSprite.close();
+            FontManager.pf25bold = previous;
+        }
+    }
+
+    @Test
     void fontEpochInvalidatesCachedTextEvenWhenTheBaseRendererIdentityStaysTheSame() {
         CFontRenderer previous = FontManager.pf25bold;
         try (CFontRenderer base = new CFontRenderer(latin, 12.5f)) {
