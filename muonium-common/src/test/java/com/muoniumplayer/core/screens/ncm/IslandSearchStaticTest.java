@@ -208,21 +208,23 @@ class IslandSearchStaticTest {
     };
 
     @Test
-    @DisplayName("每棵树的 MuoniumPlayerClient 都注册并消费 keyQuickSearch")
+    @DisplayName("每棵树的 MuoniumPlayerClient 都注册 keyQuickSearch 并接进共享分派表")
     void allTreesRegisterQuickSearch() throws IOException {
         Path repo = ProjectPaths.repoRoot();
         int register = 0;
-        int consume = 0;
+        int dispatch = 0;
         for (String tree : TREES) {
             Path client = repo.resolve(Paths.get(tree, "src", "main", "java",
                     "com", "muoniumplayer", "MuoniumPlayerClient.java"));
             assertTrue(Files.isRegularFile(client), "MuoniumPlayerClient 不存在: " + client);
             String source = read(client);
             if (source.contains("key.muonium.quick_search")) register++;
-            if (source.contains("keyQuickSearch.consumeClick()")) consume++;
+            // 2026-12 起触发不再走 tick 轮询 consumeClick（原版只在没有界面打开时才喂点击计数），
+            // 改由本树原始输入（六树是 MusicKeybindMixin，1.20.1 是键态轮询）经共享分派表执行。
+            if (source.contains("MusicKeybindDispatch.Action.QUICK_SEARCH")) dispatch++;
         }
         assertEquals(TREES.length, register, "每棵树都要注册 key.muonium.quick_search");
-        assertEquals(TREES.length, consume, "每棵树都要在 tick 里消费 keyQuickSearch");
+        assertEquals(TREES.length, dispatch, "每棵树都要把 keyQuickSearch 注册进 MusicKeybindDispatch");
     }
 
     @Test

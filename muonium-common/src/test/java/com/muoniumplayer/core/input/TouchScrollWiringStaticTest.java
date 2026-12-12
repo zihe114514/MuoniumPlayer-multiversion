@@ -85,6 +85,7 @@ class TouchScrollWiringStaticTest {
                     port + ": 失焦不能继续悬停展开或接收卡片输入");
             assertTrue(gate.contains(guiOwner ? "mc.gui.overlay() == null" : "mc.getOverlay() == null"),
                     port + ": 宿主 overlay 必须遮断聊天岛交互");
+            // 26.2 起当前界面挪进了 mc.gui.screen()；1.21.11 及更早仍是 mc.screen 字段。
             assertTrue(gate.contains((guiOwner ? "mc.gui.screen()" : "mc.screen")
                     + " instanceof net.minecraft.client.gui.screens.ChatScreen"),
                     port + ": 只能在聊天 Screen 开放，不能放开全部界面");

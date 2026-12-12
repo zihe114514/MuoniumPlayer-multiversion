@@ -99,22 +99,26 @@ class AcousticsWiringStaticTest {
     }
 
     @Test
-    @DisplayName("七树声源状态先于声学采样,GUI 不停 tick,音箱键不嵌在环境选曲键里")
+    @DisplayName("七树声源状态先于声学采样,GUI 不停 tick,音箱键经共享分派独立于环境选曲键")
     void speakerLifecycleAndKeysAreIndependent() throws IOException {
         for (String tree : TREES) {
             String src = read(repoRoot().resolve(tree)
                     .resolve("src/main/java/com/muoniumplayer/MuoniumPlayerClient.java"));
             int tick = src.indexOf("com.muoniumplayer.compat.mc.SpeakerManager.tick();");
             int capture = src.indexOf("AcousticsRuntime.onClientTick(");
-            int keyGate = src.indexOf("if (keyOpenMusic == null)");
-            assertTrue(tick >= 0 && tick < capture && tick < keyGate,
-                    tree + " 音箱状态必须在采样及GUI按键闸之前更新");
+            assertTrue(tick >= 0 && tick < capture,
+                    tree + " 音箱状态必须在采样之前更新");
             assertTrue(src.indexOf("SpeakerManager.tick();",
                             tick + "com.muoniumplayer.compat.mc.SpeakerManager.tick();".length()) < 0,
-                    tree + " 不应在GUI按键分支重复tick");
-            int ambient = src.indexOf("if (keyAmbientNow.consumeClick())");
-            int speaker = src.indexOf("if (keySpeakerPlace.consumeClick())");
-            assertTrue(ambient >= 0 && speaker > ambient);
+                    tree + " 不应重复 tick");
+
+            // 2026-12：快捷键改由树内原始输入消费（六树是 MusicKeybindMixin，1.20.1 是键态轮询）、
+            // 经共享 MusicKeybindDispatch 分派（原版只在没有界面打开时喂 consumeClick，菜单里拿不到按键）。
+            // 两条绑定必须各自独立注册，不能把声源放置嵌进环境选曲的分支里。
+            int ambient = src.indexOf("MusicKeybindDispatch.Action.AMBIENT_NOW");
+            int speaker = src.indexOf("MusicKeybindDispatch.Action.SPEAKER_PLACE");
+            assertTrue(ambient >= 0 && speaker > ambient,
+                    tree + " 环境选曲与声源放置必须各自注册一条分派绑定");
             String between = src.substring(ambient, speaker);
             int balance = 0;
             for (char c : between.toCharArray()) {
@@ -146,7 +150,8 @@ class AcousticsWiringStaticTest {
                 .resolve("src/main/java/com/muoniumplayer/MuoniumPlayerClient.java"));
         // 26.3 的 MuoniumPlayerClient 是 FORK:字段/构造/tick 消费都断言
         assertTrue(client.contains("keySpeakerPlace"), "26.3 缺声源按键定义");
-        assertTrue(client.contains("SpeakerManager.toggle()"), "26.3 tick 没消费声源放置键");
+        assertTrue(client.contains("MusicKeybindDispatch.Action.SPEAKER_PLACE"),
+                "26.3 没把声源放置键注册进共享分派表");
         assertTrue(client.contains("SpeakerManager.tick()"), "26.3 tick 没跑声源降级判定");
         assertTrue(client.contains("SpeakerManager.init()"), "26.3 init 没恢复声源锚点");
 

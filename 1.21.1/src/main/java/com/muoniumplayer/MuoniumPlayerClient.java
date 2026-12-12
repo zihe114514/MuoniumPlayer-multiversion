@@ -3,8 +3,7 @@ package com.muoniumplayer;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
-import com.muoniumplayer.core.MusicHotkeys;
-import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -13,8 +12,6 @@ import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.GuiUpdateNotice;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
-import com.muoniumplayer.core.screens.ncm.IslandSearchOverlay;
-import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
@@ -87,7 +84,8 @@ public final class MuoniumPlayerClient {
     public static final String KEY_CATEGORY = "key.categories.muonium";
 
     // ==================== 可配置按键绑定 ====================
-    // 由 createKeyMappings() 构造、由各加载器注册；tick 里只读。
+    // 由 createKeyMappings() 构造、由各加载器注册；按键触发走 MusicKeybindMixin →
+    // 共享 MusicKeybindDispatch，tick 只负责执行入队的换屏动作。
     /** 打开网易云音乐主界面，默认右 Shift。可在「选项 → 控制」中修改。 */
     public static KeyMapping keyOpenMusic;
     /** 切换到上一曲，默认 Page Up。可在「选项 → 控制」中修改。 */
@@ -100,7 +98,7 @@ public final class MuoniumPlayerClient {
     public static KeyMapping keyVolumeDown;
     /** 暂停 / 继续播放，默认数字键盘 *。可在「选项 → 控制」中修改。 */
     public static KeyMapping keyTogglePause;
-    /** 游戏内唤出灵动岛搜索栏，默认 Ctrl+F（见 onClientTick 里的修饰键说明）。 */
+    /** 游戏内唤出灵动岛搜索栏，默认 Ctrl+F（修饰键要求见共享 MusicKeyActions.quickSearch）。 */
     public static KeyMapping keyQuickSearch;
     /** 立即按当前环境切一首（环境选曲手动入口），默认不占键位，需玩家自行绑定。 */
     public static KeyMapping keyAmbientNow;
@@ -137,13 +135,39 @@ public final class MuoniumPlayerClient {
         keyVolumeDown = key("key.muonium.volume_down", Keyboard.KEY_SUBTRACT);
         // 和音量的小键盘 +/- 放在一起，构成一组「媒体键」；原版没有占用小键盘 *，因此默认不冲突。
         keyTogglePause = key("key.muonium.toggle_pause", Keyboard.KEY_MULTIPLY);
-        // 快捷搜索默认 F；绑定仍是默认键时由 tick 里要求 Ctrl 一起按下（即 Ctrl+F），
+        // 快捷搜索默认 F；绑定仍是默认键时由共享动作层要求 Ctrl 一起按下（即 Ctrl+F），
         // 玩家改绑其它键后直接触发，不再要求修饰键。
         keyQuickSearch = key("key.muonium.quick_search", Keyboard.KEY_F);
         // 环境选曲手动切换：默认不占键位（KEY_NONE），想要键位的玩家在控制设置里自行绑定。
         keyAmbientNow = key("key.muonium.ambient_now", Keyboard.KEY_NONE);
         // 世界声源放置/移除（单键智能切换）：默认不占键位,同 keyAmbientNow 的理由。
         keySpeakerPlace = key("key.muonium.speaker_place", Keyboard.KEY_NONE);
+        // ---- 播放快捷键的动作分派 ----
+        // 键名用 saveString()：它与 mixin 那边 InputConstants.Key#getName() 来自同一个注册表。
+        // 触发不再靠 tick 轮询 consumeClick()——原版只在没有界面打开时才喂点击计数，
+        // 主菜单、暂停菜单、设置页里的按键拿不到；由本树 MusicKeybindMixin 直接消费原始按键。
+        MusicKeybindDispatch.reset();
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.OPEN_PLAYER,
+                keyOpenMusic::saveString, keyOpenMusic::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.PREVIOUS,
+                keyPreviousTrack::saveString, keyPreviousTrack::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.NEXT,
+                keyNextTrack::saveString, keyNextTrack::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.VOLUME_UP,
+                keyVolumeUp::saveString, keyVolumeUp::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.VOLUME_DOWN,
+                keyVolumeDown::saveString, keyVolumeDown::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.TOGGLE_PAUSE,
+                keyTogglePause::saveString, keyTogglePause::isDefault, MusicKeybindDispatch.Scope.ANY);
+        // 灵动岛搜索要一张能显示出来的岛：世界内且没有界面打开（与旧实现一致）。
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.QUICK_SEARCH,
+                keyQuickSearch::saveString, keyQuickSearch::isDefault,
+                MusicKeybindDispatch.Scope.IN_WORLD_NO_SCREEN);
+        // 环境选曲与声源放置需要世界环境 / 准星：世界内即可，暂停菜单里也能按。
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.AMBIENT_NOW,
+                keyAmbientNow::saveString, keyAmbientNow::isDefault, MusicKeybindDispatch.Scope.IN_WORLD);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.SPEAKER_PLACE,
+                keySpeakerPlace::saveString, keySpeakerPlace::isDefault, MusicKeybindDispatch.Scope.IN_WORLD);
         return List.of(keyOpenMusic, keyPreviousTrack, keyNextTrack,
                 keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch, keyAmbientNow, keySpeakerPlace);
     }
@@ -196,12 +220,17 @@ public final class MuoniumPlayerClient {
      * 客户端 Tick（对应 1.8.9 的 {@code TickEvent.ClientTickEvent} END 阶段）：
      *  - 驱动 OpenAPI EventHandler.onLoop()
      *  - 驱动所有模块（含模块自身的 eventHandler）的 onTick()
-     *  - 检测可配置按键绑定（打开音乐界面等播放器快捷键）
+     *  - 执行入队的播放快捷键动作（原始按键由 MusicKeybindMixin 分派）
      */
     public void onClientTick(Minecraft mc) {
         if (this.api == null) {
             return;
         }
+
+        // ---- 播放快捷键的排队动作 ----
+        // mixin 只入队，这里在 tick 上执行（与旧轮询时机一致，避开 keyPress 之后
+        // 同一次按键的 charTyped 打进刚打开的搜索框）。API 未就绪时留在队列里，下一 tick 再试。
+        com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
 
         // ---- Gnetum 共存兼容：检测 + 自动关其「muonium」HUD 元素缓存 + 聊天栏告知 ----
         // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
@@ -301,106 +330,12 @@ public final class MuoniumPlayerClient {
         com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController.onClientTick(
                 com.muoniumplayer.compat.mc.AmbientProbe.captureOrNull(mc));
 
-        // ---- 可配置按键检测（仅在未打开 GUI 时响应，避免与界面内输入冲突）----
-        // 1.8.9 的 KeyMapping.isPressed() 是上升沿触发；现在同语义的方法叫 consumeClick()
-        // （isDown() 表示「当前按住」，用它会导致按住时每 tick 重复触发）。
-        if (keyOpenMusic == null) {
-            return;
-        }
-        if (mc.screen instanceof net.minecraft.client.gui.screens.TitleScreen) {
-            if (keyOpenMusic.consumeClick()) {
-                MuoniumPlayerExtension.getInstance().musicPlayerModule.setEnabled(true);
-            }
-            // 主菜单只开放播放器入口；游戏内操作键不在标题界面生效。
-            keyPreviousTrack.consumeClick();
-            keyNextTrack.consumeClick();
-            keyVolumeUp.consumeClick();
-            keyVolumeDown.consumeClick();
-            keyTogglePause.consumeClick();
-            keyQuickSearch.consumeClick();
-            keyAmbientNow.consumeClick();
-            keySpeakerPlace.consumeClick();
-        } else if (mc.player != null && mc.screen == null) {
-            if (keyOpenMusic.consumeClick()) {
-                MuoniumPlayerExtension.getInstance().musicPlayerModule.setEnabled(true);
-            }
-            // 复用与上一曲/下一曲按钮完全相同的播放器控制路径。
-            // consumeClick() 是边沿触发，因此长按某个键绝不会排队重复切歌。
-            // 门禁问 hasPlaybackClock() 而不是 player != null：镜像态下出声的是外部播放器，
-            // 我们的音频引擎没参与，但这两个键的意义（让「正在播的那首」换一首）完全成立。
-            if (keyPreviousTrack.consumeClick()
-                    && CloudMusic.hasPlaybackClock()
-                    && CloudMusic.currentlyPlaying != null) {
-                CloudMusic.prev();
-            }
-            if (keyNextTrack.consumeClick()
-                    && CloudMusic.hasPlaybackClock()
-                    && CloudMusic.currentlyPlaying != null) {
-                CloudMusic.next();
-            }
-
-            // 两个播放器滑块共用同一条持久化音频路径，因此
-            // 快捷键的改动能跨曲目保留，并报出准确的百分比。
-            if (keyVolumeUp.consumeClick()) {
-                CloudMusic.adjustVolume(.05f);
-            }
-            if (keyVolumeDown.consumeClick()) {
-                CloudMusic.adjustVolume(-.05f);
-            }
-
-            // 暂停 / 继续与播放器界面的空格键共用同一条 CloudMusic.togglePlayPause()，反馈也在那里统一给出。
-            if (keyTogglePause.consumeClick()) {
-                MusicHotkeys.togglePlayback();
-            }
-
-            // 灵动岛快捷搜索：默认 Ctrl+F。绑定还是默认键（F）时要求 Ctrl 按下 ——
-            // 光杆 F 太容易误触；改绑其它键后直接触发。
-            if (keyQuickSearch.consumeClick()) {
-                if (!isDefaultBinding(keyQuickSearch) || KeyboardUtils.isCtrlKeyDown()) {
-                    IslandSearchOverlay.toggle();
-                }
-            }
-
-            // 环境选曲手动切换：默认不占键位，绑了才触发；动作与灵动岛反馈都在 MusicHotkeys 里。
-            if (keyAmbientNow.consumeClick()) {
-                MusicHotkeys.triggerAmbientNow();
-            }
-
-            // 世界声源按键独立于环境选曲按键。
-            if (keySpeakerPlace.consumeClick()) {
-                com.muoniumplayer.compat.mc.SpeakerManager.toggle();
-            }
-        } else {
-            // 打开 GUI 时把这一 tick 积累的边沿消费掉，避免关掉界面的瞬间一次性全部触发。
-            // 1.8.9 靠 Forge 的按键处理天然不会积累；现在 consumeClick 的计数会留到下次读取。
-            keyOpenMusic.consumeClick();
-            keyPreviousTrack.consumeClick();
-            keyNextTrack.consumeClick();
-            keyVolumeUp.consumeClick();
-            keyVolumeDown.consumeClick();
-            keyTogglePause.consumeClick();
-            keyQuickSearch.consumeClick();
-            keyAmbientNow.consumeClick();
-            keySpeakerPlace.consumeClick();
-        }
-
         // ---- 卡点运镜：tick 独占调度，宿主每 tick 对账并恢复相机/HUD ----
         com.muoniumplayer.core.cine.CineDirector.onClientTick(
                 com.muoniumplayer.compat.mc.CineProbe.of(mc));
         com.muoniumplayer.compat.mc.CineProbe.sync();
     }
 
-    /**
-     * 这个按键此刻是否仍是出厂绑定。读 {@code KeyMapping#isDefault()}；
-     * 异常时按「是默认」处理 —— 宁可多要求一次 Ctrl，也不会让改绑后的键失灵。
-     */
-    private static boolean isDefaultBinding(KeyMapping mapping) {
-        try {
-            return mapping.isDefault();
-        } catch (Throwable ignored) {
-            return true;
-        }
-    }
 
     /**
      * 渲染后端移植未完成期间的兜底闸门。

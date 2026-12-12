@@ -40,6 +40,14 @@
 
 业务语义放共享根；本树只保留登记过的 compat、入口、Mixin 与版本测试。修改本树差异不要求伪造 26.3 改动，但要判断其他六树是否同样受影响。
 
+### Forge 侧 Mixin 实际不加载（2026-12-11 核实）
+
+Forge 47 的 fmlloader 不读 `META-INF/mods.toml` 的 `[[mixins]]` 段（NeoForge 语法），本树发布 jar 的清单也没有 `MixinConfigs` 属性，因此 **`muonium.mixins.json` 里的 mixin 在 Forge 生产环境全部不会加载**；Forge 生产名还是 SRG，本仓库也不为 Forge 生成 refmap。用户实例 `debug.log` 可复核：本 mod 的容器只走到 `MixinPlatformAgentDefault`，没有任何 `Registering mixin config` 行；Embeddium 能注册，是因为它的清单带 `MixinConfigs`。
+
+- 任何「Forge 侧必须生效」的新功能不能只靠本树 mixin；要么走两个加载器都成立的 compat 路径，要么走加载器事件。
+- 播放快捷键因此在本树改用 `compat/mc/MusicKeyPolling` 每 tick 读硬件键态（`InputConstants.isKeyDown` = `glfwGetKey`），而不是 `MusicKeybindMixin`；其余六树不变。两者不可同时启用（会双触发）。
+- 不要为绕开这一点给 `mods.toml` 加 `[[mixins]]` 后声称已修复：那条语法在 Forge 47 不生效，Mixin 注入也不会被验证。
+
 从仓库根 PowerShell：
 
 ```powershell

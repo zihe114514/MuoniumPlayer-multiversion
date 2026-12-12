@@ -13,6 +13,7 @@
     "TransparentCameraMixin",
     "CineCameraMixin",
     "CineKeyboardMixin",
+    "MusicKeybindMixin",
     "CineMouseMixin",
     "CineRollMixin",
     "CineFovMixin",

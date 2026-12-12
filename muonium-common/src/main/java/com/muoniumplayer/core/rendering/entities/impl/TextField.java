@@ -6,6 +6,7 @@ import lombok.Getter;
 import lombok.Setter;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
+import com.muoniumplayer.core.input.TextInputFocus;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.ChatAllowedCharacters;
@@ -435,6 +436,13 @@ public class TextField implements SharedConstants {
             return;
         }
 
+        // 上报「本帧有自绘输入框正在接收文字」：播放快捷键 mixin 靠它避开输入框
+        //（原版 EditBox 它能直接识别，自绘控件只能由这里上报）。带过期时间，
+        // 界面被直接换掉、没走 setFocused(false) 时焦点也会自然失效。
+        if (isFocused) {
+            TextInputFocus.noteFocusedDrawn();
+        }
+
         wholeAlpha = Math.min(Math.max(0, wholeAlpha), 1);
         opacity = Interpolations.interpolate(opacity, 1.0f, 0.05f) * wholeAlpha;
 
@@ -656,6 +664,8 @@ public class TextField implements SharedConstants {
             ignoreMouseDownUntilRelease = false;
             if (isFocused) {
                 Keyboard.enableRepeatEvents(false);
+                // 与上面的绘制上报配对：失焦即撤销，不必等过期窗口。
+                TextInputFocus.noteReleased();
             }
         }
 

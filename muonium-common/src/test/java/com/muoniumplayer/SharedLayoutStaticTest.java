@@ -97,6 +97,11 @@ class SharedLayoutStaticTest {
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
+            // --- 播放快捷键：六树用 KeyboardHandler#keyPress 注入；1.20.1 的 Forge 生产环境
+            //     不加载本树 mixin（Forge 47 不读 mods.toml 的 [[mixins]]、发布 jar 无
+            //     MixinConfigs 清单属性），那棵树改用 compat/mc/MusicKeyPolling 键态轮询 ---
+            "com/muoniumplayer/mixin/MusicKeybindMixin.java",
+            "com/muoniumplayer/compat/mc/MusicKeyPolling.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
             "com/muoniumplayer/mixin/RenderTargetPresentMixin.java",

@@ -475,15 +475,26 @@ class Port1211StaticTest {
     }
 
     @Test
-    @DisplayName("标题界面可用播放器键且从播放器关闭后返回标题界面")
+    @DisplayName("标题界面可用播放器键，且按键改由原始按键分派而不是 tick 轮询")
     void musicPlayerCanOpenAndReturnFromTitleScreen() throws IOException {
+        // 2026-12：快捷键不再靠 tick 轮询 consumeClick —— 原版只在没有界面打开时喂点击计数，
+        // 标题界面里的按键永远拿不到。本树改为 MusicKeybindMixin 消费 KeyboardHandler#keyPress，
+        // 经共享 MusicKeybindDispatch 分派；播放器入口在 ANY 范围，标题界面同样生效。
         String client = stripComments(read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "MuoniumPlayerClient.java"))));
-        int titleGate = client.indexOf("mc.screen instanceof net.minecraft.client.gui.screens.TitleScreen");
-        int titleOpen = client.indexOf("keyOpenMusic.consumeClick()", titleGate);
-        int worldGate = client.indexOf("mc.player != null && mc.screen == null", titleGate);
-        assertTrue(titleGate >= 0 && titleOpen > titleGate && worldGate > titleOpen,
-                "标题界面只开放播放器快捷键，世界内热键分支保持独立");
+        assertFalse(client.contains("consumeClick()"),
+                "tick 轮询拿不到菜单里的按键，播放快捷键必须走 MusicKeybindMixin");
+        int openPlayer = client.indexOf("MusicKeybindDispatch.Action.OPEN_PLAYER");
+        assertTrue(openPlayer >= 0 && client.contains("MusicKeybindDispatch.Scope.ANY"),
+                "播放器入口必须注册为任意界面可用，否则标题界面按不开");
+
+        String mixin = read(ROOT.resolve("src/main/java/com/muoniumplayer/mixin/MusicKeybindMixin.java"));
+        assertTrue(mixin.contains("@Mixin(KeyboardHandler.class)")
+                        && mixin.contains("keyPress(JIIII)V")
+                        && mixin.contains("at = @At(\"HEAD\"), require = 1"),
+                "本树必须挂在已核实的 keyPress(JIIII)V 入口，注入缺失必须失败");
+        assertTrue(mixin.contains("MusicKeybindDispatch.onKeyPressed("),
+                "原始按键必须交给共享分派表");
 
         String api = stripComments(read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "api", "impl", "OpenAPIImpl.java"))));
