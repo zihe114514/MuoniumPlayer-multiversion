@@ -187,7 +187,7 @@ class Port121StaticTest {
         assertTrue(billboard.contains("pendingEffectType")
                         && billboard.contains("prepareEffectBatch("),
                 "特效批次必须记录实际取批的 RenderType，不能收批时重新计算类型");
-        int upload = billboard.indexOf("glowTex.upload();");
+        int upload = billboard.indexOf("glowTex.getTexture(), img");
         int flush = billboard.lastIndexOf("flushPendingEffect();", upload);
         assertTrue(upload > 0 && flush >= 0 && flush < upload,
                 "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");

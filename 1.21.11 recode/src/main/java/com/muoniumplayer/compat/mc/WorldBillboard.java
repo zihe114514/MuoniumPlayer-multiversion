@@ -713,7 +713,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         img.setPixelABGR(x, y, px[i]);
                     }
                 }
-                glowTex.upload();
+                // DynamicTexture.upload() sends the whole power-of-two capacity. The glow
+                // quad samples only [0,w]x[0,h]; upload just that live rectangle.
+                RenderSystem.getDevice().createCommandEncoder().writeToTexture(
+                        glowTex.getTexture(), img, 0, 0, 0, 0, w, h, 0, 0);
                 glowKey = key;
             } catch (Throwable t) {
                 glowError = true;
