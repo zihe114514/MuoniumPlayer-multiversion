@@ -177,6 +177,10 @@ class SharedLayoutStaticTest {
             // 26.x present/NativeImage 接口不同于旧树，仅主开发树运行真实版本探针。
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPixelsTest.java",
+            // 26.3 树内字形图集页的像素/上传守卫：直接构造原版 NativeImage，并钉住 26.x
+            // writeToTexture 子矩形重载的调用形态；NativeImage 接口与各树的 Bridge 实现都不同，
+            // 只在主开发树运行。2026-12-11 文件已入库但漏登记，守卫一直红；2026-12-12 补登。
+            "com/muoniumplayer/compat/mc/LyricGlyphAtlasBridgePixelsTest.java",
             // 并行用户测试：只依赖 26.3 树内包可见的 WorldBillboard.CanvasPictureCache；
             // 其余六树未定义该内部 API。检查 Picture/纹理身份、像素尺寸及失效契约。
             // 仅登记版本归属，不代表本次已运行，也不属于设置中心验证成果。

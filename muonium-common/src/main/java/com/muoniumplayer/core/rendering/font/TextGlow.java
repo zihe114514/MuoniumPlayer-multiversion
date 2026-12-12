@@ -185,7 +185,6 @@ public final class TextGlow {
             if (w3 < 1 || h3 < 1) return null;
             int n = w * h;
             float[] blurTmp = new float[n];
-            float[] blurAcc = new float[n];
             float[] b = new float[n];
             for (int i = 0; i < n; i++) {
                 float v = Math.max(0f, mask[i]);
@@ -195,26 +194,27 @@ public final class TextGlow {
                 soft = soft * soft / (4 * BLOOM_KNEE + 1e-4f);
                 b[i] = (float) Math.pow(Math.max(hard, soft), 2.2);
             }
-            gaussBlur(b, w, h, BLOOM_SIGMA_PRE * k, blurTmp, blurAcc);
+            gaussBlur(b, w, h, BLOOM_SIGMA_PRE * k, blurTmp);
             float[] m1 = down2(b, w, h);
-            gaussBlur(m1, w1, h1, BLOOM_SIGMA_M1 * k, blurTmp, blurAcc);
+            gaussBlur(m1, w1, h1, BLOOM_SIGMA_M1 * k, blurTmp);
             float[] m2 = down2(m1, w1, h1);
-            gaussBlur(m2, w2, h2, BLOOM_SIGMA_M2 * k, blurTmp, blurAcc);
+            gaussBlur(m2, w2, h2, BLOOM_SIGMA_M2 * k, blurTmp);
             float[] m3 = down2(m2, w2, h2);
-            gaussBlur(m3, w3, h3, BLOOM_SIGMA_M3 * k, blurTmp, blurAcc);
+            gaussBlur(m3, w3, h3, BLOOM_SIGMA_M3 * k, blurTmp);
             float[] u = upTo(m3, w3, h3, w2, h2);
             addInto(u, m2);
-            gaussBlur(u, w2, h2, BLOOM_SIGMA_UP1 * k, blurTmp, blurAcc);
+            gaussBlur(u, w2, h2, BLOOM_SIGMA_UP1 * k, blurTmp);
             u = upTo(u, w2, h2, w1, h1);
             addInto(u, m1);
-            gaussBlur(u, w1, h1, BLOOM_SIGMA_UP2 * k, blurTmp, blurAcc);
+            gaussBlur(u, w1, h1, BLOOM_SIGMA_UP2 * k, blurTmp);
             u = upTo(u, w1, h1, w, h);
             gammaBack(u);
             gammaBack(m3);
             gammaBack(m1);
-            float[] core = new float[n];
+            // m1 已自持降采样结果，原网格可直接改作字芯场；不修改调用方的 mask。
+            float[] core = b;
             System.arraycopy(mask, 0, core, 0, n);
-            gaussBlur(core, w, h, BLOOM_SIGMA_CORE * k, blurTmp, blurAcc);
+            gaussBlur(core, w, h, BLOOM_SIGMA_CORE * k, blurTmp);
             return new BloomGlowField(w, h, u, m3, w3, h3, m1, w1, h1, core);
         } catch (Throwable failure) {
             return null;
@@ -303,20 +303,17 @@ public final class TextGlow {
      * <p>两个 pass 都是<b>行连续</b>的（早年纵 pass 按 {@code for x { for y }} 走列，
      * 每步跨一行 = 一次 cache miss；154×189 的晕格上实测纵 pass 单步成本是横
      * pass 的 2 倍）。横 pass 拆三段：中间段 [r, w-r) 下标恒在界内，去掉每采样
-     * 一次的双重 clamp。纵 pass 改成 scatter（对每个核偏移做一次整行加法），
-     * 目标数组按行顺序累加，同样全程连续。</p>
+     * 一次的双重 clamp。纵 pass 按输出行累加，每次读源行也是连续访问，并直接写回
+     * {@code a}，省掉整幅累加缓冲。</p>
      *
-     * <p>横 pass 的浮点运算次序与旧实现<b>完全相同</b>（只是省掉界内像素多余的
-     * clamp 分支）；纵 pass 改成 scatter 后累加被「按核偏移分组」，数学同值、
-     * 浮点上可能差最后一位。8bit 量化后的逐像素一致性由
+     * <p>横、纵 pass 对每个像素都保持原来的核偏移累加顺序，只把中间横段改成连续
+     * 扫描、把纵 pass 的结果写回输入数组。8bit 量化后的逐像素一致性由
      * TextGlowBloomGoldenTest 用内联的旧实现钉死（15 组参数全 0 差异）。</p>
      *
-     * @param tmp  横 pass 的中间缓冲，长度 ≥ w*h（由调用方复用，避免每格每 pass
-     *             新建 float[n]：晕格烘焙一次调用要跑 6 个 pass）
-     * @param acc2 纵 pass 的累加缓冲，长度 ≥ w*h（同上）
+     * @param tmp 横 pass 的中间缓冲，长度 ≥ w*h，各级共用；横 pass 完成后不再读 a，
+     *            纵 pass 可在 a 的当前行直接累加，不需要第二张整幅缓冲。
      */
-    private static void gaussBlur(float[] a, int w, int h, float sigma,
-                                  float[] tmp, float[] acc2) {
+    private static void gaussBlur(float[] a, int w, int h, float sigma, float[] tmp) {
         if (sigma <= 0.05f) {
             return;
         }
@@ -346,13 +343,13 @@ public final class TextGlow {
                 }
                 t[row + x] = acc;
             }
-            for (int x = midStart; x < midEnd; x++) {
-                float acc = 0;
-                int base = row + x;
-                for (int i = -r; i <= r; i++) {
-                    acc += a[base + i] * k[i + r];
+            // 同一权重扫一段连续像素；每个像素仍按 -r..r 顺序累加。
+            java.util.Arrays.fill(t, row + midStart, row + midEnd, 0f);
+            for (int i = -r; i <= r; i++) {
+                float kv = k[i + r];
+                for (int x = row + midStart; x < row + midEnd; x++) {
+                    t[x] += a[x + i] * kv;
                 }
-                t[base] = acc;
             }
             for (int x = midEnd; x < w; x++) {
                 float acc = 0;
@@ -363,26 +360,22 @@ public final class TextGlow {
             }
         }
 
-        // ---- 纵 pass：scatter，两个数组都按行连续 ----
-        // 累加顺序是「按核偏移分组」而非「按像素逐个累加」——两者数学同值，
-        // 浮点上因分组顺序不同可能差最后一位；晕格最终经 8bit 量化输出。
-        // 逐像素一致性由 TextGlowBloomGoldenTest 钉着（内联旧实现做金标准）。
-        java.util.Arrays.fill(acc2, 0, w * h, 0f);
-        for (int dy = -r; dy <= r; dy++) {
-            float kv = k[dy + r];
-            if (kv == 0f) {
-                continue;
-            }
-            for (int y = 0; y < h; y++) {
+        // ---- 纵 pass：按输出行连续访问，直接写回 a ----
+        // 每个像素仍按 -r..r 的核偏移顺序累加，避免第二张整幅累加缓冲。
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            java.util.Arrays.fill(a, row, row + w, 0f);
+            for (int dy = -r; dy <= r; dy++) {
+                float kv = k[dy + r];
+                if (kv == 0f) continue;
                 int srow = clampIdx(y + dy, h) * w;
-                int drow = y * w;
                 for (int x = 0; x < w; x++) {
-                    acc2[drow + x] += t[srow + x] * kv;
+                    a[row + x] += t[srow + x] * kv;
                 }
             }
-        }
-        for (int i = 0, n = w * h; i < n; i++) {
-            a[i] = Math.max(0f, acc2[i]);
+            for (int x = row; x < row + w; x++) {
+                a[x] = Math.max(0f, a[x]);
+            }
         }
     }
 
@@ -537,9 +530,8 @@ public final class TextGlow {
                 base[i] = (float) Math.pow(Math.max(hard, soft), 2.2);
             }
 
-            // 逐级低通复用同一对临时表（每级网格都不超过 w*h，长度取原网格即可）
+            // 各级共用横 pass 的暂存，纵 pass 就地写回本级。
             float[] blurTmp = new float[n];
-            float[] blurAcc = new float[n];
 
             // ---- 下行：逐级先低通再降采样 ----
             // 只有第一级在原网格上做高斯（这一级负责把抗锯齿边缘揉开，是唯一的
@@ -548,7 +540,7 @@ public final class TextGlow {
             float[][] lv = new float[levels][];
             int[] lw = new int[levels];
             int[] lh = new int[levels];
-            gaussBlur(base, w, h, BLOOM_SIGMA_PRE * k, blurTmp, blurAcc);
+            gaussBlur(base, w, h, BLOOM_SIGMA_PRE * k, blurTmp);
             float[] cur = base;
             int cw = w, ch = h;
             for (int i = 0; i < levels; i++) {
@@ -560,7 +552,7 @@ public final class TextGlow {
                 cw = nw;
                 ch = nh;
                 // 降采样后的本级域低通：σ 按域比例折回（像素域 σ / 2^i）
-                gaussBlur(cur, cw, ch, BLOOM_SIGMA_M1 * k, blurTmp, blurAcc);
+                gaussBlur(cur, cw, ch, BLOOM_SIGMA_M1 * k, blurTmp);
                 lv[i] = cur;
                 lw[i] = cw;
                 lh[i] = ch;

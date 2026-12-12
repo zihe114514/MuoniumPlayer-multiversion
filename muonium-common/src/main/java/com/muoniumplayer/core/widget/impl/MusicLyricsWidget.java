@@ -9,6 +9,7 @@ import com.muoniumplayer.api.interfaces.modules.values.BooleanValue;
 import com.muoniumplayer.api.interfaces.modules.values.ColorValue;
 import com.muoniumplayer.api.interfaces.modules.values.ModeValue;
 import com.muoniumplayer.api.interfaces.modules.values.NumberValue;
+import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 
 import java.util.Map;
@@ -609,20 +610,24 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         final long revision;
         final int widthBucket;
         final boolean secondaryEnabled;
+        final boolean romanizationEnabled;
         /** 字体度量代数：UI 字体热切换（UiFontLibrary.select）会整体替换 Skia 字体。 */
         final long fontRevision;
         final long smallFontRevision;
+        final int normalSpacingBits;
 
         LyricLayoutKey(LyricLine line, boolean allowSecondary, long revision,
-                       int widthBucket, boolean secondaryEnabled,
-                       long fontRevision, long smallFontRevision) {
+                       int widthBucket, boolean secondaryEnabled, boolean romanizationEnabled,
+                       long fontRevision, long smallFontRevision, int normalSpacingBits) {
             this.line = line;
             this.allowSecondary = allowSecondary;
             this.revision = revision;
             this.widthBucket = widthBucket;
             this.secondaryEnabled = secondaryEnabled;
+            this.romanizationEnabled = romanizationEnabled;
             this.fontRevision = fontRevision;
             this.smallFontRevision = smallFontRevision;
+            this.normalSpacingBits = normalSpacingBits;
         }
 
         @Override
@@ -634,8 +639,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                     && revision == key.revision
                     && widthBucket == key.widthBucket
                     && secondaryEnabled == key.secondaryEnabled
+                    && romanizationEnabled == key.romanizationEnabled
                     && fontRevision == key.fontRevision
                     && smallFontRevision == key.smallFontRevision
+                    && normalSpacingBits == key.normalSpacingBits
                     && line == key.line;
         }
 
@@ -646,8 +653,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             result = 31 * result + Long.hashCode(revision);
             result = 31 * result + widthBucket;
             result = 31 * result + (secondaryEnabled ? 1 : 0);
+            result = 31 * result + (romanizationEnabled ? 1 : 0);
             result = 31 * result + Long.hashCode(fontRevision);
             result = 31 * result + Long.hashCode(smallFontRevision);
+            result = 31 * result + normalSpacingBits;
             return result;
         }
     }
@@ -657,21 +666,21 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         // 1px 粒度下折行点只有在跨过整数边界时才变——与逐像素重排视觉上不可区分。
         int widthBucket = (int) Math.round(getContentWidth());
         boolean secondaryEnabled = hasSecondaryLyrics();
+        boolean romanizationEnabled = MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue();
         long revision = CloudMusic.lyricsRevision;
         // 字体热切换会换掉 pf28bold/pf18bold 的底层 Skia 字体（metricsRevision++），
         // 键里不带代数的话旧折行会一直命中到换歌（与 LyricLine 的字宽缓存同一约定）。
         long fontRevision = getFontRenderer().metricsRevision();
         long smallFontRevision = getSmallFontRenderer().metricsRevision();
+        int normalSpacingBits = Float.floatToIntBits(HudConfig.normalLineSpacing);
         LyricLayoutKey key = new LyricLayoutKey(line, allowSecondary, revision, widthBucket,
-                secondaryEnabled, fontRevision, smallFontRevision);
+                secondaryEnabled, romanizationEnabled, fontRevision, smallFontRevision,
+                normalSpacingBits);
         LyricLayout cached = osdLayoutCache.get(key);
         if (cached != null) {
             return cached;
         }
         LyricLayout layout = buildLyricLayout(line, allowSecondary);
-        if (osdLayoutCache.size() >= OSD_LAYOUT_CACHE_LIMIT) {
-            osdLayoutCache.clear();
-        }
         osdLayoutCache.put(key, layout);
         return layout;
     }
