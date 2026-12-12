@@ -681,7 +681,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 释放掉的纹理（黑紫方块闪帧）；重建前先收掉本纹理的挂起批。
         // 同一张纹理在更新像素/重建前必须收掉引用它的挂起 quad；否则后一行更新
         // 像素后，前行已提交的顶点会采到新内容，表现为行间闪一下旧光晕。
-        flushPendingEffect();
+        flushPendingEffect(glowRl);
         if (glowTex == null || glowW < w || glowH < h) {
             try {
                 int capW = nextPow2(w), capH = nextPow2(h);
@@ -802,6 +802,13 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 ? pendingEffectType : currentEffectType(pendingEffectRl));
         pendingEffectRl = null;
         pendingEffectType = null;
+    }
+
+    private void flushPendingEffect(Identifier onlyIfMatching) {
+        if (onlyIfMatching != null && pendingEffectRl != null
+                && onlyIfMatching.equals(pendingEffectRl)) {
+            flushPendingEffect();
+        }
     }
 
     private void flushPendingGlyph() {
@@ -951,9 +958,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 改写/释放纹理 —— 否则同帧双拖尾行时后行像素覆盖前行 quad（同尺寸）、
         // 或 release 后挂起 quad 引用已删纹理画出缺失纹理（变尺寸）
         if (rl != null && pendingEffectRl == rl) {
-            flushPendingEffect();
+            flushPendingEffect(rl);
         } else if (rl != null && pendingEffectRl != null && pendingEffectRl.equals(rl)) {
-            flushPendingEffect();
+            flushPendingEffect(rl);
         }
         try {
             if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) {
