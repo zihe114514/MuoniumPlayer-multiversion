@@ -52,7 +52,9 @@ import java.io.ByteArrayInputStream;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
+import java.util.function.IntPredicate;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -187,8 +189,26 @@ public class AccountManagerOverlay extends NcmSheet {
      */
     private volatile boolean kuGouConceptLogin;
 
-    /** 二段选择器里左/右两半的文案。 */
-    private static final String[] KUGOU_VARIANTS = {"酷狗音乐", "酷狗概念版"};
+    /** 二段选择器里左/右两半的文案。用「标准版 / 概念版」：用户要找的就是这两个词。 */
+    private static final String[] KUGOU_VARIANTS = {"标准版", "概念版"};
+
+    /**
+     * 酷狗身份选择器的高亮底板：比轨道上下各多一圈，让「标准版 / 概念版」先被看见。
+     *
+     * <p>这一档决定了这张码由哪个 App 签，扫错了整条会话都作废，所以它不该只是一条
+     * 和别处长得一样的分段器。底板用品牌色淡染加同色描边，位置也提到二维码<b>上面</b>。</p>
+     */
+    private static final double PROFILE_PLATE_PAD = 8.0;
+    /** 底板下方那行说明的高度（12 字号墨迹 + 呼吸），留足墨迹下沿不压到下一分区。 */
+    private static final double PROFILE_CAPTION = 20.0;
+    /** 底板与说明行之间的间隙。 */
+    private static final double PROFILE_HINT_GAP = 8.0;
+    /** 选择器本体（分区标题 + 高亮底板）的高度；两个入口共用这一份口径。 */
+    private static final double PROFILE_PICKER_H = SECTION_LABEL_BLOCK + SEGMENT_TRACK + PROFILE_PLATE_PAD * 2;
+    /** 身份分区总高：选择器 + 间隙 + 说明行。 */
+    private static final double PROFILE_ROW = PROFILE_PICKER_H + PROFILE_HINT_GAP + PROFILE_CAPTION;
+    /** 身份选择器下方那句说明：固定文案，构建期量一次宽度（渲染回调里不做文本测量）。 */
+    private static final String PROFILE_HINT = "标准版对应酷狗音乐 App，概念版对应酷狗概念版 App";
 
     private enum QQLoginChannel {
         QQ,
@@ -631,11 +651,12 @@ public class AccountManagerOverlay extends NcmSheet {
                 + (footerRows - 1) * (DETAIL_BUTTON_H + BUTTON_GAP) + FOOTER_TOP_GAP;
 
         // 内容按「分区」累加，和下面挂进滚动区的顺序一一对应：
-        //   顶部 12 → [扫码 / 身份卡] → 12 → 状态说明 → [12 → 登录方式] → 底部交给页脚的 12。
+        //   顶部 12 → [酷狗身份] → [扫码 / 身份卡] → 12 → 状态说明 → [12 → 登录方式] → 底部交给页脚的 12。
         // 每个分区内部是「标题 20 + 间隙 12 + 内容」，所以整页的纵向节奏都是 12 的整数倍。
-        
-        final boolean segmentVisible = qqChannelPicker || kugouVariantPicker;
+        final boolean segmentVisible = qqChannelPicker;
         double content = SECTION_GAP;
+        // 酷狗的身份排在二维码<b>上面</b>：它决定这张码由哪个 App 签，先选身份再扫码才是阅读顺序。
+        if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP;
         if (qrVisible) {
             content += QR_ROW + SECTION_GAP;
         } else if (identityVisible) {
@@ -665,6 +686,11 @@ public class AccountManagerOverlay extends NcmSheet {
         final Panel body = body(dialog, () -> HEADER_H, () -> footer);
         final ScrollPanel feed = feed(body);
         strip(feed, SECTION_GAP);
+        // 身份分区在最上面：先定「哪个客户端签这张码」，再看码 —— 顺序与操作顺序一致。
+        if (kugouVariantPicker) {
+            profileSegment(strip(feed, PROFILE_ROW));
+            strip(feed, SECTION_GAP);
+        }
         if (qrVisible) {
             qrBlock(strip(feed, QR_ROW), 0, platform);
             strip(feed, SECTION_GAP);
@@ -678,10 +704,6 @@ public class AccountManagerOverlay extends NcmSheet {
         if (qqChannelPicker) {
             strip(feed, SECTION_GAP);
             channelSegment(strip(feed, SEGMENT_ROW));
-        }
-        if (kugouVariantPicker) {
-            strip(feed, SECTION_GAP);
-            profileSegment(strip(feed, SEGMENT_ROW));
         }
         // 酷狗已登录才有权益分区；高度与上面 content 里累加的是同一个函数。
         if (benefitVisible()) {
@@ -1181,28 +1203,78 @@ public class AccountManagerOverlay extends NcmSheet {
      * <p>与 QQ 那一档的<b>关键差别</b>：这条链路两边共用同一批端点，只是签出来的凭证不同，
      * 所以换身份时不必等人去点「开始扫码登录」——直接把当前这张码作废、按新身份重取一张。
      * 留着旧码的话，用户点了概念版却扫到一张标准版的码，是这条入口最容易踩的坑。</p>
+     *
+     * <p>这一格排在二维码<b>上面</b>，并且垫一块品牌色淡染的高亮底板：它决定这张码由哪个
+     * 客户端签，扫错整条会话都要重来，不能和二维码下方那种「选完就可以忘」的次级选项一样低。</p>
      */
     private void profileSegment(final Panel row) {
-        // 与 QQ 那档不同：酷狗的两个身份共用端点、只是凭证不同，所以标题写成「客户端身份」
-        // 更准确 —— 用户在选的是「这张 token 由哪个 App 签发」，不是「用哪种登录方式」。
-        sectionLabel(row, "客户端身份", () -> 4.0, MusicPlatform.KUGOU::getBrandColor);
-        final SegmentControl.Spec spec = accountRowSpec(row);
-        // 轨道宽度构建期量好定格（理由同 channelSegment）。
+        profilePicker(row, 4.0, () -> cardGate(0), () -> kuGouConceptLogin, index -> {
+            boolean concept = index == 1;
+            if (concept == kuGouConceptLogin) return true;
+            kuGouConceptLogin = concept;
+            restartKuGouQr();
+            return true;
+        });
+    }
+
+    /**
+     * 酷狗身份选择器的本体：分区标题 + 高亮底板（轨道居中）+ 一行说明。
+     *
+     * <p>详情页与 Token 登录页共用这一份，两处的观感与高度口径才不会分叉：详情页把它排在
+     * 二维码上面，Token 页把它排在两个输入框上面。两页的「当前身份」各存各的（Token 页要
+     * 单独决定这张 token 按哪个客户端校验），所以选中态与回调都由调用方给。</p>
+     *
+     * @param top      分区标题的纵坐标（相对 {@code row}）
+     * @param gate     整组接哪一道入场闸
+     * @param selected 当前是否选中「概念版」
+     * @param onSelect 点了第几段；返回 false 表示这次点击不作数
+     */
+    private void profilePicker(final Panel row, final double top, final DoubleSupplier gate,
+                               final BooleanSupplier selected,
+                               final IntPredicate onSelect) {
+        // 标题与轨道同接一道闸：整组一起落位，不会出现「标题先到、底板后到」。
+        final Panel layer = veil(row, gate);
+        sectionLabel(layer, "客户端版本", () -> top, MusicPlatform.KUGOU::getBrandColor);
         final double width = Math.max(1, segmentWidthFor(EMPTY_GLYPHS, KUGOU_VARIANTS));
-        SegmentControl.attach(row, () -> {
+        final double plateWidth = width + PROFILE_PLATE_PAD * 2;
+        final double plateHeight = SEGMENT_TRACK + PROFILE_PLATE_PAD * 2;
+        final double plateTop = top + SECTION_LABEL_BLOCK;
+
+        final RoundedRectWidget plate = new RoundedRectWidget();
+        layer.addChild(plate);
+        plate.setClickable(false).setRadius(10);
+        plate.setBeforeRenderCallback(() -> {
+            plate.setBounds(plateWidth, plateHeight);
+            plate.setPosition(Math.max(0.0, (row.getWidth() - plateWidth) * .5), plateTop);
+            // 品牌色淡染：比轨道自己的底色亮一档，一眼能看出「这一格要先定」。
+            plate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    MusicPlatform.KUGOU.getBrandColor(), .18));
+        });
+        stroke(plate, 10.0, MusicPlatform.KUGOU::getBrandColor, () -> .35);
+
+        final SegmentControl.Spec spec = accountRowSpec(row);
+        // 轨道落在底板正中：底板上下各多出 PROFILE_PLATE_PAD 一圈。
+        spec.y = plateTop + PROFILE_PLATE_PAD;
+        // 轨道宽度构建期量好定格（理由同 channelSegment）。
+        SegmentControl.attach(layer, () -> {
             spec.width = width;
             spec.x = Math.max(0.0, (row.getWidth() - width) * .5);
             return spec;
-        }, () -> kuGouConceptLogin ? 1 : 0,
+        }, () -> selected.getAsBoolean() ? 1 : 0,
                 MusicPlatform.KUGOU::getBrandColor, MusicPlatform.KUGOU::getBrandColor,
-                EMPTY_GLYPHS, KUGOU_VARIANTS,
-                index -> {
-                    boolean concept = index == 1;
-                    if (concept == kuGouConceptLogin) return true;
-                    kuGouConceptLogin = concept;
-                    restartKuGouQr();
-                    return true;
-                });
+                EMPTY_GLYPHS, KUGOU_VARIANTS, onSelect);
+
+        // 说明行写在底板下面：把两个版本各自对应哪个 App 写清楚，用户才知道该拿哪部手机扫码。
+        // 文案在两页通用（详情页扫码 / Token 页校验），所以不写「会自动重取码」这种只对前者成立的句子。
+        final double hintWidth = FontManager.pf12.getStringWidthD(PROFILE_HINT);
+        final LabelWidget hint = label(layer, PROFILE_HINT, FontManager.pf12);
+        hint.setBeforeRenderCallback(() -> {
+            hint.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            hint.setMaxWidth(Math.max(1, row.getWidth() - PAD * 2));
+            hint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            hint.setPosition(Math.max(PAD, (row.getWidth() - hintWidth) * .5),
+                    inkTop(hint, plateTop + plateHeight + PROFILE_HINT_GAP + PROFILE_CAPTION * .5));
+        });
     }
 
     /** 账号页里这两格共用同一套摆位：28 高、圆角 8、按当帧行宽居中。 */
@@ -1866,23 +1938,37 @@ public class AccountManagerOverlay extends NcmSheet {
         statusTone = 0;
         beginPage();
 
-        // 与两个 Cookie 页同一套纵向网格与 468 页宽，只是多一行输入、页脚多一段「签发客户端」
-        // 分段器（标题+间隙 32 + 轨道 28）。
+        // 与两个 Cookie 页同一套纵向网格与 468 页宽，只是多一行输入。身份选择器提到<b>最上面</b>：
+        // 这张 token 是哪个客户端签的，决定后面所有请求走哪套签名与盐，必须先定。
         final double contentTop = HEADER_H + SECTION_GAP;
-        final double tokenTop = contentTop + SECTION_LABEL_BLOCK;
+        final double profileTop = contentTop;
+        final double labelTop = profileTop + PROFILE_ROW + SECTION_GAP;
+        final double tokenTop = labelTop + SECTION_LABEL_BLOCK;
         final double userIdTop = tokenTop + CREDENTIAL_FIELD_H + SECTION_GAP;
         final double statusTop = userIdTop + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final double segmentTop = statusTop + STATUS_BLOCK + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
+        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + PROFILE_ROW + SECTION_GAP
+                + SECTION_LABEL_BLOCK
                 + CREDENTIAL_FIELD_H + SECTION_GAP + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + SECTION_GAP + SECTION_LABEL_BLOCK + SEGMENT_TRACK + FOOTER_TOP_GAP
-                + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
         detailHeader(dialog, back(() -> showDetail(MusicPlatform.KUGOU)), MusicPlatform.KUGOU,
                 () -> "Token 登录",
                 () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
+        // 身份选择器排在最上面，接页脚闸（整页最后落位）。
+        profilePicker(dialog, profileTop, this::footerGate, () -> concept[0], index -> {
+            // 进场没到位不接点击：与页脚按钮同一道闸（命中区在控件内部，宿主只能守回调）。
+            if (footerGate() <= .5) return false;
+            boolean picked = index == 1;
+            if (picked == concept[0]) return true;
+            concept[0] = picked;
+            statusText = picked
+                    ? "已按概念版身份校验：token 要抓自酷狗概念版 App"
+                    : "已按标准版身份校验：token 要抓自酷狗音乐 App";
+            statusTone = 0;
+            return true;
+        });
         // 两块输入框与分区标题接同一块闸（凭据页的「卡片」就是它们）。
         final Panel gate = veil(dialog, () -> cardGate(0));
-        sectionLabel(gate, "登录凭据", () -> contentTop, MusicPlatform.KUGOU::getBrandColor);
+        sectionLabel(gate, "登录凭据", () -> labelTop, MusicPlatform.KUGOU::getBrandColor);
         final TextFieldWidget tokenField = textField(gate, dialog, tokenTop,
                 "粘贴 App 侧 token（不是浏览器 Cookie 里的 token）", 4096, true);
         final TextFieldWidget userIdField = textField(gate, dialog, userIdTop,
@@ -1921,37 +2007,6 @@ public class AccountManagerOverlay extends NcmSheet {
             confirm.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF,
                     confirm.isHovering() ? .16 : 0.0));
         });
-
-        // 签发客户端改成分段选择器（与详情页的登录方式/客户端身份同一控件同一语言）：
-        // 「一颗会自己换文案的按钮」读不出这是二选一。这张 token 属于哪个客户端，
-        // 是提交之前最后一个能改的东西。标题与轨道同接页脚闸。
-        final Panel segmentGate = veil(dialog, this::footerGate);
-        sectionLabel(segmentGate, "签发客户端", () -> segmentTop, MusicPlatform.KUGOU::getBrandColor);
-        final SegmentControl.Spec spec = new SegmentControl.Spec();
-        spec.y = segmentTop + SECTION_LABEL_BLOCK;
-        spec.height = SEGMENT_TRACK;
-        spec.radius = 8;
-        // 轨道宽度构建期量好定格（理由同 channelSegment）。
-        final double width = Math.max(1, segmentWidthFor(EMPTY_GLYPHS, KUGOU_VARIANTS));
-        SegmentControl.attach(segmentGate, () -> {
-            spec.width = width;
-            spec.x = Math.max(0.0, (dialog.getWidth() - width) * .5);
-            return spec;
-        }, () -> concept[0] ? 1 : 0,
-                MusicPlatform.KUGOU::getBrandColor, MusicPlatform.KUGOU::getBrandColor,
-                EMPTY_GLYPHS, KUGOU_VARIANTS,
-                index -> {
-                    // 进场没到位不接点击：与页脚按钮同一道闸（命中区在控件内部，宿主只能守回调）。
-                    if (footerGate() <= .5) return false;
-                    boolean picked = index == 1;
-                    if (picked == concept[0]) return true;
-                    concept[0] = picked;
-                    statusText = picked
-                            ? "已按概念版身份校验：token 要抓自酷狗概念版 App"
-                            : "已按标准版身份校验：token 要抓自酷狗音乐 App";
-                    statusTone = 0;
-                    return true;
-                });
     }
 
     /**

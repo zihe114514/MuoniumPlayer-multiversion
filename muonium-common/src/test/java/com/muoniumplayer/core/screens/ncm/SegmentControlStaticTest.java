@@ -65,10 +65,14 @@ class SegmentControlStaticTest {
         String account = read(NCM.resolve(ACCOUNT));
         assertFalse(account.contains("segmentChooser") || account.contains("segmentHalf"),
                 "账号页还留着自己那份分段控件：它会和共享的那份在动效上分叉");
-        // QQ 链路、酷狗身份（扫码页）与酷狗签发客户端（Token 页）三格都走共享控件：
+        // QQ 链路、酷狗身份（扫码页）与酷狗签发客户端（Token 页）都走共享控件：
         // 「一颗会自己换文案的按钮」读不出这是二选一，2026-10 那一轮已经并过来了。
-        assertTrue(count(account, "SegmentControl.attach(") >= 3,
-                "账号页的三处二选一（QQ 链路 / 酷狗身份 / 酷狗签发客户端）应当都用共享控件");
+        // 后两处现在共用同一个 profilePicker（同一份观感与高度口径），所以这里按
+        // 「两处 attach + 一个共用入口」数。
+        assertTrue(count(account, "SegmentControl.attach(") >= 2,
+                "账号页的二选一（QQ 链路 / 酷狗身份）应当都用共享控件");
+        assertTrue(account.contains("profilePicker(dialog, profileTop"),
+                "Token 登录页也要走同一个酷狗身份选择器，不能自己再抄一份");
         assertTrue(read(NAVIGATE).contains("SegmentControl.attach("),
                 "搜索栏的模式开关没有用共享控件");
     }

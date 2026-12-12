@@ -68,14 +68,21 @@ class KuGouUiParityStaticTest {
         String sheet = read(SCREENS, "AccountManagerOverlay.java");
         assertTrue(sheet.contains("kugouVariantPicker = platform == MusicPlatform.KUGOU && !loggedIn"),
                 "身份选择器只在未登录时出现：已登录时该显示的是凭证所属身份，不是「下一次选谁」");
-        assertTrue(sheet.contains("profileSegment(strip(feed, SEGMENT_ROW))"),
+        assertTrue(sheet.contains("profileSegment(strip(feed, PROFILE_ROW))"),
                 "酷狗要有自己的分段控件，不能只加一个字段没有入口");
+        // 身份选择器排在二维码上面：先定「这张码由哪个客户端签」再看码，顺序与操作顺序一致。
+        int picker = sheet.indexOf("profileSegment(strip(feed, PROFILE_ROW))");
+        int qr = sheet.indexOf("qrBlock(strip(feed, QR_ROW), 0, platform)");
+        assertTrue(picker > 0 && qr > picker,
+                "身份选择器必须排在二维码上面：藏到下面等于把最关键的一档当次级选项");
         // 选择器占的高度必须算进版式（现在先收成一个 segmentVisible，再由它累加进 content），
         // 否则小窗口下二维码会压在按钮上。
-        assertTrue(sheet.contains("final boolean segmentVisible = qqChannelPicker || kugouVariantPicker"),
-                "选择器的可见性没有归成一个判据");
+        assertTrue(sheet.contains("final boolean segmentVisible = qqChannelPicker;"),
+                "QQ 的登录方式仍是二维码下方的次级分段器，可见性要单独归成一个判据");
+        assertTrue(sheet.contains("if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP"),
+                "酷狗身份分区占的高度没算进版式，小窗口下二维码会压在按钮上");
         assertTrue(sheet.contains("if (segmentVisible) content += SECTION_GAP + SEGMENT_ROW"),
-                "选择器占的那一段高度没算进版式，小窗口下二维码会压在按钮上");
+                "QQ 分段器占的那一段高度没算进版式，小窗口下二维码会压在按钮上");
     }
 
     @Test
