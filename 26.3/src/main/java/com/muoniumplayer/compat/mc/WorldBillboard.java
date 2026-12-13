@@ -944,16 +944,16 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 绘光拖尾画布上屏：渲染层用 Skija 在 CPU 端光栅化整句径迹（多层辉光 +
-     * 沿程渐变 + 圆头圆接 + 超采样 AA），这里把像素灌进一张动态纹理、以一个
-     * quad 覆盖句字面区域 —— 整帧径迹一条纹理一次提交，圆滑无锯齿。
-     * 尺寸不变时复用纹理只重传像素（尺寸有 8px 网格量化，换行才重建）；
-     * slot 是行槽位（active 0、淡出行 1 起），各槽独立纹理互不覆盖。
+     * 绘光拖尾可由 GPU 回放录制命令，也可上传 CPU 栅格化的像素。
+     * 同一槽位复用已有纹理时仍按本帧的公告牌变换绘制。
+     * 槽位按可见行的提交顺序分配，淡出行先于当前行，当前行不固定在第 0 槽。
+     * 各行分开存放，避免同帧上传覆盖其他行的纹理。
+     * 纹理容量不足时才扩容，实际采样范围按本次画布尺寸计算。
      *
-     * <p>像素上传在 submit 时立即执行（writeToTexture 只能在 render pass 外调，
-     * 与字形格上传同一时机）；回调里只发 quad。lambda 捕获的全是标量与纹理键，
-     * 不存在 {@link #drawTrail} 那类共享数组被后续调用覆写的问题（px 每帧由
-     * 渲染层新分配，且在 submit 时就已消费完）。</p>
+     * <p>纹理内容在提交几何之前更新。
+     * 延迟执行的 submitCustomGeometry 回调只负责发出四个顶点，
+     * 不持有共享画布像素或 Picture。
+     * 调用返回后共享层可以复用像素缓冲或关闭录制对象。</p>
      */
     @Override
     public boolean supportsGpuTrailCanvas() {

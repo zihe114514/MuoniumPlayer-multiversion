@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import com.muoniumplayer.core.ncm.music.CoverGradientColors;
+import com.muoniumplayer.core.settings.HudConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -8,7 +10,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +20,92 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 外文 / 翻译热路径的离线回归：只验证缓存与布局，不启动 Minecraft 或 Skija。
  */
 class WorldLyricsPerformanceRegressionTest {
+
+    @Test
+    void advancingSongTimeFollowsEveryDisplayFrameByDefault() {
+        long uncapped = WorldLyricsRenderer.animationIntervalNanos("muonium.test.unsetAnimationFps");
+        assertEquals(0L, uncapped);
+        for (int hz : new int[] {60, 90, 120, 144, 165, 240, 360}) {
+            long previous = 0;
+            int draws = 0;
+            for (int frame = 1; frame <= hz; frame++) {
+                long now = frame * 1_000_000_000L / hz;
+                if (!WorldLyricsRenderer.reuseAnimationTime(previous / 1_000_000L, now / 1_000_000L,
+                        previous, now, uncapped)) draws++;
+                previous = now;
+            }
+            assertEquals(hz, draws, hz + " Hz 下不应跳过正在变化的画面");
+        }
+        long cap = 1_000_000_000L / 60;
+        assertTrue(WorldLyricsRenderer.reuseAnimationTime(500, 500, 1, 99_000_000L, uncapped));
+        assertTrue(WorldLyricsRenderer.reuseAnimationTime(500, 504, 1, 4_000_001L, cap));
+        assertFalse(WorldLyricsRenderer.reuseAnimationTime(500, 517, 1, cap + 1, cap));
+        assertFalse(WorldLyricsRenderer.reuseAnimationTime(500, 499, 1, 4_000_001L, cap));
+        assertFalse(WorldLyricsRenderer.reuseAnimationTime(500, 600, 1, 4_000_001L, cap));
+    }
+
+    @Test
+    void manualPaletteEditsInvalidateTheGradientWithoutMutatingOlderFrames() {
+        int previous = HudConfig.worldLyricsCoverColorMode;
+        int previousLast = HudConfig.worldLyricsCoverPaletteRgb3;
+        try {
+            HudConfig.worldLyricsCoverColorMode = 2;
+            HudConfig.worldLyricsCoverPaletteRgb3 = 0x012345;
+            int[] first = WorldLyricsSettings.snapshot().coverPalette();
+            int[] gradient = WorldLyricsRenderer.coverGradientLut(first);
+            assertSame(first, WorldLyricsSettings.snapshot().coverPalette());
+            assertSame(gradient, WorldLyricsRenderer.coverGradientLut(first));
+            HudConfig.worldLyricsCoverPaletteRgb3 = 0x654321;
+            int[] next = WorldLyricsSettings.snapshot().coverPalette();
+            assertNotSame(first, next);
+            assertEquals(0x654321, WorldLyricsRenderer.coverGradientLut(next)[31]);
+            assertEquals(0x012345, gradient[31]);
+            assertEquals(0x012345, first[3]);
+        } finally {
+            HudConfig.worldLyricsCoverColorMode = previous;
+            HudConfig.worldLyricsCoverPaletteRgb3 = previousLast;
+        }
+    }
+
+    @Test
+    void coverPublicationClearAndRepaintUseOnePalettePerGeneration() {
+        int previous = HudConfig.worldLyricsCoverColorMode;
+        int[] original = CoverGradientColors.snapshot();
+        try {
+            HudConfig.worldLyricsCoverColorMode = 1;
+            int[] colors = {0x102030, 0xABCDEF};
+            CoverGradientColors.set(colors);
+            var frame = WorldLyricsSettings.snapshot();
+            assertSame(frame.coverPalette(), WorldLyricsSettings.snapshot().coverPalette());
+            colors[0] = 0x765432;
+            CoverGradientColors.set(colors);
+            assertEquals(0x102030, frame.coverPalette()[0]);
+            assertEquals(0x765432, WorldLyricsSettings.snapshot().coverPalette()[0]);
+            CoverGradientColors.clear();
+            assertNull(WorldLyricsSettings.snapshot().coverPalette());
+        } finally {
+            HudConfig.worldLyricsCoverColorMode = previous;
+            if (original.length == 0) CoverGradientColors.clear();
+            else CoverGradientColors.set(original);
+        }
+    }
+
+    @Test
+    void keywordIndexFollowsVisibleTextWithAndWithoutWordTimestamps() {
+        String spec = "火:123456,花火:FF5A8A,夜:654321";
+        for (long[] times : new long[][] {null, {0, 150, 150, 300}}) {
+            var line = new WorldLyricsState.SpawnedLine(List.of("春 花", "火 夜"), 0, 800, 0, 0, 0, 0, 0, times);
+            int[] colors = WorldLyricsRenderer.matchKeywords(line, spec);
+            assertSame(colors, WorldLyricsRenderer.matchKeywords(line, new String(spec)));
+            assertArrayEquals(new int[] {0, 0xFF5A8A, 0xFF5A8A, 0x654321}, colors);
+            var glyphs = WorldLyricsState.buildGlyphsForRender(line, 2500L, 1f, false, false,
+                    WorldLyricsPerformanceRegressionTest::rawWidth, false, true, colors, null);
+            assertEquals(colors.length, glyphs.glyphs.size());
+            for (int i = 0; i < colors.length; i++) assertEquals(colors[i], glyphs.glyphs.get(i).keywordRgb);
+            assertNull(WorldLyricsRenderer.matchKeywords(line, ""));
+            assertArrayEquals(new int[] {0, 0, 0x123456, 0}, WorldLyricsRenderer.matchKeywords(line, "火:123456"));
+        }
+    }
 
     @Test
     @DisplayName("渲染逐字 scratch 复用对象但逐帧裁尾并重置颜色与姿态")

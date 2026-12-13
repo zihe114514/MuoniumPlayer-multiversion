@@ -893,11 +893,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 绘光拖尾画布上屏：渲染层用 Skija 在 CPU 端光栅化整句径迹（多层辉光 +
-     * 沿程渐变 + 圆头圆接 + 超采样 AA），这里把像素灌进一张动态纹理、以一个
-     * quad 覆盖句字面区域 —— 整帧径迹一条纹理一次收批，圆滑无锯齿。
-     * 尺寸不变时复用纹理只重传像素（尺寸有 8px 网格量化，换行才重建）；
-     * slot 是行槽位（active 0、淡出行 1 起），各槽独立纹理互不覆盖。
+     * 绘光的 CPU 画布在这里同步上传，文字与拖尾使用同一帧的公告牌变换。
+     * 商籁使用独立槽位，走自己的 GPU 录制回放。
+     * 槽位按可见行的提交顺序分配，淡出行先于当前行，当前行不固定在第 0 槽。
+     * 各行分开存放，避免同帧上传覆盖其他行的纹理。
+     * 纹理容量不足时才扩容，实际采样范围按本次画布尺寸计算。
      */
     @Override
     public boolean drawTrailCanvas(int[] px, int w, int h,

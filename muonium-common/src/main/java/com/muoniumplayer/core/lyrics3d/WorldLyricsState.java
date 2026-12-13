@@ -17,13 +17,13 @@ import java.util.regex.Pattern;
  *
  * <p>职责划分：</p>
  * <ul>
- *   <li>{@link #updateClock} —— 播放时钟的推进与换轨检测；</li>
- *   <li>{@link #update} —— 行切换/暂停/恢复的判定与句的升降级；</li>
- *   <li>{@link SpawnedLine#spawn} —— 新句在视线前方的落位与逐字出现时刻
- *       （{@link SpawnedLine#charTimesOf}）；</li>
+ *   <li>{@link #updateClock} —— 推进播放时钟；</li>
+ *   <li>{@link #update} —— 判断换轨、暂停和恢复，由 {@link #switchLine} 接续歌词；</li>
+ *   <li>{@link #spawn} —— 新句在视线前方的落位与逐字出现时刻
+ *       （{@link #charTimesOf}）；</li>
  *   <li>{@link #splitWords}/{@link #wrap} —— 拆词与按像素宽度换行；</li>
- *   <li>{@link Row#resolve} —— 面向玩家 / keep away / 尺寸公式的帧布局；</li>
- *   <li>{@link LyricGlyphs#build} —— 逐字出现 + smoothstep 的字形布局；</li>
+ *   <li>{@link #resolve} —— 朝向、避让与尺寸的帧布局；</li>
+ *   <li>{@link #buildGlyphsInternal} —— 逐字出现和各动效的字形布局；</li>
  *   <li>{@link #seededJitter} —— 入场动画的确定性抖动（渲染层消费）；</li>
  *   <li>{@link #resumeFadeOf}/{@link #fadeAlphaOf} —— 恢复播放淡入与淡出系数。</li>
  * </ul>
@@ -136,7 +136,7 @@ public final class WorldLyricsState {
     // ==================== 数据模型 ====================
 
     /**
-     * 一句漂浮的歌词（位置 spawn 后不变）。
+     * 一句漂浮的歌词。文本和时间轴在生成时确定，锚点会随距离保持、回屏和避让更新。
      */
     public static final class SpawnedLine {
         public final List<String> lines;      // wrap 拆行后的文本
@@ -206,8 +206,7 @@ public final class WorldLyricsState {
         private Object textMetricsOwner;
         private long textMetricsGeneration = Long.MIN_VALUE;
 
-        // ---- 心象模式缓存（句身持有：分块与词云布局都是行的纯函数，一次算好多帧复用；
-        //      摄像机在 WorldLyricsState 实例上逐帧推进）----
+        // 心象的分块与词云落点归本句持有，字体度量变化后重新生成。
         List<CadenzaMotion.Token> cadenzaTokens;
         CadenzaMotion.Stage cadenzaStage;
         /** 布局所依据的整句渲染宽（量宽变化时布局失效重建）。 */
@@ -232,28 +231,12 @@ public final class WorldLyricsState {
         /** 排版与词级字号倍率缓存（与 entry 同一失效守卫；每帧重算是 D11 的量宽 O(n) 热点）。 */
         float[] huiguangLayoutCache;
         float[] huiguangLayoutScalesCache;
-        /** 绘光余光：换句淡出走「先停在 0.75 再熄灭」的长曲线（folia passedDim 的
-         *  3D 等价；普通模式仍 0.4s 一刀切）。 */
+        /** 换句交接的来源句使用 1.2 秒余光曲线。标记由换句状态决定，
+         *  与是否绘制拖尾无关。未标记的句子按常规时长淡出。 */
         boolean huiguangLinger;
         /** 绘光十字爆闪触发表 {charIdx, timeMs, sizeMul, dy}（spawn 时按种子定格；
          *  null = 本句不爆闪）。 */
         float[] huiguangBursts;
-        /** 绘光预摆（folia 邻行槽位）：本句作为「下一句」提前出现时的居中偏移与
-         *  缩放（spawn 时按种子定格；null = 未进入预摆）。预摆位在当前句平面
-         *  下方（folia 横排 next 槽 0.735 字号间隙），换句时字从这里飞到中心。 */
-        float huiguangPresetDx, huiguangPresetDy, huiguangPresetScale = -1f;
-        /** 预摆飞入是否已完成（false = 仍在预摆预览态）。 */
-        boolean huiguangPresetDone;
-        /** 转正瞬间定格的预摆几何（世界坐标 + 朝向 + 缩放）—— 起飞点投影的来源面。 */
-        BillboardSnapshot huiguangPresetGeo;
-        /** 转正瞬间定格的本句几何（落点面）。 */
-        BillboardSnapshot huiguangOwnPresetGeo;
-        /** 预摆跟随：转正滑移的起点（预摆跟随位）与目标（视线正前位），及转正时刻。 */
-        double huiguangSlideFromX, huiguangSlideFromY, huiguangSlideFromZ;
-        double huiguangSlideToX, huiguangSlideToY, huiguangSlideToZ;
-        long huiguangPromoteNanos;
-        /** 预摆跟随的世界下移量（方块）—— spawn 时按槽位字面偏移换算定格。 */
-        float huiguangPresetGapBlocks;
         /** 关键字匹配缓存（渲染层写读；spec 串引用变化时失效）。 */
         String cachedKeywordSpecRef;
         int[] cachedKeywordResult;
@@ -798,7 +781,7 @@ public final class WorldLyricsState {
         public float x, y;   // 字的顶部（与 MC 字体一致；入场落位已含在内）
         /** 0..1。入场淡入给出初值；整行出场时由出场级联就地缩（非 final）。 */
         public float alpha;
-        public int k;        // 非空白字符序号（确定性随机/出场级联的相位键）
+        public int k;        // 原文含空白的相位键；副行使用独立的负值区间。
         /** 恒生效的弹性缩放（入场飞入回弹 / word pop 回弹 / 出场收拢），1 = 无。 */
         public float pop;
         /** 字符在整句中的水平排版位置 0..1（含空白、按原始排版计）—— 封面渐变按它
@@ -894,8 +877,6 @@ public final class WorldLyricsState {
         public float[] huiguangLayoutScales;
         /** 绘光模式：十字爆闪触发表（句身快照转发；null = 不爆闪）。 */
         public float[] huiguangBursts;
-        /** 绘光模式：逐字关键字色（0xRRGGBB 或 0=无；与 glyphs 平行）。 */
-        public int[] huiguangKeywordRgbs;
 
         LyricGlyphs(int seed, float totalHeight) {
             this(seed, totalHeight, false);
@@ -922,7 +903,6 @@ public final class WorldLyricsState {
             huiguangLayout = null;
             huiguangLayoutScales = null;
             huiguangBursts = null;
-            huiguangKeywordRgbs = null;
         }
 
         private LyricGlyph addGlyph(char c, float x, float y, float alpha, int k, float pop) {
@@ -1009,7 +989,6 @@ public final class WorldLyricsState {
     public Frame update(CameraView camera, Params params, long nowNanos,
                         boolean snapshotPlaying, long snapshotPositionMs) {
         updateClock(snapshotPlaying, nowNanos);
-        presetNowMs = snapshotPositionMs;
 
         boolean paused = currentKey != null && !snapshotPlaying
                 && (nowNanos - lastPlayingNanos) > PAUSE_DEBOUNCE_NANOS;
@@ -1056,132 +1035,10 @@ public final class WorldLyricsState {
             boolean sameLine = !seekResync && idx == lastSpawnedIdx && active != null;
             wasPaused = false;
             lastIndex = idx;
-                if (!sameLine) {
-                    // 真·换行（或去抖窗口内同句已被 retire 且 playing 恢复，或同句内
-                    // seek 重同步）。先把现句转淡出（满 alpha 的 active 硬切消失 =
-                    // 闪帧；retire 后它至少还有一帧渐隐），再试把刚转淡的同句原样
-                    // 捞回来 —— 捞回时现句一定已安全进入 fading，不存在被覆盖丢弃。
-                    // seek 帧同句捞回是错的：句的逐字进度已整体错位，必须真正重建
-                    //（takeFadingIfSameLine 只在恢复帧把同句认回 —— resumed 已在
-                    // seek 帧被强制为 false，认回分支自然跳过，落到下面重新 spawn）。
-                    SpawnedLine replaced = active;
-                    retireActive(nowNanos);
-                    // 预摆句优先转正（folia 换位语义）：LEAD 窗口里提前出现的
-                    // 下一句正是本 idx —— 直接转正，字从预摆位飞到中心重排，
-                    // 不走「旧句位置散花」。过期预摆句就地转淡出。
-                    if (preset != null && preset.lineIndex == idx) {
-                        if (replaced != null) {
-                            replaced.huiguangLinger = true;   // 旧句让位滑开（R5 P2-7）
-                        }
-                        active = preset;
-                        lastSpawnedIdx = idx;
-                        // 入位滑移（folia 新行滑到窗口中心的 3D 等价）：
-                        // from = 预摆跟随位（当前句下方），to = 视线正前位 ——
-                        // 0.7s easeInOutCubic 与字面逐字飞行同窗完成。
-                        // 起飞面定格：预摆跟随位（字面飞行 from 投影来源）。
-                        active.huiguangSlideFromX = active.x;
-                        active.huiguangSlideFromY = active.y;
-                        active.huiguangSlideFromZ = active.z;
-                        double lx = camera.lookX(), ly = camera.lookY(), lz = camera.lookZ();
-                        double ll = Math.sqrt(lx * lx + ly * ly + lz * lz);
-                        if (ll < 1e-4) { lx = 0; ly = 0; lz = 1; }
-                        double dist = params.distance();
-                        active.huiguangSlideToX = camera.eyeX() + lx / ll * dist;
-                        active.huiguangSlideToY = camera.eyeY() + ly / ll * dist;
-                        active.huiguangSlideToZ = camera.eyeZ() + lz / ll * dist;
-                        active.huiguangPromoteNanos = nowNanos;
-                        active.huiguangOwnPresetGeo = BillboardSnapshot.capture(active, camera, params);
-                        active.huiguangPresetGeo = active.huiguangOwnPresetGeo;
-                        active.huiguangPresetDone = true;
-                        active.huiguangEntry = null;   // 飞行从预摆位重建
-                        preset = null;
-                        if (resumed) active.resumedAtNanos = nowNanos;
-                        // 转正后 revive/spawn 分支都不得再跑 —— 否则下面会重新
-                        // spawn 一个全新 SpawnedLine 把转正句顶掉（R5 期间实测踩坑）
-                    } else {
-                        if (preset != null) {
-                            preset.fadeStartNanos = nowNanos;
-                            preset.huiguangLinger = true;
-                            fading.add(preset);
-                            preset = null;
-                        }
-                    SpawnedLine revived = seekResync ? null : takeFadingIfSameLine(idx, nowNanos);
-                    if (revived != null) {
-                        active = revived;
-                        lastSpawnedIdx = idx;
-                        // 认回的句子走恢复淡入（resumeFadeOf 消费 resumedAtNanos）。
-                        if (resumed) revived.resumedAtNanos = nowNanos;
-                    } else if (idx >= 0 && idx < lines.size()) {
-                        LyricLine line = lines.get(idx);
-                        if (line != null && !line.isBreakLine && line.lyric != null && !line.lyric.isEmpty()) {
-                            active = WorldLyricsState.spawn(line, lines, idx, camera, params, random,
-                                    lastSpawnDistance);
-                            // 记住这一句的距离给下一句做步长参照；开关关着时它是 NaN，
-                            // 下一句因此不受约束（等价于每句独立）。
-                            lastSpawnDistance = active.spawnDistance;
-                            lastSpawnedIdx = idx;
-                            if (resumed) active.resumedAtNanos = nowNanos;
-                        } else {
-                            lastSpawnedIdx = idx;
-                        }
-                    } else {
-                        lastSpawnedIdx = idx;
-                    }
-                    } // else（预摆未转正路径）结束
-                    // 绘光交接（HuiguangMotion）：active 落定后把换句双方连同几何快照
-                    // 互相记录 —— 飞行/径迹据此「从上一句的位置飞来重新排列组合」。
-                    // 几何在交接瞬间定格（facePlayer 会让 Row 逐帧变，快照保证曲线
-                    // 起止点稳定）。replaced 为 null 只出现在「此前无 active」的间隙
-                    // / 首句 —— 此时回退取最近一句 fading（若还看得到）当飞行源，
-                    // 对齐「永远从上一个窗口飞来」；都没有才退化为落位入场。
-                    // 时间轴大跳（跨句 seek）与同句内 seek 重同步同样形成交接，
-                    // 字从被跳过的旧句位置（或同句旧位）飞来。
-                    // 预摆转正句不走「从旧句飞」交接：它的飞行来源是预摆位
-                    if (active != null && active.huiguangPresetDone) {
-                        // 跳过（huiguangOwnGeo/PrevGeo 均不设，buildGlyphs 走预摆来源）
-                    } else if (active != null && active.huiguangPrev == null
-                            && (active != replaced || replaced == null)) {
-                        SpawnedLine source = replaced != null && active != replaced ? replaced
-                                : (fading.isEmpty() ? null : fading.get(fading.size() - 1));
-                        if (source != null && source != active) {
-                            source.huiguangLinger = true;
-                            BillboardSnapshot own = BillboardSnapshot.capture(active, camera, params);
-                            active.huiguangPrev = source;
-                            active.huiguangOwnGeo = own;
-                            active.huiguangPrevGeo = BillboardSnapshot.capture(source, camera, params);
-                            active.huiguangEntry = null;
-                            // 断开 source 的上游引用链：否则 active → N → N−1 → … →
-                            // 首句整条历史 SpawnedLine 被钉到换轨才释放。source 自己
-                            // fading 期间画径迹只用 huiguangEntry（已构建的纯函数
-                            // 快照），不再需要 geo/prev。
-                            source.huiguangPrev = null;
-                            source.huiguangPrevGeo = null;
-                            source.huiguangOwnGeo = null;
-                        }
-                    }
-                } else if (resumed) {
-                active.resumedAtNanos = nowNanos;
+            if (!sameLine) {
+                switchLine(lines, idx, camera, params, nowNanos, seekResync);
             }
-        }
-
-        // 绘光预摆已摘除：不再有「下一句提前出现跟随视角」的预摆句，
-        // 也就没有预摆跟随与转正滑移（见 ensurePresetSpawned 的注释）。
-        if (huiguangOn(params) && !paused && active != null) {
-            // 转正滑移兜底：历史会话里可能残留 huiguangPromoteNanos 的句
-            //（保存/恢复边界），滑移推进保持原语义、终点为视线正前位
-            SpawnedLine promoted = active.huiguangPresetDone
-                    && active.huiguangPromoteNanos != 0L ? active : null;
-            if (promoted != null) {
-                float st = (nowNanos - promoted.huiguangPromoteNanos) / 1.0E9f;
-                float slideT = Math.min(1f, st / 0.7f);
-                float e = HuiguangMotion.easeInOutCubic(slideT);
-                promoted.x = promoted.huiguangSlideFromX
-                        + (promoted.huiguangSlideToX - promoted.huiguangSlideFromX) * e;
-                promoted.y = promoted.huiguangSlideFromY
-                        + (promoted.huiguangSlideToY - promoted.huiguangSlideFromY) * e;
-                promoted.z = promoted.huiguangSlideFromZ
-                        + (promoted.huiguangSlideToZ - promoted.huiguangSlideFromZ) * e;
-            }
+            if (resumed && active != null) active.resumedAtNanos = nowNanos;
         }
 
         // 生命线防线（传送缺口）：跨维度传送/远距传送瞬间，句锚点还留在旧维度的
@@ -1202,7 +1059,7 @@ public final class WorldLyricsState {
         // 在画之前把越界句拉回视野（fading 句也 follow —— 与上游同序）
         clampIntoView(camera, params);
 
-        // 淡出推进（0.4 秒后移除）
+        // 按各句的淡出时长移除，交接来源句保留得更久。
         Iterator<SpawnedLine> it = fading.iterator();
         while (it.hasNext()) {
             SpawnedLine f = it.next();
@@ -1215,7 +1072,7 @@ public final class WorldLyricsState {
         // 双向保护压暗（folia windowProtection 的 3D 等价）：两牌中心 < 8 格起
         // 渐入、< 3 格到 PROTECT_FLOOR=0.4 —— active 与 fading 双方都压（R5 审查
         // P2-7：单向压暗会出现「旧句比新句亮」的主次颠倒）。
-        // 例外：绘光余光句（huiguangLinger）不参与双向压 —— 它是换句交接的旧句，
+        // 例外：交接来源句（huiguangLinger）不参与双向压暗，
         // 重叠本来就由交接动效自己管理（0.75 余光 → 0 的熄灭曲线 + 让位滑开）；
         // 而生成钳制（散开角收进可见锥、横向钳到 10.5 格基线）让相邻两句锚点
         // 常驻 8 格内，保护压暗会在整个 1.2s 余光窗口把新句摁在 0.4 档 —— 新句
@@ -1228,17 +1085,15 @@ public final class WorldLyricsState {
             float a = fadeAlphaOf(f, nowNanos);
             if (a > 0.01f) {
                 float t = (nowNanos - f.fadeStartNanos) / 1.0E9f;
-                // resolveFrozen：淡出句不走 keepAway 硬推（spawn 位置冻结不被污染）
                 // 上浮方向同理要朝画面内侧：顶角档的余光句再往上浮就顶出画面上沿。
                 boolean aboveViewCenter = f.y < camera.eyeY();
                 float lift = (aboveViewCenter ? -1f : 1f) * t * FADE_LIFT;
-                Row r = WorldLyricsState.resolveFrozen(f, camera, params, a, false, lift);
-                float dim = 1f;
                 if (active != null && !f.huiguangLinger) {
-                    dim = protectDimBetween(f, active);
+                    float dim = protectDimBetween(f, active);
                     if (dim < 0.999f) a *= dim;
                 }
-                // 旧句让位（folia 换位到上一行槽位）：绘光余光句淡出期间沿 y
+                Row r = resolveFrozen(f, camera, params, a, false, lift);
+                // 旧句让位：交接来源句在淡出期间沿世界 Y 轴
                 // 滑开「两行厚度一半 + 间隙」的距离，确保与新句不重叠；
                 // 1.2s 内 easeOutSine 滑完。
                 // 滑开方向必须朝画面内侧：出现在顶角的句子再往上滑就出了画面顶边
@@ -1246,7 +1101,7 @@ public final class WorldLyricsState {
                 // 上下位置判方向 —— 在视线上方就往下让，反之往上让。
                 if (f.huiguangLinger && active != null) {
                     float slide = (curH + f.lines.size() * LINE_H) / 2f
-                            + PRESET_GAP_FONTS * LYRIC_SIZE;
+                            + LINGER_GAP_FONTS * LYRIC_SIZE;
                     float up = Math.min(1f, t / 1.2f);
                     up = (float) Math.sin(up * Math.PI / 2);
                     boolean rowAboveCenter = r.pitchDeg < camera.pitchDeg();
@@ -1254,14 +1109,10 @@ public final class WorldLyricsState {
                     r = new Row(r.floating, r.x, r.y + dirY * slide * up * r.scale, r.z,
                             r.camX, r.camY, r.camZ, r.yawDeg, r.pitchDeg,
                             r.scale, a, lift, r.active, r.protectDim);
-                    out.add(r);
-                } else {
-                    out.add(WorldLyricsState.resolveFrozen(f, camera, params, a, false, lift));
                 }
+                out.add(r);
             }
         }
-        // 预摆句组帧行已随预摆系统一并摘除（preset 恒 null —— 见
-        // ensurePresetSpawned 的注释），下一句唱到时正常 spawn 入场。
         if (active != null) {
             Row r = WorldLyricsState.resolve(active, camera, params,
                     resumeFadeOf(active, nowNanos), true, 0f);
@@ -1282,46 +1133,36 @@ public final class WorldLyricsState {
         return new Frame(out, currentKey != null);
     }
 
-    /** 绘光模式是否生效（预摆系统只在绘光下启用）。 */
-    private static boolean huiguangOn(Params params) {
-        return params.huiguang();
-    }
+    /** 旧行让位时额外留出的行间距，以字号为单位。 */
+    private static final float LINGER_GAP_FONTS = 0.735f;
 
-    // ---- 绘光预摆系统（folia 邻行槽位完整还原）----
-    /** LEAD：下一句在开始唱前多少毫秒进入预摆（folia windowTiming LEAD=1.2s）。 */
-    static final long PRESET_LEAD_MS = 1200L;
-    /** 预摆缩放（folia 横排 nearScale 0.52）。 */
-    static final float PRESET_SCALE = 0.52f;
-    /** 预摆透明度（folia 上一行 0.9 档；下一行用 nextAlpha 0.95 的保守近邻值）。 */
-    static final float PRESET_ALPHA = 0.9f;
-    /** 预摆槽位偏移（字面 y 方向：当前行厚度一半 + 0.735 字号间隙 + 本行厚度一半，folia 同式）。 */
-    static final float PRESET_GAP_FONTS = 0.735f;
-
-    /** 处于预摆预览态的下一句（null = 无；同一时刻至多一句，随 active 换句交接）。 */
-    private SpawnedLine preset;
-
-    /**
-     * 下一句提前 spawn 成预摆句（folia 邻行槽位）：当前句的剩余时间进入 LEAD
-     * 窗口且下一句是实句时，把它提前 spawn 到「当前句平面下方 0.52 缩放」的
-     * 整齐位置（字面不散花 —— 聚合/散点入场只在无预摆的 fallback 走）。
-     * 预摆句与 active 平级持有：active 换句时预摆句转正、其余照常淡出。
-     */
-    private void ensurePresetSpawned(List<LyricLine> lines, int idx, CameraView camera,
-                                     Params params, long nowNanos) {
-        // 预摆句已整体摘除（用户反馈：下一句提前出现并跟随玩家视角影响观感）。
-        // 下一句唱到时经正常 spawn 入场 —— 绘光交接链路（huiguangPrevGeo）
-        // 会让字从上一句的位置带拖尾飞来重排，出场特效不受影响。
-        //
-        // 保留 huiguangPresetDone/PresetGeo 等字段与转正分支：revive 认回等
-        // 路径仍可能读到（恒 false/null → 走旧句来源），字段与分支是死代码
-        // 但删除牵连面大，风险大于收益。
-    }
-
-    /** 预摆窗口判定的当前歌曲毫秒（与 update 的快照同源）。 */
-    private long presetNowMs;
-
-    private long snapshotPositionMsForPreset() {
-        return presetNowMs;
+    /** 先让当前句淡出，再认回或生成下一句。跳转必须重建，不能沿用跳转前的飞行进度。 */
+    private void switchLine(List<LyricLine> lines, int index, CameraView camera, Params params,
+                            long nowNanos, boolean seekResync) {
+        SpawnedLine replaced = active;
+        retireActive(nowNanos);
+        lastSpawnedIdx = index;
+        if (!seekResync) active = takeFadingIfSameLine(index, nowNanos);
+        if (active == null) {
+            if (index < 0 || index >= lines.size()) return;
+            LyricLine line = lines.get(index);
+            if (line == null || line.isBreakLine || line.lyric == null || line.lyric.isEmpty()) return;
+            active = spawn(line, lines, index, camera, params, random, lastSpawnDistance);
+            lastSpawnDistance = active.spawnDistance;
+        }
+        // 恢复播放时保留已有飞行。跨过间奏时，上一个仍在淡出的句子也可作为来源。
+        if (active == replaced || active.huiguangPrev != null) return;
+        SpawnedLine source = replaced != null ? replaced : fading.isEmpty() ? null : fading.get(fading.size() - 1);
+        if (source == null || source == active) return;
+        source.huiguangLinger = true;
+        active.huiguangPrev = source;
+        active.huiguangOwnGeo = BillboardSnapshot.capture(active, camera, params);
+        active.huiguangPrevGeo = BillboardSnapshot.capture(source, camera, params);
+        active.huiguangEntry = null;
+        // 来源句靠已缓存的轨迹完成淡出，不再持有更早的句子。
+        source.huiguangPrev = null;
+        source.huiguangPrevGeo = null;
+        source.huiguangOwnGeo = null;
     }
 
     /** 时钟推进（超 3 秒没在放就清掉）。 */
@@ -1803,7 +1644,7 @@ public final class WorldLyricsState {
                 : (float) clamp01((nowNanos - f.resumedAtNanos) / 1.0E9 / RESUME_FADE_SECONDS);
     }
 
-    /** 淡出系数（1 - t/0.4）。绘光余光句走
+    /** 常规淡出系数为 1 - t/0.4，交接来源句走
      *  「前 0.7s 停在 0.75 → 再 0.5s 熄灭」的长曲线（folia passedDim 的 3D 等价）。 */
     public static float fadeAlphaOf(SpawnedLine f, long nowNanos) {
         float t = (nowNanos - f.fadeStartNanos) / 1.0E9f;
@@ -2077,8 +1918,8 @@ public final class WorldLyricsState {
         return out;
     }
 
-    /** 字符中心的水平排版位置 0..1（行宽内）；行宽为零时 0。 */
-    private static float layoutPosition(float charX, float rowWidth, PixelWidthOf widthOf) {
+    /** 按字框左缘在原排版行中的位置取色，超出部分由采样端钳制。 */
+    private static float layoutPosition(float charX, float rowWidth) {
         if (rowWidth <= 0f) return 0f;
         return (charX + rowWidth / 2f) / rowWidth;
     }
@@ -2105,7 +1946,7 @@ public final class WorldLyricsState {
      * 错落抖动（folia 同式），行距放宽到 1.3 字号。
      *
      * @return 每非空白字符 {x, y, rotDeg, scale}（字顶坐标 + 姿态角 + 字号倍率；
-     *         中心原点、消费侧按下标 hwN×4 取）
+     *         中心原点、按非空白字符序号乘四取值）
      */
     static float[] huiguangLayoutChars(List<String> lines, PixelWidthOf widthOf, int seed) {
         int count = 0;
@@ -2201,9 +2042,7 @@ public final class WorldLyricsState {
             for (LyricLine.Word w : line.words) {
                 if (w == null || w.word == null) continue;
                 long at = Math.max(0L, w.timestamp - line.timestamp);
-                // 词内逐字均摊（folia graphemeTiming）：把 [start, start+duration]
-                // 摊到词内每个非空白字符 —— 卡拉OK从「逐词跳亮」变「逐字扫掠」，
-                // 追字光斑也随之跟手。最短 80ms/字防一闪而过。
+                // 逐字均摊词时长，首尾字对齐两端；时长下限按非空白字符数计算。
                 int chars = 0;
                 for (int i = 0; i < w.word.length(); i++) {
                     if (!Character.isWhitespace(w.word.charAt(i))) chars++;
@@ -2321,13 +2160,6 @@ public final class WorldLyricsState {
         }
     }
 
-    /** 预摆行：位置已由 spawn 锚定（active 下方槽位），这里只把整行 scale 缩到预摆档。 */
-    private static Row offsetRow(Row r, float dx, float dy, float scale) {
-        return new Row(r.floating, r.x, r.y, r.z,
-                r.camX, r.camY, r.camZ, r.yawDeg, r.pitchDeg,
-                r.scale * scale, r.alpha, r.lift, r.active, r.protectDim);
-    }
-
     /**
      * 两句公告牌中心的保护压暗系数：距离 ≥8 格 = 1（不压）、≤3 格 = 0.4
      * （folia PROTECT_FLOOR），中间线性渐入。
@@ -2366,7 +2198,8 @@ public final class WorldLyricsState {
 
     private static Row resolveInternal(SpawnedLine f, CameraView camera, Params params,
                                        float alpha, boolean isActive, float lift,
-                                       boolean allowKeepAway) {        double rx = f.x - camera.eyeX();
+                                       boolean allowKeepAway) {
+        double rx = f.x - camera.eyeX();
         double ry = f.y - camera.eyeY();
         double rz = f.z - camera.eyeZ();
         double len = Math.sqrt(rx * rx + ry * ry + rz * rz);
@@ -2459,9 +2292,6 @@ public final class WorldLyricsState {
      * @param cadenza      心象动效模式（现代化引擎的可选开关）：整行分块、按块的
      *                     出入场动画/呼吸/墨色画（见 {@link CadenzaMotion}），
      *                     简洁模式的落位飞入与出场级联在该模式下不参与
-     * @param cameraOffset 心象镜头位移 {x, y}（设计像素，{@code update} 里弹簧推进的
-     *                     当前位置；null = 无位移）。渲染层把整块公告牌按它平移 ——
-     *                     等价于镜头跟着唱到的块走
      */
     public static LyricGlyphs buildGlyphs(SpawnedLine f, long songNowMs, float alphaMul,
                                           boolean wordPop, boolean exiting, PixelWidthOf pixelWidthOf,
@@ -2514,7 +2344,7 @@ public final class WorldLyricsState {
         // 默认关 —— 用户实证：关掉 Word Pop 后整句 250ms 内一起点亮（均分
         // appearAt + 300ms 窗口取代了真实逐字时刻）。逐字点亮是卡拉OK的核心
         // 观感，不该挂在弹跳开关下：有轴即启用。wordPop 只管「唱到的字弹一下」
-        //（1558 行的 pop 回弹），两件事彻底解耦。
+        //（逐字入场的缩放回弹），两件事彻底解耦。
         boolean flashMode = f.charTimes != null && f.charTimes.length > 0;
         boolean lingerFade = huiguang && exiting && f.huiguangLinger;
         int total = 0;
@@ -2523,27 +2353,17 @@ public final class WorldLyricsState {
         int seed = lines.hashCode();
 
         // 心象分块与词云布局：都是行的纯函数，缓存于句身（量宽变化时布局重建）。
-        // 分块按「时刻变化」切词（charTimes 词内共享时刻），行界即块界；布局把块
+        // 分块按「时刻变化」切词，行界即块界；布局把块
         // 散布到「行的文字像素平面」上（心象 assignAnchors/place 一比一），放不下时
         // 舞台横向扩张 —— 3D 公告牌没有 2D 视口裁剪，扩舞台就是让牌子更宽。
         List<CadenzaMotion.Token> cadenzaTokens = null;
-        CadenzaMotion.Stage cadenzaStage = null;
         float layoutWidth = 0f;
         if (cadenza) {
             for (String line : lines) {
                 layoutWidth += pixelWidthOf.widthOf(line);
             }
             if (f.cadenzaTokens == null || Math.abs(f.cadenzaLayoutWidth - layoutWidth) > 1.0f) {
-                List<CadenzaMotion.Token> tokens = new ArrayList<>();
-                int nonWsCursor = 0;
-                for (String line : lines) {
-                    for (CadenzaMotion.Token t : CadenzaMotion.splitTokens(line, f.charTimes, line)) {
-                        tokens.add(shiftToken(t, nonWsCursor));
-                    }
-                    for (int i = 0; i < line.length(); i++) {
-                        if (!Character.isWhitespace(line.charAt(i))) nonWsCursor++;
-                    }
-                }
+                List<CadenzaMotion.Token> tokens = buildLineTokens(lines, f.charTimes);
                 CadenzaMotion.PixelMetrics metrics = c -> pixelWidthOf.charWidth(c);
                 f.cadenzaTokens = tokens;
                 f.cadenzaStage = CadenzaMotion.layout(tokens, metrics, LINE_H,
@@ -2551,14 +2371,13 @@ public final class WorldLyricsState {
                 f.cadenzaLayoutWidth = layoutWidth;
             }
             cadenzaTokens = f.cadenzaTokens;
-            cadenzaStage = f.cadenzaStage;
         }
         SonnetMotion.Layout sonnetLayout = null;
         if (sonnet) {
             float sonnetWidth = 0f;
             for (String line : lines) sonnetWidth += pixelWidthOf.widthOf(line);
             if (f.sonnetLayout == null || Math.abs(f.sonnetLayoutWidth - sonnetWidth) > 1.0f) {
-                f.sonnetTokens = buildSonnetTokens(lines, f.charTimes);
+                f.sonnetTokens = buildLineTokens(lines, f.charTimes);
                 f.sonnetLayout = SonnetMotion.layout(f.sonnetTokens,
                         c -> pixelWidthOf.charWidth(c), WRAP_WIDTH, LINE_H * 6f, LINE_H, seed);
                 f.sonnetLayoutWidth = sonnetWidth;
@@ -2568,15 +2387,17 @@ public final class WorldLyricsState {
         int cadenzaIndex = 0;
         int cadenzaHero = cadenza ? heroIndexOf(cadenzaTokens) : 0;
         CadenzaMotion.Pose cadenzaPose = cadenza ? new CadenzaMotion.Pose() : null;
+        CadenzaMotion.Token block = null;
+        float inBlockX = 0f, blockAlpha = 0f, blockGlow = 0f;
+        int blockColor = 0;
         int sonnetIndex = 0;
-        int sonnetN = 0;
         int lastSonnetSlot = -1;
         float sonnetTokenCursor = 0f;
         SonnetMotion.Pose sonnetPose = sonnet ? new SonnetMotion.Pose() : null;
 
         // ---- 绘光交接的起飞点（本句平面坐标）：上一句的落点投到本句平面。
         //      投影依赖交接瞬间定格的几何快照，首帧算好缓存在句身 —— 之后
-        //      facePlayer 转动也不改变已起飞的曲线；无上一句时为 null（落位入场）。
+        //      面向玩家的旋转不改变已起飞的曲线；无来源句时从落点周围的散点飞入。
         //      缓存带量宽失效守卫（对齐 cadenza 的 cadenzaLayoutWidth 惯例）：
         //      字体风格切换（现代↔原版）会换 PixelWidthOf，旧缓存的飞行终点
         //      是旧布局的字心，不失效就会飞到错位处。
@@ -2612,16 +2433,8 @@ public final class WorldLyricsState {
                 int cap = Math.max(1, total);
                 HuiguangMotion.Flight[] flights = new HuiguangMotion.Flight[cap];
                 int kk = 0;
-                // 预摆来源（folia 换位语义）：预摆几何在 → 起飞点 = 预摆位的对应字
-                //（整句缩 0.52、位于下方槽位 —— 字面整齐，重排时从预摆位飞到中心）；
-                // 旧句来源次之（换句交接）；散点聚合仅 seek/首句兜底（幅度收紧）。
-                // 预摆来源（出场特效核心）：转正句的起飞点 = 预摆位字面坐标
-                //（本句排版整体缩 PRESET_SCALE、下移槽位，中心原点口径）——
-                // 纯字面坐标，无需世界投影（牌滑移由渲染层的入位滑移承担）
-                boolean presetSrc = f.huiguangPresetDone && f.huiguangPresetScale > 0f;
-                // 上一句排版 hoist 到逐字循环外（原 projectFromPrev 每字全句重排
-                // 一次 = O(n²) 排版 + 数千 String 分配的换句尖峰；每句只算一次）
-                float[] prevLayout = (!presetSrc && f.huiguangPrev != null
+                // 上一句只排一次，随后按非空白字符序投影起飞点。
+                float[] prevLayout = (f.huiguangPrev != null
                         && f.huiguangOwnGeo != null && f.huiguangPrevGeo != null)
                         ? huiguangLayoutChars(f.huiguangPrev.lines, pixelWidthOf,
                                 f.huiguangPrev.lines.hashCode()) : null;
@@ -2638,30 +2451,17 @@ public final class WorldLyricsState {
                                     + pixelWidthOf.charWidth(c) * cScale * 0.5f;
                             float ty = huiguangLayout[kk * 4 + 1] + LYRIC_SIZE * 0.5f;
                             float fx, fy;
-                            if (presetSrc) {
-                                // 预摆位对应字的字心：本句排版整体缩 PRESET_SCALE、
-                                // 下移槽位（字面坐标，中心原点口径 —— 与 to 同轴）
-                                fx = huiguangLayout[kk * 4] * PRESET_SCALE
-                                        + f.huiguangPresetDx
-                                        + pixelWidthOf.charWidth(c) * cScale
-                                                * PRESET_SCALE * 0.5f;
-                                fy = huiguangLayout[kk * 4 + 1] * PRESET_SCALE
-                                        + LYRIC_SIZE * (PRESET_SCALE - 1f) * 0.32f
-                                        + f.huiguangPresetDy + LYRIC_SIZE * 0.5f;
+                            float[] fp = prevLayout == null ? null
+                                    : projectFromPrev(f, kk, pixelWidthOf, prevLayout, prevChars);
+                            if (fp != null) {
+                                fx = fp[0];
+                                fy = fp[1];
                             } else {
-                                float[] fp = (prevLayout != null)
-                                        ? projectFromPrev(f, kk, pixelWidthOf, prevLayout, prevChars) : null;
-                                if (fp != null) {
-                                    fx = fp[0];
-                                    fy = fp[1];
-                                } else {
-                                    // seek/首句兜底：紧凑散点（1.2~2.2 字号，随缘聚拢）
-                                    float ang = seededJitter(kk, 0L, 59, seed) * 2f * (float) Math.PI;
-                                    float rad = (1.2f + (seededJitter(kk, 0L, 61, seed) + 1f) * 0.5f)
-                                            * LYRIC_SIZE;
-                                    fx = tx + (float) Math.cos(ang) * rad;
-                                    fy = ty + (float) Math.sin(ang) * rad;
-                                }
+                                // 首句或投影退化时，从落点周围的确定性散点飞入。
+                                float ang = seededJitter(kk, 0L, 59, seed) * 2f * (float) Math.PI;
+                                float rad = (1.2f + (seededJitter(kk, 0L, 61, seed) + 1f) * 0.5f) * LYRIC_SIZE;
+                                fx = tx + (float) Math.cos(ang) * rad;
+                                fy = ty + (float) Math.sin(ang) * rad;
                             }
                             flights[kk] = HuiguangMotion.flight(kk, seed,
                                     fx, fy, tx, ty, LYRIC_SIZE, false);
@@ -2683,44 +2483,34 @@ public final class WorldLyricsState {
             out = reuse;
         }
         out.huiguangElapsedMs = elapsedMs;
-        float orbitPhase = seededJitter(0, 0L, 73, seed) * 2f * (float) Math.PI;
         if (huiguang) {
             out.huiguangLayout = huiguangLayout;
             out.huiguangLayoutScales = huiguangLayoutScales;
             out.huiguangBursts = f.huiguangBursts;
-            out.huiguangKeywordRgbs = keywordMatch;
-            // 行级绕行对整句所有字同值 —— 每句算一次：填 scratch（渲染层径迹用）
-            // 并同值落 driftX/driftY（一次求值，删掉重复的第二遍调用）
-            float[] orbPre = HuiguangMotion.lineOrbit(elapsedMs / 1000f, LYRIC_SIZE, orbitPhase);
-            LINE_ORBIT_SCRATCH[0] = orbPre[0];
-            LINE_ORBIT_SCRATCH[1] = orbPre[1];
-            // 本句恒定绕行（folia 永不停止的小圆漂移）：渲染层把径迹点也加上它，
-            // 拖尾才能一直连着正在漂移的字
-            out.huiguangDriftX = orbPre[0];
-            out.huiguangDriftY = orbPre[1];
-            // 行级呼吸缩放 + 摇摆旋转（folia windowGeometry 整行脉动，一比一）
+            // 字形与拖尾共用同一次绕行求值，输出只保留标量，不持有临时数组。
+            float orbitPhase = seededJitter(0, 0L, 73, seed) * 2f * (float) Math.PI;
             float t = elapsedMs / 1000f;
+            HuiguangMotion.lineOrbitInto(t, LYRIC_SIZE, orbitPhase, LINE_ORBIT_SCRATCH);
+            out.huiguangDriftX = LINE_ORBIT_SCRATCH[0];
+            out.huiguangDriftY = LINE_ORBIT_SCRATCH[1];
             out.huiguangLineScale = 1f + 0.025f * (float) Math.sin(t * 0.43f + orbitPhase);
             out.huiguangLineSwayDeg = (float) Math.toDegrees(
                     0.03f * (float) Math.sin(t * 0.23f + orbitPhase * 0.7f));
         }
         float y = -(lines.size() * LINE_H) / 2f;
         int k = 0;      // 字形下标（含空白）
-        int n = 0;      // 非空白字符序号（仅 flashMode 推进 —— 与既有语义一致）
-        int hwN = 0;    // 绘光自己的非空白计数器（飞行定义按它索引；见 huiguang 分支）
+        int nonWhitespace = 0; // 逐字时刻、关键词、飞行和词块共用，不随是否有逐字轴变化。
         int transKaraokeIdx = 0;   // 翻译副行的非空白计数器（逐字档按它索引翻译轴）
         for (String line : lines) {
             float w = pixelWidthOf.widthOf(line);
             float x = -w / 2f;
-            float rowLineLeftX = x;   // 行内原排版的最左 x（心象块内偏移的基准）
             for (int i = 0; i < line.length(); i++) {
                 char c = line.charAt(i);
                 if (!Character.isWhitespace(c)) {
-                    // ---- 入场相位 ----
+                    int charIndex = nonWhitespace++;
                     float appearAt;
                     if (flashMode) {
-                        appearAt = f.charTimes[Math.min(n, f.charTimes.length - 1)];
-                        n++;
+                        appearAt = f.charTimes[Math.min(charIndex, f.charTimes.length - 1)];
                     } else {
                         appearAt = (float) ((double) k / total * f.revealMs);
                     }
@@ -2729,29 +2519,12 @@ public final class WorldLyricsState {
 
                     if (huiguang) {
                         // ---- 绘光模式：换句飞行重排 + 卡拉OK点亮 + 冷暖双色 ----
-                        // 预摆期（尚未开唱）文字隐藏：槽位静默占位，等转正后
-                        // 字才从预摆位飞出（出场即特效，不提前露字）
-                        if (!f.huiguangPresetDone && f.huiguangOwnPresetGeo != null && elapsedMs < 0f) {
-                            x += pixelWidthOf.charWidth(c);
-                            k++;
-                            continue;
-                        }
-                        // 飞行定义按「非空白字符序」对齐（构建侧 projectFromPrev/flight
-                        // 都以非空白序编号）。消费侧必须用自己的计数器 hwN：n 只在
-                        // flashMode 下推进，普通 LRC 歌词（无逐字轴）里 n 恒 0，
-                        // 用 n 索引会让所有字挤在同一条飞行曲线上。
-                        HuiguangMotion.Flight fl = entryFlights != null && entryFlights.length > hwN
-                                ? entryFlights[hwN] : null;
-                        // 本句排版的落位：layout 数组与飞行终点同源（含词级字号缩放）
-                        float layoutX = huiguangLayout != null && huiguangLayout.length > hwN * 4
-                                ? huiguangLayout[hwN * 4] : x;
-                        float layoutY = huiguangLayout != null && huiguangLayout.length > hwN * 4
-                                ? huiguangLayout[hwN * 4 + 1] : y;
-                        float layoutRot = huiguangLayout != null && huiguangLayout.length > hwN * 4
-                                ? huiguangLayout[hwN * 4 + 2] : 0f;
-                        float layoutScale = huiguangLayout != null && huiguangLayout.length > hwN * 4
-                                ? huiguangLayout[hwN * 4 + 3] : 1f;
-                        hwN++;
+                        HuiguangMotion.Flight fl = entryFlights[charIndex];
+                        int offset = charIndex * 4;
+                        float layoutX = huiguangLayout[offset];
+                        float layoutY = huiguangLayout[offset + 1];
+                        float layoutRot = huiguangLayout[offset + 2];
+                        float layoutScale = huiguangLayout[offset + 3];
                         // 存活门与渲染层 trailAlive 对齐（ENTRY + TRACK_TIME）：窗口后的
                         // 450ms 收拢期里字位已钉在终点（poseAt 钳到 s=1），但径迹还在
                         // 按强度自然衰减滑出 —— flights 若在此刻置 null，晚落地的字
@@ -2782,11 +2555,10 @@ public final class WorldLyricsState {
                         float breathPhase = fl != null && fl.valid
                                 ? fl.wobblePhase
                                 : seededJitter(k, 0L, 79, seed) * (float) Math.PI;
-                        float[] orbit = LINE_ORBIT_SCRATCH;
                         float[] breath = BREATH_SCRATCH;
                         HuiguangMotion.glyphBreathInto(elapsedSec, LYRIC_SIZE, breathPhase, breath);
-                        gx += orbit[0] + breath[0];
-                        gy += orbit[1] + breath[1];
+                        gx += out.huiguangDriftX + breath[0];
+                        gy += out.huiguangDriftY + breath[1];
                         // 崩解：点亮 delay 秒后沿各自方向缓慢漂离（多数向上）、
                         // 可见自转（folia rotation += spin×amount×0.18 的度数口径）
                         // 逐字速度倍率（folia drift.speed 0.6~1.5）——散开有快有慢
@@ -2806,8 +2578,7 @@ public final class WorldLyricsState {
                         rot += out.huiguangLineSwayDeg;
                         // 点亮：卡拉OK渐变（无逐字轴时按均分时刻同款渐变）；
                         // 未唱 = 冷色半亮（渲染层走暗色烘焙档），已唱 = 暖白满亮。
-                        // litAt 取「本字」的下标：flashMode 时 n 已在上方自增过，回退 1。
-                        float lit = HuiguangMotion.litAt(f.charTimes, Math.max(0, n - 1),
+                        float lit = HuiguangMotion.litAt(f.charTimes, charIndex,
                                 flashMode, elapsedMs, appearAt);
                         // 四芒闪点包络（folia flashEnvelope）：点亮瞬间爆一下再指数衰减。
                         // 出场增强：转正句的逐字飞行落位也爆一下（先唱到才点亮 ——
@@ -2821,8 +2592,7 @@ public final class WorldLyricsState {
                                 flash = Math.max(flash, landingFlash * 0.8f);
                             }
                         }
-                        // 预摆句（尚未开唱，elapsed<0）：整句以满亮整齐停在预摆位
-                        //（folia 邻行 0.9 档不散花），等唱到时才起飞重排
+                        // 回拖到淡出句的起点之前时保留整行亮度。
                         float enterFade;
                         if (elapsedMs < 0f) {
                             enterFade = 1f;
@@ -2837,14 +2607,13 @@ public final class WorldLyricsState {
                             LyricGlyph g = out.addGlyph(c, gx, gy, a, k, scale);
                             g.rot = rot;
                             g.pop = scale;
-                            g.position = layoutPosition(huiguangLayout != null
-                                    ? layoutX : x, w, pixelWidthOf);
+                            g.position = layoutPosition(layoutX, w);
                             if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
                             g.huiguangLit = lit;
                             g.huiguangFlash = flash;
                             g.flyingWhite = flying && flyingGlow > 0.15f;
-                            g.keywordRgb = keywordMatch != null && n - 1 >= 0
-                                    && n - 1 < keywordMatch.length ? keywordMatch[n - 1] : 0;
+                            g.keywordRgb = keywordMatch != null && charIndex < keywordMatch.length
+                                    ? keywordMatch[charIndex] : 0;
                             out.addAppearAt(appearAt);
                             out.huiguangFlights.add(flying ? fl : null);
                         }
@@ -2856,7 +2625,7 @@ public final class WorldLyricsState {
                     if (sonnet) {
                         while (sonnetLayout != null && sonnetIndex < sonnetLayout.slots.size()) {
                             SonnetMotion.Slot current = sonnetLayout.slots.get(sonnetIndex);
-                            if (sonnetN < current.token.charOffset + current.token.charCount) break;
+                            if (charIndex < current.token.charOffset + current.token.charCount) break;
                             sonnetIndex++;
                             lastSonnetSlot = -1;
                             sonnetTokenCursor = 0f;
@@ -2864,12 +2633,12 @@ public final class WorldLyricsState {
                         SonnetMotion.Slot slot = sonnetLayout != null
                                 && sonnetIndex < sonnetLayout.slots.size()
                                 ? sonnetLayout.slots.get(sonnetIndex) : null;
-                        if (slot != null && sonnetN >= slot.token.charOffset) {
+                        if (slot != null && charIndex >= slot.token.charOffset) {
                             if (lastSonnetSlot != slot.index) {
                                 lastSonnetSlot = slot.index;
                                 sonnetTokenCursor = 0f;
                             }
-                            int localChar = sonnetN - slot.token.charOffset;
+                            int localChar = charIndex - slot.token.charOffset;
                             float charWidth = pixelWidthOf.charWidth(c);
                             float gx;
                             float gy;
@@ -2886,7 +2655,7 @@ public final class WorldLyricsState {
                             if (sonnetPose.alpha > 0.02f) {
                                 LyricGlyph g = out.addGlyph(c, gx, gy, sonnetPose.alpha, k,
                                         slot.fontScale * sonnetPose.scale);
-                                g.position = layoutPosition(x, w, pixelWidthOf);
+                                g.position = layoutPosition(x, w);
                                 if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
                                 g.rot = sonnetPose.rotation + slot.rotation;
                                 g.dx = sonnetPose.dx;
@@ -2920,50 +2689,44 @@ public final class WorldLyricsState {
                                 float alpha = (float) clamp01(progress / 0.6f) * alphaMul;
                                 if (alpha > 0.02f) {
                                     LyricGlyph g = out.addGlyph(c, x, y, alpha, k, 1f);
-                                    g.position = layoutPosition(x, w, pixelWidthOf);
+                                    g.position = layoutPosition(x, w);
                                     if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
                                     out.addAppearAt(appearAt);
                                 }
                             }
                         }
-                        sonnetN++;
                         x += pixelWidthOf.charWidth(c);
                         k++;
                         continue;
                     }
 
                     if (cadenza) {
-                        // ---- 心象模式：块姿态 + 词云落点 + 镜头位移 ----
-                        CadenzaMotion.Token token = currentToken(cadenzaTokens, cadenzaIndex, n, k);
-                        if (token != null) {
-                            CadenzaMotion.Pose pose = cadenzaPose;
-                            CadenzaMotion.pose(token, pose, elapsedMs, alphaMul, exiting, LYRIC_SIZE);
-                            float a = (float) (pose.enterAlpha * (1.0 - pose.exitAlpha)) * alphaMul;
-                            if (a > 0.02f) {
-                                // 字的基线位置 = 块词云落点（舞台坐标，中心原点）
-                                //   + 块内字符横向偏移（本字 x − 块首字 x，与简洁模式
-                                //     同一条逐字推进）。镜头不跟随（公告牌整体不动）。
-                                float inBlockX = x - rowLineLeftX;
-                                float gx = (float) (token.homeX - token.width * .5)
-                                        + inBlockX;
-                                // 纵向 = 行基线 y + 块落点的纵向散布（舞台坐标）。
-                                float gy = y + (float) (token.homeY);
-                                LyricGlyph g = out.addGlyph(c, gx, gy, a, k,
-                                        (float) pose.scale);
-                                g.position = layoutPosition(x, w, pixelWidthOf);
-                                if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
-                                g.rot = (float) pose.rotation;
-                                g.dx = (float) pose.dx;
-                                g.dy = (float) pose.dy;
-                                g.tokenRgb = CadenzaMotion.tokenColor(token,
-                                        cadenzaHero, line.hashCode(), TEXT_RGB);
-                                g.cadenzaGlow = (float) CadenzaMotion.glowPulse(token, elapsedMs);
-                                g.tokenActive = elapsedMs >= token.startMs
-                                        && elapsedMs <= token.endMs;
-                                out.addAppearAt(appearAt);
-                            }
+                        // 分块按非空白字符连续排列。每帧每块只求一次姿态，块内偏移从零开始。
+                        if (block == null || charIndex >= block.charOffset + block.charCount) {
+                            block = cadenzaTokens.get(cadenzaIndex++);
+                            inBlockX = 0f;
+                            CadenzaMotion.pose(block, cadenzaPose, elapsedMs, alphaMul, exiting, LYRIC_SIZE);
+                            blockAlpha = (float) (cadenzaPose.enterAlpha * (1.0 - cadenzaPose.exitAlpha)) * alphaMul;
+                            blockColor = CadenzaMotion.tokenColor(block, cadenzaHero, line.hashCode(), TEXT_RGB);
+                            blockGlow = (float) CadenzaMotion.glowPulse(block, elapsedMs);
                         }
-                        x += pixelWidthOf.charWidth(c);
+                        if (blockAlpha > 0.02f) {
+                            float gx = (float) (block.homeX - block.width * .5) + inBlockX;
+                            float gy = y + (float) block.homeY;
+                            LyricGlyph g = out.addGlyph(c, gx, gy, blockAlpha, k, (float) cadenzaPose.scale);
+                            g.position = layoutPosition(x, w);
+                            if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
+                            g.rot = (float) cadenzaPose.rotation;
+                            g.dx = (float) cadenzaPose.dx;
+                            g.dy = (float) cadenzaPose.dy;
+                            g.tokenRgb = blockColor;
+                            g.cadenzaGlow = blockGlow;
+                            g.tokenActive = elapsedMs >= block.startMs && elapsedMs <= block.endMs;
+                            out.addAppearAt(appearAt);
+                        }
+                        float advance = pixelWidthOf.charWidth(c);
+                        inBlockX += advance;
+                        x += advance;
                         k++;
                         continue;
                     }
@@ -2991,10 +2754,10 @@ public final class WorldLyricsState {
                         }
                         float a = fade * alphaMul;
                         if (a > 0.02f) {
-                        LyricGlyph g = out.addGlyph(c, x, gy, a, k, scale);
-                        g.position = layoutPosition(x, w, pixelWidthOf);
-                        if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
-                        out.addAppearAt(appearAt);
+                            LyricGlyph g = out.addGlyph(c, x, gy, a, k, scale);
+                            g.position = layoutPosition(x, w);
+                            if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
+                            out.addAppearAt(appearAt);
                         }
                     }
                 }
@@ -3069,7 +2832,7 @@ public final class WorldLyricsState {
                             float a = alphaMul * 0.95f * fade;
                             if (a > 0.02f) {
                                 LyricGlyph g = out.addGlyph(c, tx, gy, a, key, pop);
-                                g.position = layoutPosition(tx, tw, pixelWidthOf);
+                                g.position = layoutPosition(tx, tw);
                                 if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
                                 g.huiguangLit = tLit;
                                 if (huiguang) {
@@ -3097,7 +2860,7 @@ public final class WorldLyricsState {
                             float a = secAlphaMul;
                             if (a > 0.02f) {
                                 LyricGlyph g = out.addGlyph(c, tx, ty, a, key, 0.72f);
-                                g.position = layoutPosition(tx, tw, pixelWidthOf);
+                                g.position = layoutPosition(tx, tw);
                                 if (gradientLut != null) g.rgbOverride = lutSample(gradientLut, g.position);
                                 out.addAppearAt(0f);
                                 if (huiguang) out.huiguangFlights.add(null);
@@ -3200,22 +2963,6 @@ public final class WorldLyricsState {
         return chars;
     }
 
-    /**
-     * 心象块查找：给定非空白字符序号 n（渲染流中的第 n 个非空白字符），返回它所属的块。
-     * 分块按行顺序排列，charOffset/charCount 是块在非空白字符流里的位置 —— 用 n 对齐。
-     */
-    private static CadenzaMotion.Token currentToken(List<CadenzaMotion.Token> tokens,
-                                                    int cadenzaIndex, int n, int k) {
-        if (tokens == null || tokens.isEmpty()) return null;
-        // 线性推进：buildGlyphs 每帧按 k 升序遍历，从上次命中下标起扫即可 O(1)。
-        for (int i = cadenzaIndex; i < tokens.size(); i++) {
-            CadenzaMotion.Token t = tokens.get(i);
-            if (n >= t.charOffset && n < t.charOffset + t.charCount) return t;
-            if (n < t.charOffset) return tokens.get(Math.max(0, i - 1));
-        }
-        return tokens.get(tokens.size() - 1);
-    }
-
     /** 把块的非空白偏移平移到整句字符流（多行 wrap 时逐行累加行长）。 */
     private static CadenzaMotion.Token shiftToken(CadenzaMotion.Token t, int nonWsShift) {
         if (nonWsShift == 0) return t;
@@ -3224,7 +2971,8 @@ public final class WorldLyricsState {
                 t.charOffset + nonWsShift, t.charCount);
     }
 
-    private static List<CadenzaMotion.Token> buildSonnetTokens(List<String> lines, long[] charTimes) {
+    /** 心象和逐字商籁按物理行切时轴，返回的块偏移仍相对整句。 */
+    private static List<CadenzaMotion.Token> buildLineTokens(List<String> lines, long[] charTimes) {
         List<CadenzaMotion.Token> tokens = new ArrayList<>();
         int nonWsOffset = 0;
         for (String line : lines) {
@@ -3255,7 +3003,7 @@ public final class WorldLyricsState {
         return 0;
     }
 
-    /** Per-line measurements are stable only when the caller supplies a font/resource epoch. */
+    /** 句内度量只在宿主和字体代数都未改变时可复用。 */
     private static final class TextMetrics implements PixelWidthOf {
         final PixelWidthOf source;
         final Map<String, Float> widths = new HashMap<>();
@@ -3296,7 +3044,7 @@ public final class WorldLyricsState {
             line.textMetrics = new TextMetrics(source);
             line.textMetricsOwner = owner;
             line.textMetricsGeneration = generation;
-            // Equal total widths do not imply identical advances after a font/resource change.
+            // 字体变化后，整行等宽不代表每个字的步进也相同。
             line.cadenzaTokens = null;
             line.cadenzaStage = null;
             line.sonnetTokens = null;
@@ -3543,7 +3291,6 @@ public final class WorldLyricsState {
     /** 供测试：重置全部帧间状态。 */
     void resetForTest() {
         active = null;
-        preset = null;
         fading.clear();
         currentKey = null;
         lastSeenNanos = 0;

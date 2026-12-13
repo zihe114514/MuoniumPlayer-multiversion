@@ -1,16 +1,46 @@
 package com.muoniumplayer.core.widget.impl;
 
 import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.rendering.animation.spring.SpringAnimation;
+import com.muoniumplayer.core.rendering.animation.spring.SpringParams;
 import org.junit.jupiter.api.Test;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class BlossomLayoutTest {
+    @Test void scaleUpdatesFollowAllOutstandingTargetsButNeverScanUnmarkedRows() {
+        SpringParams params = new SpringParams(2, 25, 100, false);
+        SpringAnimation[] sparse = new SpringAnimation[500];
+        SpringAnimation[] reference = new SpringAnimation[3];
+        int[] indices = {0, 71, 499};
+        BitSet moving = new BitSet();
+        for (int i = 0; i < indices.length; i++) {
+            sparse[indices[i]] = new SpringAnimation(params);
+            reference[i] = new SpringAnimation(params);
+        }
+        for (int frame = 0; frame < 420; frame++) {
+            if (frame < 6) {
+                int i = frame % indices.length;
+                double target = frame < 3 ? 1.15 : .97;
+                sparse[indices[i]].setTargetPosition(target);
+                reference[i].setTargetPosition(target);
+                moving.set(indices[i]);
+            }
+            BlossomLyricStyle.advanceScales(sparse, moving, .01);
+            for (int i = 0; i < indices.length; i++) {
+                reference[i].update(.01);
+                assertEquals(reference[i].getCurrentPosition(), sparse[indices[i]].getCurrentPosition());
+            }
+        }
+        assertTrue(moving.isEmpty(), "回弹结束后不应继续遍历整曲");
+    }
+
     private static LyricLine line(long start, long duration) {
         LyricLine line = new LyricLine(start, "abc");
         line.duration = duration;

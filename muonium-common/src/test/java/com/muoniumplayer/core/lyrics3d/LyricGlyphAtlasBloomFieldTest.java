@@ -33,6 +33,7 @@ class LyricGlyphAtlasBloomFieldTest {
 
     private static final class CaptureHost implements LyricGlyphAtlas.Host {
         final List<int[]> pixels = new ArrayList<>();
+        final List<Object> deleted = new ArrayList<>();
         boolean reject;
 
         @Override
@@ -49,6 +50,7 @@ class LyricGlyphAtlasBloomFieldTest {
 
         @Override
         public void deletePage(Object page) {
+            deleted.add(page);
         }
     }
 
@@ -88,6 +90,67 @@ class LyricGlyphAtlasBloomFieldTest {
                 color, 0x804020, TextGlow.GLOW_TIER_ULTRA);
         assertNotNull(cell);
         return cell;
+    }
+
+    @Test
+    void hotFontChangeBorrowsOnlyMatchingCellsUntilReplacementIsReady() throws Exception {
+        LyricGlyphAtlas.beginFrame();
+        var ink = LyricGlyphAtlas.getInkCell('A', 0x123456);
+        assertNotNull(ink);
+        var halo = glow('A', .45f, .5f, 0xFFFFFF);
+        LyricGlyphAtlas.beginFrame();
+        var tint = LyricGlyphAtlas.getTintCell('A');
+        assertNotNull(tint);
+        LyricGlyphAtlas.onFontChanged();
+        LyricGlyphAtlas.beginFrame();
+        exhaustFrameBudget();
+
+        assertSame(ink, LyricGlyphAtlas.getInkCell('A', 0x123456));
+        assertSame(tint, LyricGlyphAtlas.getTintCell('A'));
+        assertSame(halo, LyricGlyphAtlas.getGlowCell('A', .45f, .5f,
+                0xFFFFFF, 0x804020, TextGlow.GLOW_TIER_ULTRA));
+        assertNull(LyricGlyphAtlas.getInkCell('A', 0x111111));
+        assertNull(LyricGlyphAtlas.getInkCell('B', 0x123456));
+        assertNull(LyricGlyphAtlas.getGlowCell('A', .45f, .5f,
+                0xFF0000, 0x804020, TextGlow.GLOW_TIER_ULTRA));
+        assertEquals(3, host.pixels.size(), "借用旧格不能突破烘焙预算");
+
+        LyricGlyphAtlas.beginFrame();
+        var replacement = LyricGlyphAtlas.getInkCell('A', 0x123456);
+        assertNotNull(replacement);
+        assertNotSame(ink.page, replacement.page, "新格不能写入待回收的页");
+        assertFalse(host.deleted.contains(ink.page));
+        LyricGlyphAtlas.beginFrame();
+        assertTrue(host.deleted.contains(ink.page), "整帧未再借用，下一帧释放");
+        assertSame(replacement, LyricGlyphAtlas.getInkCell('A', 0x123456));
+    }
+
+    @Test
+    void hotFontChangeHasABoundedLifetimeAndHardResetNeverBorrows() throws Exception {
+        LyricGlyphAtlas.beginFrame();
+        var old = LyricGlyphAtlas.getInkCell('A', 0xFFFFFF);
+        assertNotNull(old);
+        LyricGlyphAtlas.onFontChanged();
+        for (int i = 0; i < 32; i++) {
+            LyricGlyphAtlas.beginFrame();
+            exhaustFrameBudget();
+            var cell = LyricGlyphAtlas.getInkCell('A', 0xFFFFFF);
+            if (i == 0) assertSame(old, cell);
+            if (i == 31) assertNull(cell, "持续耗尽预算也不能无限持有旧页");
+        }
+        assertEquals(1, host.deleted.stream().filter(p -> p == old.page).count());
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getInkCell('B', 0x123456));
+        LyricGlyphAtlas.onFontChanged();
+        LyricGlyphAtlas.invalidateAll();
+        exhaustFrameBudget();
+        assertNull(LyricGlyphAtlas.getInkCell('B', 0x123456));
+    }
+
+    private static void exhaustFrameBudget() throws Exception {
+        Field budget = LyricGlyphAtlas.class.getDeclaredField("inkBakeNanosThisFrame");
+        budget.setAccessible(true);
+        budget.setLong(null, 20_000_000L);
     }
 
     @Test

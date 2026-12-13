@@ -8,19 +8,19 @@ package com.muoniumplayer.core.lyrics3d;
  * <p>动效分解：</p>
  * <ul>
  *   <li>逐字飞行曲线 —— 每字独立的三次贝塞尔（控制点甩出 1.6~4.8 / 回卷 1.0~3.6 字号，
- *       第二控制点转半圈 ±0.4rad；delay+duration ≤ 1 保证窗口结束前全部到位）；</li>
+ *       第二控制点相对第一方向偏转正负四分之一圈，再抖动 ±0.4 rad；延迟与时长之和不超过窗口）；</li>
  *   <li>径迹 —— 过去 TRACK_TIME 秒均匀 21 个采样时刻
  *       重算字的位置连成折线；路径 3 个字号长饱和亮度；位移不足不留痕；
- *       2% 字号的确定性正弦垂直抖动；</li>
+ *       确定性正弦抖动，横向幅度为字号的 2%，纵向反向取横向的 0.6 倍；</li>
  *   <li>点亮 —— 卡拉OK渐变最短 LIGHT_UP 毫秒，
  *       未唱字半亮冷色、飞行加亮；</li>
  *   <li>坐标系换算 —— 世界点投回公告牌平面
  *       （本仓库的公告牌 = 一句歌词，换句交接的「上一句位置」用它求得）。</li>
  * </ul>
  *
- * <p>全部无状态纯函数（Flight 的字段是构建期算好的常量），同一输入永远同一输出
- * —— Seek/暂停/回拖免费正确，与 {@link CadenzaMotion} 同一设计纪律。
- * 本类只在渲染线程调用（内部 scratch 数组不线程安全）。</p>
+ * <p>按句内时间求姿态，不依赖前帧位置。主行缓存飞行参数，译文可覆写复用的飞行对象。
+ * 采样期间参数必须保持不变。
+ * 本类只在渲染线程调用，内部暂存数组不支持并发。</p>
  */
 public final class HuiguangMotion {
 
@@ -29,7 +29,7 @@ public final class HuiguangMotion {
 
     // ==================== 时间常量（上游换算到本仓库口径） ====================
 
-    /** 逐字飞行窗口：一次换句的飞行总时长（上游 SLIDE=1.5s，本仓库换句无提前量，收紧到 1s）。 */
+    /** 逐字飞行窗口，单位毫秒；窗口结束后仍需回看一段轨迹。 */
     public static final float ENTRY_WINDOW_MS = 700f;
     /** 径迹回看窗口（上游 TRACK_TIME=0.45s）：也是飞行结束后径迹收拢的等待期。 */
     public static final float TRACK_TIME_S = 0.45f;
@@ -42,7 +42,7 @@ public final class HuiguangMotion {
 
     // ==================== 观感常量（上游 lyricWindow 的数值） ====================
 
-    /** 径迹基础不透明度（上游 0.55），渲染层再乘 strength 与字形 alpha。 */
+    /** 径迹基础不透明度，渲染层再乘路径强度与整行透明度。 */
     public static final float TRAIL_ALPHA = 0.8f;
     /** 径迹亮度饱和：路径长达到几个字号后不再变亮（上游 heroPx×3）。 */
     public static final float TRAIL_SATURATION_FONTS = 3f;
@@ -50,8 +50,6 @@ public final class HuiguangMotion {
     public static final float TRAIL_MIN_STRENGTH = 0.05f;
     /** 径迹垂直抖动幅度（字号比例，上游 0.02；y 折减 0.6 —— 云室粒子的斜向雾感）。 */
     public static final float TRAIL_WOBBLE = 0.02f;
-    /** 径迹线宽（设计像素；上游 1.2 逻辑px / 40px 字号 ≈ 3% 字高，本仓库字号 10px 取一半）。 */
-    public static final float TRAIL_WIDTH_PX = 0.32f;
     /** 飞行中字的缩小量（上游 pulse = 1 − 0.28×flying）。 */
     public static final float FLIGHT_SHRINK = 0.28f;
     /** 飞行自旋上限（上游 ±1.2 rad）。 */
@@ -86,8 +84,8 @@ public final class HuiguangMotion {
      * 构建一次飞行的定义（控制点抽取口径与上游一致，确定性随机来自
      * {@link WorldLyricsState#seededJitter}）：同一 (k, seed) 永远同一曲线。
      *
-     * @param k       字形下标（含空白，与 buildGlyphs 同轴）
-     * @param seed    句种子（行文本 hashCode）
+     * @param k       飞行种子中的字形序号，主行按非空白字符从零计数
+     * @param seed    句种子，主行取排版后的行列表哈希
      * @param fontPx  字号（控制点模长的单位）
      * @param exitEase true = 出场飞行（easeIn 加速离场）
      */
@@ -97,14 +95,14 @@ public final class HuiguangMotion {
         return flightInto(new Flight(), k, seed, fromX, fromY, toX, toY, fontPx, exitEase);
     }
 
-    /** Fill a caller-owned flight so per-frame translation effects need no object allocation. */
+    /** 覆写调用方复用的飞行参数，避免翻译逐帧创建对象。 */
     static Flight flightInto(Flight f, int k, int seed,
                              float fromX, float fromY, float toX, float toY,
                              float fontPx, boolean exitEase) {
         f.fromX = fromX; f.fromY = fromY;
         f.toX = toX; f.toY = toY;
         // 控制点抽取：a1 随机方向甩出，模长 1.6~4.8 字号；
-        // c2 相对终点、方向转过约半圈（±0.4rad 抖动）→ 弧线或 S 形打卷，模长 1.0~3.6 字号。
+        // 第二控制点相对终点，方向偏转正负四分之一圈再叠加抖动，模长 1.0~3.6 字号。
         float a1 = WorldLyricsState.seededJitter(k, 0L, 11, seed) * (float) Math.PI;
         float n1 = WorldLyricsState.seededJitter(k, 0L, 13, seed) * 0.5f + 0.5f;
         float m1 = fontPx * (1.6f + n1 * 3.2f);
@@ -134,18 +132,32 @@ public final class HuiguangMotion {
      * elapsed 超过窗口后钉在终点、flying=0（上游的换位进度 clamp 语义）。
      */
     public static void poseAt(Flight f, float elapsedMs, float windowMs, float[] out) {
+        float s = progress(f, elapsedMs, windowMs);
+        positionAt(f, s, out);
+        float flying = (float) Math.sin(Math.PI * s);
+        out[2] = f.spin * flying;
+        out[3] = flying;
+    }
+
+    private static float progress(Flight f, float elapsedMs, float windowMs) {
         float phase = clamp01(elapsedMs / Math.max(1f, windowMs));
-        float s = clamp01((phase - f.delay) / Math.max(1e-4f, f.duration));
+        return clamp01((phase - f.delay) / Math.max(1e-4f, f.duration));
+    }
+
+    /** 轨迹只需要坐标，不计算字形自旋和飞行亮度的正弦包络。 */
+    private static void positionAt(Flight f, float s, float[] out) {
+        if (s == 0f || s == 1f) {
+            out[0] = s == 0f ? f.fromX : f.toX;
+            out[1] = s == 0f ? f.fromY : f.toY;
+            return;
+        }
         float p = f.exitEase ? s * s * s : easeInOutCubic(s);
         float u = 1f - p;
         // 标准三次贝塞尔 B(s) = (1−s)³P0 + 3(1−s)²s·P1 + 3(1−s)s²·P2 + s³P3
         float bx = u * u * u * f.fromX + 3f * u * u * p * f.c1x + 3f * u * p * p * f.c2x + p * p * p * f.toX;
         float by = u * u * u * f.fromY + 3f * u * u * p * f.c1y + 3f * u * p * p * f.c2y + p * p * p * f.toY;
-        float flying = (float) Math.sin(Math.PI * s);
         out[0] = bx;
         out[1] = by;
-        out[2] = f.spin * flying;
-        out[3] = flying;
     }
 
     /**
@@ -191,6 +203,13 @@ public final class HuiguangMotion {
         return Math.min(1f, len / (fontPx * TRAIL_SATURATION_FONTS));
     }
 
+    /** 头尾进度相同时，整个回看窗口都静止；不能用坐标相等判断，曲线可能绕回原点。 */
+    static boolean hasTrailMotion(Flight f, float elapsedMs) {
+        return f != null && f.valid && elapsedMs > 0f
+                && progress(f, elapsedMs, ENTRY_WINDOW_MS)
+                > progress(f, elapsedMs - TRACK_TIME_S * 1000f, ENTRY_WINDOW_MS);
+    }
+
     /**
      * 同时采样绘制用径迹与未抖动强度，避免热路径对每个字重复求值 21 点贝塞尔。
      * 输出点与 {@link #trailPoints} 完全同口径，强度与 {@link #trailPoseStrength} 同序计算。
@@ -204,7 +223,7 @@ public final class HuiguangMotion {
         for (int j = 0; j <= n; j++) {
             float te = elapsedMs - TRACK_TIME_S * 1000f * (1f - (float) j / n);
             if (te < 0f) te = 0f;
-            poseAt(f, te, windowMs, POSE);
+            positionAt(f, progress(f, te, windowMs), POSE);
             float poseX = POSE[0];
             float poseY = POSE[1];
             if (j > 0) {
@@ -335,11 +354,15 @@ public final class HuiguangMotion {
      * 幅度 {@link #ORBIT_FONTS}×fontPx，xy 相位差半圈 —— 返回 [x, y] 偏移。
      */
     public static float[] lineOrbit(float elapsedSec, float fontPx, float phase) {
+        float[] out = new float[2];
+        lineOrbitInto(elapsedSec, fontPx, phase, out);
+        return out;
+    }
+
+    static void lineOrbitInto(float elapsedSec, float fontPx, float phase, float[] out) {
         float ax = ORBIT_FONTS * fontPx;
-        return new float[] {
-                (float) Math.sin(elapsedSec * 0.52f + phase) * ax,
-                (float) Math.cos(elapsedSec * 0.41f + phase * 1.3f) * ax * 0.7f
-        };
+        out[0] = (float) Math.sin(elapsedSec * 0.52f + phase) * ax;
+        out[1] = (float) Math.cos(elapsedSec * 0.41f + phase * 1.3f) * ax * 0.7f;
     }
 
     /**
@@ -347,11 +370,9 @@ public final class HuiguangMotion {
      * {@link #BREATH_FONTS}×fontPx）—— 返回 [x, y] 偏移。
      */
     public static float[] glyphBreath(float elapsedSec, float fontPx, float phase) {
-        float b = BREATH_FONTS * fontPx;
-        return new float[] {
-                (float) Math.sin(elapsedSec * 0.9f + phase) * b,
-                (float) Math.cos(elapsedSec * 1.13f + phase * 1.7f) * b
-        };
+        float[] out = new float[2];
+        glyphBreathInto(elapsedSec, fontPx, phase, out);
+        return out;
     }
 
     /**

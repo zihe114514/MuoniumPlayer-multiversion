@@ -20,7 +20,8 @@ public final class CoverGradientColors {
     private CoverGradientColors() {
     }
 
-    public static void set(int[] palette) {
+    // 串行化切歌与后台提取的发布，避免两次 version++ 丢失一次失效通知。读取不加锁。
+    public static synchronized void set(int[] palette) {
         if (palette == null || palette.length == 0) return;
         colors = palette.clone();
         version++;
@@ -32,7 +33,7 @@ public final class CoverGradientColors {
      * <p>不清的话渐变会继续用上一首的封面取色，直到下一首成功提取 —— 也就是
      * 「主动切歌后第一首一直跟着上一首变色」的那条路径。</p>
      */
-    public static void clear() {
+    public static synchronized void clear() {
         colors = new int[0];
         version++;
     }

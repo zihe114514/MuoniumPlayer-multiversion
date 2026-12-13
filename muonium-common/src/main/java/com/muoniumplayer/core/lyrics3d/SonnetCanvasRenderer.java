@@ -18,10 +18,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Folia Sonnet typography on a transparent world-lyric plane. The layout, curves,
- * particles and compositing are recorded once and replayed by the existing host
- * surface path. It never captures the game, cover art or a scene background.
- * Adapted from chthollyphile/folia-major Sonnet, AGPL-3.0.
+ * 商籁的透明文字画布。排版、曲线、粒子和混合随播放位置录制，宿主负责回放。
+ * 不采集游戏画面、封面或场景背景。改编自 chthollyphile/folia-major Sonnet，AGPL-3.0。
  */
 final class SonnetCanvasRenderer implements AutoCloseable {
     static final float STAGE_WIDTH = 1280, STAGE_HEIGHT = 720;
@@ -30,8 +28,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private static final double MAX_PLACEMENT_YAW = Math.toRadians(11), MAX_PLACEMENT_PITCH = Math.toRadians(4);
     private static final double STABLE_BLOB_PREWARM_LEAD_MS = 240.0;
     private static final int STABLE_BLOB_PREWARM_BUDGET = 2;
-    private static final int SONNET_FPS_CAP = Math.max(0, Integer.getInteger("muonium.lyrics3d.sonnetFps", 60));
-    private static final long SONNET_INTERVAL_NANOS = SONNET_FPS_CAP > 0 ? 1_000_000_000L / SONNET_FPS_CAP : 0L;
+    private static final long SONNET_INTERVAL_NANOS =
+            WorldLyricsRenderer.animationIntervalNanos("muonium.lyrics3d.sonnetFps");
     private static SonnetCanvasRenderer instance;
     private static String reportedRoute;
     private final SonnetFrameSurface surface = new SonnetFrameSurface();
@@ -59,6 +57,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private long revision = Long.MIN_VALUE;
     private String trackKey;
     private Picture picture;
+    private int[] picturePalette;
     private long pictureTime = Long.MIN_VALUE, pictureOptions;
     private int pictureShot = -1, pictureWidth;
     private double anchorX, anchorY, anchorZ, lastCamX, lastCamY, lastCamZ;
@@ -120,7 +119,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     boolean draw(WorldLyricsState.Frame frame, WorldLyricsState.CameraView camera,
                  WorldLyricsSettings settings, WorldLyricsRenderer.Host host,
                  CloudMusic.PlaybackSnapshot snap, long nowNanos) {
-        // A transient host rejection should not force picture recording again on every frame.
+        // 宿主暂时拒绝提交时，延迟一秒再试，避免逐帧重录。
         if (submitRejected && nowNanos - rejectedAtNanos < 1_000_000_000L) return false;
         List<LyricLine> lyrics = WorldLyricsState.effectiveLines(false);
         String key = snap.music == null ? "sonnet" : snap.music.getStableKey();
@@ -128,7 +127,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         if (program.shots.isEmpty()) return false;
         WorldLyricsState.Row row = null;
         if (frame != null) for (WorldLyricsState.Row candidate : frame.rows) {
-            // A row is an optional spatial hint, never a visibility/timing authority for Sonnet.
+            // 行只提供空间锚点参考，商籁按自己的时间轴决定显隐。
             if (candidate.active || row == null || !row.active && candidate.alpha > row.alpha) row = candidate;
         }
         if (camera == null && row == null) return true;
@@ -146,20 +145,15 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         float edge = minimumStageStroke(camera, settings);
         long options = optionsKey(settings) * 31 + Float.floatToIntBits(edge);
         readabilityStroke = edge;
-        boolean throttleHit = SONNET_INTERVAL_NANOS > 0L
-                && picture != null
-                && pictureOptions == options
-                && pictureShot == shotIndex
-                && pictureWidth == width
-                && nowNanos > 0L
-                && lastRecordNanos > 0L
-                && (nowNanos - lastRecordNanos) < SONNET_INTERVAL_NANOS
-                && Math.abs(snap.positionMs - pictureTime) < 100L;
-        if (!throttleHit && (picture == null || pictureTime != snap.positionMs || pictureOptions != options
-                || pictureShot != shotIndex || pictureWidth != width)) {
+        // 色板快照变更时即使暂停也必须重录，不能让颜色哈希碰撞掩盖编辑。
+        boolean sameScene = picture != null && pictureOptions == options && pictureShot == shotIndex
+                && pictureWidth == width && picturePalette == settings.coverPalette();
+        if (!sameScene || !WorldLyricsRenderer.reuseAnimationTime(pictureTime, snap.positionMs,
+                lastRecordNanos, nowNanos, SONNET_INTERVAL_NANOS)) {
             Picture next = record(shotIndex, snap.positionMs, settings, width, height);
             if (picture != null) picture.close();
             picture = next;
+            picturePalette = settings.coverPalette();
             pictureTime = snap.positionMs;
             pictureOptions = options;
             pictureShot = shotIndex;
@@ -209,8 +203,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         float scale = (float) (WorldLyricsState.PX_TO_WORLD * settings.scale * distance / WorldLyricsState.DISTANCE_NORM);
         host.pushBillboard(anchorX - camX, anchorY - camY, anchorZ - camZ, yaw, pitch, scale);
         try {
-            // Scene entry/exit, pause and gap visibility come exclusively from the song timeline.
-            // Multiplying by legacy row alpha used to erase pre-guides and cut off cleanup frames.
+            // 场景进出、暂停和间奏的可见性由歌曲时间轴决定。
+            // 再乘逐字路径的行透明度会抹去前导线并提前截断收尾。
             boolean presented = surface.present(host, picture, width, height, DESIGN_WIDTH, DESIGN_HEIGHT, 1);
             submitRejected = !presented;
             if (!presented) rejectedAtNanos = nowNanos;
@@ -221,7 +215,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         }
     }
 
-    /** The shot can outlive every legacy row (pause/interlude); it needs its own view constraint. */
+    /** 暂停或间奏时所有行都可能消失，镜头仍需独立约束在视野内。 */
     private void followView(WorldLyricsState.CameraView camera, WorldLyricsSettings settings, double dt) {
         double rx = anchorX - camera.eyeX(), ry = anchorY - camera.eyeY(), rz = anchorZ - camera.eyeZ();
         double distance = Math.sqrt(rx * rx + ry * ry + rz * rz);
@@ -415,7 +409,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         stableGlyphCountLastFrame = 0;
         scene.updateColors(settings.colorCustom ? settings.colorRgb & 0xFFFFFF : 0xFFFFFF,
                 settings.glowColorMode == 1 ? settings.glowColorRgb & 0xFFFFFF : -1,
-                settings.coverColorGradient, WorldLyricsRenderer.effectiveCoverPalette(settings), settings.keywordColors);
+                settings.coverColorGradient, settings.coverPalette(), settings.keywordColors);
         canvas.save();
         try {
             // World distance, scale and facing belong exclusively to the configured 3D billboard.
@@ -423,7 +417,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             canvas.translate(STAGE_WIDTH * 0.5f, STAGE_HEIGHT * 0.5f);
             canvas.scale(scene.layoutScale, scene.layoutScale);
             canvas.translate(-scene.layoutCenterX, -scene.layoutCenterY);
-            // Guides arrive before their word. They are independent of core-glyph visibility.
+            // 前导线先于对应的词出现，不能跟随字形一起隐藏。
             if (settings.sonnetDecorations) {
                 for (SonnetTextScene.Segment segment : scene.segments) {
                     if (segment.box.role == SonnetTypography.Role.DECORATION) continue;
@@ -467,7 +461,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                     }
                 }
             }
-            // One SCREEN layer, followed by all normal-mode glyphs; no per-letter host blend switches.
+            // 共用一层滤色混合，再画所有普通字形，避免逐字切换宿主混合状态。
             if (settings.sonnetGlyphEffects) {
                 for (int i = 0; i < scene.segments.size(); i++) {
                     SonnetTextScene.Segment segment = scene.segments.get(i);
@@ -689,15 +683,13 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         result = result * 31 + settings.glowColorRgb + settings.glowColorMode * 97 + settings.glowTier;
         result = result * 31 + (settings.keywordColors == null ? 0 : settings.keywordColors.hashCode());
         result = result * 31 + settings.coverColorMode + (settings.coverColorGradient ? 17 : 0);
-        if (settings.coverColorMode == 1) result = result * 31 + com.muoniumplayer.core.ncm.music.CoverGradientColors.version();
-        else if (settings.coverColorMode == 2) result = result * 31
-                + java.util.Arrays.hashCode(WorldLyricsRenderer.effectiveCoverPalette(settings));
         return result;
     }
 
     private void clearPicture() {
         if (picture != null) picture.close();
         picture = null;
+        picturePalette = null;
         pictureTime = Long.MIN_VALUE;
     }
 

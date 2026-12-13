@@ -22,7 +22,7 @@ import java.util.Map;
  * 上屏（宿主按各版本 API 灌纹理 + 画一个 quad）。</p>
  *
  * <p>两个入口：{@link #bake} 从文字出发；{@link #bakeFromMask} 吃现成掩码。
- * 活跃行、淡出行和预摆行共用有界 LRU，缓存命中时同时恢复该行的尺寸元数据，
+ * 活跃行和淡出行共用有界 LRU，缓存命中时同时恢复该行的尺寸元数据，
  * 不会为同帧不同的行反复光栅化、重跑金字塔。</p>
  */
 public final class RowGlowSprite {

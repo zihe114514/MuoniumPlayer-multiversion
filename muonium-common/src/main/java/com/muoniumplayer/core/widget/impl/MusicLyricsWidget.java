@@ -135,7 +135,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private static final double PRIMARY_LINE_SPACING = 3.0;
     private static final double SECONDARY_LINE_SPACING = 2.0;
     private static final double PRIMARY_TO_SECONDARY_SPACING = 5.0;
-    private static final double ROW_SPACING = 10.0;
     private static final int KARAOKE_FEATHER_STEPS = 10;
     /** 块高超过 HUD 时，当前行（对唱是整组）的不透明度下限，避免整行被边缘淡出吃掉。 */
     private static final double MIN_OVERFLOW_BLOCK_ALPHA = .55;
@@ -267,7 +266,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
 
             try {
                 if (BlossomLyricStyle.isActive()) {
-                    // Blossom owns its rounded clipping; the outer lyric transform is shared.
+                    // 两种样式共用外层变换，Blossom 自己裁剪圆角。
                     blossomStyle.render(wpsInterface.getX(), wpsInterface.getY(),
                             wpsInterface.getWidth(), wpsInterface.getHeight(),
                             lyricColor.getValue().getRGB(), currentLyricColor.getValue().getRGB(),
@@ -279,7 +278,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                                 wpsInterface.getHeight(), -1));
                         renderAllLyrics(shouldNotDisplayOtherLyrics, songProgress);
                     } finally {
-                        // Release the clip before popping the lyric transform it was created inside.
+                        // 裁剪在歌词变换内建立，也要在弹出变换前结束。
                         StencilClipManager.endClip();
                     }
                 }
@@ -356,7 +355,13 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             int groupEnd = LyricDuetGroups.groupEnd(CloudMusic.lyrics, currentIndex);
             int groupSize = groupEnd - groupStart + 1;
 
-            LyricLayout[] groupLayouts = buildGroupLayouts(groupStart, groupSize, true);
+            if (osdLayoutCache == null || !osdLayoutCache.matches(getContentWidth())) {
+                osdLayoutCache = new LayoutCache(getContentWidth());
+            }
+            LyricLayout[] groupLayouts = osdLayoutCache.groupBuffer(groupSize);
+            for (int i = 0; i < groupSize; i++) {
+                groupLayouts[i] = createLyricLayout(CloudMusic.lyrics.get(groupStart + i));
+            }
             double blockHeight = measureBlockHeight(groupLayouts);
 
             double viewportTop = wpsInterface.getY();
@@ -373,13 +378,11 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
              * 第二级：仍然放不下就把块顶对齐到视口顶部（而不是让它跑到视口上方），并给这一组的行
              *        一个不透明度下限，保证两位歌手的行都还看得见。
              */
-            if (blockHeight > viewportHeight && groupSize > 1) {
-                LyricLayout[] compact = buildGroupLayouts(groupStart, groupSize, false);
-                double compactHeight = measureBlockHeight(compact);
-                if (compactHeight < blockHeight) {
-                    groupLayouts = compact;
-                    blockHeight = compactHeight;
+            if (blockHeight > viewportHeight && groupSize > 1 && osdLayoutCache.secondaryEnabled) {
+                for (int i = 0; i < groupSize; i++) {
+                    groupLayouts[i] = groupLayouts[i].withoutSecondary();
                 }
+                blockHeight = measureBlockHeight(groupLayouts);
             }
             this.currentBlockOverflows = blockHeight > viewportHeight;
 
@@ -474,15 +477,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
      */
     private boolean currentBlockOverflows;
 
-    /** 对唱组内每一行的排版。{@code allowSecondary} 为假时不给译文留行，用于压缩过高的块。 */
-    private LyricLayout[] buildGroupLayouts(int groupStart, int groupSize, boolean allowSecondary) {
-        LyricLayout[] layouts = new LyricLayout[groupSize];
-        for (int i = 0; i < groupSize; i++) {
-            layouts[i] = createLyricLayout(CloudMusic.lyrics.get(groupStart + i), allowSecondary);
-        }
-        return layouts;
-    }
-
     /**
      * 一组行叠起来的可视高度。
      *
@@ -498,66 +492,65 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         return height;
     }
 
-    private LyricLayout createLyricLayout(LyricLine line) {
-        return createLyricLayout(line, true);
-    }
-
-    /** 经典歌词缓存：跟随歌词代数、两档字体、换行视口、译文/音译与行距变化。 */
+    /** 同帧所有行共用一套布局条件。换字体时即便度量版本碰巧相同，也不能复用旧行。 */
     private static final int OSD_LAYOUT_CACHE_LIMIT = 64;
-    private CFontRenderer layoutMainFont, layoutSmallFont;
-    private long layoutFontEpoch;
-    private final java.util.LinkedHashMap<LyricLayoutKey, LyricLayout> osdLayoutCache =
-            new java.util.LinkedHashMap<LyricLayoutKey, LyricLayout>(32, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<LyricLayoutKey, LyricLayout> eldest) {
-                    return size() > OSD_LAYOUT_CACHE_LIMIT;
-                }
-            };
+    private LayoutCache osdLayoutCache;
 
-    private record LyricLayoutKey(LyricLine line, boolean allowSecondary, long revision,
-                                  int widthBucket, boolean secondaryEnabled, boolean romanizationEnabled,
-                                  long fontEpoch, long fontRevision, long smallFontRevision, int normalSpacingBits) {}
+    private static final class LayoutCache extends java.util.LinkedHashMap<LyricLine, LyricLayout> {
+        final long revision = CloudMusic.lyricsRevision;
+        final int widthBucket;
+        final CFontRenderer main = getFontRenderer(), small = getSmallFontRenderer();
+        final long mainRevision = main.metricsRevision(), smallRevision = small.metricsRevision();
+        final int normalSpacingBits = Float.floatToIntBits(HudConfig.normalLineSpacing);
+        final boolean secondaryEnabled = hasSecondaryLyrics();
+        final boolean romanizationEnabled = romanizationEnabled();
+        private LyricLayout[] group = new LyricLayout[1];
 
-    private LyricLayout createLyricLayout(LyricLine line, boolean allowSecondary) {
-        // 仅在宽度跨过整数桶时重排，避免拖动时每个亚像素变化都创建一份布局。
-        int widthBucket = (int) Math.round(getContentWidth());
-        boolean secondaryEnabled = hasSecondaryLyrics();
-        boolean romanizationEnabled = MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue();
-        long revision = CloudMusic.lyricsRevision;
-        // 字体热切换会换掉 pf28bold/pf18bold 的底层 Skia 字体（metricsRevision++），
-        // 键里不带代数的话旧折行会一直命中到换歌（与 LyricLine 的字宽缓存同一约定）。
-        // 重载整个字体对象时，新旧实例可能具有同一个度量代数。只保留当前字体引用。
-        if (layoutMainFont != getFontRenderer() || layoutSmallFont != getSmallFontRenderer()) {
-            layoutMainFont = getFontRenderer();
-            layoutSmallFont = getSmallFontRenderer();
-            layoutFontEpoch++;
+        LayoutCache(double width) {
+            super(32, .75f, true);
+            widthBucket = (int) Math.round(width);
         }
-        long fontRevision = layoutMainFont.metricsRevision();
-        long smallFontRevision = layoutSmallFont.metricsRevision();
-        int normalSpacingBits = Float.floatToIntBits(HudConfig.normalLineSpacing);
-        LyricLayoutKey key = new LyricLayoutKey(line, allowSecondary, revision, widthBucket,
-                secondaryEnabled, romanizationEnabled, layoutFontEpoch, fontRevision, smallFontRevision,
-                normalSpacingBits);
-        LyricLayout cached = osdLayoutCache.get(key);
-        if (cached != null) {
-            return cached;
+
+        private static boolean romanizationEnabled() {
+            return MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue();
         }
-        LyricLayout layout = buildLyricLayout(line, allowSecondary);
-        osdLayoutCache.put(key, layout);
-        return layout;
+
+        boolean matches(double width) {
+            return revision == CloudMusic.lyricsRevision && widthBucket == (int) Math.round(width)
+                    && main == getFontRenderer() && small == getSmallFontRenderer()
+                    && mainRevision == main.metricsRevision() && smallRevision == small.metricsRevision()
+                    && normalSpacingBits == Float.floatToIntBits(HudConfig.normalLineSpacing)
+                    && secondaryEnabled == hasSecondaryLyrics() && romanizationEnabled == romanizationEnabled();
+        }
+
+        LyricLayout[] groupBuffer(int count) {
+            // 异常大的对唱组只借用一帧，避免它在缓存之外长期持有整首歌。
+            if (count > OSD_LAYOUT_CACHE_LIMIT) return new LyricLayout[count];
+            if (group.length != count) group = new LyricLayout[count];
+            return group;
+        }
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<LyricLine, LyricLayout> eldest) {
+            return size() > OSD_LAYOUT_CACHE_LIMIT;
+        }
     }
 
-    private LyricLayout buildLyricLayout(LyricLine line, boolean allowSecondary) {
+    private LyricLayout createLyricLayout(LyricLine line) {
+        LyricLayout cached = osdLayoutCache.get(line);
+        if (cached != null) return cached;
         // 只有真实的逐字时间戳可以进入 KTV 渲染器。普通 LRC 在解析后
         // 可能携带词元，但没有时长时每个词元会同时解析，
         // 会错误地将整行重新着色。
         KaraokeLayoutBuilder.Layout karaokeLayout = line.hasTimedWords() ? createKaraokeLayout(line) : null;
         String[] primaryLines = karaokeLayout == null
                 ? fitText(getFontRenderer(), line.getLyric()) : karaokeLayout.primaryLines;
-        String secondaryLyric = allowSecondary && hasSecondaryLyrics() ? getSecondaryLyrics(line) : "";
+        String secondaryLyric = osdLayoutCache.secondaryEnabled ? getSecondaryLyrics(line) : "";
         String[] secondaryLines = secondaryLyric.isEmpty()
-                ? new String[0] : fitText(getSmallFontRenderer(), secondaryLyric);
-        return new LyricLayout(primaryLines, secondaryLines, karaokeLayout);
+                ? LyricLayout.NO_LINES : fitText(getSmallFontRenderer(), secondaryLyric);
+        LyricLayout layout = new LyricLayout(primaryLines, secondaryLines, karaokeLayout);
+        osdLayoutCache.put(line, layout);
+        return layout;
     }
 
     /**
@@ -1318,12 +1311,13 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     }
 
     /** 响应式换行后一个逻辑歌词行的缓存几何数据。 */
-    private static class LyricLayout {
+    private static final class LyricLayout {
+        static final String[] NO_LINES = new String[0];
+        private LyricLayout compact;
         final String[] primaryLines;
         final String[] secondaryLines;
         final KaraokeLayoutBuilder.Layout karaokeLayout;
         final double primaryVisualHeight;
-        final double secondaryVisualHeight;
         final double visualHeight;
         final double rowHeight;
 
@@ -1336,17 +1330,23 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             this.primaryVisualHeight = primaryLines.length * primaryLineHeight
                     + Math.max(0, primaryLines.length - 1) * PRIMARY_LINE_SPACING;
 
+            double secondaryVisualHeight = 0;
             if (secondaryLines.length > 0) {
                 double secondaryLineHeight = getSmallFontRenderer().getHeight();
-                this.secondaryVisualHeight = secondaryLines.length * secondaryLineHeight
+                secondaryVisualHeight = secondaryLines.length * secondaryLineHeight
                         + Math.max(0, secondaryLines.length - 1) * SECONDARY_LINE_SPACING;
-            } else {
-                this.secondaryVisualHeight = 0.0;
             }
 
             this.visualHeight = primaryVisualHeight + (secondaryLines.length > 0
                     ? PRIMARY_TO_SECONDARY_SPACING + secondaryVisualHeight : 0.0);
             this.rowHeight = visualHeight + HudConfig.normalLineSpacing;
+        }
+
+        LyricLayout withoutSecondary() {
+            if (secondaryLines.length == 0) return this;
+            // 只改变块高，原文折行、逐词时间轴和已量过的逐字宽度都不变。
+            if (compact == null) compact = new LyricLayout(primaryLines, NO_LINES, karaokeLayout);
+            return compact;
         }
     }
 

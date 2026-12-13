@@ -161,7 +161,7 @@ final class SonnetTextScene {
     private int[] palette;
     private String keywords;
 
-    /** Palette is an owned snapshot; retain only the colors of this measured shot. */
+    /** 借用不再原地修改的色板快照；仅当本镜头的配色输入改变时重新计算。 */
     boolean updateColors(int textRgb, int fixedGlowRgb, boolean gradient, int[] palette, String keywords) {
         if (colorsReady && this.textRgb == textRgb && this.fixedGlowRgb == fixedGlowRgb
                 && this.gradient == gradient && Arrays.equals(this.palette, palette)

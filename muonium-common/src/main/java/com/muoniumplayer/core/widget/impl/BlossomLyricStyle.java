@@ -20,6 +20,7 @@ import com.muoniumplayer.render.skija.SkijaShapes;
 import io.github.humbleui.skija.Shader;
 
 import java.awt.Color;
+import java.util.BitSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,30 +29,8 @@ import java.util.Objects;
 import static com.muoniumplayer.core.widget.impl.BlossomLayout.endMs;
 
 /**
- * 桌面歌词的「Blossom」样式：把 modernMP 的浮动歌词挂件整套搬过来。
- *
- * <h2>它和经典样式的区别</h2>
- * 经典样式是「一块透明画布上的几行字」，靠边缘淡出与逐字发光撑住层次。Blossom 是一张
- * <b>毛玻璃卡片</b>：背景实时模糊 + 深色底 + 可选的踩点描边，字则完全左对齐、行槽固定，
- * 靠<b>弹簧级联滚动</b>、<b>整行缩放</b>、<b>逐字扫光</b>、<b>逐字上浮</b>与<b>字母膨胀</b>
- * 五层动画表达节奏。它<b>不画任何光晕</b>——mp 的浮动挂件刻意没有，卡片本身已经提供了对比度，
- * 再加光会糊成一团。
- *
- * <h2>为什么参数一个不改</h2>
- * 下面的常量全部是 mp 的字面值（它们又来自 AMLL / Apple Music Specs 的逆向结果）。改动任何
- * 一个都会破坏那套互相咬合的时序：级联延迟配的是 100/18 那组弹簧、羽化宽度配的是 2.2 倍行槽、
- * 膨胀的 1.5 秒门槛配的是 0.05 秒级联步长。所以这里只做<b>坐标系与绘制后端</b>的适配。
- *
- * <h2>与 mp 的三处刻意差异</h2>
- * <ol>
- *   <li>mp 的盒子宽度固定 380、高度 = 行槽 × 可见行数；Mu 的 HUD 盒子由用户拖拽调整，
- *       所以行槽反过来由 {@code 盒高 / 可见行数} 得出，留白与圆角按盒子等比缩放。这样面板
- *       永远正好填满用户画的框。</li>
- *   <li>mp 逐字扫光是自己写的片元着色器，按四边形顶点烘焙每个字形的渐变；这里用 Skia 的
- *       水平线性渐变直接喂给字形填充，<b>整个字词一次绘制</b>就得到逐像素羽化。字母膨胀
- *       那一路才需要逐字形绘制。</li>
- *   <li>mp 的英文行换 SF Pro；Mu 没有这套字体，全用同一个字族。</li>
- * </ol>
+ * Blossom 桌面歌词。行槽由盒高和可见行数决定，文字与缩放锚点都跟随桌面歌词对齐设置。
+ * 位移弹簧按整组级联，缩放通常只改变前后两行。逐词扫光用 Skia 渐变，字母强调才拆字绘制。
  */
 public final class BlossomLyricStyle implements SharedConstants, SharedRenderingConstants {
 
@@ -133,7 +112,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private double scaleEmphasis;
     private boolean scalePlaying;
     private boolean linesMoving;
-    private boolean scalesMoving;
+    private final BitSet movingScales = new BitSet();
     private boolean scaleSpringInit;
     private int springAnchorPrev = Integer.MIN_VALUE;
     private long springLastNs;
@@ -186,16 +165,6 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     }
 
     /**
-     * 可选字号阶梯，从小到大。字号只能取这几档：字形图集是 2 倍超采样后精确缩半，
-     * 任何别的倍率都要重采样，字会发虚。
-     */
-    private static CFontRenderer[] fontLadder() {
-        return new CFontRenderer[] { FontManager.pf20bold, FontManager.pf25bold,
-                FontManager.pf28bold, FontManager.pf34bold, FontManager.pf40bold,
-                FontManager.pf50bold };
-    }
-
-    /**
      * 按行槽高度挑字号：取「字高 × 2.2 仍然装得进行槽」的最大一档。
      *
      * <p>mp 是反过来的——它固定 22px 字号，然后让盒子高度等于 {@code 字高 × 2.2 × 行数}。
@@ -203,14 +172,19 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      * 级联步长全是按它调的，字塞满行槽的话上下两行会贴在一起，留太多空又会显得空旷。</p>
      */
     private static CFontRenderer fontForRow(double rowH) {
-        CFontRenderer[] ladder = fontLadder();
-        for (int i = ladder.length - 1; i >= 0; i--) {
-            CFontRenderer candidate = ladder[i];
-            if (candidate == null) continue;
-            int height = candidate.getHeight();
-            if (height > 0 && height * ROW_SLOT_RATIO <= rowH) return candidate;
-        }
-        return ladder[0];
+        // 热换字体会替换渲染器对象，不能静态持有旧字号表。
+        if (fitsRow(FontManager.pf50bold, rowH)) return FontManager.pf50bold;
+        if (fitsRow(FontManager.pf40bold, rowH)) return FontManager.pf40bold;
+        if (fitsRow(FontManager.pf34bold, rowH)) return FontManager.pf34bold;
+        if (fitsRow(FontManager.pf28bold, rowH)) return FontManager.pf28bold;
+        if (fitsRow(FontManager.pf25bold, rowH)) return FontManager.pf25bold;
+        return FontManager.pf20bold;
+    }
+
+    private static boolean fitsRow(CFontRenderer candidate, double rowH) {
+        if (candidate == null) return false;
+        int height = candidate.getHeight();
+        return height > 0 && height * ROW_SLOT_RATIO <= rowH;
     }
 
     /** 当前帧选中的字体。每帧在 {@link #render} 开头定下来，本类其它方法都读它。 */
@@ -395,7 +369,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         // 级联队列里还有目标的弹簧也必须推进；整组静止以后才停止遍历。
         if (springDt > 0) {
             if (linesMoving) linesMoving = advanceSprings(lineSpring, springDt);
-            if (scalesMoving) scalesMoving = advanceSprings(scaleSpring, springDt);
+            if (scaleSpringInit) advanceScales(scaleSpring, movingScales, springDt);
         }
         updateScaleTargets(n, activeIdx);
 
@@ -424,6 +398,15 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
             if (!moving && !spring.isArrived()) moving = true;
         }
         return moving;
+    }
+
+    /** 快速连续换句时，前几行可能还在回弹；到达目标后才移出集合。 */
+    static void advanceScales(SpringAnimation[] springs, BitSet moving, double dt) {
+        for (int i = moving.nextSetBit(0); i >= 0; i = moving.nextSetBit(i + 1)) {
+            SpringAnimation spring = springs[i];
+            spring.update(dt);
+            if (spring.isArrived()) moving.clear(i);
+        }
     }
 
     private void ensureSprings(int n) {
@@ -508,21 +491,25 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         boolean playing = CloudMusic.isAudibleNow();
         double emphasis = HudConfig.currentLineScale;
         if (!scaleSpringInit || playing != scalePlaying) {
+            movingScales.clear();
             for (int i = 0; i < n; i++) {
                 double target = !playing ? 1.0 : (i == activeIdx ? emphasis : SCALE_ASPECT);
-                if (scaleSpringInit) scaleSpring[i].setTargetPosition(target);
-                else scaleSpring[i].setPosition(target);
+                if (scaleSpringInit) retargetScale(i, target);
+                else scaleSpring[i].snapTo(target);
             }
-            scalesMoving = scaleSpringInit;
             scaleSpringInit = true;
         } else if (playing && (scaleAnchor != activeIdx || scaleEmphasis != emphasis)) {
-            if (scaleAnchor != activeIdx) scaleSpring[scaleAnchor].setTargetPosition(SCALE_ASPECT);
-            scaleSpring[activeIdx].setTargetPosition(emphasis);
-            scalesMoving = true;
+            if (scaleAnchor != activeIdx) retargetScale(scaleAnchor, SCALE_ASPECT);
+            retargetScale(activeIdx, emphasis);
         }
         scalePlaying = playing;
         scaleAnchor = activeIdx;
         scaleEmphasis = emphasis;
+    }
+
+    private void retargetScale(int index, double target) {
+        scaleSpring[index].setTargetPosition(target);
+        movingScales.set(index);
     }
 
     // ── 单行模式 ──────────────────────────────────────────────────────────────

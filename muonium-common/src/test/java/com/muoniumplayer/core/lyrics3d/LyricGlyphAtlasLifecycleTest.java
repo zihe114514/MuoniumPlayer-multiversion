@@ -11,6 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class LyricGlyphAtlasLifecycleTest {
 
+    @SuppressWarnings("unchecked")
+    private static List<LyricGlyphAtlas.Page> pages() throws Exception {
+        Field field = LyricGlyphAtlas.class.getDeclaredField("PAGES");
+        field.setAccessible(true);
+        return (List<LyricGlyphAtlas.Page>) field.get(null);
+    }
+
     private static final class FakeHost implements LyricGlyphAtlas.Host {
         final List<Object> deleted = new ArrayList<>();
 
@@ -30,6 +37,73 @@ class LyricGlyphAtlasLifecycleTest {
     }
 
     @Test
+    @DisplayName("热换字体后更换宿主，页只能由原宿主在下一帧释放")
+    void swappingHostRetiresBothGenerationsWithTheirOwner() throws Exception {
+        FakeHost original = new FakeHost();
+        FakeHost replacement = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(original);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            Object a = new Object(), b = new Object();
+            pages.add(new LyricGlyphAtlas.Page(a, 256, 256));
+            LyricGlyphAtlas.onFontChanged();
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(1, pages.size());
+            pages.add(new LyricGlyphAtlas.Page(b, 256, 256));
+            LyricGlyphAtlas.setHost(replacement);
+            assertEquals(0, pages.size());
+            assertEquals(0, original.deleted.size());
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(List.of(a, b), original.deleted);
+            assertEquals(0, replacement.deleted.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    @DisplayName("换代后满页优先淘汰旧字体，同帧再建页也不误触新字体防抖")
+    void fullAtlasReusesCapacityWithoutOverwritingOldQuads() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 256, 256);
+                page.touch();
+                pages.add(page);
+            }
+            LyricGlyphAtlas.onFontChanged();
+            LyricGlyphAtlas.beginFrame();
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            for (int i = 0; i < 2; i++) {
+                int[] at = (int[]) probe.invoke(null, host, 800, 800);
+                assertEquals(LyricGlyphAtlas.MAX_PAGES - 1, at[2]);
+                pages.get(at[2]).commit(at[0], at[1], 800, 800);
+                assertEquals(LyricGlyphAtlas.MAX_PAGES, pages.size());
+            }
+            assertEquals(0, host.deleted.size());
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(LyricGlyphAtlas.MAX_PAGES, host.deleted.size());
+            assertEquals(2, pages.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
     @DisplayName("延迟提交下图集页失效不会在当前帧释放纹理")
     void retiredPagesWaitForNextFrameBoundary() throws Exception {
         FakeHost host = new FakeHost();
@@ -38,11 +112,7 @@ class LyricGlyphAtlasLifecycleTest {
             LyricGlyphAtlas.invalidateAll();
             LyricGlyphAtlas.beginFrame();
 
-            Field pagesField = LyricGlyphAtlas.class.getDeclaredField("PAGES");
-            pagesField.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            List<LyricGlyphAtlas.Page> pages =
-                    (List<LyricGlyphAtlas.Page>) pagesField.get(null);
+            var pages = pages();
             Object handle = new Object();
             pages.add(new LyricGlyphAtlas.Page(handle, 256, 256));
 

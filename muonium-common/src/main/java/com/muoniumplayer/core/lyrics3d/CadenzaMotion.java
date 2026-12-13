@@ -5,9 +5,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * 3D 世界歌词的「心象」动效模式 —— 全屏歌词页「律动词云 · 心象」
- * （{@code CadenzaLyricRenderer}）的文字动效<b>一比一移植</b>，词云布局与镜头不移植
- * （3D 歌词的本质是飘在世界里的公告牌，2D 词云的螺旋避让/弹簧镜头在公告牌上没有意义）。
+ * 3D 世界歌词的「心象」动效。词块在公告牌平面内排布和避让，不另设跟随镜头。
  *
  * <p>纯函数模块：不碰 GL、不碰 MC 类，全部数学可离线测试。姿态输出走 3D 侧现成的
  * 每字四量通道（{@code rot/dx/dy/sc}，宿主绕字中心应用），与简洁模式的落位飞入
@@ -15,9 +13,7 @@ import java.util.Random;
  *
  * <h2>与心象本体的口径对应</h2>
  * <ul>
- *   <li>心象的「块（token）」= 这里的 {@link Token}：整行按词分块（≤9 块、每块 ≤5 字、
- *       相邻单字合并），分块与动画全部是<b>行的纯函数</b>（种子 = 行文本 hash），同一行
- *       每帧画出来都一样；</li>
+ *   <li>{@link Token} 按空白和时刻变化分块，行文本决定动画种子，播放时刻决定姿态；</li>
  *   <li>心象的 dy 单位是「屏显字高」—— 这里换算成 3D 侧设计像素：乘
  *       {@link WorldLyricsState#LYRIC_SIZE}（10 设计 px，一个汉字的量级与心象 65 号
  *       档的观感比例一致）；</li>
@@ -36,9 +32,6 @@ final class CadenzaMotion {
 
     /** 进场动画时长（心象 ENTER_DURATION_MS 一比一，比简洁模式的 320ms 慢一倍，更「表演」）。 */
     static final long ENTER_DURATION_MS = 520L;
-
-    /** 出场动画占整行淡出窗口（FADE_SECONDS）的比例（心象 EXIT_SECONDS=0.5s ≈ 行淡出 0.4s 的 1.25 倍；这里按窗口比例表达）。 */
-    static final float EXIT_WINDOW_RATIO = 1.0f;
 
     /** 块的进出场动画种类（心象 Anim 枚举一比一 —— 顺序参与种子抽样，不得重排）。 */
     enum Anim {
@@ -71,7 +64,7 @@ final class CadenzaMotion {
         final Anim exit;
         final double direction;
         final double angle;
-        /** 块在整行非空白字符流里的起始下标（含空白计数的 k 轴）与字符数 —— 映射回 3D 的逐字流用。 */
+        /** 块在非空白字符流里的起始下标与字符数，不是包含空白的动画相位键。 */
         final int charOffset;
         final int charCount;
         /** 块的渲染尺寸（设计像素；布局时按整行统一字高算出）与词云落点（舞台坐标，中心原点）。 */
@@ -104,8 +97,7 @@ final class CadenzaMotion {
      * 把一行拆成块（心象 split + merge + pickHero + 随机派发的一比一，去掉了字号/落点）。
      *
      * <p>输入用 3D 侧现成的逐字时刻轴（{@code charTimes}：每个非空白字符一项、相对行始
-     * 的毫秒，词内字符共享词的时刻）与整行的文本 —— 不需要 LyricLine 对象，与简洁模式
-     * 的数据来源完全一致。时间轴缺失（全 0）时按心象的无时序路径：按空白切、时长均分。</p>
+     * 的毫秒）。相邻字符时刻变化或遇到空白时切块；没有正时刻时只按空白切块。</p>
      *
      * @param lineText  整行文本（与 SpawnedLine.lines 拼接一致）
      * @param charTimes 逐字时刻（相对行始 ms；每个非空白字符一项）
@@ -116,7 +108,7 @@ final class CadenzaMotion {
         boolean timed = hasTimedChars(charTimes);
         // 心象的 hasTimedWords 分支按词切；3D 侧的 charTimes 已把词拍平到字符，
         // 这里按「时刻变化」重组词边界 —— 同一时刻的连续非空白字符 = 一个词。
-        // offset 语义 = 非空白字符序号（与 buildGlyphs 的 n 同轴），字符数同理。
+        // 块偏移和长度只计非空白字符。调用方负责累加前面各物理行的偏移。
         StringBuilder text = new StringBuilder();
         long startMs = 0L;
         long endMs = 0L;
@@ -159,7 +151,7 @@ final class CadenzaMotion {
         if (inToken) {
             raw.add(makeToken(text.toString(), startMs, endMs, offset, count, timed));
         }
-        List<Token> merged = merge(raw, lineChars, timed, charTimes);
+        List<Token> merged = merge(raw);
         return decorate(merged, lineText);
     }
 
@@ -188,7 +180,7 @@ final class CadenzaMotion {
      * 会产出 12 字的巨块。所以合并循环里对超长块按 {@link #MAX_TOKEN_CHARS} 硬切，
      * 时轴按字符均分。</p>
      */
-    private static List<Token> merge(List<Token> raw, String lineChars, boolean timed, long[] charTimes) {
+    private static List<Token> merge(List<Token> raw) {
         List<Token> split = new ArrayList<>();
         for (Token t : raw) {
             if (t.text.length() <= MAX_TOKEN_CHARS) {
@@ -595,7 +587,6 @@ final class CadenzaMotion {
         int count = tokens.size();
         double[] boxW = new double[count];
         double[] boxH = new double[count];
-        double rowWidth = 0;
         double widest = 0;
         for (int i = 0; i < count; i++) {
             Token t = tokens.get(i);
@@ -608,7 +599,6 @@ final class CadenzaMotion {
             double reserve = boxReserve(t.hero);
             boxW[i] = (w * .5 + boxPadX(t.height)) * reserve * 2.0;
             boxH[i] = (t.height * .5 + boxPadY(t.height)) * reserve * 2.0;
-            rowWidth += w;
             widest = Math.max(widest, boxW[i]);
         }
 

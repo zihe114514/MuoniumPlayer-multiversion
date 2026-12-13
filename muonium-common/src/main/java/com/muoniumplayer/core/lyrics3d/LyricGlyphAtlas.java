@@ -41,14 +41,13 @@ import java.util.Map;
  * 晕格（{@link #getGlowCell}）只烘高斯光形（{@link TextGlow#drawGlowOn}），渲染层
  * 把晕格 quad 画在墨格之下、以<b>加色</b>混合 —— 光晕真正「照亮」背景而不是像
  * alpha 混合那样把背景压成灰雾。两格以同一 (x,y) 锚点对齐，pad 差就是光晕外圈。
- * <b>strength 在这里只传一次</b>——
- * docs/歌词发光-高斯重写.md 记过 Apple 样式双乘的前车之鉴。颜色烘死在像素里
+ * 强度只应用一次。颜色烘进像素
  * （ink 用 inkRgb、glow 用 glowColorRgb），进出场 alpha 由世界侧顶点色承担。</p>
  *
  * <h2>页与淘汰</h2>
  * <p>格子 shelf-packing 进 1024² 的页，最多 {@link #MAX_PAGES}
- * 页 LRU（按整页逐出，不回收半空页的碎片）。像素留在 Java 堆，纹理的创建/上传/删除
- * 经 {@link Host} 由树侧绑定本树 GL —— 本类纯 CPU、纯 Java，七树共享。</p>
+ * 页，按整页逐出。字体热切换时旧页只供预算耗尽的字形过渡，仍计入页上限。
+ * 栅格化用 Skija，纹理的创建、上传和删除由各树 {@link Host} 负责。</p>
  */
 public final class LyricGlyphAtlas {
 
@@ -123,11 +122,15 @@ public final class LyricGlyphAtlas {
 
     private static final Object LOCK = new Object();
     private static final List<Page> PAGES = new ArrayList<>();
-    /** Detached pages stay alive until deferred world geometry from the frame is consumed. */
+    /** 已提交的世界几何可能延迟消费，解绑的页要等到下一帧才能删除。 */
     private static final List<RetiredPage> RETIRED_PAGES = new ArrayList<>();
     /** 缓存键 → 格子。 */
     private static final Map<CellKey, GlyphCell> CELLS = new HashMap<>(256);
     private static long useSequence;
+    // 只保留上一代。正常命中不走旧键查找，连续一整帧没有借用就回收。
+    private static final int FONT_TRANSITION_FRAMES = 32;
+    private static int transitionFrames;
+    private static boolean borrowedPrevious;
     /** Ultra 的形状只依赖字形与真实扩散值，颜色/强度变体不重复光栅化和卷积。 */
     private static final Map<String, BloomGlyph> BLOOM_FIELDS = new LinkedHashMap<>(128, .75f, true);
     private static final int BLOOM_FIELD_ENTRIES = 64;
@@ -160,7 +163,7 @@ public final class LyricGlyphAtlas {
     /** 字体世代：invalidateAll 自增，进缓存键防跨世代复用。 */
     private static volatile int fontGeneration;
 
-    /** Font/quality epoch shared with dependent sprite and upload caches. */
+    /** 行级光晕、画布等派生缓存也用这个代数判定失效。 */
     public static int fontGeneration() {
         return fontGeneration;
     }
@@ -203,7 +206,13 @@ public final class LyricGlyphAtlas {
     }
 
     public static void setHost(Host h) {
-        host = h;
+        if (host == h) return;
+        synchronized (LOCK) {
+            if (host == h) return;
+            // 页句柄属于创建它的宿主，不能在切换后交给新宿主绘制或释放。
+            if (!PAGES.isEmpty()) invalidateAll();
+            host = h;
+        }
     }
 
     /**
@@ -221,6 +230,10 @@ public final class LyricGlyphAtlas {
             decorBakesThisFrame = 0;
             decorBakeNanosThisFrame = 0;
             prewarmedThisFrame = false;
+            if (transitionFrames > 0) {
+                if (!borrowedPrevious || --transitionFrames == 0) retirePreviousLocked();
+                borrowedPrevious = false;
+            }
             if (!RETIRED_PAGES.isEmpty()) {
                 retired = new ArrayList<>(RETIRED_PAGES);
                 RETIRED_PAGES.clear();
@@ -289,6 +302,7 @@ public final class LyricGlyphAtlas {
         int shelfH;
         // 只比较先后顺序。格子持有归属页，命中不再读时钟和遍历所有页。
         long lastUse;
+        boolean previousFont;
 
         void touch() {
             lastUse = ++useSequence;
@@ -358,9 +372,9 @@ public final class LyricGlyphAtlas {
      * 顶点色承担。发光一律走 {@link #getGlowCell}。
      */
     public static GlyphCell getInkCell(char ch, int inkRgb) {
-        Host h = host;
-        if (h == null) return null;
         synchronized (LOCK) {
+            Host h = host;
+            if (h == null) return null;
             ensureBakeFontLocked();
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
@@ -376,7 +390,7 @@ public final class LyricGlyphAtlas {
             if (inkBakesThisFrame >= INK_BAKES_PER_FRAME_BUDGET
                     || inkBakeNanosThisFrame >= INK_BAKE_NANOS_BUDGET
                     || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
-                return null;
+                return borrowPreviousLocked(key);
             }
             inkBakesThisFrame++;
             long inkBakeStart = System.nanoTime();
@@ -389,22 +403,22 @@ public final class LyricGlyphAtlas {
         }
     }
 
-    /** Outline-only mask, tinted by the renderer at draw time; the glyph interior stays transparent. */
+    /** 仅描边的遮罩，内部透明，绘制时由顶点着色。 */
     public static GlyphCell getOutlineCell(char ch, float strokeWidthDesignPx) {
         if (!Float.isFinite(strokeWidthDesignPx) || strokeWidthDesignPx <= 0f) return null;
         int strokeKey = Math.max(1, Math.round(strokeWidthDesignPx * 32f));
         return getDecorCell(ch, strokeKey);
     }
 
-    /** White filled mask for vertex-tinted color-fringe copies; independent of lyric color. */
+    /** 色散副本使用白色实心遮罩，和歌词本色无关。 */
     public static GlyphCell getTintCell(char ch) {
         return getDecorCell(ch, 0);
     }
 
     private static GlyphCell getDecorCell(char ch, int strokeKey) {
-        Host h = host;
-        if (h == null) return null;
         synchronized (LOCK) {
+            Host h = host;
+            if (h == null) return null;
             ensureBakeFontLocked();
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
@@ -419,7 +433,7 @@ public final class LyricGlyphAtlas {
             if (decorBakesThisFrame >= DECOR_BAKES_PER_FRAME_BUDGET
                     || decorBakeNanosThisFrame >= DECOR_BAKE_NANOS_BUDGET
                     || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
-                return null;
+                return borrowPreviousLocked(key);
             }
             decorBakesThisFrame++;
             long start = System.nanoTime();
@@ -446,9 +460,9 @@ public final class LyricGlyphAtlas {
     public static GlyphCell getGlowCell(char ch, float glowStrength, float glowSpread,
                                         int glowColorRgb, int inkRgb, int tier) {
         if (glowStrength <= 0.004f) return null;
-        Host h = host;
-        if (h == null) return null;
         synchronized (LOCK) {
+            Host h = host;
+            if (h == null) return null;
             ensureBakeFontLocked();
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
@@ -464,7 +478,7 @@ public final class LyricGlyphAtlas {
             if (bakesThisFrame >= BAKES_PER_FRAME_BUDGET
                     || bakeNanosThisFrame >= BAKE_NANOS_BUDGET
                     || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
-                return null;
+                return borrowPreviousLocked(key);
             }
             bakesThisFrame++;
             long bakeStart = System.nanoTime();
@@ -510,9 +524,58 @@ public final class LyricGlyphAtlas {
         }
     }
 
-    /** 界面字体切换后调用（FontManager.retargetTextFonts / restoreBuiltinTextFonts）。 */
+    /** 字体切换或回退链热更新。旧格保留原代数，不会被预热或新字体当作命中。 */
     public static void onFontChanged() {
-        invalidateAll();
+        synchronized (LOCK) {
+            if (transitionFrames > 0) retirePreviousLocked();
+            if (!PAGES.isEmpty()) {
+                for (Page page : PAGES) page.previousFont = true;
+                transitionFrames = FONT_TRANSITION_FRAMES;
+                borrowedPrevious = true;
+            }
+            resetFontLocked();
+        }
+    }
+
+    /** 仅在本帧预算用尽时借用同字同色的上一代格子，下帧照常尝试烘焙。 */
+    private static GlyphCell borrowPreviousLocked(CellKey key) {
+        if (transitionFrames == 0) return null;
+        int generation = fontGeneration - 1;
+        CellKey previous;
+        if (key instanceof Ink k) previous = new Ink(k.ch, k.rgb, generation);
+        else if (key instanceof Glow k) previous = new Glow(k.ch, k.strength, k.spread, k.glowRgb,
+                k.inkRgb, k.tier, k.pipeline, generation);
+        else if (key instanceof Outline k) previous = new Outline(k.ch, k.strokeWidth32, generation);
+        else if (key instanceof Tint k) previous = new Tint(k.ch, generation);
+        else return null;
+        GlyphCell cell = CELLS.get(previous);
+        if (cell != null) {
+            borrowedPrevious = true;
+            cell.owner.touch();
+        }
+        return cell;
+    }
+
+    private static void retirePreviousLocked() {
+        transitionFrames = 0;
+        CELLS.values().removeIf(cell -> cell.owner.previousFont);
+        for (Iterator<Page> it = PAGES.iterator(); it.hasNext();) {
+            Page page = it.next();
+            if (page.previousFont) {
+                RETIRED_PAGES.add(new RetiredPage(host, page));
+                it.remove();
+            }
+        }
+    }
+
+    private static void resetFontLocked() {
+        upcoming = null;
+        BLOOM_FIELDS.clear();
+        bloomFieldFloats = 0;
+        ADVANCE_CACHE.clear();
+        bakeFont = null;
+        glowFont = null;
+        fontGeneration++;
     }
 
     /** 整批作废：缓存立即失效，页纹理延迟到下一帧边界再释放。 */
@@ -524,13 +587,8 @@ public final class LyricGlyphAtlas {
             PAGES.clear();
             CELLS.clear();
             useSequence = 0;
-            upcoming = null;
-            BLOOM_FIELDS.clear();
-            bloomFieldFloats = 0;
-            ADVANCE_CACHE.clear();
-            bakeFont = null;
-            glowFont = null;
-            fontGeneration++;
+            transitionFrames = 0;
+            resetFontLocked();
         }
     }
 
@@ -987,21 +1045,13 @@ public final class LyricGlyphAtlas {
     private static int[] probeOrMakePageLocked(Host h, int cellW, int cellH) {
         for (int i = 0; i < PAGES.size(); i++) {
             Page p = PAGES.get(i);
+            if (p.previousFont) continue;
             int[] at = p.probe(cellW, cellH);
             if (at != null) {
                 return new int[] {at[0], at[1], i};
             }
         }
-        if (PAGES.size() >= MAX_PAGES) {
-            // 防抖：刚逐出过页（<1s）说明工作集已超图集容量，再建页只会陷入
-            // 「建 4MB 页 → 挤掉整页活格 → 又建页」的抖动。直接放弃这一格，
-            // 渲染层回退像素字 —— 歌唱到哪补到哪，比来回砸显存好。
-            if (System.nanoTime() - lastEvictNanos < 1_000_000_000L) {
-                return null;
-            }
-            evictLocked();
-            lastEvictNanos = System.nanoTime();
-        }
+        if (PAGES.size() >= MAX_PAGES && !evictLocked()) return null;
         Object handle;
         try {
             handle = h.createPage(PAGE_SIZE, PAGE_SIZE);
@@ -1023,15 +1073,21 @@ public final class LyricGlyphAtlas {
         return new int[] {at[0], at[1], PAGES.size() - 1};
     }
 
-    /** 按最后使用顺序逐页淘汰，已提交的几何仍可用旧页直到下一帧。 */
-    private static void evictLocked() {
+    /** 优先腾出旧字体页。当前字体的页仍按最近使用顺序淘汰，且每秒最多一次。 */
+    private static boolean evictLocked() {
         Page oldest = null;
         for (Page p : PAGES) {
-            if (oldest == null || p.lastUse < oldest.lastUse) {
+            if (oldest == null || (p.previousFont && !oldest.previousFont)
+                    || (p.previousFont == oldest.previousFont && p.lastUse < oldest.lastUse)) {
                 oldest = p;
             }
         }
-        if (oldest == null) return;
+        if (oldest == null) return false;
+        if (!oldest.previousFont) {
+            long now = System.nanoTime();
+            if (now - lastEvictNanos < 1_000_000_000L) return false;
+            lastEvictNanos = now;
+        }
         PAGES.remove(oldest);
         Iterator<GlyphCell> it = CELLS.values().iterator();
         while (it.hasNext()) {
@@ -1040,6 +1096,7 @@ public final class LyricGlyphAtlas {
             }
         }
         RETIRED_PAGES.add(new RetiredPage(host, oldest));
+        return true;
     }
 
     /**

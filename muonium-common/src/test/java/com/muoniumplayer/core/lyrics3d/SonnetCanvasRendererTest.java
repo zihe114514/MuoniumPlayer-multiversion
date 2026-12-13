@@ -336,6 +336,7 @@ class SonnetCanvasRendererTest {
             com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.addAll(fixture());
             com.muoniumplayer.core.ncm.music.CloudMusic.lyricsRevision++;
             final float[] values = new float[2];
+            final Picture[] submitted = new Picture[1];
             final int[] pushes = new int[1], pops = new int[1];
             WorldLyricsRenderer.Host host = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
                     WorldLyricsRenderer.Host.class.getClassLoader(), new Class<?>[]{WorldLyricsRenderer.Host.class},
@@ -344,7 +345,7 @@ class SonnetCanvasRendererTest {
                             case "supportsSonnetCanvas": return true;
                             case "pushBillboard": values[0] = (float) args[5]; pushes[0]++; return null;
                             case "popBillboard": pops[0]++; return null;
-                            case "drawSonnetCanvas": values[1] = (float) args[7]; return true;
+                            case "drawSonnetCanvas": submitted[0] = (Picture) args[0]; values[1] = (float) args[7]; return true;
                             default: return null;
                         }
                     });
@@ -355,12 +356,23 @@ class SonnetCanvasRendererTest {
             WorldLyricsSettings settings = settings(); settings.keepDistance = false;
             com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot snap =
                     new com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot(1, 1, 1500, 5000, true, null, null);
-            assertTrue(renderer.draw(new WorldLyricsState.Frame(List.of(first), true), settings, host, snap));
+            long now = 1_000_000_000L;
+            assertTrue(renderer.draw(new WorldLyricsState.Frame(List.of(first), true), null, settings, host, snap, now));
+            Picture original = submitted[0];
+            assertNotNull(original);
             float expectedScale = values[0];
             assertEquals(1, values[1], 1e-6);
             WorldLyricsState.Row next = new WorldLyricsState.Row(line, 8, 0, 20, 0, 0, 0,
                     0, 0, 73, 0.15f, 0, true, 0.5f);
-            assertTrue(renderer.draw(new WorldLyricsState.Frame(List.of(next), true), settings, host, snap));
+            var nextFrame = new WorldLyricsState.Frame(List.of(next), true);
+            assertTrue(renderer.draw(nextFrame, null, settings, host, snap, now + 4_166_666L));
+            assertSame(original, submitted[0], "播放位置未变，仍提交同一份录制");
+            var forward = new com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot(
+                    1, 1, 1508, 5000, true, null, null);
+            assertTrue(renderer.draw(nextFrame, null, settings, host, forward, now + 8_333_333L));
+            int cap = Integer.getInteger("muonium.lyrics3d.sonnetFps", 0);
+            if (cap <= 0) assertNotSame(original, submitted[0], "120 Hz 下前进一帧就重录");
+            if (cap == 60) assertSame(original, submitted[0], "显式 60 FPS 时保留选定的间隔");
             assertEquals(expectedScale, values[0], 1e-6, "Another row must not resize a fixed shot plane");
             assertEquals(1f, values[1], 1e-6,
                     "Single-row fades cannot dim or truncate the independently animated shot");
