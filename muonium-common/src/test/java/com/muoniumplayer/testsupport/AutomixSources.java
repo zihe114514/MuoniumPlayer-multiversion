@@ -20,7 +20,7 @@ public final class AutomixSources {
             "FoliaVocalStem.java", "RoomAutomix.java", "AutomixCueMarker.java", "AutomixTransitionCurve.java",
             "AutomixCuePainter.java", "AutomixIslandRenderer.java", "AutomixTransitionAnimation.java",
             "FoliaOnnx.java", "FoliaBeatThis.java", "FoliaBeatOnnx.java", "AutomixModelStep.java", "FoliaStemSeparator.java",
-            "FoliaStemOnnx.java", "FoliaStemProfile.java", "FoliaMelFrontend.java", "FoliaInferenceBudget.java");
+            "FoliaStemOnnx.java", "FoliaStemProfile.java", "FoliaMelFrontend.java", "FoliaInferenceBudget.java", "FoliaRunner.java");
 
     private AutomixSources() {
     }

@@ -302,7 +302,10 @@ class QishuiThreadDecouplingStaticTest {
 
         // 主页侧：采样空手时不能缓存，否则 cache-first 分支会让它永远不再重试。
         String home = read(SCREENS + "panels/HomePanel.java");
-        assertTrue(home.contains("if (!sampled.isEmpty())"),
+        String provider = read(MUSIC + "HomeRecommendations.java");
+        assertTrue(home.contains("HomeRecommendations.subscribe(platform,")
+                && provider.contains("complete, false, !sampled.isEmpty()")
+                && provider.contains("partial -> progress.accept(qishuiPage(partial, daily, false))"),
                 "空结果不得进缓存，否则下一次进主页被 cache-first 命中，永远不再重试");
     }
 

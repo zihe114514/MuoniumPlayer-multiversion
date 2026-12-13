@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -159,8 +160,11 @@ class VocalMaterialStaticTest {
                 "if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME))");
         assertTrue(onnx.contains("decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis)"),
                 "ONNX stem 路径优先复用 profile 已解码的窗口；仅在没有窗口时再读分析源");
-        assertTrue(separator.contains("float[] mono = audio.readMono(startMillis, lengthMillis);"),
-                "桌面 runner 也只能从同一独立 AnalysisAudio 句柄读有界窗口");
+        String desktop = separator.substring(separator.indexOf("if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME))"));
+        assertTrue(desktop.contains("decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis)"),
+                "桌面 runner 优先复用同一个分析窗口，缺失时才读取有界窗口");
+        assertEquals(2, separator.split("audio\\.readMono\\(", -1).length - 1);
+        assertTrue(desktop.contains("FoliaRunner.writePlanes(input, samples, 2)"));
         assertTrue(separator.contains("part.length() != profile.materialFrames * FLOAT_BYTES"),
                 "长度对不上就不发布：宁缺勿错位");
         assertFalse(separator.contains("return profile.isUsable() ? profile : null;"),

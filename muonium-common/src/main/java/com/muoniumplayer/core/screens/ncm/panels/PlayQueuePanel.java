@@ -30,13 +30,15 @@ import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.Location;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
  * 播放器底部的"下一首播放"抽屉。
  *
- * <p>列表内容是 {@link CloudMusic#getQueuedNextSongs()} 的每帧快照，顺序调整只走
+ * <p>列表内容来自 {@link CloudMusic#queuedNextView(List)} 的只读快照，顺序调整只走
  * {@link CloudMusic#moveQueuedNext(int, int)}：当前播放位置、队列长度、播放模式都不受影响，
  * 没用过这个功能的用户拿到的仍然是原来的行为。</p>
  *
@@ -132,6 +134,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
     private double embeddedListHeight;
 
     /** 界面上的行，顺序与用户队列一致。 */
+    private List<Music> localView;
     private final List<QueueRow> rows = new ArrayList<>();
     /** 已经离开队列、正在淡出的行；它们不参与排位，只是别让列表凭空少一行。 */
     private final List<QueueRow> fadingRows = new ArrayList<>();
@@ -337,6 +340,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
     public void onInit() {
         this.getChildren().clear();
         this.list.getChildren().clear();
+        this.localView = null;
         this.rows.clear();
         this.fadingRows.clear();
         this.draggingRow = null;
@@ -612,6 +616,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         double frameDelta = RenderSystem.getFrameDeltaTime();
         long now = System.currentTimeMillis();
 
+        double lifted = 0.0;
         int rowCount = this.rows.size();
         for (int slot = 0; slot < rowCount; slot++) {
             QueueRow row = this.rows.get(slot);
@@ -621,13 +626,15 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
                 // 拖动中的行 1:1 跟着鼠标，松手后弹簧从当前位置接着走，不会跳。
                 row.animation.setPosition(row.dragY);
             } else {
-            row.animation.setTargetPosition(slot * this.slotHeight());
+                row.animation.setTargetPosition(slot * this.slotHeight());
             }
             row.animation.update(frameDelta * .0125);
             row.lift = Interpolations.interpolate(row.lift, row == this.draggingRow ? 1.0 : 0.0, .38);
             this.applyRowLayout(row, now);
+            lifted = Math.max(lifted, row.lift);
         }
 
+        boolean retired = false;
         for (int index = this.fadingRows.size() - 1; index >= 0; index--) {
             QueueRow row = this.fadingRows.get(index);
             row.fade = Interpolations.interpolate(row.fade, 0.0, .55);
@@ -636,9 +643,15 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
             this.applyRowLayout(row, now);
 
             if (row.fade <= .02) {
-                this.list.getChildren().remove(row);
-                this.fadingRows.remove(index);
+                retired = true;
+            } else {
+                lifted = Math.max(lifted, row.lift);
             }
+        }
+
+        if (retired) {
+            this.list.getChildren().removeIf(child -> child instanceof QueueRow row && row.removing && row.fade <= .02);
+            this.fadingRows.removeIf(row -> row.fade <= .02);
         }
 
         // 裁剪外扩量跟着抬起程度走，所以排在 lift 这一帧插值之后算。没在拖的时候是 0，
@@ -646,9 +659,6 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         // 取的是「所有行里抬得最高的那一行」而不是「正在被拖的那一行」：松手之后 draggingRow
         // 立刻清空，可那一行还要带着放大后的尺寸回落好几帧，按被拖的那行算就会在松手的一瞬间
         // 把它重新削掉一截。
-        double lifted = 0.0;
-        for (QueueRow row : this.rows) lifted = Math.max(lifted, row.lift);
-        for (QueueRow row : this.fadingRows) lifted = Math.max(lifted, row.lift);
         // 外扩以「行到容器边缘的留白」封顶：经典抽屉是 DRAWER_PADDING，SPlayer 弹层里列表左右
         // 只内缩 px(8)，按 6 封顶会让放大后的行压出弹层圆角。
         double overhangLimit = this.embedded ? SPlayerStyle.px(8) : DRAWER_PADDING;
@@ -691,7 +701,9 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
     /** 用队列快照对齐界面上的行，尽量复用同一个行对象，动画状态才不会被重建打断。 */
     private void syncRows() {
-        List<Music> queued = this.roomMode ? this.room.snapshot() : CloudMusic.getQueuedNextSongs();
+        List<Music> queued = this.roomMode ? this.room.snapshot() : CloudMusic.queuedNextView(localView);
+        if (!roomMode && queued == localView) return;
+        localView = roomMode ? null : queued;
 
         // 拖动途中队列长度变了（比如这首歌播完了），继续按旧下标搬动就会错位，直接放手最安全。
         // 房间模式下这条同样成立：别人点歌/撤歌都会让房间歌单变长变短。
@@ -701,31 +713,40 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
         if (this.matchesRows(queued)) return;
 
-        List<QueueRow> reusable = new ArrayList<>(this.rows);
+        // 每格先按实际对象匹配。房间里同一对象可占多格，需保留每格原有动画顺序。
+        IdentityHashMap<Music, ArrayDeque<QueueRow>> reusable = new IdentityHashMap<>();
+        for (QueueRow row : rows) {
+            reusable.computeIfAbsent(row.music, ignored -> new ArrayDeque<>(1)).addLast(row);
+        }
+        List<AbstractWidget<?>> added = new ArrayList<>();
         List<QueueRow> next = new ArrayList<>(queued.size());
         long now = System.currentTimeMillis();
 
         for (int index = 0; index < queued.size(); index++) {
             Music song = queued.get(index);
-            QueueRow row = takeMatching(reusable, song);
+            ArrayDeque<QueueRow> matches = reusable.get(song);
+            QueueRow row = matches == null ? null : matches.pollFirst();
 
             if (row == null) {
                 row = new QueueRow(song);
                 row.appearedAt = now;
                 // 新行从下方稍微滑上来，插入时有一个明确的"进来了"的动作。
                 row.animation.setPosition(index * this.slotHeight() + this.slotHeight() * .55);
-                this.list.addChild(row);
+                added.add(row);
             }
 
             row.slot = index;
             next.add(row);
         }
 
-        for (QueueRow leftover : reusable) {
+        if (!added.isEmpty()) this.list.addChild(added);
+        for (QueueRow leftover : rows) {
+            if (reusable.get(leftover.music).peekFirst() != leftover) continue;
+            reusable.get(leftover.music).removeFirst();
             leftover.removing = true;
             leftover.setClickable(false);
             if (leftover == this.draggingRow) this.cancelDrag();
-            if (!this.fadingRows.contains(leftover)) this.fadingRows.add(leftover);
+            this.fadingRows.add(leftover);
         }
 
         this.rows.clear();
@@ -738,20 +759,9 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
             QueueRow row = this.rows.get(index);
             if (row.removing) return false;
             Music song = queued.get(index);
-            if (row.music != song && (row.music == null || !row.music.equals(song))) return false;
+            if (row.music != song && (!roomMode || row.music == null || !row.music.equals(song))) return false;
         }
         return true;
-    }
-
-    private static QueueRow takeMatching(List<QueueRow> pool, Music song) {
-        for (int index = 0; index < pool.size(); index++) {
-            if (pool.get(index).music == song) return pool.remove(index);
-        }
-        for (int index = 0; index < pool.size(); index++) {
-            QueueRow row = pool.get(index);
-            if (row.music != null && song != null && row.music.equals(song)) return pool.remove(index);
-        }
-        return null;
     }
 
     /**
@@ -838,6 +848,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         // 本地模式每一格换位都直接写进 playList；房间模式只动暂存顺序（松手才发一条 move），
         // 但两边的返回值语义相同：顺序真的变了才让界面跟着搬行。
         if (target != from && this.moveDisplayRow(from, target)) {
+            this.localView = null;
             this.rows.remove(from);
             this.rows.add(target, row);
         }
@@ -912,6 +923,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         if (row == this.draggingRow) this.cancelDrag();
         if (!removed) return;
 
+        this.localView = null;
         this.rows.remove(index);
         row.removing = true;
         row.setClickable(false);

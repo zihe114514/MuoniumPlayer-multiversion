@@ -114,11 +114,12 @@ class ManualAutomixSelectionTest {
         Object first = selection(song);
         Object latest = selection(new StubSong());
         AtomicReference<Throwable> workerFailure = new AtomicReference<>();
-        Thread worker = new Thread(() -> {
+        java.util.concurrent.FutureTask<Void> task = new java.util.concurrent.FutureTask<>(() -> {
             try { prepare(first); } catch (Throwable failure) { workerFailure.set(failure); }
-        });
+        }, null);
+        Thread worker = new Thread(task);
         worker.setDaemon(true);
-        set(first, "worker", worker);
+        set(first, "preparation", task);
         set(owner, "manualSelection", first);
         worker.start();
         try {
@@ -130,6 +131,7 @@ class ManualAutomixSelectionTest {
             worker.join(2000L);
         }
         assertFalse(worker.isAlive());
+        assertTrue(task.isCancelled());
         assertNull(workerFailure.get());
         assertNull(get(first, "ready"));
         assertNull(get(first, "failure"));

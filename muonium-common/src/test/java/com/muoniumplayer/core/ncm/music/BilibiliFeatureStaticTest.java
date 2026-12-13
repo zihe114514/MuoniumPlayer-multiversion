@@ -389,7 +389,8 @@ class BilibiliFeatureStaticTest {
                 "统一搜索未接入 B 站合集/分P搜索");
         assertTrue(navigate.contains("BilibiliFavoriteService.getUserPlaylistsSnapshot"), "侧栏没有收藏夹");
         String home = read(PANELS_DIR, "HomePanel.java");
-        assertTrue(home.contains("BilibiliFavoriteService.userPlaylists"), "首页没有 B 站内容");
+        assertTrue(home.contains("HomeRecommendations.subscribe(platform,")
+                && read(MUSIC_DIR, "HomeRecommendations.java").contains("BilibiliFavoriteService.userPlaylists()"), "首页没有 B 站内容");
 
         String widget = read(PANELS_DIR, "MusicWidget.java");
         // 红心那颗（含 B 站/酷狗的收藏写入与回滚）已经从曲行里抽出去成 LikeButton，

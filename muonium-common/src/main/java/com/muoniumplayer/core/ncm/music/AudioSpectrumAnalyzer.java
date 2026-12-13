@@ -58,7 +58,7 @@ public final class AudioSpectrumAnalyzer {
                 attached=true;
             }
             CAPTURE.request(now);
-            if (now >= nextAnalysis && PENDING.compareAndSet(false,true)) {
+            if (now >= nextAnalysis && CAPTURE.hasFrame() && PENDING.compareAndSet(false,true)) {
                 nextAnalysis=now+33_333_333L;
                 try { Worker.EXECUTOR.execute(ANALYZE); }
                 catch (RuntimeException failure) { PENDING.set(false); throw failure; }

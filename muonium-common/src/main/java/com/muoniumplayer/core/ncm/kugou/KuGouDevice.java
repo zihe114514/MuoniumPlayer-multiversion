@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.kugou;
 
+import com.muoniumplayer.core.ncm.music.HomeRecommendations;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.muoniumplayer.core.settings.ConfigPaths;
@@ -193,6 +195,7 @@ public final class KuGouDevice {
             // 换了账号，旧的会员状态一定不再适用，先清掉再让调用方去查。
             vipType = 0;
             vipExpiresAt = "";
+            HomeRecommendations.invalidate(MusicPlatform.KUGOU);
             persist();
         }
     }
@@ -229,6 +232,7 @@ public final class KuGouDevice {
             avatarUrl = "";
             vipType = 0;
             vipExpiresAt = "";
+            HomeRecommendations.invalidate(MusicPlatform.KUGOU);
             persist();
         }
     }

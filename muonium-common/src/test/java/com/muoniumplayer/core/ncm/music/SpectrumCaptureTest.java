@@ -5,6 +5,28 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SpectrumCaptureTest {
     @Test
+    void oversizedInterleavedInputKeepsLatestWindowAndIgnoresPartialFrame() {
+        SpectrumCapture capture = new SpectrumCapture();
+        capture.request(1_000_000_000L);
+        int frames = SpectrumCapture.SIZE + 500;
+        double[] pcm = new double[frames * 3 + 2];
+        for (int i = 0; i < frames; i++) {
+            pcm[i * 3] = i / (double) frames;
+            pcm[i * 3 + 1] = -pcm[i * 3];
+        }
+        assertFalse(capture.hasFrame());
+        capture.accept(pcm, 3, 48000, 1_010_000_000L);
+        assertTrue(capture.hasFrame());
+        float[] left = new float[SpectrumCapture.SIZE], right = new float[SpectrumCapture.SIZE];
+        assertTrue(capture.copyTo(left, right, new long[2]));
+        assertFalse(capture.hasFrame());
+        for (int i = 0; i < left.length; i++) {
+            assertEquals((float) pcm[(i + 500) * 3], left[i]);
+            assertEquals(-left[i], right[i]);
+        }
+    }
+
+    @Test
     void capturePublishesOnlyAfterFullFrameAndHonorsRenderLease() {
         SpectrumCapture capture=new SpectrumCapture();
         double[] pcm=new double[512*2];

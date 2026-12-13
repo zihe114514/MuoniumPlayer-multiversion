@@ -177,6 +177,21 @@ class ScrollPanelTraversalTest {
     }
 
     @Test
+    void scrollingInsideOneViewportMovesRowsWithoutReplacingItsSnapshot() {
+        ProbePanel panel = panel(100, new ArrayList<>());
+        panel.actualScrollOffset = 1;
+        panel.alignChildren();
+        List<AbstractWidget<?>> view = panel.renderChildren();
+        ProbeRow first = (ProbeRow) view.get(0);
+        int exits = first.exits;
+        panel.actualScrollOffset = 3;
+        panel.alignChildren();
+        assertSame(view, panel.renderChildren());
+        assertEquals(-3, first.getRelativeY());
+        assertEquals(exits, first.exits);
+    }
+
+    @Test
     void stableWindowReusesItsCandidateSnapshot() {
         ProbePanel panel = panel(100, new ArrayList<>());
         panel.alignChildren();

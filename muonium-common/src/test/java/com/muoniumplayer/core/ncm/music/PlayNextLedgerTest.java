@@ -281,6 +281,24 @@ class PlayNextLedgerTest {
         assertEquals(2, queue.reads);
     }
 
+    @Test
+    void stableViewReusesOnlyTheExactPendingSequence() {
+        PlayNextLedger ledger = new PlayNextLedger();
+        List<Music> queue = songs(3);
+        ledger.enqueue(queue, 0, queue.get(2));
+        ledger.enqueue(queue, 0, queue.get(3));
+        List<Music> first = ledger.view(queue, 0, null);
+        assertEquals(2, first.size());
+        assertTrue(first == ledger.view(queue, 0, first));
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class, first::clear);
+        Collections.swap(queue, 1, 2);
+        List<Music> next = ledger.view(queue, 0, first);
+        assertTrue(next != first && next.get(0) == first.get(1));
+        assertEquals(1, ledger.view(queue, 1, next).size());
+        ledger.clear();
+        assertTrue(ledger.view(queue, 0, next).isEmpty());
+    }
+
     private static List<Music> songs(int count) {
         List<Music> result = new ArrayList<>(count);
         for (int id = 1; id <= count; id++) {

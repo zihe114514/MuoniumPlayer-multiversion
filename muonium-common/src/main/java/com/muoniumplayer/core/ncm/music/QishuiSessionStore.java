@@ -127,6 +127,7 @@ final class QishuiSessionStore {
             next.verifiedAt = 0L;
             next.reauthRequired = false;
             persist(next);
+            HomeRecommendations.invalidate(MusicPlatform.QISHUI);
         }
     }
 
@@ -157,6 +158,7 @@ final class QishuiSessionStore {
             next.verifiedAt = 0L;
             next.reauthRequired = false;
             persist(next);
+            HomeRecommendations.invalidate(MusicPlatform.QISHUI);
         }
     }
 
@@ -212,6 +214,7 @@ final class QishuiSessionStore {
         synchronized (LOCK) {
             data = new Data();
             loaded = true;
+            HomeRecommendations.invalidate(MusicPlatform.QISHUI);
             try {
                 Files.deleteIfExists(ConfigPaths.QISHUI_AUTH.toPath());
             } catch (IOException ignored) {

@@ -81,6 +81,7 @@ final class FoliaStemOnnx {
             float[] batch = new float[channels * segment];
             int[] indices = {DRUMS, BASS, VOCALS};
             for (int chunk = 0; chunk < chunks; chunk++) {
+                if (Thread.currentThread().isInterrupted()) return null;
                 int start = chunk * stride;
                 int end = Math.min(start + segment, total);
                 if (end <= start) break;
@@ -118,6 +119,7 @@ final class FoliaStemOnnx {
                 // 让出 CPU：每个 chunk 是几十到几百毫秒的连续占核，中间不留让步点
                 // 会让渲染线程等满整个窗口。见 FoliaInferenceBudget.yieldToGame。
                 FoliaInferenceBudget.yieldToGame();
+                if (Thread.currentThread().isInterrupted()) return null;
             }
             for (int s = 0; s < 3; s++) {
                 for (int t = 0; t < total; t++) {

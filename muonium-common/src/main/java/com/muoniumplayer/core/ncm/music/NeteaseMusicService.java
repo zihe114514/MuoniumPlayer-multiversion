@@ -1162,6 +1162,7 @@ public final class NeteaseMusicService {
                 SERVICE.getQq().setMusicid(credential.musicId);
                 SERVICE.getQq().setMusicKey(credential.musicKey);
                 CREDENTIALS.setQq(credential.musicId, credential.musicKey);
+                HomeRecommendations.invalidate(MusicPlatform.QQ);
             }
             refreshQQUserInfo();
             return QrLoginState.CONFIRMED;
@@ -1243,6 +1244,7 @@ public final class NeteaseMusicService {
         }
         if (platform == MusicPlatform.QQ) {
             CREDENTIALS.setQq(SERVICE.getQq().getMusicid(), SERVICE.getQq().getMusicKey());
+            HomeRecommendations.invalidate(MusicPlatform.QQ);
             // 扫码响应里的续期材料随登录落盘（refresh_key 等）；QQLogin 响应不带这些
             // 字段时落空串，续期链路对空材料有保护（探针已确认刷新端点形状被接受）。
             CREDENTIALS.setQqRefreshMaterial(SERVICE.getQq().consumeLastLoginRefreshKey(),
@@ -1301,6 +1303,7 @@ public final class NeteaseMusicService {
         initialize(OptionsUtil.getCookie());
         if (platform == MusicPlatform.QQ) {
             SERVICE.getQq().clearLogin();
+            HomeRecommendations.invalidate(MusicPlatform.QQ);
             CREDENTIALS.clearQq();
             qqUserInfo = null;
             clearQQPlaylistCache();

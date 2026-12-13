@@ -106,6 +106,7 @@ public final class BodianSessionStore {
         next.active = session != null && session.isValid() ? session : null;
         if (next.active != null) remember(next, new Account(next.active));
         data = next;
+        HomeRecommendations.invalidate(MusicPlatform.BODIAN);
         persist(next);
     }
 
@@ -113,6 +114,7 @@ public final class BodianSessionStore {
         Data next = copy(data);
         next.active = null;
         data = next;
+        HomeRecommendations.invalidate(MusicPlatform.BODIAN);
         persist(next);
     }
 
@@ -130,6 +132,7 @@ public final class BodianSessionStore {
         Data next = copy(data);
         next.active = account.toSession();
         data = next;
+        HomeRecommendations.invalidate(MusicPlatform.BODIAN);
         persist(next);
     }
 

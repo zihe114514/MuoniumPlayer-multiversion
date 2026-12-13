@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.utils.other.multithreading;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -43,9 +43,9 @@ public final class BackgroundWork {
     private static final int MAX_CONCURRENCY =
             Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 2));
 
-    private static final ExecutorService EXECUTOR = create();
+    private static final ThreadPoolExecutor EXECUTOR = create();
 
-    private static ExecutorService create() {
+    private static ThreadPoolExecutor create() {
         final AtomicInteger counter = new AtomicInteger();
         ThreadFactory factory = new ThreadFactory() {
             @Override
@@ -67,6 +67,17 @@ public final class BackgroundWork {
         return executor;
     }
 
+    /** 取消只影响本次提交，排队中的任务直接移除。运行结束后不再持有池线程。 */
+    public static FutureTask<Void> submitCancellable(Runnable action) {
+        FutureTask<Void> task = new FutureTask<>(action, null) {
+            @Override protected void done() {
+                if (isCancelled()) EXECUTOR.remove(this);
+            }
+        };
+        EXECUTOR.execute(task);
+        return task;
+    }
+
     /** 当前允许的并发数，供日志与自检使用。 */
     public static int maxConcurrency() {
         return MAX_CONCURRENCY;
@@ -84,7 +95,7 @@ public final class BackgroundWork {
             return future;
         }
         try {
-            EXECUTOR.submit(new Runnable() {
+            EXECUTOR.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {

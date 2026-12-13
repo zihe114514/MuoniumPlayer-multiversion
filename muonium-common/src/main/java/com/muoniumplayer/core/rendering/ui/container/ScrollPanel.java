@@ -140,13 +140,8 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private long contentFingerprint;
     /** 是否启用「签名相同就跳过重排」的快路径（只有显式 invalidateLayout 过的容器才启用）。 */
     private boolean layoutSignatureEnabled;
-    private int uniformFirstVisible = -1;
-    private int uniformLastVisible = -1;
-    /** Visible object identities let list replacement stay O(visible) without leaving old rows behind. */
-    private final Set<AbstractWidget<?>> uniformVisibleChildren =
-            Collections.newSetFromMap(new IdentityHashMap<>());
-    private final Set<AbstractWidget<?>> uniformNextVisibleChildren =
-            Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Scratch set for exit notifications. Only rebuilt when the visible identities change. */
+    private final Set<AbstractWidget<?>> nextVisible = Collections.newSetFromMap(new IdentityHashMap<>());
     /** Ordered candidates include the same one-row overscan used by uniform layout. */
     private List<AbstractWidget<?>> uniformRenderChildren = Collections.emptyList();
 
@@ -280,10 +275,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private void resetUniformLayoutState() {
         this.layoutSignature = Long.MIN_VALUE;
         this.indexedLayout = Collections.emptyList();
-        this.uniformFirstVisible = -1;
-        this.uniformLastVisible = -1;
-        this.uniformVisibleChildren.clear();
-        this.uniformNextVisibleChildren.clear();
+        this.nextVisible.clear();
         this.uniformRenderChildren = Collections.emptyList();
     }
 
@@ -711,7 +703,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         List<AbstractWidget<?>> children = this.getChildren();
         int count = children.size();
         if (count == 0) {
-            for (AbstractWidget<?> child : this.uniformVisibleChildren) {
+            for (AbstractWidget<?> child : this.uniformRenderChildren) {
                 child.clearViewportHover();
                 child.onViewportExit();
             }
@@ -724,40 +716,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         int last = Math.min(count - 1,
                 (int) Math.ceil((this.actualScrollOffset + Math.max(0.0, this.getHeight())) / stride) + 1);
 
-        // Build the next visible identity set first. This handles fast jumps and arbitrary list
-        // replacement without scanning every child or relying on stale integer indices.
-        this.uniformNextVisibleChildren.clear();
-        boolean sameWindow = this.uniformRenderChildren.size() == Math.max(0, last - first + 1);
-        for (int index = first; index <= last; index++) {
-            AbstractWidget<?> child = children.get(index);
-            this.uniformNextVisibleChildren.add(child);
-            if (sameWindow && this.uniformRenderChildren.get(index - first) != child) sameWindow = false;
-        }
-        // Keep the current render iteration stable if a child callback resets the panel.
-        if (!sameWindow) {
-            List<AbstractWidget<?>> next = new ArrayList<>(Math.max(0, last - first + 1));
-            for (int index = first; index <= last; index++) next.add(children.get(index));
-            this.uniformRenderChildren = next;
-        }
-
-        for (AbstractWidget<?> child : this.uniformVisibleChildren) {
-            if (!this.uniformNextVisibleChildren.contains(child)) {
-                child.clearViewportHover();
-                child.onViewportExit();
-                child.setPosition(child.getRelativeX(), OUTSIDE_VIEWPORT_Y);
-            }
-        }
-
-        for (int index = first; index <= last; index++) {
-            AbstractWidget<?> child = children.get(index);
-            child.setPosition(child.getRelativeX(), index * stride - this.actualScrollOffset);
-        }
-
-        this.uniformVisibleChildren.clear();
-        this.uniformVisibleChildren.addAll(this.uniformNextVisibleChildren);
-        this.uniformNextVisibleChildren.clear();
-        this.uniformFirstVisible = first;
-        this.uniformLastVisible = last;
+        updateViewport(children, null, first, Math.max(first, last + 1), stride);
     }
 
     private void ensureIndexedLayout() {
@@ -818,32 +777,40 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         }
         int end = low;
 
-        this.uniformNextVisibleChildren.clear();
-        boolean sameWindow = this.uniformRenderChildren.size() == end - first;
+        updateViewport(null, slots, first, end, 0.0);
+    }
+
+    /** 两种布局共用视口。位置随滚动更新，只有可见对象或顺序变化时才替换遍历快照。 */
+    private void updateViewport(List<AbstractWidget<?>> rows, List<LayoutSlot> slots,
+                                int first, int end, double stride) {
+        List<AbstractWidget<?>> previous = uniformRenderChildren;
+        int size = end - first;
+        List<AbstractWidget<?>> next = previous.size() == size ? null : new ArrayList<>(size);
         for (int i = first; i < end; i++) {
-            AbstractWidget<?> child = slots.get(i).child;
-            this.uniformNextVisibleChildren.add(child);
-            if (sameWindow && this.uniformRenderChildren.get(i - first) != child) sameWindow = false;
+            LayoutSlot slot = slots == null ? null : slots.get(i);
+            AbstractWidget<?> child = slot == null ? rows.get(i) : slot.child;
+            if (next == null && previous.get(i - first) != child) {
+                next = new ArrayList<>(size);
+                for (int j = 0; j < i - first; j++) next.add(previous.get(j));
+            }
+            if (next != null) next.add(child);
+            double x = slot == null ? child.getRelativeX() : slot.x;
+            double y = slot == null ? i * stride : slot.y;
+            child.setPosition(x, y - actualScrollOffset);
         }
-        if (!sameWindow) {
-            List<AbstractWidget<?>> next = new ArrayList<>(end - first);
-            for (int i = first; i < end; i++) next.add(slots.get(i).child);
-            this.uniformRenderChildren = next;
-        }
-        for (AbstractWidget<?> child : this.uniformVisibleChildren) {
-            if (!this.uniformNextVisibleChildren.contains(child)) {
+        if (next == null) return;
+        uniformRenderChildren = next;
+        nextVisible.addAll(next);
+        try {
+            for (AbstractWidget<?> child : previous) {
+                if (nextVisible.contains(child)) continue;
                 child.clearViewportHover();
                 child.onViewportExit();
                 child.setPosition(child.getRelativeX(), OUTSIDE_VIEWPORT_Y);
             }
+        } finally {
+            nextVisible.clear();
         }
-        for (int i = first; i < end; i++) {
-            LayoutSlot slot = slots.get(i);
-            slot.child.setPosition(slot.x, slot.y - top);
-        }
-        this.uniformVisibleChildren.clear();
-        this.uniformVisibleChildren.addAll(this.uniformNextVisibleChildren);
-        this.uniformNextVisibleChildren.clear();
     }
 
     private void alignChildren(double maximumScrollOffset) {

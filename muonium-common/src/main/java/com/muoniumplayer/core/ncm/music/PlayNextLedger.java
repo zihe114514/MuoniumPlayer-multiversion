@@ -85,6 +85,25 @@ final class PlayNextLedger {
         }
     }
 
+    /** 活队列仍允许原地编辑，逐格按对象校验。稳定帧复用上次的只读列表。 */
+    synchronized List<Music> view(List<Music> queue, int current, List<Music> previous) {
+        if (queued.isEmpty()) return List.of();
+        if (previous != null) {
+            int offset = 0;
+            while (true) {
+                Music entry = at(queue, current + 1 + offset);
+                if (!queued.contains(entry)) {
+                    if (offset == previous.size()) return previous;
+                    break;
+                }
+                if (offset >= previous.size() || previous.get(offset) != entry) break;
+                offset++;
+            }
+        }
+        List<Music> result = pending(queue, current);
+        return result.isEmpty() ? List.of() : Collections.unmodifiableList(result);
+    }
+
     /** 歌单行可以绑定原件或换源前的曲目。只有显示角标时才按内容或换源配对匹配。 */
     synchronized boolean isPending(List<Music> queue, int current, Music song) {
         if (song == null || queued.isEmpty()) return false;

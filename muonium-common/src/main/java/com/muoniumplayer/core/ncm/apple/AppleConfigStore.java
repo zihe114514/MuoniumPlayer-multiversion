@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.apple;
 
+import com.muoniumplayer.core.ncm.music.HomeRecommendations;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.muoniumplayer.core.settings.ConfigPaths;
@@ -86,6 +88,7 @@ public final class AppleConfigStore {
         synchronized (LOCK) {
             ensureLoaded();
             data.mediaUserToken = token == null ? "" : token.trim();
+            HomeRecommendations.invalidate(MusicPlatform.APPLE);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -96,6 +99,7 @@ public final class AppleConfigStore {
         synchronized (LOCK) {
             ensureLoaded();
             data.mediaUserToken = "";
+            HomeRecommendations.invalidate(MusicPlatform.APPLE);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -106,6 +110,7 @@ public final class AppleConfigStore {
         synchronized (LOCK) {
             ensureLoaded();
             data.storefront = storefront;
+            HomeRecommendations.invalidate(MusicPlatform.APPLE);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }

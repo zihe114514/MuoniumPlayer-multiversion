@@ -24,10 +24,18 @@ class AuthenticatedSourceHomeStaticTest {
     @DisplayName("主页展示 YouTube、Spotify 与 Apple 的推荐歌曲，而非账号歌单集合")
     void authenticatedHomeProvidersAreWired() throws IOException {
         String home = read("com/muoniumplayer/core/screens/ncm/panels/HomePanel.java");
-        assertTrue(home.contains("loadYouTubeHome()") && home.contains("accountRecommendations(60)"));
-        assertTrue(home.contains("loadSpotifyHome()") && home.contains("accountHomeShelves()"));
-        assertTrue(home.contains("recommendationSongShelves()") && home.contains("AppleChartsService")
-                && home.contains("chartTracks("));
+        String classic = read("com/muoniumplayer/core/screens/ncm/panels/ClassicHomePanel.java");
+        String providers = read("com/muoniumplayer/core/ncm/music/HomeRecommendations.java");
+        for (String panel : new String[]{home, classic}) {
+            assertTrue(panel.contains("HomeRecommendations.subscribe(platform,"));
+            assertFalse(panel.contains("Thread.sleep("));
+            assertTrue(panel.contains("recommendations.close()"));
+            assertTrue(panel.contains("recommendations.invalidated()"));
+        }
+        assertTrue(providers.contains("case YOUTUBE -> youtube()") && providers.contains("accountRecommendations(60)"));
+        assertTrue(providers.contains("case SPOTIFY -> spotify()") && providers.contains("accountHomeShelves()"));
+        assertTrue(providers.contains("recommendationSongShelves()") && providers.contains("AppleChartsService.chartTracks("));
+        assertFalse(providers.contains("getUserPlaylistsSnapshot()") || providers.contains("refreshUserPlaylists()"));
         assertTrue(home.contains("singleTrackFeed(displayedPlayLists)")
                 && home.contains("new MusicWidget(this.pendingHomeTracks.get(index)")
                 && home.contains("ScrollPanel.Alignment.VERTICAL"),

@@ -18,7 +18,12 @@ final class SpectrumCapture {
 
     void request(long now) { leaseUntil = now + 200_000_000L; }
     void suspend() { leaseUntil = 0L; }
-    boolean requested(long now) { return leaseUntil != 0L && now < leaseUntil; }
+    boolean requested(long now) {
+        long deadline = leaseUntil;
+        return deadline != 0L && now < deadline;
+    }
+
+    boolean hasFrame() { return slot.get() == READY; }
 
     void accept(double[] pcm, int channels, int rate, long now) {
         if (!requested(now) || pcm == null || channels < 1 || rate < 8000) return;
@@ -27,13 +32,20 @@ final class SpectrumCapture {
             ringRate = rate;
         }
         lastAccepted = now;
-        for (int i = 0; i + channels <= pcm.length; i += channels) {
-            ringLeft[write] = finite(pcm[i]);
-            ringRight[write] = finite(channels > 1 ? pcm[i + 1] : pcm[i]);
-            write = (write + 1) & (SIZE - 1);
-            count = Math.min(SIZE, count + 1);
-            sincePublication++;
+        int frames = pcm.length / channels;
+        if (frames == 0) return;
+        int cursor = write;
+        // 只保留最后一窗。单声道仅清理一次样本，忽略不完整的尾帧。
+        int skip = Math.max(0, frames - SIZE);
+        for (int i = skip * channels, end = frames * channels; i < end; i += channels) {
+            float left = finite(pcm[i]);
+            ringLeft[cursor] = left;
+            ringRight[cursor] = channels > 1 ? finite(pcm[i + 1]) : left;
+            cursor = (cursor + 1) & (SIZE - 1);
         }
+        write = cursor;
+        count = Math.min(SIZE, count + Math.min(SIZE, frames));
+        sincePublication = (int) Math.min(rate, (long) sincePublication + frames);
         // The producer owns both frame arrays until it release-publishes READY. While READY or
         // READING it only updates the ring, dropping intermediate analysis frames by design.
         if (count < SIZE || sincePublication < rate / 30 || slot.get() != EMPTY) return;

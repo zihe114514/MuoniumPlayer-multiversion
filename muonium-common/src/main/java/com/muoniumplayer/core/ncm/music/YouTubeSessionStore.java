@@ -175,6 +175,7 @@ public final class YouTubeSessionStore {
             data.updatedAt = System.currentTimeMillis();
             data.verifiedAt = 0L;
             data.reauthRequired = false;
+            HomeRecommendations.invalidate(MusicPlatform.YOUTUBE);
             persistLocked();
         }
         return true;
@@ -325,6 +326,7 @@ public final class YouTubeSessionStore {
         synchronized (LOCK) {
             data = new Data();
             loaded = true;
+            HomeRecommendations.invalidate(MusicPlatform.YOUTUBE);
             try {
                 Files.deleteIfExists(ConfigPaths.YOUTUBE_AUTH.toPath());
             } catch (IOException ignored) {

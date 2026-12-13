@@ -39,7 +39,7 @@ class PlayQueueRoomStaticTest {
     void panelRoutesRoomModeThroughTheBridge() throws IOException {
         String body = read(PANEL);
         String sync = between(body, "private void syncRows()", "private boolean matchesRows");
-        assertTrue(sync.contains("this.roomMode ? this.room.snapshot() : CloudMusic.getQueuedNextSongs()"),
+        assertTrue(sync.contains("this.roomMode ? this.room.snapshot() : CloudMusic.queuedNextView(localView)"),
                 "房间模式没有切数据源：抽屉在房间里还在显示永远为空的本地待播段");
         String move = between(body, "private boolean moveDisplayRow", "private void endDrag");
         assertTrue(move.contains("this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to)"),

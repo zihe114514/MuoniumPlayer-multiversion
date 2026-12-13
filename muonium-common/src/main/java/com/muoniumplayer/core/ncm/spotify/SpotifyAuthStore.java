@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.spotify;
 
+import com.muoniumplayer.core.ncm.music.HomeRecommendations;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -142,6 +144,7 @@ public final class SpotifyAuthStore {
             if (!scope.isEmpty()) data.scope = scope;
             data.reauthRequired = false;
             data.authorizedAt = System.currentTimeMillis();
+            HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -204,6 +207,7 @@ public final class SpotifyAuthStore {
         synchronized (LOCK) {
             data = new Data();
             loaded = true;
+            HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
             if (diskless) return;
             try {
                 Files.deleteIfExists(ConfigPaths.SPOTIFY_AUTH.toPath());

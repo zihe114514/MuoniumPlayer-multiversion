@@ -60,8 +60,10 @@ class PanelStateCoverageStaticTest {
         for (String file : new String[]{"HomePanel.java", "ClassicHomePanel.java"}) {
             String source = Files.readString(PANELS.resolve(file)).replace("\r\n", "\n");
             assertTrue(source.contains("private void requestFailure(String message)"), file + " 没有显式的失败入口");
-            // 空状态那一句不是失败，必须还走 requestPlaceholder。
-            assertTrue(source.contains("requestPlaceholder(\"B 站收藏夹为空，或该账号还没建过收藏夹\", false)"),
+            String provider = Files.readString(JAVA.resolve("com/muoniumplayer/core/ncm/music/HomeRecommendations.java"));
+            assertTrue(provider.contains("new Page(List.of(), \"B 站收藏夹为空，或该账号还没建过收藏夹\", true, false, false, true)"));
+            assertTrue(source.contains("if (page.failed()) requestFailure(page.title())"));
+            assertTrue(source.contains("if (page.placeholder()) requestPlaceholder(page.title(), false)"),
                     file + " 把真正的空状态当成失败了");
             assertTrue(source.contains("layoutPlaceholder(data.title, data.spinning, data.failed)"),
                     file + " 失败标志没有传到占位页");

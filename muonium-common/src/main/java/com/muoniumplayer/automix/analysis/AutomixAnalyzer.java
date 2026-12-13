@@ -226,28 +226,27 @@ public final class AutomixAnalyzer {
      * 而几个 LU 正是听众会听成"交接时音量跳了一下"的步长。</p>
      */
     public static float kWeightedLoudness(float[] mono, int sampleRate) {
-        if (mono == null || mono.length == 0 || sampleRate <= 0) return Float.NaN;
+        return mono == null ? Float.NaN : kWeightedLoudness(mono, 0, mono.length, sampleRate);
+    }
 
-        double[] filtered = kWeight(mono, sampleRate);
-
+    /** 每个分析窗口独立初始化滤波器。只保留最近 400 ms 的能量，避免整段双精度副本。 */
+    static float kWeightedLoudness(float[] mono, int from, int end, int sampleRate) {
+        int length = end - from;
+        if (length <= 0 || sampleRate <= 0) return Float.NaN;
         int blockFrames = (int) Math.round(sampleRate * .4);
         if (blockFrames <= 0) return Float.NaN;
         int step = Math.max(1, blockFrames / 4);
-
-        if (filtered.length < blockFrames) {
-            // 短于标准的块结构要求：应直接报告未做门限的均方值，而不是
-            // 拒绝作答，因为 1.5 s 的重叠仍需要一个可供匹配的电平。
-            double mean = meanSquare(filtered, 0, filtered.length);
+        double[] blockPower = weightedBlockPower(mono, from, end, sampleRate, Math.min(length, blockFrames), step);
+        if (length < blockFrames) {
+            double mean = blockPower[0];
             return mean > 1e-12 ? (float) (-.691 + 10.0 * Math.log10(mean)) : Float.NaN;
         }
 
-        int blocks = (filtered.length - blockFrames) / step + 1;
-        double[] blockPower = new double[blocks];
+        int blocks = blockPower.length;
         int kept = 0;
         double gatedSum = 0.0;
         for (int block = 0; block < blocks; block++) {
-            double mean = meanSquare(filtered, block * step, blockFrames);
-            blockPower[block] = mean;
+            double mean = blockPower[block];
             // 绝对门限：-70 LUFS。
             if (mean > 1e-12 && -.691 + 10.0 * Math.log10(mean) > -70.0) {
                 gatedSum += mean;
@@ -275,24 +274,15 @@ public final class AutomixAnalyzer {
         return (float) (-.691 + 10.0 * Math.log10(finalSum / finalCount));
     }
 
-    private static double meanSquare(double[] values, int offset, int length) {
-        if (length <= 0) return 0.0;
-        double sum = 0.0;
-        int end = Math.min(values.length, offset + length);
-        for (int i = offset; i < end; i++) {
-            sum += values[i] * values[i];
-        }
-        int used = end - offset;
-        return used <= 0 ? 0.0 : sum / used;
-    }
-
     /**
      * 应用 BS.1770 的 K 加权两级。两级都是双二阶，系数取自
      * 标准参考设计（高 shelf：1681.97 Hz，Q 0.7071，+3.9998 dB；高通：38.135 Hz，
      * Q 0.5003），再通过双线性变换映射到实际采样率。
      */
-    private static double[] kWeight(float[] mono, int sampleRate) {
-        double[] output = new double[mono.length];
+    private static double[] weightedBlockPower(float[] mono, int from, int end, int sampleRate,
+                                               int size, int step) {
+        double[] power = new double[1 + (end - from - size) / step];
+        double[] ring = new double[size];
 
         // 第 1 级：高 shelf。
         double shelfGainDb = 3.999843853973347;
@@ -308,52 +298,49 @@ public final class AutomixAnalyzer {
         double a1 = 2.0 * (k * k - 1.0) / denominator;
         double a2 = (1.0 - k / shelfQ + k * k) / denominator;
 
-        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
-        for (int i = 0; i < mono.length; i++) {
-            double x0 = mono[i];
-            double y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-            x2 = x1;
-            x1 = x0;
-            y2 = y1;
-            y1 = y0;
-            output[i] = y0;
-        }
-
-        // 第 2 级：高通（RLB 加权）。
+        // 第 2 级：高通（RLB 加权）。两级串联，保持原有逐采样运算顺序。
         double passQ = .5003270373238773;
-        double passHz = 38.13547087602444;
-        k = Math.tan(Math.PI * passHz / sampleRate);
+        k = Math.tan(Math.PI * 38.13547087602444 / sampleRate);
         denominator = 1.0 + k / passQ + k * k;
-        a1 = 2.0 * (k * k - 1.0) / denominator;
-        a2 = (1.0 - k / passQ + k * k) / denominator;
-        b0 = 1.0;
-        b1 = -2.0;
-        b2 = 1.0;
+        double hp1 = 2.0 * (k * k - 1.0) / denominator;
+        double hp2 = (1.0 - k / passQ + k * k) / denominator;
 
-        x1 = 0.0;
-        x2 = 0.0;
-        y1 = 0.0;
-        y2 = 0.0;
-        for (int i = 0; i < output.length; i++) {
-            double x0 = output[i];
-            double y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-            x2 = x1;
-            x1 = x0;
-            y2 = y1;
-            y1 = y0;
-            output[i] = y0;
+        double x1 = 0, x2 = 0, shelf1 = 0, shelf2 = 0, pass1 = 0, pass2 = 0;
+        int write = 0, read = from;
+        for (int block = 0; block < power.length; block++) {
+            int until = from + block * step + size;
+            while (read < until) {
+                double x = mono[read++];
+                double shelf = b0 * x + b1 * x1 + b2 * x2 - a1 * shelf1 - a2 * shelf2;
+                double pass = shelf - 2.0 * shelf1 + shelf2 - hp1 * pass1 - hp2 * pass2;
+                x2 = x1;
+                x1 = x;
+                shelf2 = shelf1;
+                shelf1 = shelf;
+                pass2 = pass1;
+                pass1 = pass;
+                ring[write++] = pass * pass;
+                if (write == size) write = 0;
+            }
+            // 按时间顺序累加，不用滑动减法，避免强音后静音段的误差跨过门限。
+            double sum = 0.0;
+            for (int i = write; i < size; i++) sum += ring[i];
+            for (int i = 0; i < write; i++) sum += ring[i];
+            power[block] = sum / size;
         }
-        return output;
+        return power;
     }
 
     /** 窗口的均方根；无可测量内容时为 0。 */
     public static float rms(float[] mono) {
-        if (mono == null || mono.length == 0) return 0f;
+        return mono == null ? 0f : rms(mono, 0, mono.length);
+    }
+
+    static float rms(float[] mono, int from, int end) {
+        if (end <= from) return 0f;
         double squared = 0.0;
-        for (float value : mono) {
-            squared += (double) value * value;
-        }
-        return (float) Math.sqrt(squared / mono.length);
+        for (int i = from; i < end; i++) squared += (double) mono[i] * mono[i];
+        return (float) Math.sqrt(squared / (end - from));
     }
 
     /**

@@ -105,6 +105,7 @@ final class BilibiliSessionStore {
                 if (!name.isEmpty() && !value.isEmpty()) data.cookies.put(name, value);
             }
             data.updatedAt = System.currentTimeMillis();
+            HomeRecommendations.invalidate(MusicPlatform.BILIBILI);
             persistLocked();
         }
     }
@@ -128,6 +129,7 @@ final class BilibiliSessionStore {
         synchronized (LOCK) {
             data = new Data();
             loaded = true;
+            HomeRecommendations.invalidate(MusicPlatform.BILIBILI);
             try {
                 Files.deleteIfExists(ConfigPaths.BILIBILI_AUTH.toPath());
             } catch (IOException ignored) {

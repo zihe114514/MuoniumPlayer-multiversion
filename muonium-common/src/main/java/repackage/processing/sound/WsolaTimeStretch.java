@@ -121,9 +121,8 @@ public final class WsolaTimeStretch {
         this.mid = new float[ovl * this.channels];
         this.ref = new float[ovl * this.channels];
         this.block = new float[(seq - ovl) * this.channels];
-        // 窗口按 tempo 上限预分配一次，之后 setTempo 不再触发分配（音频线程上不能 new）。
-        int maxSkip = (int) Math.ceil(MAX_TEMPO * (seq - ovl)) + 1;
-        this.window = new float[(Math.max(maxSkip + ovl, seq) + seek) * this.channels];
+        // 最远只访问最后一个候选的序列尾部。tempo 只改变下一块的起点。
+        this.window = new float[(seq + seek - 1) * this.channels];
     }
 
     /** 毫秒换帧，至少 1 帧。 */
@@ -256,18 +255,13 @@ public final class WsolaTimeStretch {
         boolean identity = Math.abs(factor - 1.0) < IDENTITY_EPSILON;
 
         double nominalSkip = factor * (seq - ovl);
-        int skip = (int) Math.floor(nominalSkip + 0.5);
-        if (skip < 1) skip = 1;
-        int windowFrames = Math.max(skip + ovl, seq) + seek;
-        if (windowFrames * channels > window.length) {
-            windowFrames = window.length / channels;
-        }
-
+        boolean search = !identity && midReady;
+        int windowFrames = search ? seq + seek - 1 : seq;
         int startFrame = (int) Math.floor(cursorFrames);
         fillWindow(startFrame, windowFrames);
 
         // 恒等快路径见类注释：偏移 0 就是原样，搜索反而可能被罚项带偏。
-        int offset = (identity || !midReady) ? 0 : seekBestOverlap(windowFrames);
+        int offset = search ? seekBestOverlap() : 0;
 
         if (midReady) {
             // 线性交叉淡化：mid 淡出、新窗口淡入，长度 ovl 帧。
@@ -316,9 +310,7 @@ public final class WsolaTimeStretch {
             int index = base + i;
             window[i] = (index >= 0 && index < length) ? (float) source.at(index) : 0f;
         }
-        for (int i = total; i < window.length; i++) {
-            window[i] = 0f;
-        }
+        // 未填的搜索区在本块不会被访问，下一次搜索会完整覆盖它。
     }
 
     /**
@@ -328,7 +320,7 @@ public final class WsolaTimeStretch {
      * {@code precalcCorrReference}）：两端权重趋零，于是接缝更看重 overlap 中央对不对得上，
      * 边缘的一两个采样对不齐不至于左右结果。</p>
      */
-    private int seekBestOverlap(int windowFrames) {
+    private int seekBestOverlap() {
         for (int f = 0; f < ovl; f++) {
             float weight = (float) f * (float) (ovl - f);
             int mi = f * channels;
@@ -337,8 +329,7 @@ public final class WsolaTimeStretch {
             }
         }
 
-        int limit = Math.min(seek, windowFrames - Math.max(ovl, seq - ovl) - ovl);
-        if (limit < 1) return 0;
+        int limit = seek;
 
         int bestOffset = 0;
         double bestScore = -Double.MAX_VALUE;

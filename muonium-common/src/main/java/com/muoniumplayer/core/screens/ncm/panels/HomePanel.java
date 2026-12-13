@@ -1,19 +1,12 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import lombok.Getter;
-import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
+import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.music.HomeRecommendations;
+import com.muoniumplayer.core.ncm.music.HomeRequests;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.QishuiBackend;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -24,9 +17,7 @@ import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
-import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
-import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -34,7 +25,6 @@ import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.ncm.music.DailyRecommendService;
 import com.muoniumplayer.core.utils.Location;
-import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.ArrayList;
@@ -42,7 +32,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
 /**
@@ -230,26 +219,7 @@ public class HomePanel extends NCMPanel {
                 && !this.scrollPanel.isScrollActive();
     }
 
-    private static final int NETEASE_HOME_TARGET = 240;
-    private static final int NETEASE_PAGE_SIZE = 50;
-    private static final ArrayList<PlayList> playLists = new ArrayList<>();
-    private static volatile boolean neteaseHomeComplete;
-    private static final int QQ_HOME_TARGET = 240;
-    private static volatile List<PlayList> qqHomePlaylists = Collections.emptyList();
-    private static volatile boolean qqHomeLoading;
-    private static final int KUGOU_HOME_TARGET = 240;
-    private static volatile List<PlayList> kugouHomePlaylists = Collections.emptyList();
-    private static volatile boolean kugouHomeLoading;
-    /**
-     * 汽水主页要多少张推荐歌单。发现页那条接口不分页（见 {@code QishuiMusicService#recommendPlaylists}），
-     * 只能靠反复抽样去重凑量，池子实测上限约 150~160 —— 所以这里直接要满，让后端抽到见底为止；
-     * 实际能拿到多少由上游决定。
-     */
-    private static final int QISHUI_HOME_TARGET = 160;
-    private static volatile List<PlayList> qishuiHomePlaylists = Collections.emptyList();
-    private static volatile boolean qishuiHomeLoading;
-    private static volatile List<PlayList> bilibiliHomePlaylists = Collections.emptyList();
-    private static volatile boolean bilibiliHomeLoading;
+    private HomeRequests.Subscription recommendations;
 
     // ─────────────────────────── W2 主页网格几何 ───────────────────────────
     /** 页面左右内边距（SPlayer 主页 {@code px-6}）：页头与网格共用。 */
@@ -279,6 +249,7 @@ public class HomePanel extends NCMPanel {
             this.classicDelegate.onInit();
             return;
         }
+        closeRecommendations();
         this.hostClosed = false;
         this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
         if (this.asyncCardsLoader != null) {
@@ -296,25 +267,7 @@ public class HomePanel extends NCMPanel {
             }
             return;
         }
-        if (platform == MusicPlatform.QQ) {
-            loadQQHome();
-        } else if (platform == MusicPlatform.BODIAN) {
-            loadBodianHome();
-        } else if (platform == MusicPlatform.KUGOU) {
-            loadKuGouHome();
-        } else if (platform == MusicPlatform.YOUTUBE) {
-            loadYouTubeHome();
-        } else if (platform == MusicPlatform.SPOTIFY) {
-            loadSpotifyHome();
-        } else if (platform == MusicPlatform.BILIBILI) {
-            loadBilibiliHome();
-        } else if (platform == MusicPlatform.QISHUI) {
-            loadQishuiHome();
-        } else if (platform == MusicPlatform.APPLE) {
-            loadAppleHome();
-        } else {
-            loadNeteaseHome();
-        }
+        loadRecommendations();
         showInitialPlaceholder();
     }
 
@@ -335,6 +288,7 @@ public class HomePanel extends NCMPanel {
             return;
         }
         this.hostClosed = true;
+        closeRecommendations();
         this.pendingUi.close();
         this.pendingCards = null;
         this.pendingCardIndex = 0;
@@ -436,6 +390,11 @@ public class HomePanel extends NCMPanel {
         }
         this.onHostOpened();
         if (this.hostClosed) return;
+        if (recommendations != null && recommendations.invalidated()) {
+            this.getChildren().clear();
+            this.onHostClosed();
+            this.onInit();
+        }
         if (screen.isContentLayoutReady()) applyPendingLayout();
         this.refreshGridLayout();
         this.reshape.tick();
@@ -625,834 +584,22 @@ public class HomePanel extends NCMPanel {
         }
     }
 
-    private void loadNeteaseHome() {
-        final UiTicket ticket = this.requestTicket;
-        List<PlayList> cached;
-        synchronized (playLists) {
-            cached = new ArrayList<>(playLists);
-        }
-
-        // 在更大的公开页面在后台追加时，
-        //不隐藏已加载的推荐。
-        if (!cached.isEmpty()) {
-            requestLayout(cached, recommendationTitle(cached.size()));
-        }
-        if (neteaseHomeComplete) {
-            return;
-        }
-        // 冷启动：缓存为空时先立起转子，否则这段网络等待期间首页是整片空白。
-        final boolean hadCache = !cached.isEmpty();
-        if (!hadCache) {
-            requestPlaceholder("正在获取推荐歌单…", true);
-        }
-
-        MultiThreadingUtil.runAsync(() -> {
-            LinkedHashMap<Long, PlayList> merged = new LinkedHashMap<>();
-            synchronized (playLists) {
-                for (PlayList playList : playLists) {
-                    if (playList != null) merged.put(playList.getId(), playList);
-                }
-            }
-
-            // 账号感知的每日推荐留在最前，但该端点
-            //刻意只返回一小集，因此不能作为唯一
-            //首页源。
-            appendNeteasePlaylists(merged, CloudMusicApi.recommendResource(), "recommend");
-
-            boolean personalizedLoaded = appendNeteasePlaylists(
-                    merged, CloudMusicApi.personalizedPlaylists(100), "result");
-
-            boolean publicPagesLoaded = true;
-            int offset = 0;
-            int pagesWithoutNewItems = 0;
-            while (merged.size() < NETEASE_HOME_TARGET && offset < NETEASE_HOME_TARGET * 3) {
-                int previousSize = merged.size();
-                boolean pageLoaded = appendNeteasePlaylists(
-                        merged, CloudMusicApi.topPlaylists(NETEASE_PAGE_SIZE, offset), "playlists");
-                if (!pageLoaded) {
-                    publicPagesLoaded = false;
-                    break;
-                }
-
-                offset += NETEASE_PAGE_SIZE;
-                pagesWithoutNewItems = merged.size() == previousSize
-                        ? pagesWithoutNewItems + 1 : 0;
-                if (pagesWithoutNewItems >= 2) {
-                    break;
-                }
-            }
-
-            List<PlayList> result = new ArrayList<>(merged.values());
-            if (result.size() > NETEASE_HOME_TARGET) {
-                result = new ArrayList<>(result.subList(0, NETEASE_HOME_TARGET));
-            }
-
-            if (!result.isEmpty()) {
-                synchronized (playLists) {
-                    playLists.clear();
-                    playLists.addAll(result);
-                }
-            }
-
-            // 若一个公开源失败，保持缓存可用但允许下次访问
-            //重试填充，而非永久锁定在部分的首次回答上。
-            neteaseHomeComplete = personalizedLoaded
-                    && publicPagesLoaded
-                    && !result.isEmpty();
-
-            final List<PlayList> displayed = result;
-            publishCallback(ticket, () -> {
-                if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-                if (!displayed.isEmpty()) {
-                    requestLayout(displayed, recommendationTitle(displayed.size()));
-                    return;
-                }
-                // 一件都没取到时必须给个终态：否则上面立起的转子会一直转下去，
-                // 那比"页面空白"更糟 —— 用户会一直等一个不会来的结果。
-                // 有缓存时页面上已经是真实内容，不能拿失败提示把它盖掉。
-                if (hadCache) return;
-                requestFailure("推荐歌单获取失败，请稍后重试");
-            });
-
-            System.out.println("[Music] Loaded " + result.size() + " Netease homepage playlists.");
-        });
-    }
-
-    private static boolean appendNeteasePlaylists(Map<Long, PlayList> destination,
-                                                   com.muoniumplayer.core.ncm.RequestUtil.RequestAnswer answer,
-                                                   String arrayName) {
-        try {
-            if (answer == null || answer.getStatus() < 200 || answer.getStatus() >= 300) {
-                return false;
-            }
-
-            JsonObject response = answer.toJsonObject();
-            JsonElement code = response == null ? null : response.get("code");
-            if (response == null || code == null || !code.isJsonPrimitive()
-                    || code.getAsInt() != 200 || !response.has(arrayName)
-                    || !response.get(arrayName).isJsonArray()) {
-                return false;
-            }
-
-            JsonArray playlists = response.getAsJsonArray(arrayName);
-            for (JsonElement element : playlists) {
-                if (!element.isJsonObject()) continue;
-
-                try {
-                    JsonObject object = element.getAsJsonObject();
-                    if (object.has("picUrl") && !object.get("picUrl").isJsonNull()) {
-                        object.addProperty("coverImgUrl", object.get("picUrl").getAsString());
-                    }
-                    if (object.has("playcount") && !object.get("playcount").isJsonNull()) {
-                        object.addProperty("playCount", object.get("playcount").getAsLong());
-                    }
-
-                    PlayList playList = JsonUtils.parse(object, PlayList.class);
-                    if (playList == null || playList.getId() == 0 || playList.getName() == null
-                            || playList.getName().trim().isEmpty() || playList.getCoverUrl() == null
-                            || playList.getCoverUrl().trim().isEmpty()) {
-                        continue;
-                    }
-                    destination.putIfAbsent(playList.getId(), playList);
-                } catch (Throwable ignored) {
-                    // 一条畸形推荐绝不能丢弃其后每个有效条目。
-                }
-            }
-            return true;
-        } catch (Throwable throwable) {
-            System.err.println("[Music] Failed to parse Netease homepage page '"
-                    + arrayName + "': " + throwable.getMessage());
-            return false;
-        }
-    }
-
-    private static String recommendationTitle(int count) {
-        return count > 0 ? "推荐歌单 · " + count : "推荐歌单";
-    }
-    private void loadQQHome() {
-        final UiTicket ticket = this.requestTicket;
-        List<PlayList> cached = new ArrayList<>(qqHomePlaylists);
-        if (!cached.isEmpty()) {
-            requestLayout(cached, qqRecommendationTitle(cached.size()));
-            return;
-        }
-
-        // 无论这次是否真的发起请求，都要先给出"在忙"的反馈：另一个实例正在加载时直接 return，
-        // 原来会留下一个空白页面，看起来像点了没反应。
-        requestPlaceholder("正在获取 QQ 音乐推荐…", true);
-
-        synchronized (HomePanel.class) {
-            if (qqHomeLoading) {
-                // 已有一次加载在飞：不重复发请求，改为等它把缓存填好再自己布局。
-                // 原来是直接 return —— 现在上面立了转子，直接返回会让它永远转下去，
-                // 因为那次加载的完成回调作用在另一个 HomePanel 实例上。
-                MultiThreadingUtil.runAsync(() -> awaitQQHomeCache(ticket));
-                return;
-            }
-            qqHomeLoading = true;
-        }
-
-        MultiThreadingUtil.runAsync(() -> {
-            List<PlayList> result = Collections.emptyList();
-            try {
-                // 内置音源层 已提供 QQ 发现页 GetRecommendFeed，优先展示真实推荐歌单。
-                result = NeteaseMusicService.getQQRecommendPlaylists(QQ_HOME_TARGET);
-                if (result.isEmpty()) {
-                    // 推荐接口临时不可用时才回退到排行榜，避免主页整页空白。
-                    List<Music> tracks = NeteaseMusicService.getQQTopTracks(50);
-                    String cover = tracks.isEmpty() ? "" : tracks.get(0).getCoverUrl(256);
-                    PlayList top = new PlayList(-260026L,
-                            tracks.isEmpty() ? "巅峰热歌榜（暂时无可用曲目）" : "巅峰榜 · 热歌",
-                            cover, tracks.size(), 0L, null, "QQ 音乐热门歌曲", 0L);
-                    top.setPlatform(MusicPlatform.QQ);
-                    top.setPlatformPlaylistId("toplist:26");
-                    top.setSearchMode(true);
-                    top.setMusics(new CopyOnWriteArrayList<>(tracks));
-                    top.setMusicsQueried(true);
-                    top.setMusicsLoaded(true);
-                    result = Collections.singletonList(top);
-                }
-
-                result = new ArrayList<>(result);
-                if (NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
-                    try {
-                        appendQQTrackShelf(result, -260027L, "每日歌曲", "qq-daily",
-                                "QQ 音乐每日推荐");
-                    } catch (Throwable throwable) {
-                        System.err.println("[Music/QQ] Daily songs unavailable: " + throwable.getMessage());
-                    }
-                    try {
-                        appendQQTrackShelf(result, -260028L, "猜你喜欢", "qq-guess",
-                                "QQ 音乐个性化推荐");
-                    } catch (Throwable throwable) {
-                        System.err.println("[Music/QQ] Guess-you-like unavailable: " + throwable.getMessage());
-                    }
-                }
-
-                qqHomePlaylists = Collections.unmodifiableList(new ArrayList<>(result));
-                final List<PlayList> displayed = new ArrayList<>(result);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-                    if (!displayed.isEmpty()) {
-                        requestLayout(displayed, qqRecommendationTitle(displayed.size()));
-                    } else {
-                        requestFailure("QQ 音乐推荐获取失败，请稍后重试");
-                    }
+    private void loadRecommendations() {
+        UiTicket ticket = requestTicket;
+        if (platform == MusicPlatform.BODIAN) platformAccountId = BodianMusicService.getAccountId();
+        requestPlaceholder("正在获取" + platform.getDisplayName() + "推荐…", true);
+        recommendations = HomeRecommendations.subscribe(platform,
+                task -> publishCallback(ticket, task), page -> {
+                    if (page.failed()) requestFailure(page.title());
+                    else if (platform == MusicPlatform.QISHUI) requestQishuiProgress(page.playlists());
+                    else if (page.placeholder()) requestPlaceholder(page.title(), false);
+                    else requestLayout(page.playlists(), page.title());
                 });
-            } catch (Throwable throwable) {
-                // 原来这里只有 finally：推荐与排行榜双双抛异常时转子会永远转下去。
-                System.err.println("[Music] QQ 首页加载失败: " + throwable);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestFailure("QQ 音乐推荐获取失败，请稍后重试");
-                });
-            } finally {
-                qqHomeLoading = false;
-            }
-        });
     }
 
-    private static void appendQQTrackShelf(List<PlayList> destination, long id, String name,
-                                          String platformId, String description) {
-        List<Music> tracks = "qq-daily".equals(platformId)
-                ? NeteaseMusicService.getQQDailySongs()
-                : NeteaseMusicService.getQQGuessYouLike();
-        if (tracks == null || tracks.isEmpty()) return;
-        Music first = tracks.get(0);
-        PlayList shelf = new PlayList(id, name, first.getCoverUrl(256), tracks.size(), 0L,
-                null, description, 0L);
-        shelf.setPlatform(MusicPlatform.QQ);
-        shelf.setPlatformPlaylistId(platformId);
-        shelf.setSearchMode(true);
-        shelf.setMusics(new CopyOnWriteArrayList<>(tracks));
-        shelf.setMusicsQueried(true);
-        shelf.setMusicsLoaded(true);
-        destination.add(shelf);
-    }
-
-    /** 等另一次 QQ 首页加载填好缓存（最多 20 秒），然后用它布局本实例。超时按失败处理。 */
-    private void awaitQQHomeCache(UiTicket ticket) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (qqHomeLoading && System.nanoTime() - deadline < 0L) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = new ArrayList<>(qqHomePlaylists);
-        publishCallback(ticket, () -> {
-            if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-            if (cached.isEmpty()) {
-                requestFailure("QQ 音乐推荐获取失败，请稍后重试");
-            } else {
-                requestLayout(cached, qqRecommendationTitle(cached.size()));
-            }
-        });
-    }
-
-    private static String qqRecommendationTitle(int count) {
-        return count > 1 ? "QQ 音乐 · 推荐歌单 · " + count : "QQ 音乐 · 巅峰榜";
-    }
-
-    private static volatile List<PlayList> bodianHomePlaylists = Collections.emptyList();
-    private static volatile String bodianHomeAccountId = "";
-    private static volatile boolean bodianHomeLoading;
-
-    private void loadBodianHome() {
-        final UiTicket ticket = this.requestTicket;
-        final String accountId = BodianMusicService.getAccountId();
-        final List<PlayList> cached = new ArrayList<>(bodianHomePlaylists);
-        if (!cached.isEmpty() && accountId.equals(bodianHomeAccountId)) {
-            requestLayout(cached, bodianRecommendationTitle(cached.size()));
-            return;
-        }
-        requestPlaceholder("正在获取波点音乐推荐…", true);
-
-        synchronized (HomePanel.class) {
-            if (bodianHomeLoading) {
-                MultiThreadingUtil.runAsync(() -> awaitBodianHomeCache(ticket, accountId));
-                return;
-            }
-            bodianHomeLoading = true;
-        }
-
-        MultiThreadingUtil.runAsync(() -> {
-            List<PlayList> result = new ArrayList<>();
-            try {
-                result.addAll(BodianMusicService.recommendPlaylists(120));
-                if (!accountId.isEmpty()) appendBodianPersonalizedTracks(result);
-                if (accountId.equals(BodianMusicService.getAccountId())) {
-                    bodianHomePlaylists = Collections.unmodifiableList(new ArrayList<>(result));
-                    bodianHomeAccountId = accountId;
-                }
-                final List<PlayList> displayed = new ArrayList<>(result);
-                publishCallback(ticket, () -> {
-                    if (!displayed.isEmpty()) {
-                        requestLayout(displayed, bodianRecommendationTitle(displayed.size()));
-                    } else {
-                        requestFailure("波点音乐推荐获取失败，请稍后重试");
-                    }
-                });
-            } catch (Throwable failure) {
-                System.err.println("[Music/Bodian] Home recommendations failed: " + failure.getMessage());
-                publishCallback(ticket, () -> requestFailure("波点音乐推荐获取失败，请稍后重试"));
-            } finally {
-                bodianHomeLoading = false;
-            }
-        });
-    }
-
-    private static void appendBodianPersonalizedTracks(List<PlayList> destination) {
-        List<Music> tracks = BodianMusicService.personalizedTracks(50);
-        if (tracks == null || tracks.isEmpty()) return;
-        Music first = tracks.get(0);
-        PlayList shelf = new PlayList(-260029L, "猜你喜欢", first.getCoverUrl(256), tracks.size(),
-                0L, null, "波点音乐个性化推荐", 0L);
-        shelf.setPlatform(MusicPlatform.BODIAN);
-        shelf.setPlatformPlaylistId("home:personalized-tracks");
-        shelf.setSearchMode(true);
-        shelf.setMusics(new CopyOnWriteArrayList<>(tracks));
-        shelf.setMusicsQueried(true);
-        shelf.setMusicsLoaded(true);
-        destination.add(shelf);
-    }
-
-    private void awaitBodianHomeCache(UiTicket ticket, String accountId) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (bodianHomeLoading && System.nanoTime() - deadline < 0L) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = accountId.equals(bodianHomeAccountId)
-                ? new ArrayList<>(bodianHomePlaylists) : Collections.emptyList();
-        publishCallback(ticket, () -> {
-            if (cached.isEmpty()) requestFailure("波点音乐推荐获取失败，请稍后重试");
-            else requestLayout(cached, bodianRecommendationTitle(cached.size()));
-        });
-    }
-
-    private static String bodianRecommendationTitle(int count) {
-        return "波点音乐 · 推荐与个性化 · " + count;
-    }
-
-    /**
-     * 酷狗首页。结构照 {@link #loadQQHome()}：先用静态缓存立即出图，冷启动立转子，
-     * 已有另一次加载在飞时不重复发请求、改为等缓存（否则那次加载的回调作用在别的实例上，
-     * 本实例的转子会一直转）。
-     */
-    private void loadKuGouHome() {
-        final UiTicket ticket = this.requestTicket;
-        List<PlayList> cached = new ArrayList<>(kugouHomePlaylists);
-        if (!cached.isEmpty()) {
-            requestLayout(cached, kugouRecommendationTitle(cached.size()));
-            return;
-        }
-
-        requestPlaceholder("正在获取酷狗推荐歌单…", true);
-
-        synchronized (HomePanel.class) {
-            if (kugouHomeLoading) {
-                MultiThreadingUtil.runAsync(() -> awaitKuGouHomeCache(ticket));
-                return;
-            }
-            kugouHomeLoading = true;
-        }
-
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                List<PlayList> result = KuGouMusicService.recommendPlaylists(KUGOU_HOME_TARGET);
-                if (result.isEmpty()) {
-                    // 推荐接口临时不可用时回退到榜单，避免主页整页空白。
-                    result = KuGouMusicService.rankPlaylists();
-                }
-                kugouHomePlaylists = Collections.unmodifiableList(new ArrayList<>(result));
-                final List<PlayList> displayed = new ArrayList<>(result);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-                    if (!displayed.isEmpty()) {
-                        requestLayout(displayed, kugouRecommendationTitle(displayed.size()));
-                    } else {
-                        requestFailure("酷狗推荐获取失败，请稍后重试");
-                    }
-                });
-            } catch (Throwable throwable) {
-                System.err.println("[Music] 酷狗首页加载失败: " + throwable);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestFailure("酷狗推荐获取失败，请稍后重试");
-                });
-            } finally {
-                kugouHomeLoading = false;
-            }
-        });
-    }
-
-    /** 等另一次酷狗首页加载填好缓存（最多 20 秒），然后用它布局本实例。超时按失败处理。 */
-    private void awaitKuGouHomeCache(UiTicket ticket) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (kugouHomeLoading && System.nanoTime() - deadline < 0L) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = new ArrayList<>(kugouHomePlaylists);
-        publishCallback(ticket, () -> {
-            if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-            if (cached.isEmpty()) {
-                requestFailure("酷狗推荐获取失败，请稍后重试");
-            } else {
-                requestLayout(cached, kugouRecommendationTitle(cached.size()));
-            }
-        });
-    }
-
-    private static String kugouRecommendationTitle(int count) {
-        return count > 0 ? "酷狗音乐 · 推荐歌单 · " + count : "酷狗音乐 · 推荐歌单";
-    }
-
-    // ── YouTube Music 主页 ─────────────────────────────────────────────────
-
-    private static List<PlayList> youtubeRecommendationShelves;
-    private static boolean youtubeHomeLoading;
-
-    /**
-     * YouTube Music 未登录时仍保持匿名搜索/播放；登录后用喜欢的歌曲作种子生成个人电台歌曲流。
-     * 主页展示推荐曲目，不把账号资料库歌单混入推荐区。
-     */
-    private void loadYouTubeHome() {
-        final UiTicket ticket = this.requestTicket;
-        if (!com.muoniumplayer.core.ncm.music.YouTubeSessionStore.isLoggedIn()) {
-            requestLayout(Collections.emptyList(), "YouTube Music · 使用搜索，登录后查看你的音乐");
-            return;
-        }
-        List<PlayList> cached = youtubeRecommendationShelves;
-        if (cached != null && !cached.isEmpty()) {
-            requestLayout(cached, "YouTube Music · 为你推荐");
-            return;
-        }
-        requestPlaceholder("正在生成 YouTube Music 个人电台…", true);
-        synchronized (HomePanel.class) {
-            if (youtubeHomeLoading) {
-                MultiThreadingUtil.runAsync(() -> awaitYouTubeHomeCache(ticket));
-                return;
-            }
-            youtubeHomeLoading = true;
-        }
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                List<com.muoniumplayer.core.ncm.music.YouTubeMusicService.Track> tracks =
-                        com.muoniumplayer.core.ncm.music.YouTubeMusicService.accountRecommendations(60);
-                List<Music> songs = new ArrayList<>();
-                for (com.muoniumplayer.core.ncm.music.YouTubeMusicService.Track track : tracks) {
-                    Music song = Music.fromYouTubeMusicTrack(track);
-                    if (song != null) songs.add(song);
-                }
-                List<PlayList> result = songs.isEmpty() ? Collections.emptyList()
-                        : Collections.singletonList(trackShelf(MusicPlatform.YOUTUBE,
-                        "youtube-home-personal-fm", "为你推荐 · 个人电台", songs));
-                youtubeRecommendationShelves = Collections.unmodifiableList(new ArrayList<>(result));
-                final List<PlayList> displayed = new ArrayList<>(result);
-                publishCallback(ticket, () -> {
-                    if (displayed.isEmpty()) {
-                        requestLayout(Collections.emptyList(), "YouTube Music · 使用搜索开始播放");
-                    } else {
-                        requestLayout(displayed, "YouTube Music · 为你推荐");
-                    }
-                });
-            } finally {
-                youtubeHomeLoading = false;
-            }
-        });
-    }
-
-    private void awaitYouTubeHomeCache(UiTicket ticket) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (youtubeHomeLoading && System.nanoTime() < deadline) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = youtubeRecommendationShelves;
-        publishCallback(ticket, () -> requestLayout(cached == null ? Collections.emptyList() : cached,
-                cached == null || cached.isEmpty() ? "YouTube Music · 使用搜索开始播放"
-                        : "YouTube Music · 为你推荐"));
-    }
-
-    // ── Spotify 主页 ────────────────────────────────────────────────────────
-
-    private static List<PlayList> spotifyRecommendationShelves;
-    private static boolean spotifyHomeLoading;
-
-    /** Spotify Web API 可稳定提供的个性化歌曲流；资料库歌单留在账号侧栏。 */
-    private void loadSpotifyHome() {
-        final UiTicket ticket = this.requestTicket;
-        if (!com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.isLoggedIn()) {
-            requestLayout(Collections.emptyList(), "Spotify · 登录后查看喜欢、热门与最近播放");
-            return;
-        }
-        List<PlayList> cached = spotifyRecommendationShelves;
-        if (cached != null && !cached.isEmpty()) {
-            requestLayout(cached, "Spotify · 为你精选歌曲");
-            return;
-        }
-        requestPlaceholder("正在整理 Spotify 个性化歌曲…", true);
-        synchronized (HomePanel.class) {
-            if (spotifyHomeLoading) {
-                MultiThreadingUtil.runAsync(() -> awaitSpotifyHomeCache(ticket));
-                return;
-            }
-            spotifyHomeLoading = true;
-        }
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                List<PlayList> result = com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.accountHomeShelves();
-                spotifyRecommendationShelves = Collections.unmodifiableList(result);
-                final List<PlayList> displayed = new ArrayList<>(result);
-                publishCallback(ticket, () -> {
-                    if (displayed.isEmpty()) {
-                        requestLayout(Collections.emptyList(), "Spotify · 使用搜索开始播放");
-                    } else {
-                        requestLayout(displayed, "Spotify · 为你精选歌曲");
-                    }
-                });
-            } catch (Throwable failure) {
-                System.err.println("[Music/Spotify] Home recommendations failed: " + failure.getMessage());
-                spotifyRecommendationShelves = Collections.emptyList();
-                publishCallback(ticket, () -> requestLayout(Collections.emptyList(),
-                        "Spotify 推荐暂不可用 · 使用搜索开始播放"));
-            } finally {
-                spotifyHomeLoading = false;
-            }
-        });
-    }
-
-    private void awaitSpotifyHomeCache(UiTicket ticket) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (spotifyHomeLoading && System.nanoTime() < deadline) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = spotifyRecommendationShelves;
-        publishCallback(ticket, () -> requestLayout(cached == null ? Collections.emptyList() : cached,
-                cached == null || cached.isEmpty() ? "Spotify · 使用搜索开始播放"
-                        : "Spotify · 为你精选歌曲"));
-    }
-
-    private static PlayList trackShelf(MusicPlatform platform, String key, String title, List<Music> songs) {
-        if (songs == null || songs.isEmpty()) return null;
-        PlayList shelf = new PlayList(stableHomeShelfId(key), title, songs.get(0).getCoverUrl(256),
-                songs.size(), 0L, null, platform.getDisplayName(), 0L);
-        shelf.setPlatform(platform);
-        shelf.setPlatformPlaylistId(key);
-        shelf.setSearchMode(true);
-        shelf.setMusics(new CopyOnWriteArrayList<>(songs));
-        shelf.setMusicsQueried(true);
-        shelf.setMusicsLoaded(true);
-        return shelf;
-    }
-
-    private static long stableHomeShelfId(String key) {
-        long hash = 0xcbf29ce484222325L;
-        for (byte value : key.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
-            hash ^= value & 0xff;
-            hash *= 0x100000001b3L;
-        }
-        return hash;
-    }
-
-    /**
-     * B 站首页。
-     *
-     * <p>B 站没有推荐歌单这个接口，能拿得出手的是<b>自己的收藏夹</b>，所以这一页登录后就是收藏夹
-     * 卡片。未登录时保持原来的提示文案 —— 匿名浏览和播放本来就是通的，别写成「请先登录」。</p>
-     */
-    // ── Apple 主页 ──────────────────────────────────────────────────────────
-
-    private static List<PlayList> appleRecommendationShelves;
-    private static boolean appleHomeLoading;
-
-    /**
-     * Apple 主页展示个性化推荐歌单展开后的歌曲；未登录或推荐没有歌曲时用地区热门歌曲兜底。
-     * 账号资料库歌单只留在侧栏。
-     */
-    private void loadAppleHome() {
-        final UiTicket ticket = this.requestTicket;
-        List<PlayList> cached = appleRecommendationShelves;
-        if (cached != null && !cached.isEmpty()) {
-            requestLayout(cached, "Apple Music · 为你推荐歌曲");
-            return;
-        }
-        requestPlaceholder("正在获取 Apple Music 推荐…", true);
-        synchronized (HomePanel.class) {
-            if (appleHomeLoading) {
-                MultiThreadingUtil.runAsync(() -> awaitAppleHomeCache(ticket));
-                return;
-            }
-            appleHomeLoading = true;
-        }
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                List<PlayList> result = new ArrayList<>(com.muoniumplayer.core.ncm.apple.AppleMusicService
-                        .recommendationSongShelves());
-                String title = "Apple Music · 为你推荐歌曲";
-                if (result.isEmpty()) {
-                    List<Music> chartTracks = com.muoniumplayer.core.ncm.apple.chart.AppleChartsService
-                            .chartTracks(com.muoniumplayer.core.ncm.apple.AppleConfigStore.storefront());
-                    PlayList shelf = chartTracks == null || chartTracks.isEmpty() ? null
-                            : trackShelf(MusicPlatform.APPLE, "apple-home-chart", "热门歌曲 · Top 100", chartTracks);
-                    result = shelf == null ? Collections.emptyList() : new ArrayList<>(Collections.singletonList(shelf));
-                    title = "Apple Music · 热门歌曲";
-                }
-                appleRecommendationShelves = Collections.unmodifiableList(new ArrayList<>(result));
-                final List<PlayList> displayed = new ArrayList<>(result);
-                final String titleLine = title + " · " + displayed.size();
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() != MusicPlatform.APPLE) return;
-                    if (!displayed.isEmpty()) {
-                        requestLayout(displayed, titleLine);
-                    } else {
-                        requestFailure("Apple Music 推荐获取失败，请稍后重试");
-                    }
-                });
-            } finally {
-                appleHomeLoading = false;
-            }
-        });
-    }
-
-    /** 等另一次 Apple 主页加载填好缓存（最多 20 秒），超时按失败处理。 */
-    private void awaitAppleHomeCache(UiTicket ticket) {
-        for (int i = 0; i < 100; i++) {
-            List<PlayList> cached = appleRecommendationShelves;
-            if (cached != null && !cached.isEmpty()) {
-                if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.APPLE) {
-                    publishCallback(ticket, () -> {
-                        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.APPLE) {
-                            List<PlayList> shown = appleRecommendationShelves;
-                            if (shown != null && !shown.isEmpty()) {
-                                requestLayout(shown, "Apple Music · 为你推荐歌曲");
-                            }
-                        }
-                    });
-                }
-                return;
-            }
-            if (!appleHomeLoading) break;
-            try {
-                Thread.sleep(200);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
-        publishCallback(ticket, () -> {
-            if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.APPLE) {
-                requestFailure("Apple Music 推荐获取失败，请稍后重试");
-            }
-        });
-    }
-
-    private void loadBilibiliHome() {
-        final UiTicket ticket = this.requestTicket;
-        if (!NeteaseMusicService.isLoggedIn(MusicPlatform.BILIBILI)) {
-            requestLayout(Collections.emptyList(), "哔哩哔哩 · 搜索、粘贴 BV号或视频链接");
-            return;
-        }
-
-        List<PlayList> cached = new ArrayList<>(bilibiliHomePlaylists);
-        if (!cached.isEmpty()) {
-            requestLayout(cached, "我的收藏夹 · " + cached.size());
-            return;
-        }
-
-        requestPlaceholder("正在获取 B 站收藏夹…", true);
-        synchronized (HomePanel.class) {
-            if (bilibiliHomeLoading) {
-                // 已有加载在飞：不能直接 return——那次加载的回调只 layout 到当时那个实例上，
-                // 快速进出 B 站主页时新实例的转子会永远转下去。与汽水页同款等待后自铺。
-                MultiThreadingUtil.runAsync(() -> awaitBilibiliHomeCache(ticket));
-                return;
-            }
-            bilibiliHomeLoading = true;
-        }
-
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                List<PlayList> result = BilibiliFavoriteService.userPlaylists();
-                bilibiliHomePlaylists = Collections.unmodifiableList(new ArrayList<>(result));
-                final List<PlayList> displayed = new ArrayList<>(result);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-                    if (!displayed.isEmpty()) {
-                        requestLayout(displayed, "我的收藏夹 · " + displayed.size());
-                    } else {
-                        requestPlaceholder("B 站收藏夹为空，或该账号还没建过收藏夹", false);
-                    }
-                });
-            } catch (Throwable throwable) {
-                System.err.println("[Music] B 站首页加载失败: " + throwable);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestFailure("B 站收藏夹获取失败，请稍后重试");
-                });
-            } finally {
-                bilibiliHomeLoading = false;
-            }
-        });
-    }
-
-    /** 在飞的 B 站收藏夹加载落地后，把缓存铺到<b>当前</b>这个实例上（等待上限 20 秒）。 */
-    private void awaitBilibiliHomeCache(UiTicket ticket) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (bilibiliHomeLoading && System.nanoTime() - deadline < 0L) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = new ArrayList<>(bilibiliHomePlaylists);
-        publishCallback(ticket, () -> {
-            if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-            if (cached.isEmpty()) {
-                requestFailure("B 站收藏夹获取失败，请稍后重试");
-            } else {
-                requestLayout(cached, "我的收藏夹 · " + cached.size());
-            }
-        });
-    }
-
-    /** 汽水首页：公开发现流直接铺成推荐歌单卡片墙。 */
-    private void loadQishuiHome() {
-        final UiTicket ticket = this.requestTicket;
-        List<PlayList> cached = new ArrayList<>(qishuiHomePlaylists);
-        if (!cached.isEmpty()) {
-            requestLayout(cached, qishuiRecommendationTitle(cached.size()));
-            return;
-        }
-
-        requestPlaceholder("正在获取汽水推荐歌单…", true);
-        synchronized (HomePanel.class) {
-            if (qishuiHomeLoading) {
-                MultiThreadingUtil.runAsync(() -> awaitQishuiHomeCache(ticket));
-                return;
-            }
-            qishuiHomeLoading = true;
-        }
-
-        // All cumulative snapshots share the request ticket, independently of deferred UI layout.
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                // 「每日推荐」虚拟卡排在墙最前：曲目来自 feed/song-tab，打开即取今天的一页。
-                // 需要登录 + 签名后端；缺一个就别放这张卡，免得点开是一片空白。
-                final PlayList daily = QishuiMusicService.isLoggedIn() && QishuiBackend.isAvailable()
-                        ? QishuiMusicService.dailyFeedCard() : null;
-                // 渐进式：第一轮采样先铺首屏，后面几轮在后台补齐再追加。
-                // 原来是等全部采样跑完才一次性显示，用户要为最后那几十张干等两秒多。
-                List<PlayList> sampled = QishuiMusicService.recommendPlaylists(QISHUI_HOME_TARGET,
-                        partial -> publishQishuiProgress(partial, daily, ticket));
-                // 「每日推荐」虚拟卡排在墙最前，但它自己不算「这次拉到了内容」。
-                final List<PlayList> displayed = new ArrayList<>(sampled.size() + 1);
-                if (daily != null) displayed.add(daily);
-                displayed.addAll(sampled);
-                // 只拿到了那张虚拟卡（采样空手）时不要进缓存：缓存下来会让下一次进主页被
-                // cache-first 分支直接命中，于是永远不再重试 —— 一次网络抖动就变成
-                // 「主页再也不出内容」。宁可下次再拉一次。
-                if (!sampled.isEmpty()) {
-                    qishuiHomePlaylists = Collections.unmodifiableList(new ArrayList<>(displayed));
-                }
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-                    if (!displayed.isEmpty()) {
-                        requestQishuiProgress(displayed);
-                    } else {
-                        requestFailure("汽水推荐歌单获取失败，请稍后重试");
-                    }
-                });
-            } catch (Throwable throwable) {
-                System.err.println("[Music] 汽水首页加载失败: " + throwable);
-                publishCallback(ticket, () -> {
-                    if (NeteaseMusicService.getCurrentPlatform() == platform)
-                        requestFailure("汽水推荐歌单获取失败，请稍后重试");
-                });
-            } finally {
-                qishuiHomeLoading = false;
-            }
-        });
-    }
-
-    /**
-     * 一轮采样到手的部分结果：第一次调用铺首屏，之后只把新增的那些追加进去。
-     *
-     * <p>在采样线程上被调，所以这里立刻把列表拷一份再切主线程 —— 上游传下来的是当轮快照，
-     * 但拷贝的成本远小于在主线程上做判重与建控件。</p>
-     */
-    private void publishQishuiProgress(List<PlayList> partial, PlayList daily, UiTicket ticket) {
-        final List<PlayList> snapshot = new ArrayList<>(partial.size() + 1);
-        if (daily != null) snapshot.add(daily);
-        snapshot.addAll(partial);
-        // Cache publication must not depend on whether the old screen/request still owns UI.
-        if (!partial.isEmpty()) {
-            qishuiHomePlaylists = Collections.unmodifiableList(new ArrayList<>(snapshot));
-        }
-        publishCallback(ticket, () -> requestQishuiProgress(snapshot));
+    private void closeRecommendations() {
+        if (recommendations != null) recommendations.close();
+        recommendations = null;
     }
 
     /**
@@ -1481,27 +628,6 @@ public class HomePanel extends NCMPanel {
             this.pendingCards = new ArrayList<>(fresh);
             this.pendingCardIndex = 0;
         }
-    }
-
-    private void awaitQishuiHomeCache(UiTicket ticket) {
-        final long deadline = System.nanoTime() + 20_000_000_000L;
-        while (qishuiHomeLoading && System.nanoTime() - deadline < 0L) {
-            try {
-                Thread.sleep(120L);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        final List<PlayList> cached = new ArrayList<>(qishuiHomePlaylists);
-        publishCallback(ticket, () -> {
-            if (NeteaseMusicService.getCurrentPlatform() != platform) return;
-            if (cached.isEmpty()) {
-                requestFailure("汽水推荐歌单获取失败，请稍后重试");
-            } else {
-                requestLayout(cached, qishuiRecommendationTitle(cached.size()));
-            }
-        });
     }
 
     private static String qishuiRecommendationTitle(int count) {

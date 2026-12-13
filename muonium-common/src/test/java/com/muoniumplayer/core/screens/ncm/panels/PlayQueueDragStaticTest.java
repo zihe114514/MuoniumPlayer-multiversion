@@ -95,7 +95,8 @@ class PlayQueueDragStaticTest {
         assertTrue(body.contains("Math.min(DRAWER_PADDING,"),
                 "外扩没有以抽屉内边距封顶：行会画出抽屉外面");
         String settling = between(body, "double lifted = 0.0;", "dragOverhangY =");
-        assertTrue(settling.contains("for (QueueRow row : this.rows)") && settling.contains("this.fadingRows"),
+        assertTrue(settling.contains("this.rows.get(slot)") && settling.contains("this.fadingRows.get(index)")
+                        && settling.split("lifted = Math.max\\(lifted, row.lift\\)", -1).length == 3,
                 "外扩量又改成只看正在被拖的那一行：松手瞬间 draggingRow 清空，回落中的行会被重新削掉一截");
         assertFalse(body.contains("draggingRow == null ? 0.0 :"),
                 "外扩量按 draggingRow 取：松手那一帧就归零了");
