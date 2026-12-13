@@ -313,6 +313,27 @@ class Port12110StaticTest {
     }
 
     @Test
+    void trailStateIsRestoredBeforeImmediateWorldDraws() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertFalse(billboard.contains("beginOffscreenBatch("), "世界收批不能发生在离屏状态内");
+        int start = host.indexOf("static boolean renderOffscreen(Runnable draw)");
+        String method = host.substring(start, host.indexOf("static DirectContext context()", start));
+        int capture = method.indexOf("SNAPSHOT.capture()");
+        int draw = method.indexOf("draw.run()");
+        int cleanup = method.indexOf("finally");
+        assertTrue(capture >= 0 && capture < method.indexOf("try {") && method.indexOf("try {") < draw
+                && draw == method.lastIndexOf("draw.run()") && draw < cleanup
+                && cleanup < method.indexOf("restoreMinecraftState()"));
+        String snapshot = host.substring(host.indexOf("void capture()"), host.indexOf("void restore()"));
+        assertTrue(snapshot.contains("GL_VIEWPORT, viewport") && host.contains("SNAPSHOT.viewport"));
+        assertTrue(host.contains("setViewportExactly(vp[0], vp[1], vp[2], vp[3])")
+                && host.contains("GlStateManager._viewport(x, y, width, height)")
+                && host.contains("GL11.glViewport(x, y, width, height)"),
+                "渲染器可能跳过缓存命中的 _viewport，必须写回真实视口");
+    }
+
+    @Test
     @DisplayName("动态缓冲失效名与特效批次身份都有防线")
     void 缓冲恢复与特效收批不会留下幽灵顶点() throws IOException {
         String host = stripComments(read(SKIJA_HOST));
@@ -323,12 +344,14 @@ class Port12110StaticTest {
                         && host.contains("restoreFramebuffer(SNAPSHOT.drawFramebuffer)"),
                 "1.21.10 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
         String billboard = stripComments(read(WORLD_BILLBOARD));
-        assertTrue(billboard.contains("pendingEffectType")
+        assertTrue(billboard.contains("buffers.endBatch(pendingEffectType)")
+                        && billboard.contains("buffers.endBatch(pendingGlyphType)")
                         && billboard.contains("prepareEffectBatch("),
                 "特效批次必须记录实际取批的 RenderType，不能收批时重新计算类型");
         int upload = billboard.indexOf("glowTex.getTexture(), img");
         int flush = billboard.lastIndexOf("flushPendingEffect(glowRl)", upload);
-        assertTrue(upload > 0 && flush >= 0 && flush < upload,
+        int release = billboard.indexOf("release(glowRl)", flush);
+        assertTrue(flush > billboard.indexOf("void drawGlowBackdrop(") && flush < release && release < upload,
                 "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 

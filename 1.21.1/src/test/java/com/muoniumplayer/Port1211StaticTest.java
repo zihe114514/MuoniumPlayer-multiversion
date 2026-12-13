@@ -507,6 +507,26 @@ class Port1211StaticTest {
     }
 
     @Test
+    void trailStateIsRestoredBeforeImmediateWorldDraws() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertFalse(billboard.contains("beginOffscreenBatch("), "世界收批不能发生在离屏状态内");
+        int start = host.indexOf("static boolean renderOffscreen(Runnable draw)");
+        String method = host.substring(start, host.indexOf("static DirectContext context()", start));
+        int capture = method.indexOf("SNAPSHOT.capture()");
+        int draw = method.indexOf("draw.run()");
+        int cleanup = method.indexOf("finally");
+        assertTrue(capture >= 0 && capture < method.indexOf("try {") && method.indexOf("try {") < draw
+                && draw == method.lastIndexOf("draw.run()") && draw < cleanup
+                && cleanup < method.indexOf("restoreMinecraftState()"));
+        String snapshot = host.substring(host.indexOf("void capture()"), host.indexOf("void restore()"));
+        assertTrue(snapshot.contains("GL_VIEWPORT, viewport") && host.contains("SNAPSHOT.viewport"));
+        assertTrue(host.contains("GlStateManager._viewport(vp[0], vp[1], vp[2], vp[3])")
+                && host.contains("GL11.glViewport(vp[0], vp[1], vp[2], vp[3])"),
+                "Sodium 会跳过缓存命中的 _viewport，必须写回真实视口");
+    }
+
+    @Test
     @DisplayName("动态缓冲失效名与行辉光批次都有防线")
     void 缓冲恢复与辉光刷新不会留下幽灵顶点() throws IOException {
         String host = stripComments(read(SKIJA_HOST));
@@ -518,8 +538,11 @@ class Port1211StaticTest {
                 "1.21.1 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
         String billboard = stripComments(read(WORLD_BILLBOARD));
         int upload = billboard.indexOf("glowTex.upload();");
-        int flush = billboard.lastIndexOf("pendingEffectRl != null", upload);
-        assertTrue(upload > 0 && flush >= 0 && flush < upload,
+        int match = billboard.lastIndexOf("glowRl.equals(pendingEffectRl)", upload);
+        int flush = billboard.indexOf("buffers.endBatch(currentGlyphType(glowRl))", match);
+        int release = billboard.indexOf("release(glowRl)", flush);
+        assertTrue(match > billboard.indexOf("void drawGlowBackdrop(") && match < flush
+                        && flush < release && release < upload,
                 "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 

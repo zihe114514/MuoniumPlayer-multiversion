@@ -134,7 +134,6 @@ public final class SkijaHost {
     private static boolean inFrame;
     private static Canvas canvas;
     private static int savedFbo;
-    private static final int[] SAVED_VIEWPORT = new int[4];
     private static int frameGuiWidth;
     private static int frameGuiHeight;
     /** 帧缓冲像素 / GUI 单位。等价于 Minecraft 的 guiScale，但不需要业务层碰 MC 类。 */
@@ -245,8 +244,6 @@ public final class SkijaHost {
 
             savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-            org.lwjgl.opengl.GL11.glGetIntegerv(
-                    org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
 
             // Minecraft 刚刚做过大量 GL 调用，Skia 对 GL 状态的缓存已经失真。
             // 不 reset 的话它会基于错误假设省略状态切换，画出来的东西随机出错。
@@ -688,7 +685,6 @@ public final class SkijaHost {
                     hudOffscreenOwned = false;
                 }
                 if (hudOffscreen == null) {
-                    restoreMinecraftState();
                     return false;
                 }
                 hudOffscreenWidth = pixelWidth;
@@ -766,6 +762,9 @@ public final class SkijaHost {
                         }
                     }
                 }
+            } else {
+                // 离屏表面可能在快照完成后、进入绘制前创建失败。
+                restoreMinecraftState();
             }
         }
     }
@@ -894,6 +893,7 @@ public final class SkijaHost {
         private int arrayBuffer;
         private int readFramebuffer;
         private int drawFramebuffer;
+        private final int[] viewport = new int[4];
 
         private int activeTexture;
         private final int[] boundTextures = new int[UNITS];
@@ -948,6 +948,7 @@ public final class SkijaHost {
             valid = false;
             readFramebuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
             drawFramebuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, viewport);
             program = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
             vertexArray = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
@@ -1048,7 +1049,7 @@ public final class SkijaHost {
                 return;
             }
             org.lwjgl.opengl.GL20.glUseProgram(program);
-            // Restoring the VAO restores its EBO without rebinding a retired buffer name.
+            // VAO 已保留索引缓冲，不能再按可能失效的名字绑定 EBO。
             if (vertexArray != 0 && !org.lwjgl.opengl.GL30.glIsVertexArray(vertexArray)) {
                 org.lwjgl.opengl.GL30.glBindVertexArray(0);
             } else {
@@ -1178,20 +1179,20 @@ public final class SkijaHost {
     private static void restoreMinecraftState() {
         if (!SNAPSHOT.valid) return;
         try {
-            org.lwjgl.opengl.GL30.glBindFramebuffer(
-                    org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, SNAPSHOT.readFramebuffer);
-            org.lwjgl.opengl.GL30.glBindFramebuffer(
-                    org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER,
-                    restoreFramebuffer(SNAPSHOT.drawFramebuffer));
-            // _viewport 还要把值写进 GlStateManager 的静态字段（Minecraft 靠它回答
-            // getViewportWidth 之类的查询），所以两边都设。
-            GlStateManager._viewport(SAVED_VIEWPORT[0], SAVED_VIEWPORT[1],
-                    SAVED_VIEWPORT[2], SAVED_VIEWPORT[3]);
-            org.lwjgl.opengl.GL11.glViewport(SAVED_VIEWPORT[0], SAVED_VIEWPORT[1],
-                    SAVED_VIEWPORT[2], SAVED_VIEWPORT[3]);
+            int draw = restoreFramebuffer(SNAPSHOT.drawFramebuffer);
+            if (SNAPSHOT.readFramebuffer == SNAPSHOT.drawFramebuffer) {
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, draw);
+            } else {
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER,
+                        restoreFramebuffer(SNAPSHOT.readFramebuffer));
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, draw);
+            }
+            int[] vp = SNAPSHOT.viewport;
+            // 视口缓存命中时可能跳过写入，仍需还原被 Skia 改过的真实 GL 视口。
+            GlStateManager._viewport(vp[0], vp[1], vp[2], vp[3]);
+            org.lwjgl.opengl.GL11.glViewport(vp[0], vp[1], vp[2], vp[3]);
 
             SNAPSHOT.restore();
-            SNAPSHOT.valid = false;
 
             // Minecraft 的 BufferUploader 单独缓存「当前绑定的 VertexBuffer」，这份缓存不经过
             // GlStateManager。快照已经把 VAO 绑回去了，理论上它的缓存仍然有效；但让它失效只是
@@ -1201,10 +1202,12 @@ public final class SkijaHost {
             com.mojang.blaze3d.vertex.BufferUploader.invalidate();
         } catch (Throwable t) {
             fail("restoreMinecraftState 失败", t);
+        } finally {
+            SNAPSHOT.valid = false;
         }
     }
 
-    /** A transient FBO name may be retired while Skia owns the context; never rebind a dead name. */
+    /** 不重新绑定已释放的帧缓冲。 */
     private static int restoreFramebuffer(int framebuffer) {
         return framebuffer != 0 && !org.lwjgl.opengl.GL30.glIsFramebuffer(framebuffer)
                 ? 0 : framebuffer;
@@ -1231,35 +1234,16 @@ public final class SkijaHost {
         return frameGuiScale <= 0 ? 1.0 : frameGuiScale;
     }
 
-    /**
-     * Skia 的 GPU 上下文。{@link SkijaImages} 需要它来包装 Minecraft 的 GL 纹理。
-     * 只在渲染层内部使用，业务代码不应该看见它。
-     */
-    /** Isolated GPU work outside a UI frame; it neither clears nor composites the UI target. */
+    private static final float[] OFFSCREEN_CLEAR_COLOR = new float[4];
+
+    // 下一次取批就可能触发世界绘制，不能等到行尾才还原；GPU 失败转 CPU 上传也一样。
     static boolean renderOffscreen(Runnable draw) {
         if (draw == null || inFrame || disabled || context == null) return false;
-        if (inOffscreenBatch) {
-            if (!offscreenBatchCaptured) {
-                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-                org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
-                batchRenderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
-                org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, batchClearColor);
-                batchDither = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
-                SNAPSHOT.capture();
-                offscreenBatchCaptured = true;
-            }
-            context.resetAll();
-            resetPixelUnpackLayout();
-            draw.run();
-            return true;
-        }
-        savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-        org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
-        SNAPSHOT.capture();
         int renderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
-        float[] clearColor = new float[4];
+        float[] clearColor = OFFSCREEN_CLEAR_COLOR;
         org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, clearColor);
         boolean dither = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
+        SNAPSHOT.capture();
         try {
             context.resetAll();
             resetPixelUnpackLayout();
@@ -1276,33 +1260,6 @@ public final class SkijaHost {
 
     static DirectContext context() {
         return context;
-    }
-
-    private static boolean inOffscreenBatch;
-    private static boolean offscreenBatchCaptured;
-    private static int batchRenderbuffer;
-    private static final float[] batchClearColor = new float[4];
-    private static boolean batchDither;
-
-    /** Starts a lazy offscreen GL-state batch so multiple trail/Sonnet updates share one snapshot. */
-    public static void beginOffscreenBatch() {
-        inOffscreenBatch = true;
-        offscreenBatchCaptured = false;
-    }
-
-    /** Restores Minecraft GL state once if any offscreen GPU work ran inside the batch. */
-    public static void endOffscreenBatch() {
-        inOffscreenBatch = false;
-        if (!offscreenBatchCaptured) {
-            return;
-        }
-        offscreenBatchCaptured = false;
-        if (batchDither) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
-        else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
-        org.lwjgl.opengl.GL11.glClearColor(batchClearColor[0], batchClearColor[1],
-                batchClearColor[2], batchClearColor[3]);
-        restoreMinecraftState();
-        org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, batchRenderbuffer);
     }
 
     /**

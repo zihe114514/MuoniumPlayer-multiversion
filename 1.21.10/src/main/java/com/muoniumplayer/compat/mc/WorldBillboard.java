@@ -28,11 +28,7 @@ import org.joml.Matrix4f;
  *       规则拆开单独画在字前，本体 {@code drawInBatch(SEE_THROUGH, FULL_BRIGHT)}，
  *       画完立刻 endBatch。</li>
  *   <li>现代化风格 {@link #drawSmoothGlyph}：查 {@link LyricGlyphAtlas}
- *       （Skija 5× 超采样字形 + TextGlow 三层高斯发光烘在同一张格里），以原版
- *       {@code RenderType.textSeeThrough(页纹理)} 发一个 POSITION_COLOR_TEX_LIGHTMAP
- *       四顶点 quad —— 逐字 textured quad，wiggle 的旋转/缩放
- *       绕字中心落进顶点矩阵；页纹理强制 LINEAR（见 PageTexture），超采样不被
- *       NEAREST 采样毁掉。</li>
+ *       的墨格与可选晕格，按阴影、加色光晕、墨迹的顺序提交，旋转和缩放共用字形中心。</li>
  * </ul>
  *
  * <p>世界渲染期间的 GL 状态（关深度测试、关剔除、透明混合）由
@@ -61,7 +57,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private PoseStack poseStack;
     private MultiBufferSource.BufferSource buffers;
     private double camX, camY, camZ;
-    // 同页字形合批：当前挂起的页句柄与字形数（endBatch 延迟到页切换/帧尾）
+    // 同页字形合批：保留取批时的页句柄和类型。
     private Object pendingGlyphPage;
     private RenderType pendingGlyphType;
     private boolean tracedOnce;
@@ -253,16 +249,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 现代化风格单字：字形图集取格（Skija 5× 超采样 + TextGlow 发光烘焙），
-     * 原版 textSeeThrough 管线（页纹理强制 LINEAR）发一个四顶点 quad。
-     *
-     * <p>坐标口径：传进来的 (x, y) 是字形<b>顶点</b>（字位框左上角，设计像素），
-     * 对应格内 (inkX, inkY)。quad 覆盖整格（含发光留白），尺寸 = 格框 ÷ BAKE_SCALE。
-     * wiggle 四量绕<b>字中心</b>（半个 advance × 半个字位框）旋转/缩放 —— 与上游
-     * withWiggle 的 translate(cx,cy)→rotate→scale→translate(-cx,-cy) 同构；dx/dy 已由
-     * 渲染器加进 x/y。</p>
-     *
-     * <p>格子不可用（图集未装配/Skija 缺位/字符不可见）时回退像素字 —— 绝不吞字。</p>
+     * 字位框左上角已包含位移。墨格和晕格各自按烘焙比例还原到设计像素。
      */
     @Override
     public void drawSmoothGlyph(char c, float x, float y, float sizePx,
@@ -359,18 +346,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 (cell.x + cell.w) / pageF - halfTexel, (cell.y + cell.h) / pageF - halfTexel);
         putGlyphVertex(svc, smat, shRight, shTop, cx, cy, cos, sin, s, shadowArgb,
                 (cell.x + cell.w) / pageF - halfTexel, cell.y / pageF + halfTexel);
-        boolean hasGlow = glowRl != null;
-        if (hasGlow) {
-            // 晕格是另一种 RenderType，必须在换批前把阴影收掉；无晕时阴影与
-            // 墨格同批，保持一句按页合批而不牺牲层序。
-            buffers.endBatch(inkType);
-            pendingGlyphPage = null;
-            pendingGlyphType = null;
-        }
-
-        // 晕格其次：加色光垫在阴影上，再把墨格盖在最上面。若先画晕再画阴影，
-        // 半透明黑色阴影像会压暗光晕，亮背景下会读成一层会闪的灰边。
-        if (hasGlow) {
+        VertexConsumer vc = svc;
+        if (glowRl != null) {
+            flushPendingGlyph();
             float gInv = 1f / glowCell.scale;
             float gLeft = x - glowCell.inkX * gInv;
             float gTop = y - glowCell.inkY * gInv;
@@ -393,14 +371,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             // 与 26.3 glowType 同判、不随光影探测切换），显式 endBatch 保证晕层
             // 不与后续特效（halo/burst 同类型）串页
             buffers.endBatch(glowType);
-        }
 
-        // 墨格最后进入挂起批：同页多字继续合批，页切换/帧尾统一收。
-        if (hasGlow) {
+            vc = buffers.getBuffer(inkType);
             pendingGlyphPage = cell.page;
             pendingGlyphType = inkType;
         }
-        VertexConsumer vc = buffers.getBuffer(inkType);
         Matrix4f mat = poseStack.last().pose();
         // 四顶点：左上 → 左下 → 右下 → 右上（QUADS 环绕序）
         putGlyphVertex(vc, mat, qLeft, qTop, cx, cy, cos, sin, s, argb,
@@ -444,10 +419,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 : LyricGlyphAtlas.getTintCell(c);
         if (cell == null || !(cell.page instanceof LyricGlyphAtlasBridge.PageHandle)) return;
         ResourceLocation rl = ((LyricGlyphAtlasBridge.PageHandle) cell.page).resourceLocation();
-        if (pendingGlyphPage != cell.page || pendingGlyphType != currentGlyphType(rl)) {
+        RenderType type = currentGlyphType(rl);
+        if (pendingGlyphPage != cell.page || pendingGlyphType != type) {
             flushPendingGlyph();
             pendingGlyphPage = cell.page;
-            pendingGlyphType = currentGlyphType(rl);
+            pendingGlyphType = type;
         }
 
         float inv = 1f / cell.scale;
@@ -686,13 +662,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         int w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
         int h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
         if (w <= 0 || h <= 0 || px.length < w * h) return;
-        // 两步式生命周期（与 26.3 标杆同构）：容量不足才 release+重建 ——
-        // 卡拉OK逐字点亮中 key 每帧变，若走重建路径，同帧已挂起 quad 会握着
-        // 释放掉的纹理（黑紫方块闪帧）；重建前先收掉本纹理的挂起批。
-        // 同一张纹理在更新像素/重建前必须收掉引用它的挂起 quad；否则后一行更新
-        // 像素后，前行已提交的顶点会采到新内容，表现为行间闪一下旧光晕。
-        flushPendingEffect(glowRl);
-        if (glowTex == null || glowW < w || glowH < h) {
+        // 只有改写或释放纹理时才需要提交引用旧像素的 quad。
+        boolean grow = glowTex == null || glowW < w || glowH < h;
+        boolean upload = grow || !key.equals(glowKey);
+        if (upload) flushPendingEffect(glowRl);
+        if (grow) {
             try {
                 int capW = nextPow2(w), capH = nextPow2(h);
                 NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
@@ -715,7 +689,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 return;
             }
         }
-        if (!key.equals(glowKey)) {
+        if (upload) {
             try {
                 NativeImage img = glowTex.getPixels();
                 if (img == null) return;
@@ -724,8 +698,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         img.setPixelABGR(x, y, px[i]);
                     }
                 }
-                // DynamicTexture.upload() sends the whole power-of-two capacity. The glow
-                // quad samples only [0,w]x[0,h]; upload just that live rectangle.
+                // 容量按二次幂预留，只上传本次更新的有效像素。
                 RenderSystem.getDevice().createCommandEncoder().writeToTexture(
                         glowTex.getTexture(), img, 0, 0, 0, 0, w, h, 0, 0);
                 glowKey = key;
@@ -793,23 +766,15 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
      * 矩阵或错误 pass 才被原版冲刷。
      */
     private void prepareEffectBatch(ResourceLocation rl, RenderType type) {
-        if (pendingEffectRl != null
-                && (!pendingEffectRl.equals(rl) || pendingEffectType != type)) {
-            buffers.endBatch(pendingEffectType != null
-                    ? pendingEffectType : currentEffectType(pendingEffectRl));
-            pendingEffectRl = null;
-            pendingEffectType = null;
-        }
-        if (rl != null) {
-            pendingEffectRl = rl;
-            pendingEffectType = type;
-        }
+        if (pendingEffectType == type && rl.equals(pendingEffectRl)) return;
+        flushPendingEffect();
+        pendingEffectRl = rl;
+        pendingEffectType = type;
     }
 
     private void flushPendingEffect() {
-        if (buffers == null || pendingEffectRl == null) return;
-        buffers.endBatch(pendingEffectType != null
-                ? pendingEffectType : currentEffectType(pendingEffectRl));
+        if (pendingEffectType == null) return;
+        buffers.endBatch(pendingEffectType);
         pendingEffectRl = null;
         pendingEffectType = null;
     }
@@ -822,11 +787,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     private void flushPendingGlyph() {
-        if (buffers == null || pendingGlyphPage == null) return;
-        RenderType type = pendingGlyphType != null
-                ? pendingGlyphType
-                : currentGlyphType(((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation());
-        buffers.endBatch(type);
+        if (pendingGlyphType == null) return;
+        buffers.endBatch(pendingGlyphType);
         pendingGlyphPage = null;
         pendingGlyphType = null;
     }
@@ -886,16 +848,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
 
     @Override
     public boolean supportsSonnetCanvas() { return supportsGpuTrailCanvas(); }
-
-    @Override
-    public void beginTrailBatch() {
-        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
-    }
-
-    @Override
-    public void endTrailBatch() {
-        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
-    }
 
     @Override
     public boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
@@ -967,9 +919,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 改写/释放纹理 —— 否则同帧双拖尾行时后行像素覆盖前行 quad（同尺寸）、
         // 或 release 后挂起 quad 引用已删纹理画出缺失纹理（变尺寸）
         if (rl != null && pendingEffectRl == rl) {
-            flushPendingEffect(rl);
-        } else if (rl != null && pendingEffectRl != null && pendingEffectRl.equals(rl)) {
-            flushPendingEffect(rl);
+            flushPendingEffect();
         }
         try {
             if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) {

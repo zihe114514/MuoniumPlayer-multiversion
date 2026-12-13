@@ -29,11 +29,7 @@ import org.joml.Matrix4f;
  *       规则拆开单独画在字前，本体 {@code drawInBatch(SEE_THROUGH, FULL_BRIGHT)}，
  *       画完立刻 endBatch。</li>
  *   <li>现代化风格 {@link #drawSmoothGlyph}：查 {@link LyricGlyphAtlas}
- *       （Skija 5× 超采样字形 + TextGlow 三层高斯发光烘在同一张格里），以原版
- *       {@code RenderType.textSeeThrough(页纹理)} 发一个 POSITION_COLOR_TEX_LIGHTMAP
- *       四顶点 quad —— 顶点坐标在树侧显式变换，逐字 textured quad 的
- *       wiggle 旋转/缩放绕字中心落进公告牌矩阵；页纹理强制 LINEAR（见 PageTexture），超采样不被
- *       NEAREST 采样毁掉。</li>
+ *       的墨格与可选晕格，按阴影、加色光晕、墨迹的顺序提交，旋转和缩放共用字形中心。</li>
  * </ul>
  *
  * <p>世界渲染期间的 GL 状态（关深度测试、关剔除、透明混合）由
@@ -46,9 +42,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
 
     /**
-     * 字形阴影的右下偏移（设计像素）。3D 歌词的 billboard 设计字号远大于界面字，
-     * (1,1) 不可见 —— (2,3) 是探针四档对比的定案（out7.png 行 3）：立体感明确
-     * 且不喧宾（「一点点阴影」的钉死常数，不设设置项）。
+     * 阴影相对字形的水平偏移，单位为设计像素。
      */
     static final float SHADOW_OFFSET_PX = 0.5f;
     /** 阴影的 Y 偏移（设计像素）：略沉于 X，光照习惯上来自上方。 */
@@ -146,9 +140,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 特效通道（拖尾/光晕/星芒/爆闪/环/拖尾画布）：恒走加色混合 —— 柔边光效
-     * 在 alpha 混合下永远只是「盖一层灰」，加色才是光的语义（亮背景也不被
-     * 压灰）。HUD 直画窗口内走同一张表（Iris 已收工，信标/闪电程序不被拦）。
+     * 只有逐字晕格使用加色类型；拖尾、光点和行级辉光使用字形通道的透明混合。
      */
     private RenderType currentEffectType(ResourceLocation rl) {
         return additiveType(rl);
@@ -240,16 +232,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 现代化风格单字：字形图集取格（Skija 5× 超采样 + TextGlow 发光烘焙），
-     * 原版 textSeeThrough 管线（页纹理强制 LINEAR）发一个四顶点 quad。
-     *
-     * <p>坐标口径：传进来的 (x, y) 是字形<b>顶点</b>（字位框左上角，设计像素），
-     * 对应格内 (inkX, inkY)。quad 覆盖整格（含发光留白），尺寸 = 格框 ÷ BAKE_SCALE。
-     * 心象模式下的 rot/dx/dy 是块姿态（心象出入场动画一比一）、sc 是块基础放大 ×
-     * 出入场缩放的乘积；glowMul 是发光强度乘数（简洁模式 1；心象下正在唱的块 1、
-     * 其余块 0.35 —— 换算成烘焙档：强度 × glowMul 再查格，两档之间共用缓存键）。</p>
-     *
-     * <p>格子不可用（图集未装配/Skija 缺位/字符不可见）时回退像素字 —— 绝不吞字。</p>
+     * 字位框左上角已包含位移。墨格和晕格各自按烘焙比例还原到设计像素。
      */
     @Override
     public void drawSmoothGlyph(char c, float x, float y, float sizePx,
@@ -630,16 +613,14 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         int w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
         int h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
         if (w <= 0 || h <= 0 || px.length < w * h) return;
-        // 同一张纹理更新像素/重建前，先收掉仍引用旧内容的挂起 quad。否则
-        // 同帧后一行写入新像素后，前一行已提交的顶点会采样到新内容而闪帧。
-        if (glowRl != null && glowRl.equals(pendingEffectRl) && buffers != null) {
+        // 只有改写或释放纹理时才需要提交引用旧像素的 quad。
+        boolean grow = glowTex == null || glowW < w || glowH < h;
+        boolean upload = grow || !key.equals(glowKey);
+        if (upload && glowRl != null && glowRl.equals(pendingEffectRl)) {
             buffers.endBatch(currentGlyphType(glowRl));
             pendingEffectRl = null;
         }
-        // 两步式生命周期（与 26.3 标杆同构）：容量不足才 release+重建 ——
-        // 卡拉OK逐字点亮中 key 每帧变，若走重建路径，同帧已挂起 quad 会握着
-        // 释放掉的纹理（黑紫方块闪帧）；key 变更只重传像素。
-        if (glowTex == null || glowW < w || glowH < h) {
+        if (grow) {
             try {
                 int capW = nextPow2(w), capH = nextPow2(h);
                 NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
@@ -661,7 +642,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 return;
             }
         }
-        if (!key.equals(glowKey)) {
+        if (upload) {
             try {
                 NativeImage img = glowTex.getPixels();
                 if (img == null) return;
@@ -796,16 +777,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     public boolean supportsSonnetCanvas() {
         return (sonnetShader != null || !forceVanillaType && ShaderPackProbe.isActive())
                 && supportsGpuTrailCanvas();
-    }
-
-    @Override
-    public void beginTrailBatch() {
-        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
-    }
-
-    @Override
-    public void endTrailBatch() {
-        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
     }
 
     @Override
