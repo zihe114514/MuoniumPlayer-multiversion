@@ -813,7 +813,7 @@ public class Music {
      *
      * <p>拷贝体带上<b>取流与显示必需</b>的静态身份（12 个 final 字段 + source/sourceId/
      * sourceMid/GD 与酷狗主键 + muTrack 缓存 + 会员标记 + 封面链接），{@code equals}
-     * （platform+id）与账本、高亮、队列去重的判据完全不变。刻意<b>不带</b>：解灰 / 换源
+     * （platform+id）供高亮和去重使用，待播账本按对象区分每次插入。刻意<b>不带</b>：解灰 / 换源
      * 徽标、crossSourceSwitched、配对键、解码时长、播放质量、汽水一次性 play_auth ——
      * 这些描述的是「原来那一格的这一次点播」，第二格还没播过，留默认才是对的。</p>
      *

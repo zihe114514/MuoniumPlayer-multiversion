@@ -57,6 +57,12 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 - 并行用户的 `26.3/src/test/.../WorldBillboardCanvasPictureCacheTest.java` 只引用本树包可见内部 API `WorldBillboard.CanvasPictureCache`；其他六树当前未定义该类型。该测试检查 Picture/纹理对象身份、像素尺寸和失效规则，按版本差异测试登记 OPTIONAL_TEST；不是直接调用原版 MC 新 API 的证据。本轮只读确认归属，未执行或改动测试，不计入设置中心验证成果。
 
+### 3.2 播放队列与封面流（2026-12-13）
+
+- `PlayNextLedger` 以插入副本区分每次排队，编辑范围仅限当前曲目之后的连续待播段。显示角标才按音源身份或换源配对匹配。换源时每个待播位置独立迁移，不能让多个位置共用一个替身对象。
+- `CoverflowOverlay` 与 `CoverflowAlbums` 由共享根提供。封面流和主播放器各自只将 `playerFadeSpeed` 用于整屏转场。屏幕回调、键鼠与绘制仍走版本桥。后台完成分组后在客户端校验本次加载，关屏和重新打开都作废旧结果。
+- `AnimationSpeedStaticTest`、`PlayerFadeSpeedProbeTest` 已收为共享测试。调整职责时同步检查这两组、`SharedLayoutStaticTest` 和相关行为测试。
+
 ## 4. 新文件与归属变更
 
 ### 4.1 日常新增版本中立文件

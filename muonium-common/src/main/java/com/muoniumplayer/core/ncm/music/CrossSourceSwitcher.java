@@ -256,31 +256,25 @@ public final class CrossSourceSwitcher {
     }
 
     /**
-     * 让队列里与 {@code replaced} 同身份的其它格也拿到这次救援的<b>替身本体</b>。
-     *
-     * <p>{@code playNext} 插的是 {@link Music#queueIdentityCopy() 拷贝体}，同一首歌可以在
-     * 队列里占多格。换源只录取其中一格的话，其余格轮到时仍是死流原曲：账本（按
-     * stableKey 记）拦住第二次自动救援，用户对着一首「明明刚换过源」的歌连续吃硬停。
-     * 所以录取点把替身引用直接 set 进所有 equals 兄弟格 —— 它们与被救格从此同内容、
-     * 同钥匙、同徽标，多行同亮也不会出现（isSelected 的 stableKey 主判定命中的是
-     * 唯一的替身身份）。纯内存 O(n)，无感。</p>
+     * 同一首歌的其他位置也要拿到可播的替身。各位置保留独立对象，避免一次起播
+     * 或清空待播同时消费其他位置。面板自己的列表不参与活队列记账。
      */
     public static void propagatePeerKeyToSiblings(List<Music> queue, Music replaced, Music replacement) {
         if (queue == null || replaced == null || replacement == null) return;
-        try {
-            int size = queue.size();
-            for (int index = 0; index < size; index++) {
+        synchronized (CloudMusic.playNextLedger) {
+            for (int index = 0; index < queue.size(); index++) {
                 Music sibling = queue.get(index);
                 if (sibling == null || sibling == replaced || sibling == replacement) continue;
                 if (!sibling.equals(replaced)) continue;
-                // 直接让兄弟格引用替身本体：钥匙、徽标、switched、landed 与替身完全同源，
-                // 永不说谎（只发钥不发内容的旧写法会让兄弟格轮到时挂着「已换源」徽标
-                // 却按原曲死流再烧一遍流水线 —— 它本来就该播替身的内容）。同一首歌以
-                // 同一替身占多格是歌单重复的原生形态，写同一引用不产生新问题。
-                queue.set(index, replacement);
+                Music copy = replacement.queueIdentityCopy();
+                copy.setUnblockedSourceLabel(replacement.getUnblockedSourceLabel());
+                copy.setCrossSourcePeerKey(replacement.getCrossSourcePeerKey());
+                propagateUnblockLabel(sibling, copy);
+                queue.set(index, copy);
+                if (queue == CloudMusic.playList) {
+                    CloudMusic.playNextLedger.replacePendingIdentity(sibling, copy);
+                }
             }
-        } catch (Throwable ignored) {
-            // 队列正被遍历/修改：兄弟格没补上只损失一帧高亮，playSong 那边还会接管。
         }
     }
 
@@ -411,8 +405,10 @@ public final class CrossSourceSwitcher {
         if (key == null || key.isEmpty()) return null;
         Music standIn = KNOWN_REPLACEMENTS.get(key);
         if (standIn == null || standIn.equals(current)) return null;
-        return new Match(standIn, null, 1.0,
-                standIn.getSource() == null ? "其他平台" : standIn.getSource().getDisplayName());
+        // 缓存中的对象可能还占着另一个队列位置，不能把它再次登记为待播。
+        Music copy = standIn.queueIdentityCopy();
+        copy.setUnblockedSourceLabel(standIn.getUnblockedSourceLabel());
+        return new Match(copy, null, 1.0, copy.getSource().getDisplayName());
     }
 
     /** 已知替身这次也取不到流了（脚本关了/候选下架）：账过期，下次重播给一次重搜。 */
@@ -466,28 +462,24 @@ public final class CrossSourceSwitcher {
                                     "候选源没有匹配到可播放版本");
                             return;
                         }
+                        List<Music> musics = playList.getMusics();
                         try {
-                            List<Music> musics = playList.getMusics();
-                            if (musics != null && index >= 0 && index < musics.size()) {
-                                // 身份闸（与 armCrossSourceRescue 同款）：流水线跑的十几秒里
-                                // 用户可能删了前面的行 / automix 救援改写了这一格，只查边界
-                                // 会把替身写进别人的格子 —— 正在播的那首从队列里消失。
-                                if (musics.get(index) == current) {
-                                    musics.set(index, result.music);
-                                    // 队列格子换了人：automix 里按旧曲目预备好的那张牌（整条解码链 +
-                                    // 交接计划）必须作废，否则下一曲照样交接给换源前的旧流。
+                            synchronized (CloudMusic.playNextLedger) {
+                                // 搜索期间原位置可能被移除、移动或换源。过期结果不再改写任何一格。
+                                if (musics == null || index < 0 || index >= musics.size()
+                                        || musics.get(index) != current) return;
+                                musics.set(index, result.music);
+                                if (musics == CloudMusic.playList) {
+                                    CloudMusic.playNextLedger.replacePendingIdentity(current, result.music);
                                     CloudMusic.queueRevision++;
                                 }
+                                propagateUnblockLabel(current, result.music);
+                                propagatePeerKeyToSiblings(musics, current, result.music);
                             }
-                        } catch (Throwable ignored) {
-                            // 列表正被面板遍历：替换失败也不该弄丢这次的换源结果提示。
+                        } catch (UnsupportedOperationException readOnly) {
+                            DownloadDynamicIsland.showCrossSourceFailure(current.getName(), "列表只读，无法替换曲目");
+                            return;
                         }
-                        // 行 widget 绑的是老对象（列表 set 也换不掉已建好的 widget）：
-                        // 替身是脚本解出来的流时，把徽标回写过去，界面这行才看得到。
-                        propagateUnblockLabel(current, result.music);
-                        // 同身份的兄弟格（playNext 拷贝体）跟着换内容，别让它们轮到时
-                        // 照播死流再烧一遍自动救援。
-                        propagatePeerKeyToSiblings(playList.getMusics(), current, result.music);
                         DownloadDynamicIsland.showCrossSourceSwitched(result.music.getName(),
                                 result.platformLabel);
                         try {

@@ -42,6 +42,19 @@ class ManualAutomixSelectionStaticTest {
     }
 
     @Test
+    void aReusedDeckMustMatchTheSelectedEntryAndSkipDuplicatePreparation() throws Exception {
+        String request = region(source(), "private boolean requestManualSelection(", "private boolean manualSelectionCurrent(");
+        String reuse = region(request, "ArmedTrack ready = armed;", "selection.ready = ready;");
+        assertTrue(reuse.contains("ready.index == index && ready.song == selection.selectedSong"));
+        assertTrue(reuse.contains("armStillValid(ready.generation, ready.queueRevision)"));
+        assertTrue(reuse.contains("armed = null;"));
+        String missing = region(request, "if (selection.ready == null) {", "});");
+        assertTrue(missing.contains("BackgroundWork.submit("));
+        assertTrue(missing.contains("prepareManualSelection(selection);"));
+        assertEquals(request.indexOf("BackgroundWork.submit("), request.lastIndexOf("BackgroundWork.submit("));
+    }
+
+    @Test
     void readinessNeedsNoBeatStemOrEnvelopeAnalysis() throws Exception {
         String cloud = source();
         String manualPrepare = region(cloud, "private void prepareManualSelection(", "private void prepareNaturalSelection(");

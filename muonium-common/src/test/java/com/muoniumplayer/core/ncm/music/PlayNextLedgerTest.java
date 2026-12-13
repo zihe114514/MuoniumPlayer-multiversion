@@ -258,6 +258,29 @@ class PlayNextLedgerTest {
         assertFalse(ledger.isPending(queue, 0, song(997L)));
     }
 
+    @Test
+    @DisplayName("空待播不读歌单，查询第一格命中时不扫描剩下的 511 首")
+    void badgeStopsReadingAtFirstMatch() {
+        class CountingQueue extends ArrayList<Music> {
+            int reads;
+            @Override public Music get(int index) {
+                reads++;
+                return super.get(index);
+            }
+        }
+        CountingQueue queue = new CountingQueue();
+        queue.addAll(songs(513));
+        PlayNextLedger ledger = new PlayNextLedger();
+        Music row = song(2L);
+        assertFalse(ledger.isPending(queue, 0, row));
+        assertEquals(0, queue.reads);
+        for (Music entry : queue) ledger.remember(entry);
+        assertTrue(ledger.isPending(queue, 0, row));
+        assertEquals(1, queue.reads);
+        assertTrue(ledger.hasPending(queue, 0));
+        assertEquals(2, queue.reads);
+    }
+
     private static List<Music> songs(int count) {
         List<Music> result = new ArrayList<>(count);
         for (int id = 1; id <= count; id++) {

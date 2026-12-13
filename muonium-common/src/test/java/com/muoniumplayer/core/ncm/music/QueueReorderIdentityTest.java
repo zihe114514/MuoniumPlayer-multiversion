@@ -30,13 +30,133 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class QueueReorderIdentityTest {
 
+    private long originalRevision;
+
     @BeforeEach
+    void prepareQueue() {
+        originalRevision = CloudMusic.queueRevision;
+        restorePristineQueue();
+    }
+
     @AfterEach
     void restorePristineQueue() {
+        CloudMusic.queueRevision = originalRevision;
         // 这两个是全局静态字段，别的用例可能假定「刚进游戏」的那个状态。
         CloudMusic.playList = new ArrayList<>();
         CloudMusic.curIdx = 0;
         CloudMusic.playNextLedger.clear();
+    }
+
+    @Test
+    @DisplayName("手动把歌单中紧接着的那首排到下一首，清空待播不能删掉歌单原件")
+    void clearingAnInsertedCopyPreservesTheOriginal() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        Music original = songs.get(1);
+        assertEquals(1, CloudMusic.playNextLedger.enqueue(songs, 0, original));
+
+        assertTrue(CloudMusic.isQueuedNext(original), "原歌单行仍能显示待播角标");
+        assertEquals(1, CloudMusic.clearQueuedNextSongs());
+        assertSame(original, songs.get(1));
+        assertEquals(3, songs.size());
+        assertFalse(CloudMusic.isQueuedNext(original));
+    }
+
+    @Test
+    @DisplayName("同一首歌排两次，删掉一次或开始播放时只消费对应的一格")
+    void repeatedRequestsAreIndependent() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        Music original = songs.get(2);
+        for (int rank = 1; rank <= 3; rank++) {
+            assertEquals(rank, CloudMusic.playNextLedger.enqueue(songs, 0, original));
+        }
+
+        assertTrue(CloudMusic.removeQueuedNext(1));
+        assertEquals(2, CloudMusic.getQueuedNextCount());
+        CloudMusic.curIdx = 1;
+        CloudMusic.noteQueuedTrackStarted(songs.get(1));
+        assertEquals(1, CloudMusic.getQueuedNextCount());
+        assertSame(songs.get(2), CloudMusic.getQueuedNextSongs().get(0));
+        assertTrue(CloudMusic.isQueuedNext(original));
+    }
+
+    @Test
+    @DisplayName("当前曲换源时，同曲的待播副本跟着换源，清空仍只移除插入的那一格")
+    void switchingTheCurrentTrackKeepsTheQueuedCopy() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        Music current = songs.get(0);
+        CloudMusic.playNextLedger.enqueue(songs, 0, current);
+        Music replacement = song(20L);
+        replacement.setSource(MusicPlatform.KUWO);
+        replacement.setUnblockedSourceLabel("lx/酷我");
+        songs.set(0, replacement);
+        CrossSourceSwitcher.propagateUnblockLabel(current, replacement);
+        CrossSourceSwitcher.propagatePeerKeyToSiblings(songs, current, replacement);
+
+        assertTrue(CloudMusic.isQueuedNext(current));
+        assertEquals(replacement, songs.get(1));
+        assertEquals("lx/酷我", songs.get(1).getUnblockedSourceLabel());
+        CloudMusic.noteQueuedTrackStarted(replacement);
+        assertEquals(1, CloudMusic.clearQueuedNextSongs());
+        assertSame(replacement, songs.get(0));
+        assertEquals(3, songs.size());
+    }
+
+    @Test
+    @DisplayName("同曲重复出现时，手动点播跟随选中的对象移动，撤销后不回退到原件")
+    void selectionUsesTheActualQueueEntry() {
+        List<Music> songs = queue(4);
+        CloudMusic.playList = songs;
+        Music original = songs.get(0);
+        CloudMusic.playNextLedger.enqueue(songs, 0, original);
+        CloudMusic.playNextLedger.enqueue(songs, 0, original);
+        Music selected = songs.get(2);
+        assertEquals(2, CloudMusic.findQueueEntry(songs, 2, selected));
+        assertTrue(CloudMusic.moveQueuedNext(1, 0));
+        assertEquals(1, CloudMusic.findQueueEntry(songs, 2, selected));
+        assertTrue(CloudMusic.moveQueuedNext(0, 1));
+        assertSame(selected, songs.get(2));
+        assertTrue(CloudMusic.removeQueuedNext(1));
+        assertEquals(-1, CloudMusic.findQueueEntry(songs, 2, selected));
+    }
+
+    @Test
+    @DisplayName("同曲多次换源后，清空待播仍保留歌单中原有的同曲位置")
+    void replacingPendingDuplicatesDoesNotMergeThemWithTheOriginal() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        Music original = songs.get(1);
+        CloudMusic.playNextLedger.enqueue(songs, 0, original);
+        CloudMusic.playNextLedger.enqueue(songs, 0, original);
+        Music first = songs.get(1);
+        Music replacement = song(60L);
+        CrossSourceSwitcher.propagateUnblockLabel(first, replacement);
+        CloudMusic.playNextLedger.replacePendingIdentity(first, replacement);
+        songs.set(1, replacement);
+        CrossSourceSwitcher.propagatePeerKeyToSiblings(songs, first, replacement);
+
+        assertEquals(2, CloudMusic.getQueuedNextCount());
+        assertTrue(CloudMusic.isQueuedNext(original));
+        assertEquals(2, CloudMusic.clearQueuedNextSongs());
+        assertEquals(3, songs.size());
+        assertEquals(replacement, songs.get(1));
+        assertEquals(0, CloudMusic.playNextLedger.tracked());
+    }
+
+    @Test
+    @DisplayName("一键排列顺序没变时保留预备，真实重排只作废一次")
+    void onlyRealChangesInvalidatePreparation() {
+        CloudMusic.playList = queue(4);
+        List<Music> snapshot = markPending(1, 2);
+        assertTrue(CloudMusic.reorderQueuedNext(new int[]{0, 1}, snapshot));
+        assertFalse(CloudMusic.moveQueuedNext(1, 1));
+        assertFalse(CloudMusic.moveQueuedNext(0, 2));
+        assertFalse(CloudMusic.removeQueuedNext(2));
+        assertEquals(originalRevision, CloudMusic.queueRevision);
+        assertTrue(CloudMusic.reorderQueuedNext(new int[]{1, 0}, snapshot));
+        assertEquals(originalRevision + 1, CloudMusic.queueRevision);
     }
 
     @Test

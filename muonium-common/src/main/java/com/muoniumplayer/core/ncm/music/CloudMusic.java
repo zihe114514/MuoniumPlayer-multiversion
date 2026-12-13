@@ -454,31 +454,30 @@ public class CloudMusic implements SharedConstants {
         return playMode;
     }
 
-    /**
-     * 切入随机模式时保留正在播放的歌曲，并把它放在随机队列的开头。
-     * 这样当前歌曲不会被中断，下一首立即按随机顺序播放。
-     */
+    /** 先看原位置，再找移动过的同一个对象。等值的另一首不能接管这次点播。 */
+    static int findQueueEntry(List<Music> queue, int preferred, Music selected) {
+        if (selected == null) return -1;
+        if (preferred >= 0 && preferred < queue.size() && queue.get(preferred) == selected) return preferred;
+        for (int i = 0; i < queue.size(); i++) {
+            if (queue.get(i) == selected) return i;
+        }
+        return -1;
+    }
+
+    /** 切入随机模式保留当前对象，沿用同一列表实例供播放线程识别。 */
     private static void prepareRandomQueue() {
-        if (playList == null || playList.size() < 2) {
-            return;
+        synchronized (playNextLedger) {
+            if (playList == null || playList.size() < 2) return;
+            int current = findQueueEntry(playList, curIdx, currentlyPlaying);
+            if (current < 0) current = Math.max(0, Math.min(curIdx, playList.size() - 1));
+            List<Music> shuffled = new ArrayList<>(playList);
+            Music anchor = shuffled.remove(current);
+            Collections.shuffle(shuffled);
+            shuffled.add(0, anchor);
+            Collections.copy(playList, shuffled);
+            curIdx = 0;
+            clearQueuedNext();
         }
-
-        Music currentSong = currentlyPlaying;
-        int currentIndex = currentSong == null ? curIdx : playList.indexOf(currentSong);
-        if (currentIndex < 0 || currentIndex >= playList.size()) {
-            currentIndex = 0;
-        }
-
-        Music anchorSong = playList.get(currentIndex);
-        List<Music> shuffledSongs = new ArrayList<>(playList);
-        shuffledSongs.remove(anchorSong);
-        Collections.shuffle(shuffledSongs);
-        shuffledSongs.add(0, anchorSong);
-
-        // 保持 List 实例不变，播放线程据此识别“是否切换了播放列表”。
-        // 使用逐项覆盖而非 clear/addAll，避免播放线程在极短窗口读取到空队列。
-        Collections.copy(playList, shuffledSongs);
-        curIdx = 0;
     }
 
     private static void reshuffleRandomQueueForNextCycle(List<Music> songs) {
@@ -500,8 +499,6 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    // 以下这些 上一首/下一首 以及 播放/暂停 的逻辑我写完我自己都看不懂
-    // 但就是能用
     public static volatile boolean dontAdd = false;
 
     public static void prev() {
@@ -616,71 +613,36 @@ public class CloudMusic implements SharedConstants {
     }
 
 
-    // ─────────────────────────── 下一首播放（用户指定队列） ───────────────────────────
-    //
-    // 主流播放器允许用户把几首曲目钉在歌单将要播放的内容前面，
-    // 播完后再回到歌单。这正是对活队列的一次插入：被选中的曲目紧跟在当前曲目之后，
-    // 按选择顺序排列，队列或播放模式的其他任何内容都不变。
-    // {@link #playList} 本来就是源列表的私有副本（见 startPlaybackList），
-    // 所以用户正在浏览的歌单永远不会被改动，
-    // 而从不使用该功能的用户得到的仍是逐字节不变的旧行为。
-
-    /** 保护插入操作，防止两次快速点击交错导致顺序错乱。 */
-    private static final Object PLAY_NEXT_LOCK = new Object();
-    /**
- * 用户「下一首播放」的账本，只记曲目身份，一格位置都不记。
- *
- * <p>这里没有绝对下标可维护，正是这一处改动要买的东西：上一版记的是用户块在 {@code playList}
- * 里的尾下标，而队列会被整条换掉、被随机模式就地重洗、也会在列表循环走到头时让播放指针跳回 0，
- * 那些地方没有一个会去挪它。它一旦停在很远处，{@code 尾下标 - curIdx} 就把几十上百格正常歌序
- * 报成用户排过的队。现在待播段每次从活队列现算，见 {@link PlayNextLedger}。</p>
- */
-    /**
-     * 「下一首播放」的账本。
-     *
-     * <p>包可见只为测试能把「用户排过的歌」登记上（{@code QueueReorderIdentityTest} 要在不启动
-     * Minecraft、不碰灵动岛的前提下搭出一段真实待播队列）；运行期没有任何外部访问。</p>
-     */
+    /** 待播段的编辑与修订号更新共用账本的监视器。持锁期间不调用界面或启动播放。 */
     static final PlayNextLedger playNextLedger = new PlayNextLedger();
-    /**
- * 每次队列变化时递增。Automix 会预解码它预测的下一首，所以用户改变主意之前
- * 预备好的播放牌必须被丢弃。
- */
+
+    /** 队列变化使 AUTOMIX 按旧顺序准备的曲目失效。 */
     static volatile long queueRevision;
 
     /** 用户加入队列的曲目是否仍在等待播放。 */
     static boolean hasQueuedNext() {
-        synchronized (PLAY_NEXT_LOCK) {
-            return playNextLedger.pendingRun(playList, curIdx) > 0;
+        synchronized (playNextLedger) {
+            return playNextLedger.hasPending(playList, curIdx);
         }
     }
 
     /** 仍在等待播放的用户队列曲目数量；用户队列为空时为 0。 */
     public static int getQueuedNextCount() {
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             return playNextLedger.pendingRun(playList, curIdx);
         }
     }
 
     /** 该曲目是否是当前用户队列中正在等待播放的曲目之一。 */
     public static boolean isQueuedNext(Music song) {
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             return playNextLedger.isPending(playList, curIdx, song);
         }
     }
 
-    /**
-     * 一首歌开播了，顺手把它从待播账上销掉。由播放线程在每个起播点调用。
-     *
-     * <p>账本记的是身份而不是位置，所以「播过的歌还留在账上」通常不会立刻出问题：它已经不在
-     * 当前曲目后面那一段里，读数自然不算它。真正会被它坑到的只有一种情况——同一首歌在队列里
-     * 出现两次，前一首刚播完，后一首恰好紧跟在当前曲目后面，那一格就会被误认成用户排过的队。
-     * 在起播这一刻销账，就把这个口子一起堵上。</p>
-     */
+    /** 普通起播和无缝交接各消费自己的那一格。 */
     static void noteQueuedTrackStarted(Music song) {
-        synchronized (PLAY_NEXT_LOCK) {
-            playNextLedger.forget(song);
-        }
+        playNextLedger.forget(song);
     }
 
     /**
@@ -716,36 +678,22 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    /**
- * 将 {@code song} 排入队列，在当前曲目之后播放，排在所有已按此方式排队的曲目之后。
- *
- * @return 曲目是否已入队；当没有可插入的队列时，是否直接开始播放
- */
+    /** 紧跟已有的待播段插入。没有活队列时直接起播。 */
     public static boolean playNext(Music song) {
         if (song == null) return false;
         if (MpPartyClient.interceptPlayNext(song)) return true;
 
         int rank;
         boolean startDirectly;
-        synchronized (PLAY_NEXT_LOCK) {
-            // 队列在锁里重读一次：上面那行拦截回调可能已经把整条 playList 换掉了。旧写法拿着
-            // 锁外捕获的实例往里插，歌单换得快的话那一首就进了一条没人播的孤儿列表，
-            // 而通知照样告诉用户「已排在第 N 位」。
+        synchronized (playNextLedger) {
             List<Music> queue = playList;
-            startDirectly = queue == null || queue.isEmpty() || currentlyPlaying == null || curIdx < 0;
+            int current = curIdx;
+            startDirectly = queue == null || queue.isEmpty() || currentlyPlaying == null || current < 0;
             if (startDirectly) {
                 rank = 1;
             } else {
-                int insertAt = playNextLedger.insertIndex(queue, curIdx);
-                // 插独立身份而不是对象引用：同一首歌允许同时站在播放队列与待播段里，
-                // 若两格共用一个对象，之后换源录取点写在对象上的徽标与配对键会同时落到
-                // 两格（没轮到的那格行也亮「正在播放」高亮、也挂「已换源」徽标，而显示层
-                // 只认对象分不出它们）。拷贝体的 equals（platform+id）不变，账本语义照旧。
-                queue.add(insertAt, song.queueIdentityCopy());
-                playNextLedger.remember(song);
+                rank = playNextLedger.enqueue(queue, current, song);
                 queueRevision++;
-                // 通知里那个「第几位」数的是真正的待播段，不再是从 curIdx 到某个尾下标的距离。
-                rank = Math.max(1, insertAt - Math.max(0, curIdx));
             }
         }
 
@@ -765,110 +713,36 @@ public class CloudMusic implements SharedConstants {
      * 不能拿到会被后台修改的活列表。
      */
     public static List<Music> getQueuedNextSongs() {
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             return playNextLedger.pending(playList, curIdx);
         }
     }
 
-    /**
-     * 在用户队列内部重新排序：把第 {@code fromOffset} 个待播曲目移动到第 {@code toOffset} 个位置
-     * （下标都相对于队列自身，0 就是下一首要播的那个）。
-     *
-     * <p>只搬动紧跟在 {@code curIdx} 之后那一段里的元素，所以当前播放位置和队列长度都不变，
-     * 正在播的曲目不受影响。整个搬动持有 {@link #PLAY_NEXT_LOCK}，与 {@link #playNext} 的插入互斥；
-     * {@code queueRevision} 递增会让 automix 丢弃按旧顺序预备好的那一路。段内都是用户排过的歌，
-     * 所以账本（记身份）不需要跟着改。</p>
-     *
-     * @return 是否真的发生了移动
-     */
+    /** 移动待播段内的一格，两个下标都相对下一首。 */
     public static boolean moveQueuedNext(int fromOffset, int toOffset) {
-        if (fromOffset == toOffset) return false;
-        synchronized (PLAY_NEXT_LOCK) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            int size = pendingRunLocked();
-            if (fromOffset < 0 || fromOffset >= size) return false;
-            if (toOffset < 0 || toOffset >= size) return false;
-
-            int from = current + 1 + fromOffset;
-            if (queue == null || from >= queue.size() || queue.get(from) == null) return false;
-            Music song = queue.remove(from);
-            queue.add(current + 1 + toOffset, song);
+        synchronized (playNextLedger) {
+            if (!playNextLedger.move(playList, curIdx, fromOffset, toOffset)) return false;
             queueRevision++;
             return true;
         }
     }
 
     /**
-     * 一次性按给定排布重排待播队列<b>的前 {@code order.length} 格</b>——进阶模式「一键排列」
-     * （{@link QueueFlowSorter}）的落地口。
-     *
-     * <p>{@code order[i] = j} 表示新的第 i 格放扫描快照里的第 j 首，必须是 0..n-1 的一个<b>全排列</b>。
-     * 逐对调用 {@link #moveQueuedNext(int, int)} 也能排出来，但每搬一次都会递增
-     * {@code queueRevision}，而预备线程每一次看到版本号变化就丢掉一张已经解码到一半的牌——
-     * 一次排列会被烧成几十次重下重解。所以这里整份持有同一把锁、只递增一次。</p>
-     *
-     * <p>拒绝半排列：接受它之后队列里会凭空少几首歌或多出 null，而这两样都要等下一首才暴露。</p>
-     *
-     * <h3>{@code expected} 是这份排布的有效期</h3>
-     * 排布是在后台按<b>几十秒前</b>的那份队列算出来的，中间用户完全可能又插了一首「下一首播放」、
-     * 或者当前曲目刚好结束让 {@code curIdx} 前移一格。只比长度挡不住「少一首又多一首」那种变化，
-     * 所以逐格比<b>身份</b>：任何一格对不上就整个不改。同一段快照也决定了改动的范围 —— 排了
-     * 前 n 格，第 n 格之后的歌原位不动。
-     *
-     * @param order    新的第 i 格取快照里的第几首
-     * @param expected 算出这份排布时那份待播前缀的快照，长度与 {@code order} 一致
-     * @return 是否真的改了顺序
+     * 按后台扫描的快照重排待播前缀。过期或非法的排布返回 false。
+     * 顺序未变也算成功，此时保留 AUTOMIX 已经准备好的下一首。
      */
     public static boolean reorderQueuedNext(int[] order, List<Music> expected) {
-        if (order == null || order.length < 2) return false;
-        if (expected == null || expected.size() != order.length) return false;
-        synchronized (PLAY_NEXT_LOCK) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            int size = pendingRunLocked();
-            if (queue == null || size < order.length) return false;
-            for (int i = 0; i < order.length; i++) {
-                int slot = current + 1 + i;
-                if (slot >= queue.size()) return false;
-                if (queue.get(slot) != expected.get(i)) return false;
-            }
-            boolean[] seen = new boolean[order.length];
-            for (int index : order) {
-                if (index < 0 || index >= order.length || seen[index]) return false;
-                seen[index] = true;
-            }
-            java.util.ArrayList<Music> reordered = new java.util.ArrayList<>(order.length);
-            for (int index : order) {
-                Music song = queue.get(current + 1 + index);
-                if (song == null) return false;
-                reordered.add(song);
-            }
-            // 只覆盖前 order.length 格：后面的那些这次没量，搬它们就等于凭猜测改用户的顺序。
-            for (int i = 0; i < order.length; i++) queue.set(current + 1 + i, reordered.get(i));
-            queueRevision++;
-            return true;
+        synchronized (playNextLedger) {
+            PlayNextLedger.ReorderResult result = playNextLedger.reorder(playList, curIdx, order, expected);
+            if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++;
+            return result != PlayNextLedger.ReorderResult.REJECTED;
         }
     }
 
-    /**
-     * 从用户队列里移除第 {@code offset} 个待播曲目（0 就是下一首要播的那个）。
-     *
-     * <p>被移除的曲目是当初 {@link #playNext(Music)} 插进来的那一条，所以从 {@code playList} 里删掉
-     * 就回到了插入前的顺序；同时要把它的身份从账上销掉，否则同一首歌在列表里别处再出现时会被当成
-     * 用户还排着队。正在播放的曲目和 {@code curIdx} 都不受影响。</p>
-     *
-     * @return 是否真的移除了一条
-     */
+    /** 从用户队列里移除第 {@code offset} 格，0 表示下一首。 */
     public static boolean removeQueuedNext(int offset) {
-        synchronized (PLAY_NEXT_LOCK) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            if (offset < 0 || offset >= pendingRunLocked()) return false;
-            int index = current + 1 + offset;
-            if (queue == null || index >= queue.size()) return false;
-
-            playNextLedger.forget(queue.remove(index));
+        synchronized (playNextLedger) {
+            if (!playNextLedger.remove(playList, curIdx, offset)) return false;
             queueRevision++;
             return true;
         }
@@ -880,30 +754,19 @@ public class CloudMusic implements SharedConstants {
      * @return 被移除的曲目数量
      */
     public static int clearQueuedNextSongs() {
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             int removed = playNextLedger.dropPending(playList, curIdx);
             if (removed > 0) queueRevision++;
             return removed;
         }
     }
 
-    /**
-     * 忘记用户队列；曲目本身保留在被插入的位置。
-     *
-     * <p>包内可见是因为「整条队列被换掉」这件事不止 {@link #startPlaybackList} 一处会做（镜像接管
-     * 也会把 {@code playList} 换成一条空列表），而每一处都必须同时作废账本 —— 留着一批指向已经
-     * 不存在的格子的身份，下一次读数就可能在那儿凭空长出一段待播。</p>
-     */
+    /** 整队替换或进入新的循环时作废待播记录，保留列表里的曲目。 */
     static void clearQueuedNext() {
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             playNextLedger.clear();
+            queueRevision++;
         }
-        queueRevision++;
-    }
-
-    /** 当前待播段有几格。调用方必须已经持有 {@link #PLAY_NEXT_LOCK}。 */
-    private static int pendingRunLocked() {
-        return playNextLedger.pendingRun(playList, curIdx);
     }
 
     /**
@@ -923,7 +786,7 @@ public class CloudMusic implements SharedConstants {
      */
     public static boolean appendPrefetchedPersonalFmTrack(List<Music> expectedQueue, Music song) {
         if (expectedQueue == null || song == null) return false;
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             if (!personalFmActive || playList != expectedQueue) return false;
             int size = expectedQueue.size();
             // 只在"队尾就是正在播的这一首"时接：已经有下一首，或者下标已经越界，都不该再动队列。
@@ -958,7 +821,7 @@ public class CloudMusic implements SharedConstants {
      * @return 队列是否真的变了
      */
     public static boolean setRoomNextTrack(Music next) {
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             List<Music> queue = playList;
             if (queue == null || curIdx < 0 || curIdx >= queue.size()) return false;
             // 房间的「下一首」就是正在播的这一首：没有任何东西可预置。
@@ -1705,8 +1568,11 @@ public class CloudMusic implements SharedConstants {
             currentlyPlaying = null;
             // 换一个新的 List 实例而不是 clear()：播放线程靠「playList 还是不是我启动时那一条」
             // 判断队列有没有被整条换掉，复用同一实例会让残存的线程以为队列没动过。
-            playList = new ArrayList<>();
-            curIdx = 0;
+            synchronized (playNextLedger) {
+                playList = new ArrayList<>();
+                curIdx = 0;
+                clearQueuedNext();
+            }
             playing.set(false);
             // 「停止并清空」的语义就是不想听了：快照一起删，下次启动绝不复活被亲手清掉的队列。
             discardResumeOffset();
@@ -1821,7 +1687,7 @@ public class CloudMusic implements SharedConstants {
         if (installedQueue == null || selected == null || tail == null || tail.isEmpty()) return;
 
         int appended;
-        synchronized (PLAY_NEXT_LOCK) {
+        synchronized (playNextLedger) {
             // 队列必须还是当初装进去的那一条实例，并且仍然只有那一首：用户在这几百毫秒里换了歌、
             // 换了歌单、或者用"下一首播放"插了曲目，都不能再往里追加。
             if (selectedPlaybackQueue() != installedQueue || installedQueue.size() != 1) return;
@@ -1902,7 +1768,7 @@ public class CloudMusic implements SharedConstants {
         // 旧队列即将被整条换掉，任何在途的 FM 预备结果都不再属于它。
         PersonalFmManager.clearPrefetchState();
 
-        // 深拷贝一份以避免打乱时影响来源列表；FM 会话始终保持接口返回顺序。
+        // 浅拷贝列表以避免打乱时影响来源歌单；FM 会话始终保持接口返回顺序。
         List<Music> safeSongList = new ArrayList<>(songs);
         if (!personalFmActive && playMode == PlayMode.Random) {
             startIdx = handleRandomPlayMode(safeSongList, startIdx);
@@ -1916,8 +1782,10 @@ public class CloudMusic implements SharedConstants {
 
         stopExistingPlayThread();
         loadMusicCover(safeSongList.get(Math.min(startIdx, safeSongList.size() - 1)));
-        playList = safeSongList;
-        clearQueuedNext();
+        synchronized (playNextLedger) {
+            playList = safeSongList;
+            clearQueuedNext();
+        }
         startNewPlayThread(safeSongList, startIdx, resumeOffset);
     }
 
@@ -2033,7 +1901,7 @@ public class CloudMusic implements SharedConstants {
         } else {
             Music selectedMusic = songs.get(startIdx);
             Collections.shuffle(songs);
-            startIdx = songs.indexOf(selectedMusic);
+            startIdx = findQueueEntry(songs, startIdx, selectedMusic);
         }
         return startIdx;
     }
@@ -2695,13 +2563,12 @@ public class CloudMusic implements SharedConstants {
             // 队列是面板列表的浅拷贝，行 widget 还绑在 oldSong 上：替身若走的是脚本流，
             // 徽标不回写这一行就永远显示不出来（验证关只写到了替身对象上）。
             CrossSourceSwitcher.propagateUnblockLabel(oldSong, replacement.music);
-            // playNext 插的拷贝体让同一首歌可以同时站在队列与源歌单里：把钥匙与徽标
-            // 同步给 equals 兄弟格，那些行 widget 的高亮/角标在面板重建前不掉。
-            CrossSourceSwitcher.propagatePeerKeyToSiblings(playList, oldSong, replacement.music);
-            // 这里刻意不动待播账。两件事分开看：oldSong 就是正在开播的这一首，它在 {@link #playSong}
-            // 起播那一刻已经销过账了；而这一格的身份是「正在播」，替身更不该继承任何待播位。
-            // 更要紧的是二次换源（直链放不出来那一路）时 oldSong 可能是上一轮的替身，而那个身份
-            // 恰好是用户在后面排着队的那首 —— 在这里 forget 一次就会把真待播的那格弄断。
+            // 当前格已在起播时销账，仅迁移同曲的其他待播位置。失效会话不能改写新歌单。
+            synchronized (playNextLedger) {
+                if (playList == songs) {
+                    CrossSourceSwitcher.propagatePeerKeyToSiblings(songs, oldSong, replacement.music);
+                }
+            }
             publishCoverColors(replacement.music);
             if (personalFmActive) PersonalFmManager.noteFmTrackStarted(replacement.music);
             loadMusicCover(replacement.music);
@@ -4472,25 +4339,17 @@ public class CloudMusic implements SharedConstants {
                         + song.getStableKey());
                 return;
             }
-            if (!armStillValid(armGeneration, armRevision)) return;
-            armTrialSwitches++;
-            // 预备期换源同样只动队列格：面板行 widget 绑的还是 song 这个老对象，
-            // 替身是脚本解出来的流时把徽标回写过去。兄弟格同步跟上（playNext 拷贝体）。
-            CrossSourceSwitcher.propagateUnblockLabel(song, replacement.music);
-            CrossSourceSwitcher.propagatePeerKeyToSiblings(playList, song, replacement.music);
-            try {
+            synchronized (playNextLedger) {
+                // 搜索期间用户可能已重排或移除目标。确认后才能修改本格和同曲副本。
+                if (!armStillValid(armGeneration, armRevision)) return;
                 List<Music> queue = playList;
-                if (queue != null && index >= 0 && index < queue.size() && queue.get(index) == song) {
-                    // 这一格可能正是用户「下一首播放」排出来的那一格：替身是个陌生身份，不迁移的话
-                    // 待播段数到这里就断了，界面看起来就是换一次源把待播列表清空了，单曲循环还会
-                    // 因此假报「没有下一首」而重播当前这首。迁移的语义见 PlayNextLedger。
-                    playNextLedger.replacePendingIdentity(song, replacement.music);
-                    queue.set(index, replacement.music);
-                    // automix：「接下来要放的」变了，丢弃按旧格做出的计划并重开预备预算。
-                    CloudMusic.queueRevision++;
-                }
-            } catch (Throwable ignored) {
-                // 队列正被遍历：换不上也不要丢换源结果，playSong 那边还会接管。
+                if (queue == null || index < 0 || index >= queue.size() || queue.get(index) != song) return;
+                armTrialSwitches++;
+                CrossSourceSwitcher.propagateUnblockLabel(song, replacement.music);
+                playNextLedger.replacePendingIdentity(song, replacement.music);
+                queue.set(index, replacement.music);
+                CrossSourceSwitcher.propagatePeerKeyToSiblings(queue, song, replacement.music);
+                CloudMusic.queueRevision++;
             }
             DownloadDynamicIsland.showCrossSourceSwitched(replacement.music.getName(),
                     replacement.platformLabel);
@@ -5002,24 +4861,29 @@ public class CloudMusic implements SharedConstants {
                 cancelNaturalSelection();
                 cancelManualSelection();
                 ManualSelection selection = new ManualSelection(queue, index, replaceQueue, session, false);
-                boolean reused = false;
                 ArmedTrack ready = armed;
-                if (ready != null && ready.index == index && !ready.preRolled && !ready.rearmPending
+                // 另一张歌单的同一下标也可能有已预备的曲目。只转交所选对象的播放牌。
+                if (ready != null && ready.index == index && ready.song == selection.selectedSong
+                        && !ready.preRolled && !ready.rearmPending
                         && ready.deck != null && ready.deck.isUsable() && ready.deck.isPrepared()
                         && armStillValid(ready.generation, ready.queueRevision)) {
                     armed = null;
+                    cancelTrackAnalysis(ready);
                     selection.ready = ready;
-                    reused = true;
+                } else {
+                    queueRevision++;
                 }
-                if (!reused) queueRevision++;
                 selection.queueRevision = queueRevision;
                 manualSelection = selection;
                 manualSkipRequested = false;
-                BackgroundWork.submit(() -> {
-                    Thread.interrupted();
-                    selection.worker = Thread.currentThread();
-                    prepareManualSelection(selection);
-                });
+                // 已转交的播放牌只有一个所有者，重复预备会覆盖它并丢失释放路径。
+                if (selection.ready == null) {
+                    BackgroundWork.submit(() -> {
+                        Thread.interrupted();
+                        selection.worker = Thread.currentThread();
+                        prepareManualSelection(selection);
+                    });
+                }
                 try { loadMusicCover(selection.selectedSong); } catch (Throwable ignored) { }
                 DownloadDynamicIsland.showManualTrackLoading(selection.selectedSong.getName());
                 return true;
@@ -5144,26 +5008,14 @@ public class CloudMusic implements SharedConstants {
             return AutomixPlan.manualQuickMix(MANUAL_SKIP_FADE_MILLIS);
         }
 
-        /**
-         * 自动救援账拦路时，看队列这一格是否已被 arm 的救援换成替身本体。
-         *
-         * <p>场景：automix 预备发现下一首取不到流、正在跑 16-24 秒换源流水线，用户等不及
-         * 点了这一首。手动预备的 canAutoSwitch 撞上 arm 刚记的账（同一 stableKey）→ 旧代码
-         * 直接「没有可用音频源」收场，而 arm 随后找到的替身在 armStillValid 处被整体丢弃
-         * —— 替身找到了、额度烧了、点击失败了。兄弟格写入（propagatePeerKeyToSiblings）
-         * 让 arm 录取后队列这一格就是替身本体：这里把替身捞出来重新解析一次（arm 路上
-         * 解析的 URL 已随弃牌作废），点击接上替身继续。</p>
-         *
-         * <p>只认「队列这一格就是 selection 那首的 equals 且对象已换成替身（换了身份）」；
-         * 找不到、或者这一格还是原曲本体（arm 还没录取），返回 null 走原来的失败路径。</p>
-         */
+        /** 仅复用原位置已经录取的换源对象，不能把移动到这里的同曲副本当作替身。 */
         private CrossSourceSwitcher.Match retryWithQueuedStandIn(ManualSelection selection, Music song) {
             try {
                 List<Music> queue = selection.songs;
                 int index = selection.index;
                 if (queue == null || index < 0 || index >= queue.size()) return null;
                 Music cell = queue.get(index);
-                if (cell == null || cell == song || !cell.equals(song)) return null;
+                if (cell == null || cell == song || !cell.isCrossSourcePeerOf(song)) return null;
                 if (cell == CloudMusic.currentlyPlaying) return null;
                 Tuple<String, String> url = cell.getPlayUrl();
                 if (url == null) return null;
@@ -5222,7 +5074,14 @@ public class CloudMusic implements SharedConstants {
                 if (track == null || track.deck == null || !track.deck.isPrepared()) return false;
                 if (outgoing.isPausing() && !outgoing.isFinished()) return false;
                 if (!selection.replaceQueue) {
-                    int index = songs.indexOf(selection.selectedSong);
+                    int index;
+                    synchronized (playNextLedger) {
+                        index = findQueueEntry(songs, selection.index, selection.selectedSong);
+                        // 预备期间原曲已被替换时，只接受实际用于解码的那个配对对象。
+                        if (index < 0 && track.song.isCrossSourcePeerOf(selection.selectedSong)) {
+                            index = findQueueEntry(songs, selection.index, track.song);
+                        }
+                    }
                     if (index < 0) {
                         cancelManualSelection();
                         return false;
@@ -5578,12 +5437,14 @@ public class CloudMusic implements SharedConstants {
                     }
                 }
 
-                if (selection != null) {
-                    if (selection.naturalAdvance) {
-                        naturalSelection = null;
-                        naturalPrepareAttempts = 0;
-                    } else {
-                        manualSelection = null;
+                synchronized (playNextLedger) {
+                    if (selection != null) {
+                        if (selection.naturalAdvance) {
+                            naturalSelection = null;
+                            naturalPrepareAttempts = 0;
+                        } else {
+                            manualSelection = null;
+                        }
                         if (selection.replaceQueue) {
                             songs = selection.songs;
                             playList = songs;
@@ -5591,13 +5452,14 @@ public class CloudMusic implements SharedConstants {
                         } else {
                             playNextLedger.replacePendingIdentity(selection.selectedSong, track.song);
                         }
+                        songs.set(track.index, track.song);
+                        selection.ready = null;
+                        dontAdd = false;
                     }
-                    songs.set(track.index, track.song);
-                    selection.ready = null;
-                    dontAdd = false;
+                    curIdx = track.index;
+                    currentlyPlaying = track.song;
+                    noteQueuedTrackStarted(track.song);
                 }
-                curIdx = track.index;
-                currentlyPlaying = track.song;
                 // 无缝交接是独立起播路径，色板必须在这里自己发布一次：它不经过
                 // prepareAndPlaySong，而下一首的封面通常已经被 preloadNextCover 提过
                 // （纹理在、色板也在），loadMusicCover 会整条跳过 —— 不发布就整首沿用
@@ -5606,8 +5468,6 @@ public class CloudMusic implements SharedConstants {
                 if (track.song.isKuGou() && isKuGouRecoveryFile(track.file)) {
                     track.song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
                 }
-                // 无缝交接是一条独立起播路径，销账得在这也做一次，否则用户排过的歌会一直挂在账上。
-                noteQueuedTrackStarted(track.song);
                 nextSession = CloudMusic.beginNewSession(track.song);
                 islandRequestNanos = selection == null ? System.nanoTime() : selection.requestNanos;
                 islandRequestSession = nextSession.sessionId;
@@ -6581,8 +6441,11 @@ public class CloudMusic implements SharedConstants {
         currentlyPlaying = null;
         publishCoverColors(null);
         currentSession = null;
-        playList = new ArrayList<Music>();
-        curIdx = 0;
+        synchronized (playNextLedger) {
+            playList = new ArrayList<>();
+            curIdx = 0;
+            clearQueuedNext();
+        }
         synchronized (lyrics) {
             lyrics.clear();
             lyricsRevision++;

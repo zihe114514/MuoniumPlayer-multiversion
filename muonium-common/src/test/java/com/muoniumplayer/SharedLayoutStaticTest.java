@@ -80,11 +80,6 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/render/skija/SkijaHost.java",
             "com/muoniumplayer/api/impl/GLStateManagerImpl.java",
             "com/muoniumplayer/api/impl/OpenAPIImpl.java",
-            // --- 功能集还没对齐的（差异是历史欠账，不是 API 逼的）---
-            // HudConfig / HudSetting / HudSettingsModel 曾列在这里，2026-11-28 起七树共用共享根的一份：
-            // 三者的七份副本之间没有任何版本能力差异，只有摆放位置、注释和两处 MC 屏幕调用不同；
-            // 后者收进了各树的 compat/mc/SettingsHostAccess。新增设置项从此只改共享根一处。
-            "com/muoniumplayer/core/screens/ncm/CoverflowOverlay.java",
             // --- 26.x 改了取当前屏幕的方法名 ---
             "com/muoniumplayer/core/rendering/IslandAmbientStatus.java",
             "com/muoniumplayer/core/rendering/IslandVisibilityGate.java",
@@ -169,8 +164,6 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/Port1211StaticTest.java",
             "com/muoniumplayer/Port12110StaticTest.java",
             "com/muoniumplayer/render/skija/Port2612StaticTest.java",
-            "com/muoniumplayer/core/rendering/animation/AnimationSpeedStaticTest.java",
-            "com/muoniumplayer/core/settings/PlayerFadeSpeedProbeTest.java",
             "com/muoniumplayer/render/skija/Port121StaticTest.java",
             "com/muoniumplayer/render/skija/Port262StaticTest.java",
             "com/muoniumplayer/render/skija/Port263StaticTest.java",
@@ -210,6 +203,22 @@ class SharedLayoutStaticTest {
 
     private static final List<String> LOADER_SYMBOLS = Arrays.asList(
             "net.fabricmc.", "net.neoforged.", "net.minecraftforge.", "cpw.mods.");
+
+    @Test
+    @DisplayName("Coverflow 界面、专辑分组和淡入速度契约由七树共享")
+    void coverflowAndAnimationTestsAreShared() {
+        for (String name : List.of("CoverflowOverlay.java", "CoverflowAlbums.java")) {
+            Path relative = Paths.get("com/muoniumplayer/core/screens/ncm", name);
+            assertTrue(Files.isRegularFile(ProjectPaths.sharedJava().resolve(relative)), name);
+            assertFalse(Files.exists(ProjectPaths.versionJava().resolve(relative)), name);
+        }
+        for (String name : List.of("settings/PlayerFadeSpeedProbeTest.java",
+                "rendering/animation/AnimationSpeedStaticTest.java", "screens/ncm/CoverflowAlbumsTest.java")) {
+            Path relative = Paths.get("com/muoniumplayer/core", name);
+            assertTrue(Files.isRegularFile(commonTestJava().resolve(relative)), name);
+            assertFalse(Files.exists(testJavaRoot().resolve(relative)), name);
+        }
+    }
 
     @Test
     @DisplayName("共享根与本树根没有同名文件 —— 类重复不该等到编译才发现")

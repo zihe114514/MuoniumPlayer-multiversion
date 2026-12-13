@@ -6,14 +6,11 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,13 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>需求是<b>只调播放器界面打开/关闭的淡入淡出</b>，其它动画一律不动。这件事没有任何编译期
  * 约束：谁把 {@code HudConfig.playerFadeSpeed} 顺手乘到页面切换、歌词页或灵动岛的逼近系数上，
- * 代码照样编译通过，只有肉眼盯着动画才可能发现。所以这里用源码扫描把「只有一个消费者」钉住。</p>
+ * 代码照样编译通过，只有肉眼盯着动画才可能发现。因此按路径检查全部使用点，并在动画测试中逐条检查整屏 alpha。</p>
  *
  * <p>纯文本 + 配置层，不加载任何渲染类，因此不需要 GL、不需要客户端。</p>
  */
 class PlayerFadeSpeedProbeTest {
 
-    private static final Path MAIN_JAVA = ProjectPaths.sharedJava();
     private static final Path NCM_SCREEN =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "NCMScreen.java"));
     private static final Path SETTINGS_MODEL =
@@ -59,46 +55,33 @@ class PlayerFadeSpeedProbeTest {
     @DisplayName("恢复默认会把它写回 3.00×")
     void 恢复默认覆盖这一项() {
         float original = HudConfig.playerFadeSpeed;
+        float originalSwitch = HudConfig.playerUiSwitchSpeed;
         try {
             HudConfig.playerFadeSpeed = 2.5f;
             HudConfig.resetPlayerAnimation();
             assertEquals(3.0f, HudConfig.playerFadeSpeed, 1.0e-6f);
         } finally {
             HudConfig.playerFadeSpeed = original;
+            HudConfig.playerUiSwitchSpeed = originalSwitch;
         }
     }
 
     @Test
-    @DisplayName("只有播放器开关那一处淡入淡出读这个配置")
-    void 唯一消费者() throws IOException {
-        List<String> referencing = new ArrayList<String>();
-        final List<String> hits = referencing;
-        for (Path shareWalkRoot : ProjectPaths.javaRoots()) Files.walkFileTree(shareWalkRoot, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (!file.toString().endsWith(".java")) return FileVisitResult.CONTINUE;
-                String source = stripComments(read(file));
-                if (source.contains("playerFadeSpeed") || source.contains("PLAYER_FADE_SPEED")) {
-                    hits.add(file.getFileName().toString());
-                }
-                return FileVisitResult.CONTINUE;
+    @DisplayName("淡入倍率只用于主播放器和 Coverflow 的整屏转场")
+    void onlyTheTwoScreenTransitionsReadFadeSpeed() throws IOException {
+        Path core = ProjectPaths.sharedJava().resolve("com/muoniumplayer/core");
+        Set<Path> expected = Set.of(
+                core.resolve("settings/HudConfig.java"), core.resolve("settings/HudSetting.java"),
+                core.resolve("screens/hud/HudSettingsModel.java"), core.resolve("preset/domain/HudPresetDomain.java"),
+                core.resolve("screens/ncm/NCMScreen.java"), core.resolve("screens/ncm/CoverflowOverlay.java"));
+        Set<Path> referencing = new HashSet<>();
+        for (Path file : ProjectPaths.allJavaFiles()) {
+            String source = stripComments(read(file));
+            if (source.contains("playerFadeSpeed") || source.contains("PLAYER_FADE_SPEED")) {
+                referencing.add(file);
             }
-        });
-
-        // 允许出现的四个文件：字段本身、枚举、唯一消费者、两套设置界面的声明。
-        // 多出任何一个都意味着这个倍率被接到了别的动画上 —— 那正是需求明确排除的。
-        List<String> allowed = new ArrayList<String>();
-        allowed.add("HudConfig.java");
-        allowed.add("HudSetting.java");
-        allowed.add("PlayerIslandTransition.java");
-        allowed.add("NCMScreen.java");
-        allowed.add("HudSettingsModel.java");
-        allowed.add("HudPresetDomain.java"); // serialization policy, not another animation consumer
-        for (String file : referencing) {
-            assertTrue(allowed.contains(file),
-                    "不该有别的文件读播放器开关动画速度: " + file + "（需求是只调这一段淡入淡出）");
         }
-        assertTrue(referencing.contains("NCMScreen.java"), "唯一的消费者 NCMScreen 不见了");
+        assertEquals(expected, referencing);
     }
 
     @Test

@@ -27,17 +27,17 @@ import com.muoniumplayer.testsupport.ProjectPaths;
  *       {@code GuiScreen#render} 期间给 {@link Interpolations} 设一个全局倍率，
  *       那会把这一屏里所有元素一起加速；各元素之间的相对快慢是设计过的，
  *       统一提速之后的走形肉眼很难定位，所以那套东西已经撤掉，不要再回来。</li>
- *   <li>配置项必须两套设置界面都能改到、并且能落盘。少了任何一样，
+ *   <li>配置项必须在共享设置模型中可调、并且能落盘。少了任何一样，
  *       用户就只能改一次或者重启即丢。</li>
  * </ol>
  */
 class AnimationSpeedStaticTest {
 
-    private static final Path MAIN_JAVA = ProjectPaths.sharedJava();
+    private final float originalSpeed = HudConfig.playerFadeSpeed;
 
     @AfterEach
-    void 还原默认倍率() {
-        HudConfig.playerFadeSpeed = 1.0f;
+    void 还原测试前倍率() {
+        HudConfig.playerFadeSpeed = originalSpeed;
     }
 
     @Test
@@ -105,11 +105,11 @@ class AnimationSpeedStaticTest {
         fade.setValue(999.0f);
         assertEquals(fade.getMax(), fade.getValue(), 1e-6);
         assertTrue(fade.getMax() > 1.0f && fade.getMin() < 1.0f,
-                "默认速度 1.0 必须落在可调区间内部，否则用户改不回默认观感");
+                "历史速度 1.0 必须落在可调区间内部");
     }
 
     @Test
-    @DisplayName("两套设置界面都能改到这一项")
+    @DisplayName("共享设置模型包含开关动画速度滑块")
     void 设置界面里能找到() throws IOException {
         boolean found = false;
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {

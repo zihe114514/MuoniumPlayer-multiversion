@@ -92,8 +92,12 @@ class QueueFlowSorterStaticTest {
                 "落排要交回扫描时那份快照，光交排布等于没交有效期");
 
         String cloud = read(music("CloudMusic.java"));
-        String apply = between(cloud, "public static boolean reorderQueuedNext(int[] order, List<Music> expected)",
+        String commit = between(cloud, "public static boolean reorderQueuedNext(int[] order, List<Music> expected)",
                 "从用户队列里移除第");
+        assertTrue(commit.contains("playNextLedger.reorder(playList, curIdx, order, expected)"));
+        assertTrue(commit.contains("if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++"));
+        String apply = between(read(music("PlayNextLedger.java")), "synchronized ReorderResult reorder(",
+                "synchronized boolean remove(");
         assertTrue(apply.contains("expected.size() != order.length"), "快照与排布必须一样长");
         assertTrue(apply.contains("queue.get(slot) != expected.get(i)"),
                 "逐格比身份：只比长度挡不住「少一首又多一首」");
