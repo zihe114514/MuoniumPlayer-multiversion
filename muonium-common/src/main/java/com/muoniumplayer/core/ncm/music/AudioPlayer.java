@@ -24,6 +24,9 @@ import java.util.concurrent.Executors;
  * 播放视频里面的音频
  */
 public class AudioPlayer {
+    final java.util.concurrent.atomic.AtomicReference<String> envelopeWarmup =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
     private static final ExecutorService RELEASE_WORKER = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "muonium-audio-release");
         thread.setDaemon(true);
@@ -228,6 +231,7 @@ public class AudioPlayer {
         this.measuredTrackGain = 1.0f;
         this.measuredSamplePeak = 1.0f;
         this.trackGainRamp = null;
+        envelopeWarmup.set(null);
         this.sourceFile = file;
         TrackLoudnessNormalization.trackChanged(this, file);
         dispose(previous);

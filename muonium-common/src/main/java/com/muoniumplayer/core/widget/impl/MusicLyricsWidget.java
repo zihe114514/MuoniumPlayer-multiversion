@@ -234,28 +234,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             if (currentLine != null) {
 
                 if (currentLine.isBreakLine) {
-                    int i = CloudMusic.lyrics.indexOf(currentLine);
-
-                    if (i > 0)
-                        currentLine = CloudMusic.lyrics.get(i - 1);
-                    else if (i + 1 < CloudMusic.lyrics.size())
-                        currentLine = CloudMusic.lyrics.get(i + 1);
+                    LyricLine neighbor = CloudMusic.adjacentLyric(currentLine, true);
+                    if (neighbor != null) currentLine = neighbor;
                 }
-
-                if (CloudMusic.haveNoWords || currentLine.words.isEmpty()) {
-                    setDynIslandLyrics(EnumChatColor.WHITE + currentLine.getLyric());
-                } else {
-                    int index = currentWordIndex(currentLine, songProgress);
-                    LyricLine.Word current = currentLine.words.get(index);
-                    double value = Math.max(0, Math.min(1, (songProgress - current.timestamp) / (double) current.duration));
-                    String word = current.word;
-                    int split = value > 0 && word.length() == 1 ? 1 : (int) (word.length() * value);
-                    StringBuilder text = new StringBuilder().append(EnumChatColor.WHITE);
-                    for (int i = 0; i < index; i++) text.append(currentLine.words.get(i).word);
-                    text.append(word, 0, split).append(EnumChatColor.GRAY).append(word, split, word.length());
-                    for (int i = index + 1; i < currentLine.words.size(); i++) text.append(currentLine.words.get(i).word);
-                    setDynIslandLyrics(text.toString());
-                }
+                setDynIslandLyrics(islandText.format(currentLine, songProgress, CloudMusic.haveNoWords));
             } else {
                 setDynIslandLyrics("");
             }
@@ -315,6 +297,44 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
      * 内容每帧都在变，去重只能省掉静止行那一部分；但按下分隔线（岛未开）时每帧都是
      * 同一个空串，去重后这条路径就是零分配。</p>
      */
+    private final IslandText islandText = new IslandText();
+
+    static final class IslandText {
+        private LyricLine line;
+        private long revision;
+        private int index, split;
+        private String text;
+
+        String format(LyricLine current, float position, boolean plain) {
+            int wordIndex = plain || current.words.isEmpty() ? -1 : currentWordIndex(current, position);
+            int offset = 0;
+            if (wordIndex >= 0) {
+                LyricLine.Word word = current.words.get(wordIndex);
+                double value = Math.max(0, Math.min(1, (position - word.timestamp) / (double) word.duration));
+                int length = word.word.length();
+                offset = value > 0 && length == 1 ? 1 : (int) (length * value);
+            }
+            long version = CloudMusic.lyricsRevision;
+            if (revision == version && line == current && index == wordIndex && split == offset) return text;
+            revision = version;
+            StringBuilder out = new StringBuilder().append(EnumChatColor.WHITE);
+            if (wordIndex < 0) {
+                out.append(current.getLyric());
+            } else {
+                for (int i = 0; i < current.words.size(); i++) {
+                    String word = current.words.get(i).word;
+                    if (i == wordIndex) {
+                        out.append(word, 0, offset).append(EnumChatColor.GRAY).append(word, offset, word.length());
+                    } else out.append(word);
+                }
+            }
+            line = current;
+            index = wordIndex;
+            split = offset;
+            return text = out.toString();
+        }
+    }
+
     private static final String DYN_ISLAND_LYRICS_PROPERTY = "ncm.dynIslandLyrics";
     private static volatile String lastDynIslandLyrics = null;
 

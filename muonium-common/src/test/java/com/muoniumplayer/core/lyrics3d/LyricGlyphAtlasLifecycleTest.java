@@ -37,6 +37,35 @@ class LyricGlyphAtlasLifecycleTest {
     }
 
     @Test
+    void idleGuiReclaimsLiveAndRetiredPagesOnlyAfterAQuietInterval() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            pages.add(new LyricGlyphAtlas.Page(1, 1024, 1024));
+            LyricGlyphAtlas.releaseIfIdle(0);
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.releaseIfIdle(60_000_000_000L);
+            assertEquals(1, pages.size());
+            LyricGlyphAtlas.invalidateAll();
+            pages.add(new LyricGlyphAtlas.Page(2, 1024, 1024));
+            LyricGlyphAtlas.releaseIfIdle(89_999_999_999L);
+            assertEquals(0, host.deleted.size());
+            LyricGlyphAtlas.releaseIfIdle(90_000_000_000L);
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(List.of(1, 2), host.deleted);
+            assertEquals(0, pages.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
     @DisplayName("热换字体后更换宿主，页只能由原宿主在下一帧释放")
     void swappingHostRetiresBothGenerationsWithTheirOwner() throws Exception {
         FakeHost original = new FakeHost();

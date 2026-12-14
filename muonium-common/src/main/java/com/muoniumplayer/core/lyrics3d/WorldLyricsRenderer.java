@@ -362,6 +362,7 @@ public final class WorldLyricsRenderer {
     /** 离开世界后仍由 GUI 心跳回收闲置资源。 */
     public static void releaseIdleResources() {
         long now = System.nanoTime();
+        LyricGlyphAtlas.releaseIfIdle(now);
         RowGlowSprite.releaseIfIdle(now);
         SonnetCanvasRenderer.releaseIfIdle(now);
     }

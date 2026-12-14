@@ -54,7 +54,8 @@ class AutomixAdvancedModeStaticTest {
                 "额外出场人声曲线仍受进阶开关保护");
 
         String cloud = read(music("CloudMusic.java"));
-        String warm = between(cloud, "static void warmPairSearchEnvelope(AudioPlayer deck)", "public static boolean warmAutomixProfile");
+        assertTrue(cloud.contains("PairEnvelopeWarmup.register(deck);"));
+        String warm = read(music("PairEnvelopeWarmup.java"));
         assertTrue(warm.contains("isFoliaEngine()") && warm.contains("PAIR_ENVELOPE_IN_FLIGHT"));
         assertFalse(warm.contains("isAdvancedModeEnabled()"));
         assertTrue(cloud.contains("private volatile boolean pairSearchEvidence = true;"));
@@ -184,8 +185,12 @@ class AutomixAdvancedModeStaticTest {
         assertTrue(syncWarm.contains("AutomixEnvelope.load(source) != null")
                 && syncWarm.contains("AutomixEnvelope.ensure(source, durationMillis)"),
                 "权威同步预备应复用有效边车并重扫损坏边车");
-        String async = between(cloud, "static void warmPairSearchEnvelope(AudioPlayer deck)",
-                "public static boolean warmAutomixProfile");
+        assertTrue(cloud.contains("PairEnvelopeWarmup.flush(activePlayer);"));
+        String async = read(music("PairEnvelopeWarmup.java"));
+        String flush = between(async, "static void flush(AudioPlayer deck)", "static boolean due(");
+        int due = flush.indexOf("!due(deck.getCurrentTimeMillis())");
+        assertTrue(due >= 0 && due < flush.indexOf("AutomixEnvelope.cacheKey(source)"));
+        assertTrue(flush.contains("deck.envelopeWarmup.compareAndSet(key, null)"));
         assertTrue(async.contains("PAIR_ENVELOPE_IN_FLIGHT.add(key)"));
         assertTrue(async.contains("PAIR_ENVELOPE_IN_FLIGHT.remove(key)"));
     }

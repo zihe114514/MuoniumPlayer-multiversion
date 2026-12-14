@@ -164,6 +164,7 @@ public class CloudMusic implements SharedConstants {
     public static Quality quality = Quality.LOSSLESS;
 
     public static final List<LyricLine> lyrics = new CopyOnWriteArrayList<>();
+    private static volatile LyricTimelineSupport.PreparedTimeline lyricTimeline;
     public static volatile LyricLine currentLyric = null;
     /**
  * {@link #lyrics} 所属曲目的稳定键，未提交任何内容时为 {@code null}。
@@ -5598,10 +5599,6 @@ public class CloudMusic implements SharedConstants {
     //   3. 不建常驻播放牌、不碰队列与 curIdx。这两个方法跑在调用方自己的低优先级线程上，
     //      和播放线程唯一的交集就是磁盘。
 
-    /** 同一首曲目只允许一个后台整曲包络扫描在跑，避免多个播放/预热入口重复解码。 */
-    private static final Set<String> PAIR_ENVELOPE_IN_FLIGHT =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
-
     /**
      * 提前下载的去重集：{@code 稳定键 + 音质}，与缓存键同构（不含直链 —— 同一条曲目的直链
      * 每次解析都不一样，拿它去重等于没去）。一次队列刷新会排下几份同样的下载，CDN 连接与
@@ -5821,68 +5818,12 @@ public class CloudMusic implements SharedConstants {
         return AutomixEnvelope.load(source) != null;
     }
 
-    /**
-     * 整曲包络预热最早的提交位置。起播后头几秒是解码收尾、封面、歌词、响度测量挤在一起
-     * 的时候，而这一份整曲扫描只服务于「下一次交接」——晚一点没人受影响，挤在起播
-     * 那一刻就是一次可感知的卡顿。所以这里不立刻提交，只登记；由监督 tick 播到这个位置
-     * 再真正排进独占队列（见 {@link #submitPairSearchEnvelopeWarmup}）。
-     */
-    private static final long PAIR_ENVELOPE_WARMUP_AFTER_MILLIS = 8_000L;
-
-    /** 已登记、等播放位置到了再提交的包络预热；键与在途集合同构。 */
-    private static final java.util.Set<String> PAIR_ENVELOPE_PENDING =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /** 普通 Folia 起播后异步扫描出场包络；这里只登记，提交由监督 tick 择机完成。 */
     static void warmPairSearchEnvelope(AudioPlayer deck) {
-        if (!AutomixSettings.isEnabled() || !AutomixSettings.isFoliaEngine() || deck == null) return;
-        final File source = deck.getSourceFile();
-        final long duration = (long) deck.getTotalTimeMillis();
-        if (source == null || !source.isFile() || duration <= 0L || AutomixEnvelope.load(source) != null) return;
-        final String key;
-        try {
-            key = AutomixEnvelope.cacheKey(source);
-        } catch (Throwable unavailable) {
-            return;
-        }
-        PAIR_ENVELOPE_PENDING.add(key);
+        PairEnvelopeWarmup.register(deck);
     }
 
-    /** 监督 tick 每轮问一句：播过了错峰位置，就把登记过的包络预热排进独占队列。 */
     private static void flushPairSearchEnvelopeWarmup(AudioPlayer activePlayer) {
-        if (PAIR_ENVELOPE_PENDING.isEmpty() || activePlayer == null) return;
-        File source = activePlayer.getSourceFile();
-        if (source == null) return;
-        final String key;
-        try {
-            key = AutomixEnvelope.cacheKey(source);
-        } catch (Throwable unavailable) {
-            return;
-        }
-        if (!PAIR_ENVELOPE_PENDING.contains(key)) return;
-        if (activePlayer.getCurrentTimeMillis() < PAIR_ENVELOPE_WARMUP_AFTER_MILLIS) return;
-        if (!PAIR_ENVELOPE_PENDING.remove(key)) return;   // 到点了；别的路径可能刚抢走
-        submitPairSearchEnvelopeWarmup(source, (long) activePlayer.getTotalTimeMillis(), key);
-    }
-
-    private static void submitPairSearchEnvelopeWarmup(File source, long duration, String key) {
-        if (!PAIR_ENVELOPE_IN_FLIGHT.add(key)) return;
-        try {
-            CompletableFuture<Void> future = AutomixWork.submit(() -> {
-                AutomixWork.checkCancelled();
-                try {
-                    AutomixEnvelope.ensure(source, duration);
-                } catch (Throwable failure) {
-                    System.out.println("[Automix/Envelope] 配对搜索预热失败 " + source.getName() + "：" + failure);
-                } finally {
-                    PAIR_ENVELOPE_IN_FLIGHT.remove(key);
-                }
-            });
-            // 队列拒绝或取消尚未启动的任务时，任务内部的 finally 不会执行。
-            future.whenComplete((ignored, failure) -> PAIR_ENVELOPE_IN_FLIGHT.remove(key));
-        } catch (Throwable rejected) {
-            PAIR_ENVELOPE_IN_FLIGHT.remove(key);
-        }
+        PairEnvelopeWarmup.flush(activePlayer);
     }
 
     /**
@@ -5980,6 +5921,7 @@ public class CloudMusic implements SharedConstants {
             lyrics.addAll(timeline.lines);
             currentLyric = lyrics.get(0);
             haveNoWords = timeline.haveNoWords;
+            lyricTimeline = timeline;
             lyricsTrackKey = music == null ? null : music.getStableKey();
             lyricsRevision++;
         }
@@ -6246,6 +6188,7 @@ public class CloudMusic implements SharedConstants {
         // 直播没有歌词：主动清掉上一首的时间轴，桌面歌词/歌词页显示"暂无歌词"。
         synchronized (lyrics) {
             lyrics.clear();
+            lyricTimeline = null;
             lyricsRevision++;
         }
         currentLyric = null;
@@ -6274,6 +6217,7 @@ public class CloudMusic implements SharedConstants {
         }
         synchronized (lyrics) {
             lyrics.clear();
+            lyricTimeline = null;
             lyricsRevision++;
         }
         currentLyric = null;
@@ -6574,7 +6518,18 @@ public class CloudMusic implements SharedConstants {
      * 全屏样式都走它。</p>
      */
     public static LyricLine findCurrentLyric(double songProgress) {
-        return LyricTimelineSupport.findCurrentLyric(lyrics, haveNoWords, songProgress + lyricOffsetMillis);
+        var timeline = lyricTimeline;
+        return timeline == null ? null : timeline.find(songProgress + lyricOffsetMillis);
+    }
+
+    /** 用同一份已发布的时间轴取相邻行，切歌期间不会跨列表拼接。 */
+    public static LyricLine adjacentLyric(LyricLine line, boolean preferPrevious) {
+        var timeline = lyricTimeline;
+        if (timeline == null || line == null) return null;
+        int index = timeline.indexOf(line);
+        if (index < 0) return null;
+        if (preferPrevious && index > 0) return timeline.lines.get(index - 1);
+        return index + 1 < timeline.lines.size() ? timeline.lines.get(index + 1) : null;
     }
 
     /**

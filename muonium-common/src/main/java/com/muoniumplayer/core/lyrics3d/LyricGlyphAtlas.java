@@ -223,6 +223,7 @@ public final class LyricGlyphAtlas {
     public static void beginFrame() {
         List<RetiredPage> retired = null;
         synchronized (LOCK) {
+            idleSince = Long.MIN_VALUE;
             bakesThisFrame = 0;
             bakeNanosThisFrame = 0;
             inkBakesThisFrame = 0;
@@ -590,6 +591,27 @@ public final class LyricGlyphAtlas {
             transitionFrames = 0;
             resetFontLocked();
         }
+    }
+
+    private static final long IDLE_NANOS = 30_000_000_000L;
+    private static long idleSince = Long.MIN_VALUE;
+
+    /** GUI 渲染心跳。至少两次心跳之间没有世界绘制才能回收，长帧本身不触发删除。 */
+    static void releaseIfIdle(long now) {
+        List<RetiredPage> retired;
+        synchronized (LOCK) {
+            if (PAGES.isEmpty() && RETIRED_PAGES.isEmpty()) return;
+            if (idleSince == Long.MIN_VALUE) {
+                idleSince = now;
+                return;
+            }
+            if (now - idleSince < IDLE_NANOS) return;
+            if (!PAGES.isEmpty()) invalidateAll();
+            retired = new ArrayList<>(RETIRED_PAGES);
+            RETIRED_PAGES.clear();
+            idleSince = Long.MIN_VALUE;
+        }
+        deletePages(retired);
     }
 
     private static void deletePages(List<RetiredPage> retired) {

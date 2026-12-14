@@ -308,14 +308,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
 
             if (!presentation.preparing && this.turnComposerIntoLyric.getValue() && CloudMusic.hasPlaybackClock()) {
                 LyricLine currentDisplaying = CloudMusic.currentLyric;
-                LyricLine next = null;
-
-                if (!CloudMusic.lyrics.isEmpty()) {
-                    int currentIndex = CloudMusic.lyrics.indexOf(currentDisplaying);
-                    if (currentIndex >= 0 && currentIndex < CloudMusic.lyrics.size() - 1) {
-                        next = CloudMusic.lyrics.get(currentIndex + 1);
-                    }
-                }
+                LyricLine next = CloudMusic.adjacentLyric(currentDisplaying, false);
 
                 if (currentDisplaying != null) {
                     secondaryText = currentDisplaying.getLyric();

@@ -42,30 +42,6 @@ final class LyricTimelineSupport {
         return new PreparedTimeline(timeline, haveNoWords);
     }
 
-    static LyricLine findCurrentLyric(List<LyricLine> timeline, boolean haveNoWords, double songProgress) {
-        for (int index = 0; index < timeline.size(); index++) {
-            LyricLine lyric = timeline.get(index);
-            LyricLine previous = index > 0 ? timeline.get(index - 1) : null;
-
-            if (!haveNoWords
-                    && !lyric.isBreakLine
-                    && lyric.getTimestamp() > songProgress
-                    && lyric.getTimestamp() - songProgress <= JUMP_TO_NEXT_MILLIS
-                    && canJumpToNextEarly(previous)) {
-                return lyric;
-            }
-
-            if (lyric.getTimestamp() > songProgress) {
-                return index > 0 ? timeline.get(index - 1) : timeline.get(0);
-            }
-
-            if (index == timeline.size() - 1) {
-                return lyric;
-            }
-        }
-        return timeline.isEmpty() ? null : timeline.get(0);
-    }
-
     private static boolean hasNoWords(List<LyricLine> timeline) {
         for (LyricLine lyric : timeline) {
             if (!lyric.words.isEmpty()) {
@@ -139,9 +115,48 @@ final class LyricTimelineSupport {
         final List<LyricLine> lines;
         final boolean haveNoWords;
 
+        // 普通歌词可能未经排序，前缀最大值保留首个未来行的原始语义。
+        private final long[] latestStart;
+        private volatile int cursor;
+
         private PreparedTimeline(List<LyricLine> lines, boolean haveNoWords) {
             this.lines = lines;
             this.haveNoWords = haveNoWords;
+            latestStart = new long[lines.size()];
+            long latest = Long.MIN_VALUE;
+            for (int i = 0; i < lines.size(); i++) {
+                latestStart[i] = latest = Math.max(latest, lines.get(i).getTimestamp());
+            }
+        }
+
+        LyricLine find(double position) {
+            int next = cursor;
+            // 不同消费者交错查询、回拖和同时间戳都要重新验证游标。
+            if ((next > 0 && latestStart[next - 1] > position)
+                    || (next < latestStart.length && !(latestStart[next] > position))) {
+                int low = 0, high = latestStart.length;
+                while (low < high) {
+                    int mid = (low + high) >>> 1;
+                    if (latestStart[mid] > position) high = mid;
+                    else low = mid + 1;
+                }
+                cursor = next = low;
+            }
+            if (next == 0) return lines.get(0);
+            LyricLine previous = lines.get(next - 1);
+            if (!haveNoWords && next < lines.size()) {
+                LyricLine future = lines.get(next);
+                if (!future.isBreakLine && future.getTimestamp() - position <= JUMP_TO_NEXT_MILLIS
+                        && canJumpToNextEarly(previous)) return future;
+            }
+            return previous;
+        }
+
+        int indexOf(LyricLine line) {
+            int next = cursor;
+            if (next > 0 && lines.get(next - 1) == line) return next - 1;
+            if (next < lines.size() && lines.get(next) == line) return next;
+            return lines.indexOf(line);
         }
     }
 }
