@@ -51,6 +51,48 @@ class BackgroundWorkTest {
     }
 
     @Test
+    void deepBacklogDropsCancelledFuturesAndLeavesRoomForOldestMaintenance() throws Exception {
+        int workers = BackgroundWork.maxConcurrency();
+        CountDownLatch entered = new CountDownLatch(workers);
+        CountDownLatch first = new CountDownLatch(1);
+        CountDownLatch rest = new CountDownLatch(1);
+        List<FutureTask<Void>> jobs = new ArrayList<>();
+        List<Integer> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try {
+            for (int i = 0; i < workers; i++) {
+                CountDownLatch gate = i == 0 ? first : rest;
+                jobs.add(BackgroundWork.submitCancellable(() -> {
+                    entered.countDown();
+                    try { gate.await(); }
+                    catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                }));
+            }
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            for (int i = 0; i < 500; i++) {
+                assertTrue(BackgroundWork.submit(() -> order.add(-1)).cancel(false));
+            }
+            assertEquals(0, BackgroundWork.stats().queued());
+            for (int i = 0; i < 128; i++) {
+                int index = i;
+                jobs.add(BackgroundWork.submitCancellable(() -> order.add(index)));
+            }
+            jobs.add(BackgroundWork.submitCancellable(() -> order.add(129), BackgroundWork.Priority.PREPARE));
+            jobs.add(BackgroundWork.submitCancellable(() -> order.add(130), BackgroundWork.Priority.MANUAL));
+            first.countDown();
+            for (int i = workers; i < jobs.size(); i++) jobs.get(i).get(5, TimeUnit.SECONDS);
+            assertEquals(0, order.get(0));
+            assertTrue(order.indexOf(130) > 0 && order.indexOf(130) <= 2);
+            assertTrue(order.indexOf(129) > order.indexOf(130) && order.indexOf(129) <= 6);
+            assertEquals(130, order.size());
+            assertFalse(order.contains(-1));
+        } finally {
+            first.countDown();
+            rest.countDown();
+            for (FutureTask<Void> job : jobs) job.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void manualAndNaturalPreparationOvertakeRecentMaintenanceButNotAnOldBacklog() throws Exception {
         int workers = BackgroundWork.maxConcurrency();
         CountDownLatch entered = new CountDownLatch(workers);

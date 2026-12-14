@@ -712,6 +712,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         }
 
         if (this.matchesRows(queued)) return;
+        if (!roomMode && draggingRow != null) cancelDrag();
 
         // 每格先按实际对象匹配。房间里同一对象可占多格，需保留每格原有动画顺序。
         IdentityHashMap<Music, ArrayDeque<QueueRow>> reusable = new IdentityHashMap<>();
@@ -847,7 +848,11 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
         // 本地模式每一格换位都直接写进 playList；房间模式只动暂存顺序（松手才发一条 move），
         // 但两边的返回值语义相同：顺序真的变了才让界面跟着搬行。
-        if (target != from && this.moveDisplayRow(from, target)) {
+        if (target != from) {
+            if (from < 0 || !this.moveDisplayRow(from, target)) {
+                if (!this.roomMode) this.cancelDrag();
+                return;
+            }
             this.localView = null;
             this.rows.remove(from);
             this.rows.add(target, row);
@@ -856,7 +861,8 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
     /** 把一次换位落到当前模式的数据源上：本地写活队列，房间写暂存。 */
     private boolean moveDisplayRow(int from, int to) {
-        return this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to);
+        return this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to,
+                rows.get(from).music, rows.get(to).music);
     }
 
     /**
@@ -919,7 +925,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         if (index < 0 || row.removing) return;
         // 房间模式先提交移除、再断拖动：cancelDrag 会回滚未提交的拖动顺序，顺序颠倒的话
         // 回滚就发生在「按用户看到的顺序取下标」之后，删掉的不再是用户指着的那一行。
-        boolean removed = this.roomMode ? this.room.remove(index) : CloudMusic.removeQueuedNext(index);
+        boolean removed = this.roomMode ? this.room.remove(index) : CloudMusic.removeQueuedNext(index, row.music);
         if (row == this.draggingRow) this.cancelDrag();
         if (!removed) return;
 

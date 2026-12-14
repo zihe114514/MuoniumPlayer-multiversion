@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * 「上次播放到哪」快照的行为测试：round-trip、损坏容错、边界 clamp。
@@ -296,6 +297,29 @@ class PlaybackResumeStoreTest {
                 null, PlaybackResumeStore.MIN_INTERVAL_MILLIS);
         PlaybackResumeStore.flushPending();
         assertEquals(3_000L, PlaybackResumeStore.read().positionMillis);
+    }
+
+    @Test
+    void resumeWindowKeepsCurrentSongNeighboursAndPositionAcrossQueueChanges() throws Exception {
+        pointStoreAt(temp.resolve("large.json").toFile());
+        List<Music> tracks = new ArrayList<>();
+        for (int i = 0; i < 5000; i++) tracks.add(makeMusic("NETEASE", i + 1, "song" + i));
+        PlaybackQueue queue = new PlaybackQueue(tracks);
+        for (int index : new int[]{0, 999, 1000, 3456, 4999}) {
+            PlaybackResumeStore.Snapshot saved = PlaybackResumeStore.capture(queue, index, 123L, null, null);
+            assertEquals(PlaybackResumeStore.MAX_QUEUE, saved.queue.size());
+            assertSame(queue.get(index), saved.queue.get(saved.index));
+            if (index > 0) assertSame(queue.get(index - 1), saved.queue.get(saved.index - 1));
+            if (index < 4999) assertSame(queue.get(index + 1), saved.queue.get(saved.index + 1));
+        }
+        queue.set(3455, null);
+        PlaybackResumeStore.requestSave(queue, 3456, 17777, CloudMusic.PlayMode.Sequential, null, 0);
+        queue.clear();
+        PlaybackResumeStore.flushPending();
+        PlaybackResumeStore.Snapshot restored = PlaybackResumeStore.read();
+        assertNotNull(restored);
+        assertEquals(3457, restored.queue.get(restored.index).getId());
+        assertEquals(17777, restored.positionMillis);
     }
 
     // ─────────────────────────── 工具 ───────────────────────────

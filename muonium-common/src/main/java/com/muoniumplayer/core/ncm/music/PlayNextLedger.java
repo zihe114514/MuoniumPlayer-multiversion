@@ -5,6 +5,7 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -18,6 +19,43 @@ import java.util.Set;
 final class PlayNextLedger {
     private final Set<Music> queued = Collections.newSetFromMap(new IdentityHashMap<>());
 
+    // 只为能追踪所有槽位写入的自有队列缓存。外部 List 继续逐格按身份核对。
+    private PendingSnapshot snapshot;
+
+    private static final class PendingSnapshot {
+        final PlaybackQueue queue;
+        final long version;
+        final int current;
+        final List<Music> entries;
+        private Set<Music> badges;
+
+        PendingSnapshot(PlaybackQueue queue, int current, List<Music> entries) {
+            this.queue = queue;
+            this.version = queue.version();
+            this.current = current;
+            this.entries = List.copyOf(entries);
+        }
+
+        boolean hasBadge(Music song) {
+            if (entries.isEmpty()) return false;
+            if (badges == null) badges = new HashSet<>(entries);
+            if (badges.contains(song)) return true;
+            // 换源配对键可在原对象上追加，不在快照里冻结它。
+            if (!song.getCrossSourcePeerKey().isEmpty()) {
+                for (Music entry : entries) if (entry.isCrossSourcePeerOf(song)) return true;
+            }
+            return false;
+        }
+    }
+
+    private PendingSnapshot snapshot(PlaybackQueue queue, int current) {
+        if (snapshot == null || snapshot.queue != queue || snapshot.version != queue.version()
+                || snapshot.current != current) {
+            snapshot = new PendingSnapshot(queue, current, pending(queue, current));
+        }
+        return snapshot;
+    }
+
     /** 将新副本插在已有待播段末尾，返回其从 1 开始的排位。 */
     synchronized int enqueue(List<Music> queue, int current, Music song) {
         int index = insertIndex(queue, current);
@@ -28,14 +66,15 @@ final class PlayNextLedger {
     }
 
     synchronized void remember(Music entry) {
-        if (entry != null) queued.add(entry);
+        if (entry != null && queued.add(entry)) snapshot = null;
     }
 
     synchronized void forget(Music entry) {
-        queued.remove(entry);
+        if (queued.remove(entry)) snapshot = null;
     }
 
     synchronized void clear() {
+        snapshot = null;
         queued.clear();
     }
 
@@ -50,6 +89,7 @@ final class PlayNextLedger {
 
     synchronized void replacePendingIdentity(Music replaced, Music replacement) {
         if (replacement != null && replaced != replacement && queued.remove(replaced)) {
+            snapshot = null;
             queued.add(replacement);
         }
     }
@@ -60,6 +100,8 @@ final class PlayNextLedger {
 
     synchronized int pendingRun(List<Music> queue, int current) {
         if (queued.isEmpty()) return 0;
+        if (snapshot != null && snapshot.queue == queue && snapshot.current == current
+                && snapshot.version == snapshot.queue.version()) return snapshot.entries.size();
         int run = 0;
         while (queued.contains(at(queue, current + 1 + run))) run++;
         return run;
@@ -88,6 +130,7 @@ final class PlayNextLedger {
     /** 活队列仍允许原地编辑，逐格按对象校验。稳定帧复用上次的只读列表。 */
     synchronized List<Music> view(List<Music> queue, int current, List<Music> previous) {
         if (queued.isEmpty()) return List.of();
+        if (queue instanceof PlaybackQueue owned) return snapshot(owned, current).entries;
         if (previous != null) {
             int offset = 0;
             while (true) {
@@ -107,11 +150,16 @@ final class PlayNextLedger {
     /** 歌单行可以绑定原件或换源前的曲目。只有显示角标时才按内容或换源配对匹配。 */
     synchronized boolean isPending(List<Music> queue, int current, Music song) {
         if (song == null || queued.isEmpty()) return false;
+        if (queue instanceof PlaybackQueue owned) return snapshot(owned, current).hasBadge(song);
         for (int i = current + 1; ; i++) {
             Music entry = at(queue, i);
             if (!queued.contains(entry)) return false;
             if (song.equals(entry) || entry.isCrossSourcePeerOf(song)) return true;
         }
+    }
+
+    synchronized boolean matches(List<Music> queue, int current, int offset, Music expected) {
+        return offset >= 0 && expected != null && at(queue, current + 1 + offset) == expected;
     }
 
     synchronized boolean move(List<Music> queue, int current, int from, int to) {
@@ -159,6 +207,7 @@ final class PlayNextLedger {
     synchronized int dropPending(List<Music> queue, int current) {
         int run = pendingRun(queue, current);
         if (run == 0) return 0;
+        snapshot = null;
         int start = current + 1;
         for (int i = 0; i < run; i++) queued.remove(queue.get(start + i));
         queue.subList(start, start + run).clear();

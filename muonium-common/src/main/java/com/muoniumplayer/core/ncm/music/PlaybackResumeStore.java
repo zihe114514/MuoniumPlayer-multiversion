@@ -49,7 +49,7 @@ public final class PlaybackResumeStore {
     /** 快照格式版本。读到更高版本（降级安装）时不认识就不恢复，绝不猜。 */
     static final int VERSION = 1;
 
-    /** 队列快照上限。超过这个规模的队列多半是异常状态，截断比原样收下安全。 */
+    /** 仅保存当前曲目附近的连续窗口，不在交互路径复制整张大歌单。 */
     static final int MAX_QUEUE = 1_000;
 
     /** 播放心跳间隔：播放中每这么久把 position 刷新一次，强杀时最多丢这一段。 */
@@ -73,7 +73,7 @@ public final class PlaybackResumeStore {
 
     private static boolean loaded;
     /** 心跳/去抖共用的「上次落盘」墙钟；0 表示还没有过落盘。 */
-    private static long lastSavedAtMillis;
+    private static volatile long lastSavedAtMillis;
 
     private PlaybackResumeStore() {
     }
@@ -96,6 +96,26 @@ public final class PlaybackResumeStore {
         }
     }
 
+    static Snapshot capture(List<Music> queue, int index, long positionMillis,
+                            CloudMusic.PlayMode mode, PlayList context) {
+        synchronized (CloudMusic.playNextLedger) {
+            int size = queue == null ? 0 : queue.size();
+            int current = Math.max(0, Math.min(index, size - 1));
+            int first = Math.max(0, Math.min(current - MAX_QUEUE / 2, size - MAX_QUEUE));
+            int end = first + Math.min(size, MAX_QUEUE);
+            List<Music> tracks = new ArrayList<>(end - first);
+            int relative = 0;
+            for (int i = first; i < end; i++) {
+                Music track = queue.get(i);
+                if (track == null) continue;
+                if (i < current) relative++;
+                tracks.add(track);
+            }
+            return new Snapshot(tracks, Math.max(0, Math.min(relative, tracks.size() - 1)),
+                    positionMillis, mode, context);
+        }
+    }
+
     // ─────────────────────────── 写 ───────────────────────────
 
     /** 交互路径只捕获队列快照；序列化与原子写在单线程中合并到最新意图。 */
@@ -107,8 +127,7 @@ public final class PlaybackResumeStore {
             if (minimumIntervalMillis > 0L && lastRequestedAtMillis > 0L
                     && now - lastRequestedAtMillis < minimumIntervalMillis) return;
             try {
-                List<Music> snapshot = queue == null ? new ArrayList<>() : new ArrayList<>(queue);
-                pendingSave = new Snapshot(snapshot, index, positionMillis, playMode, context);
+                pendingSave = capture(queue, index, positionMillis, playMode, context);
                 pendingClear = false;
                 lastRequestedAtMillis = now;
                 scheduleWriter();
@@ -153,7 +172,7 @@ public final class PlaybackResumeStore {
                 } catch (Throwable ignored) {
                 }
             } else {
-                save(snapshot.queue, snapshot.index, snapshot.positionMillis, snapshot.playMode, snapshot.context);
+                writeSnapshot(snapshot);
             }
         }
     }
@@ -202,34 +221,35 @@ public final class PlaybackResumeStore {
 
     private static void save(List<Music> queue, int index, long positionMillis,
                              CloudMusic.PlayMode playMode, PlayList context) {
+        try {
+            writeSnapshot(capture(queue, index, positionMillis, playMode, context));
+        } catch (RuntimeException ignored) {
+            // 外部列表在捕获时失效，保留上一份有效存档。
+        }
+    }
+
+    private static void writeSnapshot(Snapshot state) {
+        PlayList context = state.context;
         // FM / 一起听房间不是可恢复的会话：这两道闸放在 save 最里面而不是每个调用点，
         // 漏掉一个调用点也不会把不可恢复的队列写下去。
         if (PlaybackResumeStore.personalFmActive() || MpPartyClient.inRoom()) return;
-        if (playMode == null) playMode = CloudMusic.PlayMode.Sequential;
-        long position = Math.max(0L, positionMillis);
+        CloudMusic.PlayMode playMode = state.playMode == null ? CloudMusic.PlayMode.Sequential : state.playMode;
         try {
             JsonObject root = new JsonObject();
             root.addProperty("version", VERSION);
             root.addProperty("savedAt", System.currentTimeMillis());
-            root.addProperty("index", Math.max(0, index));
-            root.addProperty("positionMillis", position);
+            root.addProperty("index", state.index);
+            root.addProperty("positionMillis", Math.max(0L, state.positionMillis));
             root.addProperty("playMode", playMode.name());
             JsonArray tracks = new JsonArray();
-            List<Music> snapshot = queue == null ? null : new ArrayList<>(queue);
-            int count = 0;
-            if (snapshot != null) {
-                for (Music music : snapshot) {
-                    if (music == null) continue;
-                    if (count >= MAX_QUEUE) break;
-                    JsonObject track = LocalPlaylistStore.serializeTrack(music);
-                    // 会话展示元数据与歌单存档分开：解码时长仍保留其来源，不能伪装成上游 dt。
-                    JsonObject metadata = new JsonObject();
-                    metadata.addProperty("durationMillis", Math.max(0L, music.getDuration()));
-                    metadata.addProperty("foreignCover", music.isForeignCover());
-                    track.add("_resume", metadata);
-                    tracks.add(track);
-                    count++;
-                }
+            for (Music music : state.queue) {
+                JsonObject track = LocalPlaylistStore.serializeTrack(music);
+                // 会话展示元数据与歌单存档分开：解码时长仍保留其来源，不能伪装成上游 dt。
+                JsonObject metadata = new JsonObject();
+                metadata.addProperty("durationMillis", Math.max(0L, music.getDuration()));
+                metadata.addProperty("foreignCover", music.isForeignCover());
+                track.add("_resume", metadata);
+                tracks.add(track);
             }
             root.add("queue", tracks);
             if (context != null) {

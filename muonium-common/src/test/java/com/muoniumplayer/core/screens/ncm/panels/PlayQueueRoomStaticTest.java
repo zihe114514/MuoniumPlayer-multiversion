@@ -42,10 +42,11 @@ class PlayQueueRoomStaticTest {
         assertTrue(sync.contains("this.roomMode ? this.room.snapshot() : CloudMusic.queuedNextView(localView)"),
                 "房间模式没有切数据源：抽屉在房间里还在显示永远为空的本地待播段");
         String move = between(body, "private boolean moveDisplayRow", "private void endDrag");
-        assertTrue(move.contains("this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to)"),
+        assertTrue(move.contains("this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to,")
+                        && move.contains("rows.get(from).music, rows.get(to).music)"),
                 "换位没有按模式分流：本地要立刻写进活队列，房间只能动暂存");
         String remove = between(body, "private void removeRow", "private void cancelDrag");
-        assertTrue(remove.contains("this.room.remove(index)") && remove.contains("CloudMusic.removeQueuedNext(index)"),
+        assertTrue(remove.contains("this.room.remove(index)") && remove.contains("CloudMusic.removeQueuedNext(index, row.music)"),
                 "移除没有按模式分流");
         String clear = between(body, "clearAll.setOnClickCallback", "LabelWidget clearAllText");
         assertTrue(clear.contains("this.room.clear()") && clear.contains("CloudMusic.clearQueuedNextSongs()"),

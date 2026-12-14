@@ -5,6 +5,25 @@ import java.io.IOException;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryProgressiveSampleTest {
+    @Test void finishedDeckKeepsOnlyAllocatedRegionsAndReleasesThemOnce() throws Exception {
+        long initial = ProgressivePcmSample.reservedBytes();
+        for (int i = 0; i < 16; i++) {
+            ProgressivePcmSample sample = ProgressivePcmSample.inMemory(8000);
+            try (sample) {
+                sample.append(new float[]{.25f, -.5f}, 1);
+                long planned = ProgressivePcmSample.reservedBytes();
+                sample.finish();
+                sample.finish();
+                assertTrue(ProgressivePcmSample.reservedBytes() < planned);
+                assertEquals(initial + (2L << 20), ProgressivePcmSample.reservedBytes());
+                assertEquals(-.5, sample.readDouble(1));
+            }
+            sample.finish();
+            sample.close();
+            assertEquals(initial, ProgressivePcmSample.reservedBytes());
+        }
+    }
+
     @Test void publishedStereoRegionsAllowSeekWithoutFiles() throws Exception {
         ProgressivePcmSample sample = ProgressivePcmSample.inMemory(8000);
         try (sample) {

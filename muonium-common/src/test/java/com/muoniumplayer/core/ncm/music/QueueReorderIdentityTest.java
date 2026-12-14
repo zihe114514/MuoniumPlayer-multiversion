@@ -257,6 +257,36 @@ class QueueReorderIdentityTest {
         assertEquals(5, songs.size(), "拒绝的时候不许顺手改长度");
     }
 
+    @Test
+    void cachedViewTracksSlotEditsBadgesAndStaleGestures() {
+        PlaybackQueue songs = new PlaybackQueue(queue(6));
+        CloudMusic.playList = songs;
+        markPending(1, 4);
+        List<Music> seen = CloudMusic.queuedNextView(null);
+        assertSame(seen, CloudMusic.queuedNextView(null));
+        assertTrue(CloudMusic.isQueuedNext(song(1002)));
+        Music other = song(90);
+        assertFalse(CloudMusic.isQueuedNext(other));
+        other.setCrossSourcePeerKey("pair");
+        seen.get(1).setCrossSourcePeerKey("pair");
+        assertTrue(CloudMusic.isQueuedNext(other));
+        Collections.swap(songs.subList(1, 5), 0, 1);
+        assertFalse(CloudMusic.removeQueuedNext(0, seen.get(0)));
+        assertFalse(CloudMusic.moveQueuedNext(2, 0, seen.get(2), seen.get(0)));
+        assertEquals(originalRevision, CloudMusic.queueRevision);
+        List<Music> swapped = CloudMusic.queuedNextView(seen);
+        assertSame(seen.get(1), swapped.get(0));
+        assertTrue(CloudMusic.moveQueuedNext(2, 0, swapped.get(2), swapped.get(0)));
+        assertTrue(CloudMusic.removeQueuedNext(0, swapped.get(2)));
+        assertFalse(CloudMusic.isQueuedNext(swapped.get(2)));
+        assertEquals(3, CloudMusic.getQueuedNextCount());
+        CloudMusic.curIdx = 1;
+        assertEquals(2, CloudMusic.queuedNextView(swapped).size());
+        songs.set(2, song(songs.get(2).getId()));
+        assertTrue(CloudMusic.queuedNextView(swapped).isEmpty());
+        assertEquals(0, CloudMusic.getQueuedNextCount());
+    }
+
     private static List<Music> queue(int size) {
         List<Music> songs = new ArrayList<>(size);
         for (int index = 0; index < size; index++) songs.add(song(1000L + index));

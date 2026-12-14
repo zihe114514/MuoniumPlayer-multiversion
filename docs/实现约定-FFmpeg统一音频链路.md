@@ -1,0 +1,63 @@
+# 实现约定：JavaCPP FFmpeg 统一音频链路
+
+> 适用：七棵版本树十四目标共享音频；核对：2026-11-29。旧试验性重构已按用户要求还原并留存备份，本约定描述新 native 路线。实现与验收结果分别记录，未实测平台不得宣称通过。
+
+## 边界与线程
+
+`core/audio/ffmpeg` 只有 Java17/JDK 和匹配 JavaCPP API，未新增 Minecraft/loader 调用。打开、探测、read、seek 由单一后台 owner 操作；跨线程取消只发信号，释放与活动 native 操作串行。AVIO interrupt callback 保持强引用至释放。bounded PCM blocks 为交错 float32，携带有效帧、采样率、声道布局；libswresample 管必要的格式、采样率和布局转换。
+
+`NativeAudioPreparation` 是现有文件播放向 JSyn 的适配层：主音乐 PCM 统一输出 **48 kHz 双声道 float32 WAV**，由 libswresample 在后台完成一次带限转换；同文件仍携带 mnat 来源/内容校验信息，播放命中路径先走轻量化 `isReusableFast`（RIFF/WAVE/mnat 头 + `CACHE_VERSION` + 源路径/大小/mtime）并避免重复探测与二次整盘读取以缩短启播等待。这样 JSyn 主读头按 1:1 相位读取，不再在音频线程对 44.1/96 kHz 曲目做线性插值，同时原生对齐 ViPERDDC/VHE/OpenAL 48 kHz 硬件域。文件只在完整解码/校验后原子替换；用户源文件只读，下载来源的专用请求、解密、权利/预取逻辑保留。seek/read 分析使用独立 native 句柄，继续保留源采样率，不移动 live deck 的采样窗口。旧 JLayer、JAAD、jFLAC、jorbis/jogg 的 vendored codec 源码由统一实现替代。
+
+主音乐 PCM 缓存版本为 `...-f32-48k-stereo-v3`。旧版 44.1/96 kHz 或无匹配版本 sidecar 因 mnat 版本/采样率校验不匹配自动失效并重建，不能继续喂给 48 kHz 引擎。
+
+OpenAL 通过专用 owner 管线程局部 context/capabilities、资源与有界队列。主 JSyn 仍保留既有 ViPER→声学→focus→observer 顺序；不能为宣传 5.1 绕过它们。multi-channel 解码/转换与 output sink 已具备相应契约，但现有歌曲 deck/DSP 仍须后续整体扩展。
+
+## 流媒体
+
+URI 输入已作为正式接口保留 HTTP/HTTPS/HLS，seekable 与 live 分开。HLS playlist、TS/fMP4 分段与 AES-128/key 所需能力纳入 native 白名单。电台不进入整曲文件缓存；暂停取消当前attempt，恢复重新连接直播边缘，close 不在UI上执行网络nativefree。重试由电台worker拥有，避免与FFmpeg内部无界重连相乘。旧会话回调不得清新会话，onStarted仅表示首块输出队列接受，不等于硬件出声。
+
+通用M3U/PLS、在线点播UI、任意协议入口未因此自动实现；来源层仍决定能否把URL交解码器。YouTube分段Range/代理、Apple伪URL、汽水解密与Bilibili头不能被统一解码绕过。
+
+## 版本、包体与原生
+
+锁FFmpeg8.1.2 / JavaCPP1.5.14，真实release JAR源与签名在构建报告登记。七ABI为windows-x86_64、linux-x86_64/arm64、macosx-x86_64/arm64、android-arm64/x86_64；WindowsARM当前没有匹配release，不伪造支持。Android APK路径在生成通用JAR时规范化为JavaCPP资源路径，实际启动器加载仍需真机。
+
+最终分发决策：每个MC/加载器仍只有一个MOD。默认内置已验证的Windows x64源码精简native与Java绑定（音频+封面嵌套runtime约5.51MiB），并内置Android arm64源码精简companion ZIP（5.15MiB，11个扁平native；2026-12-08修复recipe.write_jar压缩级别静默丢失后由5.39MiB重打包）；Linux x64仍首次使用按需下载源码精简ZIP，其他平台停止本轮精简投入、仅保留上游classifier下载接口。主包不再塞入七平台native。
+
+Android 内嵌只去掉首次联网：`FfmpegNativeAssets` 仍把 ZIP 解到 `config/muonium/native/ffmpeg/<version>/android-arm64`，`FfmpegNativeStaging` 仍要把 `.so` 复制到与 `libjvm.so` 同处的启动器私有目录——外部存储的 native 会被 Android 链接器命名空间拒绝。内置 archive 与下载 archive 走同一条长度/SHA256校验与解压白名单，只是来源从 `transport.fetch` 换成运行时 JAR 里的资源；`autoDownload=false` 不阻止内置解压。`targetRuntimeTested` 仍为 false，真机加载未验证。
+
+`FfmpegNativeAssets`在任何native类初始化前，由准备worker下载当前ABI；公开资源`muonium/ffmpeg-native.properties`钉每个ZIP的文件名、长度、SHA256及多个HTTPS URL，复用`HttpDownloadRace`。安装以完整校验后原子切换、逐文件摘要和单次合并控制，失败不污染旧完整目录。状态接入既有DownloadCatalog；无需因下载而重启。存储凭据只用于上传，不进源码或MOD。
+
+Windows五库合计5,132,288bytes并有实际运行证据。Android五库9,179,288bytes、Linux五库14,581,856bytes，静态链接OpenSSL/zlib且无VA/DRM/udev依赖。保留音频白名单，新增仅H264/HEVC decoder/parser和swscale9；无avfilter/编码器/muxer/程序。两个平台已真实交叉构建、匹配官方JNI与强符号闭包校验。Android API24/16KiB对齐，Linux官方JNI要求glibc2.34+及系统C++ runtime；未实际跑目标设备。
+
+动态封面改为`FfmpegCoverDecoder`独立worker一次顺序解码、swscale生成RGBA，256方框/10fps/50帧/30秒以及尺寸、包、解码帧数均有限制；保留方向矩阵与透明补边。Windows十五项真实native回归通过。外部FFmpeg可执行探测、PATH搜索、安装、提示、进程抽帧以及七树宿主接线均已删除，并新增生产源码守卫。静态/GIF图像通路保留；未编入视频codec时继续静态封面。
+
+证书身份专项按用户要求延期；维持现有tls_verify和CA设置，常规HTTPS功能纳入测试，不扩展证书专项或将其作为本轮验收gate。
+
+## 验证
+
+七树Fabric共用测试、十四目标build与双侧smoke分别记录。FFmpeg测试真实加载universal runtime并检查文件精度、尾帧、seek、取消、HTTP/HTTPS/HLS；OpenAL包含实际loopback的6/8声道映射和资源恢复测试。stock和Windows slim分别验证，不混淆TLS后端/能力库存。所有构建、跳过项、大小、哈希和未验证范围保存在本轮审查报告；游戏实测不由编译/loopback冒充。
+
+## 2026-12-14 可选的内存点播
+
+七树沿用 ProgressiveMusic 后台单次传输和 FFmpeg 顺序解码，默认保留原始压缩文件缓存与映射 PCM 预备。全局设置「模板与缓存」的「仅内存播放」在实例的 config/muonium/storage 保存偏好。下次取流起不为该点播写压缩文件或临时 PCM，已启动的工作按原生命周期结束。封面、歌词、播放记忆、配置和运行库仍有独立存储。直播和本地文件继续走原路径。
+
+只接入原本可以走渐进解码的网易云、QQ、GD、酷我普通 HTTP(S) 直链，包括 MP3、FLAC、OGG、WAV 和 AAC，要求声明时长 5 秒至 14 分钟，受原有完整性与权限检查约束。云盘、试听、专用解密源、同步房间和需要文件的自动交接预备不承诺可用。无法使用时提示改回缓存模式，避免悄悄整曲落盘。堆预算是所有内存播放合计不超过最大堆六分之一和 384 MiB 的较小值，按 48 kHz 双声道 float32 和声明时长加 5 秒向上按块预留，实际按需分配。播放读头只读取已发布帧，不做网络请求或磁盘读写。完整 PCM 便于回拖，预算不足的长曲需切换回缓存模式。
+
+已验证 MemoryProgressiveSampleTest 和[本机模拟流测试](审查报告-缓存管理内存播放与登录存储-20261214.md)。
+
+## 2026-12-14 内存点播扩展与复核
+
+本节修订早前“只接入四类来源、解密音源不支持”的阶段性范围。共享层 OnlineAudio 使用已解析播放地址、已有来源请求头、YouTube 分段读取、Apple 播放解析结果和汽水当前授权解密接口。Apple HTTP 媒体响应也在 32 KiB 分块读取时限制总大小，拒绝先将超限响应整体分配。兼容的自包含顺序容器可边收边解码。YouTube 分段、Bilibili、Bodian、Apple、汽水授权解密及未知容器先在唯一受限的后台组装槽中完成压缩实体，再用可 seek AVIO 解码。组装大小上限为最大堆二十分之一且不超过 64 MiB，并发数为 1。超过上限或授权无效时显示失败，不转为隐式落盘。Apple 与汽水只复用现有授权路径。
+
+在线播放由曲目的实际解析结果驱动，不按名称推定每个平台各格式必然可用。设备或服务返回的容器须在当前 FFmpeg 解复用白名单中，服务端鉴权、地区、版权、账号等级及 URL 有效期仍决定能否取流。歌曲暂缺时长可在有限总堆预算内动态扩展，但受 15 分钟 PCM 上限约束。切歌取消传输并释放该 deck 的预留量。
+
+AUTOMIX 的后台预备可解码整首内存歌曲，并在交接分析线程提供独立单声道 PCM 窗口。常规规划器和 Folia 启发式路径覆盖。依赖落盘源文件的人声/节拍包络、分轨模型、缓存模型画像与部分房间预分析没有内存等价数据，会使用既有回退或不产生该类证据，不应宣称完整高级模型覆盖。房间交接仍受原权限、计划与同步条件约束。主音频回调只读已发布 PCM，下载、FFmpeg、等待、AUTOMIX 分析及释放留在后台。
+
+测试见 OnlinePlaybackTest、七树 Fabric 测试、14 个构建目标和本轮审查报告。loopback 样本不代表真实服务账号、Minecraft 出声设备或房间实测。
+## 2026-12-14 预取与内存预算
+
+- 七树共享 `BackgroundWork` 保留一到两个后台工作线程。按提交序号计算的优先级在积压时再按队头排名收紧，手动与预备分别取队头加 1、加 4 和原排名中的较小值。此约束不抢占执行中的任务，也不保证固定等待时间。普通 Future 被取消时移除队列项，已运行的工作自行结束。
+- `CloudMusic.PlayThread` 在后台探测缓存，命中不占下载次数，重复探测走原有冷却。队列变动、替换播放和退出时撤回排队项。代次、修订号与该次预取的编号约束提交和释放。在途下载可能持续到源端结束。普通预备在距曲尾超过 30 秒时让同一首的预取先完成。临近尾声优先准备切换。
+- 堆内 PCM 由 `ProgressivePcmSample` 统一以比较交换申请预算。结束解码后，按已分配的 2 MiB 块保留可回拖样本，立即返还未用预留量。重复 finish、close 不重复记账。映射文件和设备回调的所有权沿用原路径。
+- 验证见 BackgroundWorkTest、YouTubePrefetchStaticTest、MemoryProgressiveSampleTest 及第三阶段审查报告。模拟短流返还的额度不等于所有曲目的实际堆降幅。

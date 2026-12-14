@@ -64,7 +64,7 @@ public final class BackgroundWork {
                 WAIT_NANOS.get(), LONGEST_WAIT.get());
     }
 
-    // 每个优先级只允许越过有限数量的较早任务。同级按提交顺序，排名相同则老任务优先。
+    // 浅队列沿用有限插队，深队列优先消化队头和播放请求。排名相同则老任务优先。
     public enum Priority {
         NORMAL(0), PREPARE(8), MANUAL(16);
         final int advance;
@@ -78,7 +78,12 @@ public final class BackgroundWork {
 
         Job(Runnable action, Priority priority) {
             super(action, null);
-            rank = order - priority.advance;
+            long normalRank = order - priority.advance;
+            // 深积压时从队头算距离。队头仍先执行，较新的手动点播也不能无限越过它。
+            Runnable head = priority == Priority.NORMAL ? null : EXECUTOR.getQueue().peek();
+            rank = head instanceof Job first
+                    ? Math.min(normalRank, first.rank + (priority == Priority.MANUAL ? 1 : 4))
+                    : normalRank;
         }
 
         @Override public int compareTo(Job other) {
@@ -127,13 +132,18 @@ public final class BackgroundWork {
             return future;
         }
         try {
-            submitCancellable(() -> {
+            FutureTask<Void> job = submitCancellable(() -> {
+                if (future.isCancelled()) return;
                 try {
                     runnable.run();
                     future.complete(null);
                 } catch (Throwable failure) {
                     future.completeExceptionally(failure);
                 }
+            });
+            // CompletableFuture.cancel 不会自动撤销底层任务。只撤回排队项，已开始的资源清理正常收尾。
+            future.whenComplete((result, failure) -> {
+                if (future.isCancelled()) job.cancel(false);
             });
         } catch (RuntimeException rejected) {
             // 池被关闭（游戏退出中）时不该把异常抛给调用方的业务逻辑。

@@ -31,12 +31,22 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         return millis >= 0 && millis <= 840_000 && reservationBytes(millis) <= HEAP_LIMIT - RESERVED.get();
     }
 
+    private static boolean reserve(long bytes) {
+        long used;
+        do {
+            used = RESERVED.get();
+            if (bytes > HEAP_LIMIT - used) return false;
+        } while (!RESERVED.compareAndSet(used, used + bytes));
+        return true;
+    }
+
+    static long reservedBytes() { return RESERVED.get(); }
+
     /** Retain published PCM for random access. No file, mapping, or allocation on the audio reader. */
     public static ProgressivePcmSample inMemory(long millis) throws IOException {
         if (millis < 0 || millis > 14 * 60_000L) throw new IOException("歌曲时长不适合内存播放");
         long bytes = reservationBytes(millis);
-        if (RESERVED.addAndGet(bytes) > HEAP_LIMIT) {
-            RESERVED.addAndGet(-bytes);
+        if (!reserve(bytes)) {
             throw new IOException("内存播放空间不足，请切换缓存模式");
         }
         try {
@@ -129,7 +139,19 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
 
     public int availableFrames() { return published; }
     public boolean ended() { return ended; }
-    public void finish() { ended = true; }
+    public synchronized void finish() {
+        if (ended) return;
+        // 解码结束后只为实际保留的块记账。短流、时长高估和末尾保护量不能一直挤占下一首。
+        if (storage == null) {
+            long retained = 0;
+            for (Region region : regions) {
+                if (region != null) retained += FRAMES_PER_REGION * FRAME_BYTES;
+            }
+            RESERVED.addAndGet(retained - reservation);
+            reservation = retained;
+        }
+        ended = true;
+    }
 
     public synchronized void append(float[] samples, int frames) throws IOException {
         if (closed || ended || frames < 1 || frames > MAX_FRAMES - published) {
@@ -140,8 +162,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
             long bytes = (published + (long) frames) * FRAME_BYTES;
             long region = FRAMES_PER_REGION * FRAME_BYTES;
             long extra = (bytes + region - 1) / region * region - reservation;
-            if (RESERVED.addAndGet(extra) > HEAP_LIMIT) {
-                RESERVED.addAndGet(-extra);
+            if (!reserve(extra)) {
                 throw new IOException("音频超过内存播放预算");
             }
             reservation += extra;

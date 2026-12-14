@@ -342,6 +342,57 @@ class ManualAutomixSelectionTest {
     }
 
     @Test
+    void repeatedNextUsesTheRequestedRowAndClaimsNaturalPreparationOnlyOnce() throws Exception {
+        int priorIndex = CloudMusic.curIdx;
+        AudioPlayer priorPlayer = CloudMusic.player;
+        long priorRevision = CloudMusic.queueRevision;
+        RewindPlayer outgoing = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        RewindPlayer incoming = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        incoming.closed = new CountDownLatch(1);
+        try {
+            List<Music> queue = CloudMusic.playList;
+            queue.addAll(List.of(new StubSong(), new StubSong(), new StubSong(), new StubSong()));
+            CloudMusic.curIdx = 0;
+            CloudMusic.player = outgoing;
+            CloudMusic.playThread = (Thread) owner;
+            set(owner, "ownedPlayer", outgoing);
+            Constructor<?> selection = selectionType.getDeclaredConstructor(List.class, int.class,
+                    boolean.class, PlaybackSession.class, boolean.class);
+            selection.setAccessible(true);
+            Object natural = selection.newInstance(queue, 1, false, session, true);
+            set(natural, "queueRevision", priorRevision);
+            Constructor<?> armed = Class.forName(ownerType.getName() + "$ArmedTrack")
+                    .getDeclaredConstructor(Music.class, java.io.File.class, AudioPlayer.class,
+                            int.class, long.class, long.class);
+            armed.setAccessible(true);
+            Object prepared = armed.newInstance(queue.get(1), null, incoming, 1, session.sessionId, priorRevision);
+            set(natural, "ready", prepared);
+            set(owner, "naturalSelection", natural);
+            Method step = ownerType.getDeclaredMethod("requestManualStep", int.class);
+            step.setAccessible(true);
+            assertEquals(true, step.invoke(owner, 1));
+            Object pending = get(owner, "manualSelection");
+            assertNull(get(owner, "naturalSelection"));
+            assertNull(get(natural, "ready"));
+            assertSame(prepared, get(pending, "ready"));
+            assertNull(get(pending, "preparation"));
+            assertEquals(1, incoming.closed.getCount());
+            Collections.swap(queue, 1, 2);
+            assertEquals(true, step.invoke(owner, 1));
+            assertSame(queue.get(3), CloudMusic.playbackPresentation().displayTrack);
+            assertEquals(0, CloudMusic.curIdx);
+            assertSame(outgoing, CloudMusic.player);
+            assertTrue(incoming.closed.await(5, TimeUnit.SECONDS));
+        } finally {
+            call(owner, "cancelNaturalSelection");
+            call(owner, "cancelManualSelection");
+            CloudMusic.curIdx = priorIndex;
+            CloudMusic.player = priorPlayer;
+            CloudMusic.queueRevision = priorRevision;
+        }
+    }
+
+    @Test
     void changingSelectionWhileRewindingReleasesOnlyTheClaimedDeck() throws Exception {
         StubSong song = new StubSong();
         Object original = selection(song), newer = selection(new StubSong());

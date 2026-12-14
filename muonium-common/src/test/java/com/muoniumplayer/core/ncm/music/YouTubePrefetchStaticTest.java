@@ -71,7 +71,11 @@ class YouTubePrefetchStaticTest {
                 "没有尝试预算的话，一个坏掉的源会被 10ms 的监督 tick 反复敲");
         assertTrue(gate.contains("dontAdd || awaitingPlaybackAction || manualSkipRequested"),
                 "用户正在手动切歌 / 在等他有操作时不预备，不然就是给一条马上要被换掉的队列白烧余额");
-        assertTrue(gate.contains("cachedAudioFileFor(song) != null"),
+        String worker = region(cloudMusic(), "private void prefetchTrackAudio(", "private boolean prefetchStillValid(");
+        assertFalse(gate.contains("cachedAudioFileFor("), "监督线程不能反复探测磁盘");
+        assertTrue(worker.contains("if (cachedAudioFileFor(song) != null) return;")
+                        && worker.indexOf("cachedAudioFileFor(song)") < worker.indexOf("audioPrefetchAttempts++")
+                        && worker.indexOf("audioPrefetchAttempts++") < worker.indexOf("song.getPlayUrl()"),
                 "磁盘上已经有了还去取 = 白扣那份 IP 的字节余额");
         assertTrue(gate.contains("worthAudioPrefetch(song)"), "挑哪首的判定必须走那个纯函数，别在门里再写一遍");
         assertTrue(gate.contains("BackgroundWork.submit("),
