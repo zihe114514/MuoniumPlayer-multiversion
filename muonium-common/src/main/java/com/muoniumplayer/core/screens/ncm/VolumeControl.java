@@ -94,7 +94,7 @@ public final class VolumeControl implements SharedRenderingConstants {
      * 滚轮一步之后的滑块位置：按 {@link #VOLUME_STEP} 加减、按 1% 取整，再钳到 0..1。
      * 取整与钳位都在加减<b>之后</b>做：0.98 向上一格得到 1.0，1.0 继续向上仍是 1.0。
      *
-     * @param wheel 滚轮量（{@code > 0} 向上滚 = 调大），只取符号
+     * @param wheel 滚轮量（{@code > 0} 向上滚 = 调大），120 为一格
      */
     public static double steppedPosition(double position, double wheel) {
         return Math.round(percentAfterStep(position, wheel)) / 100.0;
@@ -319,7 +319,16 @@ public final class VolumeControl implements SharedRenderingConstants {
         if (!isHovered(mouseX, mouseY, verticalHitX, verticalHitY, verticalHitWidth, verticalHitHeight)) {
             return false;
         }
-        stepVolume(dWheel > 0 ? 1 : -1);
+        stepWheel(dWheel);
+        return true;
+    }
+
+    /** Keep fractional touchpad input proportional while capping sudden volume changes at one step. */
+    public boolean stepWheel(int wheel) {
+        if (wheel == 0) return false;
+        if (Math.abs((long) wheel) >= 120) return stepVolume(wheel);
+        double next = Math.max(0, Math.min(1, displayPosition() + VOLUME_STEP * (wheel / 120.0)));
+        CloudMusic.setVolume(positionToGain(next), true);
         return true;
     }
 

@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.rendering.ui.container;
 
 import lombok.Getter;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.rendering.Rect;
@@ -83,9 +84,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private long lastScrollInputNanos;
 
     // ──────────────────────── 滚动指示条 ────────────────────────
-    // 播放器里所有列表以前都没有滚动条，240 张卡的内容长度完全不可见。这里补一条「只在需要时
-    // 出现」的极细指示条：不占布局、不画轨道、不抢点击（画在裁剪之后，纯视觉）。宽度与圆角
-    // 走设计档 2.5L / 1.25L，颜色取主题次要文字色再乘透明度，深浅主题都成立。
+    // 保留静止状态下的细条与淡入淡出，交互热区独立于绘制宽度。
 
     /** 指示条宽（布局单位）。 */
     private static final double INDICATOR_WIDTH = 2.5;
@@ -95,8 +94,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private static final double INDICATOR_OUTSIDE_FALLBACK_OFFSET = 4.0;
     /** 显式要求画在视口内侧时的内缩量（浮层用，见 {@link #setIndicatorInsideViewport()}）。 */
     private static final double INDICATOR_INSET_INSIDE = 4.0;
-    /** 内容极长时滑块的最小长度，保证还能看见。 */
-    private static final double INDICATOR_MIN_LENGTH = 14.0;
+    private final ScrollInput.Bar bar = new ScrollInput.Bar();
     /** 滚动结束后指示条继续停留的时长，超过就开始淡出。 */
     private static final long INDICATOR_HOLD_NANOS = 900_000_000L;
     /** 淡入/淡出速度：按毫秒线性推进，帧率无关。 */
@@ -113,9 +111,6 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      * 调用 {@link #setIndicatorInsideInset} 可按浮层自己的内边距单独定；负值表示画到视口右外侧。
      */
     private double indicatorInsideInset = INDICATOR_INSET_INSIDE;
-    /** 本帧滑块在屏幕上的位置/长度；由 onRender 算好，afterRenderChildren 里画。 */
-    private double indicatorThumbTop;
-    private double indicatorThumbLength;
     /** 本帧内容可滚动总长；绘制时不再二次扫描子项。 */
     private double indicatorMaximumOffset = -1.0;
 
@@ -335,7 +330,12 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     @Override
     public void onRender(double mouseX, double mouseY) {
         // 触屏拖动滚动（必须在 clamp/推进之前：拖动本身就要写 target 与 actual）。
-        this.advanceTouchDrag();
+        if (bar.active() && isClickable() && canPollTouchInput()) {
+            actualScrollOffset = targetScrollOffset = bar.drag(mouseY, actualScrollOffset);
+            lastScrollInputNanos = System.nanoTime();
+        } else {
+            this.advanceTouchDrag();
+        }
 
         // 以前这一帧会为 clamp、actual 再 clamp、align 各自扫描一遍全部子项。
         // 歌单几百/几千行时，滚轮期间这类重复 O(n) 会和可见行绘制叠在一起。
@@ -443,6 +443,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     public boolean onDWheel(double mouseX, double mouseY, int dWheel) {
 
         // 垂直滑动
+        if (bar.active()) return true;
         if (dWheel != 0) this.lastScrollInputNanos = System.nanoTime();
         this.performScroll(dWheel);
         super.onDWheel(mouseX, mouseY, dWheel);
@@ -537,7 +538,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      * 调它，语义与用户把鼠标移进列表滚动一致（同样记下滚动时间、同样夹住目标偏移）。</p>
      */
     public void forwardWheel(int dWheel) {
-        if (dWheel == 0) return;
+        if (dWheel == 0 || bar.active()) return;
         this.lastScrollInputNanos = System.nanoTime();
         this.performScroll(dWheel);
     }
@@ -557,10 +558,8 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
             if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT))
                 strength *= 2;
 
-            if (dWheel > 0)
-                this.targetScrollOffset -= strength;
-            else
-                this.targetScrollOffset += strength;
+            this.targetScrollOffset = ScrollInput.target(actualScrollOffset, targetScrollOffset,
+                    dWheel, strength, alignment == Alignment.HORIZONTAL ? getWidth() : getHeight());
         }
 
         this.clampScrollOffset();
@@ -985,9 +984,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      */
     private double advanceScrollOffset(double current, double target) {
         final double frameMs = Math.min(MAX_FRAME_MS, Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0));
-        if (frameMs <= 0.0) return current;
-        final double next = current + (target - current) * (1.0 - Math.exp(-frameMs / 42.0));
-        return Math.abs(target - next) < .25 ? target : next;
+        return ScrollInput.advance(current, target, frameMs);
     }
 
     /**
@@ -1002,6 +999,9 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         final double viewport = this.getHeight();
         final boolean vertical = this.alignment != Alignment.HORIZONTAL;
         final boolean overflows = vertical && viewport > 1.0 && maximumScrollOffset > .5;
+        double center = getX() + getWidth() + (indicatorInsideViewport ? -indicatorInsideInset
+                : indicatorOutsideOffset(getParentWidth(), getRelativeX(), getWidth()));
+        bar.layout(center, getY(), viewport, overflows ? maximumScrollOffset : 0, actualScrollOffset, mouseX, mouseY);
         if (!overflows) {
             this.indicatorAlpha = 0.0f;
             return;
@@ -1011,7 +1011,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         final boolean recentlyScrolled = this.lastScrollInputNanos != 0L
                 && now - this.lastScrollInputNanos < INDICATOR_HOLD_NANOS;
         final boolean settling = Math.abs(this.targetScrollOffset - this.actualScrollOffset) > .5;
-        final boolean visible = recentlyScrolled || settling || this.testHovered(mouseX, mouseY);
+        final boolean visible = bar.highlighted() || recentlyScrolled || settling || this.testHovered(mouseX, mouseY);
 
         final double frameMs = Math.min(MAX_FRAME_MS, Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0));
         if (visible) {
@@ -1021,28 +1021,24 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
             this.indicatorAlpha = Math.max(0.0f,
                     this.indicatorAlpha - (float) (frameMs * INDICATOR_FADE_OUT_PER_MS));
         }
-
-        final double contentLength = maximumScrollOffset + viewport;
-        final double ratio = Math.min(1.0, viewport / Math.max(viewport, contentLength));
-        final double length = Math.max(INDICATOR_MIN_LENGTH, viewport * ratio);
-        final double travel = Math.max(0.0, viewport - length);
-        final double progress = maximumScrollOffset <= 0.0 ? 0.0
-                : Math.max(0.0, Math.min(1.0, this.actualScrollOffset / maximumScrollOffset));
-        this.indicatorThumbLength = length;
-        this.indicatorThumbTop = this.getY() + travel * progress;
     }
 
-    /** 画在视口右缘外侧的极细滑块；无轨道、不参与点击。透明度跟主题次要文字色走。 */
+    @Override
+    protected boolean pressScrollBar(double x, double y, ScrollInput.Capture input) {
+        // The painted gutter can lie outside shouldClickChildren's viewport.
+        if (isHidden() || !isClickable() || !acceptsTouchInput()) return false;
+        if (bar.press(x, y, input, value -> {
+            actualScrollOffset = targetScrollOffset = value;
+            lastScrollInputNanos = System.nanoTime();
+        })) return true;
+        return super.pressScrollBar(x, y, input);
+    }
+
     private void drawScrollIndicator() {
-        if (this.indicatorAlpha <= .015f || this.indicatorMaximumOffset <= .5) return;
-        final int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        final double centerX = this.getX() + this.getWidth()
-                + (this.indicatorInsideViewport
-                ? -this.indicatorInsideInset
-                : indicatorOutsideOffset(this.getParentWidth(), this.getRelativeX(), this.getWidth()));
-        final double x = centerX - INDICATOR_WIDTH * .5;
-        this.roundedRect(x, this.indicatorThumbTop, INDICATOR_WIDTH, this.indicatorThumbLength,
-                INDICATOR_WIDTH * .5, RenderSystem.reAlpha(color, this.indicatorAlpha * .55f));
+        if (indicatorAlpha <= .015f || indicatorMaximumOffset <= .5) return;
+        int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
+        roundedRect(bar.left(), bar.thumbTop, bar.width(), bar.length, bar.width() * .5,
+                RenderSystem.reAlpha(color, indicatorAlpha * (bar.highlighted() ? .85f : .55f)));
     }
 
     @Override

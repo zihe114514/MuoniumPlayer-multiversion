@@ -28,6 +28,7 @@ import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.settings.HudConfig;
@@ -68,6 +69,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 预热后的第一次 initGui 可以复用这棵基础控件树；后续 markDirty 仍要完整重建。 */
     private static boolean skipNextLayoutAfterPrewarm;
 
+    private AbstractWidget<?> captureLayer;
+    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
     @Getter
     private static NCMScreen instance = new NCMScreen();
 
@@ -264,6 +267,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     @Override
     public void initGui() {
+        scrollCapture.release();
+        captureLayer = null;
         boolean reopening = !this.hostOpen;
         if (reopening) {
             this.sponsorDeferredForHost = false;
@@ -492,6 +497,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     @Override
     public void onGuiClosed() {
+        scrollCapture.release();
+        captureLayer = null;
         this.hostOpen = false;
         ++this.contentHostGeneration;
         if (this.currentPanel instanceof HomePanel) {
@@ -815,11 +822,41 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.maybeShowModelNotice();
         this.maybeShowSponsorNotice();
 
-        AbstractWidget<?> touchInputRoot = this.downloadManagerOverlay != null ? this.downloadManagerOverlay : this.sponsorNoticeOverlay;
-        if (touchInputRoot == null) touchInputRoot = this.musicSearchOverlay;
+        AbstractWidget<?> touchInputRoot = topInputLayer();
+        scrollCapture.beginFrame(Mouse.isButtonDown(0) && !closing && (musicLyricsPanel == null || touchInputRoot != null)
+                && touchInputRoot == captureLayer);
         try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(touchInputRoot)) {
-            drawPlayerContents(mX, mY, pageReveal, controlsReveal, frameStarted);
+            drawPlayerContents(mX, mY, pageReveal, controlsReveal, frameStarted, touchInputRoot);
+        } finally {
+            scrollCapture.endFrame();
+            if (!scrollCapture.active()) captureLayer = null;
         }
+    }
+
+    // Same priority as dispatchClick. Snapshot before rendering so a closing layer cannot pass input down.
+    private AbstractWidget<?> topInputLayer() {
+        AbstractWidget<?> notice = this.downloadManagerOverlay != null ? this.downloadManagerOverlay : this.sponsorNoticeOverlay;
+        if (notice != null) return notice;
+        if (this.modelInstallNoticeOverlay != null) return this.modelInstallNoticeOverlay;
+        if (this.confirmationOverlay != null) return this.confirmationOverlay;
+        if (this.playbackSpeedOverlay != null) return this.playbackSpeedOverlay;
+        if (this.outputInfoOverlay != null) return this.outputInfoOverlay;
+        if (this.themePaletteOverlay != null) return this.themePaletteOverlay;
+        if (this.fontPickerOverlay != null) return this.fontPickerOverlay;
+        if (this.settingsSheet != null) return this.settingsSheet;
+        if (this.playlistImportOverlay != null) return this.playlistImportOverlay;
+        if (this.playlistCreateSheet != null) return this.playlistCreateSheet;
+        if (this.qishuiCloudPlaylistSheet != null) return this.qishuiCloudPlaylistSheet;
+        if (this.musicSearchOverlay != null) return this.musicSearchOverlay;
+        if (this.lyricSearchOverlay != null) return this.lyricSearchOverlay;
+        if (this.musicSourceOverlay != null) return this.musicSourceOverlay;
+        if (this.spotifyConnectSheet != null) return this.spotifyConnectSheet;
+        if (this.viperOverlay != null) return this.viperOverlay;
+        if (this.listenTogetherOverlay != null) return this.listenTogetherOverlay;
+        if (this.mpPartyOverlay != null) return this.mpPartyOverlay;
+        if (this.accountManagerOverlay != null) return this.accountManagerOverlay;
+        if (this.addToPlaylistOverlay != null) return this.addToPlaylistOverlay;
+        return null;
     }
 
     private void renderCurrentPanelViewport(double mouseX, double mouseY, int dWheel, int baseDWheel,
@@ -882,8 +919,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         StencilClipManager.endClip();
     }
 
-    private void drawPlayerContents(int mX, int mY, float pageReveal, float controlsReveal, long frameStarted) {
+    private void drawPlayerContents(int mX, int mY, float pageReveal, float controlsReveal, long frameStarted,
+                                    AbstractWidget<?> modal) {
         int dWheel = Mouse.getDWheel();
+        if (scrollCapture.active()) dWheel = 0;
+        final int wheel = dWheel;
 
         // —— GL 状态隔离（关键修复：播放器打开/关闭时半透明元素发白）——
         // 在界面边界压一层绘制状态与变换：内部有 push/pop 不配对的写法，
@@ -913,9 +953,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 队列抽屉同理：它盖在内容页上，滚它的时候下面的歌单必须停住。
         boolean queueCapturesWheel = this.playQueuePanel != null
                 && this.playQueuePanel.capturesWheel(mouseX, mouseY);
-        int baseDWheel = (isModalOverlayActive() || queueCapturesWheel) ? 0 : dWheel;
-        int lyricsDWheel = isModalOverlayActive() ? 0 : dWheel;
-        int queueDWheel = isModalOverlayActive() ? 0 : dWheel;
+        boolean headerMenu = isSPlayerLayout() && playlistsPanel != null
+                && playlistsPanel.getHeaderLayer() != null && playlistsPanel.getHeaderLayer().isMenuOpen();
+        boolean controlsCapture = controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY);
+        boolean blocked = modal != null || musicLyricsPanel != null || headerMenu;
+        int baseDWheel = blocked || queueCapturesWheel || controlsCapture ? 0 : wheel;
+        int lyricsDWheel = modal == null ? wheel : 0;
+        int queueDWheel = !blocked && queueCapturesWheel && !controlsCapture ? wheel : 0;
+        int controlsWheel = !blocked && (controlsCapture || !queueCapturesWheel) ? wheel : 0;
 
         boolean motionRunning = PlayerIslandTransition.isRunning();
         if (motionRunning && !this.transitionWasRunning) {
@@ -1146,7 +1191,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                                 Math.max(0.0, this.getPanelWidth() - this.playlistsPanel.getWidth()),
                                 classicControlsHeight);
                     }
-                    this.controlsBar.renderWidget(mouseX, mouseY, baseDWheel);
+                    this.controlsBar.renderWidget(mouseX, mouseY, controlsWheel);
                     StencilClipManager.restoreActiveClip();
                 }
             }
@@ -1196,6 +1241,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.addToPlaylistOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.addToPlaylistOverlay.setAlpha(alpha);
+            dWheel = modal == this.addToPlaylistOverlay ? wheel : 0;
             this.addToPlaylistOverlay.renderWidget(mouseX, mouseY, dWheel);
 
             if (this.addToPlaylistOverlay.shouldClose())
@@ -1209,6 +1255,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.musicSourceOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.musicSourceOverlay.setAlpha(alpha);
+            dWheel = modal == this.musicSourceOverlay ? wheel : 0;
             this.musicSourceOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.musicSourceOverlay.shouldClose()) {
                 this.musicSourceOverlay.dispose();
@@ -1223,6 +1270,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.spotifyConnectSheet.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.spotifyConnectSheet.setAlpha(alpha);
+            dWheel = modal == this.spotifyConnectSheet ? wheel : 0;
             this.spotifyConnectSheet.renderWidget(mouseX, mouseY, dWheel);
             if (this.spotifyConnectSheet.shouldClose()) {
                 this.spotifyConnectSheet.dispose();
@@ -1238,6 +1286,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.viperOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.viperOverlay.setAlpha(alpha);
             this.viperOverlay.setInteractionOwned(effectsWorkbenchOwnsInput());
+            dWheel = modal == this.viperOverlay ? wheel : 0;
             this.viperOverlay.renderWidget(mouseX, mouseY, effectsWorkbenchOwnsInput() ? dWheel : 0);
             if (this.viperOverlay.shouldClose()) {
                 this.viperOverlay.onHostClosed();
@@ -1253,6 +1302,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.listenTogetherOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.listenTogetherOverlay.setAlpha(alpha);
+            dWheel = modal == this.listenTogetherOverlay ? wheel : 0;
             this.listenTogetherOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.listenTogetherOverlay.shouldClose()) {
                 this.listenTogetherOverlay.dispose();
@@ -1268,6 +1318,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.mpPartyOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.mpPartyOverlay.setAlpha(alpha);
+            dWheel = modal == this.mpPartyOverlay ? wheel : 0;
             this.mpPartyOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.mpPartyOverlay.shouldClose()) {
                 this.mpPartyOverlay.dispose();
@@ -1282,7 +1333,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.themePaletteOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.themePaletteOverlay.setAlpha(alpha);
-            this.themePaletteOverlay.renderWidget(mouseX, mouseY, 0);
+            dWheel = modal == this.themePaletteOverlay ? wheel : 0;
+            this.themePaletteOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.themePaletteOverlay.shouldClose()) {
                 this.themePaletteOverlay.dispose();
                 this.themePaletteOverlay = null;
@@ -1296,6 +1348,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.fontPickerOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.fontPickerOverlay.setAlpha(alpha);
+            dWheel = modal == this.fontPickerOverlay ? wheel : 0;
             this.fontPickerOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.fontPickerOverlay.shouldClose()) {
                 this.fontPickerOverlay.dispose();
@@ -1310,6 +1363,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.settingsSheet.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.settingsSheet.setAlpha(alpha);
+            dWheel = modal == this.settingsSheet ? wheel : 0;
             this.settingsSheet.renderWidget(mouseX, mouseY, dWheel);
             if (this.settingsSheet.shouldClose()) {
                 this.settingsSheet.dispose();
@@ -1324,6 +1378,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.playlistImportOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.playlistImportOverlay.setAlpha(alpha);
+            dWheel = modal == this.playlistImportOverlay ? wheel : 0;
             this.playlistImportOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.playlistImportOverlay.shouldClose()) {
                 this.playlistImportOverlay.dispose();
@@ -1338,6 +1393,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.playlistCreateSheet.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.playlistCreateSheet.setAlpha(alpha);
+            dWheel = modal == this.playlistCreateSheet ? wheel : 0;
             this.playlistCreateSheet.renderWidget(mouseX, mouseY, dWheel);
             if (this.playlistCreateSheet.shouldClose()) {
                 this.playlistCreateSheet.dispose();
@@ -1353,6 +1409,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.qishuiCloudPlaylistSheet.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.qishuiCloudPlaylistSheet.setAlpha(alpha);
+            dWheel = modal == this.qishuiCloudPlaylistSheet ? wheel : 0;
             this.qishuiCloudPlaylistSheet.renderWidget(mouseX, mouseY, dWheel);
             if (this.qishuiCloudPlaylistSheet.shouldClose()) {
                 this.qishuiCloudPlaylistSheet.dispose();
@@ -1381,6 +1438,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.lyricSearchOverlay.setBounds(basePanel.getX() * unit, basePanel.getY() * unit,
                     basePanel.getWidth() * unit, basePanel.getHeight() * unit);
             this.lyricSearchOverlay.setAlpha(alpha);
+            dWheel = modal == this.lyricSearchOverlay ? wheel : 0;
             this.lyricSearchOverlay.renderWidget(mouseX * unit, mouseY * unit, dWheel);
             api.getGLStateManager().popMatrix();
             if (this.lyricSearchOverlay.shouldClose()) {
@@ -1396,6 +1454,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.musicSearchOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.musicSearchOverlay.setAlpha(alpha);
+            dWheel = modal == this.musicSearchOverlay ? wheel : 0;
             this.musicSearchOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.musicSearchOverlay.shouldClose()) {
                 MusicSearchOverlay dismissed = this.musicSearchOverlay;
@@ -1412,6 +1471,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.accountManagerOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.accountManagerOverlay.setAlpha(alpha);
+            dWheel = modal == this.accountManagerOverlay ? wheel : 0;
             this.accountManagerOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.accountManagerOverlay.shouldClose()) {
                 this.accountManagerOverlay.dispose();
@@ -1426,7 +1486,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.confirmationOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.confirmationOverlay.setAlpha(alpha);
-            this.confirmationOverlay.renderWidget(mouseX, mouseY, 0);
+            dWheel = modal == this.confirmationOverlay ? wheel : 0;
+            this.confirmationOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.confirmationOverlay.shouldClose()) {
                 this.confirmationOverlay = null;
             }
@@ -1439,7 +1500,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.playbackSpeedOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.playbackSpeedOverlay.setAlpha(alpha);
-            this.playbackSpeedOverlay.renderWidget(mouseX, mouseY, 0);
+            dWheel = modal == this.playbackSpeedOverlay ? wheel : 0;
+            this.playbackSpeedOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.playbackSpeedOverlay.shouldClose()) {
                 this.playbackSpeedOverlay = null;
             }
@@ -1450,7 +1512,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.outputInfoOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.outputInfoOverlay.setAlpha(alpha);
-            this.outputInfoOverlay.renderWidget(mouseX, mouseY, 0);
+            dWheel = modal == this.outputInfoOverlay ? wheel : 0;
+            this.outputInfoOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.outputInfoOverlay.shouldClose()) {
                 this.outputInfoOverlay = null;
             }
@@ -1464,7 +1527,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.modelInstallNoticeOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.modelInstallNoticeOverlay.setAlpha(alpha);
-            this.modelInstallNoticeOverlay.renderWidget(mouseX, mouseY, 0);
+            dWheel = modal == this.modelInstallNoticeOverlay ? wheel : 0;
+            this.modelInstallNoticeOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.modelInstallNoticeOverlay.shouldClose()) {
                 this.modelInstallNoticeOverlay = null;
             }
@@ -1476,6 +1540,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
             this.sponsorNoticeOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
             this.sponsorNoticeOverlay.setAlpha(alpha);
+            dWheel = modal == this.sponsorNoticeOverlay ? wheel : 0;
             this.sponsorNoticeOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.sponsorNoticeOverlay.shouldClose()) {
                 this.pendingClickActive = false;
@@ -1491,6 +1556,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.downloadManagerOverlay.setBounds(basePanel.getX(), basePanel.getY(),
                     basePanel.getWidth(), basePanel.getHeight());
             this.downloadManagerOverlay.setAlpha(alpha);
+            dWheel = modal == this.downloadManagerOverlay ? wheel : 0;
             this.downloadManagerOverlay.renderWidget(mouseX, mouseY, dWheel);
             if (this.downloadManagerOverlay.shouldClose()) this.downloadManagerOverlay = null;
             StencilClipManager.endClip();
@@ -2453,12 +2519,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         if (keyCode != Keyboard.KEY_ESCAPE) this.transitionContent.clear();
 
-        if (this.sponsorNoticeOverlay != null) {
-            if (keyCode == Keyboard.KEY_ESCAPE) this.sponsorNoticeOverlay.handleEscape();
-            return;
-        }
         if (this.downloadManagerOverlay != null) {
             if (keyCode == Keyboard.KEY_ESCAPE) this.downloadManagerOverlay.handleEscape();
+            return;
+        }
+        if (this.sponsorNoticeOverlay != null) {
+            if (keyCode == Keyboard.KEY_ESCAPE) this.sponsorNoticeOverlay.handleEscape();
             return;
         }
 
@@ -2805,11 +2871,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     ? this.playlistsPanel.suggestionHoveredRowAt(mouseX, mouseY) : -1;
             return;
         }
-        // 即时路径：按下即分发，可见性现查（与延迟路径的快照语义等价——此刻就是「按下时」）。
-        dispatchClick(mouseX, mouseY, mouseButton,
+        if (mouseButton == 0) {
+            scrollCapture.release();
+            captureLayer = topInputLayer();
+        }
+        scrollCapture.dispatch(() -> dispatchClick(mouseX, mouseY, mouseButton,
                 this.playlistsPanel != null && this.playlistsPanel.suggestionLayerVisibleNow(),
                 this.playlistsPanel == null ? -1
-                        : this.playlistsPanel.suggestionHoveredRowAt(mouseX, mouseY));
+                        : this.playlistsPanel.suggestionHoveredRowAt(mouseX, mouseY)));
     }
 
     /**
@@ -2824,12 +2893,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     private void dispatchClick(double mouseX, double mouseY, int mouseButton,
                                boolean suggestionVisible, int suggestionRow) {
-        if (this.sponsorNoticeOverlay != null) {
-            this.sponsorNoticeOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
-            return;
-        }
         if (this.downloadManagerOverlay != null) {
             this.downloadManagerOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            return;
+        }
+        if (this.sponsorNoticeOverlay != null) {
+            this.sponsorNoticeOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
             return;
         }
 
@@ -3006,6 +3075,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     @Override
     public void mouseReleased(int mX, int mY, int state) {
+        if (state == 0) {
+            scrollCapture.release();
+            captureLayer = null;
+        }
         super.mouseReleased(mX, mY, state);
         if (state == 0 && this.musicLyricsPanel != null && this.musicLyricsPanel.hasLyricPointerPress()) {
             if (TouchSettings.ENABLED && !TouchGestures.get().consumeTap()) {

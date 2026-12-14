@@ -2341,6 +2341,10 @@ public class NavigateBar extends NCMPanel {
      */
     public final class HeaderLayer extends Panel {
         private boolean menuOpen;
+
+        public boolean isMenuOpen() {
+            return menuOpen;
+        }
         private float menuReveal;
         private double lastMouseX = -1e6;
         private double lastMouseY = -1e6;

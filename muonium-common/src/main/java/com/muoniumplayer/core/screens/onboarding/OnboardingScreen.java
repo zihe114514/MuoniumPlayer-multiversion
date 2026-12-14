@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.onboarding;
 
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.interfaces.SharedConstants;
@@ -40,6 +41,7 @@ import java.util.List;
  */
 public final class OnboardingScreen extends ExtensionScreen
         implements SharedConstants, OnboardingController {
+    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
 
     private static final long STEP_TRANSITION_NANOS = 360_000_000L;
     private static final double STEP_DESIGN_WIDTH = 620.0;
@@ -164,7 +166,13 @@ public final class OnboardingScreen extends ExtensionScreen
                 OnboardingUi.endStep();
                 accountOverlay.setBounds(0, 0, width, height);
                 accountOverlay.setAlpha((float) alpha);
-                accountOverlay.renderWidget(mx, my, Mouse.getDWheel());
+                scrollCapture.beginFrame(Mouse.isButtonDown(0));
+                try {
+                    int wheel = Mouse.getDWheel();
+                    accountOverlay.renderWidget(mx, my, scrollCapture.active() ? 0 : wheel);
+                } finally {
+                    scrollCapture.endFrame();
+                }
                 if (accountOverlay.shouldClose()) {
                     accountOverlay.dispose();
                     accountOverlay = null;
@@ -650,7 +658,8 @@ public final class OnboardingScreen extends ExtensionScreen
         double y = mouseY / sy;
 
         if (accountOverlay != null) {
-            accountOverlay.onMouseClickReceived(x, y, mouseButton);
+            if (mouseButton == 0) scrollCapture.release();
+            scrollCapture.dispatch(() -> accountOverlay.onMouseClickReceived(x, y, mouseButton));
             return;
         }
 
@@ -803,6 +812,7 @@ public final class OnboardingScreen extends ExtensionScreen
 
     @Override
     public void onGuiClosed() {
+        scrollCapture.release();
         if (accountOverlay != null) {
             accountOverlay.dispose();
             accountOverlay = null;

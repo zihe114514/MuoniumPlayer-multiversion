@@ -156,7 +156,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         return true;
     }
 
-    /** Render/tooltip candidates only; layout and input still use the complete child list. */
+    /** Visible candidates for rendering and pointer input. Layout and keyboard retain the full list. */
     protected List<AbstractWidget<?>> getRenderChildren() {
         return this.getChildren();
     }
@@ -223,7 +223,8 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
                 if (!this.shouldRenderChildren(child, mouseX, mouseY))
                     continue;
 
-                child.renderWidget(mouseX, mouseY, dWheel);
+                // Dispatch once from the root after every descendant has updated its hover state.
+                child.renderWidget(mouseX, mouseY, 0);
 
                 if (debug) {
                     child.renderDebugLayout();
@@ -538,7 +539,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
                 continue;
 
             if (!child.getChildren().isEmpty()) {
-                if (this.iterateChildrenMouseClick(child.getChildren(), mouseX, mouseY, mouseButton)) {
+                if (this.iterateChildrenMouseClick(child.getRenderChildren(), mouseX, mouseY, mouseButton)) {
                     return true;
                 }
             }
@@ -561,8 +562,8 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
             if (!child.shouldClickChildren(mouseX, mouseY))
                 continue;
 
-            if (!child.getChildren().isEmpty()) {
-                if (this.iterateChildrenDWheel(child.getChildren(), mouseX, mouseY, dWheel)) {
+            if (!child.getRenderChildren().isEmpty()) {
+                if (this.iterateChildrenDWheel(child.getRenderChildren(), mouseX, mouseY, dWheel)) {
                     return true;
                 }
             }
@@ -583,14 +584,24 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         return true;
     }
 
+    protected boolean pressScrollBar(double x, double y, ScrollInput.Capture input) {
+        if (isHidden() || !shouldClickChildren(x, y)) return false;
+        List<AbstractWidget<?>> visible = getRenderChildren();
+        for (int i = visible.size() - 1; i >= 0; i--) {
+            if (visible.get(i).pressScrollBar(x, y, input)) return true;
+        }
+        return false;
+    }
+
     public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
+        if (mouseButton == 0 && ScrollInput.press(this, mouseX, mouseY)) return;
 
         if (!this.shouldClickChildren(mouseX, mouseY))
             return;
 
         // 先检测子组件
         // 如果子组件都没有响应点击事件, 则测试这个组件
-        if (!this.iterateChildrenMouseClick(this.getChildren(), mouseX, mouseY, mouseButton)) {
+        if (!this.iterateChildrenMouseClick(this.getRenderChildren(), mouseX, mouseY, mouseButton)) {
             if (!this.isHidden() && this.isHovering()) {
                 // 不需要在乎返回值.
                 this.onMouseClicked(mouseX - this.getX(), mouseY - this.getY(), mouseButton);
@@ -603,7 +614,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         if (!this.shouldClickChildren(mouseX, mouseY))
             return;
 
-        if (!this.iterateChildrenDWheel(this.getChildren(), mouseX, mouseY, dWheel)) {
+        if (!this.iterateChildrenDWheel(this.getRenderChildren(), mouseX, mouseY, dWheel)) {
             if (!this.isHidden() && (this.isHovering() || this.canBeScrolled())) {
                 // 不需要在乎返回值.
                 this.onDWheel(mouseX - this.getX(), mouseY - this.getY(), dWheel);

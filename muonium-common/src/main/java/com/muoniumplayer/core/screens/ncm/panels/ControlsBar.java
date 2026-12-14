@@ -388,6 +388,11 @@ public class ControlsBar extends NCMPanel {
         return this;
     }
 
+    public boolean capturesWheel(double x, double y) {
+        return isQualityMenuOpen() || (trackMenu != null && trackMenu.isOpen())
+                || (volumePopover != null && volumePopover.covers(x, y));
+    }
+
     public boolean isClassicLayout() {
         return this.classicDelegate != null;
     }
@@ -778,7 +783,7 @@ public class ControlsBar extends NCMPanel {
                 // 按钮本体的滚轮直接步进：悬停在键上滚轮就该调音量，不要求浮层已经展开。
                 // 走字段而不是局部变量：volumePopover 要到按钮建好之后才造出来。
                 if (ControlsBar.this.volumePopover == null) return false;
-                return ControlsBar.this.volumePopover.control.stepVolume(dWheel);
+                return ControlsBar.this.volumePopover.control.stepWheel(dWheel);
             }
         };
         volume.iconSize(SPlayerStyle.px(20));

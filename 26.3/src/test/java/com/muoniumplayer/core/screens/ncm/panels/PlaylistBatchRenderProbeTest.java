@@ -136,10 +136,13 @@ class PlaylistBatchRenderProbeTest {
 
         try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
             Canvas canvas = surface.getCanvas();
-            // 行是分帧建的（buildPendingMusicWidgets 每帧补一小批）：先渲染若干帧让 12 行到齐。
-            // 列表末尾还有一个给浮动按钮让位的占位行（addListTailSpacer），所以数到 13 才算齐。
-            for (int round = 0; round < 8 && rows(panel).size() < 13; round++) settle(canvas, panel);
-            assertEquals(13, rows(panel).size(), "渲染若干帧后行仍没建齐");
+            // 虚拟列表只绑定歌曲。末尾给浮动按钮留出的第 13 行计入滚动长度，不实例化控件。
+            PlaylistViewport viewport = (PlaylistViewport) get(panel, "musicsPanel");
+            for (int round = 0; round < 8 && rows(panel).size() < 12; round++) settle(canvas, panel);
+            assertEquals(12, viewport.uniformRowCount());
+            assertEquals(13 * 30.0, viewport.uniformContentLength(), "歌曲和底部留白的总高度");
+            assertEquals(12, rows(panel).size(), "当前视口应绑定所有 12 首歌");
+            for (int i = 0; i < 12; i++) assertEquals(i, ((MusicWidget) rows(panel).get(i)).sourceIndex());
             write(surface, output.resolve("01-normal.png"));
 
             // ── 进入批量模式 ────────────────────────────────────────────────

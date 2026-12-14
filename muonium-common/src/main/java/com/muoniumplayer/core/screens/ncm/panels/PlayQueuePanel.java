@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.automix.config.AutomixSettings;
 
 import com.muoniumplayer.compat.lwjgl2.Mouse;
@@ -610,6 +611,7 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
     /** 把每一行搬到这一帧该在的位置：拖动、入场、淡出与裁剪外扩都在这一段里。 */
     private void layoutRows(double mouseX, double mouseY, double frameMs) {
+        this.list.advanceScroll(mouseX, mouseY, frameMs);
         this.updateDrag(mouseX, mouseY, frameMs);
         this.maybeBeginDragByLongPress();
 
@@ -996,6 +998,8 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
      */
     private final class QueueList extends AbstractWidget<QueueList> {
 
+        private final ScrollInput.Bar bar = new ScrollInput.Bar();
+        private float barAlpha;
         private double scrollTarget;
         private double scrollActual;
         private double contentHeight;
@@ -1008,11 +1012,27 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.advanceTouchDrag();
-            double max = Math.max(0.0, this.contentHeight - this.getHeight());
-            this.scrollTarget = Math.max(0.0, Math.min(this.scrollTarget, max));
-            this.scrollActual = Interpolations.interpolate(this.scrollActual, this.scrollTarget, 1.0);
-            this.scrollActual = Math.max(0.0, Math.min(this.scrollActual, max));
+            // Parent advances before placing rows so the painted position matches the pointer.
+        }
+
+        private void advanceScroll(double mouseX, double mouseY, double frameMs) {
+            if (bar.active()) {
+                scrollTarget = scrollActual = bar.drag(mouseY, scrollActual);
+            } else {
+                this.advanceTouchDrag();
+            }
+            double max = Math.max(0.0, contentHeight - getHeight());
+            scrollTarget = Math.max(0, Math.min(scrollTarget, max));
+            scrollActual = Math.max(0, Math.min(ScrollInput.advance(scrollActual, scrollTarget, frameMs), max));
+            bar.layout(getX() + getWidth() - 2, getY(), getHeight(), max, scrollActual, mouseX, mouseY);
+            boolean show = bar.highlighted() || testHovered(mouseX, mouseY) || scrollActual != scrollTarget;
+            barAlpha = max <= .5 ? 0 : (float) Math.max(0, Math.min(1, barAlpha + frameMs / (show ? 120 : -200)));
+        }
+
+        @Override
+        protected boolean pressScrollBar(double x, double y, ScrollInput.Capture input) {
+            return !isHidden() && draggingRow == null && bar.press(x, y, input,
+                    value -> scrollTarget = scrollActual = value);
         }
 
         /**
@@ -1022,7 +1042,8 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
          */
         private void advanceTouchDrag() {
             TouchGestures gestures = TouchGestures.get();
-            if (!TouchSettings.ENABLED || PlayQueuePanel.this.draggingRow != null) {
+            if (!TouchSettings.ENABLED || PlayQueuePanel.this.draggingRow != null
+                    || NCMScreen.getInstance().isModalOverlayActive()) {
                 this.touchDragging = false;
                 return;
             }
@@ -1060,8 +1081,8 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
         @Override
         public boolean onDWheel(double mouseX, double mouseY, int dWheel) {
             double step = PlayQueuePanel.this.slotHeight();
-            if (dWheel > 0) this.scrollTarget -= step;
-            else if (dWheel < 0) this.scrollTarget += step;
+            if (draggingRow != null) return true;
+            scrollTarget = ScrollInput.target(scrollActual, scrollTarget, dWheel, step, getHeight());
 
             double max = Math.max(0.0, this.contentHeight - this.getHeight());
             this.scrollTarget = Math.max(0.0, Math.min(this.scrollTarget, max));
@@ -1098,6 +1119,11 @@ public class PlayQueuePanel extends NCMPanel implements QueueSurface {
                 StencilClipManager.endClip();
             } finally {
                 ScissorClipManager.end();
+            }
+            if (barAlpha > .015f && draggingRow == null) {
+                roundedRect(bar.left(), bar.thumbTop, bar.width(), bar.length, bar.width() * .5,
+                        RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                                barAlpha * (bar.highlighted() ? .85f : .55f)));
             }
         }
     }

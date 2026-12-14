@@ -13,6 +13,7 @@ import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
@@ -163,6 +164,7 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
 
     @Override
     public void onGuiClosed() {
+        scrollCapture.release();
         // 外部换屏（用户开了别的界面）时把岛要回来，不播撞击。
         IslandSearchTransition.abort();
         IslandSearchModel.reset();
@@ -303,7 +305,12 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         int wheel = com.muoniumplayer.compat.lwjgl2.Mouse.getDWheel();
         // 底板（root.onRender 里的 drawCapsuleSurfaceInline）→ 宿主（结果行）一棵树画完，
         // 顺序即遮挡顺序：底板在最下、结果列表压在上面。
-        root.renderWidget(mouseX, mouseY, wheel);
+        scrollCapture.beginFrame(com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0));
+        try {
+            root.renderWidget(mouseX, mouseY, scrollCapture.active() ? 0 : wheel);
+        } finally {
+            scrollCapture.endFrame();
+        }
 
         // 输入框画在控件树之上（它不是树成员，命中在 keyTyped/mouseClicked 里手工转发）。
         this.searchField.drawTextBox((int) mouseX, (int) mouseY);
@@ -518,6 +525,8 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         }
     }
 
+    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
+
     private void mouseClickedInner(int mX, int mY, int mouseButton) {
         double xScale = RenderSystem.getWidthNotScaled() / RenderSystem.getWidth();
         double yScale = RenderSystem.getHeightNotScaled() / RenderSystem.getHeight();
@@ -545,7 +554,8 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         // 结果区命中：交给控件树（MusicWidget 三键行为）。
         if (mouseY >= capsuleY + CONTENT_INSET + this.searchField.height
                 && mouseY <= capsuleY + capsuleHeight) {
-            this.resultsPanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            if (mouseButton == 0) scrollCapture.release();
+            scrollCapture.dispatch(() -> this.resultsPanel.onMouseClickReceived(mouseX, mouseY, mouseButton));
             return;
         }
 

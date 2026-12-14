@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.automix.ui.AutomixCuePainter;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
@@ -900,8 +901,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         if (hoveringLyrics && dWheel != 0) {
             double strength = 24;
             if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)) strength *= 2;
-            if (dWheel > 0) scrollTarget += strength;
-            else scrollTarget -= strength;
+            scrollTarget = -ScrollInput.target(-scrollOffset, -scrollTarget, dWheel, strength, height);
             scrollOffsetResetTimer.reset();
         }
         if (scrollOffsetResetTimer.isDelayed(3000)) scrollTarget = 0;

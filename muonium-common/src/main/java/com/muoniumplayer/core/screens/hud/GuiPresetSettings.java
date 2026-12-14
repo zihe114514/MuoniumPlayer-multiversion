@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.core.preset.PresetService;
@@ -17,6 +18,7 @@ import java.util.function.Consumer;
 
 /** Version-neutral thin Screen host. Minecraft screen/parent APIs are supplied by HudSettingsModel. */
 public final class GuiPresetSettings extends GuiScreen {
+    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
     private final Runnable returnToParent;
     private final PresetPanelSession session;
     private final PresetSettingsPanel panel;
@@ -48,6 +50,7 @@ public final class GuiPresetSettings extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
+        scrollCapture.release();
         removed = true;
         closed = true;
         panel.dispose();
@@ -67,13 +70,15 @@ public final class GuiPresetSettings extends GuiScreen {
             double sx = WindowAdaptiveScale.correctionX(), sy = WindowAdaptiveScale.correctionY();
             SkijaGfx.pushMatrix();
             SkijaGfx.scale(sx, sy);
+            scrollCapture.beginFrame(Mouse.isButtonDown(0) && panel.isOpen());
             try {
                 panel.setBounds(0, 0, RenderSystem.getWidth(), RenderSystem.getHeight());
                 panel.renderWidget(mouseX / sx, mouseY / sy, 0);
                 int wheel = Mouse.getDWheel();
-                if (wheel != 0 && panel.isOpen()) panel.onDWheelReceived(mouseX / sx, mouseY / sy, wheel);
+                if (wheel != 0 && panel.isOpen() && !scrollCapture.active()) panel.onDWheelReceived(mouseX / sx, mouseY / sy, wheel);
                 if (panel.shouldClose()) dismiss();
             } finally {
+                scrollCapture.endFrame();
                 SkijaGfx.popMatrix();
             }
         } finally {
@@ -88,7 +93,8 @@ public final class GuiPresetSettings extends GuiScreen {
         WindowAdaptiveScale.beginForced();
         try {
             double sx = WindowAdaptiveScale.correctionX(), sy = WindowAdaptiveScale.correctionY();
-            panel.onMouseClickReceived(mouseX / sx, mouseY / sy, mouseButton);
+            if (mouseButton == 0) scrollCapture.release();
+            scrollCapture.dispatch(() -> panel.onMouseClickReceived(mouseX / sx, mouseY / sy, mouseButton));
         } finally {
             WindowAdaptiveScale.end();
         }
