@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 网络、内嵌标签和内置 YRC 的歌词解析。
  *
- * <p>结果刻意不在此处发布。CloudMusic 保留会话校验、
- * 跨线程状态发布和主线程时间线应用。</p>
+ * <p>结果刻意不在此处发布。LyricRequests 检查会话与请求代次，
+ * 再交由 CloudMusic 在客户端应用时间线。</p>
  *
  * <p>Manual pins and fixed-source choices precede exact native lyrics. A platform's
  * line track is preserved unless a third-party word track passes recording validation.</p>
@@ -85,7 +85,8 @@ final class LyricLoadService {
      * <p>加了一层落盘缓存：命中就直接返回，整条网络链路都不用走。缓存键带上用户的音源偏好开关与
      * 这首歌指定的来源，否则关掉「优先 AMLL」、或手动把来源改到 QQ 之后，仍会命中上一次留下的旧结果。</p>
      */
-    static LyricLoadResult load(Music music, long songId, long profileId, File embeddedLyricFile) {
+    static LyricLoadResult load(Music music, long songId, long profileId, File embeddedLyricFile,
+                                java.util.function.BooleanSupplier current) {
         final String trackKey = music.getStableKey();
         final String cacheKey = cacheKeyFor(trackKey, LyricSourceMemory.read(trackKey),
                 manualSuffix(firstReadablePin(music, trackKey)));
@@ -93,11 +94,12 @@ final class LyricLoadService {
         LyricCacheStore.CachedLyrics cached = LyricCacheStore.loadEntry(cacheKey);
         if (cached != null && !cached.lines.isEmpty()) {
             System.out.println("[Music/Cache] Loaded lyrics from disk cache for " + trackKey);
-            if (cached.source >= 0) SERVED.put(trackKey, cached.source);
             return new LyricLoadResult(cached.rawJson, cached.lines, cached.source, cached.confidence);
         }
 
+        if (!current.getAsBoolean()) return LyricLoadResult.empty();
         LyricLoadResult result = resolve(music, songId, profileId, embeddedLyricFile);
+        if (!current.getAsBoolean()) return LyricLoadResult.empty();
         if (result.lines != null && !result.lines.isEmpty()) {
             markChorus(music, songId, result.lines);
             int preference = LyricSourceMemory.read(trackKey);
@@ -111,7 +113,7 @@ final class LyricLoadService {
                         : result.confidence == Confidence.STRONG_METADATA ? 15 * 60_000L
                         : result.confidence == Confidence.EXACT && !LyricParser.hasWordByWordTiming(result.lines)
                         ? 15 * 60_000L : Long.MAX_VALUE;
-                if (ttl > 0) LyricCacheStore.store(cacheKey, result.lines, result.source, ttl,
+                if (ttl > 0 && current.getAsBoolean()) LyricCacheStore.store(cacheKey, result.lines, result.source, ttl,
                         result.rawJson, result.confidence);
             }
         }
@@ -178,6 +180,12 @@ final class LyricLoadService {
         // 这里刻意<b>不</b>清 {@link LyricManualMemory}：换来源、改偏好都不该把用户亲手挑中的那条结果
         // 抹掉。「重取」才是明确的丢弃动作，由 {@code CloudMusic.reloadLyrics} 自己清。
         SERVED.remove(trackKey);
+    }
+
+    /** 仅由当前会话的客户端提交更新。预取和延迟返回的请求不应改变显示来源。 */
+    static void publishSource(String key, int source) {
+        if (source < 0) SERVED.remove(key);
+        else SERVED.put(key, source);
     }
 
     /**
@@ -328,7 +336,6 @@ final class LyricLoadService {
         } catch (Exception failure) {
             System.err.println("[Music/LX] " + key + " " + failure.getMessage());
         }
-        SERVED.remove(key);
         return LyricLoadResult.empty();
     }
 
@@ -450,7 +457,6 @@ final class LyricLoadService {
 
     private static LyricLoadResult served(String key, JsonObject raw, List<LyricLine> lines,
                                         int source, Confidence confidence, String reason) {
-        SERVED.put(key, source);
         System.out.println("[Music/LyricMatch] " + key + " " + LyricSourceMemory.displayName(source)
                 + " confidence=" + confidence + " " + reason);
         return new LyricLoadResult(raw, lines, source, confidence);

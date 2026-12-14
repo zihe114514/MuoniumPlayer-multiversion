@@ -49,4 +49,48 @@ class BackgroundWorkTest {
             for (FutureTask<Void> job : running) if (!job.isCancelled()) job.get(5, TimeUnit.SECONDS);
         }
     }
+
+    @Test
+    void manualAndNaturalPreparationOvertakeRecentMaintenanceButNotAnOldBacklog() throws Exception {
+        int workers = BackgroundWork.maxConcurrency();
+        CountDownLatch entered = new CountDownLatch(workers);
+        CountDownLatch firstRelease = new CountDownLatch(1);
+        CountDownLatch remainingRelease = new CountDownLatch(1);
+        List<FutureTask<Void>> tasks = new ArrayList<>();
+        List<String> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try {
+            for (int i = 0; i < workers; i++) {
+                CountDownLatch gate = i == 0 ? firstRelease : remainingRelease;
+                tasks.add(BackgroundWork.submitCancellable(() -> {
+                    entered.countDown();
+                    try {
+                        gate.await();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+            }
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            for (int i = 0; i < 18; i++) {
+                String name = "normal" + i;
+                tasks.add(BackgroundWork.submitCancellable(() -> order.add(name)));
+            }
+            tasks.add(BackgroundWork.submitCancellable(() -> order.add("natural"), BackgroundWork.Priority.PREPARE));
+            tasks.add(BackgroundWork.submitCancellable(() -> order.add("manual"), BackgroundWork.Priority.MANUAL));
+            assertTrue(BackgroundWork.stats().queued() >= 20);
+            firstRelease.countDown();
+            for (int i = workers; i < tasks.size(); i++) tasks.get(i).get(5, TimeUnit.SECONDS);
+            assertEquals(20, order.size());
+            assertEquals("normal0", order.get(0));
+            assertTrue(order.indexOf("manual") < order.indexOf("natural"));
+            assertTrue(order.indexOf("natural") < order.indexOf("normal17"));
+            order.remove("manual");
+            order.remove("natural");
+            for (int i = 0; i < 18; i++) assertEquals("normal" + i, order.get(i));
+        } finally {
+            firstRelease.countDown();
+            remainingRelease.countDown();
+            for (FutureTask<Void> task : tasks) task.get(5, TimeUnit.SECONDS);
+        }
+    }
 }

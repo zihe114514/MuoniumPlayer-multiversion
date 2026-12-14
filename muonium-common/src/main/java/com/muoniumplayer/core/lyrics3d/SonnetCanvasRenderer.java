@@ -52,6 +52,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             return true;
         }
     };
+    private final SonnetCompiler compiler = new SonnetCompiler();
     private SonnetProgram program;
     private List<LyricLine> source;
     private long revision = Long.MIN_VALUE;
@@ -123,7 +124,22 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         if (submitRejected && nowNanos - rejectedAtNanos < 1_000_000_000L) return false;
         List<LyricLine> lyrics = WorldLyricsState.effectiveLines(false);
         String key = snap.music == null ? "sonnet" : snap.music.getStableKey();
-        updateProgram(lyrics, CloudMusic.lyricsRevision, key);
+        long version = CloudMusic.lyricsRevision;
+        if (lyrics == null || lyrics.isEmpty()) {
+            compiler.close();
+            return false;
+        }
+        if (source != lyrics || revision != version || !Objects.equals(trackKey, key)) {
+            // 编译期间仍走逐字回退，旧歌画布绝不能借给新歌。
+            if (SonnetCompiler.small(lyrics)) {
+                compiler.close();
+                updateProgram(lyrics, version, key);
+            } else {
+                SonnetProgram ready = compiler.poll(lyrics, version, key);
+                if (ready == null || CloudMusic.lyricsRevision != version) return false;
+                installProgram(lyrics, version, key, ready);
+            }
+        }
         if (program.shots.isEmpty()) return false;
         WorldLyricsState.Row row = null;
         if (frame != null) for (WorldLyricsState.Row candidate : frame.rows) {
@@ -315,10 +331,14 @@ final class SonnetCanvasRenderer implements AutoCloseable {
 
     void updateProgram(List<LyricLine> lyrics, long revision, String key) {
         if (source == lyrics && this.revision == revision && Objects.equals(trackKey, key)) return;
+        installProgram(lyrics, revision, key, SonnetProgram.compile(lyrics == null ? List.of() : lyrics, key));
+    }
+
+    private void installProgram(List<LyricLine> lyrics, long revision, String key, SonnetProgram ready) {
         source = lyrics;
         this.revision = revision;
         trackKey = key;
-        program = SonnetProgram.compile(lyrics == null ? List.of() : lyrics, key);
+        program = ready;
         int placementSeed = SonnetTypography.hash(key == null ? "sonnet" : key);
         placementYawSign = (placementSeed & 1) == 0 ? -1 : 1;
         placementPitchSign = (placementSeed & 2) == 0 ? -1 : 1;
@@ -343,6 +363,12 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         SonnetDecorations.setReadabilityStroke(readabilityStroke / Math.max(0.05f, scene.layoutScale));
         Canvas canvas = surface.begin(width, height);
         canvas.scale(width / STAGE_WIDTH, height / STAGE_HEIGHT);
+        // begin 已清为透明。无淡化、模糊或故障滤镜时直接画到相同的透明目标，
+        // 避免整张画布先建离屏层再原样混合回来。
+        if (directDraw(transition)) {
+            drawScene(canvas, scene, timeMs, settings);
+            return surface.finish();
+        }
         canvas.save();
         try (ImageFilter filter = filters.filter(transition, STAGE_WIDTH, STAGE_HEIGHT)) {
             composite.setColor(0xFFFFFFFF).setAlphaf((float) transition.alpha).setImageFilter(filter);
@@ -357,6 +383,10 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             canvas.restore();
         }
         return surface.finish();
+    }
+
+    static boolean directDraw(SonnetTextMotion.Transition transition) {
+        return transition.alpha == 1.0 && !SonnetTextTransitions.filtered(transition);
     }
 
     private void prepareGlowMasks(WorldLyricsSettings settings) {
@@ -695,6 +725,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
 
     @Override public void close() {
         clearPicture();
+        compiler.close();
         clearScenes();
         source = null; program = null;
         surface.close();

@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.settings.ConfigPaths;
+import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 
 import java.io.File;
 import java.io.IOException;
@@ -53,9 +54,8 @@ final class LyricCacheStore {
     private static final AtomicInteger WRITES_SINCE_PRUNE = new AtomicInteger();
     private static final Object CACHE_WRITE_LOCK = new Object();
 
-    /** 预取去重：同一首已经在预取中就不再起第二个线程。 */
-    private static final Object PREFETCH_LOCK = new Object();
-    private static String prefetchingKey = "";
+    private static final LatestWork PREFETCH = new LatestWork("Muonium-Lyric-Prefetch", 1);
+    private static String prefetchingKey;
 
     private LyricCacheStore() {
     }
@@ -183,44 +183,39 @@ final class LyricCacheStore {
     /**
      * 预取播放队列里当前曲目的下一首。
      *
-     * <p>只在后台线程调用，自身会再起一条低优先级守护线程，所以调用方（歌词加载线程）不会被拖住。</p>
+     * <p>独立低优先级线程串行预取。切歌时只保留最近一份待执行请求。</p>
      *
      * @param queue        播放队列，可以为 null
      * @param currentIndex 当前曲目在队列里的下标；越界或已在队尾时什么都不做
      */
     static void prefetchNext(List<Music> queue, int currentIndex) {
-        if (queue == null || currentIndex < 0 || currentIndex + 1 >= queue.size()) return;
-        Music next = queue.get(currentIndex + 1);
-        if (next == null) return;
-
-        final String key = next.getStableKey();
+        if (queue == null || currentIndex < 0 || currentIndex >= queue.size() - 1) return;
+        Music next;
+        try {
+            next = queue.get(currentIndex + 1);
+        } catch (IndexOutOfBoundsException queueChanged) {
+            return;
+        }
+        if (next == null || next.isCloudSong() || next.isLocal()) return;
+        String key = next.getStableKey();
         if (key == null || key.isEmpty()) return;
-        if (next.isCloudSong() || next.isLocal() || loadEntry(LyricLoadService.cacheKey(key)) != null) return;
 
-        synchronized (PREFETCH_LOCK) {
+        synchronized (PREFETCH) {
             if (key.equals(prefetchingKey)) return;
             prefetchingKey = key;
-        }
-
-        Thread thread = new Thread(new Runnable() {
-            @Override
-            public void run() {
+            PREFETCH.submit(ticket -> {
                 try {
-                    // 与正常加载完全同一条链路:预取到的歌词和真正轮到这首歌时用的是同一份。
-                    // The load path applies matching version, user pins, expiry, and confidence rules.
-                    LyricLoadService.load(next, next.getId(), 0L, null);
+                    // load 自己检查磁盘缓存，避免在提交方重复读取和解析。
+                    LyricLoadService.load(next, next.getId(), 0L, null, ticket::current);
                 } catch (Throwable failure) {
                     System.err.println("[Music/LyricCache] 预取失败 " + key + ": " + failure.getMessage());
                 } finally {
-                    synchronized (PREFETCH_LOCK) {
-                        if (key.equals(prefetchingKey)) prefetchingKey = "";
+                    synchronized (PREFETCH) {
+                        if (ticket.current()) prefetchingKey = null;
                     }
                 }
-            }
-        }, "Muonium Lyric Prefetch");
-        thread.setDaemon(true);
-        thread.setPriority(Thread.MIN_PRIORITY);
-        thread.start();
+            });
+        }
     }
 
     // ── 序列化 ──────────────────────────────────────────────────────────────

@@ -48,7 +48,7 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(reuse.contains("armed = null;"));
         String missing = region(request, "if (selection.ready == null) {", "catch (RuntimeException rejected)");
         assertTrue(missing.contains("BackgroundWork.submitCancellable("));
-        assertTrue(missing.contains("prepareManualSelection(selection))"));
+        assertTrue(missing.contains("prepareManualSelection(selection), BackgroundWork.Priority.MANUAL)"));
         assertEquals(request.indexOf("BackgroundWork.submitCancellable("), request.lastIndexOf("BackgroundWork.submitCancellable("));
     }
 
@@ -185,7 +185,7 @@ class ManualAutomixSelectionStaticTest {
         String prepare = region(cloud, "private void maybePrepareNextForCrossfade(", "private void resetArmState()");
         assertTrue(prepare.contains("NATURAL_PREPARE_LEAD_MILLIS"));
         assertTrue(prepare.contains("naturalSelection = selection"));
-        assertTrue(prepare.contains("prepareNaturalSelection(selection)"));
+        assertTrue(prepare.contains("prepareNaturalSelection(selection), BackgroundWork.Priority.PREPARE)"));
         assertFalse(prepare.contains("AutomixPlanner.plan("));
 
         String natural = region(cloud, "private boolean tryNaturalSelectionHandover(", "private boolean tryManualSelectionHandover(");

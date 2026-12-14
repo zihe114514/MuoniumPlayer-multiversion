@@ -37,7 +37,7 @@ public final class ExternalMediaService {
      * 轮询间隔。
      *
      * <p>500ms 而不是外部那套的 100ms：进度平滑由 {@link CloudMusic} 里那套墙钟外推
-     * （{@code smoothPositionMs}）负责，它本来就是为"音频时钟只在解码回调里前进、两次
+     * （{@code PlaybackClock.position}）负责，它本来就是为"音频时钟只在解码回调里前进、两次
      * 回调之间完全冻结"设计的。喂给它一个 500ms 一次的阶梯，输出的仍然是逐帧连续的
      * 位置。轮得更密只会让助手多跑，不会让歌词更准。</p>
      */

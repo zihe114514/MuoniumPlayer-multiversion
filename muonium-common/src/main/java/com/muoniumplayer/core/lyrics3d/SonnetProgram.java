@@ -102,10 +102,15 @@ final class SonnetProgram {
 
     /** Input order is the lyric timeline order; source indices always address that input. */
     static SonnetProgram compile(List<LyricLine> lines, String seed) {
+        return compile(lines, seed, () -> true);
+    }
+
+    static SonnetProgram compile(List<LyricLine> lines, String seed, java.util.function.BooleanSupplier current) {
         Objects.requireNonNull(lines, "lines");
         String resolvedSeed = seed == null ? "sonnet" : seed;
         List<CompiledLine> compiled = new ArrayList<>(lines.size());
         for (int index = 0; index < lines.size(); index++) {
+            if (!current.getAsBoolean()) return null;
             LyricLine line = Objects.requireNonNull(lines.get(index), "line");
             double nextStart = index + 1 < lines.size()
                     ? Objects.requireNonNull(lines.get(index + 1), "next line").timestamp
@@ -147,6 +152,7 @@ final class SonnetProgram {
         Kind previousKind = null;
         int previousTransition = -1;
         for (int paragraphIndex = 0; paragraphIndex < paragraphs.size(); paragraphIndex++) {
+            if (!current.getAsBoolean()) return null;
             List<CompiledLine> paragraph = paragraphs.get(paragraphIndex);
             boolean chorus = paragraph.stream().anyMatch(item -> item.source.isChorus);
             boolean breath = !chorus && paragraphIndex + 1 < paragraphs.size()

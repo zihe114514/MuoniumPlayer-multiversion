@@ -72,7 +72,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1196,7 +1195,7 @@ public class CloudMusic implements SharedConstants {
     // 恢复态没有音频时钟，但保存和展示仍须保留属于当前曲目的记忆位置。
     // 不能借此把 hasPlaybackClock 变成 true：那会让未起引擎的状态接受 seek。
 
-    private static PlaybackResumePoint restoredResumePoint() {
+    static PlaybackResumePoint restoredResumePoint() {
         PlaybackResumePoint resume = pendingResume.get();
         List<Music> queue = playList;
         int index = curIdx;
@@ -3784,7 +3783,8 @@ public class CloudMusic implements SharedConstants {
                 naturalPrepareAttempts++;
                 naturalSelection = selection;
                 try {
-                    selection.preparation = BackgroundWork.submitCancellable(() -> prepareNaturalSelection(selection));
+                    selection.preparation = BackgroundWork.submitCancellable(
+                            () -> prepareNaturalSelection(selection), BackgroundWork.Priority.PREPARE);
                 } catch (RuntimeException rejected) {
                     selection.failure = rejected;
                 }
@@ -4893,7 +4893,8 @@ public class CloudMusic implements SharedConstants {
                 // 已转交的播放牌只有一个所有者，重复预备会覆盖它并丢失释放路径。
                 if (selection.ready == null) {
                     try {
-                        selection.preparation = BackgroundWork.submitCancellable(() -> prepareManualSelection(selection));
+                        selection.preparation = BackgroundWork.submitCancellable(
+                                () -> prepareManualSelection(selection), BackgroundWork.Priority.MANUAL);
                     } catch (RuntimeException rejected) {
                         selection.failure = rejected;
                     }
@@ -6197,54 +6198,7 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static PlaybackSnapshot getSnapshot() {
-        // 直播流快照：互斥纪律保证走到这里时内部引擎是空的，一条分支不会与下面打架。
-        // 直播没有总时长，durationMs 取已收听时长会让进度条恒满 —— 直接给 0，
-        // 界面（ControlsBar）对直播态按「无进度条 + 已收听时长」绘制。
-        if (LiveStreamSession.isActive()) {
-            Music m = currentlyPlaying;
-            long sid = currentSession == null ? -1L : currentSession.sessionId;
-            long songId = m == null ? -1L : m.getId();
-            return new PlaybackSnapshot(sid, songId, LiveStreamSession.elapsedMillis(), 0L,
-                    LiveStreamSession.isPlaying(), null, m);
-        }
-        // 系统播放器镜像：整条渲染时钟只在这里分叉一次。
-        //
-        // 之所以能只改这一处，是因为下面那套墙钟外推本来就是为「音频时钟只在解码回调里
-        // 前进、两次回调之间完全冻结」设计的；把 SMTC 每 500ms 报回来的位置喂进同一个
-        // 外推器，得到的仍然是逐帧连续的位置。桌面歌词、全屏歌词页、逐字高亮、灵动岛
-        // 常驻页因此一行都不用动。
-        if (ExternalPlayback.isMirroring()) {
-            PlaybackSnapshot mirrored = mirroredSnapshot();
-            if (mirrored != null) return mirrored;
-        }
-        // Spotify Connect 镜像：与 SMTC 同一条分叉纪律，只是供态源是 /me/player 轮询 +
-        // 墙钟外推（3 秒一拍），快照内部已补成逐帧连续的读数。
-        if (SpotifyConnectMirror.isMirroring()) {
-            PlaybackSnapshot mirrored = spotifyMirrorSnapshot();
-            if (mirrored != null) return mirrored;
-        }
-        AudioPlayer p = player;
-        Music m = currentlyPlaying;
-        PlaybackSession s = currentSession;
-        long sid = s == null ? -1L : s.sessionId;
-        long songId = m == null ? -1L : m.getId();
-        PlaybackResumePoint resume = p == null ? restoredResumePoint() : null;
-        long rawPositionMs = (p == null || m == null)
-                ? (resume == null ? 0L : resume.positionFor(m)) : Math.round(p.getCurrentTimeMillis());
-        // 恢复态只展示冻结的位置和曲目时长，不启用音频时钟或墙钟外推。
-        long durationMs = (p == null || m == null)
-                ? (m == null ? 0L : Math.max(0L, m.getDuration()))
-                : Math.round(p.getTotalTimeMillis());
-        // 这里回答的是“从用户视角看它算不算在播放”，与暂停
-// 图标读取的是同一来源（二者都调用 isPausing()）。它过去只测试 isFinished()，因此一条暂停的曲目——以及
-// 一条尚未开始的已解码曲目——都被上报为 playing == true：该字段
-// 名为 playing，回答的却是“有一条曲目且它尚未结束”，而任何把它
-// 当作“它是否正在发声”来用的调用方都会得到错误答案。
-        boolean playing = p != null && m != null && !p.isFinished() && !p.isPausing();
-        long positionMs = (p == null || m == null)
-                ? rawPositionMs
-                : smoothPositionMs(songId, rawPositionMs, durationMs, p.isPausing());
-        return new PlaybackSnapshot(sid, songId, positionMs, durationMs, playing, p, m);
+        return PlaybackSnapshots.current();
     }
 
     /** 音乐卡的渲染采样可在准备期间跳过旧播放器时钟查询。 */
@@ -6262,49 +6216,6 @@ public class CloudMusic implements SharedConstants {
                 && actual.sessionId == session.sessionId && session.trackKey.equals(music.getStableKey())
                 && actual.player != null && actual.player != session.player) return identity;
         return islandPresentationSnapshot(actual, presentation);
-    }
-
-    /**
-     * 由系统媒体会话（SMTC）构造的一次快照。
-     *
-     * <p>{@code player} 恒为 {@code null}：镜像不产生任何声音，本模组的音频链路完全没参与。
-     * 因此凡是拿 {@code snapshot.player} 当「有没有播放时钟」用的地方都必须改问
-     * {@link #hasPlaybackClock()}，否则镜像态下进度条与歌词会一起停在 0。</p>
-     */
-    private static PlaybackSnapshot mirroredSnapshot() {
-        Music m = currentlyPlaying;
-        ExternalSnapshot external = ExternalPlayback.rawSnapshot();
-        if (m == null || external == null || !external.hasSession()) return null;
-        PlaybackSession s = currentSession;
-        long sid = s == null ? -1L : s.sessionId;
-        boolean playing = external.isPlaying();
-        long durationMs = external.durationMs() > 0L ? external.durationMs() : m.getDuration();
-        // 读数过稳定器：延迟补偿与外推窗口按播放器个性（内置表）+ 用户覆盖取值。
-        long rawPosition = Math.max(0L,
-                external.positionMs() - SmtcTimelineStabilizer.effectiveDelayMs(external.app()));
-        long positionMs = smoothPositionMs(m.getId(), rawPosition, durationMs, !playing,
-                SmtcTimelineStabilizer.effectiveWindowMs(external.app()));
-        return new PlaybackSnapshot(sid, m.getId(), positionMs, durationMs, playing, null, m);
-    }
-
-    /**
-     * Spotify Connect 镜像的一次快照，形态与 {@link #mirroredSnapshot()} 同构。
-     *
-     * <p>{@code player} 恒为 {@code null}：出声的是 Spotify 设备，本机音频链路完全没参与。
-     * 位置来自 {@code SpotifyConnectMirror.positionMs()}——那已是「快照位置 + 墙钟外推」的
-     * 连续读数，喂进 {@link #smoothPositionMs} 后逐帧仍然连续。</p>
-     */
-    private static PlaybackSnapshot spotifyMirrorSnapshot() {
-        Music m = currentlyPlaying;
-        if (m == null || !SpotifyConnectMirror.hasSession()) return null;
-        PlaybackSession s = currentSession;
-        long sid = s == null ? -1L : s.sessionId;
-        boolean playing = SpotifyConnectMirror.isPlaying();
-        long mirrorDuration = SpotifyConnectMirror.durationMs();
-        long durationMs = mirrorDuration > 0L ? mirrorDuration : m.getDuration();
-        long positionMs = smoothPositionMs(m.getId(), SpotifyConnectMirror.positionMs(),
-                durationMs, !playing);
-        return new PlaybackSnapshot(sid, m.getId(), positionMs, durationMs, playing, null, m);
     }
 
     /**
@@ -6504,82 +6415,6 @@ public class CloudMusic implements SharedConstants {
         loadLyric(music, session);
     }
 
-    // ── 渲染侧平滑播放位置 ──────────────────────────────────────────────────────
-
-    private static final Object SMOOTH_CLOCK_LOCK = new Object();
-    /**
-     * 外推上限（毫秒）。音频线程真卡住时，歌词最多往前跑这么多就停住等它，而不是一路飞走。
-     */
-    private static final double SMOOTH_CLOCK_MAX_EXTRAPOLATE_MS = 500.0;
-    /** 判定为 seek 的回退量与前跳量（毫秒）。 */
-    private static final long SMOOTH_CLOCK_BACK_JUMP_MS = 200L;
-    private static final long SMOOTH_CLOCK_FWD_JUMP_MS = 2000L;
-
-    private static long smoothClockAnchorNs = 0L;
-    private static double smoothClockAnchorMs = 0.0;
-    private static double smoothClockOutMs = -1.0;
-    private static long smoothClockRawMs = -1L;
-    private static long smoothClockSongId = Long.MIN_VALUE;
-
-    /**
-     * 每帧连续前进的播放位置。
-     *
-     * <p>{@code AudioSample.position()} 只在解码回调里前进，两次回调之间完全冻结。而逐字上浮、
-     * KTV 填涂前沿、逐字缩放都是以毫秒为自变量的连续动画——自变量是阶梯的时候，动画曲线再顺
-     * 也没用，看起来就是一跳一跳。</p>
-     *
-     * <p>照 modernMP 的做法：音频时钟只用来校准锚点，每帧的位置由系统墙钟从锚点外推。这里比它
-     * 多做一件事——每次音频时钟真的前进就重新锚定，因此不会累积墙钟与音频硬件时钟之间的漂移；
-     * 输出再取一次历史最大值，保证同一段播放内单调，不会因为重锚而倒退一两毫秒。</p>
-     *
-     * <p>换歌、seek、暂停这三种情况下没有可信的历史，直接跟随音频时钟并重新锚定。</p>
-     */
-    private static long smoothPositionMs(long songId, long rawMs, long durationMs, boolean paused) {
-        return smoothPositionMs(songId, rawMs, durationMs, paused, SMOOTH_CLOCK_MAX_EXTRAPOLATE_MS);
-    }
-
-    /**
-     * 带外推窗口的变体，镜像路径专用：SMTC 播放器的时间轴质量参差（Apple Music 抖、
-     * 网易云插件缺拍、Spotify Connect 接收端冻结在 0），窗口按播放器个性放宽，
-     * 判据都在 {@link SmtcTimelineStabilizer}。内部音频时钟仍然用默认 500ms——
-     * 解码回调最多冻那么久，宽窗口对它没有意义还掩盖真实停顿。
-     */
-    private static long smoothPositionMs(long songId, long rawMs, long durationMs, boolean paused,
-                                         double maxExtrapolateMs) {
-        synchronized (SMOOTH_CLOCK_LOCK) {
-            long nowNs = System.nanoTime();
-
-            boolean discontinuous = songId != smoothClockSongId
-                    || smoothClockRawMs < 0L
-                    || rawMs < smoothClockRawMs - SMOOTH_CLOCK_BACK_JUMP_MS
-                    || rawMs > smoothClockRawMs + SMOOTH_CLOCK_FWD_JUMP_MS;
-            if (discontinuous || paused) {
-                smoothClockSongId = songId;
-                smoothClockRawMs = rawMs;
-                smoothClockAnchorNs = nowNs;
-                smoothClockAnchorMs = rawMs;
-                smoothClockOutMs = rawMs;
-                return rawMs;
-            }
-
-            // 音频时钟前进了一格：把锚点挪到这一格上，外推从这里重新起算。
-            if (rawMs != smoothClockRawMs) {
-                smoothClockRawMs = rawMs;
-                smoothClockAnchorNs = nowNs;
-                smoothClockAnchorMs = rawMs;
-            }
-
-            double elapsedMs = (nowNs - smoothClockAnchorNs) / 1_000_000.0;
-            if (elapsedMs < 0.0) elapsedMs = 0.0;
-            double extrapolated = smoothClockAnchorMs
-                    + Math.min(elapsedMs, maxExtrapolateMs);
-            double out = Math.max(smoothClockOutMs, extrapolated);
-            if (durationMs > 0L) out = Math.min(out, durationMs);
-            smoothClockOutMs = out;
-            return Math.round(out);
-        }
-    }
-
     private static void resetLyricFlags() {
         hasTransLyrics = false;
         hasRomanization = false;
@@ -6722,7 +6557,7 @@ public class CloudMusic implements SharedConstants {
         if (dropManualPin) LyricManualMemory.clear(music.getStableKey());
         // 用户显式自救 = 负缓存失效信号：不移除的话 loadLyric 入口会被
         // 负缓存守卫直接拦下，「重取歌词/换来源/钉词」三条路全部空转
-        FAILED_LYRIC_KEYS.remove(music.getStableKey());
+        LyricRequests.retry(music.getStableKey());
         loadLyric(music, session);
     }
 
@@ -6796,6 +6631,7 @@ public class CloudMusic implements SharedConstants {
         LyricLoadService.invalidateAll(music);
         LyricManualMemory.Pin pin = hit.toPin();
         LyricManualMemory.write(music.getStableKey(), pin);
+        LyricRequests.retry(music.getStableKey());
         System.out.println("[Music/Manual] 钉住歌词 " + pin.describe()
                 + " for " + music.getStableKey());
 
@@ -6949,44 +6785,6 @@ public class CloudMusic implements SharedConstants {
         return hasAvailableLyrics && showTranslationEnabled;
     }
 
-    // ── 歌词负缓存（失败结果本会话内不再重发） ─────────────────────────────
-
-    /**
-     * 本会话内「歌词确定拿不到」的曲目键：加载失败（或结果确认为空）后登记，
-     * 同键的后续请求直接短路 —— 网络异常/无词的歌不必每帧重试都打一遍接口。
-     *
-     * <p>容量封顶（LRU 64）：负缓存是会话级的纠错手段而不是事实记录，放满后
-     * 淘汰最老的条目即可 —— 真没词的歌被挤出后无非是再失败一次、再登记回来。</p>
-     *
-     * <p>暂时抑制同一首的重复请求，但网路故障、请求时限和暂时空结果不能缓存一整局。
-     * 手动重取仍会立即清掉这条记录。</p>
-     */
-    private static final long LYRIC_MISS_TTL_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(45);
-    private static final Map<String, Long> FAILED_LYRIC_KEYS =
-            Collections.synchronizedMap(new LinkedHashMap<String, Long>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
-                    return size() > 64;
-                }
-            });
-
-    /** Negative cache applies to the next attempt, not to the rest of the session. */
-    static boolean isLyricLoadFailed(String trackKey) {
-        if (trackKey == null) return false;
-        synchronized (FAILED_LYRIC_KEYS) {
-            Long miss = FAILED_LYRIC_KEYS.get(trackKey);
-            if (miss == null) return false;
-            if (System.nanoTime() - miss < LYRIC_MISS_TTL_NANOS) return true;
-            FAILED_LYRIC_KEYS.remove(trackKey);
-            return false;
-        }
-    }
-
-    /** 供测试：清空歌词负缓存（重置会话纠错状态）。 */
-    static void resetLyricNegativeCacheForTest() {
-        FAILED_LYRIC_KEYS.clear();
-    }
-
     /**
      * muonium-local:// 伪 URL 的兑换：磁盘原文件在就返回它，缺失返回 null。
      *
@@ -7003,58 +6801,7 @@ public class CloudMusic implements SharedConstants {
     }
 
     private static void loadLyric(Music music, PlaybackSession session, File playbackFile) {
-        final long songId = music.getId();
-        final String trackKey = music.getStableKey();
-        if (isLyricLoadFailed(trackKey)) {
-            // 这首歌刚刚试过一轮，暂不重发。
-            // 时间轴归属照旧由会话校验链路推进（失败那次已经提交过空结果）。
-            return;
-        }
-        // 嵌入歌词的读取源：网盘歌曲是它的下载缓存文件；本地音乐就是用户磁盘上的原文件。
-        // 两者同一待遇——文件标签里的 USLT/Vorbis/©lyr 才是这首歌的第一手歌词。
-        final File embeddedLyricFile = music.isLocal()
-                ? music.localFile()
-                : (music.isCloudSong()
-                        ? LyricLoadService.resolveEmbeddedLyricFile(playbackFile) : null);
-
-        MultiThreadingUtil.runAsync(() -> {
-            User currentProfile = profile;
-            long profileId = currentProfile == null ? 0L : currentProfile.getId();
-            LyricLoadService.LyricLoadResult result;
-            try {
-                result = LyricLoadService.load(music, songId, profileId, embeddedLyricFile);
-            } catch (Throwable failure) {
-                // 必须提交一个结果，哪怕是空的：lyricsMatchCurrentTrack() 用 lyricsTrackKey 判断归属，
-                // 这里直接 return 会让归属键永远停在上一首，于是这首歌的歌词区永久空白。
-                System.err.println("[Music] lyric load failed for " + trackKey + ": " + failure);
-                result = LyricLoadService.LyricLoadResult.empty();
-            }
-
-            Music current = currentlyPlaying;
-            if (!session.isActive() || current == null || !trackKey.equals(current.getStableKey())
-                    || !trackKey.equals(session.trackKey)) {
-                return;
-            }
-
-            final JsonObject committedJson = result.rawJson;
-            final List<LyricLine> committedLyrics = result.lines == null
-                    ? Collections.<LyricLine>emptyList() : result.lines;
-            session.pendingLyrics = committedLyrics;
-            if (committedLyrics.isEmpty()) {
-                // 结果确认为空（解析链给出了空、或失败兜底）：登记负缓存，
-                // 短期内压住重复请求。走空结果的上屏流程不可省 ——
-                // 归属键要推进到这首歌，歌词区才能显示「暂无歌词」而不是空白。
-                if (trackKey != null) FAILED_LYRIC_KEYS.put(trackKey, System.nanoTime());
-            } else {
-                // 上一轮失败过、这一轮拿到了词（用户换了来源/重取）：解除登记。
-                FAILED_LYRIC_KEYS.remove(trackKey);
-            }
-            MultiThreadingUtil.runOnMainThread(() -> applyLyricTimeline(session, committedJson, committedLyrics));
-
-            // 这一首的歌词已经落定，顺手把队列里下一首也解析好落盘。弱网下这几秒的提前量，
-            // 就是"切歌歌词立刻出现"和"切歌后干等几秒"的区别。
-            LyricCacheStore.prefetchNext(playList, curIdx);
-        });
+        LyricRequests.request(music, session, playbackFile);
     }
 
     /**

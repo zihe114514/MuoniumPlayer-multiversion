@@ -113,7 +113,7 @@ final class SonnetTextFonts implements AutoCloseable {
                 if (argb == 0) continue;
                 float sigma = TextGlow.glowLayerSigma(font.sizePx, spread, tier, layer);
                 GlowMasks.Mask mask = glowMasks.glyph(font, role == SonnetTypography.Role.DECORATION,
-                        text, sigma);
+                        text, sigma, spread);
                 if (mask != null) {
                     glowMasks.draw(canvas, mask, glyph.originX, glyph.originY, argb);
                 } else {
@@ -200,7 +200,7 @@ final class SonnetTextFonts implements AutoCloseable {
                 int argb = TextGlow.glowLayerArgb(glowRgb, inkRgb, strength, tier, layer);
                 if (argb == 0) continue;
                 float sigma = TextGlow.glowLayerSigma(sizePx, spread, tier, layer);
-                GlowMasks.Mask mask = glowMasks.blob(blob, sigma);
+                GlowMasks.Mask mask = glowMasks.blob(blob, sigma, spread);
                 if (mask != null) {
                     glowMasks.draw(canvas, mask, 0, 0, argb);
                 } else {
@@ -228,9 +228,8 @@ final class SonnetTextFonts implements AutoCloseable {
      *
      * <p>Equivalence: Skia's blur MaskFilter respects the CTM, so a mask blurred in local space
      * and drawn through the same transform is the same Gaussian, up to bilinear resampling.
-     * Only layers with sigma ≥ {@link #MIN_SIGMA} local px are cached: their spectrum is far
-     * below the sampling rate at every Sonnet display scale, while the narrow core/ring layers
-     * keep the exact live path. Sigma is quantized exactly as {@code SkijaGfx.fillBlurred}.</p>
+     * At small spreads the sharp core needs live rendering. At normal and larger spreads
+     * cache the inner layers too, using the same sigma quantization as SkijaGfx.</p>
      *
      * <p>Lifetime: render thread only. Recorded Pictures hold their own native ref to each
      * Image, so evicting/closing here never invalidates a picture already handed to the host.
@@ -238,7 +237,11 @@ final class SonnetTextFonts implements AutoCloseable {
      * seek reproduces the same pixels), and a cold frame costs about what every frame used to.</p>
      */
     static final class GlowMasks implements AutoCloseable {
-        static final float MIN_SIGMA = 8f;
+        // 小扩散时保留实时内环，避免对窄笔画重复插值。默认扩散起允许复用 64px 字体的白芯。
+        private static float minimumSigma(float spread) {
+            return spread >= 1f ? 1.25f : 8f;
+        }
+
         private static final int MAX_SIDE = 2048;
         private static final long BYTE_BUDGET = 24L << 20;
         private static final int MAX_ENTRIES = 512;
@@ -248,11 +251,13 @@ final class SonnetTextFonts implements AutoCloseable {
             final Image image;
             final float left, top;
             final int width, height;
+            final Rect source;
 
             Mask(Bitmap bitmap, Image image,
                  float left, float top, int width, int height) {
                 this.bitmap = bitmap; this.image = image;
                 this.left = left; this.top = top; this.width = width; this.height = height;
+                this.source = Rect.makeWH(width, height);
             }
 
             void close() {
@@ -289,8 +294,8 @@ final class SonnetTextFonts implements AutoCloseable {
         }
 
         /** Mask of a single plain glyph string drawn at the font's (originX, originY)口径. */
-        Mask glyph(CFontRenderer font, boolean thin, String text, float sigma) {
-            if (sigma < MIN_SIGMA || text == null || text.isEmpty()) return null;
+        Mask glyph(CFontRenderer font, boolean thin, String text, float sigma, float spread) {
+            if (sigma < minimumSigma(spread) || text == null || text.isEmpty()) return null;
             int q = quantize(sigma);
             Object key = new GlyphKey(thin, text, q);
             Mask cached = masks.get(key);
@@ -312,8 +317,8 @@ final class SonnetTextFonts implements AutoCloseable {
         }
 
         /** Mask of a whole pre-positioned blob (stable prefix), keyed by blob identity. */
-        Mask blob(TextBlob blob, float sigma) {
-            if (sigma < MIN_SIGMA || blob == null || blob.isClosed()) return null;
+        Mask blob(TextBlob blob, float sigma, float spread) {
+            if (sigma < minimumSigma(spread) || blob == null || blob.isClosed()) return null;
             int q = quantize(sigma);
             Object key = new BlobKey(blob, q);
             Mask cached = masks.get(key);
@@ -332,7 +337,7 @@ final class SonnetTextFonts implements AutoCloseable {
         void draw(Canvas canvas, Mask mask, float x, float y, int argb) {
             paint.setColor(argb);
             canvas.drawImageRect(mask.image,
-                    Rect.makeWH(mask.width, mask.height),
+                    mask.source,
                     Rect.makeXYWH(x + mask.left, y + mask.top, mask.width, mask.height),
                     SamplingMode.LINEAR, paint, true);
         }

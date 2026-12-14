@@ -117,24 +117,26 @@ class SonnetCanvasRendererTest {
                  SonnetCanvasRenderer live = new SonnetCanvasRenderer(liveFonts)) {
                 cached.updateProgram(lines, 1, seed);
                 live.updateProgram(lines, 1, seed);
-                for (int tier : new int[]{com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA,
-                        com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_HIGH}) {
-                    WorldLyricsSettings settings = settings();
-                    settings.glowEnabled = true;
-                    settings.glowStrength = 0.45f;
-                    settings.glowSpread = 1.0f;
-                    settings.glowTier = tier;
-                    WorldLyricsSettings dark = settings();
-                    for (double now : new double[]{1480, 2300, 3100}) {
-                        int[] cold = render(cached, raster, now, settings);
-                        int[] reference = render(live, raster, now, settings);
-                        double glowWeight = premultipliedMeanError(reference, render(live, raster, now, dark));
-                        double error = premultipliedMeanError(cold, reference);
-                        assertTrue(glowWeight > 0.5, "Fixture glow must be visible to compare; weight=" + glowWeight);
-                        assertTrue(error < glowWeight * 0.05, "Cached wide glow drifted from the live blur at "
-                                + now + "ms tier " + tier + ": error=" + error + ", glow weight=" + glowWeight);
-                        assertArrayEquals(cold, render(cached, raster, now, settings),
-                                "A frame must not depend on whether its glow masks were already baked");
+                for (float spread : new float[]{0.5f, 1.0f, 1.6f}) {
+                    for (int tier : new int[]{com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA,
+                            com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_HIGH}) {
+                        WorldLyricsSettings settings = settings();
+                        settings.glowEnabled = true;
+                        settings.glowStrength = 0.45f;
+                        settings.glowSpread = spread;
+                        settings.glowTier = tier;
+                        WorldLyricsSettings dark = settings();
+                        for (double now : new double[]{1480, 2300, 3100}) {
+                            int[] cold = render(cached, raster, now, settings);
+                            int[] reference = render(live, raster, now, settings);
+                            double glowWeight = premultipliedMeanError(reference, render(live, raster, now, dark));
+                            double error = premultipliedMeanError(cold, reference);
+                            assertTrue(glowWeight > 0.5, "Fixture glow must be visible to compare; weight=" + glowWeight);
+                            assertTrue(error < glowWeight * 0.05, "Cached wide glow drifted from the live blur at "
+                                    + now + "ms spread " + spread + " tier " + tier + ": error=" + error + ", glow weight=" + glowWeight);
+                            assertArrayEquals(cold, render(cached, raster, now, settings),
+                                    "A frame must not depend on whether its glow masks were already baked");
+                        }
                     }
                 }
             }
