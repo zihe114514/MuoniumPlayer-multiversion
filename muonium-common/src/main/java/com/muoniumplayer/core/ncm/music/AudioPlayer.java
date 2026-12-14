@@ -1181,6 +1181,11 @@ public class AudioPlayer {
         }
     }
 
+    /** 引擎已停时仅恢复意图。监督线程重建后由 reattachAfterEngineRestart 读取最新意图。 */
+    void requestResumeAfterRestart() {
+        if (!closed && !replacementStopped && !finished && isUsable()) playRequested = true;
+    }
+
     public void unpause() {
         this.play();
     }

@@ -140,8 +140,8 @@ final class SonnetTextFonts implements AutoCloseable {
     /**
      * Ultra/High glow used to re-run Skia's CPU mask blur for every moving glyph on every
      * frame (GPU backends fall back to a software mask for blurred text paths, and the cache
-     * misses because the transform changes each frame). Wide layers are now blurred once in
-     * vector space and replayed as tinted A8 images; narrow layers stay live for crisp cores.
+     * misses because the transform changes each frame). Eligible layers are blurred once in
+     * vector space and replayed as tinted A8 images. Small spreads retain live core layers.
      * Package-visible for pixel/perf probes; not a user setting.
      */
     boolean cachedGlow = true;
@@ -180,6 +180,17 @@ final class SonnetTextFonts implements AutoCloseable {
         } finally {
             canvas.restore();
         }
+    }
+
+    /** 空闲录制帧只补一层，不挤掉显示中的遮罩。显示时仍同步补齐尚未准备的层。 */
+    boolean canPrewarm() {
+        return cachedGlow && glowMasks.canPrewarm();
+    }
+
+    boolean prewarm(SonnetTypography.Role role, TextBlob blob, WorldLyricsSettings settings) {
+        float sigma = TextGlow.glowLayerSigma(font(role).sizePx, settings.glowSpread, settings.glowTier, 0);
+        glowMasks.blob(blob, sigma, settings.glowSpread);
+        return !glowMasks.canPrewarm();
     }
 
     void glowBatch(Canvas canvas, TextBlob blob, SonnetTypography.Role role,
@@ -252,6 +263,17 @@ final class SonnetTextFonts implements AutoCloseable {
             final float left, top;
             final int width, height;
             final Rect source;
+            private Rect destination;
+            private float originX, originY;
+
+            Rect destination(float x, float y) {
+                if (destination == null || originX != x || originY != y) {
+                    originX = x;
+                    originY = y;
+                    destination = Rect.makeXYWH(x + left, y + top, width, height);
+                }
+                return destination;
+            }
 
             Mask(Bitmap bitmap, Image image,
                  float left, float top, int width, int height) {
@@ -270,8 +292,17 @@ final class SonnetTextFonts implements AutoCloseable {
         private final Paint paint = new Paint().setAntiAlias(true)
                 .setBlendMode(BlendMode.PLUS);
         private long bytes;
+        private boolean baked;
+        // 仅渲染线程使用。探测键不会插入 map，真正缓存的键只在未命中时创建。
+        private final GlyphKey glyphLookup = new GlyphKey(false, "", 0);
+        private final BlobKey blobLookup = new BlobKey(null, 0);
+
+        boolean canPrewarm() {
+            return !baked && masks.size() < MAX_ENTRIES && bytes <= BYTE_BUDGET - (long) MAX_SIDE * MAX_SIDE;
+        }
 
         void beginFrame() {
+            baked = false;
             if (blobMasks == 0) return;
             // A stable prefix blob is closed when it grows or the segment resets; its mask can
             // never hit again (the key holds the Java object, so identity is never reused).
@@ -297,8 +328,10 @@ final class SonnetTextFonts implements AutoCloseable {
         Mask glyph(CFontRenderer font, boolean thin, String text, float sigma, float spread) {
             if (sigma < minimumSigma(spread) || text == null || text.isEmpty()) return null;
             int q = quantize(sigma);
-            Object key = new GlyphKey(thin, text, q);
-            Mask cached = masks.get(key);
+            glyphLookup.thin = thin;
+            glyphLookup.text = text;
+            glyphLookup.sigma = q;
+            Mask cached = masks.get(glyphLookup);
             if (cached != null) return cached;
             float sigmaQ = q / 16f;
             // getGlyphBounds uses the same baseline (baselineOffset - 2) the plain draw lands on.
@@ -312,7 +345,7 @@ final class SonnetTextFonts implements AutoCloseable {
             }
             Mask made = bake(l - pad, t - pad, r + pad, b + pad, sigmaQ,
                     (canvas, blurPaint) -> font.drawPlainTextWithPaintOn(canvas, text, 0, 0, blurPaint));
-            if (made != null) remember(key, made);
+            if (made != null) remember(new GlyphKey(thin, text, q), made);
             return made;
         }
 
@@ -320,8 +353,10 @@ final class SonnetTextFonts implements AutoCloseable {
         Mask blob(TextBlob blob, float sigma, float spread) {
             if (sigma < minimumSigma(spread) || blob == null || blob.isClosed()) return null;
             int q = quantize(sigma);
-            Object key = new BlobKey(blob, q);
-            Mask cached = masks.get(key);
+            blobLookup.blob = blob;
+            blobLookup.sigma = q;
+            Mask cached = masks.get(blobLookup);
+            blobLookup.blob = null;
             if (cached != null) return cached;
             float sigmaQ = q / 16f;
             float pad = (float) Math.ceil(3f * sigmaQ) + 2f;
@@ -330,7 +365,7 @@ final class SonnetTextFonts implements AutoCloseable {
             Mask made = bake(bounds.getLeft() - pad, bounds.getTop() - pad,
                     bounds.getRight() + pad, bounds.getBottom() + pad, sigmaQ,
                     (canvas, blurPaint) -> { canvas.drawTextBlob(blob, 0, 0, blurPaint); return true; });
-            if (made != null) remember(key, made);
+            if (made != null) remember(new BlobKey(blob, q), made);
             return made;
         }
 
@@ -338,7 +373,7 @@ final class SonnetTextFonts implements AutoCloseable {
             paint.setColor(argb);
             canvas.drawImageRect(mask.image,
                     mask.source,
-                    Rect.makeXYWH(x + mask.left, y + mask.top, mask.width, mask.height),
+                    mask.destination(x, y),
                     SamplingMode.LINEAR, paint, true);
         }
 
@@ -350,6 +385,7 @@ final class SonnetTextFonts implements AutoCloseable {
             int left = (int) Math.floor(l), top = (int) Math.floor(t);
             int width = (int) Math.ceil(r) - left, height = (int) Math.ceil(b) - top;
             if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) return null;
+            baked = true;
             Bitmap bitmap = new Bitmap();
             boolean keep = false;
             try {
@@ -402,7 +438,7 @@ final class SonnetTextFonts implements AutoCloseable {
         }
 
         private static final class GlyphKey {
-            final boolean thin; final String text; final int sigma;
+            boolean thin; String text; int sigma;
             GlyphKey(boolean thin, String text, int sigma) { this.thin = thin; this.text = text; this.sigma = sigma; }
             @Override public boolean equals(Object o) {
                 return o instanceof GlyphKey && ((GlyphKey) o).thin == thin && ((GlyphKey) o).sigma == sigma
@@ -413,7 +449,7 @@ final class SonnetTextFonts implements AutoCloseable {
 
         /** Identity key: a stable-prefix blob is immutable and replaced (never mutated) on growth. */
         private static final class BlobKey {
-            final TextBlob blob; final int sigma;
+            TextBlob blob; int sigma;
             BlobKey(TextBlob blob, int sigma) { this.blob = blob; this.sigma = sigma; }
             @Override public boolean equals(Object o) {
                 return o instanceof BlobKey && ((BlobKey) o).blob == blob && ((BlobKey) o).sigma == sigma;

@@ -367,6 +367,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         // 避免整张画布先建离屏层再原样混合回来。
         if (directDraw(transition)) {
             drawScene(canvas, scene, timeMs, settings);
+            prewarmGlow(scene, timeMs, settings);
             return surface.finish();
         }
         canvas.save();
@@ -389,6 +390,19 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         return transition.alpha == 1.0 && !SonnetTextTransitions.filtered(transition);
     }
 
+    /** 只错开稳定批次首次显示时最贵的一层，避免每个活动字形都占用过渡帧。 */
+    private void prewarmGlow(SonnetTextScene scene, double timeMs, WorldLyricsSettings settings) {
+        if (!stableGlyphBatching || !settings.glowEnabled || settings.glowStrength <= 0.004f
+                || !fonts.canPrewarm()) return;
+        double ghost = SonnetTextMotion.ghostDuration(scene.shot.endMs - scene.shot.startMs);
+        for (int i = 0; i < scene.segments.size(); i++) {
+            SonnetTextScene.Segment segment = scene.segments.get(i);
+            if (segment.staff || segment.box.role == SonnetTypography.Role.DECORATION) continue;
+            TextBlob blob = segment.upcomingBlob(timeMs, ghost, STABLE_BLOB_PREWARM_LEAD_MS);
+            if (blob != null && fonts.prewarm(segment.box.role, blob, settings)) return;
+        }
+    }
+
     private void prepareGlowMasks(WorldLyricsSettings settings) {
         if (!settings.glowEnabled || settings.glowStrength <= 0.004f) return;
         long key = (long) Float.floatToIntBits(settings.glowSpread) << 32
@@ -407,10 +421,11 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private void prewarmStableBlobs(SonnetTextScene scene, double timeMs, boolean glyphEffects) {
         int budget = STABLE_BLOB_PREWARM_BUDGET;
         double ghostDuration = SonnetTextMotion.ghostDuration(scene.shot.endMs - scene.shot.startMs);
-        for (SonnetTextScene.Segment segment : scene.segments) {
+        for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+            SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
             if (budget == 0) break;
             if (segment.staff || (segment.box.role == SonnetTypography.Role.DECORATION && !glyphEffects)) continue;
-            int settled = stablePrefixCount(scene, segment, timeMs);
+            int settled = segment.settledPrefix;
             int target = Math.max(2, settled + 1);
             if (target > segment.glyphs.size()) continue;
             double ready = segment.stableReadyMs(target, ghostDuration);
@@ -449,7 +464,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             canvas.translate(-scene.layoutCenterX, -scene.layoutCenterY);
             // 前导线先于对应的词出现，不能跟随字形一起隐藏。
             if (settings.sonnetDecorations) {
-                for (SonnetTextScene.Segment segment : scene.segments) {
+                for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+                    SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
                     if (segment.box.role == SonnetTypography.Role.DECORATION) continue;
                     if (timeMs >= segment.guideStartMs && timeMs <= segment.guideEndMs) {
                         boolean emphasis = segment.box.role == SonnetTypography.Role.HERO
@@ -459,7 +475,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                                 segment.box.fontSize, segment.box.enterX, segment.box.enterY, p, emphasis, segment.seed);
                     }
                 }
-                for (SonnetTextScene.Segment segment : scene.segments) {
+                for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+                    SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
                     if (segment.box.role == SonnetTypography.Role.DECORATION) continue;
                     if (segment.frame) {
                         float p = (float) SonnetTextMotion.clamp((timeMs - segment.firstMs)
@@ -515,13 +532,14 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                     }
                 }
             }
-            for (SonnetTextScene.Segment segment : scene.segments) {
+            for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+                SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
                 SonnetTypography.Role role = segment.box.role;
                 boolean decor = role == SonnetTypography.Role.DECORATION;
                 if (decor && !settings.sonnetGlyphEffects) continue;
                 int stableCount = 0;
                 TextBlob blob = stableGlyphBatching && !segment.staff
-                        ? segment.stableBlob(fonts, stablePrefixCount(scene, segment, timeMs)) : null;
+                        ? segment.stableBlob(fonts, segment.settledPrefix) : null;
                 if (blob != null) {
                     stableCount = segment.stableBlobCount();
                     stableGlyphCountLastFrame += stableCount;
@@ -610,21 +628,6 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                     || segment.box.role == SonnetTypography.Role.SEMI_HERO
                     ? segment.glowRgb : mix(rgb, segment.glowRgb, 0.55f);
         }
-    }
-
-    private static int stablePrefixCount(SonnetTextScene scene, SonnetTextScene.Segment segment,
-                                         double timeMs) {
-        int count = 0;
-        for (SonnetTextScene.Glyph glyph : segment.glyphs) {
-            if (glyph.progress < 1 || glyph.alpha < 1) break;
-            if (segment.box.role == SonnetTypography.Role.SEMI_HERO) {
-                double ghost = (timeMs - glyph.startMs)
-                        / SonnetTextMotion.ghostDuration(scene.shot.endMs - scene.shot.startMs);
-                if (ghost > 0 && ghost < 1) break;
-            }
-            count++;
-        }
-        return count;
     }
 
     private void clearScenes() {

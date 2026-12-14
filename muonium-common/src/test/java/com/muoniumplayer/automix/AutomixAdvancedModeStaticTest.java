@@ -260,8 +260,15 @@ class AutomixAdvancedModeStaticTest {
         // 「拖条好了、按方向键旧歌还在响」这种查半天的问题。
         String by = between(cloud, "public static boolean seekByMillis(", "public static boolean seekToMillis(");
         String to = between(cloud, "public static boolean seekToMillis(", "public static void onSeekApplied(");
-        assertTrue(by.contains("onSeekApplied()"), "相对跳转也要通知 automix");
-        assertTrue(to.contains("onSeekApplied()"), "绝对跳转也要通知 automix");
+        assertTrue(by.contains("PlaybackControls.seek(deltaMillis, true, null)"));
+        assertTrue(to.contains("PlaybackControls.seek(absoluteMillis, false, expected)"));
+        String controls = read(music("PlaybackControls.java"));
+        String seek = between(controls, "static boolean seek(", "static PlayPauseResult togglePlayPause(");
+        int move = seek.indexOf("deck.setPlaybackTime(");
+        assertTrue(move > seek.indexOf("MpPartyClient.interceptSeekBy(") && seek.contains("MpPartyClient.interceptSeekBy("));
+        assertTrue(move > seek.indexOf("MpPartyClient.interceptSeekTo(") && seek.contains("MpPartyClient.interceptSeekTo("));
+        assertTrue(move >= 0 && seek.indexOf("CloudMusic.onSeekApplied()") > move);
+        assertTrue(occurrences(seek, "CloudMusic.onSeekApplied()") == 1);
 
         // 通知那一侧只做记账：界面线程不许直接放牌。
         String record = between(cloud, "void recordSeek() {", "private boolean holdSeamForFreshCue(");

@@ -51,6 +51,8 @@ public final class HudConfig {
 
     private static final File FILE = ConfigPaths.HUD;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final HudConfigWrites WRITES = new HudConfigWrites(
+            snapshot -> JsonConfigStorage.writeObject(FILE, GSON, snapshot));
 
     // 当前歌词 / 正在唱的 KTV 字。
     public static float infoX = 0.00f;
@@ -927,6 +929,7 @@ public final class HudConfig {
 
     /** 加载已保存的设置；格式错误或超出范围的值安全回退。若为首次运行（文件不存在），则写入默认配置。 */
     public static void load() {
+        flushVolumeSave();
         if (!FILE.exists()) {
             save();
             return;
@@ -1218,14 +1221,23 @@ public final class HudConfig {
     /** 编辑器交互后持久化设置。 */
     public static void save() {
         try {
-            JsonConfigStorage.writeObject(FILE, GSON, toJson());
+            WRITES.writeNow(toJson());
         } catch (Throwable ignored) {
         }
     }
 
+    /** 调用线程生成独立快照，文件序列化和替换交给专用写入线程。 */
+    public static void saveVolumeAsync() {
+        WRITES.enqueue(toJson());
+    }
+
+    public static void flushVolumeSave() {
+        WRITES.flush();
+    }
+
     /** Checked transaction variant; legacy save remains best-effort. */
     public static void savePresetState() {
-        try { JsonConfigStorage.writeObject(FILE, GSON, toJson()); }
+        try { WRITES.writeNow(toJson()); }
         catch (java.io.IOException failure) { throw new IllegalStateException("HUD 配置落盘失败", failure); }
     }
 

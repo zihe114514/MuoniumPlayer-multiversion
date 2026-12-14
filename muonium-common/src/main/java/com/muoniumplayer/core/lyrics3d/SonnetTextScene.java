@@ -34,6 +34,7 @@ final class SonnetTextScene {
         final float x, y;
         private TextBlob stableBlob;
         private int stableBlobCount;
+        int settledPrefix;
         /** One upcoming stable prefix built during the lead-in, before it becomes visible. */
         private TextBlob prewarmedStableBlob;
         private int prewarmedStableBlobCount;
@@ -123,6 +124,12 @@ final class SonnetTextScene {
             prewarmedStableBlob = next;
             prewarmedStableBlobCount = count;
             return next;
+        }
+
+        TextBlob upcomingBlob(double timeMs, double ghostDurationMs, double leadMs) {
+            if (prewarmedStableBlob == null) return null;
+            double delay = stableReadyMs(prewarmedStableBlobCount, ghostDurationMs) - timeMs;
+            return delay > 0 && delay <= leadMs ? prewarmedStableBlob : null;
         }
 
         double stableReadyMs(int count, double ghostDurationMs) {
@@ -219,10 +226,14 @@ final class SonnetTextScene {
     }
 
     void update(double timeMs) {
-        for (Segment segment : segments) {
+        double ghostDuration = SonnetTextMotion.ghostDuration(shot.endMs - shot.startMs);
+        for (int i = 0; i < segments.size(); i++) {
+            Segment segment = segments.get(i);
+            segment.settledPrefix = 0;
             boolean emphasis = segment.box.role == SonnetTypography.Role.HERO
                     || segment.box.role == SonnetTypography.Role.SEMI_HERO;
-            for (Glyph glyph : segment.glyphs) {
+            for (int j = 0; j < segment.glyphs.size(); j++) {
+                Glyph glyph = segment.glyphs.get(j);
                 double p = SonnetTextMotion.progress(glyph.startMs, glyph.settleMs, timeMs);
                 float offset = (float) (1 - p);
                 glyph.progress = (float) p;
@@ -232,6 +243,13 @@ final class SonnetTextScene {
                 glyph.x = glyph.baseX + glyph.enterX * offset;
                 glyph.y = glyph.baseY + glyph.enterY * offset;
                 glyph.rotation = segment.box.rotationRad + glyph.entryRotation * offset;
+                // 预热和绘制使用同一帧的连续前缀。回拖时从零重算，残影未消失的字仍单独画。
+                if (segment.settledPrefix == j && glyph.progress >= 1 && glyph.alpha >= 1) {
+                    double ghost = (timeMs - glyph.startMs) / ghostDuration;
+                    if (segment.box.role != SonnetTypography.Role.SEMI_HERO || !(ghost > 0 && ghost < 1)) {
+                        segment.settledPrefix++;
+                    }
+                }
             }
         }
     }

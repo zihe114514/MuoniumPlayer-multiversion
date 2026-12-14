@@ -52,8 +52,14 @@ class PlaybackResumeWiringStaticTest {
         String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
         assertTrue(cloud.contains("PlaybackResumeStore.noteTrackEvent("),
                 "终态事件（切歌/暂停/关闭钩子）要经 noteTrackEvent 落盘");
-        assertTrue(cloud.contains("PlaybackResumeStore.noteSeekThrottled(") || cloud.contains("noteSeekForResume();"),
-                "seek 要有去抖落盘入口");
+        String controls = shared("com.muoniumplayer.core.ncm.music", "PlaybackControls.java");
+        int seek = cloud.indexOf("static void noteSeekForResume()");
+        int heartbeat = cloud.indexOf("private static void noteHeartbeatForResume()", seek);
+        assertTrue(controls.contains("CloudMusic.noteSeekForResume();") && seek >= 0 && heartbeat > seek);
+        String save = cloud.substring(seek, heartbeat);
+        assertTrue(save.contains("PlaybackResumeStore.requestSave(")
+                && save.contains("PlaybackResumeStore.MIN_INTERVAL_MILLIS"), "seek 要有去抖落盘入口");
+        assertTrue(controls.contains("CloudMusic.notePlaybackEvent();"), "暂停与恢复也要捕获位置");
         assertTrue(cloud.contains("CloudMusic.noteHeartbeatForResume();")
                         && cloud.contains("noteHeartbeatForResume()"),
                 "播放线程 tick 里要有 15s 心跳");

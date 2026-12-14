@@ -341,6 +341,78 @@ class ManualAutomixSelectionTest {
         return (sun.misc.Unsafe) field.get(null);
     }
 
+    @Test
+    void changingSelectionWhileRewindingReleasesOnlyTheClaimedDeck() throws Exception {
+        StubSong song = new StubSong();
+        Object original = selection(song), newer = selection(new StubSong());
+        RewindPlayer outgoing = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        RewindPlayer incoming = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        incoming.entered = new CountDownLatch(1);
+        incoming.proceed = new CountDownLatch(1);
+        incoming.closed = new CountDownLatch(1);
+        Class<?> armed = Class.forName(ownerType.getName() + "$ArmedTrack");
+        Constructor<?> constructor = armed.getDeclaredConstructor(Music.class, java.io.File.class,
+                AudioPlayer.class, int.class, long.class, long.class);
+        constructor.setAccessible(true);
+        Object track = constructor.newInstance(song, null, incoming, 0, session.sessionId, 0L);
+        set(track, "plan", AutomixPlan.naturalQuickMix(1200));
+        set(original, "ready", track);
+        set(owner, "manualSelection", original);
+        set(owner, "ownedPlayer", outgoing);
+        Method commit = ownerType.getDeclaredMethod("tryManualSelectionHandover", AudioPlayer.class);
+        commit.setAccessible(true);
+        java.util.concurrent.FutureTask<Boolean> task = new java.util.concurrent.FutureTask<>(
+                () -> (boolean) commit.invoke(owner, outgoing));
+        Thread worker = new Thread(task, "manual-rewind-test");
+        worker.start();
+        try {
+            assertTrue(incoming.entered.await(5, TimeUnit.SECONDS));
+            assertFalse(incoming.heldStateLock);
+            assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+                synchronized (CloudMusic.PLAYER_STATE_LOCK) {
+                    call(owner, "cancelManualSelection");
+                    set(owner, "manualSelection", newer);
+                }
+            });
+            assertEquals(1, incoming.closed.getCount());
+            incoming.proceed.countDown();
+            assertFalse(task.get(5, TimeUnit.SECONDS));
+            assertTrue(incoming.closed.await(5, TimeUnit.SECONDS));
+            assertFalse(incoming.started);
+            assertSame(newer, get(owner, "manualSelection"));
+            assertSame(outgoing, get(owner, "ownedPlayer"));
+            assertTrue(session.isActive());
+        } finally {
+            incoming.proceed.countDown();
+            worker.join(5000);
+        }
+    }
+
+    private static final class RewindPlayer extends AudioPlayer {
+        CountDownLatch entered, proceed, closed;
+        volatile boolean heldStateLock, started;
+        RewindPlayer() { super((java.io.File) null); }
+        @Override public boolean isUsable() { return true; }
+        @Override public boolean isPrepared() { return true; }
+        @Override public boolean isPausing() { return false; }
+        @Override public float getTotalTimeMillis() { return 180000f; }
+        @Override public float getCurrentTimeMillis() { return 12000f; }
+        @Override public void resetAutomixProcessing() {}
+        @Override void enableManualTransitionProcessing() {}
+        @Override public void prepareStart(float ms) {
+            heldStateLock = Thread.holdsLock(CloudMusic.PLAYER_STATE_LOCK);
+            entered.countDown();
+            try {
+                if (!proceed.await(8, TimeUnit.SECONDS)) throw new AssertionError("rewind stuck");
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+        @Override public void startPrepared() { started = true; }
+        @Override void stopForReplacement() {}
+        @Override public synchronized void close() { closed.countDown(); }
+    }
+
     private static final class BlockingPlayer extends AudioPlayer {
         CountDownLatch cleanupEntered, releaseCleanup, cleanupFinished;
         volatile boolean stopped;

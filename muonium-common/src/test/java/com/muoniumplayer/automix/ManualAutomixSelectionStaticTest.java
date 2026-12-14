@@ -13,6 +13,11 @@ class ManualAutomixSelectionStaticTest {
                 "com", "muoniumplayer", "core", "ncm", "music", "CloudMusic.java")));
     }
 
+    private String policy() throws Exception {
+        return Files.readString(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "ncm", "music", "AutomixHandover.java")));
+    }
+
     @Test
     void selectionIsOfferedBeforeStoppingTheOldThread() throws Exception {
         String entry = region(source(), "private static void startPlaybackList(", "public static boolean isPersonalFmActive()");
@@ -89,12 +94,14 @@ class ManualAutomixSelectionStaticTest {
     @Test
     void ownershipMovesOnlyAfterSuccessfulStartAndOldFadeIsReleased() throws Exception {
         String commit = region(source(), "long overlapOverrideMillis, ManualSelection selection)", "private void finishAutomixFade()");
-        int start = commit.indexOf("incoming.startPrepared()");
-        int accepted = commit.indexOf("if (incoming.isPausing())");
+        String policy = policy();
+        int start = policy.indexOf("incoming.startPrepared()");
+        int accepted = policy.indexOf("return !incoming.isPausing()");
+        int checked = commit.indexOf("if (!handover.start(outgoing, incoming,");
         int previousFade = commit.indexOf("if (selection != null) finishAutomixFade()");
         int queue = commit.indexOf("playList = songs");
         int session = commit.indexOf("CloudMusic.beginNewSession(track.song)");
-        assertTrue(start >= 0 && accepted > start && previousFade > accepted);
+        assertTrue(start >= 0 && accepted > start && checked > 0 && previousFade > checked);
         assertTrue(queue > previousFade && session > queue);
         assertTrue(commit.contains("boolean selectionOwnerValid = selection == null"));
         assertTrue(commit.contains("? manualSelection == null"));
@@ -125,16 +132,19 @@ class ManualAutomixSelectionStaticTest {
         String handover = region(cloud, "long overlapOverrideMillis, ManualSelection selection)",
                 "private void finishAutomixFade()");
         assertTrue(handover.contains("selection != null && selection.naturalAdvance"));
-        assertTrue(handover.contains("AutomixPlan.naturalQuickMix(overlapOverrideMillis)"));
-        assertTrue(handover.contains("manualTransition ? manualSelectionPlan() : track.plan"));
-        assertTrue(handover.contains("if (selection == null || !track.plan.manualQuickMix) incoming.prepareStart(0f)"),
-                "only analysis plans need a cue correction during commit");
-        assertTrue(handover.contains("if (manualTransition && (selection == null || !selection.naturalAdvance)"),
-                "natural crossfade must not install manual DSP processing");
-        assertTrue(handover.indexOf("incoming.resetAutomixProcessing()")
-                < handover.indexOf("incoming.startPrepared()"));
-        assertTrue(handover.indexOf("outgoing.enableManualTransitionProcessing()")
-                > handover.indexOf("if (incoming.isPausing())"));
+        String policy = policy();
+        assertTrue(policy.contains("natural ? AutomixPlan.naturalQuickMix(overrideMillis)"));
+        assertTrue(policy.contains("manual ? AutomixPlan.manualQuickMix(overrideMillis, enabled) : prepared"));
+        assertTrue(policy.contains("manual && (prepared == null || !prepared.manualQuickMix)"));
+        assertTrue(policy.contains("if (rewind) incoming.prepareStart(0f)"));
+        assertTrue(policy.contains("boolean manual = !natural && overrideMillis > 0"));
+        int reset = policy.indexOf("incoming.resetAutomixProcessing()");
+        assertTrue(reset >= 0 && reset < policy.indexOf("incoming.startPrepared()"));
+        int prepare = handover.indexOf("prepared = handover.prepare(incoming)");
+        int commitLock = handover.lastIndexOf("synchronized (PLAYER_STATE_LOCK)", handover.indexOf("int target = handoverIndex("));
+        int start = handover.indexOf("if (!handover.start(outgoing, incoming,");
+        assertTrue(prepare > 0 && prepare < commitLock && commitLock < start);
+        assertTrue(handover.indexOf("outgoing.enableManualTransitionProcessing()") > start);
         String engine = Files.readString(ProjectPaths.sharedJava().resolve(Paths.get(
                 "com", "muoniumplayer", "automix", "playback", "AutomixTransitionEngine.java")));
         String writer = region(engine, "private void writeTransitionFrame(Transition<D> fade, double progress)",

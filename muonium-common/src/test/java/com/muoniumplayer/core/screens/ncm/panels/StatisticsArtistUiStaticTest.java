@@ -87,8 +87,10 @@ class StatisticsArtistUiStaticTest {
         String cloud = read("ncm", "music", "CloudMusic.java");
         assertTrue(stats.contains("root.add(\"hours\", hours)"));
         assertTrue(stats.contains("PLAY_COUNTS_BY_HOUR[active.startedHour]++"));
-        assertTrue(cloud.contains("ListeningStats.finish(outgoing)"));
-        assertTrue(cloud.contains("ListeningStats.start(track.song, incoming)"));
+        String handover = read("ncm", "music", "AutomixHandover.java");
+        assertTrue(handover.contains("ListeningStats.finish(outgoing)"));
+        int finish = cloud.indexOf("AutomixHandover.finishOutgoing(outgoing,");
+        assertTrue(finish >= 0 && cloud.indexOf("ListeningStats.start(track.song, incoming)") > finish);
     }
 
     private static String read(String... parts) throws Exception {
