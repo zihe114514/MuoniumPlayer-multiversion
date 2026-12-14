@@ -2347,10 +2347,11 @@ public final class WorldLyricsState {
         //（逐字入场的缩放回弹），两件事彻底解耦。
         boolean flashMode = f.charTimes != null && f.charTimes.length > 0;
         boolean lingerFade = huiguang && exiting && f.huiguangLinger;
-        int total = 0;
-        for (String s : lines) total += s.length();
-        total = Math.max(1, total);
-        int seed = lines.hashCode();
+        // 只有带宿主、字体世代的度量才能跨帧保存。原版动态量宽仍逐帧读取。
+        LineGeometry geometry = pixelWidthOf == f.textMetrics && f.textMetrics != null
+                ? f.textMetrics.geometry(f) : null;
+        int total = geometry == null ? textLength(lines) : geometry.advances.length;
+        int seed = geometry == null ? lines.hashCode() : geometry.seed;
 
         // 心象分块与词云布局：都是行的纯函数，缓存于句身（量宽变化时布局重建）。
         // 分块按「时刻变化」切词，行界即块界；布局把块
@@ -2501,21 +2502,17 @@ public final class WorldLyricsState {
         int k = 0;      // 字形下标（含空白）
         int nonWhitespace = 0; // 逐字时刻、关键词、飞行和词块共用，不随是否有逐字轴变化。
         int transKaraokeIdx = 0;   // 翻译副行的非空白计数器（逐字档按它索引翻译轴）
-        for (String line : lines) {
-            float w = pixelWidthOf.widthOf(line);
+        for (int row = 0; row < lines.size(); row++) {
+            String line = lines.get(row);
+            float w = geometry == null ? pixelWidthOf.widthOf(line) : geometry.widths[row];
             float x = -w / 2f;
             for (int i = 0; i < line.length(); i++) {
                 char c = line.charAt(i);
+                float advance = geometry == null ? pixelWidthOf.charWidth(c) : geometry.advances[k];
                 if (!Character.isWhitespace(c)) {
                     int charIndex = nonWhitespace++;
-                    float appearAt;
-                    if (flashMode) {
-                        appearAt = f.charTimes[Math.min(charIndex, f.charTimes.length - 1)];
-                    } else {
-                        appearAt = (float) ((double) k / total * f.revealMs);
-                    }
-                    // ±20ms 确定性抖动：同句群像错落（发光层与本层同帧取同值）
-                    appearAt += seededJitter(k, 0L, 7, seed) * 20f;
+                    float appearAt = geometry == null
+                            ? appearance(f, charIndex, k, total, seed) : geometry.appearAt[k];
 
                     if (huiguang) {
                         // ---- 绘光模式：换句飞行重排 + 卡拉OK点亮 + 冷暖双色 ----
@@ -2543,7 +2540,7 @@ public final class WorldLyricsState {
                             // 与姿态四量 dx/dy 是「字顶」口径 —— 落位时把字心换回字顶。
                             float[] ps = HUIGUANG_POSE;
                             HuiguangMotion.poseAt(fl, elapsedMs, HuiguangMotion.ENTRY_WINDOW_MS, ps);
-                            gx = ps[0] - pixelWidthOf.charWidth(c) * layoutScale * 0.5f;
+                            gx = ps[0] - advance * layoutScale * 0.5f;
                             gy = ps[1] - LYRIC_SIZE * 0.5f;
                             rot = layoutRot + (float) Math.toDegrees(ps[2]);
                             scale = (1f - HuiguangMotion.FLIGHT_SHRINK * ps[3]) * layoutScale;
@@ -2617,7 +2614,7 @@ public final class WorldLyricsState {
                             out.addAppearAt(appearAt);
                             out.huiguangFlights.add(flying ? fl : null);
                         }
-                        x += pixelWidthOf.charWidth(c);
+                        x += advance;
                         k++;
                         continue;
                     }
@@ -2639,7 +2636,7 @@ public final class WorldLyricsState {
                                 sonnetTokenCursor = 0f;
                             }
                             int localChar = charIndex - slot.token.charOffset;
-                            float charWidth = pixelWidthOf.charWidth(c);
+                            float charWidth = advance;
                             float gx;
                             float gy;
                             if (slot.vertical) {
@@ -2695,7 +2692,7 @@ public final class WorldLyricsState {
                                 }
                             }
                         }
-                        x += pixelWidthOf.charWidth(c);
+                        x += advance;
                         k++;
                         continue;
                     }
@@ -2724,7 +2721,6 @@ public final class WorldLyricsState {
                             g.tokenActive = elapsedMs >= block.startMs && elapsedMs <= block.endMs;
                             out.addAppearAt(appearAt);
                         }
-                        float advance = pixelWidthOf.charWidth(c);
                         inBlockX += advance;
                         x += advance;
                         k++;
@@ -2761,7 +2757,7 @@ public final class WorldLyricsState {
                         }
                     }
                 }
-                x += pixelWidthOf.charWidth(c);
+                x += advance;
                 k++;
             }
             y += LINE_H;
@@ -3003,11 +2999,57 @@ public final class WorldLyricsState {
         return 0;
     }
 
+    private static int textLength(List<String> lines) {
+        int length = 0;
+        for (String line : lines) length += line.length();
+        return Math.max(1, length);
+    }
+
+    private static float appearance(SpawnedLine line, int visible, int k, int total, int seed) {
+        float time = line.charTimes != null && line.charTimes.length > 0
+                ? line.charTimes[Math.min(visible, line.charTimes.length - 1)]
+                : (float) ((double) k / total * line.revealMs);
+        return time + seededJitter(k, 0L, 7, seed) * 20f;
+    }
+
+    /** 随句身的字体度量一起失效。k 包括空白，逐字时间轴仅按非空白字符推进。 */
+    private static final class LineGeometry {
+        final int seed;
+        final float[] widths, advances, appearAt;
+
+        LineGeometry(SpawnedLine line, TextMetrics metrics) {
+            seed = line.lines.hashCode();
+            widths = new float[line.lines.size()];
+            int total = textLength(line.lines);
+            advances = new float[total];
+            appearAt = new float[total];
+            int k = 0, visible = 0;
+            for (int row = 0; row < widths.length; row++) {
+                String text = line.lines.get(row);
+                widths[row] = metrics.widthOf(text);
+                for (int i = 0; i < text.length(); i++, k++) {
+                    char c = text.charAt(i);
+                    advances[k] = metrics.charWidth(c);
+                    if (!Character.isWhitespace(c)) {
+                        appearAt[k] = appearance(line, visible++, k, total, seed);
+                    }
+                }
+            }
+        }
+    }
+
     /** 句内度量只在宿主和字体代数都未改变时可复用。 */
     private static final class TextMetrics implements PixelWidthOf {
         final PixelWidthOf source;
         final Map<String, Float> widths = new HashMap<>();
-        final float[][] advances = new float[256][];
+        // 多语言短句经常只用到一个 Unicode 高字节区间的一两个字，按 16 字分配。
+        final float[][][] advances = new float[256][][];
+        private LineGeometry geometry;
+
+        LineGeometry geometry(SpawnedLine line) {
+            if (geometry == null) geometry = new LineGeometry(line, this);
+            return geometry;
+        }
 
         TextMetrics(PixelWidthOf source) {
             this.source = source;
@@ -3015,12 +3057,14 @@ public final class WorldLyricsState {
 
         @Override
         public float charWidth(char c) {
-            int block = c >>> 8, index = c & 255;
-            float[] cached = advances[block];
+            int block = c >>> 8, group = (c >>> 4) & 15, index = c & 15;
+            float[][] groups = advances[block];
+            if (groups == null) advances[block] = groups = new float[16][];
+            float[] cached = groups[group];
             if (cached == null) {
-                cached = new float[256];
+                cached = new float[16];
                 java.util.Arrays.fill(cached, Float.NaN);
-                advances[block] = cached;
+                groups[group] = cached;
             }
             if (Float.isNaN(cached[index])) cached[index] = source.charWidth(c);
             return cached[index];

@@ -147,3 +147,9 @@ Windows、JDK 25、26.3 Fabric 测试运行时、Skija 光栅画布。经典、�
 - 共享 HUD 的歌曲卡与灵动岛从 CloudMusic.adjacentLyric 读取同一份发布结果中的相邻行。灵动岛只缓存上一条格式化结果，比较歌词修订、行对象、词序号和词内 UTF-16 分界。歌词内容在发布后按只读处理。逐词时钟、单字起亮、颜色与属性发布规则不变。主画布、弹簧、遮罩、滚动和封面转场继续逐帧推进。
 - 3D 文字沿用 WorldLyricsRenderer.render → LyricGlyphAtlas.beginFrame。每次帧头重置闲置计时。七树 SkijaHost 的 GUI 心跳经 WorldLyricsRenderer.releaseIdleResources 传入单调时间，第一次观察开始计时，连续 30 秒没有新的世界歌词帧才撤下全部页和缓存，并在锁外交给创建页的 Host.deletePage。已退休页也一并排空。若恢复世界帧，先按原规则处理退休页。没有 GUI 心跳时不承诺按墙钟释放。
 - 30 秒为本轮选定的折中，避免短时切屏反复冷烘焙。长时间关闭再恢复需重新烘焙，首帧仍受原有预算限制。生命周期测试见 LyricGlyphAtlasLifecycleTest，文字增量测试见 IslandTextTest。宿主回收调用次数不能换算成驱动实测显存。
+
+## 2026-12-15 歌曲卡文字与 3D 主行几何
+
+- MusicInfoWidget 持有一份 MusicCardText。已播时间与总时长分别缓存最后一组分秒，回拖、直播计时和时长修正按当前显示值刷新。准备提示按歌手文字复用。副行的等待时间、模式与动画时长仅在模式或时长变化时写入同一个 ScrollText。时钟读数、像素宽度、滚动偏移、进度、滤镜、透明度、混音接缝继续由每帧绘制决定。没有新增贴图、离屏画布和字体所有权。
+- WorldLyricsRenderer 仅在现代字体且图集可用时提供 cachedTextMetrics。WorldLyricsState 的每个 SpawnedLine 自有一份 TextMetrics，只有使用该实例时才惰性构造 LineGeometry。保存主行整行宽、字符步进、入场时刻和确定性种子。整行宽仍取 widthOf，不以字符累加替代。空白字符占布局下标，逐字时间按非空白字符推进，短时间轴取末项。字体代数或宿主变化时连同旧度量一起替换。无稳定度量的路径直接量宽，翻译、姿态、飞行、颜色与淡出逐帧求值。
+- 句内字符宽度按高八位、中四位、低四位寻址，实际访问时才分配 16 个 float 的组。句身发布后文本与时间轴只读。所有新增数据随组件或句身回收，不另设全局缓存。回归见 MusicCardTextTest 与 WorldLineGeometryTest，测量见[本轮报告](审查报告-歌曲卡分层与3D字形几何-20261215.md)。

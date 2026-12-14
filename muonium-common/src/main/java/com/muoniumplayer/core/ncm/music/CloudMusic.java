@@ -49,7 +49,6 @@ import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.network.HttpUtils;
-import com.muoniumplayer.core.utils.other.StringUtils;
 import com.muoniumplayer.core.utils.other.WrappedInputStream;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -6503,12 +6502,7 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static void updateCurrentLyric(float songProgress) {
-        LyricLine previousLyric = currentLyric;
         currentLyric = findCurrentLyric(songProgress);
-
-        if (previousLyric != currentLyric) {
-            resetLyricPositionUpdate();
-        }
     }
 
     /**
@@ -6543,96 +6537,28 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static void resetLyricPositionUpdate() {
-        lyrics.forEach(l -> {
-            l.shouldUpdatePosition = false;
-            l.delayTimer.reset();
-        });
+        LyricDisplay.resetPositions(lyrics);
     }
 
     public static void resetLyricStatus() {
-        lyrics.forEach(l -> {
-            l.shouldUpdatePosition = false;
-            l.delayTimer.reset();
-
-            for (LyricLine.Word word : l.words) {
-                Arrays.fill(word.emphasizes, 0);
-            }
-
-            l.markDirty();
-        });
+        LyricDisplay.resetStatus(lyrics);
     }
 
     public static void setLyricsProgress(float progress) {
         if (lyrics.isEmpty()) return;
 
         try {
-            resetLyricDisplayStates();
+            LyricDisplay.resetForSeek(lyrics);
             updateCurrentLyric(progress);
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
 
-    private static void resetLyricDisplayStates() {
-        resetAllLyricsState();
-        resetWordStates();
-    }
-
-    private static void resetAllLyricsState() {
-        for (LyricLine lyric : lyrics) {
-            lyric.scrollWidth = 0;
-            lyric.offsetX = 0;
-            lyric.offsetY = Double.MIN_VALUE;
-            lyric.targetOffsetX = 0;
-        }
-    }
-
-    private static void resetWordStates() {
-        for (LyricLine lyric : lyrics) {
-            for (LyricLine.Word word : lyric.words) {
-                word.alpha = 0.0f;
-                word.progress = 0.0;
-            }
-        }
-    }
-
     public static String getSecondaryLyrics(LyricLine lyricLine) {
-        if (hasTransLyrics) {
-            return getTranslationOrRomanizationText(lyricLine);
-        }
-
-        if (hasRomanization) {
-            return getRomanizationTextIfEnabled(lyricLine);
-        }
-
-        return "";
-    }
-
-    private static String getTranslationOrRomanizationText(LyricLine lyricLine) {
-        boolean showRoman = MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue();
-
-        if (!showRoman) {
-            return StringUtils.returnEmptyStringIfNull(lyricLine.getTranslationText());
-        }
-
-        if (hasRomanization) {
-            // 逐行回退：罗马音是按行贴的，个别行（外语歌里的中文句、和声）本来就没有罗马音。
-            // 直接返回空串会让那一行整行空白，连已有的翻译也看不到——有罗马音显罗马音，
-            // 这一行没有就回落到翻译。
-            String romanization = lyricLine.getRomanizationText();
-            if (romanization != null && !romanization.trim().isEmpty()) {
-                return romanization;
-            }
-        }
-
-        return StringUtils.returnEmptyStringIfNull(lyricLine.getTranslationText());
-    }
-
-    private static String getRomanizationTextIfEnabled(LyricLine lyricLine) {
-        if (MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue()) {
-            return StringUtils.returnEmptyStringIfNull(lyricLine.getRomanizationText());
-        }
-        return "";
+        if (!hasTransLyrics && !hasRomanization) return "";
+        return LyricDisplay.secondary(lyricLine, hasTransLyrics, hasRomanization,
+                MuoniumPlayerExtension.getInstance().musicLyrics.showRoman.getValue());
     }
 
     public static boolean hasSecondaryLyrics() {

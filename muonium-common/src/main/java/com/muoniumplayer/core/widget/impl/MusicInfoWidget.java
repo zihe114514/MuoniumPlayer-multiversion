@@ -32,7 +32,6 @@ import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.core.utils.WidgetWrapper;
 
 import java.awt.*;
-import java.time.Duration;
 
 /**
  */
@@ -79,6 +78,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
 
     ScrollText musicName = new ScrollText();
     ScrollText artists = new ScrollText();
+    private final MusicCardText cardText = new MusicCardText();
 
     public double downloadProgHeight = 0;
     public boolean downloading = false;
@@ -303,37 +303,17 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
                 this.roundedRectTextured(imgX - exp, imgY - exp, imgSize + exp * 2, imgSize + exp * 2, coverRound, coverAlpha * alpha);
             }
 
-            String secondaryText = presentation.preparing
-                    ? "准备播放 · " + playingMusic.getArtistsName() : playingMusic.getArtistsName();
-
-            if (!presentation.preparing && this.turnComposerIntoLyric.getValue() && CloudMusic.hasPlaybackClock()) {
-                LyricLine currentDisplaying = CloudMusic.currentLyric;
-                LyricLine next = CloudMusic.adjacentLyric(currentDisplaying, false);
-
-                if (currentDisplaying != null) {
-                    secondaryText = currentDisplaying.getLyric();
-                    artists.setWaitTime(100L);
-                    artists.setOneShot(true);
-
-                    if (next != null) {
-                        // 行间隔小于 500ms（或开口后 500ms 内算剩余时间）会算出负值，
-                        // 负 duration 交给滚动动画是未定义行为，钳到 0（立即滚动）。
-                        artists.anim.setDuration(Duration.ofMillis(Math.max(0L,
-                                next.timestamp - currentDisplaying.timestamp - 500)));
-                    } else {
-                        artists.anim.setDuration(Duration.ofMillis(Math.max(0L,
-                                CloudMusic.positionMsNow() - currentDisplaying.timestamp - 500)));
-                    }
-
-                } else {
-                    artists.setWaitTime(2000L);
-                    artists.setOneShot(false);
-                    artists.anim.setDuration(Duration.ofMillis(0));
-                }
+            LyricLine current = !presentation.preparing && this.turnComposerIntoLyric.getValue()
+                    && CloudMusic.hasPlaybackClock() ? CloudMusic.currentLyric : null;
+            String secondaryText;
+            if (current != null) {
+                LyricLine next = CloudMusic.adjacentLyric(current, false);
+                long end = next != null ? next.timestamp : CloudMusic.positionMsNow();
+                cardText.scroll(artists, true, Math.max(0L, end - current.timestamp - 500));
+                secondaryText = current.getLyric();
             } else {
-                artists.setWaitTime(2000L);
-                artists.setOneShot(false);
-                artists.anim.setDuration(Duration.ofMillis(0));
+                cardText.scroll(artists, false, 0L);
+                secondaryText = cardText.artist(playingMusic.getArtistsName(), presentation.preparing);
             }
 
             double progressBarWidth = width - (imgSize + imgSpacing * 3.25);
@@ -371,12 +351,8 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
 
                 drawAutomixCue(imgX + imgSize + imgSpacing, progressBarWidth, progressBarOffsetY, 5, alpha, totalTimeMillis <= 0.0 ? -1.0 : positionMillis / totalTimeMillis);
 
-                int cMin = (int) (positionMillis / 1000.0 / 60);
-                int cSec = (int) (positionMillis / 1000.0 - cMin * 60);
-                String currentTime = (cMin < 10 ? "0" + cMin : cMin) + ":" + (cSec < 10 ? "0" + cSec : cSec);
-                int tMin = (int) (totalTimeMillis / 1000.0 / 60);
-                int tSec = (int) (totalTimeMillis / 1000.0 - tMin * 60);
-                String totalTime = (tMin < 10 ? "0" + tMin : tMin) + ":" + (tSec < 10 ? "0" + tSec : tSec);
+                String currentTime = cardText.elapsed.label(positionMillis);
+                String totalTime = cardText.total.label(totalTimeMillis);
 
                 int textColor = RGBA.color(255, 255, 255, (int) (alpha * 128));
                 double playbackTimeY = progressBarOffsetY + 9;
