@@ -12,6 +12,13 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
  */
 public class IconWidget extends AbstractWidget<IconWidget> {
 
+    @Override
+    public void resetForReuse() {
+        super.resetForReuse();
+        alphaAnim = alphaAnim2 = 0f;
+        run = false;
+    }
+
     @Getter
     private String icon;
 

@@ -60,13 +60,15 @@ public final class LikeButton {
     private final ThemedTextureIconWidget outline;
     private final AnimatedSvgWidget solid;
     private final boolean likeable;
+    private Music music;
 
     /**
      * 两枚都挂在 {@code host} 上，所以它们跟着宿主一起被裁进列表行或 hero 卡里。
      *
      * @param leftX 每帧报一次这一颗的左边缘 —— 由宿主决定它排在哪，红心自己只管两态与同心。
      */
-    LikeButton(AbstractWidget<?> host, Music music, DoubleSupplier leftX) {
+    LikeButton(AbstractWidget<?> host, Music initialMusic, DoubleSupplier leftX) {
+        this.music = initialMusic;
         this.likeable = canFavourite(music);
 
         this.outline = new ThemedTextureIconWidget(PlayerIconAssets.FAVORITE, "☆", FontManager.pf16bold,
@@ -107,6 +109,14 @@ public final class LikeButton {
                     outline.getRelativeX() + (outline.getWidth() - solid.getWidth()) * .5,
                     outline.getRelativeY() + (outline.getHeight() - solid.getHeight()) * .5);
         });
+    }
+
+    /** Row pools match favourite capability before rebinding. Never carry a burst to another song. */
+    void rebind(Music target) {
+        music = target;
+        outline.setAlpha(1f);
+        solid.setHidden(true);
+        solid.setPlayback(AnimatedIcons.likeSolid());
     }
 
     double getWidth() {

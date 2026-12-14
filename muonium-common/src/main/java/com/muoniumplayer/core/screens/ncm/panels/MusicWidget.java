@@ -61,7 +61,7 @@ public class MusicWidget extends RoundedRectWidget {
     /** 一小时的毫秒数：到这个长度 {@link #formatDuration(long)} 才会多出小时位。 */
     private static final long ONE_HOUR_MILLIS = 3600_000L;
 
-    private final TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
+    private TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
     private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
     private boolean displaySelected;
     private double selectionEmphasis;
@@ -71,7 +71,18 @@ public class MusicWidget extends RoundedRectWidget {
     public Music music;
     boolean coverLoaded = false;
     /** 进场进度与那段落位矩阵，见 {@link PanelItemEntrance}。 */
-    private final PanelItemEntrance entrance = new PanelItemEntrance();
+    private PanelItemEntrance entrance = new PanelItemEntrance();
+    private int index;
+    private final RowStyle style;
+    private final RoundedRectWidget rrHoverIndicator;
+    private final RoundedRectWidget rrPlayingIndicator;
+    private final RoundedImageWidget cover;
+    private final LabelWidget lblMusicIndex, lblMusicName, lblMusicArtist, lblMusicDuration;
+    private final LikeButton like;
+    private double unblockBadgeReserve;
+    private Location coverLocation;
+    private long durationMillis = Long.MIN_VALUE;
+    private String durationLabel;
     private double entranceEased = 1.0;
     /** 第一次被渲染时向它领一个错峰号；{@code null} 表示这一行不做进场。 */
     private PanelItemEntrance.RevealQueue entranceQueue;
@@ -106,14 +117,16 @@ public class MusicWidget extends RoundedRectWidget {
     }
 
     /** 指定序号列宽：数字在列内居中（SPlayer 的 {@code w-8 justify-center}）。 */
-    MusicWidget(Music music, PlayList playList, int index, double coverLeftInset, double indexColumnWidth) {
+    MusicWidget(Music initialMusic, PlayList playList, int initialIndex, double coverLeftInset, double indexColumnWidth) {
         super(0, 0, 0, 30);
-        this.music = music;
+        this.music = initialMusic;
+        this.index = initialIndex;
         this.playList = playList;
+        this.style = RowStyle.of(music, playList);
         this.coverLeftInset = Math.max(0.0, coverLeftInset);
         this.indexColumnWidth = Math.max(0.0, indexColumnWidth);
 
-        RoundedRectWidget rrHoverIndicator = new RoundedRectWidget();
+        rrHoverIndicator = new RoundedRectWidget();
         this.addChild(rrHoverIndicator);
         rrHoverIndicator
                 .setAlpha(0f)
@@ -125,7 +138,7 @@ public class MusicWidget extends RoundedRectWidget {
                 .setColor(SPlayerStyle.onSurface())
                 .setFillAlpha(.06f));
 
-        RoundedRectWidget rrPlayingIndicator = new RoundedRectWidget() {
+        rrPlayingIndicator = new RoundedRectWidget() {
             @Override public void onRender(double mouseX, double mouseY) {
                 float opacity = getAlpha();
                 if (opacity < .01f) return;
@@ -236,7 +249,8 @@ public class MusicWidget extends RoundedRectWidget {
             return true;
         });
 
-        RoundedImageWidget cover = new RoundedImageWidget(this.music.getSmallCoverLocation(), 0, 0, 0, 0);
+        coverLocation = music.getSmallCoverLocation();
+        cover = new RoundedImageWidget(() -> coverLocation, 0, 0, 0, 0);
         this.addChild(cover);
         cover.fadeIn();
         cover.setLinearFilter(true);
@@ -248,7 +262,7 @@ public class MusicWidget extends RoundedRectWidget {
         });
         cover.setClickable(false);
 
-        LabelWidget lblMusicIndex = new LabelWidget(String.valueOf(index + 1), FontManager.pf14bold);
+        lblMusicIndex = new LabelWidget(String.valueOf(index + 1), FontManager.pf14bold);
         this.addChild(lblMusicIndex);
 
         lblMusicIndex.setBeforeRenderCallback(() -> {
@@ -330,35 +344,31 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(batchCheckbox);
         batchCheckbox.setClickable(false);
 
-        boolean musicDirty = music.isDirty();
+        boolean musicDirty = style.dirty;
         double dirtyIndicatorSize = 8;
-        boolean digitalAlbumTrack = music.isDigitalAlbumTrack();
+        boolean digitalAlbumTrack = style.digital;
         // 购买数字专辑是一种与仅 VIP 流媒体收听不同的权益；
         // 显示一枚清晰的徽标，而不是冗余的 "VIP + 专辑" 组合。
-        boolean vipRestricted = music.hasVipRestriction() && !digitalAlbumTrack;
-        boolean cloudSong = music.isCloudSong();
-        String highestQuality = music.getHighestQualityLabel();
+        boolean vipRestricted = style.vip;
+        boolean cloudSong = style.cloud;
+        String highestQuality = style.quality;
         boolean showHighestQuality = highestQuality != null && !highestQuality.isEmpty();
-        String gdSourceLabel = music.isGd() ? GdStudioMusicService.displayName(music.getGdPlatform()) : "";
+        String gdSourceLabel = style.gdLabel;
         boolean showGdSource = music.isGd() && !gdSourceLabel.isEmpty();
         double gdBadgeWidth = showGdSource ? Math.max(26.0, gdSourceLabel.length() * 7.0 + 10.0) : 0.0;
         // 音效标签：网易云 mark 位里的杜比全景声与纯伴奏。两个位一直有定义却没有任何 UI 用过。
         // 刻意不展示 STEREO(8192)：那一位的确切含义在上游没有可靠说明，宁可不标也不要标错。
-        boolean dolbyAtmos = music.isDolbyAtmos();
-        boolean instrumental = music.isInstrumental();
+        boolean dolbyAtmos = style.dolby;
+        boolean instrumental = style.instrumental;
         double dolbyBadgeWidth = dolbyAtmos ? 34.0 : 0.0;
         double instrumentalBadgeWidth = instrumental ? 27.0 : 0.0;
         double accessBadgeReserve = (vipRestricted ? 24.0 : 0.0) + (digitalAlbumTrack ? 28.0 : 0.0)
-                + (music.isQishui() && music.hasVipRestriction() ? 28.0 : 0.0)
+                + (style.trial ? 28.0 : 0.0)
                 + (cloudSong ? 28.0 : 0.0) + (showHighestQuality ? 38.0 : 0.0) + gdBadgeWidth
                 + (dolbyAtmos ? dolbyBadgeWidth + 3.0 : 0.0)
                 + (instrumental ? instrumentalBadgeWidth + 3.0 : 0.0);
         // 解灰标签是播放之后才知道结果的，所以它占的宽度必须逐帧算，否则标签出现时会压在长标题上。
-        final double[] unblockBadgeReserve = {0.0};
-
-        String translatedNames = music.getTranslatedNames();
-
-        LabelWidget lblMusicName = new LabelWidget(music.getName() + (translatedNames.isEmpty() ? "" : EnumChatColor.GRAY + " (" + translatedNames + ")"), FontManager.pf14bold);
+        lblMusicName = new LabelWidget(title(music), FontManager.pf14bold);
         this.addChild(lblMusicName);
 
         lblMusicName
@@ -373,7 +383,7 @@ public class MusicWidget extends RoundedRectWidget {
                     // 标题保住最小可读宽度，徽标（SCROLL 限宽 + 现算宽）自己向下挤压。
                     lblMusicName.setMaxWidth(Math.max(40.0, this.getWidth() - (cover.getRelativeX() + cover.getWidth() + 4
                             + rightActionsReserve() + (musicDirty ? (dirtyIndicatorSize + 4) : 0)
-                            + accessBadgeReserve + unblockBadgeReserve[0])));
+                            + accessBadgeReserve + unblockBadgeReserve)));
                 });
         lblMusicName.setClickable(false);
 
@@ -405,7 +415,7 @@ public class MusicWidget extends RoundedRectWidget {
         // 不是猜测，所以标签准确。播放过的曲目由播放层点亮的 isQishuiTrialResolve 兜底
         // （覆盖权益内仍拿不到完整版的罕见情形，如地区限制）。状态每帧可变，显隐用 alpha
         // 收放而非 setHidden（隐藏组件的回调不再执行，自己没法复活）。
-        boolean trialDependingOnState = music.isQishui() && music.hasVipRestriction();
+        boolean trialDependingOnState = style.trial;
         if (trialDependingOnState) {
             final double trialOffset = nextAccessBadgeX;
             LabelWidget trialText = new LabelWidget("试听", FontManager.pf12bold);
@@ -438,7 +448,7 @@ public class MusicWidget extends RoundedRectWidget {
         // Apple「试听」标：preview 兜底播过的行由播放层点亮 isApplePreviewOnly（transient
         // 运行态，与汽水的 isQishuiTrialResolve 同族）。它与 VIP/权益无关——这行的 30 秒
         // 是 gamdl 与换源都落空后的官方试听，徽标只负责说清「这不是完整版」。
-        if (music.isApple()) {
+        if (style.apple) {
             final double trialOffset = nextAccessBadgeX;
             LabelWidget trialText = new LabelWidget("试听", FontManager.pf12bold);
             RoundedRectWidget trialBadge = new RoundedRectWidget(0, 0, 25, 10);
@@ -606,12 +616,10 @@ public class MusicWidget extends RoundedRectWidget {
         if (musicDirty) {
             RoundedRectWidget dirtyIndicator = new RoundedRectWidget(0, 0, dirtyIndicatorSize, dirtyIndicatorSize);
             this.addChild(dirtyIndicator);
-            dirtyIndicator
-                    .setRadius(1.5)
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            dirtyIndicator.setRadius(1.5);
 
             dirtyIndicator.setBeforeRenderCallback(() -> {
-//                dirtyIndicator.centerVertically();
+                dirtyIndicator.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
                 dirtyIndicator.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 2 + dirtyBadgeOffset, lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - dirtyIndicatorSize * .5);
             });
 
@@ -644,14 +652,14 @@ public class MusicWidget extends RoundedRectWidget {
         unblockBadge.setBeforeRenderCallback(() -> {
             String label = unblockBadgeText(this.music);
             if (label.isEmpty()) {
-                unblockBadgeReserve[0] = 0.0;
+                unblockBadgeReserve = 0.0;
                 unblockBadge.setBounds(0, 0);
                 unblockBadge.setAlpha(0f);
                 unblockText.setHidden(true);
                 return;
             }
             double width = Math.max(18.0, FontManager.pf12bold.getStringWidthD(label) + 8.0);
-            unblockBadgeReserve[0] = width + 3.0;
+            unblockBadgeReserve = width + 3.0;
             unblockText.setHidden(false);
             unblockBadge.setBounds(width, 10);
             unblockBadge.setRadius(2.5);
@@ -662,9 +670,7 @@ public class MusicWidget extends RoundedRectWidget {
                     lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - unblockBadge.getHeight() * .5);
         });
 
-        String albumName = music.getAlbum() == null || music.getAlbum().getName() == null
-                ? "未知专辑" : music.getAlbum().getName();
-        LabelWidget lblMusicArtist = new LabelWidget(music.getArtistsName() + " - " + albumName, FontManager.pf14);
+        lblMusicArtist = new LabelWidget(artistLine(music), FontManager.pf14);
         this.addChild(lblMusicArtist);
 
         lblMusicArtist
@@ -683,8 +689,7 @@ public class MusicWidget extends RoundedRectWidget {
 
         // 第三方源在搜索响应中不返回时长；时长是在
         // 解码过程中测量的，因此标签实时读取该值，而不是在构建时固定为 00:00。
-        LabelWidget lblMusicDuration = new LabelWidget(
-                () -> formatDuration(music.getDuration()), FontManager.pf14bold);
+        lblMusicDuration = new LabelWidget(this::durationText, FontManager.pf14bold);
         this.addChild(lblMusicDuration);
         lblMusicDuration.setBeforeRenderCallback(() -> {
             if (displaySelected)
@@ -699,12 +704,12 @@ public class MusicWidget extends RoundedRectWidget {
         // ===== 收藏：歌曲喜欢/取消喜欢 + 加入歌单 =====
         // 酷狗也走这两个按钮。原先它们被写死成 music.isNetease()，所以切到酷狗后整排收藏控件
         // 直接消失——不是"点了没反应"，是根本没画出来。现在改成"当前源是否支持收藏"。
-        final boolean likeable = LikeButton.canFavourite(music);
-        final boolean playlistAddable = canAddToPlaylist(music);
+        final boolean likeable = style.likeable;
+        final boolean playlistAddable = style.addable;
         // 红心那一颗（描边与实心红心两态、爆心、取消收藏的二次确认）整个交给 {@link LikeButton}，
         // 私人 FM 的 hero 卡用的是同一份。这里只报位置：挂在固定的时长槽位左边缘上，而不是时长
         // 标签的左边缘 —— 后者宽度随数字变化，会让每一行的图标列各自漂移，上下两行对不齐。
-        final LikeButton like = new LikeButton(this, music,
+        like = new LikeButton(this, music,
                 () -> actionsAnchorX(lblMusicDuration) - ACTION_GAP - LikeButton.BOX);
 
         // 图标走字体（player-action-icons U+E113 方框加号）而不是 playlist.png：字形按实际字号
@@ -783,12 +788,13 @@ public class MusicWidget extends RoundedRectWidget {
                     NCMScreen.getInstance().reloadCurrentPanel();
                     return true;
                 }
+                Music removal = this.music;
                 MultiThreadingUtil.runAsync(() -> {
                     boolean removed = BodianMusicService.removeTrackFromPlaylist(
-                            playList.getPlatformPlaylistId(), music.getSourceId());
+                            playList.getPlatformPlaylistId(), removal.getSourceId());
                     MultiThreadingUtil.runOnMainThread(() -> {
                         DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
-                                removed ? "已从「" + playList.getName() + "」移除《" + music.getName() + "》"
+                                removed ? "已从「" + playList.getName() + "」移除《" + removal.getName() + "》"
                                         : "移除失败：上游未确认写入", removed);
                         if (removed) {
                             NCMScreen.getInstance().markDirty();
@@ -800,6 +806,71 @@ public class MusicWidget extends RoundedRectWidget {
             });
         }
     }
+
+    /** Only rows with the same badge geometry and action set share a child tree. */
+    record RowStyle(boolean dirty, boolean digital, boolean vip, boolean trial, boolean apple,
+                    boolean cloud, boolean dolby, boolean instrumental, String quality, String gdLabel,
+                    boolean likeable, boolean addable, boolean removable) {
+        static RowStyle of(Music music, PlayList list) {
+            boolean digital = music.isDigitalAlbumTrack();
+            return new RowStyle(music.isDirty(), digital, music.hasVipRestriction() && !digital,
+                    music.isQishui() && music.hasVipRestriction(), music.isApple(), music.isCloudSong(),
+                    music.isDolbyAtmos(), music.isInstrumental(), music.getHighestQualityLabel(),
+                    music.isGd() ? GdStudioMusicService.displayName(music.getGdPlatform()) : "",
+                    LikeButton.canFavourite(music), canAddToPlaylist(music), canRemoveFromPlaylist(list));
+        }
+    }
+
+    RowStyle rowStyle() { return style; }
+    int sourceIndex() { return index; }
+
+    private static String title(Music song) {
+        String translated = song.getTranslatedNames();
+        return song.getName() + (translated.isEmpty() ? "" : EnumChatColor.GRAY + " (" + translated + ")");
+    }
+
+    private static String artistLine(Music song) {
+        String album = song.getAlbum() == null ? null : song.getAlbum().getName();
+        return song.getArtistsName() + " - " + (album == null ? "未知专辑" : album);
+    }
+
+    private String durationText() {
+        long duration = music.getDuration();
+        if (durationLabel == null || durationMillis != duration) {
+            durationMillis = duration;
+            durationLabel = formatDuration(duration);
+        }
+        return durationLabel;
+    }
+
+    void rebind(Music song, int sourceIndex) {
+        resetForReuse();
+        music = song;
+        index = sourceIndex;
+        coverLocation = song.getSmallCoverLocation();
+        coverLoaded = false;
+        cover.fadeIn();
+        lblMusicIndex.setLabel(String.valueOf(index + 1));
+        lblMusicName.setLabel(title(song));
+        lblMusicArtist.setLabel(artistLine(song));
+        like.rebind(song);
+        unblockBadgeReserve = 0;
+        displaySelected = false;
+        selectionEmphasis = 0;
+        feedbackNanos = 0;
+        selectionMotion = new TrackSelectionMotion();
+        rrHoverIndicator.setAlpha(0f);
+        rrPlayingIndicator.setAlpha(0f);
+        entrance = new PanelItemEntrance();
+        entranceQueue = null;
+        entranceEased = 1;
+        setAlpha(1f);
+        setTransformations(null);
+    }
+
+    float coverOpacity() { return cover.getWidgetAlpha(); }
+    void restoreCoverOpacity(float alpha) { cover.setAlpha(alpha); }
+    boolean entranceStarted() { return entrance.isStarted(); }
 
     /**
      * 「加入歌单」该不该画出来。
@@ -961,6 +1032,9 @@ public class MusicWidget extends RoundedRectWidget {
         return music.isGreyDetected() ? "灰" : "";
     }
 
+    private static final java.util.Locale DURATION_LOCALE = java.util.Locale.getDefault(java.util.Locale.Category.FORMAT);
+    private static final boolean ASCII_DIGITS = java.text.DecimalFormatSymbols.getInstance(DURATION_LOCALE).getZeroDigit() == '0';
+
     static String formatDuration(long totalMillis) {
         long totalSeconds = totalMillis / 1000;
 
@@ -968,6 +1042,18 @@ public class MusicWidget extends RoundedRectWidget {
         long minutes = (totalSeconds % 3600) / 60;
         long seconds = totalSeconds % 60;
 
+        if (totalSeconds >= 0 && ASCII_DIGITS
+                && DURATION_LOCALE.equals(java.util.Locale.getDefault(java.util.Locale.Category.FORMAT))) {
+            StringBuilder clock = new StringBuilder(8);
+            if (hours > 0) {
+                if (hours < 10) clock.append('0');
+                clock.append(hours).append(':');
+            }
+            if (minutes < 10) clock.append('0');
+            clock.append(minutes).append(':');
+            if (seconds < 10) clock.append('0');
+            return clock.append(seconds).toString();
+        }
         StringBuilder sb = new StringBuilder();
 
         if (hours > 0) {

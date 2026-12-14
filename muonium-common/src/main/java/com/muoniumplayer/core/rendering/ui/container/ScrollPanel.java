@@ -279,8 +279,18 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         this.uniformRenderChildren = Collections.emptyList();
     }
 
-    private double uniformContentLength() {
-        int count = this.getChildren().size();
+    /** Virtual lists expose their full extent even though only a window is attached. */
+    protected int uniformRowCount() {
+        return getChildren().size();
+    }
+
+    /** Attach [first, end) before traversal and return the logical index of child zero. */
+    protected int prepareUniformWindow(int first, int end) {
+        return 0;
+    }
+
+    protected double uniformContentLength() {
+        int count = uniformRowCount();
         if (count <= 0) return 0.0;
         return count * this.uniformVerticalItemHeight + Math.max(0, count - 1) * this.spacing;
     }
@@ -700,9 +710,9 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     }
 
     private void alignUniformChildren() {
-        List<AbstractWidget<?>> children = this.getChildren();
-        int count = children.size();
+        int count = uniformRowCount();
         if (count == 0) {
+            prepareUniformWindow(0, 0);
             for (AbstractWidget<?> child : this.uniformRenderChildren) {
                 child.clearViewportHover();
                 child.onViewportExit();
@@ -716,7 +726,10 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         int last = Math.min(count - 1,
                 (int) Math.ceil((this.actualScrollOffset + Math.max(0.0, this.getHeight())) / stride) + 1);
 
-        updateViewport(children, null, first, Math.max(first, last + 1), stride);
+        first = Math.min(count, first);
+        int end = Math.max(first, last + 1);
+        int offset = prepareUniformWindow(first, end);
+        updateViewport(getChildren(), null, first, end, stride, offset);
     }
 
     private void ensureIndexedLayout() {
@@ -777,18 +790,18 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         }
         int end = low;
 
-        updateViewport(null, slots, first, end, 0.0);
+        updateViewport(null, slots, first, end, 0.0, 0);
     }
 
     /** 两种布局共用视口。位置随滚动更新，只有可见对象或顺序变化时才替换遍历快照。 */
     private void updateViewport(List<AbstractWidget<?>> rows, List<LayoutSlot> slots,
-                                int first, int end, double stride) {
+                                int first, int end, double stride, int rowOffset) {
         List<AbstractWidget<?>> previous = uniformRenderChildren;
         int size = end - first;
         List<AbstractWidget<?>> next = previous.size() == size ? null : new ArrayList<>(size);
         for (int i = first; i < end; i++) {
             LayoutSlot slot = slots == null ? null : slots.get(i);
-            AbstractWidget<?> child = slot == null ? rows.get(i) : slot.child;
+            AbstractWidget<?> child = slot == null ? rows.get(i - rowOffset) : slot.child;
             if (next == null && previous.get(i - first) != child) {
                 next = new ArrayList<>(size);
                 for (int j = 0; j < i - first; j++) next.add(previous.get(j));

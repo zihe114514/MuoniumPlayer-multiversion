@@ -1,0 +1,192 @@
+package com.muoniumplayer.core.screens.ncm.panels;
+
+import com.muoniumplayer.core.ncm.music.dto.Album;
+import com.muoniumplayer.core.ncm.music.dto.Artist;
+import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
+import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PlaylistViewportTest {
+    @Test
+    void durationsKeepTheExistingLocalePaddingAndHourBoundary() {
+        for (long ms : new long[]{-1000L, 0L, 59999L, 60000L, 3599999L, 3600000L, 360001000L, Long.MAX_VALUE}) {
+            long s = ms / 1000;
+            String expected = (s / 3600 > 0 ? String.format("%02d:", s / 3600) : "")
+                    + String.format("%02d:%02d", s % 3600 / 60, s % 60);
+            assertEquals(expected, MusicWidget.formatDuration(ms));
+        }
+    }
+
+    static Music song(int i, long flags) {
+        var artist = new Artist(i, "Singer " + i % 11, List.of(), List.of());
+        var album = new Album(i / 7, "专辑 " + i / 7, "", List.of());
+        return new Music("Song " + i, "Song " + i, "", i + 1L, List.of(artist), List.of(),
+                album, 60_000L + i * 1000L, flags, 0L, List.of("译名 " + i));
+    }
+
+    static PlayList fixture(int count) {
+        PlayList list = new PlayList(1, "Test", "", count, 0, null, "", 0);
+        list.musics = new ArrayList<>();
+        for (int i = 0; i < count; i++) list.musics.add(song(i, 0));
+        list.musicsLoaded = list.musicsQueried = true;
+        list.setSearchMode(true);
+        return list;
+    }
+
+    private static PlaylistViewport viewport(PlayList list, TrackBatch batch, AtomicInteger built) {
+        var panel = new PlaylistViewport(new PanelItemEntrance.RevealQueue(), index -> {
+            built.incrementAndGet();
+            var row = new MusicWidget(list.musics.get(index), list, index, 20);
+            row.setBatch(batch);
+            return row;
+        });
+        panel.setSpacing(0).setUniformVerticalItemHeight(30);
+        panel.setBounds(800, 480);
+        panel.replace(list, list.musics);
+        panel.reserveTail();
+        return panel;
+    }
+
+    @Test
+    void randomAccessStaysBoundedAndOverlappingRowsKeepTheirIdentity() {
+        var list = fixture(10_000);
+        var built = new AtomicInteger();
+        var panel = viewport(list, new TrackBatch(list), built);
+        panel.alignChildren();
+        assertEquals(18, panel.getChildren().size());
+        var second = panel.getChildren().get(1);
+        panel.scrollToOffsetImmediately(60);
+        panel.alignChildren();
+        assertSame(second, panel.getChildren().get(0));
+        var identities = new IdentityHashMap<AbstractWidget<?>, Boolean>();
+        for (int k = 0; k < 300; k++) {
+            panel.scrollToOffsetImmediately(k * 9737 % 300000 + .25);
+            panel.alignChildren();
+            identities.clear();
+            assertTrue(panel.getChildren().size() <= 20);
+            int expected = Math.max(0, (int) (panel.actualScrollOffset / 30) - 1);
+            for (var node : panel.getChildren()) {
+                MusicWidget row = (MusicWidget) node;
+                assertNull(identities.put(node, true));
+                assertSame(panel, row.getParent());
+                assertEquals(expected, row.sourceIndex());
+                assertSame(list.musics.get(expected), row.music);
+                assertEquals(expected * 30 - panel.actualScrollOffset, row.getRelativeY(), .001);
+                expected++;
+            }
+        }
+        assertTrue(built.get() <= 20);
+        panel.scrollToEndImmediately();
+        panel.alignChildren();
+        assertTrue(panel.isScrolledToEnd());
+        assertEquals(299550, panel.actualScrollOffset);
+        assertEquals(9999, ((MusicWidget) panel.getChildren().get(panel.getChildren().size() - 1)).sourceIndex());
+        panel.setBounds(520, 240);
+        panel.scrollToEndImmediately();
+        panel.alignChildren();
+        assertEquals(299790, panel.actualScrollOffset);
+        assertTrue(panel.getChildren().size() <= 10);
+    }
+
+    @Test
+    void filteringPreservesOriginalPositionsDuplicateEntriesAndBatchActions() {
+        var list = fixture(500);
+        list.musics.set(498, list.musics.get(412));
+        var batch = new TrackBatch(list);
+        var panel = viewport(list, batch, new AtomicInteger());
+        panel.alignChildren();
+        panel.prepareSearch();
+        panel.filter("  SoNg 412 ");
+        panel.alignChildren();
+        assertEquals(2, panel.getChildren().size());
+        assertEquals(0, panel.rowOf(412));
+        assertEquals(1, panel.rowOf(498));
+        assertEquals(-1, panel.rowOf(0));
+        MusicWidget row = (MusicWidget) panel.getChildren().get(1);
+        assertEquals(498, row.sourceIndex());
+        assertSame(list.musics.get(498), row.music);
+        List<String> labels = row.getChildren().stream().filter(LabelWidget.class::isInstance)
+                .map(LabelWidget.class::cast).map(LabelWidget::getLabel).toList();
+        assertTrue(labels.contains("499"));
+        assertTrue(labels.stream().anyMatch(t -> t.contains("Song 412") && t.contains("译名 412")));
+        assertTrue(labels.contains("Singer 5 - 专辑 58"));
+        assertTrue(labels.contains("07:52"));
+        var cover = row.getChildren().stream().filter(RoundedImageWidget.class::isInstance)
+                .map(RoundedImageWidget.class::cast).findFirst().orElseThrow();
+        assertEquals(row.music.getSmallCoverLocation(), cover.getLocImg().get());
+        batch.enter();
+        assertTrue(row.onMouseClicked(1, 1, 0));
+        assertTrue(batch.isSelected(list.musics.get(412)));
+        assertFalse(batch.isSelected(list.musics.get(1)));
+        panel.filter("nothing here");
+        panel.alignChildren();
+        assertTrue(panel.getChildren().isEmpty());
+        panel.filter("");
+        panel.alignChildren();
+        assertEquals(498, panel.rowOf(498));
+        assertEquals(1, batch.size());
+        panel.replace(list, List.of());
+        panel.alignChildren();
+        assertTrue(panel.getChildren().isEmpty());
+        assertEquals(-1, panel.rowOf(0));
+    }
+
+    @Test
+    void searchAgreesWithOriginalPredicateAcrossEditsAndFieldBoundaries() {
+        var list = fixture(1000);
+        list.musics.add(new Music("Abc", "", "", 2300, Arrays.asList(null,
+                new Artist(8, "Ada", List.of(), List.of()), new Artist(9, "Kay", List.of(), List.of())),
+                List.of(), null, 0, 0, 0, List.of()));
+        var index = new PlaylistSearchIndex(list.musics);
+        index.prepare(10);
+        for (String q : List.of("S", "So", "Song 9", "ong 9", "  译名 2  ", "专辑 10", "Singer 1",
+                "Singer 10", "Singer 1", "Ada", "AdaKay", "Kay", "abc", "abc", "")) {
+            index.filter(q);
+            int n = 0;
+            for (int i = 0; i < list.musics.size(); i++) {
+                if (PlaylistPanel.matchesMusicFilter(list.musics.get(i), q.trim().toLowerCase(Locale.getDefault()))) {
+                    assertEquals(i, index.original(n));
+                    assertEquals(n++, index.rowOf(i));
+                } else assertEquals(-1, index.rowOf(i));
+            }
+            assertEquals(n, index.size());
+        }
+    }
+
+    @Test
+    void badgeShapesDoNotCrossAndCoverProgressBelongsToTheSourcePosition() {
+        var list = fixture(100);
+        list.musics.set(50, song(50, 1048576L));
+        var panel = viewport(list, new TrackBatch(list), new AtomicInteger());
+        panel.alignChildren();
+        var first = (MusicWidget) panel.getChildren().get(0);
+        first.restoreCoverOpacity(.75f);
+        first.coverLoaded = true;
+        panel.scrollToOffsetImmediately(1500);
+        panel.alignChildren();
+        MusicWidget dirty = (MusicWidget) panel.getChildren().get(1);
+        assertNotSame(first, dirty);
+        assertTrue(dirty.rowStyle().dirty());
+        for (var node : panel.getChildren()) {
+            MusicWidget row = (MusicWidget) node;
+            assertEquals(0f, row.coverOpacity());
+            assertFalse(row.coverLoaded);
+        }
+        panel.scrollToOffsetImmediately(0);
+        panel.alignChildren();
+        assertEquals(.75f, ((MusicWidget) panel.getChildren().get(0)).coverOpacity());
+        assertFalse(((MusicWidget) panel.getChildren().get(0)).rowStyle().dirty());
+    }
+}

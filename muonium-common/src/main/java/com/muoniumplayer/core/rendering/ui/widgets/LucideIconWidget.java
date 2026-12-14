@@ -24,6 +24,13 @@ import java.util.function.Supplier;
  */
 public class LucideIconWidget extends AbstractWidget<LucideIconWidget> {
 
+    @Override
+    public void resetForReuse() {
+        super.resetForReuse();
+        hoverAlpha = clickAlpha = 0f;
+        clicked = false;
+    }
+
     /**
      * 画给 {@link FoliaLucideIcons#draw} 的那格边长相对控件盒子的比例。
      *

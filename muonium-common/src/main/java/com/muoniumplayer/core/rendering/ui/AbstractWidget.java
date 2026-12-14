@@ -389,6 +389,13 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
     public void onViewportExit() {
     }
 
+    /** Reset transient state before a pooled widget is bound to a different item. */
+    public void resetForReuse() {
+        hovering = false;
+        tooltipHoverSince = 0L;
+        for (AbstractWidget<?> child : getChildren()) child.resetForReuse();
+    }
+
     /**
      * 添加子组件
      * @param children 子组件

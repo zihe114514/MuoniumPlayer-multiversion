@@ -20,6 +20,13 @@ import java.util.function.Supplier;
  */
 public class ThemedTextureIconWidget extends AbstractWidget<ThemedTextureIconWidget> {
 
+    @Override
+    public void resetForReuse() {
+        super.resetForReuse();
+        hoverAlpha = clickAlpha = 0f;
+        clicked = false;
+    }
+
     private final Supplier<Location> iconLocationSupplier;
     private final Supplier<String> fallbackIconSupplier;
     private final CFontRenderer fallbackFont;
