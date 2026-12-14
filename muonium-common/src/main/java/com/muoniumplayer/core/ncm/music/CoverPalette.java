@@ -28,7 +28,13 @@ public final class CoverPalette {
 
         final int width = image.getWidth();
         final int height = image.getHeight();
-        int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
+        return extractPixels(image.getRGB(0, 0, width, height, null, 0, width), count);
+    }
+
+    static int[] extractPixels(int[] pixels, int count) {
+        // Preserve HashMap iteration order for median-cut ties, but box only the first
+        // occurrence of each 12-bit colour instead of probing the map for every pixel.
+        WeightedColor[] bins = new WeightedColor[4096];
         Map<Integer, WeightedColor> histogram = new HashMap<Integer, WeightedColor>();
         for (int pixel : pixels) {
             int alpha = (pixel >>> 24) & 0xFF;
@@ -39,9 +45,10 @@ public final class CoverPalette {
             int key = ((r >> QUANTIZATION_SHIFT) << 8)
                     | ((g >> QUANTIZATION_SHIFT) << 4)
                     | (b >> QUANTIZATION_SHIFT);
-            WeightedColor existing = histogram.get(key);
+            WeightedColor existing = bins[key];
             if (existing == null) {
-                histogram.put(key, new WeightedColor(r, g, b));
+                bins[key] = new WeightedColor(r, g, b);
+                histogram.put(key, bins[key]);
             } else {
                 existing.add(r, g, b);
             }

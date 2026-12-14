@@ -173,7 +173,10 @@ public class DynamicTexture extends AbstractTexture {
 
     @SneakyThrows
     public static BufferedImage readImage(InputStream is) {
-        byte[] bytes = is.readAllBytes();
+        return decodeImageBytes(is.readAllBytes());
+    }
+
+    public static BufferedImage decodeImageBytes(byte[] bytes) throws java.io.IOException {
         BufferedImage decoded = ImageIO.read(new java.io.ByteArrayInputStream(bytes));
         // ImageIO 不认 webp（咪咕封面、部分自定义源给的就是 webp），退回进程里已带的 skia。
         return decoded != null ? decoded : decodeWithSkia(bytes);

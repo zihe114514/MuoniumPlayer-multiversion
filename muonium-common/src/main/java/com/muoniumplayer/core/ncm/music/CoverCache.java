@@ -6,7 +6,6 @@ import com.muoniumplayer.core.utils.network.HttpUtils;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +15,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -25,11 +26,68 @@ final class CoverCache {
     private static final long BUDGET = 128L << 20;
     private static final AtomicInteger writes = new AtomicInteger();
     private static final AtomicBoolean trimming = new AtomicBoolean();
-    record Cover(byte[] encoded, BufferedImage image) {}
+    private record Source(String url, Proxy proxy) {}
+    private static final ConcurrentHashMap<Source, CompletableFuture<Cover>> IN_FLIGHT = new ConcurrentHashMap<>();
+
+    /** Shared only by overlapping requests. Images are read-only until their last upload. */
+    static final class Cover {
+        final byte[] encoded;
+        final BufferedImage image;
+        private Colors colors;
+        private CompletableFuture<BufferedImage> blurred;
+
+        Cover(byte[] encoded, BufferedImage image) {
+            this.encoded = encoded;
+            this.image = image;
+        }
+
+        synchronized Colors colors() {
+            if (colors == null) {
+                int w = image.getWidth(), h = image.getHeight();
+                int[] pixels = image.getRGB(0, 0, w, h, null, 0, w);
+                colors = new Colors(CoverPalette.extractPixels(pixels, 6),
+                        CoverRepresentativeColors.extract(pixels, w, h, 4));
+            }
+            return colors;
+        }
+
+        synchronized CompletableFuture<BufferedImage> background() {
+            if (blurred == null) {
+                var result = new CompletableFuture<BufferedImage>();
+                blurred = result;
+                BackgroundWork.submit(() -> result.complete(MusicCoverService.blurCover(image)))
+                        .whenComplete((ignored, failure) -> {
+                            if (failure != null) result.completeExceptionally(failure);
+                        });
+            }
+            return blurred;
+        }
+    }
+
+    record Colors(int[] palette, int[] representatives) {}
 
     private CoverCache() {}
 
-    static Cover load(String url, Proxy proxy) throws IOException {
+    /** Called from an I/O worker. The leader reads directly, followers never block on another task. */
+    static CompletableFuture<Cover> shared(String url, Proxy proxy, boolean reload) {
+        if (url == null || url.isBlank()) return CompletableFuture.completedFuture(null);
+        Source source = new Source(url, proxy);
+        var result = new CompletableFuture<Cover>();
+        if (!reload) {
+            var pending = IN_FLIGHT.putIfAbsent(source, result);
+            if (pending != null) return pending;
+        }
+        try {
+            result.complete(load(url, proxy));
+        } catch (Throwable error) {
+            result.completeExceptionally(error);
+        } finally {
+            if (!reload) IN_FLIGHT.remove(source, result);
+        }
+        return result;
+    }
+
+    private static Cover load(String url, Proxy proxy) throws IOException {
         if (url == null || url.isBlank()) return null;
         Path dir = ConfigPaths.CACHE_DIR.toPath().resolve("covers");
         Path file = dir.resolve(key(url) + ".img");
@@ -76,8 +134,8 @@ final class CoverCache {
         } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
-    private static Cover decode(byte[] data) {
-        BufferedImage image = DynamicTexture.readImage(new ByteArrayInputStream(data));
+    private static Cover decode(byte[] data) throws IOException {
+        BufferedImage image = DynamicTexture.decodeImageBytes(data);
         return image == null ? null : new Cover(data, image);
     }
 

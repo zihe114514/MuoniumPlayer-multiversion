@@ -33,6 +33,12 @@ public final class CoverRepresentativeColors {
         if (image == null || max <= 0 || image.getWidth() <= 0 || image.getHeight() <= 0) {
             return new int[0];
         }
+        int width = image.getWidth();
+        int height = image.getHeight();
+        return extract(image.getRGB(0, 0, width, height, null, 0, width), width, height, max);
+    }
+
+    static int[] extract(int[] pixels, int width, int height, int max) {
         final int bins = BINS + 2;
         double[] area = new double[bins];
         double[] wt = new double[bins];
@@ -41,9 +47,6 @@ public final class CoverRepresentativeColors {
         double[] bs = new double[bins];
         double visible = 0.0;
 
-        int width = image.getWidth();
-        int height = image.getHeight();
-        int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
         float[] hsb = new float[3];
         for (int y = 0; y < height; y += 2) {
             for (int x = 0; x < width; x += 2) {

@@ -43,6 +43,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import org.w3c.dom.Node;
 
 /**
@@ -53,6 +54,7 @@ import org.w3c.dom.Node;
 final class MusicCoverService {
 
     private static final Kernel GAUSSIAN_KERNEL = new Kernel(41, 41, GaussianKernel.generate(41));
+    private static final CoverRequests REQUESTS = new CoverRequests();
     private static final int MAX_DYNAMIC_COVER_BYTES = 8 * 1024 * 1024;
     private static final int MAX_DYNAMIC_COVER_DIMENSION = 512;
     private static final int MAX_DYNAMIC_COVER_FRAMES = 24;
@@ -100,12 +102,21 @@ final class MusicCoverService {
         // 只判纹理会让这首歌的歌词渐变与频谱永远只有上一首的封面色可用（set 对空数组静默忽略），
         // 所以这里要为「缺色板」单独补一次完整提取——顺带把 320 的那张重新装上。
         boolean coverMissing = shouldLoadCover(textureManager, musicCover, forceReload);
+        CoverRequests.Ticket main = null;
+        CoverRequests.Ticket small = null;
+        String largeUrl = "", smallUrl = "";
         if (coverMissing || needsPaletteExtraction(music)) {
-            loadMainCoverAsync(music, musicCover, musicCoverBlur);
+            largeUrl = music.getCoverUrl(320);
+            main = REQUESTS.begin(musicCover, music, forceReload, largeUrl);
         }
         if (shouldLoadCover(textureManager, musicCoverSmall, forceReload)) {
-            loadSmallCoverAsync(music, musicCoverSmall);
+            smallUrl = music.getCoverUrl(128);
+            small = REQUESTS.begin(musicCoverSmall, null, forceReload, smallUrl);
         }
+        boolean share = main != null && small != null
+                && (music.isLocal() || (!largeUrl.isBlank() && largeUrl.equals(smallUrl)));
+        if (main != null) submitCover(music, main, share ? small : null, musicCover, musicCoverSmall, musicCoverBlur);
+        if (small != null && !share) submitCover(music, null, small, musicCover, musicCoverSmall, musicCoverBlur);
     }
 
     /** 这首歌的封面色板是不是还缺着、并且这次值得为它重拉一次封面（每首只补一次）。 */
@@ -605,14 +616,19 @@ final class MusicCoverService {
     }
 
     static BufferedImage gaussianBlur(BufferedImage image, int blur) {
+        return gaussianBlur(image, blur, false);
+    }
+
+    private static BufferedImage gaussianBlur(BufferedImage image, int blur, boolean privateArgb) {
         Map<RenderingHints.Key, Object> map = new HashMap<>();
         map.put(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
         map.put(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         map.put(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         RenderingHints hints = new RenderingHints(map);
 
-        ConvolveOp operation = new ConvolveOp(GAUSSIAN_KERNEL, ConvolveOp.EDGE_NO_OP, hints);
-        BufferedImage filtered = operation.filter(image, null);
+        BufferedImage filtered = privateArgb && image.getWidth() >= 41 && image.getHeight() >= 41
+                && CoverBlur.available() ? CoverBlur.filter(image)
+                : new ConvolveOp(GAUSSIAN_KERNEL, ConvolveOp.EDGE_NO_OP, hints).filter(image, null);
         BufferedImage output = new BufferedImage(filtered.getWidth(), filtered.getHeight(), filtered.getType());
         Graphics2D graphics = (Graphics2D) output.getGraphics();
         try {
@@ -656,57 +672,77 @@ final class MusicCoverService {
         return base;
     }
 
-    private static void loadMainCoverAsync(Music music, Location musicCover, Location musicCoverBlur) {
-        // 本地文件没有「封面 URL」可下：图在文件标签里（APIC / METADATA_BLOCK_PICTURE / covr），
-        // 由 LocalMusicLibrary 提取落盘成 PNG。提取不到（没嵌图/坏图）就走 IOException 兜底，
-        // 界面落到字母占位，与在线平台取不到封面同一待遇。
-        if (music != null && music.isLocal()) {
-            MultiThreadingUtil.runAsync(() -> {
-                try {
-                    if (!LocalMusicLibrary.ensureCoverExtracted(music)) return;
-                    BufferedImage coverImage = ImageIO.read(
-                            com.muoniumplayer.core.ncm.music.LocalMusicLibrary.coverFileOf(music));
-                    if (coverImage != null) {
-                        loadCoverTextures(music, coverImage, musicCover, musicCoverBlur);
-                    }
-                } catch (IOException e) {
-                    e.printStackTrace();
-                }
-            });
-            return;
-        }
+    private static void submitCover(Music song, CoverRequests.Ticket main, CoverRequests.Ticket small,
+                                    Location cover, Location thumbnail, Location blurred) {
+        CoverRequests.Ticket owner = main == null ? small : main;
         MultiThreadingUtil.runAsync(() -> {
+            if (!owner.current() && (small == null || !small.current())) return;
             try {
-                CoverCache.Cover cover = CoverCache.load(coverUrl(music, 320),
-                        music != null && music.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null);
-                if (cover == null) return;
-                SmtcPublisher.offerCoverArt(music, cover.encoded());
-                loadCoverTextures(music, cover.image(), musicCover, musicCoverBlur);
-            } catch (IOException e) {
-                e.printStackTrace();
+                readCover(song, main == null ? 128 : 320, owner.reload).thenAccept(data -> {
+                    if (small != null) {
+                        if (data == null || !small.current()) small.finish();
+                        else Textures.enqueueUpload(() -> small.upload(() -> Textures.loadTexture(thumbnail, data.image)));
+                    }
+                    if (main != null) {
+                        if (data == null || !main.current()) main.finish();
+                        else loadCoverTextures(song, data, main, cover, blurred);
+                    }
+                }).whenComplete((ignored, error) -> finishFailed(main, small, error));
+            } catch (IOException failure) {
+                finishFailed(main, small, failure);
             }
-        });
+        }).whenComplete((ignored, error) -> finishFailed(main, small, error));
     }
 
-    private static void loadCoverTextures(Music music, BufferedImage coverImage,
+    private static void finishFailed(CoverRequests.Ticket main, CoverRequests.Ticket small, Throwable error) {
+        if (error == null) return;
+        if (main != null) main.finish();
+        if (small != null) small.finish();
+        reportCoverFailure(error);
+    }
+
+    private static void reportCoverFailure(Throwable failure) {
+        if (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) {
+            failure = failure.getCause();
+        }
+        System.err.println("[Music] 封面任务失败: " + failure.getClass().getSimpleName());
+    }
+
+    private static CompletableFuture<CoverCache.Cover> readCover(Music song, int size, boolean reload) throws IOException {
+        if (song.isLocal()) {
+            if (!LocalMusicLibrary.ensureCoverExtracted(song)) return CompletableFuture.completedFuture(null);
+            BufferedImage image = ImageIO.read(LocalMusicLibrary.coverFileOf(song));
+            return CompletableFuture.completedFuture(image == null ? null : new CoverCache.Cover(null, image));
+        }
+        return CoverCache.shared(coverUrl(song, size), song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null, reload);
+    }
+
+    private static void loadCoverTextures(Music owner, CoverCache.Cover data, CoverRequests.Ticket ticket,
                                           Location musicCover, Location musicCoverBlur) {
-        int[] palette = CoverPalette.extract(coverImage, 6);
-        int[] representatives = CoverRepresentativeColors.extract(coverImage, 4);
-        if (music != null) {
-            music.setCoverPalette(palette);
-            music.setRepresentativeColors(representatives);
-        }
-        if (music == CloudMusic.currentlyPlaying) {
-            // 唯一发布口：色板挂在曲目上，渲染层读的是全局快照，换歌的发布在
-            // CloudMusic#publishCoverColors；这里只负责「当前这首的封面刚提取完」。
-            CloudMusic.publishCoverColors(music);
-        }
-        Textures.loadTexture(musicCover, coverImage);
-        if (music != null) {
-            com.muoniumplayer.core.screens.ncm.CoverBackdropArtwork.publish(music.getStableKey(), coverImage);
-        }
-        // 低优先级池：31 半径的高斯模糊是纯 CPU 卷积，一张 320×320 的封面就能吃满一个核几十毫秒。
-        BackgroundWork.submit(() -> Textures.loadTexture(musicCoverBlur, blurCover(coverImage)));
+        BufferedImage coverImage = data.image;
+        CoverCache.Colors colors = data.colors();
+        ticket.publish(music -> {
+            music.setCoverPalette(colors.palette().clone());
+            music.setRepresentativeColors(colors.representatives().clone());
+            if (music == CloudMusic.currentlyPlaying) {
+                CloudMusic.publishCoverColors(music);
+                // A late subscriber can be on the client thread. SMTC writes belong on a worker.
+                if (data.encoded != null) MultiThreadingUtil.runAsync(() -> SmtcPublisher.offerCoverArt(music, data.encoded));
+            }
+        });
+        CoverRequests.Ticket blur = ticket.replaceIfCurrent(musicCoverBlur);
+        if (blur == null) return;
+        Textures.enqueueUpload(() -> ticket.upload(() -> {
+            Textures.loadTexture(musicCover, coverImage);
+        }));
+        data.background().thenAccept(background -> {
+            if (blur.current()) Textures.enqueueUpload(() -> blur.upload(() -> Textures.loadTexture(musicCoverBlur, background)));
+        }).exceptionally(failure -> {
+            blur.finish();
+            reportCoverFailure(failure);
+            return null;
+        });
+        com.muoniumplayer.core.screens.ncm.CoverBackdropArtwork.publish(owner.getStableKey(), coverImage);
     }
 
     /**
@@ -729,36 +765,9 @@ final class MusicCoverService {
         } finally {
             g.dispose();
         }
-        return gaussianBlur(argb, 31);
+        return gaussianBlur(argb, 31, true);
     }
 
-    private static void loadSmallCoverAsync(Music music, Location musicCoverSmall) {
-        // 本地文件与主封面同一来源：标签里的嵌入图直接缩读，没有 URL 可下。
-        if (music != null && music.isLocal()) {
-            MultiThreadingUtil.runAsync(() -> {
-                try {
-                    if (!LocalMusicLibrary.ensureCoverExtracted(music)) return;
-                    try (InputStream smallCoverStream = new java.io.FileInputStream(
-                            LocalMusicLibrary.coverFileOf(music))) {
-                        BufferedImage smallCoverImage = DynamicTexture.readImage(smallCoverStream);
-                        Textures.loadTexture(musicCoverSmall, smallCoverImage);
-                    }
-                } catch (Throwable t) {
-                    System.err.println("[Music] 本地小封面加载失败: " + t);
-                }
-            });
-            return;
-        }
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                CoverCache.Cover cover = CoverCache.load(coverUrl(music, 128),
-                        music != null && music.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null);
-                if (cover != null) Textures.loadTexture(musicCoverSmall, cover.image());
-            } catch (Throwable t) {
-                System.err.println("[Music] 小封面加载失败: " + t);
-            }
-        });
-    }
 
     private static ITextureObject decodeDynamicCover(byte[] imageBytes) throws IOException {
         if (imageBytes == null || imageBytes.length == 0) {
