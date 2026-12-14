@@ -11,6 +11,8 @@ import com.muoniumplayer.core.ncm.music.MusicSpin;
 import com.muoniumplayer.core.ncm.music.TransparentMode;
 import com.muoniumplayer.core.ncm.music.VoicechatBroadcast;
 import com.muoniumplayer.core.ncm.music.MusicAudioCache;
+import com.muoniumplayer.core.ncm.music.MediaCache;
+import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
@@ -195,6 +197,11 @@ public final class HudSettingsModel {
 
         /** 标签是否由 {@link #label} 每次现算（而不是一个固定字符串）。 */
         private boolean labelIsDynamic;
+        private MediaCache.Kind cacheKind;
+
+        public double storageFraction() {
+            return cacheKind == null ? -1 : CacheSettings.fraction(cacheKind);
+        }
 
         /**
          * 标签会不会随运行状态变（比如「立即清理 · 当前 12 MB」「有新版本 2.7.0」）。
@@ -2332,16 +2339,20 @@ public final class HudSettingsModel {
                                                 MusicAudioCache.enforceLimitAsync();
                                             }
                                         }, cacheLimitChoices(), HudSettingsModel::setCacheLimit),
-                                action(new Supplier<String>() {
-                                    public String get() {
-                                        return cacheSweepLabel();
-                                    }
-                                }, "马上按上面的上限清理一次，顺便删掉没下载完的残片。",
-                                        new Runnable() {
-                                            public void run() {
-                                                sweepAudioCache();
-                                            }
-                                        }))),
+                                storageRow(CacheSettings::summary, "刷新各类媒体的磁盘占用。清理需在 5 秒内再次确认，保留使用中的文件。", () -> "刷新", CacheSettings::refresh),
+                                storageKind(MediaCache.Kind.AUDIO, "下载音频与解码副本，不含你的本地音乐原件。"),
+                                storageKind(MediaCache.Kind.ART, "静态歌曲封面与本地提取图。清理后按需重新获取。"),
+                                storageKind(MediaCache.Kind.LYRICS, "缓存的歌词文本，保留手动选词与歌词偏移。"),
+                                storageKind(MediaCache.Kind.ANALYSIS, "AUTOMIX 画像、节拍、响度与分轨素材。下次混音时重算。"),
+                                storageKind(MediaCache.Kind.TEMP, "未完成的下载与流式临时文件。仅清理超过 6 小时的残留。")),
+                        new Group("歌曲明细", HudSettingsIcons.SWEEP,
+                                storageRow(CacheSettings::pages, "按歌曲合并所有音质和解码副本，旧缓存可能只显示歌曲编号。", () -> "下一页", CacheSettings::next),
+                                trackRow(0), trackRow(1), trackRow(2), trackRow(3)),
+                        new Group("存储与在线播放", HudSettingsIcons.STORAGE,
+                                toggle("仅内存播放", "下次取流生效。兼容直链不写入歌曲文件，仍缓存歌词和封面。同步房间、专用解密源、长曲和自动预备请关闭。", MediaStorage::memoryOnly, CacheSettings::toggleMemory),
+                                storageRow(CacheSettings::location, "复制已有文件夹的绝对路径后粘贴并确认。将在里面新建 MuoniumPlayer-cache，重启生效。", CacheSettings::pathButton, CacheSettings::changeDirectory),
+                                storageRow(CacheSettings::storageStatus, "复制正在使用的缓存路径。清理媒体不会删除账号。", () -> "复制位置", CacheSettings::copy),
+                                storageRow(() -> "恢复默认位置", "重启后使用游戏目录下的默认缓存。切换位置不会搬移或删除旧缓存。", () -> "恢复默认", CacheSettings::restore))),
                 // 关于：版本、更新、公告。数据都来自 UpdateChecker —— 它由各版本树的入口用那棵树自己的
                 // MOD_VERSION / MC_VERSION 启动，所以这里不用再各树写一遍常量。
                 new Category("about", "关于", "版本、更新与公告", 0xFF9AA6B8, HudSettingsIcons.INFO,
@@ -2479,31 +2490,21 @@ public final class HudSettingsModel {
         com.muoniumplayer.compat.mc.SettingsHostAccess.openAnnouncements();
     }
 
-    /** 「立即清理」那一行的标签，顺带把当前占用显示出来。 */
-    public static String cacheSweepLabel() {
-        try {
-            return "立即清理 · 当前 " + MusicAudioCache.formatBytes(MusicAudioCache.cachedTotalBytes());
-        } catch (Throwable ignored) {
-            return "立即清理";
-        }
+    private static Entry storageRow(Supplier<String> label, String description, Supplier<String> caption, Runnable action) {
+        return dynamic(new Entry(Kind.ACTION, label, description, null, null, action, caption, ColorTarget.NONE));
     }
 
-    /** 手动清理走后台线程：扫目录加删文件不能压在渲染线程上。结果用灵动岛回报。 */
-    public static void sweepAudioCache() {
-        MultiThreadingUtil.runAsync(new Runnable() {
-            public void run() {
-                try {
-                    MusicAudioCache.Sweep result = MusicAudioCache.enforceLimit();
-                    String detail = result.freedBytes <= 0L
-                            ? "没有可回收的缓存 · 占用 " + MusicAudioCache.formatBytes(result.remainingBytes)
-                            : "回收 " + MusicAudioCache.formatBytes(result.freedBytes)
-                                    + " · 剩余 " + MusicAudioCache.formatBytes(result.remainingBytes);
-                    DownloadDynamicIsland.showCacheSweep(detail, true);
-                } catch (Throwable failure) {
-                    DownloadDynamicIsland.showCacheSweep("无法访问缓存目录", false);
-                }
-            }
-        });
+    private static Entry storageKind(MediaCache.Kind kind, String description) {
+        Entry entry = storageRow(() -> CacheSettings.category(kind), description,
+                () -> CacheSettings.button(kind, -1), () -> CacheSettings.clear(kind, -1));
+        entry.cacheKind = kind;
+        return entry;
+    }
+
+    private static Entry trackRow(int row) {
+        return storageRow(() -> CacheSettings.song(row), "本页第 " + (row + 1) + " 首 · 只清理这首歌的音频缓存。",
+                () -> CacheSettings.button(MediaCache.Kind.AUDIO, row),
+                () -> CacheSettings.clear(MediaCache.Kind.AUDIO, row)).lockedWhen(() -> CacheSettings.empty(row));
     }
 
     private static String[] blossomStyleChoices() {

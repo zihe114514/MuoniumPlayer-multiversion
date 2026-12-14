@@ -44,6 +44,7 @@ import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.core.utils.json.JsonUtils;
@@ -63,7 +64,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -408,7 +408,7 @@ public class CloudMusic implements SharedConstants {
         if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
             throw new IOException("Unable to create MuoniumPlayer config directory: " + parent.getAbsolutePath());
         }
-        Files.write(COOKIE_FILE.toPath(), OptionsUtil.getCookie().getBytes(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+        com.muoniumplayer.core.settings.AccountStorage.save(COOKIE_FILE.toPath(), OptionsUtil.getCookie());
     }
 
     @Getter
@@ -2384,7 +2384,8 @@ public class CloudMusic implements SharedConstants {
             final AudioPlayer preparedPlayer;
             try {
                 // Saved resumes and synchronized rooms still use the established seekable path.
-                AudioPlayer progressivePlayer = startOffsetMillis > 0L ? null : tryProgressivePlayer(playUrl, song);
+                AudioPlayer progressivePlayer = startOffsetMillis > 0L && !MediaStorage.memoryOnly()
+                        ? null : tryProgressivePlayer(playUrl, song);
                 if (progressivePlayer != null) {
                     preparedPlayer = progressivePlayer;
                 } else {
@@ -2814,6 +2815,9 @@ public class CloudMusic implements SharedConstants {
         }
 
         private File getMusicFile(Tuple<String, String> playUrl, Music song) {
+            if (MediaStorage.memoryOnly() && !song.isLocal()) {
+                throw new IllegalStateException("当前来源无法纯内存播放，请关闭「仅内存播放」后重试");
+            }
             String url = playUrl.getA();
             String reportedType = AudioContainerSupport.normalizeReportedContainer(playUrl.getB());
             if (url == null || url.trim().isEmpty()) {
@@ -3049,6 +3053,10 @@ public class CloudMusic implements SharedConstants {
         private static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
                                             boolean downloadIfMissing, boolean forceReload,
                                             String isolatedQuality, File publishRaw) {
+            if (MediaStorage.memoryOnly() && song != null && !song.isLocal()) {
+                if (downloadIfMissing) throw new IllegalStateException("当前模式不写入歌曲缓存");
+                return null;
+            }
             // 只读探测不能被后台下载挡住；半成品不会以音频扩展名暴露。
             if (!downloadIfMissing) return cachedAudioFileLocked(playUrl, type, song, quality, false, false, isolatedQuality, publishRaw);
             // 手动点歌可能与自动预取命中同一曲；复用在途缓存，而不是互删同一个 .download。
@@ -3072,6 +3080,7 @@ public class CloudMusic implements SharedConstants {
             }
 
             String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality);
+            if ((downloadIfMissing || publishRaw != null) && !song.isLocal()) MediaCache.remember(musicCacheDir.toPath().getParent(), song);
             if (publishRaw != null) {
                 // 边下边播：实体已经完整落在 publishRaw，按真实字节定名后收进同一个键位。
                 String actualType = AudioContainerSupport.normalizeReportedContainer(type);
@@ -3089,6 +3098,7 @@ public class CloudMusic implements SharedConstants {
             File cachedMusic = forceReload ? null
                     : AudioCacheFiles.findCachedAudioFile(musicCacheDir, cacheKey, type);
             if (cachedMusic != null) {
+                MediaCache.remember(musicCacheDir.toPath().getParent(), song);
                 // 命中也要记一笔：容量淘汰只看 lastModified 的话，一首常听但下载得早的歌
                 // 会被当成最冷的缓存删掉。
                 MusicAudioCache.touch(cachedMusic);
@@ -3305,11 +3315,11 @@ public class CloudMusic implements SharedConstants {
                     || PlayThread.progressiveCacheProbe(song, quality) != null) return null;
             ProgressiveMusic stream = null;
             final Quality selectedQuality = quality;
-            final File directory = MusicAudioCache.directory();
+            boolean memory = MediaStorage.memoryOnly();
             try {
-                ProgressiveMusic.Publish publish = PlayThread.progressivePublisher(song, selectedQuality)::publish;
+                ProgressiveMusic.Publish publish = memory ? null : PlayThread.progressivePublisher(song, selectedQuality)::publish;
                 stream = ProgressiveMusic.open(url, AudioStreamHeaders.forUrl(url), song.getDuration(),
-                        directory.toPath(), publish);
+                        memory ? null : MusicAudioCache.directory().toPath(), publish);
                 AudioPlayer deck = new AudioPlayer(stream);
                 stream = null; // deck owns cancellation and spool retirement now
                 try {
@@ -3322,6 +3332,7 @@ public class CloudMusic implements SharedConstants {
                     throw setupFailure;
                 }
             } catch (IOException | RuntimeException | LinkageError failure) {
+                if (memory) throw new IllegalStateException("内存播放不可用，请关闭「仅内存播放」后重试", failure);
                 System.out.println("[MuoniumPlayer/Stream] Falling back to complete download: "
                         + failure.getClass().getSimpleName());
                 return null;
@@ -3529,6 +3540,7 @@ public class CloudMusic implements SharedConstants {
         }
 
         private void maybePrepareNextForCrossfade(AudioPlayer activePlayer) {
+            if (MediaStorage.memoryOnly()) return;
             if (manualSelection != null || naturalSelection != null || armed != null || automixPlayback.isActive()) return;
             if (AutomixSettings.isEnabled() && armAttempts < MAX_ARM_ATTEMPTS) return;
             if (naturalPrepareAttempts >= MAX_NATURAL_PREPARE_ATTEMPTS) return;
@@ -3644,6 +3656,7 @@ public class CloudMusic implements SharedConstants {
          * 与逐首预备那条链做的是同一件事。</p>
          */
         private void maybePrefetchNextTrackAudio(AudioPlayer activePlayer) {
+            if (MediaStorage.memoryOnly()) return;
             if (prefetchingAudio || arming || armed != null) return;
             if (AutomixSettings.isEnabled() && armAttempts < MAX_ARM_ATTEMPTS) return;
             if (audioPrefetchAttempts >= MAX_AUDIO_PREFETCH_ATTEMPTS) return;
@@ -3714,6 +3727,7 @@ public class CloudMusic implements SharedConstants {
          * 失败的尝试会在冷却后重试几次，因为一个不稳定的 URL 不应在曲目剩余播放期间静默地禁用混音。
          */
         private void maybeArmNextTrack(AudioPlayer activePlayer) {
+            if (MediaStorage.memoryOnly()) return;
             long revision = CloudMusic.queueRevision;
             if (revision != seenQueueRevision) {
                 // 用户改变了接下来要播放的内容。之前预备的东西解码的是错误的曲目，而且
@@ -5511,6 +5525,7 @@ public class CloudMusic implements SharedConstants {
      * @return 结束时磁盘上有没有这份缓存
      */
     public static boolean prefetchRoomTrackAudio(String playUrl, String reportedType, Music song) {
+        if (MediaStorage.memoryOnly()) return false;
         if (song == null || playUrl == null || playUrl.trim().isEmpty()) {
             return false;   // 没有可用直链：跳过，绝不为它去解析
         }
@@ -5555,7 +5570,32 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    /** 音频缓存目录当前占用（字节）。目录不存在时为 0。 */
+    /** 后台清理时保护正在出声、淡出、预备中的歌曲与关联的解码文件。 */
+    static boolean audioCacheInUse(java.nio.file.Path file) {
+        String fileName = file.getFileName().toString();
+        if (fileName.endsWith(".voc.f32")) return player != null || fadingOutPlayer != null;
+        if (fileName.endsWith(".stream")) return player != null || fadingOutPlayer != null;
+        if (usesCacheFile(player, file) || usesCacheFile(fadingOutPlayer, file)) return true;
+        if (playThread instanceof PlayThread owner) {
+            PlayThread.ArmedTrack armed = owner.armed;
+            PlayThread.ManualSelection manual = owner.manualSelection;
+            PlayThread.ManualSelection natural = owner.naturalSelection;
+            if (armed != null && usesCacheFile(armed.deck, file)) return true;
+            String name = file.getFileName().toString();
+            if (manual != null && name.startsWith(manual.selectedSong.getStableKey() + "_")) return true;
+            if (natural != null && name.startsWith(natural.selectedSong.getStableKey() + "_")) return true;
+        }
+        return false;
+    }
+
+    private static boolean usesCacheFile(AudioPlayer deck, java.nio.file.Path file) {
+        if (deck == null) return false;
+        File source = deck.getSourceFile();
+        return source != null && java.util.Objects.equals(source.toPath().toAbsolutePath().normalize().getParent(),
+                file.toAbsolutePath().normalize().getParent())
+                && MusicAudioCache.groupOf(source.getName()).equals(MusicAudioCache.groupOf(file.getFileName().toString()));
+    }
+
     public static long audioCacheUsedBytes() {
         try {
             return MusicAudioCache.totalBytes();

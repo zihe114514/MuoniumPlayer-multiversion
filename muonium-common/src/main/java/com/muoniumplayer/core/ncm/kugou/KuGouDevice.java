@@ -311,7 +311,7 @@ public final class KuGouDevice {
             root.addProperty("vip_type", vipType);
             root.addProperty("vip_expires_at", vipExpiresAt);
             root.addProperty("profile", profile.key());
-            Files.write(file.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
+            com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), root.toString());
         } catch (Throwable throwable) {
             System.err.println("[Music/KuGou] 凭证写入失败: " + throwable.getMessage());
         }

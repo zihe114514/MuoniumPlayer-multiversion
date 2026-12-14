@@ -79,7 +79,7 @@ public final class AppleCookieSupport {
         if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) {
             throw new IOException("无法创建凭据目录: " + file.getParentFile());
         }
-        Files.write(file.toPath(), normalizeNetscapeColumnOrder(cookiesTxt).getBytes(StandardCharsets.UTF_8));
+        com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), normalizeNetscapeColumnOrder(cookiesTxt));
         String token = parse(cookiesTxt).mediaUserToken;
         AppleConfigStore.saveMediaUserToken(token);
         return token;

@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.*;
 
-/** A single HTTP transfer feeds the decoder and a private compressed spool. */
+/** One HTTP transfer, with optional disk spooling for cached playback. */
 final class ProgressiveMusic implements AutoCloseable {
     private static final int START_FRAMES = 28_800; // 600 ms
     private static final int MAX_COMPRESSED = 128 * 1024 * 1024;
@@ -41,6 +41,7 @@ final class ProgressiveMusic implements AutoCloseable {
 
     static ProgressiveMusic open(String url, Map<String,String> headers, long durationMillis,
                                  Path directory, Publish publish) throws IOException, InterruptedException {
+        if ((directory == null) != (publish == null)) throw new IllegalArgumentException("Incomplete cache destination");
         if (!ACTIVE.tryAcquire()) throw new IOException("Progressive transfers are busy");
         ProgressiveMusic stream;
         try {
@@ -62,8 +63,12 @@ final class ProgressiveMusic implements AutoCloseable {
 
     private ProgressiveMusic(String url, Map<String,String> headers, long durationMillis,
                              Path directory, Publish publish) throws IOException {
-        Files.createDirectories(directory);
-        pcm = new ProgressivePcmSample(directory);
+        if (directory == null) {
+            pcm = ProgressivePcmSample.inMemory(durationMillis);
+        } else {
+            Files.createDirectories(directory);
+            pcm = new ProgressivePcmSample(directory);
+        }
         estimatedFrames = (int) (durationMillis * ProgressivePcmSample.RATE / 1000L);
         worker = new Thread(() -> transfer(url, headers, durationMillis, directory, publish), "muonium-track-stream");
         worker.setDaemon(true);
@@ -85,10 +90,10 @@ final class ProgressiveMusic implements AutoCloseable {
         long headersAt = start;
         Path raw = null;
         try {
-            raw = Files.createTempFile(directory, "mp-audio-", ".stream");
+            if (directory != null) raw = Files.createTempFile(directory, "mp-audio-", ".stream");
             String detected;
             try (InputStream source = HttpUtils.get(url, null, headers, 5_000, READ_TIMEOUT);
-                 OutputStream spool = new BufferedOutputStream(Files.newOutputStream(raw), 64 * 1024)) {
+                 OutputStream spool = raw == null ? OutputStream.nullOutputStream() : new BufferedOutputStream(Files.newOutputStream(raw), 64 * 1024)) {
                 if (source == null) throw new IOException("Missing HTTP audio data");
                 headersAt = System.nanoTime();
                 int expected = source.available(); // HttpUtils documents this as declared Content-Length
@@ -136,7 +141,7 @@ final class ProgressiveMusic implements AutoCloseable {
             }
             pcm.finish();
             ready.complete(this);
-            if (!closed) {
+            if (!closed && publish != null) {
                 try { publish.publish(raw, detected); }
                 catch (IOException | RuntimeException cacheFailure) {
                     System.err.println("[MuoniumPlayer/Stream] Cache publication failed: "

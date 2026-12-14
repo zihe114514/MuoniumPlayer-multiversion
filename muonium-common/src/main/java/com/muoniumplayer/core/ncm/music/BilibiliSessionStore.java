@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -159,14 +158,7 @@ final class BilibiliSessionStore {
         try {
             Path parent = path.getParent();
             if (parent != null) Files.createDirectories(parent);
-            Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
-            Files.writeString(temporary, GSON.toJson(data), StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException atomicUnsupported) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
-            }
+            com.muoniumplayer.core.settings.AccountStorage.save(path, GSON.toJson(data));
         } catch (IOException error) {
             System.err.println("[Music/Bilibili] Failed to persist session: " + error.getMessage());
         }

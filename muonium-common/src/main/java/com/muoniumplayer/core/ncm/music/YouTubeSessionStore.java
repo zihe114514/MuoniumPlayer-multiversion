@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -375,13 +374,7 @@ public final class YouTubeSessionStore {
             Path path = ConfigPaths.YOUTUBE_AUTH.toPath();
             Path parent = path.getParent();
             if (parent != null) Files.createDirectories(parent);
-            Path temp = path.resolveSibling(path.getFileName().toString() + ".tmp");
-            Files.write(temp, GSON.toJson(data).getBytes(StandardCharsets.UTF_8));
-            try {
-                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException notAtomic) {
-                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
-            }
+            com.muoniumplayer.core.settings.AccountStorage.save(path, GSON.toJson(data));
         } catch (Throwable failure) {
             System.err.println("[Music/YouTube] Cookie 保存失败: " + failure);
         }

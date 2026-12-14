@@ -195,7 +195,7 @@ public final class BodianSessionStore {
             JsonArray accounts = new JsonArray();
             for (Account account : value.accounts) accounts.add(toJson(account.toSession()));
             root.add("accounts", accounts);
-            JsonConfigStorage.writeObject(ConfigPaths.BODIAN_AUTH, GSON, root);
+            com.muoniumplayer.core.settings.AccountStorage.save(ConfigPaths.BODIAN_AUTH.toPath(), GSON.toJson(root));
         } catch (Throwable failure) {
             System.err.println("[Music/Bodian] Could not persist local session: " + failure.getMessage());
         }

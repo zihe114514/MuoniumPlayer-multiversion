@@ -178,7 +178,7 @@ public final class MusicAudioCache {
      *
      * <p>上限为 0（不限制）时仍然会清掉过期残片：那些文件任何情况下都没有价值。</p>
      */
-    public static Sweep enforceLimit() {
+    public static synchronized Sweep enforceLimit() {
         if (sweeping) return new Sweep(0L, totalBytes(), 0, 0);
         sweeping = true;
         try {
@@ -224,14 +224,20 @@ public final class MusicAudioCache {
      */
     static Sweep sweep(File directory, long limitBytes, long now,
                        Map<String, Long> recent, int protectedGroups, long partialMaxAge) {
-        File[] files = directory == null ? null : directory.listFiles();
+        File[] files = directory == null || java.nio.file.Files.isSymbolicLink(directory.toPath()) ? null : directory.listFiles();
         if (files == null) return new Sweep(0L, 0L, 0, 0);
 
         long freed = 0L;
         Map<String, GroupState> groups = new LinkedHashMap<String, GroupState>();
         for (File file : files) {
-            if (!file.isFile()) continue;
+            if (!file.isFile() || java.nio.file.Files.isSymbolicLink(file.toPath())) continue;
             String name = file.getName();
+            if (name.endsWith(".stream") || CloudMusic.audioCacheInUse(file.toPath())) {
+                GroupState busy = group(groups, name);
+                busy.busy = true;
+                busy.bytes += file.length();
+                continue;
+            }
 
             // 上一轮改名到一半被打断留下的文件，任何情况下都是垃圾。
             if (name.endsWith(EVICT_SUFFIX)) {

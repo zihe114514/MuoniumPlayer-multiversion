@@ -45,14 +45,15 @@ class ConfigPathLayoutStaticTest {
     }
 
     @Test
-    @DisplayName("issue #11 双根口径：凭据在 MuoniumPlayer/auth、缓存在 MuoniumPlayer/cache、运行资产仍留 config")
+    @DisplayName("账号与媒体缓存分离，保留安卓及实例目录兼容")
     void dataRootSplitMatchesIssueEleven() throws IOException {
         String source = read(shared("ConfigPaths.java"));
 
         assertTrue(source.contains("DATA_ROOT = new File(\"MuoniumPlayer\")"),
                 "必须有游戏根 MuoniumPlayer/ 数据根（issue #11）");
-        assertTrue(source.contains("AUTH_ROOT = new File(DATA_ROOT, \"auth\")"),
-                "凭据根必须是 MuoniumPlayer/auth：整合包导出打包 config/ 时绝不能裹进账号");
+        assertTrue(source.contains("LOCAL_AUTH_ROOT = new File(DATA_ROOT, \"auth\")")
+                        && source.contains("AUTH_ROOT = AccountStorage.directory(LOCAL_AUTH_ROOT)"),
+                "系统账号和实例回退必须与配置目录隔离");
         assertTrue(source.contains("CACHE_DIR = CACHE_ROOT"),
                 "CACHE_DIR 必须指向 MuoniumPlayer/cache：1.7GB 级音频缓存不能进导出包");
         // 运行资产刻意留在 config：整合包作者自取舍，带了用户装机即用省下载
@@ -63,7 +64,7 @@ class ConfigPathLayoutStaticTest {
         // 迁移代码存在且参数化可测
         assertTrue(source.contains("static void migrateDataOut("),
                 "issue #11 迁移必须抽成可测方法");
-        assertTrue(source.contains("migrateDataOut(CONFIG_DIRECTORY, CACHE_DIR, AUTH_ROOT, AUTH_MIGRATION_TARGET)"),
+        assertTrue(source.contains("migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET)"),
                 "静态块必须真的调用迁移");
     }
 

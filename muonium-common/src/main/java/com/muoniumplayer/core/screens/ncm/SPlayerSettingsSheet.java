@@ -1434,6 +1434,14 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 descY += descLineHeight;
             }
 
+            double share = entry.storageFraction();
+            if (share >= 0) {
+                double meterY = getY() + height - u(7);
+                SPlayerStyle.fill(getX() + padX, meterY, textWidth, u(3), u(1.5),
+                        SPlayerStyle.a(SPlayerSettingsPalette.onSurfaceVariant(), .18, alpha));
+                if (share > 0) SPlayerStyle.fill(getX() + padX, meterY, Math.max(u(2), textWidth * share),
+                        u(3), u(1.5), SPlayerStyle.a(SPlayerStyle.primary(), .85, alpha));
+            }
             control.setAlpha(alpha);
         }
 

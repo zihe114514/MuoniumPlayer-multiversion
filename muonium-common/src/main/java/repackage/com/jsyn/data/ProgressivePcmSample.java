@@ -17,6 +17,44 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
     private final Path path;
     private final FileChannel file;
     private final Storage storage;
+    private static final java.util.concurrent.atomic.AtomicLong RESERVED = new java.util.concurrent.atomic.AtomicLong();
+    private static final long HEAP_LIMIT = Math.min(384L << 20, Runtime.getRuntime().maxMemory() / 6);
+    private final long reservation;
+
+    /** Retain published PCM for random access. No file, mapping, or allocation on the audio reader. */
+    public static ProgressivePcmSample inMemory(long millis) throws IOException {
+        if (millis <= 0 || millis > 14 * 60_000L) throw new IOException("歌曲时长不适合内存播放");
+        long frames = (millis + 5000) * RATE / 1000;
+        long bytes = ((frames + FRAMES_PER_REGION - 1) / FRAMES_PER_REGION) * FRAMES_PER_REGION * FRAME_BYTES;
+        if (RESERVED.addAndGet(bytes) > HEAP_LIMIT) {
+            RESERVED.addAndGet(-bytes);
+            throw new IOException("内存播放空间不足，请切换缓存模式");
+        }
+        try {
+            return new ProgressivePcmSample(bytes);
+        } catch (RuntimeException | Error failure) {
+            RESERVED.addAndGet(-bytes);
+            throw failure;
+        }
+    }
+
+    private ProgressivePcmSample(long bytes) {
+        reservation = bytes;
+        storage = null;
+        file = null;
+        path = null;
+        this.numFrames = this.maxFrames = QUEUE_FRAME_LIMIT;
+        setChannelsPerFrame(2);
+        setFrameRate(RATE);
+    }
+
+    private static final class HeapRegion implements Region {
+        private final float[] samples = new float[FRAMES_PER_REGION * 2];
+        @Override public void write(float[] data, int offset, long byteOffset, int count) {
+            System.arraycopy(data, offset, samples, (int) (byteOffset / Float.BYTES), count);
+        }
+        @Override public float get(long byteOffset) { return samples[(int) (byteOffset / Float.BYTES)]; }
+    }
     private static final java.lang.reflect.Constructor<? extends Storage> BACKEND = findBackend();
 
     public interface Region {
@@ -61,6 +99,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
     private volatile boolean closed;
 
     public ProgressivePcmSample(Path dir) throws IOException {
+        reservation = 0;
         this.storage = openStorage();
         Path candidate = null;
         try {
@@ -85,6 +124,9 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         if (closed || ended || frames < 1 || frames > MAX_FRAMES - published) {
             throw new IOException("Progressive PCM is closed or exceeds its recording limit");
         }
+        if (storage == null && (published + (long) frames) * FRAME_BYTES > reservation) {
+            throw new IOException("音频超过内存播放预算");
+        }
         int cursor = published;
         for (int offset = 0; offset < frames; ) {
             int index = cursor / FRAMES_PER_REGION;
@@ -92,7 +134,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
             int count = Math.min(frames - offset, FRAMES_PER_REGION - relative);
             Region region = regions[index];
             if (region == null) {
-                region = storage.map(file, (long) index * FRAMES_PER_REGION * FRAME_BYTES,
+                region = storage == null ? new HeapRegion() : storage.map(file, (long) index * FRAMES_PER_REGION * FRAME_BYTES,
                         FRAMES_PER_REGION * FRAME_BYTES);
                 regions[index] = region;
             }
@@ -107,6 +149,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         int frame = interleavedIndex >>> 1;
         if (closed || frame >= published) return 0;
         Region region = regions[frame / FRAMES_PER_REGION];
+        if (region == null) return 0;
         try {
             return region.get((frame % FRAMES_PER_REGION) * FRAME_BYTES + (interleavedIndex & 1) * 4L);
         } catch (IllegalStateException retiring) {
@@ -118,6 +161,11 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         if (closed) return;
         closed = true;
         ended = true;
+        if (storage == null) {
+            java.util.Arrays.fill(regions, null);
+            RESERVED.addAndGet(-reservation);
+            return;
+        }
         try { storage.close(); }
         finally {
             try { file.close(); }

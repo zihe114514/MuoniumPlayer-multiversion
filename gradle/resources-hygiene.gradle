@@ -4,3 +4,8 @@
 tasks.named('processResources', ProcessResources).configure {
     exclude '**/__pycache__/**', '**/*.pyc', '**/*.pyo'
 }
+
+// Tests must never read or change the desktop user's shared login storage.
+tasks.withType(Test).configureEach {
+    systemProperty 'muonium.accounts.instanceOnly', 'true'
+}

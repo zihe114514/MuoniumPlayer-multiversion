@@ -3,10 +3,8 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import lombok.Cleanup;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import org.apache.commons.io.IOUtils;
 import com.muoniumplayer.core.rendering.GaussianKernel;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.AbstractTexture;
@@ -679,17 +677,11 @@ final class MusicCoverService {
         }
         MultiThreadingUtil.runAsync(() -> {
             try {
-                @Cleanup
-                InputStream coverStream = HttpUtils.downloadStream(coverUrl(music, 320), 5,
+                CoverCache.Cover cover = CoverCache.load(coverUrl(music, 320),
                         music != null && music.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null);
-                byte[] imageData = IOUtils.toByteArray(coverStream);
-                // 发布模式（SMTC）需要当前这首的封面文件：只 tee 正在播的这一首，
-                // 队列封面的字节留在内存就好，全落盘是无谓的 IO。
-                SmtcPublisher.offerCoverArt(music, imageData);
-                BufferedImage coverImage = DynamicTexture.readImage(new ByteArrayInputStream(imageData));
-                if (coverImage != null) {
-                    loadCoverTextures(music, coverImage, musicCover, musicCoverBlur);
-                }
+                if (cover == null) return;
+                SmtcPublisher.offerCoverArt(music, cover.encoded());
+                loadCoverTextures(music, cover.image(), musicCover, musicCoverBlur);
             } catch (IOException e) {
                 e.printStackTrace();
             }
@@ -758,12 +750,10 @@ final class MusicCoverService {
             return;
         }
         MultiThreadingUtil.runAsync(() -> {
-            // 与主封面路径同款 try-with-resources：不 close 的话每首小封面都漏一条网络连接，
-            // DynamicTexture.readImage 只读不关。
-            try (InputStream smallCoverStream = HttpUtils.downloadStream(coverUrl(music, 128), 5,
-                    music != null && music.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null)) {
-                BufferedImage smallCoverImage = DynamicTexture.readImage(smallCoverStream);
-                Textures.loadTexture(musicCoverSmall, smallCoverImage);
+            try {
+                CoverCache.Cover cover = CoverCache.load(coverUrl(music, 128),
+                        music != null && music.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null);
+                if (cover != null) Textures.loadTexture(musicCoverSmall, cover.image());
             } catch (Throwable t) {
                 System.err.println("[Music] 小封面加载失败: " + t);
             }

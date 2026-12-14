@@ -146,8 +146,8 @@ final class SkijaCompanionDownload {
     private static final Object LOCK = new Object();
     private static volatile State state = new State(Phase.IDLE, 0, null);
     private static boolean inFlight;
-    private static int attempts;
-    private static long nextAttemptAtNanos;
+    private static volatile int attempts;
+    private static volatile long nextAttemptAtNanos;
 
     /**
      * 重启看门狗的闸：本会话里自动下载装好了伴生包、<b>必须重启游戏才能生效</b>。
@@ -179,6 +179,12 @@ final class SkijaCompanionDownload {
     }
 
     /** 当前（或最近一次）的下载状态；提示层每帧读它，永远不会为 null。 */
+    static String retryHint() {
+        if (attempts >= MAX_ATTEMPTS) return "自动尝试已用完，可手动安装或重启后重试";
+        long seconds = Math.max(0L, (nextAttemptAtNanos - System.nanoTime() + 999_999_999L) / 1_000_000_000L);
+        return seconds > 0 ? "下次自动检查最早在 " + seconds + " 秒后" : "等待下一次自动检查";
+    }
+
     static State state() {
         return state;
     }
@@ -219,7 +225,7 @@ final class SkijaCompanionDownload {
             return;
         }
         synchronized (LOCK) {
-            if (inFlight || attempts >= MAX_ATTEMPTS) {
+            if (restartRequired || inFlight || attempts >= MAX_ATTEMPTS) {
                 return;
             }
             long now = System.nanoTime();
@@ -227,6 +233,7 @@ final class SkijaCompanionDownload {
                 return;
             }
             attempts++;
+            state = new State(Phase.DOWNLOADING, -1, null);
             inFlight = true;
             nextAttemptAtNanos = now + RETRY_COOLDOWN_NANOS;
         }
@@ -245,7 +252,7 @@ final class SkijaCompanionDownload {
         try {
             File root = SkijaNatives.nativeRoot();
             Files.createDirectories(root.toPath());
-            state = new State(Phase.DOWNLOADING, 0, null);
+            state = new State(Phase.DOWNLOADING, -1, null);
             log("开始自动下载 " + pack.fileName() + "（镜像链 " + MIRRORS.size() + " 条）");
             File archive = new File(root, pack.fileName() + ".part");
             fetch(pack, archive);
@@ -265,7 +272,8 @@ final class SkijaCompanionDownload {
             log("已自动装好 " + pack.fileName() + " → " + root.getAbsolutePath()
                     + "；等待自动重启（回主菜单后 15 秒倒计时，ESC 可取消）");
         } catch (Throwable failure) {
-            state = new State(Phase.FAILED, 0, safeMessage(failure));
+            boolean installing = state.phase() == Phase.INSTALLING;
+            state = new State(Phase.FAILED, 0, (installing ? "安装失败 · " : "下载或校验失败 · ") + safeMessage(failure));
             log("自动下载失败：" + describe(failure));
         } finally {
             synchronized (LOCK) {

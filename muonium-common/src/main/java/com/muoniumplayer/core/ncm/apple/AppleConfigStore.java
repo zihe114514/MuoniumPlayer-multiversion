@@ -196,7 +196,7 @@ public final class AppleConfigStore {
         try {
             java.io.File file = ConfigPaths.APPLE_MUSIC_AUTH;
             if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) return;
-            Files.write(file.toPath(), GSON.toJson(data).getBytes(StandardCharsets.UTF_8));
+            com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), GSON.toJson(data));
         } catch (IOException throwable) {
             System.err.println("[Music/Apple] 配置写入失败: " + throwable);
         }

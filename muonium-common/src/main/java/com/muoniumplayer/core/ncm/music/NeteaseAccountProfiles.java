@@ -123,7 +123,7 @@ public final class NeteaseAccountProfiles {
                 array.add(object);
             }
             root.add("accounts", array);
-            JsonConfigStorage.writeObject(FILE, GSON, root);
+            com.muoniumplayer.core.settings.AccountStorage.save(FILE.toPath(), GSON.toJson(root));
         } catch (Throwable ignored) { }
     }
 

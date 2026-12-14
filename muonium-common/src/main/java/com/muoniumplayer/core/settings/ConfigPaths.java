@@ -7,41 +7,19 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 
-/**
- * MuoniumPlayer 持久化路径的集中注册表。
- *
- * <p>本模组自有的文件从不直接放在游戏目录下。持久化状态分两处：</p>
- * <ul>
- *   <li><b>{@code config/muonium/}</b> —— 配置、附件与运行时下载资产（ffmpeg、汽水后端、
- *       字体、模型、Skija 原生库…）。这是 Minecraft 模组启动器和配置备份工具所期望的布局；
- *       运行资产刻意留在这里：整合包作者发布时自己取舍带不带，带了用户装机即用、不必再
- *       下载一遍。</li>
- *   <li><b>{@code MuoniumPlayer/}</b>（游戏根目录）—— <b>可再生缓存</b>与<b>账号凭据</b>。
- *       前者会涨到几个 GB（GitHub issue #11：整合包导出时启动器默认把 {@code config/}
- *       整个打包，音乐缓存裹进去就是灾难）；后者是登录凭据，绝不能被打进分享出去的整合包。
- *       两类都可在启动器导出向导里被默认排除，但目录挪出去之后连「作者忘了排除」都不怕。</li>
- * </ul>
- * <p>历史位置（游戏根散文件 → config/muonium；config/muonium/cache → MuoniumPlayer/cache；
- * 凭据 → MuoniumPlayer/auth）在首次使用时自动迁移；新位置已存在的文件始终优先，
- * 迁移任何一步失败都留在原地继续用——宁可多占一点空间，绝不丢用户数据。</p>
- */
+/** Configuration stays in the instance. Account data and disposable media have separate roots. */
 public final class ConfigPaths {
 
-    /** 唯一由本模组自有的根目录。所有持久化状态都挂在此目录下。 */
+    /** 实例设置与运行组件，媒体及登录信息分别解析。 */
     private static final File CONFIG_DIRECTORY = new File("config", "muonium");
 
-    /**
-     * 游戏根下的可再生日志根：缓存与账号凭据都在这里（类注释里的分工见上）。
-     * 与 {@link #CONFIG_DIRECTORY} 同为「本模组自有」，但生命周期不同——
-     * 整个目录删掉只损失缓存与登录态，配置与附件完好无损。
-     */
     private static final File DATA_ROOT = new File("MuoniumPlayer");
+    private static final File LOCAL_AUTH_ROOT = new File(DATA_ROOT, "auth");
+    private static final File AUTH_ROOT = AccountStorage.directory(LOCAL_AUTH_ROOT);
+    private static final File DEFAULT_CACHE = new File(DATA_ROOT, "cache");
+    private static final File CACHE_ROOT = MediaStorage.root(DEFAULT_CACHE);
 
-    /** 账号凭据根：所有平台的登录态（cookie / token / 账号列表）都收进这里。 */
-    private static final File AUTH_ROOT = new File(DATA_ROOT, "auth");
-
-    /** 可再生缓存根：音频缓存、歌词、封面、解码边车……整目录删掉只是退化成重走网络。 */
-    private static final File CACHE_ROOT = new File(DATA_ROOT, "cache");
+    public static boolean sharedAccounts() { return !AUTH_ROOT.equals(LOCAL_AUTH_ROOT); }
 
     public static final File HUD = new File(CONFIG_DIRECTORY, "hud.json");
     public static final File PLAYER = new File(CONFIG_DIRECTORY, "player.json");
@@ -99,7 +77,7 @@ public final class ConfigPaths {
      * 发给每一个 CDN 请求反而是多余的暴露面。</p>
      */
     public static final File YOUTUBE_AUTH = new File(AUTH_ROOT, "youtube_auth.json");
-    public static final File YOUTUBE_BROWSER_PROFILE = new File(AUTH_ROOT, "youtube-browser-profile");
+    public static final File YOUTUBE_BROWSER_PROFILE = new File(LOCAL_AUTH_ROOT, "youtube-browser-profile");
     /** Automix（无缝曲目交接）偏好设置。 */
     public static final File GD_SOURCE = new File(CONFIG_DIRECTORY, "gd_source.json");
 
@@ -603,6 +581,7 @@ public final class ConfigPaths {
         m.put(new File(CONFIG_DIRECTORY, "qishui_accounts.json"), QISHUI_ACCOUNTS);
         m.put(new File(CONFIG_DIRECTORY, "spotify_auth.json"), SPOTIFY_AUTH);
         m.put(new File(CONFIG_DIRECTORY, "apple_music_auth.json"), APPLE_MUSIC_AUTH);
+        m.put(new File(CONFIG_DIRECTORY, "bodian_auth.json"), BODIAN_AUTH);
         m.put(new File(CONFIG_DIRECTORY, "bilibili_auth.json"), BILIBILI_AUTH);
         return m;
     }
@@ -634,14 +613,23 @@ public final class ConfigPaths {
         migrate(new File("muoniumplayer_hud.json"), HUD);
         migrate(new File("muoniumplayer_config.json"), PLAYER);
         migrate(new File("muoniumplayer_theme.json"), THEME);
-        migrate(new File("NCMCookie.txt"), NETEASE_COOKIE);
-        migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
-
-        // ── issue #11：缓存与凭据迁出 config/muonium（新位置见 DATA_ROOT 的类注释）──
-        // 迁移全程「尽力而为」：任何一步失败都留在原地，下次启动再试。
-        // 凭据在迁移成功前绝不会被丢弃——move() 失败时旧文件原样在原位，读取方两个位置都找不到
-        // 新文件时会照常重新登录，但已迁移完成的场景（绝大多数）对用户完全无感。
-        migrateDataOut(CONFIG_DIRECTORY, CACHE_DIR, AUTH_ROOT, AUTH_MIGRATION_TARGET);
+        if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
+        if (!sharedAccounts()) {
+            migrate(new File("NCMCookie.txt"), NETEASE_COOKIE);
+            migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET);
+            return;
+        }
+        migrateDirectory(new File(CONFIG_DIRECTORY, "cache"), DEFAULT_CACHE);
+        for (var entry : AUTH_MIGRATION_TARGET.entrySet()) {
+            Path target = entry.getValue().toPath();
+            Path instance = LOCAL_AUTH_ROOT.toPath().resolve(target.getFileName());
+            if (entry.getValue().equals(NETEASE_COOKIE)) {
+                AccountStorage.importOnce(target, instance, entry.getKey().toPath(), Path.of("NCMCookie.txt"));
+            } else AccountStorage.importOnce(target, instance, entry.getKey().toPath());
+        }
+        AccountStorage.importOnce(APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"),
+                LOCAL_AUTH_ROOT.toPath().resolve("apple-music/cookies.txt"),
+                CONFIG_DIRECTORY.toPath().resolve("apple-music/cookies.txt"));
     }
 
     /**

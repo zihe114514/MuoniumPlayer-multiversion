@@ -262,7 +262,7 @@ public final class SpotifyAuthStore {
         try {
             java.io.File file = ConfigPaths.SPOTIFY_AUTH;
             if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) return;
-            Files.write(file.toPath(), GSON.toJson(data).getBytes(StandardCharsets.UTF_8));
+            com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), GSON.toJson(data));
         } catch (IOException throwable) {
             System.err.println("[Music/Spotify] 凭据写入失败: " + throwable);
         }
