@@ -28,7 +28,7 @@ public final class MediaCache {
         }
     }
 
-    private static final Pattern AUDIO = Pattern.compile("([a-z0-9_]+_[0-9]+)_[a-zA-Z0-9_-]+\\.([a-zA-Z0-9]+)(?:\\.native-f32\\.decoded\\.wav|\\.decoded\\.wav)?");
+    private static final Pattern AUDIO = Pattern.compile("([a-z0-9_]+_[0-9]+)_[a-zA-Z0-9_-]+(?:\\.【[^.]+】)?\\.([a-zA-Z0-9]+)(?:\\.native-f32\\.decoded\\.wav|\\.decoded\\.wav)?");
     private static final Pattern HASH = Pattern.compile("[a-f0-9]{1,64}\\.(?:json|env|voc\\.f32)");
     private static final Pattern PART = Pattern.compile("(?:mp-(?:pcm|audio)-\\d+\\.stream|[a-zA-Z0-9_.-]+\\.(?:download|part|evicting|jaad-input|decrypted))");
     private static final AtomicBoolean BUSY = new AtomicBoolean();
@@ -208,7 +208,7 @@ public final class MediaCache {
         } catch (IOException ignored) { /* display the stable key on the next scan */ }
     }
 
-    private static String title(Path root, String key) {
+    static String title(Path root, String key) {
         Path file = root.resolve("titles").resolve(key + ".txt");
         try {
             if (!Files.isSymbolicLink(file.getParent()) && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)

@@ -2349,7 +2349,7 @@ public final class HudSettingsModel {
                                 storageRow(CacheSettings::pages, "按歌曲合并所有音质和解码副本，旧缓存可能只显示歌曲编号。", () -> "下一页", CacheSettings::next),
                                 trackRow(0), trackRow(1), trackRow(2), trackRow(3)),
                         new Group("存储与在线播放", HudSettingsIcons.STORAGE,
-                                toggle("仅内存播放", "下次取流生效。兼容直链不写入歌曲文件，仍缓存歌词和封面。同步房间、专用解密源、长曲和自动预备请关闭。", MediaStorage::memoryOnly, CacheSettings::toggleMemory),
+                                toggle("仅内存播放", "下次取流生效。按内存余量预加载并混音，部分音源需等整首准备完毕。长曲或内存不足时请关闭。歌词和封面仍可缓存。", MediaStorage::memoryOnly, CacheSettings::toggleMemory),
                                 storageRow(CacheSettings::location, "复制已有文件夹的绝对路径后粘贴并确认。将在里面新建 MuoniumPlayer-cache，重启生效。", CacheSettings::pathButton, CacheSettings::changeDirectory),
                                 storageRow(CacheSettings::storageStatus, "复制正在使用的缓存路径。清理媒体不会删除账号。", () -> "复制位置", CacheSettings::copy),
                                 storageRow(() -> "恢复默认位置", "重启后使用游戏目录下的默认缓存。切换位置不会搬移或删除旧缓存。", () -> "恢复默认", CacheSettings::restore))),

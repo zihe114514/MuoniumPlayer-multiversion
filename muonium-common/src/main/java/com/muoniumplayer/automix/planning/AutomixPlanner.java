@@ -224,8 +224,8 @@ public final class AutomixPlanner {
         // 分析用自己的句柄读取已解码缓存文件，绝不读取实时
         // JSyn 采样：那些采样经由一个共享滑动窗口流出，在音频
         // 线程下移动它会直接停掉播放（见 PcmWindowReader）。
-        AnalysisAudio outgoingAudio = AnalysisAudioSource.open(outgoing.getSourceFile());
-        AnalysisAudio incomingAudio = AnalysisAudioSource.open(incoming.getSourceFile());
+        AnalysisAudio outgoingAudio = outgoing.openAnalysisAudio();
+        AnalysisAudio incomingAudio = incoming.openAnalysisAudio();
         try {
             return plan(outgoingMillis, incomingMillis, overlap, lastVocalEndMillis,
                     outgoingAudio, incomingAudio);

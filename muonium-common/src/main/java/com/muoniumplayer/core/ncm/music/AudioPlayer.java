@@ -109,7 +109,18 @@ public class AudioPlayer {
      * 在音频线程下去挪动那个窗口会直接毁掉播放。
      */
     private volatile File sourceFile;
-    private ProgressiveMusic progressive;
+    private volatile ProgressiveMusic progressive;
+
+    /** Analysis owns a separate file decoder or reads immutable, fully published PCM. */
+    public AnalysisAudio openAnalysisAudio() {
+        ProgressiveMusic stream = progressive;
+        return stream == null ? AnalysisAudioSource.open(sourceFile) : stream.analysis();
+    }
+
+    boolean streamPending() {
+        ProgressiveMusic stream = progressive;
+        return stream != null && stream.pending();
+    }
 
     boolean isProgressive() { return progressive != null; }
     java.io.IOException progressiveFailure() { return progressive == null ? null : progressive.failure(); }

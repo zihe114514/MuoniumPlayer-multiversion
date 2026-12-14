@@ -77,7 +77,7 @@ class RoomPrefetchStaticTest {
 
         // 磁盘查找同理：只许出现在那一条序列里。
         assertEquals(1, count(source, "findCachedAudioFile("), "查盘入口只能有一份");
-        assertTrue(sequence.contains("findCachedAudioFile(musicCacheDir, cacheKey, type)"),
+        assertTrue(sequence.contains("findCachedAudioFile(musicCacheDir, cacheKey, type, namedKey)"),
                 "查盘必须用序列里算出来的那个 cacheKey");
 
         // 实播的实例方法只剩委托：不下载、不碰缓存账本，只多做 AAC→WAV 那一步解析。

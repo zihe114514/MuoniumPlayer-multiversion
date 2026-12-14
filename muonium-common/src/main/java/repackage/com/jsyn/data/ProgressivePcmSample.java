@@ -19,26 +19,36 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
     private final Storage storage;
     private static final java.util.concurrent.atomic.AtomicLong RESERVED = new java.util.concurrent.atomic.AtomicLong();
     private static final long HEAP_LIMIT = Math.min(384L << 20, Runtime.getRuntime().maxMemory() / 6);
-    private final long reservation;
+    private long reservation;
+    private final boolean unknownDuration;
+
+    private static long reservationBytes(long millis) {
+        long frames = (millis + 5000) * RATE / 1000;
+        return ((frames + FRAMES_PER_REGION - 1) / FRAMES_PER_REGION) * FRAMES_PER_REGION * FRAME_BYTES;
+    }
+
+    public static boolean canReserve(long millis) {
+        return millis >= 0 && millis <= 840_000 && reservationBytes(millis) <= HEAP_LIMIT - RESERVED.get();
+    }
 
     /** Retain published PCM for random access. No file, mapping, or allocation on the audio reader. */
     public static ProgressivePcmSample inMemory(long millis) throws IOException {
-        if (millis <= 0 || millis > 14 * 60_000L) throw new IOException("歌曲时长不适合内存播放");
-        long frames = (millis + 5000) * RATE / 1000;
-        long bytes = ((frames + FRAMES_PER_REGION - 1) / FRAMES_PER_REGION) * FRAMES_PER_REGION * FRAME_BYTES;
+        if (millis < 0 || millis > 14 * 60_000L) throw new IOException("歌曲时长不适合内存播放");
+        long bytes = reservationBytes(millis);
         if (RESERVED.addAndGet(bytes) > HEAP_LIMIT) {
             RESERVED.addAndGet(-bytes);
             throw new IOException("内存播放空间不足，请切换缓存模式");
         }
         try {
-            return new ProgressivePcmSample(bytes);
+            return new ProgressivePcmSample(bytes, millis == 0);
         } catch (RuntimeException | Error failure) {
             RESERVED.addAndGet(-bytes);
             throw failure;
         }
     }
 
-    private ProgressivePcmSample(long bytes) {
+    private ProgressivePcmSample(long bytes, boolean unknownDuration) {
+        this.unknownDuration = unknownDuration;
         reservation = bytes;
         storage = null;
         file = null;
@@ -100,6 +110,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
 
     public ProgressivePcmSample(Path dir) throws IOException {
         reservation = 0;
+        unknownDuration = false;
         this.storage = openStorage();
         Path candidate = null;
         try {
@@ -125,7 +136,15 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
             throw new IOException("Progressive PCM is closed or exceeds its recording limit");
         }
         if (storage == null && (published + (long) frames) * FRAME_BYTES > reservation) {
-            throw new IOException("音频超过内存播放预算");
+            if (!unknownDuration) throw new IOException("音频超过内存播放预算");
+            long bytes = (published + (long) frames) * FRAME_BYTES;
+            long region = FRAMES_PER_REGION * FRAME_BYTES;
+            long extra = (bytes + region - 1) / region * region - reservation;
+            if (RESERVED.addAndGet(extra) > HEAP_LIMIT) {
+                RESERVED.addAndGet(-extra);
+                throw new IOException("音频超过内存播放预算");
+            }
+            reservation += extra;
         }
         int cursor = published;
         for (int offset = 0; offset < frames; ) {

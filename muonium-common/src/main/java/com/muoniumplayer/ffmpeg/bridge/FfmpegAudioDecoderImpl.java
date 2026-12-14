@@ -212,9 +212,11 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
                 set(options, "headers", headers.toString());
             }
             if (sequentialIo != null) {
-                // Only self-contained, sequential audio demuxers; no playlists or secondary URLs.
+                // Custom input stays self-contained. Indexed media gets a seekable byte array.
                 set(options, "protocol_whitelist", "muonium_custom_io");
-                set(options, "format_whitelist", "mp3,flac,ogg,wav,aac");
+                set(options, "format_whitelist", input.buffered()
+                        ? "mp3,flac,ogg,wav,aac,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ape,aiff,asf,wv,ac3,eac3,dts,amr,caf,au,mpegts"
+                        : "mp3,flac,ogg,wav,aac");
             }
             check("avformat_open_input", avformat_open_input(format, location, null, options));
             AVDictionaryEntry entry = null;
@@ -246,7 +248,11 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
         };
         sequentialSeek = new Seek_Pointer_long_int() {
             @Override public long call(Pointer ignored, long offset, int mode) {
-                return mode == AVSEEK_SIZE && input.contentLength() > 0 ? input.contentLength() : -38;
+                int origin = mode & ~AVSEEK_FORCE;
+                if (origin == AVSEEK_SIZE) return input.contentLength() > 0 ? input.contentLength() : -38;
+                if (!input.buffered()) return -38;
+                long position = input.seekBuffered(offset, origin);
+                return position >= 0 ? position : -22; // EINVAL
             }
         };
         BytePointer buffer = new BytePointer(av_malloc(bytes.length));
@@ -256,7 +262,7 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
             av_free(buffer);
             throw new IOException("Could not allocate sequential audio IO");
         }
-        sequentialIo.seekable(0);
+        sequentialIo.seekable(input.buffered() ? AVIO_SEEKABLE_NORMAL : 0);
         format.pb(sequentialIo);
         // AVFMT_FLAG_CUSTOM_IO: the format must not free caller-owned IO.
         format.flags(format.flags() | 0x80);

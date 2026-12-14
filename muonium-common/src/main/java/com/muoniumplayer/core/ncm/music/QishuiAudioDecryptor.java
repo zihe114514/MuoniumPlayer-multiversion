@@ -39,7 +39,7 @@ final class QishuiAudioDecryptor {
             throw new IOException("汽水加密音频大小异常: " + size);
         }
         byte[] encrypted = Files.readAllBytes(source);
-        byte[] clear = decryptMp4(encrypted, resolveKey(playAuth));
+        byte[] clear = decodeAuthorizedAudio(encrypted, playAuth);
         Path temporary = source.resolveSibling(source.getFileName() + ".decrypted");
         Files.write(temporary, clear);
         try {
@@ -48,6 +48,11 @@ final class QishuiAudioDecryptor {
         } catch (IOException atomicUnsupported) {
             Files.move(temporary, source, StandardCopyOption.REPLACE_EXISTING);
         }
+    }
+
+    static byte[] decodeAuthorizedAudio(byte[] bytes, String playAuth) throws IOException {
+        if (bytes.length == 0 || bytes.length > MAX_FILE_BYTES) throw new IOException("汽水音频大小异常");
+        return decryptMp4(bytes, resolveKey(playAuth));
     }
 
     private static String resolveKey(String playAuth) throws IOException {
