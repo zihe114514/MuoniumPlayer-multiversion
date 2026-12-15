@@ -95,7 +95,8 @@ class SidebarSourceSwitchStaticTest {
         assertTrue(appIcons.contains("/muonium/textures/brands/qqmusic.jpg")
                         && appIcons.contains("/muonium/textures/brands/bodian.jpg")
                         && appIcons.contains("/muonium/textures/brands/gd.png")
-                        && source.contains("brandMark(disc, platform"),
+                        && source.contains("brandMark(card, platform, 16,")
+                        && source.contains("() -> CELL_TEXT_LEFT + CELL_DISC * .5, () -> card.getHeight() * .5"),
                 "QQ 与波点的 App Store 品牌图标必须接入音源选择格");
         assertTrue(read(SHEET).contains("PlatformAppIcons.widget(platform"),
                 "账号与品牌底盘必须复用 App Store 图标组件");

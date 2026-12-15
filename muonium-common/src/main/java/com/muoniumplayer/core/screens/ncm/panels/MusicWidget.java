@@ -100,7 +100,7 @@ public class MusicWidget extends RoundedRectWidget {
     private final RoundedImageWidget cover;
     private final LabelWidget lblMusicIndex, lblMusicName, lblMusicArtist, lblMusicDuration;
     private final LikeButton like;
-    private double unblockBadgeReserve;
+    private double titleCenterY;
     private Location coverLocation;
     private long durationMillis = Long.MIN_VALUE;
     private String durationLabel;
@@ -362,9 +362,7 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(batchCheckbox);
         batchCheckbox.setClickable(false);
 
-        boolean musicDirty = style.dirty;
-        double dirtyIndicatorSize = 8;
-        TrackBadges badges = new TrackBadges();
+        TrackBadges badges = new TrackBadges(style.dirty);
         if (style.vip) badges.add("VIP", TrackBadges.Tone.ACCENT, false);
         if (style.trial || style.apple) badges.add("试听", TrackBadges.Tone.MUTED, true);
         if (style.digital) badges.add("专辑", TrackBadges.Tone.MUTED, false);
@@ -379,78 +377,21 @@ public class MusicWidget extends RoundedRectWidget {
         lblMusicName.setWidthLimitType(LabelWidget.WidthLimitType.SCROLL).setBeforeRenderCallback(() -> {
             lblMusicName.setColor(displaySelected ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
             double left = cover.getRelativeX() + cover.getWidth() + 4;
-            double height = FontManager.pf14bold == null ? lblMusicName.getHeight() : FontManager.pf14bold.getFontHeight();
-            lblMusicName.setPosition(left, this.getHeight() * .5 - height - 2);
+            CFontRenderer titleFont = lblMusicName.getFont();
+            double height = titleFont == null ? lblMusicName.getHeight() : titleFont.getFontHeight();
+            titleCenterY = (getHeight() - height) * .5 - 2;
+            lblMusicName.setPosition(left, titleCenterY - badges.titleInkCenter(titleFont, lblMusicName.getLabel(), height));
             // 试听状态随登录与播放变化。复用行只读当前曲目，隐藏的标签不再占位。
             boolean trial = (style.trial && (QishuiMusicService.vipContentRestrictedToTrial()
                     || this.music.isQishuiTrialResolve())) || (style.apple && this.music.isApplePreviewOnly());
-            double space = Math.max(0, getWidth() - left - rightActionsReserve()
-                    - (musicDirty ? dirtyIndicatorSize + 4 : 0) - unblockBadgeReserve);
-            double used = badges.layout(space - 40, trial);
+            double space = Math.max(0, getWidth() - left - rightActionsReserve());
+            String source = this.music.getUnblockedSourceLabel();
+            double used = badges.layout(space - 40, trial, unblockBadgeText(this.music, source), !source.isEmpty());
             lblMusicName.setMaxWidth(space - used);
         });
         this.addChild(badges);
         badges.setBeforeRenderCallback(() -> badges.setPosition(
-                lblMusicName.getRelativeX() + lblMusicName.getWidth(),
-                lblMusicName.getRelativeY() + (lblMusicName.getHeight() - badges.getHeight()) * .5));
-
-        if (musicDirty) {
-            RoundedRectWidget dirtyIndicator = new RoundedRectWidget(0, 0, dirtyIndicatorSize, dirtyIndicatorSize);
-            this.addChild(dirtyIndicator);
-            dirtyIndicator.setRadius(1.5);
-
-            dirtyIndicator.setBeforeRenderCallback(() -> {
-                dirtyIndicator.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-                dirtyIndicator.setPosition(badges.getRelativeX() + badges.getWidth() + 2,
-                        lblMusicName.getRelativeY() + (lblMusicName.getHeight() - dirtyIndicatorSize) * .5);
-            });
-
-            dirtyIndicator.setClickable(false);
-
-            LabelWidget lblDirty = new LabelWidget("E", FontManager.pf12bold);
-            dirtyIndicator.addChild(lblDirty);
-            lblDirty.setBeforeRenderCallback(() -> {
-                lblDirty.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                lblDirty.center();
-            });
-        }
-
-        // 解灰 / 灰色标签。它的文案在点播之后才确定，所以文本、宽度、显隐全部逐帧算。
-        final double unblockBadgeOffset = musicDirty ? dirtyIndicatorSize + 3.0 : 0.0;
-        RoundedRectWidget unblockBadge = new RoundedRectWidget(0, 0, 0, 10);
-        this.addChild(unblockBadge);
-        unblockBadge.setClickable(false);
-        LabelWidget unblockText = new LabelWidget(() -> unblockBadgeText(this.music), FontManager.pf12bold);
-        unblockBadge.addChild(unblockText);
-        unblockText.setClickable(false);
-        unblockText.setBeforeRenderCallback(() -> {
-            unblockText.setColor(this.music.getUnblockedSourceLabel().isEmpty()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT) : 0xFFFFFF);
-            unblockText.center();
-        });
-        // 注意：这里不能用 unblockBadge.setHidden(true) 来隐藏自己 ——
-        // AbstractWidget.renderWidget 在 isHidden() 时直接 return，连 beforeRenderCallback 都不跑，
-        // 一旦自己把自己隐藏掉就再也没有机会恢复。改为收成 0 尺寸 + alpha 0，并只隐藏子文本。
-        unblockBadge.setBeforeRenderCallback(() -> {
-            String label = unblockBadgeText(this.music);
-            if (label.isEmpty()) {
-                unblockBadgeReserve = 0.0;
-                unblockBadge.setBounds(0, 0);
-                unblockBadge.setAlpha(0f);
-                unblockText.setHidden(true);
-                return;
-            }
-            double width = Math.max(18.0, FontManager.pf12bold.getStringWidthD(label) + 8.0);
-            unblockBadgeReserve = width + 3.0;
-            unblockText.setHidden(false);
-            unblockBadge.setBounds(width, 10);
-            unblockBadge.setRadius(2.5);
-            boolean unblocked = !this.music.getUnblockedSourceLabel().isEmpty();
-            unblockBadge.setColor(unblocked ? 0x2E9E5B : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-            unblockBadge.setAlpha(.95f);
-            unblockBadge.setPosition(badges.getRelativeX() + badges.getWidth() + 3 + unblockBadgeOffset,
-                    lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - unblockBadge.getHeight() * .5);
-        });
+                lblMusicName.getRelativeX() + lblMusicName.getWidth(), titleCenterY - badges.getHeight() * .5));
 
         lblMusicArtist = new LabelWidget(artistLine(music), FontManager.pf14);
         this.addChild(lblMusicArtist);
@@ -658,7 +599,6 @@ public class MusicWidget extends RoundedRectWidget {
         lblMusicName.setLabel(title(song));
         lblMusicArtist.setLabel(artistLine(song));
         like.rebind(song);
-        unblockBadgeReserve = 0;
         displaySelected = false;
         selectionEmphasis = 0;
         feedbackNanos = 0;
@@ -835,8 +775,10 @@ public class MusicWidget extends RoundedRectWidget {
      * 而玩家判断「我的会员能不能听到原曲」看的正是这一位。</p>
      */
     static String unblockBadgeText(Music music) {
-        if (music == null) return "";
-        String source = music.getUnblockedSourceLabel();
+        return music == null ? "" : unblockBadgeText(music, music.getUnblockedSourceLabel());
+    }
+
+    private static String unblockBadgeText(Music music, String source) {
         if (!source.isEmpty()) {
             // 换进来的是「另一首歌」，解灰换的只是「一条取流地址」，两个词不能混用。
             return (music.isCrossSourceSwitched() ? "已换源 · " : "解灰 · ") + source;
