@@ -84,10 +84,10 @@ class DetailPagesStaticTest {
     @DisplayName("歌曲条目不变：歌单页仍是紧凑口径的那一行，歌手页仍是它原来的那一行")
     void songRowsAreUntouched() throws IOException {
         String playlist = read("PlaylistPanel.java");
-        // 歌单页：行高 30、间距 0、封面左缩进 20，与重做之前逐字相同。
+        // 歌单页与搜索单曲共享紧凑行首，歌单保持行高 30、间距 0。
         assertTrue(playlist.contains("musicsPanel.setSpacing(0)"));
         assertTrue(playlist.contains(".setUniformVerticalItemHeight(30.0);"));
-        assertTrue(playlist.contains("TRACK_ROW_COVER_LEFT_INSET = 20.0"));
+        assertTrue(playlist.contains("MusicWidget.RowLayout.COMPACT"));
         assertTrue(playlist.contains("new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,"));
         assertTrue(playlist.contains("musicsPanel.setGlassFusion(GlassLook.Surface.PLAYER)"));
         // 歌手页：还是三参的那一行，没有换成别的列口径。
@@ -99,7 +99,7 @@ class DetailPagesStaticTest {
             assertFalse(source.contains("MusicWidget(") && source.contains("SPLAYER_"),
                     page + " 的歌曲行换了列口径");
         }
-        // 行控件自己这次没有被改：它的行高与封面尺寸还是原值。
+        // 行高与封面尺寸保持原值。
         String row = read("MusicWidget.java");
         assertTrue(row.contains("this.setBounds(this.getParentWidth(), 30);"));
         assertTrue(row.contains("cover.setBounds(24, 24);"));

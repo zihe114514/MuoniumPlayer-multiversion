@@ -55,7 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
    <li>{@code STabs type="bar"}：页签宽度随文字自适应、指示条是 24×3 的胶囊落在当前项中心，
        切换时 320ms 滑过去（不是旧的消失、新的出现）；</li>
-   <li>{@code SongList} 的序号列 {@code w-8 justify-center}：一位数与两位数的序号墨迹中心同 x，
+   <li>紧凑歌曲行的序号列：一位数与两位数的序号墨迹中心同 x，
        之前是右对齐贴着封面，一位数左边空出一大截。</li>
  * </ul>
  *
@@ -214,7 +214,7 @@ class MusicSearchResultsPanelRenderProbeTest {
         }
     }
 
-    /** 一位数与两位数的序号，墨迹中心要落在同一个 x 上（{@code w-8 justify-center}）。 */
+    /** 一位数与两位数的序号，墨迹中心要落在同一个 x 上。 */
     private static void assertIndexColumnIsCentered(byte[] pixels, MusicSearchResultsPanel panel) throws Exception {
         ScrollPanel results = (ScrollPanel) get(panel, "results");
         List<AbstractWidget<?>> rows = results.getChildren();
@@ -228,7 +228,7 @@ class MusicSearchResultsPanelRenderProbeTest {
     /** 量某一行的序号墨迹（行内最左侧那段有颜色的像素）的水平中心。 */
     private static double inkCenterX(byte[] pixels, AbstractWidget<?> row) {
         int x0 = (int) Math.floor(row.getX());
-        int x1 = x0 + (int) Math.round(SPlayerStyle.px(48));
+        int x1 = x0 + (int) MusicWidget.TRACK_ROW_COVER_LEFT_INSET;
         int y0 = (int) Math.round(row.getY());
         int y1 = y0 + (int) Math.round(row.getHeight());
         assertTrue(y0 >= 0 && y1 <= HEIGHT, "待测序号必须整行落在截图内，实际 y=" + y0 + ".." + y1);

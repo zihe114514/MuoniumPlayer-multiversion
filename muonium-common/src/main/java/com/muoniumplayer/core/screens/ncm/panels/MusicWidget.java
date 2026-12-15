@@ -42,12 +42,11 @@ import java.awt.*;
 public class MusicWidget extends RoundedRectWidget {
 
     private static final double DEFAULT_COVER_LEFT_INSET = 30.0;
-    /**
-     * SPlayer {@code SongList} 的序号列：{@code w-8}（32px），数字在列里居中，后面接 {@code gap-3}。
-     * 封面于是落在 {@code pl-3 + w-8 + gap-3 = 56px}。传了它就按这套摆，不传沿用旧的「右对齐贴着封面」。
-     */
-    static final double SPLAYER_INDEX_COLUMN = SPlayerStyle.px(32);
-    static final double SPLAYER_COVER_LEFT_INSET = SPlayerStyle.px(56);
+    enum RowLayout { STANDARD, COMPACT }
+    // 歌单与单曲搜索共用行首几何。与行高 30、封面 24 一样，均为 GUI 逻辑单位。
+    static final double TRACK_LIST_SIDE_INSET = 6.0;
+    static final double TRACK_ROW_COVER_LEFT_INSET = 18.0;
+    static final double TRACK_INDEX_CENTER = TRACK_ROW_COVER_LEFT_INSET * .5;
     private static final double PLAYING_WAVE_WIDTH = 9.0;
     private static final double PLAYING_WAVE_COVER_GAP = 5.0;
 
@@ -109,8 +108,7 @@ public class MusicWidget extends RoundedRectWidget {
     /** 第一次被渲染时向它领一个错峰号；{@code null} 表示这一行不做进场。 */
     private PanelItemEntrance.RevealQueue entranceQueue;
     private final double coverLeftInset;
-    /** 序号列宽；{@code <= 0} 表示沿用旧的右对齐（贴着封面）。 */
-    private final double indexColumnWidth;
+    private final boolean compactRow;
     /**
      * 承接右键菜单的宿主：由所在的页面提供，是页面<b>最后一个</b>子控件，所以盖在滚动区之上、
      * 也最先吃到点击。为 {@code null} 时这一行不在任何有菜单的页面里（比如灵动岛搜索结果），
@@ -131,22 +129,17 @@ public class MusicWidget extends RoundedRectWidget {
     }
 
     public MusicWidget(Music music, PlayList playList, int index) {
-        this(music, playList, index, DEFAULT_COVER_LEFT_INSET);
+        this(music, playList, index, RowLayout.STANDARD);
     }
 
-    MusicWidget(Music music, PlayList playList, int index, double coverLeftInset) {
-        this(music, playList, index, coverLeftInset, 0.0);
-    }
-
-    /** 指定序号列宽：数字在列内居中（SPlayer 的 {@code w-8 justify-center}）。 */
-    MusicWidget(Music initialMusic, PlayList playList, int initialIndex, double coverLeftInset, double indexColumnWidth) {
+    MusicWidget(Music initialMusic, PlayList playList, int initialIndex, RowLayout layout) {
         super(0, 0, 0, 30);
         this.music = initialMusic;
         this.index = initialIndex;
         this.playList = playList;
         this.style = RowStyle.of(music, playList);
-        this.coverLeftInset = Math.max(0.0, coverLeftInset);
-        this.indexColumnWidth = Math.max(0.0, indexColumnWidth);
+        this.compactRow = layout == RowLayout.COMPACT;
+        this.coverLeftInset = compactRow ? TRACK_ROW_COVER_LEFT_INSET : DEFAULT_COVER_LEFT_INSET;
 
         rrHoverIndicator = new RoundedRectWidget();
         this.addChild(rrHoverIndicator);
@@ -186,7 +179,7 @@ public class MusicWidget extends RoundedRectWidget {
                 opacity *= 1f - batchReveal;
                 boolean moving = CloudMusic.isAudibleNow();
                 waveMotion = SPlayerStyle.approach(waveMotion, moving ? 1f : 0f);
-                double waveLeft = Math.max(0.0,
+                double waveLeft = compactRow ? TRACK_INDEX_CENTER - PLAYING_WAVE_WIDTH * .5 : Math.max(0.0,
                         coverLeftInset - PLAYING_WAVE_COVER_GAP - PLAYING_WAVE_WIDTH);
                 for (int bar = 0; bar < 3; bar++) {
                     double wave = selectionMotion.pulse(bar);
@@ -293,42 +286,35 @@ public class MusicWidget extends RoundedRectWidget {
         });
         cover.setClickable(false);
 
-        lblMusicIndex = new LabelWidget(String.valueOf(index + 1), FontManager.pf14bold);
+        lblMusicIndex = new LabelWidget();
+        updateIndexLabel();
         this.addChild(lblMusicIndex);
 
         lblMusicIndex.setBeforeRenderCallback(() -> {
-            // 批量模式：序号让位给复选框（SPlayer 的 w-8 列同样如此），数字整个不画。
+            // 批量模式下序号让位给复选框。
             float number = displaySelected ? 0f : (float) (1.0 - selectionEmphasis);
-            lblMusicIndex.setAlpha(number * (1f - batchReveal) * (coverLeftInset >= 12 ? 1f - rowHover : 1f));
+            lblMusicIndex.setAlpha(number * (1f - batchReveal) * (1f - rowHover));
             if (displaySelected)
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             else
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             lblMusicIndex.centerVertically();
-            double indexX = this.indexColumnWidth > 0.0
-                    // SPlayer：w-8 列里居中。数字宽随位数变，右对齐会让「1」左边空出一大截。
-                    ? cover.getRelativeX() - SPlayerStyle.px(12) - this.indexColumnWidth
-                            + (this.indexColumnWidth - lblMusicIndex.getWidth()) * .5
+            double indexX = compactRow
+                    ? TRACK_INDEX_CENTER - lblMusicIndex.getWidth() * .5
                     : cover.getRelativeX() - 4 - lblMusicIndex.getWidth();
             lblMusicIndex.setPosition(indexX, lblMusicIndex.getRelativeY());
         });
 
         lblMusicIndex.setClickable(false);
 
-        // 批量模式的复选框：画在序号位上。SPlayer {@code SCheckbox size="small"}：16px 方框、圆角 5px，
-        // 未选是 on-surface/35 的描边，选中是主色实心加一枚白勾。
-        //
-        // <p>位置必须和序号数字用<b>同一套单位</b>算。歌单页的行是旧布局（封面左缘、行高都是「GUI 缩放 1 的
-        // 逻辑像素」），序号数字右缘贴着「封面左缘 − 4」；复选框若改用 {@code SPlayerStyle.px} 去减同一个
-        // 封面左缘，单位一混就被推到行内容区左边线之外，被裁得只剩一条竖线。</p>
+        // 序号、悬停播放、播放波形和批量选择共享紧凑行的列中心。
         RoundedRectWidget batchCheckbox = new RoundedRectWidget() {
             @Override
             public void onRender(double mouseX, double mouseY) {
                 TrackBatch batch = MusicWidget.this.batch;
                 float alpha = this.getAlpha();
-                if (coverLeftInset >= 12 && rowHover > 0f && !displaySelected && batchReveal < 1f) {
-                    double cx = indexColumnWidth > 0 ? coverLeftInset - SPlayerStyle.px(12) - indexColumnWidth * .5
-                            : (coverLeftInset - 4) * .5;
+                if (rowHover > 0f && !displaySelected && batchReveal < 1f) {
+                    double cx = compactRow ? TRACK_INDEX_CENTER : (coverLeftInset - 4) * .5;
                     SPlayerIcons.draw(SPlayerIcons.PLAY, getX() + cx, getY() + getHeight() * .5,
                             Math.min(11, coverLeftInset - 4), SPlayerStyle.a(SPlayerStyle.primary(),
                                     rowHover * (1 - selectionEmphasis) * (1 - batchReveal), alpha), true);
@@ -337,18 +323,9 @@ public class MusicWidget extends RoundedRectWidget {
                 alpha *= batchReveal;
                 float target = batch.isSelected(MusicWidget.this.music) ? 1f : 0f;
                 checkLevel = checkLevel < 0 ? target : SPlayerStyle.approach(checkLevel, target);
-                // 旧布局用行自己的逻辑像素（行高 30）；SPlayer 布局（有序号列）用 CSS 换算单位。
-                boolean splayerLayout = MusicWidget.this.indexColumnWidth > 0.0;
-                double box = splayerLayout ? SPlayerStyle.px(16) : 12.0;
-                double radius = splayerLayout ? SPlayerStyle.px(5) : 3.0;
-                double centerX;
-                if (splayerLayout) {
-                    // SPlayer：w-8 的序号列里居中，列的右缘离封面 gap-3。
-                    centerX = MusicWidget.this.coverLeftInset - SPlayerStyle.px(12) - MusicWidget.this.indexColumnWidth * .5;
-                } else {
-                    // 旧布局：占序号数字的地方 —— 右缘贴着「封面左缘 − 4」。
-                    centerX = MusicWidget.this.coverLeftInset - 4.0 - box * .5;
-                }
+                double box = 12.0;
+                double radius = 3.0;
+                double centerX = compactRow ? TRACK_INDEX_CENTER : coverLeftInset - 4.0 - box * .5;
                 double left = centerX - box * .5;
                 double top = (MusicWidget.this.getHeight() - box) * .5;
                 // 换算到屏幕坐标再画：上面的 left/top 是行内坐标，要加上本控件此刻的绝对原点。
@@ -365,7 +342,7 @@ public class MusicWidget extends RoundedRectWidget {
                     // SkijaClip.recording() 为真，stroke 直接返回、一条线都画不出来；fill 走形状登记，
                     // 由裁剪器回放，所以画得出。也不靠「外框实心 + 内框填页面底色」——
                     // 行悬停/选中时底色会变，内框填固定色会在行上留一个补丁。
-                    double border = splayerLayout ? SPlayerStyle.px(1.5) : 1.5;
+                    double border = 1.5;
                     int ink = SPlayerStyle.a(SPlayerStyle.onSurface(), .55 * (1 - checkLevel), alpha);
                     double inner = box - border * 2.0;
                     SPlayerStyle.fill(x, y, box, border, border * .5, ink);
@@ -633,10 +610,22 @@ public class MusicWidget extends RoundedRectWidget {
     RowStyle rowStyle() { return style; }
     int sourceIndex() { return index; }
 
+    private void updateIndexLabel() {
+        String number = String.valueOf(index + 1);
+        CFontRenderer font = FontManager.pf14bold;
+        if (compactRow && number.length() >= 4) {
+            font = number.length() == 4 ? FontManager.pf12bold : FontManager.pf10bold;
+        }
+        lblMusicIndex.setLabel(number);
+        lblMusicIndex.setFont(font);
+        // 复用行的第一帧也要按新序号居中，不能等 LabelWidget 画完才得到宽高。
+        if (font != null) lblMusicIndex.setBounds(font.getStringWidthD(number), font.getStringHeight(number));
+    }
+
     void moveToIndex(int sourceIndex) {
         if (index == sourceIndex) return;
         index = sourceIndex;
-        lblMusicIndex.setLabel(String.valueOf(index + 1));
+        updateIndexLabel();
     }
 
     private static String title(Music song) {
@@ -665,7 +654,7 @@ public class MusicWidget extends RoundedRectWidget {
         coverLocation = song.getSmallCoverLocation();
         coverLoaded = false;
         cover.fadeIn();
-        lblMusicIndex.setLabel(String.valueOf(index + 1));
+        updateIndexLabel();
         lblMusicName.setLabel(title(song));
         lblMusicArtist.setLabel(artistLine(song));
         like.rebind(song);

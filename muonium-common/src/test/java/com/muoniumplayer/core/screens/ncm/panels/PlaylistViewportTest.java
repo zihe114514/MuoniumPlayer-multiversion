@@ -128,7 +128,7 @@ class PlaylistViewportTest {
     private static PlaylistViewport viewport(PlayList list, TrackBatch batch, AtomicInteger built) {
         var panel = new PlaylistViewport(new PanelItemEntrance.RevealQueue(), index -> {
             built.incrementAndGet();
-            var row = new MusicWidget(list.musics.get(index), list, index, 20);
+            var row = new MusicWidget(list.musics.get(index), list, index, MusicWidget.RowLayout.COMPACT);
             row.setBatch(batch);
             return row;
         });

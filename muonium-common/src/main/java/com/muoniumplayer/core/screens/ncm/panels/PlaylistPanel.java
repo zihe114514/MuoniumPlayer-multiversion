@@ -184,10 +184,9 @@ public class PlaylistPanel extends NCMPanel {
      */
     private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
 
-    private static final double TRACK_LIST_SIDE_INSET = 8.0;
+    private static final double TRACK_LIST_SIDE_INSET = MusicWidget.TRACK_LIST_SIDE_INSET;
     /** 批量操作栏的高度（SPlayer {@code h-10}）。 */
     private static final double BATCH_BAR_HEIGHT = SPlayerStyle.px(40);
-    private static final double TRACK_ROW_COVER_LEFT_INSET = 20.0;
 
     /** 页头操作栏按钮上的图标档（SPlayer {@code SButton} medium：{@code size-4.5}）。 */
     private static final double HEADER_BUTTON_ICON = SPlayerStyle.px(18);
@@ -787,9 +786,9 @@ public class PlaylistPanel extends NCMPanel {
                 this.setPosition(0, top);
                 int total = musicsPanel.uniformRowCount();
                 boolean any = !this.batch.isEmpty();
-                // 全选框落在列表那一列上（与行的序号位同一条左缘），后面接「已选 N 首」。
-                double inset = TRACK_LIST_SIDE_INSET + SPlayerStyle.px(12);
+                // 全选与逐行复选框共用列中心，点击区比方框更宽。
                 double hitSize = SPlayerStyle.px(28);
+                double inset = TRACK_LIST_SIDE_INSET + MusicWidget.TRACK_INDEX_CENTER - hitSize * .5;
                 this.selectAllBox.setBounds(inset, (this.getHeight() - hitSize) * .5, hitSize, hitSize);
                 this.selectAllBox.setHidden(total == 0);
                 double buttonHeight = SPlayerStyle.px(28);
@@ -825,7 +824,7 @@ public class PlaylistPanel extends NCMPanel {
             if (total == 0) return;
             int selected = this.batch.size();
             double centerY = this.getY() + this.getHeight() * .5;
-            double centerX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() * .5;
+            double centerX = this.selectAllBox.getX() + this.selectAllBox.getWidth() * .5;
             // SCheckbox small：16px、rounded-[5px]；选中或半选时主色实心，否则 on-surface/35 描边。
             double box = SPlayerStyle.px(16);
             double left = centerX - box * .5;
@@ -840,7 +839,7 @@ public class PlaylistPanel extends NCMPanel {
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .35, alpha));
             }
             // 「已选 N 首」：text-on-surface-variant；可用宽度到最左边那颗动作按钮为止，放不下就截断。
-            double textX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() + SPlayerStyle.px(8);
+            double textX = this.getX() + TRACK_LIST_SIDE_INSET + MusicWidget.TRACK_ROW_COVER_LEFT_INSET;
             if (selected != lastCount) {
                 countReveal = lastCount < 0 ? 1f : .55f;
                 lastCount = selected;
@@ -848,7 +847,7 @@ public class PlaylistPanel extends NCMPanel {
             }
             countReveal = SPlayerStyle.approach(countReveal, 1f);
             SPlayerStyle.text(SPlayerStyle.textSm(false), countLabel, textX, centerY,
-                    Math.max(1.0, this.invert.getRelativeX() - SPlayerStyle.px(8) - textX),
+                    Math.max(1.0, this.invert.getX() - SPlayerStyle.px(8) - textX),
                     SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), countReveal, alpha));
         }
     }
@@ -999,7 +998,7 @@ public class PlaylistPanel extends NCMPanel {
 
     private MusicWidget createMusicRow(int index) {
         MusicWidget row = new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,
-                        TRACK_ROW_COVER_LEFT_INSET);
+                MusicWidget.RowLayout.COMPACT);
         row.setShouldOverrideMouseCursor(true);
         row.setContextMenuHost(menu);
         row.setBatch(trackBatch);

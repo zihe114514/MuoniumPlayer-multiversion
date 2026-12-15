@@ -49,16 +49,21 @@ class PlayerUiStyleStaticTest {
     }
 
     @Test
-    @DisplayName("歌单详情使用紧凑且对称的曲目列表边距")
+    @DisplayName("歌单与单曲搜索使用相同的紧凑行首与对称列表边距")
     void playlistRowsUseCompactSharedInsets() throws IOException {
         String playlist = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "PlaylistPanel.java")
                 .replace("\r\n", "\n");
         String row = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "MusicWidget.java");
-        assertTrue(playlist.contains("TRACK_LIST_SIDE_INSET = 8.0"));
+        String search = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "MusicSearchResultsPanel.java");
+        assertTrue(row.contains("TRACK_LIST_SIDE_INSET = 6.0"));
+        assertTrue(playlist.contains("TRACK_LIST_SIDE_INSET = MusicWidget.TRACK_LIST_SIDE_INSET"));
         assertTrue(playlist.contains("this.getWidth() - TRACK_LIST_SIDE_INSET * 2"));
         assertTrue(playlist.contains("setPosition(TRACK_LIST_SIDE_INSET, offsetY)"));
-        assertTrue(playlist.contains("TRACK_ROW_COVER_LEFT_INSET = 20.0"));
-        assertTrue(playlist.contains("this.playList, index,\n                        TRACK_ROW_COVER_LEFT_INSET"));
+        assertTrue(row.contains("TRACK_ROW_COVER_LEFT_INSET = 18.0"));
+        assertTrue(playlist.contains("this.playList, index,\n                MusicWidget.RowLayout.COMPACT"));
+        assertTrue(search.contains("this.catalogLayout ? MARGIN : MusicWidget.TRACK_LIST_SIDE_INSET"));
+        assertTrue(search.contains("this.results.setMargin(inset, 0, inset, 0)"));
+        assertTrue(search.contains("MusicWidget.RowLayout.COMPACT"));
         assertTrue(row.contains("DEFAULT_COVER_LEFT_INSET = 30.0"));
         assertTrue(row.contains("cover.setPosition(this.coverLeftInset, cover.getRelativeY())"));
     }

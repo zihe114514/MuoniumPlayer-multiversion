@@ -131,13 +131,15 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         this.state = this.contentSlot.stateWidget();
         this.addChild(this.contentSlot);
         this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(
-                MARGIN, SPlayerStyle.px(92),
-                Math.max(1.0, this.getWidth() - MARGIN * 2),
+                0, SPlayerStyle.px(92),
+                Math.max(1.0, this.getWidth()),
                 Math.max(1.0, this.getHeight() - SPlayerStyle.px(106))));
         this.contentSlot.contentHost().addChild(this.results);
         this.results.setSpacing(GRID_GAP);
         this.results.setBeforeRenderCallback(() -> {
-            this.results.setMargin(0);
+            // 按仍在显示的内容排版，切换分类时旧列表淡出前不横移。
+            double inset = this.catalogLayout ? MARGIN : MusicWidget.TRACK_LIST_SIDE_INSET;
+            this.results.setMargin(inset, 0, inset, 0);
             if (this.catalogLayout) this.updateCatalogGeometry();
         });
         this.addChild(new SearchTitle());
@@ -322,7 +324,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         // CopyOnWriteArrayList 没有下标写入，add 之后的号就是 size - 1。
         int songIndex = this.songList.musics.size() - 1;
         MusicWidget row = new MusicWidget(item.song, this.songList, songIndex,
-                MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN);
+                MusicWidget.RowLayout.COMPACT);
         row.setContextMenuHost(this.trackMenu);
         row.setEntranceAnimation(this.revealQueue);
         this.results.addChild(row);
@@ -417,9 +419,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     private static void drawSongPlaceholder(double x, double y, double width, double height, float alpha) {
         long now = SPlayerStyle.frameNanos();
-        double cover = x + MusicWidget.SPLAYER_COVER_LEFT_INSET;
-        double left = cover + 30;
-        double budget = x + width - left;
+        double cover = x + MusicWidget.TRACK_LIST_SIDE_INSET + MusicWidget.TRACK_ROW_COVER_LEFT_INSET;
+        double left = cover + 24 + 4;
+        double budget = x + width - MusicWidget.TRACK_LIST_SIDE_INSET - left;
         if (budget < 12) return;
         double stride = 30 + SPlayerStyle.px(2);
         for (int i = 0; i * stride + 30 <= height; i++) {
@@ -440,6 +442,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     private static void drawGridPlaceholder(double x, double y, double width, double height, float alpha,
                                             boolean artist) {
+        x += MARGIN;
+        width -= MARGIN * 2;
         long now = SPlayerStyle.frameNanos();
         double size = gridCardWidth(width);
         int index = 0;
