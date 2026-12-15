@@ -55,12 +55,14 @@ public final class AcousticsRuntime {
                 @Override
                 public void apply(ListenerSample sample, RoomPlan plan) {
                     SceneAcoustics.applyTarget(plan);
+                    AcousticRayDebug.publish(sample == null ? null : sample.debugPaths());
                     logSample(sample, plan);
                 }
 
                 @Override
                 public void clear() {
                     roomLogged = false;
+                    AcousticRayDebug.publish(null);
                     SceneAcoustics.clearTarget();
                 }
 

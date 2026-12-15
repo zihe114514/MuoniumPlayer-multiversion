@@ -125,6 +125,7 @@ public final class MuoniumPlayerNeoForge {
     private void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
         WorldLyricsBridge.worldRenderEnd();
+        com.muoniumplayer.compat.mc.SpeakerRenderBridge.render(true);
     }
 
     /**

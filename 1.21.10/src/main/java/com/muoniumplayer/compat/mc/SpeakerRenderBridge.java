@@ -1,5 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -31,7 +33,8 @@ public final class SpeakerRenderBridge {
 
     /** 帧尾调用(各树的帧尾挂点);debug 关闭态零成本。 */
     public static void render() {
-        if (broken || !SpeakerManager.hasSpeaker()) {
+        final AcousticRayDebug.Paths rays = AcousticRayDebug.current();
+        if (broken || (rays == null && !SpeakerManager.hasSpeaker())) {
             return;
         }
         try {
@@ -41,7 +44,7 @@ public final class SpeakerRenderBridge {
             }
             final com.muoniumplayer.core.ncm.music.acoustics.SpeakerState s =
                     com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.get();
-            if (s == null) {
+            if (s == null && rays == null) {
                 return;
             }
             final Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
@@ -50,15 +53,25 @@ public final class SpeakerRenderBridge {
                     ? 0x3CE86A : 0xF0C440;
 
             final PoseStack poseStack = new PoseStack();
-            final float cx = (float) (s.x() - cam.x);
-            final float cy = (float) (s.y() - cam.y);
-            final float cz = (float) (s.z() - cam.z);
+            final var camera = mc.gameRenderer.getMainCamera();
+            poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(camera.getXRot()));
+            poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(camera.getYRot() + 180f));
+            final float cx = s == null ? 0 : (float) (s.x() - cam.x);
+            final float cy = s == null ? 0 : (float) (s.y() - cam.y);
+            final float cz = s == null ? 0 : (float) (s.z() - cam.z);
 
             final MultiBufferSource.BufferSource buffers =
                     mc.renderBuffers().bufferSource();
             final VertexConsumer consumer = buffers.getBuffer(RenderType.lines());
-            box(consumer, poseStack.last(), cx, cy, cz, HALF, rgb, 230);
-            cross(consumer, poseStack.last(), cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
+            final PoseStack.Pose pose = poseStack.last();
+            if (rays != null) {
+                rays.draw(cam.x, cam.y, cam.z, (ax, ay, az, bx, by, bz, color, alpha) ->
+                        line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha));
+            }
+            if (s != null) {
+                box(consumer, pose, cx, cy, cz, HALF, rgb, 230);
+                cross(consumer, pose, cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
+            }
             buffers.endBatch();
         } catch (Throwable ignored) {
             broken = true;

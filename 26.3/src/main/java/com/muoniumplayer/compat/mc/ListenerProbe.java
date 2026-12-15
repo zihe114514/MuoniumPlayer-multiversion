@@ -17,6 +17,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntime;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
 import com.muoniumplayer.core.ncm.music.acoustics.EnergyField;
 import com.muoniumplayer.core.ncm.music.acoustics.DirectPath;
 import com.muoniumplayer.core.ncm.music.acoustics.ListenerSample;
@@ -179,7 +180,8 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
                     || cachedOrigin.distanceToSqr(origin) > STATIONARY_SQ
                     || cachedEar.distanceToSqr(eye) > STATIONARY_SQ;
             capturesSinceCast++;
-            if (moved || cachedStats == null || capturesSinceCast >= STALE_EVERY) {
+            if (moved || cachedStats == null || capturesSinceCast >= STALE_EVERY
+                    || AcousticRayDebug.needsCapture(cachedStats.rays)) {
                 // 射线数自适应(见 RAY_COUNT_*):移动时降密保响应,站定升密保精度。
                 stats = castField(world, origin, eye, moved ? RAY_COUNT_MOVING : RAY_COUNT_SETTLED);
                 cachedStats = stats;
@@ -249,6 +251,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             @Override public float[] tapHighRatios() { return stats.tapHighRatio; }
             @Override public float[] tapPans() { return pans; }
             @Override public EnergyField bandHistogram() { return stats.histogram; }
+            @Override public AcousticRayDebug.Paths debugPaths() { return stats.rays; }
             @Override public boolean hasDirectSource() { return hasSource; }
             @Override public float directDistanceMeters() { return directDist; }
             @Override public float directOcclusion() { return directOccl; }
@@ -328,6 +331,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         final float[] tapArrZ;
         final float[] tapHoriz;
         final EnergyField histogram;
+        final AcousticRayDebug.Paths rays;
 
         GeomStats(AcousticRayField.Stats stats) {
             this.enclosure = stats.enclosure;
@@ -346,6 +350,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             this.tapArrZ = stats.tapArrZ;
             this.tapHoriz = stats.tapHoriz;
             this.histogram = stats.histogram;
+            this.rays = stats.debugPaths;
         }
     }
 

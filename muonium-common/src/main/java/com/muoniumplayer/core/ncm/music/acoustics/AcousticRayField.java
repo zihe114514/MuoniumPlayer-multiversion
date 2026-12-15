@@ -43,7 +43,6 @@ public final class AcousticRayField {
     private static final double TRAP_FULL_HITS = 4.0;
     /** 分频带空气吸收(能量比例/米):{低,中,高}。 */
     private static final double[] AIR_ENERGY_PER_METER = {0.9990, 0.9970, 0.9920};
-    private static final double AIR_HF_CUTOFF_HZ = 8000.0;
 
     /** 体素世界的投射抽象。所有坐标为世界米。 */
     public interface Tracer {
@@ -98,7 +97,7 @@ public final class AcousticRayField {
         public static final Stats NONE = new Stats(0f, 0f, 0f, 0, ListenerSample.NO_HIT, 0f, 0f,
                 new float[EnergyField.BANDS], 0f, 0,
                 new float[0], new float[0], new float[0], new float[0], new float[0], new float[0],
-                new EnergyField());
+                new EnergyField(), null);
 
         /** 首次命中占比(含地面)。 */
         public final float enclosure;
@@ -122,12 +121,14 @@ public final class AcousticRayField {
         public final float[] tapArrZ;
         public final float[] tapHoriz;
         public final EnergyField histogram;
+        public final AcousticRayDebug.Paths debugPaths;
 
         Stats(float enclosure, float trapped, float escape, int escapeTransitions,
               float firstHitMean, float segMean,
               float reflectivity, float[] bandRho, float reachable, int tapCount,
               float[] tapDelays, float[] tapGains, float[] tapHighRatio,
-              float[] tapArrX, float[] tapArrZ, float[] tapHoriz, EnergyField histogram) {
+              float[] tapArrX, float[] tapArrZ, float[] tapHoriz, EnergyField histogram,
+              AcousticRayDebug.Paths debugPaths) {
             this.enclosure = enclosure;
             this.trapped = trapped;
             this.escape = escape;
@@ -145,6 +146,7 @@ public final class AcousticRayField {
             this.tapArrZ = tapArrZ;
             this.tapHoriz = tapHoriz;
             this.histogram = histogram;
+            this.debugPaths = debugPaths;
         }
     }
 
@@ -152,6 +154,7 @@ public final class AcousticRayField {
     public static Stats cast(Tracer world, double ox, double oy, double oz,
                              double ex, double ey, double ez, int rayCount) {
         final int rays = Math.max(32, rayCount);
+        final AcousticRayDebug.Recorder recorder = AcousticRayDebug.begin(rays);
         int firstHits = 0;
         int segCount = 0;
         int reflectHits = 0;
@@ -163,13 +166,15 @@ public final class AcousticRayField {
         double segSum = 0;
         double reflectSum = 0;
         final double[] bandRhoSum = new double[EnergyField.BANDS];
-        final float[] tapDelays = new float[Math.multiplyExact(rays, MAX_BOUNCES + 1)];
+        // 只缓存可进入早反射渲染的最强路径。所有可达路径仍参与晚期能量统计。
+        final float[] tapDelays = new float[SceneResponse.TAP_MAX];
         final float[] tapGains = new float[tapDelays.length];
         final float[] tapHighRatio = new float[tapDelays.length];
         final float[] tapArrX = new float[tapDelays.length];
         final float[] tapArrZ = new float[tapDelays.length];
         final float[] tapHoriz = new float[tapDelays.length];
         int tapCount = 0;
+        int weakest = 0;
 
         // 渲染里直达声零延迟:抽头/直方图的到达时刻要减去直达路程
         final double directBase = Math.sqrt((ox - ex) * (ox - ex) + (oy - ey) * (oy - ey)
@@ -177,23 +182,23 @@ public final class AcousticRayField {
         final EnergyField histogram = new EnergyField();
         final double[] eRet = new double[EnergyField.BANDS];
         final float[] rho = new float[EnergyField.BANDS];
+        final Object sourceKey = world.blockKeyAt(ox, oy, oz);
 
         for (int i = 0; i < rays; i++) {
+            final boolean trace = recorder != null && recorder.select(i);
             // 黄金角逆序 + 纬度微抖:相邻两轮方向序列交错,打破纯斐波那契格的环状伪影
             final double idx = (rays - 1 - i) + 0.5;
             final double longitude = GOLDEN_ANGLE * idx;
-            final double latitude = Math.asin(Math.max(-1.0, Math.min(1.0,
-                    idx / rays * 2.0 - 1.0 + 0.0033 * Math.sin(idx * 12.9898))));
-            double dx = Math.cos(latitude) * Math.cos(longitude);
-            double dy = Math.sin(latitude);
-            double dz = Math.cos(latitude) * Math.sin(longitude);
+            double dy = Math.max(-1.0, Math.min(1.0,
+                    idx / rays * 2.0 - 1.0 + 0.0033 * Math.sin(idx * 12.9898)));
+            final double horizontal = Math.sqrt(1.0 - dy * dy);
+            double dx = horizontal * Math.cos(longitude);
+            double dz = horizontal * Math.sin(longitude);
             double fx = ox;
             double fy = oy;
             double fz = oz;
-            Object ignore = world.blockKeyAt(ox, oy, oz);
+            Object ignore = sourceKey;
             double outPath = 0;
-            double retention = 1;
-            double energyReach = 1;
             eRet[0] = eRet[1] = eRet[2] = 1.0;
             int hits = 0;
             Object previousHitKey = null;
@@ -217,7 +222,6 @@ public final class AcousticRayField {
                         && hit.nx == previousNx && hit.ny == previousNy && hit.nz == previousNz
                         && dx * previousDx + dy * previousDy + dz * previousDz > -0.25;
                 if (rehitSameFace) {
-                    energyReach *= ENERGY_CUTOFF;
                     break;
                 }
                 previousHitKey = hit.key;
@@ -241,38 +245,47 @@ public final class AcousticRayField {
                 reflectHits++;
                 hits++;
                 reflectSum += (rho[0] + rho[1] + rho[2]) / 3.0;
-                double rhoMean = 0;
+                // 材质表里石材、金属的标定值超过 1。三带等比缩放，保留它们的谱差。
+                final double strongest = Math.max(rho[0], Math.max(rho[1], rho[2]));
+                final double scale = strongest > ENERGY_REFLECT_MAX ? ENERGY_REFLECT_MAX / strongest : 1.0;
                 for (int band = 0; band < EnergyField.BANDS; band++) {
                     bandRhoSum[band] += rho[band];
-                    eRet[band] *= Math.max(ENERGY_REFLECT_MIN, Math.min(ENERGY_REFLECT_MAX, rho[band]));
-                    rhoMean += rho[band];
+                    eRet[band] *= Math.max(ENERGY_REFLECT_MIN, rho[band] * scale);
                 }
-                rhoMean = Math.max(0.02, Math.min(2.25, rhoMean / EnergyField.BANDS));
-                // 早期抽头走「幅度」模型:逐弹 √反射率连乘
-                retention *= Math.max(0.15, Math.min(0.92, Math.sqrt(rhoMean)));
 
                 final double sx = hit.x + hit.nx * SKIN;
                 final double sy = hit.y + hit.ny * SKIN;
                 final double sz = hit.z + hit.nz * SKIN;
-                if (world.cast(sx, sy, sz, ex, ey, ez, null) == null) {
+                // 镜面方向继续弹射；回耳连接近似为漫反射，背面没有出射能量。
+                final double rx = ex - hit.x, ry = ey - hit.y, rz = ez - hit.z;
+                final double normalDistance = rx * hit.nx + ry * hit.ny + rz * hit.nz;
+                final boolean canReturn = normalDistance > 0 && world.cast(sx, sy, sz, ex, ey, ez, null) == null;
+                if (trace) recorder.hit(bounce, fx, fy, fz, sx, sy, sz, ex, ey, ez, canReturn, eRet[1]);
+                if (canReturn) {
                     reachable++;
-                    final double rx = ex - sx;
-                    final double rz = ez - sz;
-                    final double returnDist = Math.sqrt(rx * rx + (ey - sy) * (ey - sy) + rz * rz);
-                    final double path = outPath + returnDist;
+                    final double returnDist = Math.sqrt(rx * rx + ry * ry + rz * rz);
+                    final double path = Math.max(directBase, outPath + returnDist);
                     final double arrival = (path - directBase) / SPEED_OF_SOUND;
-                    if (tapCount < tapDelays.length) {
-                        tapDelays[tapCount] = (float) arrival;
-                        tapGains[tapCount] = (float) (retention * 2.0 / path);
-                        tapHighRatio[tapCount] = (float) Math.min(1.0,
-                                Math.sqrt(eRet[2] / Math.max(ENERGY_REFLECT_MIN, eRet[1])));
-                        tapArrX[tapCount] = (float) rx;
-                        tapArrZ[tapCount] = (float) rz;
-                        tapHoriz[tapCount] = (float) Math.sqrt(rx * rx + rz * rz);
-                        tapCount++;
+                    final double cosine = Math.min(1, normalDistance / returnDist);
+                    final double geometric = 4.0 * cosine / Math.max(0.01, path * path);
+                    final float gain = (float) Math.sqrt(geometric * eRet[1]);
+                    if (arrival <= SceneResponse.ER_MAX_SEC && gain > SceneResponse.TAP_GAIN_FLOOR
+                            && (tapCount < tapGains.length || gain > tapGains[weakest])) {
+                        final int slot = tapCount < tapGains.length ? tapCount++ : weakest;
+                        tapDelays[slot] = (float) arrival;
+                        tapGains[slot] = gain;
+                        tapHighRatio[slot] = (float) Math.sqrt(Math.min(1.0, eRet[2] / eRet[1]));
+                        tapArrX[slot] = (float) rx;
+                        tapArrZ[slot] = (float) rz;
+                        tapHoriz[slot] = (float) Math.sqrt(rx * rx + rz * rz);
+                        if (slot == weakest && tapCount == tapGains.length) {
+                            for (int k = 0; k < tapCount; k++) {
+                                if (tapGains[k] < tapGains[weakest]) weakest = k;
+                            }
+                        } else if (gain < tapGains[weakest]) {
+                            weakest = slot;
+                        }
                     }
-                    // 能量 = 逐频带反射率连乘 × 空气吸收 × 几何 1/距离²
-                    final double geometric = 4.0 / (path * path);
                     for (int band = 0; band < EnergyField.BANDS; band++) {
                         histogram.accumulate(band, arrival, geometric * eRet[band]
                                 * Math.pow(AIR_ENERGY_PER_METER[band], path));
@@ -293,12 +306,13 @@ public final class AcousticRayField {
                 fz = sz;
                 ignore = hit.key;
             }
+            if (trace) recorder.endRay();
             if (hits > 0) {
                 trappedWeight += Math.min(1.0, Math.max(0, hits - 1) / TRAP_FULL_HITS);
             }
         }
 
-        if (firstHits == 0) {
+        if (firstHits == 0 && recorder == null) {
             return Stats.NONE;
         }
         // 一条射线从首命中继续多次无命中,等价于声线持续逸出;用它降低实际
@@ -306,20 +320,21 @@ public final class AcousticRayField {
         final float lateEnclosure = (float) (trappedWeight / rays)
                 * (1f - 0.75f * (escapeTransitions > 0
                         ? escapedPostHit / (float) escapeTransitions : 0f));
-        final float firstMean = (float) (firstSum / firstHits);
-        final float segMean = segCount > 0 ? (float) (segSum / segCount) : firstMean;
+        final float firstMean = firstHits == 0 ? ListenerSample.NO_HIT : (float) (firstSum / firstHits);
+        final float segMean = segCount > 0 ? (float) (segSum / segCount) : Math.max(0, firstMean);
         final float reflectivity = reflectHits > 0
-                ? (float) (reflectSum / reflectHits) : DEFAULT_REFLECTIVITY;
+                ? (float) (reflectSum / reflectHits) : 0f;
         final float[] bandRho = new float[EnergyField.BANDS];
         for (int band = 0; band < EnergyField.BANDS; band++) {
             bandRho[band] = reflectHits > 0
-                    ? (float) (bandRhoSum[band] / reflectHits) : DEFAULT_REFLECTIVITY;
+                ? (float) (bandRhoSum[band] / reflectHits) : 0f;
         }
         final float reach = reflectHits > 0 ? reachable / (float) reflectHits : 0f;
         return new Stats(firstHits / (float) rays,
                 lateEnclosure,
                 escapeTransitions > 0 ? escapedPostHit / (float) escapeTransitions : 0f,
                 escapeTransitions, firstMean, segMean, reflectivity, bandRho, reach,
-                tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz, histogram);
+                tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz, histogram,
+                recorder == null ? null : recorder.finish());
     }
 }

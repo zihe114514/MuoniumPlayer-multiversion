@@ -3,8 +3,6 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.function.IntPredicate;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -170,5 +168,58 @@ class AcousticRayFieldTest {
     void noHitsGivesNone() {
         final AcousticRayField.Stats s = cast((x, y, z) -> false, STONE, 0.5, 1.6, 0.5);
         assertEquals(AcousticRayField.Stats.NONE, s);
+    }
+
+    @Test
+    void debugShowsSampledSegmentsWithoutChangingTheField() {
+        final Voxels.Solid room = (x, y, z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7;
+        final AcousticRayField.Stats plain = cast(room, STONE, 3.5, 1.6, 3.5);
+        assertTrue(plain.debugPaths == null);
+        AcousticRayDebug.setEnabled(true);
+        try {
+            assertTrue(AcousticRayDebug.needsCapture(null));
+            final AcousticRayField.Stats traced = cast(room, STONE, 3.5, 1.6, 3.5);
+            assertEquals(plain.histogram.totalEnergy(1), traced.histogram.totalEnergy(1));
+            assertEquals(128, traced.tapCount);
+            assertEquals(128, traced.tapGains.length);
+            assertTrue(traced.tapHighRatio[0] < 1, "石材高频与中频应保留差异");
+            assertTrue(!AcousticRayDebug.needsCapture(traced.debugPaths));
+            AcousticRayDebug.publish(traced.debugPaths);
+            int[] counts = new int[2];
+            AcousticRayDebug.current().draw(3.5, 1.6, 3.5, (ax, ay, az, bx, by, bz, rgb, alpha) -> {
+                counts[0]++;
+                if (rgb == 0x65F49A) {
+                    counts[1]++;
+                    assertEquals(0f, Math.abs(bx) + Math.abs(by) + Math.abs(bz));
+                }
+            });
+            assertTrue(counts[0] <= 24 * (4 * 4 + 1));
+            assertEquals(24, counts[1]);
+            AcousticRayDebug.setEnabled(false);
+            AcousticRayDebug.setEnabled(true);
+            AcousticRayDebug.publish(traced.debugPaths);
+            assertTrue(AcousticRayDebug.current() == null, "重新开启后不能显示旧快照");
+            assertTrue(AcousticRayDebug.needsCapture(traced.debugPaths));
+        } finally {
+            AcousticRayDebug.setEnabled(false);
+        }
+    }
+
+    @Test
+    void aBackFacingWallCannotReturnSoundThroughItsSurface() {
+        final AcousticRayField.Tracer wall = new AcousticRayField.Tracer() {
+            public Object blockKeyAt(double x, double y, double z) { return null; }
+            public AcousticRayField.Hit cast(double x, double y, double z,
+                                             double tx, double ty, double tz, Object ignore) {
+                return x == 0 && tx > 1 ? new AcousticRayField.Hit(1, 0, 0, -1, 0, 0, 1) : null;
+            }
+        };
+        final var front = AcousticRayField.cast(wall, 0, 0, 0, 0, 0, 0, 32);
+        final var grazing = AcousticRayField.cast(wall, 0, 0, 0, 0.9, Math.sqrt(0.99), 0, 32);
+        final var back = AcousticRayField.cast(wall, 0, 0, 0, 2, 0, 0, 32);
+        assertTrue(front.tapCount > 0 && grazing.tapCount > 0);
+        assertEquals(Math.sqrt(0.1), grazing.tapGains[0] / front.tapGains[0], 1e-6);
+        assertEquals(0, back.tapCount);
+        assertTrue(back.histogram.isEmpty());
     }
 }

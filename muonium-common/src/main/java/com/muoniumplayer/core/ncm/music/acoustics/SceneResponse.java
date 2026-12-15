@@ -489,9 +489,8 @@ public final class SceneResponse {
 
     // ---- 早期反射抽头 ----
 
-    /** 抽头上限(超出按能量截断):实机日志显示密集房间可测到 74-83 条可达反射,
-     *  只交付 128 条会肉眼可见地「稀」—— 早声场密度就是细腻感的本体。 */
-    private static final int TAP_MAX = 128;
+    /** 几何缓存与计划共用相同的早反射预算。 */
+    static final int TAP_MAX = 128;
     /** 单耳抽头幅度和上限:密集房间几十条相近抽头同时叠加会周期性超 1.0
      *  (DJ 满幅音乐下直接削波炸耳);超出整体等比压缩 —— 扩散场能量守恒。
      *  1.1 = 原 0.9 × 1.22:小空间的混响密度感主要来自早反射能量和,
@@ -502,7 +501,7 @@ public final class SceneResponse {
      *  一起削掉。过密的能量由这条和约束整体摊薄。</p> */
     private static final float TAP_SUM_CEIL = 1.5f;
     /** 抽头延迟上限:更晚的反射归尾部管。 */
-    private static final float ER_MAX_SEC = 0.24f;
+    static final float ER_MAX_SEC = 0.24f;
     /** 低于此能量的抽头直接丢弃。 */
-    private static final float TAP_GAIN_FLOOR = 1e-4f;
+    static final float TAP_GAIN_FLOOR = 1e-4f;
 }

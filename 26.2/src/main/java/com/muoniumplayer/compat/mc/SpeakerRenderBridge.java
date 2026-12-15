@@ -1,5 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -42,7 +44,8 @@ public final class SpeakerRenderBridge {
      * @param collector 本帧的 submit 收集器
      */
     public static void collect(SubmitNodeCollector collector) {
-        if (broken || collector == null || !SpeakerManager.hasSpeaker()) {
+        final AcousticRayDebug.Paths rays = AcousticRayDebug.current();
+        if (broken || collector == null || (rays == null && !SpeakerManager.hasSpeaker())) {
             return;
         }
         try {
@@ -52,7 +55,7 @@ public final class SpeakerRenderBridge {
             }
             final com.muoniumplayer.core.ncm.music.acoustics.SpeakerState s =
                     com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.get();
-            if (s == null) {
+            if (s == null && rays == null) {
                 return;
             }
             final Vec3 cam = mc.gameRenderer.mainCamera().position();
@@ -63,11 +66,16 @@ public final class SpeakerRenderBridge {
                     ? 0x3CE86A : 0xF0C440;
 
             final PoseStack poseStack = new PoseStack(); // 根矩阵 = 单位阵(见类注释)
-            final float cx = (float) (s.x() - cam.x);
-            final float cy = (float) (s.y() - cam.y);
-            final float cz = (float) (s.z() - cam.z);
+            final float cx = s == null ? 0 : (float) (s.x() - cam.x);
+            final float cy = s == null ? 0 : (float) (s.y() - cam.y);
+            final float cz = s == null ? 0 : (float) (s.z() - cam.z);
 
             collector.submitCustomGeometry(poseStack, RenderTypes.lines(), (pose, consumer) -> {
+                if (rays != null) {
+                    rays.draw(cam.x, cam.y, cam.z, (ax, ay, az, bx, by, bz, color, alpha) ->
+                            line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha));
+                }
+                if (s == null) return;
                 // 立方体 12 条棱
                 box(consumer, pose, cx, cy, cz, HALF, rgb, 230);
                 // 底座十字:标记「这里可以站」,也是降级状态之外的第三重确认

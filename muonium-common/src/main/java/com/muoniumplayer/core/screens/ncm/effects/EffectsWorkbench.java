@@ -4,6 +4,7 @@ import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientSettings;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
@@ -1399,7 +1400,7 @@ public class EffectsWorkbench extends NcmSheet {
         double top = contentTop(view), width = layout.viewport.width();
         double iconSize = layout.surface.width() < 500 ? 40 : 52;
         double textWidth = Math.max(1, width - 92);
-        String heading = "让音乐置身于世界", description = "独立的输出尾链 · ViPER 关闭时也可使用";
+        String heading = "让音乐置身于世界", description = "在石洞里听见回响，走到露天时余音散去。关闭 ViPER 也能使用。";
         double headingHeight = painter.lines(EffectsTypography.heading(), heading, textWidth).length * painter.lineHeight(EffectsTypography.heading());
         double descriptionHeight = painter.lines(EffectsTypography.body(), description, textWidth).length * painter.lineHeight(EffectsTypography.body());
         Box hero = new Box(layout.viewport.x(), top, width, Math.max(104, 32 + headingHeight + descriptionHeight));
@@ -1410,7 +1411,7 @@ public class EffectsWorkbench extends NcmSheet {
         top = hero.bottom() + 14;
         top = environmentRow(canvas, "acoustics.water", "水面之下", "浸入水中时让音乐变得低沉、朦胧", Icon.WATER,
                 new Box(layout.viewport.x(), top, width, 76), submersion, () -> flipAcousticsPart("submersion"), interactive) + 10;
-        top = environmentRow(canvas, "acoustics.enclosure", "封闭空间", "屋顶与墙壁的围合改变反射与空间感", Icon.ROOM,
+        top = environmentRow(canvas, "acoustics.enclosure", "封闭空间", "根据墙面距离、材质和开口调整回声与余音", Icon.ROOM,
                 new Box(layout.viewport.x(), top, width, 76), enclosure, () -> flipAcousticsPart("enclosure"), interactive) + 10;
         top = environmentRow(canvas, "acoustics.rain", "降水天气", "雨雪与雷暴时降低音乐存在感，给环境声留空间", Icon.RAIN,
                 new Box(layout.viewport.x(), top, width, 76), rainfall, () -> flipAcousticsPart("rainfall"), interactive) + 18;
@@ -1423,8 +1424,13 @@ public class EffectsWorkbench extends NcmSheet {
         slider(canvas, "acoustics.strength", new Box(row.x() + 17, row.y() + 58, width - 34, 24), strength, 0, 100, false,
                 v -> strength = (int) Math.round(v), interactive);
         top += 105;
-        top = readonly(canvas, "响应时序", "环境采样与参数平滑有自然延迟；保存后按新设置响应，不改变播放队列。",
-                new Box(layout.viewport.x(), top, width, 59));
+        boolean tracing = AcousticRayDebug.enabled();
+        String hint = !acoustics || !enclosure
+                ? "开启场景声学和封闭空间后，回到世界查看声音路径。"
+                : "蓝线为传播路径，黄点为反射面，绿线为可达耳边的回程。第三人称更清楚，仅本次启动有效。";
+        top = environmentRow(canvas, "acoustics.rays", "声音射线 · Debug", hint, Icon.ROOM,
+                new Box(layout.viewport.x(), top, width, 76), tracing,
+                () -> AcousticRayDebug.setEnabled(!AcousticRayDebug.enabled()), interactive);
         contentBounds(canvas, top + 12 - contentTop(view), interactive);
     }
 
