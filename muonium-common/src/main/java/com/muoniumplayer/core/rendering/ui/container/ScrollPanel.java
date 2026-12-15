@@ -95,6 +95,11 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     /** 显式要求画在视口内侧时的内缩量（浮层用，见 {@link #setIndicatorInsideViewport()}）。 */
     private static final double INDICATOR_INSET_INSIDE = 4.0;
     private final ScrollInput.Bar bar = new ScrollInput.Bar();
+
+    /** 给列表位置提示使用，与拖动命中共用当前帧的滑块坐标。 */
+    protected final double draggedThumbCenter() {
+        return bar.active() ? bar.thumbTop + bar.length * .5 : Double.NaN;
+    }
     /** 滚动结束后指示条继续停留的时长，超过就开始淡出。 */
     private static final long INDICATOR_HOLD_NANOS = 900_000_000L;
     /** 淡入/淡出速度：按毫秒线性推进，帧率无关。 */

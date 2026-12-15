@@ -173,9 +173,12 @@ public final class DeferredPanel extends NCMPanel {
         final NCMScreen screen = NCMScreen.getInstance();
         if (ticket != this.attempt || this.released) return;
         this.loading = false;
-        if (hostGeneration != screen.getContentHostGeneration()) return;
-        // 用户已经点了别处：这一页不再是当前内容页，结果作废。
-        if (!screen.isContentPanelActive(this)) return;
+        if (hostGeneration != screen.getContentHostGeneration() || !screen.isContentPanelActive(this)) {
+            resumeLoadOnReturn(() -> {
+                if (ticket == this.attempt && !this.released) this.startLoading();
+            });
+            return;
+        }
 
         if (error == null && panel != null) {
             // 语义键转交给真页面：replaceCurrentPanel 走 innerSetCurrentPanel 时，屏幕上的

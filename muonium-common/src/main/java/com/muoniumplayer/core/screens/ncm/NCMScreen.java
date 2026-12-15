@@ -96,8 +96,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /**
      * 下一次换页按后退播。
      *
-     * <p>历史栈里的条目是 {@link #actions} 存的 {@code Runnable}，它们不知道自己是被点出来的还是被
-     * 返回键退出来的，所以方向只能由调用方先声明、换页时取走并清掉。</p>
+     * <p>前进和后退复用同一个页面对象，方向由调用方先声明、换页时取走并清掉。</p>
      */
     private boolean pendingNavigationBackward;
 
@@ -263,6 +262,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (reopening && this.currentPanel instanceof HomePanel) {
             ((HomePanel) this.currentPanel).onHostOpened();
         }
+        if (reopening && this.currentPanel != null) this.currentPanel.resumeContent();
         if (this.currentPanel == null && this.initialLayoutStage != 0) {
             skipNextLayoutAfterPrewarm = false;
             if (reopening) this.dirty = false;
@@ -867,7 +867,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         boolean headerMenu = playlistsPanel != null
                 && playlistsPanel.getHeaderLayer() != null && playlistsPanel.getHeaderLayer().isMenuOpen();
         boolean controlsCapture = controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY);
-        boolean blocked = modal != null || musicLyricsPanel != null || headerMenu;
+        boolean blocked = modal != null || musicLyricsPanel != null || headerMenu
+                || (currentPanel != null && currentPanel.openContentMenu() != null);
         if (controlsBar != null) {
             controlsBar.prepareInput(blocked || closing || initialLayoutStage != 0 || scrollCapture.active());
         }
@@ -1477,8 +1478,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
     public LoginRenderer loginRenderer = null;
 
-    int currentActionPointer = 0;
-    List<Runnable> actions = new ArrayList<>();
+    // 历史页包含已分页的结果与控件树，限制长时间连续浏览时的常驻数量。
+    private static final int HISTORY_LIMIT = 24;
+    private int currentActionPointer;
+    private final List<NCMPanel> actions = new ArrayList<>();
 
     /**
      * 搜索联想那类「新请求作废旧请求」的闸门。<b>不是</b>换页加载用的 —— 换页加载见
@@ -1509,27 +1512,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     private void setCurrentPanel(NCMPanel panel, boolean initOnMount) {
+        boolean repeated = panel == this.currentPanel;
         this.innerSetCurrentPanel(panel, initOnMount);
-
-        if (panel != null) {
-            Runnable action = () -> this.innerSetCurrentPanel(panel, false);
-
-            if (actions.isEmpty()) {
-                currentActionPointer = 0;
-                actions.add(action);
-            } else {
-                ++ currentActionPointer;
-
-                while (actions.size() > currentActionPointer + 1)
-                    actions.remove(actions.size() - 1);
-
-                if (currentActionPointer < actions.size()) {
-                    actions.set(currentActionPointer, action);
-                } else {
-                    actions.add(action);
-                }
-            }
-        }
+        if (panel == null || repeated || panel != this.currentPanel) return;
+        while (actions.size() > currentActionPointer + 1) actions.remove(actions.size() - 1);
+        actions.add(panel);
+        if (actions.size() > HISTORY_LIMIT) actions.remove(0);
+        currentActionPointer = actions.size() - 1;
     }
 
     /**
@@ -1546,15 +1535,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.innerSetCurrentPanel(panel, true);
         if (panel == null) return;
 
-        Runnable action = () -> this.innerSetCurrentPanel(panel, false);
         if (actions.isEmpty()) {
             currentActionPointer = 0;
-            actions.add(action);
+            actions.add(panel);
             return;
         }
-        while (actions.size() > currentActionPointer + 1)
-            actions.remove(actions.size() - 1);
-        actions.set(currentActionPointer, action);
+        actions.set(currentActionPointer, panel);
     }
 
     /**
@@ -1604,13 +1590,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         return this.currentPanel;
     }
 
-    /**
-     * 立即返回前一个内容页。现有鼠标侧键导航使用
-     * 同一历史，因此页面动画
-     * 和生命周期与播放器其余部分保持一致。
-     */
     public void reloadCurrentPanel() {
-        if (this.currentPanel instanceof PlaylistPanel || this.currentPanel instanceof PersonalFmPanel) {
+        if (this.currentPanel instanceof PlaylistPanel playlist) {
+            playlist.refreshTracks();
+        } else if (this.currentPanel instanceof PersonalFmPanel) {
             this.currentPanel.onInit();
         }
     }
@@ -1627,6 +1610,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * </ul>
      */
     public void switchSourcePanel(NCMPanel panel) {
+        actions.clear();
+        currentActionPointer = 0;
         this.clearKeepAliveCache();
         this.panelSoloFadeRequested = true;
         this.setCurrentPanel(panel);
@@ -1640,6 +1625,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     public void handleSourceChanged() {
         NCMPanel current = this.currentPanel;
+        actions.clear();
+        currentActionPointer = 0;
+        if (current != null) actions.add(current);
         if (current instanceof com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel) {
             this.clearKeepAliveCache();
             ((com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel) current).reloadForCurrentSource();
@@ -1692,6 +1680,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
+        this.contentHitStateStale = true;
+        this.scrollCapture.release();
+        if (this.currentPanel != null) {
+            var menu = this.currentPanel.openContentMenu();
+            if (menu != null) menu.close();
+        }
         boolean soloFade = this.panelSoloFadeRequested;
         this.panelSoloFadeRequested = false;
         this.splayerRouteTransition.captureDirection(this.panelTransitionBackward, this.pendingNavigationBackward);
@@ -1749,6 +1743,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.pendingPanelNavigationKey = null;
             if (shouldCallInit) {
                 this.currentPanel.onInit();
+            } else {
+                this.currentPanel.resumeContent();
             }
             this.currentPanel.setAlpha(this.splayerRouteTransition.isRunning()
                     ? this.splayerRouteTransition.newAlpha() : 1f);
@@ -1773,11 +1769,34 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             currentActionPointer = Math.max(0, actions.size() - 1);
         } else {
             currentActionPointer++;
-            actions.get(currentActionPointer).run();
+            this.innerSetCurrentPanel(actions.get(currentActionPointer), false);
         }
     }
 
     public void navigateBack() {
+        if (this.dismissTransientAction()) return;
+        this.popPage();
+    }
+
+    private boolean dismissTransientAction() {
+        if (this.controlsBar != null && this.controlsBar.dismissMenu()) return true;
+        if (this.playlistsPanel != null
+                && this.playlistsPanel.getHeaderLayer().onKeyTypedReceived('\0', Keyboard.KEY_ESCAPE)) return true;
+        if (this.playQueuePanel != null && this.playQueuePanel.isOpen()) {
+            this.playQueuePanel.setOpen(false);
+            return true;
+        }
+        if (this.currentPanel == null) return false;
+        var menu = this.currentPanel.openContentMenu();
+        if (menu != null) {
+            menu.close();
+            return true;
+        }
+        return this.currentPanel.onKeyTypedReceived('\0', Keyboard.KEY_ESCAPE)
+                || this.currentPanel.dismissLocalAction();
+    }
+
+    private void popPage() {
         // 两条出口（退历史、退回主页）都是后退。方向标志只能紧挨着真正那次换页设：
         // 它在 innerSetCurrentPanel 里被取走并清零，所以在「已经在主页、按了个空」这条
         // 什么都不做的分支上提前置位，会一路留到下一次前进，把该往右推的页推成往左。
@@ -1785,40 +1804,41 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             NCMPanel from = this.currentPanel;
             --currentActionPointer;
             this.pendingNavigationBackward = true;
-            actions.get(currentActionPointer).run();
+            this.innerSetCurrentPanel(actions.get(currentActionPointer), false);
             this.handCoverBackIfNeeded(from);
             return;
         }
 
         if (canNavigateBack()) {
             NCMPanel from = this.currentPanel;
+            // 历史最早一页不是主页时，在它之前补主页，保留「前进」且避免来回循环。
+            this.syncKeepAliveEpoch();
+            boolean initialize = this.keepAliveHome == null;
+            if (initialize) this.keepAliveHome = new HomePanel();
+            actions.add(0, this.keepAliveHome);
+            if (actions.size() > HISTORY_LIMIT) actions.remove(actions.size() - 1);
             this.pendingNavigationBackward = true;
-            this.openHome();
+            this.innerSetCurrentPanel(this.keepAliveHome, initialize);
             this.handCoverBackIfNeeded(from);
         }
     }
 
-    /**
-     * 返回这一趟的封面接力：把详情页那张大封面交回主页里同一个歌单的卡片。
-     *
-     * <p>只有「详情页 → 主页」这一趟有落点可飞，而且必须等换页之后再交起点 —— 此刻才知道目标
-     * 是不是主页；主页的卡片也要等它自己排版完才认得出该接住谁。目标主页可能把这张卡片滚在
-     * 视口外，那没人认领落点，{@code PlaylistCoverHero} 会在第一帧自己收手。</p>
-     */
+    /** 主页按歌单认领，搜索、收藏和专辑网格按原始条目认领。 */
     private void handCoverBackIfNeeded(NCMPanel from) {
         if (from instanceof PlaylistPanel && this.currentPanel instanceof HomePanel) {
             ((PlaylistPanel) from).handCoverBack();
-            if (PlaylistCoverHero.isActive()) {
-                this.splayerRouteTransition.activateCoverHero();
-                if (this.prevAnimatingPanel != null && this.prevAnimatingPanel != this.currentPanel) {
-                    this.finishDroppedPanel(this.prevAnimatingPanel);
-                }
-                this.prevAnimatingPanel = null;
-                this.prevAnimatingPanelAlpha = 0f;
-                if (this.currentPanel != null) {
-                    this.currentPanel.setAlpha(this.basePanel == null ? 1f : this.basePanel.getAlpha());
-                }
-            }
+        } else if (from == null || !from.returnToCard()) {
+            return;
+        }
+        if (!PlaylistCoverHero.isActive()) return;
+        this.splayerRouteTransition.activateCoverHero();
+        if (this.prevAnimatingPanel != null && this.prevAnimatingPanel != this.currentPanel) {
+            this.finishDroppedPanel(this.prevAnimatingPanel);
+        }
+        this.prevAnimatingPanel = null;
+        this.prevAnimatingPanelAlpha = 0f;
+        if (this.currentPanel != null) {
+            this.currentPanel.setAlpha(this.basePanel == null ? 1f : this.basePanel.getAlpha());
         }
     }
 
@@ -2121,6 +2141,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.musicSearchOverlay != null) this.musicSearchOverlay.requestClose();
         this.musicSearchOverlay = new MusicSearchOverlay();
         this.musicSearchOverlay.onInit();
+        if (this.currentPanel instanceof com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel search) {
+            this.musicSearchOverlay.editSearch(search);
+        }
     }
 
     /**
@@ -2436,7 +2459,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if (this.playlistsPanel != null
+        if (keyCode == Keyboard.KEY_ESCAPE && this.musicLyricsPanel == null) {
+            if (this.dismissTransientAction()) return;
+            if (canNavigateBack()) {
+                this.popPage();
+                return;
+            }
+        } else if (this.playlistsPanel != null
                 && this.playlistsPanel.getHeaderLayer().onKeyTypedReceived(typedChar, keyCode)) {
             return;
         }
@@ -2445,7 +2474,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if (this.currentPanel != null && this.currentPanel.onKeyTypedReceived(typedChar, keyCode)) {
+        if ((keyCode != Keyboard.KEY_ESCAPE || this.musicLyricsPanel != null)
+                && this.currentPanel != null && this.currentPanel.onKeyTypedReceived(typedChar, keyCode)) {
             return;
         }
 
@@ -2617,6 +2647,16 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     private void dispatchClick(double mouseX, double mouseY, int mouseButton,
                                boolean suggestionVisible, int suggestionRow) {
+        if (this.musicLyricsPanel == null && (mouseButton == 3 || mouseButton == 4)) {
+            if (topInputLayer() != null) {
+                if (mouseButton == 3) this.keyTyped('\0', Keyboard.KEY_ESCAPE);
+            } else if (mouseButton == 3) {
+                this.navigateBack();
+            } else if (!dismissTransientAction()) {
+                this.navigateForward();
+            }
+            return;
+        }
         if (this.downloadManagerOverlay != null) {
             this.downloadManagerOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
             return;
@@ -2742,6 +2782,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             if (this.playQueuePanel != null && this.playQueuePanel.consumeClick(mouseX, mouseY, mouseButton)) {
                 return;
             }
+            // 内容菜单先于滚动条捕获和侧栏动作。点外侧只收起，不触发背后的按钮。
+            if (this.currentPanel != null) {
+                var menu = this.currentPanel.openContentMenu();
+                if (menu != null) {
+                    menu.onMouseClicked(mouseX - menu.getX(), mouseY - menu.getY(), mouseButton);
+                    return;
+                }
+            }
             // 搜索联想下拉遮住了侧栏的歌单条目与音乐来源卡片，同样必须前置消费。
             // 光靠组件树内部「命中即 return」管不住：下面这三行是连续调用、没有早退，
             // 而 onMouseClickReceived 返回的是 void，谁也拿不到「已经被吃掉」这个信息。
@@ -2764,14 +2812,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
             this.controlsBar.onMouseClickReceived(mouseX, mouseY, mouseButton);
 
-            // 前进
-            if (mouseButton == 4) {
-                this.navigateForward();
-            }
-            /** 播放器主题的颜色语义；具体颜色由 {@link NCMTheme} 提供。 */
-            else if (mouseButton == 3) {
-                this.navigateBack();
-            }
 
         } else {
             this.musicLyricsPanel.mouseClicked(mouseX, mouseY, mouseButton);

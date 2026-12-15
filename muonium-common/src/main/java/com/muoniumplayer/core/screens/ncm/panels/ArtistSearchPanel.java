@@ -102,7 +102,13 @@ public final class ArtistSearchPanel extends NCMPanel {
             List<ArtistCatalogService.ArtistRef> result = found;
             String error = failure;
             MultiThreadingUtil.runOnMainThread(() -> {
-                if (ticket != this.requestTicket || NCMScreen.getInstance().getCurrentPanel() != this) return;
+                if (ticket != this.requestTicket) return;
+                if (!NCMScreen.getInstance().isContentPanelActive(this)) {
+                    resumeLoadOnReturn(() -> {
+                        if (ticket == this.requestTicket) load();
+                    });
+                    return;
+                }
                 this.artists = result;
                 this.loading = false;
                 this.status = error == null || error.isEmpty()

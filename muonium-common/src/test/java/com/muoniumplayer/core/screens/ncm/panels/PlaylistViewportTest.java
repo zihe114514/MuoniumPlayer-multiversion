@@ -20,6 +20,66 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlaylistViewportTest {
     @Test
+    void filteredBatchNeverIncludesHiddenTracks() {
+        var list = fixture(100);
+        var batch = new TrackBatch(list);
+        var view = viewport(list, batch, new AtomicInteger());
+        batch.enter();
+        batch.toggleAll(list.musics);
+        view.filter("song 42");
+        batch.retainVisible(view.visibleSongs());
+        assertEquals(List.of(list.musics.get(42)), batch.selectedIn(list.musics));
+        batch.invert(view.visibleSongs());
+        assertTrue(batch.isEmpty());
+    }
+
+    @Test
+    void sortAndFilterPreserveSlotsAndRestoreBrowseOffset() {
+        var list = fixture(500);
+        var view = viewport(list, new TrackBatch(list), new AtomicInteger());
+        view.sort(PlaylistSearchIndex.Sort.REVERSE, "");
+        view.scrollToOffsetImmediately(900);
+        view.filter("song 4");
+        assertEquals(0, view.actualScrollOffset);
+        assertEquals(0, view.rowOf(499));
+        view.filter("song 49");
+        assertEquals(9, view.rowOf(490));
+        assertEquals(-1, view.rowOf(480));
+        view.filter("");
+        assertEquals(900, view.actualScrollOffset);
+        assertEquals(499, view.rowOf(0));
+        view.sort(PlaylistSearchIndex.Sort.NAME, "");
+        assertEquals(2, view.rowOf(10));
+        view.sort(PlaylistSearchIndex.Sort.DURATION, "");
+        assertEquals(10, view.rowOf(10));
+        assertEquals("Song 0", list.musics.get(0).getName());
+    }
+
+    @Test
+    void deletingAboveViewportKeepsVisibleRowAndItsPixelOffset() {
+        var list = fixture(500);
+        var view = viewport(list, new TrackBatch(list), new AtomicInteger());
+        view.scrollToOffsetImmediately(900.5);
+        view.alignChildren();
+        var row = (MusicWidget) view.getChildren().get(1);
+        list.musics.remove(4);
+        view.updateLocal(list.musics, PlaylistSearchIndex.Sort.ORIGINAL, "");
+        view.alignChildren();
+        assertSame(row, view.getChildren().get(1));
+        assertEquals(-.5, row.getRelativeY(), .001);
+        assertEquals(29, row.sourceIndex());
+        assertSame(row.music, list.musics.get(29));
+    }
+
+    @Test
+    void submenuAllowsDiagonalTravelButReleasesOnReversal() {
+        assertTrue(DropdownMenu.aimsAtChild(60, 35, 50, 20, 20, 100, 10, 80));
+        assertTrue(DropdownMenu.aimsAtChild(60, 35, 70, 100, 20, 20, 10, 80));
+        assertFalse(DropdownMenu.aimsAtChild(60, 35, 70, 20, 20, 100, 10, 80));
+        assertFalse(DropdownMenu.aimsAtChild(60, 85, 50, 20, 20, 100, 10, 80));
+    }
+
+    @Test
     void firstViewportStaggersOnceAndScrollingCompletesInFlightItems() {
         var queue = new PanelItemEntrance.RevealQueue();
         var item = new PanelItemEntrance();

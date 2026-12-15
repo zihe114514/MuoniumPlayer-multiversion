@@ -758,6 +758,43 @@ public class CloudMusic implements SharedConstants {
         return removeQueuedNext(offset, null);
     }
 
+    /** 只允许原队列、原播放位置上的最后一次删除原位撤销。令牌归发起操作的队列弹层持有。 */
+    public static final class QueuedRemoval {
+        private final List<Music> queue = playList;
+        private final int current = curIdx;
+        private final long revision = queueRevision;
+        private final Music playing = currentlyPlaying;
+        private final int offset;
+        private final Music entry;
+
+        private QueuedRemoval(int offset, Music entry) {
+            this.offset = offset;
+            this.entry = entry;
+        }
+
+        public boolean isCurrent() {
+            return queue == playList && current == curIdx && playing == currentlyPlaying && revision == queueRevision;
+        }
+
+        public boolean restore() {
+            synchronized (playNextLedger) {
+                if (!isCurrent() || current < 0 || current >= queue.size()
+                        || offset > playNextLedger.pendingRun(queue, current)) return false;
+                queue.add(current + 1 + offset, entry);
+                playNextLedger.remember(entry);
+                queueRevision++;
+                return true;
+            }
+        }
+    }
+
+    public static QueuedRemoval removeQueuedNextForUndo(int offset, Music expected) {
+        synchronized (playNextLedger) {
+            if (expected == null || curIdx < 0 || !removeQueuedNext(offset, expected)) return null;
+            return new QueuedRemoval(offset, expected);
+        }
+    }
+
     public static boolean removeQueuedNext(int offset, Music expected) {
         synchronized (playNextLedger) {
             List<Music> queue = playList;

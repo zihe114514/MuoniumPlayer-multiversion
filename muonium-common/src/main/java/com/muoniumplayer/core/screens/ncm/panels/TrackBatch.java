@@ -30,7 +30,11 @@ public final class TrackBatch {
         void done(String message, boolean success);
     }
 
-    private final PlayList playlist;
+    private PlayList playlist;
+
+    void bindPlaylist(PlayList resolved) {
+        this.playlist = resolved;
+    }
     private final Set<String> selectedKeys = new LinkedHashSet<>();
     private boolean active;
 
@@ -71,10 +75,18 @@ public final class TrackBatch {
         if (!this.selectedKeys.remove(key)) this.selectedKeys.add(key);
     }
 
+    void retainVisible(List<Music> visible) {
+        if (selectedKeys.isEmpty()) return;
+        Set<String> retained = new LinkedHashSet<>();
+        for (Music song : visible) if (isSelected(song)) retained.add(song.getStableKey());
+        selectedKeys.retainAll(retained);
+    }
+
     /** 全选 / 全不选（已全选时清空）。返回是否处于全选。 */
     public boolean toggleAll(List<Music> all) {
         if (!this.active) return false;
-        boolean allSelected = !all.isEmpty() && this.selectedKeys.size() >= all.size();
+        if (all.isEmpty()) return false;
+        boolean allSelected = all.stream().allMatch(this::isSelected);
         this.selectedKeys.clear();
         if (!allSelected) {
             for (Music music : all) {
@@ -158,7 +170,8 @@ public final class TrackBatch {
                 if (ok) {
                     this.exit();
                     NCMScreen.getInstance().markDirty();
-                    NCMScreen.getInstance().reloadCurrentPanel();
+                    if (NCMScreen.getInstance().getCurrentPanel() instanceof PlaylistPanel page
+                            && page.playList == this.playlist) page.refreshTracks();
                 }
                 done.done(ok ? "已从「" + this.playlist.getName() + "」移除 " + ids.size() + " 首"
                         : "移除失败：" + error, ok);

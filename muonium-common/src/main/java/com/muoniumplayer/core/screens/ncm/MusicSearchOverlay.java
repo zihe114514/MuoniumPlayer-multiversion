@@ -107,6 +107,14 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     /** 标签文案宽度缓存。键是关键词；字号或窗口比例变化时随 {@link #rebuildEntries} 整体清空。 */
     private final Map<String, Double> tagWidthCache = new HashMap<>();
     private String query = "";
+    private UnifiedMusicSearchService.Category directCategory = UnifiedMusicSearchService.Category.SONG;
+
+    void editSearch(MusicSearchResultsPanel results) {
+        directCategory = results.category();
+        searchField.setText(results.keyword());
+        onTextChanged(results.keyword());
+        searchField.getTextField().selectAll();
+    }
     private String prefetchedQuery = "";
     private long queryChangedAt;
     private boolean closing;
@@ -253,8 +261,8 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         if (!this.query.isEmpty()) {
             this.entries.addChild(new SectionHeader(SPlayerIcons.SEARCH, "搜索建议", ""));
             String word = this.query;
-            TermRow quick = new TermRow("搜索「" + word + "」", "", 0, CONTENT_TOP,
-                    word, UnifiedMusicSearchService.Category.SONG);
+            TermRow quick = new TermRow("搜索「" + word + "」", directCategory.label, 0, CONTENT_TOP,
+                    word, directCategory);
             this.entries.addChild(this.register(quick, quick.term, quick.kind));
             int index = 0;
             for (NeteaseSearchSuggestService.Suggestion suggestion : this.visibleSuggestions) {
@@ -317,7 +325,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             Entry entry = this.keyboardEntries.get(this.activeIndex);
             this.submit(entry.term, entry.kind);
         } else {
-            this.submit(this.query, UnifiedMusicSearchService.Category.SONG);
+            this.submit(this.query, directCategory);
         }
     }
 

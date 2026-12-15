@@ -178,7 +178,8 @@ public final class TrackMenu {
                                 : "移除失败：上游未确认写入", removed);
                 if (removed) {
                     screen.markDirty();
-                    screen.reloadCurrentPanel();
+                    if (screen.getCurrentPanel() instanceof PlaylistPanel page
+                            && page.playList == playlist) page.refreshTracks();
                 }
             });
         }).whenComplete((unused, failure) -> {

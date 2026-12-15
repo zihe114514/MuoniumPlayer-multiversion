@@ -179,6 +179,13 @@ public class ControlsBar extends NCMPanel {
         return qualityMenuOpen || (trackMenu != null && trackMenu.isOpen());
     }
 
+    public boolean dismissMenu() {
+        if (!menuOpen()) return false;
+        if (trackMenu != null && trackMenu.isOpen()) trackMenu.close();
+        else qualityMenuOpen = false;
+        return true;
+    }
+
     /** automix 接缝记号在这条进度条上的平滑，见 {@link AutomixCueMarker.Glide}。 */
     private final AutomixCueMarker.Glide automixCueGlide = new AutomixCueMarker.Glide();
     /** 上一次画记号时归属的那一首；换歌时让记号吸附而不是从上一首飘过来。 */

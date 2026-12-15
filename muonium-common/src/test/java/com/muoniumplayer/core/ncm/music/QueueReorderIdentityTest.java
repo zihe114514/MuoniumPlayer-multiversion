@@ -32,6 +32,23 @@ class QueueReorderIdentityTest {
 
     private long originalRevision;
 
+    @Test
+    void undoRestoresExactDuplicateOnceAndRejectsStaleEdits() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        Music original = songs.get(2);
+        for (int i = 0; i < 3; i++) CloudMusic.playNextLedger.enqueue(songs, 0, original);
+        Music second = songs.get(2);
+        var undo = CloudMusic.removeQueuedNextForUndo(1, second);
+        assertTrue(undo.restore());
+        assertSame(second, CloudMusic.getQueuedNextSongs().get(1));
+        assertFalse(undo.restore());
+        var stale = CloudMusic.removeQueuedNextForUndo(1, second);
+        assertTrue(CloudMusic.moveQueuedNext(0, 1));
+        assertFalse(stale.restore());
+        assertEquals(2, CloudMusic.getQueuedNextCount());
+    }
+
     @BeforeEach
     void prepareQueue() {
         originalRevision = CloudMusic.queueRevision;

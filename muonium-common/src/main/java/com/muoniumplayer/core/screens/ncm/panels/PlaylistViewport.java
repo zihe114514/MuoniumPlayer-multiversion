@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -24,6 +25,14 @@ final class PlaylistViewport extends ScrollPanel {
     private final BitSet entered = new BitSet();
     private float[] opacity;
     private boolean tail;
+    private double unfilteredOffset;
+    private boolean filtering;
+    private float previewAlpha;
+    private double previewY;
+    private int previewRow = -1;
+    private String preview = "";
+    private final java.util.IdentityHashMap<MusicWidget, Double> shifts = new java.util.IdentityHashMap<>();
+    private long shiftStart;
 
     PlaylistViewport(PanelItemEntrance.RevealQueue reveal, IntFunction<MusicWidget> factory) {
         this.reveal = reveal;
@@ -31,6 +40,7 @@ final class PlaylistViewport extends ScrollPanel {
     }
 
     void replace(PlayList playlist, List<Music> songs) {
+        shifts.clear();
         for (AbstractWidget<?> child : getChildren()) child.clearViewportHover();
         getChildren().clear();
         window.clear();
@@ -41,6 +51,9 @@ final class PlaylistViewport extends ScrollPanel {
         this.playlist = playlist;
         this.songs = songs;
         search = new PlaylistSearchIndex(songs);
+        previewRow = -1;
+        previewAlpha = 0;
+        filtering = false;
         tail = false;
     }
 
@@ -50,6 +63,11 @@ final class PlaylistViewport extends ScrollPanel {
 
     void filter(String text) {
         if (search.filter(text)) {
+            shifts.clear();
+            if (!filtering) unfilteredOffset = actualScrollOffset;
+            filtering = text != null && !text.trim().isEmpty();
+            scrollToOffsetImmediately(filtering ? 0 : unfilteredOffset);
+            previewRow = -1;
             firstRow = -1;
             // Input can arrive before the next render. Never dispatch it to the old results.
             for (AbstractWidget<?> child : getChildren()) child.clearViewportHover();
@@ -57,6 +75,107 @@ final class PlaylistViewport extends ScrollPanel {
     }
 
     int rowOf(int source) { return search.rowOf(source); }
+
+    void sort(PlaylistSearchIndex.Sort sort, String text) {
+        shifts.clear();
+        search = new PlaylistSearchIndex(songs);
+        search.sort(sort);
+        search.filter(text);
+        filtering = text != null && !text.trim().isEmpty();
+        firstRow = previewRow = -1;
+        unfilteredOffset = 0;
+        scrollToOffsetImmediately(0);
+        for (AbstractWidget<?> child : getChildren()) child.clearViewportHover();
+    }
+
+    List<Music> visibleSongs() {
+        List<Music> result = new ArrayList<>(search.size());
+        for (int row = 0; row < search.size(); row++) result.add(songs.get(search.original(row)));
+        return result;
+    }
+
+    /** 本地增删只对齐仍在窗口里的控件。列表上方发生变动时，把第一首仍在的歌留在原高度。 */
+    void updateLocal(List<Music> next, PlaylistSearchIndex.Sort sort, String filter) {
+        var retained = new java.util.IdentityHashMap<Music, MusicWidget>();
+        for (AbstractWidget<?> child : getChildren()) {
+            MusicWidget row = (MusicWidget) child;
+            retained.put(row.music, row);
+            row.clearViewportHover();
+        }
+        songs = next;
+        search = new PlaylistSearchIndex(next);
+        search.sort(sort);
+        search.filter(filter);
+        entered.clear();
+        opacity = null;
+        firstRow = previewRow = -1;
+        tail = !next.isEmpty();
+        window.clear();
+        double anchor = Double.POSITIVE_INFINITY;
+        double offset = actualScrollOffset;
+        for (int i = 0; i < next.size() && !retained.isEmpty(); i++) {
+            MusicWidget row = retained.remove(next.get(i));
+            if (row == null) continue;
+            row.moveToIndex(i);
+            window.add(row);
+            int pos = search.rowOf(i);
+            double y = row.getRelativeY();
+            if (pos >= 0 && y > -30 && y < anchor) {
+                anchor = y;
+                offset = pos * 30 - y;
+            }
+        }
+        for (MusicWidget row : retained.values()) row.onViewportExit();
+        getChildren().clear();
+        getChildren().addAll(window);
+        scrollToOffsetImmediately(offset);
+        shifts.clear();
+        for (AbstractWidget<?> child : window) {
+            MusicWidget row = (MusicWidget) child;
+            int pos = search.rowOf(row.sourceIndex());
+            double delta = row.getRelativeY() - (pos * 30 - actualScrollOffset);
+            if (pos >= 0 && Math.abs(delta) > .5) shifts.put(row, Math.max(-30, Math.min(30, delta)));
+        }
+        shiftStart = SPlayerStyle.frameNanos();
+    }
+
+    @Override public void onRender(double mouseX, double mouseY) {
+        super.onRender(mouseX, mouseY);
+        if (shifts.isEmpty()) return;
+        double t = (SPlayerStyle.frameNanos() - shiftStart) / 180_000_000.0;
+        if (t >= 1 || isScrollActive()) {
+            shifts.clear();
+            return;
+        }
+        double remaining = (1 - t) * (1 - t) * (1 - t);
+        for (AbstractWidget<?> child : getChildren()) {
+            Double delta = shifts.get(child);
+            if (delta != null) child.setPosition(child.getRelativeX(), child.getRelativeY() + delta * remaining);
+        }
+    }
+
+    @Override protected void afterRenderChildren(double mouseX, double mouseY) {
+        super.afterRenderChildren(mouseX, mouseY);
+        double thumb = draggedThumbCenter();
+        boolean show = Double.isFinite(thumb) && search.size() > 0 && getWidth() > 80 && getHeight() > 28;
+        previewAlpha = SPlayerStyle.approach(previewAlpha, show ? 1f : 0f);
+        if (previewAlpha < .01f) return;
+        if (show) {
+            int row = Math.min(search.size() - 1, (int) (actualScrollOffset / 30));
+            if (row != previewRow) {
+                previewRow = row;
+                preview = (row + 1) + " / " + search.size() + "   " + songs.get(search.original(row)).getName();
+            }
+            previewY = Math.max(getY() + 12, Math.min(getY() + getHeight() - 12, thumb));
+        }
+        if (previewRow < 0) return;
+        var font = SPlayerStyle.textXs(true);
+        double width = Math.min(Math.min(getWidth() - 18, 190), font.getStringWidthD(preview) + 18);
+        double x = getX() + getWidth() - width - 12;
+        float opacity = getAlpha() * previewAlpha;
+        SPlayerStyle.fill(x, previewY - 10, width, 20, 8, SPlayerStyle.a(SPlayerStyle.primary(), .96, opacity));
+        SPlayerStyle.text(font, preview, x + 9, previewY, width - 18, SPlayerStyle.a(SPlayerStyle.onPrimary(), 1, opacity));
+    }
 
     @Override protected int uniformRowCount() {
         return search.size();
@@ -89,6 +208,7 @@ final class PlaylistViewport extends ScrollPanel {
             if (pos >= from && pos < to) {
                 window.set(pos - from, row);
             } else {
+                shifts.remove(row);
                 if (row.entranceStarted()) entered.set(index);
                 if (row.coverOpacity() > 0) {
                     if (opacity == null) opacity = new float[songs.size()];

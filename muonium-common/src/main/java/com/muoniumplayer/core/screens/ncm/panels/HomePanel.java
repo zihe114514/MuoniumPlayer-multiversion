@@ -301,6 +301,7 @@ public class HomePanel extends NCMPanel {
                 NCMScreen.getInstance().getContentHostGeneration());
         if (data == null) return;
         if (data.playlists == null) {
+            if (data.spinning && scrollPanel != null && !scrollPanel.getChildren().isEmpty()) return;
             layoutPlaceholder(data.title, data.spinning, data.failed);
             this.layoutRequestGeneration = -1L;
         } else if (data.progressive && this.cardsPanel != null
@@ -333,7 +334,9 @@ public class HomePanel extends NCMPanel {
         this.onHostOpened();
         if (this.hostClosed) return;
         if (recommendations != null && recommendations.invalidated()) {
+            if (scrollPanel != null) restoreScroll = scrollPanel.actualScrollOffset;
             this.getChildren().clear();
+            this.scrollPanel = null;
             this.onHostClosed();
             this.onInit();
         }
@@ -341,6 +344,13 @@ public class HomePanel extends NCMPanel {
         this.refreshGridLayout();
         this.reshape.tick();
         buildPendingCards();
+        if (restoreScroll > 0 && scrollPanel != null) {
+            if (scrollPanel.isScrollActive()) restoreScroll = 0;
+            else {
+                scrollPanel.actualScrollOffset = scrollPanel.targetScrollOffset = restoreScroll;
+                if (pendingCards == null && pendingHomeTracks == null) restoreScroll = 0;
+            }
+        }
     }
 
     private static final class UiTicket {
@@ -572,6 +582,7 @@ public class HomePanel extends NCMPanel {
         return count > 0 ? "汽水音乐 · 推荐歌单 · " + count : "汽水音乐 · 推荐歌单";
     }
     public ScrollPanel scrollPanel;
+    private double restoreScroll;
 
     /** 主页网格几何（列宽/封面边长）：每帧 O(1) 刷新，所有卡片共享同一份。 */
     private final GridMetrics grid = new GridMetrics();
@@ -608,6 +619,7 @@ public class HomePanel extends NCMPanel {
     }
 
     private void layout(List<PlayList> displayedPlayLists, String recommendationsText) {
+        if (scrollPanel != null) restoreScroll = scrollPanel.actualScrollOffset;
         this.getChildren().clear();
         // 首页曲目行右键菜单的宿主：随这棵树一起重建，onRender 每帧把它放回最上层。
         this.trackMenu = new DropdownMenu();
@@ -829,6 +841,9 @@ public class HomePanel extends NCMPanel {
                 if (generation != this.asyncCardsGeneration
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)) {
+                    if (generation == this.asyncCardsGeneration) resumeLoadOnReturn(() -> {
+                        if (generation == this.asyncCardsGeneration) startAsyncCardsLoad();
+                    });
                     return;
                 }
                 this.asyncCardsLoading = false;
@@ -1321,12 +1336,11 @@ public class HomePanel extends NCMPanel {
                         }
 
                         // SPlayer CoverCard 的悬停：整卡 bg-primary/10、封面压暗、右下角浮出播放键。
-                        // 封面本身不再外扩（emphasizeAnim 只做悬停进度，见 afterRenderChildren）。
                         this.emphasizeAnim = SPlayerStyle.approach((float) this.emphasizeAnim,
                                 this.isHovering() || cover.isHovering() ? 1f : 0f);
 
-                        // 仅封面入场时轻微放大，标题和命中矩形保持布局尺寸。
-                        final double size = this.coverSize * (.985 + .015 * this.entranceEased);
+                        final double size = this.coverSize * (.985 + .015 * this.entranceEased)
+                                + Math.min(4, this.coverSize * .035) * emphasizeAnim;
                         final double inset = (this.cardWidth - size) * .5;
                         // 尺寸真的变了才重设 bounds：静止的封面不该每帧重录一次圆角裁剪。
                         if (cover.getWidth() != size || cover.getRelativeX() != inset) {
@@ -1436,9 +1450,12 @@ public class HomePanel extends NCMPanel {
             final double hover = this.emphasizeAnim;
             if (hover <= .004 || PlaylistCoverHero.coversYield(this)) return;
             final float alpha = this.getAlpha();
+            double size = this.coverSize * (.985 + .015 * this.entranceEased)
+                    + Math.min(4, this.coverSize * .035) * hover;
             final double x = this.getX() + COVER_INSET;
             final double y = this.getY() + COVER_INSET;
-            SPlayerStyle.fill(x, y, this.coverSize, this.coverSize, COVER_RADIUS,
+            double inset = (cardWidth - size) * .5;
+            SPlayerStyle.fill(x + inset, y + inset, size, size, COVER_RADIUS,
                     SPlayerStyle.a(0x000000, .20 * hover, alpha));
             final double button = SPlayerStyle.px(36);
             final double margin = SPlayerStyle.px(8);

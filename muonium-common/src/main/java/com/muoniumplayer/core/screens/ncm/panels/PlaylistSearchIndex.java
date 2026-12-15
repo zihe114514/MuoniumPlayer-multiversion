@@ -16,6 +16,37 @@ final class PlaylistSearchIndex {
     private int count;
     private String query = "";
     private int prepared;
+    private int[] order;
+    private int[] rank;
+
+    enum Sort {
+        ORIGINAL("原始顺序"), REVERSE("倒序"), NAME("按歌名"), DURATION("按时长");
+        final String label;
+        Sort(String label) { this.label = label; }
+    }
+
+    /** 排序只改变可见行映射，保留真实歌单的下标、重复曲目和播放上下文。 */
+    void sort(Sort sort) {
+        order = rank = null;
+        if (sort == Sort.ORIGINAL) return;
+        int size = songs.size();
+        order = new int[size];
+        rank = new int[size];
+        if (sort == Sort.REVERSE) {
+            for (int i = 0; i < size; i++) order[i] = size - 1 - i;
+        } else {
+            Integer[] indices = new Integer[size];
+            for (int i = 0; i < size; i++) indices[i] = i;
+            if (sort == Sort.NAME) {
+                Arrays.sort(indices, java.util.Comparator.comparing(i -> songs.get(i).getName(),
+                        java.util.Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)));
+            } else {
+                Arrays.sort(indices, java.util.Comparator.comparingLong(i -> songs.get(i).getDuration()));
+            }
+            for (int i = 0; i < size; i++) order[i] = indices[i];
+        }
+        for (int i = 0; i < size; i++) rank[order[i]] = i;
+    }
 
     PlaylistSearchIndex(List<Music> songs) {
         this.songs = songs;
@@ -25,11 +56,13 @@ final class PlaylistSearchIndex {
     int size() { return count; }
 
     int original(int row) {
-        return query.isEmpty() ? row : matches[row];
+        int position = query.isEmpty() ? row : matches[row];
+        return order == null ? position : order[position];
     }
 
     int rowOf(int source) {
         if (source < 0 || source >= songs.size()) return -1;
+        if (rank != null) source = rank[source];
         if (query.isEmpty()) return source;
         int row = Arrays.binarySearch(matches, 0, count, source);
         return row >= 0 ? row : -1;
@@ -58,10 +91,11 @@ final class PlaylistSearchIndex {
             int limit = narrow ? count : songs.size();
             int found = 0;
             for (int i = 0; i < limit; i++) {
-                int source = narrow ? matches[i] : i;
+                int position = narrow ? matches[i] : i;
+                int source = order == null ? position : order[position];
                 for (String value : fields[source]) {
                     if (value.contains(next)) {
-                        matches[found++] = source;
+                        matches[found++] = position;
                         break;
                     }
                 }

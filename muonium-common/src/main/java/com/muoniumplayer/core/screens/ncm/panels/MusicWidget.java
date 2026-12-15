@@ -842,7 +842,8 @@ public class MusicWidget extends RoundedRectWidget {
                                         : "移除失败：上游未确认写入", removed);
                         if (removed) {
                             NCMScreen.getInstance().markDirty();
-                            NCMScreen.getInstance().reloadCurrentPanel();
+                            if (NCMScreen.getInstance().getCurrentPanel() instanceof PlaylistPanel page
+                                    && page.playList == playList) page.refreshTracks();
                         }
                     });
                 });
@@ -867,6 +868,12 @@ public class MusicWidget extends RoundedRectWidget {
 
     RowStyle rowStyle() { return style; }
     int sourceIndex() { return index; }
+
+    void moveToIndex(int sourceIndex) {
+        if (index == sourceIndex) return;
+        index = sourceIndex;
+        lblMusicIndex.setLabel(String.valueOf(index + 1));
+    }
 
     private static String title(Music song) {
         String translated = song.getTranslatedNames();

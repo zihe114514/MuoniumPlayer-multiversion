@@ -107,6 +107,11 @@ public class PlaylistPanel extends NCMPanel {
                         || !screen.isContentPanelActive(this)
                         || !screen.isContentRequestCurrent(ticket)
                         || NeteaseMusicService.getCurrentPlatform() != targetPlatform) {
+                    if (generation == this.asyncLoadGeneration && !screen.isContentPanelActive(this)) {
+                        resumeLoadOnReturn(() -> {
+                            if (generation == this.asyncLoadGeneration) reloadSearchForCurrentSource();
+                        });
+                    }
                     return;
                 }
                 this.playList.musics.clear();
@@ -206,7 +211,16 @@ public class PlaylistPanel extends NCMPanel {
     private SPlayerSearchField playlistSearch;
 
     @Override
+    public boolean dismissLocalAction() {
+        if (trackBatch == null || !trackBatch.isActive()) return false;
+        trackBatch.exit();
+        return true;
+    }
+
+    @Override
     public void onRender(double mouseX, double mouseY) {
+        if (pendingMusicBuild != null && playList.isLocalPlaylist()
+                && pendingMusicBuild.size() != loadedMusics().size()) refreshTracks();
         // 空状态是行建完之后才挂上来的，会排到菜单后面；每帧把菜单放回最后，它才永远盖在最上层。
         if (this.menu != null) this.menu.toFront(this);
         // 操作栏的显隐在这里同步（此刻在它的渲染之前）：它自己的渲染前回调对隐藏控件不会执行。
@@ -253,6 +267,8 @@ public class PlaylistPanel extends NCMPanel {
     /** Page snapshot used by the viewport factory, never a list of widget instances. */
     private List<Music> pendingMusicBuild;
     private String musicFilterText = "";
+    private PlaylistSearchIndex.Sort sortOrder = PlaylistSearchIndex.Sort.ORIGINAL;
+    private double restoreOffset = -1;
     private boolean emptyMusicMessageAdded;
 
     /**
@@ -284,7 +300,6 @@ public class PlaylistPanel extends NCMPanel {
         listReveal = 1f;
         this.contentSlot = null;
         this.pendingMusicBuild = null;
-        this.musicFilterText = "";
         this.emptyMusicMessageAdded = false;
 
         final boolean searchLayout = this.playList.isSearchResultList() && this.plainTitle == null
@@ -365,7 +380,10 @@ public class PlaylistPanel extends NCMPanel {
             if (!cachedSync) {
                 this.contentSlot.showLoading(null);
             }
-            this.playList.loadMusicsWithCallback(musics -> this.deliverLoadedTracks(musics, cachedSync));
+            long generation = this.asyncLoadGeneration;
+            this.playList.loadMusicsWithCallback(musics -> {
+                if (generation == this.asyncLoadGeneration) this.deliverLoadedTracks(musics, cachedSync);
+            });
         }
 
         // 批量操作栏在 onInit 里一次建好（进 / 出批量模式只切它的显隐），否则每次进入都要重建子控件。
@@ -399,6 +417,9 @@ public class PlaylistPanel extends NCMPanel {
                 if (generation != this.asyncLoadGeneration
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)) {
+                    if (generation == this.asyncLoadGeneration) resumeLoadOnReturn(() -> {
+                        if (generation == this.asyncLoadGeneration) startAsyncPlaylistLoad();
+                    });
                     return;
                 }
                 if (failure != null) {
@@ -415,9 +436,27 @@ public class PlaylistPanel extends NCMPanel {
                     return;
                 }
                 this.playList = resolved;
-                resolved.loadMusicsWithCallback(musics -> this.deliverLoadedTracks(musics, false));
+                this.trackBatch.bindPlaylist(resolved);
+                resolved.loadMusicsWithCallback(musics -> {
+                    if (generation == this.asyncLoadGeneration) this.deliverLoadedTracks(musics, false);
+                });
             });
         });
+    }
+
+    public void refreshTracks() {
+        if (!playList.isLocalPlaylist() || musicsPanel == null || pendingMusicBuild == null) {
+            if (musicsPanel != null && pendingMusicBuild != null) restoreOffset = musicsPanel.actualScrollOffset;
+            onInit();
+            return;
+        }
+        menu.close();
+        pendingMusicBuild = new ArrayList<>(loadedMusics());
+        playingRowMusicCount = -1;
+        musicsPanel.updateLocal(pendingMusicBuild, sortOrder, musicFilterText);
+        emptyMusicMessageAdded = false;
+        if (pendingMusicBuild.isEmpty()) addEmptyMusicMessage();
+        else contentSlot.showContent();
     }
 
     private void deliverLoadedTracks(List<Music> musics, boolean snapImmediately) {
@@ -427,6 +466,10 @@ public class PlaylistPanel extends NCMPanel {
         this.revealQueue.restart();
         this.musicsLoading = false;
         this.buildPendingMusicWidgets();
+        if (restoreOffset >= 0) {
+            musicsPanel.actualScrollOffset = musicsPanel.targetScrollOffset = restoreOffset;
+            restoreOffset = -1;
+        }
         if (this.contentSlot == null || this.emptyMusicMessageAdded) return;
         if (snapImmediately) {
             this.contentSlot.snapToContent();
@@ -455,7 +498,8 @@ public class PlaylistPanel extends NCMPanel {
             cover.setLinearFilter(true);
             this.addChild(cover);
             this.heroCover = cover;
-            this.loadCover();
+            this.bindDetailArtwork(cover);
+            if (cardArtwork == null) this.loadCover();
             header.cover(cover, false)
                     .title(this.playList::getName)
                     .titleIcons(this.sourceIcon(), this.typeIcon())
@@ -470,7 +514,8 @@ public class PlaylistPanel extends NCMPanel {
                 PlaylistCoverHero.setTarget(this, this.playList, cover.getX(), cover.getY(),
                         cover.getWidth(), cover.getRadius(), null);
             });
-            cover.setLocImg(() -> PlaylistCoverHero.coversYield(this) ? null : this.playList.getCoverLocation());
+            cover.setLocImg(() -> PlaylistCoverHero.coversYield(this) ? null
+                    : cardArtwork != null ? cardArtwork : this.playList.getCoverLocation());
         }
 
         SPlayerButton btnPlay = SPlayerButton.pill(SPlayerIcons.PLAY, "播放全部", SPlayerButton.Variant.SECONDARY)
@@ -534,11 +579,15 @@ public class PlaylistPanel extends NCMPanel {
 
         SPlayerSearchField search = new SPlayerSearchField();
         this.playlistSearch = search;
+        search.setText(musicFilterText);
         this.addChild(search);
         header.search(search);
         search.setTextChangedCallback(text -> {
             this.musicFilterText = text == null ? "" : text;
             this.applyMusicFilter();
+            if (trackBatch != null && trackBatch.isActive() && !trackBatch.isEmpty()) {
+                trackBatch.retainVisible(musicsPanel.visibleSongs());
+            }
         });
         this.setOnKeyTypedCallback((character, keyCode) -> {
             if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_G)) {
@@ -561,6 +610,20 @@ public class PlaylistPanel extends NCMPanel {
             this.trackBatch.enter();
             this.menu.close();
         }));
+        if (pendingMusicBuild != null && pendingMusicBuild.size() > 1) {
+            var orders = PlaylistSearchIndex.Sort.values();
+            DropdownMenu.Item[] options = new DropdownMenu.Item[orders.length];
+            for (int i = 0; i < orders.length; i++) {
+                var order = orders[i];
+                options[i] = DropdownMenu.Item.item(order == sortOrder ? SPlayerIcons.CHECK : SPlayerIcons.MUSIC,
+                        order.label, () -> {
+                            if (sortOrder == order) return;
+                            sortOrder = order;
+                            musicsPanel.sort(order, musicFilterText);
+                        });
+            }
+            items.add(DropdownMenu.Item.submenu(SPlayerIcons.LIST_MUSIC, "显示排序", options));
+        }
         // 「排进房间」= 把这一整张单子挂到一起听的队列后面。它只在<b>真的在一间房间里、
         // 而且这台服务端认识这个功能</b>时才出现（频道里不出现：全服共用的房间不该被一个人
         // 倒进一百首）。
@@ -681,12 +744,12 @@ public class PlaylistPanel extends NCMPanel {
 
             this.selectAllBox.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return true;
-                this.batch.toggleAll(PlaylistPanel.this.loadedMusics());
+                this.batch.toggleAll(musicsPanel.visibleSongs());
                 return true;
             });
             this.invert.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return true;
-                this.batch.invert(PlaylistPanel.this.loadedMusics());
+                this.batch.invert(musicsPanel.visibleSongs());
                 return true;
             });
             this.playNext.setOnClickCallback((x, y, button) -> {
@@ -716,7 +779,7 @@ public class PlaylistPanel extends NCMPanel {
                 double top = PlaylistPanel.this.playlistHeader == null ? 18.0 : PlaylistPanel.this.playlistHeader.height();
                 this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT * batchProgress);
                 this.setPosition(0, top);
-                int total = PlaylistPanel.this.loadedMusics().size();
+                int total = musicsPanel.uniformRowCount();
                 boolean any = !this.batch.isEmpty();
                 // 全选框落在列表那一列上（与行的序号位同一条左缘），后面接「已选 N 首」。
                 double inset = TRACK_LIST_SIDE_INSET + SPlayerStyle.px(12);
@@ -729,7 +792,7 @@ public class PlaylistPanel extends NCMPanel {
                 this.remove.setHidden(!this.batch.canRemove());
                 this.invert.setHidden(total == 0);
                 this.playNext.setHidden(total == 0);
-                this.invert.disabled(() -> !any);
+                this.invert.disabled(() -> musicsPanel.uniformRowCount() == 0);
                 this.playNext.disabled(() -> !any);
                 this.remove.disabled(() -> !any);
                 // 右侧动作从右往左排；「退出」与前面那组之间留一条竖线的位置（SDivider）。
@@ -752,7 +815,7 @@ public class PlaylistPanel extends NCMPanel {
             // 铺一条与页面同色的底：把页头和列表隔开，第一行不再读起来像压在操作栏上。
             SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), 0,
                     SPlayerStyle.a(SPlayerStyle.surface(), 1.0, alpha));
-            int total = PlaylistPanel.this.loadedMusics().size();
+            int total = musicsPanel.uniformRowCount();
             if (total == 0) return;
             int selected = this.batch.size();
             double centerY = this.getY() + this.getHeight() * .5;
@@ -918,7 +981,8 @@ public class PlaylistPanel extends NCMPanel {
             addEmptyMusicMessage();
         } else if (total > 0) {
             addListTailSpacer();
-            applyMusicFilter();
+            if (sortOrder != PlaylistSearchIndex.Sort.ORIGINAL) musicsPanel.sort(sortOrder, musicFilterText);
+            else applyMusicFilter();
         }
     }
 

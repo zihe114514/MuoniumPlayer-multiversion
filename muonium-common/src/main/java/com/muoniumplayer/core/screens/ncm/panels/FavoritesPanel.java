@@ -12,6 +12,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.Location;
@@ -63,6 +64,8 @@ public class FavoritesPanel extends NCMPanel {
     private PanelStateWidget state;
     /** 0 = 歌单，1 = 专辑，2 = 歌手。 */
     private int selectedTab;
+    private int renderedTab;
+    private final double[] tabOffsets = new double[3];
     private double gridViewport = -1.0;
     private final boolean asyncLoad;
     private volatile boolean loading;
@@ -162,6 +165,9 @@ public class FavoritesPanel extends NCMPanel {
                 if (generation != this.asyncGeneration
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)) {
+                    if (generation == this.asyncGeneration) resumeLoadOnReturn(() -> {
+                        if (generation == this.asyncGeneration) startAsyncLoad();
+                    });
                     return;
                 }
                 this.loading = false;
@@ -201,6 +207,7 @@ public class FavoritesPanel extends NCMPanel {
 
     private void switchTab(int index) {
         if (index == this.selectedTab) return;
+        if (renderedTab == selectedTab) tabOffsets[selectedTab] = grid.actualScrollOffset;
         this.selectedTab = Math.max(0, Math.min(2, index));
         // SPlayerTabs 的回调只通知不改选中：指示条与主色由调用方同步（歌手页在 renderTabs 里做同一步）。
         this.tabs.selected(this.selectedTab);
@@ -211,6 +218,7 @@ public class FavoritesPanel extends NCMPanel {
     private void syncSlotAfterTabChange() {
         if (this.currentCount() == 0) {
             this.gridViewport = -1.0;
+            renderedTab = selectedTab;
             this.grid.scrollToOffsetImmediately(0);
             this.relayoutGrid();
             return;
@@ -218,7 +226,8 @@ public class FavoritesPanel extends NCMPanel {
         this.contentSlot.swapContent(() -> {
             this.revealQueue.restart();
             this.gridViewport = -1.0;
-            this.grid.scrollToOffsetImmediately(0);
+            renderedTab = selectedTab;
+            this.grid.actualScrollOffset = this.grid.targetScrollOffset = tabOffsets[selectedTab];
             this.relayoutGrid();
         });
     }
@@ -335,6 +344,8 @@ public class FavoritesPanel extends NCMPanel {
     }
 
     private static abstract class FavCard extends PanelItemEntrance.Card {
+        private Object identity;
+        private final Location artwork;
         private final double coverSize;
         private final boolean round;
         private final RoundedImageWidget cover;
@@ -345,7 +356,8 @@ public class FavoritesPanel extends NCMPanel {
             this.coverSize = width;
             this.round = round;
             this.setShouldOverrideMouseCursor(true);
-            this.cover = new RoundedImageWidget(() -> coverLocation, 0, 0, 0, 0);
+            this.artwork = coverLocation;
+            this.cover = new RoundedImageWidget(() -> PlaylistCoverHero.coversYield(this) ? null : coverLocation, 0, 0, 0, 0);
             this.cover.fadeIn();
             this.cover.setLinearFilter(true);
             this.cover.setClickable(false);
@@ -367,6 +379,8 @@ public class FavoritesPanel extends NCMPanel {
             double grown = this.coverSize * (1.08 - 1.0) * this.hover;
             this.cover.setBounds(-grown * .5, -grown * .5, this.coverSize + grown, this.coverSize + grown);
             this.cover.setRadius(this.round ? this.coverSize * .5 : SPlayerStyle.RADIUS_XL);
+            if (PlaylistCoverHero.consumeHandoff(this)) cover.setAlpha(1f);
+            PlaylistCoverHero.setTarget(this, identity, getX(), getY(), coverSize, cover.getRadius(), getParent());
         }
 
         @Override
@@ -475,7 +489,7 @@ public class FavoritesPanel extends NCMPanel {
                     lines.add("共 " + Math.max(0, playlist.getCount()) + " 首");
                     return lines;
                 }
-            }.onOpen(() -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playlist)));
+            }.onOpen(playlist, () -> new PlaylistPanel(playlist));
         }
 
         static FavCard forAlbum(ArtistCatalogService.ArtistAlbum album, double width, double height) {
@@ -493,7 +507,7 @@ public class FavoritesPanel extends NCMPanel {
                     lines.add(album.trackCount > 0 ? "共 " + album.trackCount + " 首" : "专辑");
                     return lines;
                 }
-            }.onOpen(() -> openAlbum(album));
+            }.onOpen(album, () -> albumPage(album));
         }
 
         static FavCard forArtist(ArtistCatalogService.ArtistRef artist, double width, double height) {
@@ -503,14 +517,15 @@ public class FavoritesPanel extends NCMPanel {
                 protected String title() {
                     return artist.name;
                 }
-            }.onOpen(() -> NCMScreen.getInstance().setCurrentPanel(new ArtistPanel(artist)));
+            }.onOpen(artist, () -> new ArtistPanel(artist));
         }
 
         /** 点开整卡的动作；构造完立刻挂上。包内可见：匿名子类的实例上解析不到私有方法。 */
-        FavCard onOpen(Runnable open) {
+        FavCard onOpen(Object item, java.util.function.Supplier<NCMPanel> page) {
+            identity = item;
             this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
                 if (mouseButton != 0) return false;
-                open.run();
+                page.get().openFromCard(this, item, artwork, cover, getParent());
                 return true;
             });
             return this;
@@ -522,12 +537,12 @@ public class FavoritesPanel extends NCMPanel {
      * 后台取全专辑曲目（{@code loadAlbumSongs} 只支持酷狗 / QQ / 网易，本页只出网易的收藏专辑），
      * 组成一张接「最近播放」的虚拟单再进 {@code PlaylistPanel} —— 与歌手页开专辑同一条路。
      */
-    private static void openAlbum(ArtistCatalogService.ArtistAlbum album) {
+    private static PlaylistPanel albumPage(ArtistCatalogService.ArtistAlbum album) {
         PlayList shell = new PlayList(-920_000_000L, album.name, album.cover, album.trackCount,
                 0L, null, album.artist, 0L);
         shell.setPlatform(MusicPlatform.NETEASE);
         shell.setPlatformPlaylistId(album.id);
-        NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.asyncPreview(
+        return PlaylistPanel.asyncPreview(
                 shell, SPlayerIcons.MUSIC, "专辑曲目加载失败或暂无歌曲", () -> {
                     List<Music> loaded = ArtistCatalogService.loadAlbumSongs(MusicPlatform.NETEASE, album.id, 300);
                     if (loaded == null || loaded.isEmpty()) return null;
@@ -540,6 +555,6 @@ public class FavoritesPanel extends NCMPanel {
                     playlist.setMusicsQueried(true);
                     playlist.setMusicsLoaded(true);
                     return playlist;
-                }));
+                });
     }
 }

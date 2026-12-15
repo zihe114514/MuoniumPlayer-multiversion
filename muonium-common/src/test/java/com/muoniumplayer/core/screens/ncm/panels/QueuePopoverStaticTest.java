@@ -106,7 +106,7 @@ class QueuePopoverStaticTest {
         String popover = read(POPOVER);
         String ticking = between(popover, "public void onRender(double mouseX, double mouseY)",
                 "boolean visible = this.isVisible();");
-        assertTrue(ticking.contains("System.nanoTime"), "没有自己的真实时间来源");
+        assertTrue(ticking.contains("long clockNow = SPlayerStyle.frameNanos();"), "队列与歌曲行必须共享单调帧时钟");
         assertTrue(ticking.contains("MAX_FRAME_MS"),
                 "没有单帧上限：切后台回来一帧跨过整条曲线，展开过程直接被跳过");
         assertTrue(ticking.contains("SheetClock.speed()"), "时长没有过「界面切换动画速度」倍率");

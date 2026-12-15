@@ -78,6 +78,20 @@ public class PlayQueuePanel extends NCMPanel {
     private boolean open;
     /** 这一帧弹层是否处于一起听房间模式（显示房间歌单而非本地待播段）。 */
     private boolean roomMode;
+    private CloudMusic.QueuedRemoval lastRemoval;
+    private long undoUntil;
+    private String removedLabel;
+
+    boolean canUndo() {
+        return lastRemoval != null && !roomMode && lastRemoval.isCurrent()
+                && SPlayerStyle.frameNanos() < undoUntil;
+    }
+
+    void undoRemoval() {
+        if (!canUndo() || PlayQueueRoomBridge.roomActive()) return;
+        if (lastRemoval.restore()) localView = null;
+        lastRemoval = null;
+    }
     /** 房间模式的数据源：快照、乐观顺序与协议落地都在那一层。 */
     private final PlayQueueRoomBridge room = new PlayQueueRoomBridge();
     private long lastFrameNanos;
@@ -139,6 +153,8 @@ public class PlayQueuePanel extends NCMPanel {
 
     String status() {
         if (this.roomMode) return this.rows.isEmpty() ? this.room.emptyHint() : this.room.hint();
+        if (canUndo()) return removedLabel;
+        if (draggingRow != null) return "移至第 " + (draggingRow.slot + 1) + " 首";
         long serial = QueueFlowSorter.noticeSerial();
         if (serial != this.flowNoticeSerial) {
             this.flowNoticeSerial = serial;
@@ -186,10 +202,12 @@ public class PlayQueuePanel extends NCMPanel {
         boolean nextRoom = PlayQueueRoomBridge.roomActive();
         if (nextRoom != this.roomMode) {
             this.cancelDrag();
+            this.lastRemoval = null;
             this.roomMode = nextRoom;
             this.scrollToTop();
         }
         this.syncRows();
+        if (!canUndo()) lastRemoval = null;
         double contentHeight = Math.max(0.0, this.rows.size() * SLOT_HEIGHT - ROW_GAP);
         this.embeddedListHeight = this.rows.isEmpty()
                 ? 0.0
@@ -227,6 +245,7 @@ public class PlayQueuePanel extends NCMPanel {
 
         if (!open) {
             this.cancelDrag();
+            this.lastRemoval = null;
             return;
         }
 
@@ -580,7 +599,18 @@ public class PlayQueuePanel extends NCMPanel {
         if (index < 0 || row.removing) return;
         // 房间模式先提交移除、再断拖动：cancelDrag 会回滚未提交的拖动顺序，顺序颠倒的话
         // 回滚就发生在「按用户看到的顺序取下标」之后，删掉的不再是用户指着的那一行。
-        boolean removed = this.roomMode ? this.room.remove(index) : CloudMusic.removeQueuedNext(index, row.music);
+        if (this.roomMode != PlayQueueRoomBridge.roomActive()) return;
+        boolean removed;
+        if (roomMode) {
+            removed = this.room.remove(index);
+        } else {
+            lastRemoval = CloudMusic.removeQueuedNextForUndo(index, row.music);
+            removed = lastRemoval != null;
+            if (removed) {
+                undoUntil = SPlayerStyle.frameNanos() + 5_000_000_000L;
+                removedLabel = "已移除「" + row.music.getName() + "」";
+            }
+        }
         if (row == this.draggingRow) this.cancelDrag();
         if (!removed) return;
 

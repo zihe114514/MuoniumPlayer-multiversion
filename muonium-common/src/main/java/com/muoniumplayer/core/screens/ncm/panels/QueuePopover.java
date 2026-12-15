@@ -108,6 +108,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     private double subtitleHeight = SUBTITLE_LINE;
     private SPlayerButton locate;
     private SPlayerButton flowSort;
+    private SPlayerButton undo;
     private SPlayerButton clear;
     private SPlayerButton close;
 
@@ -173,6 +174,14 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
             return true;
         });
         this.addChild(this.flowSort);
+        this.undo = new SPlayerButton(null, () -> "撤销", SPlayerButton.Variant.TERTIARY)
+                .font(SPlayerStyle.textXs(true)).primaryTint(true);
+        this.undo.setTooltip("恢复刚移除的歌曲");
+        this.undo.setOnClickCallback((x, y, button) -> {
+            if (button == 0) this.content.undoRemoval();
+            return true;
+        });
+        this.addChild(this.undo);
 
         this.locate = SPlayerButton.icon(SPlayerIcons.LOCATE, SPlayerButton.Variant.GHOST)
                 .iconSize(HEADER_ICON)
@@ -263,7 +272,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        long clockNow = System.nanoTime();
+        long clockNow = SPlayerStyle.frameNanos();
         double frameMs = this.lastFrameNanos == 0L ? 0.0
                 : Math.min(MAX_FRAME_MS, (clockNow - this.lastFrameNanos) / 1_000_000.0);
         this.lastFrameNanos = clockNow;
@@ -346,12 +355,20 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.clear.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
         buttonX -= HEADER_BUTTON + HEADER_BUTTON_GAP;
         this.locate.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
+        boolean showUndo = this.content.canUndo();
+        this.undo.setHidden(!showUndo);
         boolean showSort = this.content.canSort();
         this.flowSort.setHidden(!showSort);
         if (showSort) {
             double sortWidth = SPlayerStyle.px(52);
             buttonX -= sortWidth + HEADER_BUTTON_GAP;
             this.flowSort.setBounds(sortWidth, HEADER_BUTTON).setPosition(buttonX, buttonY);
+        }
+        if (showUndo) {
+            double undoWidth = SPlayerStyle.px(48);
+            this.count.setMaxWidth(Math.max(0, width - HEADER_PAD_X * 2 - undoWidth));
+            this.undo.setBounds(undoWidth, this.subtitleHeight + SUBTITLE_GAP)
+                    .setPosition(x + width - HEADER_PAD_X - undoWidth, y + HEADER_PAD_TOP + this.titleHeight);
         }
         this.title.setMaxWidth(Math.max(0, buttonX - x - HEADER_PAD_X - HEADER_BUTTON_GAP));
 

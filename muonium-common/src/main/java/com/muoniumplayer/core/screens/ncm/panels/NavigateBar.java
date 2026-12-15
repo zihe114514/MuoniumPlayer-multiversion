@@ -1918,6 +1918,10 @@ public class NavigateBar extends NCMPanel {
      * 但用户切的是不同栏目。语义键优先，旧的类型匹配只作为没有键的历史/外部面板退路。</p>
      */
     public void selectCurrentPanel(NCMPanel panel) {
+        if (panel instanceof MusicSearchResultsPanel search && this.searchField != null) {
+            this.searchField.setText(search.keyword());
+            this.searchField.getTextField().setCursorPositionEnd();
+        }
         PlaylistItem selectedItem = null;
         String navigationKey = panel == null ? null : panel.getNavigationKey();
         if (navigationKey != null) {

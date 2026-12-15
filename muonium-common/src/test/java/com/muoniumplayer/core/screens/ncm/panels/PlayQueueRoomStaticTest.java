@@ -46,7 +46,8 @@ class PlayQueueRoomStaticTest {
                         && move.contains("rows.get(from).music, rows.get(to).music)"),
                 "换位没有按模式分流：本地要立刻写进活队列，房间只能动暂存");
         String remove = between(body, "private void removeRow", "private void cancelDrag");
-        assertTrue(remove.contains("this.room.remove(index)") && remove.contains("CloudMusic.removeQueuedNext(index, row.music)"),
+        assertTrue(remove.contains("this.room.remove(index)") && remove.contains("CloudMusic.removeQueuedNextForUndo(index, row.music)")
+                        && remove.contains("this.roomMode != PlayQueueRoomBridge.roomActive()"),
                 "移除没有按模式分流");
         String clear = between(body, "void clearConfirmed()", "public int getItemCount()");
         assertTrue(clear.contains("this.room.clear()") && clear.contains("CloudMusic.clearQueuedNextSongs()"),
