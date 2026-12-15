@@ -8,6 +8,62 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 用合成体素世界(无游戏依赖)验证射线场的统计物理。 */
 class AcousticRayFieldTest {
+    private static AcousticRayField.Stats doorway(boolean open, int width, int rays) {
+        Voxels.Solid room = (x, y, z) -> {
+            if (x > 9 && open) return false;
+            if (x < 0 || x > 21 || y < 0 || y > 6 || z < 0 || z > 8) return true;
+            return x == 9 && (Math.abs(z - 4) >= width || y > 4);
+        };
+        return AcousticRayField.cast(new Voxels(room, STONE), 5.5, 2.5, 4.5, 5.5, 2.5, 4.5, rays);
+    }
+
+    @Test void apertureCouplesTheNextRoomButAnOutdoorOpeningLeaksEnergy() {
+        var sealed = doorway(false, 0, 384);
+        var joined = doorway(false, 2, 384);
+        var small = doorway(true, 1, 384);
+        var large = doorway(true, 3, 384);
+        assertEquals(0, sealed.flow.coupled());
+        assertEquals(0, sealed.flow.indirectReturns());
+        assertTrue(joined.flow.indirectReturns() > 0);
+        assertEquals(0, sealed.flow.outside());
+        assertTrue(joined.flow.coupled() > 0 && joined.flow.extraMeters() > 0);
+        assertEquals(0, joined.flow.outside());
+        assertTrue(joined.segMean > sealed.segMean);
+        assertTrue(small.flow.outside() > 0 && large.flow.outside() > small.flow.outside());
+        assertTrue(large.escape > small.escape && small.escape > sealed.escape);
+        assertTrue(large.trapped < sealed.trapped);
+    }
+
+    @Test void stationaryBatchesAccumulateAndForgetChangedGeometry() {
+        var cache = new AcousticSampling<Integer, Integer>();
+        var room = new Voxels((x,y,z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7, STONE);
+        var context = new Object();
+        java.util.function.IntFunction<AcousticRayField.Stats> sample = epoch ->
+                cache.sample(context, epoch, room, (key, value) -> value == 1,
+                        3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 256);
+        sample.apply(0);
+        var first = sample.apply(0);
+        assertTrue(first == sample.apply(0));
+        assertTrue(first == sample.apply(0));
+        var second = sample.apply(0);
+        assertTrue(first.tapDelays == second.tapDelays);
+        var rotated = AcousticRayField.cast(room, 3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 1);
+        assertEquals(first.histogram.totalEnergy(1) + rotated.histogram.totalEnergy(1),
+                second.histogram.totalEnergy(1), 1e-6);
+        for (int i = 0; i < 4; i++) cache.remember(i, 0);
+        assertEquals(first.histogram.totalEnergy(1), sample.apply(0).histogram.totalEnergy(1), 1e-6);
+        assertTrue(cache.cell(0) == null);
+        cache.remember(0, 1);
+        sample.apply(1);
+        assertTrue(cache.cell(0) == null);
+        for (int i = 0; i < 2200; i++) cache.remember(i, i);
+        assertTrue(!cache.hasSpace() && cache.cell(2199) == null);
+        var empty = new Voxels((x,y,z) -> false, STONE);
+        assertTrue(cache.sample(new Object(), 1, empty, (k, v) -> true,
+                3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 256) == AcousticRayField.Stats.NONE);
+        assertTrue(cache.hasSpace());
+    }
+
 
     @Test void adaptiveBudgetSeparatesMotionAndRequiresSustainedRecovery() {
         var budget = new AcousticRayField.Budget();

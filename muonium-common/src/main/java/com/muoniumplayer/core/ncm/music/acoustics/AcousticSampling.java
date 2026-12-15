@@ -1,0 +1,134 @@
+package com.muoniumplayer.core.ncm.music.acoustics;
+
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.function.BiPredicate;
+
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField.Stats;
+
+/**
+ * 调度器保证 capture 串行。几何只在一次投射内部复用，跨批仅保留有界的变化检测样本
+ * 和最近四批声场。不得保存 tracer、回调或世界强引用。
+ */
+public final class AcousticSampling<K, G> {
+    private static final int CAPACITY = 2048;
+    private static final int BATCHES = 4;
+    private final HashMap<K, G> cells = new HashMap<>();
+    private final AcousticRayField.Budget budget = new AcousticRayField.Budget();
+    private WeakReference<Object> world = new WeakReference<>(null);
+    private long generation;
+    private double ox, oy, oz, ex, ey, ez;
+    private final Stats[] history = new Stats[BATCHES];
+    private final int[] sizes = new int[BATCHES];
+    private int samples, idle, cursor;
+    private Stats last;
+    private boolean wasMoving;
+
+    public G cell(K key) {
+        return cells.get(key);
+    }
+
+    public boolean hasSpace() {
+        return cells.size() < CAPACITY;
+    }
+
+    /** DDA 游标会复用，调用者只传不可变位置。 */
+    public void remember(K key, G geometry) {
+        if (hasSpace()) cells.put(key, geometry);
+    }
+
+    public void clear() {
+        world.clear();
+        cells.clear();
+        last = null;
+        idle = cursor = 0;
+        budget.reset();
+        forgetHistory();
+    }
+
+    private void forgetHistory() {
+        java.util.Arrays.fill(history, null);
+        samples = 0;
+    }
+
+    private boolean changed(BiPredicate<K, G> unchanged) {
+        // 每次新投射前分三轮检查本地路径上的空气和实体。
+        int index = 0;
+        for (var entry : cells.entrySet()) {
+            if (index++ % 3 == cursor && !unchanged.test(entry.getKey(), entry.getValue())) return true;
+        }
+        cursor = (cursor + 1) % 3;
+        return false;
+    }
+
+    public Stats sample(Object context, long epoch, AcousticRayField.Tracer tracer,
+                        BiPredicate<K, G> unchanged, double x, double y, double z,
+                        double earX, double earY, double earZ, int movingLimit, int settledLimit) {
+        if (world.get() != context || generation != epoch) {
+            clear();
+            generation = epoch;
+            world = new WeakReference<>(context);
+        }
+        boolean moved = last == null || distanceSq(x - ox, y - oy, z - oz) > .25
+                || distanceSq(earX - ex, earY - ey, earZ - ez) > .25;
+        boolean edit = !moved && changed(unchanged);
+        if (!moved && !wasMoving && !edit && !AcousticRayDebug.needsCapture(last.debugPaths)
+                && ++idle < 3) return last;
+        idle = 0;
+        if (moved || edit || wasMoving) forgetHistory();
+        int rays = moved ? budget.count(true, movingLimit)
+                : Math.max(64, budget.count(false, settledLimit) / BATCHES);
+        // 新批次重新读取方块，避免多方块碰撞形状、区块卸载或流体更新留下旧几何。
+        cells.clear();
+        long started = System.nanoTime();
+        Stats fresh = AcousticRayField.cast(tracer, x, y, z, earX, earY, earZ, rays, samples % BATCHES);
+        long elapsed = System.nanoTime() - started;
+        // 站定预算按四批合计耗时估计。
+        budget.record(moved, moved ? elapsed : BATCHES * elapsed);
+        if (fresh == Stats.NONE || (last != null && (Math.abs(fresh.trapped - last.trapped) > .25
+                || Math.abs(fresh.escape - last.escape) > .25))) forgetHistory();
+        int index = samples % BATCHES;
+        history[index] = fresh;
+        sizes[index] = rays;
+        samples++;
+        last = samples == 1 ? fresh : combine(fresh);
+        if (index == 0) {
+            ox = x; oy = y; oz = z;
+            ex = earX; ey = earY; ez = earZ;
+        }
+        wasMoving = moved;
+        return last;
+    }
+
+    private static double distanceSq(double x, double y, double z) {
+        return x * x + y * y + z * z;
+    }
+
+    /** 每轮首批固定早反射，避免方向轮换使声像漂移。调试线仍显示最新实际投射。 */
+    private Stats combine(Stats fresh) {
+        int total = 0;
+        float trapped = 0, escape = 0, segment = 0, reflect = 0, reach = 0;
+        float[] bands = new float[EnergyField.BANDS];
+        EnergyField histogram = new EnergyField();
+        for (int i = 0; i < history.length; i++) {
+            Stats s = history[i];
+            if (s == null || s == Stats.NONE) continue;
+            int n = sizes[i];
+            total += n;
+            trapped += s.trapped * n;
+            escape += s.escape * n;
+            segment += s.segMean * n;
+            reflect += s.reflectivity * n;
+            reach += s.reachable * n;
+            for (int b = 0; b < bands.length; b++) bands[b] += s.bandRho[b] * n;
+            histogram.add(s.histogram);
+        }
+        if (total == 0) return fresh;
+        Stats early = history[0] == Stats.NONE ? fresh : history[0];
+        for (int b = 0; b < bands.length; b++) bands[b] /= total;
+        return new Stats(fresh.enclosure, trapped / total, escape / total, fresh.escapeTransitions,
+                fresh.firstHitMean, segment / total, reflect / total, bands, reach / total,
+                early.tapCount, early.tapDelays, early.tapGains, early.tapHighRatio, early.tapArrX,
+                early.tapArrZ, early.tapHoriz, histogram, fresh.debugPaths, fresh.flow);
+    }
+}

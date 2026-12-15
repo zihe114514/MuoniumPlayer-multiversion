@@ -34,6 +34,11 @@ public final class AcousticsRuntime {
     private static final Object LOCK = new Object();
 
     private static volatile boolean installed;
+    private static volatile long geometryEpoch;
+
+    public static long geometryEpoch() {
+        return geometryEpoch;
+    }
 
     /**
      * 采样节流窗口(毫秒)。两档自适应 —— 照 Wwise 的 CPU Limit Mode 思路:
@@ -61,6 +66,7 @@ public final class AcousticsRuntime {
 
                 @Override
                 public void clear() {
+                    geometryEpoch++;
                     roomLogged = false;
                     AcousticRayDebug.publish(null);
                     SceneAcoustics.clearTarget();

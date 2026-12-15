@@ -127,7 +127,7 @@ public final class AcousticRayField {
         public static final Stats NONE = new Stats(0f, 0f, 0f, 0, ListenerSample.NO_HIT, 0f, 0f,
                 new float[EnergyField.BANDS], 0f, 0,
                 new float[0], new float[0], new float[0], new float[0], new float[0], new float[0],
-                new EnergyField(), null);
+                new EnergyField(), null, RoomOpenings.Flow.NONE);
 
         /** 首次命中占比(含地面)。 */
         public final float enclosure;
@@ -152,13 +152,15 @@ public final class AcousticRayField {
         public final float[] tapHoriz;
         public final EnergyField histogram;
         public final AcousticRayDebug.Paths debugPaths;
+        final RoomOpenings.Flow flow;
 
         Stats(float enclosure, float trapped, float escape, int escapeTransitions,
               float firstHitMean, float segMean,
               float reflectivity, float[] bandRho, float reachable, int tapCount,
               float[] tapDelays, float[] tapGains, float[] tapHighRatio,
               float[] tapArrX, float[] tapArrZ, float[] tapHoriz, EnergyField histogram,
-              AcousticRayDebug.Paths debugPaths) {
+              AcousticRayDebug.Paths debugPaths, RoomOpenings.Flow flow) {
+            this.flow = flow;
             this.enclosure = enclosure;
             this.trapped = trapped;
             this.escape = escape;
@@ -183,7 +185,13 @@ public final class AcousticRayField {
     /** 从 origin 向球面撒 rayCount 条射线,回测终点为 ear。 */
     public static Stats cast(Tracer world, double ox, double oy, double oz,
                              double ex, double ey, double ez, int rayCount) {
+        return cast(world, ox, oy, oz, ex, ey, ez, rayCount, 0);
+    }
+
+    static Stats cast(Tracer world, double ox, double oy, double oz,
+                      double ex, double ey, double ez, int rayCount, int phase) {
         final int rays = Math.max(32, rayCount);
+        final RoomOpenings openings = new RoomOpenings(rays);
         final AcousticRayDebug.Recorder recorder = AcousticRayDebug.begin(rays);
         int firstHits = 0;
         int segCount = 0;
@@ -216,9 +224,9 @@ public final class AcousticRayField {
 
         for (int i = 0; i < rays; i++) {
             final boolean trace = recorder != null && recorder.select(i);
-            // 黄金角逆序 + 纬度微抖:相邻两轮方向序列交错,打破纯斐波那契格的环状伪影
+            // 时间采样按黄金角旋转，单次独立采样固定为相位零。
             final double idx = (rays - 1 - i) + 0.5;
-            final double longitude = GOLDEN_ANGLE * idx;
+            final double longitude = GOLDEN_ANGLE * idx + phase * 1.324717957244746;
             double dy = Math.max(-1.0, Math.min(1.0,
                     idx / rays * 2.0 - 1.0 + 0.0033 * Math.sin(idx * 12.9898)));
             final double horizontal = Math.sqrt(1.0 - dy * dy);
@@ -290,6 +298,11 @@ public final class AcousticRayField {
                 final double rx = ex - hit.x, ry = ey - hit.y, rz = ez - hit.z;
                 final double normalDistance = rx * hit.nx + ry * hit.ny + rz * hit.nz;
                 final boolean canReturn = normalDistance > 0 && world.cast(sx, sy, sz, ex, ey, ez, null) == null;
+                if (bounce == 0) {
+                    openings.first(i, dx, dy, dz, hit, segLen, canReturn ? eRet[1] : 0);
+                } else if (bounce == 1 && !canReturn) {
+                    openings.blocked(i, hit, outPath, eRet);
+                }
                 if (trace) recorder.hit(bounce, fx, fy, fz, sx, sy, sz, ex, ey, ez, canReturn, eRet[1]);
                 if (canReturn) {
                     reachable++;
@@ -317,8 +330,7 @@ public final class AcousticRayField {
                         }
                     }
                     for (int band = 0; band < EnergyField.BANDS; band++) {
-                        histogram.accumulate(band, arrival, geometric * eRet[band]
-                                * Math.pow(AIR_ENERGY_PER_METER[band], path));
+                        deposit(histogram, band, path, directBase, geometric * eRet[band]);
                     }
                 }
 
@@ -352,11 +364,16 @@ public final class AcousticRayField {
         }
         // 一条射线从首命中继续多次无命中,等价于声线持续逸出;用它降低实际
         // 晚期围合,避免把超过射程的开口当成被困射线。
+        RoomOpenings.Flow flow = openings.resolve(world, histogram, ox, oy, oz, ex, ey, ez, directBase);
+        float afterHit = escapeTransitions > 0 ? escapedPostHit / (float) escapeTransitions : 0f;
+        // 首段逸出与命中后逸出分开统计，按条件概率合并，避免把洞外当作吸声材质。
+        float escape = afterHit + (1 - afterHit) * flow.outside();
         final float lateEnclosure = (float) (trappedWeight / rays)
                 * (1f - 0.75f * (escapeTransitions > 0
                         ? escapedPostHit / (float) escapeTransitions : 0f));
         final float firstMean = firstHits == 0 ? ListenerSample.NO_HIT : (float) (firstSum / firstHits);
-        final float segMean = segCount > 0 ? (float) (segSum / segCount) : Math.max(0, firstMean);
+        final float localMean = segCount > 0 ? (float) (segSum / segCount) : Math.max(0, firstMean);
+        final float segMean = localMean + Math.min(localMean * .35f, flow.extraMeters());
         final float reflectivity = reflectHits > 0
                 ? (float) (reflectSum / reflectHits) : 0f;
         final float[] bandRho = new float[EnergyField.BANDS];
@@ -367,10 +384,15 @@ public final class AcousticRayField {
         final float reach = reflectHits > 0 ? reachable / (float) reflectHits : 0f;
         return new Stats(firstHits / (float) rays,
                 lateEnclosure,
-                escapeTransitions > 0 ? escapedPostHit / (float) escapeTransitions : 0f,
+                escape,
                 escapeTransitions, firstMean, segMean, reflectivity, bandRho, reach,
                 tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz, histogram,
-                recorder == null ? null : recorder.finish());
+                recorder == null ? null : recorder.finish(), flow);
+    }
+
+    static void deposit(EnergyField histogram, int band, double path, double direct, double energy) {
+        histogram.accumulate(band, (path - direct) / SPEED_OF_SOUND,
+                energy * Math.pow(AIR_ENERGY_PER_METER[band], path));
     }
 
     /** 六个轴向首面提供候选平面。按镜像耳位求交，在实际交点重新验证有限墙面和材质。 */

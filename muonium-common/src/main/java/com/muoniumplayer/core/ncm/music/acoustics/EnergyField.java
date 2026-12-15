@@ -47,6 +47,12 @@ public final class EnergyField {
     public EnergyField() {
     }
 
+    void add(EnergyField other) {
+        for (int b = 0; b < BANDS; b++) {
+            for (int i = 0; i < BINS; i++) data[b][i] += other.data[b][i];
+        }
+    }
+
     /** 拷贝构造:树侧缓存几何时连同直方图一起缓存用。 */
     public EnergyField(EnergyField other) {
         for (int b = 0; b < BANDS; b++) {

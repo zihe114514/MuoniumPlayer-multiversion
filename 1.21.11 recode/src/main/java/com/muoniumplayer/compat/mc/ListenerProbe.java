@@ -17,6 +17,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntime;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticSampling;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
 import com.muoniumplayer.core.ncm.music.acoustics.EnergyField;
 import com.muoniumplayer.core.ncm.music.acoustics.DirectPath;
@@ -65,7 +66,8 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
      */
     private static final int RAY_COUNT_SETTLED = 1024;
     private static final int RAY_COUNT_MOVING = 384;
-    private static final AcousticRayField.Budget RAY_BUDGET = new AcousticRayField.Budget();
+    private record Cell(BlockState state, FluidState fluid, VoxelShape shape) { }
+    private static final AcousticSampling<BlockPos, Cell> FIELD = new AcousticSampling<>();
 
     /** 首次命中之后最多再弹几次:直方图窗 3s ⇒ 路径要追到 ~1km 才不缺
      *  尾部。16 弹 × 160m 上限 ≈ 2.5km,真实大厅/峡谷的多次回声(3-4 次可闻
@@ -83,10 +85,6 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     /** 声速(米/秒):几何量 → 时间,与共享层同一换算。 */
     private static final double SPEED_OF_SOUND = 343.0;
 
-    /** 站定判据(平方距离,格²):挪动不足 0.5 格视为没动。 */
-    private static final double STATIONARY_SQ = 0.25;
-    /** 站定期间每 N 次采样强制重算几何(500ms × 12 = 6s):方块可能变了。 */
-    private static final int STALE_EVERY = 12;
 
     // ---- 一阶绕射(遮挡边缘) ----
 
@@ -108,12 +106,6 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     /** 每米能量衰减系数(近似 26.3 标准):{低,中,高}。 */
     private static final double[] AIR_ENERGY_PER_METER = {0.9990, 0.9970, 0.9920};
 
-    /** 站定缓存(仅采样线程触碰):上次几何 + 上次原点/眼位/维度 + 采样计数。 */
-    private static GeomStats cachedStats;
-    private static Vec3 cachedOrigin;
-    private static Vec3 cachedEar;
-    private static Level cachedWorld;
-    private static int capturesSinceCast;
 
     private final Level expectedWorld;
 
@@ -139,12 +131,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         final Minecraft client = Minecraft.getInstance();
         final Level world = client.level;
         if (world == null || world != expectedWorld || client.player == null) {
-            // 退出世界回主菜单:静态缓存别钉住已卸载的 ClientLevel(整包 chunk)
-            cachedStats = null;
-            cachedOrigin = null;
-            cachedEar = null;
-            cachedWorld = null;
-            capturesSinceCast = 0;
+            FIELD.clear();
             return null;
         }
 
@@ -167,36 +154,9 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         final GeomStats stats;
         if (!AcousticsRuntime.wantsEnclosure()) {
             stats = GeomStats.NONE;
-            cachedStats = null;
-            cachedOrigin = null;
-            cachedEar = null;
-            cachedWorld = null;
-            capturesSinceCast = 0;
+            FIELD.clear();
         } else {
-            // 两个点都要看:原点决定射线从哪儿发出,眼位决定「可达」回测的
-            // 终点与声像 —— 音箱模式下玩家走动时原点不动、但整张抽头的
-            // 延迟/可达性都在变,只看原点会把几何冻结到下一个强制重算。
-            final boolean moved = cachedOrigin == null || cachedEar == null
-                    || cachedWorld != world
-                    || cachedOrigin.distanceToSqr(origin) > STATIONARY_SQ
-                    || cachedEar.distanceToSqr(eye) > STATIONARY_SQ;
-            capturesSinceCast++;
-            if (moved || cachedStats == null || capturesSinceCast >= STALE_EVERY
-                    || AcousticRayDebug.needsCapture(cachedStats.rays)) {
-                // 射线数自适应(见 RAY_COUNT_*):移动时降密保响应,站定升密保精度。
-                if (cachedWorld != world) RAY_BUDGET.reset();
-                int rays = RAY_BUDGET.count(moved, moved ? RAY_COUNT_MOVING : RAY_COUNT_SETTLED);
-                long started = System.nanoTime();
-                stats = castField(world, origin, eye, rays);
-                RAY_BUDGET.record(moved, System.nanoTime() - started);
-                cachedStats = stats;
-                cachedOrigin = origin;
-                cachedEar = eye;
-                cachedWorld = world;
-                capturesSinceCast = 0;
-            } else {
-                stats = cachedStats;
-            }
+            stats = castField(world, origin, eye);
         }
 
         // 声像 = 到达方向在玩家右手方向上的水平投影,每次采样按当前视角重算
@@ -359,7 +319,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         }
     }
 
-    private static GeomStats castField(Level world, Vec3 origin, Vec3 ear, int rayCount) {
+    private static GeomStats castField(Level world, Vec3 origin, Vec3 ear) {
         final AcousticRayField.Tracer tracer = new AcousticRayField.Tracer() {
             @Override
             public Object blockKeyAt(double x, double y, double z) {
@@ -387,8 +347,9 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
                 ListenerProbe.reflectivity(world, (BlockPos) blockKey, outBands);
             }
         };
-        return new GeomStats(AcousticRayField.cast(tracer,
-                origin.x, origin.y, origin.z, ear.x, ear.y, ear.z, rayCount));
+        return new GeomStats(FIELD.sample(world, AcousticsRuntime.geometryEpoch(), tracer,
+                (pos, cell) -> world.getBlockState(pos) == cell.state,
+                origin.x, origin.y, origin.z, ear.x, ear.y, ear.z, RAY_COUNT_MOVING, RAY_COUNT_SETTLED));
     }
 
     private static float[] computePans(GeomStats stats, float yawRad) {
@@ -410,12 +371,16 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             if (pos.equals(ignore)) {
                 return null;
             }
-            BlockState state = getter.getBlockState(pos);
+            Cell cell = FIELD.cell(pos);
+            BlockState state = cell == null ? getter.getBlockState(pos) : cell.state;
             if (state.isAir()) {
+                if (cell == null && FIELD.hasSpace()) FIELD.remember(pos.immutable(), new Cell(state, null, null));
                 return null;
             }
-            FluidState fluid = getter.getFluidState(pos);
-            VoxelShape shape = ClipContext.Block.COLLIDER.get(state, getter, pos, CollisionContext.empty());
+            FluidState fluid = cell == null ? getter.getFluidState(pos) : cell.fluid;
+            VoxelShape shape = cell == null
+                    ? ClipContext.Block.COLLIDER.get(state, getter, pos, CollisionContext.empty()) : cell.shape;
+            if (cell == null && FIELD.hasSpace()) FIELD.remember(pos.immutable(), new Cell(state, fluid, shape));
             BlockHitResult blockHit = getter.clipWithInteractionOverride(from, to, pos, shape, state);
             if (fluid.isEmpty()) {
                 return blockHit;
