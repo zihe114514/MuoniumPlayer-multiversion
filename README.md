@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.5-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.8.0%20Beta-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -82,6 +82,17 @@
 ---
 
 ## 功能
+
+### 2.8.0 Beta 更新
+
+- **中继一起听**：房主不用开端口、不用管公网地址，开房后把 6 位房间号念给朋友就能加入；服务器只做转发，房间仍在房主游戏里，房主下线即散
+- **播放快捷键随处可用**：主菜单、暂停菜单、设置页里也能上一首 / 下一首 / 暂停，打字和改键时不会误触发
+- **仅内存播放**：全局设置「模板与缓存」新增开关，兼容的在线歌曲边解码边出声、不留压缩音频与临时 PCM；缓存页同时支持按歌曲 / 封面 / 歌词 / 混音分类清理与自选缓存目录
+- **搜索与设置更顺手**：搜索弹窗加宽、建议行加高、热搜前三高亮；歌单网格与详情标题不再重叠；设置页、HUD 工作室统一悬停 / 焦点 / 开关反馈
+- **歌单与队列更轻**：长歌单改成虚拟列表，滚轮、拖动滚动条与批量选择在嵌套面板里不再重复消费输入
+- **封面与歌词更快**：同曲 / 同图重叠请求合并，背景模糊与取色不再重复计算；歌曲卡文字、3D 歌词字形几何提前算好，换句时不再遍历整首歌词；世界歌词编排挪到后台
+- **修复**：播放记忆超过 1000 首时，重启后的续播位置会错位；连续快速切歌时，预解码与出场包络的待办不再遗留给下一首
+- 七个 Minecraft 版本同步到 2.8.0，共 14 个 Fabric / Forge / NeoForge 构建
 
 ### 2.7.5 更新
 
