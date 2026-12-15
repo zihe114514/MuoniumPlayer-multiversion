@@ -7,6 +7,7 @@ import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
+import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@RequiresSkijaNative
 class PlaylistViewportTest {
     @Test
     void durationsKeepTheExistingLocalePaddingAndHourBoundary() {
