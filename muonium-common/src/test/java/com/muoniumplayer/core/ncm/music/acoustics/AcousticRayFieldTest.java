@@ -9,6 +9,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 用合成体素世界(无游戏依赖)验证射线场的统计物理。 */
 class AcousticRayFieldTest {
 
+    @Test void adaptiveBudgetSeparatesMotionAndRequiresSustainedRecovery() {
+        var budget = new AcousticRayField.Budget();
+        for (int i = 0; i < 5; i++) budget.record(true, 30_000_000);
+        assertEquals(96, budget.count(true, 384));
+        assertEquals(1024, budget.count(false, 1024));
+        budget.record(false, 70_000_000);
+        assertEquals(512, budget.count(false, 1024));
+        budget.record(true, 3_000_000);
+        budget.record(true, 15_000_000);
+        for (int i = 0; i < 2; i++) budget.record(true, 3_000_000);
+        assertEquals(96, budget.count(true, 384));
+        budget.record(true, 3_000_000);
+        assertEquals(192, budget.count(true, 384));
+        budget.reset();
+        assertEquals(384, budget.count(true, 384));
+        assertEquals(1024, budget.count(false, 1024));
+    }
+
+    @Test void imageReflectionUsesActualFaceAndDoesNotBridgeAnOpening() {
+        // 声源和耳位距平面各三格，相距四格，交点在 z=2.5。
+        for (boolean hole : new boolean[]{false, true}) {
+            var wall = new Voxels((x, y, z) -> x == 4 && (!hole || z != 2), STONE);
+            var s = AcousticRayField.cast(wall, 1, 1.5, .5, 1, 1.5, 4.5, 96);
+            boolean found = false;
+            for (int i = 0; i < s.tapCount; i++) {
+                if (Math.abs(s.tapDelays[i] - (Math.sqrt(52) - 4) / 343) < 1e-7
+                        && Math.abs(s.tapArrZ[i] - 2) < .0001 && Math.abs(s.tapArrX[i] + 3) < .0001) found = true;
+            }
+            assertEquals(!hole, found);
+        }
+    }
+
     private static final float[] STONE = {1.5f, 1.5f, 1.45f};
     private static final float[] WOOL = {0.2f, 0.1f, 0.03f};
 

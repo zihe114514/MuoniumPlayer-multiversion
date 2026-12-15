@@ -25,6 +25,36 @@ public final class AcousticRayField {
     private AcousticRayField() {
     }
 
+    /** 由几何采样器持有。移动与站定分开计时，缓存命中不计入耗时。 */
+    public static final class Budget {
+        private final int[] level = new int[2];
+        private final int[] fast = new int[2];
+
+        public void reset() {
+            level[0] = level[1] = fast[0] = fast[1] = 0;
+        }
+
+        public int count(boolean moving, int ceiling) {
+            return Math.max(32, ceiling >> level[moving ? 0 : 1]);
+        }
+
+        public void record(boolean moving, long nanos) {
+            int i = moving ? 0 : 1;
+            long target = moving ? 20_000_000L : 60_000_000L;
+            if (nanos > target) {
+                level[i] = Math.min(2, level[i] + 1);
+                fast[i] = 0;
+            } else if (nanos < target * 2 / 5 && level[i] > 0) {
+                if (++fast[i] >= 3) {
+                    level[i]--;
+                    fast[i] = 0;
+                }
+            } else {
+                fast[i] = 0;
+            }
+        }
+    }
+
     /** 首次命中之后最多再弹几次。 */
     public static final int MAX_BOUNCES = 16;
     /** 单段射程(格)。 */
@@ -315,6 +345,11 @@ public final class AcousticRayField {
         if (firstHits == 0 && recorder == null) {
             return Stats.NONE;
         }
+        // 镜像只校正早反射，不向晚期直方图重复注入一次反射能量。
+        if (firstHits > 0) {
+            tapCount = imageTaps(world, sourceKey, ox, oy, oz, ex, ey, ez, directBase, rho,
+                    tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz);
+        }
         // 一条射线从首命中继续多次无命中,等价于声线持续逸出;用它降低实际
         // 晚期围合,避免把超过射程的开口当成被困射线。
         final float lateEnclosure = (float) (trappedWeight / rays)
@@ -336,5 +371,66 @@ public final class AcousticRayField {
                 escapeTransitions, firstMean, segMean, reflectivity, bandRho, reach,
                 tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz, histogram,
                 recorder == null ? null : recorder.finish());
+    }
+
+    /** 六个轴向首面提供候选平面。按镜像耳位求交，在实际交点重新验证有限墙面和材质。 */
+    private static int imageTaps(Tracer world, Object source, double ox, double oy, double oz,
+                                 double ex, double ey, double ez, double direct, float[] rho,
+                                 int count, float[] delays, float[] gains, float[] high,
+                                 float[] xs, float[] zs, float[] horizontal) {
+        for (int side = 0; side < 6; side++) {
+            int sign = (side & 1) == 0 ? 1 : -1;
+            int nx = side < 2 ? sign : 0;
+            int ny = side / 2 == 1 ? sign : 0;
+            int nz = side >= 4 ? sign : 0;
+            Hit plane = world.cast(ox, oy, oz, ox - nx * RAY_RANGE, oy - ny * RAY_RANGE,
+                    oz - nz * RAY_RANGE, source);
+            if (plane == null || plane.nx != nx || plane.ny != ny || plane.nz != nz) continue;
+            double a = (ox - plane.x) * nx + (oy - plane.y) * ny + (oz - plane.z) * nz;
+            double b = (ex - plane.x) * nx + (ey - plane.y) * ny + (ez - plane.z) * nz;
+            if (a <= SKIN || b <= SKIN) continue;
+            double dx = ex - ox - 2 * b * nx;
+            double dy = ey - oy - 2 * b * ny;
+            double dz = ez - oz - 2 * b * nz;
+            double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double delay = (length - direct) / SPEED_OF_SOUND;
+            if (delay > SceneResponse.ER_MAX_SEC) continue;
+            double t = a / (a + b);
+            double x = ox + t * dx, y = oy + t * dy, z = oz + t * dz;
+            double beyond = SKIN / length;
+            Hit face = direct == 0 ? plane : world.cast(ox, oy, oz,
+                    x + dx * beyond, y + dy * beyond, z + dz * beyond, source);
+            if (face == null || face.nx != nx || face.ny != ny || face.nz != nz
+                    || Math.abs(face.x - x) + Math.abs(face.y - y) + Math.abs(face.z - z) > 2 * SKIN) continue;
+            if (world.cast(x + nx * SKIN, y + ny * SKIN, z + nz * SKIN, ex, ey, ez, null) != null) continue;
+            world.reflectivity(face.key, rho);
+            double scale = ENERGY_REFLECT_MAX / Math.max(ENERGY_REFLECT_MAX, Math.max(rho[0], Math.max(rho[1], rho[2])));
+            double mid = Math.max(ENERGY_REFLECT_MIN, rho[1] * scale);
+            float gain = (float) Math.sqrt(4 * mid * (a + b) / length / Math.max(.01, length * length));
+            if (gain <= SceneResponse.TAP_GAIN_FLOOR) continue;
+            // 同一面附近的随机回程用精确路径替换，满额时才淘汰最弱项。
+            float ratio = (float) Math.sqrt(Math.min(1, Math.max(ENERGY_REFLECT_MIN, rho[2] * scale) / mid));
+            int slot = -1, weakest = 0;
+            double rx = ex - x, rz = ez - z;
+            for (int i = 0; i < count; i++) {
+                if (gains[i] < gains[weakest]) weakest = i;
+                if (Math.abs(delays[i] - delay) < .00015 && Math.abs(xs[i] - rx) < .08
+                        && Math.abs(zs[i] - rz) < .08 && Math.abs(high[i] - ratio) < .05) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                if (count == gains.length && gain <= gains[weakest]) continue;
+                slot = count < gains.length ? count++ : weakest;
+            }
+            delays[slot] = (float) delay;
+            gains[slot] = gain;
+            high[slot] = ratio;
+            xs[slot] = (float) rx;
+            zs[slot] = (float) rz;
+            horizontal[slot] = (float) Math.sqrt(rx * rx + rz * rz);
+        }
+        return count;
     }
 }

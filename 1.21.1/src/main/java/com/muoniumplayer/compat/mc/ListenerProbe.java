@@ -65,6 +65,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
      */
     private static final int RAY_COUNT_SETTLED = 1024;
     private static final int RAY_COUNT_MOVING = 384;
+    private static final AcousticRayField.Budget RAY_BUDGET = new AcousticRayField.Budget();
 
     /** 首次命中之后最多再弹几次:直方图窗 3s ⇒ 路径要追到 ~1km 才不缺
      *  尾部。16 弹 × 160m 上限 ≈ 2.5km,真实大厅/峡谷的多次回声(3-4 次可闻
@@ -183,7 +184,11 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             if (moved || cachedStats == null || capturesSinceCast >= STALE_EVERY
                     || AcousticRayDebug.needsCapture(cachedStats.rays)) {
                 // 射线数自适应(见 RAY_COUNT_*):移动时降密保响应,站定升密保精度。
-                stats = castField(world, origin, eye, moved ? RAY_COUNT_MOVING : RAY_COUNT_SETTLED);
+                if (cachedWorld != world) RAY_BUDGET.reset();
+                int rays = RAY_BUDGET.count(moved, moved ? RAY_COUNT_MOVING : RAY_COUNT_SETTLED);
+                long started = System.nanoTime();
+                stats = castField(world, origin, eye, rays);
+                RAY_BUDGET.record(moved, System.nanoTime() - started);
                 cachedStats = stats;
                 cachedOrigin = origin;
                 cachedEar = eye;
