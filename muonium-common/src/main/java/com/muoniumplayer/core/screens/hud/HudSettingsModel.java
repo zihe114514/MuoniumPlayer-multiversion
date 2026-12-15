@@ -978,7 +978,7 @@ public final class HudSettingsModel {
                                 slider(HudSetting.PLAYER_FADE_SPEED,
                                         "播放器打开、关闭时淡入淡出的快慢。数值越大越快，1.0× 是默认。"),
                                 slider(HudSetting.PLAYER_UI_SWITCH_SPEED,
-                                        "切换左侧栏目时页面切换动画的快慢。数值越大越快，1.25× 是默认。")),
+                                        "控制栏目切换、封面接力和浮层动画。数值越大越快，默认 3.0×。")),
                         new Group("外部播放器", HudSettingsIcons.NOTE,
                                 choice("播放态来源", "由谁来放歌。选「系统播放器镜像」后，这里只跟着显示系统里正在播的歌，自己不出声。",
                                         new Supplier<String>() {

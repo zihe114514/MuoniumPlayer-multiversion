@@ -185,6 +185,24 @@ class StudioPanelTest {
     }
 
     @Test
+    void rawWheelTracksOneNotchReversesAndStopsOnPress() {
+        StudioPanel panel = new StudioPanel();
+        Layout page = panel.layout(HudItem.LYRICS, new Rect(0, 0, 372, 200));
+        panel.advanceWheel(page, -120, 16, false);
+        double first = panel.scroll();
+        assertTrue(first > 0 && first < StudioSkin.u(48));
+        panel.advanceWheel(page, 120, 16, false);
+        assertTrue(panel.scroll() < first);
+        panel.resetScroll();
+        panel.advanceWheel(page, -120, 16, false);
+        for (int i = 0; i < 40; i++) panel.advanceWheel(page, 0, 16, false);
+        assertEquals(StudioSkin.u(48), panel.scroll(), .01);
+        panel.advanceWheel(page, -120, 16, true);
+        panel.advanceWheel(page, 0, 16, false);
+        assertEquals(StudioSkin.u(48), panel.scroll(), .01);
+    }
+
+    @Test
     void aTapOnAToggleFlipsItOnce() {
         Layout layout = new StudioPanel().layout(HudItem.SPECTRUM, BODY);
         StudioEdit edit = new StudioEdit();
@@ -197,6 +215,10 @@ class StudioPanelTest {
             assertTrue(edit.step(layout, true, x, y), "开关是瞬时动作：按下的那一帧就写值并落盘");
             assertFalse(edit.step(layout, false, x, y), "松手不该再触发一次");
             assertEquals(!before, entry.isOn(), "点一下应当只翻一次");
+            double labelX = mid(toggle.label.x, toggle.label.width);
+            assertTrue(edit.step(layout, true, labelX, y));
+            assertFalse(edit.step(layout, false, labelX, y));
+            assertEquals(before, entry.isOn(), "点开关标题也应只翻一次");
         } finally {
             if (entry.isOn() != before) entry.activate();
         }

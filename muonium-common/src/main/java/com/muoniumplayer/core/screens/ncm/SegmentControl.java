@@ -36,11 +36,11 @@ public final class SegmentControl {
     /** 单帧最多补这么多毫秒：切后台回来或严重掉帧时，不让滑块一趟跨过整段。与 {@link SheetClock} 同一档。 */
     private static final double MAX_FRAME_MS = 250.0;
     /** 按下去那一下的回弹。比滑块短得多 —— 它说的是「我按到了」，不是「我切完了」。 */
-    private static final double PRESS_MS = 130.0;
+    private static final double PRESS_MS = 240.0;
     /** 整块淡入淡出（平台从支持这个选择换到不支持）。 */
-    private static final double PRESENCE_MS = 200.0;
+    private static final double PRESENCE_MS = 360.0;
     /** 悬停淡底。 */
-    private static final double HOVER_MS = 110.0;
+    private static final double HOVER_MS = 240.0;
     /** 淡底最亮到多少：只是「这里可以点」，不能抢过选中态。 */
     private static final float HOVER_ALPHA = .18f;
 
@@ -69,7 +69,7 @@ public final class SegmentControl {
         /** 滑块与轨道之间的内缩。 */
         public double inset = 4.0;
         /** 滑块从一端走到另一端要多少毫秒。 */
-        public double durationMs = 260.0;
+        public double durationMs = 480.0;
         public CFontRenderer font = FontManager.pf12bold;
         /** 可为 null：搜索栏那一种「点了不重建」的宿主不需要记忆。 */
         public SlideMemory memory;

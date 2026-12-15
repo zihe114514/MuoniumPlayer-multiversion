@@ -179,8 +179,10 @@ class PanelTransitionStaticTest {
         assertTrue(heroSource.contains("owner == sourceOwner"),
                 "setTarget 没排除起点：飞行封面会朝自己飞去");
         // 一帧都没人认领就收手 —— 起点已经让位了，再留着就是一个透明的洞。
-        assertTrue(heroSource.contains("eased >= 1.0 || !hasTarget"),
+        assertTrue(heroSource.contains("if (!hasTarget)") && heroSource.contains("if (eased >= 1.0)"),
                 "没有落点时接力没有立刻收手，起点那侧会留下一个空洞");
+        assertTrue(heroSource.contains("double m = Math.min(1.0, Math.max(0.0, eased));"),
+                "进度已经由页面缓动过，绘制层再次缓动会让封面在前几帧跳到终点");
         assertFalse(heroSource.contains("getFrameDeltaTime"),
                 "接力自己起了一条时钟：它必须和换页同源，否则落地时对不上");
         assertTrue(transitionRegion(screen).contains("PlaylistCoverHero.render(transitionEased)"),

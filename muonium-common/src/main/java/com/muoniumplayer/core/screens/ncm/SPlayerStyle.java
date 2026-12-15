@@ -312,6 +312,27 @@ public final class SPlayerStyle {
         return font.trim(text, budget) + ellipsis;
     }
 
+    private static final java.util.regex.Pattern GRAPHEME = java.util.regex.Pattern.compile("\\X");
+
+    /** 仅用于单行标题。按完整字簇截断，避免拆开 emoji 或在字体自带的三个点后再加省略号。 */
+    public static String fitTitle(CFontRenderer font, String text, double width) {
+        if (text == null || width <= 0) return "";
+        String line = text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').strip();
+        if (font.getStringWidthD(line) <= width) return line;
+        if (font.getStringWidthD("…") > width) return "";
+        java.util.regex.Matcher clusters = GRAPHEME.matcher(line);
+        int[] ends = new int[line.length() + 1];
+        int count = 0;
+        while (clusters.find()) ends[++count] = clusters.end();
+        int low = 0, high = count;
+        while (low < high) {
+            int mid = (low + high + 1) >>> 1;
+            if (font.getStringWidthD(line.substring(0, ends[mid]) + "…") <= width) low = mid;
+            else high = mid - 1;
+        }
+        return line.substring(0, ends[low]) + "…";
+    }
+
     /** 两个颜色之间按比例混合，透明度取前者。 */
     public static int mix(int from, int to, double amount) {
         return NcmExpressivePalette.mix(from, to, amount);

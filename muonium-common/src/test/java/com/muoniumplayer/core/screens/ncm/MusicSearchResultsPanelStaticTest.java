@@ -59,7 +59,7 @@ class MusicSearchResultsPanelStaticTest {
     void cardTextUsesAbsoluteCoordinates() throws IOException {
         String source = body();
         String card = source.substring(source.indexOf("private final class CatalogCard extends Panel"));
-        assertTrue(card.contains("double textX = this.getX() + SPlayerStyle.px(2);"),
+        assertTrue(card.contains("double textX = this.getX() + SPlayerStyle.px(10);"),
                 "标题 X 必须来自绝对坐标");
         assertTrue(card.contains("double textTop = this.getY() + coverSize + TEXT_GAP;"),
                 "标题 Y 必须来自绝对坐标");

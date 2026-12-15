@@ -87,9 +87,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /**
      * 换页转场的历史基准时长（毫秒）。实际时长还要除以用户配置的「界面切换动画速度」
      * （{@link HudConfig#playerUiSwitchSpeed}，默认 3.0），与 {@code CoverHeroTransition} 同一口径：
-     * 默认观感约 140ms，把倍率调回 1.0 就是这条基准值。
+     * 默认观感约 200ms，把倍率调回 1.0 就是这条基准值。
      */
-    private static final double PANEL_TRANSITION_MS = 420.0;
+    private static final double PANEL_TRANSITION_MS = 600.0;
     /** 横向推入/推出的幅度（设计像素）。短距离只交代方向，不制造拖拽感。 */
     private static final double PANEL_SLIDE_DISTANCE = 18.0;
     /** 旧页透明到这个程度以后不再跑整棵控件树，避免为不可见内容付渲染成本。 */
@@ -118,7 +118,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * 音源切换专场换页：只让新页从背景里淡入，旧源内容<b>不参与</b>交叉淡入。
      *
      * <p>换音源时旧页展示的是另一个平台的内容（另一份推荐、另一位用户的歌单），如果按普通换页
-     * 做交叉淡入，两层内容会在同一块区域里叠上 140ms —— 用户看到的就是「上一层的残留」。这里把
+     * 做交叉淡入，两层内容会在同一块区域里叠上 200ms —— 用户看到的就是「上一层的残留」。这里把
      * 旧页直接收掉、只淡入新页；背景本来就是内容区自己的不透明底，清底层不会露出任何东西。</p>
      */
     private boolean panelSoloFadeRequested;
@@ -1038,7 +1038,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 StencilClipManager.restoreActiveClip();
 
                 // 换页转场：SPlayer 布局严格对齐 SPlayer-Next（route-fade out-in 纯淡切换、无横移；
-                // 仅封面接力禁用根过渡等待、保留 260ms easeOutExpo 封面飞行）；Classic 保留既有交叉横移。
+                // 仅封面接力禁用根过渡等待、保留 320ms 封面飞行）；Classic 保留既有交叉横移。
                 if (this.isSPlayerLayout()) {
                     this.splayerRouteTransition.step(panelTransitionStepMillis(), HudConfig.playerUiSwitchSpeed);
                     if (this.splayerRouteTransition.consumeCompletedLeave() && this.prevAnimatingPanel != null) {
@@ -1086,7 +1086,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                         this.panelTransitionT = Math.min(1.0,
                                 this.panelTransitionT + panelTransitionStepMillis() / panelTransitionMillis());
                     }
-                    final double transitionEased = TransitionCurveCache.MOTION.at(this.panelTransitionT);
+                    final double transitionEased = (PlaylistCoverHero.isActive()
+                            ? TransitionCurveCache.COVER : TransitionCurveCache.MOTION).at(this.panelTransitionT);
                     // 音源切换没有「上一页」可推：只让新页淡入，不做横向位移，免得和侧栏换代抢方向。
                     final double slideDistance = this.panelSoloFadeActive ? 0.0
                             : PANEL_SLIDE_DISTANCE * (this.panelTransitionBackward ? -1.0 : 1.0);
@@ -1808,7 +1809,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * <ul>
      *   <li>旧页直接收掉（不交叉淡入）—— 另一个平台的内容不该在本平台的新页淡入时还留在屏幕上；</li>
      *   <li>保留侧栏逐项差量动画（不变栏目静止、缺位上滑补齐、新增项分布式入场），仅刷新非搜索内容页；</li>
-     *   <li>仍走正常换页时钟（默认约 140ms），新页从内容区底色里淡入，节奏与其它栏目一致。</li>
+     *   <li>仍走正常换页时钟（默认约 200ms），新页从内容区底色里淡入，节奏与其它栏目一致。</li>
      * </ul>
      */
     public void switchSourcePanel(NCMPanel panel) {
@@ -1992,6 +1993,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 本次转场该走多久：基准时长除以用户的「界面切换动画速度」倍率。 */
     private static double panelTransitionMillis() {
+        if (PlaylistCoverHero.isActive()) return TransitionCurveCache.playlistMillis(HudConfig.playerUiSwitchSpeed);
         return PANEL_TRANSITION_MS / Math.max(.30, HudConfig.playerUiSwitchSpeed);
     }
 

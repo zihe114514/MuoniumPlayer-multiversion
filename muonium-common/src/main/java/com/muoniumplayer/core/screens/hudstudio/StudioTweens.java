@@ -13,12 +13,48 @@ import java.util.Map;
  */
 final class StudioTweens {
 
+    private final Map<HudItem, StudioTween.Tween> stageHover = new java.util.EnumMap<>(HudItem.class);
+
+    double stageHover(HudItem item, boolean hovered, long now) {
+        return stageHover.computeIfAbsent(item, key -> new StudioTween.Tween(
+                0, StudioTween.HOVER_MS, StudioTween.EASE_OUT)).update(hovered ? 1 : 0, now);
+    }
+
+    private long entered;
+    private final Map<Entry, StudioTween.Tween> cards = new HashMap<>();
+    private final Map<Entry, StudioTween.Tween> fields = new HashMap<>();
+
+    void beginPage(long now) {
+        entered = now;
+        cards.clear();
+        fields.clear();
+        hover.clear();
+        sliderHover.clear();
+        switchKnob.clear();
+        switchTrack.clear();
+        chevron.clear();
+        focus.jump(0);
+    }
+
+    float reveal(int index, long now) {
+        return (float) (.42 + .58 * StudioTween.enter(entered, now, index,
+                StudioTween.ITEM_IN_MS, StudioTween.SLIDE_ITEM));
+    }
+
+    StudioTween.Tween card(Entry entry) {
+        return tween(cards, entry, StudioTween.CARD_MS, StudioTween.EASE_OUT);
+    }
+
+    StudioTween.Tween field(Entry entry) {
+        return tween(fields, entry, StudioTween.FIELD_MS, StudioTween.EASE_OUT);
+    }
+
     private final Map<Entry, StudioTween.Tween> switchKnob = new HashMap<>();
     private final Map<Entry, StudioTween.Tween> switchTrack = new HashMap<>();
     private final Map<Entry, StudioTween.Tween> hover = new HashMap<>();
     private final Map<Entry, StudioTween.Tween> chevron = new HashMap<>();
     private final Map<Entry, StudioTween.Tween> sliderHover = new HashMap<>();
-    /** 输入框的聚焦过渡（边框换主色、光环淡入）。全局只有一个是开着的，所以不必按条目存。 */
+    /** 取色器 HEX 输入框的聚焦过渡（边框换主色、光环淡入）。全局只有一个是开着的，所以不必按条目存。 */
     private final StudioTween.Tween focus = new StudioTween.Tween(0, StudioTween.FIELD_MS, StudioTween.EASE_OUT);
 
     private static StudioTween.Tween tween(Map<Entry, StudioTween.Tween> map, Entry entry,
@@ -28,12 +64,14 @@ final class StudioTweens {
 
     /** 开关滑块的位移（0 关 → 1 开）。 */
     StudioTween.Tween switchKnob(Entry entry) {
-        return tween(switchKnob, entry, StudioTween.SWITCH_MS, StudioTween.SWITCH);
+        return switchKnob.computeIfAbsent(entry, key -> new StudioTween.Tween(
+                key.isOn() ? 1 : 0, StudioTween.SWITCH_MS, StudioTween.SWITCH));
     }
 
     /** 开关轨道的染色（0 关 → 1 开）。 */
     StudioTween.Tween switchTrack(Entry entry) {
-        return tween(switchTrack, entry, StudioTween.SWITCH_MS, StudioTween.EASE_OUT);
+        return switchTrack.computeIfAbsent(entry, key -> new StudioTween.Tween(
+                key.isOn() ? 1 : 0, StudioTween.SWITCH_MS, StudioTween.EASE_OUT));
     }
 
     /** 行 / 按钮 / 下拉触发器的悬停（0 → 1）。 */
@@ -51,7 +89,7 @@ final class StudioTweens {
         return tween(sliderHover, entry, StudioTween.CHEVRON_MS, StudioTween.EASE_OUT);
     }
 
-    /** 输入框的聚焦过渡（0 → 1）。 */
+    /** 取色器 HEX 输入框的聚焦过渡（0 → 1）。 */
     StudioTween.Tween focus() {
         return focus;
     }

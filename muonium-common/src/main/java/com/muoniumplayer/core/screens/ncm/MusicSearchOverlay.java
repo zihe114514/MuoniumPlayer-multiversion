@@ -32,8 +32,8 @@ import java.util.Map;
  * 历史不再和热搜挤在同一张两列表格里。</p>
  */
 public final class MusicSearchOverlay extends NCMPanel {
-    /** SPlayer 的 {@code width="560px"}。 */
-    private static final double DIALOG_WIDTH = SPlayerStyle.px(560);
+    /** 双列热搜要给标题和热度数字留出各自的空间。 */
+    private static final double DIALOG_WIDTH = SPlayerStyle.px(680);
     /** SPlayer 的 {@code rounded-xl}。 */
     private static final double DIALOG_RADIUS = SPlayerStyle.px(12);
     /** SPlayer 的 {@code top="12vh"}。 */
@@ -43,13 +43,13 @@ public final class MusicSearchOverlay extends NCMPanel {
     /** 弹窗四周至少留出的空隙。 */
     private static final double DIALOG_MARGIN = SPlayerStyle.px(16);
     /** SPlayer 的 {@code px-4}。 */
-    private static final double INSET = SPlayerStyle.px(16);
+    private static final double INSET = SPlayerStyle.px(20);
     /** SPlayer 的 {@code gap-4}：栏目之间、栏目内标题与内容的间距。 */
     private static final double GAP = SPlayerStyle.px(16);
     /** SPlayer 的 {@code gap-1.5}：历史标签之间。 */
     private static final double TAG_GAP = SPlayerStyle.px(6);
     /** SPlayer 输入框 {@code size="large"} 的 {@code h-10}。 */
-    private static final double FIELD_HEIGHT = SPlayerStyle.px(40);
+    private static final double FIELD_HEIGHT = SPlayerStyle.px(46);
     /** SPlayer 标签 {@code size="medium"} 的 {@code h-6}。 */
     private static final double TAG_HEIGHT = SPlayerStyle.px(24);
     /** SPlayer 标签的 {@code max-w-50}，文案区上限。 */
@@ -84,13 +84,13 @@ public final class MusicSearchOverlay extends NCMPanel {
     /** 正文底部留白：SPlayer 的 {@code pb-4}。 */
     private static final double BODY_BOTTOM = SPlayerStyle.px(16);
     /** 搜索建议行高：{@code py-1.5} 的一行 {@code text-sm}。 */
-    private static final double TERM_ROW_HEIGHT = SPlayerStyle.px(32);
+    private static final double TERM_ROW_HEIGHT = SPlayerStyle.px(40);
     private static final int HOT_LIMIT = 20;
     private static final String PLACEHOLDER = "搜索歌曲、歌手或专辑";
     /** 弹窗从 {@code scale(0.96)} 展开：SPlayer 的 {@code dialog-in-top}。 */
     private static final double DIALOG_START_SCALE = .96;
     /** 正文高度过渡：SPlayer 的 {@code transition-[height] duration-300 ease-out}。 */
-    private static final double BODY_HEIGHT_MS = 300;
+    private static final double BODY_HEIGHT_MS = 180;
 
     private final MusicPlatform platform;
     private final TextFieldWidget searchField = new TextFieldWidget(FontManager.pf16);
@@ -111,16 +111,15 @@ public final class MusicSearchOverlay extends NCMPanel {
     private NCMPanel pendingPanel;
     /**
      * 弹窗的进场进度。曲线按方向切换：进场是 SPlayer 的 {@code dialog-in-top}
-     * （200ms，{@code cubic-bezier(0.16, 1, 0.3, 1)}），退场是 {@code dialog-out-top}（150ms，ease-in）。
+     * （240ms，平滑加速后收住），退场是 {@code dialog-out-top}（150ms，ease-in）。
      */
     private SPlayerSettingsMotion.Tween dialog = new SPlayerSettingsMotion.Tween(
-            0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EXPO);
+            0, 240, TransitionCurveCache.COVER);
     /** 遮罩与弹窗分开计时：SPlayer 的 {@code overlay-in} 是 200ms ease-out 的纯淡入。 */
     private SPlayerSettingsMotion.Tween scrim = new SPlayerSettingsMotion.Tween(
             0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EASE_OUT);
-    /** 正文高度随内容变化时的过渡，对应 SPlayer 的 {@code transition-[height] duration-300}。 */
-    private final SPlayerSettingsMotion.Tween bodyHeight = new SPlayerSettingsMotion.Tween(
-            0, BODY_HEIGHT_MS, SPlayerSettingsMotion.EASE_OUT);
+    /** 首帧直接使用自然高度，只在内容变化时补间，避免打开时从一条细缝展开。 */
+    private SPlayerSettingsMotion.Tween bodyHeight;
     private double externalAlpha = 1.0;
     private double dialogX, dialogY, dialogWidth, dialogHeight;
     /** 弹窗当前的缩放，由 {@link #onRender} 每帧写、变换回调读。 */
@@ -203,6 +202,7 @@ public final class MusicSearchOverlay extends NCMPanel {
 
     private void onTextChanged(String value) {
         this.query = value == null ? "" : value.trim();
+        this.entries.scrollToOffsetImmediately(0);
         this.queryChangedAt = System.currentTimeMillis();
         this.prefetchedQuery = "";
         this.visibleSuggestions = Collections.emptyList();
@@ -398,11 +398,14 @@ public final class MusicSearchOverlay extends NCMPanel {
         // 遮罩：bg-black/40，与弹窗分开淡入（overlay-in 是 200ms ease-out 的纯淡入）。
         SPlayerStyle.fill(x, y, width, height, 0, SPlayerStyle.a(0x000000, .40, scrimAlpha));
 
-        // 外壳：宽 560、贴上方 12vh；正文高度走 300ms 过渡，最多 65vh。
+        // 外壳与正文共用测宽，正文最多占视口高度的 65%。
         double header = SPlayerStyle.px(16) + FIELD_HEIGHT + SPlayerStyle.px(12);
         this.dialogWidth = Math.min(DIALOG_WIDTH, Math.max(1.0, width - DIALOG_MARGIN * 2));
         double bodyTarget = Math.min(Math.max(1.0, height * BODY_MAX_RATIO), this.measureContentHeight());
         // 退场时正文高度保持不动，只让弹窗缩回去，内容不会在关闭的一瞬重新排版。
+        if (this.bodyHeight == null) {
+            this.bodyHeight = new SPlayerSettingsMotion.Tween(bodyTarget, BODY_HEIGHT_MS, SPlayerSettingsMotion.EASE_OUT);
+        }
         double body = this.bodyHeight.update(this.closing ? this.bodyHeight.value() : bodyTarget, now);
         this.dialogHeight = Math.min(Math.max(1.0, height - DIALOG_MARGIN * 2),
                 header + body + BODY_BOTTOM);
@@ -424,11 +427,11 @@ public final class MusicSearchOverlay extends NCMPanel {
         SPlayerStyle.fill(x + fieldX, y + fieldY, fieldWidth, FIELD_HEIGHT, SPlayerStyle.RADIUS_LG,
                 SPlayerStyle.a(palette.input(), 1.0, dialogAlpha));
         SPlayerStyle.stroke(x + fieldX, y + fieldY, fieldWidth, FIELD_HEIGHT, SPlayerStyle.RADIUS_LG,
-                SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .65, dialogAlpha));
+                SPlayerStyle.px(1), SPlayerStyle.a(SPlayerStyle.primary(), .48, dialogAlpha));
         double textX = fieldX + SPlayerStyle.px(40);
         SPlayerIcons.draw(SPlayerIcons.SEARCH, x + fieldX + SPlayerStyle.px(20),
                 y + fieldY + FIELD_HEIGHT * .5, SPlayerStyle.px(16),
-                SPlayerStyle.a(palette.muted(), .50, dialogAlpha));
+                SPlayerStyle.a(SPlayerStyle.primary(), .90, dialogAlpha));
         this.searchField.setBounds(textX, fieldY, Math.max(1.0, fieldX + fieldWidth - textX), FIELD_HEIGHT);
         this.searchField.setColor(palette.text());
         this.searchField.setAlpha(dialogAlpha);
@@ -436,7 +439,7 @@ public final class MusicSearchOverlay extends NCMPanel {
         if (this.searchField.getText().isEmpty()) {
             SPlayerStyle.text(SPlayerStyle.textBase(false), PLACEHOLDER, x + textX,
                     y + fieldY + FIELD_HEIGHT * .5, Math.max(1.0, fieldX + fieldWidth - textX - INSET),
-                    SPlayerStyle.a(palette.muted(), .40, dialogAlpha));
+                    SPlayerStyle.a(palette.muted(), .72, dialogAlpha));
         }
 
         // 正文：px-4 pb-4 的滚动区，右侧再让出一个滚动条槽，指示条不压内容。
@@ -459,6 +462,9 @@ public final class MusicSearchOverlay extends NCMPanel {
     private double measureContentHeight() {
         // 各子项的高度已含自己的上外边距，这里只做相加，与滚动区的排版是同一组数。
         // 不含底部留白 pb-4：那一截由外壳加，正文滚动区再让出来，各算一次。
+        if (!this.query.isEmpty()) {
+            return HEADER_HEIGHT + CONTENT_TOP + this.keyboardEntries.size() * TERM_ROW_HEIGHT;
+        }
         double total = 0.0;
         if (!this.history.isEmpty()) {
             total += HEADER_HEIGHT + CONTENT_TOP + this.measureHistoryFlowHeight() + SECTION_TOP;
@@ -599,7 +605,8 @@ public final class MusicSearchOverlay extends NCMPanel {
     /** 单枚历史标签：圆角胶囊、软底；点标签搜索，点右侧 × 移除。 */
     private final class HistoryTag extends Panel {
         private final String term;
-        private float hover;
+        private final SPlayerSettingsMotion.Tween hoverMotion =
+                new SPlayerSettingsMotion.Tween(0, 145, SPlayerSettingsMotion.EASE_OUT);
 
         HistoryTag(String term) {
             this.term = term == null ? "" : term;
@@ -618,11 +625,11 @@ public final class MusicSearchOverlay extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            double hover = hoverMotion.update(isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
             boolean selected = MusicSearchOverlay.this.isSelected(this);
             float alpha = this.getAlpha();
             // STag default soft：bg-on-surface/12；悬停与键盘选中：/20。
-            double fill = selected ? .20 : .12 + .08 * this.hover;
+            double fill = selected ? .20 : .12 + .08 * hover;
             SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
                     this.getHeight() * .5, SPlayerStyle.a(SPlayerStyle.onSurface(), fill, alpha));
             SPlayerStyle.text(SPlayerStyle.textSm(false), this.term, this.getX() + SPlayerStyle.px(10),
@@ -638,7 +645,8 @@ public final class MusicSearchOverlay extends NCMPanel {
     private final class HotCell extends Panel {
         private final UnifiedMusicSearchService.HotWord word;
         private final int rank;
-        private float hover;
+        private final SPlayerSettingsMotion.Tween hoverMotion =
+                new SPlayerSettingsMotion.Tween(0, 145, SPlayerSettingsMotion.EASE_OUT);
 
         HotCell(UnifiedMusicSearchService.HotWord word, int rank) {
             this.word = word;
@@ -654,13 +662,13 @@ public final class MusicSearchOverlay extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             if (this.word == null || this.word.word.isEmpty()) return;
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            double hover = hoverMotion.update(isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
             boolean selected = MusicSearchOverlay.this.isSelected(this);
             float alpha = this.getAlpha();
-            if (this.hover > .01f || selected) {
+            if (hover > .01f || selected) {
                 SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
                         SPlayerStyle.RADIUS_MD,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .05, alpha));
+                        SPlayerStyle.a(SPlayerStyle.primary(), selected ? .15 : .09 * hover, alpha));
             }
             double centerY = this.getY() + this.getHeight() * .5;
             // SPlayer：名次占 w-5（20px）的固定列并在列内居中，semibold；标题左缘自然对齐。
@@ -668,9 +676,10 @@ public final class MusicSearchOverlay extends NCMPanel {
             String label = String.valueOf(this.rank);
             double rankCenter = this.getX() + HOT_CELL_PAD + HOT_RANK_WIDTH * .5;
             SPlayerStyle.text(rankFont, label, rankCenter - rankFont.getStringWidthD(label) * .5, centerY, 0,
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+                    SPlayerStyle.a(this.rank <= 3 ? SPlayerStyle.primary() : SPlayerStyle.onSurfaceVariant(),
+                            this.rank <= 3 ? 1 : .72, alpha));
             // 热度值：text-xs、等宽数字，右对齐贴列右缘；上游没给 score 就不占位。
-            String heat = this.word.score > 0L ? formatHeat(this.word.score) : "";
+            String heat = this.getWidth() >= SPlayerStyle.px(168) && this.word.score > 0L ? formatHeat(this.word.score) : "";
             CFontRenderer heatFont = SPlayerStyle.textXs(false);
             double heatWidth = heat.isEmpty() ? 0.0 : heatFont.getStringWidthD(heat);
             if (!heat.isEmpty()) {
@@ -728,7 +737,8 @@ public final class MusicSearchOverlay extends NCMPanel {
         /** 点这一行时真正拿去搜的关键词；「搜索「x」」那一行的 title 带了装饰，不能直接用。 */
         private final String term;
         private final UnifiedMusicSearchService.Category kind;
-        private float hover;
+        private final SPlayerSettingsMotion.Tween hoverMotion =
+                new SPlayerSettingsMotion.Tween(0, 145, SPlayerSettingsMotion.EASE_OUT);
 
         TermRow(String title, String detail, int index, double top, String term,
                 UnifiedMusicSearchService.Category kind) {
@@ -751,12 +761,12 @@ public final class MusicSearchOverlay extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            double hover = hoverMotion.update(isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
             boolean selected = MusicSearchOverlay.this.isSelected(this);
             float alpha = this.getAlpha();
-            if (this.hover > .01f || selected) {
+            if (hover > .01f || selected) {
                 SPlayerStyle.fill(this.getX(), this.getY() + this.top, this.getWidth(), TERM_ROW_HEIGHT,
-                        SPlayerStyle.RADIUS_MD, SPlayerStyle.a(SPlayerStyle.onSurface(), .05, alpha));
+                        SPlayerStyle.RADIUS_MD, SPlayerStyle.a(SPlayerStyle.primary(), selected ? .15 : .09 * hover, alpha));
             }
             double centerY = this.getY() + this.top + TERM_ROW_HEIGHT * .5;
             double left = this.getX() + SPlayerStyle.px(8);
@@ -772,7 +782,7 @@ public final class MusicSearchOverlay extends NCMPanel {
             CFontRenderer trailingFont = SPlayerStyle.textXs(false);
             String trailing = this.detail;
             double trailingWidth = trailing.isEmpty() ? 0.0
-                    : Math.min(SPlayerStyle.px(160), trailingFont.getStringWidthD(trailing));
+                    : Math.min(Math.min(this.getWidth() * .35, SPlayerStyle.px(160)), trailingFont.getStringWidthD(trailing));
             if (!trailing.isEmpty()) {
                 SPlayerStyle.text(trailingFont, trailing, this.getX() + this.getWidth()
                                 - SPlayerStyle.px(8) - trailingWidth, centerY, trailingWidth,
@@ -806,7 +816,8 @@ public final class MusicSearchOverlay extends NCMPanel {
 
     /** 清空搜索历史：24px 的圆形图标按钮（SPlayer 的 {@code variant="ghost" size="tiny" circle}）。 */
     private static final class ClearHistoryButton extends Panel {
-        private float hover;
+        private final SPlayerSettingsMotion.Tween hoverMotion =
+                new SPlayerSettingsMotion.Tween(0, 145, SPlayerSettingsMotion.EASE_OUT);
 
         ClearHistoryButton() {
             this.setBounds(CLEAR_BUTTON_SIZE, CLEAR_BUTTON_SIZE);
@@ -814,16 +825,16 @@ public final class MusicSearchOverlay extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            double hover = hoverMotion.update(isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
             float alpha = this.getAlpha();
-            if (this.hover > .01f) {
+            if (hover > .01f) {
                 SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
                         this.getHeight() * .5,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .12 * this.hover, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .12 * hover, alpha));
             }
             SPlayerIcons.draw(SPlayerIcons.TRASH, this.getX() + this.getWidth() * .5,
                     this.getY() + this.getHeight() * .5, SPlayerStyle.px(12),
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), this.hover > .5f ? 1.0 : .75, alpha));
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), hover > .5f ? 1.0 : .75, alpha));
         }
     }
 }

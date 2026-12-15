@@ -42,6 +42,15 @@ public final class StudioEdit {
 
     // ──────────────── 状态 ────────────────
 
+    boolean draggingSlider(Entry entry) {
+        return hold == Hold.TRACK && held == entry;
+    }
+
+    boolean active(Entry entry) {
+        return draggingSlider(entry) || openChoice == entry || openColor == entry
+                || (field != null && field.entry() == entry);
+    }
+
     public Entry openChoice() {
         return openChoice;
     }

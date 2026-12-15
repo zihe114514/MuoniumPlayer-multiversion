@@ -123,7 +123,7 @@
 1 × SLIDER | 玻璃模糊 | setting=GLASS_BLUR | 玻璃后面的画面有多模糊。0 是完全清晰（玻璃效果还在）。
 1 × SLIDER | 玻璃浓度 | setting=GLASS_TINT | 玻璃自己的颜色有多浓。0 是完全透明，1 是几乎看不见后面，字最清楚。
 1 × SLIDER | 玻璃边缘光 | setting=GLASS_EDGE_GLOW | 玻璃边缘的亮光有多强。0 是没有亮光（玻璃效果还在）。
-1 × SLIDER | 界面切换动画速度 | setting=PLAYER_UI_SWITCH_SPEED | 切换左侧栏目时页面切换动画的快慢。数值越大越快，1.25× 是默认。
+1 × SLIDER | 界面切换动画速度 | setting=PLAYER_UI_SWITCH_SPEED | 控制栏目切换、封面接力和浮层动画。数值越大越快，默认 3.0×。
 1 × SLIDER | 界面淡入淡出速度 | setting=PLAYER_FADE_SPEED | 播放器打开、关闭时淡入淡出的快慢。数值越大越快，1.0× 是默认。
 1 × SLIDER | 编辑器模糊倍率 | setting=GLASS_BLUR_EDITORS | 单独调 HUD 编辑界面的模糊倍数。编辑时要看清控件，调低一点会更清楚。只在「设置界面用真玻璃」打开时有效。
 1 × SLIDER | 自定义频谱柱数 | setting=SPECTRUM_BAR_COUNT_CUSTOM | 自己定柱子有几根。

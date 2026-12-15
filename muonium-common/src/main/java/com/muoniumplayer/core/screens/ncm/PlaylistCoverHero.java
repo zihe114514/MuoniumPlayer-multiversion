@@ -153,8 +153,7 @@ public final class PlaylistCoverHero implements SharedRenderingConstants, Shared
     public static void render(double eased) {
         if (sourceOwner == null) return;
         // 一帧都没人认领落点也立刻收手 —— 落点不存在（例如返回到一个把这张卡片滚出视口的主页），
-        // 而起点那侧已经让位了，继续留着就是一个透明的洞。注意不能再把
-        // eased >= 1.0 || !hasTarget 作为同一个提前返回条件：终点帧仍要先画接力封面。
+        // 而起点那侧已经让位了，继续留着就是一个透明的洞。终点帧仍要先画接力封面。
         if (!hasTarget) {
             end();
             return;
@@ -168,7 +167,7 @@ public final class PlaylistCoverHero implements SharedRenderingConstants, Shared
 
         // 终点帧也必须先画一次再收尾。原来在 eased >= 1 时直接 end，
         // 但落点控件本帧仍处于 coversYield 状态，于是会出现一个空帧，表现为封面接力结束时闪烁一下。
-        double m = TransitionCurveCache.MOTION.at(Math.min(1.0, Math.max(0.0, eased)));
+        double m = Math.min(1.0, Math.max(0.0, eased));
         double size = startSize + (targetSize - startSize) * m;
         double radius = startRadius + (targetRadius - startRadius) * m;
         // 按中心插值再回推左上角：直接插左上角的话，尺寸变化会被读成一半位移。

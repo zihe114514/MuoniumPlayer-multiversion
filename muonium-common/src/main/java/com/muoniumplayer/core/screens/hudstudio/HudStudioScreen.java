@@ -62,6 +62,7 @@ public class HudStudioScreen extends GuiScreen {
     private StudioPanel.Layout panelLayout;
     /** 上一帧设置栏展示的那块组件；换块时关浮层、滚动回顶。 */
     private HudItem lastFocus;
+    private long lastInputFrame;
 
     /**
      * 这一按落在界面层的什么上：{@code "eye:<组件名>"}、{@code "slot:<组件名>"}、按钮 id，
@@ -210,7 +211,7 @@ public class HudStudioScreen extends GuiScreen {
         try {
             // 先用上一帧的矩形判定「这一按在不在界面层里」——按下发生在两帧之间，只有旧矩形可用；
             // 界面层静止时（没在拖设置栏、没在进出）新旧一致，所以不会判错。
-            step();
+            step(now);
             frame = chrome.layout(layoutW, layoutH, unit, clock.raw());
             // 换了选中的组件：上一页的浮层与输入框不再有意义，滚动回到顶上。
             HudItem focus = focusItem();
@@ -219,6 +220,7 @@ public class HudStudioScreen extends GuiScreen {
                 if (panelLayout != null && edit.closeOverlays(panelLayout)) HudConfig.save();
                 panel.resetScroll();
             }
+            if (lastFocus != focus) tweens.beginPage(now);
             lastFocus = focus;
             panelLayout = frame.panelBody != null && frame.panelBody.height > 0
                     ? panel.layout(focus, frame.panelBody) : null;
@@ -227,7 +229,8 @@ public class HudStudioScreen extends GuiScreen {
             StudioPainter painter = new StudioPainter(mouseX, mouseY);
             painter.backdrop(layoutW, layoutH, BACKDROP_ALPHA * shown);
             // 舞台的边框与把手画在真实 HUD 之上；界面层最后画，压住一切。
-            painter.stage(drag, bounds, layoutW, layoutH, shown);
+            painter.stage(drag, bounds, layoutW, layoutH, shown, tweens, now,
+                    !frame.overChrome(mouseX, mouseY) && !edit.hasOverlay() && !edit.dragging());
             chromePainter.paint(frame, drag.selected(), mouseX, mouseY, clock.closing(), now);
             if (panelLayout != null && frame.panelAlpha > .003) {
                 float alpha = (float) frame.panelAlpha;
@@ -253,7 +256,7 @@ public class HudStudioScreen extends GuiScreen {
      * 推进舞台与界面层的状态。每帧一次，在重新布局之前 —— 判定读的是上一帧的矩形：按下发生在两帧之间，
      * 只有旧矩形可用。界面层只在被拖动或进出动画时改变矩形，而那时它不接点击，所以不会判错。
      */
-    private void step() {
+    private void step(long now) {
         StudioChrome.Frame previous = frame;
         boolean lmbDown = Mouse.isButtonDown(0);
         int wheel = Mouse.getDWheel();
@@ -275,10 +278,12 @@ public class HudStudioScreen extends GuiScreen {
         boolean modal = interactive && panelShown && edit.hasOverlay();
 
         // ── 滚轮 ──
-        if (overPanelBody && wheel != 0 && !edit.dragging()) {
-            panel.scrollBy(wheel);
-            wheel = 0;
-        }
+        double frameMs = lastInputFrame == 0 ? 0 : (now - lastInputFrame) / 1_000_000.0;
+        lastInputFrame = now;
+        // 按下即停在用户看到的那一行。弹层和输入框存续期间保持锚点不动。
+        panel.advanceWheel(panelLayout, overPanelBody ? wheel : 0, frameMs,
+                !interactive || !panelShown || modal || lmbDown || edit.dragging());
+        if (overPanelBody) wheel = 0;
         // 指针压在顶栏或设置栏上时滚轮也不该落到舞台：顶栏正下方的灵动岛会被它顺手改大小。
         if (interactive && (previous.overChrome(mouseX, mouseY) || overPanel) && wheel != 0) {
             wheel = 0;

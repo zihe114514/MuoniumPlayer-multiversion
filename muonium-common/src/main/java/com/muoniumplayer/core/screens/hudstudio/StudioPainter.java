@@ -33,7 +33,7 @@ final class StudioPainter {
      * <p>关着的组件也画一个淡框，让人知道它在这儿、可以从顶栏把眼睛打开。</p>
      */
     void stage(StudioDrag drag, StudioDrag.Bounds bounds, double layoutWidth, double layoutHeight,
-               double shown) {
+               double shown, StudioTweens tweens, long now, boolean pointer) {
         HudItem selected = drag.selected();
         double line = Math.max(1, StudioSkin.u(.75));
         int guide = SPlayerStyle.a(SPlayerStyle.primary(), .55 * shown, 1f);
@@ -51,7 +51,7 @@ final class StudioPainter {
             if (r == null) continue;
             boolean on = item.visible();
             boolean isSelected = item == selected;
-            boolean hovered = !isSelected && r.contains(mouseX, mouseY);
+            double hover = tweens.stageHover(item, pointer && !isSelected && r.contains(mouseX, mouseY), now);
             if (isSelected) {
                 // 选中：主色描边 + 四角白底主色边的把手。
                 SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1.25)),
@@ -65,9 +65,9 @@ final class StudioPainter {
                 }
             } else {
                 // 未选中：白色细框；开着的比关着的清楚，悬停再亮一档。
-                double a = on ? (hovered ? .70 : .34) : .18;
+                double a = on ? (.34 + .36 * hover) : .18;
                 SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1)),
-                        SPlayerStyle.a(0xFFFFFF, a * shown, 1f));
+                        SPlayerStyle.a(StudioSkin.mix(0xFFFFFF, StudioSkin.primary(), .55 * hover), a * shown, 1f));
             }
             if (isSelected) nameTag(item, r, shown);
         }

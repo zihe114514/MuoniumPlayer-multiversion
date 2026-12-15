@@ -54,6 +54,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     private String activeCategory = "";
     private String signature = "";
+    private String displayedPage = "";
 
     private HudSettingsModel.Entry openChoice;
     private HudSettingsModel.Entry editingColor;
@@ -751,10 +752,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             HudSettingsModel.Category[] all = HudSettingsModel.categories();
             if (all.length > 0) activeCategory = all[0].title;
         }
-        String next = activeCategory + "\u0000" + query() + "\u0000" + visibleSignature();
+        String page = activeCategory + "\u0000" + query();
+        String next = page + "\u0000" + visibleSignature();
         if (next.equals(signature)) return;
         signature = next;
-        rebuild();
+        boolean navigate = !page.equals(displayedPage) || scrollTarget != null;
+        displayedPage = page;
+        rebuild(navigate);
     }
 
     private String visibleSignature() {
@@ -769,14 +773,19 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         return out.toString();
     }
 
-    private void rebuild() {
+    private void rebuild(boolean navigate) {
+        // 联动显隐时复用仍在原页的控件，保留开关补间、编辑草稿和滚动位置。
+        var retained = new java.util.IdentityHashMap<HudSettingsModel.Entry, SettingRow>();
+        if (!navigate) {
+            for (SettingRow row : rows) retained.put(row.entry, row);
+        }
         for (AbstractWidget<?> row : contentRows) row.clearViewportHover();
         body.getChildren().clear();
         searchList.getChildren().clear();
         contentRows.clear();
         rows.clear();
         // 这一页内容从现在起错峰滑入（SPlayer：:key="activeCategory.id" 让整块重新走 fade-in + 逐项 slide-in）。
-        pageEnteredAt = SPlayerSettingsMotion.now();
+        if (navigate) pageEnteredAt = SPlayerSettingsMotion.now();
 
         String q = query();
         if (q.isEmpty()) {
@@ -801,7 +810,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     contentRows.add(head);
                     index++;
                     for (HudSettingsModel.Entry entry : visible) {
-                        SettingRow row = new SettingRow(entry, category, group, index++);
+                        SettingRow row = retained.remove(entry);
+                        if (row == null) row = new SettingRow(entry, category, group, index);
+                        row.index = index++;
                         body.addChild(row);
                         contentRows.add(row);
                         rows.add(row);
@@ -847,8 +858,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         searchList.invalidateLayout();
         // 切分类/改搜索词后，滚动区必须从顶部开始（SPlayer：nextTick(() => scrollRef.scrollTo({top: 0}))）。
         // 不归零的话，新内容会带着上一页的偏移出现，第一帧看到的是列表中段。
-        body.scrollToOffsetImmediately(0);
-        searchList.scrollToOffsetImmediately(0);
+        if (navigate) {
+            body.scrollToOffsetImmediately(0);
+            searchList.scrollToOffsetImmediately(0);
+        }
         // 排版要赶在滚动区的 alignChildren 之前：它在本层 onRender 里、子项渲染之前跑，
         // 读到的是上一帧的行高。新建的行此刻高度还是 0，会被排成一叠，下一帧 measure 才撑开 ——
         // 那一跳就是「切换时抽搐」。这里先把视口尺寸给 body，再同步量好每一行。
@@ -1169,7 +1182,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             if (active > .01f) {
                 // SMenu：absolute left-0 top-2 bottom-2 w-0.75 rounded-full bg-primary，Transition fade。
                 double bar = u(3);
-                SPlayerStyle.fill(getX(), getY() + u(8), bar, getHeight() - u(16),
+                double length = (getHeight() - u(16)) * (.35 + .65 * active);
+                SPlayerStyle.fill(getX(), getY() + (getHeight() - length) * .5, bar, length,
                         bar * .5, SPlayerStyle.a(SPlayerStyle.primary(), active, alpha));
             }
             // SMenu medium：h-10.5 px-3 text-sm gap-3，图标 size-5（20px）。
@@ -1186,6 +1200,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         @Override
         public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
             if (mouseButton != 0) return false;
+            if (category.title.equals(activeCategory) && query().isEmpty()) return true;
             activeCategory = category.title;
             signature = "";
             search.setText("");
@@ -1303,8 +1318,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final HudSettingsModel.Entry entry;
         private final HudSettingsModel.Category category;
         private final HudSettingsModel.Group group;
-        private final int index;
-        /** {@code transition-all duration-300}：描边/底色的悬停过渡。 */
+        private int index;
+        /** 描边与底色共用一条悬停过渡。 */
         private final SPlayerSettingsMotion.Tween hover =
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CARD_MS, SPlayerSettingsMotion.EASE_OUT);
         private double labelHeight;
@@ -1324,7 +1339,18 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             this.category = category;
             this.group = group;
             this.index = index;
-            setClickable(false);
+            if (entry.kind == HudSettingsModel.Kind.TOGGLE) {
+                setClickable(true);
+                setShouldOverrideMouseCursor(true);
+                setOnClickCallback((x, y, button) -> {
+                    if (button != 0 || control == null || !control.usable() || enter < .1) return false;
+                    changed(entry::activate);
+                    commit();
+                    return true;
+                });
+            } else {
+                setClickable(false);
+            }
             // slide-in-item 的位移要贯穿整张卡（底、描边、文字、控件）。子控件是在 onRender 之后
             // 由基类渲染的，写在 onRender 里的 push/pop 矩阵包不住它们——控件会留在原位、
             // 等卡片落位后才「对齐」。挂成变换回调，基类会把整棵子树放在同一次平移里。
@@ -1377,8 +1403,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         @Override
         public void onRender(double mouseX, double mouseY) {
             boolean disabled = !entry.isVisible() || entry.isLocked();
-            double hovered = hover.update(!disabled && testHovered(mouseX, mouseY) ? 1 : 0, SPlayerSettingsMotion.now());
-            // slide-in-item：上移 8px + 淡入，250ms，按全局序号每项错开 30ms。
+            boolean focused = openChoice == entry || editingColor == entry
+                    || control instanceof SliderControl slider && (slider.dragging || slider.editing);
+            boolean inside = !disabled && openChoice == null && editingColor == null && testHovered(mouseX, mouseY);
+            double hovered = hover.update(focused ? 1 : inside ? .65 : 0, SPlayerSettingsMotion.now());
+            // slide-in-item：上移 8px + 淡入，210ms，前五档各错开 18ms。
             enter = enterProgress();
             float alpha = getAlpha() * (disabled ? .5f : 1f) * (float) enter;
             // 控件与卡片同进同退：基类在 onRender 之后才渲染子控件，且不受下面的 return 影响，
@@ -1397,10 +1426,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             SPlayerStyle.fill(getX(), getY(), width, height, u(SPlayerSettingsGeometry.ROW_RADIUS),
                     SPlayerStyle.a(SPlayerSettingsPalette.panel(), 1.0, alpha));
             SPlayerStyle.stroke(getX(), getY(), width, height, u(SPlayerSettingsGeometry.ROW_RADIUS),
-                    u(1), SPlayerStyle.a(SPlayerSettingsPalette.outlineVariant(), .15 + .25 * hovered, alpha));
+                    u(1), SPlayerStyle.a(SPlayerStyle.mix(SPlayerSettingsPalette.outlineVariant(), SPlayerStyle.primary(), hovered),
+                            .15 + .55 * hovered, alpha));
             if (hovered > .001) {
                 SPlayerStyle.fill(getX(), getY(), width, height, u(SPlayerSettingsGeometry.ROW_RADIUS),
-                        SPlayerStyle.a(SPlayerStyle.primary(), .03 * hovered, alpha));
+                        SPlayerStyle.a(SPlayerStyle.primary(), .085 * hovered, alpha));
             }
             // highlight-pulse：2s 一轮的 box-shadow 脉冲，3px 外圈在 .30 与 .15 之间呼吸。
             if (highlightKey == entry) {
@@ -1514,11 +1544,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** {@code SSwitch}：40×22 胶囊，关态 on-surface/20、开态 primary/80。 */
     private final class ToggleControl extends Control {
-        /** SSwitch：轨道底色与滑块位移都是 {@code duration-300}，滑块走 {@code cubic-bezier(0.4,0,0.2,1)}。 */
+        /** 首帧按真实值显示，只有用户改动时才播放开关动画。 */
         private final SPlayerSettingsMotion.Tween knob =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.SWITCH);
+                new SPlayerSettingsMotion.Tween(entry.isOn() ? 1 : 0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.SWITCH);
         private final SPlayerSettingsMotion.Tween track =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.EASE_OUT);
+                new SPlayerSettingsMotion.Tween(entry.isOn() ? 1 : 0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.EASE_OUT);
         private final SPlayerSettingsMotion.Tween pressed =
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
 
@@ -1647,6 +1677,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), .12, alpha));
             SPlayerStyle.fill(trackX, trackY - trackH * .5, trackW * ratio, trackH, trackH * .5,
                     SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+            if (hover.value() > .003) {
+                SPlayerStyle.circle(trackX + trackW * ratio, trackY, thumb * .5 + u(6) * hover.value(),
+                        SPlayerStyle.a(SPlayerStyle.primary(), .16 * hover.value(), alpha));
+            }
             SPlayerStyle.circle(trackX + trackW * ratio, trackY, thumb * .5,
                     SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
             double shown = hover.value();

@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -81,8 +82,9 @@ public final class StudioPanel {
             this.button = button;
         }
 
-        /** 这一行真正接受点击的那块：按钮按它画出来的矩形，其余按控件整体。 */
+        /** 这一行真正接受点击的那块：开关允许点击整行，按钮按绘制矩形，其余按控件整体。 */
         public HudItem.Rect hitBox() {
+            if (entry != null && entry.kind == HudSettingsModel.Kind.TOGGLE) return box;
             return button != null ? button : control;
         }
     }
@@ -110,6 +112,18 @@ public final class StudioPanel {
     }
 
     private double scroll;
+    private double targetScroll;
+
+    void advanceWheel(Layout layout, int wheel, double frameMs, boolean blocked) {
+        if (blocked || layout == null) {
+            targetScroll = scroll;
+            return;
+        }
+        double max = Math.max(0, layout.contentHeight - layout.body.height);
+        double next = ScrollInput.target(scroll, targetScroll, wheel, StudioSkin.u(48), layout.body.height);
+        targetScroll = Math.max(0, Math.min(max, next));
+        scroll = ScrollInput.advance(scroll, targetScroll, frameMs);
+    }
 
     public double scroll() {
         return scroll;
@@ -290,15 +304,17 @@ public final class StudioPanel {
     /** 滚动：{@code delta} 为格数，一格滚 48 个设计像素。 */
     public void scrollBy(double delta) {
         scroll -= delta * StudioSkin.u(48);
+        targetScroll = scroll;
     }
 
     /** 把滚动钉到 0（换组件时回到顶上）。 */
     public void resetScroll() {
-        scroll = 0;
+        scroll = targetScroll = 0;
     }
 
     /** 指针落在哪一行的控件上；不在任何可操作的控件上返回 {@code null}。分节标题与锁死的行都不接点击。 */
     public static Row rowAt(Layout layout, double px, double py) {
+        if (!layout.body.contains(px, py)) return null;
         for (Row row : layout.rows) {
             if (row.entry == null || !row.interactive) continue;
             if (row.hitBox().contains(px, py)) return row;

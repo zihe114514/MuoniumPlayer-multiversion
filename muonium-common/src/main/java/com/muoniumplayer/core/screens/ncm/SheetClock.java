@@ -36,11 +36,11 @@ public final class SheetClock {
      * 任何先后，四层等于同时到场 —— 读起来就是「啪一下全有了」。放大到默认档 383ms 之后每张卡
      * 差 15ms、单张走完 207ms，这条瀑布才真的看得见。</p>
      *
-     * <p>比换页转场（默认档 173ms）长一档多，这跟「小东西不该比整页还磨蹭」不矛盾：换页只是
+     * <p>比换页转场（Classic 默认档 200ms）长一档多，这跟「小东西不该比整页还磨蹭」不矛盾：换页只是
      * 一整块平移，接力封面也只是一块板子，而这一族要演的是一串东西依次落位。</p>
      */
     private static final double CASCADE_OPEN_MS = 1150.0;
-    private static final double CASCADE_CLOSE_MS = 750.0;
+    private static final double CASCADE_CLOSE_MS = 570.0;
 
     /**
      * 一帧最多折算这么多毫秒。上限只挡切后台回来和调试器暂停这类断档；

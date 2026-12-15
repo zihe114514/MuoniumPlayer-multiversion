@@ -72,7 +72,7 @@ class SPlayerRouteTransitionTest {
     }
 
     @Test
-    void coverHeroSkipsOutInWaitAndDrives260msExpoCurve() {
+    void coverHeroSkipsOutInWaitAndDrives320msSharedCurve() {
         SPlayerRouteTransition transition = new SPlayerRouteTransition();
         transition.begin(true, 1.0f, false, true);
         assertTrue(transition.isCoverHero());
@@ -81,12 +81,12 @@ class SPlayerRouteTransitionTest {
         assertEquals(1.0f, transition.newAlpha(), 1e-5f);
         assertEquals(0.0, transition.coverEased(), 1e-6);
 
-        // Halfway (130ms of 260ms at 3.0x speed), expo curve is near end (> 0.9) and root stays crisp.
-        transition.step(130.0, 3.0);
+        // Keep visible travel in both halves.
+        transition.step(160.0, 3.0);
         assertTrue(transition.isRunning());
-        assertTrue(transition.coverEased() > 0.85 && transition.coverEased() < 1.0);
+        assertTrue(transition.coverEased() > .60 && transition.coverEased() < .80);
 
-        transition.step(130.0, 3.0);
+        transition.step(160.0, 3.0);
         assertFalse(transition.isRunning());
         assertEquals(1.0, transition.coverEased(), 1e-6);
     }

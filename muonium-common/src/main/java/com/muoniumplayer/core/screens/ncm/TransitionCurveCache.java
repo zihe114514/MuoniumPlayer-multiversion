@@ -20,6 +20,19 @@ public final class TransitionCurveCache {
     /** Material 3 emphasized。承担绝大多数位移与不透明度通道。 */
     public static final CachedBezier MOTION = new CachedBezier(0.2, 0.0, 0.0, 1.0);
 
+    /** 接力封面要留出清晰的加速段，反向收回时也沿同一条路径。 */
+    static final CachedBezier COVER = new CachedBezier(0.32, 0.0, 0.24, 1.0);
+
+    // 慢速档沿用原时长。超过 1x 后保留一段跟随时间，避免长距离位移被压到几帧。
+    static double flightMillis(double baseMs, double trackingMs, double speed) {
+        if (speed <= 1.0) return baseMs / Math.max(.30, speed);
+        return trackingMs + (baseMs - trackingMs) / speed;
+    }
+
+    static double playlistMillis(double speed) {
+        return flightMillis(780.0, 90.0, speed);
+    }
+
     /** ColorOS media-card layout curve: quick lift with a long, quiet settle. */
     public static final CachedBezier MUSIC_CARD = new CachedBezier(0.26, 0.26, 0.0, 1.0);
 

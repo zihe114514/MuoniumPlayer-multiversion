@@ -394,21 +394,21 @@ class MusicSearchOverlayRenderProbeTest {
     }
 
     /**
-     * 时长按受控时钟验证：与弹窗相同参数的补间，在 {@code DIALOG_IN_MS} 处必须精确到位，
-     * 且不会在时长过半前就提前到位。这样「200ms 入场」是测出来的，不是写死在断言里的。
+     * 时长按受控时钟验证：与弹窗相同参数的补间，在 240ms 处必须精确到位，
+     * 且不会在时长过半前就提前到位。这样「240ms 入场」是测出来的，不是写死在断言里的。
      *
-     * <p>不拿「差 1ms」做断言：EXPO 的尾巴极平，末段的浮点结果早就贴到 1.0 了，
+     * <p>不拿「差 1ms」做断言：缓动的尾巴极平，末段的浮点结果早就贴到 1.0 了，
      * 那是曲线的性质，不是时长没守住。</p>
      */
     @Test
     void dialogTweensLastExactlyTheirConfiguredDuration() {
         SPlayerSettingsMotion.Tween enter = new SPlayerSettingsMotion.Tween(
-                0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EXPO);
+                0, 240, TransitionCurveCache.COVER);
         long start = SPlayerSettingsMotion.now();
         assertEquals(0.0, enter.update(1, start), 0.0, "起点应为 0");
-        double halfway = enter.update(1, start + (long) (SPlayerSettingsMotion.DIALOG_IN_MS * .5 * 1_000_000L));
+        double halfway = enter.update(1, start + (long) (240 * .5 * 1_000_000L));
         assertTrue(halfway > 0.0 && halfway < 1.0, "走到一半时不应已经到位，实测 " + halfway);
-        double atEnd = enter.update(1, start + (long) (SPlayerSettingsMotion.DIALOG_IN_MS * 1_000_000L));
+        double atEnd = enter.update(1, start + (long) (240 * 1_000_000L));
         assertEquals(1.0, atEnd, 0.0, "到期时应精确到位");
         assertEquals(1.0, enter.update(1, start + 10_000_000_000L), 0.0, "到期后不得越过 1");
 
@@ -661,7 +661,7 @@ class MusicSearchOverlayRenderProbeTest {
 
     private static void assertLayout(MusicSearchOverlay overlay) throws Exception {
         double unit = SPlayerStyle.UNIT;
-        assertEquals(560 * unit, (Double) get(overlay, "dialogWidth"), .5, "弹窗宽应为 SPlayer 的 560px");
+        assertEquals(680 * unit, (Double) get(overlay, "dialogWidth"), .5, "宽屏下搜索弹窗应为 680 个设计像素");
 
         AbstractWidget<?> entries = (AbstractWidget<?>) get(overlay, "entries");
         List<AbstractWidget<?>> sections = entries.getChildren();

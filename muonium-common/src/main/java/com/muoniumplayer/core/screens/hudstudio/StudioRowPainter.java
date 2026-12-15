@@ -19,21 +19,24 @@ final class StudioRowPainter {
 
     /** 画整个正文（不含浮层）。行要裁在正文区里，滚出去的不画。 */
     static void paint(StudioPanel.Layout layout, StudioEdit edit, StudioTweens tweens,
-                      double mouseX, double mouseY, float alpha, long now) {
+                      double mouseX, double mouseY, float pageAlpha, long now) {
         CFontRenderer titleFont = StudioSkin.font(StudioSkin.BODY, false);
         CFontRenderer descFont = StudioSkin.font(StudioSkin.SMALL, false);
+        int index = 0;
+        boolean pointer = layout.body.contains(mouseX, mouseY)
+                && edit.openChoice() == null && edit.openColor() == null && !edit.dragging();
         for (StudioPanel.Row row : layout.rows) {
+            if (!intersects(row.box, layout.body)) continue;
+            float alpha = pageAlpha * tweens.reveal(index++, now);
             if (row.sectionTitle != null) {
                 section(row, alpha);
                 continue;
             }
-            // 行与正文区有交集才画；裁剪由调用方做（整段正文包在一层 clip 里）。
-            if (!intersects(row.box, layout.body)) continue;
-            card(row, edit, tweens, alpha, now, mouseX, mouseY);
+            card(row, edit, tweens, alpha, now, pointer && row.box.contains(mouseX, mouseY));
             boolean usable = row.interactive;
             label(row, titleFont, usable ? alpha : alpha * .5f);
             description(row, descFont, usable ? alpha : alpha * .35f);
-            StudioControls.paint(row, tweens, edit, mouseX, row.hitBox().contains(mouseX, mouseY), alpha, now);
+            StudioControls.paint(row, tweens, edit, mouseX, pointer && row.interactive && row.hitBox().contains(mouseX, mouseY), alpha, now);
         }
     }
 
@@ -43,15 +46,16 @@ final class StudioRowPainter {
 
     /** 卡片底、描边与悬停高亮。 */
     private static void card(StudioPanel.Row row, StudioEdit edit, StudioTweens tweens,
-                             float alpha, long now, double mouseX, double mouseY) {
-        double hovered = tweens.hover(row.entry).update(
-                row.interactive && row.box.contains(mouseX, mouseY) ? 1 : 0, now);
+                             float alpha, long now, boolean inside) {
+        double hovered = tweens.card(row.entry).update(
+                edit.active(row.entry) ? 1 : row.interactive && inside ? .65 : 0, now);
         StudioDraw.fill(row.box, StudioSkin.ROW_RADIUS, StudioSkin.a(StudioSkin.panel(), 1, alpha));
         StudioDraw.stroke(row.box, StudioSkin.ROW_RADIUS, 1,
-                StudioSkin.a(StudioSkin.outlineVariant(), .15 + .25 * hovered, alpha));
+                StudioSkin.a(StudioSkin.mix(StudioSkin.outlineVariant(), StudioSkin.primary(), hovered),
+                        .15 + .55 * hovered, alpha));
         if (hovered > .001) {
             StudioDraw.fill(row.box, StudioSkin.ROW_RADIUS,
-                    StudioSkin.a(StudioSkin.primary(), .03 * hovered, alpha));
+                    StudioSkin.a(StudioSkin.primary(), .085 * hovered, alpha));
         }
     }
 

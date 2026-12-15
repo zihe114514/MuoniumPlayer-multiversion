@@ -259,6 +259,12 @@ public class MusicWidget extends RoundedRectWidget {
             cover.setBounds(24, 24);
             cover.centerVertically();
             cover.setPosition(this.coverLeftInset, cover.getRelativeY());
+            if (this.playList != null && this.playList.isSearchResultList() && cover.getWidgetAlpha() < .99f) {
+                SPlayerStyle.fill(cover.getX(), cover.getY(), 24, 24, SPlayerStyle.RADIUS_MD,
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .07, getAlpha()));
+                SPlayerIcons.draw(SPlayerIcons.MUSIC, cover.getX() + 12, cover.getY() + 12, 11,
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .55, getAlpha()));
+            }
         });
         cover.setClickable(false);
 

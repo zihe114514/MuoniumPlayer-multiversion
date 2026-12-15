@@ -30,11 +30,11 @@ final class StudioTween {
 
     static final double DIALOG_IN_MS = 200, DIALOG_OUT_MS = 150;
     static final double FADE_IN_MS = 150;
-    static final double ITEM_IN_MS = 250, ITEM_STAGGER_MS = 30;
-    static final int ITEM_STAGGER_LIMIT = 15;
+    static final double ITEM_IN_MS = 210, ITEM_STAGGER_MS = 18;
+    static final int ITEM_STAGGER_LIMIT = 5;
     /** 下拉 / 取色器弹出与收起；箭头旋转；按钮与控件的悬停；开关轨道与滑块。 */
     static final double SELECT_IN_MS = 150, SELECT_OUT_MS = 100, CHEVRON_MS = 200;
-    static final double HOVER_MS = 250, CARD_MS = 300, SWITCH_MS = 300;
+    static final double HOVER_MS = 145, CARD_MS = 155, SWITCH_MS = 210;
     /** 输入框的边框 / 底色 / 光环过渡。 */
     static final double FIELD_MS = 250;
 
@@ -124,7 +124,7 @@ final class StudioTween {
         }
     }
 
-    /** 一次性入场的进度（0..1）：每项晚 30ms 起步，超过 {@link #ITEM_STAGGER_LIMIT} 的并到最后一档。 */
+    /** 一次性入场的进度（0..1）：每项晚 18ms 起步，超过 {@link #ITEM_STAGGER_LIMIT} 的并到最后一档。 */
     static double enter(long startedNanos, long nowNanos, int index, double durationMs, Curve curve) {
         double delay = Math.min(index, ITEM_STAGGER_LIMIT) * ITEM_STAGGER_MS;
         double t = ((nowNanos - startedNanos) / 1_000_000.0 - delay) / Math.max(1, durationMs);

@@ -39,7 +39,7 @@ final class StudioControls {
 
     // ──────────────── 开关：40×22 胶囊 ────────────────
 
-    /** {@code SSwitch}：关态 on-surface/20，开态 primary/80；滑块位移 cubic-bezier(0.4,0,0.2,1) 300ms。 */
+    /** {@code SSwitch}：关态 on-surface/20，开态 primary/80；滑块位移 cubic-bezier(0.4,0,0.2,1) 210ms。 */
     private static void toggle(Entry entry, Rect area, StudioTweens tweens, float alpha, long now) {
         boolean on = entry.isOn();
         double slid = tweens.switchKnob(entry).update(on ? 1 : 0, now);
@@ -70,13 +70,17 @@ final class StudioControls {
         double midY = track.y + track.height * .5;
 
         boolean overThumb = hovered && Math.abs(mouseX - (track.x + track.width * ratio)) <= StudioSkin.u(10);
-        double hover = tweens.sliderHover(entry).update(overThumb ? 1 : 0, now);
+        double hover = tweens.sliderHover(entry).update(edit.draggingSlider(entry) || overThumb ? 1 : 0, now);
 
         StudioDraw.fill(new Rect(track.x, midY - trackH * .5, track.width, trackH), 2,
                 StudioSkin.a(StudioSkin.onSurface(), .12, alpha));
         if (ratio > 0) {
             StudioDraw.fill(new Rect(track.x, midY - trackH * .5, track.width * ratio, trackH), 2,
                     StudioSkin.a(StudioSkin.primary(), 1, alpha));
+        }
+        if (hover > .003) {
+            StudioDraw.circle(track.x + track.width * ratio, midY, thumb * .5 + StudioSkin.u(6) * hover,
+                    StudioSkin.a(StudioSkin.primary(), .16 * hover, alpha));
         }
         StudioDraw.circle(track.x + track.width * ratio, midY, thumb * .5,
                 StudioSkin.a(StudioSkin.primary(), 1, alpha));
@@ -110,7 +114,7 @@ final class StudioControls {
         Rect box = row.field;
         StudioField field = edit.field();
         boolean editing = field != null && field.kind() == StudioField.Kind.NUMBER && field.entry() == row.entry;
-        double focus = tweens.focus().update(editing ? 1 : 0, now);
+        double focus = tweens.field(row.entry).update(editing ? 1 : 0, now);
         int border = StudioSkin.mix(StudioSkin.onSurface(), StudioSkin.primary(), focus);
         StudioDraw.fill(box, StudioSkin.RADIUS_LG,
                 StudioSkin.a(StudioSkin.onSurface(), .03 + .05 * focus, alpha));

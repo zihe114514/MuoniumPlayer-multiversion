@@ -42,9 +42,9 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
     /**
      * 进场比退场慢一档：展开要让人看清封面走的那条弧，收起只要交代清楚「回去了」。
      *
-     * <p>这是<b>历史基准值</b>，实际时长再除以用户配置的「界面切换动画速度」倍率
-     * （{@link HudConfig#playerUiSwitchSpeed}，当前默认 3.0）：默认观感即 520/3 ≈ 173ms
-     * 进场、120ms 退场；想要老节奏把倍率调回 1.0 即可。</p>
+     * <p>这是<b>历史基准值</b>，实际时长受用户配置的「界面切换动画速度」倍率
+     * （{@link HudConfig#playerUiSwitchSpeed}，当前默认 3.0）控制。默认 360ms
+     * 进场、260ms 退场；想要老节奏把倍率调回 1.0 即可。</p>
      */
     private static final double OPEN_MS = 520.0;
     private static final double CLOSE_MS = 360.0;
@@ -70,10 +70,10 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
     private static ITextureObject cachedTexture;
 
     /**
-     * 转场只保留一条 emphasized cubic-bezier：起步柔和、中段连续、末尾自然收住。
+     * 转场只保留一条 cubic-bezier：起步柔和、中段连续、末尾自然收住。
      * Hero 的位置、尺寸、圆角、页面透明度全部读取同一个值，避免层级错位。
      */
-    private static final TransitionCurveCache.CachedBezier MOTION = TransitionCurveCache.MOTION;
+    private static final TransitionCurveCache.CachedBezier MOTION = TransitionCurveCache.COVER;
 
     // ------------------------------------------------------------------ 生命周期
 
@@ -131,8 +131,8 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
         // 倍率与内容页切换同源（「界面切换动画速度」）；下界钳在配置区间下限，防止
         // 手改配置文件把时长除成 0。
         double speed = Math.max(0.30, HudConfig.playerUiSwitchSpeed);
-        double openMs = OPEN_MS / speed;
-        double closeMs = CLOSE_MS / speed;
+        double openMs = TransitionCurveCache.flightMillis(OPEN_MS, 280.0, speed);
+        double closeMs = TransitionCurveCache.flightMillis(CLOSE_MS, 210.0, speed);
 
         if (state == OPENING) {
             t += step() / openMs;

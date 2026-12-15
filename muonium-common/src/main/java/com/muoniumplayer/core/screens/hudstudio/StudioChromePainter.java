@@ -86,12 +86,12 @@ final class StudioChromePainter {
             }
             int text = !on
                     ? StudioSkin.a(StudioSkin.onSurfaceVariant(), .55, alpha)
-                    : StudioSkin.a(isSelected ? StudioSkin.primary() : StudioSkin.onSurface(), 1, alpha);
+                    : StudioSkin.a(StudioSkin.mix(StudioSkin.onSurface(), StudioSkin.primary(), lit), 1, alpha);
             // 组件图标。窗口太窄时几何给它 0 宽，那就不画（名字和眼睛照常）。
             if (slot.icon.width > 0 && SPlayerIcons.has(slot.item.icon)) {
                 SPlayerIcons.draw(slot.item.icon, slot.icon.x + slot.icon.width * .5,
                         slot.icon.y + slot.icon.height * .5, slot.icon.width,
-                        StudioSkin.a(isSelected ? StudioSkin.primary() : StudioSkin.onSurfaceVariant(),
+                        StudioSkin.a(StudioSkin.mix(StudioSkin.onSurfaceVariant(), StudioSkin.primary(), lit),
                                 on ? .9 : .45, alpha));
             }
             StudioDraw.text(font, slot.item.title, slot.label.x,
