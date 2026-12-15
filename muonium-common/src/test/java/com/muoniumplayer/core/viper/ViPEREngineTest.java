@@ -19,6 +19,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 这里钉的是「链的接线与语义边界」。
  */
 class ViPEREngineTest {
+    @Test void limiterReleaseTracksTheNewProcessingRateAfterReset() {
+        var engine = new ViPER();
+        engine.setSampleRate(48000);
+        engine.requestEffectsReset();
+        float[] audio = new float[4096 * 2];
+        Arrays.fill(audio, .5f);
+        audio[0] = 2;
+        engine.process(audio, 4096);
+        assertEquals(.5 * (1 - .5 * Math.exp(-3839.0 / 3840)), audio[8190], .0002);
+        assertEquals(.5, audio[8191], .00001);
+    }
+
 
     private static float[] constant(int frames, float value) {
         float[] buffer = new float[frames * 2];

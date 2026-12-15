@@ -7,7 +7,7 @@ public final class SoftwareLimiter {
     /** 上游 constants.h 的 VIPER_DEFAULT_SAMPLING_RATE。 */
     private static final int DEFAULT_SAMPLING_RATE = 44100;
 
-    private static final int K_LOOKAHEAD = 256;
+    static final int K_LOOKAHEAD = 256;
     private static final float K_RELEASE_TAU_SEC = 0.080f;
     private static final float K_DENORM_FIX = 1e-25f;
 

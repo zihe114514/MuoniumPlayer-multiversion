@@ -763,6 +763,14 @@ public class AudioPlayer {
         return this.sourceFile;
     }
 
+    /** Diagnostic lookup on a background worker. The UI checks deck and file identity before display. */
+    public int diagnosticSourceRate() throws java.io.IOException {
+        File playable = sourceFile;
+        if (playable != null) return NativeAudioPreparation.diagnosticSourceRate(playable);
+        ProgressiveMusic stream = progressive;
+        return stream == null ? 0 : stream.sourceRate();
+    }
+
     /**
      * 这一路播放素材自身的采样率；deck 还没建好或已经释放时为 {@code 0}。
      *

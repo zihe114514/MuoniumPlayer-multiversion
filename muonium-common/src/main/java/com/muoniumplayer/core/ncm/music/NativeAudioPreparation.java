@@ -155,6 +155,29 @@ final class NativeAudioPreparation {
         }
     }
 
+    /** Worker only. Old caches may have no rate. Only probe an independently matched sibling. */
+    static int diagnosticSourceRate(File playable) throws IOException {
+        requireWorker();
+        String suffix = ".native-f32.decoded.wav";
+        String name = playable.getName();
+        if (!name.endsWith(suffix) || !AudioCacheFiles.isManagedCacheFile(playable)) {
+            return probe(playable).sourceSampleRate();
+        }
+        Properties metadata = inspect(playable, new CancellationToken(), false);
+        String stored = metadata.getProperty("source.rate");
+        if (stored != null) {
+            try {
+                int rate = Integer.parseInt(stored);
+                return rate > 0 && rate <= 768000 ? rate : 0;
+            } catch (NumberFormatException malformed) {
+                return 0;
+            }
+        }
+        File sibling = new File(playable.getParentFile(), name.substring(0, name.length() - suffix.length()));
+        return AudioCacheFiles.isManagedCacheFile(sibling) && isReusableFast(sibling, playable)
+                ? probe(sibling).sourceSampleRate() : 0;
+    }
+
     /** Read origin identity without trusting a filename; used only after managed-directory checks. */
     static File originalSource(File decoded) {
         try {
@@ -385,6 +408,7 @@ final class NativeAudioPreparation {
             manifest.setProperty("channel.mask", Long.toString(channelMask));
             manifest.setProperty("frames", Long.toString(frames));
             manifest.setProperty("rate", Integer.toString(info.outputSampleRate()));
+            manifest.setProperty("source.rate", Integer.toString(info.sourceSampleRate()));
             manifest.setProperty("channels", Integer.toString(info.outputChannels()));
             manifest.setProperty("layout", info.outputChannelLayout());
             manifest.setProperty("codec", info.codec());

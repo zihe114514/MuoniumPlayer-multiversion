@@ -24,6 +24,9 @@ final class ProgressiveMusic implements AutoCloseable {
     private final int estimatedFrames;
     private final Thread worker;
     private volatile IOException failure;
+    private volatile int sourceRate;
+
+    int sourceRate() { return sourceRate; }
     private volatile boolean closed;
 
     @FunctionalInterface interface Publish {
@@ -135,6 +138,7 @@ final class ProgressiveMusic implements AutoCloseable {
         try (var decoder = FfmpegAudioDecoder.open(input.withOptions(options),
                 OutputSpec.stereo(ProgressivePcmSample.RATE), cancel)) {
             AudioInfo info = decoder.info();
+            sourceRate = info.sourceSampleRate();
             String detected = AudioContainerSupport.containerFromDemuxer(info.container());
             if (detected == null || "audio".equals(detected)) throw new IOException("不支持的音频容器");
             if (!preview && info.durationMicros() > 0 && CrossSourceSwitcher.isIncompleteStream(

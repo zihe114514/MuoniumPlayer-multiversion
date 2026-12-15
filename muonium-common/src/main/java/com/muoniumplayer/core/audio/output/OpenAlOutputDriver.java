@@ -43,6 +43,8 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
     private int source;
     private int freeCount;
     private int pendingFrames;
+    private int contextRate;
+    private long drainedRestarts;
     private int sampleRate;
     private int inputChannels;
     private int outputChannels;
@@ -116,7 +118,7 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
             if (EXTThreadLocalContext.alcGetThreadContext() != context) {
                 throw new IOException("OpenAL thread-local context verification failed");
             }
-            int contextRate = ALC10.alcGetInteger(device, ALC10.ALC_FREQUENCY);
+            contextRate = ALC10.alcGetInteger(device, ALC10.ALC_FREQUENCY);
             if (contextRate > 0 && contextRate != sampleRate) {
                 System.out.println("[MuoniumPlayer/Audio] OpenAL context " + contextRate
                         + "Hz, PCM buffers " + sampleRate + "Hz");
@@ -324,6 +326,7 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
             check("query held music source");
             recycleProcessed();
             if (state == AL10.AL_STOPPED) {
+                drainedRestarts++;
                 AL10.alSourceRewind(source);
                 check("prepare drained music source");
             }
@@ -353,6 +356,8 @@ final class OpenAlOutputDriver implements PcmOutputDriver {
     }
 
     @Override public int queuedFrames() { checkOwner(); return pendingFrames; }
+    @Override public int contextRate() { checkOwner(); return contextRate; }
+    @Override public long drainedRestarts() { checkOwner(); return drainedRestarts; }
     @Override public void setGain(float gain) throws IOException {
         bind();
         try {

@@ -16,6 +16,66 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 门限 0.8 时压到 0.8、小信号逐位直通（仅延迟）、声道 pan 只作用于对应声道。</p>
  */
 class ViperMasterProcessorTest {
+    @Test
+    void latestSnapshotOwnsItsKernelBeforeTheFirstAudioCallback(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var kernel = directory.resolve("impulse.wav");
+        var wav = java.nio.ByteBuffer.allocate(44 + 64).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        wav.putInt(0x46464952).putInt(100).putInt(0x45564157).putInt(0x20746d66).putInt(16);
+        wav.putShort((short) 1).putShort((short) 1).putInt(48000).putInt(96000);
+        wav.putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(64).putShort((short) 16384);
+        java.nio.file.Files.write(kernel, wav.array());
+        var processor = new ViperMasterProcessor();
+        var impulse = preset("{\"schemaVersion\":2.1,\"convolver\":{\"enable\":true,\"kernelFile\":\""
+                + kernel.toString().replace('\\', '/') + "\"}}");
+        processor.configureLive(true, impulse);
+        processor.configureLive(true, impulse);
+        java.nio.file.Files.delete(kernel);
+        double[] data = new double[4096];
+        data[0] = .5;
+        processor.process(data, 2, 48000);
+        assertTrue(processor.statusLine().contains("kernel=loaded"));
+        assertEquals(.25, data[(1024 + 256) * 2], 1e-4);
+        assertEquals(0, data[256 * 2], 1e-5);
+    }
+
+    @Test
+    void liveEditsKeepTheOldLimiterAudibleWhileTheNewOnePrimes() {
+        var processor = new ViperMasterProcessor();
+        var half = preset("{\"schemaVersion\":2.1,\"masterLimiter\":{\"outputVolume\":0.5}}");
+        processor.configureLive(true, half);
+        processor.process(constant(2048, 2, 0.5), 2, 48000);
+        processor.configureLive(true, half);
+        for (int i = 0; i < 24; i++) {
+            double[] block = constant(64, 2, 0.5);
+            processor.process(block, 2, 48000);
+            for (double value : block) assertEquals(.25, value, 1e-7);
+        }
+        processor.configureLive(false, null);
+        double[] fade = constant(1024, 2, .5);
+        processor.process(fade, 2, 48000);
+        assertTrue(fade[0] > .25 && fade[0] < .251);
+        assertEquals(.5, fade[2047], 1e-7);
+        assertFalse(processor.isActive());
+    }
+
+    @Test
+    void rapidEditsDeliverTheLatestPlanAfterTheOngoingFade() {
+        var processor = new ViperMasterProcessor();
+        var half = preset("{\"schemaVersion\":2.1,\"masterLimiter\":{\"outputVolume\":0.5}}");
+        processor.process(constant(64, 2, .5), 2, 48000);
+        processor.configureLive(true, half);
+        processor.process(constant(64, 2, .5), 2, 48000);
+        processor.configureLive(false, null);
+        processor.configureLive(true, half);
+        for (int i = 0; i < 45; i++) {
+            double[] block = constant(64, 2, .5);
+            processor.process(block, 2, 48000);
+            for (double value : block) assertTrue(value >= .24999 && value <= .50001);
+            if (i == 44) assertEquals(.25, block[127], 1e-7);
+        }
+    }
+
 
     private static ViperPreset preset(String json) {
         return ViperPresetParser.parse(json, "处理器测试");

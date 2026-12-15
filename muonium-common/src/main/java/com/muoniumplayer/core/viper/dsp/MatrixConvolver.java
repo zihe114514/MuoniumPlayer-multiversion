@@ -23,7 +23,7 @@ public final class MatrixConvolver {
 
     private static final int K_PATH_COUNT = 4;
     private static final int K_INPUT_CHANNEL_COUNT = 2;
-    private static final int K_SEGMENT_SIZE = 1024;
+    static final int K_SEGMENT_SIZE = 1024;
     private static final int K_FFT_SIZE = K_SEGMENT_SIZE * 2;
 
     private boolean usable_;

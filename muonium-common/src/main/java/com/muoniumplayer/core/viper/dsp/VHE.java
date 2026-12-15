@@ -34,7 +34,7 @@ public final class VHE {
     /** Upstream {@code VIPER_DEFAULT_SAMPLING_RATE}. */
     private static final int DEFAULT_SAMPLING_RATE = 44100;
     /** Upstream {@code conv_size_} / segment size passed to LoadKernel. */
-    private static final int CONV_SIZE = 4096;
+    static final int CONV_SIZE = 4096;
     /** Resource table directory on the classpath. */
     private static final String RES_DIR = "/com/muoniumplayer/viper/vhe/";
 
@@ -54,7 +54,8 @@ public final class VHE {
         samplingRate_ = DEFAULT_SAMPLING_RATE;
         effectLevel_ = 0;
         convSize_ = 0;
-        bufA_ = new WaveBuffer(2, 0x1000);
+        // The partition loop needs strictly more than one segment before consuming it.
+        bufA_ = new WaveBuffer(2, CONV_SIZE * 2);
         bufB_ = new WaveBuffer(2, 0x1000);
         reset();
     }
@@ -90,6 +91,8 @@ public final class VHE {
         convLeft_.unloadKernel();
         convRight_.reset();
         convRight_.unloadKernel();
+        // Enabling always calls reset. Disabled effects need no HRIR reads or FFT preparation.
+        if (!enable_) return;
 
         if (effectLevel_ > 4) {
             // Unsupported effect level: do not load a kernel (mirror upstream LOGD + return).

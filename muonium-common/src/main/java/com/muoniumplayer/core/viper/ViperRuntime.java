@@ -271,7 +271,7 @@ public final class ViperRuntime {
             settings = next;
             settingsStamp = fileStamp(ConfigPaths.VIPER_SETTINGS);
             presetStamp = presetName == null ? 0L : STORE.stamp(presetName);
-            PROCESSOR.configure(enabled, preset);
+            PROCESSOR.configureLive(enabled, preset);
         }
     }
 
@@ -364,7 +364,7 @@ public final class ViperRuntime {
         settings = loaded;
         settingsStamp = fileStamp(ConfigPaths.VIPER_SETTINGS);
         presetStamp = stamp;
-        PROCESSOR.configure(loaded.enabled(), preset);
+        PROCESSOR.configureLive(loaded.enabled(), preset);
 
         StringBuilder status = new StringBuilder("[MuoniumPlayer/ViPER] ");
         status.append(loaded.enabled() ? "启用" : "停用");

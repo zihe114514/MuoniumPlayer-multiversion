@@ -46,6 +46,19 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     private volatile int outputChannels;
     private volatile boolean float32;
     private volatile String deviceName = "";
+    private volatile int contextRate;
+    private volatile long drainedRestarts;
+    private long previousRestarts;
+    private volatile long reopenCount;
+    private volatile int queueFrames;
+
+    /** Nonblocking owner-published readings. Queue length is an upper estimate, not DAC latency. */
+    public record Diagnostics(int contextRate, boolean float32, int queueFrames,
+                              long drainedRestarts, long reopens) {}
+
+    public Diagnostics diagnostics() {
+        return new Diagnostics(contextRate, float32, queueFrames, drainedRestarts, reopenCount);
+    }
     private int readSample;
     private int writeSample;
     private int bufferedFrames;
@@ -339,6 +352,7 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
             outputChannels = activeDriver.outputChannels();
             float32 = activeDriver.usesFloat32();
             deviceName = safeDeviceName(activeDriver);
+            contextRate = activeDriver.contextRate();
             synchronized (ACTIVE_SINKS) {
                 ACTIVE_SINKS.add(this);
             }
@@ -418,6 +432,7 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                 boolean needStallReopen = false;
                 synchronized (state) {
                     nativeFrames = queued;
+                    queueFrames = bufferedFrames + inFlightFrames + nativeFrames;
                     if (queued < previousNativeFrames) {
                         stalledSinceReopen = false;
                         errorSinceReopen = false;
@@ -461,6 +476,7 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                 if (frames > 0) {
                     try {
                         activeDriver.submit(block, frames);
+                        drainedRestarts = previousRestarts + activeDriver.drainedRestarts();
                     } catch (IOException io) {
                         synchronized (state) {
                             inFlightFrames = 0;
@@ -539,6 +555,9 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                 outputChannels = next.outputChannels();
                 float32 = next.usesFloat32();
                 deviceName = safeDeviceName(next);
+                contextRate = next.contextRate();
+                previousRestarts = drainedRestarts;
+                reopenCount++;
                 synchronized (state) {
                     if (clearApplied != clearRequested) {
                         bufferedFrames = 0;

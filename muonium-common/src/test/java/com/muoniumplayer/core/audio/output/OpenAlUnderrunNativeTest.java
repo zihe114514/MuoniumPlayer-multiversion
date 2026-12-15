@@ -19,9 +19,12 @@ class OpenAlUnderrunNativeTest {
         try (OpenAlOutputDriver driver = new OpenAlOutputDriver(true)) {
             driver.open(48000, 2);
             driver.submit(block(0.125f), 1024);
+            assertEquals(48000, driver.contextRate());
+            assertEquals(0, driver.drainedRestarts());
             assertEquals(3, driver.freeBuffers());
             render(driver, 2048); // The device expires after the worker's free-buffer query.
             driver.submit(block(-0.25f), 1024);
+            assertEquals(1, driver.drainedRestarts());
             assertEquals(1024, driver.queuedFrames());
             FloatBuffer result = render(driver, 2048);
             assertBlock(result, 0, -0.25f);

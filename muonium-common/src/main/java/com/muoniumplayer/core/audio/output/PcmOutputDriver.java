@@ -17,6 +17,8 @@ interface PcmOutputDriver extends AutoCloseable {
     int freeBuffers() throws IOException;
     void submit(float[] samples, int frameCount) throws IOException;
     int queuedFrames() throws IOException;
+    default int contextRate() { return 0; }
+    default long drainedRestarts() { return 0; }
     void setGain(float gain) throws IOException;
     void pause() throws IOException;
     void resume() throws IOException;

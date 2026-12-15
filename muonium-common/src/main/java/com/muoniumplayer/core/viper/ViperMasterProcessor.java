@@ -4,7 +4,6 @@ import com.muoniumplayer.core.audio.AudioProcessingSettings;
 import com.muoniumplayer.core.audio.AudioResampler;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.viper.dsp.ViPER;
-import com.muoniumplayer.core.viper.dsp.ViPERParams;
 import com.muoniumplayer.core.viper.dsp.WavReader;
 
 import repackage.com.jsyn.engine.SynthesisEngine;
@@ -13,194 +12,143 @@ import java.io.File;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * ViPER 主链的实时处理器：驱动 {@link ViPER} 全链引擎（ViPERDSP 的 Java 移植）。
- *
- * <p><b>处理时机</b>：由 JSyn 引擎线程在写完一个缓冲、写下设备<b>之前</b>调用
- * （{@link SynthesisEngine.OutputProcessor}）。调用把交织 double 缓冲转成 float、
- * 交给引擎（冻结的立体声链），再写回——所有 DSP（包括最后一环的双软件限幅器）都在引擎内完成。</p>
- *
- * <p><b>线程模型</b>：控制线程（{@link ViperRuntime} 重载）只做三件事——映射参数、
- * 读磁盘资源（卷积核 WAV / DDC 系数文件）、把 {@link Pending} 通过原子引用发布；
- * 音频线程在每个缓冲开头消费 {@link Pending}（装载核/DDC、applyParams）、按需更新采样率。
- * 处理函数实时安全：稳态零分配、无锁、无日志；参数变化在下个缓冲生效。</p>
- *
- * <p><b>失败语义</b>：处理链一旦抛异常即整体置为直通（{@code active=false}）并打印一次，
- * 之后不再重试——保证音效任何故障都不会影响出声。</p>
+ * 控制侧构造完整的独立引擎，包括资源解析、FFT 和延迟线。发布后只有音频线程
+ * 使用它。每次发布自包含，尚未消费的请求可以被下一次编辑安全覆盖。
  */
 public final class ViperMasterProcessor implements SynthesisEngine.OutputProcessor {
+    private static final int RATE = AudioProcessingSettings.SAMPLE_RATE;
+    private static final int FADE_FRAMES = RATE / 50;
+    private static final int BLOCK = 4096;
+    private final float[] buffer = new float[BLOCK * 2];
+    private final float[] previous = new float[BLOCK * 2];
+    private record Change(ViPER engine, boolean live, int warmup) {}
+    private final AtomicReference<Change> pending = new AtomicReference<>();
+    private volatile ViPER current;
+    private ViPER outgoing;
+    private boolean transitioning;
+    private int progress;
+    private boolean hasRendered;
 
-    /** 音频线程的 float 转换缓冲初始容量（帧 × 2 声道；不足时一次性扩容）。 */
-    private static final int INITIAL_BUFFER_FLOATS = 8192;
-
-    private final ViPER engine = new ViPER();
-
-    private volatile boolean active;
-    private int lastSampleRate = -1;
-    private float[] floatBuffer = new float[INITIAL_BUFFER_FLOATS];
-
-    /** 控制线程侧记录（防止重复读盘/重复装载）。 */
-    private String loadedKernelKey = "";
-    private String loadedDdcKey = "";
-
-    private final AtomicReference<Pending> pending = new AtomicReference<>();
-
-    /** 控制线程预构建、音频线程消费的一次性变更集合。 */
-    private static final class Pending {
-        ViPERParams params;
-
-        boolean removeKernel;
-        float[] kernelSamples;
-        int kernelFrames;
-        int kernelChannels;
-        int kernelId;
-
-        boolean removeDdc;
-        float[] ddc44100;
-        float[] ddc48000;
-        int ddcCount;
+    /** 明确重置处理器，包括限幅前瞻历史。 */
+    public void configure(boolean enabled, ViperPreset preset) {
+        prepare(enabled, preset, false);
     }
 
-    /**
-     * 装载（或卸载）一条预设：映射全量参数，预读卷积核/DDC 资源，发布到音频线程。
-     *
-     * @param enabled 总开关；为 false 时不处理任何样本
-     * @param preset  当前预设；为 {@code null} 时不处理
-     */
-    public void configure(boolean enabled, ViperPreset preset) {
+    /** 播放期间的编辑、启停与切换。旧链处理到新链前瞻/分块延迟填满才开始淡出。 */
+    public void configureLive(boolean enabled, ViperPreset preset) {
+        prepare(enabled, preset, true);
+    }
+
+    private void prepare(boolean enabled, ViperPreset preset, boolean live) {
         if (!enabled || preset == null) {
-            active = false;
-            pending.set(null);
+            pending.set(new Change(null, live, 0));
             return;
         }
-
-        ViperParamMapper.Mapped mapped = ViperParamMapper.map(preset);
-        Pending next = new Pending();
-        next.params = mapped.params;
-
-        // —— 卷积核（仅当卷积器启用且文件名非空；键变化才重新装载） ——
-        String kernel = mapped.convolverKernelFile == null ? "" : mapped.convolverKernelFile.trim();
-        if (mapped.params.convolver.enable && !kernel.isEmpty()) {
-            if (!kernel.equals(loadedKernelKey)) {
-                File file = resolveKernelFile(kernel);
-                WavReader.WavData wav = new WavReader.WavData();
-                if (file != null && WavReader.readWavFile(file.getAbsolutePath(), wav)
-                        && wav.frameCount >= 16) {
-                    try {
-                        AudioResampler.Result prepared = AudioResampler.resampleInterleaved(
-                                wav.samples, wav.frameCount, wav.channels,
-                                wav.sampleRate, AudioProcessingSettings.SAMPLE_RATE);
-                        next.kernelSamples = prepared.samples();
-                        next.kernelFrames = prepared.frames();
-                        next.kernelChannels = wav.channels;
-                        next.kernelId = kernel.hashCode();
-                        loadedKernelKey = kernel;
-                    } catch (RuntimeException invalidKernel) {
-                        // Leave the convolver unloaded; the rest of the preset remains usable.
-                    }
-                }
-            }
-        } else if (!loadedKernelKey.isEmpty() && kernel.isEmpty()) {
-            next.removeKernel = true;
-            loadedKernelKey = "";
+        ViperParamMapper.Mapped next = ViperParamMapper.map(preset);
+        ViPER engine = new ViPER();
+        engine.setSampleRate(RATE);
+        engine.resetAllEffects();
+        engine.applySnapshot(next.params);
+        String kernel = next.convolverKernelFile == null ? "" : next.convolverKernelFile.trim();
+        if (next.params.convolver.enable && !kernel.isEmpty() && !loadKernel(engine, kernel)) {
+            System.out.println("[MuoniumPlayer/ViPER] 卷积核不可用，本次预设旁路卷积。");
         }
-
-        // —— DDC（仅当 DDC 启用且设备名非空；键变化才重新装载） ——
-        String ddc = mapped.ddcDevice == null ? "" : mapped.ddcDevice.trim();
-        if (mapped.params.ddc.enable && !ddc.isEmpty()) {
-            if (!ddc.equals(loadedDdcKey)) {
-                File file = resolveDdcFile(ddc);
-                ViperDdcFile.Vdc vdc = file == null ? null : ViperDdcFile.parse(file);
-                if (vdc != null) {
-                    next.ddc44100 = vdc.sections44100;
-                    next.ddc48000 = vdc.sections48000;
-                    next.ddcCount = vdc.sectionCount();
-                    loadedDdcKey = ddc;
-                }
+        String ddc = next.ddcDevice == null ? "" : next.ddcDevice.trim();
+        if (next.params.ddc.enable && !ddc.isEmpty()) {
+            File file = resolveDdcFile(ddc);
+            ViperDdcFile.Vdc data = file == null ? null : ViperDdcFile.parse(file);
+            if (data != null) {
+                engine.loadDdcCoefficients(data.sections44100, data.sections48000, data.sectionCount());
             }
-        } else if (!loadedDdcKey.isEmpty() && ddc.isEmpty()) {
-            next.removeDdc = true;
-            loadedDdcKey = "";
         }
+        pending.set(new Change(engine, live, engine.startupFrames()));
+    }
 
-        pending.set(next);
-        active = true;
+    private static boolean loadKernel(ViPER engine, String kernel) {
+        File file = resolveKernelFile(kernel);
+        WavReader.WavData wav = new WavReader.WavData();
+        if (file == null || !WavReader.readWavFile(file.getAbsolutePath(), wav) || wav.frameCount < 16) {
+            return false;
+        }
+        try {
+            AudioResampler.Result prepared = AudioResampler.resampleInterleaved(
+                    wav.samples, wav.frameCount, wav.channels, wav.sampleRate, RATE);
+            return engine.loadConvolverKernel(prepared.samples(), prepared.frames(),
+                    wav.channels, kernel.hashCode()) != null;
+        } catch (IllegalArgumentException invalidKernel) {
+            return false;
+        }
     }
 
     public boolean isActive() {
-        return active;
+        Change next = pending.get();
+        return next == null ? current != null : next.engine != null;
     }
 
     @Override
     public void process(double[] interleaved, int channels, int sampleRate) {
-        if (!active || interleaved == null || channels <= 0) {
-            return;
-        }
+        if (interleaved == null || channels <= 0 || sampleRate <= 0 || interleaved.length < channels) return;
         try {
-            // 采样率变化：设值 + 请求全效果复位（音频线程在下一次 process 开头执行复位）。
-            if (sampleRate != lastSampleRate) {
-                engine.setSampleRate(sampleRate);
-                engine.requestEffectsReset();
-                lastSampleRate = sampleRate;
-            }
-
-            Pending next = pending.getAndSet(null);
+            // 不打断已经在进行的交接。连续调节时只消费最后一个待办。
+            Change next = transitioning || pending.get() == null ? null : pending.getAndSet(null);
             if (next != null) {
-                // 每次重载预设：先请求全效果复位（清空限幅器前瞻/延迟线等历史状态），
-                // 再按官方 App 的推送顺序追加——全量参数，然后资源通道。
-                engine.requestEffectsReset();
-                engine.applySnapshot(next.params);
-                if (next.removeKernel) {
-                    engine.unloadConvolverKernel();
-                } else if (next.kernelSamples != null) {
-                    engine.loadConvolverKernel(
-                            next.kernelSamples, next.kernelFrames, next.kernelChannels,
-                            next.kernelId);
+                transitioning = next.live && hasRendered && sampleRate == RATE
+                        && (current != null || next.engine != null);
+                outgoing = transitioning ? current : null;
+                current = next.engine;
+                progress = -next.warmup;
+            }
+            hasRendered = true;
+            ViPER engine = current;
+            if (engine == null && !transitioning) return;
+            // 非标准宿主切换采样率时不可跨域混合历史。主播放链固定在 RATE。
+            if (sampleRate != RATE || (engine != null && engine.getSampleRate() != sampleRate)) {
+                outgoing = null;
+                transitioning = false;
+                if (engine == null) return;
+                if (engine.getSampleRate() != sampleRate) {
+                    engine.setSampleRate(sampleRate);
+                    engine.requestEffectsReset();
                 }
-                if (next.removeDdc) {
-                    engine.unloadDdcCoefficients();
-                } else if (next.ddc44100 != null) {
-                    engine.loadDdcCoefficients(next.ddc44100, next.ddc48000, next.ddcCount);
+            }
+            int remaining = interleaved.length / channels;
+            for (int start = 0; remaining > 0; start += BLOCK * channels, remaining -= BLOCK) {
+                int frames = Math.min(remaining, BLOCK);
+                for (int i = 0, j = start; i < frames; i++, j += channels) {
+                    buffer[2 * i] = (float) interleaved[j];
+                    buffer[2 * i + 1] = (float) interleaved[channels > 1 ? j + 1 : j];
                 }
-            }
-
-            final int frames = interleaved.length / channels;
-            if (frames == 0) {
-                return;
-            }
-            final int needed = frames * 2;
-            if (floatBuffer.length < needed) {
-                floatBuffer = new float[needed];
-            }
-            final float[] buffer = floatBuffer;
-
-            int index = 0;
-            for (int frame = 0; frame < frames; frame++) {
-                buffer[frame * 2] = (float) interleaved[index];
-                buffer[frame * 2 + 1] = (float) interleaved[channels > 1 ? index + 1 : index];
-                index += channels;
-            }
-
-            engine.process(buffer, frames);
-
-            index = 0;
-            for (int frame = 0; frame < frames; frame++) {
-                interleaved[index] = buffer[frame * 2];
-                if (channels > 1) {
-                    interleaved[index + 1] = buffer[frame * 2 + 1];
+                if (transitioning) {
+                    System.arraycopy(buffer, 0, previous, 0, frames * 2);
+                    if (outgoing != null) outgoing.process(previous, frames);
                 }
-                index += channels;
+                if (engine != null) engine.process(buffer, frames);
+                for (int i = 0, j = start; i < frames; i++, j += channels) {
+                    double left = buffer[2 * i], right = buffer[2 * i + 1];
+                    if (transitioning) {
+                        double blend = Math.max(0, ++progress) / (double) FADE_FRAMES;
+                        left = previous[2 * i] * (1 - blend) + left * blend;
+                        right = previous[2 * i + 1] * (1 - blend) + right * blend;
+                        if (progress >= FADE_FRAMES) {
+                            outgoing = null;
+                            transitioning = false;
+                        }
+                    }
+                    interleaved[j] = left;
+                    if (channels > 1) interleaved[j + 1] = right;
+                }
             }
         } catch (Throwable failure) {
-            // 音效故障绝不影响出声：整体切回直通。
-            active = false;
+            current = outgoing = null;
+            transitioning = false;
             System.out.println("[MuoniumPlayer/ViPER] 处理链异常，已切换为直通：" + failure);
         }
     }
 
-    /** 一行状态（供调试）。 */
     public String statusLine() {
-        return "engine=" + (active ? "active" : "bypass")
-                + ", rate=" + engine.getSampleRate()
+        ViPER engine = current;
+        if (engine == null) return "engine=bypass";
+        return "engine=active, rate=" + engine.getSampleRate()
                 + ", frames=" + engine.getProcessedFrames()
                 + ", kernel=" + (engine.getConvolverKernelID() != 0 ? "loaded" : "none");
     }
