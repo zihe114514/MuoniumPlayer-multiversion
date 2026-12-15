@@ -23,6 +23,21 @@ public final class TransitionCurveCache {
     /** 接力封面要留出清晰的加速段，反向收回时也沿同一条路径。 */
     static final CachedBezier COVER = new CachedBezier(0.32, 0.0, 0.24, 1.0);
 
+    // 在曲线最陡处限制单帧实际位移。丢弃卡顿多出来的时间，反向仍从同一曲线位置起步。
+    static double advanceCover(double t, double deltaMs, double durationMs, boolean opening) {
+        double step = Math.min(40.0, Math.max(0.0, deltaMs)) / durationMs;
+        double next = Math.max(0.0, Math.min(1.0, t + (opening ? step : -step)));
+        double from = COVER.at(t);
+        if (Math.abs(COVER.at(next) - from) <= .14) return next;
+        double allowed = t;
+        for (int i = 0; i < 10; i++) {
+            double mid = (allowed + next) * .5;
+            if (Math.abs(COVER.at(mid) - from) <= .14) allowed = mid;
+            else next = mid;
+        }
+        return allowed;
+    }
+
     // 慢速档沿用原时长。超过 1x 后保留一段跟随时间，避免长距离位移被压到几帧。
     static double flightMillis(double baseMs, double trackingMs, double speed) {
         if (speed <= 1.0) return baseMs / Math.max(.30, speed);

@@ -387,273 +387,36 @@ public class MusicWidget extends RoundedRectWidget {
 
         boolean musicDirty = style.dirty;
         double dirtyIndicatorSize = 8;
-        boolean digitalAlbumTrack = style.digital;
-        // 购买数字专辑是一种与仅 VIP 流媒体收听不同的权益；
-        // 显示一枚清晰的徽标，而不是冗余的 "VIP + 专辑" 组合。
-        boolean vipRestricted = style.vip;
-        boolean cloudSong = style.cloud;
-        String highestQuality = style.quality;
-        boolean showHighestQuality = highestQuality != null && !highestQuality.isEmpty();
-        String gdSourceLabel = style.gdLabel;
-        boolean showGdSource = music.isGd() && !gdSourceLabel.isEmpty();
-        double gdBadgeWidth = showGdSource ? Math.max(26.0, gdSourceLabel.length() * 7.0 + 10.0) : 0.0;
-        // 音效标签：网易云 mark 位里的杜比全景声与纯伴奏。两个位一直有定义却没有任何 UI 用过。
-        // 刻意不展示 STEREO(8192)：那一位的确切含义在上游没有可靠说明，宁可不标也不要标错。
-        boolean dolbyAtmos = style.dolby;
-        boolean instrumental = style.instrumental;
-        double dolbyBadgeWidth = dolbyAtmos ? 34.0 : 0.0;
-        double instrumentalBadgeWidth = instrumental ? 27.0 : 0.0;
-        double accessBadgeReserve = (vipRestricted ? 24.0 : 0.0) + (digitalAlbumTrack ? 28.0 : 0.0)
-                + (style.trial ? 28.0 : 0.0)
-                + (cloudSong ? 28.0 : 0.0) + (showHighestQuality ? 38.0 : 0.0) + gdBadgeWidth
-                + (dolbyAtmos ? dolbyBadgeWidth + 3.0 : 0.0)
-                + (instrumental ? instrumentalBadgeWidth + 3.0 : 0.0);
-        // 解灰标签是播放之后才知道结果的，所以它占的宽度必须逐帧算，否则标签出现时会压在长标题上。
+        TrackBadges badges = new TrackBadges();
+        if (style.vip) badges.add("VIP", TrackBadges.Tone.ACCENT, false);
+        if (style.trial || style.apple) badges.add("试听", TrackBadges.Tone.MUTED, true);
+        if (style.digital) badges.add("专辑", TrackBadges.Tone.MUTED, false);
+        if (style.cloud) badges.add("网盘", TrackBadges.Tone.MUTED, false);
+        if (style.quality != null && !style.quality.isEmpty()) badges.add(style.quality, TrackBadges.Tone.ACCENT, false);
+        if (!style.gdLabel.isEmpty()) badges.add(style.gdLabel, TrackBadges.Tone.SOURCE, false);
+        if (style.dolby) badges.add("全景声", TrackBadges.Tone.ATMOS, false);
+        if (style.instrumental) badges.add("伴奏", TrackBadges.Tone.MUTED, false);
+
         lblMusicName = new LabelWidget(title(music), FontManager.pf14bold);
         this.addChild(lblMusicName);
+        lblMusicName.setWidthLimitType(LabelWidget.WidthLimitType.SCROLL).setBeforeRenderCallback(() -> {
+            lblMusicName.setColor(displaySelected ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
+            double left = cover.getRelativeX() + cover.getWidth() + 4;
+            double height = FontManager.pf14bold == null ? lblMusicName.getHeight() : FontManager.pf14bold.getFontHeight();
+            lblMusicName.setPosition(left, this.getHeight() * .5 - height - 2);
+            // 试听状态随登录与播放变化。复用行只读当前曲目，隐藏的标签不再占位。
+            boolean trial = (style.trial && (QishuiMusicService.vipContentRestrictedToTrial()
+                    || this.music.isQishuiTrialResolve())) || (style.apple && this.music.isApplePreviewOnly());
+            double space = Math.max(0, getWidth() - left - rightActionsReserve()
+                    - (musicDirty ? dirtyIndicatorSize + 4 : 0) - unblockBadgeReserve);
+            double used = badges.layout(space - 40, trial);
+            lblMusicName.setMaxWidth(space - used);
+        });
+        this.addChild(badges);
+        badges.setBeforeRenderCallback(() -> badges.setPosition(
+                lblMusicName.getRelativeX() + lblMusicName.getWidth(),
+                lblMusicName.getRelativeY() + (lblMusicName.getHeight() - badges.getHeight()) * .5));
 
-        lblMusicName
-                .setWidthLimitType(LabelWidget.WidthLimitType.SCROLL)
-                .setBeforeRenderCallback(() -> {
-                    lblMusicName.setColor(displaySelected ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
-                    lblMusicName.centerVertically();
-                    lblMusicName.setPosition(cover.getRelativeX() + cover.getWidth() + 4, lblMusicName.getRelativeY() - lblMusicName.getHeight() * .5 - 2);
-                    // 为时长/操作按钮和版权徽章预留空间，确保没有徽章会与被截断的标题重叠。
-                    // 下限 40px 而不是 1px：窄面板 + 长落点徽标（已换源 · lx/哔哩哔哩）堆叠时，
-                    // 1px 下限会让歌名整条消失而徽标还占着位 —— 与其留一格尸体，不如让
-                    // 标题保住最小可读宽度，徽标（SCROLL 限宽 + 现算宽）自己向下挤压。
-                    lblMusicName.setMaxWidth(Math.max(40.0, this.getWidth() - (cover.getRelativeX() + cover.getWidth() + 4
-                            + rightActionsReserve() + (musicDirty ? (dirtyIndicatorSize + 4) : 0)
-                            + accessBadgeReserve + unblockBadgeReserve)));
-                });
-        lblMusicName.setClickable(false);
-
-        double nextAccessBadgeX = 0.0;
-        if (vipRestricted) {
-            RoundedRectWidget vipBadge = new RoundedRectWidget(0, 0, 21, 10);
-            this.addChild(vipBadge);
-            vipBadge.setClickable(false);
-            vipBadge.setBeforeRenderCallback(() -> {
-                vipBadge.setRadius(2.5);
-                vipBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-                vipBadge.setAlpha(.92f);
-                vipBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - vipBadge.getHeight() * .5);
-            });
-            LabelWidget vipText = new LabelWidget("VIP", FontManager.pf12bold);
-            vipBadge.addChild(vipText);
-            vipText.setClickable(false);
-            vipText.setBeforeRenderCallback(() -> {
-                vipText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                vipText.center();
-            });
-            nextAccessBadgeX = 24.0;
-        }
-
-        // 汽水「试听」标：与 VIP 同款胶囊、同一条推进线。判定是「曲目要求 × 账号能力」的
-        // 对照（见 QishuiMusicService.vipContentRestrictedToTrial）：VIP 曲目要完整版需要
-        // 登录 + VIP 账号 + 本机签名后端三样齐，缺一播前就能断定只拿得到试听——这是判定
-        // 不是猜测，所以标签准确。播放过的曲目由播放层点亮的 isQishuiTrialResolve 兜底
-        // （覆盖权益内仍拿不到完整版的罕见情形，如地区限制）。状态每帧可变，显隐用 alpha
-        // 收放而非 setHidden（隐藏组件的回调不再执行，自己没法复活）。
-        boolean trialDependingOnState = style.trial;
-        if (trialDependingOnState) {
-            final double trialOffset = nextAccessBadgeX;
-            LabelWidget trialText = new LabelWidget("试听", FontManager.pf12bold);
-            RoundedRectWidget trialBadge = new RoundedRectWidget(0, 0, 25, 10);
-            this.addChild(trialBadge);
-            trialBadge.setClickable(false);
-            trialBadge.setBeforeRenderCallback(() -> {
-                if (!QishuiMusicService.vipContentRestrictedToTrial()
-                        && !music.isQishuiTrialResolve()) {
-                    trialBadge.setAlpha(0f);
-                    trialText.setAlpha(0f);
-                    return;
-                }
-                trialBadge.setAlpha(.92f);
-                trialText.setAlpha(1f);
-                trialBadge.setRadius(2.5);
-                trialBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-                trialBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + trialOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - trialBadge.getHeight() * .5);
-            });
-            trialBadge.addChild(trialText);
-            trialText.setClickable(false);
-            trialText.setBeforeRenderCallback(() -> {
-                trialText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                trialText.center();
-            });
-            nextAccessBadgeX += 28.0;
-        }
-
-        // Apple「试听」标：preview 兜底播过的行由播放层点亮 isApplePreviewOnly（transient
-        // 运行态，与汽水的 isQishuiTrialResolve 同族）。它与 VIP/权益无关——这行的 30 秒
-        // 是 gamdl 与换源都落空后的官方试听，徽标只负责说清「这不是完整版」。
-        if (style.apple) {
-            final double trialOffset = nextAccessBadgeX;
-            LabelWidget trialText = new LabelWidget("试听", FontManager.pf12bold);
-            RoundedRectWidget trialBadge = new RoundedRectWidget(0, 0, 25, 10);
-            this.addChild(trialBadge);
-            trialBadge.setClickable(false);
-            trialBadge.setBeforeRenderCallback(() -> {
-                if (!music.isApplePreviewOnly()) {
-                    trialBadge.setAlpha(0f);
-                    trialText.setAlpha(0f);
-                    return;
-                }
-                trialBadge.setAlpha(.92f);
-                trialText.setAlpha(1f);
-                trialBadge.setRadius(2.5);
-                trialBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-                trialBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + trialOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - trialBadge.getHeight() * .5);
-            });
-            trialBadge.addChild(trialText);
-            trialText.setClickable(false);
-            trialText.setBeforeRenderCallback(() -> {
-                trialText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                trialText.center();
-            });
-            nextAccessBadgeX += 28.0;
-        }
-
-        if (digitalAlbumTrack) {
-            final double albumBadgeOffset = nextAccessBadgeX;
-            RoundedRectWidget albumBadge = new RoundedRectWidget(0, 0, 25, 10);
-            this.addChild(albumBadge);
-            albumBadge.setClickable(false);
-            albumBadge.setBeforeRenderCallback(() -> {
-                albumBadge.setRadius(2.5);
-                albumBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-                albumBadge.setAlpha(.95f);
-                albumBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + albumBadgeOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - albumBadge.getHeight() * .5);
-            });
-            LabelWidget albumText = new LabelWidget("专辑", FontManager.pf12bold);
-            albumBadge.addChild(albumText);
-            albumText.setClickable(false);
-            albumText.setBeforeRenderCallback(() -> {
-                albumText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                albumText.center();
-            });
-        }
-
-        // 让标题徽章保持在同一推进行中：VIP / 数字专辑 / 云盘 / 最高等级。
-        nextAccessBadgeX += digitalAlbumTrack ? 28.0 : 0.0;
-        if (cloudSong) {
-            final double cloudBadgeOffset = nextAccessBadgeX;
-            RoundedRectWidget cloudBadge = new RoundedRectWidget(0, 0, 25, 10);
-            this.addChild(cloudBadge);
-            cloudBadge.setClickable(false);
-            cloudBadge.setBeforeRenderCallback(() -> {
-                cloudBadge.setRadius(2.5);
-                cloudBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-                cloudBadge.setAlpha(.95f);
-                cloudBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + cloudBadgeOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - cloudBadge.getHeight() * .5);
-            });
-            LabelWidget cloudText = new LabelWidget("网盘", FontManager.pf12bold);
-            cloudBadge.addChild(cloudText);
-            cloudText.setClickable(false);
-            cloudText.setBeforeRenderCallback(() -> {
-                cloudText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                cloudText.center();
-            });
-            nextAccessBadgeX += 28.0;
-        }
-
-        if (showHighestQuality) {
-            final double qualityBadgeOffset = nextAccessBadgeX;
-            final double qualityBadgeWidth = "Hi-Res".equals(highestQuality) ? 34.0 : 27.0;
-            RoundedRectWidget qualityBadge = new RoundedRectWidget(0, 0, qualityBadgeWidth, 10);
-            this.addChild(qualityBadge);
-            qualityBadge.setClickable(false);
-            qualityBadge.setBeforeRenderCallback(() -> {
-                qualityBadge.setRadius(2.5);
-                qualityBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-                qualityBadge.setAlpha(.82f);
-                qualityBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + qualityBadgeOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - qualityBadge.getHeight() * .5);
-            });
-            LabelWidget qualityText = new LabelWidget(highestQuality, FontManager.pf12bold);
-            qualityBadge.addChild(qualityText);
-            qualityText.setClickable(false);
-            qualityText.setBeforeRenderCallback(() -> {
-                qualityText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                qualityText.center();
-            });
-            nextAccessBadgeX += qualityBadgeWidth + 3.0;
-        }
-
-        if (showGdSource) {
-            final double gdBadgeOffset = nextAccessBadgeX;
-            RoundedRectWidget gdBadge = new RoundedRectWidget(0, 0, gdBadgeWidth, 10);
-            this.addChild(gdBadge);
-            gdBadge.setClickable(false);
-            gdBadge.setBeforeRenderCallback(() -> {
-                gdBadge.setRadius(2.5);
-                gdBadge.setColor(0x3D5AFE);
-                gdBadge.setAlpha(.92f);
-                gdBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + gdBadgeOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - gdBadge.getHeight() * .5);
-            });
-            LabelWidget gdText = new LabelWidget(gdSourceLabel, FontManager.pf12bold);
-            gdBadge.addChild(gdText);
-            gdText.setClickable(false);
-            gdText.setBeforeRenderCallback(() -> {
-                gdText.setColor(0xFFFFFF);
-                gdText.center();
-            });
-            nextAccessBadgeX += gdBadgeWidth + 3.0;
-        }
-
-        if (dolbyAtmos) {
-            final double dolbyBadgeOffset = nextAccessBadgeX;
-            RoundedRectWidget dolbyBadge = new RoundedRectWidget(0, 0, dolbyBadgeWidth, 10);
-            this.addChild(dolbyBadge);
-            dolbyBadge.setClickable(false);
-            dolbyBadge.setBeforeRenderCallback(() -> {
-                dolbyBadge.setRadius(2.5);
-                dolbyBadge.setColor(0x7B4DFF);
-                dolbyBadge.setAlpha(.92f);
-                dolbyBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + dolbyBadgeOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - dolbyBadge.getHeight() * .5);
-            });
-            LabelWidget dolbyText = new LabelWidget("全景声", FontManager.pf12bold);
-            dolbyBadge.addChild(dolbyText);
-            dolbyText.setClickable(false);
-            dolbyText.setBeforeRenderCallback(() -> {
-                dolbyText.setColor(0xFFFFFF);
-                dolbyText.center();
-            });
-            nextAccessBadgeX += dolbyBadgeWidth + 3.0;
-        }
-
-        if (instrumental) {
-            final double instrumentalBadgeOffset = nextAccessBadgeX;
-            RoundedRectWidget instrumentalBadge = new RoundedRectWidget(0, 0, instrumentalBadgeWidth, 10);
-            this.addChild(instrumentalBadge);
-            instrumentalBadge.setClickable(false);
-            instrumentalBadge.setBeforeRenderCallback(() -> {
-                instrumentalBadge.setRadius(2.5);
-                instrumentalBadge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-                instrumentalBadge.setAlpha(.95f);
-                instrumentalBadge.setPosition(
-                        lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + instrumentalBadgeOffset,
-                        lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5
-                                - instrumentalBadge.getHeight() * .5);
-            });
-            LabelWidget instrumentalText = new LabelWidget("伴奏", FontManager.pf12bold);
-            instrumentalBadge.addChild(instrumentalText);
-            instrumentalText.setClickable(false);
-            instrumentalText.setBeforeRenderCallback(() -> {
-                instrumentalText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                instrumentalText.center();
-            });
-            nextAccessBadgeX += instrumentalBadgeWidth + 3.0;
-        }
-
-        final double dirtyBadgeOffset = nextAccessBadgeX;
         if (musicDirty) {
             RoundedRectWidget dirtyIndicator = new RoundedRectWidget(0, 0, dirtyIndicatorSize, dirtyIndicatorSize);
             this.addChild(dirtyIndicator);
@@ -661,7 +424,8 @@ public class MusicWidget extends RoundedRectWidget {
 
             dirtyIndicator.setBeforeRenderCallback(() -> {
                 dirtyIndicator.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-                dirtyIndicator.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 2 + dirtyBadgeOffset, lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - dirtyIndicatorSize * .5);
+                dirtyIndicator.setPosition(badges.getRelativeX() + badges.getWidth() + 2,
+                        lblMusicName.getRelativeY() + (lblMusicName.getHeight() - dirtyIndicatorSize) * .5);
             });
 
             dirtyIndicator.setClickable(false);
@@ -675,7 +439,7 @@ public class MusicWidget extends RoundedRectWidget {
         }
 
         // 解灰 / 灰色标签。它的文案在点播之后才确定，所以文本、宽度、显隐全部逐帧算。
-        final double unblockBadgeOffset = nextAccessBadgeX + (musicDirty ? dirtyIndicatorSize + 3.0 : 0.0);
+        final double unblockBadgeOffset = musicDirty ? dirtyIndicatorSize + 3.0 : 0.0;
         RoundedRectWidget unblockBadge = new RoundedRectWidget(0, 0, 0, 10);
         this.addChild(unblockBadge);
         unblockBadge.setClickable(false);
@@ -707,7 +471,7 @@ public class MusicWidget extends RoundedRectWidget {
             boolean unblocked = !this.music.getUnblockedSourceLabel().isEmpty();
             unblockBadge.setColor(unblocked ? 0x2E9E5B : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
             unblockBadge.setAlpha(.95f);
-            unblockBadge.setPosition(lblMusicName.getRelativeX() + lblMusicName.getWidth() + 3 + unblockBadgeOffset,
+            unblockBadge.setPosition(badges.getRelativeX() + badges.getWidth() + 3 + unblockBadgeOffset,
                     lblMusicName.getRelativeY() + lblMusicName.getHeight() * .5 - unblockBadge.getHeight() * .5);
         });
 

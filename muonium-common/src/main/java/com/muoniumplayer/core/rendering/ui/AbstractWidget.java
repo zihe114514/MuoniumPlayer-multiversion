@@ -11,6 +11,7 @@ import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.settings.ClientSettings;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
 
@@ -83,7 +84,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
     private boolean shouldOverrideMouseCursor = false;
 
     /**
-     * 悬浮说明：悬停约半秒后在控件上方浮出一行小字。null（默认）表示这块控件没有说明；
+     * 悬浮说明：悬停约半秒后在控件旁浮出一行小字。null（默认）表示这块控件没有说明；
      * Supplier 每次画之前重取，「播放顺序：列表循环」「刷新QQ音乐歌单」这类跟着状态走的
      * 文案直接换内容就行，不用重建控件。
      *
@@ -95,8 +96,6 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
 
     /**
      * 这一轮悬停开始的时间戳；0 表示当前没悬停。移开立即清零，回来重新计时。
-     * 被 {@code setHidden} 跳过整帧渲染的控件收不到清零，重新出现时若仍悬停会立刻
-     * 显示说明——比永远显示不出来安全，与侧栏按钮同一取舍。
      */
     private long tooltipHoverSince;
 
@@ -220,8 +219,13 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
                 if (child.isHidden())
                     continue;
 
-                if (!this.shouldRenderChildren(child, mouseX, mouseY))
+                if (!this.shouldRenderChildren(child, mouseX, mouseY)) {
+                    if (child.tooltip != null) {
+                        child.tooltipHoverSince = 0L;
+                        child.hovering = false;
+                    }
                     continue;
+                }
 
                 // Dispatch once from the root after every descendant has updated its hover state.
                 child.renderWidget(mouseX, mouseY, 0);
@@ -322,21 +326,34 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         CFontRenderer font = FontManager.pf11;
         if (text == null || text.trim().isEmpty() || font == null) return;
 
-        double textWidth = font.getStringWidthD(text);
-        double textHeight = font.getStringHeight(text);
+        NCMScreen player = NCMScreen.getInstance();
+        boolean inPlayer = player.isHostOpen();
+        double inset = inPlayer ? Math.max(4, player.getPlayerCornerRadius() * .5) : 3;
+        double left = inPlayer ? player.getPanelX() : 0;
+        double top = inPlayer ? player.getPanelY() : 0;
+        double right = left + (inPlayer ? player.getPanelWidth() : RenderSystem.getWidth()) - inset;
+        double bottom = top + (inPlayer ? player.getPanelHeight() : RenderSystem.getHeight()) - inset;
+        left += inset;
+        top += inset;
         double padX = 7, padY = 3.5;
-        double width = textWidth + padX * 2;
-        double height = textHeight + padY * 2;
-        double x = this.getX() + this.getWidth() * .5 - width * .5;
-        // 只往上方放，不翻转：会挂提示的按钮全都住在播放器底部（侧栏操作条、播放条图标带），
-        // 上方是内容区、仍在播放器的圆角裁剪之内。曾经加过「贴着父组件顶边就翻到按钮下方」，
-        // 结果播放条整条就这么高，按钮又垂直居中——翻下去正好压在播放器底缘上，被圆角
-        // 裁剪吞掉半截，比要避免的下场更糟。
-        double y = this.getY() - height - 4;
-        if (clampTo != null && clampTo.getWidth() - 4 >= width) {
-            x = Math.max(clampTo.getX() + 2,
-                    Math.min(x, clampTo.getX() + clampTo.getWidth() - 2 - width));
+        double width = font.getStringWidthD(text) + padX * 2;
+        if (width > right - left) {
+            text = SPlayerStyle.fitTitle(font, text, right - left - padX * 2);
+            if (text.isEmpty()) return;
+            width = font.getStringWidthD(text) + padX * 2;
         }
+        double height = font.getStringHeight(text) + padY * 2;
+        if (height > bottom - top || width > right - left) return;
+        // 横向尽量留在父容器，纵向按整个播放器判断，避免把底栏的提示翻到屏幕外。
+        double parentLeft = Math.max(left, clampTo.getX() + 2);
+        double parentRight = Math.min(right, clampTo.getX() + clampTo.getWidth() - 2);
+        if (parentRight - parentLeft >= width) {
+            left = parentLeft;
+            right = parentRight;
+        }
+        TooltipPlacement position = TooltipPlacement.place(getX() + getWidth() * .5, getY(),
+                getY() + getHeight(), width, height, left, top, right, bottom);
+        double x = position.x(), y = position.y();
         // 底板不透明：底下就是歌单行、进度条这些内容，半透明会把两层墨迹叠在一起读不清。
         roundedRect(x - 1, y - 1, width + 2, height + 2, 6,
                 reAlpha(NCMScreen.getColor(NCMScreen.ColorType.BORDER), alpha));
@@ -746,6 +763,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
     }
 
     public SELF setHidden(boolean hidden) {
+        if (hidden) this.tooltipHoverSince = 0L;
         this.hidden = hidden;
         return (SELF) this;
     }

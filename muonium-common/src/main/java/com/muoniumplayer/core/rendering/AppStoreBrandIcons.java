@@ -7,16 +7,19 @@ import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.render.skija.SkijaGfx;
 
-/** App Store artwork for platform marks, with the existing glyph as a load-time fallback. */
+/** Bundled platform artwork, with the existing glyph as a load-time fallback. */
 public final class AppStoreBrandIcons {
     public static final Location QQ_MUSIC = Location.of("/muonium/textures/brands/qqmusic.jpg");
     public static final Location BODIAN = Location.of("/muonium/textures/brands/bodian.jpg");
+    // https://music.gdstudio.xyz/images/logo_256.png
+    public static final Location GD = Location.of("/muonium/textures/brands/gd.png");
 
     private AppStoreBrandIcons() { }
 
     public static Location location(MusicPlatform platform) {
         if (platform == MusicPlatform.QQ) return QQ_MUSIC;
         if (platform == MusicPlatform.BODIAN) return BODIAN;
+        if (platform == MusicPlatform.GD) return GD;
         return null;
     }
 
@@ -35,7 +38,11 @@ public final class AppStoreBrandIcons {
 
     public static boolean drawCentered(MusicPlatform platform, double centerX, double centerY,
                                        double size, int argb) {
-        Location icon = location(platform);
+        return drawArtwork(location(platform), centerX, centerY, size, argb);
+    }
+
+    public static boolean drawArtwork(Location icon, double centerX, double centerY,
+                                      double size, int argb) {
         if (icon == null) return false;
         TextureManager manager = TextureManager.getInstance();
         ITextureObject texture = manager.getTexture(icon);

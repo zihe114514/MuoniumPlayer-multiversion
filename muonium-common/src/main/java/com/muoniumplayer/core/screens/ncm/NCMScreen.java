@@ -327,6 +327,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         return this.hostOpen && this.openingReveal.baseAlpha() >= .999f;
     }
 
+    public boolean isHostOpen() {
+        return this.hostOpen;
+    }
+
     public boolean isContentLayoutReady() {
         return this.hostOpen && !this.closing && this.initialLayoutStage == 0
                 && this.openingReveal.isComplete()
@@ -458,6 +462,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 此刻撞击脉冲已由转场 tick 在 t=0 时交给 beginPlayerAbsorbImpact 接管，不依赖本标志。
         this.closing = false;
         PlayerIslandTransition.abort();
+        CoverHeroTransition.abort();
+        // 切页中收起时，重开直接显示目标页，避免离场旧页和飞行中的卡片再闪一次。
+        this.finishDroppedPanel(this.prevAnimatingPanel);
+        this.prevAnimatingPanel = null;
+        this.prevAnimatingPanelAlpha = 0f;
+        this.panelSoloFadeActive = false;
+        this.splayerRouteTransition.reset();
+        PlaylistCoverHero.end();
         // 提示层不跨「一次打开播放器」存活：下次打开时由 maybeShowModelNotice 重新决定要不要弹，
         // 而「本次启动已弹过」的闸门在 FoliaModelNotice 里，所以这里清掉不会导致重复提示。
         this.modelInstallNoticeOverlay = null;
@@ -702,7 +714,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.updatePanelScaleAnimation();
         // 两条时钟互不接管：外层从岛展开/收回，内部主页 -> 全屏歌词页。
         PlayerIslandTransition.tick();
-        CoverHeroTransition.tick(this.musicLyricsPanel != null);
 
         if (closing && PlayerIslandTransition.isFinished()) {
             api.displayScreen(null);
@@ -723,7 +734,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 //            Rect.draw(0, 0, RenderSystem.getWidth(), RenderSystem.getHeight(), hexColor(1, 1, 1, alpha));
 //        }));
 
-        if (alpha <= .075f && this.currentPanel instanceof HomePanel && this.initialLayoutStage == 0) {
+        if (!shouldDrawPlayerContent() && this.currentPanel instanceof HomePanel && this.initialLayoutStage == 0) {
             ((HomePanel) this.currentPanel).pumpPendingUi();
         }
         this.checkDirty();
@@ -743,6 +754,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && touchInputRoot == captureLayer);
         try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(touchInputRoot)) {
             SPlayerStyle.beginFrame(System.nanoTime());
+            CoverHeroTransition.tick(this.musicLyricsPanel != null);
             drawPlayerContents(mX, mY, pageReveal, controlsReveal, frameStarted, touchInputRoot);
         } finally {
             SPlayerStyle.endFrame();
@@ -911,8 +923,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         //首尾 10% 在几何上在动，视觉上却不可见。
         PlayerIslandTransition.renderSurface();
 
-        // 低于 7.5% 时跳过内容树，保留连续的形变表面。
-        if (alpha > .075f) {
+        if (shouldDrawPlayerContent()) {
             // 裁剪必须在缩放矩阵外：surfaceBounds 已经是屏幕坐标；
             // 矩阵只负责把 target 面板内容压进这块 surface。
             StencilClipManager.beginClip(() -> roundedRect(surfaceX, surfaceY,
@@ -926,7 +937,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             // 简化后的 Hero 转场不再缩放整棵主界面树；只保留一层播放器内容矩阵，
             // 避免文字、玻璃和控件在进场时重复采样。
 
-            if (this.musicLyricsPanel == null || this.musicLyricsPanel.alpha <= .9f) {
+            // 用本帧遮罩决定底层是否可见，收起首帧也要有底图。
+            if (this.musicLyricsPanel == null || CoverHeroTransition.scrimAlpha() < .999) {
                 boolean cachedViewport = motionRunning && this.transitionContent.canDraw(this.currentPanel,
                         this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                         this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
@@ -1030,8 +1042,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             StencilClipManager.endClip();
 
         } else {
-            // 打开转场前 10% 与关闭转场最后一段内容完全透明。这里连 Stencil、矩阵和整棵
-            // 控件树都跳过，低配设备上可以把这几帧的 GPU/CPU 工作直接归零。
+            // 内容尚不可见时只绘制轮廓，跳过矩阵、裁剪与控件树。
             PlayerIslandTransition.renderSurfaceDetail();
         }
 
@@ -1382,13 +1393,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 如果这里照常绘制，屏幕上会出现一个提前停在最终播放器大小的静态落点边框。
         // 转场表面自己已有跟随几何的 outline；最终外框等动画完全停稳后再出现。
         if (this.initialLayoutStage == 0 && !PlayerIslandTransition.isRunning()) {
+            float borderAlpha = alpha * (float) PlayerIslandTransition.surfaceHandoff();
             roundedOutline(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight(),
                     cornerRadius, getPlayerBorderThickness(), new Color(255, 255, 255,
-                            Math.max(0, Math.min(255, (int) (alpha * 25)))));
+                            Math.max(0, Math.min(255, (int) (borderAlpha * 25)))));
             float glassAmount = NCMTheme.getLiquidGlassAmount()
                     * GlassLook.edgeGlow(GlassLook.Surface.PLAYER);
             if (glassAmount > 0.001f && GlassLook.amount(GlassLook.Surface.PLAYER) <= 0.001f) {
-                int glassBorderAlpha = Math.max(0, Math.min(255, (int) (alpha * glassAmount * 88)));
+                int glassBorderAlpha = Math.max(0, Math.min(255, (int) (borderAlpha * glassAmount * 88)));
                 roundedOutlineGradient(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight(),
                         cornerRadius, .72,
                         new Color(92, 138, 196, glassBorderAlpha / 3),
@@ -1397,7 +1409,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                         new Color(225, 244, 255, glassBorderAlpha));
                 roundedRect(basePanel.getX() + cornerRadius * 1.25, basePanel.getY() + .75,
                         Math.max(1.0, basePanel.getWidth() - cornerRadius * 2.5), .7, .35,
-                        1.0f, 1.0f, 1.0f, alpha * glassAmount * .30f);
+                        1.0f, 1.0f, 1.0f, borderAlpha * glassAmount * .30f);
             }
         }
         api.getGLStateManager().popMatrix();
@@ -1413,6 +1425,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         this.transitionMetrics.frameEnd(frameStarted);
 
+    }
+
+    private boolean shouldDrawPlayerContent() {
+        // 展开时尽早接入低透明度内容，避免整页到 7.5% 才突然出现。收起仍沿用原阈值。
+        return alpha > (PlayerIslandTransition.isOpening() ? .012f : .075f);
     }
 
     /** 由主题按钮传入绝对 GUI 坐标，保证涟漪确实从按钮处开始。 */
@@ -2264,6 +2281,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     @Override
     public void keyTyped(char typedChar, int keyCode) {
+        if (this.closing) return;
         if (this.initialLayoutStage != 0) {
             if (keyCode == Keyboard.KEY_ESCAPE) {
                 this.closing = true;
@@ -2460,11 +2478,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
 
         if (keyCode == Keyboard.KEY_ESCAPE && this.musicLyricsPanel == null) {
+            // 浏览历史只由导航按钮和鼠标侧键消费。收起播放器保留当前位置。
             if (this.dismissTransientAction()) return;
-            if (canNavigateBack()) {
-                this.popPage();
-                return;
-            }
         } else if (this.playlistsPanel != null
                 && this.playlistsPanel.getHeaderLayer().onKeyTypedReceived(typedChar, keyCode)) {
             return;

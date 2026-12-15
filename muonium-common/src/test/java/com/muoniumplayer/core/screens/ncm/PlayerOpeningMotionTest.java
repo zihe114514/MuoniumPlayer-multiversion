@@ -7,6 +7,31 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Opening-only choreography and a frozen numeric contract for the accepted close. */
 class PlayerOpeningMotionTest {
     @Test
+    void openingSpreadsTheFastestTravelAndDropsHitchDebt() {
+        for (int hz : new int[]{30, 60, 120, 144}) {
+            for (int hitch : new int[]{0, 45, 76, 180}) {
+                PlayerIslandMotion motion = freshOpening();
+                motion.retarget(100, 80, 720, 460, 18, 1, 350, false, true);
+                long now = 0;
+                motion.tick(now);
+                double previous = 60;
+                for (int i = 1; i < hz && motion.isRunning(); i++) {
+                    boolean stalled = i == Math.round(hz * .1) && hitch != 0;
+                    now += stalled ? hitch * 1_000_000L : Math.round(1e9 / hz);
+                    double step = motion.tick(now);
+                    assertEquals(stalled ? 1000.0 / 30 : 1000.0 / hz, step, .000001);
+                    PlayerIslandMotion.Sample frame = sample(motion);
+                    double fraction = (frame.width - previous) / 660;
+                    assertTrue(fraction >= 0 && fraction <= (hz >= 60 && !stalled ? .096 : .19));
+                    previous = frame.width;
+                }
+                assertFalse(motion.isRunning());
+                assertEquals(720, previous);
+            }
+        }
+    }
+
+    @Test
     void freshOpeningSoftensTheInitialAccelerationAndUnfoldsWidthBeforeHeight() {
         PlayerIslandMotion motion = freshOpening();
         motion.tick(0L);

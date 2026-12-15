@@ -55,6 +55,8 @@ public class HomePanel extends NCMPanel {
     private final UiMailbox<PendingHomeData> pendingUi = new UiMailbox<>();
     private UiTicket requestTicket;
     private long layoutRequestGeneration = -1L;
+    // 推荐缓存重发同一份只读列表，固定页则在换源后替换列表。只复用真正落地的那一份。
+    private List<PlayList> laidOutPlaylists;
     private boolean hostClosed;
     private boolean prewarming;
     /** The host pumps even when it draws a cached page; onRender must not spend a second batch. */
@@ -238,6 +240,8 @@ public class HomePanel extends NCMPanel {
     /** End UI ownership without cancelling recommendation work that still populates shared caches. */
     public void onHostClosed() {
         this.hostClosed = true;
+        // 关屏会丢弃尚未构建的行，下一次必须重新补全，不能把半页当成完整缓存。
+        if (this.pendingCards != null || this.pendingHomeTracks != null) this.laidOutPlaylists = null;
         closeRecommendations();
         this.pendingUi.close();
         this.pendingCards = null;
@@ -267,7 +271,7 @@ public class HomePanel extends NCMPanel {
     }
 
     private void requestLayout(List<PlayList> playlists, String title) {
-        queueHomeData(new PendingHomeData(new ArrayList<>(playlists), title, false, false, false));
+        queueHomeData(new PendingHomeData(playlists, title, false, false, false));
     }
 
     /** 请求仍在进行：页头 + 居中的转子。 */
@@ -286,7 +290,7 @@ public class HomePanel extends NCMPanel {
 
     private void requestQishuiProgress(List<PlayList> playlists) {
         if (!playlists.isEmpty()) queueHomeData(new PendingHomeData(
-                new ArrayList<>(playlists), qishuiRecommendationTitle(playlists.size()), false, true, false));
+                playlists, qishuiRecommendationTitle(playlists.size()), false, true, false));
     }
 
     private void queueHomeData(PendingHomeData data) {
@@ -304,11 +308,21 @@ public class HomePanel extends NCMPanel {
             if (data.spinning && scrollPanel != null && !scrollPanel.getChildren().isEmpty()) return;
             layoutPlaceholder(data.title, data.spinning, data.failed);
             this.layoutRequestGeneration = -1L;
+        } else if (this.scrollPanel != null && this.laidOutPlaylists == data.playlists
+                && java.util.Objects.equals(this.recommendationsText, data.title)) {
+            // 保留已显示的网格、滚动位置及入场进度，同时让新订阅继续接收增量。
+            this.layoutRequestGeneration = this.requestTicket.generation;
+            if (this.dailyHero != null) {
+                DailyRecommendService.ensureLoaded(platform, () -> NCMScreen.getInstance().invalidateTransitionContent());
+            }
+            return;
         } else if (data.progressive && this.cardsPanel != null
                 && this.layoutRequestGeneration == this.requestTicket.generation) {
             appendQishuiCards(data.playlists);
+            this.laidOutPlaylists = data.playlists;
         } else {
             layout(data.playlists, data.title);
+            this.laidOutPlaylists = data.playlists;
             this.layoutRequestGeneration = this.requestTicket.generation;
         }
         NCMScreen.getInstance().invalidateTransitionContent();
@@ -482,6 +496,7 @@ public class HomePanel extends NCMPanel {
      * @param failed   {@code true} = 获取失败（带重试）；{@code false} 时由 {@code spinning} 决定加载中还是空
      */
     private void layoutPlaceholder(String message, boolean spinning, boolean failed) {
+        this.laidOutPlaylists = null;
         this.getChildren().clear();
         this.scrollPanel = null;
         this.trackMenu = null;

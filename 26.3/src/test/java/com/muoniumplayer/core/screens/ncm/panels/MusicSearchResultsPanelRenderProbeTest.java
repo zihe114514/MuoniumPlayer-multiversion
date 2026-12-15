@@ -180,9 +180,10 @@ class MusicSearchResultsPanelRenderProbeTest {
                     host.renderWidget(-1e6, -1e6, 0);
                 }));
                 assertEquals(width < DetailHeader.COMPACT_BELOW ? 1.0 : 0.0, (Double) get(header, "t"), .001);
-                String actual = (String) get(header, "visibleTitle");
+                Object titleLine = get(header, "titleLine");
+                String actual = (String) get(titleLine, "preview");
                 assertTrue(actual.endsWith("…") && !actual.contains("\n"));
-                assertTrue(font.getStringWidthD(actual) <= (Double) get(header, "measuredBudget"));
+                assertTrue(font.getStringWidthD(actual) <= (Double) get(titleLine, "budget"));
                 write(surface, output.resolve("detail-" + width + ".png"));
             }
 

@@ -36,7 +36,7 @@ import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.MusicBrandIcons;
-import com.muoniumplayer.core.rendering.AppStoreBrandIcons;
+import com.muoniumplayer.core.screens.ncm.PlatformAppIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ScissorClipManager;
 import com.muoniumplayer.core.rendering.TextureManager;
@@ -1390,6 +1390,7 @@ public class NavigateBar extends NCMPanel {
     }
 
     private static String sourceGlyph(MusicPlatform platform) {
+        if (platform == MusicPlatform.GD) return "GD";
         if (platform == MusicPlatform.QQ) return MusicBrandIcons.QQ_MUSIC;
         if (platform == MusicPlatform.YOUTUBE) return MusicBrandIcons.YOUTUBE;
         if (platform == MusicPlatform.BILIBILI) return MusicBrandIcons.BILIBILI_MONOGRAM;
@@ -1400,6 +1401,7 @@ public class NavigateBar extends NCMPanel {
     }
 
     private static CFontRenderer sourceFont(MusicPlatform platform) {
+        if (platform == MusicPlatform.GD) return FontManager.pf12bold;
         if (platform == MusicPlatform.QQ) return FontManager.qqMusicIcon20;
         if (platform == MusicPlatform.YOUTUBE) return FontManager.youtubeIcon24;
         if (platform == MusicPlatform.BILIBILI) return FontManager.pf12bold;
@@ -1454,10 +1456,8 @@ public class NavigateBar extends NCMPanel {
                 this.background.setAlpha(selected ? .96f : (this.isHovering() ? .45f : 0f));
             });
 
-            // QQ 音乐使用其自有的服务商品牌字形。请勿复用 QQ 登录图标。
-            // 有矢量标识的那三家（BrandVectorIcons.has）就用矢量，和圆盘、引导页是同一份数据；
-            // 其余各家仍走各自的品牌字体字形。
-            ThemedTextureIconWidget appIcon = AppStoreBrandIcons.widget(this.platform,
+            // 侧栏与顶栏、音源菜单使用同一套圆角品牌图标。
+            ThemedTextureIconWidget appIcon = PlatformAppIcons.widget(this.platform,
                     sourceGlyph(this.platform), sourceFont(this.platform), 0, 0, SOURCE_ICON_BOX);
             this.platformIcon = appIcon != null ? appIcon : BrandVectorIcons.has(this.platform)
                     ? new BrandIconWidget(this.platform, SOURCE_ICON_BOX)
@@ -2653,7 +2653,7 @@ public class NavigateBar extends NCMPanel {
                 this.setShouldOverrideMouseCursor(true);
                 this.setTooltip(() -> sources.isOpen() ? "" : "切换音源 · 右键管理账号与音源");
                 MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-                ThemedTextureIconWidget appIcon = AppStoreBrandIcons.widget(platform,
+                ThemedTextureIconWidget appIcon = PlatformAppIcons.widget(platform,
                         sourceGlyph(platform), sourceFont(platform), 0, 0, SOURCE_ICON_BOX);
                 this.brand = appIcon != null ? appIcon : BrandVectorIcons.has(platform)
                         ? new BrandIconWidget(platform, SOURCE_ICON_BOX)
@@ -2665,7 +2665,6 @@ public class NavigateBar extends NCMPanel {
                     this.brand.setPosition((layout.iconSource ? getWidth() * .5 : SPlayerStyle.px(20)) - this.brand.getWidth() * .5,
                             this.getHeight() * .5 - this.brand.getHeight() * .5 + (texture ? 0 : .5));
                 });
-                this.brand.setHidden(platform == MusicPlatform.GD);
                 this.addChild(this.brand);
                 this.setOnClickCallback((x, y, button) -> {
                     if (button == 0) sources.open();
@@ -2697,11 +2696,6 @@ public class NavigateBar extends NCMPanel {
                 int accent = NeteaseMusicService.getCurrentPlatform().getBrandColor();
                 SPlayerStyle.fill(x, y, this.getWidth(), height, height * .5,
                         SPlayerStyle.a(SPlayerStyle.mix(onSurface, accent, .45), .065 + .065 * this.hover, alpha));
-                if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.GD) {
-                    SPlayerIcons.draw(SPlayerIcons.RADIO,
-                            x + (layout.iconSource ? getWidth() * .5 : SPlayerStyle.px(20)), y + height * .5,
-                            SPlayerStyle.px(16), SPlayerStyle.a(SPlayerStyle.primary(), 1, alpha));
-                }
                 if (layout.iconSource) return;
                 CFontRenderer font = SPlayerStyle.textSm(false);
                 double textX = x + SPlayerStyle.px(12) + SPlayerStyle.px(16) + SPlayerStyle.px(6);

@@ -234,6 +234,8 @@ class SmilSvgStaticTest {
         // 一笔黑都没有；空心那一帧中心只剩描边。不数总墨量，是因为粒子会散在四周，
         // 把两头的总量抬得差不多。
         Ink stop = raster(svg, duration * AnimatedIcons.likeEndPhase(), 0);
+        assertEquals(SIZE * .5, (stop.minY + stop.maxY + 1) * .5 + SIZE * AnimatedIcons.LIKE_CENTER_SHIFT,
+                .5, "实心爱心应与同排按钮的中心线重合");
         Ink hollow = raster(svg, duration * (AnimatedIcons.likeEndPhase() + .03), 0);
         assertTrue(stop.centerInk > 100,
                 "收手那一帧中心是空的（" + stop.centerInk + " 个像素）：已喜欢会画成一颗空心心");
@@ -383,6 +385,7 @@ class SmilSvgStaticTest {
         int centerInk;
         /** 最右边那滴墨在第几列。描字描到四分之一时它不该跑到字尾——那是「终点圆点」的坐标。 */
         int maxX;
+        int minY = SIZE, maxY;
 
         boolean sameAs(Ink other) {
             return ink == other.ink
@@ -414,6 +417,8 @@ class SmilSvgStaticTest {
                         result.sumX += x;
                         result.sumY += y;
                         result.maxX = Math.max(result.maxX, x);
+                        result.minY = Math.min(result.minY, y);
+                        result.maxY = Math.max(result.maxY, y);
                         if (Math.abs(x - SIZE / 2) <= SIZE / 8 && Math.abs(y - SIZE / 2) <= SIZE / 8) {
                             result.centerInk++;
                         }

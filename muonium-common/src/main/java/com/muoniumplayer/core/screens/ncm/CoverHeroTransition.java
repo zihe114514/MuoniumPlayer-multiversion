@@ -5,7 +5,6 @@ import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.settings.HudConfig;
 
@@ -65,9 +64,10 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
     private static double cachedChromeFade = 0.0;
     private static double cachedLyricsFade = 0.0;
 
-    /** 接力封面在这一首歌内的纹理缓存，避免每帧查两次 ConcurrentHashMap。 */
-    private static Music cachedTextureMusic;
-    private static ITextureObject cachedTexture;
+    // 只借用歌词页本帧已解析的纹理。动态封面、换歌及纹理回收都可能替换同一首歌的对象。
+    private static ITextureObject frameCover;
+    private static ITextureObject framePrevious;
+    private static float frameOpacity;
 
     /**
      * 转场只保留一条 cubic-bezier：起步柔和、中段连续、末尾自然收住。
@@ -84,14 +84,8 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
      * @param size 小封面这一帧的边长（正方形）；{@code <= 0.5} 视为拿不到起点，退化成纯淡入
      */
     public static void open(double x, double y, double size, double radius) {
-        startX = x;
-        startY = y;
-        startSize = size;
-        startRadius = radius;
+        setOrigin(x, y, size, radius);
         hasHero = size > .5;
-        // 第一帧还没有人回报过落点（面板要等 renderControlsPart 才算得出来），这里先按几何公式
-        // 自己推一遍。少了这一步，进场第一帧封面会朝上一次转场留下的旧落点飞。
-        captureTarget();
         // 点击入口永远是「用户要一次新的进场」。走到这里还停在 OPEN 只可能是整屏被丢弃后的残留
         // 终态 —— 面板全展开时控制栏根本不渲染、点不到这里 —— 此时 t 卡在 1，不重置的话这次
         // 打开会直接跳到终态、没有动画。CLOSING 途中重开则保留 t，封面从当前位置折返。
@@ -118,6 +112,21 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
         if (state == OPENING || state == OPEN) state = CLOSING;
     }
 
+    public static void setOrigin(double x, double y, double size, double radius) {
+        startX = x;
+        startY = y;
+        startSize = size;
+        startRadius = radius;
+    }
+
+    static void abort() {
+        state = IDLE;
+        t = 0;
+        hasHero = false;
+        frameCover = framePrevious = null;
+        refreshFrameCache();
+    }
+
     /**
      * 每帧推进一次时钟，必须在本帧任何一层读曲线之前调用。
      *
@@ -126,7 +135,14 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
      *                   下次打开会直接是终态、看不到接力动画。
      */
     public static void tick(boolean panelAlive) {
-        if (!panelAlive && (state == OPENING || state == OPEN)) state = CLOSING;
+        frameCover = framePrevious = null;
+        if (!panelAlive) {
+            if (state != IDLE) abort();
+            return;
+        }
+        if (!isRunning()) return;
+        // 点击回调可能已退出自适应坐标系。首帧在绘制坐标内预测，随后由面板回报实际落点。
+        if (hasHero && state == OPENING && t == 0) captureTarget();
 
         // 倍率与内容页切换同源（「界面切换动画速度」）；下界钳在配置区间下限，防止
         // 手改配置文件把时长除成 0。
@@ -134,32 +150,11 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
         double openMs = TransitionCurveCache.flightMillis(OPEN_MS, 280.0, speed);
         double closeMs = TransitionCurveCache.flightMillis(CLOSE_MS, 210.0, speed);
 
-        if (state == OPENING) {
-            t += step() / openMs;
-            if (t >= 1.0) {
-                t = 1.0;
-                state = OPEN;
-            }
-        } else if (state == CLOSING) {
-            t -= step() / closeMs;
-            if (t <= 0.0) {
-                t = 0.0;
-                state = IDLE;
-            }
-        }
+        boolean opening = state == OPENING;
+        t = TransitionCurveCache.advanceCover(t, SPlayerStyle.frameMillis(), opening ? openMs : closeMs, opening);
+        if (t == 1.0) state = OPEN;
+        else if (t == 0.0 && !opening) state = IDLE;
         refreshFrameCache();
-    }
-
-    /**
-     * 本帧步进的毫秒数。
-     *
-     * <p>{@code getFrameDeltaTime()} 的单位是 10ms（见 {@code Interpolations#calcFrameDelta}），
-     * 并且它在帧间隔超过 200ms 时会把值压到 0.01 —— 掉大帧的那一瞬间动画原地停住而不是跳过去，
-     * 正是要的行为。这里再夹一道 40ms 上限：25fps 以下宁可让转场整体变慢，也不要一帧跨掉
-     * 小半条曲线（那就是「一顿一顿」的由来）。
-     */
-    private static double step() {
-        return Math.min(40.0, Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0));
     }
 
     // ------------------------------------------------------------------ 状态查询
@@ -246,36 +241,36 @@ public final class CoverHeroTransition implements SharedRenderingConstants, Shar
         // Hero 只绘制封面本体。转场期间不额外创建阴影、模糊或离屏层，
         // 让 GPU 只承担一次圆角纹理绘制，落地后再恢复页面自身的视觉效果。
 
-        ITextureObject tex = texture();
-        if (tex == null) return;
+        if (frameCover == null && framePrevious == null) {
+            // 首尾完全透明的歌词帧跳过了控件布局，此时仍要绘制接力封面。
+            frameCover = texture(CloudMusic.playbackPresentation().displayTrack);
+            frameOpacity = 1f;
+        }
+        if (framePrevious != null) draw(framePrevious, x, y, size, radius, 1f);
+        if (frameCover != null) draw(frameCover, x, y, size, radius, framePrevious == null ? 1f : frameOpacity);
+        frameCover = framePrevious = null;
+    }
 
-        // 全程 alpha 1：起点小封面本来是不透明的，落点面板封面在 t=1 时也是不透明的，
-        // 中间再淡一下反而会露出底下的东西。
+    private static void draw(ITextureObject tex, double x, double y, double size, double radius, float opacity) {
         api.getGLStateManager().color(1, 1, 1, 1);
         api.getGLStateManager().disableAlpha();
         api.getGLStateManager().bindTexture(tex.getGlTextureId());
         tex.linearFilter();
-        GFX.roundedRectTextured(x, y, size, size, radius, 1f);
+        GFX.roundedRectTextured(x, y, size, size, radius, opacity);
     }
 
-    /**
-     * 优先用大封面：飞行途中换分辨率会看到一次清晰度跳变。宁可全程拿大图缩小画 —— 开了
-     * {@code linearFilter}，45px 的小封面和缩到 45px 的大封面肉眼无差。
-     */
-    private static ITextureObject texture() {
-        Music music = CloudMusic.currentlyPlaying;
-        if (music == null) return null;
-        if (cachedTexture != null && music == cachedTextureMusic) return cachedTexture;
+    static void setArtwork(ITextureObject current, ITextureObject previous, float opacity) {
+        frameCover = current;
+        framePrevious = previous;
+        frameOpacity = opacity;
+    }
 
+    static ITextureObject texture(Music music) {
+        if (music == null) return null;
         TextureManager manager = TextureManager.getInstance();
         ITextureObject tex = manager.getTexture(
                 CloudMusic.preferredCoverLocation(music, music.getCoverLocation()));
-        if (tex == null) tex = manager.getTexture(music.getSmallCoverLocation());
-        if (tex != null) {
-            cachedTextureMusic = music;
-            cachedTexture = tex;
-        }
-        return tex;
+        return tex != null ? tex : manager.getTexture(music.getSmallCoverLocation());
     }
 
     /**

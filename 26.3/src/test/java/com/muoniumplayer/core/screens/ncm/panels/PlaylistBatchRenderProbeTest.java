@@ -17,6 +17,8 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.testsupport.ApiHost;
@@ -111,6 +113,46 @@ class PlaylistBatchRenderProbeTest {
     }
 
     @Test
+    void reopeningKeepsTheGridAndEscapeDoesNotWalkHistory() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        PlayList sample = new PlayList(70L, "原位重开", "", 0, 0L, null, "简介", 0L);
+        HomePanel home = new HomePanel(List.of(sample), "推荐");
+        home.setBounds(0, 0, WIDTH, HEIGHT);
+        NCMScreen screen = new NCMScreen();
+        screen.setCurrentPanel(home);
+        Method apply = HomePanel.class.getDeclaredMethod("applyPendingLayout");
+        Method build = HomePanel.class.getDeclaredMethod("buildPendingCards");
+        apply.setAccessible(true);
+        build.setAccessible(true);
+        apply.invoke(home);
+        build.invoke(home);
+        ScrollPanel grid = home.scrollPanel;
+        assertNotNull(grid);
+        int size = grid.getChildren().size();
+        assertTrue(size > 0);
+        Object card = grid.getChildren().get(size - 1);
+        for (int i = 0; i < 3; i++) {
+            home.onHostClosed();
+            home.onHostOpened();
+            apply.invoke(home);
+            assertTrue(grid == home.scrollPanel);
+            assertTrue(card == grid.getChildren().get(size - 1));
+        }
+        HomePanel result = HomePanel.playlistSearch(List.of(sample), "搜索", "歌曲");
+        screen.setCurrentPanel(result);
+        screen.navigateBack();
+        assertTrue(screen.getCurrentPanel() == home);
+        screen.navigateForward();
+        assertTrue(screen.canNavigateBack());
+        screen.keyTyped('\0', Keyboard.KEY_ESCAPE);
+        assertTrue((boolean) get(screen, "closing"));
+        assertTrue(screen.getCurrentPanel() == result);
+        assertTrue(screen.canNavigateBack());
+    }
+
+    @Test
     void batchModeBarAppearsAndSelectionWorks() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
         seedApi();
@@ -119,11 +161,20 @@ class PlaylistBatchRenderProbeTest {
         Files.createDirectories(output);
 
         // searchMode + 预填曲目：loadMusicsWithCallback 同步回调，不出网。localPlaylist 让「从歌单移除」成立。
-        PlayList playlist = new PlayList(7_000_001L, "批量探针歌单", "", 12, 0L, null, "探针", 0L);
+        PlayList playlist = new PlayList(7_000_001L, "批量探针歌单", "", 12, 0L, null,
+                "清晨的通勤歌单\r\n第一辑\n给今天一个好心情", 0L);
         playlist.setLocalPlaylist(true);
         playlist.setSearchMode(true);
         playlist.musics = new CopyOnWriteArrayList<>();
-        for (int i = 0; i < 12; i++) playlist.musics.add(track("歌曲 " + (i + 1), "歌手 " + (i + 1)));
+        String[] tiers = {"higher", "hires", "lossless", "standard"};
+        for (int i = 0; i < 12; i++) {
+            Music song = track("歌曲 " + (i + 1), "歌手 " + (i + 1));
+            var metadata = new com.google.gson.JsonObject();
+            metadata.addProperty("maxBrLevel", tiers[i % tiers.length]);
+            song.applyNeteaseMetadata(metadata, null);
+            song.setVipRestricted(i % 3 == 1);
+            playlist.musics.add(song);
+        }
         playlist.setMusicsLoaded(true);
 
         PlaylistPanel panel = new PlaylistPanel(playlist, false);

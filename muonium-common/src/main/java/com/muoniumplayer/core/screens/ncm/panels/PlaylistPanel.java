@@ -615,7 +615,13 @@ public class PlaylistPanel extends NCMPanel {
             DropdownMenu.Item[] options = new DropdownMenu.Item[orders.length];
             for (int i = 0; i < orders.length; i++) {
                 var order = orders[i];
-                options[i] = DropdownMenu.Item.item(order == sortOrder ? SPlayerIcons.CHECK : SPlayerIcons.MUSIC,
+                String icon = switch (order) {
+                    case ORIGINAL -> SPlayerIcons.SORT_ORIGINAL;
+                    case REVERSE -> SPlayerIcons.SORT_REVERSE;
+                    case NAME -> SPlayerIcons.SORT_NAME;
+                    case DURATION -> SPlayerIcons.CLOCK;
+                };
+                options[i] = DropdownMenu.Item.item(order == sortOrder ? SPlayerIcons.CHECK : icon,
                         order.label, () -> {
                             if (sortOrder == order) return;
                             sortOrder = order;
@@ -889,6 +895,9 @@ public class PlaylistPanel extends NCMPanel {
         private List<Music> cachedMusics;
         private int cachedSize = -1;
         private long cachedDurationMillis;
+        private final DetailTextLine descriptionLine = new DetailTextLine();
+        private final String creator = DetailTextLine.singleLine(PlaylistPanel.this.creatorName());
+        private String duration = "";
 
         PlaylistFacts() {
             this.setClickable(false);
@@ -901,10 +910,9 @@ public class PlaylistPanel extends NCMPanel {
             float alpha = this.getAlpha();
             CFontRenderer font = SPlayerStyle.textSm(false);
             String description = PlaylistPanel.this.playList.getDescription();
-            description = description == null ? "" : description.trim();
-            SPlayerStyle.text(font, description.isEmpty() ? "还没有描述哦~" : description, x,
-                    this.getY() + LINE * .5, width,
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
+            descriptionLine.draw(font, description == null || description.isBlank() ? "还没有描述哦~" : description,
+                    x, this.getY() + LINE * .5, width, LINE, 1,
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha), mouseX, mouseY);
 
             List<Music> musics = PlaylistPanel.this.playList.getMusics();
             if (musics != this.cachedMusics || musics == null || musics.size() != this.cachedSize) {
@@ -912,26 +920,29 @@ public class PlaylistPanel extends NCMPanel {
                 this.cachedMusics = musics;
                 this.cachedSize = musics == null ? -1 : musics.size();
                 this.cachedDurationMillis = musics == null ? 0L : musics.stream().mapToLong(Music::getDuration).sum();
+                duration = cachedDurationMillis > 0 ? "约 " + formatClock(cachedDurationMillis) : "";
             }
             int meta = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha);
             double centerY = this.getY() + LINE + GAP + META_LINE * .5;
-            String creator = PlaylistPanel.this.creatorName();
-            double cursor = creator.isEmpty() ? x : this.fact(x, centerY, SPlayerIcons.USER, creator, font, meta, x + width);
-            cursor = this.fact(cursor, centerY, SPlayerIcons.LIST_MUSIC, "共 " + PlaylistPanel.this.songCount() + " 首",
-                    font, meta, x + width);
-            String duration = this.cachedDurationMillis > 0 ? formatClock(this.cachedDurationMillis) : "";
-            if (!duration.isEmpty()) {
-                this.fact(cursor, centerY, SPlayerIcons.HOURGLASS, "约 " + duration, font, meta, x + width);
-            }
+            String count = "共 " + PlaylistPanel.this.songCount() + " 首";
+            double itemSpace = SPlayerStyle.px(14 + 4 + 12);
+            double reserved = itemSpace + font.getStringWidthD(count);
+            if (!duration.isEmpty()) reserved += itemSpace + font.getStringWidthD(duration);
+            double cursor = creator.isEmpty() ? x : fact(x, centerY, SPlayerIcons.USER, creator, font, meta,
+                    x + width - reserved);
+            cursor = fact(cursor, centerY, SPlayerIcons.LIST_MUSIC, count, font, meta, x + width);
+            if (!duration.isEmpty()) fact(cursor, centerY, SPlayerIcons.HOURGLASS, duration, font, meta, x + width);
         }
 
         /** 「图标 + 文字」一项：项内 {@code gap-1}，项与项之间 {@code gap-3}。返回下一项的起点。 */
         private double fact(double x, double centerY, String icon, String text, CFontRenderer font, int color,
                             double limit) {
             double iconSize = SPlayerStyle.px(14);
-            SPlayerIcons.draw(icon, x + iconSize * .5, centerY, iconSize, color);
             double textX = x + iconSize + SPlayerStyle.px(4);
-            String shown = SPlayerStyle.truncate(font, text, limit - textX);
+            if (textX >= limit) return x;
+            String shown = SPlayerStyle.fitTitle(font, text, limit - textX);
+            if (shown.isEmpty() || "…".equals(shown)) return x;
+            SPlayerIcons.draw(icon, x + iconSize * .5, centerY, iconSize, color);
             font.drawString(shown, textX, SPlayerStyle.centeredTextY(font, centerY), color);
             return textX + font.getStringWidthD(shown) + SPlayerStyle.px(12);
         }

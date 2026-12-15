@@ -30,6 +30,16 @@ final class SPlayerIconData {
         part1();
         part2();
         part3();
+        // 歌单排序，沿用 24 格圆头线条。箭头表示排列方向，字母表示名称。
+        STROKE.put("sort-original", new String[] {
+                "M9 5h12M9 12h12M9 19h12M3 4l1-1v4M3 11a1 1 0 0 1 2 0l-2 2h2M3 17h2l-1 2a1 1 0 0 1 0 2H3"
+        });
+        STROKE.put("sort-reverse", new String[] {
+                "M3 5h10M3 12h7M3 19h4M17 4v16m-4-4 4 4 4-4"
+        });
+        STROKE.put("sort-name", new String[] {
+                "M3 9l3-6 3 6M4 7h4M3 15h6l-6 6h6M17 4v16m-4-4 4 4 4-4"
+        });
     }
 
     private static void part0() {

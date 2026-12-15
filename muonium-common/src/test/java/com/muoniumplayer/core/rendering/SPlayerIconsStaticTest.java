@@ -56,7 +56,8 @@ class SPlayerIconsStaticTest {
                 SPlayerIcons.SHUFFLE, SPlayerIcons.PLAY_ORDER, SPlayerIcons.HEART_MODE, SPlayerIcons.LIST_MUSIC,
                 SPlayerIcons.SEARCH, SPlayerIcons.SETTINGS, SPlayerIcons.CHEVRON_LEFT, SPlayerIcons.CHEVRON_RIGHT,
                 SPlayerIcons.VOLUME_2, SPlayerIcons.CAPTIONS, SPlayerIcons.ELLIPSIS_VERTICAL, SPlayerIcons.DICES,
-                SPlayerIcons.CALENDAR_DAYS, SPlayerIcons.RADIO, SPlayerIcons.HEADPHONES};
+                SPlayerIcons.CALENDAR_DAYS, SPlayerIcons.RADIO, SPlayerIcons.HEADPHONES,
+                SPlayerIcons.SORT_ORIGINAL, SPlayerIcons.SORT_REVERSE, SPlayerIcons.SORT_NAME, SPlayerIcons.CLOCK};
         for (String name : used) {
             assertTrue(SPlayerIcons.has(name), name + " 不在图标表里");
         }

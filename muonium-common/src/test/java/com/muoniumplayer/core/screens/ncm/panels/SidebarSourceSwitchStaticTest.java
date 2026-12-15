@@ -89,21 +89,41 @@ class SidebarSourceSwitchStaticTest {
         String platforms = source.substring(start, source.indexOf(");", start)).replaceAll("\\s+", "");
         assertTrue(platforms.contains("MusicPlatform.QQ,MusicPlatform.BODIAN"), "波点入口应紧跟在 QQ 音乐后面");
         assertTrue(source.contains("for (MusicPlatform platform : OFFICIAL)")
-                && source.contains("else if (official) cellDisc(card, platform, amount)"));
+                && source.contains("else if (official || gd) cellDisc(card, platform, amount)"));
         String appIcons = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "AppStoreBrandIcons.java")));
         assertTrue(appIcons.contains("/muonium/textures/brands/qqmusic.jpg")
                         && appIcons.contains("/muonium/textures/brands/bodian.jpg")
+                        && appIcons.contains("/muonium/textures/brands/gd.png")
                         && source.contains("brandMark(disc, platform"),
                 "QQ 与波点的 App Store 品牌图标必须接入音源选择格");
         assertTrue(read(SHEET).contains("PlatformAppIcons.widget(platform"),
                 "账号与品牌底盘必须复用 App Store 图标组件");
-        assertTrue(read(NAV).contains("AppStoreBrandIcons.widget(this.platform"),
+        assertTrue(read(NAV).contains("PlatformAppIcons.widget(this.platform")
+                        && read(NAV).contains("PlatformAppIcons.widget(platform"),
                 "侧栏来源按钮必须使用 App Store 图标");
         assertTrue(read(PLAYER_CARD).contains("AppStoreBrandIcons.drawCentered(source"),
                 "播放胶囊平台徽标必须使用 App Store 图标");
         assertTrue(read(ONBOARDING).contains("AppStoreBrandIcons.drawCentered(platform"),
                 "引导界面平台标识必须使用 App Store 图标");
+    }
+
+    @Test
+    void allBitmapSourceIconsCanBeDecodedOffline() throws Exception {
+        var seen = new java.util.HashSet<String>();
+        for (var platform : com.muoniumplayer.core.ncm.music.MusicPlatform.values()) {
+            var location = com.muoniumplayer.core.screens.ncm.PlatformAppIcons.location(platform);
+            if (location == null) continue;
+            String file = location.getResourcePath();
+            assertTrue(seen.add(file), file);
+            try (var stream = location.getResourceStream()) {
+                var image = javax.imageio.ImageIO.read(stream);
+                assertNotNull(image, file);
+                assertEquals(image.getWidth(), image.getHeight(), file);
+                assertTrue(image.getWidth() >= 128, file);
+            }
+        }
+        assertEquals(10, seen.size());
     }
 
     private static String read(Path path) throws Exception {

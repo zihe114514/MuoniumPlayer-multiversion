@@ -17,6 +17,7 @@ import com.muoniumplayer.core.ncm.spotify.SpotifyAuthStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.AnimatedSvgWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
@@ -103,11 +104,14 @@ public final class LikeButton {
             // 动画那枚的显隐统一由这里管：这一格每帧都跑，两个方向都还有机会翻回来。
             solid.setHidden(!likeable || !liked);
 
-            double box = outline.getWidth() * SOLID_SCALE;
-            solid.setBounds(box, outline.getHeight() * SOLID_SCALE);
-            solid.setPosition(
-                    outline.getRelativeX() + (outline.getWidth() - solid.getWidth()) * .5,
-                    outline.getRelativeY() + (outline.getHeight() - solid.getHeight()) * .5);
+            // 命中范围与另外两颗始终同高，只有 SVG 画布放大并校正墨迹中心。
+            solid.setBounds(outline.getRelativeX(), outline.getRelativeY(), BOX, BOX);
+        });
+        solid.setTransformations(() -> {
+            double cx = solid.getX() + BOX * .5, cy = solid.getY() + BOX * .5;
+            SkijaGfx.translate(cx, cy + BOX * SOLID_SCALE * AnimatedIcons.LIKE_CENTER_SHIFT);
+            SkijaGfx.scale(SOLID_SCALE, SOLID_SCALE);
+            SkijaGfx.translate(-cx, -cy);
         });
     }
 

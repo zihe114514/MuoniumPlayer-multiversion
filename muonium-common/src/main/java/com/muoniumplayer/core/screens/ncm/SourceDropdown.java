@@ -4,8 +4,6 @@ import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.rendering.AppStoreBrandIcons;
-import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
@@ -146,15 +144,10 @@ public final class SourceDropdown {
             fill(x + 1, y(i) + 1, w - 2, Math.max(1, rowHeight - 2), RADIUS_LG,
                     a(tint, (active ? .12 : 0) + .08 * hover[i], alpha));
         }
-        if (platform == null || platform == MusicPlatform.GD) {
-            SPlayerIcons.draw(platform == null ? SPlayerIcons.SETTINGS : SPlayerIcons.RADIO,
-                    iconX, cy, size * .86, a(tint, .85, alpha));
+        if (platform == null) {
+            SPlayerIcons.draw(SPlayerIcons.SETTINGS, iconX, cy, size * .86, a(tint, .85, alpha));
         } else {
-            int color = a(platform.getBrandColor(), 1, alpha);
-            if (!AppStoreBrandIcons.drawCentered(platform, iconX, cy, size, color)
-                    && !BrandVectorIcons.drawCentered(platform, iconX, cy, size, color)) {
-                SPlayerIcons.draw(SPlayerIcons.MUSIC, iconX, cy, size * .85, color);
-            }
+            PlatformAppIcons.drawCentered(platform, iconX, cy, size, a(0xFFFFFF, 1, alpha));
         }
         text(textSm(active || platform == null), platform == null ? "账号与音源中心" : platform.getDisplayName(),
                 x + px(37) + px(2) * hover[i], cy, Math.max(1, w - px(64)), a(tint, 1, alpha));

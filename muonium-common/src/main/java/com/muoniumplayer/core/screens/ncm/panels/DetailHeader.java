@@ -124,10 +124,7 @@ public final class DetailHeader extends Panel {
     private double infoWidth;
     private double titleWidth;
     private double titleCenterY;
-    private String measuredTitle;
-    private String visibleTitle;
-    private double measuredBudget;
-    private long measuredRevision;
+    private final DetailTextLine titleLine = new DetailTextLine();
     private double foldClipHeight;
     private boolean foldClipped;
 
@@ -385,17 +382,9 @@ public final class DetailHeader extends Panel {
         double left = this.getX() + this.infoLeft;
         String rawTitle = this.title.get();
         CFontRenderer titleFont = SPlayerStyle.text3xl();
-        double budget = Math.max(0, this.titleWidth - SPlayerStyle.px(2)) / scale;
-        if (visibleTitle == null || !java.util.Objects.equals(rawTitle, measuredTitle)
-                || measuredBudget != budget || measuredRevision != titleFont.metricsRevision()) {
-            measuredTitle = rawTitle;
-            measuredBudget = budget;
-            measuredRevision = titleFont.metricsRevision();
-            visibleTitle = SPlayerStyle.fitTitle(titleFont, rawTitle, budget);
-        }
-        double textWidth = SPlayerStyle.textScaled(SPlayerStyle.text3xl(), visibleTitle, left,
-                this.getY() + this.titleCenterY, this.titleWidth,
-                SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha), scale);
+        double textWidth = titleLine.draw(titleFont, rawTitle, left, this.getY() + this.titleCenterY,
+                this.titleWidth - SPlayerStyle.px(2), LINE_EXPANDED * scale, scale,
+                SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha), mouseX, mouseY);
 
         if (this.titleSourceIcon != null) {
             int primary = SPlayerStyle.primary();

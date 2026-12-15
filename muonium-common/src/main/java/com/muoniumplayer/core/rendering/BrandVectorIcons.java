@@ -13,7 +13,7 @@ import io.github.humbleui.types.Rect;
  * <p>酷狗、哔哩哔哩、汽水这三家没有可用的品牌图标字体（见 {@link MusicBrandIcons} 里那几条注释），
  * 以前是拿一个汉字顶替的。这里放它们真正的标识：SVG 的路径数据 + 各自的落位变换，
  * 第一次真正要画的时候解析一次、归一化一次，之后每帧只是一次 {@code drawPath}。
- * Spotify 的公开路径也收在这里（它是标准 SVG 数据，方向与描摹素材相反，见 {@code SPOTIFY_D}）。</p>
+ * 网易云、YouTube Music、Spotify 和 Apple Music 使用 Simple Icons 的标准 SVG 方向。</p>
  *
  * <h2>三条必须守住的性质</h2>
  *
@@ -188,6 +188,31 @@ public final class BrandVectorIcons {
             + "-.134 1.34-.27 2.01-.403.22-.043.442-.088.663-.106.31-.025.523.17.554.482.008.073.012.148.012.223.002 "
             + "1.91.002 3.822 0 5.732z";
 
+    // https://github.com/simple-icons/simple-icons/blob/develop/icons/neteasecloudmusic.svg
+    private static final String NETEASE_D =
+            "M13.046 9.388a3.919 3.919 0 0 0-.66.19c-.809.312-1.447.991-1.666 1.775a2.269 2.269 0 0 0-.074.81c."
+            + "048.546.333 1.05.764 1.35a1.483 1.483 0 0 0 2.01-.286c.406-.531.355-1.183.24-1.636-.098-.387-.22-."
+            + "816-.345-1.249a64.76 64.76 0 0 1-.269-.954zm-.82 10.07c-3.984 0-7.224-3.24-7.224-7.223 0-.98.226-3"
+            + ".02 1.884-4.822A7.188 7.188 0 0 1 9.502 5.6a.792.792 0 1 1 .587 1.472 5.619 5.619 0 0 0-2.795 2.46"
+            + "2 5.538 5.538 0 0 0-.707 2.7 5.645 5.645 0 0 0 5.638 5.638c1.844 0 3.627-.953 4.542-2.428 1.042-1."
+            + "68.772-3.931-.627-5.238a3.299 3.299 0 0 0-1.437-.777c.172.589.334 1.18.494 1.772.284 1.12.1 2.181-"
+            + ".519 2.989-.39.51-.956.888-1.592 1.064a3.038 3.038 0 0 1-2.58-.44 3.45 3.45 0 0 1-1.44-2.514c-.04-"
+            + ".467.002-.93.128-1.376.35-1.256 1.356-2.339 2.622-2.826a5.5 5.5 0 0 1 .823-.246l-.134-.505c-.37-1."
+            + "371.25-2.579 1.547-3.007.329-.109.68-.145 1.025-.105.792.09 1.476.592 1.709 1.023.258.507-.096 1.1"
+            + "53-.706 1.153a.788.788 0 0 1-.54-.213c-.088-.08-.163-.174-.259-.247a.825.825 0 0 0-.632-.166.807.8"
+            + "07 0 0 0-.634.551c-.056.191-.031.406.02.595.07.256.159.597.217.82 1.11.098 2.162.54 2.97 1.296 1.9"
+            + "74 1.844 2.35 4.886.892 7.233-1.197 1.93-3.509 3.177-5.889 3.177zM0 12c0 6.627 5.373 12 12 12s12-5"
+            + ".373 12-12S18.627 0 12 0 0 5.373 0 12Z";
+
+    // https://github.com/simple-icons/simple-icons/blob/develop/icons/youtubemusic.svg
+    private static final String YOUTUBE_MUSIC_D =
+            "M12 0C5.376 0 0 5.376 0 12s5.376 12 12 12 12-5.376 12-12S18.624 0 12 0zm0 19.104c-3.924 0-7.104-3."
+            + "18-7.104-7.104S8.076 4.896 12 4.896s7.104 3.18 7.104 7.104-3.18 7.104-7.104 7.104zm0-13.332c-3.432"
+            + " 0-6.228 2.796-6.228 6.228S8.568 18.228 12 18.228s6.228-2.796 6.228-6.228S15.432 5.772 12 5.772zM9"
+            + ".684 15.54V8.46L15.816 12l-6.132 3.54z";
+
+    private static final Art NETEASE = new Art(new String[]{NETEASE_D}, 0f, 0f, 1f, false);
+    private static final Art YOUTUBE_MUSIC = new Art(new String[]{YOUTUBE_MUSIC_D}, 0f, 0f, 1f, false);
     private static final Art SPOTIFY = new Art(new String[]{SPOTIFY_D}, 0f, 0f, 1f, false);
 
     private static final Art APPLE = new Art(new String[]{APPLE_D}, 0f, 0f, 1f, false);
@@ -312,6 +337,8 @@ public final class BrandVectorIcons {
     }
 
     private static Art artOf(MusicPlatform platform) {
+        if (platform == MusicPlatform.NETEASE) return NETEASE;
+        if (platform == MusicPlatform.YOUTUBE) return YOUTUBE_MUSIC;
         if (platform == MusicPlatform.KUGOU) return KUGOU;
         if (platform == MusicPlatform.BILIBILI) return BILIBILI;
         if (platform == MusicPlatform.QISHUI) return QISHUI;

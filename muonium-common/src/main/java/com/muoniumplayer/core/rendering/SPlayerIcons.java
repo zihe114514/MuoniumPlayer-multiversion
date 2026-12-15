@@ -37,6 +37,9 @@ public final class SPlayerIcons {
     public static final String DOWNLOAD = "download";
     public static final String CLOUD = "cloud";
     public static final String LIST_MUSIC = "list-music";
+    public static final String SORT_ORIGINAL = "sort-original";
+    public static final String SORT_REVERSE = "sort-reverse";
+    public static final String SORT_NAME = "sort-name";
     public static final String LIST_PLUS = "list-plus";
     public static final String PLUS = "plus";
     public static final String MINUS = "minus";

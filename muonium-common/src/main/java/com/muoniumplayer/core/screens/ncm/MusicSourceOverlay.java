@@ -380,9 +380,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         });
         if (music && !lx && active.getAsBoolean()) hero(card);
         if (!music) accountAvatar(card, platform, 32, selected.getAsBoolean());
-        else if (official) cellDisc(card, platform, amount);
-        else icon(card, lx ? PartyIcons.LINK : PartyIcons.EXPLORE, ICON_L, () -> 26, () -> 24,
-                    () -> lx ? LX_COLOR : MusicPlatform.GD.getBrandColor());
+        else if (official || gd) cellDisc(card, platform, amount);
+        else icon(card, PartyIcons.LINK, ICON_L, () -> 26, () -> 24, () -> LX_COLOR);
         double reserve = music && official ? 114 : 68;
         line(card, () -> lx ? "LX 自定义解析" : platform.getDisplayName(),
                 FontManager.pf18bold, 52, 16, reserve, this::primary);
@@ -627,6 +626,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     /** 品牌字形的兜底字形（矢量画不出来时用）。配对关系与品牌盘一致。 */
     protected static String brandGlyph(final MusicPlatform platform) {
         return switch (platform) {
+            case GD -> "GD";
             case KUGOU -> MusicBrandIcons.KUGOU_MONOGRAM;
             case QQ -> MusicBrandIcons.QQ_MUSIC;
             case YOUTUBE -> MusicBrandIcons.YOUTUBE;
@@ -642,6 +642,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     /** 品牌字形的兜底字体。酷狗/哔哩/汽水/Spotify/Apple 用正文字体画一枚字符字标。 */
     protected static CFontRenderer brandFont(final MusicPlatform platform) {
         return switch (platform) {
+            case GD -> FontManager.pf12bold;
             case KUGOU, BILIBILI, QISHUI, SPOTIFY, APPLE, BODIAN -> FontManager.pf34bold;
             case YOUTUBE -> FontManager.youtubeIcon34;
             case QQ -> FontManager.qqMusicIcon68;

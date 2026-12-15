@@ -49,8 +49,8 @@ import java.util.List;
 public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstants {
     static double scrollOffset, scrollTarget;
 
-    static ITextureObject prevCover;
-    static Music prevMusic = null;
+    private Music outgoingTrack;
+    private Music prevMusic;
 
     float alpha = 0f;
     boolean closing = false;
@@ -366,6 +366,8 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             candidate = new MusicLyricsPanel(target, false);
         } else {
             candidate.handoffPrewarmed = true;
+            // 预热后窗口和播放状态均可能改变，首帧与接力预估落点使用相同的尺寸。
+            candidate.coverSize = CloudMusic.isAudibleNow() ? candidate.getCoverSizeMax() : candidate.getCoverSizeMin();
             CoverHeroTransition.ensureOpen();
         }
         scrollOffset = scrollTarget = 0;
@@ -1885,7 +1887,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // 它们头上，一起冒出来会糊成一片。用局部量而不是就地改参数，理由同 renderLyrics ——
         // 封面阴影那个 bloom lambda 捕获了它。
         float alpha = alphaIn * (float) CoverHeroTransition.chromeFade();
-        TextureManager textureManager = TextureManager.getInstance();
 
         // 这里不再取 snapshot.player：镜像态下它恒为 null，进度与拖动都改问 hasPlaybackClock()。
         // 播完最后一首、或者被停止之后 currentlyPlaying 就是 null，而这一层还在淡出、仍要画好几帧。
@@ -1933,32 +1934,26 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         api.getGLStateManager().disableAlpha();
 
         // 没有新曲目时也不要留着上一张封面淡出：那是换歌交叉淡入用的，停播时它只会挂在原地。
-        ITextureObject outgoingCover = presentation.preparing && snapshot.music != null
-                ? textureManager.getTexture(CloudMusic.preferredCoverLocation(snapshot.music,
-                        snapshot.music.getCoverLocation())) : prevCover;
-        if (!heroOwnsCover && music != null && outgoingCover != null
-                && (presentation.preparing || coverAlpha <= .9f)) {
+        if (coverAlpha >= .999f) outgoingTrack = null;
+        ITextureObject outgoingCover = music == null ? null
+                : CoverHeroTransition.texture(presentation.preparing ? snapshot.music : outgoingTrack);
+        if (!heroOwnsCover && outgoingCover != null) {
             api.getGLStateManager().bindTexture(outgoingCover.getGlTextureId());
             this.roundedRectTextured(coverLeft, coverTop, coverSize, coverSize, coverRadius * coverSizePerc, alpha);
         }
 
         // 动态封面(网易云 MP4 抽帧)就绪后优先用它,否则保持静态封面。
-        ITextureObject tex = music == null ? null : textureManager.getTexture(
-                CloudMusic.preferredCoverLocation(music, music.getCoverLocation()));
-
-        if (tex != null) {
-            // coverAlpha 是换歌交叉淡入的进度，让位期间也得照常推进；停住的话转场一结束
-            // 会从上一首的封面重新淡入一次。
-            if (!presentation.preparing) coverAlpha = Interpolations.interpolate(coverAlpha, 1.0f, 0.2f);
-            if (!heroOwnsCover) {
-                api.getGLStateManager().bindTexture(tex.getGlTextureId());
-                tex.linearFilter();
-                float coverOpacity = presentation.preparing
-                        ? alpha * (float) Math.min(1.0, navigationMotion.progress(System.nanoTime()) * 3.0)
-                        : alpha * coverAlpha;
-                this.roundedRectTextured(coverLeft, coverTop, coverSize, coverSize,
-                        coverRadius * coverSizePerc, coverOpacity);
-            }
+        ITextureObject tex = CoverHeroTransition.texture(music);
+        if (tex != null && !presentation.preparing) coverAlpha = Interpolations.interpolate(coverAlpha, 1.0f, 0.2f);
+        float mix = presentation.preparing
+                ? (float) Math.min(1.0, navigationMotion.progress(SPlayerStyle.frameNanos()) * 3.0) : coverAlpha;
+        if (heroOwnsCover) {
+            CoverHeroTransition.setArtwork(tex, outgoingCover, mix);
+        } else if (tex != null) {
+            api.getGLStateManager().bindTexture(tex.getGlTextureId());
+            tex.linearFilter();
+            this.roundedRectTextured(coverLeft, coverTop, coverSize, coverSize,
+                    coverRadius * coverSizePerc, alpha * mix);
         }
 
         double elementsXOffset = coverCenterX - coverSizeMax * .5;
@@ -2171,9 +2166,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // Keep it independent from the backdrop implementation being replaced.
         if (current != null && current != prevMusic) {
             if (prevMusic != null) coverAlpha = 0.0f;
-            TextureManager textures = TextureManager.getInstance();
-            prevCover = prevMusic == null ? null
-                    : textures.getTexture(prevMusic.getCoverLocation());
+            outgoingTrack = prevMusic;
             prevMusic = current;
         }
 

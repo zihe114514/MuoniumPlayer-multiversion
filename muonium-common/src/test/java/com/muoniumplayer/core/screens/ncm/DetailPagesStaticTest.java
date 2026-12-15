@@ -42,7 +42,13 @@ class DetailPagesStaticTest {
         assertTrue(header.contains("COVER_EXPANDED = SPlayerStyle.px(160)"));
         assertTrue(header.contains("COVER_COLLAPSED = SPlayerStyle.px(80)"));
         // 标题 text-3xl → text-xl 是连续过渡的：按比例缩放，不在两档字体间瞬切。
-        assertTrue(header.contains("SPlayerStyle.textScaled(SPlayerStyle.text3xl()"), "标题字号又瞬切了");
+        String line = read("DetailTextLine.java");
+        assertTrue(header.contains("CFontRenderer titleFont = SPlayerStyle.text3xl()")
+                && header.contains("titleLine.draw(titleFont, rawTitle")
+                && header.contains("LINE_EXPANDED * scale, scale,")
+                && line.contains("SPlayerStyle.textScaled(font, preview, x, centerY, width, color, scale)")
+                && line.contains("SPlayerStyle.textScaled(font, line, x - shift, centerY, 0, color, scale)"),
+                "省略和悬停滚动时都要保留标题的连续缩放");
         // 可折叠区 overflow-hidden：收起途中从底部裁掉，不是整块一起淡掉。
         String clip = body(header, "protected void beforeRenderChildren(double mouseX, double mouseY)");
         assertTrue(clip.contains("SkijaClip.scissorBegin("), "收起的那一段没有裁切，会盖到下面的操作栏上");

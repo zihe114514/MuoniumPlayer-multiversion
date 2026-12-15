@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 /**
- * Pure, finite-duration critically damped motion in layout coordinates.
+ * Finite-duration opening and critically damped retargets in layout coordinates.
  * Retargets inherit the displayed position and velocity, not just an easing phase.
  * All times are milliseconds; velocities exposed by {@link Sample} are per second.
  * The owner advances this object once per visible frame on its render thread.
@@ -66,7 +66,7 @@ public final class PlayerIslandMotion {
     private double panelX, panelY, panelWidth = 1.0, panelHeight = 1.0;
     private double elapsedMillis, durationMillis = 1.0, lastFrameMillis;
     private long segment;
-    private boolean running;
+    private boolean running, opening;
 
     public PlayerIslandMotion() {
         snap(0.0, 0.0, 1.0, 1.0, .5, 0.0);
@@ -110,20 +110,20 @@ public final class PlayerIslandMotion {
         double nextDuration = Math.max(1.0, finite(millis));
         pw = Math.max(1.0, finite(pw));
         ph = Math.max(1.0, finite(ph));
-        // A fresh opening starts from rest, unlike an interrupted close. Ease the onset
-        // before the damped response and let width lead height slightly; the container
-        // unfolds instead of immediately scaling every edge at the same speed.
+        // Only an opening from rest can use the zero-initial-speed profile.
         boolean unfolding = !closing && alpha.position == 0.0 && alpha.velocity == 0.0
                 && x.velocity == 0.0 && y.velocity == 0.0
                 && width.velocity == 0.0 && height.velocity == 0.0 && radius.velocity == 0.0;
-        x.retarget(finite(px), nextDuration, 8.0, unfolding);
-        y.retarget(finite(py), nextDuration, unfolding ? 6.8 : 8.0, unfolding);
-        width.retarget(pw, nextDuration, 8.0, unfolding);
-        height.retarget(ph, nextDuration, unfolding ? 6.8 : 8.0, unfolding);
-        radius.retarget(Math.max(0.0, Math.min(finite(pr), Math.min(pw, ph) * .5)),
-                nextDuration, unfolding ? 6.8 : 8.0, unfolding);
+        opening = !closing;
+        double horizontal = unfolding ? 4 : 0;
+        double vertical = unfolding ? 6 : 0;
+        x.retarget(finite(px), nextDuration, 8.0, horizontal);
+        y.retarget(finite(py), nextDuration, 8.0, vertical);
+        width.retarget(pw, nextDuration, 8.0, horizontal);
+        height.retarget(ph, nextDuration, 8.0, vertical);
+        radius.retarget(Math.max(0.0, Math.min(finite(pr), Math.min(pw, ph) * .5)), nextDuration, 8.0, vertical);
         // Content rises after the surface; on close it vacates that surface earlier.
-        alpha.retarget(unit(finite(pa)), nextDuration, closing ? 9.0 : 5.5, unfolding);
+        alpha.retarget(unit(finite(pa)), nextDuration, closing ? 9.0 : 5.5, unfolding ? 9 : 0);
         elapsedMillis = 0.0;
         durationMillis = nextDuration;
         running = true;
@@ -144,6 +144,9 @@ public final class PlayerIslandMotion {
     public double tick(long now) {
         lastFrameMillis = clock.step(now, running ? durationMillis : Double.POSITIVE_INFINITY);
         if (!running || lastFrameMillis == 0.0) return lastFrameMillis;
+        // 首开装配或着色器编译偶尔会占掉 40–80ms。丢掉超出一帧 30Hz 的部分，
+        // 不让一次停顿跨过整个加速段，内容接入与材质交接也共用实际消费的时间。
+        if (opening && lastFrameMillis > NEIGHBOR_MILLIS + .000001) lastFrameMillis = NEIGHBOR_MILLIS;
         elapsedMillis = Math.min(durationMillis, elapsedMillis + lastFrameMillis);
         // nanoTime is integer nanoseconds, while configured durations may be fractional.
         if (durationMillis - elapsedMillis <= .000001) elapsedMillis = durationMillis;
@@ -294,21 +297,22 @@ public final class PlayerIslandMotion {
         private double position, velocity, start, startVelocity, target;
         private double seconds = .001, omega, residue, endVelocity, endAcceleration;
         private double evaluatedPosition, evaluatedVelocity;
-        private boolean softStart;
+        private double unfold;
 
         private void snap(double value) {
             position = start = target = value;
             velocity = startVelocity = 0.0;
             omega = residue = endVelocity = endAcceleration = 0.0;
-            softStart = false;
+            unfold = 0;
         }
 
-        private void retarget(double value, double millis, double damping, boolean softenOnset) {
-            softStart = softenOnset;
+        private void retarget(double value, double millis, double damping, double unfold) {
+            this.unfold = unfold;
             start = position;
             startVelocity = velocity;
             target = value;
             seconds = millis / 1000.0;
+            if (unfold != 0) return;
             omega = damping / seconds;
             double a = start - target;
             double b = startVelocity + omega * a;
@@ -336,14 +340,14 @@ public final class PlayerIslandMotion {
                 evaluatedVelocity = 0.0;
                 return;
             }
-            double rate = 1.0;
-            if (softStart) {
-                double phase = time / seconds;
-                double rest = 1.0 - phase;
-                // Slow only the onset, not the whole animation. This warp is monotonic,
-                // rejoins the original clock at the end, and has an analytic derivative.
-                time = seconds * (phase - .75 * phase * rest * rest * rest);
-                rate = 1.0 - .75 * rest * rest * (1.0 - 4.0 * phase);
+            if (unfold != 0) {
+                // 从静止展开用同一族曲线。k 越小越领先，终点速度和加速度均为零。
+                // 用解析导数交给反向、resize 和动态模糊，避免速度随帧率跳动。
+                double u = time / seconds, r = 1 - u, r3 = r * r * r;
+                double distance = target - start;
+                evaluatedPosition = target - distance * r3 * r * (1 + u * (4 + unfold * u));
+                evaluatedVelocity = distance / seconds * r3 * u * (20 - 2 * unfold + 6 * unfold * u);
+                return;
             }
             double a = start - target;
             double b = startVelocity + omega * a;
@@ -365,7 +369,6 @@ public final class PlayerIslandMotion {
                 evaluatedPosition -= residue * p + tail * endVelocity * v + tail * tail * endAcceleration * aBasis;
                 evaluatedVelocity -= residue * dp / tail + endVelocity * dv + tail * endAcceleration * da;
             }
-            evaluatedVelocity *= rate;
         }
     }
 }

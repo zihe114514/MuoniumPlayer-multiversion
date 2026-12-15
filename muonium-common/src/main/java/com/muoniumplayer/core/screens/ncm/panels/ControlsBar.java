@@ -440,6 +440,10 @@ public class ControlsBar extends NCMPanel {
         NCMScreen.getInstance().musicLyricsPanel = MusicLyricsPanel.takePrewarmed(CloudMusic.currentlyPlaying);
     }
 
+    private double coverScale() {
+        return .94 + .06 * selectionMotion.reveal();
+    }
+
     private static String playModeIcon(CloudMusic.PlayMode mode) {
         if (CloudMusic.isPersonalFmActive()) return SPlayerIcons.INFINITY;
         // 心动模式进行中：这颗键显示心动图标，点它退出（SPlayer：heartMode ? exitHeartMode() : …）。
@@ -533,13 +537,25 @@ public class ControlsBar extends NCMPanel {
             // 玩家会读成「玻璃只做了上半截」。setFillAlpha 只动这张底，bg 后面的封面与控件不跟。
             bg.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER,
                     .95f - NCMTheme.getLiquidGlassAmount() * .22f));
-            playingCover.setHidden(CoverHeroTransition.hidesSmallCover());
+            // 即使封面让位，也要更新真实布局。缩放窗口后收起时不能飞回旧坐标。
+            double size = Math.min(SPlayerStyle.px(56), this.getHeight() - SPlayerStyle.px(12));
+            playingCover.setBounds(SPlayerStyle.px(12), (this.getHeight() - size) * .5, size, size)
+                    .setRadius(SPlayerStyle.RADIUS_LG);
+            boolean flying = CoverHeroTransition.hidesSmallCover();
+            if (flying) {
+                double scale = coverScale();
+                double inset = size * (1.0 - scale) * .5;
+                CoverHeroTransition.setOrigin(playingCover.getX() + inset,
+                        playingCover.getY() + inset + selectionMotion.offset() * .3,
+                        size * scale, playingCover.getRadius() * scale);
+            }
+            playingCover.setHidden(flying);
         });
 
         playingCover.setTransformations(() -> {
             double centerX = playingCover.getX() + playingCover.getWidth() * .5;
             double centerY = playingCover.getY() + playingCover.getHeight() * .5;
-            double scale = .94 + .06 * selectionMotion.reveal();
+            double scale = coverScale();
             api.getGLStateManager().translate(centerX, centerY + selectionMotion.offset() * .3, 0);
             api.getGLStateManager().scale(scale, scale, 1);
             api.getGLStateManager().translate(-centerX, -centerY, 0);
@@ -548,14 +564,10 @@ public class ControlsBar extends NCMPanel {
                 .setLinearFilter(true)
                 .setShouldOverrideMouseCursor(true)
                 .setBeforeRenderCallback(() -> {
-                    // TrackInfo 封面：size-14 rounded-lg，左边距 px-3。
-                    double size = Math.min(SPlayerStyle.px(56), this.getHeight() - SPlayerStyle.px(12));
                     playingCover
                             .setClickable(presentation.displayTrack != null && !presentation.preparing)
                             .setShouldOverrideMouseCursor(!presentation.preparing)
-                            .setAlpha(selectionMotion.contentAlpha())
-                            .setBounds(SPlayerStyle.px(12), (this.getHeight() - size) * .5, size, size)
-                            .setRadius(SPlayerStyle.RADIUS_LG);
+                            .setAlpha(selectionMotion.contentAlpha());
                 })
                 .setOnClickCallback((relativeX, relativeY, mouseButton) -> {
                     openLyricsFrom(playingCover);

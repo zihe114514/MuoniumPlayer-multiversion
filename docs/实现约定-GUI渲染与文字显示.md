@@ -88,6 +88,8 @@ harness 直接加载**已编译的类**跑，几秒出结果：反射把 `Update
 
 - 侧栏是 `basePanel` 的子组件，使用相对坐标。顶栏、底栏和待播弹层由宿主按屏幕坐标分别布局，内容区保留顶栏与横跨底边的播放栏空间。绘制缓存快照时，补绘侧栏、顶栏与底栏的遮罩成对开合。
 - 路由使用 `SPlayerRouteTransition`。离场期间再换页只替换等待进入的目标。旧页离场时禁用指针，入场时命中区域随页面纵向移动。封面接力复用路由进度。换源先释放旧源页面。
+- 2026-12-15 核对共享播放器。底栏与歌词页之间的 CoverHeroTransition 跟随同帧时钟、实际封面位置与当前切歌混合状态，限制掉帧时单帧的位移进度。只借用当帧封面，不接管纹理生命周期。进度边界见 CoverFlightTest。
+- 详情页 DetailTextLine 将换行收成空格，静止时按可用宽度省略，悬停后在本行裁剪区内滚动。歌单作者、数量与时长独占统计行。歌曲行 TrackBadges 按可见字形边界统一视觉高度与中心，字体或度量版本变化后重算，标题与标签共享宽度预算。用 DetailTextLineTest 和 26.3 歌单、搜索离屏探针检查。
 - 首屏条目只做平移与透明度变化，文字保持原字号。滚动、复用以及视口退出不重放整页进场。批量复选状态和点击反馈随行重绑重置。
 - 账号头像首字按完整 Unicode 码点截取，孤立代理单元回退 `?`。
 - 验证依据包括 `PlayerUiStyleStaticTest`、`PlayerUiRegressionTest`、`PanelTransitionStaticTest`、`SidebarLayoutMotionTest` 与 `PlaylistViewportTest`。离屏探针与游戏内验证分开记录。
