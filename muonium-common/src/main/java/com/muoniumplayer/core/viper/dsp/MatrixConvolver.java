@@ -71,7 +71,7 @@ public final class MatrixConvolver {
 
     public boolean loadInterleaved(
             float[] kernel, int frameCount, int channelCount, int sampleRate) {
-        if (kernel == null || frameCount == 0
+        if (kernel == null || frameCount <= 0
                 || (channelCount != 1 && channelCount != 2 && channelCount != 4)
                 || sampleRate < 8000 || sampleRate > 384000) {
             return false;
@@ -89,56 +89,13 @@ public final class MatrixConvolver {
     private boolean build(
             float[] kernel, int frameCount, int channelCount, int sampleRate) {
         final long sampleCount = (long) frameCount * channelCount;
-        if (sampleCount / channelCount != frameCount) {
-            return false;
+        if (sampleCount > kernel.length) return false;
+        for (int i = 0; i < sampleCount; i++) {
+            if (!Float.isFinite(kernel[i])) return false;
         }
-        for (long i = 0; i < sampleCount; i++) {
-            if (!Float.isFinite(kernel[(int) i])) {
-                return false;
-            }
-        }
-
-        final int kernelFrameCount = frameCount;
-        final long segmentCount =
-                ((long) kernelFrameCount + K_SEGMENT_SIZE - 1) / K_SEGMENT_SIZE;
-        if (segmentCount == 0 || segmentCount > 0xFFFFFFFFL) {
-            return false;
-        }
-        segmentCount_ = (int) segmentCount;
+        segmentCount_ = (int) (((long) frameCount + K_SEGMENT_SIZE - 1) / K_SEGMENT_SIZE);
         final long spectraSize = (long) segmentCount_ * K_FFT_SIZE;
-        if (spectraSize / K_FFT_SIZE != segmentCount_) {
-            return false;
-        }
-        final long kernelBytes = (long) kernelFrameCount * 4;
-        if (kernelBytes / 4 != kernelFrameCount) {
-            return false;
-        }
-
-        final float[][] timeKernel = new float[K_PATH_COUNT][];
-        for (int p = 0; p < K_PATH_COUNT; p++) {
-            timeKernel[p] = new float[kernelFrameCount];
-        }
-
-        for (int frame = 0; frame < frameCount; frame++) {
-            if (channelCount == 4) {
-                for (int path = 0; path < K_PATH_COUNT; path++) {
-                    timeKernel[path][frame] = kernel[frame * 4 + path];
-                }
-            } else if (channelCount == 2) {
-                final float left = kernel[frame * 2];
-                final float right = kernel[frame * 2 + 1];
-                timeKernel[0][frame] = left;
-                timeKernel[3][frame] = right;
-                timeKernel[2][frame] = left;
-                timeKernel[1][frame] = right;
-            } else {
-                final float mono = kernel[frame];
-                timeKernel[0][frame] = mono;
-                timeKernel[3][frame] = mono;
-                timeKernel[1][frame] = mono;
-                timeKernel[2][frame] = mono;
-            }
-        }
+        if (spectraSize > Integer.MAX_VALUE) return false;
 
         crossDelayCapacity_ = (int) (Math.ceil((double) sampleRate * 0.010)) + 1;
 
@@ -149,9 +106,13 @@ public final class MatrixConvolver {
 
         fftWork_ = new float[K_FFT_SIZE];
         for (int path = 0; path < K_PATH_COUNT; path++) {
-            kernelSpectra_[path] = new float[(int) spectraSize];
+            // 单声道四路同核，立体声按 L/R/L/R 路由。频谱只读，输入历史仍按左右分开。
+            kernelSpectra_[path] = path < channelCount
+                    ? new float[(int) spectraSize] : kernelSpectra_[path % channelCount];
             accum_[path] = new float[K_FFT_SIZE];
-            outputBlock_[path] = new float[K_SEGMENT_SIZE];
+            // 同输入且同核时直达和交叉分支共用输出，串扰延迟仍在混音时单独处理。
+            outputBlock_[path] = channelCount == 1 && (path & 1) != 0
+                    ? outputBlock_[path - 1] : new float[K_SEGMENT_SIZE];
         }
         for (int channel = 0; channel < K_INPUT_CHANNEL_COUNT; channel++) {
             inputHistory_[channel] = new float[(int) spectraSize];
@@ -162,42 +123,15 @@ public final class MatrixConvolver {
             crossDelay_[channel] = new float[crossDelayCapacity_];
         }
 
-        if (fftWork_ == null) {
-            return false;
-        }
-        for (int path = 0; path < K_PATH_COUNT; path++) {
-            if (kernelSpectra_[path] == null || accum_[path] == null
-                    || outputBlock_[path] == null) {
-                return false;
-            }
-        }
-        for (int channel = 0; channel < K_INPUT_CHANNEL_COUNT; channel++) {
-            if (inputHistory_[channel] == null || overlap_[channel] == null
-                    || inputBlock_[channel] == null || fftInput_[channel] == null
-                    || dryDelay_[channel] == null || crossDelay_[channel] == null) {
-                return false;
-            }
-        }
-
-        Arrays.fill(fftWork_, 0.0f);
-        for (int channel = 0; channel < K_INPUT_CHANNEL_COUNT; channel++) {
-            Arrays.fill(inputHistory_[channel], 0.0f);
-            Arrays.fill(overlap_[channel], 0.0f);
-            Arrays.fill(inputBlock_[channel], 0.0f);
-            Arrays.fill(fftInput_[channel], 0.0f);
-            Arrays.fill(dryDelay_[channel], 0.0f);
-            Arrays.fill(crossDelay_[channel], 0.0f);
-        }
-        for (int path = 0; path < K_PATH_COUNT; path++) {
-            Arrays.fill(accum_[path], 0.0f);
-            Arrays.fill(outputBlock_[path], 0.0f);
+        for (int path = 0; path < channelCount; path++) {
             for (int segment = 0; segment < segmentCount_; segment++) {
                 Arrays.fill(fftInput_[0], 0.0f);
                 final int offset = segment * K_SEGMENT_SIZE;
-                final int remaining = kernelFrameCount - offset;
+                final int remaining = frameCount - offset;
                 final int copyCount = Math.min(remaining, K_SEGMENT_SIZE);
-                System.arraycopy(
-                        timeKernel[path], offset, fftInput_[0], 0, copyCount);
+                for (int i = 0; i < copyCount; i++) {
+                    fftInput_[0][i] = kernel[(offset + i) * channelCount + path];
+                }
                 // 等价替代 pffft_transform(..., kernelSpectra_[path] + segment*K_FFT_SIZE, ...)。
                 // 本实现 transform 从 0 写入，故先写到 fftWork_ 暂存，再拷到段偏移处。
                 fftSetup_.transform(fftInput_[0], fftWork_, fftWork_, Fft.FORWARD);
@@ -302,7 +236,8 @@ public final class MatrixConvolver {
         }
 
         final float fftScale = 1.0F / (float) K_FFT_SIZE;
-        for (int path = 0; path < K_PATH_COUNT; path++) {
+        final int stride = outputBlock_[0] == outputBlock_[1] ? 2 : 1;
+        for (int path = 0; path < K_PATH_COUNT; path += stride) {
             Arrays.fill(accum_[path], 0.0f);
             final int inputChannel = path < 2 ? 0 : 1;
             for (int segment = 0; segment < segmentCount_; segment++) {

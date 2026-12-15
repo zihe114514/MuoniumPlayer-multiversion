@@ -30,6 +30,7 @@ class ViperMasterProcessorTest {
                 + kernel.toString().replace('\\', '/') + "\"}}");
         processor.configureLive(true, impulse);
         processor.configureLive(true, impulse);
+        assertTrue(processor.resources().kernelLoaded());
         java.nio.file.Files.delete(kernel);
         double[] data = new double[4096];
         data[0] = .5;
@@ -37,6 +38,30 @@ class ViperMasterProcessorTest {
         assertTrue(processor.statusLine().contains("kernel=loaded"));
         assertEquals(.25, data[(1024 + 256) * 2], 1e-4);
         assertEquals(0, data[256 * 2], 1e-5);
+    }
+
+    @Test
+    void invalidKernelDoesNotMaskLoadedDdcOrDelayTheRestOfTheChain(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var kernel = java.nio.file.Files.writeString(directory.resolve("bad.wav"), "broken");
+        var ddc = java.nio.file.Files.writeString(directory.resolve("test.vdc"),
+                "SR_44100: 1,0,0,0,0\nSR_48000: 0.5,0,0,0,0\n");
+        var processor = new ViperMasterProcessor();
+        var config = preset("""
+                {"schemaVersion":2.1,"convolver":{"enable":true,"kernelFile":"%s"},
+                 "ddc":{"enable":true,"device":"%s"}}
+                """.formatted(kernel.toString().replace('\\', '/'), ddc.toString().replace('\\', '/')));
+        processor.configure(true, config);
+        assertFalse(processor.resources().kernelLoaded());
+        assertTrue(processor.resources().deviceLoaded());
+        assertTrue(processor.resources().kernel().endsWith("bad.wav"));
+        double[] samples = constant(512, 2, 0.4);
+        processor.process(samples, 2, 48000);
+        assertEquals(0.2, samples[256 * 2], 1e-5);
+        assertTrue(ViperParamMapper.map(config).params.convolver.enable);
+        processor.configureLive(false, null);
+        assertFalse(processor.resources().deviceLoaded());
+        assertTrue(processor.resources().kernel().isEmpty());
     }
 
     @Test

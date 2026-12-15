@@ -63,7 +63,7 @@ public class EffectsWorkbench extends NcmSheet {
     private enum Page {
         PRESETS("ViPER 预设", "预设", Icon.PRESETS), EQ("图形均衡器", "EQ", Icon.EQ),
         LOUDNESS("响度均衡", "响度", Icon.LOUDNESS),
-        EFFECTS("高级效果器", "效果器", Icon.EFFECTS), ACOUSTICS("场景声学", "声学", Icon.ROOM),
+        EFFECTS("ViPER 效果器", "效果器", Icon.EFFECTS), ACOUSTICS("场景声学", "声学", Icon.ROOM),
         AMBIENT("环境选曲", "选曲", Icon.AMBIENT);
         final String title, compact;
         final Icon icon;
@@ -134,7 +134,7 @@ public class EffectsWorkbench extends NcmSheet {
     private Page current = Page.PRESETS;
     private ViperPresetEditor editor;
     private int selectedGroup = -1;
-    private ViperWorkbenchCatalog.Category category = ViperWorkbenchCatalog.Category.TONE;
+    private ViperWorkbenchCatalog.Category category = ViperWorkbenchCatalog.Category.COMMON;
     private int selectedBand, dynamicBand, arrayBand;
     private boolean advanced;
     private boolean faders = true;
@@ -425,7 +425,8 @@ public class EffectsWorkbench extends NcmSheet {
             case PRESETS -> "选择完整音效方案，均衡与空间效果分开管理";
             case EQ -> "编辑：「" + targetName() + "」 · 拖动完成后保存并应用";
             case LOUDNESS -> "自动平衡不同曲目的音量";
-            case EFFECTS -> selectedGroup < 0 ? "按用途分类，开启状态与编辑入口分开" : "编辑：「" + targetName() + "」";
+            case EFFECTS -> !enabled ? "ViPER 总开关已关，打开右上角开关后试听" :
+                    selectedGroup < 0 ? "可逐项开关，听听同一段音乐的变化" : "编辑：「" + targetName() + "」";
             case ACOUSTICS -> "环境改变声音，不改变正在播放的歌曲";
             case AMBIENT -> "环境改变选曲，不属于音效处理链";
         };
@@ -978,26 +979,41 @@ public class EffectsWorkbench extends NcmSheet {
     private void drawGroups(Canvas canvas, View view, boolean interactive) {
         double top = contentTop(view), width = layout.viewport.width();
         ViperWorkbenchCatalog.Category[] categories = ViperWorkbenchCatalog.Category.values();
-        int chipColumns = width < 450 ? 3 : 5;
+        String filter = view.query.trim().toLowerCase(Locale.ROOT);
+        boolean searching = !filter.isEmpty();
+        int chipColumns = width >= 600 ? categories.length : width >= 300 ? 4 : 3;
         double chipWidth = (width - (chipColumns - 1) * 7) / chipColumns;
         for (int i = 0; i < categories.length; i++) {
             ViperWorkbenchCatalog.Category next = categories[i];
             chip(canvas, "category." + next, new Box(layout.viewport.x() + (i % chipColumns) * (chipWidth + 7), top + (i / chipColumns) * 37, chipWidth, 30),
-                    next.title, view.category == next, () -> { finishDrag(true); category = next; scroll.reset(); }, interactive, pageClip);
+                    next.title, !searching && view.category == next, () -> {
+                        finishDrag(true);
+                        category = next;
+                        query = "";
+                        search.setText("");
+                        scroll.reset();
+                    }, interactive, pageClip);
         }
         top += ((categories.length + chipColumns - 1) / chipColumns) * 37 + 11;
-        section(canvas, view.query.isBlank() ? view.category.title : "搜索结果", view.query.isBlank() ? view.category.description : "按效果器名称、说明或配置键匹配", top, width);
+        section(canvas, searching ? "搜索结果" : view.category.title,
+                searching ? "搜索全部效果器的名称、用途和配置键" : view.category.description, top, width);
         top += 45;
-        String filter = view.query.trim().toLowerCase(Locale.ROOT);
+        boolean common = !searching && view.category == ViperWorkbenchCatalog.Category.COMMON;
+        int count = common ? ViperWorkbenchCatalog.COMMON_GROUPS.size() : view.editor.groupCount();
         int found = 0;
-        for (int gi = 0; gi < view.editor.groupCount(); gi++) {
+        for (int i = 0; i < count; i++) {
+            int gi = common ? view.editor.groupIndex(ViperWorkbenchCatalog.COMMON_GROUPS.get(i)) : i;
             String key = view.editor.groupKey(gi), title = view.editor.groupDisplayName(gi);
             ViperWorkbenchCatalog.Category itemCategory = ViperWorkbenchCatalog.category(key);
-            if (filter.isBlank() && itemCategory != view.category) continue;
-            if (!filter.isBlank() && !(title + " " + key + " " + ViperWorkbenchCatalog.description(key)).toLowerCase(Locale.ROOT).contains(filter)) continue;
-            int group = gi, enableField = view.editor.fieldIndex(gi, "enable");
+            int enableField = view.editor.fieldIndex(gi, "enable");
             boolean on = enableField < 0 || view.editor.getBoolean(gi, enableField, false);
             String description = ViperWorkbenchCatalog.description(key);
+            if (searching) {
+                if (!(title + " " + key + " " + description).toLowerCase(Locale.ROOT).contains(filter)) continue;
+            } else if (view.category == ViperWorkbenchCatalog.Category.ENABLED) {
+                if (!on || enableField < 0) continue;
+            } else if (!common && itemCategory != view.category) continue;
+            EffectState state = effectState(view.editor, gi, on);
             double textWidth = Math.max(1, width - 78);
             double titleWidth = Math.max(1, width - 164);
             double titleHeight = painter.lines(EffectsTypography.section(), title, titleWidth).length
@@ -1007,24 +1023,29 @@ public class EffectsWorkbench extends NcmSheet {
             double stateTop = 18 + titleHeight + descriptionHeight;
             Box card = new Box(layout.viewport.x(), top, width, Math.max(88, stateTop + 28));
             painter.round(canvas, card, 18, CONTAINER);
-            painter.icon(canvas, categoryIcon(itemCategory), new Box(card.x() + 15, card.y() + 22, 25, 25), on ? PRIMARY : MUTED);
+            painter.icon(canvas, categoryIcon(itemCategory), new Box(card.x() + 15, card.y() + 22, 25, 25), state.color);
             painter.paragraph(canvas, EffectsTypography.section(), title, card.x() + 54, card.y() + 12, titleWidth, TEXT);
             painter.paragraph(canvas, EffectsTypography.caption(), description, card.x() + 54, card.y() + 16 + titleHeight, textWidth, MUTED);
-            painter.text(canvas, EffectsTypography.caption(), enableField < 0 ? "固定输出段" : on ? "效果器开启" : "效果器旁路",
-                    card.x() + 54, card.y() + stateTop + 12, textWidth, on ? GREEN : MUTED);
+            painter.text(canvas, EffectsTypography.caption(), state.label,
+                    card.x() + 54, card.y() + stateTop + 12, textWidth, state.color);
+            Box switchBox = new Box(card.right() - 105, card.y() + 10, 42, 30);
             if ("dynamicEq".equals(key)) {
-                menuSafeDynamicEnable(canvas, "group.toggle." + key, new Box(card.right() - 105, card.y() + 10, 42, 30), on, interactive);
-            } else if (enableField >= 0) toggle(canvas, "group.toggle." + key, new Box(card.right() - 105, card.y() + 10, 42, 30), on,
-                    () -> edit(() -> editor.setBooleanQuiet(group, enableField, !editor.getBoolean(group, enableField, false))), interactive && !busy, pageClip);
+                menuSafeDynamicEnable(canvas, "group.toggle." + key, switchBox, on, interactive);
+            } else if (enableField >= 0) toggle(canvas, "group.toggle." + key, switchBox, on,
+                    () -> toggleEffect(gi, enableField, switchBox), interactive && !busy, pageClip);
+            Runnable open = () -> navigate("equalizer".equals(key) ? Page.EQ : Page.EFFECTS, "equalizer".equals(key) ? -1 : gi);
             iconButton(canvas, "group.open." + key, new Box(card.right() - 46, card.y() + 9, 32, 32), Icon.CHEVRON,
-                    () -> navigate("equalizer".equals(key) ? Page.EQ : Page.EFFECTS, "equalizer".equals(key) ? -1 : group), interactive, false, pageClip);
+                    open, interactive, false, pageClip);
+            addHit("group.title." + key, new Box(card.x(), card.y(), card.width() - 110, 42), pageClip,
+                    open, null, false, false, null, interactive);
             addHit("group.card." + key, new Box(card.x(), card.y() + 42, card.width(), card.height() - 42), pageClip,
-                    () -> navigate("equalizer".equals(key) ? Page.EQ : Page.EFFECTS, "equalizer".equals(key) ? -1 : group), null, false, false, null, interactive);
+                    open, null, false, false, null, interactive);
             top = card.bottom() + 10;
             found++;
         }
         if (found == 0) {
-            painter.centered(canvas, EffectsTypography.section(), "没有匹配的效果器", new Box(layout.viewport.x(), top, width, 90), MUTED);
+            painter.centered(canvas, EffectsTypography.section(), searching ? "没有匹配的效果器" : "当前预设没有打开的效果器",
+                    new Box(layout.viewport.x(), top, width, 90), MUTED);
             top += 90;
         }
         contentBounds(canvas, top - contentTop(view), interactive);
@@ -1033,11 +1054,83 @@ public class EffectsWorkbench extends NcmSheet {
     private static Icon categoryIcon(ViperWorkbenchCatalog.Category category) {
         return switch (category) {
             case TONE -> Icon.EQ;
-            case BASS -> Icon.EFFECTS;
+            case COMMON, BASS -> Icon.EFFECTS;
             case SPACE -> Icon.ROOM;
-            case DYNAMICS -> Icon.POWER;
+            case ENABLED, DYNAMICS -> Icon.POWER;
             case DEVICE -> Icon.PRESETS;
         };
+    }
+
+    private record EffectState(String label, int color) { }
+
+    private static String resourceField(String key) {
+        return switch (key) {
+            case "convolver" -> "kernelFile";
+            case "ddc" -> "device";
+            default -> null;
+        };
+    }
+
+    private EffectState effectState(ViperPresetEditor draft, int group, boolean on) {
+        String key = draft.groupKey(group);
+        String field = resourceField(key);
+        boolean kernel = "convolver".equals(key);
+        String file = field == null ? "" : draft.getString(group, draft.fieldIndex(group, field), "").trim();
+        if (field != null && file.isEmpty()) {
+            return new EffectState(kernel ? "需选择卷积文件" : "需选择耳机校正文件", on ? AMBER : MUTED);
+        }
+        if (!on) return new EffectState(file.isEmpty() ? "已关闭" : "已关闭 · " + file, MUTED);
+        if (!enabled) return new EffectState("ViPER 总开关已关", AMBER);
+        if (saveError != null) return new EffectState("保存失败，当前修改未确认", AMBER);
+        if (pendingSaves > 0) return new EffectState("正在保存…", MUTED);
+        if (active == null) return new EffectState("尚未选用预设", MUTED);
+        if (field != null) {
+            var resources = ViperRuntime.preparedResources();
+            if (!file.equals(kernel ? resources.kernel() : resources.device())) {
+                return new EffectState("尚未加载 · " + file, AMBER);
+            }
+            boolean loaded = kernel ? resources.kernelLoaded() : resources.deviceLoaded();
+            return loaded ? new EffectState("已加载 · " + file, GREEN) : new EffectState("文件不可用，已跳过 · " + file, AMBER);
+        }
+        if ("reverb".equals(key) && draft.getNumber(group, draft.fieldIndex(group, "wet"), 0) == 0) {
+            return new EffectState(silentMix(draft, group) ? "干声、湿声均为零，输出静音" : "湿声为零，只有原声", AMBER);
+        }
+        if ("masterLimiter".equals(key)) return new EffectState("固定输出段", MUTED);
+        return new EffectState("已开启", GREEN);
+    }
+
+    private static boolean silentMix(ViperPresetEditor draft, int group) {
+        return draft.getNumber(group, draft.fieldIndex(group, "wet"), 0) == 0
+                && draft.getNumber(group, draft.fieldIndex(group, "dry"), 0) == 0;
+    }
+
+    private void toggleEffect(int group, int enable, Box anchor) {
+        String key = editor.groupKey(group);
+        boolean next = !editor.getBoolean(group, enable, false);
+        String field = resourceField(key);
+        if (next && field != null) {
+            int index = editor.fieldIndex(group, field);
+            if (editor.getString(group, index, "").isBlank()) {
+                List<String> options = "kernelFile".equals(field) ? kernels : ddc;
+                if (options.isEmpty()) {
+                    navigate(Page.EFFECTS, group);
+                    message("请先添加资源文件，再刷新列表", NoticeTone.INFO);
+                } else {
+                    openFileOptions(group, index, options, anchor);
+                }
+                return;
+            }
+        }
+        if (next && "reverb".equals(key) && silentMix(editor, group)) {
+            confirm("使用轻混响？", "当前原声和回响都是 0%，直接开启会静音。将干声设为 50%、湿声设为 10% 并开启混响。",
+                    () -> edit(() -> {
+                        editor.setNumberQuiet(group, editor.fieldIndex(group, "dry"), 0.5);
+                        editor.setNumberQuiet(group, editor.fieldIndex(group, "wet"), 0.1);
+                        editor.setBooleanQuiet(group, enable, true);
+                    }));
+            return;
+        }
+        edit(() -> editor.setBooleanQuiet(group, enable, next));
     }
 
     private double groupIntro(Canvas canvas, View view, double top, boolean interactive) {
@@ -1046,7 +1139,9 @@ public class EffectsWorkbench extends NcmSheet {
         int enable = draft.fieldIndex(view.group, "enable");
         double textWidth = Math.max(1, layout.viewport.width() - 86);
         String description = ViperWorkbenchCatalog.description(key);
-        String hint = enable < 0 ? "此输出段始终存在；ViPER 总链开关独立" : "单独开关只控制此效果器；总链需另行开启";
+        boolean on = enable < 0 || draft.getBoolean(view.group, enable, false);
+        EffectState state = effectState(draft, view.group, on);
+        String hint = state.label;
         double descriptionHeight = painter.lines(EffectsTypography.label(), description, textWidth).length
                 * painter.lineHeight(EffectsTypography.label());
         double hintHeight = painter.lines(EffectsTypography.caption(), hint, textWidth).length
@@ -1055,11 +1150,12 @@ public class EffectsWorkbench extends NcmSheet {
         Box intro = new Box(layout.viewport.x(), top, layout.viewport.width(), height);
         painter.round(canvas, intro, 18, CONTAINER);
         painter.paragraph(canvas, EffectsTypography.label(), description, intro.x() + 16, intro.y() + 13, textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.caption(), hint, intro.x() + 16, intro.y() + 18 + descriptionHeight, textWidth, MUTED);
+        painter.paragraph(canvas, EffectsTypography.caption(), hint, intro.x() + 16, intro.y() + 18 + descriptionHeight, textWidth, state.color);
+        Box switchBox = new Box(intro.right() - 65, intro.y() + 22, 45, 30);
         if ("dynamicEq".equals(key)) {
-            menuSafeDynamicEnable(canvas, "detail.enable", new Box(intro.right() - 65, intro.y() + 22, 45, 30), draft.getBoolean(view.group, enable, false), interactive);
-        } else if (enable >= 0) toggle(canvas, "detail.enable", new Box(intro.right() - 65, intro.y() + 22, 45, 30), draft.getBoolean(view.group, enable, false),
-                () -> edit(() -> editor.setBooleanQuiet(view.group, enable, !editor.getBoolean(view.group, enable, false))), interactive && !busy, pageClip);
+            menuSafeDynamicEnable(canvas, "detail.enable", switchBox, on, interactive);
+        } else if (enable >= 0) toggle(canvas, "detail.enable", switchBox, on,
+                () -> toggleEffect(view.group, enable, switchBox), interactive && !busy, pageClip);
         return intro.bottom() + 12;
     }
 
@@ -1085,9 +1181,14 @@ public class EffectsWorkbench extends NcmSheet {
             top += 41;
         }
         int hidden = 0;
+        boolean room = "jdspReverb".equals(key);
+        boolean custom = room && draft.getBoolean(gi, draft.fieldIndex(gi, "custom"), false);
         for (int fi = 0; fi < draft.fieldCount(gi); fi++) {
             String field = draft.fieldKey(gi, fi);
             if ("enable".equals(field)) continue;
+            // DSP 二选一读取。切换模式不丢弃另一套参数。
+            if (room && custom && "preset".equals(field)) continue;
+            if (room && !custom && !"preset".equals(field) && !"custom".equals(field)) continue;
             if (ViperWorkbenchCatalog.advanced(key, field) && !view.advanced) { hidden++; continue; }
             ViperFieldKind kind = draft.fieldKind(gi, fi);
             String id = "field." + key + "." + field;
@@ -1115,13 +1216,18 @@ public class EffectsWorkbench extends NcmSheet {
                 Box row = new Box(layout.viewport.x(), top, width, 78);
                 painter.round(canvas, row, 16, CONTAINER);
                 painter.text(canvas, EffectsTypography.label(), draft.fieldDisplayName(gi, fi), row.x() + 16, row.y() + 19, width - 32, TEXT);
-                button(canvas, id, new Box(row.x() + 14, row.y() + 36, width - 28, 29), value.isEmpty() ? "选择资源文件…" : value, Icon.CHEVRON,
-                        () -> openFileOptions(gi, f, options, row), interactive && !busy, false, pageClip);
+                String prompt = "kernelFile".equals(field) ? "选择卷积文件并开启…" : "选择校正文件并开启…";
+                button(canvas, id, new Box(row.x() + 14, row.y() + 36, width - 28, 29), value.isBlank() ? prompt : value, Icon.CHEVRON,
+                        () -> openFileOptions(gi, f, options, row), interactive && !busy && (!options.isEmpty() || !value.isBlank()), false, pageClip);
                 top += 88;
                 if (options.isEmpty()) {
-                    painter.text(canvas, EffectsTypography.body(), "候选目录为空，现有导入引用保留；放入文件后刷新预设库", layout.viewport.x() + 8, top + 10, width - 16, AMBER);
-                    top += 31;
+                    String help = "kernelFile".equals(field) ? "将 .irs 或 .wav 文件放入 config/muonium/viper/kernels/ 后刷新。"
+                            : "将 .vdc 文件放入 config/muonium/viper/ddc/ 后刷新。";
+                    top = readonly(canvas, "目录中暂无文件", help, new Box(layout.viewport.x(), top, width, 55)) + 10;
                 }
+                button(canvas, id + ".refresh", new Box(layout.viewport.x(), top, width, 32), "刷新并重新加载文件",
+                        Icon.REFRESH, this::refreshResources, interactive && !busy && saveError == null, false, pageClip);
+                top += 42;
             } else if (kind.isArray()) {
                 if (multiband && !"crossovers".equals(field)) {
                     int f = fi, band = view.arrayBand;
@@ -1151,7 +1257,7 @@ public class EffectsWorkbench extends NcmSheet {
                 }
             }
         }
-        if (hidden > 0 || view.advanced) {
+        if (hidden > 0 || (view.advanced && (!room || custom))) {
             button(canvas, "detail.advanced", new Box(layout.viewport.x(), top, width, 33), view.advanced ? "收起高级参数" : "展开高级参数（" + hidden + "）", Icon.CHEVRON,
                     () -> { finishDrag(true); advanced = !advanced; }, interactive, false, pageClip);
             top += 46;
@@ -1219,13 +1325,32 @@ public class EffectsWorkbench extends NcmSheet {
         openMenu(anchor);
     }
 
+    private void refreshResources() {
+        ViperPresetEditor snapshot = editor.copy();
+        stateJob(() -> {
+            ViperRuntime.refreshResources();
+            return List.of(snapshot.kernelFiles(), snapshot.ddcDevices());
+        }, files -> {
+            kernels = List.copyOf(files.get(0));
+            ddc = List.copyOf(files.get(1));
+        }, "资源列表已刷新");
+    }
+
     private void openFileOptions(int gi, int fi, List<String> options, Box anchor) {
         finishDrag(true);
         menu = new ArrayList<>();
         String current = editor.getString(gi, fi, "");
-        menu.add(new MenuItem("不使用资源文件", current.isBlank() ? Icon.CHECK : null, false, () -> edit(() -> editor.setStringQuiet(gi, fi, ""))));
-        for (String file : options) menu.add(new MenuItem(file, file.equals(current) ? Icon.CHECK : null, false,
-                () -> edit(() -> editor.setStringQuiet(gi, fi, file))));
+        int enable = editor.fieldIndex(gi, "enable");
+        boolean on = editor.getBoolean(gi, enable, false);
+        if (!current.isBlank()) menu.add(new MenuItem("清除文件并关闭效果", null, false, () -> edit(() -> {
+            editor.setStringQuiet(gi, fi, "");
+            editor.setBooleanQuiet(gi, enable, false);
+        })));
+        for (String file : options) menu.add(new MenuItem(on ? file : "选用并开启 · " + file,
+                file.equals(current) ? Icon.CHECK : null, false, () -> edit(() -> {
+                    editor.setStringQuiet(gi, fi, file);
+                    editor.setBooleanQuiet(gi, enable, true);
+                })));
         openMenu(anchor);
     }
 
@@ -1670,7 +1795,7 @@ public class EffectsWorkbench extends NcmSheet {
                     active = selected;
                     if (revision == editRevision) {
                         saveError = null;
-                        message(enabled ? "已保存并应用 ·「" + targetName() + "」" : "已保存 · 开启 ViPER 总链后生效", enabled ? NoticeTone.SUCCESS : NoticeTone.INFO);
+                        message(enabled ? "已保存 ·「" + targetName() + "」" : "已保存 · 开启 ViPER 总链后生效", enabled ? NoticeTone.SUCCESS : NoticeTone.INFO);
                     }
                 });
             } catch (Exception failure) {

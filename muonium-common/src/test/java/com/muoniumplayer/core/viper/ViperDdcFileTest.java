@@ -39,6 +39,7 @@ class ViperDdcFileTest {
     @Test
     @DisplayName("长度不一致 / 非 5 倍数 / 缺一行 → 拒绝（返回 null，不抛异常）")
     void rejectsInvalid() throws Exception {
+        assertNull(ViperDdcFile.parse(write("SR_44100: 1,0,0,0,0\nSR_48000: NaN,0,0,0,0\n")));
         assertNull(ViperDdcFile.parse(write("SR_44100: 1,2,3,4,5\nSR_48000: 1,2,3,4,5,6,7,8,9,10\n")));
         assertNull(ViperDdcFile.parse(write("SR_44100: 1,2,3\nSR_48000: 1,2,3\n")));
         assertNull(ViperDdcFile.parse(write("SR_44100: 1,2,3,4,5\n")));

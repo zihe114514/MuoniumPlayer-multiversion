@@ -477,6 +477,36 @@ class EffectsWorkbenchRenderTest {
     }
 
     @Test
+    void commonEffectsLeadWithConvolutionAndExposeOnlyApplicableSettings() throws Exception {
+        EffectsWorkbench workbench = fixture(1000, 670, "EFFECTS");
+        try {
+            ViperPresetEditor editor = (ViperPresetEditor) field(EffectsWorkbench.class, "editor").get(workbench);
+            Frame common = render(workbench, 1000, 670, output("common-effects"));
+            List<String> labels = common.geometry.texts.stream().map(TextInk::source).toList();
+            String convolution = editor.groupDisplayName(editor.groupIndex("convolver"));
+            assertTrue(labels.contains(convolution));
+            List<?> cards = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+            assertTrue(hitBox(findHit(cards, "group.title.convolver")).bottom()
+                    <= hitBox(findHit(cards, "group.title.equalizer")).y(), "卷积卡片应在均衡器上方");
+            assertTrue(labels.contains("需选择卷积文件"));
+            field(EffectsWorkbench.class, "category").set(workbench, ViperWorkbenchCatalog.Category.ENABLED);
+            Frame enabled = render(workbench, 1000, 670, null);
+            assertTrue(enabled.geometry.texts.stream().noneMatch(t -> t.source.equals(convolution)));
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, editor.groupIndex("ddc"));
+            render(workbench, 1000, 670, null);
+            assertNotNull(findHit((List<?>) field(EffectsWorkbench.class, "hits").get(workbench), "field.ddc.device"));
+            int room = editor.groupIndex("jdspReverb");
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, room);
+            String wet = editor.fieldDisplayName(room, editor.fieldIndex(room, "wet"));
+            Frame preset = render(workbench, 1000, 670, null);
+            assertTrue(preset.geometry.texts.stream().noneMatch(t -> t.source.equals(wet)));
+            editor.setBooleanQuiet(room, editor.fieldIndex(room, "custom"), true);
+            Frame custom = render(workbench, 1000, 670, null);
+            assertTrue(custom.geometry.texts.stream().anyMatch(t -> t.source.equals(wet)));
+        } finally { workbench.onHostClosed(); }
+    }
+
+    @Test
     void loudnessPageKeepsOneShortSummaryAndItsIndependentMasterToggle() throws Exception {
         EffectsWorkbench workbench = fixture(928, 508, "LOUDNESS");
         try {

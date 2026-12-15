@@ -112,6 +112,20 @@ public final class ViperRuntime {
         return current != null && current.enabled();
     }
 
+    public static ViperMasterProcessor.Resources preparedResources() {
+        return PROCESSOR.resources();
+    }
+
+    /** 工作台后台队列调用，重新读取同名卷积核或耳机系数，不改预设选择。 */
+    public static void refreshResources() {
+        synchronized (LOCK) {
+            if (unavailable || settings == null || !settings.enabled() || settings.presetName() == null) return;
+            ViperPreset preset = loadPresetForState(settings.presetName());
+            if (preset == null) throw new IllegalStateException("当前预设无法读取");
+            PROCESSOR.configureLive(true, preset);
+        }
+    }
+
     /** 设置总开关并立即落盘、重载。 */
     public static void setEnabled(boolean enabled) {
         updateSettings(current -> current.setEnabled(enabled));

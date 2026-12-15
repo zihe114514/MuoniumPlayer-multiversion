@@ -69,6 +69,7 @@ final class ViperDdcFile {
         float[] out = new float[parts.length];
         for (int i = 0; i < parts.length; i++) {
             out[i] = Float.parseFloat(parts[i].trim());
+            if (!Float.isFinite(out[i])) throw new IllegalArgumentException("非有限 DDC 系数");
         }
         return out;
     }

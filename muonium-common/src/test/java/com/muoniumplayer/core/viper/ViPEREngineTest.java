@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.viper;
 
+import com.muoniumplayer.core.viper.dsp.MatrixConvolver;
 import com.muoniumplayer.core.viper.dsp.ViPER;
 import com.muoniumplayer.core.viper.dsp.ViPERParams;
 
@@ -9,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,6 +22,42 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 这里钉的是「链的接线与语义边界」。
  */
 class ViPEREngineTest {
+    @Test void sharedSpectraMatchExpandedMatrixAcrossBlocksAndReloads() {
+        var compact = new MatrixConvolver();
+        var expanded = new MatrixConvolver();
+        var mix = new MatrixConvolver.MatrixConvolverMix();
+        mix.wet = .8f;
+        mix.outputGain = .9f;
+        mix.crossDelayFrames = 17;
+        var random = new java.util.Random(57);
+        for (int channels : new int[]{1, 2, 4, 1}) {
+            int frames = 2137;
+            float[] ir = new float[frames * channels];
+            float[] matrix = new float[frames * 4];
+            for (int i = 0; i < ir.length; i++) ir[i] = (random.nextFloat() - .5f) * .01f;
+            for (int i = 0; i < matrix.length; i++) {
+                matrix[i] = ir[i / 4 * channels + i % channels];
+            }
+            assertTrue(compact.loadInterleaved(ir, frames, channels, 48000));
+            assertTrue(expanded.loadInterleaved(matrix, frames, 4, 48000));
+            assertFalse(compact.loadInterleaved(ir, frames + 1, channels, 48000));
+            for (var route : MatrixConvolver.MatrixRouting.values()) {
+                mix.routing = route;
+                compact.reset();
+                expanded.reset();
+                for (int block = 0; block < 50; block++) {
+                    mix.cross = block < 13 ? 0f : .6f;
+                    float[] data = new float[254];
+                    for (int i = 0; i < data.length; i++) data[i] = random.nextFloat() - .5f;
+                    float[] reference = data.clone();
+                    expanded.process(reference, reference, 127, mix);
+                    compact.process(data, data, 127, mix);
+                    assertArrayEquals(reference, data);
+                }
+            }
+        }
+    }
+
     @Test void limiterReleaseTracksTheNewProcessingRateAfterReset() {
         var engine = new ViPER();
         engine.setSampleRate(48000);
