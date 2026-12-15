@@ -1,0 +1,19 @@
+// 1.21.8 多加载器构建：共享源码在 src/，加载器外壳在 fabric/ 与 neoforge/。
+pluginManagement {
+    repositories {
+        maven {
+            name = 'Fabric'
+            url = 'https://maven.fabricmc.net/'
+        }
+        maven {
+            name = 'Aliyun'
+            url = 'https://maven.aliyun.com/repository/public'
+        }
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'muoniumplayer-1.21.8'
+
+// 1.21.8 本树当前只构建 Fabric；neoforge/ 外壳文件保留但不纳入本次构建。
+include 'fabric'
