@@ -4,7 +4,6 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -105,7 +104,7 @@ final class PlaylistViewport extends ScrollPanel {
             int index = search.original(i);
             MusicWidget row = acquire(index);
             row.setParent(this);
-            if (!entered.get(index) && !NCMPlayerConfig.isSPlayerUiEnabled()) row.setEntranceAnimation(reveal);
+            if (!entered.get(index) && reveal.canArm()) row.setEntranceAnimation(reveal);
             if (opacity != null) row.restoreCoverOpacity(opacity[index]);
             window.set(i - from, row);
         }

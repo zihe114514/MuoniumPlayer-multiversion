@@ -1360,9 +1360,11 @@ public final class PersonalFmPanel extends NCMPanel {
         // 这一列每来一首新的只淡入<em>新来的那一行</em>，它自己那套进场缩放正需要
         // 「组内各块矩阵不同也画得对」这条（见 GlassEdgeBatch#bakeIntoGroup）。
         list.setGlassFusion(GlassLook.Surface.PLAYER);
-        list.setBeforeRenderCallback(() -> list.setBounds(MARGIN, historyTop() + 18.0,
-                Math.max(1.0, getWidth() - MARGIN * 2.0),
-                Math.max(1.0, getHeight() - historyTop() - 26.0)));
+        list.setBeforeRenderCallback(() -> {
+            this.revealQueue.setAnimationsSuppressed(list.isScrollActive());
+            list.setBounds(MARGIN, historyTop() + 18.0, Math.max(1.0, getWidth() - MARGIN * 2.0),
+                    Math.max(1.0, getHeight() - historyTop() - 26.0));
+        });
 
         PlayList fm = fmPlaylist(history);
         // 只让<b>新来的那一首</b>落进来。每来一首推荐都会走一次 reloadCurrentPanel，
@@ -1381,8 +1383,7 @@ public final class PersonalFmPanel extends NCMPanel {
         for (int index = 0; index < history.size(); index++) {
             MusicWidget row = new MusicWidget(history.get(index), fm, index);
             row.setShouldOverrideMouseCursor(true);
-            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()
-                    && fresh.contains(keys.get(index))) {
+            if (fresh.contains(keys.get(index))) {
                 row.setEntranceAnimation(this.revealQueue);
             }
             rows.add(row);

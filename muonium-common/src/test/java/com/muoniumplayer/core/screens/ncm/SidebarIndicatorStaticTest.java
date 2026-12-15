@@ -48,24 +48,24 @@ class SidebarIndicatorStaticTest {
     }
 
     @Test
-    @DisplayName("SPlayer 侧栏按 SMenu.vue 实现单行 220ms 淡入淡出，禁用跨行弹簧滑块")
-    void indicatorUsesPerItemFadeMatchingSPlayerMenu() throws IOException {
+    @DisplayName("SPlayer 高亮由选中行在滚动裁剪内绘制，连点接续，滚动立即落位")
+    void indicatorRetargetsInsideNativeClip() throws IOException {
         String source = read(NAVIGATE);
         String layout = slice(source, "private void layoutSelectionIndicator()");
-        assertTrue(layout.contains("this.selectionIndicator.setHidden(true);"),
-                "SPlayer 模式下共享跨行指示器未隐藏，会出现额外弹簧滑块");
-        assertFalse(layout.contains("SPRING_LAND") || layout.contains("MOTION_LAGGING"),
-                "layoutSelectionIndicator 不能再驱动弹簧过冲位移动画");
+        assertTrue(layout.contains("this.indicatorTop - y") && layout.contains("target.highlightOffset")
+                && layout.contains("this.playlistPanel.isScrollActive()"));
+        assertTrue(layout.contains("MOTION_LAGGING.at(t)") && !layout.contains("SPRING_LAND"));
+        assertFalse(source.contains("addChild(selectionIndicator)"));
 
         String item = slice(source, "private float advanceActiveProgress()");
-        assertTrue(item.contains("System.nanoTime()") && item.contains("220.0"),
+        assertTrue(item.contains("SPlayerStyle.frameNanos()") && item.contains("220.0"),
                 "PlaylistItem 选中状态缺少基于真实时钟的 220ms 平滑淡切换");
         assertFalse(item.contains("Interpolations.interpolate"),
                 "PlaylistItem 不许使用帧耦合指数逼近");
 
         String render = slice(source.substring(source.indexOf("private float advanceActiveProgress()")),
                 "public void onRender(double mouseX, double mouseY)");
-        assertTrue(render.contains(".10 * activeT") && render.contains("SPlayerStyle.px(3)"),
+        assertTrue(render.contains("y + this.highlightOffset") && render.contains(".10, alpha") && render.contains("SPlayerStyle.px(3)"),
                 "PlaylistItem 选中态缺少 primary/10 背景填充与 3px 左侧竖条淡显");
         assertTrue(render.contains("inkColor(activeT)"),
                 "PlaylistItem 文字/图标颜色未随 activeProgress 平滑渐变");

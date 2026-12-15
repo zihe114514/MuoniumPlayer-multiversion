@@ -270,7 +270,7 @@ class PanelTransitionStaticTest {
     }
 
     @Test
-    @DisplayName("SPlayer 路由转场走 out-in 无横移纯淡切换，封面接力直传 hero 进度")
+    @DisplayName("SPlayer 路由转场走 out-in 纵向淡切换，封面接力直传 hero 进度")
     void splayerLayoutUsesOutInFadeWithoutHorizontalSlide() throws IOException {
         String screen = read(NCM.resolve("NCMScreen.java"));
         int branchStart = screen.indexOf("if (this.isSPlayerLayout()) {");
@@ -281,6 +281,8 @@ class PanelTransitionStaticTest {
                 "SPlayer 路由未使用 SPlayerRouteTransition 状态机");
         assertTrue(splayerBranch.contains("this.splayerRouteTransition.isLeaving()"),
                 "SPlayer 路由未严格按 out-in 顺序渲染离场/进场阶段");
+        assertTrue(screen.contains("this.splayerRouteTransition.enterOffset(this.panelTransitionBackward)")
+                && splayerBranch.contains("this.splayerRouteTransition.leaveOffset()"));
         assertTrue(splayerBranch.contains("0.0);"),
                 "SPlayer 路由内容渲染应传 0.0 横向位移");
         assertFalse(splayerBranch.contains("slideDistance"),

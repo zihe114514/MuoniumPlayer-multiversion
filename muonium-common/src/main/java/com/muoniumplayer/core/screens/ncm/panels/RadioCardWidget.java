@@ -114,7 +114,6 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
                 cover.setBounds(inset, 0, side, side).setRadius(COVER_RADIUS);
             }
 
-            this.updateEntrance();
         });
 
         lblName.setBeforeRenderCallback(() -> lblName
@@ -206,14 +205,17 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
         this.entranceQueue = queue;
         this.entranceEased = 0.0;
         this.setAlpha(0f);
-        this.setTransformations(() -> PanelItemEntrance.applyTransform(this.entranceEased,
-                this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5));
+        this.setTransformations(() -> {
+            this.updateEntrance();
+            PanelItemEntrance.applyTransform(this.entranceEased,
+                    this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+        });
     }
 
     private void updateEntrance() {
         if (!this.entrance.isStarted()) {
             if (this.entranceQueue == null) return;
-            this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+            this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
         }
         if (this.entrance.isFinished()) return;
 

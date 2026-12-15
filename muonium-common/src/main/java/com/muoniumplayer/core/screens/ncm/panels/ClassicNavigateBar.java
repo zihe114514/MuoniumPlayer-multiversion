@@ -3200,7 +3200,7 @@ public class ClassicNavigateBar extends NCMPanel {
         private void updateEntrance() {
             if (this.entranceQueue == null) return;
             if (!this.entrance.isStarted()) {
-                this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+                this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
             }
             if (this.entrance.isFinished()) return;
 

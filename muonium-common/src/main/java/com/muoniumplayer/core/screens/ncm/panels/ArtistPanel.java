@@ -65,6 +65,7 @@ public final class ArtistPanel extends NCMPanel {
     private SPlayerButton playAll;
     private SPlayerSearchField search;
     private Panel listHost;
+    private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
     private ScrollPanel list;
     private FloatingListActions floating;
     private PanelStateWidget state;
@@ -192,6 +193,8 @@ public final class ArtistPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        this.revealQueue.beginFrame();
+        this.revealQueue.setAnimationsSuppressed(this.list != null && this.list.isScrollActive());
         if (this.trackMenu != null) this.trackMenu.toFront(this);
         super.onRender(mouseX, mouseY);
         // 放在 super 之后：滚动区在这一帧里刚更新过位置，此刻判断「是否到底」才准。
@@ -298,6 +301,7 @@ public final class ArtistPanel extends NCMPanel {
     // ------------------------------------------------------------------
 
     private void renderList() {
+        this.revealQueue.restart();
         this.list.getChildren().clear();
         this.footer = null;
         this.tailSpacer = null;
@@ -319,6 +323,7 @@ public final class ArtistPanel extends NCMPanel {
 
     private MusicWidget row(int index) {
         MusicWidget row = new MusicWidget(this.page.songs.get(index), this.songList, index);
+        row.setEntranceAnimation(this.revealQueue);
         row.setContextMenuHost(this.trackMenu);
         if (!this.filterText.isEmpty()) {
             row.setHidden(!PlaylistPanel.matchesMusicFilter(row.music, this.filterText));
@@ -393,6 +398,7 @@ public final class ArtistPanel extends NCMPanel {
                     rowWidth, cardHeight));
             for (int column = 0; column < columns && start + column < albums.size(); column++) {
                 AlbumCard card = new AlbumCard(albums.get(start + column), cardWidth, cardHeight);
+                card.revealWith(this.revealQueue);
                 card.setPosition(column * (cardWidth + GRID_GAP), 0);
                 row.addChild(card);
             }
@@ -498,6 +504,7 @@ public final class ArtistPanel extends NCMPanel {
 
     /** 往后接一页：只追加新的行，不整表重建 —— 否则滚动位置会被弹回顶部。 */
     private void appendSongs(int fromIndex) {
+        this.revealQueue.restart();
         if (this.footer != null) this.list.getChildren().remove(this.footer);
         if (this.tailSpacer != null) this.list.getChildren().remove(this.tailSpacer);
         this.songList.setMusics(new CopyOnWriteArrayList<>(this.page.songs));
@@ -646,7 +653,7 @@ public final class ArtistPanel extends NCMPanel {
      * 加一行副标题（{@code text-xs on-surface-variant/50}，这张专辑共几首）。整卡悬停时底色
      * {@code bg-primary/10}。
      */
-    private final class AlbumCard extends Panel {
+    private final class AlbumCard extends PanelItemEntrance.Card {
         /** {@code group-hover:scale-108}。 */
         private static final double HOVER_SCALE = 1.08;
         private static final double INFO_PADDING = SPlayerStyle.px(10);

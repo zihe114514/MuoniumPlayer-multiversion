@@ -517,9 +517,7 @@ public final class RadioHubPanel extends NCMPanel {
                 if (radio == null) continue;
                 RadioCardWidget card = new RadioCardWidget(radio, () -> openRadio(radio), null);
                 card.setGridContainer(this.grid);
-                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    card.setEntranceAnimation(this.revealQueue);
-                }
+                card.setEntranceAnimation(this.revealQueue);
                 this.cardWidgets.add(card);
                 batch.add(card);
             }

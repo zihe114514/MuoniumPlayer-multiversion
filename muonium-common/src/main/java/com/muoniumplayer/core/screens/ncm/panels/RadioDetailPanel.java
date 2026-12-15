@@ -407,9 +407,7 @@ public final class RadioDetailPanel extends NCMPanel {
         for (int index = pendingRowIndex; index < end; index++) {
             MusicWidget row = new MusicWidget(programs.get(index), contextList, index);
             row.setContextMenuHost(this.trackMenu);
-            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                row.setEntranceAnimation(this.revealQueue);
-            }
+            row.setEntranceAnimation(this.revealQueue);
             rowWidgets.add(row);
             list.addChild(row);
         }
@@ -420,6 +418,7 @@ public final class RadioDetailPanel extends NCMPanel {
     /** 翻页追加：只把新行挂进列表，不重建整页 —— 老行的滚动位置与进场状态都保留。 */
     private void appendRows(List<Music> fresh) {
         if (list == null || fresh.isEmpty()) return;
+        this.revealQueue.restart();
         List<AbstractWidget<?>> rows = new ArrayList<>(fresh.size());
         for (int i = 0; i < fresh.size(); i++) {
             int index = programs.size() - fresh.size() + i;

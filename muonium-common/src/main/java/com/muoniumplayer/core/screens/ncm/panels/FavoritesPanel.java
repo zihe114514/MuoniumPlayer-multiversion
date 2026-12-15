@@ -58,6 +58,7 @@ public class FavoritesPanel extends NCMPanel {
     private SPlayerTabs tabs;
     private SPlayerContentSlot contentSlot;
     private Panel listHost;
+    private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
     private ScrollPanel grid;
     private PanelStateWidget state;
     /** 0 = 歌单，1 = 专辑，2 = 歌手。 */
@@ -92,6 +93,7 @@ public class FavoritesPanel extends NCMPanel {
 
     @Override
     public void onInit() {
+        this.revealQueue.restart();
         this.getChildren().clear();
         this.selectedTab = 0;
         this.gridViewport = -1.0;
@@ -184,6 +186,8 @@ public class FavoritesPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        this.revealQueue.beginFrame();
+        this.revealQueue.setAnimationsSuppressed(this.grid != null && this.grid.isScrollActive());
         super.onRender(mouseX, mouseY);
     }
 
@@ -212,6 +216,7 @@ public class FavoritesPanel extends NCMPanel {
             return;
         }
         this.contentSlot.swapContent(() -> {
+            this.revealQueue.restart();
             this.gridViewport = -1.0;
             this.grid.scrollToOffsetImmediately(0);
             this.relayoutGrid();
@@ -250,15 +255,15 @@ public class FavoritesPanel extends NCMPanel {
 
         if (this.selectedTab == 0) {
             for (PlayList playlist : this.playlists) {
-                this.grid.addChild(FavCard.forPlaylist(playlist, cardWidth, cardHeight));
+                this.addCard(FavCard.forPlaylist(playlist, cardWidth, cardHeight));
             }
         } else if (this.selectedTab == 1) {
             for (ArtistCatalogService.ArtistAlbum album : this.albums) {
-                this.grid.addChild(FavCard.forAlbum(album, cardWidth, cardHeight));
+                this.addCard(FavCard.forAlbum(album, cardWidth, cardHeight));
             }
         } else {
             for (ArtistCatalogService.ArtistRef artist : this.artists) {
-                this.grid.addChild(FavCard.forArtist(artist, cardWidth, cardHeight));
+                this.addCard(FavCard.forArtist(artist, cardWidth, cardHeight));
             }
         }
         // 子项尺寸/数量在容器之外被改动了，必须显式叫容器重排（ScrollPanel.invalidateLayout 的契约）。
@@ -324,7 +329,12 @@ public class FavoritesPanel extends NCMPanel {
     // 卡片（SPlayer CoverCard：方形 = 歌单/专辑，圆形 = 歌手）
     // ------------------------------------------------------------------
 
-    private static abstract class FavCard extends Panel {
+    private void addCard(FavCard card) {
+        card.revealWith(this.revealQueue);
+        this.grid.addChild(card);
+    }
+
+    private static abstract class FavCard extends PanelItemEntrance.Card {
         private final double coverSize;
         private final boolean round;
         private final RoundedImageWidget cover;

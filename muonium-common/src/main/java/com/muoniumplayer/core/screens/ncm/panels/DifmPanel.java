@@ -276,9 +276,7 @@ public final class DifmPanel extends NCMPanel {
                         () -> playChannel(channel),
                         () -> toggleCollect(channel));
                 card.setGridContainer(this.grid);
-                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    card.setEntranceAnimation(this.revealQueue);
-                }
+                card.setEntranceAnimation(this.revealQueue);
                 this.cardWidgets.add(card);
                 batch.add(card);
             }

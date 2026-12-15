@@ -11,7 +11,6 @@ import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -215,7 +214,7 @@ public class HomePanel extends NCMPanel {
     public boolean isTransitionSnapshotReady() {
         if (this.classicDelegate != null) return this.classicDelegate.isTransitionSnapshotReady();
         return this.pendingCards == null && this.pendingHomeTracks == null && this.pendingUi.pending == null
-                && !this.reshape.isRunning() && this.scrollPanel != null
+                && !this.revealQueue.isRevealing() && !this.reshape.isRunning() && this.scrollPanel != null
                 && !this.scrollPanel.isScrollActive();
     }
 
@@ -973,9 +972,7 @@ public class HomePanel extends NCMPanel {
                         this.pendingCardActions.get(playList.getId()), this.grid, this.reshape,
                         this.cardsPanel);
                 card.setShouldOverrideMouseCursor(true);
-                if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    card.setEntranceAnimation(this.revealQueue);
-                }
+                card.setEntranceAnimation(this.revealQueue);
                 batch.add(card);
                 if (System.nanoTime() - startedAt >= CARD_BUILD_BUDGET_NANOS) break;
             }
@@ -1004,9 +1001,7 @@ public class HomePanel extends NCMPanel {
                 MusicWidget row = new MusicWidget(this.pendingHomeTracks.get(index),
                         this.pendingHomeTrackPlaylist, index);
                 row.setShouldOverrideMouseCursor(true);
-                if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    row.setEntranceAnimation(this.revealQueue);
-                }
+                row.setEntranceAnimation(this.revealQueue);
                 row.setContextMenuHost(this.trackMenu);
                 batch.add(row);
                 if (System.nanoTime() - startedAt >= MUSIC_ROW_BUILD_BUDGET_NANOS) break;
@@ -1040,7 +1035,7 @@ public class HomePanel extends NCMPanel {
     private static final long CARD_BUILD_BUDGET_NANOS = 750_000L;
 
     /** 卡片进场的错峰发号器，见 {@link PanelItemEntrance.RevealQueue}。 */
-    private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
+    private final PanelItemEntrance.RevealQueue revealQueue = PanelItemEntrance.RevealQueue.progressive();
 
     @Override
     public void onRender(double mouseX, double mouseY) {
@@ -1392,11 +1387,8 @@ public class HomePanel extends NCMPanel {
 
                         // SPlayer CoverCard 的悬停：整卡 bg-primary/10、封面压暗、右下角浮出播放键。
                         // 封面本身不再外扩（emphasizeAnim 只做悬停进度，见 afterRenderChildren）。
-                        this.emphasizeAnim = Interpolations.interpolate(this.emphasizeAnim,
-                                this.isHovering() || cover.isHovering() ? 1.0 : 0.0, .28f);
-                        if (Math.abs(this.emphasizeAnim - Math.round(this.emphasizeAnim)) < .004) {
-                            this.emphasizeAnim = Math.round(this.emphasizeAnim);
-                        }
+                        this.emphasizeAnim = SPlayerStyle.approach((float) this.emphasizeAnim,
+                                this.isHovering() || cover.isHovering() ? 1f : 0f);
 
                         // 悬停只让封面在卡片里胀满：x/y 与尺寸都由「卡片宽 - 当前封面边」推出来。
                         // 标题位置是网格几何算好的常量，不会跟着这张封面的动画斜移。
@@ -1461,10 +1453,10 @@ public class HomePanel extends NCMPanel {
             if (!entrance.isStarted()) {
                 // 第一次被渲染 = 刚被网格让进视口。号在这里领，往下滚露出来的卡片才有进场。
                 if (this.entranceQueue != null) {
-                    entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+                    entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
                 }
             }
-            if (!entrance.isFinished()) {
+            if (!entrance.isFinished() && !this.transformationsAttached) {
                 this.entranceEased = entrance.tick();
                 this.setAlpha((float) this.entranceEased);
             }
@@ -1581,6 +1573,10 @@ public class HomePanel extends NCMPanel {
                 if (dx != 0.0 || dy != 0.0) {
                     api.getGLStateManager().translate(dx, dy, 0.0);
                 }
+            }
+            if (!this.entrance.isFinished()) {
+                this.entranceEased = this.entrance.tick();
+                this.setAlpha((float) this.entranceEased);
             }
             if (this.entranceEased < 1.0) {
                 PanelItemEntrance.applyTransform(this.entranceEased,

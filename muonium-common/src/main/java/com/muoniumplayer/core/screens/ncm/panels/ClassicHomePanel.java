@@ -1167,7 +1167,7 @@ public class ClassicHomePanel extends NCMPanel {
             if (!entrance.isStarted()) {
                 // 第一次被渲染 = 刚被网格让进视口。号在这里领，往下滚露出来的卡片才有进场。
                 if (this.entranceQueue != null) {
-                    entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+                    entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
                 }
             }
             if (!entrance.isFinished()) {

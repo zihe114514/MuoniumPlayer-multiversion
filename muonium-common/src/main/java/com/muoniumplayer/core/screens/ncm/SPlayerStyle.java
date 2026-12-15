@@ -339,8 +339,34 @@ public final class SPlayerStyle {
     }
 
     /** 帧间平滑逼近：用于悬停/按下的渐变（SPlayer 的 {@code transition-colors duration-200}）。 */
+    // Only the render thread advances this clock, once for the entire player tree.
+    private static long lastFrameNanos, frameNanos;
+    private static double elapsedMillis;
+    private static float feedbackStep;
+
+    static void beginFrame(long now) {
+        double delta = (now - lastFrameNanos) / 1_000_000.0;
+        elapsedMillis = lastFrameNanos == 0 || delta > 100 ? 1000.0 / 60 : Math.max(0, delta);
+        frameNanos = lastFrameNanos = now;
+        // Reach the .004 settling threshold after 140ms, independent of refresh rate.
+        feedbackStep = (float) -Math.expm1(-5.53 * elapsedMillis / 140.0);
+    }
+
+    static void endFrame() {
+        frameNanos = 0;
+    }
+
+    public static long frameNanos() {
+        return frameNanos == 0 ? System.nanoTime() : frameNanos;
+    }
+
+    static double frameMillis() {
+        return elapsedMillis;
+    }
+
     public static float approach(float value, float target) {
-        float next = value + (target - value) * .28f;
+        if (value == target) return target;
+        float next = value + (target - value) * (frameNanos == 0 ? .28f : feedbackStep);
         return Math.abs(next - target) < .004f ? target : next;
     }
 }

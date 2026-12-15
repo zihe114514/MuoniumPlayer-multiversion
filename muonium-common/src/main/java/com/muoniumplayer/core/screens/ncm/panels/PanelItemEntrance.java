@@ -1,6 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.interfaces.SharedConstants;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 /**
  * 面板条目「一件件落进来」的那套进场：不透明度 + 一段矩阵变换，进度按调用方给的起点与延迟算。
@@ -16,6 +20,7 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 final class PanelItemEntrance {
 
     /** 一条从演到停的时长（毫秒）。再长就会在快速滚动时看见半透明的行。 */
+    private static final long SPLAYER_DURATION_MS = 220L;
     private static final long DURATION_MILLIS = 280L;
     /** 从下方这么多逻辑像素落进来。 */
     private static final double DROP_DISTANCE = 6.0;
@@ -26,21 +31,22 @@ final class PanelItemEntrance {
     private long delayMillis;
     private boolean started = false;
     private boolean finished = true;
-    private boolean skipAnimation;
+    private RevealQueue queue;
+    private boolean modern;
 
-    /** 开始一次进场。负延迟是滚动期间的轻量模式：直接落位，不创建矩阵动画。 */
-    void begin(long startedAt, long delayMillis) {
-        this.startedAt = startedAt;
-        if (com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-            this.skipAnimation = true;
-            this.delayMillis = 0L;
-            this.started = true;
-            this.finished = true;
-            return;
-        }
-        this.skipAnimation = delayMillis < 0L;
-        this.delayMillis = Math.max(0L, delayMillis);
+    void reset() {
+        queue = null;
+        started = false;
+        finished = true;
+    }
+
+    void begin(RevealQueue queue, long delayMillis) {
+        this.queue = queue;
+        this.modern = queue.modern;
+        this.startedAt = SPlayerStyle.frameNanos();
+        this.delayMillis = delayMillis;
         this.started = true;
+        // Even a skipped item must tick once to restore alpha and detach its matrix.
         this.finished = false;
     }
 
@@ -57,24 +63,14 @@ final class PanelItemEntrance {
      */
     double tick() {
         if (finished) return 1.0;
-        if (skipAnimation) {
-            this.finished = true;
+        if (delayMillis < 0 || queue.animationsSuppressed || (!modern && NCMScreen.isPanelTransitionRunning())) {
+            finishImmediately();
             return 1.0;
         }
+        double elapsed = (SPlayerStyle.frameNanos() - startedAt) / 1_000_000.0 - delayMillis;
+        if (elapsed <= 0) return 0.0;
 
-        // 栏目切换已经有整页淡入与短距离位移。条目在同一帧再做落入矩阵会让主页、歌单
-        // 和私人 FM 同时堆叠大量 pushMatrix；直接落位既省开销，也让所有栏目使用同一套节奏。
-        // 滚动到新视口的条目仍会在切换结束后按原规则进场。
-        if (com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()
-                || com.muoniumplayer.core.screens.ncm.NCMScreen.isPanelTransitionRunning()) {
-            this.finished = true;
-            return 1.0;
-        }
-
-        long elapsed = System.currentTimeMillis() - startedAt - delayMillis;
-        if (elapsed <= 0L) return 0.0;
-
-        double progress = Math.min(1.0, elapsed / (double) DURATION_MILLIS);
+        double progress = Math.min(1.0, elapsed / (modern ? (double) SPLAYER_DURATION_MS : DURATION_MILLIS));
         double eased = 1.0 - Math.pow(1.0 - progress, 3.0);
         if (progress >= 1.0) {
             eased = 1.0;
@@ -91,7 +87,7 @@ final class PanelItemEntrance {
     void finishImmediately() {
         this.started = true;
         this.finished = true;
-        this.skipAnimation = true;
+        this.queue = null;
         this.startedAt = 0L;
         this.delayMillis = 0L;
     }
@@ -101,10 +97,63 @@ final class PanelItemEntrance {
         if (eased >= 1.0) return;
 
         SharedConstants.api.getGLStateManager().translate(0.0, DROP_DISTANCE * (1.0 - eased), 0.0);
+        // Keep SPlayer glyphs at native size throughout the translation.
+        if (NCMPlayerConfig.isSPlayerUiEnabled()) return;
         double scale = SCALE_FROM + (1.0 - SCALE_FROM) * eased;
         SharedConstants.api.getGLStateManager().translate(centerX, centerY, 0.0);
         SharedConstants.api.getGLStateManager().scale(scale, scale, 1.0);
         SharedConstants.api.getGLStateManager().translate(-centerX, -centerY, 0.0);
+    }
+
+    /** Plain grid cards do not have the homepage's separate reflow transform. */
+    abstract static class Card extends Panel {
+        private RevealQueue pending;
+        private PanelItemEntrance motion;
+
+        final void revealWith(RevealQueue queue) {
+            if (queue.canArm()) pending = queue;
+        }
+
+        @Override
+        public void renderWidget(double mouseX, double mouseY, int wheel) {
+            if (pending != null && !isHidden()) {
+                long delay = pending.nextDelayMillis();
+                if (delay >= 0) {
+                    motion = new PanelItemEntrance();
+                    motion.begin(pending, delay);
+                    setTransformations(this::advanceReveal);
+                }
+                pending = null;
+            }
+            super.renderWidget(mouseX, mouseY, wheel);
+        }
+
+        private void advanceReveal() {
+            double eased = motion.tick();
+            setAlpha((float) eased);
+            if (motion.isFinished()) {
+                finishReveal();
+            } else {
+                applyTransform(eased, getX() + getWidth() * .5, getY() + getHeight() * .5);
+            }
+        }
+
+        private void finishReveal() {
+            pending = null;
+            motion = null;
+            setTransformations(null);
+            setAlpha(1f);
+        }
+
+        @Override public void onViewportExit() {
+            finishReveal();
+            super.onViewportExit();
+        }
+
+        @Override public void finishTransientAnimations() {
+            finishReveal();
+            super.finishTransientAnimations();
+        }
     }
 
     /**
@@ -116,7 +165,7 @@ final class PanelItemEntrance {
      *
      * <p>面板在自己的 {@code onRender} 开头调一次 {@link #beginFrame()}（它跑在子控件之前），
      * 条目在第一次被渲染时领号。首屏那一批拿到的是从 0 往上排的号，所以还是原来那道自上而下的
-     * 瀑布；往下滚时零散几行进视口，各领各的号，也是同一套动作。
+     * 瀑布。SPlayer 只对首屏发号，滚动、拖动、回滚和复用直接落位。
      */
     static final class RevealQueue {
 
@@ -125,6 +174,40 @@ final class PanelItemEntrance {
         private static final long STAGGER_MILLIS = 16L;
         private static final int STAGGER_LIMIT = 28;
 
+        private final boolean modern;
+
+        RevealQueue() {
+            this(NCMPlayerConfig.isSPlayerUiEnabled());
+        }
+
+        RevealQueue(boolean modern) {
+            this(modern, false);
+        }
+
+        boolean canArm() {
+            return !modern || (!animationsSuppressed && (firstBatch || (progressive && batchStart != 0
+                    && SPlayerStyle.frameNanos() - batchStart < 120_000_000L)));
+        }
+
+        private long settleNanos;
+        private long batchStart;
+        private int batchCount;
+        private final boolean progressive;
+
+        // Home builds its first viewport over several frames. Keep one stagger sequence.
+        static RevealQueue progressive() {
+            return new RevealQueue(NCMPlayerConfig.isSPlayerUiEnabled(), true);
+        }
+
+        RevealQueue(boolean modern, boolean progressive) {
+            this.modern = modern;
+            this.progressive = progressive;
+        }
+
+        boolean isRevealing() {
+            return settleNanos != 0 && SPlayerStyle.frameNanos() < settleNanos;
+        }
+
         private int revealedThisFrame;
         private boolean firstBatch = true;
         private boolean animationsSuppressed;
@@ -132,6 +215,10 @@ final class PanelItemEntrance {
         /** 快速滚动时只保留内容落位，不给新视口条目叠加 alpha/矩阵动画。 */
         void setAnimationsSuppressed(boolean animationsSuppressed) {
             this.animationsSuppressed = animationsSuppressed;
+            if (modern && animationsSuppressed) {
+                firstBatch = false;
+                batchStart = 0;
+            }
         }
 
         /** 每帧开头调用：这一帧里新看见的条目重新从 0 号排起。 */
@@ -142,12 +229,25 @@ final class PanelItemEntrance {
 
         /** 重新武装：换页重建整列时（{@code onInit} 再走一遍）首屏那一档要再给一次。 */
         void restart() {
+            this.settleNanos = 0;
+            this.batchStart = 0;
+            this.batchCount = 0;
             this.revealedThisFrame = 0;
             this.firstBatch = true;
         }
 
         /** 领一个错峰延迟（毫秒）。 */
         long nextDelayMillis() {
+            if (modern) {
+                if (!canArm()) return -1L;
+                long now = SPlayerStyle.frameNanos();
+                if (batchCount == 0) batchStart = now;
+                revealedThisFrame++;
+                long elapsed = progressive ? Math.max(0, (now - batchStart) / 1_000_000L) : 0;
+                long delay = Math.max(0, Math.min(batchCount++, 8) * 15L - elapsed);
+                settleNanos = now + (delay + SPLAYER_DURATION_MS) * 1_000_000L;
+                return delay;
+            }
             if (this.animationsSuppressed) {
                 return -1L;
             }

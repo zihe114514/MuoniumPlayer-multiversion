@@ -826,8 +826,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         scrollCapture.beginFrame(Mouse.isButtonDown(0) && !closing && (musicLyricsPanel == null || touchInputRoot != null)
                 && touchInputRoot == captureLayer);
         try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(touchInputRoot)) {
+            SPlayerStyle.beginFrame(System.nanoTime());
             drawPlayerContents(mX, mY, pageReveal, controlsReveal, frameStarted, touchInputRoot);
         } finally {
+            SPlayerStyle.endFrame();
             scrollCapture.endFrame();
             if (!scrollCapture.active()) captureLayer = null;
         }
@@ -863,7 +865,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                                             boolean motionRunning, boolean cachedViewport,
                                             float alpha, float currentAlpha, double translateX) {
         this.currentPanel.setAlpha(currentAlpha);
-        this.currentPanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
+        // Move hit rectangles with the page, leaving the outer clip fixed.
+        double lift = this.splayerRouteTransition.enterOffset(this.panelTransitionBackward);
+        this.currentPanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY() + lift,
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
         if (this.currentPanel instanceof HomePanel) {
             ((HomePanel) this.currentPanel).pumpPendingUi();
@@ -1040,7 +1044,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 // 换页转场：SPlayer 布局严格对齐 SPlayer-Next（route-fade out-in 纯淡切换、无横移；
                 // 仅封面接力禁用根过渡等待、保留 320ms 封面飞行）；Classic 保留既有交叉横移。
                 if (this.isSPlayerLayout()) {
-                    this.splayerRouteTransition.step(panelTransitionStepMillis(), HudConfig.playerUiSwitchSpeed);
+                    this.splayerRouteTransition.step(Math.min(40.0, SPlayerStyle.frameMillis()), HudConfig.playerUiSwitchSpeed);
                     if (this.splayerRouteTransition.consumeCompletedLeave() && this.prevAnimatingPanel != null) {
                         this.finishDroppedPanel(this.prevAnimatingPanel);
                         this.prevAnimatingPanel = null;
@@ -1050,7 +1054,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     if (this.splayerRouteTransition.isLeaving() && this.prevAnimatingPanel != null) {
                         float oldAlpha = Math.min(this.basePanel.getAlpha(), this.splayerRouteTransition.oldAlpha());
                         this.prevAnimatingPanel.setAlpha(oldAlpha);
-                        this.prevAnimatingPanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
+                        this.prevAnimatingPanel.setBounds(this.currentPanelBg.getX(),
+                                this.currentPanelBg.getY() + this.splayerRouteTransition.leaveOffset(),
                                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
                         if (oldAlpha > PANEL_OLD_PAGE_RENDER_CUTOFF) {
                             StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(),
@@ -1881,6 +1886,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.isSPlayerLayout()) {
             boolean soloFade = this.panelSoloFadeRequested;
             this.panelSoloFadeRequested = false;
+            this.splayerRouteTransition.captureDirection(this.panelTransitionBackward, this.pendingNavigationBackward);
             this.panelTransitionBackward = this.pendingNavigationBackward;
             this.pendingNavigationBackward = false;
 

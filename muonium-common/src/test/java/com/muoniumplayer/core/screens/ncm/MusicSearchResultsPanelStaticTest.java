@@ -74,11 +74,12 @@ class MusicSearchResultsPanelStaticTest {
     void entranceAnimationLifecycle() throws IOException {
         String source = body();
         assertTrue(source.contains("this.revealQueue.restart();"), "重新渲染结果时要重置错峰队列");
-        assertTrue(source.contains("card.setEntranceAnimation(this.revealQueue);"), "卡片要挂到错峰队列");
+        assertTrue(source.contains("row.setEntranceAnimation(this.revealQueue);")
+                && source.contains("card.setEntranceAnimation(this.revealQueue);"), "卡片要挂到错峰队列");
         assertTrue(source.contains("this.revealQueue.setAnimationsSuppressed(this.results.isScrollActive());"),
                 "滚动进行中不应播放入场动画");
         String card = source.substring(source.indexOf("private final class CatalogCard extends Panel"));
-        assertTrue(card.contains("this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());"),
+        assertTrue(card.contains("this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());"),
                 "卡片被看到后才按错峰延迟开始");
         assertTrue(card.contains("PanelItemEntrance.applyTransform(this.entranceEased,"), "入场要有位移/缩放变换");
         assertTrue(card.contains("public void onViewportExit()"), "离屏卡片要结束入场，避免回到视口时重播");

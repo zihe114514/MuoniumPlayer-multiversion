@@ -269,9 +269,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         if (this.catalogLayout) {
             CatalogCard card = new CatalogCard(item);
             card.setCardWidth(this.cardWidth);
-            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                card.setEntranceAnimation(this.revealQueue);
-            }
+            card.setEntranceAnimation(this.revealQueue);
             this.catalogCards.add(card);
             this.results.addChild(card);
             return;
@@ -283,6 +281,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         MusicWidget row = new MusicWidget(item.song, this.songList, songIndex,
                 MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN);
         row.setContextMenuHost(this.trackMenu);
+        row.setEntranceAnimation(this.revealQueue);
         this.results.addChild(row);
     }
 
@@ -562,8 +561,22 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.entranceQueue = queue;
             this.entranceEased = 0.0;
             this.setAlpha(0f);
-            this.setTransformations(() -> PanelItemEntrance.applyTransform(this.entranceEased,
-                    this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5));
+            this.setTransformations(() -> {
+                this.updateEntrance();
+                PanelItemEntrance.applyTransform(this.entranceEased,
+                        this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+            });
+        }
+
+        private void updateEntrance() {
+            if (!this.entrance.isStarted() && this.entranceQueue != null) {
+                this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
+            }
+            if (!this.entrance.isFinished()) {
+                this.entranceEased = this.entrance.tick();
+                this.setAlpha((float) this.entranceEased);
+                if (this.entrance.isFinished()) this.setTransformations(null);
+            }
         }
 
         void setCardWidth(double width) {
@@ -579,17 +592,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            if (!this.entrance.isStarted() && this.entranceQueue != null) {
-                this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
-            }
-            if (!this.entrance.isFinished()) {
-                this.entranceEased = this.entrance.tick();
-                this.setAlpha((float) this.entranceEased);
-                if (this.entrance.isFinished()) this.setTransformations(null);
-            }
             this.loadCover();
             double targetHover = this.isHovering() ? 1.0 : 0.0;
-            long now = System.nanoTime();
+            long now = SPlayerStyle.frameNanos();
             double ms = hoverStamp == 0 ? 0 : Math.min(64, (now - hoverStamp) / 1_000_000.0);
             hoverStamp = now;
             this.hover += (targetHover - this.hover) * (1 - Math.exp(-ms / 52));

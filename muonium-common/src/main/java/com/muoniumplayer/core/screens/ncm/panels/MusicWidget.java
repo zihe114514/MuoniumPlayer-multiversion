@@ -19,7 +19,6 @@ import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.PlayerQueueIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -71,7 +70,7 @@ public class MusicWidget extends RoundedRectWidget {
     public Music music;
     boolean coverLoaded = false;
     /** 进场进度与那段落位矩阵，见 {@link PanelItemEntrance}。 */
-    private PanelItemEntrance entrance = new PanelItemEntrance();
+    private final PanelItemEntrance entrance = new PanelItemEntrance();
     private int index;
     private final RowStyle style;
     private final RoundedRectWidget rrHoverIndicator;
@@ -190,11 +189,10 @@ public class MusicWidget extends RoundedRectWidget {
             // 走 setFillAlpha 而不是 setAlpha：歌名、歌手、徽标与右侧图标都是子控件。
             this.setColor(SPlayerStyle.onSurface());
             this.setFillAlpha(0f);
-            this.updateEntranceAnimation();
 
             presentation = CloudMusic.playbackPresentation();
             boolean selected = presentation.isSelected(music);
-            long now = System.nanoTime();
+            long now = SPlayerStyle.frameNanos();
             double elapsed = feedbackNanos == 0 ? 16 : Math.min(100, Math.max(0, (now - feedbackNanos) / 1_000_000.0));
             feedbackNanos = now;
             if (selected) {
@@ -209,7 +207,7 @@ public class MusicWidget extends RoundedRectWidget {
             rrPlayingIndicator.setAlpha((float) selectionEmphasis);
             // 两条状态独立收尾：鼠标仍悬停在旧行时，旧行也必须退掉选中高光。
             float hoverTarget = !selected && this.isHovering() ? 1f : 0f;
-            rrHoverIndicator.setAlpha(Interpolations.interpolate(rrHoverIndicator.getWidgetAlpha(), hoverTarget, .3f));
+            rrHoverIndicator.setAlpha(SPlayerStyle.approach(rrHoverIndicator.getWidgetAlpha(), hoverTarget));
             rrHoverIndicator.setHidden(false);
 
             this.setRadius(SPlayerStyle.RADIUS_LG);
@@ -867,7 +865,7 @@ public class MusicWidget extends RoundedRectWidget {
         selectionMotion = new TrackSelectionMotion();
         rrHoverIndicator.setAlpha(0f);
         rrPlayingIndicator.setAlpha(0f);
-        entrance = new PanelItemEntrance();
+        entrance.reset();
         entranceQueue = null;
         entranceEased = 1;
         setAlpha(1f);
@@ -915,15 +913,18 @@ public class MusicWidget extends RoundedRectWidget {
         this.entranceQueue = queue;
         this.entranceEased = 0.0;
         this.setAlpha(0f);
-        this.setTransformations(() -> PanelItemEntrance.applyTransform(this.entranceEased,
-                this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5));
+        this.setTransformations(() -> {
+            this.updateEntranceAnimation();
+            PanelItemEntrance.applyTransform(this.entranceEased,
+                    this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+        });
         return this;
     }
 
     private void updateEntranceAnimation() {
         if (!this.entrance.isStarted()) {
             if (this.entranceQueue == null) return;
-            this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+            this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
         }
         if (entrance.isFinished()) {
             return;

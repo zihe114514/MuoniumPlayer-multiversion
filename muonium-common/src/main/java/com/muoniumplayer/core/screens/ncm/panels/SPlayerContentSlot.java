@@ -269,7 +269,7 @@ public final class SPlayerContentSlot extends Panel {
     }
 
     private double advanceMillis() {
-        long now = System.nanoTime();
+        long now = com.muoniumplayer.core.screens.ncm.SPlayerStyle.frameNanos();
         long previous = this.lastNanos;
         this.lastNanos = now;
         if (previous == 0L) return 0.0;

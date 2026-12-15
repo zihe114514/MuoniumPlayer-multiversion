@@ -127,60 +127,11 @@ public class NavigateBar extends NCMPanel {
         return platform == MusicPlatform.NETEASE || platform == MusicPlatform.QQ || platform == MusicPlatform.KUGOU;
     }
 
-    /**
-     * 高亮条从一栏跳到另一栏的基准时长。默认动画速度档（3.0，即最快那一档）下实际走约 300ms。
-     *
-     * <p>写这个数的时候按<b>除完倍率</b>那一档估观感：{@link SheetClock#speed()} 的默认值就是
-     * 上限，所以基础常量天然要写大三倍，否则「300ms」在真机上只有 100ms。</p>
-     */
-    /** 与右侧内容页共用同一档基准时长，避免选中条落后于内容页。 */
-    private static final double INDICATOR_MS = 420.0;
-    /** 没有选中项时它淡出要多少毫秒（同样按除完那一档估：默认档下 60ms）。 */
-    private static final double INDICATOR_PRESENCE_MS = 180.0;
-    /** 单帧最多补这么多毫秒：与换页那条同一档，掉帧时整段变慢而不是一帧跨过小半条曲线。 */
-    private static final double INDICATOR_MAX_FRAME_MS = 40.0;
-    /** 过冲最多越过目标这么多逻辑像素：长距离跳转时 9.7% 的过冲会变成十几像素的过火。 */
-    private static final double INDICATOR_OVERSHOOT_CAP = 5.0;
-
-    /**
-     * 侧栏选中项的高亮条。它是共享的一条，而不是每个条目自己画一块：只有共享的一条才能在切换栏目时
-     * 从旧位置滑到新位置。放在 {@link #playlistPanel} 之前加入，因此绘制在条目文字之下。
-     */
-    private final RoundedRectWidget selectionIndicator = new RoundedRectWidget() {
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            float alpha = this.getAlpha();
-            int primary = SPlayerStyle.primary();
-            SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), SPlayerStyle.RADIUS_LG,
-                    SPlayerStyle.a(primary, .10, alpha));
-            double inset = Math.min(SPlayerStyle.px(8), this.getHeight() * .3);
-            double bar = SPlayerStyle.px(3);
-            SPlayerStyle.fill(this.getX(), this.getY() + inset, bar, Math.max(0, this.getHeight() - inset * 2),
-                    bar * .5, SPlayerStyle.a(primary, 1.0, alpha));
-        }
-    };
-    /** 高亮条此刻摆在哪（相对侧栏）。每帧由「目标 + 残差 × (1 - 缓动)」算出来。 */
-    private double indicatorTop, indicatorBottom, indicatorLeft, indicatorWidth;
-    /**
-     * 四条通道各自相对<b>当前目标</b>的残差，也就是这一趟的起点离目标有多远。
-     *
-     * <p>存残差而不是存起点，是为了让「列表滚动」这件事根本不需要处理：位置是相对目标算的，
-     * 目标被滚动带着走，条子就跟着走。旧写法存的是绝对坐标，所以滚列表时高亮条在慢慢追自己
-     * 那一行，追的过程就是一条肉眼可见的漂移。</p>
-     */
-    private double residualTop, residualBottom, residualLeft, residualWidth;
-    /** 本趟进度 0..1。1 = 已经贴住目标。 */
-    private double indicatorLegT = 1.0;
-    /** 这一趟往下走：下边沿是前缘（快、带过冲），上边沿是后缘（慢），于是条子被拉长。 */
-    private boolean indicatorLeadBottom;
-    /** 淡入淡出 0..1。只服务「这一格没有选中项了」，所以位移期间恒为 1，不会落位之后还在变亮。 */
-    private double indicatorPresence;
-    /** 第一帧直接落位，避免高亮条从侧栏顶部飞进来。 */
+    // The selected row paints the moving highlight inside the native list clip.
+    private double indicatorTop, residualTop;
+    private long indicatorStart;
     private boolean indicatorPlaced;
-    /** 高亮条现在属于哪一行。换行才起新的一趟，滚动与改宽度都不算。 */
     private PlaylistItem indicatorOwner;
-    /** 上一帧的时刻，用来把进度换算成真实毫秒。 */
-    private long indicatorLastNanos;
     private PlaylistItem homeItem;
     /**
      * 选中项缓存：高亮条每帧都要问「谁被选中」，原来每次全列表扫描。
@@ -388,10 +339,6 @@ public class NavigateBar extends NCMPanel {
         this.layout();
         if (previous != null && previous.indicatorPlaced) {
             this.indicatorTop = previous.indicatorTop;
-            this.indicatorBottom = previous.indicatorBottom;
-            this.indicatorLeft = previous.indicatorLeft;
-            this.indicatorWidth = previous.indicatorWidth;
-            this.indicatorPresence = previous.indicatorPresence;
             this.indicatorPlaced = true;
             // 新树的第一帧从原来的高亮位置接续，不持有旧条目的整棵树。
             this.indicatorOwner = null;
@@ -747,11 +694,6 @@ public class NavigateBar extends NCMPanel {
             bg.setAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER,
                     0.9f - NCMTheme.getLiquidGlassAmount() * 0.22f));
 
-            // 高亮条的布局必须由侧栏来跑，不能挂在高亮条自己的 beforeRenderCallback 上：
-            // AbstractWidget#renderWidget 在调用 beforeRenderCallback 之前就会因为 isHidden()
-            // 直接返回（父组件的渲染循环也会跳过隐藏的子组件），而唯一能把它重新显示出来的代码
-            // 就在那个回调里。于是首帧一旦因为列表还没完成布局而被判定为不可见，就会永久卡在隐藏
-            // 状态——选中项的强调色高亮框再也不会出现。
             this.layoutSelectionIndicator();
             // 退场中的旧行同理：它们已经不属于任何列表，没人推进就会永远停在半透明上。
             // 退场由裁剪层自己的布局回调推进，确保这一帧的视口坐标已经就位。
@@ -777,10 +719,6 @@ public class NavigateBar extends NCMPanel {
         // SPlayer 侧栏顶端是 Logo；搜索、音源、账号与设置都在右侧顶栏（HeaderLayer）。
         this.addChild(new LogoRow());
         this.headerLayer.build();
-
-        // 先加入高亮条，再加入列表：渲染顺序即层次，高亮条要在条目文字下面。
-        this.addChild(selectionIndicator);
-        this.selectionIndicator.setClickable(false);
 
         this.addChild(this.retirementLayer);
         this.retirementLayer.setClickable(false);
@@ -1577,53 +1515,29 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
-    /**
-     * 把高亮条摆到当前选中的条目上。
-     *
-     * <p>上下两条边读<b>同一条</b>真毫秒时钟、但不同的曲线：前缘走 {@code SPRING_LAND}
-     * （30% 时长走完 90% 行程，在 60% 时长处越过目标 9.7% 再收回来），后缘走
-     * {@code MOTION_LAGGING}（同一时刻才走到 37%）。于是条子先被拽长、前缘弹过一点、
-     * 后缘跟上，最后精确落在行高上 —— 是「弹过去钉住」，不是旧写法那种「漂过去停下」。</p>
-     *
-     * <p>旧写法是 {@code Interpolations.interpolate} 的帧耦合指数，既没有时长也没有终点：
-     * 尾巴无限逼近，最后几帧还在动；而且默认动画速度 3.0 会把前后缘的系数同时顶到 .95 的
-     * 钳位上限，本该 1 : 0.52 的拉伸比被压成 1 : 0.82 —— 形变几乎看不见，只剩瞬移。
-     * 连点两行时两段指数还会叠在一起，先窜后糊。</p>
-     *
-     * <p>高亮条不是列表的子组件（列表会把所有可见子组件重新排到垂直流里），所以它拿不到列表的裁剪，
-     * 这里手动把它和列表视口求交：选中项滚出可见区域时高亮条跟着被裁掉，而不是画到列表外面去。</p>
-     */
+    /** Retarget from the last painted position. Scrolling moves the anchor, never the animation. */
     private void layoutSelectionIndicator() {
-        // SPlayer SMenu.vue mode: per-item 250ms background/color transition + pure opacity
-        // left pill fade rendered cleanly inside ScrollPanel's native clip (zero overshoot gliding).
-        this.selectionIndicator.setHidden(true);
-    }
-
-    /**
-     * 残差在这一帧的位移量：{@code residual * (1 - 缓动)}，并把过冲那段夹住。
-     *
-     * <p>缓动大于 1 才是过冲段，此时乘出来与残差反号，意思是条子越过了目标。越过幅度按像素
-     * 封顶，不然跨四行跳转时 9.7% 的过冲就是十几像素，看着像没停住而不是有弹性。</p>
-     */
-    private static double capped(final double residual, final double ease) {
-        double value = residual * (1.0 - ease);
-        if (ease > 1.0 && Math.abs(value) > INDICATOR_OVERSHOOT_CAP) {
-            return Math.copySign(INDICATOR_OVERSHOOT_CAP, value);
+        PlaylistItem target = findSelectedItem();
+        if (target == null) {
+            this.indicatorOwner = null;
+            this.indicatorPlaced = false;
+            return;
         }
-        return value;
-    }
-
-    /** 高亮条这一趟真正走多少毫秒。默认动画速度档（3.0，也就是最快那一档）下约 300ms。 */
-    private static double indicatorLegMillis() {
-        return Math.max(1.0, INDICATOR_MS / SheetClock.speed());
-    }
-
-    /** 线性爬升到目标值，走真实毫秒。与 {@code SegmentControl#ramp} 同一口径。 */
-    private static double ramp(final double value, final double target, final double deltaMs,
-                               final double durationMs) {
-        if (durationMs <= 0.0) return target;
-        double step = deltaMs / durationMs;
-        return target > value ? Math.min(target, value + step) : Math.max(target, value - step);
+        double y = target.getRelativeY();
+        long now = SPlayerStyle.frameNanos();
+        if (target != this.indicatorOwner) {
+            this.residualTop = this.indicatorPlaced ? this.indicatorTop - y : 0;
+            this.indicatorStart = now;
+            this.indicatorOwner = target;
+            this.indicatorPlaced = true;
+        }
+        // Do not sweep across unrelated sections or chase an off-screen item.
+        if (this.playlistPanel.isScrollActive() || Math.abs(this.residualTop) > SPlayerStyle.NAV_ROW_HEIGHT * 5) {
+            this.residualTop = 0;
+        }
+        double t = Math.min(1, Math.max(0, (now - this.indicatorStart) / 220_000_000.0));
+        target.highlightOffset = this.residualTop * (1 - TransitionCurveCache.MOTION_LAGGING.at(t));
+        this.indicatorTop = y + target.highlightOffset;
     }
 
     /**
@@ -3052,7 +2966,7 @@ public class NavigateBar extends NCMPanel {
      *
      * <p>外观：{@code h-10.5 px-3 gap-3 rounded-lg text-sm}，静止 {@code text-on-surface/80}、
      * 悬停 {@code bg-on-surface/5}；选中态文字与图标变主色，底色与左侧竖条由侧栏共享的那一条
-     * 高亮（{@link NavigateBar#selectionIndicator}）画，切换时才能滑过去。歌单行带封面时是
+     * 高亮（{@link NavigateBar#layoutSelectionIndicator}）画，切换时才能滑过去。歌单行带封面时是
      * {@code h-13}，图标位换成 {@code size-9 rounded-md} 的封面。</p>
      */
     public static class PlaylistItem extends Panel {
@@ -3149,8 +3063,6 @@ public class NavigateBar extends NCMPanel {
                 this.setPosition(inset, this.getRelativeY());
             });
 
-            // 选中背景由侧栏共享的那一条高亮条绘制（见 NavigateBar#layoutSelectionIndicator）。
-            // 每个条目各画一块的话，切换栏目只能是一块消失、另一块出现，没有位移可动画。
 
             RoundedImageWidget cover = new RoundedImageWidget(
                     () -> this.showsCover() ? this.playlist.getCoverLocation() : null, 0, 0, 0, 0);
@@ -3318,10 +3230,11 @@ public class NavigateBar extends NCMPanel {
 
         private float activeProgress = -1f;
         private long activeLastNanos;
+        private double highlightOffset;
 
         private float advanceActiveProgress() {
             float target = this.selected ? 1f : 0f;
-            long now = System.nanoTime();
+            long now = SPlayerStyle.frameNanos();
             long prev = this.activeLastNanos;
             this.activeLastNanos = now;
             if (this.activeProgress < 0f) {
@@ -3372,14 +3285,15 @@ public class NavigateBar extends NCMPanel {
                 SPlayerStyle.fill(x, y, width, height, SPlayerStyle.RADIUS_LG,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .05 * this.hover * (1f - activeT), alpha));
             }
-            if (activeT > .005f) {
+            if (this.selected) {
+                double top = y + this.highlightOffset;
                 int primary = SPlayerStyle.primary();
-                SPlayerStyle.fill(x, y, width, height, SPlayerStyle.RADIUS_LG,
-                        SPlayerStyle.a(primary, .10 * activeT, alpha));
+                SPlayerStyle.fill(x, top, width, height, SPlayerStyle.RADIUS_LG,
+                        SPlayerStyle.a(primary, .10, alpha));
                 double inset = Math.min(SPlayerStyle.px(8), height * .3);
                 double bar = SPlayerStyle.px(3);
-                SPlayerStyle.fill(x, y + inset, bar, Math.max(0, height - inset * 2),
-                        bar * .5, SPlayerStyle.a(primary, activeT, alpha));
+                SPlayerStyle.fill(x, top + inset, bar, Math.max(0, height - inset * 2),
+                        bar * .5, SPlayerStyle.a(primary, 1.0, alpha));
             }
             int ink = this.inkColor(activeT);
             double left = x + SPlayerStyle.px(12);
@@ -3450,7 +3364,7 @@ public class NavigateBar extends NCMPanel {
         private void updateEntrance() {
             if (this.entranceQueue == null) return;
             if (!this.entrance.isStarted()) {
-                this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+                this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
             }
             if (this.entrance.isFinished()) return;
 

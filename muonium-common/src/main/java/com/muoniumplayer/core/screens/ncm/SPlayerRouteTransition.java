@@ -7,7 +7,7 @@ package com.muoniumplayer.core.screens.ncm;
  * <ul>
  *   <li>Default routes run sequential {@code mode="out-in"} opacity transitions with zero
  *       horizontal slide: previous panel fades out ({@code 100ms} ease at default 3.0x speed),
- *       then next panel fades in ({@code 150ms} ease at default 3.0x speed).</li>
+ *       then next panel fades in ({@code 180ms} ease at default 3.0x speed).</li>
  *   <li>Active cover-hero relays ({@code PlaylistCoverHero}) swap the root immediately with zero
  *       root slide or {@code out-in} wait while the shared cover morphs for {@code 320ms}
  *       using the shared cover curve.</li>
@@ -26,8 +26,8 @@ final class SPlayerRouteTransition {
 
     /** At default {@code playerUiSwitchSpeed = 3.0}, 300 / 3 = 100ms leave. */
     static final double LEAVE_BASE_MS = 300.0;
-    /** At default {@code playerUiSwitchSpeed = 3.0}, 450 / 3 = 150ms enter. */
-    static final double ENTER_BASE_MS = 450.0;
+    /** At default {@code playerUiSwitchSpeed = 3.0}, 540 / 3 = 180ms enter. */
+    static final double ENTER_BASE_MS = 540.0;
 
     private static final float MIN_VISIBLE_ALPHA = .02f;
 
@@ -35,6 +35,25 @@ final class SPlayerRouteTransition {
     private float leaveFromAlpha;
     private double progress;
     private boolean leaveJustCompleted;
+
+    private double leaveStart, leaveEnd;
+
+    void captureDirection(boolean previousBack, boolean nextBack) {
+        if (isLeaving()) return;
+        leaveStart = enterOffset(previousBack);
+        leaveEnd = SPlayerStyle.px(nextBack ? 6 : -6);
+    }
+
+    double leaveOffset() {
+        if (!isLeaving()) return 0;
+        return leaveStart + (leaveEnd - leaveStart) * TransitionCurveCache.EASE_IN.at(progress);
+    }
+
+    double enterOffset(boolean back) {
+        // Keep shared cover endpoints fixed even during reverse navigation.
+        if (phase != Phase.IN) return 0;
+        return SPlayerStyle.px(back ? -12 : 12) * (1 - TransitionCurveCache.MOTION_LAGGING.at(progress));
+    }
 
     Phase phase() {
         return this.phase;

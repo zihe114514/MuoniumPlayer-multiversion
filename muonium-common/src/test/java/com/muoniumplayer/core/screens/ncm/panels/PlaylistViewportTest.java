@@ -20,6 +20,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlaylistViewportTest {
     @Test
+    void firstViewportStaggersOnceAndScrollingCompletesInFlightItems() {
+        var queue = new PanelItemEntrance.RevealQueue(true);
+        var item = new PanelItemEntrance();
+        queue.beginFrame();
+        for (int i = 0; i < 40; i++) assertEquals(Math.min(i * 15, 120), queue.nextDelayMillis());
+        item.begin(queue, 120);
+        assertEquals(0, item.tick());
+        queue.beginFrame();
+        assertFalse(queue.canArm());
+        assertEquals(-1, queue.nextDelayMillis());
+        queue.setAnimationsSuppressed(true);
+        assertEquals(1, item.tick());
+        assertTrue(item.isFinished());
+        queue.setAnimationsSuppressed(false);
+        assertFalse(queue.canArm());
+        queue.restart();
+        assertEquals(0, queue.nextDelayMillis());
+    }
+
+    @Test
     void durationsKeepTheExistingLocalePaddingAndHourBoundary() {
         for (long ms : new long[]{-1000L, 0L, 59999L, 60000L, 3599999L, 3600000L, 360001000L, Long.MAX_VALUE}) {
             long s = ms / 1000;
