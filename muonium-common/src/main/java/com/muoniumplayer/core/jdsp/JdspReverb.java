@@ -121,13 +121,15 @@ public final class JdspReverb {
 
     /** 对应 {@code sf_rv_delay_st}。 */
     static final class Delay {
-        final float[] buf = new float[DS];
+        final float[] buf;
+        Delay() { this(DS); }
+        Delay(int capacity) { buf = new float[capacity]; }
         int pos;
         int size;
 
         void make(int size) {
             pos = 0;
-            this.size = clampi(size, 1, DS);
+            this.size = clampi(size, 1, buf.length);
             java.util.Arrays.fill(buf, 0, this.size, 0.0f);
         }
 
@@ -749,14 +751,13 @@ public final class JdspReverb {
             }
         }
 
-        float stepDown(float[] input) {
+        float stepDown(float[] input, boolean music) {
             if (factor == 1) {
                 return input[0];
             }
-            for (int i = 0; i < factor; i++) {
-                lpfD.step(input[i]);
-            }
-            return input[0];
+            float filtered = 0;
+            for (int i = 0; i < factor; i++) filtered = lpfD.step(input[i]);
+            return music ? filtered : input[0];
         }
     }
 
@@ -804,10 +805,7 @@ public final class JdspReverb {
     private final Comb combR = new Comb();
     private final Biquad lastLpfL = new Biquad();
     private final Biquad lastLpfR = new Biquad();
-    private final Delay lastDelayL = new Delay();
-    private final Delay lastDelayR = new Delay();
-    private final Delay inpDelayL = new Delay();
-    private final Delay inpDelayR = new Delay();
+    private final Delay lastDelayL, lastDelayR, inpDelayL, inpDelayR;
     private final int[] outco = new int[32];
     private float loopdecay;
     private float wet1out;
@@ -825,8 +823,26 @@ public final class JdspReverb {
     private final float[] earlyOut = new float[2];
 
     private boolean configured;
+    private final boolean music;
+    private boolean delayDry;
 
+    /** 保留上游的混音方式，供独立参考对照。 */
     public JdspReverb() {
+        this(false);
+    }
+
+    /** 播放器只混入一次干声，过采样降频使用低通输出。 */
+    public static JdspReverb forMusic() {
+        return new JdspReverb(true);
+    }
+
+    private JdspReverb(boolean music) {
+        this.music = music;
+        // 播放器 48 kHz 下允许 ±100 ms。只有湿声延迟位于过采样域。
+        lastDelayL = new Delay(music ? 4800 * OF : DS);
+        lastDelayR = new Delay(music ? 4800 * OF : DS);
+        inpDelayL = new Delay(music ? 4800 : DS);
+        inpDelayR = new Delay(music ? 4800 : DS);
         for (int i = 0; i < 10; i++) {
             diffL[i] = new AllPassM();
             diffR[i] = new AllPassM();
@@ -929,14 +945,16 @@ public final class JdspReverb {
         lastLpfL.makeLpf(osrate, pOutputlpf, 1.0f);
         lastLpfR.makeLpf(osrate, pOutputlpf, 1.0f);
         int delaysamp = (int) (osrate * pDelay);
+        delayDry = delaysamp < 0;
         if (delaysamp >= 0) {
             inpDelayL.make(0);
             inpDelayR.make(0);
             lastDelayL.make(delaysamp);
             lastDelayR.make(delaysamp);
         } else {
-            inpDelayL.make(-delaysamp);
-            inpDelayR.make(-delaysamp);
+            int dryFrames = music ? Math.round(-rate * pDelay) : -delaysamp;
+            inpDelayL.make(dryFrames);
+            inpDelayR.make(dryFrames);
             lastDelayL.make(0);
             lastDelayR.make(0);
         }
@@ -1014,7 +1032,10 @@ public final class JdspReverb {
     public void configure(int rate, int preset) {
         int index = (preset >= 0 && preset < PRESET_TABLE.length) ? preset : 0;
         float[] p = PRESET_TABLE[index];
-        configure(rate, (int) p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9],
+        // 默认音乐预设优先保留直达声。自定义参数和原始预设表均不改写。
+        boolean balanced = music && index == PRESET_DEFAULT;
+        configure(rate, (int) p[0], p[1], balanced ? -15 : p[2], balanced ? -1 : p[3],
+                p[4], p[5], p[6], balanced ? -15 : p[7], p[8], p[9],
                 p[10], p[11], p[12], p[13], p[14], p[15], p[16]);
     }
 
@@ -1150,12 +1171,16 @@ public final class JdspReverb {
                 outL = lastDelayL.step(lastLpfL.step(outL));
                 outR = lastDelayR.step(lastLpfR.step(outR));
                 osL[i2] = outL * wet1out + outR * wet2out
-                        + inpDelayL.step(osL[i2]) * dry;
+                        + (music ? 0f : inpDelayL.step(osL[i2]) * dry);
                 osR[i2] = outR * wet1out + outL * wet2out
-                        + inpDelayR.step(osR[i2]) * dry;
+                        + (music ? 0f : inpDelayR.step(osR[i2]) * dry);
             }
-            float outL = oversampleL.stepDown(osL);
-            float outR = oversampleR.stepDown(osR);
+            float outL = oversampleL.stepDown(osL, music);
+            float outR = oversampleR.stepDown(osR, music);
+            if (music && delayDry) {
+                inL = inpDelayL.step(inL);
+                inR = inpDelayR.step(inR);
+            }
             outL += outLRef * erefwet + inL * dry;
             outR += outRRef * erefwet + inR * dry;
             interleaved[i * 2] = outL;

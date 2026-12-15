@@ -5,6 +5,27 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ViperWorkbenchCatalogTest {
+    @Test
+    void neutralNoticesFollowTheCurrentDraft() {
+        var draft = ViperPresetEditor.overDefaults();
+        for (String key : new String[]{"equalizer", "dynamicEq"}) {
+            int group = draft.groupIndex(key);
+            assertNotNull(ViperWorkbenchCatalog.settingNotice(draft, group));
+            draft.setArrayElementQuiet(group, draft.fieldIndex(group, key.equals("equalizer") ? "bands" : "gains"), 0, -2);
+            assertNull(ViperWorkbenchCatalog.settingNotice(draft, group));
+        }
+        for (String[] row : new String[][]{{"spectrumExtension", "exciter"}, {"stereoImager", "highWidth"},
+                {"playbackGainControl", "maxGain"}}) {
+            int group = draft.groupIndex(row[0]);
+            assertNotNull(ViperWorkbenchCatalog.settingNotice(draft, group));
+            draft.setNumberQuiet(group, draft.fieldIndex(group, row[1]), 1.2);
+            assertNull(ViperWorkbenchCatalog.settingNotice(draft, group));
+        }
+        int diff = draft.groupIndex("diffSurround");
+        assertNull(ViperWorkbenchCatalog.settingNotice(draft, diff));
+        draft.setNumberQuiet(diff, draft.fieldIndex(diff, "wetDryMix"), 0);
+        assertNotNull(ViperWorkbenchCatalog.settingNotice(draft, diff));
+    }
 
     @Test
     void everyRegisteredGroupHasOneClearCategoryAndDescription() {

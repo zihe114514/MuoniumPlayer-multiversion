@@ -20,6 +20,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * test 资源接线）。两版独立实现逐样本吻合，即证明 Java 移植忠实且无笔误。</p>
  */
 class JdspReverbTest {
+    @Test
+    void musicMixHasOneDryPathAndDelaysItInSourceFrames() {
+        var reverb = JdspReverb.forMusic();
+        reverb.configure(48000, JdspReverb.PRESET_DEFAULT);
+        float[] impulse = new float[128];
+        impulse[0] = 1f;
+        reverb.process(impulse, 64);
+        assertEquals(Math.pow(10, -1.0 / 20), impulse[0], 1e-5);
+        // 左侧直达脉冲只能出现一次。右侧在 0.2 ms 后会收到早期反射的串音。
+        for (int i = 2; i < impulse.length; i += 2) assertEquals(0f, impulse[i], 1e-6);
+        assertEquals(0f, impulse[1], 1e-6);
+        assertEquals(0f, impulse[3], 1e-6);
+        for (int factor : new int[]{1, 2}) {
+            float[] params = JdspReverb.presetRow(JdspReverb.PRESET_DEFAULT);
+            params[0] = factor;
+            params[2] = params[7] = -60;
+            params[3] = 0;
+            params[16] = -.1f;
+            reverb.configureCustom(48000, params);
+            float[] delayed = new float[4801 * 2];
+            delayed[1] = 1;
+            reverb.process(delayed, 4801);
+            for (int i = 0; i < 9601; i++) assertEquals(0f, delayed[i], .01f);
+            assertEquals(1f, delayed[9601], .01f);
+        }
+    }
+
 
     /** 参考数据：magic "JREV" + 条目数 + [rate, preset, frames, float32×frames×2]。 */
     private static final String REFERENCE_B64 =

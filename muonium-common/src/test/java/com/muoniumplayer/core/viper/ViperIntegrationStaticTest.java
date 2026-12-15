@@ -124,7 +124,8 @@ class ViperIntegrationStaticTest {
         assertTrue(jdspEngine.contains("jdspReverb_.process(tmpBuf, tmpBufSize);"),
                 "引擎链尾驱动 JamesDSP 混响（ViPER 全效果之后、输出段之前）");
         assertTrue(jdspEngine.contains("public void applyJdspReverb("), "JamesDSP 混响参数入口");
-        assertTrue(jdspEngine.contains("new JdspReverb()"), "引擎持有 JamesDSP 混响实例");
+        assertTrue(jdspEngine.contains("private final JdspReverb jdspReverb_ = JdspReverb.forMusic();"),
+                "引擎持有独立的音乐混音版 JamesDSP 实例");
         String jdspMapper = shared("com/muoniumplayer/core/viper/ViperParamMapper.java");
         assertTrue(jdspMapper.contains("\"jdspReverb\""), "映射层覆盖 JamesDSP 混响组");
         String jdspSchema = shared("com/muoniumplayer/core/viper/ViperPresetSchema.java");

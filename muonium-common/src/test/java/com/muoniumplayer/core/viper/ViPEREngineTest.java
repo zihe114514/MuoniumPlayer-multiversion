@@ -1,6 +1,10 @@
 package com.muoniumplayer.core.viper;
 
+import com.muoniumplayer.core.viper.dsp.DiffSurround;
+import com.muoniumplayer.core.viper.dsp.FETCompressor;
+import com.muoniumplayer.core.viper.dsp.IIRFilter;
 import com.muoniumplayer.core.viper.dsp.MatrixConvolver;
+import com.muoniumplayer.core.viper.dsp.StereoImager;
 import com.muoniumplayer.core.viper.dsp.ViPER;
 import com.muoniumplayer.core.viper.dsp.ViPERParams;
 
@@ -22,6 +26,125 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 这里钉的是「链的接线与语义边界」。
  */
 class ViPEREngineTest {
+    @Test void compressorReadsPresetUnitsAndRatioWithBothKneeModes() {
+        for (boolean auto : new boolean[]{false, true}) {
+            var compressor = new FETCompressor();
+            compressor.setThreshold((float) Math.log(.125));
+            compressor.setKneeAuto(auto);
+            compressor.setGainAuto(false);
+            compressor.setAttackAuto(false);
+            compressor.setAttack(.001f);
+            compressor.setRatio(-1);
+            compressor.reset();
+            float[] block = constant(2048, .5f);
+            compressor.process(block, 2048);
+            assertEquals(.25, block[4095], .0001);
+            assertEquals(6.02, compressor.getGainReductionDb(), .01);
+            compressor.setRatio(0);
+            compressor.reset();
+            block = constant(2048, .5f);
+            compressor.process(block, 2048);
+            assertArrayEquals(constant(2048, .5f), block);
+        }
+    }
+
+    @Test void differentialDelayKeepsDryChannelAndCrossesCallbackBoundaries() {
+        var delay = new DiffSurround();
+        delay.setSampleRate(48000);
+        delay.setDelayTime(5);
+        delay.setEnable(true);
+        for (boolean reverse : new boolean[]{false, true}) {
+            delay.setReverse(reverse);
+            int side = reverse ? 0 : 1;
+            float[] impulse = new float[128];
+            impulse[side] = .7f;
+            impulse[1 - side] = .3f;
+            delay.process(impulse, 64);
+            assertEquals(.3f, impulse[1 - side]);
+            assertEquals(0f, impulse[side]);
+            float[] rest = new float[512];
+            delay.process(rest, 256);
+            float[] expected = new float[512];
+            expected[(240 - 64) * 2 + side] = .7f;
+            assertArrayEquals(expected, rest);
+        }
+        delay.setWetDryMix(0);
+        float[] dry = {.3f, -.2f};
+        delay.process(dry, 1);
+        assertArrayEquals(new float[]{.3f, -.2f}, dry);
+    }
+
+    @Test void flatEqAndNeutralWidthsPreserveWaveformAndWidthKeepsTheCenter() {
+        float[] input = new float[8192];
+        for (int i = 0; i < input.length; i += 2) input[i] = (float) Math.sin(i * Math.PI / 48);
+        var imager = new StereoImager();
+        imager.setEnable(true);
+        for (int bands : new int[]{10, 15, 25, 31}) {
+            var eq = new IIRFilter(bands);
+            eq.setSampleRate(48000);
+            eq.setEnable(true);
+            float[] copy = input.clone();
+            eq.process(copy, 4096);
+            imager.process(copy, 4096);
+            assertArrayEquals(input, copy);
+            if (bands == 10) {
+                eq.setBandLevel(5, 6);
+                eq.process(copy, 4096);
+                assertTrue(copy[96 * 40 + 24] > 1.5f);
+            }
+        }
+        imager.setMidWidth(150);
+        float[] wide = input.clone();
+        imager.process(wide, 4096);
+        assertFalse(Arrays.equals(input, wide));
+        for (int i = 0; i < wide.length; i += 2) assertEquals(input[i], wide[i] + wide[i+1], 1e-6);
+    }
+
+    private static double[] renderTone(String effect, int hz, int blockSize) {
+        var processor = new ViperMasterProcessor();
+        processor.configure(true, ViperPresetParser.parse("{\"schemaVersion\":2.1," + effect + "}", "tone"));
+        double[] result = new double[16384 * 2];
+        for (int start = 0; start < result.length; start += blockSize * 2) {
+            double[] block = new double[Math.min(blockSize * 2, result.length - start)];
+            for (int i = 0; i < block.length; i += 2) {
+                block[i] = .32 * Math.sin(Math.PI * hz * (start + i) / 48000);
+                block[i + 1] = block[i] * .8;
+            }
+            processor.process(block, 2, 48000);
+            System.arraycopy(block, 0, result, start, block.length);
+        }
+        return result;
+    }
+
+    private static double tailRms(double[] samples) {
+        double power = 0;
+        for (int i = samples.length / 2; i < samples.length; i++) power += samples[i] * samples[i];
+        return Math.sqrt(2 * power / samples.length);
+    }
+
+    @Test void defaultCompressorPresetsRemainAudibleInTheMasterChain() {
+        for (String group : new String[]{"fetCompressor", "multibandCompressor"}) {
+            double rms = tailRms(renderTone("\"" + group + "\":{\"enable\":true}", 440, 64));
+            assertTrue(rms > .08 && rms < .21, group + " RMS " + rms);
+        }
+    }
+
+    @Test void bassAndHeadphoneSurroundAreIndependentOfCallbackSize() {
+        for (String key : new String[]{"bass", "bassMono", "headphoneSurround"}) {
+            boolean headphone = key.equals("headphoneSurround");
+            String effect = "\"" + key + "\":{\"enable\":true" + (headphone ? "}" : ",\"mode\":1}");
+            double[] reference = renderTone(effect, 60, 4096);
+            for (int size : new int[]{64, 127}) assertArrayEquals(reference, renderTone(effect, 60, size), 1e-6);
+            if (headphone) {
+                assertArrayEquals(new double[4352 * 2], Arrays.copyOf(reference, 4352 * 2));
+                assertTrue(tailRms(reference) > .01);
+            } else {
+                assertTrue(tailRms(reference) > .24);
+                assertEquals(.205, tailRms(renderTone(effect, 4000, 64)), .004);
+            }
+        }
+    }
+
     @Test void sharedSpectraMatchExpandedMatrixAcrossBlocksAndReloads() {
         var compact = new MatrixConvolver();
         var expanded = new MatrixConvolver();

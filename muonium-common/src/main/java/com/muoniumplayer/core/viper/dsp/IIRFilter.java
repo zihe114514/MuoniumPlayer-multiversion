@@ -1,4 +1,4 @@
-// 逐行移植自 ViPERDSP/viper/effects/IIRFilter（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
+// 基于 ViPERDSP/viper/effects/IIRFilter（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
 package com.muoniumplayer.core.viper.dsp;
 
 public final class IIRFilter {
@@ -11,7 +11,7 @@ public final class IIRFilter {
     private int bufIndex2_;
 
     private double[] buf_;
-    private float[] bandLevelsWithQ_;
+    private float[] bandDeltas_;
     private MinPhaseIIRCoeffs minPhaseIirCoeffs_;
 
     public IIRFilter(final int bands) {
@@ -20,7 +20,7 @@ public final class IIRFilter {
         samplingRate_ = 44100;
 
         buf_ = new double[496];
-        bandLevelsWithQ_ = new float[31];
+        bandDeltas_ = new float[31];
         minPhaseIirCoeffs_ = new MinPhaseIIRCoeffs();
 
         if (bands == 10 || bands == 15 || bands == 25 || bands == 31) {
@@ -29,7 +29,7 @@ public final class IIRFilter {
         }
 
         for (int i = 0; i < 31; i++) {
-            bandLevelsWithQ_[i] = 0.636f;
+            bandDeltas_[i] = 0f;
         }
 
         reset();
@@ -38,13 +38,19 @@ public final class IIRFilter {
     public void process(final float[] samples, final int frames) {
         if (!enable_) return;
 
+        boolean flat = true;
+        for (int k = 0; k < bands_; k++) {
+            if (bandDeltas_[k] != 0f) { flat = false; break; }
+        }
+        if (flat) return;
         final float[] coeffs = minPhaseIirCoeffs_.getCoefficients();
         if (coeffs == null || frames == 0) return;
 
         for (int i = 0; i < frames; i++) {
             for (int j = 0; j < 2; j++) {
                 final double sample = samples[i * 2 + j];
-                double accumulated = 0.0;
+                // 干声加频段增量，平直时不再由带通滤波器重建原曲。
+                double accumulated = sample;
 
                 for (int k = 0; k < bands_; k++) {
                     final int bufIdx = bufIndex0_ + j * 8 + k * 16;
@@ -62,7 +68,7 @@ public final class IIRFilter {
                     final double tmp = a + b - c;
 
                     buf_[bufIdx + 3] = tmp;
-                    accumulated += tmp * bandLevelsWithQ_[k];
+                    accumulated += tmp * bandDeltas_[k];
                 }
 
                 samples[i * 2 + j] = (float) accumulated;
@@ -98,15 +104,15 @@ public final class IIRFilter {
         bands_ = bands;
         minPhaseIirCoeffs_.updateCoeffs(bands_, samplingRate_);
         for (int i = 0; i < 31; i++) {
-            bandLevelsWithQ_[i] = 0.636f;
+            bandDeltas_[i] = 0f;
         }
         reset();
     }
 
     public void setBandLevel(final int band, final float level) {
-        if (band > 30) return;
+        if (band < 0 || band > 30) return;
         final double bandLevel = Math.pow(10.0, (double) level / 20.0);
-        bandLevelsWithQ_[band] = (float) (bandLevel * 0.636);
+        bandDeltas_[band] = (float) ((bandLevel - 1.0) * 0.636);
     }
 
     public void setBandLevels(final float[] levels, final int count) {

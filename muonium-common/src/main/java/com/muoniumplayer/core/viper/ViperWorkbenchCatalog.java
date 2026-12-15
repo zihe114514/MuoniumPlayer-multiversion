@@ -84,6 +84,25 @@ public final class ViperWorkbenchCatalog {
 
     public static String description(String groupKey) { return DESCRIPTIONS.getOrDefault(groupKey, groupKey); }
 
+    /** 仅在效果开启且预设生效后显示。描述参数状态，不推断实时输入的响度。 */
+    public static String settingNotice(ViperPresetEditor draft, int group) {
+        return switch (draft.groupKey(group)) {
+            case "equalizer" -> draft.hasBandGain(group, "bands") ? null : "各频段均为 0 dB，音色不变";
+            case "dynamicEq" -> draft.hasBandGain(group, "gains") ? null : "增益全为零，请先调一个频段";
+            case "spectrumExtension" -> draft.getNumber(group, draft.fieldIndex(group, "exciter"), 0) == 0
+                    ? "激励量为零，调高才有高频增强" : null;
+            case "diffSurround" -> draft.getNumber(group, draft.fieldIndex(group, "wetDryMix"), 1) == 0
+                    ? "湿干比为零，听不到延迟" : null;
+            case "stereoImager" -> draft.getNumber(group, draft.fieldIndex(group, "lowWidth"), 1) == 1
+                    && draft.getNumber(group, draft.fieldIndex(group, "midWidth"), 1) == 1
+                    && draft.getNumber(group, draft.fieldIndex(group, "highWidth"), 1) == 1
+                    ? "各段均为 100%，宽度不变" : null;
+            case "playbackGainControl" -> draft.getNumber(group, draft.fieldIndex(group, "maxGain"), 1) == 1
+                    ? "增益上限为 0 dB，不放大弱音" : null;
+            default -> null;
+        };
+    }
+
     public static String fieldHint(String group, String field) {
         String key = group + "." + field;
         if ("enable".equals(field)) return "只控制此效果器；ViPER 总链开关独立";
@@ -96,22 +115,36 @@ public final class ViperWorkbenchCatalog {
         if ("convolver.kernelFile".equals(key)) return "从 viper/kernels 选择 .irs / .wav 文件，也保留导入的现有引用";
         if ("convolver.wet".equals(key)) return "0% 保留卷积前的声音，100% 只听卷积。空间感太重时调低。";
         if ("convolver.crossChannel".equals(key)) return "让两侧混入一部分对侧声音。0% 保持文件原有的左右分离度。";
-        if ("bass.frequency".equals(key)) return "调低偏向深沉的低音，调高会覆盖更多鼓声。";
-        if ("bass.gain".equals(key)) return "控制低音的增强量。建议从较小数值开始。";
+        if ("bass.frequency".equals(key) || "bassMono.frequency".equals(key)) return "调低偏向深沉的低音，调高会覆盖更多鼓声。低音炮模式使用固定分频。";
+        if ("bass.gain".equals(key) || "bassMono.gain".equals(key)) return "Pure Bass+ 从 0.5 开始试听。低音盖过人声时调低。";
+        if ("spectrumExtension.exciter".equals(key)) return "控制新增的高频细节。0 时没有增强，齿音突出时调低。";
+        if ("fieldSurround.midImage".equals(key)) return "提高会突出中央的人声，也会提高整体音量。声音过响时向 1 调低。";
+        if ("diffSurround.delay".equals(key)) return "延迟一侧制造方向感。偏向一边时先调低湿干比。";
+        if ("diffSurround.wetDryMix".equals(key)) return "0% 保留原声，100% 让一侧完全延迟。可从 25% 试听。";
+        if ("diffSurround.reverse".equals(key)) return "默认延迟右侧，开启后改为延迟左侧。";
+        if ("stereoImager".equals(group) && field.endsWith("Width")) return "100% 保持原宽度。调低让乐器靠近中央，调高让两侧更开阔。";
+        if ("playbackGainControl.maxGain".equals(key)) return "限制弱音能被放大多少。0 dB 时不会放大弱音。";
         if ("clarity.gain".equals(key)) return "提高后细节更亮，齿音明显时调低。";
         if ("reverb.wet".equals(key)) return "控制余音大小。0% 时听不到混响。";
         if ("reverb.roomSize".equals(key)) return "调大后回声消散得更慢。";
         if ("reverb.damp".equals(key)) return "调大后高频余音消散得更快，回响更柔和。";
         if ("ddc.device".equals(key)) return "从 viper/ddc 选择 .vdc 系数文件";
         if (compressor(group)) {
-            if (field.startsWith("ratio")) return "ViPER 压缩控制量，保留原配置域；不能解释为常见的 4:1 压缩比";
-            if (timeField(field)) return "预设的时间配置值；ViPER setter 还有指数映射，不把它当作实测响应时间";
-            if (dbField(field)) return "预设的 dB 配置值；ViPER setter 继续沿用原有映射";
             if (field.contains("Auto")) return "自动模式开启后，对应手动控制量由算法接管";
+            if (field.startsWith("ratio")) return "0% 不压缩，100% 对应 2:1，200% 对应 3:1。百分比不能解释为音量变化。";
+            if (field.startsWith("threshold")) return "门限越低，越多声音会被压低。";
+            if (field.startsWith("gain")) return "关闭自动增益后，用它补回压缩损失的音量。";
+            if (field.startsWith("kneeMulti")) return "自动拐点开启时，调高让门限附近的变化更柔和。";
+            if (field.startsWith("knee")) return "关闭自动拐点后，调大可让压缩逐渐介入。";
+            if (field.startsWith("attack")) return "关闭自动起音后，调短可压住鼓点，调长保留冲击力。";
+            if (field.startsWith("release")) return "关闭自动释放后，调长让音量恢复得更平缓。";
+            if (field.startsWith("maxAttack")) return "自动起音的最长时间，调短可更快压住突发强音。";
+            if (field.startsWith("maxRelease")) return "自动释放的最长时间，过短容易听到音量起伏。";
         }
         if ("dynamicEq.qs".equals(key)) return "Peak 使用 Q；Shelf 使用坡度，编辑时限制为 0.5–1 以保持系数有限";
         if ("dynamicEq.thresholds".equals(key)) return "输入 RMS 超过门限后逐渐达到设定增益";
-        if ("dynamicEq.attacks".equals(key) || "dynamicEq.releases".equals(key)) return "动态 EQ 的毫秒域，和 FET 的时间配置域不同";
+        if ("dynamicEq.attacks".equals(key)) return "调短会更快响应鼓点等短促声音。";
+        if ("dynamicEq.releases".equals(key)) return "调长会让该频段更缓慢地恢复原音。";
         if ("jdspReverb.custom".equals(key)) return "开启后使用自定义参数；关闭时使用房间预设";
         if ("jdspReverb.preset".equals(key)) return "19 个房间/板式混响预设；自定义模式下不使用";
         if ("jdspReverb.spin".equals(key)) return "混响调制的 LFO 频率";

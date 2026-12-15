@@ -59,7 +59,7 @@ public final class ViPER {
     };
 
     // —— 扩展（非上游 ViPER）：JamesDSP 混响，挂在 ViPER 全链之后、输出段之前 ——
-    private final JdspReverb jdspReverb_ = new JdspReverb();
+    private final JdspReverb jdspReverb_ = JdspReverb.forMusic();
     /** 当前 JamesDSP 混响参数（采样率变化时按它重建）。 */
     private ViPERParams.JdspReverbParams jdspReverbParams_ = new ViPERParams.JdspReverbParams();
 

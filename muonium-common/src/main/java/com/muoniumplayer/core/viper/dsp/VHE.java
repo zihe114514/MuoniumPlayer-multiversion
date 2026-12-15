@@ -11,7 +11,7 @@ import java.nio.ByteOrder;
 /**
  * VHE — Virtual Headphone / Virtual Surround (耳机环绕 / 虚拟声场).
  *
- * Line-by-line Java port of NEURAX-FX/ViPERDSP {@code viper/effects/VHE.{h,cpp}}.
+ * Based on NEURAX-FX/ViPERDSP {@code viper/effects/VHE.{h,cpp}}.
  *
  * Mirror notes vs. upstream:
  *  - Upstream stores the 5x2x2 impulse-response tables as C {@code static const float[]}
@@ -20,10 +20,8 @@ import java.nio.ByteOrder;
  *    under {@code /com/muoniumplayer/viper/vhe/} and loaded at reset() time instead.
  *  - The scalar *gain* constants are not arrays, so they are kept here (mirroring
  *    VHE.cpp) rather than emitted as resources.
- *  - {@code PConvSingle} (the partitioned convolver) and {@code WaveBuffer} are provided
- *    by sibling agents; this class calls them with the exact upstream method names in
- *    first-letter-lowercase Java form. If either class is absent the compile step will
- *    report a "cannot find symbol" — that residual error is expected and tolerated.
+ *  - A single partition holds pending input and the previous output. The latency
+ *    is exactly CONV_SIZE frames regardless of the host callback size.
  *  - Resource-missing or unsupported (level/rate) paths mirror the upstream "do not load
  *    kernel" behaviour: the convolver stays unusable and {@link #process} bypasses
  *    (returns the input frame count). No exceptions are thrown and {@link #process} does
@@ -42,21 +40,16 @@ public final class VHE {
 
     private int samplingRate_;
     private int effectLevel_;
-    private int convSize_;
+    private int position;
 
     private final PConvSingle convLeft_ = new PConvSingle();
     private final PConvSingle convRight_ = new PConvSingle();
-    private final WaveBuffer bufA_;
-    private final WaveBuffer bufB_;
+    private final float[] partition = new float[CONV_SIZE * 2];
 
     public VHE() {
         enable_ = false;
         samplingRate_ = DEFAULT_SAMPLING_RATE;
         effectLevel_ = 0;
-        convSize_ = 0;
-        // The partition loop needs strictly more than one segment before consuming it.
-        bufA_ = new WaveBuffer(2, CONV_SIZE * 2);
-        bufB_ = new WaveBuffer(2, 0x1000);
         reset();
     }
 
@@ -68,24 +61,27 @@ public final class VHE {
      */
     public int process(final float[] source, final float[] dest, final int frameSize) {
         if (enable_ && convLeft_.instanceUsable() && convRight_.instanceUsable()) {
-            if (bufA_.pushSamples(source, frameSize) != 0) {
-                while (bufA_.getBufferOffset() > convSize_) {
-                    final float[] buffer = bufA_.getBuffer();
-                    convLeft_.convolveInterleaved(buffer, 0);
-                    convRight_.convolveInterleaved(buffer, 1);
-                    bufB_.pushSamples(buffer, convSize_);
-                    bufA_.popSamples(convSize_, true);
+            // 先交付上个分区的同位置输出，再写入本帧。任意回调大小都固定延迟一分区。
+            for (int i = 0; i < frameSize * 2; i++) {
+                float sample = source[i];
+                dest[i] = partition[position];
+                partition[position++] = sample;
+                if (position == partition.length) {
+                    convLeft_.convolveInterleaved(partition, 0);
+                    convRight_.convolveInterleaved(partition, 1);
+                    position = 0;
                 }
-                return bufB_.popSamples(dest, frameSize, false);
             }
+        } else if (source != dest) {
+            System.arraycopy(source, 0, dest, 0, frameSize * 2);
         }
         return frameSize;
     }
 
     /** Mirror of {@code void VHE::Reset()}. */
     public void reset() {
-        bufA_.reset();
-        bufB_.reset();
+        java.util.Arrays.fill(partition, 0f);
+        position = 0;
 
         convLeft_.reset();
         convLeft_.unloadKernel();
@@ -138,7 +134,6 @@ public final class VHE {
             convLeft_.loadKernel(preparedLeft.samples(), gain, preparedLeft.frames(), CONV_SIZE);
             convRight_.loadKernel(preparedRight.samples(), gain, preparedRight.frames(), CONV_SIZE);
         }
-        convSize_ = CONV_SIZE;
     }
 
     /** Mirror of {@code bool VHE::GetEnable() const}. */

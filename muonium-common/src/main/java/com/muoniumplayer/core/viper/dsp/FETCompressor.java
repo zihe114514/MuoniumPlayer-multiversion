@@ -1,7 +1,7 @@
-// 逐行移植自 ViPERDSP/viper/effects/FETCompressor（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
+// 基于 ViPERDSP/viper/effects/FETCompressor（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
 package com.muoniumplayer.core.viper.dsp;
 
-// 逐行移植自 ViPERDSP/viper/effects/FETCompressor.h/.cpp
+// 单段与多段使用同一预设域。阈值、增益和拐点为自然对数幅度，时间为秒。
 public final class FETCompressor {
     private static final int DEFAULT_SAMPLING_RATE = 44100;
     private static final float K_NATURAL_LOG_TO_DB = 8.685889638F;
@@ -32,16 +32,12 @@ public final class FETCompressor {
     private float ratio_;
     private float runningPeak_;
     private float runningRms_;
-    private float attack1_;
     private float attack2_;
-    private float release1_;
     private float release2_;
     private float kneeMulti_;
     private float maxAttack_;
     private float maxRelease_;
-    private float crest1_;
     private float crest2_;
-    private float adapt1_;
     private float adapt2_;
 
     public FETCompressor() {
@@ -52,10 +48,10 @@ public final class FETCompressor {
         autoRelease_ = true;
         noClip_ = true;
         samplingRate_ = DEFAULT_SAMPLING_RATE;
-        attackRaw_ = 0.514679f;
-        releaseRaw_ = 0.384311f;
-        crestRaw_ = 0.615689f;
-        adaptRaw_ = 0.660964f;
+        attackRaw_ = .020f;
+        releaseRaw_ = .050f;
+        crestRaw_ = .100f;
+        adaptRaw_ = 2f;
 
         setThreshold(0.0f);
         setRatio(0.0f);
@@ -64,8 +60,8 @@ public final class FETCompressor {
         setAttack(attackRaw_);
         setRelease(releaseRaw_);
         setKneeMulti(0.5f);
-        setMaxAttack(0.879450f);
-        setMaxRelease(0.884311f);
+        setMaxAttack(.08f);
+        setMaxRelease(.1f);
         setCrest(crestRaw_);
         setAdapt(adaptRaw_);
         reset();
@@ -89,7 +85,7 @@ public final class FETCompressor {
     }
 
     public void reset() {
-        smoothingCoeff_ = calculateExpSomething(samplingRate_, 0.05f);
+        smoothingCoeff_ = coefficient(samplingRate_, 0.05f);
         smoothedThreshold_ = threshold_;
         smoothedGain_ = gain_;
         runningPeak_ = 0.000001f;
@@ -104,15 +100,17 @@ public final class FETCompressor {
     }
 
     public void setThreshold(float value) {
-        threshold_ = (float) Math.log(Math.pow(10.0f, value * -60.0f / 20.0f));
+        threshold_ = Math.min(0f, value);
     }
 
     public void setRatio(float value) {
-        ratio_ = -value;
+        // 旧配置的控制值为 0 到 -2。0 不压缩，-1 对应 2:1，-2 对应 3:1。
+        float amount = Math.max(0f, Math.min(2f, -value));
+        ratio_ = amount / (1f + amount);
     }
 
     public void setKnee(float value) {
-        knee_ = (float) Math.log(Math.pow(10.0f, value * 60.0f / 20.0f));
+        knee_ = Math.max(0f, value);
     }
 
     public void setKneeAuto(boolean enable) {
@@ -120,7 +118,7 @@ public final class FETCompressor {
     }
 
     public void setGain(float value) {
-        gain_ = (float) Math.log(Math.pow(10.0f, value * 60.0f / 20.0f));
+        gain_ = value;
     }
 
     public void setGainAuto(boolean enable) {
@@ -129,8 +127,7 @@ public final class FETCompressor {
 
     public void setAttack(float value) {
         attackRaw_ = value;
-        attack1_ = (float) Math.exp(value * 7.600903f - 9.21034f);
-        attack2_ = calculateTimeCoeff(samplingRate_, value, 7.600903f, -9.21034f);
+        attack2_ = coefficient(samplingRate_, value);
     }
 
     public void setAttackAuto(boolean enable) {
@@ -139,8 +136,7 @@ public final class FETCompressor {
 
     public void setRelease(float value) {
         releaseRaw_ = value;
-        release1_ = (float) Math.exp(value * 5.991465f - 5.298317f);
-        release2_ = calculateTimeCoeff(samplingRate_, value, 5.991465f, -5.298317f);
+        release2_ = coefficient(samplingRate_, value);
     }
 
     public void setReleaseAuto(boolean enable) {
@@ -148,27 +144,25 @@ public final class FETCompressor {
     }
 
     public void setKneeMulti(float value) {
-        kneeMulti_ = value * 4.0f;
+        kneeMulti_ = value;
     }
 
     public void setMaxAttack(float value) {
-        maxAttack_ = (float) Math.exp(value * 7.600903f - 9.21034f);
+        maxAttack_ = value;
     }
 
     public void setMaxRelease(float value) {
-        maxRelease_ = (float) Math.exp(value * 5.991465f - 5.298317f);
+        maxRelease_ = value;
     }
 
     public void setCrest(float value) {
         crestRaw_ = value;
-        crest1_ = (float) Math.exp(value * 5.991465f - 5.298317f);
-        crest2_ = calculateTimeCoeff(samplingRate_, value, 5.991465f, -5.298317f);
+        crest2_ = coefficient(samplingRate_, value);
     }
 
     public void setAdapt(float value) {
         adaptRaw_ = value;
-        adapt1_ = (float) Math.exp(value * 1.386294f);
-        adapt2_ = calculateTimeCoeff(samplingRate_, value, 1.386294f, 0.0f);
+        adapt2_ = coefficient(samplingRate_, value);
     }
 
     public void setNoClip(boolean enable) {
@@ -196,7 +190,6 @@ public final class FETCompressor {
 
         float attackCoeff = attack2_;
         float releaseCoeff = release2_;
-        float adaptiveAttackTime = attack1_;
 
         final float runningPeak = runningPeak_ + crest2_ * (in2 - runningPeak_);
         final float runningRms = runningRms_ + crest2_ * (in2 - runningRms_);
@@ -210,52 +203,17 @@ public final class FETCompressor {
 
         final float crestRatio = in2 / runningRms;
 
-        if (autoAttack_) {
-            adaptiveAttackTime = 2.0f * maxAttack_ / crestRatio;
-            if (adaptiveAttackTime <= 0.0f) {
-                attackCoeff = 1.0f;
-            } else {
-                attackCoeff = calculateExpSomething(samplingRate_, adaptiveAttackTime);
-            }
-        }
-
-        if (autoRelease_) {
-            final float adaptiveReleaseTime = 2.0f * maxRelease_ / crestRatio - adaptiveAttackTime;
-            if (adaptiveReleaseTime <= 0.0f) {
-                releaseCoeff = 1.0f;
-            } else {
-                releaseCoeff = calculateExpSomething(samplingRate_, adaptiveReleaseTime);
-            }
-        }
+        // 瞬态越强，起音越快。自动模式仍以配置的最大时间为上限。
+        if (autoAttack_) attackCoeff = coefficient(samplingRate_, maxAttack_ / Math.max(1f, crestRatio));
+        if (autoRelease_) releaseCoeff = coefficient(samplingRate_, maxRelease_ / Math.max(1f, (float) Math.sqrt(crestRatio)));
 
         final float logInput = (float) Math.log(in >= 0.000001f ? (float) in : 0.000001f);
 
         final float diff = logInput - smoothedThreshold_;
-        float ratioMul;
-        float halfThreshGr;
-        float halfKnee;
-        float kneeWidth;
-
-        if (!autoKnee_) {
-            final float negRatio = -ratio_;
-            kneeWidth = knee_;
-            halfThreshGr = smoothedThreshold_ * negRatio * 0.5f;
-            halfKnee = kneeWidth * 0.5f;
-            ratioMul = negRatio;
-        } else {
-            halfThreshGr = smoothedThreshold_ * 0.5f;
-            final float kneeBase = adaptiveGainState_ + halfThreshGr;
-            kneeWidth = -(kneeBase * kneeMulti_);
-            if (kneeWidth <= 0.0f) {
-                ratioMul = 1.0f;
-                halfKnee = 0.0f;
-                kneeWidth = 0.0f;
-            } else {
-                ratioMul = 1.0f;
-                halfKnee = kneeWidth * 0.5f;
-            }
-        }
-
+        // 自动拐点只改变膝宽，不能覆盖压缩量。
+        final float kneeWidth = autoKnee_
+                ? Math.max(0f, -smoothedThreshold_ * .5f - adaptiveGainState_) * kneeMulti_ : knee_;
+        final float halfKnee = kneeWidth * .5f;
         float gainReduction;
         if (diff >= halfKnee) {
             gainReduction = diff;
@@ -267,7 +225,7 @@ public final class FETCompressor {
             gainReduction = shifted * shifted / doubled;
         }
 
-        gainReduction *= ratioMul;
+        gainReduction *= ratio_;
 
         final float relSmoothed = releaseSmoothGr_ + (gainReduction - releaseSmoothGr_) * releaseCoeff;
         if (gainReduction <= relSmoothed) {
@@ -278,41 +236,19 @@ public final class FETCompressor {
         releaseSmoothGr_ = gainReduction;
         final float smoothedGr = attackSmoothGr_ + atkDiff * attackCoeff;
 
-        final float negSmoothedGr = -smoothedGr;
-        final float adaptTarget = negSmoothedGr - halfThreshGr - adaptiveGainState_;
         attackSmoothGr_ = smoothedGr;
 
-        adaptiveGainState_ = adaptiveGainState_ + adaptTarget * adapt2_;
-
-        if (autoGain_) {
-            if (!noClip_) {
-                final float makeupGain = adaptiveGainState_ + halfThreshGr;
-                return Math.exp(negSmoothedGr - makeupGain);
-            }
-            float outputLevel = logInput - smoothedGr;
-            float makeupGain = halfThreshGr + adaptiveGainState_;
-            if (outputLevel - makeupGain > 0.0011512704f) {
-                outputLevel = outputLevel - halfThreshGr;
-                outputLevel = outputLevel + 0.0011512704f;
-                makeupGain = outputLevel + halfThreshGr;
-                adaptiveGainState_ = outputLevel;
-            }
-            return Math.exp(negSmoothedGr - makeupGain);
+        // 由实际衰减缓慢补偿，避免刚启动就按阈值给安静段加十几 dB。
+        adaptiveGainState_ += (smoothedGr - adaptiveGainState_) * adapt2_;
+        float makeup = autoGain_ ? Math.min(6f / K_NATURAL_LOG_TO_DB, adaptiveGainState_) : smoothedGain_;
+        if (autoGain_ && noClip_ && logInput + makeup - smoothedGr > 0f) {
+            makeup = smoothedGr - logInput;
+            adaptiveGainState_ = Math.max(0f, makeup);
         }
-
-        return Math.exp(smoothedGain_ - smoothedGr);
+        return Math.exp(makeup - smoothedGr);
     }
 
-    private static float calculateExpSomething(final int samplingRate, final float time) {
-        return 1.0f - (float) Math.exp(-1.0f / (time * samplingRate));
-    }
-
-    private static float calculateTimeCoeff(
-            final int samplingRate, final float value, final float scale, final float offset) {
-        final float time = (float) Math.exp(value * scale + offset);
-        if (time <= 0.0f) {
-            return 1.0f;
-        }
-        return calculateExpSomething(samplingRate, time);
+    private static float coefficient(int rate, float seconds) {
+        return seconds > 0 ? (float) -Math.expm1(-1.0 / (rate * seconds)) : 1f;
     }
 }
