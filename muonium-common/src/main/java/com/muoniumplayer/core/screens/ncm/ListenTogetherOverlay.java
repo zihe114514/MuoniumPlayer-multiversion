@@ -24,7 +24,9 @@ import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
-import com.muoniumplayer.party.MpRoom;
+import com.muoniumplayer.party.relay.MpRelay;
+import com.muoniumplayer.party.direct.MpDirect;
+import com.muoniumplayer.party.ui.MpPartyOverlay;
 
 import java.awt.image.BufferedImage;
 import java.util.List;
@@ -69,14 +71,9 @@ public final class ListenTogetherOverlay extends NcmSheet {
      */
     private boolean joinPage;
 
-    /**
-     * 总览页四段内容（不可用 / 连接中 / 空闲 / 房间进行中）的容器引用。
-     *
-     * <p>放在外面而不是建在 {@link #showOverview()} 的闭包里，是因为翻页时这一层会被
-     * {@link NcmSheet#beginPage()} 清掉重建——下一次建完之后还得能由 {@link #onRender}
-     * 继续推动显隐，所以引用必须活过那次清空。</p>
-     */
-    private final Panel[] overviewSections = new Panel[5];
+    private boolean officialPage;
+    private Panel home, connecting, officialRoom;
+    private String roomError = "";
 
     private String bakedQrContent = "";
     private volatile boolean bakingQr;
@@ -100,7 +97,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
     }
 
     public void handleEscape() {
-        if (joinPage) {
+        if (joinPage || officialPage) {
             // NcmSheet#back(Runnable) 把这次翻页标成反向，让 pageDelta 朝负向滑回总览页。
             back(this::showOverview).run();
         } else {
@@ -119,80 +116,134 @@ public final class ListenTogetherOverlay extends NcmSheet {
         return false;
     }
 
-    /**
-     * 房间状态由后台线程推进，每帧都要把四段内容里哪段该显示推一遍。
-     *
-     * <p>挂在 {@link #onRender} 而不是塞进 {@link NcmSheet#sheet} 的回调 —— 后者只管弹窗
-     * 自身的尺寸与位置，加上「总览 ↔ 加入房间」的翻页透明度，混进业务状态切换会撑到一百行。
-     * 这里只读 {@link ListenTogetherService} 的快照并切显隐，与 UI 时钟解耦。</p>
-     */
     @Override
     public void onRender(double mouseX, double mouseY) {
-        super.onRender(mouseX, mouseY);
-        if (joinPage) return;
-        if (overviewSections[0] == null) return;
-        boolean available = ListenTogetherService.isAvailable();
-        ListenTogetherService.Phase phase = ListenTogetherService.getPhase();
-        boolean busy = phase == ListenTogetherService.Phase.CONNECTING;
-        boolean active = phase == ListenTogetherService.Phase.ACTIVE;
-        // 官方区（0=警告卡 / 1=连接中 / 2=空闲卡）随官方状态切换；4=下排两卡
-        // （服务器房间/直连房间）在官方不占满页面时**常驻显示**——官方不可用时
-        // 它们是唯一的可用入口，警告卡与它同屏，不能被整页盖住。
-        overviewSections[0].setHidden(available || busy || active);
-        overviewSections[1].setHidden(!available || !busy);
-        overviewSections[2].setHidden(!available || busy || active);
-        overviewSections[3].setHidden(!available || busy || !active);
-        overviewSections[4].setHidden(busy || active);
-        if (!active) {
-            for (double[] slot : memberReveal) slot[0] = 0.0;
-            qrReveal = 0.0;
+        if (!joinPage && !officialPage && home != null) {
+            boolean busy = ListenTogetherService.getPhase() == ListenTogetherService.Phase.CONNECTING;
+            boolean active = ListenTogetherService.isActive();
+            connecting.setHidden(!busy);
+            officialRoom.setHidden(!active);
+            home.setHidden(busy || active);
+            if (!active) {
+                for (double[] slot : memberReveal) slot[0] = 0.0;
+                qrReveal = 0.0;
+            } else ensureQrTexture();
         }
-        ensureQrTexture();
+        super.onRender(mouseX, mouseY);
     }
-    // ──────────────────────────── 总览页 ────────────────────────────
 
     private void showOverview() {
-        // 初次进入 / 从加入房间页回退，都走这条路。NcmSheet#beginPage 帮我们清掉旧页并切翻页方向。
         beginPage();
-        joinPage = false;
+        joinPage = officialPage = false;
         inviteField = null;
-        for (double[] slot : memberReveal) slot[0] = 0.0;
-        qrReveal = 0.0;
-
-        final Panel dialog = sheet(474, this::targetOverviewHeight);
-        // 副标题写清楚是哪一家的房间：两个源的房间互不相通，界面上却共用这一块面板，
-        // 「和好友一起听」这句话单独看分不出对方要登的是哪个 App。
-        addTitle(dialog, "一起听", "与好友共享同一条播放进度 · "
-                + ListenTogetherService.backendLabel() + "官方房间");
-        // 服务器房间入口常驻在标题右侧：它和网易云官方一起听是两套互不相干的实现，
-        // 但对用户是同一件事，所以合并在这一个面板里。四种状态下都要能点到 ——
-        // 网易云那半边不可用（没登录 / 非网易云源）时，服务器房间照样能用。
-        addServerRoomPill(dialog);
-
-        overviewSections[0] = section(dialog);
-        buildUnavailable(overviewSections[0]);
-        overviewSections[1] = section(dialog);
-        buildConnecting(overviewSections[1]);
-        overviewSections[2] = section(dialog);
-        buildIdle(overviewSections[2]);
-        overviewSections[3] = section(dialog);
-        buildActive(overviewSections[3]);
-        // 常驻区：服务器房间 / 直连房间两张卡。官方空闲或不可用时与官方区同屏——
-        // 它们不受登录态与音源限制，官方不可用时就是唯一的可用入口。
-        overviewSections[4] = section(dialog);
-        buildSelfHostedRow(overviewSections[4]);
-
+        Panel dialog = sheet(474, () -> ListenTogetherService.isActive() ? 544.0 : 334.0);
+        addTitle(dialog, "一起听", "和朋友听同一首歌");
+        connecting = section(dialog);
+        buildConnecting(connecting);
+        officialRoom = section(dialog);
+        buildActive(officialRoom);
+        home = section(dialog);
+        buildHome(home);
         addStatusLine(dialog);
     }
 
-    /** 总览页高度：官方区（警告/空闲）+ 常驻三卡（两行），随状态收缩。 */
-    private double targetOverviewHeight() {
-        if (!ListenTogetherService.isAvailable()) return 448.0;
-        ListenTogetherService.Phase phase = ListenTogetherService.getPhase();
-        if (phase == ListenTogetherService.Phase.CONNECTING) return 448.0;
-        if (phase == ListenTogetherService.Phase.ACTIVE) return 544.0;
-        // 空闲态：全宽官方卡 + 两张半宽卡 + 一张全宽中继卡 + 两行脚注。
-        return 448.0;
+    private boolean otherRoom() {
+        return MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin();
+    }
+
+    private String summary() {
+        if (!roomError.isEmpty()) return roomError;
+        if (MpRelay.engaged()) {
+            MpRelay r = MpRelay.instance();
+            if (r.isPending()) return "正在连接好友房间…";
+            return "好友房间  " + r.roomCode() + "    " + MpPartyClient.members().size() + " 人";
+        }
+        if (MpDirect.isPendingJoin()) return "正在连接直连房间…";
+        if (otherRoom()) return (MpDirect.isActive() ? "直连房间" : "本服房间")
+                + "    " + MpPartyClient.members().size() + " 人";
+        return "好友房间";
+    }
+
+    private void buildHome(Panel host) {
+        LabelWidget status = new LabelWidget(this::summary, FontManager.pf14bold);
+        host.addChild(status);
+        status.setClickable(false).setBeforeRenderCallback(() -> {
+            status.setColor(roomError.isEmpty() ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT) : ERROR_COLOR);
+            status.setMaxWidth(Math.max(1, host.getWidth() - 32));
+            status.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            status.setPosition(16, 72);
+        });
+        LabelWidget track = new LabelWidget(() -> {
+            if (MpPartyClient.inRoom()) {
+                var playing = MpPartyClient.currentTrack();
+                return playing == null ? "还没有歌，去房间点一首吧" : "正在听  " + playing.name;
+            }
+            return "不在同一个游戏服务器，也能用六位房间号加入";
+        }, FontManager.pf12);
+        host.addChild(track);
+        track.setClickable(false).setBeforeRenderCallback(() -> {
+            track.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            track.setMaxWidth(Math.max(1, host.getWidth() - 32));
+            track.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            track.setPosition(16, 97);
+        });
+        homeButton(host, 120, 0, 2, true, () -> MpRelay.engaged() || otherRoom() ? "返回房间" : "创建房间", () -> {
+            if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
+            String error = MpPartyOverlay.startHosting();
+            if (error != null) { roomError = error; return; }
+            openRelayRoom();
+        });
+        homeButton(host, 120, 1, 2, false, () -> MpRelay.engaged() ? "房间与邀请" : otherRoom() ? "返回听歌" : "加入房间", () -> {
+            if (MpRelay.engaged() || !otherRoom()) openRelayRoom();
+            else dispose();
+        });
+        addFootnote(host, "其他方式", 184);
+        homeButton(host, 204, 0, 2, false, () -> "本服 / 局域网", () -> {
+            if (MpRelay.engaged() || MpDirect.isActive() || MpDirect.isPendingJoin()) roomError = "请先退出当前房间，再进入本服房间";
+            else openServerRoom();
+        });
+        homeButton(host, 204, 1, 2, false, () -> "直连房间", () -> {
+            if (MpRelay.engaged()) roomError = "请先退出好友房间，再使用直连";
+            else openDirectRoom();
+        });
+        homeButton(host, 252, 0, 1, false, () -> "官方一起听  ·  " + (ListenTogetherService.isAvailable()
+                ? ListenTogetherService.backendLabel() : unavailableActionLabel()), () -> {
+            if (MpRelay.engaged() || otherRoom()) { roomError = "请先退出当前房间，再使用官方一起听"; return; }
+            if (ListenTogetherService.isAvailable()) { showOfficialPage(); return; }
+            dispose();
+            if (needsSourceSwitch()) NCMScreen.getInstance().openMusicSourceManager();
+            else NCMScreen.getInstance().openAccountManager();
+        });
+    }
+
+    private void openCurrent() {
+        if (MpRelay.engaged() && MpRelay.instance().isPending()) openRelayRoom();
+        else if (MpDirect.isPendingJoin()) openDirectRoom();
+        else openServerRoom();
+    }
+
+    private void homeButton(Panel host, double y, int column, int count, boolean primary,
+                            Supplier<String> text, Runnable action) {
+        RoundedButtonWidget button = new RoundedButtonWidget(text, FontManager.pf12bold);
+        host.addChild(button);
+        button.setGlassRim(GlassLook.Surface.PLAYER);
+        button.setRadius(9);
+        button.setOnClickCallback((x, py, key) -> {
+            if (key != 0) return false;
+            roomError = "";
+            action.run();
+            return true;
+        });
+        double[] hover = {0};
+        button.setBeforeRenderCallback(() -> {
+            double w = Math.max(1, (host.getWidth() - 32 - 8 * (count - 1)) / count);
+            button.setBounds(w, y == 120 ? 44 : 38);
+            button.setPosition(16 + column * (w + 8), y);
+            hover[0] = Interpolations.interpolate(hover[0], button.isHovering() ? 1 : 0, .22f);
+            button.setColor(mix(NCMScreen.getColor(primary ? NCMScreen.ColorType.ACCENT : NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    NCMScreen.getColor(primary ? NCMScreen.ColorType.ACCENT_HOVER : NCMScreen.ColorType.ELEMENT_HOVER), hover[0]));
+            button.setTextColor(primary ? 0xFFFFFF : NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
+        });
     }
 
     /** 一段内容的容器：本身不画任何东西，只是用来整段切显隐。 */
@@ -220,209 +271,10 @@ public final class ListenTogetherOverlay extends NcmSheet {
         });
     }
 
-    // ──────────────────────────── 不可用 ────────────────────────────
-
-    /**
-     * 官方一起听不可用（未登录 / 音源不支持）时的提示。
-     *
-     * <p>刻意做成<b>上半一块紧凑卡</b>而不是占满整页：服务器房间与直连房间不受登录态与
-     * 音源限制，此时仍然完全可用——它们的两张入口卡就挂在这块提示的下面（
-     * {@link #buildIdle} 的下排），把整页让给警告等于告诉用户「全都没了」。</p>
-     */
-    private void buildUnavailable(final Panel host) {
-        RoundedRectWidget card = new RoundedRectWidget();
-        host.addChild(card);
-        card.setGlassRim(GlassLook.Surface.PLAYER);
-        card.setClickable(false);
-        card.setRadius(10);
-        card.setBeforeRenderCallback(() -> {
-            card.setBounds(Math.max(1, host.getWidth() - 32), 76);
-            card.setPosition(16, 68);
-            card.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-            card.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-        });
-
-        LabelWidget icon = new LabelWidget(FontelloIcons.WARNING, FontManager.fontello22);
-        host.addChild(icon);
-        icon.setClickable(false);
-        icon.setBeforeRenderCallback(() -> {
-            icon.setColor(WARN_COLOR);
-            icon.setPosition(32, 92);
-        });
-
-        LabelWidget title = new LabelWidget("官方一起听暂不可用", FontManager.pf14bold);
-        host.addChild(title);
-        title.setClickable(false);
-        title.setBeforeRenderCallback(() -> {
-            title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            title.setPosition(68, 86);
-        });
-
-        LabelWidget detail = new LabelWidget(this::unavailableReason, FontManager.pf12);
-        host.addChild(detail);
-        detail.setClickable(false);
-        detail.setBeforeRenderCallback(() -> {
-            detail.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            // 右界 = 右侧动作键（150 宽，贴右缘 16）的左缘再让 8：原来的定值 -240 在窄弹窗
-            // 下把说明夹到只剩 8 个字，而动作键其实只占右端一小截。
-            detail.setMaxWidth(Math.max(60, host.getWidth() - 68 - 166 - 8));
-            detail.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            detail.setPosition(68, 106);
-        });
-
-        // 登录 / 换源按钮：不再占满整行，收窄成右侧动作键——下方还有两张可用的入口卡。
-        final double[] hover = new double[1];
-        RoundedButtonWidget action = new RoundedButtonWidget(this::unavailableActionLabel, FontManager.pf12bold);
-        host.addChild(action);
-        action.setGlassRim(GlassLook.Surface.PLAYER);
-        action.setRadius(8);
-        action.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            dispose();
-            if (needsSourceSwitch()) {
-                NCMScreen.getInstance().openMusicSourceManager();
-            } else {
-                NCMScreen.getInstance().openAccountManager();
-            }
-            return true;
-        });
-        action.setBeforeRenderCallback(() -> {
-            hover[0] = Interpolations.interpolate(hover[0], action.isHovering() ? 1.0 : 0.0, .22f);
-            action.setBounds(150, 34);
-            action.setPosition(Math.max(1, host.getWidth() - 16 - 150), 86);
-            action.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF, hover[0] * .16));
-            action.setTextColor(0xFFFFFF);
-        });
-    }
-
-    // ──────────────────────────── 服务器房间（mpsync 服务端 mod） ────────────────────────────
-
-    /**
-     * 标题右侧那颗常驻的「服务器房间」按钮。
-     *
-     * <p>网易云官方一起听与服务器房间是两套完全独立的实现（一个走网易云的接口，一个走本服的
-     * 服务端 mod），但对用户是同一件事，所以入口合并在这一个面板里。这颗按钮在四种状态下都在，
-     * 因为网易云那半边不可用时（没登录、或当前音源不是网易云）服务器房间照样能用。</p>
-     */
-    private void addServerRoomPill(final Panel dialog) {
-        final double[] hover = new double[1];
-        RoundedButtonWidget pill = new RoundedButtonWidget(this::sourcePillLabel, FontManager.pf12bold);
-        dialog.addChild(pill);
-        pill.setGlassRim(GlassLook.Surface.PLAYER);
-        pill.setRadius(8);
-        pill.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            openServerRoom();
-            return true;
-        });
-        pill.setBeforeRenderCallback(() -> {
-            boolean present = MpPartyClient.serverPresent();
-            boolean inRoom = MpPartyClient.inRoom();
-            boolean directOn = com.muoniumplayer.party.direct.MpDirect.isActive();
-            hover[0] = Interpolations.interpolate(hover[0], pill.isHovering() ? 1.0 : 0.0, .22f);
-            pill.setBounds(pillLabelWidth(), 28);
-            pill.setPosition(Math.max(1, dialog.getWidth() - 16 - pill.getWidth()), 14);
-            if (inRoom || directOn) {
-                // 有活跃会话（服务器房间或直连）：绿底白字，一眼看出「现在连着的是它」。
-                pill.setColor(mix(OK_COLOR, 0xFFFFFF, hover[0] * .18));
-                pill.setTextColor(0xFFFFFF);
-            } else {
-                pill.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                        NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover[0]));
-                pill.setTextColor(present ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
-                        : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            }
-            pill.setFillAlpha(inRoom || directOn ? 1.0f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            // 服务端没装也照样可点：房间面板会把「这台服务器没装服务端 mod」直接写在脸上，
-            // 比让入口凭空消失、用户以为功能不存在要好。
-        });
-
-        // 来源状态行：pill 下方一行小字，把「当前会话是哪条链路的」写成一句话。
-        LabelWidget source = new LabelWidget(this::sourceStateLine, FontManager.pf10bold);
-        dialog.addChild(source);
-        source.setClickable(false);
-        source.setBeforeRenderCallback(() -> {
-            source.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            source.setMaxWidth(Math.max(1, dialog.getWidth() - 32));
-            source.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            source.setPosition(16, 57);
-        });
-    }
-
-    /**
-     * 右上角 pill 的文案：按活跃会话分级。
-     *
-     * <p>直连会话的房间快照与服务器房间写的是<b>同一个字段</b>（{@code MpPartyClient.room}），
-     * 所以 {@code inRoom()} 在直连会话里恒为真 —— 不能拿它当「MC 服务器会话」的证据，
-     * 否则直连会话会被误报成「双会话并行」。直连优先判定后再看 inRoom。</p>
-     */
-    private String sourcePillLabel() {
-        boolean inRoom = MpPartyClient.inRoom();
-        boolean directOn = com.muoniumplayer.party.direct.MpDirect.isActive();
-        if (directOn) return inRoom ? "直连房间 · 在听" : "直连房间";
-        if (inRoom) return "服务器房间 · 在房";
-        return "服务器房间";
-    }
-
-    private double pillLabelWidth() {
-        String label = sourcePillLabel();
-        return Math.max(96, FontManager.pf12bold.getStringWidthD(label) + 24);
-    }
-
-    /**
-     * 来源状态行：一句话讲清当前会话来自哪条链路。
-     *
-     * <p>与 {@link #sourcePillLabel()} 同一条规则：直连活跃时 {@code inRoom()} 读到的是
-     * 直连快照，不能并列报成两条会话 —— 传输层（{@code MpHostRouter}）同一时刻只有一路，
-     * 客户端永远只在一个房间里。</p>
-     */
-    private String sourceStateLine() {
-        java.util.List<String> parts = new java.util.ArrayList<>();
-        boolean directOn = com.muoniumplayer.party.direct.MpDirect.isActive();
-        if (com.muoniumplayer.party.direct.MpDirect.isHosting()) {
-            parts.add("直连房间（本机托管）");
-        } else if (com.muoniumplayer.party.direct.MpDirect.isJoined()) {
-            parts.add("直连房间（好友托管）");
-        }
-        if (!directOn && MpPartyClient.inRoom()) {
-            MpRoom room = MpPartyClient.room();
-            parts.add("MC 服务器（" + (room == null || !room.channel
-                    ? "mpsync 服务端" : "频道") + "）");
-        }
-        if (ListenTogetherService.isActive()) {
-            parts.add("官方一起听（" + ListenTogetherService.backendLabel() + "）");
-        }
-        if (parts.isEmpty()) {
-            return "当前没有活跃的一起听会话";
-        }
-        return "当前会话来源：" + String.join(" + ", parts);
-    }
-
-    /** 服务器房间卡片的副标题：跟着房间状态走。 */
-    private String serverRoomCardDetail() {
-        if (!MpPartyClient.serverPresent()) {
-            return "本服未安装一起听服务端 mod，点开可查看说明";
-        }
-        if (!MpPartyClient.inRoom()) {
-            return "同一台服务器的玩家共享一条进度，房主切歌、成员点歌";
-        }
-        String room = MpPartyClient.room() == null ? "" : MpPartyClient.room().name;
-        String track = MpPartyClient.currentTrack() == null ? "暂无在播"
-                : MpPartyClient.currentTrack().name;
-        return "在房间「" + room + "」· " + MpPartyClient.members().size() + " 人 · " + track;
-    }
-
     private void openServerRoom() {
         // 与来源面板跳账号面板同一套做法：先收掉自己，再开下一层，避免两层模态叠在一起。
         dispose();
         NCMScreen.getInstance().openMpParty();
-    }
-
-    private String unavailableReason() {
-        if (needsSourceSwitch()) {
-            return "一起听只有网易云与酷狗两种官方实现，当前来源没有房间接口。";
-        }
-        return "需要先登录" + ListenTogetherService.backendLabel() + "账号，房间与邀请都依赖登录态。";
     }
 
     private String unavailableActionLabel() {
@@ -451,54 +303,8 @@ public final class ListenTogetherOverlay extends NcmSheet {
             loading.setPosition(0, 74);
         });
     }
-    // ──────────────────────────── 空闲（官方卡） ────────────────────────────
-
-    /** 官方空闲区：只放官方卡；服务器房间/直连房间在常驻区（buildSelfHostedRow）。 */
-    private void buildIdle(final Panel host) {
-        // 全宽官方卡：名字里写清是谁的房间——「创建房间」这类泛称会让人
-        // 以为是又一个独立功能。创建/加入在其内页二选一（showOfficialPage）。
-        addWideCard(host, 0, FontelloIcons.ACCOUNT_ADD,
-                "官方一起听 · " + ListenTogetherService.backendLabel(),
-                this::officialCardDetail, true, this::showOfficialPage);
-
-        // 脚注挂在常驻三卡（row 1 → 172..268、row 2 → 276..372）的下方。
-        addFootnote(host, "受官方接口限制：加入方无法自动跟随主机的暂停与切歌，", 386);
-        addFootnote(host, "需要在房间页点「同步一次」手动对齐当前曲目与进度。", 402);
-    }
-
-    /**
-     * 常驻区：服务器房间 / 直连房间 / 中继房间三张卡。
-     *
-     * <p>不受登录态与音源限制：官方一起听不可用（没登录 / 音源不支持）时，
-     * 警告卡与这一排<b>同屏</b>——用户看到「官方用不了」的同时，立刻能看到
-     * 还有哪些路可走，而不是整页只有一句警告。</p>
-     *
-     * <p>三张卡分两行：服务器 / 直连在上（row 1），中继独占一整行（row 2）。
-     * 中继是唯一「房主不开端口」的那条路，值得占满一行把差别写清楚。</p>
-     */
-    private void buildSelfHostedRow(final Panel host) {
-        // row 1：y=172，正好接在全宽官方卡（68~164）下方；不可用态警告卡（68~144）
-        // 与它之间留 28px 空隙，同屏不重叠。
-        addGridCard(host, 0, 1, FontelloIcons.LEADERBOARD, "服务器房间",
-                this::serverRoomCardDetail, false, this::openServerRoom);
-        addGridCard(host, 1, 1, FontelloIcons.UNLINK, "直连房间",
-                this::directRoomCardDetail, false, this::openDirectRoom);
-        // row 2：y=276。中继整行。
-        addGridCardFull(host, 2, 0, 1.0, FontelloIcons.LINK, "中继房间",
-                this::relayRoomCardDetail, false, this::openRelayRoom);
-    }
-
-    /** 官方一起听卡的详情：随音源与在房状态走。 */
-    private String officialCardDetail() {
-        if (ListenTogetherService.isActive()) {
-            return "在房 · " + ListenTogetherService.getMembers().size() + " 人 · 房间 "
-                    + shortRoom(ListenTogetherService.getRoomId());
-        }
-        return "网易云 / 酷狗的官方房间：与好友共享一条播放进度，点开创建或加入";
-    }
-
-    /** 官方一起听的内页：创建 / 加入二选一（沿用加入页的翻页骨架）。 */
     private void showOfficialPage() {
+        officialPage = true;
         beginPage();
         joinPage = false;
         inviteField = null;
@@ -554,6 +360,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
         create.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
             ListenTogetherService.createRoom();
+            showOverview();
             return true;
         });
         create.setBeforeRenderCallback(() -> {
@@ -586,120 +393,10 @@ public final class ListenTogetherOverlay extends NcmSheet {
         });
     }
 
-    /** 全宽卡：占满整行（官方一起听这类需要整行说清楚的事）。 */
-    private void addWideCard(final Panel host, final int row,
-                             final String glyph, String titleText, Supplier<String> detailText,
-                             final boolean primary, final Runnable action) {
-        addGridCardFull(host, row, 0, 1.0, glyph, titleText, detailText, primary, action);
-    }
-
-    /** 2×2 卡片网格里的半宽卡：col 0/1，宽度与位置在每帧回调里按宿主实宽算。 */
-    private void addGridCard(final Panel host, final int col, final int row,
-                             final String glyph, String titleText, Supplier<String> detailText,
-                             final boolean primary, final Runnable action) {
-        addGridCardFull(host, row, col, 0.5, glyph, titleText, detailText, primary, action);
-    }
-
-    /**
-     * 卡片网格的公共实现：{@code widthFrac} 是这张卡占内容区宽的比例（全宽 1.0 / 半宽 0.5），
-     * {@code col} 只在半宽时用于横向偏移。宽度与位置都在每帧回调里按宿主实宽算——
-     * 构建时面板还没渲染，宽度是 0。
-     */
-    private void addGridCardFull(final Panel host, final int row, final int col, final double widthFrac,
-                                 final String glyph, String titleText, Supplier<String> detailText,
-                                 final boolean primary, final Runnable action) {
-        final double[] hover = new double[1];
-        final double y = 68 + row * 104.0;
-
-        RoundedButtonWidget card = new RoundedButtonWidget("", FontManager.pf14bold);
-        host.addChild(card);
-        card.setGlassRim(GlassLook.Surface.PLAYER);
-        card.setRadius(10);
-        card.setOnClickCallback((x, yy, button) -> {
-            if (button != 0) return false;
-            action.run();
-            return true;
-        });
-        card.setBeforeRenderCallback(() -> {
-            hover[0] = Interpolations.interpolate(hover[0], card.isHovering() ? 1.0 : 0.0, .2f);
-            double contentW = Math.max(1, host.getWidth() - 32);
-            double cardW = widthFrac >= 1.0 ? contentW : (contentW - 8.0) * .5;
-            card.setBounds(Math.max(1, cardW), 96);
-            // 悬停整卡轻微上抬 2px：与旧单列版同一手感。
-            card.setPosition(16 + (widthFrac >= 1.0 ? 0 : (cardW + 8.0) * col),
-                    y - hover[0] * 2.0);
-            if (primary) {
-                card.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF, hover[0] * .18));
-            } else {
-                card.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                        NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover[0]));
-            }
-            card.setFillAlpha(primary ? 1.0f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            card.setTextColor(0x00FFFFFF);
-        });
-
-        LabelWidget icon = new LabelWidget(glyph, FontManager.fontello18);
-        card.addChild(icon);
-        icon.setClickable(false);
-        icon.setBeforeRenderCallback(() -> {
-            icon.setColor(primary ? 0xFFFFFF : NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-            icon.setPosition(16, 21);
-        });
-
-        LabelWidget title = new LabelWidget(titleText, FontManager.pf14bold);
-        card.addChild(title);
-        title.setClickable(false);
-        title.setBeforeRenderCallback(() -> {
-            title.setColor(primary ? 0xFFFFFF : NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            title.setPosition(44, 16);
-        });
-
-        LabelWidget detail = new LabelWidget(detailText, FontManager.pf10bold);
-        card.addChild(detail);
-        detail.setClickable(false);
-        detail.setBeforeRenderCallback(() -> {
-            detail.setColor(primary ? 0xE0FFFFFF : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            detail.setMaxWidth(Math.max(1, card.getWidth() - 60));
-            detail.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            detail.setPosition(44, 40);
-        });
-
-        LabelWidget chevron = new LabelWidget("›", FontManager.pf20bold);
-        card.addChild(chevron);
-        chevron.setClickable(false);
-        chevron.setBeforeRenderCallback(() -> {
-            chevron.setColor(primary ? 0xE0FFFFFF : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            chevron.setPosition(card.getWidth() - 20 + hover[0] * 3.0, 18);
-        });
-    }
-
-    /** 直连房间卡片的副标题：跟着直连状态走。 */
-    private String directRoomCardDetail() {
-        if (com.muoniumplayer.party.direct.MpDirect.isHosting()) {
-            return "托管中 · " + com.muoniumplayer.party.direct.MpDirect.onlineMemberCount() + " 位好友在线";
-        }
-        if (com.muoniumplayer.party.direct.MpDirect.isJoined()) {
-            return "已连接好友的直连房间";
-        }
-        return "第三方服务器也能一起听：一人开房、好友凭邀请串加入";
-    }
-
     private void openDirectRoom() {
         // 与服务器房间同款跳法：先收掉自己再开下一层，两层模态叠在一起会抢键盘与点击。
         dispose();
         NCMScreen.getInstance().openMpDirect();
-    }
-
-    /** 中继房间卡片的副标题：跟着中继状态走。 */
-    private String relayRoomCardDetail() {
-        com.muoniumplayer.party.relay.MpRelay relay = com.muoniumplayer.party.relay.MpRelay.instance();
-        if (relay != null && relay.isHosting()) {
-            return "托管中 · 房间号 " + relay.roomCode() + " · " + Math.max(1, relay.memberCount()) + " 人在听";
-        }
-        if (relay != null && relay.isActive()) {
-            return "已加入中继房间 " + relay.roomCode();
-        }
-        return "服务器只开一个端口：房主建房间、好友凭邀请串加入，房主不用开端口";
     }
 
     private void openRelayRoom() {
@@ -1163,6 +860,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
     private void showJoinPage() {
         // 从总览点进来的：翻页方向前进，不走翻页反向那条。
         beginPage();
+        officialPage = false;
         joinPage = true;
         // 两家的邀请形态不是一回事：网易云有官方分享链接（也能只填房间号#邀请人ID），
         // 酷狗没有链接 scheme，只有本机面板上那串 kugou: 开头的短码。
@@ -1260,7 +958,6 @@ public final class ListenTogetherOverlay extends NcmSheet {
         subtitle.setClickable(false);
         subtitle.setBeforeRenderCallback(() -> {
             subtitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            // 右上角留给「服务器房间」那颗常驻按钮。
             subtitle.setMaxWidth(Math.max(1, dialog.getWidth() - 168));
             subtitle.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             subtitle.setPosition(16, 39);

@@ -1211,6 +1211,7 @@ public abstract class NcmSheet extends NCMPanel {
      */
     protected final class Card extends RoundedRectWidget {
 
+        public boolean outlined = true;
         public double hover;
         public double reveal;
         private final long[] hoverStamp = new long[1];
@@ -1222,6 +1223,7 @@ public abstract class NcmSheet extends NCMPanel {
             easeMs(hoverBox, hoverStamp, inside ? 1.0 : 0.0, 60.0 / SheetClock.speed());
             hover = hoverBox[0];
             super.onRender(mouseX, mouseY);
+            if (!outlined) return;
             // SCard：border border-primary/20，可点的卡悬停提亮到 /28（纯展示卡 plain() 不吃点击，hover 恒 0）。
             double lift = isClickable() ? .08 * hover : 0.0;
             SPlayerStyle.stroke(getX(), getY(), getWidth(), getHeight(), getRadius(), 1.0,

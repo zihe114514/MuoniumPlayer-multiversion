@@ -8,6 +8,8 @@ import yun.shan.mpsync.room.Room;
 
 import java.nio.file.Path;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -75,6 +77,10 @@ public final class MpRelay {
         /** 会话即将接管：扔掉上一个房间的残留。 */
         void resetForSession();
 
+        default void execute(Runnable task) { task.run(); }
+        default String conflict(boolean hosting) { return null; }
+        default boolean seated() { return true; }
+
         /** 一帧 S2C 投给客户端（实现负责打中继标记放行收帧闸门）。 */
         void deliver(byte[] frame);
 
@@ -105,6 +111,15 @@ public final class MpRelay {
     private volatile RelayMpPlatform platform;
     private volatile boolean active;
     private volatile boolean pending;
+    private volatile boolean preparingHost;
+    private Consumer<String> completion;
+
+    public static boolean engaged() {
+        MpRelay r = instance;
+        return r != null && (r.pending || r.active);
+    }
+
+    public boolean isReady() { return active && !pending; }
     /** 会话代次：每次 close / 会话终结 +1；在途的连接落地前核对它。 */
     private final AtomicLong generation = new AtomicLong();
     private volatile String lastError = "";
@@ -136,7 +151,7 @@ public final class MpRelay {
 
     public boolean isHosting() {
         RelayClient c = client;
-        return active && c != null && c.isHost();
+        return preparingHost || (active && c != null && c.isHost());
     }
 
     public String lastError() {
@@ -206,7 +221,7 @@ public final class MpRelay {
      * @param serverUrl 服务器根地址（{@code wss://host} 或 {@code wss://host/party}）
      * @param name      玩家名
      * @param uuid      MC UUID
-     * @param auth      账号 access token（可空 = 游客）
+     * @param auth      兼容传入票据；传 null 时按目标地址向 IRC 申请一次性票据
      * @param configDir 配置目录（引擎配置落这里）
      * @param onReady   房间就绪回调；参数 null = 成功，非 null = 用户可读的错误
      * @return 立即返回的错误说明；null = 已在后台开始建连
@@ -230,104 +245,112 @@ public final class MpRelay {
         return start(RelayProtocol.ROLE_MEMBER, parts[0], parts[1], name, uuid, auth, configDir, onReady);
     }
 
-    private String start(String role, String serverUrl, String room, String name, java.util.UUID uuid,
-                         String auth, Path configDir, Consumer<String> onReady) {
-        if (active) return RelayProtocol.ROLE_HOST.equals(role) ? "中继房间已在托管中" : "已在中继房间里，请先退出";
-        if (pending) return "正在连接中，请稍候";
-        // 引擎按 UUID 建座：没有身份时房间能开起来，但房主自己坐不进去、成员也认不出谁是谁。
-        // 与 DirectClient 同一条理由，提前一步把路挡住，提示也说得明白。
-        if (uuid == null) return "请先进入一个世界再加入中继房间";
-        String url;
-        try {
-            url = RelayProtocol.partyUrl(serverUrl);
-            if (!url.startsWith("ws://") && !url.startsWith("wss://")) {
-                return "服务器地址要以 ws:// 或 wss:// 开头";
-            }
-        } catch (Throwable t) {
-            return "服务器地址不对";
-        }
-
-        synchronized (MpRelay.class) {
-            if (active || pending) return "正在连接中，请稍候";
-            pending = true;
-        }
-        final long myGeneration = generation.get();
-        final boolean host = RelayProtocol.ROLE_HOST.equals(role);
-        final String roomArg = room;
-        final String selfName = name == null || name.isEmpty() ? "玩家" : name;
-        final String token = auth == null ? "" : auth;
-
-        Thread t = new Thread(() -> {
-            RelayClient c = new RelayClient(transportFactory.get());
-            // 成员侧的下行出口在这里接：成员不起引擎，startEngine 不会跑。
-            c.setFrameSink(this::deliverToClient);
+    private synchronized String start(String role, String serverUrl, String room, String name, java.util.UUID uuid,
+                                      String auth, Path configDir, Consumer<String> onReady) {
+        if (pending) return "正在连接，请稍候";
+        if (active) return "请先退出当前房间";
+        if (uuid == null) return "请先进入游戏世界，再开始一起听";
+        String url = RelayAccess.normalize(serverUrl);
+        if (url.isEmpty()) return "请填写有效的服务器地址，例如 wss://服务器/party";
+        boolean host = RelayProtocol.ROLE_HOST.equals(role);
+        ClientBridge target = bridge;
+        if (target == null) return "播放器还未就绪，请稍后重试";
+        String conflict = target.conflict(host);
+        if (conflict != null) return conflict;
+        long id = generation.incrementAndGet();
+        pending = true;
+        lastError = "";
+        completion = onReady;
+        String selfName = name == null || name.isBlank() ? "玩家" : name;
+        CompletableFuture.delayedExecutor(25, TimeUnit.SECONDS).execute(() -> target.execute(() -> {
+            if (id == generation.get() && pending) fail(id, "等待房间超时，请检查网络后重试");
+        }));
+        Thread worker = new Thread(() -> {
+            String token;
             try {
-                // 引擎先起：房主的帧一进来就能处理。
-                if (host) startEngine(c, configDir);
-                c.connect(url, role, roomArg, selfName, uuid, token,
-                        RelayProtocol.versionString(), new RelayClient.Observer() {
-                            @Override
-                            public void onHello(RelayProtocol.Hello hello) {
-                                roomCode = hello.roomCode;
-                                engineCode = hello.engineCode == null ? "" : hello.engineCode;
-                                rememberServer(url);
-                                maybeJoinEngineRoom(c);
-                            }
-
-                            @Override
-                            public void onReady(String code) {
-                                engineCode = code;
-                                maybeJoinEngineRoom(c);
-                            }
-
-                            @Override
-                            public void onClosed(String reason) {
-                                finish(reason, onReady, myGeneration);
-                            }
-
-                            @Override
-                            public void onError(String code, String message) {
-                                lastError = message;
-                                finish(message, onReady, myGeneration);
-                            }
+                token = auth != null ? auth : RelayAccess.ticket(url).get(8, TimeUnit.SECONDS);
+            } catch (Exception failure) {
+                target.execute(() -> fail(id, "无法验证聊天账号，请检查登录状态和服务端版本后重试"));
+                return;
+            }
+            if (id != generation.get()) return;
+            try {
+                RelayClient c = new RelayClient(transportFactory.get());
+                c.setFrameSink(frame -> deliverToClient(c, frame));
+                synchronized (this) {
+                    if (id != generation.get()) return;
+                    client = c;
+                }
+                c.connect(url, role, room, selfName, uuid, token, RelayProtocol.versionString(), new RelayClient.Observer() {
+                    @Override public void onHello(RelayProtocol.Hello hello) {
+                        target.execute(() -> activate(id, c, hello, url, selfName, configDir));
+                    }
+                    @Override public void onReady(String code) {
+                        target.execute(() -> {
+                            if (id != generation.get() || !active) return;
+                            engineCode = code;
+                            maybeJoinEngineRoom(c);
+                            checkReady();
                         });
-                if (myGeneration != generation.get()) {
-                    c.close();
-                    return;
-                }
-                client = c;
-                // 引擎只在房主这一侧：成员只是终端，帧经中继交给房主的引擎。
-                // （成员本机若也 init 一份，C_JOIN 会打向一个不存在的本机房间。）
-                ClientBridge b = bridge;
-                if (b != null) b.resetForSession();
-                com.muoniumplayer.party.direct.MpHostRouter router =
-                        com.muoniumplayer.party.direct.MpHostRouter.instance();
-                if (router != null) router.attachRelay(c);
-                active = true;
-                lastError = "";
-                if (host) {
-                    // 房主走本地回环：握手帧直接交给引擎，引擎回 S_HELLO 后 UI 才有能力位。
-                    // 与 DirectServer 同序：先喂握手帧，再 onPlayerJoin（复座）。
-                    feedEngine(MpProto.encode(hostHello(selfName, uuid)));
-                    seatSelf();
-                    createRoomInEngine();
-                } else {
-                    // 成员：hello / ready 可能以任意顺序到达，两条路都试一次（内部去重）。
-                    maybeJoinEngineRoom(c);
-                }
-                finish(null, onReady, myGeneration);
-            } catch (Throwable error) {
-                c.close();
-                if (host) stopEngine();
-                String msg = error.getMessage() == null ? "连接失败" : error.getMessage();
-                finish(msg, onReady, myGeneration);
-            } finally {
-                pending = false;
+                    }
+                    @Override public void onClosed(String reason) {
+                        target.execute(() -> fail(id, reason.startsWith("房主") ? reason : "房间连接已断开，请重新连接"));
+                    }
+                    @Override public void onError(String code, String message) {
+                        target.execute(() -> fail(id, message));
+                    }
+                });
+                if (id != generation.get()) c.close();
+            } catch (Exception error) {
+                target.execute(() -> fail(id, "无法连接一起听服务器，请检查地址和网络"));
             }
         }, host ? "muonium-relay-host" : "muonium-relay-join");
-        t.setDaemon(true);
-        t.start();
+        worker.setDaemon(true);
+        worker.start();
         return null;
+    }
+
+    // Wait for the server hello, then attach the route before sending either engine frame.
+    private synchronized void activate(long id, RelayClient c, RelayProtocol.Hello hello,
+                                       String url, String name, Path configDir) {
+        if (id != generation.get() || active || !c.isConnected()) return;
+        if (hello.host != c.isHost() || !RelayProtocol.isRoomCode(hello.roomCode)) {
+            fail(id, "房间回应无效，请检查服务器地址");
+            return;
+        }
+        String conflict = bridge.conflict(c.isHost());
+        if (conflict != null) { fail(id, conflict); return; }
+        try {
+            if (c.isHost()) {
+                preparingHost = true;
+                startEngine(c, configDir);
+            }
+            bridge.resetForSession();
+            var router = com.muoniumplayer.party.direct.MpHostRouter.instance();
+            if (router != null) router.attachRelay(c);
+            roomCode = hello.roomCode;
+            engineCode = c.engineCode();
+            rememberServer(url);
+            active = true;
+            preparingHost = false;
+            c.send(MpProto.encode(hostHello(name, c.selfUuid())));
+            if (c.isHost()) {
+                seatSelf();
+                createRoomInEngine();
+            } else {
+                maybeJoinEngineRoom(c);
+            }
+        } catch (RuntimeException error) {
+            fail(id, "无法初始化房间，请重新连接");
+        }
+    }
+
+    private void checkReady() {
+        if (!pending || !active || engineCode.isEmpty() || !bridge.seated()) return;
+        pending = false;
+        Consumer<String> callback = completion;
+        completion = null;
+        if (callback != null) callback.accept(null);
     }
 
     /** 成员：拿引擎房间码进房。经客户端桥发出（成员本机没有引擎）。 */
@@ -402,11 +425,10 @@ public final class MpRelay {
     // ── 引擎装配 ────────────────────────────────────────────────────────────
 
     private void startEngine(RelayClient c, Path configDir) {
-        platform = new RelayMpPlatform(c, this::postToEngine, null);
+        platform = new RelayMpPlatform(c, task -> { if (client == c) postToEngine(task); }, null);
         c.setPlatform(platform);
         // 房主的本地回环：两个方向分开（见类注释）。
-        c.setHostLoopback(this::feedEngine, this::deliverToClient);
-        c.setFrameSink(this::deliverToClient);
+        c.setHostLoopback(this::feedEngine, frame -> deliverToClient(c, frame));
         Path cfgFile = configDir == null ? null : configDir.resolve("mpsync-relay.json");
         MpConfig cfg = RelayRoomConfig.load(cfgFile);
         try {
@@ -435,7 +457,7 @@ public final class MpRelay {
     /** 引擎线程主循环：50ms 一次 tick，间隙里清空任务队列。 */
     private void engineLoop() {
         long lastTick = System.nanoTime();
-        while (running && !Thread.currentThread().isInterrupted()) {
+        while (running && Thread.currentThread() == engineThread && !Thread.currentThread().isInterrupted()) {
             Runnable task;
             while (running && (task = tasks.poll()) != null) {
                 try {
@@ -512,9 +534,19 @@ public final class MpRelay {
     }
 
     /** 引擎发给房主自己那一份的帧：投回客户端链路。 */
-    private void deliverToClient(byte[] frame) {
-        ClientBridge b = bridge;
-        if (b != null) b.deliver(frame);
+    private void deliverToClient(RelayClient source, byte[] frame) {
+        ClientBridge target = bridge;
+        if (target == null) return;
+        target.execute(() -> {
+            if (source != client || !active) return;
+            boolean seated = target.seated();
+            target.deliver(frame);
+            if (seated && !target.seated()) {
+                fail(generation.get(), "你已离开房间");
+                return;
+            }
+            checkReady();
+        });
     }
 
     private void postToEngine(Runnable task) {
@@ -524,55 +556,35 @@ public final class MpRelay {
     // ── 关房 / 断开 ─────────────────────────────────────────────────────────
 
     /** 关闭中继会话。幂等。 */
-    public void close() {
-        RelayClient c = client;
-        client = null;
-        boolean wasHost = c != null && c.isHost();
-        active = false;
-        pending = false;
+    public synchronized void close() {
+        if (!active && !pending && client == null) return;
         generation.incrementAndGet();
-        roomCode = "";
-        engineCode = "";
-        engineRoomReported = false;
-        joinedEngineRoom = false;
+        RelayClient c = client;
+        boolean attached = active;
+        boolean ownedEngine = preparingHost || (attached && c != null && c.isHost());
+        client = null;
+        completion = null;
+        active = pending = preparingHost = false;
+        roomCode = engineCode = "";
+        engineRoomReported = joinedEngineRoom = false;
         if (c != null) c.close();
-        stopEngine();
-        // 引擎归还给等着的 LAN 桥：纯单人场景下中继房主把 LAN 引擎顶掉过，
-        // 同一个世界还活着的话，关房后局域网一起听应当立刻恢复（与直连同款）。
-        ClientBridge b = bridge;
-        if (wasHost && b != null) b.onEngineReleased();
-        com.muoniumplayer.party.direct.MpHostRouter router =
-                com.muoniumplayer.party.direct.MpHostRouter.instance();
-        if (router != null) router.detachRelay();
-        if (b != null) b.onDisconnect();
+        if (ownedEngine) {
+            stopEngine();
+            bridge.onEngineReleased();
+        }
+        if (attached) {
+            var router = com.muoniumplayer.party.direct.MpHostRouter.instance();
+            if (router != null) router.detachRelay();
+            bridge.onDisconnect();
+        }
     }
 
-    /** 会话终结（对端关闭 / 错误）。只在仍是当前会话时清理。 */
-    private void finish(String error, Consumer<String> onReady, long myGeneration) {
-        if (myGeneration != generation.get()) {
-            // 这是一条被关房甩掉的旧连接，别动当前状态。
-            if (onReady != null) onReady.accept(error);
-            return;
-        }
-        if (error != null) {
-            lastError = error;
-            RelayClient c = client;
-            client = null;
-            boolean wasHost = c != null && c.isHost();
-            active = false;
-            engineRoomReported = false;
-            joinedEngineRoom = false;
-            generation.incrementAndGet();
-            if (c != null) c.close();
-            stopEngine();
-            ClientBridge b = bridge;
-            if (wasHost && b != null) b.onEngineReleased();
-            com.muoniumplayer.party.direct.MpHostRouter router =
-                    com.muoniumplayer.party.direct.MpHostRouter.instance();
-            if (router != null) router.detachRelay();
-            if (b != null) b.onDisconnect();
-        }
-        if (onReady != null) onReady.accept(error);
+    private synchronized void fail(long id, String error) {
+        if (generation.get() != id) return;
+        Consumer<String> callback = completion;
+        lastError = error;
+        close();
+        if (callback != null) callback.accept(error);
     }
 
     // ── 邀请串 ──────────────────────────────────────────────────────────────

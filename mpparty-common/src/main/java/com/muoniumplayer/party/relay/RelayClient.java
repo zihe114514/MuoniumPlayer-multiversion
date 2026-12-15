@@ -69,24 +69,24 @@ public final class RelayClient implements MpHost {
         private final Map<String, Remote> byId = new LinkedHashMap<>();
         private final Map<UUID, Remote> byUuid = new LinkedHashMap<>();
 
-        Remote getById(String id) { return byId.get(id); }
+        synchronized Remote getById(String id) { return byId.get(id); }
 
-        Remote getByUuid(UUID uuid) { return byUuid.get(uuid); }
+        synchronized Remote getByUuid(UUID uuid) { return byUuid.get(uuid); }
 
-        void put(Remote remote) {
+        synchronized void put(Remote remote) {
             byId.put(remote.memberId, remote);
             byUuid.put(remote.uuid, remote);
         }
 
-        Remote removeById(String id) {
+        synchronized Remote removeById(String id) {
             Remote r = byId.remove(id);
             if (r != null) byUuid.remove(r.uuid);
             return r;
         }
 
-        List<Remote> all() { return new ArrayList<>(byId.values()); }
+        synchronized List<Remote> all() { return new ArrayList<>(byId.values()); }
 
-        int size() { return byId.size(); }
+        synchronized int size() { return byId.size(); }
     }
 
     /** 生命周期回调（都在传输层线程上）。 */
@@ -157,7 +157,7 @@ public final class RelayClient implements MpHost {
      * @param room    成员：中继房间号；房主：null（让服务器分配）
      * @param name    游戏内名字
      * @param uuid    MC UUID
-     * @param auth    账号 access token（可空 = 游客）
+     * @param auth    一次性房间票据（空 = 游客）
      * @param version mod 版本（仅日志）
      */
     void connect(String url, String role, String room, String name, UUID uuid,
@@ -266,7 +266,13 @@ public final class RelayClient implements MpHost {
 
     private void onHello(JsonObject msg) {
         RelayProtocol.Hello hello = RelayProtocol.helloOf(msg);
-        if (hello == null) return;
+        if (hello == null || !selfId.isEmpty()) return;
+        for (RelayProtocol.Member member : hello.members) {
+            if (member.id.equals(hello.self)) {
+                mcUuid = member.uuidOrDerived();
+                break;
+            }
+        }
         selfId = hello.self;
         roomCode = hello.roomCode;
         engineCode = hello.engineCode == null ? "" : hello.engineCode;

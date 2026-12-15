@@ -20,7 +20,6 @@ import com.muoniumplayer.core.ncm.music.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConfigStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyOAuthFlow;
-import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
@@ -50,7 +49,7 @@ import java.util.function.Supplier;
 public abstract class MusicSourceOverlay extends NcmSheet {
     private static final double LABEL_ROW = 22;
     private static final double LABEL_ROW_2 = 26;
-    private static final double CELL_DISC = 32;
+    private static final double CELL_DISC = 18;
     private static final double CELL_TEXT_LEFT = 10;
     /** GD 平台列表的行高与卡高。 */
     private static final double PLATFORM_ROW = 56.0;
@@ -131,8 +130,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             MusicPlatform.NETEASE, MusicPlatform.QQ, MusicPlatform.BODIAN,
             MusicPlatform.KUGOU, MusicPlatform.YOUTUBE, MusicPlatform.BILIBILI,
             MusicPlatform.QISHUI, MusicPlatform.SPOTIFY, MusicPlatform.APPLE);
-    private static final double RAIL = 246;
-    private static final double TOP = 56;
+    private static final double RAIL = 190;
+    private static final double TOP = 38;
+    private static final double OVERVIEW_HEIGHT = 300;
+    private static final double ACTION_ROW = 28;
+    private static final double PAIR_WIDTH = 282;
     private static final int PAGE_ACCOUNT = 6;
 
     // 每个入口保留自己的平台列表。详情页替换时，列表的滚动、悬停和选中动画继续运行。
@@ -193,7 +195,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     private boolean split() {
-        return getWidth() >= RAIL + 424 + 24;
+        return getWidth() >= RAIL + (page == PAGE_OVERVIEW ? PAIR_WIDTH : 424) + 24;
     }
 
     private void changeSection(Section next) {
@@ -242,7 +244,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         }
         page = PAGE_OVERVIEW;
         beginPage();
-        Panel detail = sheet(476, () -> 436);
+        Panel detail = sheet(302, () -> OVERVIEW_HEIGHT);
         if (section.lx) {
             overviewLink(detail, "LX 自定义解析", this::buildLxSummary, this::showLxSources);
         } else if (section.selected == MusicPlatform.GD) {
@@ -255,7 +257,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     @Override
     protected Panel sheet(double preferredWidth, DoubleSupplier preferredHeight) {
         Section owner = section;
-        Panel frame = super.sheet(RAIL + 524, () -> Math.max(570, TOP + preferredHeight.getAsDouble()));
+        Panel frame = super.sheet(RAIL + preferredWidth, () -> TOP + Math.max(OVERVIEW_HEIGHT, preferredHeight.getAsDouble()));
         Panel header = new Panel();
         frame.addChild(header);
         tabs(header);
@@ -284,7 +286,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         indicator.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
             tabPosition = easeStamp(tabTime, tabPosition, section == sources ? 1 : 0, 52 / SheetClock.speed());
             double width = tabWidth(header);
-            indicator.setBounds(14 + tabPosition * width, 11, width, 34);
+            indicator.setBounds(14 + tabPosition * width, 7, width, 24);
             indicator.setColor(accent());
             indicator.setFillAlpha(.16f);
         });
@@ -293,23 +295,23 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         RoundedButtonWidget close = action(header, () -> PartyIcons.CLOSE, () -> "", FontManager.pf12,
                 this::secondary, this::dispose);
         close.setBeforeRenderCallback(() -> {
-            close.setBounds(header.getWidth() - 46, 12, 32, 32);
-            close.setRadius(16);
+            close.setBounds(header.getWidth() - 36, 7, 24, 24);
+            close.setRadius(13);
             close.setColor(primary());
             close.setFillAlpha(close.isHovering() ? .12f : .05f);
         });
     }
 
     private double tabWidth(Panel header) {
-        return Math.min(108, Math.max(1, (header.getWidth() - 66) / 2));
+        return Math.min(78, Math.max(1, (header.getWidth() - 66) / 2));
     }
 
     private void tab(Panel header, Section target, String glyph, String title, int index) {
-        RoundedButtonWidget tab = action(header, () -> glyph, () -> title, FontManager.pf20bold,
+        RoundedButtonWidget tab = action(header, () -> glyph, () -> title, FontManager.pf16bold,
                 () -> mix(accent(), primary(), Math.abs(tabPosition - index)), () -> changeSection(target));
         tab.setBeforeRenderCallback(() -> {
             double width = tabWidth(header);
-            tab.setBounds(14 + width * index, 11, width, 34);
+            tab.setBounds(14 + width * index, 7, width, 24);
             tab.setColor(primary());
             tab.setFillAlpha(tab.isHovering() ? .045f : 0f);
         });
@@ -320,25 +322,25 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     private int accent() { return NCMScreen.getColor(NCMScreen.ColorType.ACCENT); }
 
     private void caption(ScrollPanel list, String title) {
-        line(strip(list, 32), () -> title, FontManager.pf16bold, 24, 17, 42, this::secondary);
+        line(strip(list, 20), () -> title, FontManager.pf16bold, 20, 10, 42, this::secondary);
     }
 
     private void buildRail(Section owner) {
         owner.rail = new Panel();
         boolean music = owner == sources;
         ScrollPanel list = feed(body(owner.rail, () -> 0, () -> 8));
-        caption(list, music ? "官方平台" : "我的平台");
+        double rowHeight = music ? 24 : 29;
+        caption(list, music ? "音源与解析" : "我的平台");
         int slot = 0;
         for (MusicPlatform platform : OFFICIAL) {
-            platformRow(owner, strip(list, 52), slot++, platform);
+            platformRow(owner, strip(list, rowHeight), slot++, platform);
         }
         if (music) {
-            caption(list, "聚合平台");
-            platformRow(owner, strip(list, 52), slot++, MusicPlatform.GD);
-            caption(list, "播放解析");
-            platformRow(owner, strip(list, 52), slot, null);
+            divider(strip(list, 6), () -> 2.5);
+            platformRow(owner, strip(list, rowHeight), slot++, MusicPlatform.GD);
+            platformRow(owner, strip(list, rowHeight), slot, null);
         }
-        strip(list, 6);
+        strip(list, 2);
     }
 
     private void platformRow(Section owner, Panel row, int slot, MusicPlatform platform) {
@@ -353,18 +355,17 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         long[] stamp = new long[1];
         Card card = new Card();
         row.addChild(card);
-        card.setRadius(10);
-        card.setGlassRim(GlassLook.Surface.PLAYER);
+        card.outlined = false;
+        card.setRadius(7);
         card.setShouldOverrideMouseCursor(true);
         card.setBeforeRenderCallback(() -> {
             card.reveal = owner.entering ? cardGate(slot) : 1;
             easeMs(amount, stamp, selected.getAsBoolean() ? 1 : 0, 54 / SheetClock.speed());
-            card.setBounds(14, 2 + 7 * (1 - card.reveal), Math.max(1, row.getWidth() - 28), 48);
+            card.setBounds(10, 1 + 5 * (1 - card.reveal), Math.max(1, row.getWidth() - 20), row.getHeight() - 2);
             card.setColor(mix(primary(), accent(), amount[0]));
-            card.setFillAlpha((float) (.035 + .055 * card.hover + .12 * amount[0]));
+            card.setFillAlpha((float) (.065 * card.hover + .14 * amount[0]));
             card.setAlpha((float) card.reveal);
         });
-        stroke(card, 10, this::accent, () -> .34 * amount[0]);
         card.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
             if (page == PAGE_OVERVIEW && selected.getAsBoolean() && split() && official) return true;
@@ -379,25 +380,32 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             return true;
         });
         if (music && !lx && active.getAsBoolean()) hero(card);
-        if (!music) accountAvatar(card, platform, 32, selected.getAsBoolean());
+        if (!music) accountAvatar(card, platform, CELL_DISC, selected.getAsBoolean());
         else if (official || gd) cellDisc(card, platform, amount);
-        else icon(card, PartyIcons.LINK, ICON_L, () -> 26, () -> 24, () -> LX_COLOR);
-        double reserve = music && official ? 114 : 68;
-        line(card, () -> lx ? "LX 自定义解析" : platform.getDisplayName(),
-                FontManager.pf18bold, 52, 16, reserve, this::primary);
-        line(card, () -> lx ? (active.getAsBoolean() ? "已启用" : "未启用")
-                        : gd ? gdLabel() : identity(platform),
-                FontManager.pf16, 52, 32, reserve, this::secondary);
+        else icon(card, PartyIcons.LINK, ICON_M, () -> 19, () -> card.getHeight() * .5, () -> LX_COLOR);
+        double center = music ? 11 : 13.5;
+        double reserve = music && official ? 79 : 55;
+        line(card, () -> music && gd ? "GD 音乐台" : music && lx ? "LX 自定义解析"
+                        : lx ? "LX 自定义解析" : platform.getDisplayName(),
+                FontManager.pf16bold, 34, music ? center : 7.5, reserve, this::primary);
+        if (!music || gd || lx) {
+            line(card, () -> !music ? identity(platform)
+                            : lx ? (active.getAsBoolean() ? "已启用" : "未启用") : gdLabel(),
+                    FontManager.pf16, 34, music ? 16 : 20, reserve, this::secondary);
+        }
+        if (!music) {
+        }
         if (music && official) {
             RoundedButtonWidget use = action(card, null, () -> active.getAsBoolean() ? "使用中" : "使用",
-                    FontManager.pf16bold, this::accent, () -> useSource(platform));
+                    FontManager.pf16, () -> active.getAsBoolean() ? accent() : mix(secondary(), primary(), card.hover),
+                    () -> useSource(platform));
             use.setBeforeRenderCallback(() -> {
-                use.setBounds(card.getWidth() - 58, 10, 50, 28);
+                use.setBounds(card.getWidth() - 42, 1, 38, 20);
                 use.setColor(accent());
-                use.setFillAlpha(use.isHovering() ? .22f : .11f);
+                use.setFillAlpha(use.isHovering() ? .12f : 0f);
             });
         } else {
-            icon(card, PartyIcons.CHEVRON_RIGHT, ICON_S, () -> card.getWidth() - 14, () -> 24, this::secondary);
+            icon(card, PartyIcons.CHEVRON_RIGHT, ICON_S, () -> card.getWidth() - 14, () -> card.getHeight() * .5, this::secondary);
         }
     }
 
@@ -451,11 +459,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         detail.addChild(heading);
         heading.setBeforeRenderCallback(() -> {
             back.setHidden(split());
-            heading.setMargin(split() ? 24 : 56, 0, 14, 0);
+            heading.setMargin(split() ? 24 : 56, split() ? 0 : 12, 14, 0);
             heading.setAlpha((float) headerGate());
         });
-        line(heading, () -> title, FontManager.pf28bold, 0, 35, 10, this::primary);
-        return feed(body(detail, () -> 62, () -> 10));
+        line(heading, () -> title, FontManager.pf20bold, 0, 16, 10, this::primary);
+        return feed(body(detail, () -> split() ? 30 : 54, () -> 10));
     }
 
     private void overviewLink(Panel detail, String title, Supplier<String> text, Runnable open) {
@@ -470,22 +478,22 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     private void platformSummary(Panel detail, MusicPlatform platform) {
         boolean music = section == sources;
         ScrollPanel list = summary(detail, music ? "内容来源" : "账号概览");
-        Card plate = plain(card(strip(list, 108), 0, () -> 3, () -> 96,
+        Card plate = plain(card(strip(list, 62), 0, () -> 2, () -> 58,
                 () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), platform.getBrandColor(), .09)));
-        accountAvatar(plate, platform, 54, false);
-        line(plate, platform::getDisplayName, FontManager.pf24bold, 86, 27, 132, this::primary);
-        line(plate, () -> identity(platform), FontManager.pf18, 86, 48, 132, this::primary);
+        accountAvatar(plate, platform, 36, false);
+        line(plate, platform::getDisplayName, FontManager.pf18bold, 56, 14, 94, this::primary);
+        line(plate, () -> identity(platform), FontManager.pf16, 56, 29, 94, this::primary);
         line(plate, () -> hasMembership(platform) ? "会员 · " + loginMethod(platform) : loginMethod(platform),
-                FontManager.pf18, 86, 69, 100, this::secondary);
+                FontManager.pf16, 56, 44, 94, this::secondary);
         checkBadge(plate, () -> music ? NeteaseMusicService.getCurrentPlatform() == platform
                 : NeteaseMusicService.isLoggedIn(platform) && !needsLogin(platform),
                 this::accent, () -> plate.getWidth() - 24);
-        Panel note = strip(list, 34);
+        Panel note = strip(list, 23);
         if (platform == MusicPlatform.QISHUI) {
             RoundedRectWidget dot = new RoundedRectWidget();
             note.addChild(dot);
             dot.setClickable(false).setRadius(3).setBeforeRenderCallback(() -> {
-                dot.setBounds(24, 12, 6, 6);
+                dot.setBounds(24, 9, 6, 6);
                 dot.setColor(qishuiBackendStatusColor());
             });
         }
@@ -493,17 +501,19 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                 : NeteaseMusicService.isLoggedIn(platform) && platform != MusicPlatform.QISHUI
                 ? (music ? "切换来源会保留当前搜索关键词" : "账号独立保存，切换账号不会更改内容来源")
                 : accountLine(platform), FontManager.pf16,
-                platform == MusicPlatform.QISHUI ? 36 : 24, 15, 60, this::secondary);
+                platform == MusicPlatform.QISHUI ? 36 : 24, 12, 60, this::secondary);
+        boolean saved = !music && (platform == MusicPlatform.NETEASE || platform == MusicPlatform.BODIAN
+                || platform == MusicPlatform.QISHUI);
+        Panel actions = strip(list, () -> (music || saved) && list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
         if (music) {
-            option(list, 1, PartyIcons.NOTE, () -> NeteaseMusicService.getCurrentPlatform() == platform
-                    ? "使用中 · 返回播放器" : "使用 " + platform.getDisplayName(), () -> useSource(platform), true);
+            option(actions, 0, 1, PartyIcons.NOTE, () -> NeteaseMusicService.getCurrentPlatform() == platform
+                    ? "返回播放器" : "使用 " + platform.getDisplayName(), () -> useSource(platform), true);
         }
-        option(list, 2, PartyIcons.PERSON, () -> needsLogin(platform) ? "重新登录"
+        option(actions, music ? 1 : saved ? 0 : -1, 2, PartyIcons.PERSON, () -> needsLogin(platform) ? "重新登录"
                 : NeteaseMusicService.isLoggedIn(platform) ? "管理账号" : "登录 " + platform.getDisplayName(),
                 () -> openPlatform(platform), !music);
-        if (!music && (platform == MusicPlatform.NETEASE || platform == MusicPlatform.BODIAN
-                || platform == MusicPlatform.QISHUI)) {
-            option(list, 3, PartyIcons.GROUP, () -> "添加或切换已保存账号", () -> {
+        if (saved) {
+            option(actions, 1, 3, PartyIcons.GROUP, () -> "添加或切换账号", () -> {
                 page = PAGE_ACCOUNT;
                 savedAccounts(platform);
             }, false);
@@ -513,18 +523,19 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                     ? "网络代理 · 已启用" : "网络代理 · 未启用", this::showYouTubeProxySettings, false);
         }
         if (music) {
-            option(list, 4, PartyIcons.EXPLORE, () -> "GD 音乐台 · " + gdLabel(), () -> {
+            Panel tools = strip(list, () -> list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
+            option(tools, 0, 4, PartyIcons.EXPLORE, () -> "GD · " + gdLabel(), () -> {
                 returnPlatform = platform;
                 section.selected = MusicPlatform.GD;
                 section.lx = false;
                 showGdPlatforms();
             }, false);
-            playbackOptions(list);
+            lxOption(tools, 1);
         } else {
-            caption(list, "内容来源");
             option(list, 5, PartyIcons.NOTE, () -> "当前使用 · " + NeteaseMusicService.getCurrentPlatform().getDisplayName(),
                     () -> changeSection(sources), false);
         }
+        playbackSettings(list);
     }
 
     private String loginMethod(MusicPlatform platform) {
@@ -541,10 +552,18 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     private void playbackOptions(ScrollPanel list) {
+        playbackSettings(list);
+        lxOption(strip(list, ACTION_ROW), -1);
+    }
+
+    private void playbackSettings(ScrollPanel list) {
         caption(list, "播放解析 · 独立于内容来源");
-        settingsRow(strip(list, 98));
-        option(list, 5, PartyIcons.LINK, () -> LxSourceService.isEnabled()
-                ? "LX 自定义解析 · 已启用" : "LX 自定义解析 · 未启用", () -> {
+        settingsRow(strip(list, 70));
+    }
+
+    private void lxOption(Panel row, int column) {
+        option(row, column, 5, PartyIcons.LINK, () -> LxSourceService.isEnabled()
+                ? "LX 解析 · 已启用" : "LX 解析 · 未启用", () -> {
             returnPlatform = section.selected;
             section.lx = true;
             showLxSources();
@@ -552,13 +571,20 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     private void option(ScrollPanel list, int slot, String glyph, Supplier<String> text, Runnable click, boolean main) {
-        Panel row = strip(list, 44);
-        RoundedButtonWidget button = action(row, () -> glyph, text, FontManager.pf18bold,
+        option(strip(list, ACTION_ROW), -1, slot, glyph, text, click, main);
+    }
+
+    private void option(Panel row, int column, int slot, String glyph, Supplier<String> text, Runnable click, boolean main) {
+        RoundedButtonWidget button = action(row, () -> glyph, text, FontManager.pf16bold,
                 () -> main ? 0xFFFFFF : primary(), click);
-        button.setRadius(10);
+        button.setRadius(8);
         button.setBeforeRenderCallback(() -> {
             double reveal = cardGate(slot);
-            button.setBounds(23, 3 + 7 * (1 - reveal), Math.max(1, row.getWidth() - 46), 36);
+            boolean paired = column >= 0 && row.getHeight() <= ACTION_ROW;
+            double width = paired ? (row.getWidth() - 52) / 2 : row.getWidth() - 46;
+            double x = paired && column == 1 ? 23 + width + 6 : 23;
+            double y = !paired && column == 1 ? ACTION_ROW + 2 : 2;
+            button.setBounds(x, y + 5 * (1 - reveal), Math.max(1, width), ACTION_ROW - 4);
             button.setAlpha((float) reveal);
             button.setColor(main ? mix(accent(), 0xFFFFFF, button.isHovering() ? .12 : 0) : primary());
             button.setFillAlpha(main ? 1f : button.isHovering() ? .12f : .06f);
@@ -605,21 +631,9 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     private void cellDisc(final Card card, final MusicPlatform platform,
                           final double[] pickedProgress) {
         final IntSupplier accent = platform::getBrandColor;
-        final RoundedRectWidget disc = new RoundedRectWidget();
-        card.addChild(disc);
-        disc.setGlassRim(GlassLook.Surface.PLAYER);
-        disc.setClickable(false);
-        disc.setRadius(10);
-        disc.setBeforeRenderCallback(() -> {
-            disc.setBounds(CELL_DISC, CELL_DISC);
-            disc.setPosition(CELL_TEXT_LEFT, 8.0);
-            disc.setColor(mix(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    accent.getAsInt(), .18), mix(accent.getAsInt(), 0xFFFFFF, .20),
-                    pickedProgress[0]));
-        });
-        brandMark(disc, platform, CELL_DISC * BrandVectorIcons.MARK_RATIO,
+        brandMark(card, platform, 16,
                 brandGlyph(platform), brandFont(platform),
-                () -> CELL_DISC * .5, () -> CELL_DISC * .5,
+                () -> CELL_TEXT_LEFT + CELL_DISC * .5, () -> card.getHeight() * .5,
                 () -> mix(accent.getAsInt(), 0xFFFFFF, pickedProgress[0]));
     }
 
@@ -1309,14 +1323,14 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         surface.setBeforeRenderCallback(() -> {
             easeMs(hover, surface.isHovering() ? 1.0 : 0.0, 70.0, hoverNanos);
             double width = Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2);
-            surface.setBounds(width, 40);
-            surface.setPosition(PAD + CARD_INSET, 3 + 47 * index);
+            surface.setBounds(width, 32);
+            surface.setPosition(PAD + CARD_INSET, 1 + 35 * index);
             surface.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
                     NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover[0]));
             surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
-        icon(surface, glyph, ICON_M, () -> 17.0, () -> 20.0,
+        icon(surface, glyph, ICON_M, () -> 17.0, () -> 16.0,
                 () -> mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                         state.getAsBoolean() ? .72 + .28 * hover[0] : hover[0] * .35));
@@ -1326,7 +1340,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             title.setMaxWidth(Math.max(1, surface.getWidth() - 32 - 46));
             title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            title.setPosition(32, inkTop(title, 13.0));
+            title.setPosition(32, inkTop(title, 10.0));
         });
 
         final LabelWidget hintLabel = label(surface, hint, FontManager.pf16);
@@ -1335,11 +1349,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             // 46 = 开关宽 34 + 到右缘 12。
             hintLabel.setMaxWidth(Math.max(1, surface.getWidth() - 32 - 46));
             hintLabel.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            hintLabel.setPosition(32, inkTop(hintLabel, 28.0));
+            hintLabel.setPosition(32, inkTop(hintLabel, 22.0));
         });
 
         toggle(surface, state, flip,
-                () -> surface.getWidth() - 12, () -> 20.0,
+                () -> surface.getWidth() - 12, () -> 16.0,
                 () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
     }
 

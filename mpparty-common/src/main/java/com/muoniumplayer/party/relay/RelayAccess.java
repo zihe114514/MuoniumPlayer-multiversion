@@ -1,0 +1,52 @@
+package com.muoniumplayer.party.relay;
+
+import java.net.URI;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+/** Optional IRC integration. Only JDK types cross the mod boundary. */
+public final class RelayAccess {
+    private record Provider(Supplier<String> endpoint, Function<String, CompletableFuture<String>> ticket) {}
+    private static volatile Provider provider;
+
+    private RelayAccess() {}
+
+    public static void register(Supplier<String> endpoint, Function<String, CompletableFuture<String>> ticket) {
+        provider = endpoint == null || ticket == null ? null : new Provider(endpoint, ticket);
+    }
+
+    /** Canonical origin and fixed path; an invite cannot supply credentials or change the target path. */
+    public static String normalize(String value) {
+        if (value == null || value.isBlank()) return "";
+        try {
+            URI uri = URI.create(value.strip());
+            String host = uri.getHost();
+            if (host == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || uri.getPort() == 0 || uri.getPort() > 65535) return "";
+            String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+            if (!scheme.equals("ws") && !scheme.equals("wss")) return "";
+            String path = uri.getRawPath();
+            if (!path.matches("/(?:party|ws)/?|/?")) return "";
+            int port = uri.getPort();
+            if (port == (scheme.equals("ws") ? 80 : 443)) port = -1;
+            return scheme + "://" + host.toLowerCase(Locale.ROOT) + (port < 0 ? "" : ":" + port) + "/party";
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            return "";
+        }
+    }
+
+    public static String defaultServer() {
+        Provider current = provider;
+        return current == null ? "" : normalize(current.endpoint.get());
+    }
+
+    static CompletableFuture<String> ticket(String destination) {
+        Provider current = provider;
+        if (current == null || destination.isEmpty() || !destination.equals(normalize(current.endpoint.get()))) {
+            return CompletableFuture.completedFuture("");
+        }
+        return current.ticket.apply(destination);
+    }
+}

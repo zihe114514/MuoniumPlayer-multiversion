@@ -39,6 +39,7 @@ public final class JdkRelayTransport implements RelayTransport {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     /** 写方向串行化：WebSocket.sendText 不允许并发调用。 */
     private final Object writeLock = new Object();
+    private CompletableFuture<?> writes = CompletableFuture.completedFuture(null);
 
     @Override
     public void connect(String url, Listener sink) throws Exception {
@@ -57,20 +58,25 @@ public final class JdkRelayTransport implements RelayTransport {
             throw new java.io.IOException("连接超时", e);
         }
         this.socket = ws;
+        if (closed.get()) {
+            ws.abort();
+            throw new java.io.IOException("连接已取消");
+        }
     }
 
     @Override
     public void send(String text) {
         WebSocket ws = socket;
         if (ws == null || closed.get() || text == null) return;
-        try {
-            synchronized (writeLock) {
-                // sendText 返回的是「已排队」而不是「已送达」；用 join 只是为了拿到
-                // 同步异常（连接已关时它会抛），否则错误会静默丢在异步链上。
-                ws.sendText(text, true).join();
-            }
-        } catch (Throwable ignored) {
-            // 写失败 = 连接正在断开，close 回调会统一收尾。
+        synchronized (writeLock) {
+            // Keep writes ordered without blocking either the render or engine thread.
+            writes = writes.thenCompose(done -> ws.sendText(text, true)).orTimeout(8, TimeUnit.SECONDS)
+                    .whenComplete((done, error) -> {
+                        if (error != null) {
+                            ws.abort();
+                            notifyClosed("房间连接已中断");
+                        }
+                    });
         }
     }
 
@@ -84,17 +90,7 @@ public final class JdkRelayTransport implements RelayTransport {
     public void close() {
         WebSocket ws = socket;
         socket = null;
-        if (ws != null) {
-            try {
-                ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join();
-            } catch (Throwable ignored) {
-                // 已经断了。
-            }
-            try {
-                ws.abort();
-            } catch (Throwable ignored) {
-            }
-        }
+        if (ws != null) ws.abort();
         notifyClosed("local close");
     }
 

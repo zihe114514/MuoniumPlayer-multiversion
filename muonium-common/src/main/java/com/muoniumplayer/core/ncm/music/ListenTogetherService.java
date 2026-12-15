@@ -370,6 +370,10 @@ public final class ListenTogetherService {
      * 而不是「点了没反应」或两套引擎静默串台。</p>
      */
     private static boolean conflictingSession() {
+        if (com.muoniumplayer.party.relay.MpRelay.engaged()) {
+            reject("请先退出好友房间，再使用官方一起听");
+            return true;
+        }
         if (com.muoniumplayer.party.direct.MpDirect.isActive()) {
             reject("直连房间正在进行：先在「直连房间」页断开，再使用官方一起听");
             return true;

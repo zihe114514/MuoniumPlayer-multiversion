@@ -12,6 +12,22 @@ import com.muoniumplayer.party.MpPartyClient;
  */
 public final class RelayClientBridge implements MpRelay.ClientBridge {
 
+    @Override public void execute(Runnable task) {
+        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(task);
+    }
+
+    @Override public boolean seated() { return MpPartyClient.inRoom(); }
+
+    @Override public String conflict(boolean hosting) {
+        if (com.muoniumplayer.core.ncm.music.ListenTogetherService.isEngaged()) return "请先退出官方一起听";
+        if (com.muoniumplayer.party.direct.MpDirect.isActive()
+                || com.muoniumplayer.party.direct.MpDirect.isPendingJoin()) return "请先断开直连房间";
+        if (MpPartyClient.inRoom()) return "请先退出当前房间";
+        if (hosting && com.muoniumplayer.party.lan.LanMpParty.isActive()
+                && com.muoniumplayer.party.direct.MpDirect.lanRoomsRunning()) return "局域网还有房间，请先结束再创建";
+        return null;
+    }
+
     @Override
     public void resetForSession() {
         MpPartyClient.resetForRelaySession();
