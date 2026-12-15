@@ -215,13 +215,11 @@ public final class SceneResponse {
                 tapGainL = new float[tapCount];
                 tapGainR = new float[tapCount];
                 tapHighRatio = new float[tapCount];
-                float maxGain = 0f;
                 for (int i = 0; i < tapCount; i++) {
                     tapDelay[i] = sample.tapDelaysSec()[picked[i]];
                     tapHighRatio[i] = sample.tapHighRatios() != null
                             && picked[i] < sample.tapHighRatios().length
                             ? clamp01(sample.tapHighRatios()[picked[i]]) : 1f;
-                    maxGain = Math.max(maxGain, sample.tapGains()[picked[i]]);
                 }
                 // 归一撤销(材质区分的根本修复):raw gain = √ρ×2/path 已经
                 // 是材质的真实响度(石头 0.38 vs 羊毛 0.12,3 倍)。此前
@@ -241,34 +239,29 @@ public final class SceneResponse {
                 float sumR = 0f;
                 for (int i = 0; i < tapCount; i++) {
                     final float gain = sample.tapGains()[picked[i]] * norm * s;
-                    final double angle = (Math.max(-1f, Math.min(1f,
-                            sample.tapPans()[picked[i]])) + 1f) * (Math.PI / 4.0);
-                    sumL += (float) (gain * Math.cos(angle));
-                    sumR += (float) (gain * Math.sin(angle));
+                    // 按到达方向分耳。可达路径增减会改变数组下标，不能用下标扰动声像。
+                    final float pan = sample.tapPans()[picked[i]];
+                    tapGainL[i] = (float) (gain * DirectPath.gainL(pan));
+                    tapGainR[i] = (float) (gain * DirectPath.gainR(pan));
+                    sumL += tapGainL[i];
+                    sumR += tapGainR[i];
                 }
                 final float worstSum = Math.max(sumL, sumR);
                 final float sumCeil = AcousticsDebugTuning.tapSumCeil(TAP_SUM_CEIL);
                 final float sumNorm = worstSum > sumCeil ? sumCeil / worstSum : 1f;
                 for (int i = 0; i < tapCount; i++) {
-                    final float gain = sample.tapGains()[picked[i]] * norm * s * sumNorm;
-                    // 声像微抖:确定性 ±0.06,防多条反射对齐成同一个幻像点
-                    final float pan = Math.max(-1f, Math.min(1f,
-                            sample.tapPans()[picked[i]] + 0.06f * (float) Math.sin(picked[i] * 2.399)));
-                    // 等功率律:pan −1..1 → 左右能量互补
-                    final double angle = (pan + 1f) * (Math.PI / 4.0);
-                    tapGainL[i] = (float) (gain * Math.cos(angle));
-                    tapGainR[i] = (float) (gain * Math.sin(angle));
+                    tapGainL[i] *= sumNorm;
+                    tapGainR[i] *= sumNorm;
                 }
             }
 
             // 强度插值:频带走对数域(见类注释),其余线性。
         }
 
-        // 强度插值(湿声/衰减/预延迟/响度;抽头增益已在上面乘过 s)
+        // 强度只改变混响量和衰减，不缩放几何时序。
         final double logBand = Math.log10(SceneAcoustics.bandOpenHz())
                 + (Math.log10(Math.max(SceneAcoustics.bandFloorHz(), band)) - Math.log10(SceneAcoustics.bandOpenHz())) * s;
         wet *= s;
-        predelay *= s;
         decay *= s;
         decayLow *= s;
         decayHigh *= s;

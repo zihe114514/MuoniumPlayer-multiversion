@@ -23,10 +23,10 @@ class EarlyReflectionsTest {
         er.rebuild(RATE);
         final float[] out = new float[2];
         final RoomPlan left = tap(0.010f, -0.6f);
-        er.update(left, 64);
+        er.update(left);
         final RoomPlan right = tap(0.010f, 0.6f);
         for (int block = 0; block < 400; block++) {
-            er.update(right, 64);
+            er.update(right);
             for (int f = 0; f < 64; f++) {
                 er.process(0, 0, out);
             }
@@ -37,7 +37,7 @@ class EarlyReflectionsTest {
         double energyR = 0;
         for (int f = 0; f < 1024; f++) {
             if (f % 64 == 0) {
-                er.update(right, 64);
+                er.update(right);
             }
             er.process(f == 0 ? 0.5f : 0, f == 0 ? 0.5f : 0, out);
             if (Math.abs(out[0]) > 1e-4 && firstL < 0) firstL = f;
@@ -56,7 +56,7 @@ class EarlyReflectionsTest {
         er.rebuild(RATE);
         final RoomPlan start = tap(0.010f, -1f);
         final float[] out = new float[2];
-        er.update(start, 64);
+        er.update(start);
         for (int f = 0; f < RATE; f++) {
             er.process(0, 0, out);
         }
@@ -67,7 +67,7 @@ class EarlyReflectionsTest {
             if (f % 7168 == 0) {
                 next = tap((f / 7168 & 1) == 0 ? 0.020f : 0.021f, 1f);
             }
-            er.update(next, 64);
+            er.update(next);
             for (int i = 0; i < 64; i++) {
                 final float pulse = (f + i) % 211 == 0 ? 0.2f : 0;
                 er.process(pulse, pulse, out);
@@ -80,5 +80,24 @@ class EarlyReflectionsTest {
         assertTrue(rightEnergy > 1e-5, "新反射组必须可闻");
         assertTrue(leftEnergy < rightEnergy * 0.01,
                 "旧的左偏组应完成退出: L=" + leftEnergy + " R=" + rightEnergy);
+    }
+
+    @Test
+    @DisplayName("原地转头时脉冲只从两个固定耳间延迟到达")
+    void turnDoesNotSweepBetweenEarDelays() {
+        final EarlyReflections er = new EarlyReflections();
+        er.rebuild(RATE);
+        final float[] out = new float[2];
+        er.update(tap(0.010f, -0.5f));
+        er.update(tap(0.010f, 0.5f));
+        for (int f = 0; f < 2200; f++) er.process(0, 0, out);
+        double oldPeak = 0, newPeak = 0, elsewhere = 0;
+        for (int f = 0; f < 540; f++) {
+            er.process(f == 0 ? 1 : 0, 0, out);
+            if (f == 480) oldPeak = Math.abs(out[0]);
+            else if (f == 495 || f == 496) newPeak = Math.max(newPeak, Math.abs(out[0]));
+            else elsewhere = Math.max(elsewhere, Math.abs(out[0]));
+        }
+        assertTrue(oldPeak > 0.1 && newPeak > 0.02 && elsewhere < 1e-6);
     }
 }

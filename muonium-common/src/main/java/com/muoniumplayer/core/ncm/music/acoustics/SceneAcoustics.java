@@ -63,7 +63,6 @@ public final class SceneAcoustics {
     private static float wet;
     private static float loudness = 1f;
     private static float dryGain = 1f;
-    private static float preDelaySec;
     private static float decaySec;
     private static float decayLowSec;
     private static float decayHighSec;
@@ -82,7 +81,6 @@ public final class SceneAcoustics {
     private static boolean directWasActive;
     private static boolean wetWasActive;
     private static boolean tailWasActive;
-    private static boolean erWasActive;
     private static boolean speakerWasActive;
     private static boolean spatialWasActive;
     private static OpenAlReverbBus renderBus;
@@ -103,7 +101,7 @@ public final class SceneAcoustics {
     private static final SpeakerRay positiveSideRay = new SpeakerRay(true);
     private static final SpeakerRay negativeSideRay = new SpeakerRay(true);
     private static final StereoDelayLine wetPropagation = new StereoDelayLine();
-    private static final StereoDelayLine tailPredelay = new StereoDelayLine();
+    private static final TailPredelay tailPredelay = new TailPredelay();
     private static final EarlyReflections reflections = new EarlyReflections();
     private static final FdnTail fdn = new FdnTail();
     private static final float[] erOut = new float[2];
@@ -219,7 +217,6 @@ public final class SceneAcoustics {
         wet += (plan.wet - wet) * wetStep;
         loudness += (plan.loudness - loudness) * wetStep;
         dryGain += (plan.dryGain - dryGain) * wetStep;
-        preDelaySec += (plan.predelaySec - preDelaySec) * wetStep;
         decaySec += (plan.decaySec - decaySec) * wetStep;
         decayLowSec += (plan.decayLowSec - decayLowSec) * wetStep;
         decayHighSec += (plan.decayHighSec - decayHighSec) * wetStep;
@@ -233,7 +230,7 @@ public final class SceneAcoustics {
 
         final boolean bandActive = logBand < LOG_BAND_OPEN - 0.001;
         final boolean tailActive = wet > WET_FLOOR;
-        final boolean erActive = plan.tapCount > 0;
+        final boolean erActive = plan.tapCount > 0 || reflections.hasOutput();
         final boolean wetActive = tailActive || erActive;
         final boolean directActive = plan.hasSpeakerAnchor || directGain < 0.999f
                 || directLogCutoff < LOG_BAND_OPEN - 0.001 || Math.abs(directPan) > 0.001f;
@@ -245,7 +242,7 @@ public final class SceneAcoustics {
             if (spatialWasActive && renderBus != null && !renderBus.isBroken()) {
                 renderBus.flush();
             }
-            directWasActive = wetWasActive = tailWasActive = erWasActive = speakerWasActive = spatialWasActive = false;
+            directWasActive = wetWasActive = tailWasActive = speakerWasActive = spatialWasActive = false;
             listenerPoseReady = false;
             spatialMix = 0f;
             return;
@@ -257,18 +254,13 @@ public final class SceneAcoustics {
         if (wetActive && !wetWasActive) {
             clearWetHistory();
         }
-        if (tailActive && !tailWasActive) {
+        if (tailActive && !tailWasActive && wetWasActive) {
             clearTailHistory();
         }
         tailWasActive = tailActive;
-        if (erActive && !erWasActive && !tailActive) {
-            reflections.flush();
-        }
-        erWasActive = erActive;
         wetWasActive = wetActive;
         if (directActive && (!directWasActive || plan.hasSpeakerAnchor != speakerWasActive)) {
             clearDirectHistory();
-            wetPropagation.flush();
             directDelayOld = directDelayNew = plan.hasSpeakerAnchor
                     ? plan.directPathMeters / SPEED_OF_SOUND * sampleRate : 0.0;
             wetDelayOld = wetDelayNew = plan.hasSpeakerAnchor
@@ -338,14 +330,19 @@ public final class SceneAcoustics {
             final float source = plan.hasSpeakerAnchor ? mid + SPEAKER_FOLD_SIDE * side : mid;
             final double delayBlend = plan.hasSpeakerAnchor
                     ? Math.min(1.0, delayCrossfade + delayCrossfadeStep * (f + 1.0)) : 1.0;
-            wetPropagation.write(plan.hasSpeakerAnchor ? source : (float) l,
-                    plan.hasSpeakerAnchor ? source : (float) r);
-            final float wetOldL = wetPropagation.left(wetDelayOld);
-            final float wetOldR = wetPropagation.right(wetDelayOld);
-            final float wetNewL = wetPropagation.left(wetDelayNew);
-            final float wetNewR = wetPropagation.right(wetDelayNew);
-            wetInput[f * 2] = (float) (wetOldL + (wetNewL - wetOldL) * delayBlend);
-            wetInput[f * 2 + 1] = (float) (wetOldR + (wetNewR - wetOldR) * delayBlend);
+            if (plan.hasSpeakerAnchor) {
+                // 音箱两耳使用相同的单声道激励，保留传播历史供新出现的反射使用。
+                wetPropagation.write(source, source);
+                float delayed = wetPropagation.left(wetDelayNew);
+                if (delayBlend < 1.0) {
+                    final float old = wetPropagation.left(wetDelayOld);
+                    delayed = (float) (old + (delayed - old) * delayBlend);
+                }
+                wetInput[f * 2] = wetInput[f * 2 + 1] = delayed;
+            } else if (wetActive) {
+                wetInput[f * 2] = (float) l;
+                wetInput[f * 2 + 1] = (float) r;
+            }
             if (directActive) {
                 directMidState = directLpOpen ? source
                         : directMidState + directLpCoef * (source - directMidState);
@@ -383,9 +380,10 @@ public final class SceneAcoustics {
         spatialWasActive = spatialActive;
         if (wetActive) {
             if (erActive) {
-                reflections.update(plan, frames);
+                reflections.update(plan);
             }
             if (tailActive) {
+                tailPredelay.update(plan);
                 final double low = decayLowSec > 0 ? decayLowSec : decaySec;
                 final double high = decayHighSec > 0 ? decayHighSec : decaySec * (1.0 - 0.45 * tone);
                 fdn.update(low, decaySec, high);
@@ -394,7 +392,6 @@ public final class SceneAcoustics {
             }
         }
 
-        final double predelay = preDelaySec * sampleRate;
         final float erBoost = AcousticsDebugTuning.erBoost(1.4f);
         final float tailMakeup = AcousticsDebugTuning.tailMakeup((float) TAIL_MAKEUP);
         final double scAttack = step(1, sampleRate, SIDECHAIN_ATTACK_SEC);
@@ -415,9 +412,9 @@ public final class SceneAcoustics {
                     reflections.process((float) blockedL, (float) blockedR, erOut);
                 }
                 if (tailActive) {
-                    tailPredelay.write((float) blockedL, (float) blockedR);
-                    final float delayedL = tailPredelay.left(predelay);
-                    final float delayedR = tailPredelay.right(predelay);
+                    tailPredelay.process((float) blockedL, (float) blockedR);
+                    final float delayedL = tailPredelay.left;
+                    final float delayedR = tailPredelay.right;
                     final double mono = (delayedL + delayedR) * 0.5;
                     final double midBand = midBPB0 * mono + midBPB1 * midBPX1 + midBPB2 * midBPX2
                             - midBPA1 * midBPY1 - midBPA2 * midBPY2;
@@ -435,6 +432,8 @@ public final class SceneAcoustics {
                     final float amount = wet * loudness * sidechainGain;
                     tailL = fdnOut[0] * tailMakeup * amount;
                     tailR = fdnOut[1] * tailMakeup * amount;
+                } else {
+                    sidechainGain += (1f - sidechainGain) * scRelease;
                 }
             }
             if (erActive) {
@@ -635,7 +634,7 @@ public final class SceneAcoustics {
         earLevelStep = step(1, rate, 0.010);
         earFadeStep = 1.0 / (rate * 0.004);
         wetPropagation.rebuild((int) (rate * 160.0 / SPEED_OF_SOUND) + 8);
-        tailPredelay.rebuild((int) (rate * 0.060) + 8);
+        tailPredelay.rebuild(rate);
         reflections.rebuild(rate);
         fdn.rebuild(rate);
         dcFeedback = Math.exp(-2.0 * Math.PI * 10.0 / rate);
@@ -649,7 +648,7 @@ public final class SceneAcoustics {
         midBPA2 = (1.0 - alpha) / a0;
         clearWetHistory();
         clearDirectHistory();
-        tailWasActive = erWasActive = false;
+        tailWasActive = false;
         directWasActive = wetWasActive = speakerWasActive = false;
         listenerPoseReady = false;
         spatialMix = 0f;
@@ -660,6 +659,7 @@ public final class SceneAcoustics {
     private static void clearDirectHistory() {
         directMidState = directSideState = 0;
         directLine.flush();
+        wetPropagation.flush();
         earLine.flush();
         centerRay.clear();
         positiveSideRay.clear();
@@ -669,14 +669,13 @@ public final class SceneAcoustics {
     private static void clearWetHistory() {
         reflections.flush();
         clearTailHistory();
-        wetPropagation.flush();
+        dcXL = dcYL = dcXR = dcYR = 0;
         shelfL = shelfR = 0;
     }
 
     private static void clearTailHistory() {
         tailPredelay.flush();
         fdn.flush();
-        dcXL = dcYL = dcXR = dcYR = 0;
         midBPX1 = midBPX2 = midBPY1 = midBPY2 = 0;
         scLpL = scLpR = 0;
         sidechainGain = 1f;
@@ -685,7 +684,7 @@ public final class SceneAcoustics {
     private static void doFlush(RoomPlan plan) {
         logBand = Math.log10(plan.bandHz);
         wet = plan.wet; loudness = plan.loudness; dryGain = plan.dryGain;
-        preDelaySec = plan.predelaySec; decaySec = plan.decaySec;
+        decaySec = plan.decaySec;
         decayLowSec = plan.decayLowSec; decayHighSec = plan.decayHighSec;
         tone = plan.tone; directGain = plan.directGain;
         directLogCutoff = Math.log10(plan.directCutoffHz);
@@ -704,7 +703,7 @@ public final class SceneAcoustics {
         if (renderBus != null && !renderBus.isBroken()) {
             renderBus.flush();
         }
-        directWasActive = wetWasActive = tailWasActive = erWasActive = speakerWasActive = spatialWasActive = false;
+        directWasActive = wetWasActive = tailWasActive = speakerWasActive = spatialWasActive = false;
         listenerPoseReady = false;
         spatialMix = 0f;
         silentSpatialFrames = 0;

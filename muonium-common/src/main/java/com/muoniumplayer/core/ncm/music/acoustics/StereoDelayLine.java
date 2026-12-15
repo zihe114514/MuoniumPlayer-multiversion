@@ -36,7 +36,19 @@ final class StereoDelayLine {
         final double age = Double.isFinite(delay)
                 ? Math.max(0.0, Math.min(ring.length - 2.0, delay)) : 0.0;
         final int whole = (int) age;
-        final float fraction = (float) (age - whole);
+        return read(ring, whole, (float) (age - whole));
+    }
+
+    // 固定反射路径在建组时已经限制延迟范围并拆出小数部分。
+    float left(int whole, float fraction) {
+        return read(left, whole, fraction);
+    }
+
+    float right(int whole, float fraction) {
+        return read(right, whole, fraction);
+    }
+
+    private float read(float[] ring, int whole, float fraction) {
         int index = written - whole;
         if (index < 0) {
             index += ring.length;
