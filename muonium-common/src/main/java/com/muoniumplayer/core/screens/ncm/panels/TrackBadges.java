@@ -8,7 +8,9 @@ import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 /** 一行共用一次排版。标题预留宽度和实际绘制使用同一组可见标签。 */
 final class TrackBadges extends Panel {
-    private static final double HEIGHT = 10, INK_HEIGHT = 5.6, GAP = 3;
+    private static final double HEIGHT = 10, GAP = 3, PAD_X = 4;
+    // 中英文共用同一字号，字形边界只决定居中位置和占宽。
+    private static final double TEXT_SCALE = 1.1;
     private final java.util.List<Badge> items = new java.util.ArrayList<>();
     private CFontRenderer measuredFont;
     private long revision;
@@ -68,7 +70,7 @@ final class TrackBadges extends Panel {
         final String label;
         final Tone tone;
         final boolean trialOnly;
-        double width, scale, dx, dy;
+        double width, dx, dy;
 
         Badge(String label, Tone tone, boolean trialOnly) {
             this.label = label;
@@ -80,10 +82,9 @@ final class TrackBadges extends Panel {
             var ink = font.getGlyphBounds(label);
             double w = ink == null ? font.getStringWidthD(label) : ink.getWidth();
             double h = ink == null ? font.getFontHeight() : ink.getHeight();
-            scale = h > 0 ? INK_HEIGHT / h : 1;
-            width = Math.max(18, Math.ceil(w * scale + 9));
-            dx = width * .5 - (w * .5 + (ink == null ? 0 : ink.getLeft())) * scale;
-            dy = HEIGHT * .5 - (h * .5 + (ink == null ? 0 : ink.getTop())) * scale;
+            width = Math.max(18, Math.ceil(w * TEXT_SCALE + 2 * PAD_X));
+            dx = width * .5 - (w * .5 + (ink == null ? 0 : ink.getLeft())) * TEXT_SCALE;
+            dy = HEIGHT * .5 - (h * .5 + (ink == null ? 0 : ink.getTop())) * TEXT_SCALE;
         }
 
         void draw(CFontRenderer font, double x, double y, float alpha) {
@@ -99,7 +100,7 @@ final class TrackBadges extends Panel {
                 default -> 0xFFFFFF;
             };
             SPlayerStyle.fill(x, y, width, HEIGHT, 2.5, SPlayerStyle.a(fill, .92, alpha));
-            font.drawString(label, x + dx, y + dy, scale, SPlayerStyle.a(foreground, 1, alpha));
+            font.drawString(label, x + dx, y + dy, TEXT_SCALE, SPlayerStyle.a(foreground, 1, alpha));
         }
     }
 }

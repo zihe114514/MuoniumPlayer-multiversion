@@ -125,8 +125,8 @@ final class SPlayerSettingsGeometry {
      * 不要在这里除以主界面的 {@code SPlayerStyle.UNIT} 再乘回来：那是另一把尺子（0.6），
      * 混用会把标签块放大 1.67 倍，卡片于是比 SPlayer 原版高出一大截。</p>
      */
-    static double rowHeight(double labelHeight, double controlHeight) {
-        return Math.max(labelHeight, controlHeight) + ROW_PAD_Y * 2;
+    static double rowHeight(double labelHeight, double controlHeight, double pad) {
+        return Math.max(labelHeight, controlHeight) + pad * 2;
     }
 
     private SPlayerSettingsGeometry() {

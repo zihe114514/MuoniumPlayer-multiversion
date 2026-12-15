@@ -1099,6 +1099,8 @@ public class EffectsWorkbench extends NcmSheet {
             return new EffectState(silentMix(draft, group) ? "干声、湿声均为零，输出静音" : "湿声为零，只有原声", AMBER);
         }
         if ("masterLimiter".equals(key)) return new EffectState("固定输出段", MUTED);
+        String notice = ViperWorkbenchCatalog.settingNotice(draft, group);
+        if (notice != null) return new EffectState(notice, AMBER);
         return new EffectState("已开启", GREEN);
     }
 

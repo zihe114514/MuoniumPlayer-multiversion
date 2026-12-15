@@ -1372,8 +1372,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
             double width = Math.max(1, getParent().getWidth());
             double controlHeight = control.preferredHeight();
+            double controlWidth = control instanceof ToggleControl
+                    ? control.preferredWidth() : u(SPlayerSettingsGeometry.CONTROL_WIDTH);
             double textWidth = Math.max(1, width - u(SPlayerSettingsGeometry.ROW_PAD_X) * 2
-                    - u(SPlayerSettingsGeometry.CONTROL_WIDTH) - u(16));
+                    - controlWidth - u(16));
             String desc = entry.description == null ? "" : entry.description;
             CFontRenderer descFont = font(u(14), false);
             List<String> lines = wrap(descFont, desc, textWidth);
@@ -1383,11 +1385,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double descLine = u(SPlayerSettingsGeometry.SMALL_LINE);
             double label = titleLine + (lines.isEmpty() ? 0 : u(2) + lines.size() * descLine);
             // rowHeight 收的是逻辑单位；上下内边距 py-3.5 由本层缩放给出。
-            double height = SPlayerSettingsGeometry.rowHeight(label, controlHeight);
-            double top = (height - Math.max(label, controlHeight)) * .5;
-            double cx = width - u(SPlayerSettingsGeometry.ROW_PAD_X)
-                    - u(SPlayerSettingsGeometry.CONTROL_WIDTH);
-            double cy = top + (Math.max(label, controlHeight) - controlHeight) * .5;
+            double height = SPlayerSettingsGeometry.rowHeight(label, controlHeight, u(SPlayerSettingsGeometry.ROW_PAD_Y));
+            double cx = width - u(SPlayerSettingsGeometry.ROW_PAD_X) - controlWidth;
+            double cy = (height - controlHeight) * .5;
             if (width != getWidth() || height != getHeight()) {
                 setBounds(width, height);
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
@@ -1396,7 +1396,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             descLineHeight = descLine;
             titleLineHeight = titleLine;
             descLines = lines;
-            control.setBounds(u(SPlayerSettingsGeometry.CONTROL_WIDTH), controlHeight);
+            control.setBounds(controlWidth, controlHeight);
             control.setPosition(cx, cy);
         }
 
@@ -1417,8 +1417,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             // 入场位移贯穿整张卡（底、描边、文字、控件），所以整体平移，而不是只挪描边。
             double width = Math.max(1, getParent().getWidth());
             double textWidth = Math.max(1, width - u(SPlayerSettingsGeometry.ROW_PAD_X) * 2
-                    - u(SPlayerSettingsGeometry.CONTROL_WIDTH) - u(16));
-            double controlHeight = control.preferredHeight();
+                    - control.getWidth() - u(16));
             double height = getHeight();
             String title = entry.getLabel();
 
@@ -1446,8 +1445,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
 
             double padX = u(SPlayerSettingsGeometry.ROW_PAD_X);
-            double blockHeight = Math.max(labelHeight, controlHeight);
-            double top = getY() + (height - blockHeight) * .5;
+            double top = getY() + (height - labelHeight) * .5;
             // 每一行文字在自己的 CSS 行盒里按墨迹居中。
             SPlayerStyle.text(font(u(16), false), title, getX() + padX, top + titleLineHeight * .5,
                     textWidth, SPlayerStyle.a(SPlayerSettingsPalette.onSurface(), 1.0, alpha));
@@ -1501,7 +1499,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         }
 
         /**
-         * 控件自己想要的宽度。分类页里条目卡把整列控件宽度给它，不用问；
+         * 控件自己想要的宽度。分类页里开关按实际宽度布局，其余控件占整列；
          * 搜索结果行里空间紧，要按这个宽度给它留位。默认给下拉用的宽度。
          */
         double preferredWidth() {
@@ -1536,7 +1534,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         HudConfig.save();
     }
 
-    /** {@code SSwitch}：40×22 胶囊，关态 on-surface/20、开态 primary/80。 */
+    /** {@code SSwitch}：40×24 胶囊，关态 on-surface/20、开态 primary/80。 */
     private final class ToggleControl extends Control {
         /** 首帧按真实值显示，只有用户改动时才播放开关动画。 */
         private final SPlayerSettingsMotion.Tween knob =
@@ -1562,7 +1560,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            double w = u(40), h = u(22);
+            double w = preferredWidth(), h = preferredHeight();
             boolean on = entry.isOn();
             long now = SPlayerSettingsMotion.now();
             double slid = knob.update(on ? 1 : 0, now);
@@ -1576,14 +1574,16 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             SPlayerStyle.fill(x, y, w, h, h * .5,
                     SPlayerStyle.a(SPlayerStyle.mix(SPlayerSettingsPalette.onSurface(), SPlayerStyle.primary(), tinted),
                             .20 + .60 * tinted + .06 * highlight, alpha));
-            double size = u(16) + u(4) * squashed;
-            SPlayerStyle.fill(x + u(3) + (w - size - u(6)) * slid, y + u(3), size, u(16), u(8),
+            double diameter = u(16), inset = (h - diameter) * .5;
+            double size = diameter + u(4) * squashed;
+            double travel = w - size - 2 * inset;
+            SPlayerStyle.fill(x + inset + travel * slid, y + inset, size, diameter, diameter * .5,
                     SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
         }
 
         @Override
         double preferredHeight() {
-            return u(22);
+            return u(24);
         }
 
         @Override
@@ -2457,6 +2457,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         double lineWidth = 0;
         for (int i = 0; i < text.length(); ) {
             int next = i + Character.charCount(text.codePointAt(i));
+            // 把句末标点和前一个字一起换行，避免句号独占一行。
+            while (next < text.length() && "。，、！？：；）」』】》".indexOf(text.charAt(next)) >= 0
+                    && font.getStringWidthD(text.substring(i, next + 1)) <= width) {
+                next++;
+            }
             String glyph = text.substring(i, next);
             double glyphWidth = font.getStringWidthD(glyph);
             if (lineWidth + glyphWidth > width && line.length() > 0) {

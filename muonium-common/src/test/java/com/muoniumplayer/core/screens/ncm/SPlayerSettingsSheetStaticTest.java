@@ -96,6 +96,15 @@ class SPlayerSettingsSheetStaticTest {
     }
 
     @Test
+    void rowPaddingScalesWithBothLabelAndControl() {
+        for (double unit : new double[]{.21, .45, .6, 1}) {
+            double pad = SPlayerSettingsGeometry.ROW_PAD_Y * unit;
+            assertEquals(74 * unit, SPlayerSettingsGeometry.rowHeight(46 * unit, 24 * unit, pad), 1e-6);
+            assertEquals(62 * unit, SPlayerSettingsGeometry.rowHeight(24 * unit, 34 * unit, pad), 1e-6);
+        }
+    }
+
+    @Test
     @DisplayName("说明文字换行不带省略号，且每行不超宽")
     void descriptionWrapsWithoutEllipsis() throws Exception {
         CFontRenderer font = com.muoniumplayer.core.management.FontManager.pf16;
