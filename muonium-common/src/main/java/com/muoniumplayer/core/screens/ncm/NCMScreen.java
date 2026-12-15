@@ -145,11 +145,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     public AddToPlaylistOverlay addToPlaylistOverlay = null;
 
-    /** 双平台账号管理（含二维码登录二级页面）的模态覆盖层。 */
+    /** 账号与音源中心，共用一个模态输入层。 */
     public AccountManagerOverlay accountManagerOverlay = null;
 
-    /** 二级音乐来源菜单：固定内容平台与 GD音乐台 聚合音源统一在此处管理。 */
-    public MusicSourceOverlay musicSourceOverlay = null;
     /** Spotify 设备控制面板（含「接管到模组界面」镜像开关）。 */
     public SpotifyConnectSheet spotifyConnectSheet = null;
 
@@ -431,6 +429,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         scrollCapture.release();
         captureLayer = null;
         this.hostOpen = false;
+        if (this.accountManagerOverlay != null) {
+            this.accountManagerOverlay.dispose();
+            this.accountManagerOverlay = null;
+        }
         ++this.contentHostGeneration;
         if (this.currentPanel instanceof HomePanel) {
             ((HomePanel) this.currentPanel).onHostClosed();
@@ -765,7 +767,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.qishuiCloudPlaylistSheet != null) return this.qishuiCloudPlaylistSheet;
         if (this.musicSearchOverlay != null) return this.musicSearchOverlay;
         if (this.lyricSearchOverlay != null) return this.lyricSearchOverlay;
-        if (this.musicSourceOverlay != null) return this.musicSourceOverlay;
         if (this.spotifyConnectSheet != null) return this.spotifyConnectSheet;
         if (this.viperOverlay != null) return this.viperOverlay;
         if (this.listenTogetherOverlay != null) return this.listenTogetherOverlay;
@@ -1077,20 +1078,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             StencilClipManager.endClip();
         }
 
-        // 音乐来源菜单是侧栏来源按钮的二级入口，阻止其下方歌单和搜索控件接收输入。
-        if (this.musicSourceOverlay != null) {
-            StencilClipManager.beginClip(() -> roundedRect(basePanel.getX(), basePanel.getY(),
-                    basePanel.getWidth(), basePanel.getHeight(), cornerRadius, -1));
-            this.musicSourceOverlay.setBounds(basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight());
-            this.musicSourceOverlay.setAlpha(alpha);
-            dWheel = modal == this.musicSourceOverlay ? wheel : 0;
-            this.musicSourceOverlay.renderWidget(mouseX, mouseY, dWheel);
-            if (this.musicSourceOverlay.shouldClose()) {
-                this.musicSourceOverlay.dispose();
-                this.musicSourceOverlay = null;
-            }
-            StencilClipManager.endClip();
-        }
 
         // Spotify 设备控制面板与来源菜单同层：侧栏 Spotify 栏目的二级入口，样式同族。
         if (this.spotifyConnectSheet != null) {
@@ -2020,7 +2007,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         openAccountManager((SheetHeroRelay.Origin) null);
     }
 
-    /** 打开账号管理并直接落到某个平台的账号页（音源浮层的账号角标用）。 */
+    /** 打开账号管理并直接落到某个平台的账号页。 */
     public void openAccountManager(com.muoniumplayer.core.ncm.music.MusicPlatform landingPlatform) {
         openAccountManager((SheetHeroRelay.Origin) null);
         if (landingPlatform != null && this.accountManagerOverlay != null) {
@@ -2174,10 +2161,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** @param heroFrom 见 {@link #openAccountManager(SheetHeroRelay.Origin)}：侧栏那枚来源按钮的矩形。 */
     public void openMusicSourceManager(SheetHeroRelay.Origin heroFrom) {
-        if (this.musicSourceOverlay != null) this.musicSourceOverlay.dispose();
-        this.musicSourceOverlay = new MusicSourceOverlay();
-        this.musicSourceOverlay.claimHero(heroFrom);
-        this.musicSourceOverlay.onInit();
+        if (this.accountManagerOverlay != null) this.accountManagerOverlay.dispose();
+        this.accountManagerOverlay = new AccountManagerOverlay();
+        this.accountManagerOverlay.claimHero(heroFrom);
+        this.accountManagerOverlay.openCenter(true);
     }
 
     /** 音效工作台只在没有其他模态时拥有交互，画面遮挡和原始鼠标轮询使用同一个判断。 */
@@ -2196,7 +2183,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && this.qishuiCloudPlaylistSheet == null
                 && this.lyricSearchOverlay == null
                 && this.musicSearchOverlay == null
-                && this.musicSourceOverlay == null
                 && this.spotifyConnectSheet == null
                 && this.listenTogetherOverlay == null
                 && this.mpPartyOverlay == null
@@ -2381,15 +2367,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if (this.musicSourceOverlay != null) {
-            if (this.musicSourceOverlay.onKeyTypedReceived(typedChar, keyCode)) {
-                return;
-            }
-            if (keyCode == Keyboard.KEY_ESCAPE) {
-                this.musicSourceOverlay.handleEscape();
-            }
-            return;
-        }
 
         if (this.spotifyConnectSheet != null) {
             if (this.spotifyConnectSheet.onKeyTypedReceived(typedChar, keyCode)) {
@@ -2524,7 +2501,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 || this.qishuiCloudPlaylistSheet != null
                 || this.lyricSearchOverlay != null
                 || this.musicSearchOverlay != null
-                || this.musicSourceOverlay != null
                 || this.spotifyConnectSheet != null
                 || this.viperOverlay != null
                 || this.listenTogetherOverlay != null
@@ -2716,10 +2692,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if (this.musicSourceOverlay != null) {
-            this.musicSourceOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);
-            return;
-        }
         if (this.spotifyConnectSheet != null) {
             this.spotifyConnectSheet.onMouseClickReceived(mouseX, mouseY, mouseButton);
             return;

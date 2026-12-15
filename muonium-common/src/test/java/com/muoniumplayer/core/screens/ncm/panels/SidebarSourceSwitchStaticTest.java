@@ -84,13 +84,12 @@ class SidebarSourceSwitchStaticTest {
     @Test
     void appStoreBrandIconsAreUsedAndBodianFollowsQq() throws Exception {
         String source = read(SOURCE);
-        int firstRow = source.indexOf("gridRow(feed, 0");
-        int secondRow = source.indexOf("gridRow(feed, 1", firstRow);
-        assertTrue(firstRow >= 0 && secondRow > firstRow);
-        String row = source.substring(firstRow, secondRow);
-        int qq = row.indexOf("MusicPlatform.QQ");
-        int bodian = row.indexOf("MusicPlatform.BODIAN");
-        assertTrue(qq >= 0 && bodian > qq, "波点入口应紧跟在 QQ 音乐后面");
+        int start = source.indexOf("List<MusicPlatform> OFFICIAL = List.of(");
+        assertTrue(start >= 0);
+        String platforms = source.substring(start, source.indexOf(");", start)).replaceAll("\\s+", "");
+        assertTrue(platforms.contains("MusicPlatform.QQ,MusicPlatform.BODIAN"), "波点入口应紧跟在 QQ 音乐后面");
+        assertTrue(source.contains("for (MusicPlatform platform : OFFICIAL)")
+                && source.contains("else if (official) cellDisc(card, platform, amount)"));
         String appIcons = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "AppStoreBrandIcons.java")));
         assertTrue(appIcons.contains("/muonium/textures/brands/qqmusic.jpg")
@@ -111,4 +110,3 @@ class SidebarSourceSwitchStaticTest {
         return Files.readString(path).replace("\r\n", "\n");
     }
 }
-

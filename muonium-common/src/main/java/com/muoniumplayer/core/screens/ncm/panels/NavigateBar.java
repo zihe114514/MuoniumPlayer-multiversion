@@ -21,6 +21,7 @@ import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.music.PlaylistRefreshResult;
 import com.muoniumplayer.core.ncm.music.ImportedPlaylistStore;
 import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
@@ -55,6 +56,7 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.SourceDropdown;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.SheetHeroRelay;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
@@ -2188,9 +2190,11 @@ public class NavigateBar extends NCMPanel {
      */
     public final class HeaderLayer extends Panel {
         private boolean menuOpen;
+        private final SourceDropdown sources = new SourceDropdown();
+        private SourcePill source;
 
         public boolean isMenuOpen() {
-            return menuOpen;
+            return menuOpen || sources.isOpen();
         }
         private float menuReveal;
         private MenuEntry scaleEntry;
@@ -2266,7 +2270,7 @@ public class NavigateBar extends NCMPanel {
             this.addChild(searchBox);
             searchBox.build();
 
-            SourcePill source = new SourcePill();
+            source = new SourcePill();
             source.setBeforeRenderCallback(() -> source.setBounds(
                     searchBox.getRelativeX() + searchBox.getWidth() + layout.gap, this.rowTop(),
                     layout.source, this.buttonSize()));
@@ -2351,7 +2355,8 @@ public class NavigateBar extends NCMPanel {
                 announcement.setHidden(!unread);
                 downloads.setHidden(!download);
                 double size = Math.max(SPlayerStyle.px(24), Math.min(SPlayerStyle.px(40), getHeight() - SPlayerStyle.px(16)));
-                layout.measure(getWidth(), size, unread, download, sourcePillWidth(), AccountPill.preferredWidthFor(size));
+                account.refresh();
+                layout.measure(getWidth(), size, unread, download, sourcePillWidth(), account.preferredWidthFor(size));
                 NavigateBar.this.layoutSuggestions();
             });
 
@@ -2457,6 +2462,11 @@ public class NavigateBar extends NCMPanel {
          * （SPlayer 的下拉菜单是模态的，点外面不会顺带触发底下的控件）。
          */
         public boolean consumeOpenMenuClick(double mouseX, double mouseY, int mouseButton) {
+            if (sources.isOpen()) {
+                if (mouseButton == 0) sources.choose(mouseX, mouseY, source::manage, source::gd);
+                else sources.close();
+                return true;
+            }
             if (!this.menuOpen) return false;
             int index = this.menuEntryAt(mouseX, mouseY);
             this.menuOpen = false;
@@ -2471,6 +2481,14 @@ public class NavigateBar extends NCMPanel {
 
         @Override
         public boolean onKeyTyped(char character, int keyCode) {
+            if (sources.isOpen()) {
+                if (keyCode == Keyboard.KEY_ESCAPE) sources.close();
+                else if (keyCode == Keyboard.KEY_DOWN || keyCode == Keyboard.KEY_UP)
+                    sources.move(keyCode == Keyboard.KEY_DOWN ? 1 : -1);
+                else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER)
+                    sources.confirm(source::manage, source::gd);
+                return true;
+            }
             if (this.menuOpen && keyCode == Keyboard.KEY_ESCAPE) {
                 this.menuOpen = false;
                 return true;
@@ -2486,6 +2504,14 @@ public class NavigateBar extends NCMPanel {
 
         @Override
         protected void afterRenderChildren(double mouseX, double mouseY) {
+            if (source != null && sources.isVisible()) {
+                NCMScreen screen = NCMScreen.getInstance();
+                double edge = SPlayerStyle.px(10);
+                sources.draw(source.getX(), getY() + getHeight() + SPlayerStyle.px(2),
+                        screen.getPanelX() + edge, getX() + getWidth() - edge,
+                        getY() + screen.getPanelHeight() - screen.getControlsHeight() - edge,
+                        mouseX, mouseY, getAlpha());
+            }
             this.menuReveal = SPlayerStyle.approach(this.menuReveal, this.menuOpen ? 1f : 0f);
             if (this.menuReveal <= .01f || this.settingsButton == null) return;
             float alpha = this.getAlpha() * this.menuReveal;
@@ -2612,14 +2638,14 @@ public class NavigateBar extends NCMPanel {
             }
         }
 
-        /** 音源胶囊：品牌标识 + 平台名 + 下拉箭头，点开音乐来源管理（SPlayer 顶栏的同位按钮是听歌识曲）。 */
+        /** 音源胶囊：品牌标识 + 平台名 + 下拉箭头，左键快捷切换，右键直达管理。 */
         private final class SourcePill extends Panel {
             private float hover;
             private final AbstractWidget<?> brand;
 
             private SourcePill() {
                 this.setShouldOverrideMouseCursor(true);
-                this.setTooltip(() -> "音乐来源 · " + NeteaseMusicService.getCurrentPlatform().getDisplayName());
+                this.setTooltip(() -> sources.isOpen() ? "" : "切换音源 · 右键管理账号与音源");
                 MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
                 ThemedTextureIconWidget appIcon = AppStoreBrandIcons.widget(platform,
                         sourceGlyph(platform), sourceFont(platform), 0, 0, SOURCE_ICON_BOX);
@@ -2633,32 +2659,49 @@ public class NavigateBar extends NCMPanel {
                     this.brand.setPosition((layout.iconSource ? getWidth() * .5 : SPlayerStyle.px(20)) - this.brand.getWidth() * .5,
                             this.getHeight() * .5 - this.brand.getHeight() * .5 + (texture ? 0 : .5));
                 });
+                this.brand.setHidden(platform == MusicPlatform.GD);
                 this.addChild(this.brand);
                 this.setOnClickCallback((x, y, button) -> {
-                    if (button != 0) return false;
-                    NCMScreen.getInstance().openMusicSourceManager(SheetHeroRelay.from(this.getX(), this.getY(),
-                            this.getWidth(), this.getHeight(), this.getHeight() * .5,
-                            () -> NeteaseMusicService.getCurrentPlatform().getBrandColor()));
+                    if (button == 0) sources.open();
+                    else if (button == 1) manage();
+                    else return false;
                     return true;
                 });
             }
 
+            private void manage() {
+                NCMScreen.getInstance().openMusicSourceManager(SheetHeroRelay.from(this.getX(), this.getY(),
+                        this.getWidth(), this.getHeight(), this.getHeight() * .5,
+                        () -> NeteaseMusicService.getCurrentPlatform().getBrandColor()));
+            }
+
+            private void gd() {
+                manage();
+                NCMScreen.getInstance().accountManagerOverlay.openGdSelector();
+            }
+
             @Override
             public void onRender(double mouseX, double mouseY) {
-                this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
+                this.hover = SPlayerStyle.approach(this.hover, sources.isOpen() || testHovered(mouseX, mouseY) ? 1f : 0f);
                 float alpha = this.getAlpha();
                 double x = this.getX();
                 double y = this.getY();
                 double height = this.getHeight();
                 int onSurface = SPlayerStyle.onSurface();
+                int accent = NeteaseMusicService.getCurrentPlatform().getBrandColor();
                 SPlayerStyle.fill(x, y, this.getWidth(), height, height * .5,
-                        SPlayerStyle.a(onSurface, .05 + .05 * this.hover, alpha));
+                        SPlayerStyle.a(SPlayerStyle.mix(onSurface, accent, .45), .065 + .065 * this.hover, alpha));
+                if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.GD) {
+                    SPlayerIcons.draw(SPlayerIcons.RADIO,
+                            x + (layout.iconSource ? getWidth() * .5 : SPlayerStyle.px(20)), y + height * .5,
+                            SPlayerStyle.px(16), SPlayerStyle.a(SPlayerStyle.primary(), 1, alpha));
+                }
                 if (layout.iconSource) return;
                 CFontRenderer font = SPlayerStyle.textSm(false);
                 double textX = x + SPlayerStyle.px(12) + SPlayerStyle.px(16) + SPlayerStyle.px(6);
                 String name = NeteaseMusicService.getCurrentPlatform().getDisplayName();
                 SPlayerStyle.text(font, name, textX, y + height * .5, 0, SPlayerStyle.a(onSurface, 1.0, alpha));
-                SPlayerIcons.draw(SPlayerIcons.CHEVRON_DOWN,
+                SPlayerIcons.draw(sources.isOpen() ? SPlayerIcons.CHEVRON_UP : SPlayerIcons.CHEVRON_DOWN,
                         textX + font.getStringWidthD(name) + SPlayerStyle.px(6) + SPlayerStyle.px(6), y + height * .5,
                         SPlayerStyle.px(12), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
             }
@@ -2703,98 +2746,108 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
-    /**
-     * 账号胶囊（SPlayer {@code NavUser}）：{@code h-10 pl-1 pr-3 rounded-full bg-on-surface/6}，
-     * 头像 {@code size-8} 圆形、昵称 {@code text-sm}（最多 7rem）、会员标、{@code size-3} 下拉箭头。
-     * 点开账号管理。
-     */
+    /** 顶栏每帧只取一次身份，同一份数据用于测量、绘制和点击。 */
     private static final class AccountPill extends Panel {
-        private float hover;
+        private MusicPlatform platform;
+        private boolean online, expired;
+        private String name = "", badge, letter;
+        private double nameWidth, badgeWidth;
+        private float hover, reveal;
         private final RoundedImageWidget avatar;
 
         private AccountPill() {
-            this.setShouldOverrideMouseCursor(true);
-            this.setTooltip(() -> "账号管理 · " + accountName());
-            this.avatar = new RoundedImageWidget(NeteaseMusicService::getAccountAvatarLocation, 0, 0, 0, 0);
-            this.avatar.fadeIn();
-            this.avatar.setClickable(false);
-            this.avatar.setLinearFilter(true);
-            this.avatar.setBeforeRenderCallback(() -> {
-                double size = this.getHeight() - SPlayerStyle.px(8);
-                this.avatar.setBounds(SPlayerStyle.px(4), SPlayerStyle.px(4), size, size);
-                this.avatar.setRadius(size * .5);
+            setShouldOverrideMouseCursor(true);
+            setTooltip(() -> platform == MusicPlatform.GD ? "GD 音乐台 · " + name + " · 账号管理"
+                    : platform.getDisplayName() + " · " + name + " · 右键管理账号");
+            avatar = new RoundedImageWidget(() -> online && AccountAvatar.textureOrNull() != null
+                    ? NeteaseMusicService.getAccountAvatarLocation(platform) : null, 0, 0, 0, 0);
+            avatar.fadeIn();
+            avatar.setClickable(false);
+            avatar.setLinearFilter(true);
+            avatar.setBeforeRenderCallback(() -> {
+                double size = Math.max(0, getHeight() - SPlayerStyle.px(8));
+                avatar.setBounds(SPlayerStyle.px(4), SPlayerStyle.px(4), size, size);
+                avatar.setRadius(size * .5);
+                avatar.setAlpha(.6f + .4f * reveal);
             });
-            this.addChild(this.avatar);
-            AccountAvatar.textureOrNull();
-            this.setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                NCMScreen.getInstance().openAccountManager(SheetHeroRelay.from(this.getX(), this.getY(),
-                        this.getWidth(), this.getHeight(), this.getHeight() * .5,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT)));
+            addChild(avatar);
+            refresh();
+            setOnClickCallback((x, y, button) -> {
+                if (button != 0 && button != 1) return false;
+                NCMScreen screen = NCMScreen.getInstance();
+                screen.openAccountManager(SheetHeroRelay.from(getX(), getY(), getWidth(), getHeight(),
+                        getHeight() * .5, platform::getBrandColor));
+                if (button == 0 && !online && platform != MusicPlatform.GD) {
+                    screen.accountManagerOverlay.openPlatform(platform);
+                }
                 return true;
             });
         }
 
-        private static double nameMaxWidth() {
-            return SPlayerStyle.px(112);
-        }
-
-        static double preferredWidthFor(double height) {
-            CFontRenderer font = SPlayerStyle.textSm(false);
-            String name = accountName();
-            double width = SPlayerStyle.px(4) + (height - SPlayerStyle.px(8)) + SPlayerStyle.px(8)
-                    + Math.min(nameMaxWidth(), font.getStringWidthD(name));
+        private void refresh() {
+            MusicPlatform current = NeteaseMusicService.getCurrentPlatform();
+            boolean gd = current == MusicPlatform.GD;
+            boolean stale = current == MusicPlatform.QISHUI && QishuiMusicService.isReauthRequired();
+            boolean loggedIn = !gd && !stale && NeteaseMusicService.isLoggedIn(current);
+            String next = gd ? GdStudioMusicService.displayName(GdStudioSourceSettings.getPlatform())
+                    : stale ? "重新登录" : loggedIn ? NeteaseMusicService.getAccountName(current) : "登录";
+            if (next == null || next.isBlank()) next = current.getDisplayName();
+            if (platform != current || online != loggedIn || expired != stale || !next.equals(name)) {
+                platform = current;
+                online = loggedIn;
+                expired = stale;
+                name = next;
+                letter = online ? NcmSheet.initial(name) : "";
+                reveal = 0;
+            }
             String badge = membershipBadgeText();
-            if (badge != null) width += SPlayerStyle.px(8) + vipWidth(badge);
-            return width + SPlayerStyle.px(8) + SPlayerStyle.px(12) + SPlayerStyle.px(12);
+            this.badge = online ? badge : null;
+            nameWidth = Math.min(SPlayerStyle.px(112), SPlayerStyle.textSm(false).getStringWidthD(name));
+            badgeWidth = this.badge == null ? 0 : FontManager.pf12bold.getStringWidthD(this.badge) + SPlayerStyle.px(12);
         }
 
-        private static double vipWidth(String badge) {
-            return FontManager.pf12bold.getStringWidthD(badge) + SPlayerStyle.px(12);
-        }
-
-        private static String accountName() {
-            String name = NeteaseMusicService.getAccountName(NeteaseMusicService.getCurrentPlatform());
-            return name == null || name.trim().isEmpty() ? "未登录" : name;
+        double preferredWidthFor(double height) {
+            return height + SPlayerStyle.px(18) + nameWidth + (badge == null ? 0 : badgeWidth + SPlayerStyle.px(8));
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
-            float alpha = this.getAlpha();
-            double x = this.getX();
-            double y = this.getY();
-            double height = this.getHeight();
-            int onSurface = SPlayerStyle.onSurface();
-            SPlayerStyle.fill(x, y, this.getWidth(), height, height * .5,
-                    SPlayerStyle.a(onSurface, .06 + .04 * this.hover, alpha));
-            double avatarSize = height - SPlayerStyle.px(8);
-            double avatarCenterX = x + SPlayerStyle.px(4) + avatarSize * .5;
-            SPlayerStyle.circle(avatarCenterX, y + height * .5, avatarSize * .5, SPlayerStyle.a(onSurface, .10, alpha));
-            if (NeteaseMusicService.getAccountAvatarLocation() == null) {
-                SPlayerIcons.draw(SPlayerIcons.USER_ROUND, avatarCenterX, y + height * .5, SPlayerStyle.px(16),
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+            hover = SPlayerStyle.approach(hover, testHovered(mouseX, mouseY) ? 1 : 0);
+            reveal = SPlayerStyle.approach(reveal, 1);
+            float alpha = getAlpha() * (.6f + .4f * reveal);
+            double h = getHeight(), x = getX(), cy = getY() + h * .5;
+            double size = Math.max(0, h - SPlayerStyle.px(8));
+            int ink = SPlayerStyle.onSurface();
+            int brand = platform.getBrandColor();
+            SPlayerStyle.fill(x, getY(), getWidth(), h, h * .5,
+                    SPlayerStyle.a(SPlayerStyle.mix(ink, brand, .45), .065 + .065 * hover, alpha));
+            SPlayerStyle.circle(x + h * .5, cy, size * .5, SPlayerStyle.a(brand, .16, alpha));
+            if (online) {
+                SPlayerStyle.textCentered(SPlayerStyle.textSm(true), letter, x, cy, h, SPlayerStyle.a(ink, 1, alpha));
+            } else {
+                SPlayerIcons.draw(platform == MusicPlatform.GD ? SPlayerIcons.RADIO : SPlayerIcons.USER_ROUND,
+                        x + h * .5, cy, Math.min(size, SPlayerStyle.px(17)), SPlayerStyle.a(ink, .88, alpha));
             }
-            if (getWidth() <= height) return;
-            CFontRenderer font = SPlayerStyle.textSm(false);
-            String name = accountName();
-            double cursor = x + SPlayerStyle.px(4) + avatarSize + SPlayerStyle.px(8);
-            double nameWidth = Math.min(nameMaxWidth(), font.getStringWidthD(name));
-            SPlayerStyle.text(font, name, cursor, y + height * .5, nameWidth + .5, SPlayerStyle.a(onSurface, 1.0, alpha));
-            cursor += nameWidth;
-            String badge = membershipBadgeText();
+            if (getWidth() <= h) return;
+            double cursor = x + h + SPlayerStyle.px(5);
+            SPlayerStyle.text(SPlayerStyle.textSm(false), name, cursor, cy, nameWidth + .5,
+                    SPlayerStyle.a(ink, 1, alpha));
             if (badge != null) {
-                cursor += SPlayerStyle.px(8);
-                double badgeWidth = vipWidth(badge);
-                double badgeHeight = SPlayerStyle.px(16);
-                SPlayerStyle.fill(cursor, y + (height - badgeHeight) * .5, badgeWidth, badgeHeight, badgeHeight * .5,
-                        SPlayerStyle.a(NcmSheet.VIP_COLOR, .18, alpha));
-                SPlayerStyle.text(FontManager.pf12bold, badge, cursor + SPlayerStyle.px(6), y + height * .5, 0,
-                        SPlayerStyle.a(NcmSheet.VIP_COLOR, 1.0, alpha));
-                cursor += badgeWidth;
+                cursor += nameWidth + SPlayerStyle.px(8);
+                double bh = SPlayerStyle.px(16);
+                SPlayerStyle.fill(cursor, cy - bh * .5, badgeWidth, bh, bh * .5, SPlayerStyle.a(NcmSheet.VIP_COLOR, .18, alpha));
+                SPlayerStyle.textCentered(FontManager.pf12bold, badge, cursor, cy, badgeWidth,
+                        SPlayerStyle.a(NcmSheet.VIP_COLOR, 1, alpha));
             }
-            SPlayerIcons.draw(SPlayerIcons.CHEVRON_DOWN, cursor + SPlayerStyle.px(8) + SPlayerStyle.px(6), y + height * .5,
-                    SPlayerStyle.px(12), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+        }
+
+        @Override
+        protected void afterRenderChildren(double mouseX, double mouseY) {
+            double h = getHeight();
+            if (h < 10) return;
+            double x = getX() + h * .79, y = getY() + h * .79;
+            SPlayerStyle.circle(x, y, h * .132, SPlayerStyle.a(SPlayerStyle.bright(), 1, getAlpha()));
+            SPlayerStyle.circle(x, y, h * .095, SPlayerStyle.a(expired ? 0xEDA449 : platform.getBrandColor(), 1, getAlpha()));
         }
     }
 

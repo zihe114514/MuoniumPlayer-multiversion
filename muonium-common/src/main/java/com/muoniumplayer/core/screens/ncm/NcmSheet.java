@@ -1133,7 +1133,7 @@ public abstract class NcmSheet extends NCMPanel {
     }
 
     /** 取首个可见字符做字母头像。中日韩取一个字，拉丁取一个大写字母。 */
-    protected static String initial(final String value) {
+    public static String initial(final String value) {
         if (!has(value)) return "?";
         String trimmed = value.trim();
         int first = trimmed.codePointAt(0);

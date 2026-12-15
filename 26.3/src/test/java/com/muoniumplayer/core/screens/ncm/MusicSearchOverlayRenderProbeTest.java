@@ -12,6 +12,7 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.testsupport.ApiHost;
@@ -107,6 +108,123 @@ class MusicSearchOverlayRenderProbeTest {
     @AfterAll
     static void restoreApiHost() {
         if (apiSeeded) ApiHost.restore(previousApi);
+    }
+
+    @Test
+    void sourceDropdownUsesPaintedRowsAndRoutesManagementSeparately() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
+        Files.createDirectories(output);
+        SourceDropdown menu = new SourceDropdown();
+        var constructor = Class.forName("com.muoniumplayer.core.screens.ncm.panels.NavigateBar$AccountPill")
+                .getDeclaredConstructor();
+        constructor.setAccessible(true);
+        AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance();
+        Method preferred = account.getClass().getDeclaredMethod("preferredWidthFor", double.class);
+        preferred.setAccessible(true);
+        double width = (double) preferred.invoke(account, 24.0);
+        account.setBounds(350 - width, 6, width, 24);
+        account.setAlpha(1f);
+        int[] route = {0};
+        Runnable manage = () -> route[0] = 1;
+        Runnable gd = () -> route[0] = 2;
+        try (Surface surface = Surface.makeRasterN32Premul(360, 330)) {
+            Canvas canvas = surface.getCanvas();
+            menu.open();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                for (int frame = 0; frame < 30; frame++) {
+                    canvas.clear(0xFF17171A);
+                    account.renderWidget(-1, -1, 0);
+                    menu.draw(300, 38, 10, 350, 320, 255, 92, 1f);
+                    assertEquals(1, menu.hit(255, 92));
+                }
+            }));
+            write(surface, output.resolve("quick.png"));
+            menu.choose(255, 287, manage, gd);
+            assertEquals(1, route[0]);
+            assertFalse(menu.isOpen());
+            menu.open();
+            account.setBounds(326, 6, 24, 24);
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                canvas.clear(0xFF17171A);
+                account.renderWidget(-1, -1, 0);
+                menu.draw(35, 38, 10, 350, 210, 200, 155, 1f);
+            }));
+            write(surface, output.resolve("compact.png"));
+            assertEquals(9, menu.hit(200, 155));
+            menu.choose(200, 155, manage, gd);
+            assertEquals(2, route[0]);
+            assertEquals(-1, menu.hit(200, 155));
+        }
+    }
+
+    @Test
+    void switchingCenterTabsAndResizingKeepsContentSource() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
+        Files.createDirectories(output);
+        var current = com.muoniumplayer.core.ncm.music.NeteaseMusicService.getCurrentPlatform();
+        AccountManagerOverlay center = new AccountManagerOverlay();
+        center.onInit();
+        try (Surface surface = Surface.makeRasterN32Premul(900, 620)) {
+            center.setAlpha(1f);
+            center.setBounds(0, 0, 900, 620);
+            renderCenter(surface, center, 240, 53);
+            assertTrue(hasVisibleLabel(center, "账号概览"));
+            write(surface, output.resolve("accounts.png"));
+            center.onMouseClickReceived(240, 53, 0);
+            renderCenter(surface, center, 125, 192);
+            assertTrue(hasVisibleLabel(center, "官方平台"));
+            write(surface, output.resolve("sources.png"));
+            // 先缩窄再选择，覆盖只有列表、只有详情两种布局。
+            center.setBounds(0, 0, 410, 500);
+            renderCenter(surface, center, 80, 178);
+            assertFalse(hasVisibleLabel(center, "内容来源"));
+            center.onMouseClickReceived(80, 178, 0);
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "内容来源"));
+            assertFalse(hasVisibleLabel(center, "官方平台"));
+            write(surface, output.resolve("detail.png"));
+            center.handleEscape();
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "官方平台"));
+            assertFalse(hasVisibleLabel(center, "内容来源"));
+            write(surface, output.resolve("list.png"));
+            center.openPlatform(com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "YouTube · 登录"));
+            center.handleEscape();
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "官方平台"));
+            assertFalse(center.isDismissing());
+            assertEquals(current, com.muoniumplayer.core.ncm.music.NeteaseMusicService.getCurrentPlatform());
+        } finally {
+            center.dispose();
+        }
+    }
+
+    private static boolean hasVisibleLabel(AbstractWidget<?> widget, String expected) {
+        if (widget.isHidden()) return false;
+        if (widget instanceof LabelWidget label && expected.equals(label.getLabel())) return true;
+        for (AbstractWidget<?> child : widget.getChildren()) {
+            if (hasVisibleLabel(child, expected)) return true;
+        }
+        return false;
+    }
+
+    private static void renderCenter(Surface surface, AccountManagerOverlay center, int x, int y) {
+        Canvas canvas = surface.getCanvas();
+        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+            for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+                canvas.clear(0xFF17171A);
+                center.renderWidget(x, y, 0);
+                sleep();
+            }
+        }));
     }
 
     @Test
