@@ -26,7 +26,6 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
 import com.muoniumplayer.party.relay.MpRelay;
 import com.muoniumplayer.party.direct.MpDirect;
-import com.muoniumplayer.party.ui.MpPartyOverlay;
 
 import java.awt.image.BufferedImage;
 import java.util.List;
@@ -187,14 +186,15 @@ public final class ListenTogetherOverlay extends NcmSheet {
             track.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             track.setPosition(16, 97);
         });
-        homeButton(host, 120, 0, 2, true, () -> MpRelay.engaged() || otherRoom() ? "返回房间" : "创建房间", () -> {
+        // 建房和加入都在现有中继页完成，首页不再尝试直接启动托管。
+        boolean inSession = MpRelay.engaged() || otherRoom();
+        homeButton(host, 120, 0, inSession ? 2 : 1, true, () -> MpRelay.engaged() || otherRoom()
+                ? "返回房间" : "创建或加入好友房间", () -> {
             if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
-            String error = MpPartyOverlay.startHosting();
-            if (error != null) { roomError = error; return; }
             openRelayRoom();
         });
-        homeButton(host, 120, 1, 2, false, () -> MpRelay.engaged() ? "房间与邀请" : otherRoom() ? "返回听歌" : "加入房间", () -> {
-            if (MpRelay.engaged() || !otherRoom()) openRelayRoom();
+        if (inSession) homeButton(host, 120, 1, 2, false, () -> MpRelay.engaged() ? "房间与邀请" : "返回听歌", () -> {
+            if (MpRelay.engaged()) openRelayRoom();
             else dispose();
         });
         addFootnote(host, "其他方式", 184);
@@ -239,6 +239,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
             double w = Math.max(1, (host.getWidth() - 32 - 8 * (count - 1)) / count);
             button.setBounds(w, y == 120 ? 44 : 38);
             button.setPosition(16 + column * (w + 8), y);
+            button.setFillAlpha(primary ? 1.0f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
             hover[0] = Interpolations.interpolate(hover[0], button.isHovering() ? 1 : 0, .22f);
             button.setColor(mix(NCMScreen.getColor(primary ? NCMScreen.ColorType.ACCENT : NCMScreen.ColorType.ELEMENT_BACKGROUND),
                     NCMScreen.getColor(primary ? NCMScreen.ColorType.ACCENT_HOVER : NCMScreen.ColorType.ELEMENT_HOVER), hover[0]));

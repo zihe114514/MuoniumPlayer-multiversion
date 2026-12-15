@@ -53,7 +53,7 @@ class SheetGlassCoverageStaticTest {
     }
 
     @Test
-    @DisplayName("一起听：三张动作卡与服务器房间胶囊走 RIM，主操作那张不被压薄")
+    @DisplayName("一起听：动作卡与首页房间按钮走 RIM，主操作和返回房间保持实心")
     void listenTogetherCardsStayOnRim() throws Exception {
         String src = source(PARTY, "ListenTogetherOverlay.java");
         String card = blockOf(src, "RoundedButtonWidget card = new RoundedButtonWidget(\"\", FontManager.pf14bold);");
@@ -62,11 +62,14 @@ class SheetGlassCoverageStaticTest {
         assertTrue(src.contains("card.setFillAlpha(primary ? 1.0f :"),
                 "主操作那张（强调色）必须保持实心，否则「哪一张是主入口」被浓度抹掉");
         assertFalse(card.contains("setGlassPlate"), "弹窗里面的卡不许再贴一遍真背景");
-        assertTrue(src.contains("pill.setGlassRim(GlassLook.Surface.PLAYER)"),
-                "标题右侧那颗「服务器房间」胶囊没上玻璃");
-        // 在房判定已扩展为「服务器房间或直连房间任一活跃」：绿色强调跟着走，不许压薄。
-        assertTrue(src.contains("pill.setFillAlpha(inRoom || directOn ? 1.0f :"),
-                "在房状态那颗是绿色强调，压薄就看不出「已经在房里」了");
+        // 服务器入口已移到首页，服务器、直连与中继共用「返回房间」主按钮。
+        String home = src.substring(src.indexOf("private void homeButton("), src.indexOf("private Panel section("));
+        assertTrue(home.contains("button.setGlassRim(GlassLook.Surface.PLAYER)"));
+        assertFalse(home.contains("setGlassPlate"));
+        assertTrue(home.contains("button.setFillAlpha(primary ? 1.0f : GlassLook.washAlpha("));
+        assertTrue(src.contains("MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin()"));
+        assertTrue(src.contains("homeButton(host, 120, 0, inSession ? 2 : 1, true, () -> MpRelay.engaged() || otherRoom()"));
+        assertTrue(src.contains("if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }"));
     }
 
     @Test
