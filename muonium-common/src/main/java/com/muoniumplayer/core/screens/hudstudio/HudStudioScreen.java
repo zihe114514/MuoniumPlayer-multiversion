@@ -45,6 +45,9 @@ public class HudStudioScreen extends GuiScreen {
 
     private final StudioClock clock = new StudioClock();
     private final StudioDrag drag = new StudioDrag();
+    private final StudioLayoutHistory history = new StudioLayoutHistory();
+    private String feedback;
+    private long feedbackUntil;
     private final StudioChrome chrome = new StudioChrome(StudioSkin.PANEL_WIDTH, StudioChromePainter::designWidth);
     private final StudioPanel panel = new StudioPanel();
     private final StudioEdit edit = new StudioEdit();
@@ -108,9 +111,29 @@ public class HudStudioScreen extends GuiScreen {
         if (panelLayout != null && edit.hasOverlay()) {
             StudioEdit.KeyResult result = edit.key(keyCode, typedChar, controlDown(), GuiScreen.getClipboardString());
             if (result.consumed()) {
-                if (result.save()) HudConfig.save();
+                if (result.save()) {
+                    history.record(null, 0);
+                    HudConfig.save();
+                }
                 return;
             }
+        }
+        if ((keyCode == Keyboard.KEY_Z || keyCode == Keyboard.KEY_Y) && controlDown()) {
+            if (pressedTarget != null || edit.hasOverlay() || Mouse.isButtonDown(0)) return;
+            boolean redo = keyCode == Keyboard.KEY_Y || Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+                    || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+            float widthBefore = HudConfig.lyricWidth, heightBefore = HudConfig.lyricHeight;
+            if (history.restore(redo)) {
+                if (widthBefore != HudConfig.lyricWidth || heightBefore != HudConfig.lyricHeight) {
+                    HudSettingsModel.syncLyricViewportModuleValues();
+                }
+                HudConfig.save();
+                feedback = redo ? "已重做布局调整" : "已撤销布局调整";
+            } else {
+                feedback = redo ? "没有可重做的布局调整" : "没有可撤销的布局调整";
+            }
+            feedbackUntil = System.nanoTime() + 1_300_000_000L;
+            return;
         }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             // 有选中先取消选中，没有选中才退出：与桌面「ESC 先退选择」一致，不容易误退。
@@ -230,7 +253,8 @@ public class HudStudioScreen extends GuiScreen {
             painter.backdrop(layoutW, layoutH, BACKDROP_ALPHA * shown);
             // 舞台的边框与把手画在真实 HUD 之上；界面层最后画，压住一切。
             painter.stage(drag, bounds, layoutW, layoutH, shown, tweens, now,
-                    !frame.overChrome(mouseX, mouseY) && !edit.hasOverlay() && !edit.dragging());
+                    !frame.overChrome(mouseX, mouseY) && !edit.hasOverlay() && !edit.dragging(),
+                    feedback, feedbackUntil);
             chromePainter.paint(frame, drag.selected(), mouseX, mouseY, clock.closing(), now);
             if (panelLayout != null && frame.panelAlpha > .003) {
                 float alpha = (float) frame.panelAlpha;
@@ -296,13 +320,18 @@ public class HudStudioScreen extends GuiScreen {
                 // 标题条上的两样东西要先认：折叠箭头是按钮，标题条其余部分是拖动把手。
                 // 它们都落在「指针在设置栏上」的范围里，不先判就会被下面的正文分支整块吃掉。
                 boolean onTitleBar = "toggle".equals(target) || "grip".equals(target);
-                if ("grip".equals(target)) {
+                if (!modal && "grip".equals(target)) {
                     chrome.beginGrip(mouseX, mouseY);
-                } else if (!onTitleBar && ("chrome".equals(target) || modal || overPanel)) {
+                } else if (modal || !onTitleBar && ("chrome".equals(target) || overPanel)) {
                     // 设置栏正文：这一按归行；落在行的外面也吃掉这一按 —— 面板上的空白不该穿到底下的舞台。
                     // 浮层开着时连设置栏外面也归它（点外面 = 关浮层）。
                     target = "panel";
                     if (panelLayout != null && edit.step(panelLayout, true, mouseX, mouseY)) HudConfig.save();
+                }
+                // 按下时锁定归属，经过工具栏继续拖动，空白起手也不捡起途经的组件。
+                if (target == null) {
+                    target = drag.hit(mouseX, mouseY, bounds) == null ? "blank" : "stage";
+                    if ("blank".equals(target)) drag.select(null);
                 }
                 pressedTarget = target;
             } else if ("panel".equals(pressedTarget) && panelLayout != null && edit.engaged()) {
@@ -314,6 +343,7 @@ public class HudStudioScreen extends GuiScreen {
             pressedTarget = null;
             if ("panel".equals(was)) {
                 if (panelLayout != null && edit.step(panelLayout, false, mouseX, mouseY)) HudConfig.save();
+                history.record(null, now);
             } else if (!"chrome".equals(was) && was.equals(targetAt(previous, mouseX, mouseY))) {
                 // 顶栏上的目标：按下与松开落在同一处才触发（按住后拖走不算点击）。
                 fire(previous, mouseX, mouseY);
@@ -323,7 +353,11 @@ public class HudStudioScreen extends GuiScreen {
         // ── 舞台：这一按不归界面层时才接操作 ──
         boolean stageAllowed = interactive && pressedTarget == null && !chrome.isGripping()
                 && !edit.dragging() && !overPanel && !modal;
-        if (drag.update(stageAllowed && lmbDown, stageAllowed ? wheel : 0, mouseX, mouseY, bounds)) {
+        int zoom = stageAllowed ? wheel : 0;
+        if (drag.update(interactive && "stage".equals(pressedTarget), zoom, mouseX, mouseY, bounds)
+                && history.record(zoom == 0 ? null : drag.selected(), now)) {
+            feedback = drag.bubble() == null ? "已调整位置  ·  Ctrl+Z 撤销" : drag.selected().title + "  " + drag.bubble();
+            feedbackUntil = now + 1_100_000_000L;
             HudConfig.save();
         }
     }
@@ -366,6 +400,9 @@ public class HudStudioScreen extends GuiScreen {
         } else if ("reset".equals(id)) {
             HudSettingsModel.resetHudPlacement();
             HudConfig.dynamicIslandY = 0f;
+            history.record(null, 0);
+            feedback = "已恢复默认布局  ·  Ctrl+Z 撤销";
+            feedbackUntil = System.nanoTime() + 1_600_000_000L;
             HudConfig.save();
         }
     }

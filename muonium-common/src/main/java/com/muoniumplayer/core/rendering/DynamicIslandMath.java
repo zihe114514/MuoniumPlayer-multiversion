@@ -22,6 +22,13 @@ final class DynamicIslandMath {
         return Math.round(clamp(configuredSeconds, .5, 6.0) * 1000.0);
     }
 
+    /** 相同的可见时间得到相同的跟随量，反向时直接从当前画面接续。 */
+    static double follow(double value, double target, double millis, double timeConstant) {
+        if (value == target || millis <= 0) return value;
+        double remaining = (value - target) * Math.exp(-Math.min(40, millis) / timeConstant);
+        return Math.abs(remaining) < .001 ? target : target + remaining;
+    }
+
     static double smoothStep(double value) {
         double clamped = clamp01(value);
         return clamped * clamped * (3.0 - 2.0 * clamped);

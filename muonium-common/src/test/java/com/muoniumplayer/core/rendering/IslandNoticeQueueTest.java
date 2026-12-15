@@ -29,6 +29,7 @@ class IslandNoticeQueueTest {
     private static final Class<?> ISLAND = DownloadDynamicIsland.class;
     private final Map<Field, Object> saved = new HashMap<>();
     private List<Object> savedQueue;
+    private List<Object> savedRecent;
     private long savedElapsed;
     private long savedLastPresented;
     private boolean savedAuxiliaryNotices;
@@ -47,6 +48,8 @@ class IslandNoticeQueueTest {
             }
         }
         savedQueue = new ArrayList<>(queue());
+        savedRecent = new ArrayList<>(recent());
+        recent().clear();
         savedElapsed = clockField("elapsed");
         savedLastPresented = clockField("lastPresented");
         queue().clear();
@@ -62,8 +65,30 @@ class IslandNoticeQueueTest {
         for (Map.Entry<Field, Object> entry : saved.entrySet()) entry.getKey().set(null, entry.getValue());
         queue().clear();
         queue().addAll(savedQueue);
+        recent().clear();
+        recent().addAll(savedRecent);
         setClockField("elapsed", savedElapsed);
         setClockField("lastPresented", savedLastPresented);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Deque<Object> recent() throws Exception { return (Deque<Object>) get("RECENT"); }
+
+    @Test
+    void historyGroupsRepeatsWithoutRemovingLiveErrors() throws Exception {
+        DownloadDynamicIsland.showPlaybackFailure("A", "缺少资源");
+        DownloadDynamicIsland.showPlaybackFailure("A", "缺少资源");
+        assertEquals(1, queue().size());
+        List<String> first = DownloadDynamicIsland.recentNotices();
+        assertEquals(1, first.size());
+        assertTrue(first.get(0).contains("×2"));
+        for (int i = 0; i < 15; i++) DownloadDynamicIsland.showPlaybackFailure("B" + i, "超时");
+        DownloadDynamicIsland.showVolume(50);
+        List<String> latest = DownloadDynamicIsland.recentNotices();
+        assertEquals(12, latest.size());
+        assertTrue(latest.get(0).contains("B14"));
+        assertTrue(latest.get(11).contains("B3"));
+        assertEquals(1, first.size());
     }
 
     @Test

@@ -1867,13 +1867,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.addToPlaylistOverlay.onInit();
     }
 
-    /**
-     * 本次启动第一次打开播放器、且确实还有分析组件没装时，挂上安装提示。
-     *
-     * <p>判定与「本次启动只弹一次」的闸门都在 {@link FoliaModelNotice} 里；这里只负责挑时机：
-     * 岛屿展开动画已经跑完、没有别的模态占着、也不在全屏歌词页上。条件不满足时它只是一串
-     * 布尔判断，所以每帧问一次是安全的。</p>
-     */
+    /** 复用只读弹层的输入、滚动和退场，打开时固定这次阅读的快照。 */
+    public void openRecentNotices(List<String> notices) {
+        if (this.confirmationOverlay != null) return;
+        this.confirmationOverlay = ConfirmationOverlay.notices(notices);
+        this.confirmationOverlay.onInit();
+    }
+
     public void openConfirmation(String title, String message, String confirmText, Runnable onConfirm) {
         // 已有一层确认框还在时先丢弃旧实例：直接 new 覆盖会让旧层的退场回调悬空、
         // 它未决的 onConfirm 被静默吞掉。resolve 之外没有别的回收入口，这里不调

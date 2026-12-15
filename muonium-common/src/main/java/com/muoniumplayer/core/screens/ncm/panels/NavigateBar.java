@@ -2400,6 +2400,8 @@ public class NavigateBar extends NCMPanel {
             this.menuEntries.add(this.scaleEntry);
             this.menuEntries.add(new MenuEntry(SPlayerIcons.MEGAPHONE, () -> "公告",
                     () -> NCMScreen.getInstance().openAnnouncements(), true));
+            this.menuEntries.add(new MenuEntry(SPlayerIcons.HISTORY, () -> "最近提醒",
+                    () -> NCMScreen.getInstance().openRecentNotices(DownloadDynamicIsland.recentNotices()), false));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.DOWNLOAD, () -> "下载管理",
                     () -> NCMScreen.getInstance().openDownloadManager(), false));
         }

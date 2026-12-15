@@ -1432,19 +1432,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 SPlayerStyle.fill(getX(), getY(), width, height, u(SPlayerSettingsGeometry.ROW_RADIUS),
                         SPlayerStyle.a(SPlayerStyle.primary(), .085 * hovered, alpha));
             }
-            // highlight-pulse：2s 一轮的 box-shadow 脉冲，3px 外圈在 .30 与 .15 之间呼吸。
+            // 从本次搜索定位开始呼吸，结束前柔和淡出。
             if (highlightKey == entry) {
                 long now = SPlayerSettingsMotion.now();
                 if (now >= highlightUntil) {
                     highlightKey = null;
                 } else {
-                    double phase = (now % 2_000_000_000L) / 2_000_000_000.0;
-                    // 关键帧：0/1 → 0，.25/.75 → 1，.5 → .5。分段线性插值即可。
-                    double pulse;
-                    if (phase < .25) pulse = phase / .25;
-                    else if (phase < .5) pulse = 1.0 - (phase - .25) / .25 * .5;
-                    else if (phase < .75) pulse = .5 + (phase - .5) / .25 * .5;
-                    else pulse = 1.0 - (phase - .75) / .25;
+                    double pulse = SPlayerSettingsMotion.locatePulse(highlightUntil - now);
                     SPlayerStyle.stroke(getX() - u(2), getY() - u(2), width + u(4), height + u(4),
                             u(SPlayerSettingsGeometry.ROW_RADIUS) + u(2), u(3),
                             SPlayerStyle.a(SPlayerStyle.primary(), .30 * pulse, alpha));

@@ -111,6 +111,13 @@ final class SPlayerSettingsMotion {
         clock = source == null ? SPlayerStyle::frameNanos : source;
     }
 
+    static double locatePulse(long remainingNanos) {
+        double left = remainingNanos / 1_000_000.0;
+        double elapsed = 2500.0 - left;
+        double edge = Math.max(0, Math.min(1, Math.min(elapsed / 160, left / 420)));
+        return edge * edge * (3 - 2 * edge) * (.75 + .25 * Math.cos((elapsed - 160) * Math.PI / 800));
+    }
+
     static long now() {
         return clock.getAsLong();
     }

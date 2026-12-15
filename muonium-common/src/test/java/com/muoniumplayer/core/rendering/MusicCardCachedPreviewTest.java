@@ -99,7 +99,8 @@ class MusicCardCachedPreviewTest {
                 field(MusicCapsuleCard.class, "headlineFade").set(card, 1f);
                 field(MusicCapsuleCard.class, "accent").set(card, accent);
                 field(MusicCapsuleCard.class, "secondaryAccent").set(card, secondary);
-                field(MusicCapsuleCard.class, "subtitleStartedAt").set(card, System.nanoTime());
+                field(MusicCapsuleCard.class, "subtitleMillis").setDouble(card, 0);
+                field(MusicCapsuleCard.class, "headlineMillis").setDouble(card, 0);
                 card.clearPointer();
                 String name = entry.get("name").getAsString();
                 try (Image cover = Image.makeFromEncoded(Files.readAllBytes(coverPath));

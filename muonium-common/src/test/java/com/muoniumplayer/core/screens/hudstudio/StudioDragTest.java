@@ -218,9 +218,33 @@ class StudioDragTest {
     void dirtyOnlyOnRelease() {
         assertFalse(frames(true, 0, 50, 20), "按下不算改动");
         assertFalse(frames(true, 0, 150, 120), "拖动途中不落盘");
+        for (int i = 0; i < 120; i++) assertFalse(frames(true, 0, 150 + i, 120 + i));
+        assertFalse(frames(true, 0, 150, 120));
         assertTrue(frames(false, 0, 150, 120), "松手落一次盘");
         // 之后再松着的帧不再重复报告。
         assertFalse(frames(false, 0, 150, 120));
+    }
+
+    @Test
+    void wheelBurstsUndoOnceAndNewEditDiscardsRedo() {
+        StudioLayoutHistory history = new StudioLayoutHistory();
+        for (int i = 1; i <= 4; i++) {
+            assertTrue(frames(false, 1, 50, 20));
+            assertTrue(history.record(HudItem.INFO, i * 80_000_000L));
+            assertFalse(frames(false, 0, 50, 20));
+        }
+        float scale = HudConfig.infoScale;
+        assertTrue(history.restore(false));
+        assertEquals(1f, HudConfig.infoScale);
+        assertFalse(history.restore(false));
+        assertTrue(history.restore(true));
+        assertEquals(scale, HudConfig.infoScale);
+        assertTrue(history.restore(false));
+        HudConfig.dynamicIslandY = 60;
+        assertTrue(history.record(null, 0));
+        assertFalse(history.restore(true));
+        assertTrue(history.restore(false));
+        assertEquals(0f, HudConfig.dynamicIslandY);
     }
 
     @Test

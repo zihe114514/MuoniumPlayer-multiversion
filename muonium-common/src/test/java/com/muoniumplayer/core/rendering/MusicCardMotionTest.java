@@ -5,6 +5,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MusicCardMotionTest {
+    @Test
+    void islandFollowsElapsedTimeAndMarqueePausesAfterEachLap() {
+        for (int fps : new int[] {30, 60, 144, 240}) {
+            double width = 100;
+            for (int i = 0; i < fps / 6; i++) width = DynamicIslandMath.follow(width, 260, 1000.0 / fps, 48);
+            assertEquals(260 - 160 * Math.exp(-1000.0 / 6 / 48), width, 1e-8);
+            assertTrue(DynamicIslandMath.follow(width, 100, 16, 56) < width);
+        }
+        double lap = 900 + (300 + 24) * 1000 / 25;
+        assertEquals(0, MusicCapsuleCard.marqueeOffset(300, 100, lap + 500));
+        assertEquals(5, MusicCapsuleCard.marqueeOffset(300, 100, lap + 1100));
+    }
+
     private static MusicCardMotion.Frame frame(double openness) {
         return MusicCardMotion.frame(openness, 400.0, 8.0, 180.0, 22.0, 46.0, 14.0, 1.0);
     }

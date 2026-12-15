@@ -4,7 +4,6 @@ import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
 
 /**
  * HUD 工作室的交互状态机：点选、拖动、拖把手、滚轮缩放、吸附。
@@ -43,6 +42,9 @@ public final class StudioDrag {
 
     /** 本帧要画的参考线：每条 {@code [x, y, w, h]}，横线 w = 屏宽，竖线 h = 屏高。 */
     private final List<double[]> guides = new ArrayList<>();
+    private static final HudItem[] ITEMS = HudItem.values();
+    private final double[] xs = new double[3 + 3 * ITEMS.length];
+    private final double[] ys = new double[xs.length];
     /** 缩放期间跟随的读数（如 {@code 1.20×}）；不缩放时为 null。 */
     private String bubble;
 
@@ -120,7 +122,7 @@ public final class StudioDrag {
             Rect r = bounds.of(selected);
             if (r != null && near(r, x, y)) return selected;
         }
-        for (HudItem item : HudItem.values()) {
+        for (HudItem item : ITEMS) {
             if (item == selected || !item.onScreen()) continue;
             Rect r = bounds.of(item);
             if (r != null && near(r, x, y)) return item;
@@ -144,9 +146,6 @@ public final class StudioDrag {
     public boolean update(boolean lmb, int wheel, double x, double y, Bounds bounds) {
         guides.clear();
         bubble = null;
-        boolean release = dirty;
-        dirty = false;
-
         if (!lmb) {
             if (pressed) {
                 // 位移没过阈值就松开 = 点选：选中这一块（再点同一块 = 取消）。
@@ -158,25 +157,27 @@ public final class StudioDrag {
                 zone = StudioGeometry.Zone.MOVE;
             }
             applyWheel(wheel, x, y, bounds);
-            return release || dirty;
+            boolean changed = dirty;
+            dirty = false;
+            return changed;
         }
 
         if (!pressed) {
             HudItem hit = hit(x, y, bounds);
             if (hit == null) {
                 selected = null;
-                return release;
+                return false;
             }
             beginPress(hit, x, y, bounds);
-            return release;
+            return false;
         }
 
-        if (engaged == null || !engaged.draggable() && !canResize(engaged)) return release;
+        if (engaged == null || !engaged.draggable() && !canResize(engaged)) return false;
 
         // 按住中：过阈值才动手，纯粹的点按（哪怕按在把手上不动）不算拖动。
         if (!moved) {
             if (Math.abs(x - pressX) <= SELECT_THRESHOLD && Math.abs(y - pressY) <= SELECT_THRESHOLD) {
-                return release;
+                return false;
             }
             moved = true;
             selected = engaged;
@@ -186,7 +187,7 @@ public final class StudioDrag {
         } else {
             applyResize(x, y, bounds);
         }
-        return release;
+        return false;
     }
 
     private void beginPress(HudItem hit, double x, double y, Bounds bounds) {
@@ -218,39 +219,33 @@ public final class StudioDrag {
         double left = origin.x + (x - pressX);
         double top = origin.y + (y - pressY);
         // 吸附候选：水平中心线、屏幕左右沿、其它块的左沿/右沿/中心。
-        List<Double> xs = new ArrayList<>();
-        List<Double> ys = new ArrayList<>();
         double maxX = Math.max(0, screenW - r.width), maxY = Math.max(0, screenH - r.height);
-        xs.add(maxX * .5);
-        xs.add(0d);
-        xs.add(maxX);
-        ys.add(maxY * .5);
-        ys.add(0d);
-        ys.add(maxY);
-        for (HudItem other : HudItem.values()) {
+        xs[0] = maxX * .5;
+        ys[0] = maxY * .5;
+        xs[1] = ys[1] = 0;
+        xs[2] = maxX;
+        ys[2] = maxY;
+        int n = 3;
+        for (HudItem other : ITEMS) {
             if (other == engaged || !other.onScreen()) continue;
             Rect o = bounds.of(other);
             if (o == null) continue;
-            xs.add(o.x);
-            xs.add(o.right());
-            xs.add(o.x + o.width * .5);
-            ys.add(o.y);
-            ys.add(o.bottom());
-            ys.add(o.y + o.height * .5);
+            xs[n] = o.x;
+            ys[n++] = o.y;
+            xs[n] = o.right();
+            ys[n++] = o.bottom();
+            xs[n] = o.x + o.width * .5;
+            ys[n++] = o.y + o.height * .5;
         }
-        double[] sx = StudioGeometry.snap(left, toPrimitive(xs), SNAP_THRESHOLD, Double.NaN);
-        double[] sy = StudioGeometry.snap(top, toPrimitive(ys), SNAP_THRESHOLD, Double.NaN);
+        java.util.Arrays.fill(xs, n, xs.length, Double.NaN);
+        java.util.Arrays.fill(ys, n, ys.length, Double.NaN);
+        double[] sx = StudioGeometry.snap(left, xs, SNAP_THRESHOLD, Double.NaN);
+        double[] sy = StudioGeometry.snap(top, ys, SNAP_THRESHOLD, Double.NaN);
         // 参考线格式：竖线 {x, 0, 线宽, 屏高}，横线 {0, y, 屏宽, 线宽}。线宽由绘制方按 1px 画。
         if (!Double.isNaN(sx[1])) guides.add(new double[] {sx[1], 0, 1, screenH});
         if (!Double.isNaN(sy[1])) guides.add(new double[] {0, sy[1], screenW, 1});
         engaged.place(sx[0], sy[0], r.width, r.height, screenW, screenH);
         dirty = true;
-    }
-
-    private static double[] toPrimitive(List<Double> values) {
-        double[] out = new double[values.size()];
-        for (int i = 0; i < out.length; i++) out[i] = values.get(i);
-        return out;
     }
 
     /** 拖把手：只改对应轴，对边固定。钳制交给 {@link HudItem#setSize}（走滑条声明，不另写一套数字）。 */
@@ -298,7 +293,7 @@ public final class StudioDrag {
             over.place(next.x, next.y, next.width, next.height, screenW, screenH);
             bubble = String.format(java.util.Locale.ROOT, "%.2f×", after);
         }
-        selected = selected == null ? over : selected;
+        selected = over;
         dirty = true;
     }
 }

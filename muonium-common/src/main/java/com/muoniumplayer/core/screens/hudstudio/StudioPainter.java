@@ -33,10 +33,11 @@ final class StudioPainter {
      * <p>关着的组件也画一个淡框，让人知道它在这儿、可以从顶栏把眼睛打开。</p>
      */
     void stage(StudioDrag drag, StudioDrag.Bounds bounds, double layoutWidth, double layoutHeight,
-               double shown, StudioTweens tweens, long now, boolean pointer) {
+               double shown, StudioTweens tweens, long now, boolean pointer, String feedback, long feedbackUntil) {
         HudItem selected = drag.selected();
         double line = Math.max(1, StudioSkin.u(.75));
-        int guide = SPlayerStyle.a(SPlayerStyle.primary(), .55 * shown, 1f);
+        double aligned = tweens.snapEmphasis(!drag.guides().isEmpty(), now);
+        int guide = SPlayerStyle.a(SPlayerStyle.primary(), (.42 + .36 * aligned) * shown, 1f);
         for (double[] g : drag.guides()) {
             if (g[2] >= g[3]) {
                 SPlayerStyle.line(g[0], g[1], g[0] + g[2], g[1], line, guide);
@@ -54,7 +55,7 @@ final class StudioPainter {
             double hover = tweens.stageHover(item, pointer && !isSelected && r.contains(mouseX, mouseY), now);
             if (isSelected) {
                 // 选中：主色描边 + 四角白底主色边的把手。
-                SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1.25)),
+                SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1.25 + .55 * aligned)),
                         SPlayerStyle.a(SPlayerStyle.primary(), .95 * shown, 1f));
                 for (double[] handle : StudioGeometry.handleRects(r, StudioGeometry.handleSize(StudioSkin.unit()), item)) {
                     double radius = handle[2] * .5;
@@ -69,21 +70,28 @@ final class StudioPainter {
                 SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1)),
                         SPlayerStyle.a(StudioSkin.mix(0xFFFFFF, StudioSkin.primary(), .55 * hover), a * shown, 1f));
             }
-            if (isSelected) nameTag(item, r, shown);
+            if (isSelected && drag.bubble() == null) nameTag(item, r, shown);
         }
 
         // 没有任何选中时在底部给一句操作提示：工作室没有文档，第一次进来的人不知道能拖、能滚。
-        if (selected == null) {
-            String hint = "拖动组件调整位置 · 滚轮调大小 · 点眼睛显示或隐藏";
-            SPlayerStyle.textCentered(StudioSkin.font(StudioSkin.SMALL, false), hint, 0,
-                    layoutHeight - u(20), layoutWidth,
-                    StudioSkin.a(StudioSkin.onSurface(), .55 * shown, 1f));
+        if (!drag.isDragging() && drag.bubble() == null) {
+            boolean active = feedback != null && now < feedbackUntil;
+            String hint = active ? feedback : selected == null ? "拖动组件调整位置 · 滚轮调大小 · 点眼睛显示或隐藏"
+                    : "Ctrl+Z 撤销布局调整 · Ctrl+Y 重做";
+            double fade = active ? Math.min(1, (feedbackUntil - now) / 220_000_000.0) : .78;
+            CFontRenderer font = StudioSkin.font(StudioSkin.SMALL, false);
+            double w = Math.min(layoutWidth, StudioSkin.width(font, hint) + u(28));
+            double y = layoutHeight - u(26) + u(4) * (1 - fade);
+            SPlayerStyle.fill((layoutWidth - w) * .5, y - u(14), w, u(28), u(14),
+                    StudioSkin.a(StudioSkin.bright(), .92 * shown * fade, 1f));
+            SPlayerStyle.textCentered(font, hint, 0, y, layoutWidth,
+                    StudioSkin.a(StudioSkin.onSurface(), shown * fade, 1f));
         }
 
         String bubble = drag.bubble();
         if (bubble != null && selected != null) {
             HudItem.Rect r = bounds.of(selected);
-            if (r != null) readout(selected.title + "  " + bubble, r, shown);
+            if (r != null) readout(selected.title + "  " + bubble, r, shown, layoutWidth, layoutHeight);
         }
     }
 
@@ -101,13 +109,14 @@ final class StudioPainter {
     }
 
     /** 缩放 / 拉伸时跟着指针的读数气泡（如 {@code 1.20×}、{@code 320 × 90}）。 */
-    private void readout(String text, HudItem.Rect r, double shown) {
+    private void readout(String text, HudItem.Rect r, double shown, double width, double height) {
         CFontRenderer font = StudioSkin.font(StudioSkin.TINY, false);
         double padX = u(10), h = u(24);
         double w = StudioSkin.width(font, text) + padX * 2;
-        double x = r.x + r.width * .5 - w * .5;
+        double x = Math.max(0, Math.min(width - w, r.x + r.width * .5 - w * .5));
         double y = r.y - h - u(8);
         if (y < u(4)) y = r.bottom() + u(8);
+        y = Math.max(0, Math.min(height - h, y));
         HudItem.Rect box = new HudItem.Rect(x, y, w, h);
         StudioDraw.shadow(box, StudioSkin.RADIUS_LG, (float) (.9 * shown));
         StudioDraw.fill(box, StudioSkin.RADIUS_LG, StudioSkin.a(StudioSkin.bright(), .96 * shown, 1f));

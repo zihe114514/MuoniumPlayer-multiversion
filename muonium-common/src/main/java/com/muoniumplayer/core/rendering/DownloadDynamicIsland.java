@@ -214,6 +214,47 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     /** 仅对属于多消息队列中的普通通知为 true。 */
     private static final Object NOTICE_QUEUE_LOCK = new Object();
     private static final Deque<QueuedNotice> NOTICE_QUEUE = new ArrayDeque<QueuedNotice>();
+    // 仅从发布入口记录。恢复被抢占的通知不重复计数，不修改实时队列的优先级。
+    private record RecentNotice(String title, String value, long time, int count) {}
+    private static final Deque<RecentNotice> RECENT = new ArrayDeque<>();
+
+    private static void rememberLocked(IslandNoticeType type, String title, String value, long now) {
+        if (!isHighPriorityNotice(type) && type != IslandNoticeType.PLAYLIST_TRACK_ADD_SUCCESS
+                && type != IslandNoticeType.PLAYLIST_TRACK_ALREADY_EXISTS && type != IslandNoticeType.REFRESH_SUCCESS
+                && type != IslandNoticeType.FONT_ASSET_ERROR && type != IslandNoticeType.LX_TRANSPILER_ERROR
+                && type != IslandNoticeType.QISHUI_BACKEND_ERROR && type != IslandNoticeType.APPLE_GAMDL_ERROR
+                && type != IslandNoticeType.ZSTD_NATIVE_ERROR) return;
+        title = historyText(title, 48);
+        value = historyText(value, 180);
+        RecentNotice last = RECENT.peekFirst();
+        int count = 1;
+        if (last != null && now - last.time >= 0 && now - last.time <= 5000
+                && last.title.equals(title) && last.value.equals(value)) {
+            count = RECENT.removeFirst().count + 1;
+        }
+        if (RECENT.size() >= 12) RECENT.removeLast();
+        RECENT.addFirst(new RecentNotice(title, value, now, count));
+    }
+
+    private static String historyText(String text, int limit) {
+        String single = text.replace('\n', ' ').replace('\r', ' ');
+        if (single.length() <= limit || single.codePointCount(0, single.length()) <= limit) return single;
+        return single.substring(0, single.offsetByCodePoints(0, limit)) + "…";
+    }
+
+    public static List<String> recentNotices() {
+        List<RecentNotice> snapshot;
+        synchronized (NOTICE_QUEUE_LOCK) {
+            snapshot = List.copyOf(RECENT);
+        }
+        if (snapshot.isEmpty()) return List.of("暂无提醒。播放异常、歌单操作结果和组件错误会显示在这里。");
+        List<String> lines = new ArrayList<>();
+        for (RecentNotice n : snapshot) {
+            String time = String.format(java.util.Locale.ROOT, "%1$tH:%1$tM", n.time);
+            lines.add(time + "   " + n.title + (n.count > 1 ? "  ×" + n.count : "") + "\n" + n.value);
+        }
+        return lines;
+    }
     private enum NoticePriority {
         LOW(0), NORMAL(1), INSTANT(2), HIGH(3);
         final int rank;
@@ -1346,6 +1387,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
         synchronized (NOTICE_QUEUE_LOCK) {
             if (safeType == IslandNoticeType.NONE) return; // 取消必须走自己的通道，不能全队列清空。
+            rememberLocked(safeType, safeTitle, safeValue, now);
             boolean latestOnly = isInstantStateChannel(safeType) || persistent
                     || safeType == IslandNoticeType.AUTOMIX_BLENDING || isLowestPriorityNotice(safeType);
             long originalDeadline=0L;
@@ -1466,6 +1508,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         synchronized (NOTICE_QUEUE_LOCK) {
             dropQueuedOperationLocked(channelKey);
             if (noticeType == loadingType && noticePersistent && noticeChannelKey.equals(channelKey)) {
+                rememberLocked(resultType, safeNoticeValue(title, "状态"), safeNoticeValue(value, "—"), now);
                 boolean queueMode = !NOTICE_QUEUE.isEmpty();
                 if (queueMode) markQueuedNoticesUseQueueIntervalLocked();
                 publishActiveNoticeLocked(resultType, safeNoticeValue(title, "状态"),
@@ -1938,7 +1981,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     contentTransition = 0f;
                     noticeCopyTransition = 1f;
                     shownAt = sourceNoticeShownAt > 0L ? sourceNoticeShownAt : now;
-                } else if (ambientBlend > .5f) {
+                } else if (ambientBlend > .5f || sourceNoticeType == IslandNoticeType.NONE
+                        || observedNoticeType == IslandNoticeType.NONE) {
                     // 从常驻状态栏切到通知：交叉淡入交给 ambientBlend 处理，这里不能再放出上一条
                     // 通知的残留文案，否则会看到一条早就过期的旧消息闪一下再被顶掉。
                     noticeCopyTransition = 1f;
@@ -2066,8 +2110,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : IslandAmbientStatus.expansionTarget(shown, ambientMode, !ambient.isEmpty());
 
         // 动画节奏来自配置：每个逼近系数乘以对应的速度倍率，再钳到 (0,.95] 以免越过目标值抖动。
-        float expandRate = animationRate(shown ? HudConfig.dynamicIslandExpandSpeed
-                : HudConfig.dynamicIslandCollapseSpeed, shown ? .42f : .48f);
         float successRate = animationRate(HudConfig.dynamicIslandContentSpeed, .28f);
 
         long clockNow = System.nanoTime();
@@ -2094,10 +2136,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         expansion = tickIslandExpansion(shown, expansionGoal, frameDelta);
         contentAlpha = (float) DynamicIslandMath.clamp01(expansion);
         contentTransition = (float) DynamicIslandMath.clamp01(expansion);
-        noticeCopyTransition = (float) DynamicIslandMath.clamp01(expansion);
-        ambientBlend = (float) DynamicIslandMath.clamp01(DynamicIslandMath.lerp(ambientBlend,
-                ambientMode ? 1.0 : 0.0, com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MOTION.at(
-                        Math.max(0.0, Math.min(1.0, frameDelta * 3.0)))));
+        double contentSpeed = DynamicIslandMath.clamp(HudConfig.dynamicIslandContentSpeed, .4, 2.5);
+        // 外壳完全展开后，文案仍要独立换行。连续按键只替换正在进入的值。
+        noticeCopyTransition = noticeMode ? (float) Math.min(1.0,
+                noticeCopyTransition + frameDelta * 10.0 * contentSpeed / 180.0) : 1f;
+        ambientBlend = (float) DynamicIslandMath.follow(ambientBlend, ambientMode ? 1 : 0,
+                frameDelta * 10.0, 62.0 / contentSpeed);
         successMorph = Interpolations.interpolate(successMorph,
                 enabled && frameHoldingCompletion && !noticeMode && !completionBubble ? 1f : 0f, successRate);
 
@@ -2136,7 +2180,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 && MusicCapsuleCard.rowContentActive() && allowCapsuleRow;
         final String renderedOutgoingNoticeTitle = outgoingNoticeTitle;
         final String renderedOutgoingNoticeValue = outgoingNoticeValue;
-        final float renderedNoticeCopyTransition = DynamicIslandMath.clamp01f(noticeCopyTransition);
+        final float renderedNoticeCopyTransition = (float) DynamicIslandMath.smoothStep(noticeCopyTransition);
         final double renderedNoticeProgress = DynamicIslandMath.clamp01(animatedNoticeProgress);
         final IslandAmbientStatus.Snapshot renderedAmbient = ambient;
         final float renderedAmbientBlend = DynamicIslandMath.clamp01f(ambientBlend);
@@ -2979,7 +3023,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private double animateExpandedDimension(double current, double target) {
         if (current <= 0.0) return target;
         if (Math.abs(target - current) < .15) return target;
-        return Interpolations.interpolate(current, target, target > current ? .40f : .38f);
+        return DynamicIslandMath.follow(current, target, RenderSystem.getFrameDeltaTime() * 10.0,
+                target > current ? 48.0 : 56.0);
     }
 
     private void resetExpansionClock() {

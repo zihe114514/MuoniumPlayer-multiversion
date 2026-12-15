@@ -12,6 +12,12 @@ import java.util.Map;
  * 键是条目对象本身 —— 条目是模型里的静态常量，同一项设置每次都是同一个对象，身份稳定。</p>
  */
 final class StudioTweens {
+    private final StudioTween.Tween snap = new StudioTween.Tween(0, 125, StudioTween.EASE_OUT);
+
+    double snapEmphasis(boolean aligned, long now) {
+        return snap.update(aligned ? 1 : 0, now);
+    }
+
 
     private final Map<HudItem, StudioTween.Tween> stageHover = new java.util.EnumMap<>(HudItem.class);
 
