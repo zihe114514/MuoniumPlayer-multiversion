@@ -95,13 +95,16 @@ class PlaybackResumeWiringStaticTest {
     void restoredProgressIsDisplayableWithoutMakingTheAudioClockSeekable() throws Exception {
         String controls = shared("com.muoniumplayer.core.screens.ncm.panels", "ControlsBar.java");
         // 进度条只有「能不能拖」问音频时钟；画出来的比例与时间标签都直接读进度/时长快照。
-        int start = controls.indexOf("double fraction = this.dragging");
+        int start = controls.indexOf("double position = total > 0f ? CloudMusic.positionMsNow() / total : 0.0;");
         int end = controls.indexOf("SPlayerStyle.fill(x, lineY - track * .5, width, track, 0,", start);
         assertTrue(start >= 0 && end > start);
         String display = controls.substring(start, end);
         assertFalse(display.contains("hasPlaybackClock()") || display.contains("seekable"),
                 "恢复态的进度不能被音频时钟闸清零");
         assertTrue(display.contains("CloudMusic.positionMsNow()"));
+        assertTrue(display.contains("double fraction = this.pressed ? this.dragFraction : Math.max(0.0, Math.min(1.0, position))"),
+                "只有拖动中可以用指针位置覆盖恢复态快照");
+        assertTrue(controls.contains("boolean seekable = CloudMusic.hasPlaybackClock() && total > 0.0f;"));
         int timeStart = controls.indexOf("private final class TimeChip");
         int timeEnd = controls.indexOf("double preferredWidth()", timeStart);
         assertTrue(timeStart >= 0 && timeEnd > timeStart);

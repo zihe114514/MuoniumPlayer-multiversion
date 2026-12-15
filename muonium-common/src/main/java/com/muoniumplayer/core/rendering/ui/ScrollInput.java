@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.rendering.ui;
 
 import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 import java.util.function.DoubleConsumer;
 
@@ -72,11 +73,13 @@ public final class ScrollInput {
         private double center, top, height, maximum, grab;
         private Capture capture;
         private boolean hot;
+        private float emphasis;
         public double thumbTop, length;
 
         public boolean active() { return capture != null; }
         public boolean highlighted() { return hot || active(); }
-        public double width() { return highlighted() ? 4 : 2.5; }
+        public double width() { return 2.5 + 1.5 * emphasis; }
+        public float opacity() { return .55f + .30f * emphasis; }
         public double left() { return center - width() * .5; }
 
         private boolean hit(double x, double y) {
@@ -93,6 +96,7 @@ public final class ScrollInput {
             length = max > .5 ? Math.min(height, Math.max(14, height * height / (max + height))) : 0;
             thumbTop = top + (height - length) * (max > .5 ? Math.max(0, Math.min(1, actual / max)) : 0);
             hot = hit(mouseX, mouseY);
+            emphasis = max <= .5 ? 0f : SPlayerStyle.approach(emphasis, highlighted() ? 1f : 0f);
         }
 
         public boolean press(double x, double y, Capture input, DoubleConsumer jump) {

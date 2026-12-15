@@ -17,7 +17,6 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
@@ -37,8 +36,6 @@ import java.util.function.Supplier;
  */
 public class HomePanel extends NCMPanel {
 
-    /** Current dev home retained as a delegate when Classic layout is selected. */
-    private ClassicHomePanel classicDelegate;
 
     private MusicPlatform platform;
     private String platformAccountId;
@@ -93,12 +90,6 @@ public class HomePanel extends NCMPanel {
         this.asyncCardsLoader = asyncCardsLoader;
         this.asyncEmptyIcon = asyncEmptyIcon;
         this.asyncEmptyMessage = asyncEmptyMessage;
-        if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
-            this.classicDelegate = new ClassicHomePanel(playlists, recommendationTitle, cardActions);
-            this.addChild(this.classicDelegate);
-            this.classicDelegate.setBeforeRenderCallback(() ->
-                    this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
-        }
     }
 
     /** Async card-wall result (rankings, purchased albums, radio wall). */
@@ -147,37 +138,7 @@ public class HomePanel extends NCMPanel {
         if (!UnifiedMusicSearchService.supportsPlaylistSearch(targetPlatform)) {
             this.fixedPlaylists = Collections.emptyList();
             this.fixedRecommendationTitle = targetPlatform.getDisplayName() + " 暂不支持歌单搜索 · " + query;
-            if (this.classicDelegate != null) {
-                this.classicDelegate = new ClassicHomePanel(this.fixedPlaylists, this.fixedRecommendationTitle, this.fixedPlaylistActions);
-                this.getChildren().clear();
-                this.addChild(this.classicDelegate);
-                this.classicDelegate.setBeforeRenderCallback(() ->
-                        this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
-            }
             this.onInit();
-            return;
-        }
-        if (this.classicDelegate != null) {
-            final long ticket = NCMScreen.getInstance().beginContentRequest();
-            MultiThreadingUtil.runAsync(() -> {
-                List<PlayList> results = UnifiedMusicSearchService.searchPlaylistsForPlatform(targetPlatform, query);
-                String title = UnifiedMusicSearchService.playlistSearchTitle(targetPlatform, query, results.size());
-                MultiThreadingUtil.runOnMainThread(() -> {
-                    if (!NCMScreen.getInstance().isContentRequestCurrent(ticket)
-                            || NeteaseMusicService.getCurrentPlatform() != targetPlatform
-                            || NCMScreen.getInstance().getCurrentPanel() != this) {
-                        return;
-                    }
-                    this.fixedPlaylists = new ArrayList<>(results);
-                    this.fixedRecommendationTitle = title;
-                    this.classicDelegate = new ClassicHomePanel(this.fixedPlaylists, title, this.fixedPlaylistActions);
-                    this.getChildren().clear();
-                    this.addChild(this.classicDelegate);
-                    this.classicDelegate.setBeforeRenderCallback(() ->
-                            this.classicDelegate.setBounds(0, 0, this.getWidth(), this.getHeight()));
-                    this.classicDelegate.onInit();
-                });
-            });
             return;
         }
         this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
@@ -206,13 +167,11 @@ public class HomePanel extends NCMPanel {
 
     /** True only for the platform recommendation home, not a fixed result/discovery page. */
     public boolean isDefaultHomePage() {
-        if (this.classicDelegate != null) return this.classicDelegate.isDefaultHomePage();
         return this.fixedPlaylists == null;
     }
 
     /** A short-lived visual snapshot is safe only after construction and scroll motion settle. */
     public boolean isTransitionSnapshotReady() {
-        if (this.classicDelegate != null) return this.classicDelegate.isTransitionSnapshotReady();
         return this.pendingCards == null && this.pendingHomeTracks == null && this.pendingUi.pending == null
                 && !this.revealQueue.isRevealing() && !this.reshape.isRunning() && this.scrollPanel != null
                 && !this.scrollPanel.isScrollActive();
@@ -244,10 +203,6 @@ public class HomePanel extends NCMPanel {
 
     @Override
     public void onInit() {
-        if (this.classicDelegate != null) {
-            this.classicDelegate.onInit();
-            return;
-        }
         closeRecommendations();
         this.hostClosed = false;
         this.requestTicket = this.pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
@@ -282,10 +237,6 @@ public class HomePanel extends NCMPanel {
 
     /** End UI ownership without cancelling recommendation work that still populates shared caches. */
     public void onHostClosed() {
-        if (this.classicDelegate != null) {
-            this.classicDelegate.onHostClosed();
-            return;
-        }
         this.hostClosed = true;
         closeRecommendations();
         this.pendingUi.close();
@@ -300,10 +251,6 @@ public class HomePanel extends NCMPanel {
 
     /** Only a real host reopen refreshes the retained page; history navigation does not re-request. */
     public void onHostOpened() {
-        if (this.classicDelegate != null) {
-            this.classicDelegate.onHostOpened();
-            return;
-        }
         if (this.hostClosed) this.onInit();
     }
 
@@ -371,10 +318,6 @@ public class HomePanel extends NCMPanel {
      * Motion/handoff/settle grace retain the old shell; existing cards still use the one-item budget.
      */
     public void pumpPendingUi() {
-        if (this.classicDelegate != null) {
-            this.classicDelegate.pumpPendingUi();
-            return;
-        }
         pumpPendingUiInternal();
         this.pumpedBeforeRender = true;
     }
@@ -483,10 +426,6 @@ public class HomePanel extends NCMPanel {
      * </ul>
      */
     public static void prewarm() {
-        if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
-            ClassicHomePanel.prewarm();
-            return;
-        }
         try {
             HomePanel dummy = new HomePanel(Collections.singletonList(
                     new PlayList(-1L, "prewarm", "", 0, 0L, null, null, 0L)), "prewarm");
@@ -852,6 +791,7 @@ public class HomePanel extends NCMPanel {
         header.primeSize();
 
         this.asyncContentSlot = new SPlayerContentSlot();
+        this.asyncContentSlot.stateWidget().deferSpinner();
         this.addChild(this.asyncContentSlot);
         this.asyncContentSlot.contentHost().addChild(gridScroll);
         this.asyncContentSlot.setBeforeRenderCallback(() -> {
@@ -1039,7 +979,6 @@ public class HomePanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        if (this.classicDelegate != null) return;
         // No frame API is needed: the host calls the public pump, then may draw a cached page.
         if (!this.pumpedBeforeRender) pumpPendingUiInternal();
         this.pumpedBeforeRender = false;
@@ -1315,11 +1254,7 @@ public class HomePanel extends NCMPanel {
         double emphasizeAnim = 0;
 
         boolean coverLoaded = false;
-        /**
-         * 封面加载的重试节拍器。初值取临界值减一：第一帧 ++ 后即达 20，首次加载当帧发起；
-         * 之后每 20 帧重试一次直到 loadCover 返回 true。
-         */
-        int coverRetryFrame = 19;
+        private long retryAtNanos;
 
         /** 与曲目行同一套进场：淡入 + 从下方落进来 + 微微放大。 */
         private final PanelItemEntrance entrance = new PanelItemEntrance();
@@ -1369,7 +1304,7 @@ public class HomePanel extends NCMPanel {
 
             cover
                     .setClickable(false)
-                    .fadeIn()
+                    .fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f))
                     .setLinearFilter(true)
                     .setBeforeRenderCallback(() -> {
 
@@ -1380,8 +1315,8 @@ public class HomePanel extends NCMPanel {
                         // 之后 URL 异步就绪或上次下载失败时，每隔约 1/3 秒再问一次。
                         // 节拍而不是每帧——loadCover 未就绪时虽是廉价判断，重试语义不该
                         // 依赖渲染帧率；首次不节拍——冷下载晚 1/3 秒是肉眼可感的空白。
-                        if (!coverLoaded && ++coverRetryFrame >= 20) {
-                            coverRetryFrame = 0;
+                        if (!coverLoaded && (retryAtNanos == 0 || SPlayerStyle.frameNanos() >= retryAtNanos)) {
+                            retryAtNanos = SPlayerStyle.frameNanos() + 333_000_000L;
                             coverLoaded = this.loadCover();
                         }
 
@@ -1390,12 +1325,11 @@ public class HomePanel extends NCMPanel {
                         this.emphasizeAnim = SPlayerStyle.approach((float) this.emphasizeAnim,
                                 this.isHovering() || cover.isHovering() ? 1f : 0f);
 
-                        // 悬停只让封面在卡片里胀满：x/y 与尺寸都由「卡片宽 - 当前封面边」推出来。
-                        // 标题位置是网格几何算好的常量，不会跟着这张封面的动画斜移。
-                        final double size = this.coverSize;
+                        // 仅封面入场时轻微放大，标题和命中矩形保持布局尺寸。
+                        final double size = this.coverSize * (.985 + .015 * this.entranceEased);
                         final double inset = (this.cardWidth - size) * .5;
                         // 尺寸真的变了才重设 bounds：静止的封面不该每帧重录一次圆角裁剪。
-                        if (cover.getWidth() != size || cover.getX() != inset) {
+                        if (cover.getWidth() != size || cover.getRelativeX() != inset) {
                             cover.setBounds(inset, inset, size, size).setRadius(COVER_RADIUS);
                         }
 
@@ -1413,6 +1347,8 @@ public class HomePanel extends NCMPanel {
             // 位置/宽度只在网格几何变化时改（applyGridGeometry）；这里每帧只同步主题色，
             // 且仅在颜色真的变了时才 setColor —— 否则每帧都会 new 一个 Color。
             lblName.setBeforeRenderCallback(() -> {
+                float titleAlpha = (float) Math.min(1, .72 + .28 * this.entranceEased);
+                if (lblName.getWidgetAlpha() != titleAlpha) lblName.setAlpha(titleAlpha);
                 final int color = NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT);
                 if (this.titleColor != color) {
                     this.titleColor = color;
@@ -1498,7 +1434,7 @@ public class HomePanel extends NCMPanel {
         @Override
         protected void afterRenderChildren(double mouseX, double mouseY) {
             final double hover = this.emphasizeAnim;
-            if (hover <= .004) return;
+            if (hover <= .004 || PlaylistCoverHero.coversYield(this)) return;
             final float alpha = this.getAlpha();
             final double x = this.getX() + COVER_INSET;
             final double y = this.getY() + COVER_INSET;
@@ -1579,8 +1515,7 @@ public class HomePanel extends NCMPanel {
                 this.setAlpha((float) this.entranceEased);
             }
             if (this.entranceEased < 1.0) {
-                PanelItemEntrance.applyTransform(this.entranceEased,
-                        this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+                PanelItemEntrance.applyTransform(this.entranceEased);
             }
         }
 

@@ -1552,6 +1552,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final SPlayerSettingsMotion.Tween pressed =
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
 
+        private float highlight;
+
         ToggleControl(HudSettingsModel.Entry entry) {
             super(entry);
             setClickable(true);
@@ -1572,15 +1574,17 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double slid = knob.update(on ? 1 : 0, now);
             double tinted = track.update(on ? 1 : 0, now);
             // 按住时滑块拉宽（SSwitch 的 group-active:w-5：16 → 20px）。
-            double squashed = pressed.update(isHovering() && Mouse.isButtonDown(0) ? 1 : 0, now);
+            boolean over = testHovered(mouseX, mouseY) && usable();
+            highlight = SPlayerStyle.approach(highlight, over ? 1f : 0f);
+            double squashed = pressed.update(over && Mouse.isButtonDown(0) ? 1 : 0, now);
             float alpha = getAlpha();
             double x = getX() + getWidth() - w, y = getY() + (getHeight() - h) * .5;
             SPlayerStyle.fill(x, y, w, h, h * .5,
                     SPlayerStyle.a(SPlayerStyle.mix(SPlayerSettingsPalette.onSurface(), SPlayerStyle.primary(), tinted),
-                            .20 + .60 * tinted + .04 * (isHovering() ? 1 : 0), alpha));
+                            .20 + .60 * tinted + .06 * highlight, alpha));
             double size = u(16) + u(4) * squashed;
-            SPlayerStyle.circle(x + u(3) + size * .5 + (w - size - u(6)) * slid,
-                    y + h * .5, size * .5, SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
+            SPlayerStyle.fill(x + u(3) + (w - size - u(6)) * slid, y + u(3), size, u(16), u(8),
+                    SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
         }
 
         @Override
@@ -1616,6 +1620,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.EASE_OUT);
         private final TextFieldWidget field = new TextFieldWidget(font(u(14), false));
         private boolean editing;
+
+        private float shownRatio = -1f;
 
         SliderControl(HudSettingsModel.Entry entry) {
             super(entry);
@@ -1667,7 +1673,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double trackW = Math.max(1, getWidth() - fieldW - gap);
             double trackH = u(4), thumb = u(14);
             double trackX = getX(), trackY = getY() + getHeight() * .5;
-            float ratio = ratio(setting);
+            float target = ratio(setting);
+            // 直接拖动始终跟手。数值编辑和预设联动才让滑块平滑到位。
+            shownRatio = dragging || shownRatio < 0f ? target : SPlayerStyle.approach(shownRatio, target);
+            float ratio = shownRatio;
 
             // ── 滑条 ──
             boolean overThumb = inside(mouseX, mouseY, trackX + trackW * ratio - u(10),

@@ -82,26 +82,15 @@ harness 直接加载**已编译的类**跑，几秒出结果：反射把 `Update
   `@expo-google-fonts/noto-sans-kr` 取字节），OFL 1.1，允许再分发；指纹见
   `交付/fonts-korean/SOURCE.txt`。
 
-## 播放器双布局接线修复（2026-11-26）
+## 播放器单一布局（2026-12-15）
 
-适用共享播放器 Classic / SPlayer 主界面，本次回归验证宿主为 26.3 Fabric。
+共享主界面由 `NCMScreen` 装配 SPlayer。2026-11-26 的双布局接线已经退役。旧配置的 `uiStyle` 和 `uiStyleMigrated` 不参与读取或保存，加载时无需为布局重写文件。主题、音源、账号、窗口尺寸、历史记录沿用各自存储。全屏歌词样式独立。
 
-- Classic 子实现通过 `addChild` 挂进真实控件树，父级递归输入、滚轮、tick 和透明度继承使用现有 `AbstractWidget` 契约。禁止只 `setParent` 后在壳里手动绘制；父级输入遍历不会调用那种代理的 `onMouseClickReceived`。
-- Classic 主页和播放栏在绘制回调中取得父级实时宽高，原点为 `(0, 0)`；不再额外复制已继承的 alpha。主页异步 pump 保留当前页校验，以所挂载的 HomePanel 壳为页面 owner。
-- 布局切换先登记请求，下一次允许重建的 UI 更新再关闭旧主页、递增宿主世代、作废导航请求、清理导航历史和转场快照，然后重新装配。请求尚未应用时，几何与输入按已装配的侧栏样式走，避免同帧混用新配置和旧控件树。
-- Classic 侧栏提供可见的“切换至 SPlayer 界面”按钮；SPlayer 使用右上设置菜单的“主界面布局”。旧缩放按钮中键入口保留兼容。
-- 账号头像首字按完整 Unicode 码点截取，孤立代理单元回退 `?`；不向 Skija 传半个 emoji 或扩展汉字。
-
-验证依据：26.3 Fabric 编译与定向回归测试通过，包含实际控件子树的点击/键盘分发、尺寸/resize/alpha 和 Unicode 初字；客户端已重新拉起。游戏画面、两套界面互切、歌单/账号操作与重开效果由人工验收。未据此宣称其他版本、NeoForge、GPU 或完整游戏场景通过。
-
-### 归属更正：侧栏与播放栏不是同一种宿主关系（2026-11-26 复查）
-
-复查 Classic 底栏错位时确认，原始 `dev` 里两个组件的宿主关系并不相同，接入双布局时必须分别保留：
-
-- **侧栏 `NavigateBar` 是 `basePanel` 的子控件**，用相对坐标：`setBounds(width, height)` + `setPosition(0, 0)`，透明度沿父子链继承，输入走 `basePanel` 的子树遍历。Classic 模式下 `ClassicNavigateBar` 仍作为 `NavigateBar` 的真实子节点挂在 `(0,0)`，不要移出子树单独渲染。
-- **播放栏 `ControlsBar` 不是 `basePanel` 的子控件**：宿主 `NCMScreen` 每帧直接 `setBounds(x, y, w, h)` 给出**屏幕坐标**，随后直接 `renderWidget`。它内部大量使用 `center()`、`getParentWidth()` 这类相对布局，一旦被降级成某个面板的子控件，`getX()` 会把父级原点再加一次，整条播放栏随之偏移。
-- 因此 Classic 模式下 `ControlsBar` 只做转发外壳：`classicDelegate` **不加入 `getChildren()`**，由外壳把 `setBounds` / `setAlpha` / `renderWidget` / 输入 / `onInit` 原样转给 `ClassicControlsBar`。判断是否嵌套的回归断言见 `PlayerUiRegressionTest#classicControlsStayAScreenSpaceRootSoThePanelOriginIsNotAddedTwice`。
-- 内容区缓存的补绘遮罩：Classic 只补侧栏一条；SPlayer 另补顶栏与横跨底边的播放栏。`beginClip` / `endClip` 必须成对，Classic 分支不得在空遮罩上多调用一次 `endClip`。
+- 侧栏是 `basePanel` 的子组件，使用相对坐标。顶栏、底栏和待播弹层由宿主按屏幕坐标分别布局，内容区保留顶栏与横跨底边的播放栏空间。绘制缓存快照时，补绘侧栏、顶栏与底栏的遮罩成对开合。
+- 路由使用 `SPlayerRouteTransition`。离场期间再换页只替换等待进入的目标。旧页离场时禁用指针，入场时命中区域随页面纵向移动。封面接力复用路由进度。换源先释放旧源页面。
+- 首屏条目只做平移与透明度变化，文字保持原字号。滚动、复用以及视口退出不重放整页进场。批量复选状态和点击反馈随行重绑重置。
+- 账号头像首字按完整 Unicode 码点截取，孤立代理单元回退 `?`。
+- 验证依据包括 `PlayerUiStyleStaticTest`、`PlayerUiRegressionTest`、`PanelTransitionStaticTest`、`SidebarLayoutMotionTest` 与 `PlaylistViewportTest`。离屏探针与游戏内验证分开记录。
 
 ## 封面流的共享归属与可见范围（2026-12-13）
 
@@ -127,6 +116,6 @@ harness 直接加载**已编译的类**跑，几秒出结果：反射把 `Update
 
 `PlayQueuePanel` 将上一份本地只读列表传回 `CloudMusic.queuedNextView`。2026-12-14 起，自有 `PlaybackQueue` 按实例、槽位版本、当前指针与账本变动复用待播快照，外部列表仍逐项校验。角标按需建立音源与 ID 索引，换源配对读实时字段。变化后按对象引用分组，每组按出现顺序取回旧行，保留重复歌曲的动画。本地拖动在提交时核对源和目标对象，移除核对该格对象，外部重排时取消过期拖动。房间模式读取房间快照，控制继续走房间桥。禁止按歌曲 ID 合并不同点播。
 
-Classic 和 SPlayer 共用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来源持有一份进程内页面缓存和一个可发布结果的请求。后台执行音源调用，锁内只管理状态，客户端回调再次检查来源、发布顺序和页面代次。列表只读，内部歌单对象仍按原有模型管理。缓存不持有 Skija 资源。关屏解除订阅，清空待建卡片，其他页面仍可接收结果。会话变化时使对应来源失效，活跃页面在下一次更新中重新订阅。失败页不覆盖已缓存的可用部分，未完整结果可在后续订阅时补取。
+SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来源持有一份进程内页面缓存和一个可发布结果的请求。后台执行音源调用，锁内只管理状态，客户端回调再次检查来源、发布顺序和页面代次。列表只读，内部歌单对象仍按原有模型管理。缓存不持有 Skija 资源。关屏解除订阅，清空待建卡片，其他页面仍可接收结果。会话变化时使对应来源失效，活跃页面在下一次更新中重新订阅。失败页不覆盖已缓存的可用部分，未完整结果可在后续订阅时补取。
 
 首个请求的发布时限为 120 秒。无缓存时中途加入的页面单独等待 20 秒。超时或账号切换撤销对应发布权，底层网络调用仍可能持续到音源自己的超时。保留客户端按帧创建卡片的预算，渲染和纹理的创建、释放仍归原有宿主。见 `HomeRequestsTest`、`ScrollPanelTraversalTest`、`PlayNextLedgerTest` 和[多版本性能报告](审查报告-多版本渲染播放与AUTOMIX性能-20261214.md)。

@@ -104,11 +104,11 @@ final class SPlayerSettingsMotion {
     }
 
     /** 所有补间共用的单调时钟（纳秒）。 */
-    private static volatile java.util.function.LongSupplier clock = System::nanoTime;
+    private static volatile java.util.function.LongSupplier clock = SPlayerStyle::frameNanos;
 
     /** 测试用：换掉时钟源，才能逐毫秒采样动画曲线。生产代码不要调用。 */
     static void clock(java.util.function.LongSupplier source) {
-        clock = source == null ? System::nanoTime : source;
+        clock = source == null ? SPlayerStyle::frameNanos : source;
     }
 
     static long now() {

@@ -13,6 +13,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SPlayerButtonMotionTest {
 
     @Test
+    void reversingPlaybackKeepsTheLastDrawnFrame() {
+        boolean[] playing = {true};
+        SPlayerButton button = SPlayerButton.icon("play", SPlayerButton.Variant.SECONDARY)
+                .iconSwap("pause", () -> playing[0]);
+        long start = 1_000_000_000L;
+        button.advanceIconSwap(start);
+        button.advanceIconSwap(start + 40_000_000L);
+        double midway = button.swapProgressForTest();
+        assertTrue(midway > 0 && midway < 1);
+        playing[0] = false;
+        button.advanceIconSwap(start + 50_000_000L);
+        assertEquals(midway, button.swapProgressForTest());
+        button.advanceIconSwap(start + 80_000_000L);
+        assertTrue(button.swapProgressForTest() < midway);
+        button.advanceIconSwap(start + 1_200_000_000L);
+        assertEquals(0.0, button.swapProgressForTest());
+    }
+
+    @Test
     @DisplayName("图标交换与涟漪用的是 SPlayer 的 cubic-bezier(0.2, 0, 0, 1)")
     void iconSwapAndRippleShareTheReferenceCurve() {
         TransitionCurveCache.CachedBezier curve = TransitionCurveCache.MOTION;

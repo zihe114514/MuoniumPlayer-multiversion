@@ -96,7 +96,7 @@ public final class LikeButton {
 
         outline.setBeforeRenderCallback(() -> {
             boolean liked = isLiked(music);
-            outline.setAlpha(liked ? 0f : 1f);
+            outline.setAlpha(liked ? 0f : host instanceof MusicWidget row ? row.actionOpacity() : 1f);
             outline.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             outline.centerVertically();
             outline.setPosition(leftX.getAsDouble(), outline.getRelativeY());

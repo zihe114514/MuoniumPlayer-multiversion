@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PlaylistViewportTest {
     @Test
     void firstViewportStaggersOnceAndScrollingCompletesInFlightItems() {
-        var queue = new PanelItemEntrance.RevealQueue(true);
+        var queue = new PanelItemEntrance.RevealQueue();
         var item = new PanelItemEntrance();
         queue.beginFrame();
         for (int i = 0; i < 40; i++) assertEquals(Math.min(i * 15, 120), queue.nextDelayMillis());

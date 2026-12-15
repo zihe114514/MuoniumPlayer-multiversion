@@ -80,7 +80,7 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     }
 
     @Override
-    public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
+    protected void clickDialog(double mouseX, double mouseY, int mouseButton) {
         double x = mouseX - getX();
         double y = mouseY - getY();
         if (mouseButton == 0 && x >= reloadLeft && x <= reloadLeft + reloadWidth
@@ -93,7 +93,7 @@ public final class OutputInfoOverlay extends SPlayerDialog {
             requestClose();
             return;
         }
-        super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+        super.clickDialog(mouseX, mouseY, mouseButton);
     }
 
     @Override

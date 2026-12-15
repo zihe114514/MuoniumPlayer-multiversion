@@ -1038,7 +1038,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         if (indicatorAlpha <= .015f || indicatorMaximumOffset <= .5) return;
         int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
         roundedRect(bar.left(), bar.thumbTop, bar.width(), bar.length, bar.width() * .5,
-                RenderSystem.reAlpha(color, indicatorAlpha * (bar.highlighted() ? .85f : .55f)));
+                RenderSystem.reAlpha(color, indicatorAlpha * bar.opacity()));
     }
 
     @Override

@@ -10,7 +10,6 @@ import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.testsupport.ApiHost;
@@ -50,7 +49,6 @@ class ControlsBarRenderProbeTest {
     private static final int HEIGHT = 473;
     private static Field minecraftSingleton;
     private static Object previousMinecraft;
-    private static NCMPlayerConfig.UiStyle previousStyle;
     private static OpenAPI previousApi;
     private static boolean apiSeeded;
 
@@ -72,9 +70,6 @@ class ControlsBarRenderProbeTest {
         unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
                 unsafe.staticFieldOffset(minecraftSingleton), fake);
 
-        previousStyle = NCMPlayerConfig.getUiStyle();
-        NCMPlayerConfig.setUiStyle(NCMPlayerConfig.UiStyle.SPLAYER);
-
         OpenAPI stub = new OpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
@@ -94,7 +89,6 @@ class ControlsBarRenderProbeTest {
 
     @AfterAll
     static void restoreHost() throws Exception {
-        NCMPlayerConfig.setUiStyle(previousStyle);
         if (minecraftSingleton == null) return;
         Unsafe unsafe = unsafe();
         unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
@@ -138,6 +132,21 @@ class ControlsBarRenderProbeTest {
             System.out.printf("[controls-bar probe] volume popover x=%.1f y=%.1f w=%.1f h=%.1f anchor=(%.1f, %.1f)%n",
                     popover.getX(), popover.getY(), popover.getWidth(), popover.getHeight(), anchorX, anchorY);
             write(surface, output.resolve("volume-open.png"));
+
+            mouseX[0] = mouseY[0] = -1e6;
+            bar.reopenQualityMenu();
+            render(canvas, bar, 32, mouseX, mouseY);
+            AbstractWidget<?> page = (AbstractWidget<?>) field(bar, "qualityPage");
+            assertTrue(page.isClickable() && !page.isHidden());
+            boolean initial = (boolean) field(bar, "extendedQuality");
+            write(surface, output.resolve(initial ? "quality-more.png" : "quality-common.png"));
+            mouseX[0] = page.getX() + page.getWidth() * .5;
+            mouseY[0] = page.getY() + page.getHeight() * .5;
+            render(canvas, bar, 2, mouseX, mouseY);
+            assertTrue(bar.consumeQualityMenuClick(mouseX[0], mouseY[0], 0));
+            render(canvas, bar, 28, mouseX, mouseY);
+            assertTrue(bar.isQualityMenuOpen() && initial != (boolean) field(bar, "extendedQuality"));
+            write(surface, output.resolve(initial ? "quality-common.png" : "quality-more.png"));
         }
 
         // 播放列表弹层：与宿主同框，右缘贴「待播」键。

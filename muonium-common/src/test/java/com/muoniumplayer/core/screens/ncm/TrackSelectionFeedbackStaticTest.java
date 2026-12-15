@@ -37,7 +37,10 @@ class TrackSelectionFeedbackStaticTest {
         String row = read("core/screens/ncm/panels/MusicWidget.java");
         assertTrue(row.contains("boolean selected = presentation.isSelected(music)"));
         assertTrue(row.contains("rrPlayingIndicator.setAlpha((float) selectionEmphasis)"));
-        assertTrue(row.contains("!selected && this.isHovering()"));
+        assertTrue(row.contains("displaySelected = selected;"));
+        assertTrue(row.contains("double target = selected ? 1 : 0;"));
+        assertTrue(row.contains("boolean over = testHovered(mouseX, mouseY)"));
+        assertTrue(row.contains("rrHoverIndicator.setAlpha(displaySelected ? pulse : Math.max(rowHover, pulse))"));
         assertFalse(row.contains("else if (this.isHovering())"));
         assertTrue(row.contains("selectionMotion.sweep()"));
         assertTrue(row.contains("selectionMotion.pulse(bar)"));

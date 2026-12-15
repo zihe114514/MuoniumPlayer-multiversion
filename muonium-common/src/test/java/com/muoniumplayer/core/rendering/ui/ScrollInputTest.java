@@ -95,6 +95,9 @@ class ScrollInputTest {
         bar.layout(104, 10, 100, 900, 450, 104, 60);
         assertEquals(14, bar.length);
         assertTrue(bar.highlighted());
+        double entering = bar.width();
+        assertTrue(entering > 2.5 && entering < 4);
+        assertEquals(104, bar.left() + entering * .5, 1e-8);
         double[] offset = {0};
         assertFalse(bar.press(90, 58, capture, v -> fail()));
         assertTrue(bar.press(108, 58, capture, v -> offset[0] = v));

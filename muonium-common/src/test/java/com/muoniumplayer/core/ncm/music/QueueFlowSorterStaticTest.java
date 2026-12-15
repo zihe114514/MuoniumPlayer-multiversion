@@ -45,7 +45,10 @@ class QueueFlowSorterStaticTest {
                 "同一颗按钮两种意思要写在字上；否则用户按下去不知道自己在做什么");
         assertTrue(panel.contains("QueueFlowSorter.noticeSerial()"),
                 "结论什么时候到货只有批次知道，界面靠序号重新计时，不能每帧刷满倒计时");
-        String click = between(panel, "flowSort.setOnClickCallback", "LabelWidget flowSortText");
+        String click = between(panel, "void toggleSort()", "String status()");
+        assertTrue(click.contains("this.cancelDrag()") && click.contains("PlayQueueRoomBridge.roomActive()"));
+        String popover = read(screens("ncm", "panels", "QueuePopover.java"));
+        assertTrue(popover.contains("this.flowSort.setOnClickCallback") && popover.contains("this.content.toggleSort()"));
         assertFalse(click.contains("flowNoticeUntil"),
                 "文案与倒计时都不该由点击那一路自己存——否则后台到货的那句结论永远显示不出来");
 

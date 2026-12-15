@@ -37,7 +37,12 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             UnifiedMusicSearchService.Category.values();
 
     private final String keyword;
-    private final ScrollPanel results = new ScrollPanel();
+    private final ScrollPanel results = new ScrollPanel() {
+        @Override
+        protected boolean acceptsTouchInput() {
+            return isClickable() && super.acceptsTouchInput();
+        }
+    };
     /** 歌曲行右键菜单的宿主；是本面板最后一个子控件，所以盖在结果区之上、最先吃到点击。 */
     private DropdownMenu trackMenu;
     private MusicPlatform platform;
@@ -53,6 +58,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private boolean hasMore;
     /** 往后翻那一页失败了：列表还在，页脚显示一行提示，滚到底会再试一次。 */
     private boolean loadMoreFailed;
+    private boolean retryOnReturn;
     private int total;
     private long requestTicket;
     private String status = "";
@@ -142,20 +148,20 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.category = UnifiedMusicSearchService.Category.SONG;
         }
         this.loadMoreFailed = false;
-        this.results.scrollToOffsetImmediately(0);
         this.load(true);
     }
 
     private void selectCategory(UnifiedMusicSearchService.Category selected) {
         if (selected == this.category) return;
         this.category = selected;
-        this.results.scrollToOffsetImmediately(0);
         this.load(true);
     }
 
     private void load(boolean replace) {
         if (!replace && this.loading) return;
         if (replace) {
+            this.trackMenu.close();
+            this.results.setClickable(false);
             this.items.clear();
             this.total = 0;
             this.hasMore = false;
@@ -169,15 +175,19 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.loading = false;
             this.status = requestedPlatform.getDisplayName() + " 暂不支持「" + requestedCategory.label + "」搜索";
             this.contentSlot.showSearchEmpty();
-            this.renderResults();
             return;
         }
         this.loading = true;
         if (replace) {
             this.status = "正在搜索…";
+            this.state.searchPlaceholder(requestedCategory == UnifiedMusicSearchService.Category.SONG
+                    ? MusicSearchResultsPanel::drawSongPlaceholder
+                    : (x, y, w, h, alpha) -> drawGridPlaceholder(x, y, w, h, alpha,
+                            requestedCategory == UnifiedMusicSearchService.Category.ARTIST));
             this.contentSlot.showSearchLoading();
+        } else {
+            this.renderFooter();
         }
-        this.renderResults();
         final long ticket = ++this.requestTicket;
         final int offset = replace ? 0 : this.items.size();
         MultiThreadingUtil.runAsync(() -> {
@@ -208,9 +218,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                     if (replace) {
                         this.status = "";
                         this.contentSlot.showSearchError(error, () -> this.load(true));
-                        this.renderResults();
                     } else {
                         this.loadMoreFailed = true;
+                        this.retryOnReturn = false;
                         this.renderFooter();
                     }
                     return;
@@ -219,18 +229,16 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 int added = result.items.size();
                 this.items.addAll(result.items);
                 this.total = Math.max(this.total, result.total);
-                this.hasMore = result.hasMore;
+                this.hasMore = added > 0 && result.hasMore;
                 if (this.items.isEmpty()) {
                     this.status = "";
                     this.contentSlot.showSearchEmpty();
-                    this.renderResults();
                     return;
                 }
                 this.status = "共 " + this.total + " 项";
                 this.loadMoreFailed = false;
                 if (replace) {
-                    this.renderResults();
-                    this.contentSlot.showContent();
+                    this.contentSlot.swapContent(this::renderResults);
                 } else {
                     // 追加：已有的行原样留着，只把新到的接到后面。整表重建会让滚动位置跳回顶部，
                     // 自动加载时用户正在列表底部等着，那样会被弹回去。
@@ -287,6 +295,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     /** 首次加载，或换了分类 / 音源之后：整表从头建。 */
     private void renderResults() {
+        this.results.scrollToOffsetImmediately(0);
+        this.results.setClickable(true);
         this.results.getChildren().clear();
         this.catalogCards.clear();
         this.catalogLayout = this.category != UnifiedMusicSearchService.Category.SONG;
@@ -331,7 +341,17 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private void renderFooter() {
         this.results.getChildren().removeIf(child -> child instanceof FooterRow);
         if (this.loading) this.results.addChild(new FooterRow(this.results, this.footerSpinner));
-        else if (this.loadMoreFailed) this.results.addChild(new FooterRow(this.results, "加载失败，滚到底部重试"));
+        else if (this.loadMoreFailed) {
+            FooterRow retry = new FooterRow(this.results, "加载失败，点击或滚回底部重试");
+            retry.setClickable(true);
+            retry.setShouldOverrideMouseCursor(true);
+            retry.setOnClickCallback((x, y, button) -> {
+                if (button != 0 || !this.loadMoreFailed || this.loading) return false;
+                this.load(false);
+                return true;
+            });
+            this.results.addChild(retry);
+        }
         else if (!this.hasMore) this.results.addChild(new FooterRow(this.results, "没有更多了 ~"));
         this.results.invalidateLayout();
     }
@@ -346,10 +366,57 @@ public final class MusicSearchResultsPanel extends NCMPanel {
      */
     private void maybeLoadMore() {
         if (this.loading || !this.hasMore || this.items.isEmpty()) return;
-        if (!this.results.isScrolledToEnd()) return;
+        if (!this.results.isScrolledToEnd()) {
+            this.retryOnReturn = true;
+            return;
+        }
+        if (this.loadMoreFailed && !this.retryOnReturn) return;
         this.load(false);
-        // load 只推进了状态并发出请求；列表底部的页脚要在这里换成「加载中」。
-        this.renderFooter();
+    }
+
+    private static int placeholderInk(long now, int index, float alpha) {
+        double phase = now % 1_600_000_000L * (Math.PI * 2 / 1_600_000_000L);
+        return SPlayerStyle.a(SPlayerStyle.onSurface(), .082 + .031 * Math.sin(phase - index * .58), alpha);
+    }
+
+    private static void drawSongPlaceholder(double x, double y, double width, double height, float alpha) {
+        long now = SPlayerStyle.frameNanos();
+        double cover = x + MusicWidget.SPLAYER_COVER_LEFT_INSET;
+        double left = cover + 30;
+        double budget = x + width - left;
+        if (budget < 12) return;
+        double stride = 30 + SPlayerStyle.px(2);
+        for (int i = 0; i * stride + 30 <= height; i++) {
+            double top = y + i * stride;
+            int ink = placeholderInk(now, i, alpha);
+            SPlayerStyle.fill(cover, top + 3, 24, 24, SPlayerStyle.RADIUS_MD, ink);
+            SPlayerStyle.fill(left, top + 7, budget * (.27 + .06 * (i % 4)), 6, 3, ink);
+            SPlayerStyle.fill(left, top + 18, budget * (.14 + .03 * (i % 3)), 4, 2, ink);
+        }
+    }
+
+    private static double gridCardWidth(double viewport) {
+        int columns = Math.max(1, (int) Math.floor((viewport + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)));
+        long units = (long) Math.floor(viewport * 64.0);
+        long gapUnits = Math.round(GRID_GAP * 64.0);
+        return Math.max(1.0, ((units - (columns - 1L) * gapUnits) / columns) / 64.0);
+    }
+
+    private static void drawGridPlaceholder(double x, double y, double width, double height, float alpha,
+                                            boolean artist) {
+        long now = SPlayerStyle.frameNanos();
+        double size = gridCardWidth(width);
+        int index = 0;
+        for (double top = 0; top < height; top += size + SPlayerStyle.px(72) + GRID_GAP) {
+            for (double left = 0; left + size <= width + .01; left += size + GRID_GAP) {
+                int ink = placeholderInk(now, index++, alpha);
+                if (artist && top + size > height && top > 0) return;
+                SPlayerStyle.fill(x + left, y + top, size, Math.min(size, height - top),
+                        artist ? size * .5 : SPlayerStyle.RADIUS_XL, ink);
+                if (top + size + 13 <= height) SPlayerStyle.fill(x + left + size * .08,
+                        y + top + size + 7, size * .65, 6, 3, ink);
+            }
+        }
     }
 
     private void updateCatalogGeometry() {
@@ -357,10 +424,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         boolean changed = viewport != this.lastViewportWidth;
         if (changed) {
             this.lastViewportWidth = viewport;
-            int columns = Math.max(1, (int) Math.floor((viewport + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)));
-            long units = (long) Math.floor(viewport * 64.0);
-            long gapUnits = Math.round(GRID_GAP * 64.0);
-            this.cardWidth = Math.max(1.0, ((units - (columns - 1L) * gapUnits) / columns) / 64.0);
+            this.cardWidth = gridCardWidth(viewport);
             for (CatalogCard card : this.catalogCards) card.setCardWidth(this.cardWidth);
         }
         for (com.muoniumplayer.core.rendering.ui.AbstractWidget<?> child : this.results.getChildren()) {
@@ -375,8 +439,22 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.results.isScrollActive());
         super.onRender(mouseX, mouseY);
-        // 放在 super 之后：ScrollPanel 在这一帧里刚更新过滚动位置，此刻判断「是否到底」才准。
-        this.maybeLoadMore();
+    }
+
+    @Override
+    protected void afterRenderChildren(double mouseX, double mouseY) {
+        super.afterRenderChildren(mouseX, mouseY);
+        // 保留原视口直到淡出结束。状态页不持有旧控件，快速返回的结果由 swapContent 接手。
+        if (this.contentSlot.contentHost().isHidden()) {
+            if (this.items.isEmpty() && !this.results.getChildren().isEmpty()) {
+                this.results.getChildren().clear();
+                this.catalogCards.clear();
+                this.results.clearIndexedVerticalLayout();
+                this.results.invalidateLayout();
+            }
+            return;
+        }
+        if (this.results.isClickable()) this.maybeLoadMore();
     }
 
     private final class SearchTitle extends Panel {
@@ -415,10 +493,12 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private final class CategoryTab extends Panel {
         private final UnifiedMusicSearchService.Category tab;
         private double activated;
+        private float hover;
         private long activatedStamp;
 
         CategoryTab(UnifiedMusicSearchService.Category tab) {
             this.tab = tab;
+            this.activated = tab == category ? 1 : 0;
             this.setShouldOverrideMouseCursor(true);
             this.setBeforeRenderCallback(() -> {
                 // STabs type="bar"：inline-flex gap-3，每项 h-8 px-3 text-sm，宽度由文字决定。
@@ -444,13 +524,17 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         public void onRender(double mouseX, double mouseY) {
             boolean selected = tab == category;
             // STabs：transition-colors duration-200，未激活 on-surface-variant，激活 primary + medium。
-            long now = System.nanoTime();
+            long now = SPlayerStyle.frameNanos();
             double frameMs = activatedStamp == 0L ? 0 : Math.min(50.0, (now - activatedStamp) / 1_000_000.0);
             activatedStamp = now;
             double target = selected ? 1 : 0;
-            double step = frameMs / 200.0;
-            activated = activated < target ? Math.min(target, activated + step)
-                    : Math.max(target, activated - step);
+            activated += (target - activated) * (1 - Math.exp(-frameMs / 54));
+            if (Math.abs(target - activated) < .004) activated = target;
+            hover = SPlayerStyle.approach(hover, testHovered(mouseX, mouseY) ? 1f : 0f);
+            if (hover > .01f) {
+                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_MD,
+                        SPlayerStyle.a(SPlayerStyle.primary(), .075 * hover, getAlpha()));
+            }
             int ink = SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), activated);
             CFontRenderer font = SPlayerStyle.textSm(activated > .5);
             SPlayerStyle.text(font, tab.label, this.getX() + SPlayerStyle.px(12), this.getY() + this.getHeight() * .5,
@@ -489,8 +573,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 if (child instanceof CategoryTab tab && tab.tab == category) active = tab;
             }
             if (active == null) return;
-            double next = active.getX() + active.getWidth() * .5;
-            long now = System.nanoTime();
+            double next = active.getX() - MusicSearchResultsPanel.this.getX() + active.getWidth() * .5;
+            long now = SPlayerStyle.frameNanos();
             // 首次（或窗口重排导致目标跳变）直接落位：入场不该从 0 滑过来。
             if (Double.isNaN(center) || Double.isNaN(target)) {
                 center = next;
@@ -507,7 +591,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             double w = SPlayerStyle.px(BAR_WIDTH), h = SPlayerStyle.px(BAR_HEIGHT);
             // bottom-0.5：容器 pb-1（4px）再往上 2px，条自己的 3px 居中在这段里。
             double y = active.getY() + active.getHeight() + SPlayerStyle.px(4) - SPlayerStyle.px(2) - h;
-            SPlayerStyle.fill(center - w * .5, y, w, h, h * .5,
+            SPlayerStyle.fill(MusicSearchResultsPanel.this.getX() + center - w * .5, y, w, h, h * .5,
                     SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
         }
     }
@@ -563,8 +647,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.setAlpha(0f);
             this.setTransformations(() -> {
                 this.updateEntrance();
-                PanelItemEntrance.applyTransform(this.entranceEased,
-                        this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+                PanelItemEntrance.applyTransform(this.entranceEased);
             });
         }
 
@@ -760,6 +843,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.spinner = spinner;
             this.text = text == null ? "" : text;
             this.setClickable(false);
+            this.setRowWidth(Math.max(1, viewport.getWidth()));
             // 宽度跟视口走，必须在渲染回调里每帧取：updateCatalogGeometry 只在卡片布局下才跑，
             // 歌曲布局下没人替这一行设宽度。
             this.setBeforeRenderCallback(() -> this.setRowWidth(viewport.getWidth()));

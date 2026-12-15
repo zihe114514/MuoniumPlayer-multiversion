@@ -45,7 +45,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -122,22 +121,24 @@ class MusicSearchResultsPanelRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/music-search-results-probe");
         Files.createDirectories(output);
 
-        // 不出网：直接把固定歌曲塞进 results 列表，绕开 panel.load() 的异步搜索。
+        // 固定数据走生产结果排版，确保行距、序号列与实际搜索页一致。
         MusicSearchResultsPanel panel = new MusicSearchResultsPanel("东北爱情故事",
                 com.muoniumplayer.core.ncm.music.MusicPlatform.NETEASE,
                 com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService.Category.SONG);
         panel.onInit();
         ScrollPanel results = (ScrollPanel) get(panel, "results");
-        results.getChildren().clear();
-        PlayList playlist = new PlayList(0L, "东北爱情故事", "", 12, 0L, null, "搜索结果", 0L);
-        playlist.setSearchResultList(true);
-        playlist.musics = new CopyOnWriteArrayList<>();
-        for (int i = 0; i < 12; i++) playlist.musics.add(track("歌曲 " + (i + 1), "歌手 " + (i + 1)));
-        for (int i = 0; i < playlist.musics.size(); i++) {
-            results.addChild(new MusicWidget(playlist.musics.get(i), playlist, i,
-                    MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
-        }
-        results.invalidateLayout();
+        List<Music> songs = new ArrayList<>();
+        for (int i = 1; i <= 12; i++) songs.add(track("歌曲 " + i, "歌手 " + i));
+        var songItems = UnifiedMusicSearchService.class.getDeclaredMethod("songItems", List.class);
+        songItems.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var items = (List<UnifiedMusicSearchService.Item>) get(panel, "items");
+        @SuppressWarnings("unchecked")
+        var fixedSongs = (List<UnifiedMusicSearchService.Item>) songItems.invoke(null, songs);
+        items.addAll(fixedSongs);
+        var rebuild = MusicSearchResultsPanel.class.getDeclaredMethod("renderResults");
+        rebuild.setAccessible(true);
+        rebuild.invoke(panel);
         // onInit 会真的发一次搜索，把内容槽切进「搜索中」态：状态层盖在上面，
         // 行就算塞进 results 也画不出来。探针自己把内容层切成可见。
         ((com.muoniumplayer.core.screens.ncm.panels.SPlayerContentSlot) get(panel, "contentSlot"))
@@ -191,8 +192,6 @@ class MusicSearchResultsPanelRenderProbeTest {
             var factory = UnifiedMusicSearchService.class.getDeclaredMethod("fromPlayList",
                     MusicPlatform.class, UnifiedMusicSearchService.Category.class, PlayList.class);
             factory.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            var items = (List<UnifiedMusicSearchService.Item>) get(panel, "items");
             items.clear();
             for (int i = 1; i <= 20; i++) {
                 PlayList sample = new PlayList(i, i % 2 == 0 ? longTitle : "午后散步 " + i,
@@ -200,8 +199,6 @@ class MusicSearchResultsPanelRenderProbeTest {
                 items.add((UnifiedMusicSearchService.Item) factory.invoke(null, MusicPlatform.NETEASE,
                         UnifiedMusicSearchService.Category.PLAYLIST, sample));
             }
-            var rebuild = MusicSearchResultsPanel.class.getDeclaredMethod("renderResults");
-            rebuild.setAccessible(true);
             rebuild.invoke(panel);
             assertTrue(SkijaGfx.renderTo(canvas, () -> {
                 for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
@@ -233,6 +230,7 @@ class MusicSearchResultsPanelRenderProbeTest {
         int x1 = x0 + (int) Math.round(SPlayerStyle.px(48));
         int y0 = (int) Math.round(row.getY());
         int y1 = y0 + (int) Math.round(row.getHeight());
+        assertTrue(y0 >= 0 && y1 <= HEIGHT, "待测序号必须整行落在截图内，实际 y=" + y0 + ".." + y1);
         int background = rgb(pixels, x0 + 2, y0 + 2);
         int left = -1, right = -1;
         for (int x = x0; x < x1; x++) {

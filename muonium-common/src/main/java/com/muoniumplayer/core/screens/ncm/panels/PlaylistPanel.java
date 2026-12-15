@@ -201,6 +201,8 @@ public class PlaylistPanel extends NCMPanel {
      * 就再也没有机会把自己翻回来 —— 点「批量管理」后它永远不出现。
      */
     private BatchBar batchBar;
+    private float batchProgress;
+    private float listReveal = 1f;
     private SPlayerSearchField playlistSearch;
 
     @Override
@@ -208,7 +210,17 @@ public class PlaylistPanel extends NCMPanel {
         // 空状态是行建完之后才挂上来的，会排到菜单后面；每帧把菜单放回最后，它才永远盖在最上层。
         if (this.menu != null) this.menu.toFront(this);
         // 操作栏的显隐在这里同步（此刻在它的渲染之前）：它自己的渲染前回调对隐藏控件不会执行。
-        if (this.batchBar != null) this.batchBar.setHidden(this.trackBatch == null || !this.trackBatch.isActive());
+        if (this.playlistHeader != null && this.heroCover != null) {
+            double arrival = NCMScreen.playlistArrival(this);
+            this.playlistHeader.followCover(arrival);
+            listReveal = DetailHeader.reveal(arrival, .16, .96);
+        }
+        if (this.batchBar != null) {
+            boolean active = this.trackBatch != null && this.trackBatch.isActive();
+            batchProgress = SPlayerStyle.approach(batchProgress, active ? 1f : 0f);
+            this.batchBar.setHidden(!active);
+            if (active) this.batchBar.setAlpha(DetailHeader.reveal(batchProgress, .65, 1));
+        }
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.musicsPanel != null && this.musicsPanel.isScrollActive());
         if (playlistSearch != null && playlistSearch.isFocused() && musicsPanel != null) musicsPanel.prepareSearch();
@@ -267,6 +279,9 @@ public class PlaylistPanel extends NCMPanel {
         this.musicsPanel = null;
         this.playlistSearch = null;
         this.playlistHeader = null;
+        this.heroCover = null;
+        batchProgress = 0f;
+        listReveal = 1f;
         this.contentSlot = null;
         this.pendingMusicBuild = null;
         this.musicFilterText = "";
@@ -289,7 +304,8 @@ public class PlaylistPanel extends NCMPanel {
             // 带页头时读页头此刻的高度：它随折叠在两个档位之间连续变化，列表跟着让位。
             double offsetY = searchLayout ? 18.0 : header.height();
             // 批量模式的操作栏挤在页头与列表之间（SPlayer 把它做成列表的固定表头），列表跟着让位。
-            if (this.trackBatch != null && this.trackBatch.isActive()) offsetY += BATCH_BAR_HEIGHT;
+            offsetY += BATCH_BAR_HEIGHT * batchProgress;
+            if (rwMusicsContainer.getWidgetAlpha() != listReveal) rwMusicsContainer.setAlpha(listReveal);
             rwMusicsContainer.setBounds(
                     Math.max(0.0, this.getWidth() - TRACK_LIST_SIDE_INSET * 2),
                     Math.max(0.0, this.getHeight() - offsetY - bottomSafeInset)
@@ -298,6 +314,7 @@ public class PlaylistPanel extends NCMPanel {
         });
 
         this.contentSlot = new SPlayerContentSlot();
+        this.contentSlot.stateWidget().deferSpinner();
         this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(
                 0, 0, Math.max(1.0, rwMusicsContainer.getWidth()), Math.max(1.0, rwMusicsContainer.getHeight())));
         rwMusicsContainer.addChild(this.contentSlot);
@@ -434,7 +451,7 @@ public class PlaylistPanel extends NCMPanel {
                     .titleNote(() -> this.songCount() == 0 ? "" : "共 " + this.songCount() + " 首", SPlayerIcons.MUSIC);
         } else {
             RoundedImageWidget cover = new RoundedImageWidget(this.playList.getCoverLocation(), 0, 0, 0, 0);
-            cover.fadeIn();
+            cover.fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f));
             cover.setLinearFilter(true);
             this.addChild(cover);
             this.heroCover = cover;
@@ -629,6 +646,9 @@ public class PlaylistPanel extends NCMPanel {
      * <p>按钮每次点击时现读状态，不缓存：选择集每点一行就变，缓存的话按钮的可用态会慢一拍。</p>
      */
     private final class BatchBar extends Panel {
+        private int lastCount = -1;
+        private String countLabel;
+        private float countReveal;
         private final TrackBatch batch;
         private final SPlayerButton invert;
         private final SPlayerButton playNext;
@@ -636,6 +656,12 @@ public class PlaylistPanel extends NCMPanel {
         private final SPlayerButton exit;
         /** 全选复选框的命中区：整块可点，比 16px 的方框本身大，才好点中。 */
         private final Panel selectAllBox = new Panel();
+        private final SPlayerButton[] trailing;
+
+        @Override
+        protected boolean shouldClickChildren(double mouseX, double mouseY) {
+            return batch.isActive() && getWidgetAlpha() > 0f && testHovered(mouseX, mouseY);
+        }
 
         BatchBar(TrackBatch batch) {
             this.batch = batch;
@@ -648,6 +674,7 @@ public class PlaylistPanel extends NCMPanel {
                     .iconSize(SPlayerStyle.px(14));
             this.exit = SPlayerButton.pill(SPlayerIcons.CLOSE, "退出", SPlayerButton.Variant.GHOST)
                     .iconSize(SPlayerStyle.px(14));
+            trailing = new SPlayerButton[]{remove, playNext, invert};
             // 复选框最后加：画在按钮之上，点击也最先归它。
             this.addChild(this.invert, this.playNext, this.remove, this.exit, this.selectAllBox);
             this.selectAllBox.setShouldOverrideMouseCursor(true);
@@ -687,7 +714,7 @@ public class PlaylistPanel extends NCMPanel {
                 // 在这里 setHidden 会把自己锁死在隐藏态）。走到这里说明操作栏此刻可见。
                 // 贴在页头下沿（搜索结果页没有页头，从 18 起），与列表容器让出的位置是同一个数。
                 double top = PlaylistPanel.this.playlistHeader == null ? 18.0 : PlaylistPanel.this.playlistHeader.height();
-                this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT);
+                this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT * batchProgress);
                 this.setPosition(0, top);
                 int total = PlaylistPanel.this.loadedMusics().size();
                 boolean any = !this.batch.isEmpty();
@@ -710,7 +737,6 @@ public class PlaylistPanel extends NCMPanel {
                 this.exit.setBounds(right - this.exit.preferredWidth(buttonHeight), buttonY,
                         this.exit.preferredWidth(buttonHeight), buttonHeight);
                 right = this.exit.getRelativeX() - SPlayerStyle.px(8) - SPlayerStyle.px(1) - SPlayerStyle.px(8);
-                SPlayerButton[] trailing = {this.remove, this.playNext, this.invert};
                 for (SPlayerButton button : trailing) {
                     if (button.isHidden()) continue;
                     double width = button.preferredWidth(buttonHeight);
@@ -746,10 +772,15 @@ public class PlaylistPanel extends NCMPanel {
             }
             // 「已选 N 首」：text-on-surface-variant；可用宽度到最左边那颗动作按钮为止，放不下就截断。
             double textX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() + SPlayerStyle.px(8);
-            String label = selected > 0 ? "已选 " + selected + " 首" : "未选择";
-            SPlayerStyle.text(SPlayerStyle.textSm(false), label, textX, centerY,
+            if (selected != lastCount) {
+                countReveal = lastCount < 0 ? 1f : .55f;
+                lastCount = selected;
+                countLabel = selected > 0 ? "已选 " + selected + " 首" : "未选择";
+            }
+            countReveal = SPlayerStyle.approach(countReveal, 1f);
+            SPlayerStyle.text(SPlayerStyle.textSm(false), countLabel, textX, centerY,
                     Math.max(1.0, this.invert.getRelativeX() - SPlayerStyle.px(8) - textX),
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), countReveal, alpha));
         }
     }
 

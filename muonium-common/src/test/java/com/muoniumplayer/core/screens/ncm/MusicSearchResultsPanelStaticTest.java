@@ -81,7 +81,7 @@ class MusicSearchResultsPanelStaticTest {
         String card = source.substring(source.indexOf("private final class CatalogCard extends Panel"));
         assertTrue(card.contains("this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());"),
                 "卡片被看到后才按错峰延迟开始");
-        assertTrue(card.contains("PanelItemEntrance.applyTransform(this.entranceEased,"), "入场要有位移/缩放变换");
+        assertTrue(card.contains("PanelItemEntrance.applyTransform(this.entranceEased)"), "入场要有平移");
         assertTrue(card.contains("public void onViewportExit()"), "离屏卡片要结束入场，避免回到视口时重播");
         assertTrue(card.contains("public void finishTransientAnimations()"), "关屏/切页时要收干净动画");
     }

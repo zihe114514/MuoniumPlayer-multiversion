@@ -13,48 +13,43 @@ import java.nio.file.Paths;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-/** Ensures the two player shells remain selectable without changing the shared lyric renderer. */
+/** Shared player shell and legacy preference compatibility. */
 class PlayerUiStyleStaticTest {
 
     private static final Path JAVA = ProjectPaths.sharedJava();
 
     @Test
-    @DisplayName("新装与升级默认使用 Muonium Next，经典可切回，且只迁移一次")
-    void muoniumNextIsTheDefaultAndClassicStaysReachable() throws IOException {
-        String source = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java");
-        assertTrue(source.contains("CLASSIC(\"classic\", \"经典\")"));
-        assertTrue(source.contains("SPLAYER(\"splayer\", \"Muonium Next\")"));
-        assertTrue(source.contains("private static UiStyle uiStyle = UiStyle.SPLAYER;"));
-        assertTrue(source.contains("object.addProperty(\"uiStyle\", getUiStyle().getId())"));
-        // 老存档显式写着 classic：第一次进新版本要切到 Muonium Next。
-        assertTrue(source.contains("if (!uiStyleMigrated) {"));
-        assertTrue(source.contains("uiStyle = UiStyle.SPLAYER;"));
-        // 迁移标记必须落盘，否则玩家切回经典后每次启动都会被再次迁走。
-        assertTrue(source.contains("object.addProperty(\"uiStyleMigrated\", uiStyleMigrated)"));
-        assertTrue(source.contains("if (migratedThisLoad) save();"));
-        // 存档里没有 / 认不出 uiStyle 时，也落到新样式而不是经典。
-        assertTrue(source.contains("return SPLAYER;"));
-        assertFalse(source.contains("\"当前布局\""), "旧显示名「当前布局」不应残留");
+    @DisplayName("旧布局键不影响播放器尺寸、音源及音质的读写")
+    void obsoleteLayoutKeysAreIgnored() throws IOException {
+        String config = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java");
+        assertFalse(config.contains("uiStyle"));
+        assertFalse(config.contains("UiStyle"));
+        for (String key : new String[]{"playerScale", "audioQuality", "musicSourcePlatform", "windowAdaptiveScale"}) {
+            assertTrue(config.contains("object.get(\"" + key + "\")"), key);
+            assertTrue(config.contains("object.addProperty(\"" + key + "\","), key);
+        }
     }
 
     @Test
-    @DisplayName("Classic 代理与 SPlayer 实现都接入主屏幕")
-    void bothUiImplementationsAreWired() throws IOException {
-        String screen = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMScreen.java");
-        String navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "NavigateBar.java");
-        String controls = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java");
-        String home = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "HomePanel.java");
-        assertTrue(screen.contains("reloadUiStyle()"));
-        assertTrue(navigation.contains("ClassicNavigateBar") && navigation.contains("NCMPlayerConfig.isSPlayerUiEnabled()"));
-        assertTrue(controls.contains("ClassicControlsBar") && controls.contains("NCMPlayerConfig.isSPlayerUiEnabled()"));
-        assertTrue(home.contains("ClassicHomePanel") && home.contains("NCMPlayerConfig.isSPlayerUiEnabled()"));
-        assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicNavigateBar.java"))));
-        assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicControlsBar.java"))));
-        assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicHomePanel.java"))));
+    @DisplayName("播放器仅装配 SPlayer，保留顶栏的大小调整与复位")
+    void playerUsesOneLayout() throws IOException {
+        Path dir = JAVA.resolve("com/muoniumplayer/core/screens/ncm");
+        String screen = Files.readString(dir.resolve("NCMScreen.java"));
+        String navigation = Files.readString(dir.resolve("panels/NavigateBar.java"));
+        for (String name : new String[]{"NavigateBar", "ControlsBar", "HomePanel"}) {
+            assertFalse(Files.exists(dir.resolve("panels/Classic" + name + ".java")));
+            assertFalse(Files.readString(dir.resolve("panels/" + name + ".java")).contains("classicDelegate"));
+            assertTrue(screen.contains("new " + name + "("));
+        }
+        assertTrue(screen.contains("new QueuePopover()"));
+        assertFalse(screen.contains("isSPlayerLayout"));
+        assertFalse(navigation.contains("主界面布局"));
+        assertTrue(navigation.contains("NCMPlayerConfig.cycleScale()"));
+        assertTrue(navigation.contains("NCMPlayerConfig.resetScale()"));
     }
 
     @Test
-    @DisplayName("两种主界面的歌单详情共用紧凑且对称的曲目列表边距")
+    @DisplayName("歌单详情使用紧凑且对称的曲目列表边距")
     void playlistRowsUseCompactSharedInsets() throws IOException {
         String playlist = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "PlaylistPanel.java")
                 .replace("\r\n", "\n");

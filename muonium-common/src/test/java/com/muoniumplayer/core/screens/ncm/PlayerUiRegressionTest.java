@@ -2,12 +2,8 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
-import com.muoniumplayer.core.screens.ncm.panels.ClassicControlsBar;
-import com.muoniumplayer.core.screens.ncm.panels.ClassicHomePanel;
 import com.muoniumplayer.core.screens.ncm.panels.ControlsBar;
 import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -18,35 +14,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises production widget containment without starting Minecraft or native rendering. */
 class PlayerUiRegressionTest {
-    private Object oldStyle;
-    private Object oldLoaded;
-
-    @BeforeEach
-    void selectClassicInMemory() throws Exception {
-        oldStyle = field(NCMPlayerConfig.class, "uiStyle").get(null);
-        oldLoaded = field(NCMPlayerConfig.class, "loaded").get(null);
-        field(NCMPlayerConfig.class, "loaded").set(null, true);
-        field(NCMPlayerConfig.class, "uiStyle").set(null, NCMPlayerConfig.UiStyle.CLASSIC);
-    }
-
-    @AfterEach
-    void restorePreferencesWithoutWritingUserFiles() throws Exception {
-        field(NCMPlayerConfig.class, "uiStyle").set(null, oldStyle);
-        field(NCMPlayerConfig.class, "loaded").set(null, oldLoaded);
-    }
-
     @Test
-    void classicControlsStayAScreenSpaceRootSoThePanelOriginIsNotAddedTwice() throws Exception {
-        // In dev the controls bar is rendered outside basePanel in screen coordinates. Nesting it
-        // would make getX() add its parent's origin again and shift every centered control.
-        ControlsBar shell = new ControlsBar();
-        assertTrue(shell.getChildren().isEmpty(), "the Classic bar must not be nested as a child");
-        ClassicControlsBar root = shell.classicControls();
-        assertNotNull(root);
+    void controlsStayAScreenSpaceRoot() {
+        ControlsBar root = new ControlsBar();
 
-        shell.setBounds(310, 420, 740, 48);
-        shell.setAlpha(.5f);
-        assertEquals(310, root.getX(), 1e-9, "host rect must reach the Classic root unchanged");
+        root.setBounds(310, 420, 740, 48);
+        root.setAlpha(.5f);
+        assertEquals(310, root.getX(), 1e-9, "host rect must reach the controls root unchanged");
         assertEquals(420, root.getY(), 1e-9);
         assertEquals(740, root.getWidth(), 1e-9);
         assertEquals(48, root.getHeight(), 1e-9);
@@ -61,9 +35,8 @@ class PlayerUiRegressionTest {
     }
 
     @Test
-    void classicControlsForwardHostInputAndResize() throws Exception {
-        ControlsBar shell = new ControlsBar();
-        ClassicControlsBar root = shell.classicControls();
+    void controlsReceiveHostInputAndResize() throws Exception {
+        ControlsBar root = new ControlsBar();
         Panel button = new Panel();
         AtomicInteger clicks = new AtomicInteger();
         AtomicInteger keys = new AtomicInteger();
@@ -71,12 +44,12 @@ class PlayerUiRegressionTest {
         button.setOnKeyTypedCallback((value, code) -> { keys.incrementAndGet(); return true; });
         root.addChild(button);
         field(AbstractWidget.class, "hovering").setBoolean(button, true);
-        shell.onMouseClickReceived(10, 10, 0);
-        assertEquals(1, clicks.get(), "clicks must be forwarded to the Classic root");
-        assertTrue(shell.onKeyTypedReceived('a', 30));
+        root.onMouseClickReceived(10, 10, 0);
+        assertEquals(1, clicks.get(), "clicks must be forwarded to the controls root");
+        assertTrue(root.onKeyTypedReceived('a', 30));
         assertEquals(1, keys.get());
 
-        shell.setBounds(70, 45, 510, 32);
+        root.setBounds(70, 45, 510, 32);
         assertEquals(510, root.getWidth(), 1e-9, "resize must follow the host rect");
         assertEquals(32, root.getHeight(), 1e-9);
         assertEquals(70, root.getX(), 1e-9);
@@ -84,25 +57,20 @@ class PlayerUiRegressionTest {
     }
 
     @Test
-    void classicHomeHasItsActiveShellAsOwnerAndReceivesViewport() throws Exception {
+    void homeOwnsItsViewportAndStopsWhenClosed() throws Exception {
         HomePanel home = new HomePanel(Collections.emptyList(), "fixture");
         home.setBounds(210, 60, 650, 420);
-        assertEquals(1, home.getChildren().size());
-        AbstractWidget<?> delegate = home.getChildren().get(0);
-        assertInstanceOf(ClassicHomePanel.class, delegate);
-        assertSame(home, delegate.getParent());
-        layout(delegate);
-        assertEquals(650, delegate.getWidth());
-        assertEquals(420, delegate.getHeight());
-        assertEquals(210, delegate.getX());
-        assertEquals(60, delegate.getY());
+        assertTrue(home.getChildren().isEmpty());
+        assertEquals(650, home.getWidth());
+        assertEquals(420, home.getHeight());
+        assertEquals(210, home.getX());
+        assertEquals(60, home.getY());
         home.onHostClosed();
-        assertTrue(field(ClassicHomePanel.class, "hostClosed").getBoolean(delegate));
+        assertTrue(field(HomePanel.class, "hostClosed").getBoolean(home));
     }
 
     @Test
-    void splayerCreatesItsOwnShellInsteadOfRetainingClassicChildren() throws Exception {
-        field(NCMPlayerConfig.class, "uiStyle").set(null, NCMPlayerConfig.UiStyle.SPLAYER);
+    void playerDoesNotMountDelegates() {
         assertTrue(new ControlsBar().getChildren().isEmpty());
         assertTrue(new HomePanel(Collections.emptyList(), "fixture").getChildren().isEmpty());
     }
@@ -117,10 +85,6 @@ class PlayerUiRegressionTest {
         assertEquals("?", NcmSheet.initial("\uDE00broken"));
         assertEquals("?", NcmSheet.initial(null));
         assertEquals("?", NcmSheet.initial("  "));
-    }
-
-    private static void layout(AbstractWidget<?> widget) throws Exception {
-        ((AbstractWidget.RenderCallback) field(AbstractWidget.class, "beforeRenderCallback").get(widget)).onRender();
     }
 
     private static Field field(Class<?> type, String name) throws Exception {

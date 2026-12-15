@@ -113,16 +113,19 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
     }
 
     @Override
-    public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
+    protected void clickDialog(double mouseX, double mouseY, int mouseButton) {
         if (mouseButton != 0) {
-            super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            super.clickDialog(mouseX, mouseY, mouseButton);
             return;
         }
         double x = mouseX - getX();
         double y = mouseY - getY();
         this.mouseInX = x;
         this.mouseInY = y;
-        if (this.blocked) return;
+        if (this.blocked) {
+            super.clickDialog(mouseX, mouseY, mouseButton);
+            return;
+        }
 
         double width = presetWidth();
         for (int i = 0; i < PlaybackSpeedMath.SPEED_PRESETS.length; i++) {
@@ -154,7 +157,7 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
             this.localSemis = PlaybackSpeed.semitones();
             return;
         }
-        super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+        super.clickDialog(mouseX, mouseY, mouseButton);
     }
 
     @Override

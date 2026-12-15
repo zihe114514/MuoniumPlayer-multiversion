@@ -535,7 +535,8 @@ class MusicSearchOverlayRenderProbeTest {
         set(overlay, "history", Arrays.asList(longHistory));
         set(overlay, "hotWords", hotWords());
         rebuild(overlay);
-        overlay.setBounds(0, 0, WIDTH, HEIGHT);
+        // 宽屏全高下这组数据只溢出约 2px。缩短视口，让标题和清空按钮能完整滚出。
+        overlay.setBounds(0, 0, WIDTH, 760);
         overlay.setAlpha(1f);
 
         try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
@@ -543,6 +544,9 @@ class MusicSearchOverlayRenderProbeTest {
             assertTrue(SkijaGfx.renderTo(canvas, () -> settle(overlay, canvas)), "renderTo rejected the canvas");
             ScrollPanel entries = (ScrollPanel) get(overlay, "entries");
             AbstractWidget<?> clear = (AbstractWidget<?>) get(overlay, "clearHistory");
+            byte[] topPixels = readPixels(surface);
+            int clearTop = (int) Math.floor(clear.getY());
+            int clearBottom = (int) Math.ceil(clear.getY() + clear.getHeight());
             assertTrue(entries.getHeight() > 1, "滚动区应有高度");
 
             // 滚一下让指示条出现，再多跑几帧等它淡入到位。
@@ -598,12 +602,13 @@ class MusicSearchOverlayRenderProbeTest {
             assertTrue(barLeft >= 0, "没找到滚动指示条：带子 x[" + bandLeft + ".." + bandRight + "]，内容溢出 "
                     + (entries.getHeight()) + " 高");
 
-            // 清空按钮的墨迹列：只扫它所在那一小段高度。
-            int clearTop = (int) Math.floor(clear.getY());
-            int clearBottom = (int) Math.ceil(clear.getY() + clear.getHeight());
+            // 清空按钮随历史标题一起滚走，使用顶部那帧核对按钮与滚动条槽的横向间距。
+            assertTrue(entries.actualScrollOffset > clear.getHeight(), "探针没有滚过标题行");
+            assertTrue(clear.getY() + clear.getHeight() <= entries.getY(), "历史标题滚走后清空按钮仍覆盖热搜");
+            assertEquals(sections(overlay).get(0), clear.getParent());
             int clearLeft = -1, clearRight = -1;
             for (int x = (int) Math.floor(clear.getX()); x <= (int) Math.ceil(clear.getX() + clear.getWidth()) && x < WIDTH; x++) {
-                if (columnHasInk(pixels, x, clearTop, clearBottom, background, inkThreshold)) {
+                if (columnHasInk(topPixels, x, clearTop, clearBottom, background, inkThreshold)) {
                     if (clearLeft < 0) clearLeft = x;
                     clearRight = x;
                 }

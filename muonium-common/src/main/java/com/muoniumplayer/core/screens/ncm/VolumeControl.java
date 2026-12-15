@@ -24,9 +24,7 @@ import com.muoniumplayer.core.utils.cursor.CursorUtils;
  * {@link CloudMusic} 收发的始终是增益，持久化值也一直是增益，老存档读出来就是正确响度；
  * 曲线只活在这一个控件里。外部镜像（Spotify / 系统播放器）那一格同样是增益。</p>
  *
- * <p>曲线<b>只用于 SPlayer 风格的竖向浮层与滚轮步进</b>。横向条（全屏歌词页、Classic 布局）
- * 仍是「增益 = 位置」的线性口径：Classic 是兼容默认布局，同一个存档值在它上面的位置不该
- * 因为浮层接了响度曲线而变。</p>
+ * <p>响度曲线用于竖向浮层与滚轮步进。全屏歌词页的横向条保持线性增益。</p>
  */
 public final class VolumeControl implements SharedRenderingConstants {
 
@@ -48,6 +46,8 @@ public final class VolumeControl implements SharedRenderingConstants {
     private boolean dragging;
     /** 竖向条是否正被拖动；与横向的 {@link #dragging} 分开记，两个入口各自独立。 */
     private boolean verticalDragging;
+    private boolean verticalLeftDown = true;
+
     /**
      * 竖向拖动的目标位置（0..1），-1 表示没有在途目标。
      * 每帧写成它、拇指只是平滑地画向它；松手沿再把它补写一次，音量一定落在指针最后所在处。
@@ -55,7 +55,7 @@ public final class VolumeControl implements SharedRenderingConstants {
     private double verticalTargetPosition = -1.0;
     /** 右键的按压沿锁存：按下沿置位，抬起沿结算（与音量条左键的 prevMouse 同一手法）。 */
     private boolean rightPressed;
-    private boolean verticalRightPressed;
+    private boolean verticalRightPressed = true;
     /** 竖向拇指的显示位置（0..1），拖动中平滑跟随指针；-1 表示尚未起手。 */
     private double verticalThumbPosition = -1.0;
     /** 上一次推进竖向拇指平滑的时刻（纳秒）。只在本轮拖动内有效，由 {@link #verticalThumbSampled} 界定。 */
@@ -64,12 +64,6 @@ public final class VolumeControl implements SharedRenderingConstants {
     private boolean verticalThumbSampled;
     /** 拇指出场进度 0..1：悬停或拖动时长出来，离开后收回去。 */
     private float verticalThumbReveal;
-    /** 竖向条最近一帧的命中带，供 {@link #onWheel} 复用。 */
-    private double verticalHitX;
-    private double verticalHitY;
-    private double verticalHitWidth;
-    private double verticalHitHeight;
-    private boolean verticalHitValid;
 
     // ------------------------------------------------------------------
     // 位置 <-> 增益（纯函数）
@@ -163,8 +157,7 @@ public final class VolumeControl implements SharedRenderingConstants {
         }
 
         if (dragging) {
-            // 横向条保持原有的线性口径：全屏歌词页与 Classic 布局共用它，Classic 是兼容默认布局，
-            // 同一个存档值在它上面的位置不该因为 SPlayer 浮层接了响度曲线而变。曲线只属于竖向浮层与滚轮。
+            // 横向条直接使用线性增益。
             double rawGain = (mouseX - sliderX) / sliderWidth;
             CloudMusic.setVolume((float) Math.max(0.0, Math.min(1.0, rawGain)), true);
         }
@@ -216,6 +209,24 @@ public final class VolumeControl implements SharedRenderingConstants {
     // 竖向：播放栏音量浮层（SPlayer 的竖列）
     // ------------------------------------------------------------------
 
+    // 浮层可能在别处按住鼠标时展开。只接受在滑杆上新起的按压。
+    boolean beginVerticalPress(boolean down, boolean hovering) {
+        boolean start = down && !verticalLeftDown && hovering;
+        verticalLeftDown = down;
+        return start;
+    }
+
+    public boolean isVerticalDragging() {
+        return verticalDragging;
+    }
+
+    public void hideVertical() {
+        resetVerticalDrag();
+        verticalLeftDown = true;
+        verticalRightPressed = true;
+        verticalThumbReveal = 0f;
+    }
+
     /**
      * 渲染 SPlayer 风格的竖向音量条：轨道宽 5、拇指 15，值自下而上增长，悬停或拖动时显示拇指。
      * 拖动中拇指平滑跟随指针；右键在命中带上切换「播放时压掉游戏音乐」。
@@ -226,27 +237,21 @@ public final class VolumeControl implements SharedRenderingConstants {
      * @return 是否处于悬停/拖动的交互态
      */
     public boolean renderVertical(double mouseX, double mouseY, double trackCenterX, double trackTop,
-                                  double trackHeight, float alpha) {
+                                  double trackHeight, float alpha, boolean blocked) {
         if (trackHeight <= 1.0 || alpha <= .01f) {
             // 整条不可见：这一帧的拖动不属于它，直接撤掉（不补写：和横向条被隐藏时一样）。
-            resetVerticalDrag();
-            verticalHitValid = false;
+            hideVertical();
             return false;
         }
 
         double trackWidth = SPlayerStyle.px(VERTICAL_TRACK_CSS);
         double thumbSize = SPlayerStyle.px(VERTICAL_THUMB_CSS);
-        double hitWidth = Math.max(thumbSize, trackWidth);
-        verticalHitX = trackCenterX - hitWidth * .5;
-        verticalHitY = trackTop;
-        verticalHitWidth = hitWidth;
-        verticalHitHeight = trackHeight;
-        verticalHitValid = true;
-
-        boolean hovering = isHovered(mouseX, mouseY, verticalHitX, verticalHitY, hitWidth, trackHeight);
+        double hitWidth = SPlayerStyle.px(28);
+        boolean hovering = isHovered(mouseX, mouseY, trackCenterX - hitWidth * .5, trackTop, hitWidth, trackHeight);
         boolean leftDown = Mouse.isButtonDown(0);
+        boolean start = beginVerticalPress(leftDown, hovering);
         TouchGestures gestures = TouchGestures.get();
-        if (NCMScreen.getInstance().isModalOverlayActive()) {
+        if (blocked || NCMScreen.getInstance().isModalOverlayActive()) {
             // 模态浮层压上来：这一按不再属于音量条，直接撤掉且不补写 —— 与横向条同一条闸。
             hovering = false;
             resetVerticalDrag();
@@ -263,7 +268,7 @@ public final class VolumeControl implements SharedRenderingConstants {
             // 移动滑块就脱手。横向条仍然一律让位，见 render。
             // 让位不补写：这一按已经归了列表，把「指针此刻的位置」写进音量反而是误触。
             resetVerticalDrag();
-        } else if (verticalDragging || hovering) {
+        } else if (verticalDragging || start) {
             // 按住期间持续跟随（起手后指针滑出命中带也不脱手），松手才结束。
             verticalDragging = true;
             verticalTargetPosition = clamp01((trackTop + trackHeight - mouseY) / trackHeight);
@@ -304,25 +309,6 @@ public final class VolumeControl implements SharedRenderingConstants {
         return engaged;
     }
 
-    /**
-     * 滚轮步进：指针悬停在竖向条命中带上时，每格把滑块位置调 {@link #VOLUME_STEP}。
-     * 在位置上加减（而不是按增益加减），听感每一格均匀。
-     *
-     * @param dWheel 滚轮量（{@code > 0} 向上滚 = 调大），只取符号
-     * @return 是否消费了这次滚轮
-     */
-    public boolean onWheel(double mouseX, double mouseY, int dWheel) {
-        if (dWheel == 0 || !verticalHitValid
-                || NCMScreen.getInstance().isModalOverlayActive()) {
-            return false;
-        }
-        if (!isHovered(mouseX, mouseY, verticalHitX, verticalHitY, verticalHitWidth, verticalHitHeight)) {
-            return false;
-        }
-        stepWheel(dWheel);
-        return true;
-    }
-
     /** Keep fractional touchpad input proportional while capping sudden volume changes at one step. */
     public boolean stepWheel(int wheel) {
         if (wheel == 0) return false;
@@ -359,11 +345,10 @@ public final class VolumeControl implements SharedRenderingConstants {
      * <p>不读 {@code RenderSystem.getFrameDeltaTime()}：它的单位确是 10ms（{@code Interpolations#calcFrameDelta}
      * 用纳秒差除以 1e7，已对照实现核实），但帧间隔超过 200ms 时会被压成 0.01，也就是卡完那一帧
      * 平滑原地停住；而拖动跟手要的恰恰相反 —— 卡完要追上去。且它只在 HUD 的 {@code onRender2D} 里
-     * 更新，界面开着时是否新鲜没有实测过。所以这里自己量 {@link System#nanoTime()} 的间隔，
-     * 与 {@code MusicSourceOverlay} 弃用全局帧间隔的理由同一条。</p>
+     * 更新，所以这里按播放器帧时钟的纳秒差推进。</p>
      */
     private void applyVerticalPosition(double target) {
-        long now = System.nanoTime();
+        long now = SPlayerStyle.frameNanos();
         if (!verticalThumbSampled) {
             // 起手帧：按下即落到指针处（SSlider 的 onPointerDown 也是直接落位），没有「追」的过程。
             verticalThumbSampled = true;

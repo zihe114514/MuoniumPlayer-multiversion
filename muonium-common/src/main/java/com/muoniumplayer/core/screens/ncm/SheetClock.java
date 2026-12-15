@@ -5,10 +5,7 @@ import com.muoniumplayer.core.settings.HudConfig;
 /**
  * 二级浮层的进出时钟：一个 {@code t ∈ [0,1]}，进场和退场读同一条。
  *
- * <p><b>为什么不是 {@code Interpolations.interpolate(p, 1.0, .2f)}。</b>那一套没有「时长」概念：
- * 每帧只走剩下的一成二，默认 3x 倍率下两三帧就把 90% 吃掉、剩下的尾巴再拖好几帧才看不见，
- * 读起来是「先窜一下然后慢慢糊住」，而不是「落到位」。换页转场已经为这件事改成实时毫秒
- * （{@code NCMScreen#panelTransitionMillis}），浮层却还留着指数逼近，同一个播放器里两套节奏。</p>
+ * <p>与 {@link SPlayerRouteTransition} 一样使用毫秒计时，避免切换帧率时节奏改变。</p>
  *
  * <p><b>为什么是一个 t 而不是进场一套、退场一套。</b>进场没播完就按 ESC 时，界面要从当前位置
  * 原路折回，而不是跳回全亮再重新淡出 —— 这也是 {@link PlayerIslandTransition} 早先立下的规矩。
@@ -36,8 +33,7 @@ public final class SheetClock {
      * 任何先后，四层等于同时到场 —— 读起来就是「啪一下全有了」。放大到默认档 383ms 之后每张卡
      * 差 15ms、单张走完 207ms，这条瀑布才真的看得见。</p>
      *
-     * <p>比换页转场（Classic 默认档 200ms）长一档多，这跟「小东西不该比整页还磨蹭」不矛盾：换页只是
-     * 一整块平移，接力封面也只是一块板子，而这一族要演的是一串东西依次落位。</p>
+     * <p>分层入场为各组元素留出依次落位的时间。</p>
      */
     private static final double CASCADE_OPEN_MS = 1150.0;
     private static final double CASCADE_CLOSE_MS = 570.0;

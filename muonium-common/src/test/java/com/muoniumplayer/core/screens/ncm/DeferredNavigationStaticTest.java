@@ -6,8 +6,6 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -119,33 +117,19 @@ class DeferredNavigationStaticTest {
     }
 
     @Test
-    void emptyStateTableOnlyContainsLabelsTheSidebarsActuallyPass() throws IOException {
-        String page = read("panels/DeferredPanel.java");
-        String table = body(page, "private static EmptyState emptyStateFor(String title)");
-        // 每个栏目的图标常量都必须真实存在，不许写一个画不出来的名字。
-        for (String icon : new String[]{"SPlayerIcons.HISTORY", "SPlayerIcons.CLOUD", "SPlayerIcons.CALENDAR_DAYS",
-                "SPlayerIcons.STAR", "SPlayerIcons.CHART_PIE", "SPlayerIcons.DISC", "SPlayerIcons.RADIO"}) {
-            assertTrue(table.contains(icon), "空状态表缺图标: " + icon);
+    void sidebarOwnsItsAsyncPagesAndTheirEmptyStates() throws IOException {
+        String nav = read("panels/NavigateBar.java");
+        assertFalse(nav.contains(".navigateAsync("));
+        for (String label : new String[]{"最近播放", "音乐云盘", "每日推荐", "排行榜", "已购专辑",
+                "汽水电台", "酷狗免费听"}) {
+            assertTrue(nav.matches("(?s).*(?:HomePanel\\.asyncCards|PlaylistPanel\\.async)\\(\\s*\"" + label
+                    + "\", SPlayerIcons\\.\\w+, \"[^\"]+\".*"), label);
         }
-        // 表里的 case 必须是侧栏真实传进来的标题：写一个调用方根本不传的标题等于没有这一行
-        // （2026-11-27 这张表第一版就凭命名习惯写了五个不存在的标题）。
-        Set<String> passed = new HashSet<>();
-        for (String sidebar : new String[]{"panels/NavigateBar.java", "panels/ClassicNavigateBar.java",
-                "panels/HomeSections.java", "panels/MusicSearchResultsPanel.java"}) {
-            passed.addAll(firstStringArguments(read(sidebar), "navigateAsync("));
-        }
-        for (String label : new String[]{"最近播放", "音乐云盘", "每日推荐", "我收藏的歌曲", "排行榜", "已购专辑",
-                "QQ 电台", "汽水电台", "电台 · 播客", "酷狗免费听"}) {
-            assertTrue(passed.contains(label), "没有哪个入口把标题「" + label + "」传给 navigateAsync");
-            assertTrue(table.contains("case \"" + label + "\":"), "空状态表缺栏目: " + label);
-        }
-        // 反向：表里的每个 case 都必须是有人真的会传的标题。
-        for (String entry : stringLiterals(table, "case ")) {
-            assertTrue(passed.contains(entry), "空状态表里的「" + entry + "」没有任何入口会传");
-        }
-        // 落不到表里的（搜索结果那种带动态后缀的标题）要有通用兜底。
-        assertTrue(table.contains("default:"));
-        assertTrue(page.contains("new EmptyState(SPlayerIcons.MUSIC, \"暂无数据\")"));
+        assertTrue(count(nav, "new RadioHubPanel()") >= 2);
+        assertTrue(nav.contains("openLikedMusic()"));
+        String deferred = read("panels/DeferredPanel.java");
+        assertTrue(deferred.contains("emptyIcon != null ? emptyIcon : SPlayerIcons.MUSIC"));
+        assertTrue(deferred.contains("emptyMessage != null ? emptyMessage : \"暂无数据\""));
     }
 
     @Test
@@ -189,43 +173,6 @@ class DeferredNavigationStaticTest {
     }
 
     private static String read(String file) throws IOException { return Files.readString(NCM.resolve(file)); }
-
-    /**
-     * 源码里每一处 {@code call} 的<b>第一个字符串字面量实参</b>。跨行写的调用也算；
-     * 第一个实参不是字符串的（动态标题）跳过。方法定义本身不算调用。
-     */
-    private static Set<String> firstStringArguments(String source, String call) {
-        Set<String> result = new HashSet<>();
-        int from = 0;
-        while (true) {
-            int at = source.indexOf(call, from);
-            if (at < 0) return result;
-            from = at + call.length();
-            int lineStart = source.lastIndexOf('\n', at) + 1;
-            if (source.substring(lineStart, at).trim().endsWith("void")) continue;   // 定义
-            int cursor = from;
-            while (cursor < source.length() && Character.isWhitespace(source.charAt(cursor))) cursor++;
-            if (cursor >= source.length() || source.charAt(cursor) != '"') continue;   // 动态实参
-            int end = source.indexOf('"', cursor + 1);
-            if (end > cursor) result.add(source.substring(cursor + 1, end));
-        }
-    }
-
-    /** 源码里紧跟着 {@code keyword} 的字符串字面量。 */
-    private static Set<String> stringLiterals(String source, String keyword) {
-        Set<String> result = new HashSet<>();
-        int from = 0;
-        while (true) {
-            int at = source.indexOf(keyword, from);
-            if (at < 0) return result;
-            from = at + keyword.length();
-            int cursor = from;
-            while (cursor < source.length() && Character.isWhitespace(source.charAt(cursor))) cursor++;
-            if (cursor >= source.length() || source.charAt(cursor) != '"') continue;
-            int end = source.indexOf('"', cursor + 1);
-            if (end > cursor) result.add(source.substring(cursor + 1, end));
-        }
-    }
 
     private static String body(String source, String signature) {
         int signatureAt = source.indexOf(signature);

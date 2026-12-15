@@ -55,7 +55,6 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
-import com.muoniumplayer.core.screens.ncm.SegmentControl;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.SheetHeroRelay;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
@@ -141,8 +140,6 @@ public class NavigateBar extends NCMPanel {
     private boolean selectionCacheDirty = true;
     /** SPlayer 顶栏：搜索、音源、账号与设置都挂在这里，见 {@link HeaderLayer}。 */
     private final HeaderLayer headerLayer;
-    /** Current dev sidebar retained as a delegate when Classic layout is selected. */
-    private ClassicNavigateBar classicDelegate;
     private final List<PlaylistItem> playlistItems = new CopyOnWriteArrayList<>();
 
     /**
@@ -303,10 +300,6 @@ public class NavigateBar extends NCMPanel {
     }
 
     public NavigateBar(NavigateBar previous) {
-        // Never transfer a widget or animation state between different shells.
-        if (previous != null && (previous.classicDelegate == null) != NCMPlayerConfig.isSPlayerUiEnabled()) {
-            previous = null;
-        }
         this.sourceIdentity = currentSourceIdentity();
         this.silentBuild = silentNextBuild;
         silentNextBuild = false;
@@ -322,15 +315,6 @@ public class NavigateBar extends NCMPanel {
         this.previousViewportTop = previous == null ? 0 : previous.playlistPanel.getY();
         this.previousViewportBottom = previous == null ? 0
                 : previousViewportTop + previous.playlistPanel.getHeight();
-        if (!NCMPlayerConfig.isSPlayerUiEnabled()) {
-            // In dev the sidebar is a basePanel child with relative coordinates. Keep that exact
-            // ownership: the Classic root is a real child at (0,0) and sizes itself from the panel.
-            this.classicDelegate = previous == null ? new ClassicNavigateBar()
-                    : new ClassicNavigateBar(previous.classicDelegate);
-            this.addChild(this.classicDelegate);
-            this.playlistPanel = this.classicDelegate.playlistPanel;
-            return;
-        }
         if (previous != null) {
             this.playlistPanel.actualScrollOffset = previous.playlistPanel.actualScrollOffset;
             this.playlistPanel.targetScrollOffset = previous.playlistPanel.targetScrollOffset;
@@ -356,7 +340,6 @@ public class NavigateBar extends NCMPanel {
      */
     public static void suppressNextBuildAnimations() {
         silentNextBuild = true;
-        ClassicNavigateBar.suppressNextBuildAnimations();
     }
 
     private NCMScreen getScreen() {
@@ -501,8 +484,7 @@ public class NavigateBar extends NCMPanel {
             row.setClickable(false);
             row.setShouldOverrideMouseCursor(false);
             row.setTransformations(() -> {
-                PanelItemEntrance.applyTransform(row.entranceEased,
-                        row.getX() + row.getWidth() * .5, row.getY() + row.getHeight() * .5);
+                PanelItemEntrance.applyTransform(row.entranceEased);
                 SharedConstants.api.getGLStateManager().translate(-RETIRE_SLIDE_X * row.retireOut, 0.0, 0.0);
             });
             this.retiringRows.add(row);
@@ -680,9 +662,7 @@ public class NavigateBar extends NCMPanel {
             double panelWidth = screen.getPanelWidth();
             // SPlayer w-60；面板很窄时按比例收，但不窄过能放下图标 + 两个字的宽度。
             double width = Math.max(Math.min(SPlayerStyle.SIDEBAR_WIDTH, panelWidth * .2), Math.min(92.0, panelWidth * .30));
-            double controlsHeight = NCMPlayerConfig.isSPlayerUiEnabled()
-                    ? screen.getControlsHeight()
-                    : Math.min(screen.getPanelHeight(), Math.max(28.0, screen.getPanelHeight() * .07));
+            double controlsHeight = screen.getControlsHeight();
             this.setBounds(width, Math.max(1.0, screen.getPanelHeight() - controlsHeight));
             this.setPosition(0, 0);
 
@@ -704,12 +684,7 @@ public class NavigateBar extends NCMPanel {
         this.setOnKeyTypedCallback((character, keyCode) -> {
 
             if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_F)) {
-                if (NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    NCMScreen.getInstance().openMusicSearch();
-                    return true;
-                }
-                this.searchField.setFocused(true);
-                this.searchField.getTextField().selectAll();
+                NCMScreen.getInstance().openMusicSearch();
                 return true;
             }
 
@@ -789,10 +764,7 @@ public class NavigateBar extends NCMPanel {
                             : qqMode ? "QQ 音乐发现" : "网易云发现", true);
             this.addSidebarSection("section:discovery", lblDiscovery);
 
-            // 排行榜：网易云的榜单页最终展示的是 HomePanel 卡片墙，先取数据再一次切页（navigateAsync），
-            // 否则会先闪一个空的中转页、历史栈里也会多出一条回不去的记录。
-            // QQ 的榜单不一样 —— 它是真的留在 NeteaseDiscoveryPanel 里按歌曲行展示，所以照旧直接切页。
-            // Spotify 没有对齐的榜单对象，发现区只留账号歌单；Apple 同理（v1 不做榜单 UI）。
+            // 卡片墙和歌曲列表各自在目标页面加载，历史中只保留目标页。
             if (!youtubeMode && !bilibiliMode && !qishuiMode && !bodianMode && !spotifyMode) {
                 this.addSidebarRow("nav:chart", new PlaylistItem(FontelloIcons.LEADERBOARD, FontManager.fontello16,
                         () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
@@ -1243,7 +1215,6 @@ public class NavigateBar extends NCMPanel {
      */
     @Override
     public void onRender(double mouseX, double mouseY) {
-        if (this.classicDelegate != null) return;
         // 错峰号每帧重发：这一帧里第一次被看见的那几行才是同一批。放在这里（父组件的 onRender
         // 跑在子组件之前）和曲目列表那一条规则完全一致。
         this.entranceReveal.beginFrame();
@@ -1656,9 +1627,6 @@ public class NavigateBar extends NCMPanel {
      */
     public boolean consumeSuggestionClick(double mouseX, double mouseY, int mouseButton,
                                           boolean pressVisible, int pressHoveredRow) {
-        if (this.classicDelegate != null) {
-            return this.classicDelegate.consumeSuggestionClick(mouseX, mouseY, mouseButton, pressVisible, pressHoveredRow);
-        }
         if (!pressVisible) return false;
         boolean visibleNow = this.suggestionsVisible && !this.suggestionPanel.isHidden();
         if (!visibleNow) {
@@ -1708,7 +1676,6 @@ public class NavigateBar extends NCMPanel {
      * 渲染线程专用，只读两个布尔。</p>
      */
     public boolean suggestionLayerVisibleNow() {
-        if (this.classicDelegate != null) return this.classicDelegate.suggestionLayerVisibleNow();
         return (this.suggestionsVisible && !this.suggestionPanel.isHidden())
                 || !this.suggestionDismissLayer.isHidden();
     }
@@ -1725,7 +1692,6 @@ public class NavigateBar extends NCMPanel {
      * 布局坐标（{@code mX / WindowAdaptiveScale.correctionX()} 同一条链）。</p>
      */
     public int suggestionHoveredRowAt(double mouseX, double mouseY) {
-        if (this.classicDelegate != null) return this.classicDelegate.suggestionHoveredRowAt(mouseX, mouseY);
         if (!this.suggestionsVisible || this.suggestionPanel.isHidden()) return -1;
         return this.suggestionRowAt(mouseX, mouseY);
     }
@@ -1940,7 +1906,6 @@ public class NavigateBar extends NCMPanel {
 
     /** 任何写选中态的地方都必须调它，让下一次 findSelectedItem 重新扫一遍。 */
     void invalidateSelectionCache() {
-        if (this.classicDelegate != null) this.classicDelegate.invalidateSelectionCache();
         this.selectionCacheDirty = true;
     }
 
@@ -1951,10 +1916,6 @@ public class NavigateBar extends NCMPanel {
      * 但用户切的是不同栏目。语义键优先，旧的类型匹配只作为没有键的历史/外部面板退路。</p>
      */
     public void selectCurrentPanel(NCMPanel panel) {
-        if (this.classicDelegate != null) {
-            this.classicDelegate.selectCurrentPanel(panel);
-            return;
-        }
         PlaylistItem selectedItem = null;
         String navigationKey = panel == null ? null : panel.getNavigationKey();
         if (navigationKey != null) {
@@ -2088,34 +2049,6 @@ public class NavigateBar extends NCMPanel {
     }
 
     /** 顶栏图层。由 {@link NCMScreen} 摆位、渲染并分发输入，见 {@link HeaderLayer}。 */
-    public boolean isSPlayerLayout() {
-        return this.classicDelegate == null;
-    }
-
-    /** The dev sidebar root, when the Classic layout is selected. */
-    public ClassicNavigateBar classicSidebar() {
-        return this.classicDelegate;
-    }
-
-    /** Follow the Classic child's size so basePanel lays the content area out against it. */
-    @Override
-    public NavigateBar setBounds(double width, double height) {
-        super.setBounds(width, height);
-        if (this.classicDelegate != null) this.classicDelegate.setBounds(width, height);
-        return this;
-    }
-
-    @Override
-    public void renderWidget(double mouseX, double mouseY, int dWheel) {
-        if (this.classicDelegate != null) {
-            // The Classic root owns its own beforeRender layout; mirror its resolved size so the
-            // content area (which reads getWidth()) stays in sync.
-            this.setBounds(this.classicDelegate.getWidth(), this.classicDelegate.getHeight());
-            this.classicDelegate.setPosition(0, 0);
-        }
-        super.renderWidget(mouseX, mouseY, dWheel);
-    }
-
     public HeaderLayer getHeaderLayer() {
         return this.headerLayer;
     }
@@ -2150,7 +2083,7 @@ public class NavigateBar extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
             float alpha = this.getAlpha();
             CFontRenderer font = FontManager.pf24bold;
             String word = "MuoniumPlayer";
@@ -2260,6 +2193,7 @@ public class NavigateBar extends NCMPanel {
             return menuOpen;
         }
         private float menuReveal;
+        private MenuEntry scaleEntry;
         private double lastMouseX = -1e6;
         private double lastMouseY = -1e6;
         private SPlayerButton settingsButton;
@@ -2273,9 +2207,10 @@ public class NavigateBar extends NCMPanel {
             }
         }
 
-        /** 当前按钮边长（SPlayer 40px；顶栏被压矮时跟着收）。 */
+        private final HeaderLayout layout = new HeaderLayout();
+
         private double buttonSize() {
-            return Math.max(SPlayerStyle.px(24), Math.min(SPlayerStyle.px(40), this.getHeight() - SPlayerStyle.px(16)));
+            return layout.size;
         }
 
         private double rowTop() {
@@ -2291,38 +2226,39 @@ public class NavigateBar extends NCMPanel {
         }
 
         private void build() {
-            final double pad = SPlayerStyle.px(12);
-            final double gap = SPlayerStyle.px(12);
+            // 父层先确定所有入口的宽度，子控件只读取本帧结果。
 
             SPlayerButton back = SPlayerButton.icon(SPlayerIcons.CHEVRON_LEFT, SPlayerButton.Variant.TERTIARY);
+            back.disabled(() -> !getScreen().canNavigateBack());
+            back.setTooltip("返回");
             back.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 NCMScreen.getInstance().navigateBack();
                 return true;
             });
-            back.setBeforeRenderCallback(() -> back.setBounds(pad, this.rowTop(), this.buttonSize(), this.buttonSize()));
+            back.setBeforeRenderCallback(() -> back.setBounds(layout.gap, this.rowTop(), this.buttonSize(), this.buttonSize()));
             this.addChild(back);
 
             SPlayerButton forward = SPlayerButton.icon(SPlayerIcons.CHEVRON_RIGHT, SPlayerButton.Variant.TERTIARY);
+            forward.disabled(() -> !getScreen().canNavigateForward());
+            forward.setTooltip("前进");
             forward.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 NCMScreen.getInstance().navigateForward();
                 return true;
             });
             forward.setBeforeRenderCallback(() -> forward.setBounds(
-                    back.getRelativeX() + back.getWidth() + SPlayerStyle.px(8), this.rowTop(),
+                    back.getRelativeX() + back.getWidth() + layout.backGap, this.rowTop(),
                     this.buttonSize(), this.buttonSize()));
             this.addChild(forward);
 
             this.searchBox = new SearchBox();
+            this.searchBox.setTooltip("搜索音乐  Ctrl+F");
             final SearchBox searchBox = this.searchBox;
             searchBox.setBeforeRenderCallback(() -> {
-                double left = forward.getRelativeX() + forward.getWidth() + gap;
-                // 搜索框右侧依次让位给：刷新按钮（常驻）→ 公告（有未读才在）→ 下载 → 账号 → 设置。
-                double available = this.getWidth() - left - this.rightClusterWidth() - this.sourcePillWidth()
-                        - gap * 4 - this.buttonSize() - pad;
-                double width = Math.max(SPlayerStyle.px(140), Math.min(SPlayerStyle.px(280), available));
-                searchBox.setBounds(left, this.rowTop(), width, this.buttonSize());
+                double left = forward.getRelativeX() + forward.getWidth() + layout.gap;
+                searchBox.setBounds(left, this.rowTop(), layout.search, this.buttonSize());
+                searchField.setHidden(layout.iconSearch);
                 NavigateBar.this.searchBarBottom = searchBox.getRelativeY() + searchBox.getHeight();
                 NavigateBar.this.searchBoxLeftValue = searchBox.getRelativeX();
                 NavigateBar.this.searchBoxWidthValue = searchBox.getWidth();
@@ -2332,8 +2268,8 @@ public class NavigateBar extends NCMPanel {
 
             SourcePill source = new SourcePill();
             source.setBeforeRenderCallback(() -> source.setBounds(
-                    searchBox.getRelativeX() + searchBox.getWidth() + gap, this.rowTop(),
-                    this.sourcePillWidth(), this.buttonSize()));
+                    searchBox.getRelativeX() + searchBox.getWidth() + layout.gap, this.rowTop(),
+                    layout.source, this.buttonSize()));
             this.addChild(source);
             if (NavigateBar.this.sourceChanged) {
                 SidebarLayoutMotion sourceMotion = new SidebarLayoutMotion(null);
@@ -2358,7 +2294,7 @@ public class NavigateBar extends NCMPanel {
                 return true;
             });
             refresh.setBeforeRenderCallback(() -> refresh.setBounds(
-                    source.getRelativeX() + source.getWidth() + gap, this.rowTop(),
+                    source.getRelativeX() + source.getWidth() + layout.gap, this.rowTop(),
                     this.buttonSize(), this.buttonSize()));
             this.addChild(refresh);
 
@@ -2372,26 +2308,27 @@ public class NavigateBar extends NCMPanel {
                 return true;
             });
             announcement.setBeforeRenderCallback(() -> announcement.setBounds(
-                    refresh.getRelativeX() + refresh.getWidth() + gap, this.rowTop(),
+                    refresh.getRelativeX() + refresh.getWidth() + layout.gap, this.rowTop(),
                     this.buttonSize(), this.buttonSize()));
             this.addChild(announcement);
 
             this.settingsButton = SPlayerButton.icon(SPlayerIcons.SETTINGS, SPlayerButton.Variant.TERTIARY)
                     .active(() -> this.menuOpen)
                     .badge(AnnouncementChecker::hasUnread);
+            this.settingsButton.setTooltip("设置");
             this.settingsButton.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 this.menuOpen = !this.menuOpen;
                 return true;
             });
             this.settingsButton.setBeforeRenderCallback(() -> this.settingsButton.setBounds(
-                    this.getWidth() - pad - this.buttonSize(), this.rowTop(), this.buttonSize(), this.buttonSize()));
+                    this.getWidth() - layout.gap - this.buttonSize(), this.rowTop(), this.buttonSize(), this.buttonSize()));
             this.addChild(this.settingsButton);
 
             AccountPill account = new AccountPill();
             account.setBeforeRenderCallback(() -> account.setBounds(
-                    this.settingsButton.getRelativeX() - gap - account.preferredWidth(), this.rowTop(),
-                    account.preferredWidth(), this.buttonSize()));
+                    this.settingsButton.getRelativeX() - layout.gap - layout.account, this.rowTop(),
+                    layout.account, this.buttonSize()));
             this.addChild(account);
 
             SPlayerButton downloads = SPlayerButton.icon(SPlayerIcons.DOWNLOAD, SPlayerButton.Variant.TERTIARY)
@@ -2403,27 +2340,22 @@ public class NavigateBar extends NCMPanel {
                 return true;
             });
             downloads.setBeforeRenderCallback(() -> downloads.setBounds(
-                    account.getRelativeX() - gap - this.buttonSize(), this.rowTop(),
+                    account.getRelativeX() - layout.gap - this.buttonSize(), this.rowTop(),
                     this.buttonSize(), this.buttonSize()));
             this.addChild(downloads);
 
             // 显隐由父组件驱动：被 setHidden 的控件整帧跳过自己的回调，没法把自己再显示回来。
             this.setBeforeRenderCallback(() -> {
-                announcement.setHidden(!AnnouncementChecker.hasUnread());
-                downloads.setHidden(!DownloadCatalog.shouldShowEntry());
+                boolean unread = AnnouncementChecker.hasUnread();
+                boolean download = DownloadCatalog.shouldShowEntry();
+                announcement.setHidden(!unread);
+                downloads.setHidden(!download);
+                double size = Math.max(SPlayerStyle.px(24), Math.min(SPlayerStyle.px(40), getHeight() - SPlayerStyle.px(16)));
+                layout.measure(getWidth(), size, unread, download, sourcePillWidth(), AccountPill.preferredWidthFor(size));
                 NavigateBar.this.layoutSuggestions();
             });
 
             this.buildMenu();
-        }
-
-        /** 右侧那一簇（下载、账号、设置）占多宽，搜索框按剩下的宽度收。刷新与公告各自紧跟音源标签，另算。 */
-        private double rightClusterWidth() {
-            double gap = SPlayerStyle.px(12);
-            double width = this.buttonSize() + gap + AccountPill.preferredWidthFor(this.buttonSize());
-            if (DownloadCatalog.shouldShowEntry()) width += gap + this.buttonSize();
-            if (AnnouncementChecker.hasUnread()) width += gap + this.buttonSize();
-            return width;
         }
 
         private double sourcePillWidth() {
@@ -2446,22 +2378,17 @@ public class NavigateBar extends NCMPanel {
                                 this.settingsButton.getY() + this.settingsButton.getHeight() * .5);
                         DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName());
                     }, true));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.SLIDERS,
-                    () -> "主界面布局 · " + NCMPlayerConfig.getUiStyle().getDisplayName(),
-                    () -> {
-                        NCMPlayerConfig.toggleUiStyle();
-                        NCMScreen.getInstance().reloadUiStyle();
-                    }, false));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.PIPETTE, () -> "主题调色板",
                     () -> NCMScreen.getInstance().openThemePalette(), false));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.TYPOGRAPHY, () -> "界面字体",
                     () -> NCMScreen.getInstance().openFontPicker(), false));
-            this.menuEntries.add(new MenuEntry("scaling",
+            this.scaleEntry = new MenuEntry("scaling",
                     () -> "播放器大小 · " + NCMPlayerConfig.getPlayerScalePercent() + "%",
                     () -> {
                         NCMPlayerConfig.cycleScale();
                         DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent());
-                    }, false));
+                    }, false);
+            this.menuEntries.add(this.scaleEntry);
             this.menuEntries.add(new MenuEntry(SPlayerIcons.MEGAPHONE, () -> "公告",
                     () -> NCMScreen.getInstance().openAnnouncements(), true));
             this.menuEntries.add(new MenuEntry(SPlayerIcons.DOWNLOAD, () -> "下载管理",
@@ -2535,6 +2462,9 @@ public class NavigateBar extends NCMPanel {
             this.menuOpen = false;
             if (index >= 0 && mouseButton == 0) {
                 this.menuEntries.get(index).action.run();
+            } else if (index >= 0 && mouseButton == 1 && this.menuEntries.get(index) == this.scaleEntry) {
+                NCMPlayerConfig.resetScale();
+                DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent());
             }
             return true;
         }
@@ -2586,14 +2516,15 @@ public class NavigateBar extends NCMPanel {
                     rowY += SPlayerStyle.px(5);
                 }
                 double itemHeight = this.menuItemHeight();
-                if (index == hovered) {
+                entry.hover = SPlayerStyle.approach(entry.hover, index == hovered ? 1f : 0f);
+                if (entry.hover > 0f) {
                     SPlayerStyle.fill(x + inner, rowY, width - inner * 2, itemHeight, SPlayerStyle.RADIUS_MD,
-                            SPlayerStyle.a(SPlayerStyle.onSurface(), .12, alpha));
+                            SPlayerStyle.a(SPlayerStyle.onSurface(), .12 * entry.hover, alpha));
                 }
                 double centerY = rowY + itemHeight * .5;
                 double iconX = x + inner + SPlayerStyle.px(8) + SPlayerStyle.px(7);
                 SPlayerIcons.draw(entry.icon, iconX, centerY, SPlayerStyle.px(14),
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .6, alpha));
+                        SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), entry.hover), .6 + .4 * entry.hover, alpha));
                 double textX = iconX + SPlayerStyle.px(7) + SPlayerStyle.px(8);
                 SPlayerStyle.text(font, entry.label.get(), textX, centerY, x + width - inner - textX - SPlayerStyle.px(14),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
@@ -2608,121 +2539,40 @@ public class NavigateBar extends NCMPanel {
         /**
          * 搜索框（SPlayer {@code NavSearch}）：{@code h-10 rounded-full}，静止 {@code bg-on-surface/3 +
          * border-on-surface/15}，悬停底色 /10、边 /25；聚焦时边变主色并外扩一圈 {@code ring-primary/20}。
-         * 里面装的是侧栏那份跨重建复用的输入框和「歌曲/歌单/歌手」切换。
+         * 搜索分类由结果页管理，顶栏只展示查询并打开搜索弹层。
          */
         private final class SearchBox extends Panel {
             private float hover;
             private float focus;
-            private SegmentControl searchMode;
-            private double modeWidth;
-            private int placeholderFrom;
-            private int placeholderTarget;
-            private int[] searchModes = {0, 1, 2};
-
             private int selectedSearchMode() {
                 return artistSearchMode ? 2 : playlistSearchMode ? 1 : 0;
-            }
-
-            private int indexForMode(int mode) {
-                for (int index = 0; index < searchModes.length; index++) {
-                    if (searchModes[index] == mode) return index;
-                }
-                return 0;
             }
 
             void selectMode(int mode) {
                 MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
                 if (mode == 1 && !supportsPlaylistSearch(platform)
                         || mode == 2 && !supportsArtistSearch(platform)) return;
-                this.placeholderFrom = (int) Math.round(this.searchMode.progress());
-                this.placeholderTarget = this.indexForMode(mode);
                 playlistSearchMode = mode == 1;
                 artistSearchMode = mode == 2;
-            }
-
-            /** Keep the placeholder on the visible side until the sliding knob crosses the midpoint. */
-            private int placeholderSearchMode() {
-                if (this.searchMode == null) return this.selectedSearchMode();
-                int index = placeholderFrom;
-                if (placeholderFrom != placeholderTarget) {
-                    double midpoint = (placeholderFrom + placeholderTarget) * .5;
-                    double progress = this.searchMode.progress();
-                    if (placeholderTarget > placeholderFrom ? progress > midpoint : progress < midpoint) {
-                        index = placeholderTarget;
-                    }
-                }
-                return searchModes[Math.max(0, Math.min(searchModes.length - 1, index))];
             }
 
             private void build() {
                 this.setShouldOverrideMouseCursor(true);
                 this.setOnClickCallback((x, y, button) -> {
-                    if (button != 0 || !NCMPlayerConfig.isSPlayerUiEnabled()) return false;
+                    if (button != 0) return false;
                     searchField.setFocused(false);
                     NCMScreen.getInstance().openMusicSearch();
                     return true;
                 });
-                final SegmentControl.Spec spec = new SegmentControl.Spec();
-                spec.inset = SPlayerStyle.px(3);
-                spec.durationMs = 240.0;
-                spec.font = FontManager.pf12bold;
-                MusicPlatform source = NeteaseMusicService.getCurrentPlatform();
-                boolean supportsPlaylists = supportsPlaylistSearch(source);
-                boolean supportsArtists = supportsArtistSearch(source);
-                String[] labels;
-                if (supportsPlaylists && supportsArtists) {
-                    this.searchModes = new int[]{0, 1, 2};
-                    labels = new String[]{"歌曲", "歌单", "歌手"};
-                } else if (supportsArtists) {
-                    this.searchModes = new int[]{0, 2};
-                    labels = new String[]{"歌曲", "歌手"};
-                } else {
-                    this.searchModes = new int[]{0, 1};
-                    labels = new String[]{"歌曲", "歌单"};
-                }
-                double label = 0.0;
-                for (String item : labels) label = Math.max(label, FontManager.pf12bold.getStringWidthD(item));
-                this.modeWidth = labels.length * (label + SPlayerStyle.px(14)) + spec.inset * 2;
-                this.searchMode = SegmentControl.attach(this, () -> {
-                    spec.height = Math.max(1, this.getHeight() - SPlayerStyle.px(10));
-                    spec.radius = spec.height * .5;
-                    spec.width = this.modeWidth;
-                    spec.y = (this.getHeight() - spec.height) * .5;
-                    spec.x = Math.max(0, this.getWidth() - this.modeWidth - SPlayerStyle.px(5));
-                    return spec;
-                }, () -> this.indexForMode(this.selectedSearchMode()),
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        new String[]{"", "", ""}, labels,
-                        index -> {
-                            int mode = this.searchModes[index];
-                            MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-                            if (mode == 1 && !supportsPlaylistSearch(platform)) return false;
-                            if (mode == 2 && !supportsArtistSearch(platform)) return false;
-                            this.placeholderFrom = (int) Math.round(this.searchMode.progress());
-                            this.placeholderTarget = index;
-                            playlistSearchMode = mode == 1;
-                            artistSearchMode = mode == 2;
-                            return true;
-                        });
-                this.placeholderFrom = this.indexForMode(this.selectedSearchMode());
-                this.placeholderTarget = this.placeholderFrom;
-
                 this.addChild(searchField);
                 searchField.setBeforeRenderCallback(() -> {
                     searchField.drawUnderline(false);
                     MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-                    boolean hasSearchType = supportsPlaylistSearch(platform) || supportsArtistSearch(platform);
-                    boolean modalSearch = NCMPlayerConfig.isSPlayerUiEnabled();
-                    this.searchMode.setEnabled(hasSearchType && !modalSearch);
-                    searchField.setEnabled(!modalSearch);
-                    searchField.setClickable(!modalSearch);
+                    searchField.setEnabled(false);
+                    searchField.setClickable(false);
                     double left = SPlayerStyle.px(16) + SPlayerStyle.px(16) + SPlayerStyle.px(8);
-                    double presence = this.searchMode.presence();
-                    double reserve = presence > .001
-                            ? this.modeWidth * presence + SPlayerStyle.px(8) : 0.0;
-                    searchField.setBounds(left, 0, Math.max(1.0, this.getWidth() - left - reserve), this.getHeight());
-                    int placeholderMode = this.placeholderSearchMode();
+                    searchField.setBounds(left, 0, Math.max(1.0, this.getWidth() - left - SPlayerStyle.px(12)), this.getHeight());
+                    int placeholderMode = this.selectedSearchMode();
                     searchField.setPlaceholder(placeholderMode == 2 && supportsArtistSearch(platform)
                             ? "搜索歌手…"
                             : placeholderMode == 1 && supportsPlaylistSearch(platform) ? "搜索歌单…"
@@ -2757,7 +2607,7 @@ public class NavigateBar extends NCMPanel {
                 int border = SPlayerStyle.mix(onSurface, primary, this.focus);
                 double borderLevel = (.15 + .10 * this.hover) * (1f - this.focus) + this.focus;
                 SPlayerStyle.stroke(x, y, width, height, radius, SPlayerStyle.px(1), SPlayerStyle.a(border, borderLevel, alpha));
-                SPlayerIcons.draw(SPlayerIcons.SEARCH, x + SPlayerStyle.px(16) + SPlayerStyle.px(8), y + height * .5,
+                SPlayerIcons.draw(SPlayerIcons.SEARCH, x + (layout.iconSearch ? width * .5 : SPlayerStyle.px(24)), y + height * .5,
                         SPlayerStyle.px(16), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .5, alpha));
             }
         }
@@ -2769,6 +2619,7 @@ public class NavigateBar extends NCMPanel {
 
             private SourcePill() {
                 this.setShouldOverrideMouseCursor(true);
+                this.setTooltip(() -> "音乐来源 · " + NeteaseMusicService.getCurrentPlatform().getDisplayName());
                 MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
                 ThemedTextureIconWidget appIcon = AppStoreBrandIcons.widget(platform,
                         sourceGlyph(platform), sourceFont(platform), 0, 0, SOURCE_ICON_BOX);
@@ -2779,7 +2630,7 @@ public class NavigateBar extends NCMPanel {
                 final boolean texture = appIcon != null;
                 this.brand.setBeforeRenderCallback(() -> {
                     this.brand.setColor(texture ? 0xFFFFFFFF : platform.getBrandColor());
-                    this.brand.setPosition(SPlayerStyle.px(12) + SPlayerStyle.px(8) - this.brand.getWidth() * .5,
+                    this.brand.setPosition((layout.iconSource ? getWidth() * .5 : SPlayerStyle.px(20)) - this.brand.getWidth() * .5,
                             this.getHeight() * .5 - this.brand.getHeight() * .5 + (texture ? 0 : .5));
                 });
                 this.addChild(this.brand);
@@ -2794,7 +2645,7 @@ public class NavigateBar extends NCMPanel {
 
             @Override
             public void onRender(double mouseX, double mouseY) {
-                this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+                this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
                 float alpha = this.getAlpha();
                 double x = this.getX();
                 double y = this.getY();
@@ -2802,6 +2653,7 @@ public class NavigateBar extends NCMPanel {
                 int onSurface = SPlayerStyle.onSurface();
                 SPlayerStyle.fill(x, y, this.getWidth(), height, height * .5,
                         SPlayerStyle.a(onSurface, .05 + .05 * this.hover, alpha));
+                if (layout.iconSource) return;
                 CFontRenderer font = SPlayerStyle.textSm(false);
                 double textX = x + SPlayerStyle.px(12) + SPlayerStyle.px(16) + SPlayerStyle.px(6);
                 String name = NeteaseMusicService.getCurrentPlatform().getDisplayName();
@@ -2813,12 +2665,35 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
+    /** 顶栏最窄时仍为每个操作保留独立的图标和命中区域。 */
+    static final class HeaderLayout {
+        double size, gap, backGap, source, account, search;
+        boolean iconSource, iconSearch;
+
+        void measure(double width, double preferred, boolean unread, boolean download,
+                     double sourceWidth, double accountWidth) {
+            int count = 7 + (unread ? 1 : 0) + (download ? 1 : 0);
+            gap = Math.min(SPlayerStyle.px(12), Math.max(0, (width - count * preferred) / (count + 1)));
+            backGap = Math.min(gap, SPlayerStyle.px(8));
+            size = Math.min(preferred, Math.max(0, (width - count * gap - backGap) / count));
+            double space = Math.max(0, width - count * gap - backGap - (count - 3) * size);
+            double minimum = SPlayerStyle.px(140);
+            account = space >= accountWidth + sourceWidth + minimum ? accountWidth : size;
+            iconSource = space < account + sourceWidth + minimum;
+            source = iconSource ? size : sourceWidth;
+            double available = Math.max(0, space - account - source);
+            iconSearch = available < SPlayerStyle.px(100);
+            search = iconSearch ? size : Math.min(SPlayerStyle.px(280), available);
+        }
+    }
+
     /** 设置菜单的一项。 */
     private static final class MenuEntry {
         final String icon;
         final Supplier<String> label;
         final Runnable action;
         final boolean separatorBefore;
+        float hover;
 
         MenuEntry(String icon, Supplier<String> label, Runnable action, boolean separatorBefore) {
             this.icon = icon;
@@ -2839,6 +2714,7 @@ public class NavigateBar extends NCMPanel {
 
         private AccountPill() {
             this.setShouldOverrideMouseCursor(true);
+            this.setTooltip(() -> "账号管理 · " + accountName());
             this.avatar = new RoundedImageWidget(NeteaseMusicService::getAccountAvatarLocation, 0, 0, 0, 0);
             this.avatar.fadeIn();
             this.avatar.setClickable(false);
@@ -2873,10 +2749,6 @@ public class NavigateBar extends NCMPanel {
             return width + SPlayerStyle.px(8) + SPlayerStyle.px(12) + SPlayerStyle.px(12);
         }
 
-        double preferredWidth() {
-            return preferredWidthFor(this.getHeight() > 0 ? this.getHeight() : SPlayerStyle.px(40));
-        }
-
         private static double vipWidth(String badge) {
             return FontManager.pf12bold.getStringWidthD(badge) + SPlayerStyle.px(12);
         }
@@ -2888,7 +2760,7 @@ public class NavigateBar extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
             float alpha = this.getAlpha();
             double x = this.getX();
             double y = this.getY();
@@ -2903,6 +2775,7 @@ public class NavigateBar extends NCMPanel {
                 SPlayerIcons.draw(SPlayerIcons.USER_ROUND, avatarCenterX, y + height * .5, SPlayerStyle.px(16),
                         SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
             }
+            if (getWidth() <= height) return;
             CFontRenderer font = SPlayerStyle.textSm(false);
             String name = accountName();
             double cursor = x + SPlayerStyle.px(4) + avatarSize + SPlayerStyle.px(8);
@@ -3273,7 +3146,7 @@ public class NavigateBar extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
             float activeT = this.advanceActiveProgress();
             float alpha = this.getAlpha();
             double x = this.getX();
@@ -3356,8 +3229,7 @@ public class NavigateBar extends NCMPanel {
             this.entranceQueue = queue;
             this.entranceEased = 0.0;
             this.setAlpha(0f);
-            this.setTransformations(() -> PanelItemEntrance.applyTransform(this.entranceEased,
-                    this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5));
+            this.setTransformations(() -> PanelItemEntrance.applyTransform(this.entranceEased));
             return this;
         }
 

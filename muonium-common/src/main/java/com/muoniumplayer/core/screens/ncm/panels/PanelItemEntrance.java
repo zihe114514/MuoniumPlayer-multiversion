@@ -2,8 +2,6 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 /**
@@ -13,7 +11,7 @@ import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
  * （{@code HomePanel.PlaylistWidget}）。以前这两处要么只有 alpha（整页像一块布突然亮起），
  * 要么干脆没有进场，节奏还各写各的。时长与幅度集中在这里，两条列表才会是同一套动作。</p>
  *
- * <p>位移与缩放<b>全走矩阵</b>（{@code AbstractWidget#setTransformations} 在 pushMatrix 里跑它），
+ * <p>位移<b>全走矩阵</b>（{@code AbstractWidget#setTransformations} 在 pushMatrix 里跑它），
  * 条目的真实布局边界一动不动 —— 滚动位置与点击判定不受进场影响。这正是原来只做 alpha 的理由，
  * 这里把它保住。</p>
  */
@@ -21,18 +19,14 @@ final class PanelItemEntrance {
 
     /** 一条从演到停的时长（毫秒）。再长就会在快速滚动时看见半透明的行。 */
     private static final long SPLAYER_DURATION_MS = 220L;
-    private static final long DURATION_MILLIS = 280L;
     /** 从下方这么多逻辑像素落进来。 */
     private static final double DROP_DISTANCE = 6.0;
-    /** 落位前缩到这么多：配合位移才有「落进来」，而不是一句「淡出来」。 */
-    private static final double SCALE_FROM = .97;
 
     private long startedAt = -1L;
     private long delayMillis;
     private boolean started = false;
     private boolean finished = true;
     private RevealQueue queue;
-    private boolean modern;
 
     void reset() {
         queue = null;
@@ -42,7 +36,6 @@ final class PanelItemEntrance {
 
     void begin(RevealQueue queue, long delayMillis) {
         this.queue = queue;
-        this.modern = queue.modern;
         this.startedAt = SPlayerStyle.frameNanos();
         this.delayMillis = delayMillis;
         this.started = true;
@@ -63,14 +56,14 @@ final class PanelItemEntrance {
      */
     double tick() {
         if (finished) return 1.0;
-        if (delayMillis < 0 || queue.animationsSuppressed || (!modern && NCMScreen.isPanelTransitionRunning())) {
+        if (delayMillis < 0 || queue.animationsSuppressed) {
             finishImmediately();
             return 1.0;
         }
         double elapsed = (SPlayerStyle.frameNanos() - startedAt) / 1_000_000.0 - delayMillis;
         if (elapsed <= 0) return 0.0;
 
-        double progress = Math.min(1.0, elapsed / (modern ? (double) SPLAYER_DURATION_MS : DURATION_MILLIS));
+        double progress = Math.min(1.0, elapsed / SPLAYER_DURATION_MS);
         double eased = 1.0 - Math.pow(1.0 - progress, 3.0);
         if (progress >= 1.0) {
             eased = 1.0;
@@ -92,17 +85,11 @@ final class PanelItemEntrance {
         this.delayMillis = 0L;
     }
 
-    /** 把这一条还没落位的那点位移与缩放乘到当前矩阵上。中心要传条目的绝对中心，缩放才不打偏。 */
-    static void applyTransform(double eased, double centerX, double centerY) {
+    /** 仅平移，入场期间文字也按原字号绘制。 */
+    static void applyTransform(double eased) {
         if (eased >= 1.0) return;
 
         SharedConstants.api.getGLStateManager().translate(0.0, DROP_DISTANCE * (1.0 - eased), 0.0);
-        // Keep SPlayer glyphs at native size throughout the translation.
-        if (NCMPlayerConfig.isSPlayerUiEnabled()) return;
-        double scale = SCALE_FROM + (1.0 - SCALE_FROM) * eased;
-        SharedConstants.api.getGLStateManager().translate(centerX, centerY, 0.0);
-        SharedConstants.api.getGLStateManager().scale(scale, scale, 1.0);
-        SharedConstants.api.getGLStateManager().translate(-centerX, -centerY, 0.0);
     }
 
     /** Plain grid cards do not have the homepage's separate reflow transform. */
@@ -134,7 +121,7 @@ final class PanelItemEntrance {
             if (motion.isFinished()) {
                 finishReveal();
             } else {
-                applyTransform(eased, getX() + getWidth() * .5, getY() + getHeight() * .5);
+                applyTransform(eased);
             }
         }
 
@@ -169,24 +156,13 @@ final class PanelItemEntrance {
      */
     static final class RevealQueue {
 
-        /** 首屏那一批比换页转场晚一档到场；滚进来的行不留这一档，否则会出现一段空白行。 */
-        private static final long FIRST_BATCH_LEAD_MILLIS = 90L;
-        private static final long STAGGER_MILLIS = 16L;
-        private static final int STAGGER_LIMIT = 28;
-
-        private final boolean modern;
-
         RevealQueue() {
-            this(NCMPlayerConfig.isSPlayerUiEnabled());
-        }
-
-        RevealQueue(boolean modern) {
-            this(modern, false);
+            this(false);
         }
 
         boolean canArm() {
-            return !modern || (!animationsSuppressed && (firstBatch || (progressive && batchStart != 0
-                    && SPlayerStyle.frameNanos() - batchStart < 120_000_000L)));
+            return !animationsSuppressed && (firstBatch || (progressive && batchStart != 0
+                    && SPlayerStyle.frameNanos() - batchStart < 120_000_000L));
         }
 
         private long settleNanos;
@@ -196,11 +172,10 @@ final class PanelItemEntrance {
 
         // Home builds its first viewport over several frames. Keep one stagger sequence.
         static RevealQueue progressive() {
-            return new RevealQueue(NCMPlayerConfig.isSPlayerUiEnabled(), true);
+            return new RevealQueue(true);
         }
 
-        RevealQueue(boolean modern, boolean progressive) {
-            this.modern = modern;
+        private RevealQueue(boolean progressive) {
             this.progressive = progressive;
         }
 
@@ -215,7 +190,7 @@ final class PanelItemEntrance {
         /** 快速滚动时只保留内容落位，不给新视口条目叠加 alpha/矩阵动画。 */
         void setAnimationsSuppressed(boolean animationsSuppressed) {
             this.animationsSuppressed = animationsSuppressed;
-            if (modern && animationsSuppressed) {
+            if (animationsSuppressed) {
                 firstBatch = false;
                 batchStart = 0;
             }
@@ -238,21 +213,13 @@ final class PanelItemEntrance {
 
         /** 领一个错峰延迟（毫秒）。 */
         long nextDelayMillis() {
-            if (modern) {
-                if (!canArm()) return -1L;
-                long now = SPlayerStyle.frameNanos();
-                if (batchCount == 0) batchStart = now;
-                revealedThisFrame++;
-                long elapsed = progressive ? Math.max(0, (now - batchStart) / 1_000_000L) : 0;
-                long delay = Math.max(0, Math.min(batchCount++, 8) * 15L - elapsed);
-                settleNanos = now + (delay + SPLAYER_DURATION_MS) * 1_000_000L;
-                return delay;
-            }
-            if (this.animationsSuppressed) {
-                return -1L;
-            }
-            long delay = (this.firstBatch ? FIRST_BATCH_LEAD_MILLIS : 0L)
-                    + Math.min(this.revealedThisFrame++, STAGGER_LIMIT) * STAGGER_MILLIS;
+            if (!canArm()) return -1L;
+            long now = SPlayerStyle.frameNanos();
+            if (batchCount == 0) batchStart = now;
+            revealedThisFrame++;
+            long elapsed = progressive ? Math.max(0, (now - batchStart) / 1_000_000L) : 0;
+            long delay = Math.max(0, Math.min(batchCount++, 8) * 15L - elapsed);
+            settleNanos = now + (delay + SPLAYER_DURATION_MS) * 1_000_000L;
             return delay;
         }
     }

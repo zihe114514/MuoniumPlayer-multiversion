@@ -102,9 +102,10 @@ class SheetGlassCoverageStaticTest {
     @DisplayName("下一首播放：抽屉是浮在面板上的那一张（SHEET），里面的行只上边光")
     void queueDrawerIsASheet() throws Exception {
         String src = source(PANELS, "PlayQueuePanel.java");
-        assertTrue(src.contains("this.drawer.setGlassSheet(GlassLook.Surface.PLAYER);"),
+        String surface = source(PANELS, "QueuePopover.java");
+        assertTrue(surface.contains("this.surface.setGlassSheet(GlassLook.Surface.PLAYER);"),
                 "抽屉没接玻璃：它还是盖在列表上的一块实心板");
-        assertFalse(src.contains("this.drawer.setGlassPlate"),
+        assertFalse(surface.contains("this.surface.setGlassPlate"),
                 "抽屉背后是我们自己画的面板，不在采集里 —— 贴真背景会变成透着晴天的窗");
         String row = blockOf(src, "private QueueRow(Music music) {");
         assertTrue(row.contains("this.setGlassRim(GlassLook.Surface.PLAYER)"),

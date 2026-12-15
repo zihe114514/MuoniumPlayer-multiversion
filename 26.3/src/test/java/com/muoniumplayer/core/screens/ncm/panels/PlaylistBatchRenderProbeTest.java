@@ -152,7 +152,7 @@ class PlaylistBatchRenderProbeTest {
             assertNotNull(bar, "歌单页里找不到批量操作栏");
             assertTrue(SkijaGfx.renderTo(canvas, () -> {
                 for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
-                    canvas.clear(0xFFFAF2E0);
+                    canvas.clear(0xFF000000 | SPlayerStyle.surface());
                     panel.renderWidget(-1e6, -1e6, 0);
                     System.out.printf("[batch probe] frame %2d batchActive=%s barHidden=%s bar=(%.1f,%.1f %.1fx%.1f) alpha=%.2f%n",
                             frame, batch.isActive(), bar.isHidden(), bar.getX(), bar.getY(),
@@ -257,7 +257,7 @@ class PlaylistBatchRenderProbeTest {
     private static void settle(Canvas canvas, PlaylistPanel panel) {
         assertTrue(SkijaGfx.renderTo(canvas, () -> {
             for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
-                canvas.clear(0xFFFAF2E0);
+                canvas.clear(0xFF000000 | SPlayerStyle.surface());
                 panel.renderWidget(-1e6, -1e6, 0);
                 sleep();
             }

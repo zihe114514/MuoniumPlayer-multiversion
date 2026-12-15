@@ -43,6 +43,18 @@ import java.util.function.Supplier;
  * 折叠比例只管有封面的页头，见 {@link #onRender}。</p>
  */
 public final class DetailHeader extends Panel {
+    private float titleReveal = 1f, factsReveal = 1f, actionReveal = 1f;
+
+    void followCover(double progress) {
+        titleReveal = reveal(progress, 0, .68);
+        factsReveal = reveal(progress, .06, .78);
+        actionReveal = reveal(progress, .12, .88);
+    }
+
+    static float reveal(double progress, double start, double end) {
+        double t = Math.max(0, Math.min(1, (progress - start) / (end - start)));
+        return (float) (t * t * (3 - 2 * t));
+    }
     /** {@code px-5}：页头左右留白，也是标题的起点。 */
     public static final double SIDE = SPlayerStyle.px(20);
     /** {@code mt-2}、{@code pb-2}。 */
@@ -246,7 +258,7 @@ public final class DetailHeader extends Panel {
     // ------------------------------------------------------------------
 
     private void frame() {
-        long now = System.nanoTime();
+        long now = SPlayerStyle.frameNanos();
         boolean hasCover = this.cover != null;
         boolean compact = hasCover && this.getParentWidth() < COMPACT_BELOW;
 
@@ -313,7 +325,7 @@ public final class DetailHeader extends Panel {
         if (hasFold) {
             this.collapsible.setPosition(this.infoLeft, stackTop + line + stackGap);
             this.collapsible.setBounds(this.infoWidth, this.collapsibleHeight);
-            this.collapsible.setAlpha((float) (1.0 - t));
+            this.collapsible.setAlpha((float) (1.0 - t) * factsReveal);
             this.collapsible.setHidden(foldVisible <= .01);
             this.foldClipHeight = foldVisible;
         }
@@ -321,12 +333,14 @@ public final class DetailHeader extends Panel {
         for (SPlayerButton button : this.actions) {
             // 这一颗此刻不成立（没有可收藏的上游、没有可进的重命名入口）：整颗不占位。
             if (button.isHidden()) continue;
+            if (button.getWidgetAlpha() != actionReveal) button.setAlpha(actionReveal);
             double buttonWidth = button.preferredWidth(ACTION_HEIGHT);
             button.setBounds(buttonX, actionBarY, buttonWidth, ACTION_HEIGHT);
             buttonX += buttonWidth + BUTTON_GAP;
         }
         if (this.search != null) {
             double searchWidth = this.search.layoutWidth(now);
+            if (this.search.getWidgetAlpha() != actionReveal) this.search.setAlpha(actionReveal);
             this.search.setBounds(this.infoLeft + this.infoWidth - searchWidth, actionBarY, searchWidth, ACTION_HEIGHT);
         }
         if (this.tabs != null) {
@@ -351,7 +365,7 @@ public final class DetailHeader extends Panel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        float alpha = this.getAlpha();
+        float alpha = this.getAlpha() * titleReveal;
         if (this.cover != null) {
             // 封面底下垫一块：纹理还没到（或这张单根本没有图）时不至于留一个透明的洞。
             double size = this.cover.getWidth();

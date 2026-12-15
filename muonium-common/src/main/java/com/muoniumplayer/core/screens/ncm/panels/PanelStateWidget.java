@@ -140,6 +140,7 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
      * 但不可点；后者若也是错误态，要一枚可点的。共用一枚就顾不过来。</p>
      */
     private static final class State {
+        LoadingPainter placeholder;
         final Kind kind;
         /** 加载/空状态的文案，或错误态的详情。 */
         final String message;
@@ -197,6 +198,24 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
     private double enterT = 1.0;
     /** 上一帧的 nanoTime，用来把淡入淡出按真实毫秒推进。 */
     private long lastFadeNanos;
+    private boolean deferSpinner;
+    private long loadingStarted;
+    private LoadingPainter searchPlaceholder;
+
+    @FunctionalInterface
+    interface LoadingPainter {
+        void draw(double x, double y, double width, double height, float alpha);
+    }
+
+    void searchPlaceholder(LoadingPainter painter) {
+        this.searchPlaceholder = painter;
+        this.loadingStarted = SPlayerStyle.frameNanos();
+        this.deferSpinner();
+    }
+
+    void deferSpinner() {
+        deferSpinner = true;
+    }
 
     public PanelStateWidget() {
         this.setClickable(false);
@@ -279,7 +298,9 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
      * 单独给出是为了让搜索页的四种状态都从同一个入口走，读代码时一眼看得出。
      */
     public PanelStateWidget searchLoading() {
-        return this.show(new State(Kind.LOADING, LOADING_LABEL, null, null, SEARCH));
+        State loading = new State(Kind.LOADING, LOADING_LABEL, null, null, SEARCH);
+        loading.placeholder = this.searchPlaceholder;
+        return this.show(loading);
     }
 
     /**
@@ -317,6 +338,10 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
     }
 
     private PanelStateWidget show(State next) {
+        // 搜索从请求发出时计时，旧列表淡出用掉的时间也算在内。
+        if (deferSpinner && next.kind == Kind.LOADING && next.placeholder == null) {
+            loadingStarted = SPlayerStyle.frameNanos();
+        }
         this.retire(this.current);
         this.current = next;
         // 新的一组要等淡出的各组都退干净才进；没有在淡出的，就立刻开始。
@@ -333,6 +358,8 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
      */
     private void retire(State state) {
         if (state == null) return;
+        // 尚未画出的加载图标不占用退出时间，也不阻塞内容和错误按钮。
+        if (deferSpinner && state.kind == Kind.LOADING && enterT <= 0) return;
         // 从它当前的浓度接着往下淡。
         state.leaveFrom = state == this.current ? this.enterT : state.leaveFrom;
         state.leaveT = 0.0;
@@ -367,7 +394,8 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         }
 
         // 入：等淡出的全走干净才开始；之后按真实毫秒推进。
-        if (this.current != null) {
+        boolean waiting = deferSpinner && isLoading() && SPlayerStyle.frameNanos() - loadingStarted < 100_000_000L;
+        if (this.current != null && !waiting) {
             if (this.enterT < 0.0 && this.leaving == null) this.enterT = 0.0;
             if (this.enterT >= 0.0) this.enterT = Math.min(1.0, this.enterT + frameMillis / FADE_MILLIS);
         }
@@ -376,7 +404,7 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         for (State state = this.leaving; state != null; state = state.leavingNext) {
             this.drawState(state, (float) (state.leaveFrom * (1.0 - state.leaveT)), false);
         }
-        if (this.current != null && this.enterT >= 0.0) {
+        if (this.current != null && !waiting && this.enterT >= 0.0) {
             this.drawState(this.current, (float) this.enterT, true);
         }
     }
@@ -398,7 +426,7 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
 
     /** 推进并返回本帧毫秒数；第一帧与断档（>64ms）按 0 处理。 */
     private double advanceFadeClock() {
-        final long now = System.nanoTime();
+        final long now = SPlayerStyle.frameNanos();
         final long previous = this.lastFadeNanos;
         this.lastFadeNanos = now;
         if (previous == 0L) return 0.0;
@@ -422,6 +450,10 @@ public final class PanelStateWidget extends AbstractWidget<PanelStateWidget> {
         final double height = this.getHeight();
         final double centerX = x + width * .5;
         final float host = this.getAlpha();
+        if (state.placeholder != null) {
+            state.placeholder.draw(x, y, width, height, host * fade);
+            return;
+        }
         final CFontRenderer textFont = SPlayerStyle.textSm(false);
         final double textLine = lineHeight(textFont);
 

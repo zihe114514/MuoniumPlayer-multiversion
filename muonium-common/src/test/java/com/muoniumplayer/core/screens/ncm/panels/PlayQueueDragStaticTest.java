@@ -28,6 +28,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class PlayQueueDragStaticTest {
 
+    @Test
+    void queueEntranceDelayStopsGrowingAfterTheFirstRows() {
+        assertEquals(0, PlayQueuePanel.entranceDelayMillis(0));
+        assertTrue(PlayQueuePanel.entranceDelayMillis(1) > 0);
+        assertEquals(PlayQueuePanel.entranceDelayMillis(6), PlayQueuePanel.entranceDelayMillis(10_000));
+        assertTrue(PlayQueuePanel.entranceDelayMillis(10_000) <= 110);
+    }
+
     private static final Path PANEL = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "panels", "PlayQueuePanel.java"));
 
@@ -92,7 +100,7 @@ class PlayQueueDragStaticTest {
         assertTrue(clip.contains("dragOverhangX") && clip.contains("dragOverhangY"),
                 "列表的裁剪矩形又写死成自己的框：提起来放大的那一行左右各被削掉约 3 像素");
         // 外扩量在父面板里已经按抽屉内边距夹过一次，这里再夹一道只会掩盖上层的错。
-        assertTrue(body.contains("Math.min(DRAWER_PADDING,"),
+        assertTrue(body.contains("double overhangLimit = SPlayerStyle.px(8)") && count(body, "Math.min(overhangLimit,") == 2,
                 "外扩没有以抽屉内边距封顶：行会画出抽屉外面");
         String settling = between(body, "double lifted = 0.0;", "dragOverhangY =");
         assertTrue(settling.contains("this.rows.get(slot)") && settling.contains("this.fadingRows.get(index)")

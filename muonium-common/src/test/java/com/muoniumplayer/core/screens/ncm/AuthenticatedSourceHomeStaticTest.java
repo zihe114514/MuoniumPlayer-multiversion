@@ -24,14 +24,11 @@ class AuthenticatedSourceHomeStaticTest {
     @DisplayName("主页展示 YouTube、Spotify 与 Apple 的推荐歌曲，而非账号歌单集合")
     void authenticatedHomeProvidersAreWired() throws IOException {
         String home = read("com/muoniumplayer/core/screens/ncm/panels/HomePanel.java");
-        String classic = read("com/muoniumplayer/core/screens/ncm/panels/ClassicHomePanel.java");
         String providers = read("com/muoniumplayer/core/ncm/music/HomeRecommendations.java");
-        for (String panel : new String[]{home, classic}) {
-            assertTrue(panel.contains("HomeRecommendations.subscribe(platform,"));
-            assertFalse(panel.contains("Thread.sleep("));
-            assertTrue(panel.contains("recommendations.close()"));
-            assertTrue(panel.contains("recommendations.invalidated()"));
-        }
+        assertTrue(home.contains("HomeRecommendations.subscribe(platform,"));
+        assertFalse(home.contains("Thread.sleep("));
+        assertTrue(home.contains("recommendations.close()"));
+        assertTrue(home.contains("recommendations.invalidated()"));
         assertTrue(providers.contains("case YOUTUBE -> youtube()") && providers.contains("accountRecommendations(60)"));
         assertTrue(providers.contains("case SPOTIFY -> spotify()") && providers.contains("accountHomeShelves()"));
         assertTrue(providers.contains("recommendationSongShelves()") && providers.contains("AppleChartsService.chartTracks("));

@@ -96,9 +96,8 @@ class QueuePopoverStaticTest {
                 "弹层背后是我们自己画的内容区，不在采集里 —— 贴真背景会变成透着晴天的窗");
         assertTrue(popover.contains("setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f))"),
                 "底色没压薄：玻璃主题下贴上去的背景会被自己的实心色挡回去");
-        // 行仍在抽屉那块玻璃里面：只上边光，由 PlayQueuePanel 自己负责（SheetGlassCoverageStaticTest 钉着）。
-        assertTrue(popover.contains("this.content.setEmbedded(true);"),
-                "弹层没有把列表切到嵌入模式：会同时出现抽屉表头与弹层表头两套");
+        assertTrue(read(PANEL).contains("this.addChild(this.list);"));
+        assertFalse(read(PANEL).contains("this.drawer"));
     }
 
     @Test
@@ -166,15 +165,13 @@ class QueuePopoverStaticTest {
         assertTrue(popover.contains("new PlayQueuePanel()"), "弹层没有复用 PlayQueuePanel");
 
         String panel = read(PANEL);
-        // 嵌入分支只排行、不重排抽屉；非嵌入那条路径一个字没动，经典布局仍在用它。
-        // read() 会剥掉注释，所以锚点只能用代码本身。
-        String branch = between(panel,
-                "this.list\n                    .setBounds(this.embeddedListWidth, this.embeddedListHeight)",
-                "this.drawer.setHidden(false);");
-        assertTrue(branch.contains("this.layoutRows(mouseX, mouseY, frameMs)"),
-                "嵌入分支没有复用同一套行布局：拖动/入场/淡出会在弹层里失效");
-        assertTrue(branch.contains("this.emptyHint.setHidden(true)"),
-                "嵌入后旧的那句空提示还在：会与弹层的空状态叠成两句");
+        String branch = between(panel, "public void onRender(double mouseX, double mouseY)", "private void layoutRows(");
+        assertTrue(branch.contains("this.list.setBounds(this.embeddedListWidth, this.embeddedListHeight)"));
+        assertTrue(branch.contains("this.layoutRows(mouseX, mouseY, frameMs)"));
+        assertFalse(branch.contains("syncRows()"));
+        assertTrue(popover.contains("this.content.measureEmbedded(maxListHeight)"));
+        assertTrue(popover.contains("this.flowSort.setHidden(!showSort)") && popover.contains("this.content.canSort()"));
+        assertTrue(popover.contains("this.content.toggleSort();") && popover.contains("this.content.status()"));
     }
 
     private static double constant(final String source, final String name) {

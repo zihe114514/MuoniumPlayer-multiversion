@@ -304,7 +304,9 @@ class KuGouUiParityStaticTest {
     @DisplayName("音质菜单只在探到结果之后才置灰，且探测不在每帧回调里")
     void qualityMenuDoesNotBlockRenderThread() throws Exception {
         String bar = read(PANELS, "ControlsBar.java");
-        assertTrue(bar.contains("if (!qualityMenuOpen) refreshKuGouQualityOptions();"),
+        assertTrue(bar.contains("if (!qualityMenuOpen) prepareQualityMenu();")
+                        && bar.contains("private void prepareQualityMenu() {\n        refreshKuGouQualityOptions();")
+                        && bar.indexOf("refreshKuGouQualityOptions();") == bar.lastIndexOf("refreshKuGouQualityOptions();"),
                 "探测挂在「打开菜单」这一次用户动作上");
         assertFalse(bar.contains("refreshKuGouQualityOptions();\n                        double scale"),
                 "不许出现在每帧渲染回调里");

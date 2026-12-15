@@ -42,7 +42,6 @@ import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
 import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
 import com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel;
 import com.muoniumplayer.core.screens.ncm.panels.PersonalFmPanel;
-import com.muoniumplayer.core.screens.ncm.panels.PlayQueuePanel;
 import com.muoniumplayer.core.screens.ncm.panels.QueuePopover;
 import com.muoniumplayer.core.screens.ncm.panels.QueueSurface;
 import com.muoniumplayer.core.screens.ncm.panels.StatisticsPanel;
@@ -84,26 +83,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     RectWidget currentPanelBg = new RectWidget();
 
-    /**
-     * 换页转场的历史基准时长（毫秒）。实际时长还要除以用户配置的「界面切换动画速度」
-     * （{@link HudConfig#playerUiSwitchSpeed}，默认 3.0），与 {@code CoverHeroTransition} 同一口径：
-     * 默认观感约 200ms，把倍率调回 1.0 就是这条基准值。
-     */
-    private static final double PANEL_TRANSITION_MS = 600.0;
-    /** 横向推入/推出的幅度（设计像素）。短距离只交代方向，不制造拖拽感。 */
-    private static final double PANEL_SLIDE_DISTANCE = 18.0;
     /** 旧页透明到这个程度以后不再跑整棵控件树，避免为不可见内容付渲染成本。 */
     private static final double PANEL_OLD_PAGE_RENDER_CUTOFF = .045;
 
-    /** 转场期间被换下去的那张旧页。它和新页<b>同时</b>画，见渲染里的换页段。 */
+    /** 离场结束时释放上一页，随后接入新页。 */
     NCMPanel prevAnimatingPanel = null;
     NCMPanel currentPanel = null;
     /** 旧页被换下去那一刻的不透明度。中途再切页时它小于 1，转场就从这里接着往下淡。 */
     float prevAnimatingPanelAlpha = 0f;
-    /** 本次换页的进度：0 = 刚切页，1 = 已经停稳。没有旧页时它就是 1。 */
-    private double panelTransitionT = 1.0;
-    /** 当前帧是否正在绘制栏目切换。面板条目据此跳过自己的二级进场，避免动画套动画。 */
-    private boolean panelTransitionActive;
     /** 这次换页是「后退」。位移方向要镜像，否则返回键看起来像又前进了一页。 */
     private boolean panelTransitionBackward;
     /**
@@ -126,29 +113,19 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private final SPlayerRouteTransition splayerRouteTransition = new SPlayerRouteTransition();
     private boolean splayerQuietReplaceRequested;
 
-    /**
-     * 面板切换帧的轻量渲染闸门。
-     *
-     * <p>栏目切换本身已经负责整页的淡入与位移，主页卡片、曲目行再各自做一遍落入动画会
-     * 同时增加矩阵和透明度层，而且看起来像两套动画互相抢节奏。进场条目在切换帧直接
-     * 落位，滚动到新视口的条目仍然保留自己的进场。</p>
-     */
-    public static boolean isPanelTransitionRunning() {
-        return instance != null && (instance.panelTransitionActive || instance.splayerRouteTransition.isRunning());
+    /** 仅向当前接力落点提供进度，旧页、普通切换和回退卡片不继承这条时间线。 */
+    public static double playlistArrival(NCMPanel panel) {
+        NCMScreen screen = instance;
+        if (screen == null || screen.currentPanel != panel || !screen.splayerRouteTransition.isCoverHero()
+                || !PlaylistCoverHero.coversYield(panel)) return 1.0;
+        return screen.splayerRouteTransition.coverEased();
     }
 
     @Getter
     ControlsBar controlsBar;
 
-    /**
-     * 底部“下一首播放”的表面；与 controlsBar 一样由本屏幕直接渲染，不属于 basePanel。
-     * 经典布局是 {@link PlayQueuePanel} 抽屉，SPlayer 布局是 {@link QueuePopover} 弹层，
-     * 由 {@link #layoutQueue()} 按当前布局二选一。
-     *
-     * <p>不挂 {@code @Getter}：这一字段要对外给两种读法（见 {@link #getPlayQueuePanel()} 与
-     * {@link #queueSurface()}），返回类型不同，Lombok 生成的那一个会让手写的同名方法落空。</p>
-     */
-    QueueSurface playQueuePanel;
+    /** 待播弹层由宿主直接布局，播放栏只通过 QueueSurface 操作它。 */
+    private QueuePopover playQueuePanel;
 
     public MusicLyricsPanel musicLyricsPanel = null;
 
@@ -303,47 +280,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         CursorUtils.setCursor(CursorUtils.ARROW);
     }
 
-    private boolean uiStyleReloadRequested;
-
-    /** Apply style changes in the next UI update after the current input dispatch finishes. */
-    public void reloadUiStyle() {
-        this.uiStyleReloadRequested = true;
-        this.markDirty();
-    }
-
-    /** Geometry and input must follow the built shell until its replacement is ready. */
-    private boolean isSPlayerLayout() {
-        return this.playlistsPanel == null ? NCMPlayerConfig.isSPlayerUiEnabled()
-                : this.playlistsPanel.isSPlayerLayout();
-    }
-
-    private void discardUiStyleState() {
-        if (this.currentPanel instanceof HomePanel) ((HomePanel) this.currentPanel).onHostClosed();
-        if (this.prevAnimatingPanel instanceof HomePanel) ((HomePanel) this.prevAnimatingPanel).onHostClosed();
-        if (this.currentPanel != null) this.finishDroppedPanel(this.currentPanel);
-        if (this.prevAnimatingPanel != null) this.finishDroppedPanel(this.prevAnimatingPanel);
-        ++this.contentHostGeneration;
-        this.navigationRequests.invalidate();
-        this.actions.clear();
-        this.currentActionPointer = 0;
-        this.pendingNavigationBackward = false;
-        this.pendingPanelNavigationKey = null;
-        this.panelSoloFadeRequested = false;
-        this.panelSoloFadeActive = false;
-        this.panelTransitionActive = false;
-        this.prevAnimatingPanel = null;
-        this.currentPanel = null;
-        this.panelTransitionT = 1.0;
-        this.contentHitStateStale = false;
-        this.transitionContent.clear();
-        PlaylistCoverHero.end();
-        this.splayerRouteTransition.reset();
-        this.splayerQuietReplaceRequested = false;
-        this.clearKeepAliveCache();
-        // Do not reuse the old sidebar's input fields, header menu or animation state.
-        this.playlistsPanel = null;
-    }
-
     private HomePanel keepAliveHome;
     private StatisticsPanel keepAliveStats;
     private FavoritesPanel keepAliveFavorites;
@@ -445,11 +381,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         if (this.dirty) {
             this.dirty = false;
-            if (this.uiStyleReloadRequested) {
-                this.uiStyleReloadRequested = false;
-                this.discardUiStyleState();
-            }
-
             /*
              * 刷新帐号/歌单会重建侧栏和控制栏，但内容面板并不属于 basePanel，
              * 因此可以安全保留。此前这里无条件 new HomePanel()，导致用户在
@@ -538,6 +469,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         // 速度对话框可能在拖动途中（滑块只改本地值，松手才写）：宿主关闭算一种松手，
         // 把拖到一半的值结算掉，而不是连同这一层一起丢掉。输出信息只读，直接摘除。
+        if (this.musicSearchOverlay != null) {
+            this.musicSearchOverlay.requestClose();
+            this.musicSearchOverlay = null;
+        }
         if (this.playbackSpeedOverlay != null) {
             this.playbackSpeedOverlay.onHostClosed();
             this.playbackSpeedOverlay = null;
@@ -599,12 +534,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.basePanel.addChild(this.currentPanelBg);
 
         this.currentPanelBg.setBeforeRenderCallback(() -> {
-            // SPlayer 额外预留顶栏与横跨底边的播放栏；Classic 保持 dev 原来的内容区几何。
-            boolean splayer = this.isSPlayerLayout();
-            double headerHeight = splayer ? this.getHeaderHeight() : 0.0;
-            double controlsHeight = splayer
-                    ? this.getControlsHeight()
-                    : Math.min(this.getPanelHeight(), Math.max(28.0, this.getPanelHeight() * .07));
+            double headerHeight = this.getHeaderHeight();
+            double controlsHeight = this.getControlsHeight();
             this.currentPanelBg.setBounds(
                     playlistsPanel.getWidth(),
                     headerHeight,
@@ -628,27 +559,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     private void layoutQueue() {
         boolean queueWasOpen = this.playQueuePanel != null && this.playQueuePanel.isOpen();
-        // 两种布局各用各的表面：经典是底部滑入的抽屉，SPlayer 是从待播键上方长出的弹层。
-        // 字段名与这个方法名不变：FirstOpenPrewarmStaticTest 钉着预热顺序，宿主的十二处
-        // 调用点也只认 QueueSurface 这一组契约。
-        this.playQueuePanel = NCMPlayerConfig.isSPlayerUiEnabled()
-                ? new QueuePopover() : new PlayQueuePanel();
-        ((NCMPanel) this.playQueuePanel).onInit();
+        this.playQueuePanel = new QueuePopover();
+        this.playQueuePanel.onInit();
         if (queueWasOpen) this.playQueuePanel.setOpen(true);
     }
 
-    /**
-     * 经典布局的抽屉实例。{@code ClassicControlsBar} 只在经典布局下运行，那时字段里装的就是它；
-     * SPlayer 布局下返回 null，那一侧的 {@code ControlsBar} 走 {@link #queueSurface()}，不会调到这里。
-     *
-     * <p>手写这一份是为了保住返回类型：字段已经是 {@link QueueSurface}，Lombok 见到同名手写方法
-     * 就不再生成 getter。</p>
-     */
-    public PlayQueuePanel getPlayQueuePanel() {
-        return this.playQueuePanel instanceof PlayQueuePanel ? (PlayQueuePanel) this.playQueuePanel : null;
-    }
-
-    /** 当前布局下那块待播队列的表面（经典抽屉或 SPlayer 弹层）；布局尚未装配时为 null。 */
     public QueueSurface queueSurface() {
         return this.playQueuePanel;
     }
@@ -813,7 +728,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (!PlayerIslandTransition.needsFrameBudget()) {
             com.muoniumplayer.core.management.FontAssetDownload.pollFromRenderThread();
         }
-        this.panelTransitionActive = false;
 
         // 「本次启动第一次打开播放器」的模型提示。放在这里而不是 initGui：岛屿展开动画跑完
         // 才算真的「打开了播放器」，在动画中间糊一张卡片会跟展开过程打架。内部自带
@@ -863,7 +777,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     private void renderCurrentPanelViewport(double mouseX, double mouseY, int dWheel, int baseDWheel,
                                             boolean motionRunning, boolean cachedViewport,
-                                            float alpha, float currentAlpha, double translateX) {
+                                            float alpha, float currentAlpha) {
         this.currentPanel.setAlpha(currentAlpha);
         // Move hit rectangles with the page, leaving the outer clip fixed.
         double lift = this.splayerRouteTransition.enterOffset(this.panelTransitionBackward);
@@ -876,11 +790,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
 
-        boolean translate = Math.abs(translateX) > 1e-4;
-        if (translate) {
-            api.getGLStateManager().pushMatrix();
-            api.getGLStateManager().translate(translateX, 0.0, 0.0);
-        }
         // 正常界面始终实时；运动期才复用最近的稳定内容区，控制栏不进缓存。
         boolean cacheFrame = motionRunning && this.transitionContent.isArmed();
         long contentStarted = this.transitionMetrics.start();
@@ -901,9 +810,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         this.transitionMetrics.finish(cached ? PlayerTransitionMetrics.COMPOSITE
                 : PlayerTransitionMetrics.CONTENT, contentStarted);
-        if (translate) {
-            api.getGLStateManager().popMatrix();
-        }
 
         if (!motionRunning && this.isContentLayoutReady() && alpha >= .999f
                 && this.currentPanel instanceof HomePanel
@@ -957,10 +863,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 队列抽屉同理：它盖在内容页上，滚它的时候下面的歌单必须停住。
         boolean queueCapturesWheel = this.playQueuePanel != null
                 && this.playQueuePanel.capturesWheel(mouseX, mouseY);
-        boolean headerMenu = isSPlayerLayout() && playlistsPanel != null
+        boolean headerMenu = playlistsPanel != null
                 && playlistsPanel.getHeaderLayer() != null && playlistsPanel.getHeaderLayer().isMenuOpen();
         boolean controlsCapture = controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY);
         boolean blocked = modal != null || musicLyricsPanel != null || headerMenu;
+        if (controlsBar != null) {
+            controlsBar.prepareInput(blocked || closing || initialLayoutStage != 0 || scrollCapture.active());
+        }
         int baseDWheel = blocked || queueCapturesWheel || controlsCapture ? 0 : wheel;
         int lyricsDWheel = modal == null ? wheel : 0;
         int queueDWheel = !blocked && queueCapturesWheel && !controlsCapture ? wheel : 0;
@@ -1022,18 +931,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 this.basePanel.setAlpha(alpha);
                 if (cachedViewport) {
                     // 快照已包含内容区底色；这里只画内容区以外的部分，避免半透明背景被叠两次。
-                    // Classic 只需补侧栏；SPlayer 还要补顶栏和横跨底边的播放栏。
                     StencilClipManager.beginClip(() -> {
                         Rect.draw(this.basePanel.getX(), this.basePanel.getY(),
                                 Math.max(0.0, this.currentPanelBg.getX() - this.basePanel.getX()),
                                 this.basePanel.getHeight(), -1);
-                        if (this.isSPlayerLayout()) {
-                            Rect.draw(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
-                                    Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()), -1);
-                            double contentBottom = this.currentPanelBg.getY() + this.currentPanelBg.getHeight();
-                            Rect.draw(this.currentPanelBg.getX(), contentBottom, this.currentPanelBg.getWidth(),
-                                    Math.max(0.0, this.basePanel.getY() + this.basePanel.getHeight() - contentBottom), -1);
-                        }
+                        Rect.draw(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
+                                Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()), -1);
+                        double contentBottom = this.currentPanelBg.getY() + this.currentPanelBg.getHeight();
+                        Rect.draw(this.currentPanelBg.getX(), contentBottom, this.currentPanelBg.getWidth(),
+                                Math.max(0.0, this.basePanel.getY() + this.basePanel.getHeight() - contentBottom), -1);
                     });
                 }
                 this.basePanel.renderWidget(mouseX, mouseY, baseDWheel);
@@ -1041,123 +947,51 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 // 在子组件/帧缓冲渲染后重新断言根圆角裁剪。
                 StencilClipManager.restoreActiveClip();
 
-                // 换页转场：SPlayer 布局严格对齐 SPlayer-Next（route-fade out-in 纯淡切换、无横移；
-                // 仅封面接力禁用根过渡等待、保留 320ms 封面飞行）；Classic 保留既有交叉横移。
-                if (this.isSPlayerLayout()) {
-                    this.splayerRouteTransition.step(Math.min(40.0, SPlayerStyle.frameMillis()), HudConfig.playerUiSwitchSpeed);
-                    if (this.splayerRouteTransition.consumeCompletedLeave() && this.prevAnimatingPanel != null) {
-                        this.finishDroppedPanel(this.prevAnimatingPanel);
-                        this.prevAnimatingPanel = null;
-                    }
-                    this.panelTransitionActive = this.splayerRouteTransition.isRunning();
-                    final double heroProgress = this.splayerRouteTransition.coverEased();
-                    if (this.splayerRouteTransition.isLeaving() && this.prevAnimatingPanel != null) {
-                        float oldAlpha = Math.min(this.basePanel.getAlpha(), this.splayerRouteTransition.oldAlpha());
-                        this.prevAnimatingPanel.setAlpha(oldAlpha);
-                        this.prevAnimatingPanel.setBounds(this.currentPanelBg.getX(),
-                                this.currentPanelBg.getY() + this.splayerRouteTransition.leaveOffset(),
-                                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
-                        if (oldAlpha > PANEL_OLD_PAGE_RENDER_CUTOFF) {
-                            StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(),
-                                    this.currentPanelBg.getY(), this.currentPanelBg.getWidth(),
-                                    this.currentPanelBg.getHeight(), -1));
-                            this.prevAnimatingPanel.renderWidget(-1000000.0, -1000000.0, 0);
-                            StencilClipManager.endClip();
-                        }
-                        if (this.currentPanel != null) {
-                            this.currentPanel.setAlpha(0f);
-                            this.currentPanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                                    this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
-                            if (this.currentPanel instanceof HomePanel) {
-                                ((HomePanel) this.currentPanel).pumpPendingUi();
-                            }
-                        }
-                    } else if (this.currentPanel != null) {
-                        float currentAlpha = Math.min(this.basePanel.getAlpha() * pageReveal,
-                                this.splayerRouteTransition.newAlpha());
-                        this.renderCurrentPanelViewport(mouseX, mouseY, dWheel, baseDWheel,
-                                motionRunning, cachedViewport, alpha, currentAlpha, 0.0);
-                    }
-                    if (!this.splayerRouteTransition.isRunning()) {
-                        this.panelSoloFadeActive = false;
-                    }
-                    StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                            this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
-                    PlaylistCoverHero.render(heroProgress);
-                    StencilClipManager.endClip();
-                    this.panelTransitionActive = false;
-                } else {
-                    if (this.prevAnimatingPanel != null || this.panelSoloFadeActive) {
-                        this.panelTransitionT = Math.min(1.0,
-                                this.panelTransitionT + panelTransitionStepMillis() / panelTransitionMillis());
-                    }
-                    final double transitionEased = (PlaylistCoverHero.isActive()
-                            ? TransitionCurveCache.COVER : TransitionCurveCache.MOTION).at(this.panelTransitionT);
-                    // 音源切换没有「上一页」可推：只让新页淡入，不做横向位移，免得和侧栏换代抢方向。
-                    final double slideDistance = this.panelSoloFadeActive ? 0.0
-                            : PANEL_SLIDE_DISTANCE * (this.panelTransitionBackward ? -1.0 : 1.0);
-                    this.panelTransitionActive = this.prevAnimatingPanel != null || this.panelSoloFadeActive;
-
-                    // 旧页淡出比新页淡入更快一档：两层同框的时间越短，越读不出「叠影」，收尾也更利落。
-                    final float oldPageAlpha = this.prevAnimatingPanel == null ? 0f
-                            : this.prevAnimatingPanelAlpha
-                            * (float) Math.pow(1.0 - transitionEased, 1.45);
-
-                    if (this.prevAnimatingPanel != null) {
-                        // 中途再切一次页时，这张旧页可能还在自己淡进来的半路上。从它<b>当前</b>的不透明度
-                        // 接着往下淡，而不是先跳回全亮。旧页透明到阈值以下后不再遍历它，最后这段只画新页。
-                        this.prevAnimatingPanel.setAlpha(Math.min(this.basePanel.getAlpha(), oldPageAlpha));
-                        this.prevAnimatingPanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
-
-                        if (oldPageAlpha > PANEL_OLD_PAGE_RENDER_CUTOFF) {
-                            // 位移必须裁在内容区里：旧页推出去不允许糊到左侧导航栏上。
-                            StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(),
-                                    this.currentPanelBg.getY(), this.currentPanelBg.getWidth(),
-                                    this.currentPanelBg.getHeight(), -1));
-
-                            api.getGLStateManager().pushMatrix();
-                            api.getGLStateManager().translate(-slideDistance * transitionEased, 0.0, 0.0);
-                            // 旧页只做视觉退场，不参与悬停、滚轮或光标命中，避免两个页面同时跑交互状态。
-                            this.prevAnimatingPanel.renderWidget(-1000000.0, -1000000.0, 0);
-                            api.getGLStateManager().popMatrix();
-
-                            StencilClipManager.endClip();
-                        }
-
-                        if (this.panelTransitionT >= 1.0) {
-                            this.finishDroppedPanel(this.prevAnimatingPanel);
-                            this.prevAnimatingPanel = null;
-                        }
-                    }
-
-                    if (this.currentPanel != null) {
-                        float currentAlpha = Math.min(this.basePanel.getAlpha() * pageReveal, (float) transitionEased);
-                        this.renderCurrentPanelViewport(mouseX, mouseY, dWheel, baseDWheel,
-                                motionRunning, cachedViewport, alpha, currentAlpha,
-                                slideDistance * (1.0 - transitionEased));
-                    }
-
-                    // 音源切换专场的淡入收尾：下一帧起恢复普通换页判定。
-                    if (this.panelSoloFadeActive && this.panelTransitionT >= 1.0) {
-                        this.panelSoloFadeActive = false;
-                    }
-
-                    // 接力封面画在两页之上、仍裁在内容区里。这层裁剪是最后一道保险，不是主要手段：
-                    // 真正保证画面不漏出去的是 PlaylistCoverHero 自己拒绝对不上视口的起落点（见它的
-                    // {@code viewport} 参数）。进度直接喂转场那条 eased，封面才和新页同一次落地。
-                    StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                            this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
-                    PlaylistCoverHero.render(transitionEased);
-                    StencilClipManager.endClip();
-                    this.panelTransitionActive = false;
+                // 先淡出旧页，再接入新页。封面接力与换源使用同一时钟。
+                this.splayerRouteTransition.step(Math.min(40.0, SPlayerStyle.frameMillis()), HudConfig.playerUiSwitchSpeed);
+                if (this.splayerRouteTransition.consumeCompletedLeave() && this.prevAnimatingPanel != null) {
+                    this.finishDroppedPanel(this.prevAnimatingPanel);
+                    this.prevAnimatingPanel = null;
                 }
+                final double heroProgress = this.splayerRouteTransition.coverEased();
+                if (this.splayerRouteTransition.isLeaving() && this.prevAnimatingPanel != null) {
+                    float oldAlpha = Math.min(this.basePanel.getAlpha(), this.splayerRouteTransition.oldAlpha());
+                    this.prevAnimatingPanel.setAlpha(oldAlpha);
+                    this.prevAnimatingPanel.setBounds(this.currentPanelBg.getX(),
+                            this.currentPanelBg.getY() + this.splayerRouteTransition.leaveOffset(),
+                            this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+                    if (oldAlpha > PANEL_OLD_PAGE_RENDER_CUTOFF) {
+                        StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(),
+                                this.currentPanelBg.getY(), this.currentPanelBg.getWidth(),
+                                this.currentPanelBg.getHeight(), -1));
+                        this.prevAnimatingPanel.renderWidget(-1000000.0, -1000000.0, 0);
+                        StencilClipManager.endClip();
+                    }
+                    if (this.currentPanel != null) {
+                        this.currentPanel.setAlpha(0f);
+                        this.currentPanel.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
+                                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+                        if (this.currentPanel instanceof HomePanel) {
+                            ((HomePanel) this.currentPanel).pumpPendingUi();
+                        }
+                    }
+                } else if (this.currentPanel != null) {
+                    float currentAlpha = Math.min(this.basePanel.getAlpha() * pageReveal,
+                            this.splayerRouteTransition.newAlpha());
+                    this.renderCurrentPanelViewport(mouseX, mouseY, dWheel, baseDWheel,
+                            motionRunning, cachedViewport, alpha, currentAlpha);
+                }
+                if (!this.splayerRouteTransition.isRunning()) {
+                    this.panelSoloFadeActive = false;
+                }
+                StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
+                        this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
+                PlaylistCoverHero.render(heroProgress);
+                StencilClipManager.endClip();
 
-                // 队列抽屉盖在内容页之上、控制栏之下，并且被裁剪在内容区域内，
-                // 因此它的滑入滑出只会在播放器里发生，不会溢到外框上。
+                // 待播弹层在内容区域内裁剪，顶栏和底栏保持可用。
                 if (this.playQueuePanel != null && this.playQueuePanel.isVisible()) {
-                    // 装配/渲染按 NCMPanel 调（那几个链式 setter 的返回类型是各实现自己的 SELF）。
-                    NCMPanel queueSurface = (NCMPanel) this.playQueuePanel;
+                    QueuePopover queueSurface = this.playQueuePanel;
                     queueSurface.setAlpha(alpha);
                     queueSurface.setBounds(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                             this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
@@ -1170,7 +1004,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
                 // 顶栏（后退/前进、搜索、音源、账号、设置）画在内容页与队列抽屉之上：
                 // 搜索联想下拉要压住内容区，而不是被内容区盖住。
-                if (this.isSPlayerLayout() && this.playlistsPanel != null) {
+                if (this.playlistsPanel != null) {
                     NavigateBar.HeaderLayer header = this.playlistsPanel.getHeaderLayer();
                     header.setAlpha(alpha * pageReveal);
                     header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
@@ -1181,22 +1015,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
                 if (this.controlsBar != null && (this.initialLayoutStage == 0 || this.initialLayoutStage >= 4)) {
                     this.controlsBar.setAlpha(alpha * controlsReveal);
-                    if (this.isSPlayerLayout()) {
-                        double controlsHeight = this.getControlsHeight();
-                        this.controlsBar.setBounds(this.basePanel.getX(),
-                                this.basePanel.getY() + this.getPanelHeight() - controlsHeight,
-                                this.getPanelWidth(), controlsHeight);
-                    } else {
-                        // Same rect the dev shell used before the SPlayer merge: the content area
-                        // starts right of the sidebar and stops above this bar.
-                        double classicControlsHeight = Math.min(this.getPanelHeight(),
-                                Math.max(28.0, this.getPanelHeight() * .07));
-                        this.controlsBar.setBounds(
-                                this.basePanel.getX() + this.playlistsPanel.getWidth(),
-                                this.basePanel.getY() + this.getPanelHeight() - classicControlsHeight,
-                                Math.max(0.0, this.getPanelWidth() - this.playlistsPanel.getWidth()),
-                                classicControlsHeight);
-                    }
+                    double controlsHeight = this.getControlsHeight();
+                    this.controlsBar.setBounds(this.basePanel.getX(),
+                            this.basePanel.getY() + this.getPanelHeight() - controlsHeight,
+                            this.getPanelWidth(), controlsHeight);
                     this.controlsBar.renderWidget(mouseX, mouseY, controlsWheel);
                     StencilClipManager.restoreActiveClip();
                 }
@@ -1730,7 +1552,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * 会退回那个中转页，它的 {@code onInit} 又重新加载一次再把人送走 —— 返回键看起来失效。</p>
      */
     public void replaceCurrentPanel(NCMPanel panel) {
-        if (this.isSPlayerLayout() && panel != null && this.currentPanel != null
+        if (panel != null && this.currentPanel != null
                 && this.currentPanel.getClass() == panel.getClass()) {
             this.splayerQuietReplaceRequested = true;
         }
@@ -1883,136 +1705,81 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if (this.isSPlayerLayout()) {
-            boolean soloFade = this.panelSoloFadeRequested;
-            this.panelSoloFadeRequested = false;
-            this.splayerRouteTransition.captureDirection(this.panelTransitionBackward, this.pendingNavigationBackward);
-            this.panelTransitionBackward = this.pendingNavigationBackward;
-            this.pendingNavigationBackward = false;
+        boolean soloFade = this.panelSoloFadeRequested;
+        this.panelSoloFadeRequested = false;
+        this.splayerRouteTransition.captureDirection(this.panelTransitionBackward, this.pendingNavigationBackward);
+        this.panelTransitionBackward = this.pendingNavigationBackward;
+        this.pendingNavigationBackward = false;
 
-            if (quietReplace || soloFade || PlaylistCoverHero.isActive()) {
+        if (quietReplace || soloFade || PlaylistCoverHero.isActive()) {
+            if (this.prevAnimatingPanel != null && this.prevAnimatingPanel != panel) {
+                this.finishDroppedPanel(this.prevAnimatingPanel);
+            }
+            if (this.currentPanel != null && this.currentPanel != panel) {
+                this.finishDroppedPanel(this.currentPanel);
+            }
+            this.prevAnimatingPanel = null;
+            this.prevAnimatingPanelAlpha = 0f;
+            this.currentPanel = panel;
+            if (quietReplace) {
+                this.splayerRouteTransition.reset();
+                this.panelSoloFadeActive = false;
+            } else {
+                this.panelSoloFadeActive = soloFade;
+                this.splayerRouteTransition.begin(false, 0f, soloFade, PlaylistCoverHero.isActive());
+            }
+        } else if (this.splayerRouteTransition.isLeaving() && this.prevAnimatingPanel != null) {
+            // Interrupted while previous page is still fading out: keep the outgoing fade continuous
+            // and swap out only the not-yet-shown pending panel so there is zero blink.
+            if (this.currentPanel != null && this.currentPanel != panel && this.currentPanel != this.prevAnimatingPanel) {
+                this.finishDroppedPanel(this.currentPanel);
+            }
+            this.currentPanel = panel;
+            this.splayerRouteTransition.begin(true, this.prevAnimatingPanelAlpha, false, false);
+        } else {
+            if (this.prevAnimatingPanel != null
+                    && this.prevAnimatingPanel != this.currentPanel
+                    && this.prevAnimatingPanel != panel) {
+                this.finishDroppedPanel(this.prevAnimatingPanel);
+            }
+            this.prevAnimatingPanelAlpha = this.currentPanel == null ? 0f : this.currentPanel.getAlpha();
+            this.prevAnimatingPanel = this.currentPanel;
+            this.currentPanel = panel;
+            this.splayerRouteTransition.begin(this.prevAnimatingPanel != null,
+                    this.prevAnimatingPanelAlpha, false, false);
+            if (!this.splayerRouteTransition.isLeaving()) {
                 if (this.prevAnimatingPanel != null && this.prevAnimatingPanel != panel) {
                     this.finishDroppedPanel(this.prevAnimatingPanel);
                 }
-                if (this.currentPanel != null && this.currentPanel != panel) {
-                    this.finishDroppedPanel(this.currentPanel);
-                }
                 this.prevAnimatingPanel = null;
                 this.prevAnimatingPanelAlpha = 0f;
-                this.currentPanel = panel;
-                if (quietReplace) {
-                    this.splayerRouteTransition.reset();
-                    this.panelSoloFadeActive = false;
-                } else {
-                    this.panelSoloFadeActive = soloFade;
-                    this.splayerRouteTransition.begin(false, 0f, soloFade, PlaylistCoverHero.isActive());
-                }
-            } else if (this.splayerRouteTransition.isLeaving() && this.prevAnimatingPanel != null) {
-                // Interrupted while previous page is still fading out: keep the outgoing fade continuous
-                // and swap out only the not-yet-shown pending panel so there is zero blink.
-                if (this.currentPanel != null && this.currentPanel != panel && this.currentPanel != this.prevAnimatingPanel) {
-                    this.finishDroppedPanel(this.currentPanel);
-                }
-                this.currentPanel = panel;
-                this.splayerRouteTransition.begin(true, this.prevAnimatingPanelAlpha, false, false);
-            } else {
-                if (this.prevAnimatingPanel != null
-                        && this.prevAnimatingPanel != this.currentPanel
-                        && this.prevAnimatingPanel != panel) {
-                    this.finishDroppedPanel(this.prevAnimatingPanel);
-                }
-                this.prevAnimatingPanelAlpha = this.currentPanel == null ? 0f : this.currentPanel.getAlpha();
-                this.prevAnimatingPanel = this.currentPanel;
-                this.currentPanel = panel;
-                this.splayerRouteTransition.begin(this.prevAnimatingPanel != null,
-                        this.prevAnimatingPanelAlpha, false, false);
-                if (!this.splayerRouteTransition.isLeaving()) {
-                    if (this.prevAnimatingPanel != null && this.prevAnimatingPanel != panel) {
-                        this.finishDroppedPanel(this.prevAnimatingPanel);
-                    }
-                    this.prevAnimatingPanel = null;
-                    this.prevAnimatingPanelAlpha = 0f;
-                }
             }
-            this.panelTransitionT = this.splayerRouteTransition.isRunning() ? 0.0 : 1.0;
-            this.panelTransitionActive = this.splayerRouteTransition.isRunning();
-            if (panel != null) {
-                if (this.pendingPanelNavigationKey != null) {
-                    panel.setNavigationKey(this.pendingPanelNavigationKey);
-                }
-                this.pendingPanelNavigationKey = null;
-                if (shouldCallInit) {
-                    this.currentPanel.onInit();
-                }
-                this.currentPanel.setAlpha(this.splayerRouteTransition.isRunning()
-                        ? this.splayerRouteTransition.newAlpha() : 1f);
-            }
-            if (this.playlistsPanel != null) {
-                this.playlistsPanel.selectCurrentPanel(panel);
-            }
-            return;
         }
-
-        this.splayerRouteTransition.reset();
-
-        // A new click can abandon the old previous page before its fade reaches zero.
-        // Clean its row/card animations now; when the target is that page, keep it for reversal.
-        if (this.prevAnimatingPanel != null
-                && this.prevAnimatingPanel != this.currentPanel
-                && this.prevAnimatingPanel != panel) {
-            this.finishDroppedPanel(this.prevAnimatingPanel);
-        }
-        this.prevAnimatingPanelAlpha = this.currentPanel == null ? 0f : this.currentPanel.getAlpha();
-        this.prevAnimatingPanel = this.currentPanel;
-        this.currentPanel = panel;
-        this.panelTransitionBackward = this.pendingNavigationBackward;
-        this.pendingNavigationBackward = false;
-        if (this.panelSoloFadeRequested) {
-            // 音源切换：旧页直接收掉，只让新页从主题底色里淡入。旧页的条目动画也在这一下收干净，
-            // 否则它们会挂在不再绘制的树上继续持有矩阵。
-            this.panelSoloFadeRequested = false;
-            if (this.prevAnimatingPanel != null) this.finishDroppedPanel(this.prevAnimatingPanel);
-            this.prevAnimatingPanel = null;
-            this.prevAnimatingPanelAlpha = 0f;
-            this.panelSoloFadeActive = true;
-            this.panelTransitionT = 0.0;
-        } else {
-            // 没有上一页、或者上一页几乎还没露脸（连点两个歌单时很常见），就没有什么可交代的：
-            // 时钟直接给到终点，新页按停稳态画，不硬凑一次转场。
-            this.panelTransitionT = this.prevAnimatingPanel == null || this.prevAnimatingPanelAlpha <= .02f
-                    ? 1.0 : 0.0;
-        }
-        this.panelTransitionActive = this.prevAnimatingPanel != null || this.panelSoloFadeActive;
         if (panel != null) {
             if (this.pendingPanelNavigationKey != null) {
                 panel.setNavigationKey(this.pendingPanelNavigationKey);
             }
             this.pendingPanelNavigationKey = null;
-            if (shouldCallInit)
+            if (shouldCallInit) {
                 this.currentPanel.onInit();
-            this.currentPanel.setAlpha(0);
+            }
+            this.currentPanel.setAlpha(this.splayerRouteTransition.isRunning()
+                    ? this.splayerRouteTransition.newAlpha() : 1f);
         }
         if (this.playlistsPanel != null) {
             this.playlistsPanel.selectCurrentPanel(panel);
         }
     }
 
-    /** 本次转场该走多久：基准时长除以用户的「界面切换动画速度」倍率。 */
-    private static double panelTransitionMillis() {
-        if (PlaylistCoverHero.isActive()) return TransitionCurveCache.playlistMillis(HudConfig.playerUiSwitchSpeed);
-        return PANEL_TRANSITION_MS / Math.max(.30, HudConfig.playerUiSwitchSpeed);
+    public boolean canNavigateForward() {
+        return currentActionPointer < actions.size() - 1;
     }
 
-    /**
-     * 本帧推进的毫秒数。抄 {@code CoverHeroTransition#step}：{@code getFrameDeltaTime()} 的单位是
-     * 10ms，并且它在帧间隔过大时会把值压小，所以卡顿时转场是整体变慢而不是跳过去 —— 一帧跨掉
-     * 小半条曲线就是「一顿一顿」的由来。这里再夹一道 40ms 上限，低于 25fps 宁可慢也不要跳。
-     */
-    private static double panelTransitionStepMillis() {
-        return Math.min(40.0, Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0));
+    public boolean canNavigateBack() {
+        return currentActionPointer > 0 || (currentPanel != null
+                && (!(currentPanel instanceof HomePanel home) || !home.isDefaultHomePage()));
     }
 
-    // 独立的二级面板仍可提供有用的退路。
     /** 沿历史栈前进一页（顶栏「前进」按钮与鼠标侧键共用）。已经在最新一页时什么都不做。 */
     public void navigateForward() {
         if (currentActionPointer >= actions.size() - 1) {
@@ -2036,11 +1803,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        /**
-     * 打开“加入歌单”弹窗。由 MusicWidget 的「+」按钮调用。
-     * 复用原项目 PlayList.addToList(musicId) → CloudMusicApi.playlistTracks("add", pid, musicId)。
-     */
-        if (!(this.currentPanel instanceof HomePanel)) {
+        if (canNavigateBack()) {
             NCMPanel from = this.currentPanel;
             this.pendingNavigationBackward = true;
             this.openHome();
@@ -2058,14 +1821,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private void handCoverBackIfNeeded(NCMPanel from) {
         if (from instanceof PlaylistPanel && this.currentPanel instanceof HomePanel) {
             ((PlaylistPanel) from).handCoverBack();
-            if (this.isSPlayerLayout() && PlaylistCoverHero.isActive()) {
+            if (PlaylistCoverHero.isActive()) {
                 this.splayerRouteTransition.activateCoverHero();
                 if (this.prevAnimatingPanel != null && this.prevAnimatingPanel != this.currentPanel) {
                     this.finishDroppedPanel(this.prevAnimatingPanel);
                 }
                 this.prevAnimatingPanel = null;
                 this.prevAnimatingPanelAlpha = 0f;
-                this.panelTransitionActive = true;
                 if (this.currentPanel != null) {
                     this.currentPanel.setAlpha(this.basePanel == null ? 1f : this.basePanel.getAlpha());
                 }
@@ -2141,29 +1903,16 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * 内容接入<b>当前音源</b>的能力：网易红心歌单、酷狗 {@code listid=2} 歌单、波点 fond 虚拟单、
      * 汽水账号里系统建的「我喜欢的音乐」歌单（认不出时退回收藏歌曲流）、YouTube {@code LM} 歌单；
      * 其余音源给不出列表，如实落到空态。
-     * 取数与分发在 {@link FavoritePages#likedMusicPanel}。
+     * 取数与分发在 {@link FavoritePages#likedMusicPlaylist}。
      */
     public void openLikedMusic() {
-        if (this.isSPlayerLayout()) {
-            this.setCurrentPanel(PlaylistPanel.async(
-                    "我喜欢的音乐", SPlayerIcons.HEART,
-                    "当前音源暂不支持，或尚未登录 · 登录后这里会显示你喜欢的音乐",
-                    FavoritePages::likedMusicPlaylist));
-            return;
-        }
-        this.navigateAsync("我喜欢的音乐", SPlayerIcons.HEART,
-                "当前音源暂不支持，或尚未登录 · 登录后这里会显示你喜欢的音乐", FavoritePages::likedMusicPanel);
+        this.setCurrentPanel(PlaylistPanel.async(
+                "我喜欢的音乐", SPlayerIcons.HEART,
+                "当前音源暂不支持，或尚未登录 · 登录后这里会显示你喜欢的音乐",
+                FavoritePages::likedMusicPlaylist));
     }
 
-    /**
-     * 侧栏固定栏目「我的收藏」（SPlayer 的 {@code Favorites} 页）：歌单 / 专辑 / 歌手三个 tab 的
-     * 封面网格，按当前音源的能力取数（{@link FavoritePages#favoritesPanel}）。
-     */
     public void openHome() {
-        if (!this.isSPlayerLayout()) {
-            this.setCurrentPanel(new HomePanel());
-            return;
-        }
         this.syncKeepAliveEpoch();
         if (this.keepAliveHome != null && this.keepAliveHome.isDefaultHomePage()) {
             this.setCurrentPanel(this.keepAliveHome, false);
@@ -2175,10 +1924,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     public void openStatistics() {
-        if (!this.isSPlayerLayout()) {
-            this.setCurrentPanel(new StatisticsPanel());
-            return;
-        }
         this.syncKeepAliveEpoch();
         if (this.keepAliveStats != null) {
             this.setCurrentPanel(this.keepAliveStats, false);
@@ -2190,19 +1935,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     public void openFavorites() {
-        if (this.isSPlayerLayout()) {
-            this.syncKeepAliveEpoch();
-            if (this.keepAliveFavorites != null) {
-                this.setCurrentPanel(this.keepAliveFavorites, false);
-                return;
-            }
-            FavoritesPanel favorites = new FavoritesPanel();
-            this.keepAliveFavorites = favorites;
-            this.setCurrentPanel(favorites);
+        this.syncKeepAliveEpoch();
+        if (this.keepAliveFavorites != null) {
+            this.setCurrentPanel(this.keepAliveFavorites, false);
             return;
         }
-        this.navigateAsync("我的收藏", SPlayerIcons.STAR,
-                "还没有收藏的内容", FavoritePages::favoritesPanel);
+        FavoritesPanel favorites = new FavoritesPanel();
+        this.keepAliveFavorites = favorites;
+        this.setCurrentPanel(favorites);
     }
 
     /** 打开主题调色板；重复打开时先回收上一次的实例，避免两层叠在一起。 */
@@ -2713,13 +2453,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if (this.isSPlayerLayout() && this.musicLyricsPanel == null
+        if (this.musicLyricsPanel == null
                 && com.muoniumplayer.core.utils.KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_F)) {
             this.openMusicSearch();
             return;
         }
 
-        if (this.isSPlayerLayout() && this.playlistsPanel != null
+        if (this.playlistsPanel != null
                 && this.playlistsPanel.getHeaderLayer().onKeyTypedReceived(typedChar, keyCode)) {
             return;
         }
@@ -3014,12 +2754,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             // 先跑，菜单条目的每一次点击都会被吃成「关掉联想」：菜单画着不动、条目全无反应。
             // 只前置 consumeOpenMenuClick；header.onMouseClickReceived 留在原位 —— 联想行是
             // header 的子控件，提前派发会把「选中联想词」变成「收起联想」。
-            if (this.isSPlayerLayout() && this.playlistsPanel != null
+            if (this.playlistsPanel != null
                     && this.playlistsPanel.getHeaderLayer().consumeOpenMenuClick(mouseX, mouseY, mouseButton)) {
                 return;
             }
-            // 质量弹出窗在视觉上与歌曲列表重叠。在分发给列表之前
-            //消费其完整边界，防止点击穿透。
+            // 播放栏菜单在进度条、音量、队列和内容之上。点外面只收起菜单。
+            if (this.controlsBar != null
+                    && this.controlsBar.consumeOpenMenuClick(mouseX, mouseY, mouseButton)) {
+                return;
+            }
             if (this.controlsBar.consumeQualityMenuClick(mouseX, mouseY, mouseButton)) {
                 return;
             }
@@ -3039,15 +2782,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             }
             // 顶栏与内容区、侧栏互不重叠，先交给它。菜单的模态消费已在上面先跑过，
             // 这里只负责按钮、搜索框与音源胶囊的组件树命中。
-            if (this.isSPlayerLayout() && this.playlistsPanel != null) {
+            if (this.playlistsPanel != null) {
                 this.playlistsPanel.getHeaderLayer().onMouseClickReceived(mouseX, mouseY, mouseButton);
-            }
-            // 播放栏的下拉菜单浮在内容区上方：开着时整颗先消费——点条目是动作、点外面只关闭。
-            // 不前置这一刀的话，同一次点击会先落到菜单下面的歌曲行（currentPanel 段）、再落到
-            // 菜单条目（controlsBar 段）上：三段派发没有消费跟踪，菜单下面的控件会被打穿。
-            if (this.controlsBar != null
-                    && this.controlsBar.consumeOpenMenuClick(mouseX, mouseY, mouseButton)) {
-                return;
             }
             this.basePanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
 

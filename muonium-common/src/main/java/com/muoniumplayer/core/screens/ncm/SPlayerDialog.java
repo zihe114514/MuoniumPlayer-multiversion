@@ -7,17 +7,15 @@ import com.muoniumplayer.render.skija.SkijaGfx;
 /**
  * 参考 SPlayer 的 {@code SDialog} 样式的对话框外壳：遮罩、居中面板、进出场动画、点遮罩关闭。
  */
-abstract class SPlayerDialog extends NCMPanel {
+abstract class SPlayerDialog extends ScaledDialogPanel {
 
     /** 弹窗从 {@code scale(0.96)} 展开：参考 SPlayer 的 {@code dialog-in}。 */
     private static final double START_SCALE = .96;
-    /** 遮罩不透明度：参考 SPlayer 的 {@code bg-black/40}。 */
-    private static final double SCRIM_ALPHA = .40;
     private static final double MAX_HEIGHT_RATIO = .85;
     private static final double MARGIN = 16.0;
 
     private SPlayerSettingsMotion.Tween dialog = new SPlayerSettingsMotion.Tween(
-            0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EXPO);
+            0, 240, TransitionCurveCache.COVER);
     private SPlayerSettingsMotion.Tween scrim = new SPlayerSettingsMotion.Tween(
             0, SPlayerSettingsMotion.OVERLAY_IN_MS, SPlayerSettingsMotion.EASE_OUT);
 
@@ -25,7 +23,7 @@ abstract class SPlayerDialog extends NCMPanel {
     private double externalAlpha = 1.0;
     private boolean closing;
     private double dialogX, dialogY, dialogWidth, dialogHeight;
-    private double dialogScale = START_SCALE;
+    private long frameTime;
 
     private float dialogAlpha;
 
@@ -46,14 +44,6 @@ abstract class SPlayerDialog extends NCMPanel {
     @Override
     public void onInit() {
         this.getChildren().clear();
-        this.setTransformations(() -> {
-            if (this.dialogScale >= .9995 || this.dialogWidth <= 0.0 || this.dialogHeight <= 0.0) return;
-            double cx = this.getX() + this.dialogX + this.dialogWidth * .5;
-            double cy = this.getY() + this.dialogY + this.dialogHeight * .5;
-            SkijaGfx.translate(cx, cy);
-            SkijaGfx.scale(this.dialogScale, this.dialogScale);
-            SkijaGfx.translate(-cx, -cy);
-        });
         build();
     }
 
@@ -83,8 +73,9 @@ abstract class SPlayerDialog extends NCMPanel {
      * 不会因为换了一种关法就被丢掉。调用方随后就把这一层摘除，不再渲染它。</p>
      */
     public void onHostClosed() {
-        onCloseRequested();
+        if (this.closing) return;
         this.closing = true;
+        onCloseRequested();
     }
 
     @Override
@@ -127,33 +118,15 @@ abstract class SPlayerDialog extends NCMPanel {
     }
 
     @Override
-    public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
-        if (this.closing) return;
-        if (!insideDialog(mouseX, mouseY)) {
-            if (mouseButton == 0) this.requestClose();
-            return;
-        }
-        super.onMouseClickReceived(mouseX, mouseY, mouseButton);
-    }
-
-    protected boolean insideDialog(double hostX, double hostY) {
-        return hostX >= this.dialogX && hostX <= this.dialogX + this.dialogWidth
-                && hostY >= this.dialogY && hostY <= this.dialogY + this.dialogHeight;
-    }
-
-    @Override
-    public void onRender(double mouseX, double mouseY) {
-        long now = SPlayerSettingsMotion.now();
+    public void renderWidget(double mouseX, double mouseY, int dWheel) {
+        if (isHidden()) return;
+        this.frameTime = SPlayerSettingsMotion.now();
         double shown = this.closing ? 0.0 : 1.0;
-        double dialog = this.dialog.update(shown, now);
-        double scrim = this.scrim.update(shown, now);
+        double dialog = this.dialog.update(shown, this.frameTime);
+        double scrim = this.scrim.update(shown, this.frameTime);
         this.dialogAlpha = (float) (this.externalAlpha * dialog);
         float scrimAlpha = (float) (this.externalAlpha * scrim);
-        this.dialogScale = START_SCALE + (1.0 - START_SCALE) * dialog;
-        if (this.dialogAlpha <= .003f && scrimAlpha <= .003f) return;
-
-        double hostX = this.getX();
-        double hostY = this.getY();
+        double dialogScale = START_SCALE + (1.0 - START_SCALE) * dialog;
         double width = this.getWidth();
         double height = this.getHeight();
 
@@ -162,8 +135,15 @@ abstract class SPlayerDialog extends NCMPanel {
         this.dialogX = (width - this.dialogWidth) * .5;
         this.dialogY = Math.max(0.0, (height - this.dialogHeight) * .5);
 
-        SPlayerStyle.fill(hostX, hostY, width, height, 0, SPlayerStyle.a(0x000000, SCRIM_ALPHA, scrimAlpha));
+        drawFrame(mouseX, mouseY, dWheel, dialogX, dialogY, dialogWidth, dialogHeight,
+                dialogScale, dialogAlpha, scrimAlpha);
+    }
 
+    @Override
+    public void onRender(double mouseX, double mouseY) {
+        long now = this.frameTime;
+        double hostX = this.getX();
+        double hostY = this.getY();
         float alpha = this.dialogAlpha;
         if (alpha <= .003f) return;
         NcmExpressivePalette palette = NcmExpressivePalette.live();
@@ -181,8 +161,11 @@ abstract class SPlayerDialog extends NCMPanel {
         // SPlayerStyle 走的是屏幕绝对坐标，不平移的话内容会整体偏移一个宿主原点——容器在
         // hostX+dialogX、内容却在 dialogX，「标题压着容器左沿」就是这个缝。
         SkijaGfx.translate(hostX, hostY);
-        renderDialog(now, alpha);
-        SkijaGfx.translate(-hostX, -hostY);
+        try {
+            renderDialog(now, alpha);
+        } finally {
+            SkijaGfx.translate(-hostX, -hostY);
+        }
     }
 
     protected abstract double measureHeight();

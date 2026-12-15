@@ -207,8 +207,7 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
         this.setAlpha(0f);
         this.setTransformations(() -> {
             this.updateEntrance();
-            PanelItemEntrance.applyTransform(this.entranceEased,
-                    this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+            PanelItemEntrance.applyTransform(this.entranceEased);
         });
     }
 

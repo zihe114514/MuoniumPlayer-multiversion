@@ -36,7 +36,12 @@ class QualityMenuStaticTest {
     void menuShowsTheFiveSPlayerTiersWithTheirLabels() {
         assertEquals(List.of(Quality.STANDARD, Quality.HIGHER, Quality.EXHIGH, Quality.LOSSLESS, Quality.HIRES),
                 List.of(ControlsBar.MENU_QUALITIES),
-                "菜单档位变了：应当只有 SPlayer 的五档（环绕 / 沉浸 / 母带是网易云独有的，不进这张菜单）");
+                "常用页保留五档");
+        assertEquals(List.of(Quality.LOSSLESS, Quality.HIRES, Quality.JYEFFECT, Quality.SKY, Quality.JYMASTER),
+                List.of(ControlsBar.MORE_QUALITIES));
+        var available = java.util.EnumSet.copyOf(List.of(ControlsBar.MENU_QUALITIES));
+        available.addAll(List.of(ControlsBar.MORE_QUALITIES));
+        assertEquals(java.util.EnumSet.allOf(Quality.class), available);
         assertEquals("标准 (LQ)", ControlsBar.menuQualityLabel(Quality.STANDARD));
         assertEquals("较高 (SQ)", ControlsBar.menuQualityLabel(Quality.HIGHER));
         assertEquals("极高 (HQ)", ControlsBar.menuQualityLabel(Quality.EXHIGH));

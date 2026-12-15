@@ -4,6 +4,23 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SidebarLayoutMotionTest {
+    @Test void everyHeaderActionFitsIncludingUnreadAndDownloading() {
+        var layout = new NavigateBar.HeaderLayout();
+        for (int width = 148; width <= 960; width += 3) {
+            for (int mask = 0; mask < 4; mask++) {
+                layout.measure(width, 24, (mask & 1) != 0, (mask & 2) != 0, 96, 128);
+                int count = 7 + Integer.bitCount(mask);
+                double used = (count - 3) * layout.size + count * layout.gap + layout.backGap
+                        + layout.account + layout.source + layout.search;
+                assertTrue(used <= width + 1e-8);
+                assertTrue(layout.size >= 16 && layout.account >= layout.size && layout.source >= layout.size);
+                assertTrue(layout.search >= layout.size);
+            }
+        }
+        assertFalse(layout.iconSearch || layout.iconSource);
+        assertEquals(128, layout.account);
+    }
+
     @Test void newSectionEntersFromBelowThenStopsExactlyAtItsLayout() {
         SidebarLayoutMotion motion = new SidebarLayoutMotion(null);
         motion.tick(1_000, 100, 300);

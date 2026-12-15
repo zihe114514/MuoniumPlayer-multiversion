@@ -36,7 +36,6 @@ class PanelStateCoverageStaticTest {
             {"MusicSearchResultsPanel.java", "this.contentSlot.contentHost().addChild(this.results)", "this.contentSlot.showSearchLoading()", "this.contentSlot.showSearchError("},
             {"MusicSearchResultsPanel.java", "this.contentSlot.contentHost().addChild(this.results)", "this.contentSlot.showSearchLoading()", "this.contentSlot.showSearchEmpty()"},
             {"HomePanel.java", "state.error(message, this::onInit)", "state.loading(null)", "state.empty("},
-            {"ClassicHomePanel.java", "state.error(message, this::onInit)", "state.loading(null)", "state.empty("},
             {"PlaylistPanel.java", "this.contentSlot.contentHost().addChild(musicsPanel)", "this.contentSlot.showLoading(null)", "this.contentSlot.showEmpty("},
             {"DeferredPanel.java", "new PanelStateWidget()", "this.state.loading(null)", "this.state.error(describe(error), this::retry)"},
             {"DeferredPanel.java", "new PanelStateWidget()", "this.state.loading(null)", "this.state.empty("},
@@ -57,17 +56,16 @@ class PanelStateCoverageStaticTest {
     @Test
     void failureIsRecordedExplicitlyNotGuessedFromTheMessage() throws IOException {
         // 首页原来靠「文案里有没有失败二字」区分不了失败和空；失败现在是数据上的一个标志。
-        for (String file : new String[]{"HomePanel.java", "ClassicHomePanel.java"}) {
-            String source = Files.readString(PANELS.resolve(file)).replace("\r\n", "\n");
-            assertTrue(source.contains("private void requestFailure(String message)"), file + " 没有显式的失败入口");
-            String provider = Files.readString(JAVA.resolve("com/muoniumplayer/core/ncm/music/HomeRecommendations.java"));
-            assertTrue(provider.contains("new Page(List.of(), \"B 站收藏夹为空，或该账号还没建过收藏夹\", true, false, false, true)"));
-            assertTrue(source.contains("if (page.failed()) requestFailure(page.title())"));
-            assertTrue(source.contains("if (page.placeholder()) requestPlaceholder(page.title(), false)"),
-                    file + " 把真正的空状态当成失败了");
-            assertTrue(source.contains("layoutPlaceholder(data.title, data.spinning, data.failed)"),
-                    file + " 失败标志没有传到占位页");
-        }
+        String file = "HomePanel.java";
+        String source = Files.readString(PANELS.resolve(file)).replace("\r\n", "\n");
+        assertTrue(source.contains("private void requestFailure(String message)"), file + " 没有显式的失败入口");
+        String provider = Files.readString(JAVA.resolve("com/muoniumplayer/core/ncm/music/HomeRecommendations.java"));
+        assertTrue(provider.contains("new Page(List.of(), \"B 站收藏夹为空，或该账号还没建过收藏夹\", true, false, false, true)"));
+        assertTrue(source.contains("if (page.failed()) requestFailure(page.title())"));
+        assertTrue(source.contains("if (page.placeholder()) requestPlaceholder(page.title(), false)"),
+                file + " 把真正的空状态当成失败了");
+        assertTrue(source.contains("layoutPlaceholder(data.title, data.spinning, data.failed)"),
+                file + " 失败标志没有传到占位页");
         // DeferredPanel：null 结果是空，抛异常才是失败，两者不能合并。
         String deferred = Files.readString(PANELS.resolve("DeferredPanel.java")).replace("\r\n", "\n");
         assertTrue(deferred.contains("if (error != null) {"));
@@ -137,12 +135,16 @@ class PanelStateCoverageStaticTest {
         // 每帧检查：到底了、还有下一页、没有请求在途，才发下一页 —— 三个条件缺一不可。
         String more = body(search, "private void maybeLoadMore()");
         assertTrue(more.contains("if (this.loading || !this.hasMore || this.items.isEmpty()) return;"), "自动加载缺去重或「还有下一页」判断");
-        assertTrue(more.contains("if (!this.results.isScrolledToEnd()) return;"), "自动加载没有等滚到底");
+        assertTrue(more.contains("if (!this.results.isScrolledToEnd()) {")
+                && more.contains("this.retryOnReturn = true;")
+                && more.contains("if (this.loadMoreFailed && !this.retryOnReturn) return;"), "失败重试必须重新滚到底");
         assertTrue(more.contains("this.load(false);"));
-        // 接在 onRender 里、而且在 super 之后（滚动位置这一帧刚更新过）。
-        String render = body(search, "public void onRender(double mouseX, double mouseY)");
-        assertTrue(render.indexOf("super.onRender(mouseX, mouseY)") < render.indexOf("this.maybeLoadMore()"),
-                "maybeLoadMore 应在 super.onRender 之后调用");
+        String render = body(search, "protected void afterRenderChildren(double mouseX, double mouseY)");
+        assertTrue(render.contains("if (this.results.isClickable()) this.maybeLoadMore();"),
+                "滚动区完成本帧布局且可交互后才允许翻页");
+        String load = body(search, "private void load(boolean replace)");
+        assertFalse(load.contains("this.renderResults();"), "开始翻页或淡出时不能重建列表");
+        assertTrue(load.contains("this.contentSlot.swapContent(this::renderResults)"));
         // 追加不整表重建，否则滚动位置会被弹回顶部。
         String append = body(search, "private void appendRows(int added)");
         assertFalse(append.contains("getChildren().clear()"), "追加时整表清空会把滚动位置弹回去");
@@ -153,7 +155,8 @@ class PanelStateCoverageStaticTest {
         assertFalse(add.contains(", index,"), "歌曲行不应再拿 items 的下标当序号");
         // 往后翻失败不清掉已有结果，只换页脚。
         assertTrue(search.contains("this.loadMoreFailed = true;"));
-        assertTrue(search.contains("new FooterRow(this.results, \"加载失败，滚到底部重试\")"));
+        assertTrue(search.contains("new FooterRow(this.results, \"加载失败，点击或滚回底部重试\")"));
+        assertTrue(search.contains("retry.setOnClickCallback("));
     }
 
     /** {@code needle} 在 {@code haystack} 里出现的次数。 */

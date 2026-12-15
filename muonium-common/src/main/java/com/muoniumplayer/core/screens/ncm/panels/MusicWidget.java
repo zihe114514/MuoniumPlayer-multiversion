@@ -63,6 +63,29 @@ public class MusicWidget extends RoundedRectWidget {
     private TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
     private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
     private boolean displaySelected;
+    private float rowHover, actions, batchReveal, waveMotion;
+    private float checkLevel = -1f;
+    private long lastOver, clickedAt;
+
+    @Override
+    public void onRender(double mouseX, double mouseY) {
+        super.onRender(mouseX, mouseY);
+        // 父行的 isHovering 在按钮接管鼠标时为 false。用整行矩形保持操作区连续。
+        boolean over = testHovered(mouseX, mouseY);
+        long now = SPlayerStyle.frameNanos();
+        if (over) lastOver = now;
+        rowHover = SPlayerStyle.approach(rowHover, over ? 1f : 0f);
+        actions = SPlayerStyle.approach(actions, over || (lastOver != 0 && now - lastOver < 65_000_000L) ? 1f : 0f);
+        batchReveal = SPlayerStyle.approach(batchReveal, batch != null && batch.isActive() ? 1f : 0f);
+        float pulse = clickedAt == 0 ? 0f : Math.max(0f, 1f - Math.max(0L, now - clickedAt) / 160_000_000f);
+        if (pulse == 0f) clickedAt = 0;
+        rrHoverIndicator.setAlpha(displaySelected ? pulse : Math.max(rowHover, pulse));
+        rrHoverIndicator.setFillAlpha(.06f + .05f * pulse);
+    }
+
+    float actionOpacity() {
+        return .72f + .28f * actions;
+    }
     private double selectionEmphasis;
     private long feedbackNanos;
 
@@ -129,13 +152,13 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(rrHoverIndicator);
         rrHoverIndicator
                 .setAlpha(0f)
+                .setFillAlpha(.06f)
                 .setClickable(false);
         // SPlayer 歌单行的悬停：hover:bg-on-surface/6。
         rrHoverIndicator.setBeforeRenderCallback(() -> rrHoverIndicator
                 .setMargin(0)
                 .setRadius(SPlayerStyle.RADIUS_LG)
-                .setColor(SPlayerStyle.onSurface())
-                .setFillAlpha(.06f));
+                .setColor(SPlayerStyle.onSurface()));
 
         rrPlayingIndicator = new RoundedRectWidget() {
             @Override public void onRender(double mouseX, double mouseY) {
@@ -159,12 +182,15 @@ public class MusicWidget extends RoundedRectWidget {
                     }
                 }
                 // 序号位让给状态动画：准备中为三颗呼吸点，起播后为三根均衡器音柱。
+                if (batchReveal >= 1f) return;
+                opacity *= 1f - batchReveal;
                 boolean moving = CloudMusic.isAudibleNow();
+                waveMotion = SPlayerStyle.approach(waveMotion, moving ? 1f : 0f);
                 double waveLeft = Math.max(0.0,
                         coverLeftInset - PLAYING_WAVE_COVER_GAP - PLAYING_WAVE_WIDTH);
                 for (int bar = 0; bar < 3; bar++) {
                     double wave = selectionMotion.pulse(bar);
-                    double height = presentation.preparing ? 2.5 : moving ? 3 + wave * 7 : 3;
+                    double height = presentation.preparing ? 2.5 : 3 + wave * 7 * waveMotion;
                     roundedRect(getX() + waveLeft + bar * 3.5, getY() + (getHeight() - height) * .5,
                             2, height, 1, reAlpha(accent,
                             (float) (opacity * (presentation.preparing ? .4 + wave * .6 : 1))));
@@ -203,17 +229,18 @@ public class MusicWidget extends RoundedRectWidget {
             }
             displaySelected = selected;
             double target = selected ? 1 : 0;
-            selectionEmphasis = target + (selectionEmphasis - target) * Math.exp(-elapsed / 80.0);
+            if (selectionEmphasis != target) {
+                selectionEmphasis = target + (selectionEmphasis - target) * Math.exp(-elapsed / 80.0);
+                if (Math.abs(selectionEmphasis - target) < .004) selectionEmphasis = target;
+            }
             rrPlayingIndicator.setAlpha((float) selectionEmphasis);
-            // 两条状态独立收尾：鼠标仍悬停在旧行时，旧行也必须退掉选中高光。
-            float hoverTarget = !selected && this.isHovering() ? 1f : 0f;
-            rrHoverIndicator.setAlpha(SPlayerStyle.approach(rrHoverIndicator.getWidgetAlpha(), hoverTarget));
             rrHoverIndicator.setHidden(false);
 
             this.setRadius(SPlayerStyle.RADIUS_LG);
         });
 
         this.setOnClickCallback((x, y, i) -> {
+            if (i == 0) clickedAt = SPlayerStyle.frameNanos();
 
             // 批量模式下整行点击是「勾选 / 取消勾选」，不是播放；右键与中键保持原样。
             if (i == 0 && this.batch != null && this.batch.isActive()) {
@@ -250,7 +277,7 @@ public class MusicWidget extends RoundedRectWidget {
         coverLocation = music.getSmallCoverLocation();
         cover = new RoundedImageWidget(() -> coverLocation, 0, 0, 0, 0);
         this.addChild(cover);
-        cover.fadeIn();
+        cover.fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f));
         cover.setLinearFilter(true);
         cover.setBeforeRenderCallback(() -> {
             cover.setRadius(SPlayerStyle.RADIUS_MD);
@@ -270,9 +297,9 @@ public class MusicWidget extends RoundedRectWidget {
         this.addChild(lblMusicIndex);
 
         lblMusicIndex.setBeforeRenderCallback(() -> {
-            boolean checkbox = this.batch != null && this.batch.isActive();
             // 批量模式：序号让位给复选框（SPlayer 的 w-8 列同样如此），数字整个不画。
-            lblMusicIndex.setAlpha(checkbox || displaySelected ? 0f : (float) (1.0 - selectionEmphasis));
+            float number = displaySelected ? 0f : (float) (1.0 - selectionEmphasis);
+            lblMusicIndex.setAlpha(number * (1f - batchReveal) * (coverLeftInset >= 12 ? 1f - rowHover : 1f));
             if (displaySelected)
                 lblMusicIndex.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             else
@@ -298,9 +325,18 @@ public class MusicWidget extends RoundedRectWidget {
             @Override
             public void onRender(double mouseX, double mouseY) {
                 TrackBatch batch = MusicWidget.this.batch;
-                if (batch == null || !batch.isActive()) return;
-                boolean checked = batch.isSelected(MusicWidget.this.music);
                 float alpha = this.getAlpha();
+                if (coverLeftInset >= 12 && rowHover > 0f && !displaySelected && batchReveal < 1f) {
+                    double cx = indexColumnWidth > 0 ? coverLeftInset - SPlayerStyle.px(12) - indexColumnWidth * .5
+                            : (coverLeftInset - 4) * .5;
+                    SPlayerIcons.draw(SPlayerIcons.PLAY, getX() + cx, getY() + getHeight() * .5,
+                            Math.min(11, coverLeftInset - 4), SPlayerStyle.a(SPlayerStyle.primary(),
+                                    rowHover * (1 - selectionEmphasis) * (1 - batchReveal), alpha), true);
+                }
+                if (batch == null || batchReveal <= 0) return;
+                alpha *= batchReveal;
+                float target = batch.isSelected(MusicWidget.this.music) ? 1f : 0f;
+                checkLevel = checkLevel < 0 ? target : SPlayerStyle.approach(checkLevel, target);
                 // 旧布局用行自己的逻辑像素（行高 30）；SPlayer 布局（有序号列）用 CSS 换算单位。
                 boolean splayerLayout = MusicWidget.this.indexColumnWidth > 0.0;
                 double box = splayerLayout ? SPlayerStyle.px(16) : 12.0;
@@ -320,25 +356,26 @@ public class MusicWidget extends RoundedRectWidget {
                 // 屏幕左上角，行首就什么都没有。
                 double x = MusicWidget.this.getX() + left;
                 double y = MusicWidget.this.getY() + top;
-                if (checked) {
-                    SPlayerStyle.fill(x, y, box, box, radius, SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
-                } else {
+                if (checkLevel > 0f) {
+                    SPlayerStyle.fill(x, y, box, box, radius, SPlayerStyle.a(SPlayerStyle.primary(), checkLevel, alpha));
+                }
+                if (checkLevel < 1f) {
                     // 未选中态：用四条 fill 画一个镂空的方框（中间透出行自己的背景）。
                     // 不能用 SPlayerStyle.stroke：行是在滚动区的模板裁剪里渲染的，那期间
                     // SkijaClip.recording() 为真，stroke 直接返回、一条线都画不出来；fill 走形状登记，
                     // 由裁剪器回放，所以画得出。也不靠「外框实心 + 内框填页面底色」——
                     // 行悬停/选中时底色会变，内框填固定色会在行上留一个补丁。
                     double border = splayerLayout ? SPlayerStyle.px(1.5) : 1.5;
-                    int ink = SPlayerStyle.a(SPlayerStyle.onSurface(), .55, alpha);
+                    int ink = SPlayerStyle.a(SPlayerStyle.onSurface(), .55 * (1 - checkLevel), alpha);
                     double inner = box - border * 2.0;
                     SPlayerStyle.fill(x, y, box, border, border * .5, ink);
                     SPlayerStyle.fill(x, y + box - border, box, border, border * .5, ink);
                     SPlayerStyle.fill(x, y + border, border, inner, 0, ink);
                     SPlayerStyle.fill(x + box - border, y + border, border, inner, 0, ink);
                 }
-                if (checked) {
+                if (checkLevel > 0f) {
                     SPlayerIcons.draw(SPlayerIcons.CHECK, MusicWidget.this.getX() + centerX, y + box * .5,
-                            box * .75, SPlayerStyle.a(SPlayerStyle.onPrimary(), .96, alpha));
+                            box * (.44 + .31 * checkLevel), SPlayerStyle.a(SPlayerStyle.onPrimary(), .96 * checkLevel, alpha));
                 }
             }
         };
@@ -724,6 +761,7 @@ public class MusicWidget extends RoundedRectWidget {
         btnAddToPlaylist.setHidden(!playlistAddable);
         btnAddToPlaylist.setClickable(playlistAddable);
         btnAddToPlaylist.setBeforeRenderCallback(() -> {
+            btnAddToPlaylist.setAlpha(actionOpacity());
             btnAddToPlaylist.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             btnAddToPlaylist.centerVertically();
             btnAddToPlaylist.setPosition(like.getRelativeX() - ACTION_GAP - btnAddToPlaylist.getWidth(),
@@ -751,6 +789,7 @@ public class MusicWidget extends RoundedRectWidget {
         btnPlayNext.setShouldOverrideMouseCursor(true);
         btnPlayNext.setBeforeRenderCallback(() -> {
             boolean queued = CloudMusic.isQueuedNext(music);
+            btnPlayNext.setAlpha(queued ? 1f : actionOpacity());
             btnPlayNext.setColor(queued ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT)
                     : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             btnPlayNext.centerVertically();
@@ -775,6 +814,7 @@ public class MusicWidget extends RoundedRectWidget {
                     () -> "✕", FontManager.pf14bold, 0, 0, ACTION_ICON_SIZE, ACTION_ICON_SIZE);
             this.addChild(btnRemoveFromList);
             btnRemoveFromList.setBeforeRenderCallback(() -> {
+                btnRemoveFromList.setAlpha(actionOpacity());
                 btnRemoveFromList.centerVertically();
                 btnRemoveFromList.setPosition(btnPlayNext.getRelativeX() - ACTION_GAP
                         - btnRemoveFromList.getWidth(), btnRemoveFromList.getRelativeY());
@@ -862,6 +902,10 @@ public class MusicWidget extends RoundedRectWidget {
         displaySelected = false;
         selectionEmphasis = 0;
         feedbackNanos = 0;
+        rowHover = actions = waveMotion = 0f;
+        checkLevel = -1f;
+        batchReveal = batch != null && batch.isActive() ? 1f : 0f;
+        lastOver = clickedAt = 0;
         selectionMotion = new TrackSelectionMotion();
         rrHoverIndicator.setAlpha(0f);
         rrPlayingIndicator.setAlpha(0f);
@@ -915,8 +959,7 @@ public class MusicWidget extends RoundedRectWidget {
         this.setAlpha(0f);
         this.setTransformations(() -> {
             this.updateEntranceAnimation();
-            PanelItemEntrance.applyTransform(this.entranceEased,
-                    this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5);
+            PanelItemEntrance.applyTransform(this.entranceEased);
         });
         return this;
     }
@@ -948,6 +991,8 @@ public class MusicWidget extends RoundedRectWidget {
     /** Do not bring a half-transparent row back when fast scrolling reverses direction. */
     @Override
     public void onViewportExit() {
+        rowHover = actions = waveMotion = 0f;
+        lastOver = clickedAt = 0;
         if (!this.entrance.isFinished()) {
             this.finishEntranceAnimation();
         }
