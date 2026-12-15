@@ -202,6 +202,8 @@ final class ViperPresetSchema {
         groups.add(group("convolver",
                 b("enable", false, "convolverEnabled", "spkConvolverEnabled"),
                 s("kernelFile", "", "convolverKernel", "spkConvolverKernel"),
+                // 本地分组预设扩展。旧预设保持全湿，旧 XML 没有这一字段。
+                f("wet", 1.0, 0.0, 1.0, Conv.NONE, null, null),
                 f("crossChannel", 0.0, 0.0, 1.0, Conv.DIV100, "convolverCrossChannel", "spkConvolverCrossChannel")));
 
         groups.add(group("fieldSurround",

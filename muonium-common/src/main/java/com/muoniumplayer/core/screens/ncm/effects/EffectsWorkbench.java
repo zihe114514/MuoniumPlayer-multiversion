@@ -1090,6 +1090,9 @@ public class EffectsWorkbench extends NcmSheet {
                 return new EffectState("尚未加载 · " + file, AMBER);
             }
             boolean loaded = kernel ? resources.kernelLoaded() : resources.deviceLoaded();
+            if (loaded && kernel && draft.getNumber(group, draft.fieldIndex(group, "wet"), 1) == 0) {
+                return new EffectState("混合比例为 0%，只听到卷积前的声音", AMBER);
+            }
             return loaded ? new EffectState("已加载 · " + file, GREEN) : new EffectState("文件不可用，已跳过 · " + file, AMBER);
         }
         if ("reverb".equals(key) && draft.getNumber(group, draft.fieldIndex(group, "wet"), 0) == 0) {

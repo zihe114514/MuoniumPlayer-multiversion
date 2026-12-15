@@ -139,8 +139,9 @@ final class ViperParamMapper {
             band.filterType = i < deqFilterTypes.length ? deqFilterTypes[i] : 0;
         }
 
-        // —— convolver（wet/gain/routing/delay 无对应预设字段，保持上游结构默认） ——
+        // —— convolver（gain/routing/delay 保持上游结构默认） ——
         p.convolver.enable = b(preset, "convolver", "enable", false);
+        p.convolver.wet = (float) n(preset, "convolver", "wet", 1.0, 0.0, 1.0);
         p.convolver.crossChannel = (float) n(preset, "convolver", "crossChannel", 0.0, 0.0, 1.0);
         String kernelFile = preset.text("convolver", "kernelFile", "");
 

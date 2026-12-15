@@ -16,15 +16,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 门限 0.8 时压到 0.8、小信号逐位直通（仅延迟）、声道 pan 只作用于对应声道。</p>
  */
 class ViperMasterProcessorTest {
-    @Test
-    void latestSnapshotOwnsItsKernelBeforeTheFirstAudioCallback(
-            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+    private static java.nio.file.Path impulseKernel(java.nio.file.Path directory) throws Exception {
         var kernel = directory.resolve("impulse.wav");
         var wav = java.nio.ByteBuffer.allocate(44 + 64).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         wav.putInt(0x46464952).putInt(100).putInt(0x45564157).putInt(0x20746d66).putInt(16);
         wav.putShort((short) 1).putShort((short) 1).putInt(48000).putInt(96000);
         wav.putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(64).putShort((short) 16384);
         java.nio.file.Files.write(kernel, wav.array());
+        return kernel;
+    }
+
+    @Test
+    void convolutionMixKeepsDryAndWetOnTheSameFrame(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        String file = impulseKernel(directory).toString().replace('\\', '/');
+        for (double percent : new double[]{0, 25, 50, 100}) {
+            double wet = ViperWorkbenchCatalog.fromDisplay("convolver", "wet", percent);
+            var processor = new ViperMasterProcessor();
+            processor.configure(true, preset("""
+                    {"schemaVersion":2.1,"convolver":{"enable":true,"kernelFile":"%s","wet":%s}}
+                    """.formatted(file, wet)));
+            double[] data = new double[4096];
+            data[0] = .5;
+            processor.process(data, 2, 48000);
+            assertEquals(.5 - .25 * percent / 100, data[(1024 + 256) * 2], 1e-4);
+            assertEquals(0, data[256 * 2], 1e-5);
+        }
+    }
+
+    @Test
+    void latestSnapshotOwnsItsKernelBeforeTheFirstAudioCallback(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var kernel = impulseKernel(directory);
         var processor = new ViperMasterProcessor();
         var impulse = preset("{\"schemaVersion\":2.1,\"convolver\":{\"enable\":true,\"kernelFile\":\""
                 + kernel.toString().replace('\\', '/') + "\"}}");

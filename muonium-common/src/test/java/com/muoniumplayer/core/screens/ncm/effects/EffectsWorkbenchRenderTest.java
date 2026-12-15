@@ -489,6 +489,11 @@ class EffectsWorkbenchRenderTest {
             assertTrue(hitBox(findHit(cards, "group.title.convolver")).bottom()
                     <= hitBox(findHit(cards, "group.title.equalizer")).y(), "卷积卡片应在均衡器上方");
             assertTrue(labels.contains("需选择卷积文件"));
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, editor.groupIndex("convolver"));
+            render(workbench, 1000, 670, output("convolver-mix"));
+            assertNotNull(findHit((List<?>) field(EffectsWorkbench.class, "hits").get(workbench),
+                    "field.convolver.wet.slider"));
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, -1);
             field(EffectsWorkbench.class, "category").set(workbench, ViperWorkbenchCatalog.Category.ENABLED);
             Frame enabled = render(workbench, 1000, 670, null);
             assertTrue(enabled.geometry.texts.stream().noneMatch(t -> t.source.equals(convolution)));

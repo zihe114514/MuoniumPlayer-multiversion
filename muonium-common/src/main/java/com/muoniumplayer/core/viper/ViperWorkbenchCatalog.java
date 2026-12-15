@@ -61,7 +61,7 @@ public final class ViperWorkbenchCatalog {
             Map.entry("multibandCompressor", "分别控制不同频段的强弱变化，例如只压低音，保留人声起伏。"),
             Map.entry("ddc", "用匹配耳机型号的 .vdc 文件校正音色。没有对应文件时保持关闭。"),
             Map.entry("speakerCorrection", "给外放扬声器做固定频段补偿，戴耳机时通常用不到。"));
-    private static final Set<String> PERCENT = Set.of("masterLimiter.channelPan", "convolver.crossChannel",
+    private static final Set<String> PERCENT = Set.of("masterLimiter.channelPan", "convolver.crossChannel", "convolver.wet",
             "diffSurround.wetDryMix", "stereoImager.lowWidth", "stereoImager.midWidth", "stereoImager.highWidth",
             "reverb.roomSize", "reverb.width", "reverb.damp", "reverb.wet", "reverb.dry", "jdspReverb.ertolate",
             "jdspReverb.width", "jdspReverb.wander", "jdspReverb.bassb", "dynamicSystem.sideGainLow",
@@ -94,6 +94,7 @@ public final class ViperWorkbenchCatalog {
         if ("masterLimiter.channelPan".equals(key)) return "左右声道的输出平衡；0% 为居中";
         if ("reverb.dry".equals(key)) return "Freeverb 内部会乘 2；配置 50% 才是 1 倍干声";
         if ("convolver.kernelFile".equals(key)) return "从 viper/kernels 选择 .irs / .wav 文件，也保留导入的现有引用";
+        if ("convolver.wet".equals(key)) return "0% 保留卷积前的声音，100% 只听卷积。空间感太重时调低。";
         if ("convolver.crossChannel".equals(key)) return "让两侧混入一部分对侧声音。0% 保持文件原有的左右分离度。";
         if ("bass.frequency".equals(key)) return "调低偏向深沉的低音，调高会覆盖更多鼓声。";
         if ("bass.gain".equals(key)) return "控制低音的增强量。建议从较小数值开始。";
