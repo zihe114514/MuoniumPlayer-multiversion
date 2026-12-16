@@ -48,4 +48,4 @@
 .\gradlew.bat :neoforge:runClient
 ```
 
-保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证；共享改动仍须七树验收。
+保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证。共享改动按根规范第 8.2 节选择验证组合。

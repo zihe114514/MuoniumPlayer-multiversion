@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.lxsource.LxRuntime;
@@ -149,8 +150,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     private final Section accounts = new Section();
     private final Section sources = new Section();
     private Section section;
-    private final long[] tabTime = new long[1];
-    private double tabPosition;
+    private final ExponentialFollow tabPosition = new ExponentialFollow(0);
     private Runnable previous;
     private boolean fromSource;
     private MusicPlatform returnPlatform;
@@ -174,7 +174,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         accounts.selected = OFFICIAL.contains(current) ? current : MusicPlatform.NETEASE;
         sources.selected = isGdActive() ? MusicPlatform.GD : accounts.selected;
         section = music ? sources : accounts;
-        tabPosition = music ? 1 : 0;
+        tabPosition.jump(music ? 1 : 0);
         showOverview();
     }
 
@@ -284,9 +284,10 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         RoundedRectWidget indicator = new RoundedRectWidget();
         header.addChild(indicator);
         indicator.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
-            tabPosition = easeStamp(tabTime, tabPosition, section == sources ? 1 : 0, 52 / SheetClock.speed());
+            double position = tabPosition.update(section == sources ? 1 : 0, 52 / SheetClock.speed(),
+                    SPlayerStyle.frameNanos());
             double width = tabWidth(header);
-            indicator.setBounds(14 + tabPosition * width, 7, width, 24);
+            indicator.setBounds(14 + position * width, 7, width, 24);
             indicator.setColor(accent());
             indicator.setFillAlpha(.16f);
         });
@@ -308,7 +309,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
 
     private void tab(Panel header, Section target, String glyph, String title, int index) {
         RoundedButtonWidget tab = action(header, () -> glyph, () -> title, FontManager.pf16bold,
-                () -> mix(accent(), primary(), Math.abs(tabPosition - index)), () -> changeSection(target));
+                () -> mix(accent(), primary(), Math.abs(tabPosition.value() - index)), () -> changeSection(target));
         tab.setBeforeRenderCallback(() -> {
             double width = tabWidth(header);
             tab.setBounds(14 + width * index, 7, width, 24);
@@ -351,8 +352,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         BooleanSupplier selected = () -> lx ? owner.lx : !owner.lx && owner.selected == platform;
         BooleanSupplier active = () -> lx ? LxSourceService.isEnabled()
                 : NeteaseMusicService.getCurrentPlatform() == platform;
-        double[] amount = {selected.getAsBoolean() ? 1 : 0};
-        long[] stamp = new long[1];
+        ExponentialFollow amount = new ExponentialFollow(selected.getAsBoolean() ? 1 : 0);
         Card card = new Card();
         row.addChild(card);
         card.outlined = false;
@@ -360,10 +360,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         card.setShouldOverrideMouseCursor(true);
         card.setBeforeRenderCallback(() -> {
             card.reveal = owner.entering ? cardGate(slot) : 1;
-            easeMs(amount, stamp, selected.getAsBoolean() ? 1 : 0, 54 / SheetClock.speed());
+            double picked = amount.update(selected.getAsBoolean() ? 1 : 0, 54 / SheetClock.speed(),
+                    SPlayerStyle.frameNanos());
             card.setBounds(10, 1 + 5 * (1 - card.reveal), Math.max(1, row.getWidth() - 20), row.getHeight() - 2);
-            card.setColor(mix(primary(), accent(), amount[0]));
-            card.setFillAlpha((float) (.065 * card.hover + .14 * amount[0]));
+            card.setColor(mix(primary(), accent(), picked));
+            card.setFillAlpha((float) (.065 * card.hover + .14 * picked));
             card.setAlpha((float) card.reveal);
         });
         card.setOnClickCallback((x, y, button) -> {
@@ -611,30 +612,14 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         super.onRender(mouseX, mouseY);
         if (pageFade >= .999) section.entering = false;
     }
-    private static void easeMs(final double[] state, final double target,
-                               final double halfLifeMs, final long[] lastNanos) {
-        long now = System.nanoTime();
-        double frameMs = lastNanos[0] == 0L ? 0.0
-                : Math.min(100.0, (now - lastNanos[0]) / 1_000_000.0);
-        lastNanos[0] = now;
-        if (frameMs <= 0.0 || state[0] == target) {
-            // 首帧不动、到位即锁死（避免无限趋近的微小抖动常年跑着）。
-            return;
-        }
-        // 指数衰减的解析解：剩余距离每过 halfLifeMs 减半。
-        double blend = 1.0 - Math.pow(.5, frameMs / halfLifeMs);
-        state[0] += (target - state[0]) * blend;
-        // 过冲保护：blend<1 恒成立，但浮点累加可能在端点上越过，夹一下。
-        if ((target - state[0]) * (target - state[0]) < 1e-8) state[0] = target;
-    }
 
     private void cellDisc(final Card card, final MusicPlatform platform,
-                          final double[] pickedProgress) {
+                          final ExponentialFollow pickedProgress) {
         final IntSupplier accent = platform::getBrandColor;
         brandMark(card, platform, 16,
                 brandGlyph(platform), brandFont(platform),
                 () -> CELL_TEXT_LEFT + CELL_DISC * .5, () -> card.getHeight() * .5,
-                () -> mix(accent.getAsInt(), 0xFFFFFF, pickedProgress[0]));
+                () -> mix(accent.getAsInt(), 0xFFFFFF, pickedProgress.value()));
     }
 
     /** 品牌字形的兜底字形（矢量画不出来时用）。配对关系与品牌盘一致。 */
@@ -1318,22 +1303,21 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             return true;
         });
         surface.setRadius(11);
-        final double[] hover = {0.0};
-        final long[] hoverNanos = new long[1];
+        final ExponentialFollow hover = new ExponentialFollow(0);
         surface.setBeforeRenderCallback(() -> {
-            easeMs(hover, surface.isHovering() ? 1.0 : 0.0, 70.0, hoverNanos);
+            hover.update(surface.isHovering() ? 1.0 : 0.0, 70.0, SPlayerStyle.frameNanos());
             double width = Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2);
             surface.setBounds(width, 32);
             surface.setPosition(PAD + CARD_INSET, 1 + 35 * index);
             surface.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover[0]));
+                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover.value()));
             surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
         icon(surface, glyph, ICON_M, () -> 17.0, () -> 16.0,
                 () -> mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                         NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        state.getAsBoolean() ? .72 + .28 * hover[0] : hover[0] * .35));
+                        state.getAsBoolean() ? .72 + .28 * hover.value() : hover.value() * .35));
 
         final LabelWidget title = label(surface, titleText, FontManager.pf16bold);
         title.setBeforeRenderCallback(() -> {
@@ -1516,12 +1500,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         // 紧挨着脚本列表（旧版塞在页脚，把脚本列表压得只剩两三行）。没有启用项时整组调暗——
         // 调暗走一条补间而不是瞬时色差：启用/停用脚本的那一下，权限组的墨色是滑过去的。
         // 补间按当前状态起步：LX 页重建（导入/删除触发的原地重建）时墨色不闪。
-        final double[] enabledInk = {LxSourceService.isEnabled() ? 1.0 : 0.0};
-        final long[] enabledNanos = new long[1];
+        final ExponentialFollow enabledInk = new ExponentialFollow(LxSourceService.isEnabled() ? 1.0 : 0.0);
         final IntSupplier permInk = () -> mix(
                 mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
                         NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), .45),
-                NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), enabledInk[0]);
+                NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), enabledInk.value());
 
         sectionLabel(strip(feed, LABEL_ROW_2), "脚本权限", () -> 9.0, () -> LX_COLOR);
         lxToggleRow(strip(feed, LX_PERM_ROW), () -> PartyIcons.ALBUM,
@@ -1539,7 +1522,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         inkDriver.setClickable(false).setBeforeRenderCallback(() -> {
             inkDriver.setBounds(0, 0);
             inkDriver.setAlpha(0f);
-            easeMs(enabledInk, LxSourceService.isEnabled() ? 1.0 : 0.0, 90.0, enabledNanos);
+            enabledInk.update(LxSourceService.isEnabled() ? 1.0 : 0.0, 90.0, SPlayerStyle.frameNanos());
         });
         // 安全说明是权限那一组的注脚：警告的本体就是上面两颗开关放出去的东西。
         tip(strip(feed, 24.0), () -> PartyIcons.WARNING,

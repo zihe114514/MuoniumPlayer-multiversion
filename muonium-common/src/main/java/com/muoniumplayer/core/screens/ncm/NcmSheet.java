@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
@@ -118,7 +119,7 @@ public abstract class NcmSheet extends NCMPanel {
      */
     protected double presentation;
     /** 弹窗高度自身也补间：换页时高度不同，直接跳会「咔」一下。 */
-    private double sheetHeight;
+    private ExponentialFollow heightMotion;
     /**
      * 当前<b>这一页</b>内容的入场进度（未经缓动的原始值，各层在它上面开时间窗）。
      *
@@ -127,20 +128,6 @@ public abstract class NcmSheet extends NCMPanel {
      * 重新淡一遍，看着像整个界面又开了一次。</p>
      */
     protected double pageFade;
-
-    /**
-     * 弹窗高度补间那一条的真毫秒时钟。{@code heightStamp[0]} 是上一帧的时间戳；0 表示这是第一帧，
-     * 目标直接落位。
-     *
-     * <p>为什么不用 {@code Interpolations.interpolate(sheetHeight, target, .22f)}：那是帧差指数，
-     * 没有时长概念，掉帧时它按帧数走、正常帧率下尾巴又拖得比整条瀑布还长 —— 换页时整页内容
-     * 都已落位，就剩弹窗还在慢慢长。换真毫秒之后它和 {@link SheetClock} 同一条节奏线，
-     * 基准也过同一份「界面切换动画速度」倍率。</p>
-     */
-    private final long[] heightStamp = new long[1];
-
-    /** 弹窗高度的当前值。{@code <= 0} 表示还没建过（首帧直落到目标）。 */
-    private double heightCurrent;
 
     /**
      * 这一层进出场的时钟。
@@ -257,13 +244,12 @@ public abstract class NcmSheet extends NCMPanel {
             double width = Math.max(1, Math.min(preferredWidth, getWidth() - 24));
             double target = Math.max(1, Math.min(preferredHeight.getAsDouble(), getHeight() - 24));
             // 首帧直落：第一次建页没有「从哪来」的问题，从零撑开反而是白演一趟。
-            if (heightCurrent <= 0.0) {
-                heightCurrent = target;
+            if (heightMotion == null) {
+                heightMotion = new ExponentialFollow(target);
             } else {
-                heightCurrent = easeStamp(heightStamp, heightCurrent, target,
-                        SHEET_HEIGHT_HALF_LIFE_MS / SheetClock.speed());
+                heightMotion.update(target, SHEET_HEIGHT_HALF_LIFE_MS / SheetClock.speed(), SPlayerStyle.frameNanos());
             }
-            sheetHeight = heightCurrent;
+            double sheetHeight = heightMotion.value();
             dialog.setBounds(width, sheetHeight);
             dialog.setAlpha((float) presentation);
             dialog.setPosition(getWidth() * .5 - width * .5,
@@ -1075,40 +1061,6 @@ public abstract class NcmSheet extends NCMPanel {
         return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
     }
 
-    /** 单帧最多折算这么多毫秒：挡切后台回来和调试器断档。比 SheetClock 那档紧 —— 这是补间，宁短勿跳。 */
-    private static final double EASE_MAX_FRAME_MS = 100.0;
-
-    /**
-     * 真毫秒半衰期逼近：{@code current} 朝 {@code target} 走一步，帧率无关。
-     *
-     * <p>时间戳由调用方持有（{@code long[1]}），这样同一个补间可以在任意回调里推进而不产生
-     * 每帧分配。第一帧（时间戳为 0）或已到位时不画不算，端点用平方锁死 —— 半衰期指数永远
-     * 差一点到不了位，不锁的话透明度会留下一个肉眼可辨的尾巴。</p>
-     *
-     * @return 走完这一步后的值
-     */
-    protected static double easeStamp(final long[] stamp, final double current, final double target,
-                                      final double halfLifeMs) {
-        long now = System.nanoTime();
-        double frameMs = stamp[0] == 0L ? 0.0 : Math.min(EASE_MAX_FRAME_MS, (now - stamp[0]) / 1_000_000.0);
-        stamp[0] = now;
-        if (frameMs <= 0.0 || current == target) return current;
-        double blended = current + (target - current) * (1.0 - Math.pow(.5, frameMs / halfLifeMs));
-        double remaining = target - blended;
-        if (remaining * remaining < 1e-8) return target;
-        return blended;
-    }
-
-    /**
-     * 朝目标走半衰期一步的便捷形态：状态占一个 {@code double[1]}、时间戳占一个 {@code long[1]}，
-     * 都由调用方持有。适合悬停、聚焦这类「只有一档目标」的小补间。
-     */
-    protected static double easeMs(final double[] state, final long[] stamp, final double target,
-                                   final double halfLifeMs) {
-        state[0] = easeStamp(stamp, state[0], target, halfLifeMs);
-        return state[0];
-    }
-
     /**
      * 在两个 {@code 0xRRGGBB} 之间线性插值。
      *
@@ -1214,14 +1166,12 @@ public abstract class NcmSheet extends NCMPanel {
         public boolean outlined = true;
         public double hover;
         public double reveal;
-        private final long[] hoverStamp = new long[1];
-        private final double[] hoverBox = new double[1];
+        private final ExponentialFollow hoverMotion = new ExponentialFollow(0);
 
         @Override
         public void onRender(double mouseX, double mouseY) {
             boolean inside = getAlpha() > .5f && testHovered(mouseX, mouseY);
-            easeMs(hoverBox, hoverStamp, inside ? 1.0 : 0.0, 60.0 / SheetClock.speed());
-            hover = hoverBox[0];
+            hover = hoverMotion.update(inside ? 1.0 : 0.0, 60.0 / SheetClock.speed(), SPlayerStyle.frameNanos());
             super.onRender(mouseX, mouseY);
             if (!outlined) return;
             // SCard：border border-primary/20，可点的卡悬停提亮到 /28（纯展示卡 plain() 不吃点击，hover 恒 0）。

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 import com.muoniumplayer.core.settings.HudConfig;
 
 /**
@@ -48,7 +49,7 @@ public final class SheetClock {
     private final double closeMs;
     private double t;
     private boolean dismissing;
-    private long lastNanos;
+    private final FrameDelta elapsed = new FrameDelta();
 
     public SheetClock() {
         this(OPEN_MS, CLOSE_MS);
@@ -73,13 +74,13 @@ public final class SheetClock {
     public void restart() {
         if (dismissing) return;
         t = 0.0;
-        lastNanos = 0L;
+        elapsed.reset();
     }
 
     /** 请求关闭。正在进场途中按下的，从当前进度原路折回。 */
     public void requestDismiss() {
         dismissing = true;
-        lastNanos = 0L;
+        elapsed.reset();
     }
 
     /** 已经收到关闭请求，但退场还没播完 —— 这一帧仍然要画，只是不再吃输入。 */
@@ -94,10 +95,8 @@ public final class SheetClock {
 
     /** 推进到本帧并返回原始进度。每帧只能调一次，各层读的都是它算出来的那个 {@code t}。 */
     public double tick() {
-        long now = System.nanoTime();
-        double deltaMs = lastNanos == 0L ? 0.0 : (now - lastNanos) / 1_000_000.0;
-        lastNanos = now;
-        deltaMs = Math.min(MAX_FRAME_MS, Math.max(0.0, deltaMs));
+        long now = SPlayerStyle.isFrameActive() ? SPlayerStyle.frameNanos() : System.nanoTime();
+        double deltaMs = Math.min(MAX_FRAME_MS, elapsed.sample(now, 0));
 
         double duration = (dismissing ? closeMs : openMs) / speed();
         t = dismissing ? Math.max(0.0, t - deltaMs / duration)

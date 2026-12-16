@@ -114,7 +114,7 @@ public final class AnnouncementOverlay extends NCMPanel {
     public void onInit() {
         setBeforeRenderCallback(() -> {
             presentation = TransitionCurveCache.MOTION.at(clock.tick());
-            slide = tabSlide.update(motion.target(), 55 / SheetClock.speed(), System.nanoTime());
+            slide = tabSlide.update(motion.target(), 55 / SheetClock.speed(), SPlayerStyle.frameNanos());
         });
         dialog = NcmExpressive.shell(this, WIDTH, () -> HEIGHT, () -> presentation, this::dispose);
         dialog.setBeforeRenderCallback(this::measure);
@@ -270,7 +270,7 @@ public final class AnnouncementOverlay extends NCMPanel {
 
     /** 所有尺寸在 ScrollPanel 排版之前提交；异步内容用不可变快照一次取齐。 */
     private void measure() {
-        long now = System.nanoTime();
+        long now = SPlayerStyle.frameNanos();
         double maxWidth = Math.max(1, getWidth() - 40);
         double maxHeight = Math.max(1, getHeight() - 32);
         double aspect = Math.min(DESKTOP_ASPECT, maxWidth / maxHeight);

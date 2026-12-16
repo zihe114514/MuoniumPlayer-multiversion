@@ -1,10 +1,12 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
+
 /** 筛选先收旧内容，再提交新条件；快速输入只保留最后一次请求，退场由宿主时钟接管。 */
 final class FontPickerMotion {
     private String query = "", requestedQuery = "";
     private int section, requestedSection;
-    private long stamp;
+    private final FrameDelta elapsed = new FrameDelta();
     private double progress = 1;
     private boolean leaving;
 
@@ -16,8 +18,7 @@ final class FontPickerMotion {
     }
 
     boolean tick(long now, double speed) {
-        double millis = stamp == 0 ? 0 : Math.max(0, Math.min(100, (now - stamp) / 1_000_000.0));
-        stamp = now;
+        double millis = Math.min(100, elapsed.sample(now, 0));
         double duration = (leaving ? 240 : 510) / Math.max(.30, Math.min(3, speed));
         progress = Math.max(0, Math.min(1, progress + (leaving ? -1 : 1) * millis / duration));
         if (!leaving || progress > 0) return false;

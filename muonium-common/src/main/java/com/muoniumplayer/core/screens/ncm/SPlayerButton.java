@@ -408,7 +408,6 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
 
     /** 一段动画走了多久（0..1），时长按「界面切换动画速度」倍率折算。 */
     private double animAge(long now, long startedAt, double baseMillis) {
-        if (startedAt == 0L) return 1.0;
         double duration = Math.max(1.0, baseMillis / SheetClock.speed());
         return Math.max(0.0, Math.min(1.0, (now - startedAt) / 1_000_000.0 / duration));
     }

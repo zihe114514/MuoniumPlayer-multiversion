@@ -228,6 +228,9 @@ class PlaylistFeedbackStaticTest {
     @Test
     void sharedDepthAndFineHoverPressAnimatePaintWithoutChangingHitBounds() throws IOException {
         Source expressive = screen("NcmExpressive");
+        MethodTree clock = screen("SPlayerStyle").method("frameNanos");
+        assertTrue(hasCall(clock, "lastNanos") && hasCall(clock, "nanoTime"),
+                "Feedback must use the sampled frame time with a monotonic fallback outside the player");
         MethodTree shell = expressive.method("shell");
         assertTrue(hasCall(shell, "fillBlurred") && hasCall(shell, "drawRRect"),
                 "Shared prompts must use the real depth drawing rather than a replacement mock panel");
@@ -242,7 +245,12 @@ class PlaylistFeedbackStaticTest {
                 }
             }.scan(component.getBody(), null);
             assertNotNull(paint, "Fine feedback must run through the actual drawing callback");
-            assertTrue(hasCall(paint, "nanoTime") && hasCall(paint, "update") && hasCall(paint, "isButtonDown"));
+            assertTrue(compact(paint).contains("longnow=SPlayerStyle.frameNanos();"));
+            assertFalse(hasCall(paint, "nanoTime"), "One frame must not sample a separate time per button");
+            assertTrue(hasCall(paint, "isButtonDown"));
+            assertEquals(2, calls(paint).stream().filter(call -> name(call).equals("update")
+                    && call.getArguments().size() == 3 && compact(call.getArguments().get(2)).equals("now")).count(),
+                    "Hover and press must both use this frame's sample");
             assertFalse(hasCall(paint, "setBounds") || hasCall(paint, "setPosition"),
                     "Hover/press animation may change paint, not the input rectangle");
         }

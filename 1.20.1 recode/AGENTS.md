@@ -62,4 +62,4 @@ Forge 47 的 fmlloader 不读 `META-INF/mods.toml` 的 `[[mixins]]` 段（NeoFor
 .\gradlew.bat :forge:runClient
 ```
 
-共享改动仍须根规范规定的七树验证；Mixin、输入、GUI/GL、网络或打包变更补相应双加载器运行验证，不能只看编译成功。
+共享改动按根规范第 8.2 节选择验证组合。本树 Mixin、输入、GUI/GL、网络或打包变更补相应双加载器运行验证，不能只看编译成功。

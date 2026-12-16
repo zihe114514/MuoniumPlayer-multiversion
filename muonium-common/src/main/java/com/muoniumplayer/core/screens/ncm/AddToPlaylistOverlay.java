@@ -173,8 +173,9 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
                 hostGenerationCaptured = true;
             } else if (hostGeneration != NCMScreen.getInstance().getContentHostGeneration()) requestClose();
-            preferredHeight = heightMotion.update(feedbackState == FeedbackState.IDLE ? 640 : 550, 65, now);
-            feedbackPresentation = feedbackMotion.update(feedbackState == FeedbackState.IDLE ? 0 : 1, 55, now);
+            long frameNanos = SPlayerStyle.isFrameActive() ? SPlayerStyle.frameNanos() : now;
+            preferredHeight = heightMotion.update(feedbackState == FeedbackState.IDLE ? 640 : 550, 65, frameNanos);
+            feedbackPresentation = feedbackMotion.update(feedbackState == FeedbackState.IDLE ? 0 : 1, 55, frameNanos);
             if (!submitting && closeAfterMillis > 0L && now >= closeAfterMillis) requestClose();
             if (playlistList != null) playlistList.setHidden(feedbackState != FeedbackState.IDLE);
             if (feedbackPanel != null) feedbackPanel.setHidden(feedbackState == FeedbackState.IDLE);

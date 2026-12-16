@@ -31,7 +31,7 @@
 - `RenderTypeCreateAccessor` 有本版四参 `create` 形态；不能替换为 26.x 的 `RenderSetup` 形态 accessor。改时同时核查 mixin 配置和真正调用处。
 - Java 目标仍为 21。
 - ModernUI 面板适配（`external/modernui/`、`-PskipModernUi`、mVUS 构件与仓库、`fabric.mod.json` 的 `modernui` suggests）已于 2026-11-29 随旧设置界面移除；不要按旧构建记录恢复。设置入口只有共享的 SPlayer 全局设置弹层。
-- 此树必须参与共享改动的七树验收；不能因为旧规范漏列 1.21.10 而跳过。
+- 共享改动按根规范第 8.2 节选择验证组合。执行七树验收或涉及本树适配时不能漏掉 1.21.10。
 
 ## 验证
 

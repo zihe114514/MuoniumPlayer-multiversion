@@ -141,11 +141,11 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 仓库根批量命令推荐直接调 `.ps1`，避免 `.bat` 转发时数组参数被不同 shell 误解。
 
 ```powershell
-# 共享业务/资源/测试改动：七树共用测试，保留现有 dist 包
-.\tools\build-all.ps1 -Task ':fabric:test' -KeepOldJars
-
-# 仅验证本树；依任务扩大范围，不以单树替代共享层七树验收
+# 日常共享改动默认在 26.3 运行共用测试，按实际影响补测其他组合
 .\tools\build-all.ps1 -Versions '26.3' -Task ':fabric:test' -KeepOldJars
+
+# 需要七树回归时保留现有 dist 包
+.\tools\build-all.ps1 -Task ':fabric:test' -KeepOldJars
 
 # 全量构建：七树、两加载器，成品集中到 dist/
 .\tools\build-all.ps1
@@ -175,12 +175,13 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 | 改动类型 | 至少验证 |
 | --- | --- |
 | 仅 Markdown 规范 | 路径/命令/版本矩阵与源码配置对照、链接及 `git diff --check`；无需为纯文档重跑游戏构建 |
-| 共享业务、资源或共用测试 | 七树 `:fabric:test`；共享生产代码/依赖改动还需七树双加载器构建 |
+| 版本中立的共享业务、资源或共用测试 | 默认在 26.3 运行 `:fabric:test`，按改动补相关行为测试或探针。日常重构无需逐轮跑七树测试或十四目标构建 |
+| 共享改动涉及版本 API、宿主桥、依赖或加载器差异 | 依据实际变化核实并验证受影响的版本和加载器。涉及 Java 17 语言或库兼容风险时补最低车道验证 |
 | 单树 compat/入口/Mixin | 该树 `:fabric:test` + 两加载器构建；涉及入口/渲染/输入/网络时补对应客户端实测 |
 | 共用构建、打包 | 七树测试 + 14 目标构建 |
-| 设置模型/设置入口 | 七树 `:fabric:test` + 游戏内打开全局设置、进入 HUD 工作室、模板预设页实测 |
+| 设置模型/设置入口 | 按上述共享或宿主改动范围执行测试，补游戏内打开全局设置、进入 HUD 工作室、模板预设页实测 |
 
-Fabric 子工程挂载七树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
+2026-12-16 调整共享层日常验收范围。记录实际执行的组合、跳过项与未验证范围。共用构建、打包或明确要求全量验收时仍执行全矩阵。Fabric 子工程挂载七树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
 
 UI/音频/网络改动按影响补测：首次启动与重进、切歌/暂停/恢复、切屏/失焦、resize/GUI scale、资源释放、无网络/缺资源降级、相关光影/渲染器。性能结论必须附场景与测量，不以“减少几行代码”代替证据。
 

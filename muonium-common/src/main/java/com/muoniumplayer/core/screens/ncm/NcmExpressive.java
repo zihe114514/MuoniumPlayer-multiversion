@@ -188,7 +188,7 @@ public final class NcmExpressive {
         RoundedRectWidget widget = new RoundedRectWidget() {
             @Override
             public void onRender(double mouseX, double mouseY) {
-                long now = System.nanoTime();
+                long now = SPlayerStyle.frameNanos();
                 double hovering = hover.update(testHovered(mouseX, mouseY) ? 1 : 0, 45, now);
                 double pressed = press.update(testHovered(mouseX, mouseY) && Mouse.isButtonDown(0) ? 1 : 0, 28, now);
                 setColor(NcmExpressivePalette.mix(color.getAsInt(), NcmExpressivePalette.live().primaryContainer(),
@@ -316,7 +316,7 @@ public final class NcmExpressive {
         RoundedButtonWidget button = new RoundedButtonWidget("", actionFont()) {
             @Override
             public void onRender(double mouseX, double mouseY) {
-                long now = System.nanoTime();
+                long now = SPlayerStyle.frameNanos();
                 boolean inside = testHovered(mouseX, mouseY) && isClickable();
                 double h = hover.update(inside ? 1 : 0, 48, now);
                 double p = press.update(inside && Mouse.isButtonDown(0) ? 1 : 0, 25, now);

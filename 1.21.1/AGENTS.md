@@ -49,7 +49,7 @@
 .\gradlew.bat :neoforge:runClient
 ```
 
-保留 `Port1211StaticTest` 等版本守卫；测试通过不代表新 Mixin 运行时已命中。共享改动按根规范扩展到七树，不以本树单点验收代替。
+保留 `Port1211StaticTest` 等版本守卫；测试通过不代表新 Mixin 运行时已命中。共享改动按根规范第 8.2 节选择验证组合。
 
 ### 3D 歌词 HUD 直画（2026-11-14）
 

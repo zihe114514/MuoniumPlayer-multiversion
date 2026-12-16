@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.core.music.source.QrCode;
 import com.muoniumplayer.core.music.source.QrLoginState;
 import com.google.gson.JsonObject;
@@ -1412,12 +1413,9 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 聚焦辉光：alpha 走真毫秒 ease（半衰期 55ms），点亮/熄灭都是渐变的 ——
         // 原来布尔硬切（.7 : 0），切走焦点时描边「啪」一下消失，像出错了一样。
         // 描边必须挂在输入框底板上：挂到 gate 那种铺满弹窗的容器上，会沿整窗边亮一圈。
-        final double[] glow = {1.0};
-        final long[] glowStamp = new long[1];
-        stroke(field, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> {
-            easeMs(glow, glowStamp, input.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed());
-            return glow[0] * .7;
-        });
+        final ExponentialFollow glow = new ExponentialFollow(1.0);
+        stroke(field, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
+                glow.update(input.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
         return input;
     }
 
@@ -1898,12 +1896,9 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         });
         // 聚焦辉光：与 credentialFieldRow 同一条 55ms 半衰期，两框切换焦点时渐变交接。
         // 挂在 backing（输入框底板）上，不挂在铺满弹窗的 gate 上。
-        final double[] glow = {autoFocus ? 1.0 : 0.0};
-        final long[] glowStamp = new long[1];
-        stroke(backing, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> {
-            easeMs(glow, glowStamp, field.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed());
-            return glow[0] * .7;
-        });
+        final ExponentialFollow glow = new ExponentialFollow(autoFocus ? 1.0 : 0.0);
+        stroke(backing, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
+                glow.update(field.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
         return field;
     }
 
