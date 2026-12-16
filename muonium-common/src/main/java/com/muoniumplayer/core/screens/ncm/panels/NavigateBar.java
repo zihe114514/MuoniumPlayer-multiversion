@@ -1,29 +1,23 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.rendering.ui.control.NotificationBadge;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import lombok.Getter;
 import lombok.Setter;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.BilibiliPlaylistService;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.screens.ncm.panels.HeaderMenu.MenuEntry;
 import com.muoniumplayer.core.ncm.music.HeartModeManager;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.PlaylistRefreshResult;
 import com.muoniumplayer.core.ncm.music.ImportedPlaylistStore;
 import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
 import com.muoniumplayer.core.update.AnnouncementChecker;
@@ -44,7 +38,6 @@ import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.texture.AccountAvatar;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -65,7 +58,6 @@ import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
-import com.muoniumplayer.party.ui.PartyIcons;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
 
@@ -73,11 +65,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -158,9 +148,7 @@ public class NavigateBar extends NCMPanel {
      * <p>静态字段是刻意的：这一棵树整个生命周期里只会有一个侧栏活着，旧的连同它的字段一起被丢掉，
      * 跨重建能留下的只有类上的东西。</p>
      */
-    private static Map<String, PlaylistItem> announcedRows = Collections.emptyMap();
-    /** 侧栏装配过几次了 —— 第一次那一趟既不演进场也不演退场，见 {@link #addSidebarRow}。 */
-    private static boolean rowsAnnounced = false;
+    private static final SidebarRows<PlaylistItem> announcedRows = new SidebarRows<>();
 
     /**
      * 下一次整树重建是否静默跳过<b>行的</b>进场/退场动画。音源切换时置位，由构造函数取走。
@@ -255,13 +243,6 @@ public class NavigateBar extends NCMPanel {
      * 下面那一行的强调色高亮会从两侧露出来。</p>
      */
     private static final double SUGGEST_INSET = 3.0;
-    /**
-     * 停止输入多久之后才发请求。
-     *
-     * <p>没有这段静默就会「打一个字发一次请求」：打完「周杰伦」等于三次请求，前两次的结果还没回来
-     * 就已经过期了。180ms 是连续打字的自然间隔之上、又不至于让人觉得卡的一档。</p>
-     */
-    private static final long SUGGEST_DEBOUNCE_MILLIS = 180L;
 
     private final Panel suggestionPanel = new Panel();
     /**
@@ -276,11 +257,7 @@ public class NavigateBar extends NCMPanel {
     private final List<SuggestionRow> suggestionRows = new ArrayList<>();
     /** 当前展示的联想结果。只在渲染线程里换引用，异步结果统一经由服务的缓存读回来。 */
     private List<NeteaseSearchSuggestService.Suggestion> suggestions = Collections.emptyList();
-    private String suggestQuery = "";
-    private long suggestQueryChangedAt;
-    /** 用户主动收起（Esc / 已提交搜索）之后，同一个关键词不再自动弹回来。 */
-    private String suggestDismissedFor;
-    private int suggestHighlight = -1;
+    private final SuggestionSelection selection = new SuggestionSelection();
     /** 0 → 1 的展开进度，只用于淡入与轻微下滑。 */
     private float suggestReveal;
     private boolean suggestionsVisible;
@@ -321,7 +298,7 @@ public class NavigateBar extends NCMPanel {
         if (previous != null) {
             this.playlistPanel.actualScrollOffset = previous.playlistPanel.actualScrollOffset;
             this.playlistPanel.targetScrollOffset = previous.playlistPanel.targetScrollOffset;
-            this.suggestDismissedFor = previous.suggestDismissedFor;
+            this.selection.restoreDismissal(previous.selection);
         }
         this.layout();
         if (previous != null && previous.indicatorPlaced) {
@@ -367,7 +344,7 @@ public class NavigateBar extends NCMPanel {
         // 静默换代：位置/透明度都直接落到最终值，不装位移与淡入变换。
         if (this.silentBuild || widget.isHidden()) return;
         SidebarLayoutMotion.Snapshot old = this.previousGeometry.get(key);
-        if (old == null && (!rowsAnnounced || !enterIfNew)) return;
+        if (old == null && (!announcedRows.initialized() || !enterIfNew)) return;
         int order = Math.max(0, this.sidebarEntries.size() - 1);
         SidebarLayoutMotion.EntranceStyle style = SidebarLayoutMotion.entranceStyleFor(
                 key, this.sourceChanged, order);
@@ -717,7 +694,6 @@ public class NavigateBar extends NCMPanel {
         });
 
         this.playlistPanel.setSpacing(SPlayerStyle.NAV_GAP);
-
 
         {
             PlaylistItem item = new PlaylistItem("A", () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
@@ -1143,17 +1119,10 @@ public class NavigateBar extends NCMPanel {
         // 上一次有、这一次没有的那些行交给退场。签名要在装配<b>全部</b>做完之后才交还：只记到一半
         // 会让没记上的那批无辜重亮一次，或者反过来把该退的那批漏掉。
         // 静默换代（音源切换）时这一整段跳过：旧行直接随旧树一起丢掉，不再演退场。
-        if (rowsAnnounced && !this.silentBuild) {
-            List<PlaylistItem> leaving = new ArrayList<>();
-            for (Map.Entry<String, PlaylistItem> previous : announcedRows.entrySet()) {
-                if (!this.sidebarRows.containsKey(previous.getKey())) leaving.add(previous.getValue());
-            }
-            this.retireRows(leaving);
-        }
+        List<PlaylistItem> leaving = announcedRows.publish(this.sidebarRows, this.silentBuild);
+        this.retireRows(leaving);
         if (this.silentBuild) this.previousSections.clear();
         else this.retireSections();
-        announcedRows = Collections.unmodifiableMap(new LinkedHashMap<>(this.sidebarRows));
-        rowsAnnounced = true;
 
         // 联想面板最后加入：渲染顺序即层次，而 iterateChildrenMouseClick 是倒序遍历子组件的，
         // 所以最后加入的既画在最上面、也最先拿到点击。否则它下面的歌单条目会把点击抢走。
@@ -1227,111 +1196,6 @@ public class NavigateBar extends NCMPanel {
     @Override
     public boolean onMouseClicked(double mouseX, double mouseY, int mouseButton) {
         return false;
-    }
-
-    /**
-     * 侧栏刷新按钮：按当前平台重拉「我的账号歌单」正在显示的那一路数据。
-     *
-     * <p>新界面的入口是顶栏紧跟音源标签的那颗刷新按钮（{@link HeaderLayer}），转圈状态由按钮
-     * 自己的 loading 呈现；经典界面是侧栏自己的 {@link SidebarActionButton}。
-     *
-     * <p>网易云沿用 CloudMusic 的防重入槽与同步刷新；QQ / 酷狗 / B站 / 汽水走各自的
-     * 强制重拉入口——它们平时是「一局只拉一次」的快照，没有这颗按钮就再也不会更新。
-     * 酷我 / 咪咕 / GD / 系统播放器这些模式的账号歌单栏兜底显示网易云，刷新也刷网易云。
-     * YouTube 模式没有账号歌单，直接说明情况而不是让按钮无声无息。</p>
-     */
-    private void triggerSidebarRefresh(HeaderLayer btnRefresh) {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-        if (platform == MusicPlatform.QQ) {
-            startSidebarRefresh(btnRefresh, NeteaseMusicService.areQQUserPlaylistsLoading(),
-                    () -> NeteaseMusicService.forceRefreshQQAccountAsync(
-                            result -> completeSidebarRefresh(btnRefresh, result)));
-        } else if (platform == MusicPlatform.KUGOU) {
-            startSidebarRefresh(btnRefresh, KuGouMusicService.areUserPlaylistsLoading(),
-                    () -> KuGouMusicService.forceRefreshUserPlaylistsAsync(
-                            result -> completeSidebarRefresh(btnRefresh, result)));
-        } else if (platform == MusicPlatform.BILIBILI) {
-            startSidebarRefresh(btnRefresh, BilibiliFavoriteService.areUserPlaylistsLoading(),
-                    () -> BilibiliFavoriteService.forceRefreshUserPlaylistsAsync(
-                            result -> completeSidebarRefresh(btnRefresh, result)));
-        } else if (platform == MusicPlatform.QISHUI) {
-            startSidebarRefresh(btnRefresh, QishuiMusicService.areUserPlaylistsLoading(),
-                    () -> QishuiMusicService.forceRefreshUserPlaylistsAsync(
-                            result -> completeSidebarRefresh(btnRefresh, result)));
-        } else if (platform == MusicPlatform.BODIAN) {
-            startSidebarRefresh(btnRefresh, BodianMusicService.areUserPlaylistsLoading(),
-                    () -> BodianMusicService.forceRefreshUserPlaylistsAsync(
-                            result -> completeSidebarRefresh(btnRefresh, result)));
-        } else if (platform == MusicPlatform.YOUTUBE) {
-            DownloadDynamicIsland.showPlaylistRefreshFailure("YouTube 模式没有账号歌单可刷新");
-        } else {
-            refreshNeteaseFromSidebar(btnRefresh);
-        }
-    }
-
-    /**
-     * 各平台强刷入口共用的起手式：转起图标、报一枚进度提示，然后（若没有请求在路上）
-     * 启动这一次刷新。已在刷新中时不重起请求——双击只会让灵动岛回到「正在刷新」，
-     * 与网易云防重入槽被占住时的表现一致。
-     */
-    private void startSidebarRefresh(HeaderLayer btnRefresh, boolean alreadyRefreshing, Runnable starter) {
-        btnRefresh.setSpinning(true);
-        DownloadDynamicIsland.showPlaylistRefreshInProgress();
-        if (!alreadyRefreshing) {
-            starter.run();
-        }
-    }
-
-    /** 平台强刷入口的统一收尾。服务回调可能落在后台线程，先切回主线程再动 UI。 */
-    private void completeSidebarRefresh(HeaderLayer btnRefresh, PlaylistRefreshResult result) {
-        MultiThreadingUtil.runOnMainThread(() -> {
-            btnRefresh.setSpinning(false);
-            if (result.isSuccess()) {
-                NCMScreen.getInstance().markDirty();
-                // 快照换新后重建可见的播放列表行：像网易云「网盘」徽标那样按数据出现的元素立刻到位。
-                NCMScreen.getInstance().reloadCurrentPanel();
-                DownloadDynamicIsland.showPlaylistRefreshSuccess(
-                        result.getPlaylistCount(), result.getElapsedMillis());
-            } else {
-                DownloadDynamicIsland.showPlaylistRefreshFailure(result.getMessage());
-            }
-        });
-    }
-
-    /**
-     * 网易云那一路：防重入槽 + 同步刷新跑在工作线程上，全部请求成功才换快照。
-     * 这是刷新按钮最早支持的平台，行为原样保留。
-     */
-    private void refreshNeteaseFromSidebar(HeaderLayer btnRefresh) {
-        if (!CloudMusic.beginNeteaseRefresh()) {
-            btnRefresh.setSpinning(true);
-            DownloadDynamicIsland.showPlaylistRefreshInProgress();
-            return;
-        }
-
-        btnRefresh.setSpinning(true);
-        DownloadDynamicIsland.showPlaylistRefreshInProgress();
-        MultiThreadingUtil.runAsync(() -> {
-            CloudMusic.NeteaseRefreshResult result = CloudMusic.refreshNeteaseAccountData();
-            MultiThreadingUtil.runOnMainThread(() -> {
-                try {
-                    btnRefresh.setSpinning(false);
-                    if (result.isSuccess()) {
-                        NCMScreen.getInstance().markDirty();
-                        // 云盘歌曲 ID 集合在
-                        // 刷新期间异步加载。重建可见的播放列表行，以便
-                        // newly available "网盘" badge is created immediately.
-                        NCMScreen.getInstance().reloadCurrentPanel();
-                        DownloadDynamicIsland.showPlaylistRefreshSuccess(
-                                result.getPlaylistCount(), result.getElapsedMillis());
-                    } else {
-                        DownloadDynamicIsland.showPlaylistRefreshFailure(result.getMessage());
-                    }
-                } finally {
-                    CloudMusic.endNeteaseRefresh();
-                }
-            });
-        });
     }
 
     /**
@@ -1526,26 +1390,10 @@ public class NavigateBar extends NCMPanel {
      */
     private void layoutSuggestions() {
         String text = this.searchField.getText() == null ? "" : this.searchField.getText().trim();
-        if (!text.equals(this.suggestQuery)) {
-            this.suggestQuery = text;
-            this.suggestQueryChangedAt = System.currentTimeMillis();
-            this.suggestHighlight = -1;
-            // 换了词就不再沿用上一次的"已收起"，否则改完词面板弹不出来。
-            if (this.suggestDismissedFor != null && !this.suggestDismissedFor.equals(text)) {
-                this.suggestDismissedFor = null;
-            }
-        }
-
-        // 联想词此前只对网易云开放，酷狗的输入框因此永远弹不出面板。现在各源都走
-        // NeteaseSearchSuggestService，由它按当前平台选端点；这里只判断"当前源有没有联想"。
-        MusicPlatform suggestPlatform = NeteaseMusicService.getCurrentPlatform();
-        boolean suggestSource = suggestPlatform == MusicPlatform.NETEASE
-                || suggestPlatform == MusicPlatform.KUGOU
-                || suggestPlatform == MusicPlatform.QISHUI;
-        boolean eligible = suggestSource && !text.isEmpty() && this.searchField.isFocused()
-                && !text.equals(this.suggestDismissedFor);
-
-        if (eligible && System.currentTimeMillis() - this.suggestQueryChangedAt >= SUGGEST_DEBOUNCE_MILLIS) {
+        long now = System.currentTimeMillis();
+        boolean eligible = this.selection.update(NeteaseMusicService.getCurrentPlatform(), text,
+                this.searchField.isFocused(), now);
+        if (eligible && this.selection.ready(now)) {
             NeteaseSearchSuggestService.prefetch(text);
         }
         this.suggestions = eligible
@@ -1553,7 +1401,7 @@ public class NavigateBar extends NCMPanel {
                 : Collections.<NeteaseSearchSuggestService.Suggestion>emptyList();
 
         int count = Math.min(this.suggestions.size(), this.suggestionRows.size());
-        if (this.suggestHighlight >= count) this.suggestHighlight = -1;
+        this.selection.clamp(count);
 
         boolean visible = eligible && count > 0;
         this.suggestionsVisible = visible;
@@ -1750,30 +1598,22 @@ public class NavigateBar extends NCMPanel {
     private boolean moveSuggestionHighlight(int delta) {
         if (!this.suggestionsVisible) return false;
         int count = Math.min(this.suggestions.size(), this.suggestionRows.size());
-        if (count <= 0) return false;
-        if (this.suggestHighlight < 0) {
-            this.suggestHighlight = delta > 0 ? 0 : count - 1;
-        } else {
-            // 循环而不是在两端停住：只有八条，绕一圈比试探边界快。
-            this.suggestHighlight = ((this.suggestHighlight + delta) % count + count) % count;
-        }
-        return true;
+        return this.selection.move(delta, count);
     }
 
     /** 当前高亮的联想词；没有高亮或面板没开时返回空串。 */
     private String highlightedSuggestionText() {
-        if (!this.suggestionsVisible || this.suggestHighlight < 0
-                || this.suggestHighlight >= this.suggestions.size()) {
+        if (!this.suggestionsVisible || this.selection.index() < 0
+                || this.selection.index() >= this.suggestions.size()) {
             return "";
         }
-        String text = this.suggestions.get(this.suggestHighlight).text;
+        String text = this.suggestions.get(this.selection.index()).text;
         return text == null ? "" : text.trim();
     }
 
     /** 收起联想面板，并记住"这个词已经不想看建议了"。 */
     private void dismissSuggestions() {
-        this.suggestDismissedFor = this.suggestQuery;
-        this.suggestHighlight = -1;
+        this.selection.dismiss();
         this.suggestionsVisible = false;
         this.suggestReveal = 0f;
         this.suggestionPanel.setHidden(true);
@@ -2024,7 +1864,7 @@ public class NavigateBar extends NCMPanel {
 
         /** 键盘高亮与鼠标悬停用同一套视觉：两者都表示"回车/点击会选这一条"。 */
         private boolean isActive() {
-            return this.isHovering() || suggestHighlight == this.index;
+            return this.isHovering() || selection.index() == this.index;
         }
 
         private NeteaseSearchSuggestService.Suggestion current() {
@@ -2181,8 +2021,7 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
-    /** 刷新账号歌单是否在进行：全局只有一份，侧栏重建后新顶栏照样知道。 */
-    private static volatile boolean refreshSpinning;
+    private static final SidebarRefresh REFRESH = new SidebarRefresh();
 
     /**
      * SPlayer 顶栏（{@code NavHeader}）：左侧后退/前进、搜索框、音源胶囊、（有未读时）公告；
@@ -2202,12 +2041,11 @@ public class NavigateBar extends NCMPanel {
             return menuOpen || sources.isOpen();
         }
         private float menuReveal;
-        private MenuEntry scaleEntry;
+        private HeaderMenu menu;
         private double lastMouseX = -1e6;
         private double lastMouseY = -1e6;
         private SPlayerButton settingsButton;
         private SearchBox searchBox;
-        private final List<MenuEntry> menuEntries = new ArrayList<>();
 
         private HeaderLayer(HeaderLayer previous) {
             if (previous != null) {
@@ -2224,10 +2062,6 @@ public class NavigateBar extends NCMPanel {
 
         private double rowTop() {
             return (this.getHeight() - this.buttonSize()) * .5;
-        }
-
-        void setSpinning(boolean spinning) {
-            refreshSpinning = spinning;
         }
 
         void selectSearchMode(int mode) {
@@ -2295,11 +2129,11 @@ public class NavigateBar extends NCMPanel {
             // 快照唯一的手动更新入口，得让人一眼看见）。与下载、公告同一形态的圆形图标按钮；
             // 刷新中由按钮自己的 loading 接管：图标换成旋转圆弧并禁点，转圈期间文案改成进行时。
             SPlayerButton refresh = SPlayerButton.icon(SPlayerIcons.REFRESH, SPlayerButton.Variant.TERTIARY)
-                    .loading(() -> refreshSpinning);
-            refresh.setTooltip(() -> refreshSpinning ? "正在刷新歌单…" : "刷新账号歌单");
+                    .loading(() -> REFRESH.spinning());
+            refresh.setTooltip(() -> REFRESH.spinning() ? "正在刷新歌单…" : "刷新账号歌单");
             refresh.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
-                triggerSidebarRefresh(this);
+                REFRESH.refresh();
                 return true;
             });
             refresh.setBeforeRenderCallback(() -> refresh.setBounds(
@@ -2365,7 +2199,7 @@ public class NavigateBar extends NCMPanel {
                 NavigateBar.this.layoutSuggestions();
             });
 
-            this.buildMenu();
+            this.menu = new HeaderMenu(this.settingsButton);
         }
 
         private double sourcePillWidth() {
@@ -2375,38 +2209,6 @@ public class NavigateBar extends NCMPanel {
                     + SPlayerStyle.px(6) + SPlayerStyle.px(12) + SPlayerStyle.px(12);
         }
 
-        private void buildMenu() {
-            this.menuEntries.clear();
-            // SPlayer 的全局设置是盖在主界面上的应用内对话框：放在菜单第一项，下面一条分隔线
-            // 隔开原有的那排快捷入口（主题、布局、调色板、字体……）。
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.SETTINGS, () -> "全局设置",
-                    () -> NCMScreen.getInstance().openSettings(), false));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.PALETTE, () -> "切换主题 · " + NCMTheme.getCurrentName(),
-                    () -> {
-                        NCMScreen.getInstance().cycleThemeFrom(
-                                this.settingsButton.getX() + this.settingsButton.getWidth() * .5,
-                                this.settingsButton.getY() + this.settingsButton.getHeight() * .5);
-                        DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName());
-                    }, true));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.PIPETTE, () -> "主题调色板",
-                    () -> NCMScreen.getInstance().openThemePalette(), false));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.TYPOGRAPHY, () -> "界面字体",
-                    () -> NCMScreen.getInstance().openFontPicker(), false));
-            this.scaleEntry = new MenuEntry("scaling",
-                    () -> "播放器大小 · " + NCMPlayerConfig.getPlayerScalePercent() + "%",
-                    () -> {
-                        NCMPlayerConfig.cycleScale();
-                        DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent());
-                    }, false);
-            this.menuEntries.add(this.scaleEntry);
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.MEGAPHONE, () -> "公告",
-                    () -> NCMScreen.getInstance().openAnnouncements(), true));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.HISTORY, () -> "最近提醒",
-                    () -> NCMScreen.getInstance().openRecentNotices(DownloadDynamicIsland.recentNotices()), false));
-            this.menuEntries.add(new MenuEntry(SPlayerIcons.DOWNLOAD, () -> "下载管理",
-                    () -> NCMScreen.getInstance().openDownloadManager(), false));
-        }
-
         private double menuItemHeight() {
             return SPlayerStyle.px(32);
         }
@@ -2414,7 +2216,7 @@ public class NavigateBar extends NCMPanel {
         private double menuWidth() {
             CFontRenderer font = SPlayerStyle.textSm(false);
             double widest = 0;
-            for (MenuEntry entry : this.menuEntries) {
+            for (MenuEntry entry : this.menu.menuEntries) {
                 widest = Math.max(widest, font.getStringWidthD(entry.label.get()));
             }
             return Math.max(SPlayerStyle.px(176), widest + SPlayerStyle.px(14) + SPlayerStyle.px(8) * 2
@@ -2423,8 +2225,8 @@ public class NavigateBar extends NCMPanel {
 
         private double menuHeight() {
             int separators = 0;
-            for (MenuEntry entry : this.menuEntries) if (entry.separatorBefore) separators++;
-            return SPlayerStyle.px(4) * 2 + this.menuEntries.size() * this.menuItemHeight()
+            for (MenuEntry entry : this.menu.menuEntries) if (entry.separatorBefore) separators++;
+            return SPlayerStyle.px(4) * 2 + this.menu.menuEntries.size() * this.menuItemHeight()
                     + separators * SPlayerStyle.px(5);
         }
 
@@ -2453,8 +2255,8 @@ public class NavigateBar extends NCMPanel {
             double x = this.menuX();
             double y = this.menuTop() + SPlayerStyle.px(4);
             double width = this.menuWidth();
-            for (int index = 0; index < this.menuEntries.size(); index++) {
-                MenuEntry entry = this.menuEntries.get(index);
+            for (int index = 0; index < this.menu.menuEntries.size(); index++) {
+                MenuEntry entry = this.menu.menuEntries.get(index);
                 if (entry.separatorBefore) y += SPlayerStyle.px(5);
                 if (mouseX >= x && mouseX <= x + width && mouseY >= y && mouseY < y + this.menuItemHeight()) {
                     return index;
@@ -2478,8 +2280,8 @@ public class NavigateBar extends NCMPanel {
             int index = this.menuEntryAt(mouseX, mouseY);
             this.menuOpen = false;
             if (index >= 0 && mouseButton == 0) {
-                this.menuEntries.get(index).action.run();
-            } else if (index >= 0 && mouseButton == 1 && this.menuEntries.get(index) == this.scaleEntry) {
+                this.menu.menuEntries.get(index).action.run();
+            } else if (index >= 0 && mouseButton == 1 && this.menu.menuEntries.get(index) == this.menu.scaleEntry) {
                 NCMPlayerConfig.resetScale();
                 DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent());
             }
@@ -2540,8 +2342,8 @@ public class NavigateBar extends NCMPanel {
             CFontRenderer font = SPlayerStyle.textSm(false);
             double rowY = y + SPlayerStyle.px(4);
             double inner = SPlayerStyle.px(4);
-            for (int index = 0; index < this.menuEntries.size(); index++) {
-                MenuEntry entry = this.menuEntries.get(index);
+            for (int index = 0; index < this.menu.menuEntries.size(); index++) {
+                MenuEntry entry = this.menu.menuEntries.get(index);
                 if (entry.separatorBefore) {
                     double lineY = rowY + SPlayerStyle.px(2.5);
                     SPlayerStyle.line(x + SPlayerStyle.px(6), lineY, x + width - SPlayerStyle.px(6), lineY,
@@ -2731,22 +2533,6 @@ public class NavigateBar extends NCMPanel {
         }
     }
 
-    /** 设置菜单的一项。 */
-    private static final class MenuEntry {
-        final String icon;
-        final Supplier<String> label;
-        final Runnable action;
-        final boolean separatorBefore;
-        float hover;
-
-        MenuEntry(String icon, Supplier<String> label, Runnable action, boolean separatorBefore) {
-            this.icon = icon;
-            this.label = label;
-            this.action = action;
-            this.separatorBefore = separatorBefore;
-        }
-    }
-
     /** 顶栏每帧只取一次身份，同一份数据用于测量、绘制和点击。 */
     private static final class AccountPill extends Panel {
         private MusicPlatform platform;
@@ -2786,13 +2572,11 @@ public class NavigateBar extends NCMPanel {
         }
 
         private void refresh() {
-            MusicPlatform current = NeteaseMusicService.getCurrentPlatform();
-            boolean gd = current == MusicPlatform.GD;
-            boolean stale = current == MusicPlatform.QISHUI && QishuiMusicService.isReauthRequired();
-            boolean loggedIn = !gd && !stale && NeteaseMusicService.isLoggedIn(current);
-            String next = gd ? GdStudioMusicService.displayName(GdStudioSourceSettings.getPlatform())
-                    : stale ? "重新登录" : loggedIn ? NeteaseMusicService.getAccountName(current) : "登录";
-            if (next == null || next.isBlank()) next = current.getDisplayName();
+            HeaderAccount account = HeaderAccount.current();
+            MusicPlatform current = account.platform();
+            boolean loggedIn = account.online();
+            boolean stale = account.expired();
+            String next = account.name();
             if (platform != current || online != loggedIn || expired != stale || !next.equals(name)) {
                 platform = current;
                 online = loggedIn;
@@ -2873,7 +2657,7 @@ public class NavigateBar extends NCMPanel {
             if (!completion.isEmpty()) {
                 this.searchField.setText(completion);
                 this.searchField.getTextField().setCursorPositionEnd();
-                this.suggestHighlight = -1;
+                this.selection.clear();
                 return true;
             }
         }
@@ -2989,7 +2773,6 @@ public class NavigateBar extends NCMPanel {
                 this.setBounds(Math.max(1, this.getParentWidth() - inset * 2), this.rowHeight());
                 this.setPosition(inset, this.getRelativeY());
             });
-
 
             RoundedImageWidget cover = new RoundedImageWidget(
                     () -> this.showsCover() ? this.playlist.getCoverLocation() : null, 0, 0, 0, 0);
@@ -3302,76 +3085,6 @@ public class NavigateBar extends NCMPanel {
             }
         }
 
-    }
-
-    /**
-     * 调用文档中记载的网易云搜索歌单接口（type 1000）。
-     */
-    /** Spotify 公开歌单的关键词搜索，映射成本播放器的歌单卡片。 */
-    private List<PlayList> spotifyPlaylistSearch(String keyword) {
-        List<PlayList> results = new ArrayList<>();
-        for (com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.Playlist playlist
-                : com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.searchPlaylists(keyword, 30)) {
-            PlayList card = com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.toPlayListCard(playlist);
-            if (card != null) results.add(card);
-        }
-        return results;
-    }
-
-    /** Apple 公开歌单（catalog）的关键词搜索，映射成本播放器的歌单卡片。 */
-    private List<PlayList> applePlaylistSearch(String keyword) {
-        List<PlayList> results = new ArrayList<>();
-        for (com.muoniumplayer.core.ncm.apple.AppleMusicService.Playlist playlist
-                : com.muoniumplayer.core.ncm.apple.AppleMusicService.searchPlaylists(keyword, 25)) {
-            PlayList card = com.muoniumplayer.core.ncm.apple.AppleMusicService.toPlayListCard(playlist);
-            if (card != null) results.add(card);
-        }
-        return results;
-    }
-
-    private List<PlayList> searchNeteasePlaylists(String keyword) {
-        List<PlayList> results = new ArrayList<>();
-        try {
-            JsonObject response = CloudMusicApi.cloudSearch(keyword, CloudMusicApi.SearchType.Playlist).toJsonObject();
-            if (response == null || !response.has("result") || !response.get("result").isJsonObject()) {
-                return results;
-            }
-            JsonObject result = response.getAsJsonObject("result");
-            JsonArray playlists = result.getAsJsonArray("playlists");
-            if (playlists == null) {
-                return results;
-            }
-
-            for (JsonElement element : playlists) {
-                if (element == null || !element.isJsonObject()) {
-                    continue;
-                }
-                try {
-                    JsonObject object = element.getAsJsonObject();
-                    if ((!object.has("coverImgUrl") || object.get("coverImgUrl").isJsonNull())
-                            && object.has("picUrl") && !object.get("picUrl").isJsonNull()) {
-                        object.addProperty("coverImgUrl", object.get("picUrl").getAsString());
-                    }
-                    if ((!object.has("playCount") || object.get("playCount").isJsonNull())
-                            && object.has("playcount") && !object.get("playcount").isJsonNull()) {
-                        object.addProperty("playCount", object.get("playcount").getAsLong());
-                    }
-                    PlayList playlist = JsonUtils.parse(object, PlayList.class);
-                    if (playlist == null || playlist.getId() == 0L || playlist.getName() == null
-                            || playlist.getName().trim().isEmpty() || playlist.getCoverUrl() == null
-                            || playlist.getCoverUrl().trim().isEmpty()) {
-                        continue;
-                    }
-                    playlist.setPlatform(MusicPlatform.NETEASE);
-                    results.add(playlist);
-                } catch (Throwable ignored) {
-                    // 单个畸形项不能使其余搜索结果失效。
-                }
-            }
-        } catch (Throwable throwable) {
-            System.err.println("[Music] NetEase playlist search failed: " + throwable.getMessage());
-        }
-        return results;
     }
 
 }

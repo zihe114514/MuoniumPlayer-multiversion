@@ -95,23 +95,27 @@ class PlaybackResumeWiringStaticTest {
     void restoredProgressIsDisplayableWithoutMakingTheAudioClockSeekable() throws Exception {
         String controls = shared("com.muoniumplayer.core.screens.ncm.panels", "ControlsBar.java");
         // 进度条只有「能不能拖」问音频时钟；画出来的比例与时间标签都直接读进度/时长快照。
-        int start = controls.indexOf("double position = total > 0f ? CloudMusic.positionMsNow() / total : 0.0;");
+        int start = controls.indexOf("double position = total > 0f ? playback.positionMs() / total : 0.0;");
         int end = controls.indexOf("SPlayerStyle.fill(x, lineY - track * .5, width, track, 0,", start);
         assertTrue(start >= 0 && end > start);
         String display = controls.substring(start, end);
         assertFalse(display.contains("hasPlaybackClock()") || display.contains("seekable"),
                 "恢复态的进度不能被音频时钟闸清零");
-        assertTrue(display.contains("CloudMusic.positionMsNow()"));
+        assertTrue(display.contains("playback.positionMs()"));
         assertTrue(display.contains("double fraction = this.pressed ? this.dragFraction : Math.max(0.0, Math.min(1.0, position))"),
                 "只有拖动中可以用指针位置覆盖恢复态快照");
-        assertTrue(controls.contains("boolean seekable = CloudMusic.hasPlaybackClock() && total > 0.0f;"));
+        assertTrue(controls.contains("boolean seekable = playback.seekable();"));
+        assertTrue(controls.contains("playback = PlaybackBarFrame.sample(presentation);"));
+        String frame = shared("com.muoniumplayer.core.screens.ncm.panels", "PlaybackBarFrame.java");
+        assertTrue(frame.contains("CloudMusic.getSnapshot(), CloudMusic.hasPlaybackClock()"));
+        assertTrue(frame.contains("!live && running && clock.music != null && clock.durationMs > 0"));
         int timeStart = controls.indexOf("private final class TimeChip");
         int timeEnd = controls.indexOf("double preferredWidth()", timeStart);
         assertTrue(timeStart >= 0 && timeEnd > timeStart);
         String time = controls.substring(timeStart, timeEnd);
         assertFalse(time.contains("hasPlaybackClock()"), "恢复态的时间标不能被音频时钟闸清零");
-        assertTrue(time.contains("CloudMusic.positionMsNow()"));
-        assertTrue(time.contains("CloudMusic.durationMsNow()"));
+        assertTrue(time.contains("playback.positionMs()"));
+        assertTrue(time.contains("playback.durationMs()"));
         String lyrics = shared("com.muoniumplayer.core.screens.ncm", "MusicLyricsPanel.java");
         assertTrue(lyrics.contains("double perc = presentation.preparing || totalTimeMillis <= 0.0 ? 0"),
                 "歌词页恢复态也要显示冻结进度");

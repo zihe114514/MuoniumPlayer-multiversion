@@ -97,9 +97,12 @@ class IslandNoticeChannelStaticTest {
         // 主题与播放器大小的按钮在导航栏上，改到别处去发就没人再报当前值了。
         String navigate = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens",
                 "ncm", "panels", "NavigateBar.java")));
-        assertTrue(navigate.contains("DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName())"),
+        assertTrue(navigate.contains("new HeaderMenu(this.settingsButton)"));
+        String menu = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens",
+                "ncm", "panels", "HeaderMenu.java")));
+        assertTrue(menu.contains("DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName())"),
                 "主题按钮必须报切换之后那一个的名字，报旧名等于报假消息");
-        assertTrue(navigate.contains("DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent())"),
+        assertTrue(menu.contains("DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent())"),
                 "播放器大小按钮同上：先改档再报新值");
     }
 

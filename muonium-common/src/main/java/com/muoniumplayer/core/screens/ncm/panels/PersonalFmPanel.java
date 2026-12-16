@@ -1198,7 +1198,7 @@ public final class PersonalFmPanel extends NCMPanel {
 
         String artists = current.getArtistsName();
         LabelWidget byline = new LabelWidget((artists.isEmpty() ? "" : artists + " · ")
-                + MusicWidget.formatDuration(current.getDuration()), FontManager.pf12);
+                + TrackRowText.formatDuration(current.getDuration()), FontManager.pf12);
         addChild(byline);
         byline.setClickable(false);
         byline.setBeforeRenderCallback(() -> {

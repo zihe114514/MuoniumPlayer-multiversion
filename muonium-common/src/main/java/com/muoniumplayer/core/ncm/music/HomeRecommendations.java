@@ -46,6 +46,7 @@ public final class HomeRecommendations {
     }
 
     public static void invalidate(MusicPlatform platform) {
+        MusicSourceIdentity.invalidate(platform);
         REQUESTS.invalidate(source(platform));
     }
 

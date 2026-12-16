@@ -90,7 +90,7 @@ class SidebarEntranceStaticTest {
     @DisplayName("签名在全部装配做完之后才交还")
     void keysArePublishedAfterTheWholeBuild() throws IOException {
         String body = read(NAVIGATE);
-        int published = body.indexOf("announcedRows = Collections.unmodifiableMap");
+        int published = body.indexOf("announcedRows.publish(this.sidebarRows, this.silentBuild)");
         assertTrue(published > body.indexOf("playlistRowKey(\"subscribed\""),
                 "签名交还得太早：收藏歌单那批还没记上，下一次重建会把它们当新行重亮");
         assertTrue(published < body.indexOf("this.buildSuggestionPanel();"),

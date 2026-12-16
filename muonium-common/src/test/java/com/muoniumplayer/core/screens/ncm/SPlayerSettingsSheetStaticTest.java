@@ -67,6 +67,8 @@ class SPlayerSettingsSheetStaticTest {
     @DisplayName("顶栏设置菜单第一项打开全局设置，并与原有快捷项分隔")
     void headerMenuOpensTheSheet() throws IOException {
         String navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "NavigateBar.java");
+        assertTrue(navigation.contains("new HeaderMenu(this.settingsButton)"));
+        navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "HeaderMenu.java");
         int open = navigation.indexOf("NCMScreen.getInstance().openSettings()");
         assertTrue(open > 0, "顶栏设置菜单里没有全局设置入口");
         int build = navigation.indexOf("private void buildMenu()");

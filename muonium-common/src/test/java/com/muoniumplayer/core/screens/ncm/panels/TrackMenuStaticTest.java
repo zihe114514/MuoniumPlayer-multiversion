@@ -238,11 +238,15 @@ class TrackMenuStaticTest {
         // 所以它第一次打开正常、再打开就坏，源码审查和编译都发现不了。
         // 只看 onInit 方法体内的先后：onRender 里每帧也会调 buildPendingMusicWidgets()，但那时
         // pendingMusicBuild 还是 null（它只在加载回调里赋值），建不出行。
-        String playlistInit = body(read("PlaylistPanel.java"), "public void onInit()");
+        String playlist = read("PlaylistPanel.java");
+        String playlistInit = body(playlist, "public void onInit()");
+        String binding = body(playlist, "private void bindTracks(PlayList source, boolean snapImmediately, long generation)");
+        assertTrue(binding.contains("source.loadMusicsWithCallback("));
+        assertTrue(binding.contains("this.deliverLoadedTracks(musics, snapImmediately)"));
         assertCreatedBefore(playlistInit, "this.menu = new DropdownMenu();",
-                "this.playList.loadMusicsWithCallback(", "PlaylistPanel");
+                "bindTracks(this.playList, cachedSync, this.asyncLoadGeneration);", "PlaylistPanel");
         assertCreatedBefore(playlistInit, "this.trackBatch = new TrackBatch(this.playList);",
-                "this.playList.loadMusicsWithCallback(", "PlaylistPanel");
+                "bindTracks(this.playList, cachedSync, this.asyncLoadGeneration);", "PlaylistPanel");
         assertCreatedBefore(read("ArtistPanel.java"), "this.trackMenu = new DropdownMenu();",
                 "this.loadPage(0, true);", "ArtistPanel");
         assertCreatedBefore(read("MusicSearchResultsPanel.java"), "this.trackMenu = new DropdownMenu();",

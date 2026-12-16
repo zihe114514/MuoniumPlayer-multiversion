@@ -53,6 +53,7 @@ public class ControlsBar extends NCMPanel {
 
 
     private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
+    private PlaybackBarFrame playback = PlaybackBarFrame.EMPTY;
     private final TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
     /** 主界面稳定后分帧预热全屏歌词页，避免点击瞬间同步量整首歌词。 */
     private int lyricPrewarmStableFrames;
@@ -386,9 +387,16 @@ public class ControlsBar extends NCMPanel {
     /** 静音前的音量，点一下音量键恢复。 */
     private static float volumeBeforeMute = .6f;
 
-    /** 当前曲目能不能操作（不在准备中、有播放时钟、有曲目）。 */
+    /** 本帧所有子控件共用展示状态和时钟，播放命令仍由 CloudMusic 校验。 */
+    private void samplePlayback() {
+        presentation = CloudMusic.playbackPresentation();
+        playback = PlaybackBarFrame.sample(presentation);
+        selectionMotion.update(presentation.displayKey(), presentation.requestNanos,
+                presentation.preparing, SPlayerStyle.frameNanos(), SheetClock.speed());
+    }
+
     private boolean hasPlayableTrack() {
-        return !presentation.preparing && CloudMusic.currentlyPlaying != null;
+        return !presentation.preparing && presentation.audibleTrack != null;
     }
 
     /**
@@ -584,7 +592,7 @@ public class ControlsBar extends NCMPanel {
         SPlayerButton playPause = SPlayerButton.icon(SPlayerIcons.PLAY, SPlayerButton.Variant.SECONDARY)
                 // 镜像态下出声的是外部播放器，player 恒为 null：图标一律问「现在有没有在响」，
                 // 它同时覆盖内部暂停与外部暂停两种情况。SIconSwap：播放/暂停两枚图标交叉交换。
-                .iconSwap(SPlayerIcons.PAUSE, CloudMusic::isAudibleNow)
+                .iconSwap(SPlayerIcons.PAUSE, () -> playback.audible())
                 // SPlayer 的 loading：切歌准备中原曲继续播放，播放键换成旋转的 SLoading 圆弧。
                 .loading(() -> presentation.preparing)
                 .disabled(() -> presentation.displayTrack == null && !presentation.preparing)
@@ -817,9 +825,7 @@ public class ControlsBar extends NCMPanel {
         // 左段贴左、右段贴右、中段居中；面板窄到右段压进中段时，右段从「时间」开始逐个让位。
         this.setBeforeRenderCallback(() -> {
             this.advanceQualityMenu();
-            presentation = CloudMusic.playbackPresentation();
-            selectionMotion.update(presentation.displayKey(), presentation.requestNanos,
-                    presentation.preparing, SPlayerStyle.frameNanos(), SheetClock.speed());
+            samplePlayback();
             double width = this.getWidth();
             double height = this.getHeight();
             double centerY = height * .5;
@@ -973,14 +979,14 @@ public class ControlsBar extends NCMPanel {
         }
 
         private void updateLabel() {
-            live = !presentation.preparing && com.muoniumplayer.core.ncm.music.LiveStreamSession.isActive();
-            int duration = presentation.preparing ? -2 : live ? -1 : Math.max(0, (int) (CloudMusic.durationMsNow() / 1000));
-            int second = live || duration > 0 ? (int) (CloudMusic.positionMsNow() / 1000) : 0;
+            live = playback.live();
+            int duration = presentation.preparing ? -2 : live ? -1 : Math.max(0, (int) (playback.durationMs() / 1000));
+            int second = live || duration > 0 ? (int) (playback.positionMs() / 1000) : 0;
             if (duration != lastDuration || second != lastSecond) {
                 lastDuration = duration;
                 lastSecond = second;
-                label = presentation.preparing ? "准备中" : live ? formatSeconds(second) + " · LIVE"
-                        : formatSeconds(second) + " / " + formatSeconds(Math.max(0, duration));
+                label = presentation.preparing ? "准备中" : live ? PlaybackBarFrame.formatSeconds(second) + " · LIVE"
+                        : PlaybackBarFrame.formatSeconds(second) + " / " + PlaybackBarFrame.formatSeconds(Math.max(0, duration));
             }
         }
 
@@ -1073,6 +1079,7 @@ public class ControlsBar extends NCMPanel {
      */
     private final class ProgressStrip extends AbstractWidget<ProgressStrip> {
         private boolean pressed;
+        private PlaybackBarFrame pressFrame;
         /**
          * 上一帧左键是否处于按下态：初值置 {@code true}，仅在松开后的新按下沿（{@code leftDown && !prevLeftDown}）
          * 才允许起拖，避免点遮罩关闭模态浮层或从外部按住滑入进度条时把残留左键误吃成 seek。
@@ -1090,12 +1097,19 @@ public class ControlsBar extends NCMPanel {
             return !presentation.preparing && this.isHovered(mouseX, mouseY, getX(), getY(), getWidth(), getHeight());
         }
 
+        private boolean dragBlocked(double x, double y) {
+            return inputBlocked || NCMScreen.getInstance().isModalOverlayActive()
+                    || TouchGestures.get().isVerticalDrag() || menuOpen()
+                    || (!pressed && volumePopover != null && (volumePopover.engaged || volumePopover.covers(x, y)));
+        }
+
         private ProgressStrip() {
             this.setShouldOverrideMouseCursor(true);
         }
 
         private void cancelPress() {
             pressed = false;
+            pressFrame = null;
             prevLeftDown = true;
             hover = 0f;
             previewTrack = null;
@@ -1118,7 +1132,6 @@ public class ControlsBar extends NCMPanel {
             boolean leftDown = Mouse.isButtonDown(0);
             boolean pressEdge = leftDown && !this.prevLeftDown;
             this.prevLeftDown = leftDown;
-            boolean modalOpen = inputBlocked || NCMScreen.getInstance().isModalOverlayActive();
 
             if (presentation.preparing) {
                 cancelPress();
@@ -1131,12 +1144,11 @@ public class ControlsBar extends NCMPanel {
                 return;
             }
 
-            float total = (float) CloudMusic.durationMsNow();
-            boolean seekable = CloudMusic.hasPlaybackClock() && total > 0.0f;
+            float total = (float) playback.durationMs();
+            boolean seekable = playback.seekable();
             double pointer = Math.max(0.0, Math.min(1.0, (mouseX - x) / Math.max(1.0, width)));
-            boolean blocked = modalOpen || TouchGestures.get().isVerticalDrag() || menuOpen()
-                    || (!pressed && volumePopover != null && (volumePopover.engaged || volumePopover.covers(mouseX, mouseY)));
-            if (blocked || !seekable || (this.pressed && this.previewTrack != presentation.displayTrack)) {
+            boolean blocked = dragBlocked(mouseX, mouseY);
+            if (blocked || !seekable || (this.pressed && !playback.continues(pressFrame))) {
                 // 模态浮层（歌词选词、建单、导入等）压在界面上时这一帧的鼠标状态不属于播放条：
                 // 点遮罩的那一下会同时落在这里，把底下的进度条当成拖到起点 seek 到 0。
                 cancelPress();
@@ -1144,6 +1156,7 @@ public class ControlsBar extends NCMPanel {
             } else if (leftDown) {
                 if (!this.pressed && pressEdge && hovered && seekable) {
                     this.pressed = true;
+                    pressFrame = playback;
                 }
                 if (this.pressed) this.dragFraction = pointer;
             } else if (this.pressed) {
@@ -1151,7 +1164,8 @@ public class ControlsBar extends NCMPanel {
                 this.dragFraction = pointer;
                 // 统一走 CloudMusic.seekToMillis()：里面既有一起听房间的拦截，
                 // 也负责 seek 后按真实音频时钟对齐歌词与进度。
-                if (seekable) CloudMusic.seekToMillis((float) (this.dragFraction * total));
+                CloudMusic.seekToMillis((float) (this.dragFraction * total), pressFrame.expectedSession());
+                pressFrame = null;
             }
 
             if (previewTrack != presentation.displayTrack) this.hover = 0f;
@@ -1162,7 +1176,7 @@ public class ControlsBar extends NCMPanel {
             track += SPlayerStyle.px(2) * this.hover;
             // 显示不过音频时钟闸：恢复态（上次会话的快照）没有可操作的时钟，但冻结的进度照样要画出来；
             // 只有「能不能拖」才问时钟。
-            double position = total > 0f ? CloudMusic.positionMsNow() / total : 0.0;
+            double position = total > 0f ? playback.positionMs() / total : 0.0;
             double fraction = this.pressed ? this.dragFraction : Math.max(0.0, Math.min(1.0, position));
             SPlayerStyle.fill(x, lineY - track * .5, width, track, 0, SPlayerStyle.a(onSurface, .12, alpha));
             if (fraction > 0) {
@@ -1182,7 +1196,7 @@ public class ControlsBar extends NCMPanel {
                 int second = (int) (previewMs / 1000);
                 if (second != this.previewSecond) {
                     this.previewSecond = second;
-                    this.previewLabel = formatSeconds(second);
+                    this.previewLabel = PlaybackBarFrame.formatSeconds(second);
                 }
                 String label = this.previewLabel;
                 CFontRenderer font = SPlayerStyle.textXs(true);
@@ -1508,21 +1522,5 @@ public class ControlsBar extends NCMPanel {
     private double qualityLabelWidthCache(String label) {
         return cachedQualityLabel == label ? cachedQualityLabelWidth
                 : FontManager.pf12bold.getStringWidthD(label);
-    }
-    private static String formatSeconds(int totalSeconds) {
-        int hours = totalSeconds / 3600;
-        int minutes = (totalSeconds % 3600) / 60;
-        int seconds = totalSeconds % 60;
-
-        String result = "";
-
-        if (hours > 0) {
-            result += (hours < 10 ? "0" : "") + hours + ":";
-        }
-
-        result += (minutes < 10 ? "0" : "") + minutes + ":";
-        result += (seconds < 10 ? "0" : "") + seconds;
-
-        return result;
     }
 }

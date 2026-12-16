@@ -5,17 +5,14 @@ import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.settings.TouchSettings;
-import com.muoniumplayer.compat.gl.GL11;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
-import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.automix.model.FoliaModelNotice;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -197,7 +194,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     public LyricSearchOverlay lyricSearchOverlay = null;
 
-
     /** 对取消收藏等破坏性操作的二次确认层。 */
     public ConfirmationOverlay confirmationOverlay = null;
 
@@ -285,10 +281,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private StatisticsPanel keepAliveStats;
     private FavoritesPanel keepAliveFavorites;
     private long keepAliveHostGeneration = -1L;
-    private String keepAliveSourceKey = "";
+    private MusicSourceIdentity keepAliveSourceKey;
 
     private void syncKeepAliveEpoch() {
-        String sourceKey = currentKeepAliveSourceKey();
+        MusicSourceIdentity sourceKey = MusicSourceIdentity.current();
         if (this.keepAliveHostGeneration != this.contentHostGeneration
                 || !sourceKey.equals(this.keepAliveSourceKey)) {
             this.clearKeepAliveCache();
@@ -301,14 +297,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.keepAliveHome = null;
         this.keepAliveStats = null;
         this.keepAliveFavorites = null;
-    }
-
-    private static String currentKeepAliveSourceKey() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-        if (platform == MusicPlatform.BODIAN) {
-            return platform.name() + ":" + BodianMusicService.getAccountId();
-        }
-        return String.valueOf(platform);
     }
 
     public void markDirty() {

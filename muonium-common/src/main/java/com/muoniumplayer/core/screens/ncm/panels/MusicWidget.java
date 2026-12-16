@@ -1,6 +1,5 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
-import com.muoniumplayer.api.enums.EnumChatColor;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
@@ -15,13 +14,11 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
-import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.PlayerQueueIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.Textures;
-import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.LucideIconWidget;
@@ -56,7 +53,7 @@ public class MusicWidget extends RoundedRectWidget {
     private static final double ACTION_ICON_SIZE = 20.0;
     /** 右侧控件彼此之间的间距。 */
     private static final double ACTION_GAP = 4.0;
-    /** 一小时的毫秒数：到这个长度 {@link #formatDuration(long)} 才会多出小时位。 */
+    /** 一小时的毫秒数：到这个长度 {@link TrackRowText#formatDuration(long)} 才会多出小时位。 */
     private static final long ONE_HOUR_MILLIS = 3600_000L;
 
     private TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
@@ -372,7 +369,7 @@ public class MusicWidget extends RoundedRectWidget {
         if (style.dolby) badges.add("全景声", TrackBadges.Tone.ATMOS, false);
         if (style.instrumental) badges.add("伴奏", TrackBadges.Tone.MUTED, false);
 
-        lblMusicName = new LabelWidget(title(music), FontManager.pf14bold);
+        lblMusicName = new LabelWidget(TrackRowText.title(music), FontManager.pf14bold);
         this.addChild(lblMusicName);
         lblMusicName.setWidthLimitType(LabelWidget.WidthLimitType.SCROLL).setBeforeRenderCallback(() -> {
             lblMusicName.setColor(displaySelected ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
@@ -393,7 +390,7 @@ public class MusicWidget extends RoundedRectWidget {
         badges.setBeforeRenderCallback(() -> badges.setPosition(
                 lblMusicName.getRelativeX() + lblMusicName.getWidth(), titleCenterY - badges.getHeight() * .5));
 
-        lblMusicArtist = new LabelWidget(artistLine(music), FontManager.pf14);
+        lblMusicArtist = new LabelWidget(TrackRowText.artistLine(music), FontManager.pf14);
         this.addChild(lblMusicArtist);
 
         lblMusicArtist
@@ -569,21 +566,11 @@ public class MusicWidget extends RoundedRectWidget {
         updateIndexLabel();
     }
 
-    private static String title(Music song) {
-        String translated = song.getTranslatedNames();
-        return song.getName() + (translated.isEmpty() ? "" : EnumChatColor.GRAY + " (" + translated + ")");
-    }
-
-    private static String artistLine(Music song) {
-        String album = song.getAlbum() == null ? null : song.getAlbum().getName();
-        return song.getArtistsName() + " - " + (album == null ? "未知专辑" : album);
-    }
-
     private String durationText() {
         long duration = music.getDuration();
         if (durationLabel == null || durationMillis != duration) {
             durationMillis = duration;
-            durationLabel = formatDuration(duration);
+            durationLabel = TrackRowText.formatDuration(duration);
         }
         return durationLabel;
     }
@@ -596,8 +583,8 @@ public class MusicWidget extends RoundedRectWidget {
         coverLoaded = false;
         cover.fadeIn();
         updateIndexLabel();
-        lblMusicName.setLabel(title(song));
-        lblMusicArtist.setLabel(artistLine(song));
+        lblMusicName.setLabel(TrackRowText.title(song));
+        lblMusicArtist.setLabel(TrackRowText.artistLine(song));
         like.rebind(song);
         displaySelected = false;
         selectionEmphasis = 0;
@@ -784,40 +771,6 @@ public class MusicWidget extends RoundedRectWidget {
             return (music.isCrossSourceSwitched() ? "已换源 · " : "解灰 · ") + source;
         }
         return music.isGreyDetected() ? "灰" : "";
-    }
-
-    private static final java.util.Locale DURATION_LOCALE = java.util.Locale.getDefault(java.util.Locale.Category.FORMAT);
-    private static final boolean ASCII_DIGITS = java.text.DecimalFormatSymbols.getInstance(DURATION_LOCALE).getZeroDigit() == '0';
-
-    static String formatDuration(long totalMillis) {
-        long totalSeconds = totalMillis / 1000;
-
-        long hours = totalSeconds / 3600;
-        long minutes = (totalSeconds % 3600) / 60;
-        long seconds = totalSeconds % 60;
-
-        if (totalSeconds >= 0 && ASCII_DIGITS
-                && DURATION_LOCALE.equals(java.util.Locale.getDefault(java.util.Locale.Category.FORMAT))) {
-            StringBuilder clock = new StringBuilder(8);
-            if (hours > 0) {
-                if (hours < 10) clock.append('0');
-                clock.append(hours).append(':');
-            }
-            if (minutes < 10) clock.append('0');
-            clock.append(minutes).append(':');
-            if (seconds < 10) clock.append('0');
-            return clock.append(seconds).toString();
-        }
-        StringBuilder sb = new StringBuilder();
-
-        if (hours > 0) {
-            sb.append(String.format("%02d:", hours));
-        }
-
-        sb.append(String.format("%02d:", minutes));
-        sb.append(String.format("%02d", seconds));
-
-        return sb.toString();
     }
 
     private boolean loadCover() {

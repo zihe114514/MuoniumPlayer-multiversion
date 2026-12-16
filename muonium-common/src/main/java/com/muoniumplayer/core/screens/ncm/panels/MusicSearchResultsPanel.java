@@ -1,11 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
-import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
-import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
@@ -20,7 +19,6 @@ import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.Location;
-import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -48,7 +46,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     /** 歌曲行右键菜单的宿主；是本面板最后一个子控件，所以盖在结果区之上、最先吃到点击。 */
     private DropdownMenu trackMenu;
     private MusicPlatform platform;
-    private String sourceIdentity;
+    private MusicSourceIdentity sourceIdentity;
     private UnifiedMusicSearchService.Category category;
     private final List<UnifiedMusicSearchService.Item> items = new ArrayList<>();
     private record SavedTab(List<UnifiedMusicSearchService.Item> items, int total, boolean more, double offset) {}
@@ -89,27 +87,15 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                                    UnifiedMusicSearchService.Category category) {
         this.keyword = keyword == null ? "" : keyword.trim();
         this.platform = platform == null ? MusicPlatform.NETEASE : platform;
-        this.sourceIdentity = sourceIdentityFor(this.platform);
+        this.sourceIdentity = MusicSourceIdentity.capture(this.platform);
         UnifiedMusicSearchService.Category resolved = category == null
                 ? UnifiedMusicSearchService.Category.SONG : category;
-        this.category = supportsCategory(this.platform, resolved)
+        this.category = SearchQuery.supportsCategory(this.platform, resolved)
                 ? resolved : UnifiedMusicSearchService.Category.SONG;
     }
 
-    private static String currentSourceIdentity() {
-        return sourceIdentityFor(NeteaseMusicService.getCurrentPlatform());
-    }
-
-    private static String sourceIdentityFor(MusicPlatform platform) {
-        MusicPlatform resolved = platform == null ? MusicPlatform.NETEASE : platform;
-        return resolved.name() + (resolved == MusicPlatform.GD ? ":" + GdStudioSourceSettings.getPlatform() : "");
-    }
-
-    private static boolean supportsCategory(MusicPlatform platform, UnifiedMusicSearchService.Category category) {
-        if (UnifiedMusicSearchService.supports(platform)) return true;
-        if (category == UnifiedMusicSearchService.Category.SONG) return true;
-        return category == UnifiedMusicSearchService.Category.PLAYLIST
-                && UnifiedMusicSearchService.supportsPlaylistSearch(platform);
+    private static MusicSourceIdentity currentSourceIdentity() {
+        return MusicSourceIdentity.current();
     }
 
     private String platformLabel() {
@@ -156,8 +142,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         saved.clear();
         restoreOffset = 0;
         this.platform = NeteaseMusicService.getCurrentPlatform();
-        this.sourceIdentity = sourceIdentityFor(this.platform);
-        if (!supportsCategory(this.platform, this.category)) {
+        this.sourceIdentity = MusicSourceIdentity.capture(this.platform);
+        if (!SearchQuery.supportsCategory(this.platform, this.category)) {
             this.category = UnifiedMusicSearchService.Category.SONG;
         }
         this.loadMoreFailed = false;
@@ -201,9 +187,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.loadMoreFailed = false;
         }
         final MusicPlatform requestedPlatform = this.platform;
-        final String requestedSourceIdentity = this.sourceIdentity;
+        final MusicSourceIdentity requestedSourceIdentity = this.sourceIdentity;
         final UnifiedMusicSearchService.Category requestedCategory = this.category;
-        if (!supportsCategory(requestedPlatform, requestedCategory)) {
+        if (!SearchQuery.supportsCategory(requestedPlatform, requestedCategory)) {
             ++this.requestTicket;
             this.loading = false;
             this.status = requestedPlatform.getDisplayName() + " 暂不支持「" + requestedCategory.label + "」搜索";
@@ -221,68 +207,56 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         } else {
             this.renderFooter();
         }
-        final long ticket = ++this.requestTicket;
+        PageRequest request = new PageRequest(++this.requestTicket, NCMScreen.getInstance().getContentHostGeneration());
         final int offset = replace ? 0 : this.items.size();
-        MultiThreadingUtil.runAsync(() -> {
-            UnifiedMusicSearchService.Page page = null;
-            String failure = null;
-            try {
-                page = UnifiedMusicSearchService.supports(requestedPlatform)
-                        ? UnifiedMusicSearchService.search(requestedPlatform, requestedCategory,
-                                this.keyword, offset, UnifiedMusicSearchService.DEFAULT_PAGE_SIZE)
-                        : UnifiedMusicSearchService.searchFallback(requestedPlatform, requestedCategory,
-                                this.keyword);
-            } catch (Throwable throwable) {
-                failure = throwable.getMessage();
-                System.err.println("[Music/Search] search failed: " + throwable);
+        new SearchQuery(requestedPlatform, requestedCategory, keyword, offset).execute((result, error) -> {
+            NCMScreen screen = NCMScreen.getInstance();
+            PageRequest.Action action = request.action(requestTicket, screen.getContentHostGeneration(),
+                    screen.isContentPanelActive(this));
+            if (action == PageRequest.Action.DROP) return;
+            if (action == PageRequest.Action.RELOAD || !currentSourceIdentity().equals(requestedSourceIdentity)) {
+                resumeLoadOnReturn(() -> {
+                    if (request.generation() != requestTicket) return;
+                    loading = false;
+                    if (!currentSourceIdentity().equals(requestedSourceIdentity)) reloadForCurrentSource();
+                    else load(replace);
+                });
+                return;
             }
-            UnifiedMusicSearchService.Page result = page;
-            String error = failure;
-            MultiThreadingUtil.runOnMainThread(() -> {
-                if (ticket != this.requestTicket || !currentSourceIdentity().equals(requestedSourceIdentity)) return;
-                if (!NCMScreen.getInstance().isContentPanelActive(this)) {
-                    resumeLoadOnReturn(() -> {
-                        if (ticket != requestTicket) return;
-                        loading = false;
-                        load(replace);
-                    });
-                    return;
-                }
-                this.loading = false;
-                if (result == null) {
-                    // 首次加载失败：整页错误态 + 重试。
-                    // 往后翻失败：列表还在，只把页脚换成一行提示 —— 不能把已经加载出来的结果清掉。
-                    if (replace) {
-                        this.status = "";
-                        this.contentSlot.showSearchError(error, () -> this.load(true));
-                    } else {
-                        this.loadMoreFailed = true;
-                        this.retryOnReturn = false;
-                        this.renderFooter();
-                    }
-                    return;
-                }
-                if (replace) this.items.clear();
-                int added = result.items.size();
-                this.items.addAll(result.items);
-                this.total = Math.max(this.total, result.total);
-                this.hasMore = added > 0 && result.hasMore;
-                if (this.items.isEmpty()) {
-                    this.status = "";
-                    this.contentSlot.showSearchEmpty();
-                    return;
-                }
-                this.status = "共 " + this.total + " 项";
-                this.loadMoreFailed = false;
+            this.loading = false;
+            if (result == null) {
+                // 首次加载失败：整页错误态 + 重试。
+                // 往后翻失败：列表还在，只把页脚换成一行提示 —— 不能把已经加载出来的结果清掉。
                 if (replace) {
-                    this.contentSlot.swapContent(this::renderResults);
+                    this.status = "";
+                    this.contentSlot.showSearchError(error, () -> this.load(true));
                 } else {
-                    // 追加：已有的行原样留着，只把新到的接到后面。整表重建会让滚动位置跳回顶部，
-                    // 自动加载时用户正在列表底部等着，那样会被弹回去。
-                    this.appendRows(added);
+                    this.loadMoreFailed = true;
+                    this.retryOnReturn = false;
                     this.renderFooter();
                 }
-            });
+                return;
+            }
+            if (replace) this.items.clear();
+            int added = result.items.size();
+            this.items.addAll(result.items);
+            this.total = Math.max(this.total, result.total);
+            this.hasMore = added > 0 && result.hasMore;
+            if (this.items.isEmpty()) {
+                this.status = "";
+                this.contentSlot.showSearchEmpty();
+                return;
+            }
+            this.status = "共 " + this.total + " 项";
+            this.loadMoreFailed = false;
+            if (replace) {
+                this.contentSlot.swapContent(this::renderResults);
+            } else {
+                // 追加：已有的行原样留着，只把新到的接到后面。整表重建会让滚动位置跳回顶部，
+                // 自动加载时用户正在列表底部等着，那样会被弹回去。
+                this.appendRows(added);
+                this.renderFooter();
+            }
         });
     }
 
@@ -475,6 +449,10 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        // 已经加载完的分类也可能留在历史中，账号变化时连同旧分类缓存一起清掉。
+        if (sourceIdentity.invalidated() && NCMScreen.getInstance().isContentPanelActive(this)) {
+            reloadForCurrentSource();
+        }
         if (this.trackMenu != null) this.trackMenu.toFront(this);
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.results.isScrollActive());

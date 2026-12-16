@@ -44,7 +44,10 @@ class PlayerUiStyleStaticTest {
         assertTrue(screen.contains("new QueuePopover()"));
         assertFalse(screen.contains("isSPlayerLayout"));
         assertFalse(navigation.contains("主界面布局"));
-        assertTrue(navigation.contains("NCMPlayerConfig.cycleScale()"));
+        String menu = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "HeaderMenu.java");
+        assertTrue(navigation.contains("new HeaderMenu(this.settingsButton)"));
+        assertFalse(menu.contains("主界面布局"));
+        assertTrue(menu.contains("NCMPlayerConfig.cycleScale()"));
         assertTrue(navigation.contains("NCMPlayerConfig.resetScale()"));
     }
 

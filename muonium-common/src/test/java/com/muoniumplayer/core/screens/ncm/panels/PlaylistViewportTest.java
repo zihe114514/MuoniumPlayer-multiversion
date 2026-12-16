@@ -105,7 +105,7 @@ class PlaylistViewportTest {
             long s = ms / 1000;
             String expected = (s / 3600 > 0 ? String.format("%02d:", s / 3600) : "")
                     + String.format("%02d:%02d", s % 3600 / 60, s % 60);
-            assertEquals(expected, MusicWidget.formatDuration(ms));
+            assertEquals(expected, TrackRowText.formatDuration(ms));
         }
     }
 

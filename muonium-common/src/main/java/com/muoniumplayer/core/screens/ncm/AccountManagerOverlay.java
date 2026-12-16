@@ -1,7 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
-import com.muoniumplayer.core.music.source.QrCode;
 import com.muoniumplayer.core.music.source.QrLoginState;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.management.FontManager;
@@ -24,7 +23,6 @@ import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FontelloIcons;
-import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
@@ -51,7 +49,6 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.IntPredicate;
@@ -136,8 +133,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      */
     private static final long SUCCESS_HOLD_MILLIS = 850L;
 
-    private final AtomicLong pageGeneration = new AtomicLong();
-    private volatile MusicPlatform detailPlatform;
+    private final AccountPage accountPage = new AccountPage();
     private volatile String statusText = "";
     /**
      * 状态行语气：0 说明、1 成功、2 失败、3 进行中。
@@ -209,14 +205,12 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     @Override
     public void dispose() {
         super.dispose();
-        pageGeneration.incrementAndGet();
+        accountPage.leave();
     }
-
 
     @Override
     protected void leaveAccountPage() {
-        pageGeneration.incrementAndGet();
-        detailPlatform = null;
+        accountPage.leave();
         savedFromOverview = false;
         qishuiAddAccountMode = false;
         requestRunning = false;
@@ -235,7 +229,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     @Override
     protected void savedAccounts(MusicPlatform platform) {
-        if (detailPlatform == null) savedFromOverview = true;
+        if (accountPage.platform() == null) savedFromOverview = true;
         switch (platform) {
             case NETEASE -> showSavedNeteaseAccounts();
             case BODIAN -> showSavedBodianAccounts();
@@ -421,9 +415,9 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     /** {@code addAccountByQr}：即便已经有网易云账号在线，也走扫码添加另一个账号的流程。 */
     private void showDetail(final MusicPlatform platform, final boolean addAccountByQr) {
-        final long token = pageGeneration.incrementAndGet();
+        final long token = accountPage.open(platform);
         qishuiAddAccountMode = platform == MusicPlatform.QISHUI && addAccountByQr;
-        detailPlatform = platform;
+
         requestRunning = false;
         qrReady = false;
         // 成功动画的旗标也要跟着清：不清的话翻回来重看这张码时，盘上还压着一面对勾。
@@ -824,7 +818,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     /** 权益随查看的账号走，切换内容来源不应改变正在查看的权益。 */
     private boolean benefitVisible() {
-        return detailPlatform == MusicPlatform.KUGOU
+        return accountPage.platform() == MusicPlatform.KUGOU
                 && KuGouMusicService.isLoggedIn();
     }
 
@@ -1138,14 +1132,14 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     /**
      * 换身份之后重开一次酷狗扫码会话。
      *
-     * <p>不换页、不重建控件：只把 {@code pageGeneration} 抬一格，上一轮轮询在下一次
+     * <p>不换页、不重建控件：只把 {@code accountPage} 抬一格，上一轮轮询在下一次
      * {@link #isCurrent} 检查时自己退出，然后按新身份重新取码。{@code requestRunning}
      * 在这里直接归零是<b>有意的</b>：老循环可能在它自己的失败分支里再写一次 false，
      * 那只会让按钮文案闪一下，不会开出第二条并发会话（新会话已经把它置回 true，
      * 而老循环退出前不会再取码）。</p>
      */
     private void restartKuGouQr() {
-        long token = pageGeneration.incrementAndGet();
+        long token = accountPage.renew();
         requestRunning = false;
         qrReady = false;
         statusText = kuGouConceptLogin
@@ -1230,7 +1224,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                             statusText = "等待扫码中，正在持续检查登录状态…";
                             statusTone = 3;
                         } else {
-                            startQrLogin(platform, pageGeneration.get(), true);
+                            startQrLogin(platform, accountPage.generation(), true);
                         }
                     } else if (appleCookie) {
                         showAppleCookieLogin();
@@ -1239,7 +1233,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                     } else if (qishuiCookie) {
                         showQishuiCookieLogin();
                     } else if (!requestRunning) {
-                        startQrLogin(platform, pageGeneration.get());
+                        startQrLogin(platform, accountPage.generation());
                     }
                 });
         // 圆角 6、高 22（规范 20~24）；paired 时占左半，给并排那颗次级让出右半。
@@ -1323,9 +1317,12 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         showCookieLogin(false);
     }
 
+    private Panel credentialSheet(double statusTop) {
+        return sheet(468, () -> statusTop + STATUS_BLOCK + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+    }
+
     private void showCookieLogin(boolean adding) {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.NETEASE;
+        final long token = accountPage.open(MusicPlatform.NETEASE);
         requestRunning = false;
         statusText = "粘贴网易云 Cookie 后进行验证";
         statusTone = 0;
@@ -1335,17 +1332,12 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 状态行 → 12 → 主按钮 → 12」精确累加：全是 12 的整数倍，窗口再矮也不会互相压住。
         // 与其他页共用 468 宽，翻页不横跳。
         final double contentTop = HEADER_H + SECTION_GAP;
-        final double fieldTop = contentTop + SECTION_LABEL_BLOCK;
-        final double statusTop = fieldTop + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(adding ? this::showSavedNeteaseAccounts : () -> showDetail(MusicPlatform.NETEASE)), MusicPlatform.NETEASE,
                 () -> "Cookie 登录",
                 () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
-        // 输入框引用通过单格数组交给提交回调：helper 返回值在 lambda 里捕获不了自己。
-        final TextFieldWidget[] cookieBox = new TextFieldWidget[1];
-        cookieBox[0] = credentialFieldRow(dialog, contentTop, MusicPlatform.NETEASE,
+        final TextFieldWidget cookieBox = credentialFieldRow(dialog, contentTop, MusicPlatform.NETEASE,
                 "粘贴 MUSIC_U、MUSIC_A 或完整 Cookie 字符串", 4096, true);
 
         tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
@@ -1354,7 +1346,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final RoundedButtonWidget confirm = action(dialog,
                 () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
                 () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
-                () -> submitCookie(cookieBox[0], token, adding));
+                () -> submitCookie(cookieBox, token, adding));
         confirm.setRadius(6.0);
         confirm.setBeforeRenderCallback(() -> {
             confirm.setClickable(footerGate() > .5);
@@ -1492,8 +1484,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * （订阅有效 / 有效无订阅 / 网络或凭据失败）如实落状态行。</p>
      */
     private void showAppleCookieLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.APPLE;
+        final long token = accountPage.open(MusicPlatform.APPLE);
         requestRunning = false;
         statusText = com.muoniumplayer.core.ncm.apple.AppleMusicService.describeStatus();
         statusTone = com.muoniumplayer.core.ncm.apple.AppleMusicService.isLoggedIn() ? 1 : 0;
@@ -1504,9 +1495,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 导入动作在页脚按钮上直接读剪贴板。
         final double contentTop = HEADER_H + SECTION_GAP;
         final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(() -> showDetail(MusicPlatform.APPLE)),
                 MusicPlatform.APPLE, () -> "cookies 登录",
                 () -> "music.apple.com 网页端导出 · 解锁本人歌单与逐词歌词");
@@ -1573,7 +1562,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     /** 导入动作：读剪贴板 → 后台落盘校验（/v1/me/account 实测）→ 主线程写状态行。 */
     private void submitAppleCookiesFromClipboard(final long token) {
-        if (requestRunning || token != pageGeneration.get()) return;
+        if (requestRunning || !isCurrent(MusicPlatform.APPLE, token)) return;
         final String cookies = KeyboardUtils.getClipboardString();
         if (cookies == null || cookies.trim().isEmpty()) {
             statusText = "剪贴板是空的：先在浏览器里导出 cookies.txt 并复制全部内容";
@@ -1616,7 +1605,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
             final String finalOutcome = outcome;
             final int finalTone = tone;
             MultiThreadingUtil.runOnMainThread(() -> {
-                if (token != pageGeneration.get()) return;
+                if (!isCurrent(MusicPlatform.APPLE, token)) return;
                 requestRunning = false;
                 statusText = finalOutcome;
                 statusTone = finalTone;
@@ -1634,8 +1623,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * cookie，这里负责把那段文本验一遍再用。两边只交换文本，不共享代码。
      */
     private void showQishuiCookieLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.QISHUI;
+        final long token = accountPage.open(MusicPlatform.QISHUI);
         requestRunning = false;
         statusText = "粘贴 Cookie 后会先打一次账号接口验证";
         statusTone = 0;
@@ -1644,9 +1632,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 与网易云 Cookie 页同一套纵向网格与 468 页宽（见 showCookieLogin 的注释）。
         final double contentTop = HEADER_H + SECTION_GAP;
         final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(() -> {
                     if (qishuiAddAccountMode) showSavedQishuiAccounts();
                     else if (needsLogin(MusicPlatform.QISHUI)) showOverview();
@@ -1654,8 +1640,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 }), MusicPlatform.QISHUI, () -> "Cookie 登录",
                 () -> "需要外部工具获取 Cookie：网盘 / QQ群下载 · 仅本地保存");
         // 不遮成密码框：cookie 过期是常态，用户得能看清自己贴进去的到底是哪一份。
-        final TextFieldWidget[] cookieBox = new TextFieldWidget[1];
-        cookieBox[0] = credentialFieldRow(dialog, contentTop, MusicPlatform.QISHUI,
+        final TextFieldWidget cookieBox = credentialFieldRow(dialog, contentTop, MusicPlatform.QISHUI,
                 "粘贴 sessionid=... 或完整 Cookie 字符串", 8192, false);
 
         tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
@@ -1665,7 +1650,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 两颗按钮左右并排（粘贴固定 96 宽在左、验证吃剩余），整排接页脚闸。
         final RoundedButtonWidget paste = action(dialog, () -> PartyIcons.LINK, () -> "粘贴",
                 FontManager.pf12bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
-                () -> fillQishuiCookieFromClipboard(cookieBox[0]));
+                () -> fillQishuiCookieFromClipboard(cookieBox));
         paste.setRadius(6.0);
         paste.setBeforeRenderCallback(() -> {
             paste.setClickable(footerGate() > .5);
@@ -1680,7 +1665,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final RoundedButtonWidget confirm = action(dialog,
                 () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
                 () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
-                () -> submitQishuiCookie(cookieBox[0], token));
+                () -> submitQishuiCookie(cookieBox, token));
         confirm.setRadius(6.0);
         confirm.setBeforeRenderCallback(() -> {
             confirm.setClickable(footerGate() > .5);
@@ -1778,8 +1763,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * <p>校验走「必须登录态」的只读请求，失败时<b>什么都不写</b>：本地原来登着谁就还是谁。</p>
      */
     private void showKuGouTokenLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.KUGOU;
+        final long token = accountPage.open(MusicPlatform.KUGOU);
         requestRunning = false;
         // 这一页内的身份选择单独一份：粘贴进来的 token 是哪个客户端签的，只有用户知道，
         // 不能拿「上一次扫码选了谁」替它决定。
@@ -1796,10 +1780,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final double tokenTop = labelTop + SECTION_LABEL_BLOCK;
         final double userIdTop = tokenTop + CREDENTIAL_FIELD_H + SECTION_GAP;
         final double statusTop = userIdTop + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + PROFILE_ROW + SECTION_GAP
-                + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(() -> showDetail(MusicPlatform.KUGOU)), MusicPlatform.KUGOU,
                 () -> "Token 登录",
                 () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
@@ -1992,8 +1973,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     }
 
     private void showSavedBodianAccounts() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.BODIAN;
+        final long token = accountPage.open(MusicPlatform.BODIAN);
         requestRunning = false;
         statusText = "点一行验证并切换；移除只删除本地快捷记录";
         statusTone = 0;
@@ -2078,8 +2058,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     }
 
     private void showSavedQishuiAccounts() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.QISHUI;
+        final long token = accountPage.open(MusicPlatform.QISHUI);
         requestRunning = false;
         statusText = "点一行即可切换；移除只删除本地快捷记录";
         statusTone = 0;
@@ -2260,8 +2239,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     }
 
     private void showSavedNeteaseAccounts() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.NETEASE;
+        final long token = accountPage.open(MusicPlatform.NETEASE);
         requestRunning = false;
         statusText = "点一行即可切换；删除只移除本地记录，不会退出账号";
         statusTone = 0;
@@ -2515,7 +2493,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * 所以「等待」「已扫码」不会在轮询还在跑的时候凭空消失。
      */
     private void startQrLogin(MusicPlatform platform, long token, boolean addAccountByQr) {
-        if (requestRunning || closing || detailPlatform != platform || token != pageGeneration.get()) return;
+        if (requestRunning || closing || !accountPage.accepts(platform, token)) return;
         requestRunning = true;
         qrReady = false;
         // 上一轮的成功动画要收回去：不收回的话重新取码时盘上还压着一面对勾。
@@ -2531,20 +2509,16 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final boolean kuGouConcept = platform == MusicPlatform.KUGOU && kuGouConceptLogin;
         MultiThreadingUtil.runAsync(() -> {
             try {
-                QrCode qr = wechat
-                        ? NeteaseMusicService.createQqWechatQrCode()
-                        : NeteaseMusicService.createQrCode(platform, kuGouConcept);
+                AccountQrSession session = new AccountQrSession(platform, wechat, kuGouConcept);
                 if (!isCurrent(platform, token)) return;
-                loadQrTexture(platform, qr.getQrContent(), token);
+                loadQrTexture(platform, session.content(), token);
                 publishQrStatus(platform, token, "等待扫码 · 正在持续检查登录状态…", 3);
                 int transientErrors = 0;
 
                 while (isCurrent(platform, token)) {
                     // 二维码已经初始化了 内置音源层 的登录会话。不要在每次轮询时重新套用旧的网易云
                     // cookie：那会在 内置音源层 落盘之前就把刚扫上的账号弄失效。
-                    QrLoginState state = wechat
-                            ? NeteaseMusicService.checkQqWechatQrCode(qr)
-                            : NeteaseMusicService.checkQrCodeSession(platform, qr);
+                    QrLoginState state = session.poll();
                     if (!isCurrent(platform, token)) return;
                     if (state == QrLoginState.WAITING) {
                         transientErrors = 0;
@@ -2671,7 +2645,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     private void logout(MusicPlatform platform) {
         if (requestRunning) return;
-        long token = pageGeneration.incrementAndGet();
+        long token = accountPage.renew();
         requestRunning = true;
         statusText = "正在退出登录…";
         statusTone = 3;
@@ -2729,7 +2703,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     }
 
     private boolean isCurrent(MusicPlatform platform, long token) {
-        return !closing && detailPlatform == platform && pageGeneration.get() == token;
+        return !closing && accountPage.accepts(platform, token);
     }
 
     private Location getQrLocation(MusicPlatform platform) {

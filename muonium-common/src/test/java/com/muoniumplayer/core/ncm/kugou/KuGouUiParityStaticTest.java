@@ -89,7 +89,11 @@ class KuGouUiParityStaticTest {
     @DisplayName("扫码链路上把身份一路带到取码，QQ 那侧的行为一字不改")
     void identityReachesQrRequest() throws Exception {
         String sheet = read(SCREENS, "AccountManagerOverlay.java");
-        assertTrue(sheet.contains("NeteaseMusicService.createQrCode(platform, kuGouConcept)"),
+        String session = read(SCREENS, "AccountQrSession.java");
+        assertTrue(sheet.contains("new AccountQrSession(platform, wechat, kuGouConcept)"));
+        assertTrue(sheet.contains("QrLoginState state = session.poll()"));
+        assertTrue(session.contains("NeteaseMusicService.checkQrCodeSession(platform, qr)"));
+        assertTrue(session.contains("NeteaseMusicService.createQrCode(platform, kuGouConcept)"),
                 "取码必须带上这一次选的身份");
         assertTrue(sheet.contains("final boolean kuGouConcept = platform == MusicPlatform.KUGOU && kuGouConceptLogin;"),
                 "身份在发请求之前定一次即可，轮询期间不重读选择器");

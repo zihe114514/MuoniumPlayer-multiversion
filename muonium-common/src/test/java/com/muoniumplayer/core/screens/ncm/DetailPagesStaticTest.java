@@ -64,7 +64,7 @@ class DetailPagesStaticTest {
         String init = body(panel, "public void onInit()");
         assertTrue(panel.contains("final DetailHeader header = searchLayout ? null : this.buildHeader();"));
         assertTrue(panel.contains("header.cover(cover, false)"), "歌单页头的封面是方的，没有接进页头");
-        assertTrue(panel.contains(".collapsible(new PlaylistFacts(), PlaylistFacts.HEIGHT)"), "简介与元信息没有接进页头");
+        assertTrue(panel.contains(".collapsible(new PlaylistFacts(() -> this.playList), PlaylistFacts.HEIGHT)"), "简介与元信息没有接进页头");
         // 页头盯着歌曲列表的滚动位置。
         assertTrue(panel.contains("if (header != null) header.watch(musicsPanel);"));
         // 列表容器读页头此刻的高度：页头在两个档位之间连续变化，列表跟着让位。

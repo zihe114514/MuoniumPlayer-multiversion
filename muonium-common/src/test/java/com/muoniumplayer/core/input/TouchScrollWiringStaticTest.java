@@ -187,9 +187,11 @@ class TouchScrollWiringStaticTest {
     @Test
     void 歌词页符号与scrollPanel相反且点击走松手沿() throws Exception {
         String source = read(Paths.get("core", "screens", "ncm", "MusicLyricsPanel.java").toString());
-        assertTrue(source.contains("scrollTarget += dy"),
+        assertTrue(source.contains("browse.touch(hoveringLyrics, now)"));
+        String browse = read(Paths.get("core", "screens", "ncm", "LyricBrowse.java").toString());
+        assertTrue(browse.contains("scrollTarget += dy"),
                 "歌词页拖动符号与滚轮一致而与 ScrollPanel 相反（+= dy）");
-        assertTrue(source.contains("scrollTarget += Math.signum(velocity) * distance"),
+        assertTrue(browse.contains("scrollTarget += Math.signum(velocity) * distance"),
                 "歌词页甩动延续手指方向（+= signum(v)·distance）");
         // 2026-12：点击不再走渲染循环的 tapReleaseEdge，改为按下沿锁定绘制帧、松手沿结算。
         assertTrue(source.contains("boolean pressLyricPointer(") && source.contains("void releaseLyricPointer("),

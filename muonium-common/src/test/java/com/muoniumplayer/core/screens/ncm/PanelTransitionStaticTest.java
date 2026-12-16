@@ -67,7 +67,7 @@ class PanelTransitionStaticTest {
     @DisplayName("封面接力双向：去程点名落点面板，回程按歌单认领卡片，没人认领就整趟收手")
     void coverHeroRelayRunsBothWaysOnTheNavigationClock() throws IOException {
         String screen = read(NCM.resolve("NCMScreen.java"));
-        String home = read(PANELS.resolve("HomePanel.java"));
+        String home = read(PANELS.resolve("PlaylistWidget.java"));
         String playlist = read(PANELS.resolve("PlaylistPanel.java"));
         String heroSource = read(NCM.resolve("PlaylistCoverHero.java"));
 
@@ -92,7 +92,7 @@ class PanelTransitionStaticTest {
                 "详情页不再回报落点，飞行封面会朝上一个位置飞去");
         assertTrue(home.contains("PlaylistCoverHero.setTarget(this, this.playList"),
                 "主页卡片不再回报落点，回程就没有人认领");
-        for (String panelFile : new String[]{"HomePanel.java", "PlaylistPanel.java"}) {
+        for (String panelFile : new String[]{"PlaylistWidget.java", "PlaylistPanel.java"}) {
             String source = read(PANELS.resolve(panelFile));
             assertTrue(source.contains("PlaylistCoverHero.coversYield(this) ? null"),
                     panelFile + " 不再用「纹理供给换成 null」让位");
@@ -131,7 +131,7 @@ class PanelTransitionStaticTest {
                 "错峰没有上限，长列表会永远在排队");
 
         // 行自己等第一次被渲染才起算。
-        for (String panelFile : new String[]{"MusicWidget.java", "HomePanel.java"}) {
+        for (String panelFile : new String[]{"MusicWidget.java", "PlaylistWidget.java"}) {
             String source = read(PANELS.resolve(panelFile));
             assertTrue(source.contains("entrance.isStarted()") && source.contains("nextDelayMillis()"),
                     panelFile + " 不再在第一次被渲染时起算进场");
@@ -155,7 +155,7 @@ class PanelTransitionStaticTest {
     @DisplayName("起落点必须完整落在裁剪自己的视口里：卡片滚出一半就不飞，别把封面漏到页眉上")
     void relayRefusesEndpointsOutsideTheirClipViewport() throws IOException {
         String hero = read(NCM.resolve("PlaylistCoverHero.java"));
-        String home = read(PANELS.resolve("HomePanel.java"));
+        String home = read(PANELS.resolve("PlaylistWidget.java"));
         String playlist = read(PANELS.resolve("PlaylistPanel.java"));
 
         // 闸门装在接力内部，不装在调用点：卡片这一侧的矩形是绝对坐标，ScrollPanel 的裁剪对它
@@ -175,9 +175,9 @@ class PanelTransitionStaticTest {
         // 卡片改成按帧分批挂上去之后，调用点从字面的 scrollPanel.addChild(card) 变成
         // 「待建队列 + cardsPanel.addChild(batch)」，所以这里钉的是那条实质约束：
         // 承接这批卡片的容器必须就是那块网格本身（HomePanel#buildPendingCards）。
-        assertTrue(home.contains("this.cardsPanel.addChild(batch)"),
+        assertTrue(read(PANELS.resolve("HomePanel.java")).contains("this.cardsPanel.addChild(batch)"),
                 "卡片不再被挂到网格上，getParent() 已经不是裁剪它的那层视口了");
-        assertTrue(home.contains("this.cardsPanel = scrollPanel;"),
+        assertTrue(read(PANELS.resolve("HomePanel.java")).contains("this.cardsPanel = scrollPanel;"),
                 "分批构建的落点必须就是那块 ScrollPanel，否则接力拿到的视口是错的");
 
         // 不被任何视口裁的那一侧（详情页大封面直接挂在面板上）必须照飞不误。
