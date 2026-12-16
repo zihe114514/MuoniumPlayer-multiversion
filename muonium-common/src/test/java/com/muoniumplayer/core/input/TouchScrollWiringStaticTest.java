@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.input;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.Test;
 
@@ -158,8 +160,10 @@ class TouchScrollWiringStaticTest {
                 "按下时必须拍联想可见性快照（pendingClickSuggestionVisible）");
         assertTrue(source.contains("suggestionLayerVisibleNow()"),
                 "快照必须取自 NavigateBar#suggestionLayerVisibleNow");
-        int touchRoot = source.indexOf("AbstractWidget<?> touchInputRoot");
-        assertTrue(touchRoot >= 0 && source.indexOf("this.musicSearchOverlay;", touchRoot) > touchRoot,
+        assertLayer("SEARCH", "musicSearchOverlay", "MusicSearchOverlay", "TEXT", "requestClose",
+                ".onHostClose(MusicSearchOverlay::requestClose)");
+        assertTrue(source.contains("AbstractWidget<?> touchInputRoot = layers.beginFrame();")
+                        && source.contains("ScrollPanel.restrictTouchInputTo(touchInputRoot)"),
                 "搜索弹层打开时必须独占 ScrollPanel 的触屏拖动输入");
     }
 
@@ -196,7 +200,9 @@ class TouchScrollWiringStaticTest {
                 "拖动必须取消按压，避免把滑动手势结算成 seek");
         String screen = read(Paths.get("core", "screens", "ncm", "NCMScreen.java").toString());
         assertTrue(screen.contains("pressLyricPointer(mouseX, mouseY)")
-                        && screen.contains("releaseLyricPointer(mouseX, mouseY)"),
+                        && screen.contains("releaseLyricPointer(coordinates.mouseX(), coordinates.mouseY())")
+                        && screen.contains("this.musicLyricsPanel != null && layers.owner() == null")
+                        && screen.contains("pointer.release(pointerOwner(), ScreenInput.focusStamp())"),
                 "NCMScreen 必须把按下/松手事件接到歌词指针");
         assertTrue(source.contains("this.styleQuickPanel.advanceTouchDrag()"),
                 "快捷面板的触摸滚动由歌词页驱动（先于歌词列认领）");

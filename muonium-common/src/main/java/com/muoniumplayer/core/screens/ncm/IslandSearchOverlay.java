@@ -14,6 +14,7 @@ import com.muoniumplayer.core.rendering.entities.impl.TextField;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
+import com.muoniumplayer.core.screens.ScreenInput;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
@@ -525,7 +526,7 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         }
     }
 
-    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
+    private final ScrollInput.Capture scrollCapture = ScreenInput.scrollCapture();
 
     private void mouseClickedInner(int mX, int mY, int mouseButton) {
         double xScale = RenderSystem.getWidthNotScaled() / RenderSystem.getWidth();

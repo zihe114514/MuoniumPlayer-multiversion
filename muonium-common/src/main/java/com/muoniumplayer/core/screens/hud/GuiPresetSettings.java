@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
+import com.muoniumplayer.core.screens.ScreenInput;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.core.preset.PresetService;
@@ -18,7 +19,7 @@ import java.util.function.Consumer;
 
 /** Version-neutral thin Screen host. Minecraft screen/parent APIs are supplied by HudSettingsModel. */
 public final class GuiPresetSettings extends GuiScreen {
-    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
+    private final ScrollInput.Capture scrollCapture = ScreenInput.scrollCapture();
     private final Runnable returnToParent;
     private final PresetPanelSession session;
     private final PresetSettingsPanel panel;

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -77,34 +79,16 @@ class LocalPlaylistStaticTest {
     @DisplayName("建单页在四路派发里全都接上了（画、键、鼠、模态）")
     void createSheetIsWiredIntoEveryDispatchPath() throws IOException {
         String body = read(SCREEN);
-        int modal = indexOf(body, "boolean isModalOverlayActive()", "模态判定");
-        assertTrue(body.indexOf("playlistCreateSheet != null", modal) > 0
-                        && body.indexOf("playlistCreateSheet != null", modal) < modal + 900,
-                "建单页没进 isModalOverlayActive()：在它下面滚轮会连带滚到播放器列表");
-        // 汽水云建单页与本地建单页同层同形状。e90e748 把渲染与键盘接上了、漏了点击与模态——
-        // 「点击穿透到下方主界面 + 表单按钮点不了」就是那次漏接，这里四个派发口一起钉住。
-        assertTrue(body.indexOf("qishuiCloudPlaylistSheet != null", modal) > 0
-                        && body.indexOf("qishuiCloudPlaylistSheet != null", modal) < modal + 900,
-                "汽水云建单页没进 isModalOverlayActive()：滚轮与模态闸门对它失效");
-        int qishuiClicked = indexOf(body, "public void mouseClicked(", "鼠标派发");
-        assertTrue(body.indexOf("qishuiCloudPlaylistSheet.onMouseClickReceived", qishuiClicked) > 0,
-                "鼠标点击没派发给汽水云建单页：点击全部穿透到下方组件，表单按钮点不了");
-
-        int clicked = indexOf(body, "public void mouseClicked(", "鼠标派发");
-        assertTrue(body.indexOf("playlistCreateSheet.onMouseClickReceived", clicked) > 0,
-                "鼠标点击没派发给建单页：输入框和按钮都点不着");
-
-        // ESC 必须抢在把按键下发给控件树之前：输入框聚焦时会把所有按键都吞掉，包括 ESC，
-        // 那样这一层就再也关不掉了（导入面板那一条注释写的是同一件事）。
-        int escape = indexOf(body, "playlistCreateSheet.handleEscape();", "键盘派发");
-        int escTest = body.lastIndexOf("keyCode == Keyboard.KEY_ESCAPE", escape);
-        assertTrue(escTest > 0 && escape - escTest < 200,
-                "ESC 不是在这一层的按键派发里先处理的：聚焦输入框时按 ESC 会被打字框吞掉");
-        int keyDown = body.indexOf("playlistCreateSheet.onKeyTypedReceived", escape);
-        assertTrue(keyDown > 0 && keyDown - escape < 400,
-                "其余按键没有下发给建单页：输入框打不了字、Ctrl+V 也不粘贴");
-
-        assertTrue(body.indexOf("playlistCreateSheet.renderWidget") > 0, "没有绘制这一层");
+        // 两个表单都必须先处理 ESC，普通按键才交给输入框。对应的消费次数由 ModalRouterTest 验证。
+        assertLayer("CREATE", "playlistCreateSheet", "PlaylistCreateSheet", "TEXT", "handleEscape",
+                ".release(PlaylistCreateSheet::dispose)");
+        assertLayer("CLOUD", "qishuiCloudPlaylistSheet", "QishuiCloudPlaylistSheet", "TEXT", "handleEscape",
+                ".release(QishuiCloudPlaylistSheet::dispose)");
+        assertTrue(body.contains("return layers.owner() != null;"));
+        assertTrue(body.contains("layers.draw(input.forTarget(Target.MODAL),"));
+        assertTrue(body.contains("if (layers.key(typedChar, keyCode, keyCode == Keyboard.KEY_ESCAPE)) return;"));
+        int click = indexOf(body, "if (layers.click(mouseX, mouseY, mouseButton)) return;", "模态点击");
+        assertTrue(click < indexOf(body, "this.basePanel.onMouseClickReceived(", "底层点击"));
     }
 
     @Test

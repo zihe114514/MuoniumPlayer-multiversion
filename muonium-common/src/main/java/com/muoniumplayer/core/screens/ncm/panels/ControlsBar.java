@@ -7,7 +7,6 @@ import com.muoniumplayer.core.ncm.music.AudioPlayer;
 import com.muoniumplayer.automix.ui.AutomixCueMarker;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.music.PlaybackSpeed;
 import com.muoniumplayer.core.ncm.music.PlaybackSpeedMath;
@@ -163,8 +162,7 @@ public class ControlsBar extends NCMPanel {
     private long focusStamp;
 
     /** 在列表开始处理触摸之前，让已从音量滑杆起手的纵向拖动保留归属。 */
-    public void prepareInput(boolean blocked) {
-        long focus = FocusVolumeDucker.inactiveTicks();
+    public void prepareInput(boolean blocked, long focus) {
         inputBlocked = blocked || focus != focusStamp;
         focusStamp = focus;
         if (inputBlocked) {

@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.onboarding;
 
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
+import com.muoniumplayer.core.screens.ScreenInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.interfaces.SharedConstants;
@@ -41,7 +42,7 @@ import java.util.List;
  */
 public final class OnboardingScreen extends ExtensionScreen
         implements SharedConstants, OnboardingController {
-    private final ScrollInput.Capture scrollCapture = new ScrollInput.Capture();
+    private final ScrollInput.Capture scrollCapture = ScreenInput.scrollCapture();
 
     private static final long STEP_TRANSITION_NANOS = 360_000_000L;
     private static final double STEP_DESIGN_WIDTH = 620.0;

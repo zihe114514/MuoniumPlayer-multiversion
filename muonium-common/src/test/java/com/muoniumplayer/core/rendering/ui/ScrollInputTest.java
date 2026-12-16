@@ -64,7 +64,7 @@ class ScrollInputTest {
 
     @Test
     void trackConsumesClickAcrossTwoRootsAndCaptureScopeEndsOnException() {
-        ScrollInput.Capture capture = new ScrollInput.Capture();
+        ScrollInput.Capture capture = new ScrollInput.Capture(() -> 0);
         ScrollInput.Bar bar = new ScrollInput.Bar();
         bar.layout(104, 10, 100, 900, 0, 104, 80);
         Box behind = new Box();
@@ -89,9 +89,24 @@ class ScrollInputTest {
     }
 
     @Test
+    void focusChangeDuringHeldPressReleasesCapture() {
+        long[] stamp = {10};
+        ScrollInput.Capture capture = new ScrollInput.Capture(() -> stamp[0]);
+        ScrollInput.Bar bar = new ScrollInput.Bar();
+        bar.layout(104, 10, 100, 900, 450, 104, 60);
+        capture.dispatch(() -> assertTrue(bar.press(104, 58, capture, v -> {})));
+        capture.beginFrame(true);
+        assertTrue(bar.active());
+        stamp[0]++;
+        capture.beginFrame(true);
+        assertFalse(bar.active());
+        assertFalse(capture.active());
+    }
+
+    @Test
     void thumbKeepsGrabPointAcrossBoundsAndReleasesOnLostPressOrUnmount() {
         ScrollInput.Bar bar = new ScrollInput.Bar();
-        ScrollInput.Capture capture = new ScrollInput.Capture();
+        ScrollInput.Capture capture = new ScrollInput.Capture(() -> 0);
         bar.layout(104, 10, 100, 900, 450, 104, 60);
         assertEquals(14, bar.length);
         assertTrue(bar.highlighted());

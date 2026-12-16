@@ -38,7 +38,6 @@ edge com.muoniumplayer.core.ncm.music.QishuiMusicService -> com.muoniumplayer.co
 edge com.muoniumplayer.core.ncm.music.QishuiPlaybackReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.rendering.ui.AbstractWidget -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.rendering.ui.AbstractWidget -> com.muoniumplayer.core.screens.ncm.SPlayerStyle	1
-edge com.muoniumplayer.core.rendering.ui.ScrollInput -> com.muoniumplayer.core.ncm.music.FocusVolumeDucker	1
 edge com.muoniumplayer.core.rendering.ui.ScrollInput -> com.muoniumplayer.core.screens.ncm.SPlayerStyle	1
 edge com.muoniumplayer.core.rendering.ui.container.ScrollPanel -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.rendering.ui.widgets.BrandIconWidget -> com.muoniumplayer.core.ncm.music.MusicPlatform	1

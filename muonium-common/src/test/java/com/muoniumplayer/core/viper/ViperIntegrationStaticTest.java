@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.viper;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -86,19 +88,16 @@ class ViperIntegrationStaticTest {
     }
 
     @Test
-    @DisplayName("蝰蛇音效面板接线：播放条入口、NCMScreen 六处接入、面板动作全走运行时")
+    @DisplayName("蝰蛇音效面板接线：播放条入口、模态输入与释放、面板动作全走运行时")
     void viperPanelWiring() throws IOException {
         String screen = shared("com/muoniumplayer/core/screens/ncm/NCMScreen.java");
         assertTrue(screen.contains("public ViperOverlay viperOverlay = null;"), "面板字段");
         assertTrue(screen.contains("public void openViperEffects()"), "打开入口");
-        assertTrue(screen.contains("this.viperOverlay.renderWidget(mouseX, mouseY, effectsWorkbenchOwnsInput() ? dWheel : 0);"),
-                "渲染接入；被其他模态盖住时不得继续滚动工作台");
-        assertTrue(screen.contains("this.viperOverlay.setInteractionOwned(effectsWorkbenchOwnsInput());"), "原始拖动与宿主共用输入权");
-        assertTrue(screen.contains("this.viperOverlay.onHostClosed();"), "回收/强制关宿主必须结算交互并释放页面资源");
-        assertTrue(screen.contains("this.viperOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);"), "点击接入");
-        assertTrue(screen.contains("this.viperOverlay.onKeyTypedReceived(typedChar, keyCode)"), "键盘接入");
-        assertTrue(screen.contains("this.viperOverlay.handleEscape();"), "ESC 接入");
-        assertTrue(screen.contains("|| this.viperOverlay != null"), "模态判断");
+        assertLayer("EFFECTS", "viperOverlay", "ViperOverlay", "PANEL_FIRST", "handleEscape",
+                ".interaction(ViperOverlay::setInteractionOwned)", ".release(ViperOverlay::onHostClosed)",
+                ".enabledWhen(() -> !layers.hasOtherThan(EFFECTS))");
+        assertTrue(screen.contains("!layers.hasOtherThan(ModalRouter.Id.EFFECTS)"), "不与其他模态争抢交互");
+        assertTrue(screen.contains("this.viperOverlay.onHostClosed();"), "重复打开先结算旧会话");
 
         String bar = shared("com/muoniumplayer/core/screens/ncm/panels/ControlsBar.java");
         assertTrue(bar.contains("NCMScreen.getInstance().openViperEffects();"), "播放条入口指向面板");

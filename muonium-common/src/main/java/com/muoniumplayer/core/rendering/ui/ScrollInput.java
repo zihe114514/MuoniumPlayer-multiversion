@@ -1,9 +1,9 @@
 package com.muoniumplayer.core.rendering.ui;
 
-import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 import java.util.function.DoubleConsumer;
+import java.util.function.LongSupplier;
 
 /** Host wheel units are 1/120 notch. All distances use the receiving widget's layout space. */
 public final class ScrollInput {
@@ -27,14 +27,19 @@ public final class ScrollInput {
     /** Screen-owned capture. Only the normal, modal-aware click path may start a drag. */
     public static final class Capture {
         private static final ThreadLocal<Capture> PRESS = new ThreadLocal<>();
+        private final LongSupplier focus;
         private Bar owner;
         private long focusStamp;
         private boolean visited, consumed;
 
+        public Capture(LongSupplier focus) {
+            this.focus = focus;
+        }
+
         public void dispatch(Runnable click) {
             Capture previous = PRESS.get();
             consumed = false;
-            focusStamp = FocusVolumeDucker.inactiveTicks();
+            focusStamp = focus.getAsLong();
             PRESS.set(this);
             try {
                 click.run();
@@ -52,7 +57,7 @@ public final class ScrollInput {
         }
 
         public void beginFrame(boolean held) {
-            if (!held || (active() && focusStamp != FocusVolumeDucker.inactiveTicks())) release();
+            if (!held || (active() && focusStamp != focus.getAsLong())) release();
             visited = false;
         }
 

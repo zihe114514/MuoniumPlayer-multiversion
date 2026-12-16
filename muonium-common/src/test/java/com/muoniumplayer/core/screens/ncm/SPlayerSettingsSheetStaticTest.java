@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
@@ -35,10 +37,9 @@ class SPlayerSettingsSheetStaticTest {
         String sheet = read("com", "muoniumplayer", "core", "screens", "ncm", "SPlayerSettingsSheet.java");
 
         assertTrue(screen.contains("public SPlayerSettingsSheet settingsSheet"));
-        assertTrue(screen.contains("this.settingsSheet.renderWidget(mouseX, mouseY, dWheel)"));
-        assertTrue(screen.contains("this.settingsSheet.onMouseClickReceived(mouseX, mouseY, mouseButton)"));
-        assertTrue(screen.contains("this.settingsSheet.onKeyTypedReceived(typedChar, keyCode)"));
-        assertTrue(screen.contains("|| this.settingsSheet != null"), "模态判断必须认得这一层，否则滚轮会穿透到下层");
+        assertLayer("SETTINGS", "settingsSheet", "SPlayerSettingsSheet", "TEXT", "handleEscape",
+                ".release(SPlayerSettingsSheet::dispose)", ".onHostClose(SPlayerSettingsSheet::flush)");
+        assertTrue(screen.contains("return layers.owner() != null;"), "底层滚轮及拖动必须查询统一输入拥有者");
         assertTrue(screen.contains("public void openSettings()"));
 
         // 不走独立 Screen：弹层继承 NcmSheet，和其它二级浮层同一条生命周期。

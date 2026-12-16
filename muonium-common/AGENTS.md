@@ -114,6 +114,7 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 - 播放器弹层和一起听面板共用 `DialogWidgets` 的底板、卡片、描边与渐变，以及 `DialogText` 的图文对齐。按钮和未读点优先复用 `ButtonContent`、`NotificationBadge`。等高列表通过 `UniformRows` 计算可见范围，条目身份、滚轮消费、按键与退出通知归宿主。
 - 设置与 HUD 工作室的定时补间优先用 `core.rendering.ui.motion` 下的 `Tween` 和 `SettingsMotion`。曲线表可共享，每个控件独立拥有补间状态。宿主传单调纳秒，时长用毫秒，不能拿时间戳的正负或零值表示未启动。
 - 同一包的 `FrameDelta` 负责相邻采样差，`ExponentialFollow` 负责半衰期跟随。播放器绘制回调优先读 `SPlayerStyle.frameNanos()`，控件按原策略选择速度、到位阈值和长帧处理。业务超时与音乐进度沿用各自时间源。
+- 播放器模态层在 PlayerLayers 登记，绘制次序与 ModalRouter.Id 输入优先级分别核对。按键、滚轮、触摸和关屏沿用同一路由。新增层补充返回、退场与释放测试，禁止再追加页面级模态名单。
 - 在已有行为用例保护下逐个迁移入口。包移动与语义修改分开。输入路由、播放写入、设备和原生资源在交接期间各有唯一拥有者。按实际时间单位命名，写清后台结果何时作废。
 - `SharedArchitectureTest` 随七树 Fabric 测试扫描本目录和一起听共享生产 Java。它检查基础 UI 与播放包指向页面包、基础 UI 指向播放包的新增显式引用。旧引用记录在 `src/test/resources/architecture/shared.tsv`，清除后同步删掉对应 edge 行。禁止直接用扫描结果覆盖清单。
 - 从仓库根用完整 JDK 17 或更高版本执行 `java '-Dfile.encoding=UTF-8' muonium-common/src/test/java/com/muoniumplayer/testsupport/ArchitectureScan.java`。输出在根 `build/architecture/`。超过 600 行的文件、超过 80 行的方法按相对基线的增量审查，尺寸本身不判失败。测试实际执行时还写入各树 `build/architecture/increases.txt`。按职责判断是否拆分，勿为缩行压代码。
