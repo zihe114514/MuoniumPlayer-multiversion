@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.control.NotificationBadge;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -2561,8 +2562,8 @@ public class NavigateBar extends NCMPanel {
                 SPlayerStyle.text(font, entry.label.get(), textX, centerY, x + width - inner - textX - SPlayerStyle.px(14),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
                 if (SPlayerIcons.MEGAPHONE.equals(entry.icon) && AnnouncementChecker.hasUnread()) {
-                    SPlayerStyle.circle(x + width - inner - SPlayerStyle.px(12), centerY, SPlayerStyle.px(3.5),
-                            SPlayerStyle.a(0xE05B66, 1.0, alpha));
+                    NotificationBadge.draw(x + width - inner - SPlayerStyle.px(12), centerY,
+                            SPlayerStyle.px(3.5), 1, alpha, 0, 0);
                 }
                 rowY += itemHeight;
             }

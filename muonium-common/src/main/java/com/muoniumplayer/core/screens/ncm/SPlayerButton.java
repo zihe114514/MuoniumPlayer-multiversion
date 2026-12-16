@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
+import com.muoniumplayer.core.rendering.ui.control.NotificationBadge;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -43,6 +45,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private static final double RIPPLE_FADE_MS = 600.0;
     private static final double RIPPLE_OPACITY = .2;
 
+    private final ButtonContent content = new ButtonContent();
     private final Supplier<String> icon;
     private final Supplier<String> label;
     private Variant variant;
@@ -181,6 +184,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     }
 
     @Override
+    public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
+        if (disabled.getAsBoolean() || loading.getAsBoolean()) return false;
+        return super.onMouseClicked(relativeX, relativeY, mouseButton);
+    }
+
+    @Override
     public void onRender(double mouseX, double mouseY) {
         long frameNow = SPlayerStyle.frameNanos();
         boolean isLoading = this.loading.getAsBoolean();
@@ -283,22 +292,19 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
             }
         } else {
             String glyph = this.icon.get();
-            double content = this.font.getStringWidthD(text) + (glyph != null ? this.iconSize + SPlayerStyle.px(6) : 0);
-            double cursor = x + Math.max(SPlayerStyle.px(10), (width - content) * .5);
+            content.layout(width, glyph == null ? 0 : iconSize, glyph == null ? 0 : SPlayerStyle.px(6),
+                    font.getStringWidthD(text), SPlayerStyle.px(10));
             if (glyph != null) {
-                SPlayerIcons.drawWithFallback(glyph, cursor + this.iconSize * .5, y + height * .5,
-                        this.iconSize, inkColor, solid);
-                cursor += this.iconSize + SPlayerStyle.px(6);
+                SPlayerIcons.drawWithFallback(glyph, x + content.iconCenter(), centerY, iconSize, inkColor, solid);
             }
-            SPlayerStyle.text(this.font, text, cursor, y + height * .5, x + width - cursor, inkColor);
+            double available = width - content.textLeft();
+            if (available > 0) SPlayerStyle.text(font, text, x + content.textLeft(), centerY, available, inkColor);
         }
 
         if (badgeLevel > 0f) {
             double dot = SPlayerStyle.px(7);
-            float badgeAlpha = alpha * badgeLevel;
-            SPlayerStyle.circle(x + width - dot * .9, y + dot * .9, dot * .5 * badgeLevel + SPlayerStyle.px(1.5),
-                    SPlayerStyle.a(SPlayerStyle.panel(), 1.0, badgeAlpha));
-            SPlayerStyle.circle(x + width - dot * .9, y + dot * .9, dot * .5 * badgeLevel, SPlayerStyle.a(0xE05B66, 1.0, badgeAlpha));
+            NotificationBadge.draw(x + width - dot * .9, y + dot * .9, dot * .5,
+                    badgeLevel, alpha, SPlayerStyle.px(1.5), SPlayerStyle.panel());
         }
 
         // 涟漪压在图标之上（指令把它 append 到按钮末尾），并裁在按钮自己的圆角里（overflow: hidden）。
@@ -314,9 +320,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                     double full = Math.hypot(width * .5, height * .5);
                     RRect clip = RRect.makeXYWH((float) x, (float) y, (float) width, (float) height, (float) radius);
                     canvas.save();
-                    canvas.clipRRect(clip, true);
-                    SPlayerStyle.circle(this.rippleX, this.rippleY, full * grow, rippleColor);
-                    canvas.restore();
+                    try {
+                        canvas.clipRRect(clip, true);
+                        SPlayerStyle.circle(this.rippleX, this.rippleY, full * grow, rippleColor);
+                    } finally {
+                        canvas.restore();
+                    }
                 }
                 if (this.rippleFading && this.animAge(frameNow, this.rippleFadedAt, RIPPLE_FADE_MS) >= 1.0) {
                     this.rippleVisible = false;

@@ -1,5 +1,10 @@
 package com.muoniumplayer.party.ui;
 
+import com.muoniumplayer.core.rendering.ui.control.UniformRows;
+import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogText;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets.Wash;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
@@ -14,7 +19,7 @@ import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.animation.spring.SpringAnimation;
 import com.muoniumplayer.core.rendering.animation.spring.SpringParams;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
+import static com.muoniumplayer.core.rendering.ui.widgets.DialogText.inkTop;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -39,10 +44,8 @@ import com.muoniumplayer.party.MpRoomPlaylists;
 import com.muoniumplayer.party.MpTrack;
 import com.muoniumplayer.party.MpVote;
 
-import java.awt.Color;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +66,7 @@ import java.util.function.Supplier;
  * <h2>观感的三条规矩</h2>
  * <ol>
  *   <li><b>边界靠 1px 描边，不靠填充色差。</b> 卡片与行的底色只比页面底色亮一点点，轮廓由
- *       {@link Stroke} 画出来 —— 一层层灰块叠灰块是这套界面上一版最难看的地方。</li>
+ *       共享描边 画出来 —— 一层层灰块叠灰块是这套界面上一版最难看的地方。</li>
  *   <li><b>层级靠字号与字重，不靠颜色乱撞。</b> 主色只留给「当前」与「可点」两件事。</li>
  *   <li><b>凡是会动的都要过渡。</b> 页签指示器走弹簧，切页签是淡出→淡入而不是瞬切，
  *       列表滚动是插值位移而不是整行跳，悬停有 1.2% 的抬升。</li>
@@ -1992,8 +1995,7 @@ public final class MpPartyOverlay extends NCMPanel {
     /** 歌单第 {@code slot} 个槽位当前对应的曲目；这一槽空着时返回 null。 */
     private MpTrack queueAt(final ListView list, final int slot) {
         List<MpTrack> queue = MpPartyClient.queue();
-        int index = list.base() + slot;
-        return index >= 0 && index < queue.size() ? queue.get(index) : null;
+        return list.window.item(queue, slot);
     }
 
     // ──────────────────────────── 成员页 ────────────────────────────
@@ -2193,8 +2195,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private MpMember memberAt(final ListView list, final int slot) {
         List<MpMember> members = MpPartyClient.members();
-        int index = list.base() + slot;
-        return index >= 0 && index < members.size() ? members.get(index) : null;
+        return list.window.item(members, slot);
     }
 
     /**
@@ -2316,8 +2317,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private MpPresence presenceAt(final ListView list, final int slot) {
         List<MpPresence> all = MpPartyClient.presence();
-        int index = list.base() + slot;
-        return index >= 0 && index < all.size() ? all.get(index) : null;
+        return list.window.item(all, slot);
     }
 
     // ──────────────────────────── 发现页（频道 + 公开房间） ────────────────────────────
@@ -2468,8 +2468,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private MpPublicRoom publicAt(final ListView list, final int slot) {
         List<MpPublicRoom> all = MpPartyClient.publicRooms();
-        int index = list.base() + slot;
-        return index >= 0 && index < all.size() ? all.get(index) : null;
+        return list.window.item(all, slot);
     }
 
     // ──────────────────────────── 邀请页 ────────────────────────────
@@ -2549,8 +2548,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private MpInvite inviteAt(final ListView list, final int slot) {
         List<MpInvite> all = MpPartyClient.pendingInvites();
-        int index = list.base() + slot;
-        return index >= 0 && index < all.size() ? all.get(index) : null;
+        return list.window.item(all, slot);
     }
 
     // ──────────────────────────── 输入型子页 ────────────────────────────
@@ -3307,8 +3305,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private MpRoomPlaylists.Item playlistAt(final ListView list, final int slot,
                                             final List<MpRoomPlaylists.Item> items) {
-        int index = list.base() + slot;
-        return index >= 0 && index < items.size() ? items.get(index) : null;
+        return list.window.item(items, slot);
     }
 
     // ──────────────────────────── 随机排入的二级菜单 ────────────────────────────
@@ -3582,30 +3579,19 @@ public final class MpPartyOverlay extends NCMPanel {
             return button == 0;
         });
 
-        final Panel dialog = new Panel();
-        addChild(dialog);
-        dialog.setOnClickCallback((x, y, button) -> true);
+        final Panel dialog = DialogWidgets.dialog(this);
         dialog.setBeforeRenderCallback(() -> {
             presentation = Interpolations.interpolate(presentation, 1.0, .2f);
-            double width = Math.max(1, Math.min(preferredWidth, getWidth() - 24));
-            double target = Math.max(1, Math.min(preferredHeight.getAsDouble(), getHeight() - 24));
+            double width = DialogWidgets.fit(preferredWidth, getWidth());
+            double target = DialogWidgets.fit(preferredHeight.getAsDouble(), getHeight());
             dialogHeight = dialogHeight <= 0.0 ? target
                     : Interpolations.interpolate(dialogHeight, target, .22f);
-            dialog.setBounds(width, dialogHeight);
-            dialog.setAlpha((float) presentation);
-            dialog.setPosition(getWidth() * .5 - width * .5,
-                    getHeight() * .5 - dialogHeight * .5 + (1.0 - presentation) * 12.0);
+            DialogWidgets.center(dialog, width, dialogHeight, presentation, 12);
             if (perFrame != null) perFrame.run();
         });
 
-        final RoundedRectWidget background = new RoundedRectWidget();
-        dialog.addChild(background);
-        background.setClickable(false).setRadius(14).setBeforeRenderCallback(() -> {
-            background.setColor(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
-            background.setMargin(0);
-            background.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-        });
-        background.setGlassSheet(GlassLook.Surface.PLAYER);
+        final RoundedRectWidget background = DialogWidgets.background(dialog, 14,
+                () -> NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
 
         // 顶部一道极淡的白色高光：把标题栏那一段轻轻托起来，弹窗就不是一块死板。
         final Wash gloss = new Wash(false, 14.0);
@@ -3656,11 +3642,7 @@ public final class MpPartyOverlay extends NCMPanel {
                 () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
         back.setRadius(9);
         back.setGlassRim(GlassLook.Surface.PLAYER);
-        back.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            action.run();
-            return true;
-        });
+        back.onPrimaryClick(null, action);
         back.setBeforeRenderCallback(() -> {
             hover[0] = Interpolations.interpolate(hover[0], back.isHovering() ? 1.0 : 0.0, .25f);
             back.setBounds(30, 26);
@@ -3779,18 +3761,11 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private RoundedRectWidget cardAt(final Panel host, final DoubleSupplier top, final double height) {
-        final RoundedRectWidget widget = new RoundedRectWidget();
-        host.addChild(widget);
-        widget.setClickable(false).setRadius(12);
-        widget.setGlassRim(GlassLook.Surface.PLAYER);
-        widget.setBeforeRenderCallback(() -> {
-            widget.setBounds(Math.max(1, host.getWidth() - PAD * 2), height);
-            widget.setPosition(PAD, top.getAsDouble());
-            // 只比页面底色亮一点点，轮廓交给描边。
-            widget.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), .82));
-            widget.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .82f));
-        });
+        final RoundedRectWidget widget = DialogWidgets.card(host, new RoundedRectWidget(), 12);
+        widget.setClickable(false);
+        widget.setBeforeRenderCallback(() -> DialogWidgets.placeCard(widget, PAD, top.getAsDouble(), height, 0,
+                mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
+                        NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), .82), .82f));
         stroke(widget, 12, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
         return widget;
     }
@@ -3802,15 +3777,7 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private void stroke(final AbstractWidget<?> host, final double radius, final IntSupplier color,
                        final DoubleSupplier alpha) {
-        final Stroke outline = new Stroke();
-        host.addChild(outline);
-        outline.setClickable(false).setBeforeRenderCallback(() -> {
-            outline.radius = radius;
-            outline.setBounds(Math.max(1, host.getWidth()), Math.max(1, host.getHeight()));
-            outline.setPosition(0, 0);
-            outline.setColor(color.getAsInt());
-            outline.setAlpha((float) clamp01(alpha.getAsDouble()));
-        });
+        DialogWidgets.stroke(host, radius, color, alpha);
     }
 
     // ──────────────────────────── 列表 ────────────────────────────
@@ -3828,7 +3795,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private ListView listView(final Panel host, final DoubleSupplier top, final int maxRows,
                               final double stride, final IntSupplier size,
                               final double bottomReserve) {
-        final ListView list = new ListView(size, maxRows, stride, () -> {
+        final ListView list = new ListView(size, maxRows, () -> {
             double room = host.getHeight() - top.getAsDouble() - bottomReserve;
             return (int) Math.floor(room / stride);
         });
@@ -4047,42 +4014,6 @@ public final class MpPartyOverlay extends NCMPanel {
     // ──────────────────────────── 图标与文字对齐 ────────────────────────────
 
     /**
-     * 按方格边长取图标字体。
-     *
-     * <p>四档一一对应 {@link #ICON_S}~{@link #ICON_XL}；传别的值会落到最近的一档，因为宁可差
-     * 一档也不能靠缩放，那会让图标发虚。</p>
-     */
-    private static CFontRenderer iconFont(final double box) {
-        if (box <= (ICON_S + ICON_M) * .5) return FontManager.partyIcon24;
-        if (box <= (ICON_M + ICON_L) * .5) return FontManager.partyIcon32;
-        if (box <= (ICON_L + ICON_XL) * .5) return FontManager.partyIcon40;
-        return FontManager.partyIcon56;
-    }
-
-    /** 每个图标字号的 em 方格量一次就够；{@link GlyphInkMetrics} 自己也有缓存，这层只是省掉查表。 */
-    private static final Map<CFontRenderer, GlyphInkMetrics> EM_SQUARE =
-            new IdentityHashMap<CFontRenderer, GlyphInkMetrics>();
-
-    /**
-     * 图标字体的 em 方格（{@link PartyIcons#FRAME} 的墨迹盒）。
-     *
-     * <p>为什么不按图标自己的墨迹盒居中：{@code CHEVRON_LEFT} 只占 0.27 em 宽，{@code GROUP}
-     * 占 0.92 em，各自居中会让细长的那些被「撑」到和实心图形一样大、行里一高一低。量满格方块
-     * 得到的就是 Material 的 24 设计网格，所有图标按它摆才在同一个网格上。</p>
-     */
-    private static GlyphInkMetrics emSquare(final CFontRenderer font) {
-        if (font == null) return null;
-        synchronized (EM_SQUARE) {
-            if (EM_SQUARE.containsKey(font)) return EM_SQUARE.get(font);
-        }
-        GlyphInkMetrics measured = GlyphInkMetrics.of(font, PartyIcons.FRAME.charAt(0));
-        synchronized (EM_SQUARE) {
-            EM_SQUARE.put(font, measured);
-        }
-        return measured;
-    }
-
-    /**
      * 一枚图标，墨迹中心落在宿主坐标系的 {@code (cx, cy)} 上。
      *
      * <p>回调里每帧重算位置而不是构造时定好：这一整块面板的坐标全是按父组件当帧宽度算出来的。</p>
@@ -4090,21 +4021,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private LabelWidget icon(final AbstractWidget<?> host, final Supplier<String> glyph,
                             final double box, final DoubleSupplier cx, final DoubleSupplier cy,
                             final IntSupplier color) {
-        final CFontRenderer font = iconFont(box);
-        final LabelWidget widget = label(host, glyph, font);
-        widget.setBeforeRenderCallback(() -> {
-            widget.setColor(color.getAsInt());
-            GlyphInkMetrics square = emSquare(font);
-            if (square == null) {
-                // 量不出来就退回行盒居中：位置略偏，但图标仍在该在的地方。
-                widget.setPosition(cx.getAsDouble() - widget.getWidth() * .5,
-                        cy.getAsDouble() - widget.getHeight() * .5);
-                return;
-            }
-            widget.setPosition(square.alignCenterX(cx.getAsDouble()),
-                    square.alignCenterY(cy.getAsDouble()));
-        });
-        return widget;
+        return DialogText.icon(host, glyph, box, cx, cy, color, PartyIcons.FRAME.charAt(0));
     }
 
     /** {@link #icon(AbstractWidget, Supplier, double, DoubleSupplier, DoubleSupplier, IntSupplier)} 的定值版本。 */
@@ -4134,37 +4051,6 @@ public final class MpPartyOverlay extends NCMPanel {
         return mark;
     }
 
-    /**
-     * 让一行文字的<b>墨迹</b>中心落在 {@code centerY} 上，返回该传给 {@code setPosition} 的 y。
-     *
-     * <p>这是整块面板里「文字看着没居中」的根因：数字只有大写高度，中文占满字身，两者共享基线，
-     * 所以按行盒（{@code getHeight()}）摆出来的同一行里，时长「04:05」会明显比按钮上的「插播」
-     * 高出好几像素。按墨迹摆就都落在视觉中线上。</p>
-     */
-    private static double inkTop(final LabelWidget label, final double centerY) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(label.getFont(), inkProbe(label.getLabel()));
-        if (ink == null) return centerY - label.getHeight() * .5;
-        return ink.alignCenterY(centerY);
-    }
-
-    /**
-     * 拿哪个字符去量这一行的墨迹带。
-     *
-     * <p>优先中日韩字符：它们占满字身，是这行字里最高的那一档，按它居中之后夹在中间的数字与
-     * 拉丁字母也在带内。纯数字 / 纯拉丁的行才按首个可见字符量。</p>
-     */
-    private static char inkProbe(final String text) {
-        char latin = 0;
-        if (text != null) {
-            for (int i = 0; i < text.length(); i++) {
-                char c = text.charAt(i);
-                if (c <= ' ') continue;
-                if (c >= 0x2E80) return c;
-                if (latin == 0) latin = c;
-            }
-        }
-        return latin == 0 ? '\u4e2d' : latin;
-    }
 
     /** 一条「图标 + 文字」信息：{@link #metaChips} 的一格。 */
     private static final class Chip {
@@ -4239,21 +4125,15 @@ public final class MpPartyOverlay extends NCMPanel {
             final int self = index;
             final Chip spec = chips[index];
             // 位置由下面的排版回调统一写进 slot[]，这里只负责颜色与显隐。
-            final LabelWidget mark = label(host, spec.glyph, iconFont(box));
+            final LabelWidget mark = label(host, spec.glyph, DialogText.iconFont(box));
             marks[index] = mark;
             mark.setBeforeRenderCallback(() -> {
                 boolean show = visible[self][0];
                 mark.setColor(spec.color.getAsInt());
                 mark.setAlpha(show ? .85f : 0f);
                 if (!show) return;
-                GlyphInkMetrics square = emSquare(iconFont(box));
-                double cx = slot[self][0] + box * .5;
-                double cy = slot[self][1];
-                if (square == null) {
-                    mark.setPosition(cx - mark.getWidth() * .5, cy - mark.getHeight() * .5);
-                } else {
-                    mark.setPosition(square.alignCenterX(cx), square.alignCenterY(cy));
-                }
+                DialogText.placeIcon(mark, DialogText.iconFont(box), slot[self][0] + box * .5,
+                        slot[self][1], PartyIcons.FRAME.charAt(0));
             });
 
             final LabelWidget text = label(host, spec.text, font);
@@ -4317,13 +4197,7 @@ public final class MpPartyOverlay extends NCMPanel {
         host.addChild(button);
         button.setRadius(row ? 7 : 9);
         button.setGlassRim(GlassLook.Surface.PLAYER);
-        button.setOnClickCallback((x, y, mouseButton) -> {
-            if (mouseButton != 0) return false;
-            // 不可用时也吃掉这次点击：否则会穿到底下的遮罩，把整个弹窗关掉。
-            if (enabled != null && !enabled.getAsBoolean()) return true;
-            action.run();
-            return true;
-        });
+        button.onPrimaryClick(enabled, action);
         button.setBeforeRenderCallback(() -> {
             boolean usable = enabled == null || enabled.getAsBoolean();
             hover[0] = Interpolations.interpolate(hover[0], usable && button.isHovering() ? 1.0 : 0.0, .25f);
@@ -4374,33 +4248,16 @@ public final class MpPartyOverlay extends NCMPanel {
             button.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, fill));
         });
         final double box = row ? ICON_S : ICON_M;
-        // 0 = 文字左边缘，1 = 图标中心 x，2 = 按钮中线 y。图标与文字作为<b>一组</b>居中，
-        // 而不是各自居中 —— 后者会让「图标+文字」的重心偏到左边去。
-        final double[] place = new double[3];
-        final Panel arrange = new Panel();
-        button.addChild(arrange);
-        arrange.setClickable(false).setBeforeRenderCallback(() -> {
-            arrange.setBounds(1, 1);
-            arrange.setPosition(0, 0);
-            String caption = text == null ? "" : text.get();
-            double textWidth = has(caption) ? FontManager.pf12bold.getStringWidthD(caption) : 0.0;
-            double iconWidth = glyph == null || !has(glyph.get()) ? 0.0 : box;
-            double gap = iconWidth > 0 && textWidth > 0 ? ICON_GAP : 0.0;
-            double left = (button.getWidth() - (iconWidth + gap + textWidth)) * .5;
-            place[0] = left + iconWidth + gap;
-            place[1] = left + iconWidth * .5;
-            place[2] = button.getHeight() * .5;
-        });
-
+        ButtonContent content = button.arrange(glyph, text, FontManager.pf12bold, box, ICON_GAP, false);
         if (text != null) {
             final LabelWidget caption = label(button, text, FontManager.pf12bold);
             caption.setBeforeRenderCallback(() -> {
                 caption.setColor(ink[0]);
-                caption.setPosition(place[0], inkTop(caption, place[2]));
+                caption.setPosition(content.textLeft(), inkTop(caption, button.getHeight() * .5));
             });
         }
         if (glyph != null) {
-            icon(button, glyph, box, () -> place[1], () -> place[2], () -> ink[0]);
+            icon(button, glyph, box, content::iconCenter, () -> button.getHeight() * .5, () -> ink[0]);
         }
 
         if (outlined) {
@@ -4517,71 +4374,6 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     /**
-     * 一圈 1px 描边。
-     *
-     * <p>整套界面的边界都靠它，而不是靠「比背景更亮的填充块」—— 一层层灰块叠灰块是上一版
-     * 最难看的地方，描边能在不增加视觉重量的前提下把区域讲清楚。</p>
-     */
-    private static final class Stroke extends AbstractWidget<Stroke> {
-
-        private double radius;
-        private double thickness = 1.0;
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            if (getAlpha() <= .004f) return;
-            roundedOutline(getX(), getY(), getWidth(), getHeight(), radius, thickness, getColor());
-        }
-    }
-
-    /**
-     * 一块渐变面：给「正在放」「服务器频道」这类重点区域垫一层极淡的主色。
-     *
-     * <p>两端的 alpha 各自可调，并且都会再乘一次组件自己的 {@code getAlpha()}，
-     * 所以整块淡出时渐变是整体变淡而不是先塌一半。</p>
-     */
-    private static final class Wash extends AbstractWidget<Wash> {
-
-        private final boolean horizontal;
-        private final double radius;
-        private int from;
-        private int to;
-        private double fromAlpha = 1.0;
-        private double toAlpha = 1.0;
-
-        private Wash(boolean horizontal, double radius) {
-            this.horizontal = horizontal;
-            this.radius = radius;
-            this.setClickable(false);
-        }
-
-        private Wash tint(int from, int to) {
-            this.from = from;
-            this.to = to;
-            return this;
-        }
-
-        private Wash alphas(double from, double to) {
-            this.fromAlpha = from;
-            this.toAlpha = to;
-            return this;
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            float alpha = getAlpha();
-            if (alpha <= .004f) return;
-            Color head = new Color(reAlpha(from, (float) (fromAlpha * alpha)), true);
-            Color tail = new Color(reAlpha(to, (float) (toAlpha * alpha)), true);
-            if (horizontal) {
-                roundedRectGradientHorizontal(getX(), getY(), getWidth(), getHeight(), radius, head, tail);
-            } else {
-                roundedRectGradientVertical(getX(), getY(), getWidth(), getHeight(), radius, head, tail);
-            }
-        }
-    }
-
-    /**
      * 行底板。
      *
      * <p>自己算一次悬停：框架的 {@code hovering} 在<b>任意可点子组件</b>被悬停时会被清掉，
@@ -4613,17 +4405,16 @@ public final class MpPartyOverlay extends NCMPanel {
 
         private final IntSupplier size;
         private final int maxRows;
-        private final double stride;
+        private final UniformRows window = new UniformRows();
         private final IntSupplier fit;
 
         private double target;
         private double actual;
         private long lastScrollAt;
 
-        private ListView(IntSupplier size, int maxRows, double stride, IntSupplier fit) {
+        private ListView(IntSupplier size, int maxRows, IntSupplier fit) {
             this.size = size;
             this.maxRows = maxRows;
-            this.stride = stride;
             this.fit = fit;
         }
 
@@ -4635,8 +4426,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }
 
         private double clampScroll(double value) {
-            double max = Math.max(0, size.getAsInt() - rows());
-            return value < 0.0 ? 0.0 : Math.min(value, max);
+            return UniformRows.clampOffset(value, size.getAsInt(), rows());
         }
 
         /** 最近一次滚动的新鲜度：用来让滚动条自己淡掉。 */
@@ -4646,11 +4436,11 @@ public final class MpPartyOverlay extends NCMPanel {
         }
 
         private int base() {
-            return (int) Math.floor(actual);
+            return window.first();
         }
 
         private double frac() {
-            return actual - Math.floor(actual);
+            return window.fraction();
         }
 
         @Override
@@ -4669,8 +4459,11 @@ public final class MpPartyOverlay extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            target = clampScroll(target);
-            actual = Interpolations.interpolate(actual, target, .7);
+            int total = size.getAsInt(), visible = rows();
+            target = UniformRows.clampOffset(target, total, visible);
+            // 数据缩短后当帧回到有效区间，避免末页的旧槽位继续响应。
+            actual = UniformRows.clampOffset(Interpolations.interpolate(actual, target, .7), total, visible);
+            window.update(total, actual, visible, 1, 0, 1);
             super.onRender(mouseX, mouseY);
         }
 

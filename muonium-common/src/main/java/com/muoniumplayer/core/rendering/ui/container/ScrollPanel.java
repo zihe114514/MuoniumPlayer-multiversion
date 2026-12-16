@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.rendering.ui.container;
 
+import com.muoniumplayer.core.rendering.ui.control.UniformRows;
 import lombok.Getter;
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
@@ -713,6 +714,8 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         this.alignChildren(this.getMaximumScrollOffset());
     }
 
+    private final UniformRows uniformRows = new UniformRows();
+
     private void alignUniformChildren() {
         int count = uniformRowCount();
         if (count == 0) {
@@ -726,12 +729,9 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         }
 
         double stride = this.uniformVerticalItemHeight + this.spacing;
-        int first = Math.max(0, (int) Math.floor(this.actualScrollOffset / stride) - 1);
-        int last = Math.min(count - 1,
-                (int) Math.ceil((this.actualScrollOffset + Math.max(0.0, this.getHeight())) / stride) + 1);
-
-        first = Math.min(count, first);
-        int end = Math.max(first, last + 1);
+        // 沿用原有缓冲区，视口前一行、末端之后两行。
+        uniformRows.update(count, actualScrollOffset, getHeight(), stride, 1, 2);
+        int first = uniformRows.first(), end = uniformRows.end();
         int offset = prepareUniformWindow(first, end);
         updateViewport(getChildren(), null, first, end, stride, offset);
     }

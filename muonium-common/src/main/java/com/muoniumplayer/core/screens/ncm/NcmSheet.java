@@ -1,5 +1,9 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogText;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets.Wash;
 import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
@@ -24,9 +28,6 @@ import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
 // 表抄一份进 core：一份字体两张表，哪天改了一张就会静默画出另一枚图标。
 import com.muoniumplayer.party.ui.PartyIcons;
 
-import java.awt.Color;
-import java.util.IdentityHashMap;
-import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.IntSupplier;
@@ -237,23 +238,17 @@ public abstract class NcmSheet extends NCMPanel {
             return button == 0;
         });
 
-        final Panel dialog = new Panel();
-        addChild(dialog);
-        dialog.setOnClickCallback((x, y, button) -> true);
+        final Panel dialog = DialogWidgets.dialog(this);
         dialog.setBeforeRenderCallback(() -> {
-            double width = Math.max(1, Math.min(preferredWidth, getWidth() - 24));
-            double target = Math.max(1, Math.min(preferredHeight.getAsDouble(), getHeight() - 24));
+            double width = DialogWidgets.fit(preferredWidth, getWidth());
+            double target = DialogWidgets.fit(preferredHeight.getAsDouble(), getHeight());
             // 首帧直落：第一次建页没有「从哪来」的问题，从零撑开反而是白演一趟。
             if (heightMotion == null) {
                 heightMotion = new ExponentialFollow(target);
             } else {
                 heightMotion.update(target, SHEET_HEIGHT_HALF_LIFE_MS / SheetClock.speed(), SPlayerStyle.frameNanos());
             }
-            double sheetHeight = heightMotion.value();
-            dialog.setBounds(width, sheetHeight);
-            dialog.setAlpha((float) presentation);
-            dialog.setPosition(getWidth() * .5 - width * .5,
-                    getHeight() * .5 - sheetHeight * .5 + (1.0 - presentation) * 14.0);
+            DialogWidgets.center(dialog, width, heightMotion.value(), presentation, 14);
         });
 
         // shadow-xl：GPU 上的高斯遮罩，画在底板之前，压在遮罩之上。
@@ -272,21 +267,8 @@ public abstract class NcmSheet extends NCMPanel {
         shadow.setClickable(false);
         shadow.setBeforeRenderCallback(() -> shadow.setBounds(0, 0, dialog.getWidth(), dialog.getHeight()));
 
-        final RoundedRectWidget background = new RoundedRectWidget();
-        dialog.addChild(background);
-        background.setClickable(false).setRadius(SHEET_RADIUS).setBeforeRenderCallback(() -> {
-            background.setMargin(0);
-            // SPlayer 对话框的底是 surfaceAlt —— 比内容区底色抬一档（SPlayer 主题下就是 #27272A）。
-            background.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-            // 底板自己那层深色要压薄，否则它把刚贴上去的糊背景整个盖死——那正是
-            // 2026-09-30「二级菜单没有液态玻璃」的后半段：接了背景，但背景在底色底下。
-            background.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-        });
-        // 七张二级菜单（音乐来源、账号管理、公告、字体、歌词检索、新建与导入歌单）都从这里长出来，
-        // 所以玻璃接在这一处就全覆盖。走 SHEET 而不是 PLATE：弹窗背后是我们自己的面板加一层遮罩，
-        // 这两样都不在背景采集里，所以贴真背景时要按遮罩那一档压暗（见 GlassLook.paintSheetFrost）——
-        // 不压就是「在压暗的桌面上开一扇透着大晴天的窗」，压过头又变回一块不透明的板。
-        background.setGlassSheet(GlassLook.Surface.PLAYER);
+        final RoundedRectWidget background = DialogWidgets.background(dialog, SHEET_RADIUS,
+                () -> NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
 
         // border-outline-variant/30：SPlayer 的对话框是平的，没有顶部高光，只有一圈很淡的边。
         stroke(background, SHEET_RADIUS, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), () -> .10);
@@ -401,20 +383,11 @@ public abstract class NcmSheet extends NCMPanel {
      */
     protected Card card(final AbstractWidget<?> host, final int slot, final DoubleSupplier top,
                         final DoubleSupplier height, final IntSupplier color) {
-        final Card bg = new Card();
-        host.addChild(bg);
-        bg.setRadius(SHEET_RADIUS);
-        bg.setGlassRim(GlassLook.Surface.PLAYER);
+        final Card bg = DialogWidgets.card(host, new Card(), SHEET_RADIUS);
         bg.setBeforeRenderCallback(() -> {
             bg.reveal = cardGate(slot);
-            bg.setBounds(Math.max(1, host.getWidth() - (PAD + CARD_INSET) * 2), Math.max(1, height.getAsDouble()));
-            // 入场时从下方 7 像素处落上来，再沿翻页方向偏一档；稳定后位移为零，就是 top/left 本身。
-            bg.setPosition(PAD + CARD_INSET + pageSlide() * (1.0 - bg.reveal),
-                    top.getAsDouble() + (1.0 - bg.reveal) * 7.0);
-            bg.setColor(color.getAsInt());
-            // 卡落在弹窗那块玻璃里面：只上自己那道边缘光，底色压薄。给它再贴一层真背景，
-            // 等于在同一处风景上再开一扇窗，读起来是「这块没上色」而不是「这是一块玻璃」。
-            bg.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
+            DialogWidgets.placeCard(bg, PAD + CARD_INSET, top.getAsDouble() + (1.0 - bg.reveal) * 7.0,
+                    height.getAsDouble(), pageSlide() * (1.0 - bg.reveal), color.getAsInt(), 1f);
             bg.setAlpha((float) bg.reveal);
         });
         // SPlayer 的可点卡片（SCard hoverable）悬停时不变大，只是描边提亮一档（见 Card#onRender）。
@@ -581,15 +554,7 @@ public abstract class NcmSheet extends NCMPanel {
     /** 铺满宿主的一圈描边。用来标「这一块是当前选中的」，比整块换色轻。 */
     protected void stroke(final AbstractWidget<?> on, final double radius,
                           final IntSupplier color, final DoubleSupplier alpha) {
-        final Stroke outline = new Stroke();
-        on.addChild(outline);
-        outline.radius = radius;
-        outline.setClickable(false).setBeforeRenderCallback(() -> {
-            outline.setBounds(Math.max(1, on.getWidth()), Math.max(1, on.getHeight()));
-            outline.setPosition(0, 0);
-            outline.setColor(color.getAsInt());
-            outline.setAlpha((float) clamp01(alpha.getAsDouble()));
-        });
+        DialogWidgets.stroke(on, radius, color, alpha);
     }
 
     /** 一层渐变面。给重点区域垫极淡的主色，别让整块弹窗只有一种底色。 */
@@ -710,11 +675,7 @@ public abstract class NcmSheet extends NCMPanel {
         back.setRadius(9);
         back.setShouldOverrideMouseCursor(true);
         back.setGlassRim(GlassLook.Surface.PLAYER);
-        back.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            action.run();
-            return true;
-        });
+        back.onPrimaryClick(null, action);
         back.setBeforeRenderCallback(() -> {
             back.setBounds(30, 30);
             back.setRadius(15);
@@ -798,45 +759,19 @@ public abstract class NcmSheet extends NCMPanel {
         // 弹窗里的这颗也是玻璃面：文字是它的子控件，边缘光不会把它一起淡掉。
         button.setGlassRim(GlassLook.Surface.PLAYER);
         button.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-        button.setShouldOverrideMouseCursor(true);
-        button.setOnClickCallback((x, y, mouseButton) -> {
-            if (mouseButton != 0) return false;
-            onClick.run();
-            return true;
-        });
-        // [0] 图标中心 x、[1] 文字左边缘、[2] 按钮宽够不够放下整组（不够则文字要截断）。
-        final double[] slot = new double[3];
-        final RoundedRectWidget arrange = new RoundedRectWidget();
-        button.addChild(arrange);
-        arrange.setClickable(false).setBeforeRenderCallback(() -> {
-            arrange.setBounds(0, 0);
-            arrange.setAlpha(0f);
-            String mark = glyph == null ? "" : glyph.get();
-            double iconWidth = mark.isEmpty() ? 0.0 : ICON_S;
-            double gap = mark.isEmpty() ? 0.0 : 5.0;
-            double total = iconWidth + gap + font.getStringWidthD(text.get() == null ? "" : text.get());
-            // 按钮比「图标+文字」还窄时把 left 夹到 0：不夹的话整组对称外溢，图标伸出
-            // 左缘、文字压进相邻按钮（页脚等分按钮在窄弹窗下的通病）。文字侧的截断
-            // 由 caption 的回调按 slot[2] 做 —— 那时它才已声明。
-            double left = Math.max(0.0, (button.getWidth() - total) * .5);
-            slot[0] = left + iconWidth * .5;
-            slot[1] = left + iconWidth + gap;
-            slot[2] = total > button.getWidth() ? button.getWidth() - iconWidth - gap : 0.0;
-        });
+        button.onPrimaryClick(null, onClick);
+        ButtonContent content = button.arrange(glyph, text, font, ICON_S, 5, true);
         if (glyph != null) {
-            icon(button, glyph, ICON_S, () -> slot[0], () -> button.getHeight() * .5, ink);
+            icon(button, glyph, ICON_S, content::iconCenter, () -> button.getHeight() * .5, ink);
         }
         // 前景色必须由调用方给：{@code setTextColor} 只能改到那枚空的内置标题上，
         // 而 {@link AbstractWidget} 的默认颜色是黑色 —— 不设就是一行黑字。
         final LabelWidget caption = label(button, text, font);
         caption.setBeforeRenderCallback(() -> {
             caption.setColor(ink.getAsInt());
-            // slot[2] > 0 表示按钮装不下整组：文字截断到剩余宽度，不再画出按钮外。
-            if (slot[2] > 0.0) {
-                caption.setMaxWidth(Math.max(1, slot[2]));
-                caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            }
-            caption.setPosition(slot[1], inkTop(caption, button.getHeight() * .5));
+            caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            caption.setMaxWidth(content.textLimit());
+            caption.setPosition(content.textLeft(), inkTop(caption, button.getHeight() * .5));
         });
         return button;
     }
@@ -881,50 +816,13 @@ public abstract class NcmSheet extends NCMPanel {
 
     /** 按方格边长取图标字体。传中间值会落到最近一档 —— 宁可差一档，也不能靠缩放，那会发虚。 */
     public static CFontRenderer iconFont(final double box) {
-        if (box <= (ICON_S + ICON_M) * .5) return FontManager.partyIcon24;
-        if (box <= (ICON_M + ICON_L) * .5) return FontManager.partyIcon32;
-        if (box <= (ICON_L + ICON_XL) * .5) return FontManager.partyIcon40;
-        return FontManager.partyIcon56;
-    }
-
-    private static final Map<CFontRenderer, GlyphInkMetrics> EM_SQUARE =
-            new IdentityHashMap<CFontRenderer, GlyphInkMetrics>();
-
-    /**
-     * 图标字体的 em 方格（{@link PartyIcons#FRAME} 的墨迹盒）。
-     *
-     * <p>不按图标自己的墨迹盒居中：chevron 只占 0.27 em 宽，group 占 0.92 em，各自居中会把细长的
-     * 那些「撑」到和实心图形一样大、一行里一高一低。满格方块量出来的就是 Material 的 24 设计网格。</p>
-     */
-    private static GlyphInkMetrics emSquare(final CFontRenderer font) {
-        if (font == null) return null;
-        synchronized (EM_SQUARE) {
-            if (EM_SQUARE.containsKey(font)) return EM_SQUARE.get(font);
-        }
-        GlyphInkMetrics measured = GlyphInkMetrics.of(font, PartyIcons.FRAME.charAt(0));
-        synchronized (EM_SQUARE) {
-            EM_SQUARE.put(font, measured);
-        }
-        return measured;
+        return DialogText.iconFont(box);
     }
 
     /** 一枚图标，墨迹中心落在宿主坐标系的 {@code (cx, cy)} 上。 */
     protected LabelWidget icon(final AbstractWidget<?> host, final Supplier<String> glyph, final double box,
                                final DoubleSupplier cx, final DoubleSupplier cy, final IntSupplier color) {
-        final CFontRenderer font = iconFont(box);
-        final LabelWidget widget = label(host, glyph, font);
-        widget.setBeforeRenderCallback(() -> {
-            widget.setColor(color.getAsInt());
-            GlyphInkMetrics square = emSquare(font);
-            if (square == null) {
-                // 量不出来（字体还没加载好）就退回行盒居中：位置略偏，但图标仍在该在的地方。
-                widget.setPosition(cx.getAsDouble() - widget.getWidth() * .5,
-                        cy.getAsDouble() - widget.getHeight() * .5);
-                return;
-            }
-            widget.setPosition(square.alignCenterX(cx.getAsDouble()), square.alignCenterY(cy.getAsDouble()));
-        });
-        return widget;
+        return DialogText.icon(host, glyph, box, cx, cy, color, PartyIcons.FRAME.charAt(0));
     }
 
     protected LabelWidget icon(final AbstractWidget<?> host, final String glyph, final double box,
@@ -940,12 +838,7 @@ public abstract class NcmSheet extends NCMPanel {
      */
     public static void placeIcon(final LabelWidget widget, final CFontRenderer font,
                                  final double cx, final double cy) {
-        GlyphInkMetrics square = emSquare(font);
-        if (square == null) {
-            widget.setPosition(cx - widget.getWidth() * .5, cy - widget.getHeight() * .5);
-            return;
-        }
-        widget.setPosition(square.alignCenterX(cx), square.alignCenterY(cy));
+        DialogText.placeIcon(widget, font, cx, cy, PartyIcons.FRAME.charAt(0));
     }
 
     /**
@@ -1024,9 +917,7 @@ public abstract class NcmSheet extends NCMPanel {
      * （{@code getHeight()}）摆出来的同一行里，"1.4.1" 会明显比旁边的"已登录"高几像素。</p>
      */
     public static double inkTop(final LabelWidget label, final double centerY) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(label.getFont(), inkProbe(label.getLabel()));
-        if (ink == null) return centerY - label.getHeight() * .5;
-        return ink.alignCenterY(centerY);
+        return DialogText.inkTop(label, centerY);
     }
 
     /**
@@ -1036,23 +927,7 @@ public abstract class NcmSheet extends NCMPanel {
      * "图标多大"迟早和某一行的文字对不上。按旁边那行文字自己的墨迹量，换字体换字号都跟着走。</p>
      */
     public static double labelInkHeight(final LabelWidget label) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(label.getFont(), inkProbe(label.getLabel()));
-        if (ink == null || ink.height <= 0) return label.getHeight();
-        return ink.height;
-    }
-
-    /** 优先拿中日韩字符量墨迹带：它们占满字身，按它居中之后夹在中间的数字与拉丁字母也在带内。 */
-    private static char inkProbe(final String text) {
-        char latin = 0;
-        if (text != null) {
-            for (int i = 0; i < text.length(); i++) {
-                char c = text.charAt(i);
-                if (c <= ' ') continue;
-                if (c >= 0x2E80) return c;
-                if (latin == 0) latin = c;
-            }
-        }
-        return latin == 0 ? '\u4e2d' : latin;
+        return DialogText.labelInkHeight(label);
     }
 
     // ──────────────────────────── 数值小工具 ────────────────────────────
@@ -1096,61 +971,6 @@ public abstract class NcmSheet extends NCMPanel {
     }
 
     // ──────────────────────────── 组件 ────────────────────────────
-
-    /** 只画一圈描边的组件。 */
-    protected static final class Stroke extends AbstractWidget<Stroke> {
-
-        private double radius;
-        private double thickness = 1.0;
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            if (getAlpha() <= .004f) return;
-            roundedOutline(getX(), getY(), getWidth(), getHeight(), radius, thickness, getColor());
-        }
-    }
-
-    /** 两端 alpha 各自可调的渐变面；两端都会再乘一次组件自己的 alpha，整块淡出时不会先塌一半。 */
-    protected static final class Wash extends AbstractWidget<Wash> {
-
-        private final boolean horizontal;
-        private final double radius;
-        private int from;
-        private int to;
-        private double fromAlpha = 1.0;
-        private double toAlpha = 1.0;
-
-        private Wash(final boolean horizontal, final double radius) {
-            this.horizontal = horizontal;
-            this.radius = radius;
-            this.setClickable(false);
-        }
-
-        public Wash tint(final int from, final int to) {
-            this.from = from;
-            this.to = to;
-            return this;
-        }
-
-        public Wash alphas(final double from, final double to) {
-            this.fromAlpha = from;
-            this.toAlpha = to;
-            return this;
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            float alpha = getAlpha();
-            if (alpha <= .004f) return;
-            Color head = new Color(reAlpha(from, (float) (fromAlpha * alpha)), true);
-            Color tail = new Color(reAlpha(to, (float) (toAlpha * alpha)), true);
-            if (horizontal) {
-                roundedRectGradientHorizontal(getX(), getY(), getWidth(), getHeight(), radius, head, tail);
-            } else {
-                roundedRectGradientVertical(getX(), getY(), getWidth(), getHeight(), radius, head, tail);
-            }
-        }
-    }
 
     /**
      * 卡片底板。

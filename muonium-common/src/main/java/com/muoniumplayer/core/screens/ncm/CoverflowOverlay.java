@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.control.UniformRows;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
@@ -180,6 +181,7 @@ public class CoverflowOverlay extends ExtensionScreen implements SharedConstants
     private static final double COVER_SIZE = 96;
     private static final double COVER_STRIDE = COVER_SIZE * 0.5 + 24;
     private int index;
+    private final UniformRows trackRows = new UniformRows();
     private double scrollOffset;
 
 
@@ -347,9 +349,8 @@ public class CoverflowOverlay extends ExtensionScreen implements SharedConstants
             double rowHeight = title.getHeight() * fontScale + 4;
             updateScroll(state, inside ? wheel : 0, Math.max(0, tracks.size() * rowHeight - height));
             // 只排版裁剪区内的曲目，保留上下两端可能露出的半行。
-            int first = Math.max(0, (int) Math.floor(state.scrollOffset / rowHeight));
-            int end = Math.min(tracks.size(), (int) Math.ceil((state.scrollOffset + height) / rowHeight));
-            for (int row = first; row < end; row++) {
+            trackRows.update(tracks.size(), state.scrollOffset, height, rowHeight, 0, 0);
+            for (int row = trackRows.first(); row < trackRows.end(); row++) {
                 double rowY = top + row * rowHeight - state.scrollOffset;
                 boolean hovered = inside && RenderSystem.isHovered(mouseX, mouseY, left, rowY, width, rowHeight);
                 drawTrackRow(tracks.get(row), row, left, rowY, width, rowHeight, fontScale, hovered);
