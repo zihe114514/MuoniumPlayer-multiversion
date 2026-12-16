@@ -65,14 +65,12 @@ public final class AcousticsRuntime {
                 @Override
                 public void apply(ListenerSample sample, RoomPlan plan) {
                     SceneAcoustics.applyTarget(plan);
-                    AcousticRayDebug.publish(sample == null ? null : sample.debugPaths());
                     logSample(sample, plan);
                 }
 
                 @Override
                 public void applyPair(ListenerSample left, ListenerSample right, StereoPlan pair) {
                     SceneAcoustics.applyPair(pair);
-                    AcousticRayDebug.publish(AcousticRayDebug.combine(left, right));
                     logSample(left != null ? left : right, pair.room());
                 }
 
@@ -80,7 +78,6 @@ public final class AcousticsRuntime {
                 public void clear() {
                     geometryEpoch++;
                     roomLogged = false;
-                    AcousticRayDebug.publish(null);
                     SceneAcoustics.clearTarget();
                 }
 
@@ -146,6 +143,9 @@ public final class AcousticsRuntime {
     public static void onClientTick(ListenerSampler sampler) {
         try {
             final boolean enabled = AcousticsSettings.isEnabled();
+            if (AcousticRayDebug.enabled() && !wantsEnclosure() && AcousticRayDebug.current() != null) {
+                AcousticRayDebug.publish(null);
+            }
             final float strength = enabled && sampler != null ? AcousticsSettings.strength() : 0f;
             SAMPLER.onClientTick(enabled, sampler, strength);
             if (enabled && sampler != null) {
@@ -273,7 +273,10 @@ public final class AcousticsRuntime {
                 return;
             }
             try {
+                AcousticRayDebug.Session debug = AcousticRayDebug.recordingSession();
+                long start = debug == null ? 0 : System.nanoTime();
                 SceneAcoustics.render(interleaved, channels, sampleRate);
+                if (debug != null) debug.dspNs = System.nanoTime() - start;
             } catch (Throwable failure) {
                 // 声场修饰挂了就永久直通;不打断播放。
                 System.out.println("[MuoniumPlayer/Acoustics] 处理异常,已直通:" + failure);
@@ -285,6 +288,9 @@ public final class AcousticsRuntime {
     /** 树侧实现:从当前游戏状态采一帧环境。 */
     public interface ListenerSampler {
         ListenerSample capture();
+
+        /** 同一调度轮的两侧各拿一份反射配额。无射线的采样器沿用原调用。 */
+        default ListenerSample capture(SceneRayBudget.Share share) { return capture(); }
 
         /** 仅当本轮需要提交时在客户端线程执行，后台只使用已冻结的输入。 */
         default void prepareCapture() { }

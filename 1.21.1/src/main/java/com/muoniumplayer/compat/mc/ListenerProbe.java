@@ -20,6 +20,7 @@ import com.muoniumplayer.core.ncm.music.acoustics.AcousticPassage;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntime;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticSampling;
+import com.muoniumplayer.core.ncm.music.acoustics.SceneRayBudget;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
 import com.muoniumplayer.core.ncm.music.acoustics.EnergyField;
 import com.muoniumplayer.core.ncm.music.acoustics.DirectPath;
@@ -69,7 +70,6 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     private static final AcousticSampling<BlockPos, Cell> RIGHT = new AcousticSampling<>();
     private final AcousticSampling<BlockPos, Cell> field;
     private final ListenerProbe partner;
-    private final boolean paired;
 
     /** 首次命中之后最多再弹几次:直方图窗 3s ⇒ 路径要追到 ~1km 才不缺
      *  尾部。16 弹 × 160m 上限 ≈ 2.5km,真实大厅/峡谷的多次回声(3-4 次可闻
@@ -110,7 +110,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
 
     private ListenerProbe(Level world, int channel) {
         expectedWorld = world;
-        paired = worldOutput && SpeakerManager.layout().paired();
+        boolean paired = worldOutput && SpeakerManager.layout().paired();
         speaker = SpeakerManager.samplingOrigin(world, channel);
         field = channel == 0 ? LEFT : RIGHT;
         partner = channel == 0 && paired ? new ListenerProbe(world, 1) : null;
@@ -167,6 +167,11 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
 
     @Override
     public ListenerSample capture() {
+        return capture(null);
+    }
+
+    @Override
+    public ListenerSample capture(SceneRayBudget.Share share) {
         final Snapshot world = snapshot;
         final Vec3 origin = speaker != null ? new Vec3(speaker.x(), speaker.y(), speaker.z()) : eye;
         // 直射声(世界声源才有):源→眼直线路程、遮挡量、方向声像。
@@ -199,7 +204,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             stats = AcousticRayField.Stats.NONE;
             field.clear();
         } else {
-            stats = castField(world, origin, eye);
+            stats = castField(world, origin, eye, share);
         }
 
         final AcousticRayField.View view = new AcousticRayField.View(stats, yawRad);
@@ -284,7 +289,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     /** 站定判定的复用缓冲(仅游戏线程读写)。 */
     private static final double[] ORIGIN = new double[5];
 
-    private AcousticRayField.Stats castField(Snapshot world, Vec3 origin, Vec3 ear) {
+    private AcousticRayField.Stats castField(Snapshot world, Vec3 origin, Vec3 ear, SceneRayBudget.Share share) {
         final AcousticRayField.Tracer tracer = new AcousticRayField.Tracer() {
             @Override public SpeakerState emitter() { return speaker; }
 
@@ -321,8 +326,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         return field.sample(speaker == null ? token : speaker, AcousticsRuntime.geometryEpoch(), tracer,
                 (pos, cell) -> world.known(pos) && world.getBlockState(pos) == cell.state,
                 origin.x, origin.y, origin.z, ear.x, ear.y, ear.z,
-                paired ? RAY_COUNT_MOVING / 2 : RAY_COUNT_MOVING,
-                paired ? RAY_COUNT_SETTLED / 2 : RAY_COUNT_SETTLED);
+                RAY_COUNT_MOVING, RAY_COUNT_SETTLED, share);
     }
 
     /**

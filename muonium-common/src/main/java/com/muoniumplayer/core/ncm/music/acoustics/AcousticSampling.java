@@ -12,9 +12,8 @@ import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField.Stats;
  */
 public final class AcousticSampling<K, G> {
     private static final int CAPACITY = 2048;
-    private static final int BATCHES = 4;
+    static final int BATCHES = 4;
     private final HashMap<K, G> cells = new HashMap<>();
-    private final AcousticRayField.Budget budget = new AcousticRayField.Budget();
     private WeakReference<Object> world = new WeakReference<>(null);
     private long generation;
     private double ox, oy, oz, ex, ey, ez;
@@ -44,7 +43,6 @@ public final class AcousticSampling<K, G> {
         cells.clear();
         last = null;
         idle = 0;
-        budget.reset();
         forgetHistory();
     }
 
@@ -75,6 +73,13 @@ public final class AcousticSampling<K, G> {
     public Stats sample(Object context, long epoch, AcousticRayField.Tracer tracer,
                         BiPredicate<K, G> unchanged, double x, double y, double z,
                         double earX, double earY, double earZ, int movingLimit, int settledLimit) {
+        return sample(context, epoch, tracer, unchanged, x, y, z, earX, earY, earZ, movingLimit, settledLimit, null);
+    }
+
+    public Stats sample(Object context, long epoch, AcousticRayField.Tracer tracer,
+                        BiPredicate<K, G> unchanged, double x, double y, double z,
+                        double earX, double earY, double earZ, int movingLimit, int settledLimit,
+                        SceneRayBudget.Share share) {
         if (world.get() != context || generation != epoch) {
             clear();
             generation = epoch;
@@ -87,15 +92,11 @@ public final class AcousticSampling<K, G> {
                 && ++idle < 3) return last;
         idle = 0;
         if (moved || edit || wasMoving) forgetHistory();
-        int rays = moved ? budget.count(true, movingLimit)
-                : Math.max(64, budget.count(false, settledLimit) / BATCHES);
+        int rays = share != null ? share.allocate(moved, movingLimit, settledLimit)
+                : moved ? movingLimit : Math.max(32, settledLimit / BATCHES);
         // 新批次重新读取方块，避免多方块碰撞形状、区块卸载或流体更新留下旧几何。
         cells.clear();
-        long started = System.nanoTime();
         Stats fresh = AcousticRayField.cast(tracer, x, y, z, earX, earY, earZ, rays, samples % BATCHES);
-        long elapsed = System.nanoTime() - started;
-        // 站定预算按四批合计耗时估计。
-        budget.record(moved, moved ? elapsed : BATCHES * elapsed);
         if (fresh == Stats.NONE || (last != null && (Math.abs(fresh.trapped - last.trapped) > .25
                 || Math.abs(fresh.escape - last.escape) > .25))) forgetHistory();
         int index = samples % BATCHES;

@@ -40,6 +40,7 @@ final class AcousticsSamplerScheduler {
     private boolean hasTarget;
     private long targetRequestedMs;
     private RoomPlan lastPlan;
+    private final SceneRayBudget rayBudget = new SceneRayBudget();
 
     private boolean hasOrigin;
     private boolean hasAngles;
@@ -90,6 +91,8 @@ final class AcousticsSamplerScheduler {
                 availableChannels = channels;
                 leftEmitter = left;
                 rightEmitter = right;
+                rayBudget.reset();
+                if (AcousticRayDebug.enabled()) AcousticRayDebug.publish(null);
                 if (channels == 0) clearTargetLocked();
             }
             if (channels == 0) return;
@@ -103,7 +106,9 @@ final class AcousticsSamplerScheduler {
             request = new Request(epoch, key, sampler, strength, now);
         }
         // 快照复制不占发布锁；构造完成后再交给在飞任务的完成回调。
+        long started = AcousticRayDebug.recording() ? System.nanoTime() : 0;
         sampler.prepareCapture();
+        if (started != 0) request.snapshotNs = System.nanoTime() - started;
         final Task next;
         synchronized (lock) {
             if (!current(request)) return;
@@ -138,6 +143,8 @@ final class AcousticsSamplerScheduler {
     private void clearTargetLocked() {
         hasTarget = false;
         lastPlan = null;
+        rayBudget.reset();
+        if (AcousticRayDebug.enabled()) AcousticRayDebug.publish(null);
         target.clear();
     }
 
@@ -208,7 +215,7 @@ final class AcousticsSamplerScheduler {
             hasSubmitted = false;
             return null;
         }
-        final Task task = new Task(request);
+        final Task task = new Task(request, rayBudget.begin(availableChannels));
         inFlight = task;
         hasSubmitted = true;
         lastSampleMs = now;
@@ -247,14 +254,18 @@ final class AcousticsSamplerScheduler {
             if (capture) {
                 AcousticsRuntime.ListenerSampler primary = task.request.sampler;
                 AcousticsRuntime.ListenerSampler partner = primary.partner();
-                sample = primary.available() ? primary.capture() : null;
+                long start = System.nanoTime();
+                sample = primary.available() ? primary.capture(task.round.left()) : null;
                 plan = SceneResponse.respond(sample, task.request.strength, primary.emitter());
                 if (partner != null) {
-                    task.rightSample = partner.available() ? partner.capture() : null;
+                    if (AcousticRayDebug.recording()) task.leftNs = System.nanoTime() - start;
+                    task.rightSample = partner.available() ? partner.capture(task.round.right()) : null;
                     task.pair = StereoPlan.of(plan, SceneResponse.respond(task.rightSample,
                             task.request.strength, partner.emitter()));
                     plan = task.pair.room();
                 }
+                task.elapsedNs = System.nanoTime() - start;
+                if (partner == null) task.leftNs = task.elapsedNs;
             }
         } catch (Throwable caught) {
             failure = caught;
@@ -308,6 +319,11 @@ final class AcousticsSamplerScheduler {
                         target.applyPair(sample, task.rightSample,
                                 new StereoPlan(task.pair.left(), task.pair.right(), room));
                     }
+                    rayBudget.accept(task.round, task.pair, task.elapsedNs);
+                    if (AcousticRayDebug.recording()) {
+                        AcousticRayDebug.publishFrame(sample, task.rightSample, plan, task.pair, task.round,
+                                task.request.snapshotNs, task.leftNs, task.elapsedNs);
+                    }
                     lastPlan = plan;
                     targetRequestedMs = task.request.requestedMs;
                     hasTarget = true;
@@ -353,6 +369,7 @@ final class AcousticsSamplerScheduler {
         final AcousticsRuntime.ListenerSampler sampler;
         final float strength;
         final long requestedMs;
+        long snapshotNs;
 
         Request(long epoch, Object context, AcousticsRuntime.ListenerSampler sampler,
                 float strength, long requestedMs) {
@@ -366,6 +383,8 @@ final class AcousticsSamplerScheduler {
 
     private static final class Task {
         final Request request;
+        final SceneRayBudget.Round round;
+        long leftNs, elapsedNs;
         ListenerSample rightSample;
         StereoPlan pair;
         boolean started;
@@ -373,8 +392,9 @@ final class AcousticsSamplerScheduler {
         boolean failureHandled;
         Throwable futureFailure;
 
-        Task(Request request) {
+        Task(Request request, SceneRayBudget.Round round) {
             this.request = request;
+            this.round = round;
         }
     }
 }

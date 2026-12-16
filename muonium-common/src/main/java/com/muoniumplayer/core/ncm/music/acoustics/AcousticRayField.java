@@ -401,7 +401,7 @@ public final class AcousticRayField {
         }
         // 一条射线从首命中继续多次无命中,等价于声线持续逸出;用它降低实际
         // 晚期围合,避免把超过射程的开口当成被困射线。
-        RoomOpenings.Flow flow = openings.resolve(world, histogram, ox, oy, oz, ex, ey, ez, directBase);
+        RoomOpenings.Flow flow = openings.resolve(world, histogram, ox, oy, oz, ex, ey, ez, directBase, recorder);
         float afterHit = escapeTransitions > 0 ? escapedPostHit / (float) escapeTransitions : 0f;
         // 首段逸出与命中后逸出分开统计，按条件概率合并，避免把洞外当作吸声材质。
         float escape = afterHit + (1 - afterHit) * flow.outside();

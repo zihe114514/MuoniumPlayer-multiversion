@@ -61,7 +61,7 @@ final class RoomOpenings {
     }
 
     Flow resolve(AcousticRayField.Tracer world, EnergyField histogram, double ox, double oy, double oz,
-                 double ex, double ey, double ez, double direct) {
+                 double ex, double ey, double ez, double direct, AcousticRayDebug.Recorder recorder) {
         double[] walls = new double[6];
         Arrays.fill(walls, Double.POSITIVE_INFINITY);
         int faces = 0;
@@ -97,11 +97,17 @@ final class RoomOpenings {
             // 立体角由射线占比给出。只在晚期平均自由程中计入回传深度，不重复添加早反射。
             coupled += returned[i];
             extra += returned[i] * Math.min(24, beyond);
-            if (blocked == null || blocked[i] == null || attempts >= 24) continue;
-            attempts++;
+            boolean indirectCandidate = blocked != null && blocked[i] != null && attempts < 24;
+            if (!indirectCandidate && (recorder == null || returned[i] <= 0)) continue;
             double px = ox + crossing * directions[3 * i];
             double py = oy + crossing * directions[3 * i + 1];
             double pz = oz + crossing * directions[3 * i + 2];
+            if (recorder != null && returned[i] > 0) {
+                recorder.opening(px, py, pz, ox, oy, oz, ox + distance[i] * directions[3 * i],
+                        oy + distance[i] * directions[3 * i + 1], oz + distance[i] * directions[3 * i + 2], false);
+            }
+            if (!indirectCandidate) continue;
+            attempts++;
             AcousticRayField.Hit h = blocked[i];
             double dx = px - h.x, dy = py - h.y, dz = pz - h.z;
             double normal = dx * h.nx + dy * h.ny + dz * h.nz;
@@ -109,6 +115,7 @@ final class RoomOpenings {
                     px, py, pz, null) != null) continue;
             // 随身模式开口到耳位就是已验证的首段，世界音箱则必须另做可达性检查。
             if (direct > 0 && world.cast(px, py, pz, ex, ey, ez, null) != null) continue;
+            if (recorder != null) recorder.opening(px, py, pz, h.x, h.y, h.z, ex, ey, ez, true);
             double toOpening = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double toEar = Math.sqrt((px - ex) * (px - ex) + (py - ey) * (py - ey) + (pz - ez) * (pz - ez));
             double path = routes[4 * i] + toOpening + toEar;

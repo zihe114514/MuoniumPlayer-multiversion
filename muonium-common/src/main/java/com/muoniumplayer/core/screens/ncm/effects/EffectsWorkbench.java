@@ -160,6 +160,8 @@ public class EffectsWorkbench extends NcmSheet {
     private boolean enabled;
     private String active;
     private boolean acoustics, submersion, enclosure, rainfall, ambient, loudnessEnabled;
+    private AcousticRayDebug.Report lastRayReport;
+    private String rayTiming, firstRayStats, secondRayStats;
     private int strength = 100, stableMs = 15_000;
     private String notice = "正在读取音效配置…";
     private NoticeTone noticeTone = NoticeTone.INFO;
@@ -1557,11 +1559,56 @@ public class EffectsWorkbench extends NcmSheet {
         boolean tracing = AcousticRayDebug.enabled();
         String hint = !acoustics || !enclosure
                 ? "开启场景声学和封闭空间后，回到世界查看声音路径。"
-                : "蓝线为传播路径，黄点为反射面，绿线为可达耳边的回程。第三人称更清楚，仅本次启动有效。";
+                : "蓝线为随身或左箱，红线为右箱，黄点标记反射，绿线返回耳边，橙线穿过开口。仅本次启动有效。";
         top = environmentRow(canvas, "acoustics.rays", "声音射线 · Debug", hint, Icon.ROOM,
                 new Box(layout.viewport.x(), top, width, 76), tracing,
                 () -> AcousticRayDebug.setEnabled(!AcousticRayDebug.enabled()), interactive);
+        if (tracing && acoustics && enclosure) top = drawRayReport(canvas, top + 10, width, interactive);
         contentBounds(canvas, top + 12 - contentTop(view), interactive);
+    }
+
+    private double drawRayReport(Canvas canvas, double top, double width, boolean interactive) {
+        AcousticRayDebug.Report report = AcousticRayDebug.report();
+        if (report == null) return rayText(canvas, top, width, "等待世界中的下一次声学采样…");
+        if (report != lastRayReport) {
+            lastRayReport = report;
+            String dsp = report.dspNs() == 0 ? "等待播放" : String.format(Locale.ROOT, "%.3f ms", report.dspNs() / 1e6);
+            rayTiming = String.format(Locale.ROOT, "快照 %.2f ms  ·  后台采样 %.2f ms  ·  音频块 %s",
+                    report.snapshotNs() / 1e6, report.totalNs() / 1e6, dsp);
+            firstRayStats = rayStats(report.paired() ? "左箱" : "声场", report.left());
+            secondRayStats = report.paired() ? rayStats("右箱", report.right()) : null;
+        }
+        double x = layout.viewport.x();
+        if (report.paired()) {
+            double w = (width - 16) / 3;
+            var scope = AcousticRayDebug.scope();
+            chip(canvas, "acoustics.rays.all", new Box(x, top, w, 32), "全部", scope == AcousticRayDebug.Scope.ALL,
+                    () -> AcousticRayDebug.select(AcousticRayDebug.Scope.ALL), interactive, pageClip);
+            chip(canvas, "acoustics.rays.left", new Box(x + w + 8, top, w, 32), "左箱", scope == AcousticRayDebug.Scope.LEFT,
+                    () -> AcousticRayDebug.select(AcousticRayDebug.Scope.LEFT), interactive, pageClip);
+            chip(canvas, "acoustics.rays.right", new Box(x + 2 * w + 16, top, w, 32), "右箱", scope == AcousticRayDebug.Scope.RIGHT,
+                    () -> AcousticRayDebug.select(AcousticRayDebug.Scope.RIGHT), interactive, pageClip);
+            top += 42;
+        }
+        top = environmentRow(canvas, "acoustics.rays.freeze", "冻结当前采样", "固定射线和统计，音乐继续跟随你的位置。",
+                Icon.ROOM, new Box(x, top, width, 72), AcousticRayDebug.frozen(), AcousticRayDebug::toggleFreeze, interactive);
+        top = rayText(canvas, top + 12, width, rayTiming);
+        top = rayText(canvas, top, width, firstRayStats);
+        if (secondRayStats != null) top = rayText(canvas, top, width, secondRayStats);
+        return top;
+    }
+
+    private static String rayStats(String name, AcousticRayDebug.Channel data) {
+        if (data == null) return name + " · 暂不可听";
+        String rays = data.rays() == 0 ? "复用上次射线" : data.rays() + " 条射线";
+        return String.format(Locale.ROOT, "%s · %s · %d 条早反射 · 邻室回传 %.1f%% · %d 条绕回 · %.2f ms",
+                name, rays, data.taps(), data.coupling() * 100, data.returns(), data.nanos() / 1e6);
+    }
+
+    private double rayText(Canvas canvas, double top, double width, String text) {
+        double wrap = Math.max(1, width - 32);
+        painter.paragraph(canvas, EffectsTypography.body(), text, layout.viewport.x() + 16, top, wrap, MUTED);
+        return top + painter.lines(EffectsTypography.body(), text, wrap).length * painter.lineHeight(EffectsTypography.body()) + 8;
     }
 
     private void drawLoudness(Canvas canvas, View view, boolean interactive) {

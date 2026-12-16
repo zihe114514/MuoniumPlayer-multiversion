@@ -34,6 +34,24 @@ class AcousticRayFieldTest {
         assertTrue(large.trapped < sealed.trapped);
     }
 
+    @Test void orangeSegmentsComeFromVerifiedOpeningsAndVanishAfterSealing() {
+        AcousticRayDebug.setEnabled(true);
+        try {
+            for (int width : new int[]{2, 0}) {
+                var room = doorway(false, width, 384);
+                AcousticRayDebug.publish(room.debugPaths);
+                int[] orange = {0};
+                AcousticRayDebug.current().draw(0, 0, 0, (ax, ay, az, bx, by, bz, rgb, alpha) -> {
+                    if (rgb == 0xFF902B) orange[0]++;
+                });
+                assertTrue(orange[0] <= 48);
+                assertEquals(width > 0, orange[0] > 0);
+            }
+        } finally {
+            AcousticRayDebug.setEnabled(false);
+        }
+    }
+
     @Test void stationaryBatchesAccumulateAndForgetChangedGeometry() {
         var cache = new AcousticSampling<Integer, Integer>();
         var room = new Voxels((x,y,z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7, STONE);

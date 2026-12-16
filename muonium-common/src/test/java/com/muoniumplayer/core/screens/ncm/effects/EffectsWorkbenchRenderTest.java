@@ -18,6 +18,8 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Surface;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntimeTest;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -243,6 +245,27 @@ class EffectsWorkbenchRenderTest {
         Method method = EffectsWorkbench.class.getDeclaredMethod(name);
         method.setAccessible(true);
         method.invoke(workbench);
+    }
+
+    @Test
+    void stereoDebugControlsStayReachableInNarrowAndWideLayouts() throws Exception {
+        AcousticRayDebug.setEnabled(true);
+        try {
+            AcousticsRuntimeTest.publishDebugPair();
+            AcousticRayDebug.toggleFreeze();
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench workbench = fixture(width, 560, "ACOUSTICS");
+                try {
+                    render(workbench, width, 560, null);
+                    scrollTo(workbench, "scroll", 1);
+                    render(workbench, width, 560, output("acoustics-debug-" + width));
+                    List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+                    for (String key : new String[]{"all", "left", "right", "freeze"}) {
+                        assertNotNull(findHit(hits, "acoustics.rays." + key));
+                    }
+                } finally { workbench.onHostClosed(); }
+            }
+        } finally { AcousticRayDebug.setEnabled(false); }
     }
 
     @Test
