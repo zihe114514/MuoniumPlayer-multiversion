@@ -31,6 +31,8 @@ final class AcousticsSamplerScheduler {
     private long epoch;
     private boolean active;
     private Object context;
+    private int availableChannels;
+    private SpeakerState leftEmitter, rightEmitter;
     private Task inFlight;
     private Request pending;
     private boolean hasSubmitted;
@@ -77,7 +79,20 @@ final class AcousticsSamplerScheduler {
                 active = true;
                 context = key;
             }
-            if (!sampler.available()) return;
+            var partner = sampler.partner();
+            int channels = (sampler.available() ? 1 : 0) | (partner != null && partner.available() ? 2 : 0);
+            SpeakerState left = sampler.emitter(), right = partner == null ? null : partner.emitter();
+            if (channels != availableChannels || left != leftEmitter || right != rightEmitter) {
+                // 单侧卸载、恢复或旋转时立即重采，拒绝旧结果，保留延迟和尾音。
+                epoch++;
+                pending = null;
+                hasSubmitted = false;
+                availableChannels = channels;
+                leftEmitter = left;
+                rightEmitter = right;
+                if (channels == 0) clearTargetLocked();
+            }
+            if (channels == 0) return;
             final long now = clock.getAsLong();
             if (hasTarget && expired(now, targetRequestedMs)) {
                 clearTargetLocked();
@@ -109,6 +124,8 @@ final class AcousticsSamplerScheduler {
         epoch++;
         active = false;
         context = null;
+        availableChannels = 0;
+        leftEmitter = rightEmitter = null;
         pending = null;
         hasSubmitted = false;
         hasOrigin = false;
@@ -228,8 +245,16 @@ final class AcousticsSamplerScheduler {
         Throwable failure = null;
         try {
             if (capture) {
-                sample = task.request.sampler.capture();
-                plan = SceneResponse.respond(sample, task.request.strength);
+                AcousticsRuntime.ListenerSampler primary = task.request.sampler;
+                AcousticsRuntime.ListenerSampler partner = primary.partner();
+                sample = primary.available() ? primary.capture() : null;
+                plan = SceneResponse.respond(sample, task.request.strength, primary.emitter());
+                if (partner != null) {
+                    task.rightSample = partner.available() ? partner.capture() : null;
+                    task.pair = StereoPlan.of(plan, SceneResponse.respond(task.rightSample,
+                            task.request.strength, partner.emitter()));
+                    plan = task.pair.room();
+                }
             }
         } catch (Throwable caught) {
             failure = caught;
@@ -276,7 +301,13 @@ final class AcousticsSamplerScheduler {
                     clearTargetLocked();
                     hasSubmitted = false;
                 } else {
-                    target.apply(sample, transition.apply(plan, lastPlan));
+                    RoomPlan room = transition.apply(plan, lastPlan);
+                    if (task.pair == null) {
+                        target.apply(sample, room);
+                    } else {
+                        target.applyPair(sample, task.rightSample,
+                                new StereoPlan(task.pair.left(), task.pair.right(), room));
+                    }
                     lastPlan = plan;
                     targetRequestedMs = task.request.requestedMs;
                     hasTarget = true;
@@ -305,6 +336,10 @@ final class AcousticsSamplerScheduler {
     interface TargetSink {
         default void route(Object token, boolean speaker) { }
 
+        default void applyPair(ListenerSample left, ListenerSample right, StereoPlan pair) {
+            throw new UnsupportedOperationException("未接入双箱输出");
+        }
+
         void apply(ListenerSample sample, RoomPlan plan);
 
         void clear();
@@ -331,6 +366,8 @@ final class AcousticsSamplerScheduler {
 
     private static final class Task {
         final Request request;
+        ListenerSample rightSample;
+        StereoPlan pair;
         boolean started;
         boolean finished;
         boolean failureHandled;

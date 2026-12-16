@@ -78,7 +78,18 @@ public final class SpeakerStore {
             if (!item.has("x") || !item.has("y") || !item.has("z") || !item.has("dimension")) return null;
             SpeakerState s = SpeakerState.sanitize(item.get("x").getAsDouble(), item.get("y").getAsDouble(),
                     item.get("z").getAsDouble(), item.get("dimension").getAsString());
-            return s != null && item.has("id") ? s.withId(UUID.fromString(item.get("id").getAsString())) : s;
+            if (s == null) return null;
+            if (item.has("id")) s = s.withId(UUID.fromString(item.get("id").getAsString()));
+            if (item.has("front")) {
+                try {
+                    JsonArray front = item.getAsJsonArray("front");
+                    if (front.size() == 3) s = s.facing(front.get(0).getAsDouble(),
+                            front.get(1).getAsDouble(), front.get(2).getAsDouble());
+                } catch (RuntimeException malformedDirection) {
+                    // 可选的朝向损坏时只退回全向，不丢失位置和声道。
+                }
+            }
+            return s;
         } catch (RuntimeException malformedEntry) {
             return null;
         }
@@ -91,6 +102,13 @@ public final class SpeakerStore {
         item.addProperty("x", s.x());
         item.addProperty("y", s.y());
         item.addProperty("z", s.z());
+        if (s.directional()) {
+            JsonArray front = new JsonArray();
+            front.add(s.frontX());
+            front.add(s.frontY());
+            front.add(s.frontZ());
+            item.add("front", front);
+        }
         return item;
     }
 
@@ -135,35 +153,35 @@ public final class SpeakerStore {
         if (hasLayout(key) && !portable.remove(key)) portable.add(key);
     }
 
-    public SpeakerState find(String key, String dimension) {
+    /** 同维度按 JSON 数组顺序保存。单箱播放完整音乐，双箱依次为 L、R。 */
+    SpeakerLayout layout(String key, String dimension) {
         Map<UUID, SpeakerState> layout = worlds.get(key);
-        if (layout != null) {
-            for (SpeakerState speaker : layout.values()) {
-                if (speaker.dimension().equals(dimension)) return speaker;
-            }
+        if (layout == null) return SpeakerLayout.EMPTY;
+        SpeakerState first = null;
+        for (SpeakerState speaker : layout.values()) {
+            if (!speaker.dimension().equals(dimension)) continue;
+            if (first != null) return new SpeakerLayout(first, speaker);
+            first = speaker;
         }
-        return null;
+        return first == null ? SpeakerLayout.EMPTY : new SpeakerLayout(first, null);
     }
 
     public SpeakerState legacy(String dimension) {
         return legacy != null && legacy.dimension().equals(dimension) ? legacy : null;
     }
 
-    /** 挪动保留身份；认领和放置都只能改变当前维度的那台。 */
-    public void replace(String key, SpeakerState previous, SpeakerState next) {
-        if (next == null) {
-            Map<UUID, SpeakerState> layout = worlds.get(key);
-            if (layout != null && previous != null) {
-                layout.remove(previous.id());
-                if (layout.isEmpty()) {
-                    worlds.remove(key);
-                    portable.remove(key);
-                }
-            }
-            return;
+    void replace(String key, String dimension, SpeakerLayout next, boolean worldOutput) {
+        Map<UUID, SpeakerState> layout = worlds.get(key);
+        if (layout != null) {
+            layout.values().removeIf(s -> s.dimension().equals(dimension));
+            if (layout.isEmpty()) worlds.remove(key);
         }
-        if (next == legacy) legacy = null;
-        portable.remove(key);
-        put(key, previous == null ? next : next.withId(previous.id()));
+        if (next.first() != null) {
+            if (next.first() == legacy) legacy = null;
+            put(key, next.first());
+        }
+        if (next.second() != null) put(key, next.second());
+        if (!hasLayout(key) || worldOutput) portable.remove(key);
+        else portable.add(key);
     }
 }

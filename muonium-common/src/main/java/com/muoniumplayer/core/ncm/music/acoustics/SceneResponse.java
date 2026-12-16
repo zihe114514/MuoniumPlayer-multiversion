@@ -41,10 +41,16 @@ public final class SceneResponse {
     public static final float NEUTRAL_TONE = 0.28f;
 
     public static RoomPlan respond(ListenerSample sample, float strength) {
+        return respond(sample, strength, null);
+    }
+
+    static RoomPlan respond(ListenerSample sample, float strength, SpeakerState emitter) {
         if (sample == null) {
             return RoomPlan.idle();
         }
         final float s = clamp01(strength);
+        final AcousticPassage.Transmission transmission = sample.transmission();
+        final AcousticPassage.Route route = sample.passage();
         if (s <= 0f && !sample.hasDirectSource()) {
             return RoomPlan.idle();
         }
@@ -195,6 +201,14 @@ public final class SceneResponse {
                 final double spread = 1.0 / (1.0 + over / 64.0)
                         * Math.exp(-over / 128.0);
                 wet *= (float) Math.min(1.0, spread);
+                // 源房间完全封闭时，不能让扩散尾绕过墙体直接出现在听者房间。
+                // 可达反射和已验证的开口分别提供回传证据。早反射本身已逐条回测。
+                if (transmission != null && transmission.lossDb() > 0) {
+                    double returned = Math.sqrt(clamp01(sample.reachableFraction()));
+                    double opening = route == null ? 0 : .55 * Math.exp(-route.excess() / 8);
+                    double coupling = Math.max(returned, opening);
+                    wet *= (float) (coupling + (1 - coupling) * Math.sqrt(transmission.amplitude()));
+                }
             }
             // 长尾场景不再额外压低湿声:真实 T60 和路径能量已经决定尾部衰减。
             tone = TONE_MIN + TONE_SPAN * (Math.min(rho, 1.5f) / 1.5f);
@@ -294,24 +308,21 @@ public final class SceneResponse {
             reverbDiff = 0.5f;
             directDist = Math.max(0f, sample.directDistanceMeters());
             final double occl = Math.max(0.0, sample.directOcclusion());
-            // 一阶绕射:直达被挡但存在「源→遮挡边缘→耳」的折线路径时,
-            // 走这条路径听感才对 —— 实心墙穿透把中高频闷死,而绕射保留
-            // 相当一段中频,「从墙角/门缝过来」而不是「突然变小」。
-            final boolean hasDiff = sample.hasDiffraction();
-            final double diffPath = Math.max(0.0, sample.diffractionPathMeters());
-            final double diffExcess = Math.max(0.0, sample.diffractionExcessMeters());
-            final double bendDeg = Math.max(0.0, Math.min(180.0, sample.diffractionBendDegrees()));
-            diffracted = hasDiff && DirectPath.prefersDiffraction(directDist, occl,
-                    diffPath, diffExcess, bendDeg);
+            double straightGain = transmission == null ? DirectPath.directGain(directDist, occl)
+                    : DirectPath.distanceAttenuation(directDist) * transmission.amplitude();
+            double straightFc = transmission == null ? DirectPath.totalCutoffHz(occl, directDist)
+                    : Math.min(DirectPath.airAbsorptionFc(directDist), transmission.cutoff());
+            final double diffPath = route == null ? Math.max(0.0, sample.diffractionPathMeters()) : route.meters();
+            double around = !sample.hasDiffraction() ? 0 : route == null ? DirectPath.distanceAttenuation(diffPath)
+                    * DirectPath.diffractionGain(sample.diffractionExcessMeters(), sample.diffractionBendDegrees())
+                    : route.amplitude();
+            diffracted = around > straightGain;
             directPath = diffracted ? (float) diffPath : directDist;
-            directGain = (float) (diffracted
-                    ? DirectPath.distanceAttenuation(diffPath)
-                            * DirectPath.diffractionGain(diffExcess, bendDeg)
-                    : DirectPath.directGain(directDist, occl));
+            directGain = (float) (diffracted ? around : straightGain);
             directCutoff = diffracted
-                    ? Math.min(DirectPath.airAbsorptionFc(diffPath),
-                            DirectPath.diffractionCutoffHz(diffExcess))
-                    : DirectPath.totalCutoffHz(occl, directDist);
+                    ? Math.min(DirectPath.airAbsorptionFc(diffPath), route == null
+                            ? DirectPath.diffractionCutoffHz(sample.diffractionExcessMeters()) : route.cutoff())
+                    : straightFc;
             // 到达方向、谱与延迟必须来自同一条获选路径。
             directPan = DirectPath.clampPan(diffracted
                     ? sample.diffractionPan() : sample.directPan());
@@ -329,7 +340,7 @@ public final class SceneResponse {
                 directGain, directCutoff, directPan, directDist,
                 useEax, reverbHfRatio, reverbDiff,
                 sample.hasDirectSource(), arrivalX, arrivalY, arrivalZ,
-                0f, diffracted, directPath);
+                0f, diffracted, directPath, emitter, diffracted && route != null ? route.launch() : null);
     }
 
     /**

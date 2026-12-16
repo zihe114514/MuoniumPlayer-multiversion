@@ -2,6 +2,11 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -25,7 +30,8 @@ public abstract class AcousticGeometry implements BlockGetter {
     private final PalettedContainer<BlockState>[] cells;
 
     @SuppressWarnings("unchecked")
-    protected AcousticGeometry(Level level, int bottom, BlockPos eye, SpeakerState speaker, boolean reflections) {
+    protected AcousticGeometry(Level level, int bottom, BlockPos eye, SpeakerState speaker, boolean reflections,
+                               AcousticGeometry sibling) {
         this.bottom = bottom;
         height = level.getHeight();
         int x = eye.getX() >> 4, y = eye.getY() >> 4, z = eye.getZ() >> 4;
@@ -44,19 +50,19 @@ public abstract class AcousticGeometry implements BlockGetter {
         known = new boolean[width * depth * layers];
         unloaded = new boolean[known.length];
         cells = (PalettedContainer<BlockState>[]) new PalettedContainer<?>[known.length];
-        copy(level, sx, sy, sz, radius);
+        copy(level, sx, sy, sz, radius, sibling);
         if (speaker != null) {
             // 远距离音箱仅沿源耳连线补一格区段的邻域，避免复制整块长方体。
             int steps = Math.max(Math.abs(x - sx), Math.max(Math.abs(y - sy), Math.abs(z - sz)));
             for (int i = 1; i <= steps; i++) {
                 double t = (double) i / steps;
                 copy(level, sx + (int) Math.round((x - sx) * t), sy + (int) Math.round((y - sy) * t),
-                        sz + (int) Math.round((z - sz) * t), 1);
+                        sz + (int) Math.round((z - sz) * t), 1, sibling);
             }
         }
     }
 
-    private void copy(Level level, int cx, int cy, int cz, int radius) {
+    private void copy(Level level, int cx, int cy, int cz, int radius, AcousticGeometry sibling) {
         for (int x = cx - radius; x <= cx + radius; x++) {
             for (int z = cz - radius; z <= cz + radius; z++) {
                 LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
@@ -69,6 +75,14 @@ public abstract class AcousticGeometry implements BlockGetter {
                     }
                     if (known[index]) continue;
                     known[index] = true;
+                    // 同一次客户端采样的左右音箱复用重合区段的只读调色板。
+                    if (sibling != null) {
+                        int other = sibling.index(x, y, z);
+                        if (other >= 0 && sibling.known[other]) {
+                            cells[index] = sibling.cells[other];
+                            continue;
+                        }
+                    }
                     int section = y - (bottom >> 4);
                     if (section < 0 || section >= sections.length) continue;
                     LevelChunkSection source = sections[section];
@@ -82,6 +96,42 @@ public abstract class AcousticGeometry implements BlockGetter {
         int dx = x - minX, dy = y - minY, dz = z - minZ;
         if (dx < 0 || dx >= width || dy < 0 || dy >= layers || dz < 0 || dz >= depth) return -1;
         return (dy * depth + dz) * width + dx;
+    }
+
+    /** 只测当前快照。未知区段既不允许透射，也不能作为绕射捷径。 */
+    public final AcousticPassage directOcclusion(Vec3 from, Vec3 to) {
+        AcousticPassage passage = new AcousticPassage(new AcousticPassage.Point(from.x, from.y, from.z),
+                new AcousticPassage.Point(to.x, to.y, to.z));
+        return trace(from, to, passage) ? passage : null;
+    }
+
+    public final AcousticPassage.Route findDiffraction(AcousticPassage passage) {
+        return passage.search((a, b) -> trace(new Vec3(a.x(), a.y(), a.z()), new Vec3(b.x(), b.y(), b.z()), null));
+    }
+
+    private boolean trace(Vec3 from, Vec3 to, AcousticPassage measurement) {
+        return BlockGetter.traverseBlocks(from, to, this, (world, pos) -> {
+            if (!world.known(pos)) return Boolean.FALSE;
+            BlockState state = world.getBlockState(pos);
+            if (state.isAir()) return null;
+            VoxelShape shape = ClipContext.Block.COLLIDER.get(state, world, pos, CollisionContext.empty());
+            if (measurement == null) {
+                return shape.clip(from, to, pos) == null ? null : Boolean.FALSE;
+            }
+            measurement.cell(pos.getX(), pos.getY(), pos.getZ(), material(state.getSoundType()));
+            shape.forAllBoxes(measurement::box);
+            return null;
+        }, world -> Boolean.TRUE);
+    }
+
+    private static AcousticPassage.Material material(SoundType sound) {
+        if (sound == SoundType.WOOD || sound == SoundType.STEM) return AcousticPassage.Material.WOOD;
+        if (sound == SoundType.GLASS) return AcousticPassage.Material.GLASS;
+        if (sound == SoundType.METAL || sound == SoundType.COPPER) return AcousticPassage.Material.METAL;
+        if (sound == SoundType.WOOL || sound == SoundType.SNOW || sound == SoundType.MOSS)
+            return AcousticPassage.Material.FIBER;
+        if (sound == SoundType.GRASS) return AcousticPassage.Material.FOLIAGE;
+        return AcousticPassage.Material.MASONRY;
     }
 
     public final boolean known(BlockPos pos) {

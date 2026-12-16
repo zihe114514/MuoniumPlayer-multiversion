@@ -139,13 +139,19 @@ public interface ListenerSample {
         return null;
     }
 
-    /** 直射遮挡量:路径上穿透方块的遮挡累计(实心 1.0 / 非实心 0.15);无声源 0。 */
+    /** 按碰撞体厚度测量的直达透射。无测量的旧采样保留标量遮挡契约。 */
+    default AcousticPassage.Transmission transmission() { return null; }
+
+    /** 候选路径的首尾拐点。只有强于透射才会用于渲染。 */
+    default AcousticPassage.Route passage() { return null; }
+
+    /** 旧采样器的标量遮挡。 */
     default float directOcclusion() {
         return 0f;
     }
 
     /**
-     * 是否找到一阶绕射路径(源→遮挡边缘→耳)。
+     * 是否找到有效的绕射候选。
      *
      * <p>物理:声波碰到硬边缘会拐弯继续传播,这条路径往往比「穿透方块」
      * 强一个量级 —— 实机听感差异就是「音箱在墙角后面,声音从墙角绕过来」

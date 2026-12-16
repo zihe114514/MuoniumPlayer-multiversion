@@ -37,6 +37,17 @@ public final class AcousticRayDebug {
         visible = paths != null && paths.session == session ? paths : null;
     }
 
+    static Paths combine(ListenerSample left, ListenerSample right) {
+        if (!enabled()) return null;
+        Paths a = left == null ? null : left.debugPaths();
+        Paths b = right == null ? null : right.debugPaths();
+        if (a == null || a.session != session) return b;
+        if (b == null || b.session != session) return a;
+        List<Segment> segments = new ArrayList<>(a.segments);
+        segments.addAll(b.segments);
+        return new Paths(a.session, segments);
+    }
+
     public static Paths current() {
         Paths paths = visible;
         return paths != null && paths.session == session ? paths : null;
@@ -45,6 +56,21 @@ public final class AcousticRayDebug {
     @FunctionalInterface
     public interface LineSink {
         void line(float ax, float ay, float az, float bx, float by, float bz, int rgb, int alpha);
+    }
+
+    /** 音箱标记的前向箭头独立于射线调试开关。近乎垂直时切换横轴，避免箭头退化。 */
+    public static void drawFacing(SpeakerState source, float x, float y, float z, int rgb, LineSink sink) {
+        if (!source.directional()) return;
+        float dx = (float) source.frontX(), dy = (float) source.frontY(), dz = (float) source.frontZ();
+        float ax = x + .95f * dx, ay = y + .95f * dy, az = z + .95f * dz;
+        float bx = x + .72f * dx, by = y + .72f * dy, bz = z + .72f * dz;
+        float sx = Math.abs(dy) < .95f ? dz : dy;
+        float sy = Math.abs(dy) < .95f ? 0 : -dx;
+        float sz = Math.abs(dy) < .95f ? -dx : 0;
+        float scale = .11f / (float) Math.sqrt(sx * sx + sy * sy + sz * sz);
+        sink.line(x, y, z, ax, ay, az, rgb, 240);
+        sink.line(ax, ay, az, bx + scale * sx, by + scale * sy, bz + scale * sz, rgb, 240);
+        sink.line(ax, ay, az, bx - scale * sx, by - scale * sy, bz - scale * sz, rgb, 240);
     }
 
     private record Segment(double ax, double ay, double az, double bx, double by, double bz,

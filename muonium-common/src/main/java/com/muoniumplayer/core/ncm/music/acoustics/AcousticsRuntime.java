@@ -70,6 +70,13 @@ public final class AcousticsRuntime {
                 }
 
                 @Override
+                public void applyPair(ListenerSample left, ListenerSample right, StereoPlan pair) {
+                    SceneAcoustics.applyPair(pair);
+                    AcousticRayDebug.publish(AcousticRayDebug.combine(left, right));
+                    logSample(left != null ? left : right, pair.room());
+                }
+
+                @Override
                 public void clear() {
                     geometryEpoch++;
                     roomLogged = false;
@@ -286,6 +293,12 @@ public final class AcousticsRuntime {
         default boolean worldOutput() { return false; }
 
         default boolean available() { return true; }
+
+        /** 不可变的真实箱体，含发射方向。绕射到达点由声学计划另存。 */
+        default SpeakerState emitter() { return null; }
+
+        /** 非空表示左右声道必须在同一任务采样、同一缓冲发布。 */
+        default ListenerSampler partner() { return null; }
 
         /**
          * 中立上下文身份(世界/会话等):每 tick 在游戏线程读取,按引用身份比较。

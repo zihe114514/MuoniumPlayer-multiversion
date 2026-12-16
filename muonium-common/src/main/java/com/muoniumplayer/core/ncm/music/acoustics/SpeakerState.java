@@ -49,13 +49,19 @@ public final class SpeakerState {
     private final double z;
     /** 维度标识(树侧用 {@code level.dimension().toString()});null = 未知。 */
     private final String dimension;
+    // 世界坐标下的单位前向。旧布局没有方向，保留全向发声直到玩家主动调整。
+    private final double frontX, frontY, frontZ;
 
-    private SpeakerState(java.util.UUID id, double x, double y, double z, String dimension) {
+    private SpeakerState(java.util.UUID id, double x, double y, double z, String dimension,
+                         double frontX, double frontY, double frontZ) {
         this.id = id;
         this.x = x;
         this.y = y;
         this.z = z;
         this.dimension = dimension;
+        this.frontX = frontX;
+        this.frontY = frontY;
+        this.frontZ = frontZ;
     }
 
     /** 放置/更新锚点;坐标非有限时拒绝(返回 null,调用方负责提示失败)。 */
@@ -68,7 +74,29 @@ public final class SpeakerState {
     }
 
     SpeakerState withId(java.util.UUID stableId) {
-        return new SpeakerState(stableId, x, y, z, dimension);
+        return new SpeakerState(stableId, x, y, z, dimension, frontX, frontY, frontZ);
+    }
+
+    SpeakerState movedTo(SpeakerState position) {
+        return new SpeakerState(id, position.x, position.y, position.z, dimension, frontX, frontY, frontZ);
+    }
+
+    SpeakerState facing(double dx, double dy, double dz) {
+        double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (!Double.isFinite(length) || length < 1e-6) return this;
+        return new SpeakerState(id, x, y, z, dimension, dx / length, dy / length, dz / length);
+    }
+
+    public boolean directional() { return frontX != 0 || frontY != 0 || frontZ != 0; }
+    public double frontX() { return frontX; }
+    public double frontY() { return frontY; }
+    public double frontZ() { return frontZ; }
+
+    /** 单位出射方向与箱体轴线之间的偏离量。正前方为零，正后方为一。 */
+    double offAxis(double dx, double dy, double dz) {
+        if (!directional()) return 0;
+        double cosine = frontX * dx + frontY * dy + frontZ * dz;
+        return .5 * (1 - Math.max(-1, Math.min(1, cosine)));
     }
 
     public double x() {
@@ -117,7 +145,7 @@ public final class SpeakerState {
         if (dimension == null || dimension.isEmpty() || dimension.length() > 256) {
             return null;
         }
-        return new SpeakerState(java.util.UUID.randomUUID(), x, y, z, dimension);
+        return new SpeakerState(java.util.UUID.randomUUID(), x, y, z, dimension, 0, 0, 0);
     }
 
     /** 到给定听者位置的水平+垂直总距离(米)。 */

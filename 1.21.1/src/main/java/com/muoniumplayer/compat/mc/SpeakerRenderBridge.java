@@ -11,7 +11,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 /**
  * 世界声源的可见性(旧世代树):在锚点画一个小型「音箱」线框(立方体 + 底座
- * 十字),颜色随降级状态变化 —— 绿 = 正常、黄 = 降级。没声源时第一行就返回。
+ * 十字),颜色随降级状态变化 —— 绿 = 单箱、蓝 = 左、红 = 右、黄 = 暂不可听。没声源时第一行就返回。
  *
  * <p>绘制通路与 {@link AcousticsRayDebugRenderer} 同款:bufferSource 批
  * {@code RenderType.lines()},相机相对顶点 + 帧尾调用。由各树的帧尾挂点
@@ -47,37 +47,37 @@ public final class SpeakerRenderBridge {
             if (mc.player == null || mc.level == null || mc.gameRenderer == null) {
                 return;
             }
-            final com.muoniumplayer.core.ncm.music.acoustics.SpeakerState s =
-                    com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.get();
-            if (s == null && rays == null) {
+            final var layout = SpeakerManager.layout();
+            if (layout.first() == null && rays == null) {
                 return;
             }
             final Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
-            final int rgb = SpeakerManager.currentStatus()
-                    == com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.Status.ACTIVE
-                    ? 0x3CE86A : 0xF0C440;
-
+            final int firstColor = SpeakerManager.color(0);
+            final int secondColor = SpeakerManager.color(1);
             final PoseStack poseStack = new PoseStack();
             final var camera = mc.gameRenderer.getMainCamera();
             if (applyCameraRotation) {
                 poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(camera.getXRot()));
                 poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(camera.getYRot() + 180f));
             }
-            final float cx = s == null ? 0 : (float) (s.x() - cam.x);
-            final float cy = s == null ? 0 : (float) (s.y() - cam.y);
-            final float cz = s == null ? 0 : (float) (s.z() - cam.z);
 
             final MultiBufferSource.BufferSource buffers =
                     mc.renderBuffers().bufferSource();
             final VertexConsumer consumer = buffers.getBuffer(RenderType.lines());
             final PoseStack.Pose pose = poseStack.last();
-            if (rays != null) {
-                rays.draw(cam.x, cam.y, cam.z, (ax, ay, az, bx, by, bz, color, alpha) ->
-                        line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha));
-            }
-            if (s != null) {
+            AcousticRayDebug.LineSink lines = (ax, ay, az, bx, by, bz, color, alpha) ->
+                    line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha);
+            if (rays != null) rays.draw(cam.x, cam.y, cam.z, lines);
+            for (int i = 0; i < 2; i++) {
+                var speaker = layout.at(i);
+                if (speaker == null) break;
+                int rgb = i == 0 ? firstColor : secondColor;
+                float cx = (float) (speaker.x() - cam.x);
+                float cy = (float) (speaker.y() - cam.y);
+                float cz = (float) (speaker.z() - cam.z);
                 box(consumer, pose, cx, cy, cz, HALF, rgb, 230);
                 cross(consumer, pose, cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
+                AcousticRayDebug.drawFacing(speaker, cx, cy, cz, rgb, lines);
             }
             buffers.endBatch();
         } catch (Throwable ignored) {

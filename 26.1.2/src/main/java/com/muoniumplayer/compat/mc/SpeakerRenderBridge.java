@@ -11,7 +11,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 /**
  * 世界声源的可见性:在锚点画一个小型「音箱」线框(立方体 + 底座十字),
- * 颜色随降级状态变化 —— 绿 = 正常、黄 = 降级(超程/换维度/区块卸载)。
+ * 颜色随降级状态变化 —— 绿 = 单箱、蓝 = 左、红 = 右、黄 = 暂不可听(超程/换维度/区块卸载)。
  * 没有声源时第一行就返回,零开销。
  *
  * <p>渲染通路与 3D 歌词同点(26.3 的 COLLECT_SUBMITS / SubmitCustomGeometryEvent,
@@ -53,33 +53,30 @@ public final class SpeakerRenderBridge {
             if (mc.player == null || mc.level == null || mc.gameRenderer == null) {
                 return;
             }
-            final com.muoniumplayer.core.ncm.music.acoustics.SpeakerState s =
-                    com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.get();
-            if (s == null && rays == null) {
+            final var layout = SpeakerManager.layout();
+            if (layout.first() == null && rays == null) {
                 return;
             }
             final Vec3 cam = mc.gameRenderer.getMainCamera().position();
-            // 状态取色:绿(正常)/黄(降级)。降级时也可以加个呼吸闪烁 —— 保持
-            // 简单:颜色区分就够,降级提示已走聊天栏。
-            final int rgb = SpeakerManager.currentStatus()
-                    == com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.Status.ACTIVE
-                    ? 0x3CE86A : 0xF0C440;
-
+            final int firstColor = SpeakerManager.color(0);
+            final int secondColor = SpeakerManager.color(1);
             final PoseStack poseStack = new PoseStack(); // 根矩阵 = 单位阵(见类注释)
-            final float cx = s == null ? 0 : (float) (s.x() - cam.x);
-            final float cy = s == null ? 0 : (float) (s.y() - cam.y);
-            final float cz = s == null ? 0 : (float) (s.z() - cam.z);
 
             collector.submitCustomGeometry(poseStack, RenderTypes.lines(), (pose, consumer) -> {
-                if (rays != null) {
-                    rays.draw(cam.x, cam.y, cam.z, (ax, ay, az, bx, by, bz, color, alpha) ->
-                            line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha));
+                AcousticRayDebug.LineSink lines = (ax, ay, az, bx, by, bz, color, alpha) ->
+                        line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha);
+                if (rays != null) rays.draw(cam.x, cam.y, cam.z, lines);
+                for (int i = 0; i < 2; i++) {
+                    var speaker = layout.at(i);
+                    if (speaker == null) break;
+                    int rgb = i == 0 ? firstColor : secondColor;
+                    float cx = (float) (speaker.x() - cam.x);
+                    float cy = (float) (speaker.y() - cam.y);
+                    float cz = (float) (speaker.z() - cam.z);
+                    box(consumer, pose, cx, cy, cz, HALF, rgb, 230);
+                    cross(consumer, pose, cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
+                    AcousticRayDebug.drawFacing(speaker, cx, cy, cz, rgb, lines);
                 }
-                if (s == null) return;
-                // 立方体 12 条棱
-                box(consumer, pose, cx, cy, cz, HALF, rgb, 230);
-                // 底座十字:标记「这里可以站」,也是降级状态之外的第三重确认
-                cross(consumer, pose, cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
             });
         } catch (Throwable ignored) {
             broken = true; // 渲染失败永久停用,绝不能带崩帧

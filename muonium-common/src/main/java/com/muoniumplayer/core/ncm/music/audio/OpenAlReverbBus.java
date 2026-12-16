@@ -452,7 +452,7 @@ public final class OpenAlReverbBus implements AutoCloseable {
             final double relativeX = x - listenerX;
             final double relativeY = y - listenerY;
             final double relativeZ = z - listenerZ;
-            setSidePositionsLocked(relativeX, relativeY, relativeZ, ox, oz);
+            setSidePositionsLocked(relativeX, relativeY, relativeZ, ox, 0, oz);
             checkAl("setSidePose");
         } catch (Throwable t) {
             broken("setSidePose", t);
@@ -461,11 +461,11 @@ public final class OpenAlReverbBus implements AutoCloseable {
         }
     }
 
-    private void setSidePositionsLocked(double x, double y, double z, double offsetX, double offsetZ) {
+    private void setSidePositionsLocked(double x, double y, double z, double offsetX, double offsetY, double offsetZ) {
         AL10.alSource3f(sideLeftSource, AL10.AL_POSITION,
-                (float) (x + offsetX), (float) y, (float) (z + offsetZ));
+                (float) (x + offsetX), (float) (y + offsetY), (float) (z + offsetZ));
         AL10.alSource3f(sideRightSource, AL10.AL_POSITION,
-                (float) (x - offsetX), (float) y, (float) (z - offsetZ));
+                (float) (x - offsetX), (float) (y - offsetY), (float) (z - offsetZ));
     }
 
     /** 两条 S 路同一幅度比例；上游已处理宽度/增益时传 1。 */
@@ -504,7 +504,7 @@ public final class OpenAlReverbBus implements AutoCloseable {
      */
     public void render(short[] monoIn, short[] sideStereoIn, float[] outLR, int frames) {
         renderBlock(monoIn, sideStereoIn, outLR, frames, false,
-                0, 0, 0, 0, 0, 0f, 0f, 0f, 0f, 0f, 0f);
+                0, 0, 0, 0, 0, 0, 0f, 0f, 0f, 0f, 0f, 0f);
     }
 
     /** Already propagated direct PCM and world axes, relative to the listener in double precision. */
@@ -512,11 +512,20 @@ public final class OpenAlReverbBus implements AutoCloseable {
                              float fx, float fy, float fz, float ux, float uy, float uz,
                              short[] monoIn, short[] sideStereoIn, float[] outLR, int frames) {
         renderBlock(monoIn, sideStereoIn, outLR, frames, true,
-                x, y, z, offsetX, offsetZ, fx, fy, fz, ux, uy, uz);
+                x, y, z, offsetX, 0, offsetZ, fx, fy, fz, ux, uy, uz);
+    }
+
+    /** 同一 loopback 时钟渲染两个单声源，中心源保持静音，左右位置允许不同高度。 */
+    public void renderPair(double lx, double ly, double lz, double rx, double ry, double rz,
+                           float fx, float fy, float fz, float ux, float uy, float uz,
+                           short[] silence, short[] stereo, float[] outLR, int frames) {
+        renderBlock(silence, stereo, outLR, frames, true,
+                (lx + rx) * .5, (ly + ry) * .5, (lz + rz) * .5,
+                (lx - rx) * .5, (ly - ry) * .5, (lz - rz) * .5, fx, fy, fz, ux, uy, uz);
     }
 
     private void renderBlock(short[] monoIn, short[] sideStereoIn, float[] outLR, int frames,
-                             boolean direct, double x, double y, double z, double offsetX, double offsetZ,
+                             boolean direct, double x, double y, double z, double offsetX, double offsetY, double offsetZ,
                              float fx, float fy, float fz, float ux, float uy, float uz) {
         if (frames < 0 || frames > framesPerBuffer || monoIn == null || monoIn.length < frames
                 || outLR == null || outLR.length / 2 < frames
@@ -545,7 +554,7 @@ public final class OpenAlReverbBus implements AutoCloseable {
                 }
                 setOrientationLocked(fx, fy, fz, ux, uy, uz);
                 AL10.alSource3f(source, AL10.AL_POSITION, (float) x, (float) y, (float) z);
-                setSidePositionsLocked(x, y, z, offsetX, offsetZ);
+                setSidePositionsLocked(x, y, z, offsetX, offsetY, offsetZ);
                 checkAl("direct pose");
             }
             if (started) {

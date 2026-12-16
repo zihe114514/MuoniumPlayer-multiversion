@@ -20,7 +20,9 @@ public final class AcousticSampling<K, G> {
     private double ox, oy, oz, ex, ey, ez;
     private final Stats[] history = new Stats[BATCHES];
     private final int[] sizes = new int[BATCHES];
-    private int samples, idle, cursor;
+    private int samples, idle;
+    private double lastLoss;
+    private boolean hasOpening;
     private Stats last;
     private boolean wasMoving;
 
@@ -41,7 +43,7 @@ public final class AcousticSampling<K, G> {
         world.clear();
         cells.clear();
         last = null;
-        idle = cursor = 0;
+        idle = 0;
         budget.reset();
         forgetHistory();
     }
@@ -52,13 +54,22 @@ public final class AcousticSampling<K, G> {
     }
 
     private boolean changed(BiPredicate<K, G> unchanged) {
-        // 每次新投射前分三轮检查本地路径上的空气和实体。
-        int index = 0;
+        // 本次快照已冻结。检查有界集合中的门板和空气格，封口时不能沿用旧开口的抽头。
         for (var entry : cells.entrySet()) {
-            if (index++ % 3 == cursor && !unchanged.test(entry.getKey(), entry.getValue())) return true;
+            if (!unchanged.test(entry.getKey(), entry.getValue())) return true;
         }
-        cursor = (cursor + 1) % 3;
         return false;
+    }
+
+    /** 即使直达线上的方块不在缓存内，明显改变的透射或绕射也必须使早反射重新采样。 */
+    public void observePath(AcousticPassage.Transmission transmission, AcousticPassage.Route route) {
+        double loss = transmission == null ? 0 : transmission.lossDb();
+        if (hasOpening != (route != null) || Math.abs(loss - lastLoss) >= 3 || (loss == 0) != (lastLoss == 0)) {
+            last = null;
+            forgetHistory();
+        }
+        lastLoss = loss;
+        hasOpening = route != null;
     }
 
     public Stats sample(Object context, long epoch, AcousticRayField.Tracer tracer,

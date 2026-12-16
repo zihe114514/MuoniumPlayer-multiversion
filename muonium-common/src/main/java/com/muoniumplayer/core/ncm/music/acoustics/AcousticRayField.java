@@ -76,6 +76,8 @@ public final class AcousticRayField {
 
     /** 体素世界的投射抽象。所有坐标为世界米。 */
     public interface Tracer {
+        default SpeakerState emitter() { return null; }
+
         /** 点所在方块的身份键(射线起点所在方块不参与首次命中);无意义可返回 null。 */
         Object blockKeyAt(double x, double y, double z);
 
@@ -223,6 +225,7 @@ public final class AcousticRayField {
         final double[] eRet = new double[EnergyField.BANDS];
         final float[] rho = new float[EnergyField.BANDS];
         final Object sourceKey = world.blockKeyAt(ox, oy, oz);
+        final SpeakerState emitter = world.emitter();
 
         for (int i = 0; i < rays; i++) {
             final boolean trace = recorder != null && recorder.select(i);
@@ -239,7 +242,11 @@ public final class AcousticRayField {
             double fz = oz;
             Object ignore = sourceKey;
             double outPath = 0;
-            eRet[0] = eRet[1] = eRet[2] = 1.0;
+            if (emitter != null && emitter.directional()) {
+                SpeakerDirectivity.emit(eRet, emitter.offAxis(dx, dy, dz));
+            } else {
+                eRet[0] = eRet[1] = eRet[2] = 1.0;
+            }
             int hits = 0;
             Object previousHitKey = null;
             int previousNx = 0, previousNy = 0, previousNz = 0;
@@ -365,7 +372,7 @@ public final class AcousticRayField {
         }
         // 镜像只校正早反射，不向晚期直方图重复注入一次反射能量。
         if (firstHits > 0) {
-            tapCount = imageTaps(world, sourceKey, ox, oy, oz, ex, ey, ez, directBase, rho,
+            tapCount = imageTaps(world, sourceKey, ox, oy, oz, ex, ey, ez, directBase, rho, eRet,
                     tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz);
         }
         // 一条射线从首命中继续多次无命中,等价于声线持续逸出;用它降低实际
@@ -403,7 +410,7 @@ public final class AcousticRayField {
 
     /** 六个轴向首面提供候选平面。按镜像耳位求交，在实际交点重新验证有限墙面和材质。 */
     private static int imageTaps(Tracer world, Object source, double ox, double oy, double oz,
-                                 double ex, double ey, double ez, double direct, float[] rho,
+                                 double ex, double ey, double ez, double direct, float[] rho, double[] power,
                                  int count, float[] delays, float[] gains, float[] high,
                                  float[] xs, float[] zs, float[] horizontal) {
         for (int side = 0; side < 6; side++) {
@@ -433,11 +440,16 @@ public final class AcousticRayField {
             if (world.cast(x + nx * SKIN, y + ny * SKIN, z + nz * SKIN, ex, ey, ez, null) != null) continue;
             world.reflectivity(face.key, rho);
             double scale = ENERGY_REFLECT_MAX / Math.max(ENERGY_REFLECT_MAX, Math.max(rho[0], Math.max(rho[1], rho[2])));
-            double mid = Math.max(ENERGY_REFLECT_MIN, rho[1] * scale);
+            // 精确镜像路径替换随机回程时，按源到镜像点的方向重新计算发射能量。
+            SpeakerState emitter = world.emitter();
+            double angle = emitter == null ? 0 : emitter.offAxis(dx / length, dy / length, dz / length);
+            SpeakerDirectivity.emit(power, angle);
+            double mid = Math.max(ENERGY_REFLECT_MIN, rho[1] * scale) * power[1];
+            double treble = Math.max(ENERGY_REFLECT_MIN, rho[2] * scale) * power[2];
             float gain = (float) Math.sqrt(4 * mid * (a + b) / length / Math.max(.01, length * length));
             if (gain <= SceneResponse.TAP_GAIN_FLOOR) continue;
             // 同一面附近的随机回程用精确路径替换，满额时才淘汰最弱项。
-            float ratio = (float) Math.sqrt(Math.min(1, Math.max(ENERGY_REFLECT_MIN, rho[2] * scale) / mid));
+            float ratio = (float) Math.sqrt(Math.min(1, treble / mid));
             int slot = -1, weakest = 0;
             double rx = ex - x, rz = ez - z;
             for (int i = 0; i < count; i++) {

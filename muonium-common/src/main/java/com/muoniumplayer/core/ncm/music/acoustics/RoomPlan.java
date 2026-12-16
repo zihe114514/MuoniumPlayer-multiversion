@@ -49,6 +49,8 @@ public final class RoomPlan {
     public final double speakerX;
     public final double speakerY;
     public final double speakerZ;
+    final SpeakerState emitter;
+    final AcousticPassage.Point launch;
 
     public RoomPlan(double bandHz, float wet, float dryGain, float loudness,
                     float predelaySec, float decaySec, float tone,
@@ -159,6 +161,41 @@ public final class RoomPlan {
                     boolean hasSpeakerAnchor,
                     double speakerX, double speakerY, double speakerZ,
                     float transitionSec, boolean diffracted, float directPathMeters) {
+        this(bandHz, wet, dryGain, loudness, predelaySec, decaySec, tone,
+                decayLowSec, decayHighSec, diffusion, tapDelaySec, tapGainL, tapGainR, tapHighRatio,
+                directGain, directCutoffHz, directPan, directDistanceMeters,
+                useOpenAlReverb, reverbDecayHfRatio, reverbDiffusion,
+                hasSpeakerAnchor, speakerX, speakerY, speakerZ,
+                transitionSec, diffracted, directPathMeters, null);
+    }
+
+    RoomPlan(double bandHz, float wet, float dryGain, float loudness,
+                    float predelaySec, float decaySec, float tone,
+                    float decayLowSec, float decayHighSec, float diffusion,
+                    float[] tapDelaySec, float[] tapGainL, float[] tapGainR, float[] tapHighRatio,
+                    float directGain, double directCutoffHz, float directPan,
+                    float directDistanceMeters,
+                    boolean useOpenAlReverb, float reverbDecayHfRatio, float reverbDiffusion,
+                    boolean hasSpeakerAnchor,
+                    double speakerX, double speakerY, double speakerZ,
+                    float transitionSec, boolean diffracted, float directPathMeters, SpeakerState emitter) {
+        this(bandHz, wet, dryGain, loudness, predelaySec, decaySec, tone,
+                decayLowSec, decayHighSec, diffusion, tapDelaySec, tapGainL, tapGainR, tapHighRatio,
+                directGain, directCutoffHz, directPan, directDistanceMeters,
+                useOpenAlReverb, reverbDecayHfRatio, reverbDiffusion,
+                hasSpeakerAnchor, speakerX, speakerY, speakerZ,
+                transitionSec, diffracted, directPathMeters, emitter, null);
+    }
+
+    RoomPlan(double bandHz, float wet, float dryGain, float loudness,
+             float predelaySec, float decaySec, float tone,
+             float decayLowSec, float decayHighSec, float diffusion,
+             float[] tapDelaySec, float[] tapGainL, float[] tapGainR, float[] tapHighRatio,
+             float directGain, double directCutoffHz, float directPan, float directDistanceMeters,
+             boolean useOpenAlReverb, float reverbDecayHfRatio, float reverbDiffusion,
+             boolean hasSpeakerAnchor, double speakerX, double speakerY, double speakerZ,
+             float transitionSec, boolean diffracted, float directPathMeters, SpeakerState emitter,
+             AcousticPassage.Point launch) {
         this.bandHz = finiteClamp(bandHz, SceneAcoustics.bandFloorHz(),
                 SceneAcoustics.bandOpenHz(), SceneAcoustics.bandOpenHz());
         this.wet = (float) finiteClamp(wet, 0, 1, 0);
@@ -202,6 +239,8 @@ public final class RoomPlan {
         this.speakerX = this.hasSpeakerAnchor ? speakerX : 0;
         this.speakerY = this.hasSpeakerAnchor ? speakerY : 0;
         this.speakerZ = this.hasSpeakerAnchor ? speakerZ : 0;
+        this.emitter = this.hasSpeakerAnchor ? emitter : null;
+        this.launch = this.diffracted ? launch : null;
     }
 
     /** 只补过渡时长,不丢绕射标记、到达方向或路径长度。 */
@@ -211,7 +250,7 @@ public final class RoomPlan {
                 directGain, directCutoffHz, directPan, directDistanceMeters,
                 useOpenAlReverb, reverbDecayHfRatio, reverbDiffusion,
                 hasSpeakerAnchor, speakerX, speakerY, speakerZ,
-                seconds, diffracted, directPathMeters);
+                seconds, diffracted, directPathMeters, emitter, launch);
     }
 
     private static int length(float[] values) {

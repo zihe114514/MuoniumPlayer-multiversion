@@ -83,6 +83,24 @@ class AcousticRayFieldTest {
         assertEquals(1024, budget.count(false, 1024));
     }
 
+    @Test void sealingADoorInvalidatesStationaryBatchesEvenOutsideCellCache() {
+        var cache = new AcousticSampling<Integer, Integer>();
+        var context = new Object();
+        var room = new Voxels((x,y,z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7, STONE);
+        java.util.function.Supplier<AcousticRayField.Stats> sample = () ->
+                cache.sample(context, 0, room, (key, value) -> true,
+                        3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 256);
+        cache.observePath(new AcousticPassage.Transmission(0, 0), null);
+        sample.get();
+        var open = sample.get();
+        assertTrue(open == sample.get());
+        cache.observePath(new AcousticPassage.Transmission(16, 1), null);
+        var sealed = sample.get();
+        assertTrue(sealed != open);
+        cache.observePath(new AcousticPassage.Transmission(0, 0), null);
+        assertTrue(sample.get() != sealed);
+    }
+
     @Test void imageReflectionUsesActualFaceAndDoesNotBridgeAnOpening() {
         // 声源和耳位距平面各三格，相距四格，交点在 z=2.5。
         for (boolean hole : new boolean[]{false, true}) {

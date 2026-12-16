@@ -237,6 +237,36 @@ class OpenAlReverbBusTest {
     }
 
     @Test
+    @DisplayName("双箱各自接受单声道脉冲，转身后近耳交换，世界坐标与高度保持不变")
+    void pairedSourcesStayInPlaceAcrossHeadTurns() throws Exception {
+        try (Fixture fixture = new Fixture(RATE, CAPACITY, false)) {
+            OpenAlReverbBus bus = fixture.bus;
+            short[] silent = new short[CAPACITY];
+            short[] stereo = new short[CAPACITY * 2];
+            float[] output = new float[CAPACITY * 2];
+            for (int view : new int[]{1, -1}) {
+                for (int channel = 0; channel < 2; channel++) {
+                    bus.flush();
+                    Arrays.fill(stereo, (short) 0);
+                    bus.renderPair(3, 1, 0, -4, -1, 0, 0, 0, view, 0, 1, 0,
+                            silent, stereo, output, CAPACITY);
+                    stereo[channel] = 12000;
+                    bus.renderPair(3, 1, 0, -4, -1, 0, 0, 0, view, 0, 1, 0,
+                            silent, stereo, output, CAPACITY);
+                    assertFalse(bus.isBroken());
+                    float[][] positions = sidePositions(bus);
+                    assertArrayEquals(new float[]{3, 1, 0}, positions[0], 1e-6f);
+                    assertArrayEquals(new float[]{-4, -1, 0}, positions[1], 1e-6f);
+                    int near = view == 1 ? channel : 1 - channel;
+                    assertTrue(energy(output) > 1e-5);
+                    assertTrue(channelEnergy(output, near) > 1.2 * channelEnergy(output, 1 - near),
+                            "view=" + view + " channel=" + channel);
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("MC 全 yaw 方位的右手轴与 HRTF 右耳一致,不因单独 Z 反号镜像")
     void worldAxesAgreeWithMinecraftListenerRight() throws Exception {
         try (Fixture fixture = new Fixture(RATE, CAPACITY, false)) {

@@ -16,6 +16,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticGeometry;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticPassage;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntime;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticSampling;
@@ -64,7 +65,11 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     private static final int RAY_COUNT_SETTLED = 1024;
     private static final int RAY_COUNT_MOVING = 384;
     private record Cell(BlockState state, FluidState fluid, VoxelShape shape) { }
-    private static final AcousticSampling<BlockPos, Cell> FIELD = new AcousticSampling<>();
+    private static final AcousticSampling<BlockPos, Cell> LEFT = new AcousticSampling<>();
+    private static final AcousticSampling<BlockPos, Cell> RIGHT = new AcousticSampling<>();
+    private final AcousticSampling<BlockPos, Cell> field;
+    private final ListenerProbe partner;
+    private final boolean paired;
 
     /** 首次命中之后最多再弹几次:直方图窗 3s ⇒ 路径要追到 ~1km 才不缺
      *  尾部。16 弹 × 160m 上限 ≈ 2.5km,真实大厅/峡谷的多次回声(3-4 次可闻
@@ -73,8 +78,6 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     /** 单段射程(格):160 格 ≈ 0.47s 声程 —— 旷野/大峡谷的远墙一次反射
      *  (真实中 100-400ms 后可闻)采得到,洞口对面的第二次回声也采得到。 */
     private static final double RAY_RANGE = 160.0;
-    /** 黄金角(弧度):经度步进,配纬度均匀分层构成斐波那契格。 */
-    private static final double GOLDEN_ANGLE = 2.399963229728653;
     /** 反射/回测起点沿法线抬离墙面的距离,避免立刻重新命中同一面。 */
     private static final double SKIN = 0.01;
     /** 命中方块没有进反射率表时的兜底(普通砖石混砌)。 */
@@ -83,30 +86,14 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     private static final double SPEED_OF_SOUND = 343.0;
 
 
-    // ---- 一阶绕射(遮挡边缘) ----
-
-    /** 边缘候选方向数:24 条覆盖球面,配合「只取最短代价」已足够 ——
-     *  再密只是多花时间在同一个墙角上找更优点。 */
-    private static final int DIFFRACTION_DIRS = 24;
-    /** 候选点相对遮挡块中心的半径 = 块对角线一半(0.866)再加一点皮肤,
-     *  保证候选点落在块面外,两段投射不会立刻命中同一块。 */
-    private static final double DIFFRACTION_SKIN = 0.08;
-    /** 候选点离源-耳直线的最短距离下限(格):太靠近直线的那是穿透不是绕射。 */
-    private static final double DIFFRACTION_MIN_OFFSET = 0.35;
-    /** 最大额外出程(格):绕太远的路径听不见,也失去指向性。8 格 ≈ 23ms
-     *  额外延迟,再远就该由晚期混响而不是直达声来表达。 */
-    private static final double DIFFRACTION_MAX_EXCESS = 8.0;
-    /** 代价函数里折角的权重(格/180°):同样额外出程时,选拐得少的那条。 */
-    private static final double DIFFRACTION_BEND_WEIGHT = 1.5;
-
     // ---- 分频带空气吸收(能量比例 @ 观察窗内典型路程):高频走得远被吃得多 ----
     /** 每米能量衰减系数(近似 26.3 标准):{低,中,高}。 */
     private static final double[] AIR_ENERGY_PER_METER = {0.9990, 0.9970, 0.9920};
 
 
     private static final class Snapshot extends AcousticGeometry {
-        Snapshot(Level level, BlockPos eye, SpeakerState speaker, boolean reflections) {
-            super(level, level.getMinBuildHeight(), eye, speaker, reflections);
+        Snapshot(Level level, BlockPos eye, SpeakerState speaker, boolean reflections, Snapshot sibling) {
+            super(level, level.getMinBuildHeight(), eye, speaker, reflections, sibling);
         }
 
         @Override public int getMinBuildHeight() { return bottom; }
@@ -121,10 +108,16 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     private boolean submerged, openSky, enclosure;
     private float precipitation, yawRad;
 
-    private ListenerProbe(Level world) {
+    private ListenerProbe(Level world, int channel) {
         expectedWorld = world;
-        speaker = SpeakerManager.samplingOrigin(world);
+        paired = worldOutput && SpeakerManager.layout().paired();
+        speaker = SpeakerManager.samplingOrigin(world, channel);
+        field = channel == 0 ? LEFT : RIGHT;
+        partner = channel == 0 && paired ? new ListenerProbe(world, 1) : null;
     }
+
+    @Override public ListenerProbe partner() { return partner; }
+    @Override public SpeakerState emitter() { return speaker; }
 
     @Override public Object contextKey() { return token; }
     @Override public boolean worldOutput() { return worldOutput; }
@@ -135,7 +128,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         if (client == null || client.player == null || client.level == null) {
             return null;
         }
-        return new ListenerProbe(client.level);
+        return new ListenerProbe(client.level, 0);
     }
 
     @Override
@@ -155,17 +148,56 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         precipitation = AcousticsRuntime.wantsRainfall() && world.isRainingAt(eyePos)
                 ? (world.isThundering() ? 1f : 0.5f) : 0f;
         enclosure = AcousticsRuntime.wantsEnclosure();
-        if (enclosure || speaker != null) snapshot = new Snapshot(world, eyePos, speaker, enclosure);
+        if (available() && (enclosure || speaker != null)) {
+            snapshot = new Snapshot(world, eyePos, speaker, enclosure, null);
+        }
+        if (partner != null) {
+            partner.expectedWorld = null;
+            partner.eye = eye;
+            partner.yawRad = yawRad;
+            partner.submerged = submerged;
+            partner.openSky = openSky;
+            partner.precipitation = precipitation;
+            partner.enclosure = enclosure;
+            if (partner.available()) {
+                partner.snapshot = new Snapshot(world, eyePos, partner.speaker, enclosure, snapshot);
+            }
+        }
     }
 
     @Override
     public ListenerSample capture() {
         final Snapshot world = snapshot;
         final Vec3 origin = speaker != null ? new Vec3(speaker.x(), speaker.y(), speaker.z()) : eye;
+        // 直射声(世界声源才有):源→眼直线路程、遮挡量、方向声像。
+        final boolean hasSource = speaker != null;
+        final float directDist;
+        final float directPan;
+        final AcousticPassage.Transmission transmission;
+        final AcousticPassage.Route diff;
+        if (hasSource) {
+            directDist = (float) origin.distanceTo(eye);
+            AcousticPassage barrier = world.directOcclusion(origin, eye);
+            if (barrier == null) {
+                field.clear();
+                return null;
+            }
+            transmission = barrier.transmission();
+            directPan = DirectPath.arrivalPan(eye.x - origin.x, eye.z - origin.z, yawRad);
+            diff = transmission.needsSearch() ? world.findDiffraction(barrier) : null;
+        } else {
+            directDist = directPan = 0f;
+            transmission = null;
+            diff = null;
+        }
+        final float diffPan = diff == null ? 0f : DirectPath.arrivalPan(
+                eye.x - diff.arrival().x(), eye.z - diff.arrival().z(), yawRad);
+
+        field.observePath(transmission, diff);
         final GeomStats stats;
         if (!enclosure) {
             stats = GeomStats.NONE;
-            FIELD.clear();
+            field.clear();
         } else {
             stats = castField(world, origin, eye);
         }
@@ -173,41 +205,6 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         // 声像 = 到达方向在玩家右手方向上的水平投影,每次采样按当前视角重算
         // (站定时几何走缓存,这一步是唯一的逐帧几何计算)。
         final float[] pans = computePans(stats, yawRad);
-
-        // 直射声(世界声源才有):源→眼直线路程、遮挡量、方向声像。
-        final boolean hasSource = speaker != null;
-        final float directDist;
-        final float directOccl;
-        final float directPan;
-        // 一阶绕射(仅当确实被实心方块挡住时才搜索 —— 开阔地零成本)
-        DiffractionPath diffraction = null;
-        float diffractionPan = 0f;
-        if (hasSource) {
-            directDist = (float) origin.distanceTo(eye);
-            directOccl = directOcclusion(world, origin, eye);
-            if (!Float.isFinite(directOccl)) return null;
-            // 源方向在玩家右手方向上的投影(与抽头声像同款投影)
-            final double dx = eye.x - origin.x;
-            final double dz = eye.z - origin.z;
-            directPan = DirectPath.arrivalPan(dx, dz, yawRad);
-            // 有实心遮挡才值得找绕射路径:0.15 档(栅栏/玻璃)不挡声波拐弯。
-            if (directOccl >= 1.0f) {
-                diffraction = findDiffraction(world, origin, eye);
-                if (diffraction != null) {
-                    // 绕射声像:边缘方向在右手方向上的投影 —— 人耳把绕射声
-                    // 定位在缺口/墙角处,这是「听出从哪儿绕过来」的线索。
-                    final double ex = eye.x - diffraction.edge.x;
-                    final double ez = eye.z - diffraction.edge.z;
-                    diffractionPan = DirectPath.arrivalPan(ex, ez, yawRad);
-                }
-            }
-        } else {
-            directDist = 0f;
-            directOccl = 0f;
-            directPan = 0f;
-        }
-        final DiffractionPath diff = diffraction;
-        final float diffPan = diffractionPan;
 
         return new ListenerSample() {
             @Override public boolean submerged() { return submerged; }
@@ -230,26 +227,27 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             @Override public AcousticRayDebug.Paths debugPaths() { return stats.rays; }
             @Override public boolean hasDirectSource() { return hasSource; }
             @Override public float directDistanceMeters() { return directDist; }
-            @Override public float directOcclusion() { return directOccl; }
+            @Override public AcousticPassage.Transmission transmission() { return transmission; }
+            @Override public AcousticPassage.Route passage() { return diff; }
             @Override public float directPan() { return directPan; }
             @Override public boolean hasDiffraction() { return diff != null; }
             @Override public float diffractionPathMeters() {
-                return diff == null ? 0f : (float) diff.pathMeters;
+                return diff == null ? 0f : (float) diff.meters();
             }
             @Override public float diffractionExcessMeters() {
-                return diff == null ? 0f : (float) diff.excessMeters;
+                return diff == null ? 0f : (float) diff.excess();
             }
             @Override public float diffractionBendDegrees() {
-                return diff == null ? 0f : (float) diff.bendDegrees;
+                return diff == null ? 0f : (float) diff.bend();
             }
             @Override public double diffractionEdgeX() {
-                return diff == null ? 0 : diff.edge.x;
+                return diff == null ? 0 : diff.arrival().x();
             }
             @Override public double diffractionEdgeY() {
-                return diff == null ? 0 : diff.edge.y;
+                return diff == null ? 0 : diff.arrival().y();
             }
             @Override public double diffractionEdgeZ() {
-                return diff == null ? 0 : diff.edge.z;
+                return diff == null ? 0 : diff.arrival().z();
             }
             @Override public float diffractionPan() { return diffPan; }
             @Override public double speakerX() { return hasSource ? speaker.x() : 0; }
@@ -332,6 +330,8 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
 
     private GeomStats castField(Snapshot world, Vec3 origin, Vec3 ear) {
         final AcousticRayField.Tracer tracer = new AcousticRayField.Tracer() {
+            @Override public SpeakerState emitter() { return speaker; }
+
             @Override
             public Object blockKeyAt(double x, double y, double z) {
                 return BlockPos.containing(x, y, z);
@@ -362,9 +362,11 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
                 ListenerProbe.reflectivity(world, (BlockPos) blockKey, outBands);
             }
         };
-        return new GeomStats(FIELD.sample(token, AcousticsRuntime.geometryEpoch(), tracer,
+        return new GeomStats(field.sample(speaker == null ? token : speaker, AcousticsRuntime.geometryEpoch(), tracer,
                 (pos, cell) -> world.known(pos) && world.getBlockState(pos) == cell.state,
-                origin.x, origin.y, origin.z, ear.x, ear.y, ear.z, RAY_COUNT_MOVING, RAY_COUNT_SETTLED));
+                origin.x, origin.y, origin.z, ear.x, ear.y, ear.z,
+                paired ? RAY_COUNT_MOVING / 2 : RAY_COUNT_MOVING,
+                paired ? RAY_COUNT_SETTLED / 2 : RAY_COUNT_SETTLED));
     }
 
     private static float[] computePans(GeomStats stats, float yawRad) {
@@ -381,22 +383,22 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
      * {@code traverseBlocks}(体素 DDA,只查路径经过的格子);空气快路径
      * (isAir 直接放行)与无流体免查是纯执行优化,结果与完整裁剪逐位一致。
      */
-    private static BlockHitResult rayCast(Snapshot world, Vec3 from, Vec3 to, BlockPos ignore) {
+    private BlockHitResult rayCast(Snapshot world, Vec3 from, Vec3 to, BlockPos ignore) {
         return BlockGetter.traverseBlocks(from, to, world, (getter, pos) -> {
             if (pos.equals(ignore)) {
                 return null;
             }
             if (!getter.known(pos)) return BlockHitResult.miss(to, Direction.UP, pos.immutable());
-            Cell cell = FIELD.cell(pos);
+            Cell cell = field.cell(pos);
             BlockState state = cell == null ? getter.getBlockState(pos) : cell.state;
             if (state.isAir()) {
-                if (cell == null && FIELD.hasSpace()) FIELD.remember(pos.immutable(), new Cell(state, null, null));
+                if (cell == null && field.hasSpace()) field.remember(pos.immutable(), new Cell(state, null, null));
                 return null;
             }
             FluidState fluid = cell == null ? getter.getFluidState(pos) : cell.fluid;
             VoxelShape shape = cell == null
                     ? ClipContext.Block.COLLIDER.get(state, getter, pos, CollisionContext.empty()) : cell.shape;
-            if (cell == null && FIELD.hasSpace()) FIELD.remember(pos.immutable(), new Cell(state, fluid, shape));
+            if (cell == null && field.hasSpace()) field.remember(pos.immutable(), new Cell(state, fluid, shape));
             BlockHitResult blockHit = getter.clipWithInteractionOverride(from, to, pos, shape, state);
             if (fluid.isEmpty()) {
                 return blockHit;
@@ -413,181 +415,6 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
         }, getter -> BlockHitResult.miss(to,
                 Direction.getNearest(from.x - to.x, from.y - to.y, from.z - to.z),
                 BlockPos.containing(to)));
-    }
-
-    /**
-     * 直射遮挡量:源→耳直线穿过路径上每个非空气方块记一次遮挡 —— 实心方块
-     * 1.0、非实心(栅栏/玻璃/树叶等无完整碰撞箱)0.15(sonicether/Sound-Physics
-     * 同款记账)。与反射回测不同,这条不设 SKIN 抬升与提前终止:穿墙的「闷」
-     * 就来自把每个挡路的格子都算上。直达路径上缺失区段时不发布未验证的直达声。
-     */
-    private static float directOcclusion(Snapshot world, Vec3 from, Vec3 to) {
-        double[] occlusion = {0};
-        BlockGetter.traverseBlocks(from, to, world, (getter, pos) -> {
-            if (!getter.known(pos)) {
-                occlusion[0] = Double.NaN;
-                return BlockHitResult.miss(to, Direction.UP, BlockPos.containing(to));
-            }
-            BlockState state = getter.getBlockState(pos);
-            if (state.isAir()) {
-                return null;
-            }
-            VoxelShape shape = ClipContext.Block.COLLIDER.get(state, getter, pos, CollisionContext.empty());
-            if (!shape.isEmpty() && shape.clip(from, to, pos) != null) {
-                // 经过体素不等于命中碰撞箱:穿过栅栏/楼梯空隙不能记成遮挡。
-                // 实心整块 1.0、非完整碰撞箱(栅栏/玻璃板/楼梯)0.15 —— Sound
-                // Physics 同款记账。
-                occlusion[0] += state.isCollisionShapeFullBlock(getter, pos) ? 1.0 : 0.15;
-            }
-            // 回调返回 null = 继续推进:把整条路径上的遮挡都记完
-            return null;
-        }, getter -> BlockHitResult.miss(to, Direction.getNearest(
-                from.x - to.x, from.y - to.y, from.z - to.z), BlockPos.containing(to)));
-        return (float) Math.min(6.0, occlusion[0]);
-    }
-
-    /**
-     * 一阶绕射路径搜索:直达被挡时,找一条「源 → 遮挡边缘 → 耳」的折线,
-     * 让声音能拐过墙角/门框继续传播。
-     *
-     * <p>做法(与 Wwise Reflect 的 diffraction、Steam Audio 的 pathing 同族):
-     * 从遮挡最重的那个方块中心作球面采样 —— 采样方向只在<b>垂直于源-耳连线</b>
-     * 的平面附近(边缘就在那个圈上)。对每个候选点验两段直线都无遮挡,
-     * 取绕射代价最小的一个。候选点落在方块棱角附近时就是物理上的「边缘」,
-     * 不需要真的去解析几何棱线(体素世界里棱线本来就是方块的边)。</p>
-     *
-     * <p>代价:候选数 {@link #DIFFRACTION_DIRS} × 2 次体素投射 ≈ 32 次,只在
-     * <b>直达确实被挡</b>时才跑,而且只在采样线程上(200ms 一次)。开阔地
-     * 完全不会进入这里。</p>
-     *
-     * @return 绕射结果;找不到合适路径返回 {@code null}(退化为纯穿透)
-     */
-
-    private static DiffractionPath findDiffraction(Snapshot world, Vec3 source, Vec3 ear) {
-        final Vec3 straight = ear.subtract(source);
-        final double straightLen = straight.length();
-        if (straightLen < 1e-3) {
-            return null;
-        }
-        // 沿直线找出第一个实心遮挡格:边缘一定贴着它。
-        BlockPos blocker = firstBlocker(world, source, ear);
-        if (blocker == null) {
-            return null;
-        }
-        final Vec3 center = Vec3.atCenterOf(blocker);
-
-        // 围绕遮挡块采样候选边缘点:球面上的方向(斐波那契),半径取
-        // 遮挡块对角线的一半再外扩一点 —— 让候选点落在块表面之外,
-        // 避免起点仍嵌在方块里被判成遮挡。
-        final double radius = 0.5 * Math.sqrt(3.0) + DIFFRACTION_SKIN;
-        DiffractionPath best = null;
-        double bestCost = Double.MAX_VALUE;
-
-        for (int i = 0; i < DIFFRACTION_DIRS; i++) {
-            // 斐波那契球面方向
-            final double idx = i + 0.5;
-            final double longitude = GOLDEN_ANGLE * i;
-            final double latitude = Math.asin(idx / DIFFRACTION_DIRS * 2.0 - 1.0);
-            final double dx = Math.cos(latitude) * Math.cos(longitude);
-            final double dy = Math.sin(latitude);
-            final double dz = Math.cos(latitude) * Math.sin(longitude);
-            final Vec3 edge = center.add(dx * radius, dy * radius, dz * radius);
-
-            // 只在「不在源-耳直线附近」的候选上找:直线上的点当然通畅,
-            // 但那不是绕射,是穿透。
-            final double edgeToLine = distanceToSegment(edge, source, ear);
-            if (edgeToLine < DIFFRACTION_MIN_OFFSET) {
-                continue;
-            }
-            // 两段都要通畅(允许穿非实心方块:栅栏/树叶不挡绕射)
-            if (hasSolidBlocker(world, source, edge) || hasSolidBlocker(world, edge, ear)) {
-                continue;
-            }
-            final double seg1 = source.distanceTo(edge);
-            final double seg2 = edge.distanceTo(ear);
-            final double pathLen = seg1 + seg2;
-            final double excess = Math.max(0.0, pathLen - straightLen);
-            if (excess > DIFFRACTION_MAX_EXCESS) {
-                continue;   // 绕太远,听不见,也失去「从墙角过来」的指向性
-            }
-            final double bend = bendDegrees(source, edge, ear);
-            // 代价 = 额外出程 + 折角惩罚:更近、更「直」的缺口赢。
-            final double cost = excess + DIFFRACTION_BEND_WEIGHT * (bend / 180.0);
-            if (cost < bestCost) {
-                bestCost = cost;
-                best = new DiffractionPath(edge, pathLen, excess, bend);
-            }
-        }
-        return best;
-    }
-
-    /** 绕射路径的结果(不可变,采样线程内用完即弃)。 */
-    private static final class DiffractionPath {
-        final Vec3 edge;
-        final double pathMeters;
-        final double excessMeters;
-        final double bendDegrees;
-
-        DiffractionPath(Vec3 edge, double pathMeters, double excessMeters, double bendDegrees) {
-            this.edge = edge;
-            this.pathMeters = pathMeters;
-            this.excessMeters = excessMeters;
-            this.bendDegrees = bendDegrees;
-        }
-    }
-
-    /** 沿源→耳直线找到第一个实心遮挡块;没有返回 null。 */
-
-    private static BlockPos firstBlocker(Snapshot world, Vec3 from, Vec3 to) {
-        final BlockPos[] found = {null};
-        BlockGetter.traverseBlocks(from, to, world, (getter, pos) -> {
-            final BlockState state = getter.getBlockState(pos);
-            if (!state.isAir() && state.isCollisionShapeFullBlock(getter, pos)) {
-                found[0] = pos.immutable();
-                return BlockPos.containing(to);   // 非 null = 提前终止
-            }
-            return null;
-        }, getter -> null);
-        return found[0];
-    }
-
-    /** 两段之间是否有实心整块挡住(非完整碰撞箱不算:栅栏/玻璃/树叶放行)。 */
-    private static boolean hasSolidBlocker(Snapshot world, Vec3 from, Vec3 to) {
-        final boolean[] blocked = {false};
-        BlockGetter.traverseBlocks(from, to, world, (getter, pos) -> {
-            final BlockState state = getter.getBlockState(pos);
-            if (!getter.known(pos) || (!state.isAir() && state.isCollisionShapeFullBlock(getter, pos))) {
-                blocked[0] = true;
-                return BlockPos.containing(to);
-            }
-            return null;
-        }, getter -> null);
-        return blocked[0];
-    }
-
-    /** 点到线段的最短距离(绕射候选点必须离直线够远,否则那是穿透不是绕射)。 */
-    private static double distanceToSegment(Vec3 p, Vec3 a, Vec3 b) {
-        final Vec3 ab = b.subtract(a);
-        final double len2 = ab.lengthSqr();
-        if (len2 < 1e-9) {
-            return p.distanceTo(a);
-        }
-        double t = p.subtract(a).dot(ab) / len2;
-        t = Math.max(0.0, Math.min(1.0, t));
-        return p.distanceTo(a.add(ab.scale(t)));
-    }
-
-    /** 折角(度):源→边缘 与 边缘→耳 两段方向的夹角。 */
-    private static double bendDegrees(Vec3 source, Vec3 edge, Vec3 ear) {
-        final Vec3 a = edge.subtract(source);
-        final Vec3 b = ear.subtract(edge);
-        final double la = a.length();
-        final double lb = b.length();
-        if (la < 1e-6 || lb < 1e-6) {
-            return 0.0;
-        }
-        final double cos = Math.max(-1.0, Math.min(1.0, a.dot(b) / (la * lb)));
-        return Math.toDegrees(Math.acos(cos));
     }
 
     /** 分频带反射率表 {低,中,高}:按方块 SoundType 分档并写入复用缓冲。 */

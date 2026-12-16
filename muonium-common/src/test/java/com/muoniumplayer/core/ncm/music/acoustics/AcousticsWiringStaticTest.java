@@ -133,9 +133,19 @@ class AcousticsWiringStaticTest {
                             && probe.contains("world != expectedWorld"),
                     tree + " 没有过期世界采样隔离");
             assertTrue(probe.contains("DirectPath.arrivalPan"), tree + " 来声投影没有统一符号");
-            assertTrue(probe.contains("shape.clip(from, to, pos) != null"),
-                    tree + " 仍把仅经过体素当成命中遮挡");
+            assertTrue(probe.contains("class Snapshot extends AcousticGeometry")
+                            && probe.contains("world.directOcclusion(origin, eye)")
+                            && probe.contains("world.findDiffraction(barrier)"),
+                    tree + " 没有按快照校验透射和绕射");
         }
+        Path acoustics = repoRoot().resolve("muonium-common/src/main/java/com/muoniumplayer/core/ncm/music/acoustics");
+        String geometry = read(acoustics.resolve("AcousticGeometry.java"));
+        assertTrue(geometry.contains("if (!world.known(pos)) return Boolean.FALSE")
+                        && geometry.contains("shape.clip(from, to, pos) == null ? null : Boolean.FALSE"),
+                "绕射段必须拒绝未加载区段和实际碰撞");
+        assertTrue(geometry.contains("shape.forAllBoxes(measurement::box)")
+                        && geometry.contains("measurement.cell(pos.getX(), pos.getY(), pos.getZ(), material(state.getSoundType()))"),
+                "直达透射必须逐盒测量实际厚度并区分材质");
     }
 
     // ---- 世界声源(主开发树渲染桥的额外守卫) ----
