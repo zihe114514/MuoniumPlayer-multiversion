@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -98,7 +99,7 @@ class SPlayerSettingsSheetStaticTest {
     @Test
     void rowPaddingScalesWithBothLabelAndControl() {
         for (double unit : new double[]{.21, .45, .6, 1}) {
-            double pad = SPlayerSettingsGeometry.ROW_PAD_Y * unit;
+            double pad = SettingsMetrics.ROW_PAD_Y * unit;
             assertEquals(74 * unit, SPlayerSettingsGeometry.rowHeight(46 * unit, 24 * unit, pad), 1e-6);
             assertEquals(62 * unit, SPlayerSettingsGeometry.rowHeight(24 * unit, 34 * unit, pad), 1e-6);
         }

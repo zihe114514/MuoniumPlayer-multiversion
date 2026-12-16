@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel.Entry;
@@ -236,8 +237,8 @@ public final class StudioEdit {
         Rect body = layout.body;
         if (anchor == null) {
             double w = StudioSkin.u(StudioSkin.CONTROL_WIDTH);
-            double h = StudioSkin.u(StudioSkin.CONTROL_H);
-            anchor = new Rect(body.right() - StudioSkin.u(StudioSkin.ROW_PAD_X) - w, body.y, w, h);
+            double h = StudioSkin.u(SettingsMetrics.CONTROL_H);
+            anchor = new Rect(body.right() - StudioSkin.u(SettingsMetrics.ROW_PAD_X) - w, body.y, w, h);
         }
         return StudioPopup.picker(openColor, anchor, body);
     }

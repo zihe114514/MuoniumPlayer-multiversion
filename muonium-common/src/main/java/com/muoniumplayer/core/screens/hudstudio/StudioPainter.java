@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 /**
@@ -37,7 +38,7 @@ final class StudioPainter {
         HudItem selected = drag.selected();
         double line = Math.max(1, StudioSkin.u(.75));
         double aligned = tweens.snapEmphasis(!drag.guides().isEmpty(), now);
-        int guide = SPlayerStyle.a(SPlayerStyle.primary(), (.42 + .36 * aligned) * shown, 1f);
+        int guide = SPlayerStyle.a(StudioSkin.colors().primary(), (.42 + .36 * aligned) * shown, 1f);
         for (double[] g : drag.guides()) {
             if (g[2] >= g[3]) {
                 SPlayerStyle.line(g[0], g[1], g[0] + g[2], g[1], line, guide);
@@ -56,19 +57,19 @@ final class StudioPainter {
             if (isSelected) {
                 // 选中：主色描边 + 四角白底主色边的把手。
                 SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1.25 + .55 * aligned)),
-                        SPlayerStyle.a(SPlayerStyle.primary(), .95 * shown, 1f));
+                        SPlayerStyle.a(StudioSkin.colors().primary(), .95 * shown, 1f));
                 for (double[] handle : StudioGeometry.handleRects(r, StudioGeometry.handleSize(StudioSkin.unit()), item)) {
                     double radius = handle[2] * .5;
                     SPlayerStyle.fill(handle[0], handle[1], handle[2], handle[3], radius,
                             SPlayerStyle.a(0xFFFFFF, .96 * shown, 1f));
                     SPlayerStyle.stroke(handle[0], handle[1], handle[2], handle[3], radius,
-                            Math.max(1, u(1)), SPlayerStyle.a(SPlayerStyle.primary(), .9 * shown, 1f));
+                            Math.max(1, u(1)), SPlayerStyle.a(StudioSkin.colors().primary(), .9 * shown, 1f));
                 }
             } else {
                 // 未选中：白色细框；开着的比关着的清楚，悬停再亮一档。
                 double a = on ? (.34 + .36 * hover) : .18;
                 SPlayerStyle.stroke(r.x, r.y, r.width, r.height, u(6), Math.max(1, u(1)),
-                        SPlayerStyle.a(StudioSkin.mix(0xFFFFFF, StudioSkin.primary(), .55 * hover), a * shown, 1f));
+                        SPlayerStyle.a(StudioSkin.mix(0xFFFFFF, StudioSkin.colors().primary(), .55 * hover), a * shown, 1f));
             }
             if (isSelected && drag.bubble() == null) nameTag(item, r, shown);
         }
@@ -79,13 +80,13 @@ final class StudioPainter {
             String hint = active ? feedback : selected == null ? "拖动组件调整位置 · 滚轮调大小 · 点眼睛显示或隐藏"
                     : "Ctrl+Z 撤销布局调整 · Ctrl+Y 重做";
             double fade = active ? Math.min(1, (feedbackUntil - now) / 220_000_000.0) : .78;
-            CFontRenderer font = StudioSkin.font(StudioSkin.SMALL, false);
+            CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
             double w = Math.min(layoutWidth, StudioSkin.width(font, hint) + u(28));
             double y = layoutHeight - u(26) + u(4) * (1 - fade);
             SPlayerStyle.fill((layoutWidth - w) * .5, y - u(14), w, u(28), u(14),
-                    StudioSkin.a(StudioSkin.bright(), .92 * shown * fade, 1f));
+                    StudioSkin.a(StudioSkin.colors().bright(), .92 * shown * fade, 1f));
             SPlayerStyle.textCentered(font, hint, 0, y, layoutWidth,
-                    StudioSkin.a(StudioSkin.onSurface(), shown * fade, 1f));
+                    StudioSkin.a(StudioSkin.colors().onSurface(), shown * fade, 1f));
         }
 
         String bubble = drag.bubble();
@@ -97,20 +98,20 @@ final class StudioPainter {
 
     /** 选中块左上角的组件名：小字标签，告诉人现在选中的是哪一块。 */
     private void nameTag(HudItem item, HudItem.Rect r, double shown) {
-        CFontRenderer font = StudioSkin.font(StudioSkin.TINY, true);
+        CFontRenderer font = StudioSkin.font(SettingsMetrics.TINY, true);
         double padX = u(8), h = u(22);
         double w = StudioSkin.width(font, item.title) + padX * 2;
         double x = r.x, y = r.y - h - u(6);
         if (y < u(4)) y = r.bottom() + u(6);
         HudItem.Rect tag = new HudItem.Rect(x, y, w, h);
-        StudioDraw.fill(tag, StudioSkin.RADIUS_MD, StudioSkin.a(StudioSkin.primary(), .92 * shown, 1f));
+        StudioDraw.fill(tag, SettingsMetrics.RADIUS_MD, StudioSkin.a(StudioSkin.colors().primary(), .92 * shown, 1f));
         StudioDraw.text(font, item.title, tag.x + padX, tag.y + tag.height * .5, w - padX * 2,
                 StudioSkin.a(0xFFFFFF, .96 * shown, 1f));
     }
 
     /** 缩放 / 拉伸时跟着指针的读数气泡（如 {@code 1.20×}、{@code 320 × 90}）。 */
     private void readout(String text, HudItem.Rect r, double shown, double width, double height) {
-        CFontRenderer font = StudioSkin.font(StudioSkin.TINY, false);
+        CFontRenderer font = StudioSkin.font(SettingsMetrics.TINY, false);
         double padX = u(10), h = u(24);
         double w = StudioSkin.width(font, text) + padX * 2;
         double x = Math.max(0, Math.min(width - w, r.x + r.width * .5 - w * .5));
@@ -118,11 +119,11 @@ final class StudioPainter {
         if (y < u(4)) y = r.bottom() + u(8);
         y = Math.max(0, Math.min(height - h, y));
         HudItem.Rect box = new HudItem.Rect(x, y, w, h);
-        StudioDraw.shadow(box, StudioSkin.RADIUS_LG, (float) (.9 * shown));
-        StudioDraw.fill(box, StudioSkin.RADIUS_LG, StudioSkin.a(StudioSkin.bright(), .96 * shown, 1f));
-        StudioDraw.stroke(box, StudioSkin.RADIUS_LG, 1, StudioSkin.a(StudioSkin.outlineVariant(), .5 * shown, 1f));
+        StudioDraw.shadow(box, SettingsMetrics.RADIUS_LG, (float) (.9 * shown));
+        StudioDraw.fill(box, SettingsMetrics.RADIUS_LG, StudioSkin.a(StudioSkin.colors().bright(), .96 * shown, 1f));
+        StudioDraw.stroke(box, SettingsMetrics.RADIUS_LG, 1, StudioSkin.a(StudioSkin.colors().outlineVariant(), .5 * shown, 1f));
         StudioDraw.text(font, text, box.x + padX, box.y + box.height * .5, w - padX * 2,
-                StudioSkin.a(StudioSkin.onSurface(), .96 * shown, 1f));
+                StudioSkin.a(StudioSkin.colors().onSurface(), .96 * shown, 1f));
     }
 
     private double u(double css) {

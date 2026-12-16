@@ -9,6 +9,7 @@ import java.io.File;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 import com.muoniumplayer.core.settings.HudConfig;
@@ -33,6 +34,16 @@ public final class NCMTheme {
     /** 「封面跟随」生成的目标色；关闭该模式后不再参与任何读取。 */
     private static int[] dynamicThemeColors;
     private static int dynamicThemeVersion = -1;
+
+    // 只保留最近一份不可变值。自定义色、封面和过渡中帧都按实际显示的强调色判断复用。
+    private static SettingsPalette settingsPalette;
+
+    public static synchronized SettingsPalette settingsPalette() {
+        int accent = getAccentColor();
+        boolean light = isLightPreset();
+        settingsPalette = SettingsPalette.resolve(settingsPalette, light, accent);
+        return settingsPalette;
+    }
 
     private NCMTheme() {
     }

@@ -226,6 +226,7 @@ public class HudStudioScreen extends GuiScreen {
         // 灵动岛的编辑器预览要显式调一次（真实 HUD 回调只在有下载/通知时才画它）。
         if (!DownloadDynamicIsland.isDownloadActive()) DownloadDynamicIsland.renderEditorPreview();
 
+        StudioSkin.beginFrame();
         toLayout(guiMouseX, guiMouseY);
         long now = System.nanoTime();
         SkijaGfx.pushAttrib();

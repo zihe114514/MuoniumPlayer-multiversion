@@ -4,6 +4,7 @@ import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaShapes;
@@ -49,9 +50,9 @@ public final class SPlayerStyle {
     /** 导航行之间的缝（{@code gap-1}）。 */
     public static final double NAV_GAP = px(4);
     /** 圆角：{@code rounded-md / lg / xl}。 */
-    public static final double RADIUS_MD = px(6);
-    public static final double RADIUS_LG = px(8);
-    public static final double RADIUS_XL = px(12);
+    public static final double RADIUS_MD = px(SettingsMetrics.RADIUS_MD);
+    public static final double RADIUS_LG = px(SettingsMetrics.RADIUS_LG);
+    public static final double RADIUS_XL = px(SettingsMetrics.RADIUS_XL);
 
     private SPlayerStyle() {
     }

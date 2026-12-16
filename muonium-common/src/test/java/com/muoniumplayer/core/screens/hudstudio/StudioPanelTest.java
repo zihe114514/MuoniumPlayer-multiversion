@@ -133,7 +133,7 @@ class StudioPanelTest {
                 // 滑条：轨道在左、数值框在右，互不相交且都在控件列里。
                 assertTrue(row.track.right() <= row.field.x, "数值框压到了轨道");
                 assertTrue(row.field.right() <= row.control.right() + .001, "数值框跑出了控件列");
-                assertEquals(StudioSkin.FIELD_W, row.field.width, 1e-9, "数值框宽 72");
+                assertEquals(72, row.field.width, 1e-9, "数值框宽 72");
             }
             if (previous != null) {
                 assertTrue(row.box.y >= previous.box.bottom(), "上下两行重叠了");

@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel.Entry;
 import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
@@ -44,12 +45,12 @@ final class StudioControls {
         boolean on = entry.isOn();
         double slid = tweens.switchKnob(entry).update(on ? 1 : 0, now);
         double tinted = tweens.switchTrack(entry).update(on ? 1 : 0, now);
-        double w = StudioSkin.u(StudioSkin.SWITCH_W), h = StudioSkin.u(StudioSkin.SWITCH_H);
+        double w = StudioSkin.u(SettingsMetrics.SWITCH_W), h = StudioSkin.u(StudioSkin.SWITCH_H);
         double x = area.right() - w, y = area.y + (area.height - h) * .5;
-        int track = StudioSkin.mix(StudioSkin.onSurface(), StudioSkin.primary(), tinted);
+        int track = StudioSkin.mix(StudioSkin.colors().onSurface(), StudioSkin.colors().primary(), tinted);
         StudioDraw.fill(new Rect(x, y, w, h), StudioSkin.SWITCH_H * .5,
                 StudioSkin.a(track, .20 + .60 * tinted, alpha));
-        double size = StudioSkin.u(16);
+        double size = StudioSkin.u(SettingsMetrics.SWITCH_KNOB);
         double knob = x + StudioSkin.u(3) + size * .5 + (w - size - StudioSkin.u(6)) * slid;
         StudioDraw.circle(knob, y + h * .5, size * .5, StudioSkin.a(0xFFFFFF, 1, alpha));
     }
@@ -73,34 +74,34 @@ final class StudioControls {
         double hover = tweens.sliderHover(entry).update(edit.draggingSlider(entry) || overThumb ? 1 : 0, now);
 
         StudioDraw.fill(new Rect(track.x, midY - trackH * .5, track.width, trackH), 2,
-                StudioSkin.a(StudioSkin.onSurface(), .12, alpha));
+                StudioSkin.a(StudioSkin.colors().onSurface(), .12, alpha));
         if (ratio > 0) {
             StudioDraw.fill(new Rect(track.x, midY - trackH * .5, track.width * ratio, trackH), 2,
-                    StudioSkin.a(StudioSkin.primary(), 1, alpha));
+                    StudioSkin.a(StudioSkin.colors().primary(), 1, alpha));
         }
         if (hover > .003) {
             StudioDraw.circle(track.x + track.width * ratio, midY, thumb * .5 + StudioSkin.u(6) * hover,
-                    StudioSkin.a(StudioSkin.primary(), .16 * hover, alpha));
+                    StudioSkin.a(StudioSkin.colors().primary(), .16 * hover, alpha));
         }
         StudioDraw.circle(track.x + track.width * ratio, midY, thumb * .5,
-                StudioSkin.a(StudioSkin.primary(), 1, alpha));
+                StudioSkin.a(StudioSkin.colors().primary(), 1, alpha));
 
         // 悬停滑块时在上方弹出的读数气泡。
         if (hover > .003) {
             String text = HudSettingsModel.formatValue(entry.setting, entry.setting.getValue());
-            CFontRenderer font = StudioSkin.font(StudioSkin.TINY, false);
+            CFontRenderer font = StudioSkin.font(SettingsMetrics.TINY, false);
             double w = StudioSkin.width(font, text) + StudioSkin.u(16), h = StudioSkin.u(22);
             double bx = track.x + track.width * ratio - w * .5;
             bx = Math.max(track.x, Math.min(bx, track.right() - w));
             double by = track.y - StudioSkin.u(8) - h + StudioSkin.u(4) * (1 - hover);
             Rect bubble = new Rect(bx, by, w, h);
-            StudioDraw.fill(new Rect(bx, by + StudioSkin.u(2), w, h), StudioSkin.RADIUS_LG,
+            StudioDraw.fill(new Rect(bx, by + StudioSkin.u(2), w, h), SettingsMetrics.RADIUS_LG,
                     StudioSkin.a(0x000000, .12 * hover, alpha));
-            StudioDraw.fill(bubble, StudioSkin.RADIUS_LG, StudioSkin.a(StudioSkin.bright(), hover, alpha));
-            StudioDraw.stroke(bubble, StudioSkin.RADIUS_LG, 1,
-                    StudioSkin.a(StudioSkin.outlineVariant(), .30 * hover, alpha));
+            StudioDraw.fill(bubble, SettingsMetrics.RADIUS_LG, StudioSkin.a(StudioSkin.colors().bright(), hover, alpha));
+            StudioDraw.stroke(bubble, SettingsMetrics.RADIUS_LG, 1,
+                    StudioSkin.a(StudioSkin.colors().outlineVariant(), .30 * hover, alpha));
             StudioDraw.text(font, text, bx + StudioSkin.u(8), by + h * .5, w - StudioSkin.u(16),
-                    StudioSkin.a(StudioSkin.onSurface(), hover, alpha));
+                    StudioSkin.a(StudioSkin.colors().onSurface(), hover, alpha));
         }
         numberField(row, edit, tweens, alpha, now);
     }
@@ -115,34 +116,34 @@ final class StudioControls {
         StudioField field = edit.field();
         boolean editing = field != null && field.kind() == StudioField.Kind.NUMBER && field.entry() == row.entry;
         double focus = tweens.field(row.entry).update(editing ? 1 : 0, now);
-        int border = StudioSkin.mix(StudioSkin.onSurface(), StudioSkin.primary(), focus);
-        StudioDraw.fill(box, StudioSkin.RADIUS_LG,
-                StudioSkin.a(StudioSkin.onSurface(), .03 + .05 * focus, alpha));
-        StudioDraw.stroke(box, StudioSkin.RADIUS_LG, 1, StudioSkin.a(border, .15 + .85 * focus, alpha));
+        int border = StudioSkin.mix(StudioSkin.colors().onSurface(), StudioSkin.colors().primary(), focus);
+        StudioDraw.fill(box, SettingsMetrics.RADIUS_LG,
+                StudioSkin.a(StudioSkin.colors().onSurface(), .03 + .05 * focus, alpha));
+        StudioDraw.stroke(box, SettingsMetrics.RADIUS_LG, 1, StudioSkin.a(border, .15 + .85 * focus, alpha));
         if (focus > .001) {
-            StudioDraw.stroke(box, StudioSkin.RADIUS_LG + 2, 2, StudioSkin.a(StudioSkin.primary(), .20 * focus, alpha));
+            StudioDraw.stroke(box, SettingsMetrics.RADIUS_LG + 2, 2, StudioSkin.a(StudioSkin.colors().primary(), .20 * focus, alpha));
         }
-        CFontRenderer font = StudioSkin.font(StudioSkin.SMALL, false);
+        CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
         double centerY = box.y + box.height * .5;
         double textX = box.x + StudioSkin.u(6);
         double maxWidth = box.width - StudioSkin.u(12);
         if (!editing) {
             String value = HudSettingsModel.formatValue(row.entry.setting, row.entry.setting.getValue());
-            StudioDraw.text(font, value, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+            StudioDraw.text(font, value, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
             return;
         }
         // 编辑中：草稿分光标左右两截画，中间一条竖线。
         String before = field.beforeCursor();
         double beforeWidth = StudioSkin.width(font, before);
-        StudioDraw.text(font, before, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+        StudioDraw.text(font, before, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         StudioDraw.text(font, field.afterCursor(), textX + beforeWidth, centerY,
-                Math.max(1, maxWidth - beforeWidth), StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                Math.max(1, maxWidth - beforeWidth), StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         // 光标每 530ms 闪一下（CSS caret 的默认节奏）。
         if ((now / 530_000_000L) % 2 == 0) {
-            double inkHeight = StudioSkin.u(StudioSkin.SMALL);
+            double inkHeight = StudioSkin.u(SettingsMetrics.SMALL);
             SPlayerStyle.line(textX + beforeWidth, centerY - inkHeight * .55, textX + beforeWidth,
                     centerY + inkHeight * .55, Math.max(1, StudioSkin.u(1)),
-                    StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                    StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         }
     }
 
@@ -154,22 +155,22 @@ final class StudioControls {
         boolean open = edit.openChoice() == entry;
         double hov = tweens.hover(entry).update(hovered ? 1 : 0, now);
         double ring = tweens.chevron(entry).update(open ? 1 : 0, now);
-        double r = StudioSkin.RADIUS_LG;
-        int border = StudioSkin.mix(StudioSkin.onSurface(), StudioSkin.primary(), ring);
+        double r = SettingsMetrics.RADIUS_LG;
+        int border = StudioSkin.mix(StudioSkin.colors().onSurface(), StudioSkin.colors().primary(), ring);
         StudioDraw.fill(area, r, StudioSkin.a(
-                StudioSkin.mix(StudioSkin.field(), StudioSkin.onSurface(), .10 * hov + .08 * ring), 1, alpha));
+                StudioSkin.mix(StudioSkin.colors().field(), StudioSkin.colors().onSurface(), .10 * hov + .08 * ring), 1, alpha));
         StudioDraw.stroke(area, r, 1, StudioSkin.a(border, .20 + .30 * hov + .50 * ring, alpha));
         if (ring > .001) {
-            StudioDraw.stroke(area, r + 2, 2, StudioSkin.a(StudioSkin.primary(), .25 * ring, alpha));
+            StudioDraw.stroke(area, r + 2, 2, StudioSkin.a(StudioSkin.colors().primary(), .25 * ring, alpha));
         }
-        CFontRenderer font = StudioSkin.font(StudioSkin.SMALL, false);
+        CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
         StudioDraw.text(font, entry.getValueText(), area.x + StudioSkin.u(12),
                 area.y + area.height * .5, area.width - StudioSkin.u(36),
-                StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         // 箭头：跟着同一个补间转 180°（打开时朝上）。
         double cx = area.right() - StudioSkin.u(14), cy = area.y + area.height * .5;
         StudioDraw.chevron(cx, cy, StudioSkin.u(7), Math.toRadians(180 * ring),
-                StudioSkin.a(StudioSkin.onSurfaceVariant(), .50, alpha));
+                StudioSkin.a(StudioSkin.colors().onSurfaceVariant(), .50, alpha));
     }
 
     // ──────────────── 色块：色块 + HEX 文本 ────────────────
@@ -179,19 +180,19 @@ final class StudioControls {
         boolean editing = edit.openColor() == entry;
         // 取色器开着时显示它当前的编辑态，拖着色板时色块与 HEX 跟着手走。
         int rgb = editing ? edit.color().rgb() : entry.getColor().getRGB();
-        double r = StudioSkin.RADIUS_LG;
-        StudioDraw.fill(area, r, StudioSkin.a(StudioSkin.field(), 1, alpha));
+        double r = SettingsMetrics.RADIUS_LG;
+        StudioDraw.fill(area, r, StudioSkin.a(StudioSkin.colors().field(), 1, alpha));
         StudioDraw.stroke(area, r, 1, editing
-                ? StudioSkin.a(StudioSkin.primary(), 1, alpha)
-                : StudioSkin.a(StudioSkin.onSurface(), .20, alpha));
+                ? StudioSkin.a(StudioSkin.colors().primary(), 1, alpha)
+                : StudioSkin.a(StudioSkin.colors().onSurface(), .20, alpha));
         double swatch = StudioSkin.u(20);
         Rect chip = new Rect(area.x + StudioSkin.u(8), area.y + (area.height - swatch) * .5, swatch, swatch);
         StudioDraw.fill(chip, 4, StudioSkin.a(rgb, 1, alpha));
-        StudioDraw.stroke(chip, 4, 1, StudioSkin.a(StudioSkin.outlineVariant(), 1, alpha));
+        StudioDraw.stroke(chip, 4, 1, StudioSkin.a(StudioSkin.colors().outlineVariant(), 1, alpha));
         String hex = String.format(java.util.Locale.ROOT, "#%06X", rgb & 0xFFFFFF);
-        StudioDraw.text(StudioSkin.font(StudioSkin.SMALL, false), hex, area.x + StudioSkin.u(36),
+        StudioDraw.text(StudioSkin.font(SettingsMetrics.SMALL, false), hex, area.x + StudioSkin.u(36),
                 area.y + area.height * .5, area.width - StudioSkin.u(46),
-                StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
     }
 
     // ──────────────── 按钮：SButton secondary small ────────────────
@@ -200,8 +201,8 @@ final class StudioControls {
     private static void button(StudioPanel.Row row, StudioTweens tweens, boolean hovered, float alpha, long now) {
         double hov = tweens.hover(row.entry).update(hovered ? 1 : 0, now);
         Rect box = row.button;
-        StudioDraw.fill(box, StudioSkin.RADIUS_LG, StudioSkin.a(StudioSkin.primary(), .16 + .06 * hov, alpha));
-        StudioDraw.centered(StudioSkin.font(StudioSkin.SMALL, false), StudioPanel.buttonText(row.entry),
-                box.x, box.y + box.height * .5, box.width, StudioSkin.a(StudioSkin.primary(), 1, alpha));
+        StudioDraw.fill(box, SettingsMetrics.RADIUS_LG, StudioSkin.a(StudioSkin.colors().primary(), .16 + .06 * hov, alpha));
+        StudioDraw.centered(StudioSkin.font(SettingsMetrics.SMALL, false), StudioPanel.buttonText(row.entry),
+                box.x, box.y + box.height * .5, box.width, StudioSkin.a(StudioSkin.colors().primary(), 1, alpha));
     }
 }

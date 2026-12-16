@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 
 /**
  * 设置栏正文的画法：分节标题 + 一列条目卡，每张卡左「标签 + 说明」、右一枚控件。
@@ -20,8 +21,8 @@ final class StudioRowPainter {
     /** 画整个正文（不含浮层）。行要裁在正文区里，滚出去的不画。 */
     static void paint(StudioPanel.Layout layout, StudioEdit edit, StudioTweens tweens,
                       double mouseX, double mouseY, float pageAlpha, long now) {
-        CFontRenderer titleFont = StudioSkin.font(StudioSkin.BODY, false);
-        CFontRenderer descFont = StudioSkin.font(StudioSkin.SMALL, false);
+        CFontRenderer titleFont = StudioSkin.font(SettingsMetrics.BODY, false);
+        CFontRenderer descFont = StudioSkin.font(SettingsMetrics.SMALL, false);
         int index = 0;
         boolean pointer = layout.body.contains(mouseX, mouseY)
                 && edit.openChoice() == null && edit.openColor() == null && !edit.dragging();
@@ -49,32 +50,32 @@ final class StudioRowPainter {
                              float alpha, long now, boolean inside) {
         double hovered = tweens.card(row.entry).update(
                 edit.active(row.entry) ? 1 : row.interactive && inside ? .65 : 0, now);
-        StudioDraw.fill(row.box, StudioSkin.ROW_RADIUS, StudioSkin.a(StudioSkin.panel(), 1, alpha));
-        StudioDraw.stroke(row.box, StudioSkin.ROW_RADIUS, 1,
-                StudioSkin.a(StudioSkin.mix(StudioSkin.outlineVariant(), StudioSkin.primary(), hovered),
+        StudioDraw.fill(row.box, SettingsMetrics.ROW_RADIUS, StudioSkin.a(StudioSkin.colors().panel(), 1, alpha));
+        StudioDraw.stroke(row.box, SettingsMetrics.ROW_RADIUS, 1,
+                StudioSkin.a(StudioSkin.mix(StudioSkin.colors().outlineVariant(), StudioSkin.colors().primary(), hovered),
                         .15 + .55 * hovered, alpha));
         if (hovered > .001) {
-            StudioDraw.fill(row.box, StudioSkin.ROW_RADIUS,
-                    StudioSkin.a(StudioSkin.primary(), .085 * hovered, alpha));
+            StudioDraw.fill(row.box, SettingsMetrics.ROW_RADIUS,
+                    StudioSkin.a(StudioSkin.colors().primary(), .085 * hovered, alpha));
         }
     }
 
     /** 标签：在自己的 CSS 行盒（24 高）里按墨迹居中。 */
     private static void label(StudioPanel.Row row, CFontRenderer font, float alpha) {
-        double lineHeight = StudioSkin.u(StudioSkin.BODY_LINE);
+        double lineHeight = StudioSkin.u(SettingsMetrics.BODY_LINE);
         StudioDraw.text(font, row.entry.getLabel(), row.label.x, row.label.y + lineHeight * .5,
-                row.label.width, StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                row.label.width, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
     }
 
     /** 说明：折行后逐行画，行盒 20 高，与标签隔 2px。折行走与量高同一个度量，画出来的行数才对得上。 */
     private static void description(StudioPanel.Row row, CFontRenderer font, float alpha) {
         if (row.descriptionLines <= 0) return;
-        double lineHeight = StudioSkin.u(StudioSkin.BODY_LINE);
-        double lineHeightSmall = StudioSkin.u(StudioSkin.SMALL_LINE);
+        double lineHeight = StudioSkin.u(SettingsMetrics.BODY_LINE);
+        double lineHeightSmall = StudioSkin.u(SettingsMetrics.SMALL_LINE);
         double y = row.label.y + lineHeight + StudioSkin.u(2);
-        for (String line : StudioText.wrap(row.entry.description, row.label.width, StudioSkin.SMALL, false)) {
+        for (String line : StudioText.wrap(row.entry.description, row.label.width, SettingsMetrics.SMALL, false)) {
             StudioDraw.text(font, line, row.label.x, y + lineHeightSmall * .5, row.label.width,
-                    StudioSkin.a(StudioSkin.onSurfaceVariant(), .70, alpha));
+                    StudioSkin.a(StudioSkin.colors().onSurfaceVariant(), .70, alpha));
             y += lineHeightSmall;
         }
     }
@@ -82,12 +83,12 @@ final class StudioRowPainter {
     /** 分节标题：{@code 3×16} 主色竖条 + 18px 粗体，两者同一条中线。 */
     private static void section(StudioPanel.Row row, float alpha) {
         double tickW = StudioSkin.u(3), tickH = StudioSkin.u(16);
-        double center = row.box.y + StudioSkin.u(StudioSkin.SECTION_TITLE_LINE) * .5;
+        double center = row.box.y + StudioSkin.u(SettingsMetrics.SECTION_TITLE_LINE) * .5;
         StudioDraw.fill(new HudItem.Rect(row.box.x + StudioSkin.u(4), center - tickH * .5, tickW, tickH),
-                1.5, StudioSkin.a(StudioSkin.primary(), 1, alpha));
-        StudioDraw.text(StudioSkin.font(StudioSkin.SECTION, true), row.sectionTitle,
+                1.5, StudioSkin.a(StudioSkin.colors().primary(), 1, alpha));
+        StudioDraw.text(StudioSkin.font(SettingsMetrics.SECTION, true), row.sectionTitle,
                 row.box.x + StudioSkin.u(4) + tickW + StudioSkin.u(8), center,
                 Math.max(1, row.box.width - StudioSkin.u(20)),
-                StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
     }
 }

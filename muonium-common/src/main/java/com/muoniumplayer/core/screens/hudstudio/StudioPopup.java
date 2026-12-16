@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
 
@@ -66,8 +67,8 @@ public final class StudioPopup {
     /** 下拉菜单的矩形；{@code anchor} 是触发器，{@code limits} 是它要待在的那块区域（通常为整屏）。 */
     public static Menu menu(HudSettingsModel.Entry entry, Rect anchor, Rect limits) {
         String[] choices = entry.getChoices();
-        double pad = StudioSkin.u(StudioSkin.MENU_PAD);
-        double rowH = StudioSkin.u(StudioSkin.MENU_ROW);
+        double pad = StudioSkin.u(SettingsMetrics.MENU_PAD);
+        double rowH = StudioSkin.u(SettingsMetrics.MENU_ROW);
         double width = anchor.width;
         double height = pad * 2 + choices.length * rowH;
         double x = clamp(anchor.x, limits.x + StudioSkin.u(SCREEN_MARGIN),
