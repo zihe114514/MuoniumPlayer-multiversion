@@ -3,6 +3,7 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.core.rendering.ui.control.UiShapes;
 import com.muoniumplayer.core.rendering.ui.theme.UiColors;
 import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
@@ -336,17 +337,16 @@ public final class SPlayerStyle {
     private static final FrameDelta FRAME = new FrameDelta();
     private static boolean frameActive;
     private static double elapsedMillis;
-    private static float feedbackStep;
 
     static void beginFrame(long nowNanos) {
         double delta = FRAME.sample(nowNanos, DEFAULT_FRAME_MILLIS);
         elapsedMillis = delta > 100 ? DEFAULT_FRAME_MILLIS : delta;
-        // 悬停与按下约 140 ms 后进入 .004 的落值区间，每帧只计算一次。
-        feedbackStep = (float) -Math.expm1(-5.53 * elapsedMillis / 140.0);
+        WidgetFeedback.beginFrame(elapsedMillis);
         frameActive = true;
     }
 
     static void endFrame() {
+        WidgetFeedback.endFrame();
         frameActive = false;
     }
 
@@ -363,8 +363,6 @@ public final class SPlayerStyle {
     }
 
     public static float approach(float value, float target) {
-        if (value == target) return target;
-        float next = value + (target - value) * (frameActive ? feedbackStep : .28f);
-        return Math.abs(next - target) < .004f ? target : next;
+        return WidgetFeedback.approach(value, target);
     }
 }

@@ -6,7 +6,6 @@ import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
@@ -482,10 +481,7 @@ public final class CrossSourceSwitcher {
                         }
                         DownloadDynamicIsland.showCrossSourceSwitched(result.music.getName(),
                                 result.platformLabel);
-                        try {
-                            NCMScreen.getInstance().reloadCurrentPanel();
-                        } catch (Throwable ignored) {
-                        }
+                        CloudMusic.postView(PlaybackView::panelChanged);
                     }
                 });
             }

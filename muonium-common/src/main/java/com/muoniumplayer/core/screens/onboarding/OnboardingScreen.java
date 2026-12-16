@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.onboarding;
 
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.screens.ScreenInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
@@ -44,7 +45,7 @@ public final class OnboardingScreen extends ExtensionScreen
         implements SharedConstants, OnboardingController {
     private final ScrollInput.Capture scrollCapture = ScreenInput.scrollCapture();
 
-    private static final long STEP_TRANSITION_NANOS = 360_000_000L;
+    private static final double STEP_TRANSITION_MS = 360;
     private static final double STEP_DESIGN_WIDTH = 620.0;
     private static final double STEP_DESIGN_HEIGHT = 410.0;
     /**
@@ -65,7 +66,7 @@ public final class OnboardingScreen extends ExtensionScreen
     private int stepIndex;
     private int previousStepIndex = -1;
     private int transitionDirection;
-    private long transitionStartedAt = -1L;
+    private final Tween stepTransition = new Tween(1, STEP_TRANSITION_MS, time -> time);
     private double alpha;
     private long pageStartedAt = System.nanoTime();
     private long openedAt = pageStartedAt;
@@ -877,18 +878,14 @@ public final class OnboardingScreen extends ExtensionScreen
     private void beginStepTransition(int direction) {
         previousStepIndex = stepIndex;
         transitionDirection = direction;
-        transitionStartedAt = System.nanoTime();
+        stepTransition.jump(0);
+        stepTransition.update(1, System.nanoTime());
     }
 
     private double stepTransitionProgress() {
-        if (transitionStartedAt < 0L || previousStepIndex < 0) return 1.0;
-        long age = System.nanoTime() - transitionStartedAt;
-        if (age >= STEP_TRANSITION_NANOS) {
-            previousStepIndex = -1;
-            transitionStartedAt = -1L;
-            return 1.0;
-        }
-        return Math.max(0.0, Math.min(1.0, age / (double) STEP_TRANSITION_NANOS));
+        double progress = stepTransition.update(1, System.nanoTime());
+        if (progress >= 1) previousStepIndex = -1;
+        return progress;
     }
 
     private boolean isStepTransitionActive() {

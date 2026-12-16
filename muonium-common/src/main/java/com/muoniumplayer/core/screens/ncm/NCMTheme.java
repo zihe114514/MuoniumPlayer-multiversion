@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
+import com.muoniumplayer.core.utils.logging.Logger;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 
@@ -18,6 +20,8 @@ import com.muoniumplayer.core.ncm.music.CoverThemePalette;
 /** 播放器主题：读取主题色时实时生效，切换时使用平滑颜色过渡。 */
 public final class NCMTheme {
 
+    private static final Logger LOGGER = new Logger("NCMTheme");
+    private static boolean saveFailureReported;
     private static final File FILE = ConfigPaths.THEME;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final long TRANSITION_DURATION_NANOS = 950_000_000L;
@@ -63,7 +67,9 @@ public final class NCMTheme {
             if (object != null && object.has("custom") && object.get("custom").isJsonObject()) {
                 readCustomColors(object.getAsJsonObject("custom"));
             }
-        } catch (Throwable ignored) {
+        } catch (java.io.IOException | JsonParseException | IllegalStateException
+                 | UnsupportedOperationException | SecurityException failure) {
+            LOGGER.warn("读取主题失败，使用默认主题 (" + failure.getClass().getSimpleName() + ")");
             current = ThemePreset.VELVET_ROSE;
             CUSTOM_BY_THEME.clear();
         }
@@ -286,30 +292,9 @@ public final class NCMTheme {
         CUSTOM_BY_THEME.clear();
         for (Map.Entry<String, com.google.gson.JsonElement> entry : root.entrySet()) {
             if (!entry.getValue().isJsonObject()) continue;
-            EnumMap<NCMScreen.ColorType, Integer> map = parseColorMap(entry.getValue().getAsJsonObject());
+            EnumMap<NCMScreen.ColorType, Integer> map = ThemeColors.read(entry.getValue().getAsJsonObject());
             if (!map.isEmpty()) CUSTOM_BY_THEME.put(entry.getKey(), map);
         }
-    }
-
-    private static EnumMap<NCMScreen.ColorType, Integer> parseColorMap(JsonObject colors) {
-        EnumMap<NCMScreen.ColorType, Integer> map = new EnumMap<NCMScreen.ColorType, Integer>(NCMScreen.ColorType.class);
-        for (Map.Entry<String, com.google.gson.JsonElement> entry : colors.entrySet()) {
-            NCMScreen.ColorType type = parseColorType(entry.getKey());
-            if (type == null) continue;
-            try {
-                String raw = entry.getValue().getAsString().trim();
-                if (raw.startsWith("#")) raw = raw.substring(1);
-                map.put(type, (int) (Long.parseLong(raw, 16) & 0xFFFFFFL));
-            } catch (Throwable ignored) {}
-        }
-        return map;
-    }
-
-    private static JsonObject writeColorMap(EnumMap<NCMScreen.ColorType, Integer> map) {
-        JsonObject colors = new JsonObject();
-        if (map != null) for (Map.Entry<NCMScreen.ColorType, Integer> entry : map.entrySet())
-            colors.addProperty(entry.getKey().name(), String.format("#%06X", entry.getValue() & 0xFFFFFF));
-        return colors;
     }
 
     private static JsonObject writeCustomColors() {
@@ -318,7 +303,7 @@ public final class NCMTheme {
             if (themeEntry.getValue() == null || themeEntry.getValue().isEmpty()) {
                 continue;
             }
-            root.add(themeEntry.getKey(), writeColorMap(themeEntry.getValue()));
+            root.add(themeEntry.getKey(), ThemeColors.write(themeEntry.getValue()));
         }
         return root;
     }
@@ -334,7 +319,7 @@ public final class NCMTheme {
     private static JsonObject themeUnit(ThemePreset theme, EnumMap<NCMScreen.ColorType, Integer> colors) {
         JsonObject unit = new JsonObject();
         unit.addProperty("id", theme.getId());
-        unit.add("customColors", writeColorMap(colors));
+        unit.add("customColors", ThemeColors.write(colors));
         return unit;
     }
 
@@ -370,7 +355,7 @@ public final class NCMTheme {
         }
         if (unit != null && problem == null) {
             EnumMap<NCMScreen.ColorType, Integer> colors = unit.has("customColors") && unit.get("customColors").isJsonObject()
-                    ? parseColorMap(unit.getAsJsonObject("customColors")) : null;
+                    ? ThemeColors.read(unit.getAsJsonObject("customColors")) : null;
             EnumMap<NCMScreen.ColorType, Integer> before = CUSTOM_BY_THEME.get(target.getId());
             boolean colorsChange = colors != null && !colors.equals(before == null
                     ? new EnumMap<NCMScreen.ColorType, Integer>(NCMScreen.ColorType.class) : before);
@@ -432,18 +417,6 @@ public final class NCMTheme {
         dynamicThemeVersion = state.has("dynamicThemeVersion") ? state.get("dynamicThemeVersion").getAsInt() : -1;
         persistPresetTheme();
         HudConfig.savePresetState();
-    }
-
-    private static NCMScreen.ColorType parseColorType(String name) {
-        if (name == null) {
-            return null;
-        }
-        for (NCMScreen.ColorType type : NCMScreen.ColorType.values()) {
-            if (type.name().equalsIgnoreCase(name.trim())) {
-                return type;
-            }
-        }
-        return null;
     }
 
     private static void syncDynamicThemeLocked(boolean captureTransition) {
@@ -539,8 +512,10 @@ public final class NCMTheme {
                 object.add("custom", custom);
             }
             JsonConfigStorage.writeObject(FILE, GSON, object);
-
-        } catch (Throwable ignored) {
+            saveFailureReported = false;
+        } catch (java.io.IOException | JsonParseException | SecurityException failure) {
+            if (!saveFailureReported) LOGGER.warn("保存主题失败 (" + failure.getClass().getSimpleName() + ")");
+            saveFailureReported = true;
         }
     }
 

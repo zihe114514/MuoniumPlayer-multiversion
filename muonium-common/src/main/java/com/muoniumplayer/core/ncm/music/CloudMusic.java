@@ -74,7 +74,7 @@ public class CloudMusic implements SharedConstants {
         playbackView = view;
     }
 
-    private static void postView(java.util.function.Consumer<PlaybackView> update) {
+    static void postView(java.util.function.Consumer<PlaybackView> update) {
         PlaybackView view = playbackView;
         if (view == null) return;
         MultiThreadingUtil.runOnMainThread(() -> {
@@ -6451,23 +6451,8 @@ public class CloudMusic implements SharedConstants {
         return LyricChorusMarker.emphasis(line, songProgress + lyricOffsetMillis);
     }
 
-    public static void resetLyricPositionUpdate() {
-        LyricDisplay.resetPositions(lyrics);
-    }
-
     public static void resetLyricStatus() {
         LyricDisplay.resetStatus(lyrics);
-    }
-
-    public static void setLyricsProgress(float progress) {
-        if (lyrics.isEmpty()) return;
-
-        try {
-            LyricDisplay.resetForSeek(lyrics);
-            updateCurrentLyric(progress);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
     }
 
     public static String getSecondaryLyrics(LyricLine lyricLine) {

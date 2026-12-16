@@ -9,7 +9,6 @@ import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 import com.muoniumplayer.core.utils.json.JsonUtils;
@@ -591,7 +590,7 @@ public final class PersonalFmManager {
         }
         prefetchedNext = candidate;
         DownloadDynamicIsland.showPersonalFmPrefetched(candidate.getName());
-        NCMScreen.getInstance().reloadCurrentPanel();
+        CloudMusic.postView(PlaybackView::panelChanged);
     }
 
     /**
@@ -817,6 +816,6 @@ public final class PersonalFmManager {
     }
 
     private static void notifyUi() {
-        MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().reloadCurrentPanel());
+        CloudMusic.postView(PlaybackView::panelChanged);
     }
 }

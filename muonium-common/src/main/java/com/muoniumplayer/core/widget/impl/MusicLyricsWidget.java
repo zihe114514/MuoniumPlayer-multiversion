@@ -147,26 +147,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
      */
     private static final double KARAOKE_GLOW_FLOOR = .35;
 
-    /**
-     * 跳转不得重用来自不相关时间戳的动画位置。
-     * 将缓存位置标记为无效，使下一帧在恢复平滑跟随动画之前，
-     * 将每个可见行布局到其新位置。
-     */
-    public static void resetProgress(float progress) {
-        if (CloudMusic.lyrics.isEmpty()) return;
-
-        try {
-            CloudMusic.setLyricsProgress(progress);
-            synchronized (CloudMusic.lyrics) {
-                for (LyricLine line : CloudMusic.lyrics) {
-                    line.offsetY = Double.MIN_VALUE;
-                    line.lineAlpha = .4f;
-                }
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
     public static boolean hasSecondaryLyrics() {
         return CloudMusic.hasSecondaryLyrics();
     }

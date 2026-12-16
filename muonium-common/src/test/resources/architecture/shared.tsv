@@ -2,7 +2,6 @@ edge com.muoniumplayer.core.ncm.music.AmllTtmlLyricService -> com.muoniumplayer.
 edge com.muoniumplayer.core.ncm.music.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
-edge com.muoniumplayer.core.ncm.music.CrossSourceSwitcher -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.ncm.music.ExternalPlayback -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
@@ -25,8 +24,6 @@ edge com.muoniumplayer.core.ncm.music.MusicAudioCache -> com.muoniumplayer.core.
 edge com.muoniumplayer.core.ncm.music.MusicCoverService -> com.muoniumplayer.core.screens.ncm.CoverBackdropArtwork	1
 edge com.muoniumplayer.core.ncm.music.NeteaseMusicService -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.NeteasePlaybackHistoryReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
-edge com.muoniumplayer.core.ncm.music.PersonalFmManager -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
-edge com.muoniumplayer.core.ncm.music.PlaybackControls -> com.muoniumplayer.core.screens.ncm.MusicLyricsPanel	1
 edge com.muoniumplayer.core.ncm.music.PlaybackSession -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.QQQrcLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.QQQrcLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
@@ -35,7 +32,6 @@ edge com.muoniumplayer.core.ncm.music.QishuiMusicService -> com.muoniumplayer.co
 edge com.muoniumplayer.core.ncm.music.QishuiPlaybackReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.rendering.ui.AbstractWidget -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.rendering.ui.AbstractWidget -> com.muoniumplayer.core.screens.ncm.SPlayerStyle	1
-edge com.muoniumplayer.core.rendering.ui.ScrollInput -> com.muoniumplayer.core.screens.ncm.SPlayerStyle	1
 edge com.muoniumplayer.core.rendering.ui.container.ScrollPanel -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.rendering.ui.widgets.BrandIconWidget -> com.muoniumplayer.core.ncm.music.MusicPlatform	1
 edge com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget -> com.muoniumplayer.core.screens.ncm.PlayerIconAssets	1
@@ -68,8 +64,8 @@ file com.muoniumplayer.core.ncm.lxsource.LxSourceService	972
 file com.muoniumplayer.core.ncm.music.AudioPlayer	1369
 file com.muoniumplayer.core.ncm.music.BilibiliMusicService	910
 file com.muoniumplayer.core.ncm.music.BodianMusicService	1088
-file com.muoniumplayer.core.ncm.music.CloudMusic	6596
-file com.muoniumplayer.core.ncm.music.CrossSourceSwitcher	1086
+file com.muoniumplayer.core.ncm.music.CloudMusic	6581
+file com.muoniumplayer.core.ncm.music.CrossSourceSwitcher	1082
 file com.muoniumplayer.core.ncm.music.ExternalMediaService	735
 file com.muoniumplayer.core.ncm.music.ExternalPlayback	666
 file com.muoniumplayer.core.ncm.music.GdStudioMusicService	1118
@@ -84,7 +80,7 @@ file com.muoniumplayer.core.ncm.music.MusicSpin	965
 file com.muoniumplayer.core.ncm.music.NeteaseClientLogUploader	605
 file com.muoniumplayer.core.ncm.music.NeteaseListenTogetherService	949
 file com.muoniumplayer.core.ncm.music.NeteaseMusicService	1833
-file com.muoniumplayer.core.ncm.music.PersonalFmManager	822
+file com.muoniumplayer.core.ncm.music.PersonalFmManager	821
 file com.muoniumplayer.core.ncm.music.PlaylistImportService	683
 file com.muoniumplayer.core.ncm.music.QQQrcLyricService	665
 file com.muoniumplayer.core.ncm.music.QishuiCompanionDownload	1070
@@ -107,7 +103,7 @@ file com.muoniumplayer.core.rendering.ui.AbstractWidget	1155
 file com.muoniumplayer.core.rendering.ui.container.ScrollPanel	1083
 file com.muoniumplayer.core.screens.hud.HudSettingsModel	1522
 file com.muoniumplayer.core.screens.ncm.AccountManagerOverlay	2868
-file com.muoniumplayer.core.screens.ncm.AddToPlaylistOverlay	744
+file com.muoniumplayer.core.screens.ncm.AddToPlaylistOverlay	728
 file com.muoniumplayer.core.screens.ncm.AnnouncementOverlay	618
 file com.muoniumplayer.core.screens.ncm.AppleLyricRenderer	990
 file com.muoniumplayer.core.screens.ncm.CadenzaLyricRenderer	1330
@@ -116,11 +112,11 @@ file com.muoniumplayer.core.screens.ncm.ListenTogetherOverlay	1109
 file com.muoniumplayer.core.screens.ncm.LyricParser	1277
 file com.muoniumplayer.core.screens.ncm.LyricSearchOverlay	2259
 file com.muoniumplayer.core.screens.ncm.LyricStyleQuickPanel	1936
-file com.muoniumplayer.core.screens.ncm.MusicLyricsPanel	2228
+file com.muoniumplayer.core.screens.ncm.MusicLyricsPanel	1938
 file com.muoniumplayer.core.screens.ncm.MusicSearchOverlay	935
 file com.muoniumplayer.core.screens.ncm.MusicSourceOverlay	2236
 file com.muoniumplayer.core.screens.ncm.NCMScreen	2911
-file com.muoniumplayer.core.screens.ncm.NCMTheme	623
+file com.muoniumplayer.core.screens.ncm.NCMTheme	609
 file com.muoniumplayer.core.screens.ncm.NcmSheet	1233
 file com.muoniumplayer.core.screens.ncm.PlaylistCreateSheet	632
 file com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet	2321
@@ -140,7 +136,7 @@ file com.muoniumplayer.core.screens.ncm.panels.NeteaseDiscoveryPanel	858
 file com.muoniumplayer.core.screens.ncm.panels.PersonalFmPanel	1426
 file com.muoniumplayer.core.screens.ncm.panels.PlayQueuePanel	977
 file com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel	1211
-file com.muoniumplayer.core.screens.onboarding.OnboardingScreen	1115
+file com.muoniumplayer.core.screens.onboarding.OnboardingScreen	1113
 file com.muoniumplayer.core.screens.onboarding.OnboardingUi	704
 file com.muoniumplayer.core.settings.ConfigPaths	722
 file com.muoniumplayer.core.settings.HudConfig	1601
@@ -152,7 +148,7 @@ file com.muoniumplayer.core.viper.ViperPresetEditor	687
 file com.muoniumplayer.core.viper.dsp.ViPER	921
 file com.muoniumplayer.core.viper.dsp.ViPERParams	1002
 file com.muoniumplayer.core.widget.impl.BlossomLyricStyle	1033
-file com.muoniumplayer.core.widget.impl.MusicLyricsWidget	1388
+file com.muoniumplayer.core.widget.impl.MusicLyricsWidget	1368
 file com.muoniumplayer.ffmpeg.bridge.FfmpegNativeAssetsImpl	616
 file com.muoniumplayer.party.MpPartyClient	2744
 file com.muoniumplayer.party.relay.MpRelay	616
@@ -203,7 +199,7 @@ method com.muoniumplayer.core.ncm.api.CloudMusicApi/CloudMusicApi#playlistTrackA
 method com.muoniumplayer.core.ncm.apple.AppleNativeEngine/AppleNativeEngine#fetchEncryptedFmp4AndAssemble(HttpClient,String,String,String,byte[],int)	102
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#buildClassicMoov(byte[],int,int,List<Integer>,List<Integer>,int,long)	84
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#decryptFragmentCollect(byte[],byte[],AppleCencDecryptor.BoxView,AppleCencDecryptor.BoxView,ByteArrayOutputStream,List<Integer>,List<Integer>)	93
-method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#analyseArmedTrack(ArmPreparation,Music,int,long,long,File,AudioPlayer,long)	100
+method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#analyseArmedTrack(ArmPreparation,Music,int,long,long,File,AudioPlayer,long)	99
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#armTrack(ArmPreparation,Music,int,long,long)	103
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#cachedAudioFileLocked(String,String,Music,Quality,boolean,boolean,String,File)	141
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#completeHandover(AudioPlayer,ArmedTrack,long,ManualSelection)	114
@@ -249,7 +245,7 @@ method com.muoniumplayer.core.screens.ncm.AccountManagerOverlay/AccountManagerOv
 method com.muoniumplayer.core.screens.ncm.AccountManagerOverlay/AccountManagerOverlay#showDetail(MusicPlatform,boolean)	219
 method com.muoniumplayer.core.screens.ncm.AccountManagerOverlay/AccountManagerOverlay#showKuGouTokenLogin()	81
 method com.muoniumplayer.core.screens.ncm.AccountManagerOverlay/AccountManagerOverlay#startQrLogin(MusicPlatform,long,boolean)	103
-method com.muoniumplayer.core.screens.ncm.AddToPlaylistOverlay/AddToPlaylistOverlay#onInit()	110
+method com.muoniumplayer.core.screens.ncm.AddToPlaylistOverlay/AddToPlaylistOverlay#onInit()	91
 method com.muoniumplayer.core.screens.ncm.AnnouncementOverlay/AnnouncementOverlay#buildCard()	96
 method com.muoniumplayer.core.screens.ncm.AppleCoverBackdrop/AppleCoverBackdrop#render(double,double,double,double,float,CloudMusic.PlaybackSnapshot,boolean)	83
 method com.muoniumplayer.core.screens.ncm.AppleLyricRenderer/AppleLyricRenderer#draw(double,double,double,double,float,double,LyricLine,double)	161
@@ -271,7 +267,7 @@ method com.muoniumplayer.core.screens.ncm.LyricStyleQuickPanel/LyricStyleQuickPa
 method com.muoniumplayer.core.screens.ncm.LyricStyleQuickPanel/LyricStyleQuickPanel#renderRow(Row,double,double,float)	134
 method com.muoniumplayer.core.screens.ncm.ModelInstallNoticeOverlay/ModelInstallNoticeOverlay#onInit()	169
 method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#renderControlsPart(double,double,double,double,double,double,float,CloudMusic.PlaybackSnapshot,PlaybackPresentation)	232
-method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#renderLyrics(double,double,double,double,double,double,int,float,CloudMusic.PlaybackSnapshot,double,double)	124
+method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#renderLyrics(double,double,double,double,double,double,int,float,CloudMusic.PlaybackSnapshot,double,double)	121
 method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#renderQplayerColumn(LyricLine,int,double,float,float,double,double,double,double,double)	189
 method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#updateLyricPositions(double,double,double,LyricLine,double,boolean)	115
 method com.muoniumplayer.core.screens.ncm.MusicSourceOverlay/MusicSourceOverlay#buildLxUrlDialog()	140

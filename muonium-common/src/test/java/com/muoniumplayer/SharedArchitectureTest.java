@@ -9,21 +9,57 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SharedArchitectureTest {
+    private static final String MUSIC = "edge com.muoniumplayer.core.ncm.music.";
+    private static final String SCREEN = "com.muoniumplayer.core.screens.ncm.";
+    private static final Set<String> LEGACY_TYPES = Set.of(SCREEN + "LyricLine", SCREEN + "LyricParser",
+            SCREEN + "LyricDuetGroups", SCREEN + "NCMPlayerConfig", SCREEN + "CoverBackdropArtwork");
+
     @Test
     void sharedLayersDoNotAcquireMorePageDependencies() throws IOException {
         Path root = ProjectPaths.repoRoot();
         var baseline = Files.readAllLines(root.resolve("muonium-common/src/test/resources/architecture/shared.tsv"));
-        var increases = ArchitectureScan.scan(root).increases(baseline);
+        var scan = ArchitectureScan.scan(root);
+        var increases = scan.increases(baseline);
+        var current = Set.copyOf(scan.baseline());
+        var stale = baseline.stream().filter(row -> row.startsWith("edge ") && !current.contains(row)).toList();
+        assertTrue(stale.isEmpty(), () -> "移除已失效的依赖例外 " + stale);
+
         var report = ProjectPaths.versionRoot().resolve("build/architecture/increases.txt");
         Files.createDirectories(report.getParent());
         Files.write(report, increases);
         var edges = increases.stream().filter(s -> s.startsWith("edge ")).toList();
         assertTrue(edges.isEmpty(), () -> "新增反向依赖，请将页面或播放细节移交调用方\n" + String.join("\n", edges));
+        current.forEach(SharedArchitectureTest::checkRetiredDependencies);
+    }
+
+    // 即使误将测量报告整份覆盖基线，也不能重新允许播放代码操作屏幕或 HUD。
+    private static void checkRetiredDependencies(String row) {
+        assertFalse(row.startsWith("edge com.muoniumplayer.core.rendering.ui.ScrollInput -> "), row);
+        if (!row.startsWith(MUSIC)) return;
+        String target = row.substring(row.indexOf(" -> ") + 4, row.indexOf('\t'));
+        assertTrue(LEGACY_TYPES.contains(target), row);
+        assertFalse(row.startsWith(MUSIC + "CloudMusic -> " + SCREEN + "LyricParser\t"), row);
+    }
+
+    @Test
+    void playbackCannotBypassTheViewViaHudWidgets(@TempDir Path root) throws IOException {
+        Path source = Files.createDirectories(root.resolve("muonium-common/src/main/java"));
+        Path party = Files.createDirectories(root.resolve("mpparty-common/src/main/java"));
+        Files.writeString(party.resolve("Room.java"), "class Room {}");
+        Files.writeString(source.resolve("Seek.java"), """
+                package com.muoniumplayer.core.ncm.music;
+                import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
+                class Seek {}
+                """);
+        assertEquals(List.of("edge com.muoniumplayer.core.ncm.music.Seek -> "
+                + "com.muoniumplayer.core.widget.impl.MusicLyricsWidget\t1"), ArchitectureScan.scan(root).baseline());
     }
 
     @Test

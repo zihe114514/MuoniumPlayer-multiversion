@@ -3,6 +3,7 @@ package com.muoniumplayer.core.ncm.music;
 import org.junit.jupiter.api.Test;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.screens.ncm.LyricLine;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -13,6 +14,43 @@ class PlaybackControlsTest {
         assertEquals(.1f, PlaybackControls.clampVolume(Float.NaN));
         assertEquals(0, PlaybackControls.clampVolume(-1));
         assertEquals(1, PlaybackControls.clampVolume(7));
+    }
+
+    @Test void staleSeekCannotResetLyricsOfTheNextSession() {
+        var previous = CloudMusic.currentSession;
+        var current = new PlaybackSession(CloudMusic.generation.get(), "probe", 1);
+        var replaced = new PlaybackSession(current.sessionId, "probe", 1);
+        LyricLine line = new LyricLine(0, "test");
+        line.scrollWidth = 32;
+        line.shouldUpdatePosition = true;
+        LyricLine previousLine = CloudMusic.currentLyric;
+        CloudMusic.lyrics.add(line);
+        try {
+            CloudMusic.currentSession = current;
+            PlaybackControls.LyricSeek oldSession, earlier, latest;
+            synchronized (CloudMusic.PLAYER_STATE_LOCK) {
+                oldSession = PlaybackControls.LyricSeek.capture(replaced, CloudMusic.player, 100);
+            }
+            oldSession.apply();
+            assertEquals(32, line.scrollWidth);
+            synchronized (CloudMusic.PLAYER_STATE_LOCK) {
+                earlier = PlaybackControls.LyricSeek.capture(current, CloudMusic.player, 200);
+                latest = PlaybackControls.LyricSeek.capture(current, CloudMusic.player, 300);
+            }
+            earlier.apply();
+            assertTrue(line.shouldUpdatePosition);
+            latest.apply();
+            assertFalse(line.shouldUpdatePosition);
+            assertEquals(0, line.scrollWidth);
+            current.invalidate();
+            line.scrollWidth = 32;
+            latest.apply();
+            assertEquals(32, line.scrollWidth);
+        } finally {
+            CloudMusic.currentSession = previous;
+            CloudMusic.currentLyric = previousLine;
+            CloudMusic.lyrics.remove(line);
+        }
     }
 
     @Test void invalidatedSameIdSessionCannotAcceptUserCommands() {

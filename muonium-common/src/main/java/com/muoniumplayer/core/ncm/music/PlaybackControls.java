@@ -6,9 +6,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic.PlayPauseResult;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConnectMirror;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.screens.ncm.MusicLyricsPanel;
 import com.muoniumplayer.core.settings.HudConfig;
-import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
 import com.muoniumplayer.party.MpPartyClient;
 import repackage.processing.sound.Engine;
 
@@ -20,6 +18,34 @@ import static com.muoniumplayer.core.ncm.music.CloudMusic.player;
 /** 播放命令的路由与本地提交。设备重启和淡化收尾归播放监督线程。 */
 final class PlaybackControls {
     private PlaybackControls() {}
+
+    // 只在 PLAYER_STATE_LOCK 内递增。后一次拖动先完成时，旧事件不能再回写歌词。
+    private static volatile long seekSequence;
+
+    record LyricSeek(PlaybackSession session, AudioPlayer deck, long sequence, float positionMillis) {
+        static LyricSeek capture(PlaybackSession session, AudioPlayer deck, float positionMillis) {
+            return new LyricSeek(session, deck, ++seekSequence, positionMillis);
+        }
+
+        private boolean current() {
+            return sequence == seekSequence && currentSession == session && player == deck
+                    && (session == null || session.isActive());
+        }
+
+        void apply() {
+            long revision;
+            synchronized (CloudMusic.lyrics) {
+                if (!current()) return;
+                LyricDisplay.resetForSeek(CloudMusic.lyrics);
+                CloudMusic.updateCurrentLyric(positionMillis);
+                LyricDisplay.resetPositions(CloudMusic.lyrics);
+                revision = CloudMusic.lyricsRevision;
+            }
+            CloudMusic.postView(view -> {
+                if (current() && CloudMusic.lyricsRevision == revision) view.seekApplied();
+            });
+        }
+    }
 
     static float clampVolume(float volume) {
         return Float.isFinite(volume) ? Math.max(0f, Math.min(1f, volume)) : .10f;
@@ -79,22 +105,22 @@ final class PlaybackControls {
             return true;
         }
 
-        float actual;
+        LyricSeek seek;
         synchronized (PLAYER_STATE_LOCK) {
             if (expected != null && !isExpectedPlayback(expected)) return false;
             AudioPlayer deck = player;
+            PlaybackSession session = currentSession;
             if (deck == null || currentlyPlaying == null) return false;
             float total = deck.getTotalTimeMillis();
             if (!Float.isFinite(total) || total <= 0) return false;
             float target = relative ? deck.getCurrentTimeMillis() + millis : millis;
             if (!Float.isFinite(target)) return false;
             deck.setPlaybackTime(Math.max(0f, Math.min(total, target)));
-            actual = deck.getCurrentTimeMillis();
+            seek = LyricSeek.capture(session, deck, deck.getCurrentTimeMillis());
             // 与读头移动同属一次会话。这里只置位，不能在 UI 上结束交叠。
             CloudMusic.onSeekApplied();
         }
-        MusicLyricsWidget.resetProgress(actual);
-        MusicLyricsPanel.resetProgress(actual);
+        seek.apply();
         CloudMusic.noteSeekForResume();
         return true;
     }

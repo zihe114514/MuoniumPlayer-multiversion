@@ -19,6 +19,16 @@ public final class NcmPlaybackView implements PlaybackView {
     }
 
     @Override
+    public void panelChanged() {
+        NCMScreen.getInstance().reloadCurrentPanel();
+    }
+
+    @Override
+    public void seekApplied() {
+        MusicLyricsPanel.relayoutAfterSeek();
+    }
+
+    @Override
     public void lyricsChanged() {
         MusicLyricsPanel.updateLyricPositionsImmediate(
                 NCMScreen.getInstance().getPanelWidth() * MusicLyricsPanel.getLyricWidthFactor());

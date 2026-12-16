@@ -29,6 +29,7 @@ class LyricDisplayTest {
         line.words.add(word);
         line.shouldUpdatePosition = true;
         line.offsetX = line.targetOffsetX = line.scrollWidth = line.offsetY = 42;
+        line.lineAlpha = 1;
         word.alpha = 1;
         word.progress = word.emphasizes[0] = 1;
         var lines = List.of(line);
@@ -37,6 +38,7 @@ class LyricDisplayTest {
         assertEquals(0, line.offsetX);
         assertEquals(0, line.targetOffsetX);
         assertEquals(Double.MIN_VALUE, line.offsetY);
+        assertEquals(.4f, line.lineAlpha);
         assertEquals(0, word.alpha);
         assertEquals(0, word.progress);
         assertEquals(1, word.emphasizes[0]);

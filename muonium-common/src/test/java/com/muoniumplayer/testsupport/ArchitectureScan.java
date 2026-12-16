@@ -118,7 +118,8 @@ public final class ArchitectureScan {
         boolean playback = owner.startsWith(ROOT + "core.ncm.music.") || owner.startsWith(ROOT + "playback.");
         boolean page = target.startsWith(ROOT + "core.screens.") || target.startsWith(ROOT + "features.")
                 || target.startsWith(ROOT + "party.ui.");
-        return (base || playback) && page || base && (target.startsWith(ROOT + "core.ncm.music.")
+        return playback && target.startsWith(ROOT + "core.widget.")
+                || (base || playback) && page || base && (target.startsWith(ROOT + "core.ncm.music.")
                 || target.startsWith(ROOT + "playback."));
     }
 

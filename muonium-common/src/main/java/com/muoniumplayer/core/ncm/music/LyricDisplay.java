@@ -32,6 +32,7 @@ final class LyricDisplay {
             line.scrollWidth = 0;
             line.offsetX = 0;
             line.offsetY = Double.MIN_VALUE;
+            line.lineAlpha = .4f;
             line.targetOffsetX = 0;
             for (LyricLine.Word word : line.words) {
                 word.alpha = 0.0f;

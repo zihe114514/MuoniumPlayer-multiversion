@@ -33,7 +33,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
     private static final double ROW_HEIGHT = 72.0;
     private static final double ROW_GAP = 8.0;
 
-    public Music music;
+    public final Music music;
     /** 接力板起点由 NCMScreen 从被点击的列表控件传入。 */
     private SheetHeroRelay.Origin heroOrigin;
     private LabelWidget heroTarget;
@@ -71,14 +71,8 @@ public class AddToPlaylistOverlay extends NCMPanel {
     private double preferredHeight = 640;
     private String accountSourceLabel = "本地与云端";
     private ScrollPanel playlistList;
-    private boolean observedKuGouLoading;
-    private boolean observedKuGouLoaded;
-    private boolean observedBodianLoading;
-    private boolean observedBodianLoaded;
-    private boolean observedQQLoading;
-    private boolean observedQQLoaded;
-    private boolean observedSpotifyLoading;
-    private boolean observedSpotifyLoaded;
+    private boolean observedLoading;
+    private boolean observedLoaded;
     private List<PlayList> displayedPlaylists = new ArrayList<>();
 
     private enum FeedbackState {
@@ -182,42 +176,22 @@ public class AddToPlaylistOverlay extends NCMPanel {
             if (!closing && music != null && music.isKuGou()) {
                 boolean loading = KuGouMusicService.areUserPlaylistsLoading();
                 boolean loaded = KuGouMusicService.areUserPlaylistsLoaded();
-                accountSourceLabel = loading ? "正在加载酷狗歌单" : "本地 · 酷狗";
-                if (loading != observedKuGouLoading || loaded != observedKuGouLoaded) {
-                    observedKuGouLoading = loading;
-                    observedKuGouLoaded = loaded;
-                    rebuildPlaylistList();
-                }
+                observePlaylistState(loading, loaded, loading ? "正在加载酷狗歌单" : "本地 · 酷狗");
             }
             if (!closing && music != null && music.isBodian()) {
                 boolean loading = BodianMusicService.areUserPlaylistsLoading();
                 boolean loaded = BodianMusicService.areUserPlaylistsLoaded();
-                accountSourceLabel = loading ? "正在加载波点歌单" : "本地 · 波点音乐";
-                if (loading != observedBodianLoading || loaded != observedBodianLoaded) {
-                    observedBodianLoading = loading;
-                    observedBodianLoaded = loaded;
-                    rebuildPlaylistList();
-                }
+                observePlaylistState(loading, loaded, loading ? "正在加载波点歌单" : "本地 · 波点音乐");
             }
             if (!closing && music != null && music.isQQ()) {
                 boolean loading = NeteaseMusicService.areQQUserPlaylistsLoading();
                 boolean loaded = NeteaseMusicService.areQQUserPlaylistsLoaded();
-                accountSourceLabel = loading ? "正在加载 QQ 音乐歌单" : "本地 · QQ 音乐";
-                if (loading != observedQQLoading || loaded != observedQQLoaded) {
-                    observedQQLoading = loading;
-                    observedQQLoaded = loaded;
-                    rebuildPlaylistList();
-                }
+                observePlaylistState(loading, loaded, loading ? "正在加载 QQ 音乐歌单" : "本地 · QQ 音乐");
             }
             if (!closing && music != null && music.isSpotify()) {
                 boolean loading = SpotifyMusicService.areUserPlaylistsLoading();
                 boolean loaded = SpotifyMusicService.areUserPlaylistsLoaded();
-                accountSourceLabel = loading ? "正在加载 Spotify 歌单" : "本地 · Spotify";
-                if (loading != observedSpotifyLoading || loaded != observedSpotifyLoaded) {
-                    observedSpotifyLoading = loading;
-                    observedSpotifyLoaded = loaded;
-                    rebuildPlaylistList();
-                }
+                observePlaylistState(loading, loaded, loading ? "正在加载 Spotify 歌单" : "本地 · Spotify");
             }
         });
         dialog = NcmExpressive.shell(this, 620, () -> preferredHeight,
@@ -274,6 +248,15 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 if (!closing && canPresentResult()) rebuildPlaylistList();
             }));
         }
+    }
+
+    // 一个收藏弹层只服务当前歌曲所属的账号。服务已在加载时可能不再登记回调。
+    private void observePlaylistState(boolean loading, boolean loaded, String label) {
+        accountSourceLabel = label;
+        if (loading == observedLoading && loaded == observedLoaded) return;
+        observedLoading = loading;
+        observedLoaded = loaded;
+        rebuildPlaylistList();
     }
 
     private void buildFeedbackPanel() {

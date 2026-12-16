@@ -363,9 +363,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         }
     }
 
-    public static void resetProgress(float progress) {
-        CloudMusic.updateCurrentLyric(progress);
-        CloudMusic.resetLyricPositionUpdate();
+    static void relayoutAfterSeek() {
         updateLyricPositionsImmediate(getCurrentLyricViewportWidth());
     }
 
