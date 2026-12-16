@@ -69,6 +69,21 @@ public final class EffectsPaint implements AutoCloseable {
         canvas.drawCircle((float) x, (float) y, (float) radius, fill.setColor(color));
     }
 
+    void equalizerCurve(Canvas canvas, double[] frequencies, double[] gains, Box plot, int color) {
+        try (PathBuilder builder = new PathBuilder()) {
+            for (int i = 0; i < frequencies.length; i++) {
+                float x = (float) EffectsLayout.frequencyX(frequencies[i], plot), y = (float) EffectsLayout.gainY(gains[i], plot);
+                if (i == 0) builder.moveTo(x, y);
+                else {
+                    float px = (float) EffectsLayout.frequencyX(frequencies[i - 1], plot), py = (float) EffectsLayout.gainY(gains[i - 1], plot);
+                    float mid = (px + x) * .5f;
+                    builder.cubicTo(mid, py, mid, y, x, y);
+                }
+            }
+            try (Path line = builder.build()) { path(canvas, line, 2.3, color); }
+        }
+    }
+
     public void path(Canvas canvas, Path path, double width, int color) {
         canvas.drawPath(path, stroke.setColor(color).setStrokeWidth((float) width));
     }

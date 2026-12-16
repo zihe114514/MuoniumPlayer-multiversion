@@ -139,7 +139,7 @@ class AutomixAdvancedModeStaticTest {
     @Test
     @DisplayName("进阶模式是独立开关，不与处理方案（引擎）绑定")
     void modelExposesTheSwitch() throws Exception {
-        String model = read(screens("hud", "HudSettingsModel.java"));
+        String model = read(screens("hud", "PlaybackHudSection.java"));
         assertTrue(model.contains("choice(\"处理方案\""),
                 "模型驱动的那套（内置编辑器与 OneConfig 桥）要有处理方案条目");
         assertTrue(model.contains("HudSettingsModel::setEngineChoice"),

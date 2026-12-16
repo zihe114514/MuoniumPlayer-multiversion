@@ -51,7 +51,7 @@ class IslandNoticeChannelStaticTest {
     @DisplayName("状态镜像允许即时抢占：只合并同类旧值，不绕过高优先级事件")
     void stateMirrorsReplaceInsteadOfQueueing() throws IOException {
         String source = read(ISLAND);
-        String instant = body(source, "private static boolean isInstantStateChannel(IslandNoticeType type)");
+        String instant = body(read(ISLAND.resolveSibling("IslandNoticeBacklog.java")), "static boolean isInstantStateChannel(IslandNoticeType type)");
 
         for (String channel : STATE_MIRRORS) {
             assertTrue(instant.contains(channel), "即时通道少了 " + channel + "：它报的是当前值，不该排队");
@@ -69,8 +69,8 @@ class IslandNoticeChannelStaticTest {
     @Test
     @DisplayName("事件类通知一条都不许进即时通道")
     void eventsNeverJoinTheInstantChannel() throws IOException {
-        String instant = body(read(ISLAND),
-                "private static boolean isInstantStateChannel(IslandNoticeType type)");
+        String instant = body(read(ISLAND.resolveSibling("IslandNoticeBacklog.java")),
+                "static boolean isInstantStateChannel(IslandNoticeType type)");
         for (String event : EVENTS) {
             assertFalse(instant.contains("IslandNoticeType." + event),
                     "即时通道里出现了 " + event + "：那是一次发生一件事，排到队尾去");

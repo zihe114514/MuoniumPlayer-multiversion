@@ -35,13 +35,9 @@ import com.muoniumplayer.core.viper.ViperRuntime;
 import com.muoniumplayer.core.viper.ViperWorkbenchCatalog;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
-import io.github.humbleui.skija.Path;
-import io.github.humbleui.skija.PathBuilder;
 
 import java.io.File;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -69,7 +65,6 @@ public class EffectsWorkbench extends NcmSheet {
         thread.setDaemon(true);
         return thread;
     });
-    private static final int HISTORY_LIMIT = 32;
 
     private enum Page {
         PRESETS("ViPER 预设", "预设", Icon.PRESETS), EQ("图形均衡器", "EQ", Icon.EQ),
@@ -182,14 +177,11 @@ public class EffectsWorkbench extends NcmSheet {
     private int strength = 100, stableMs = 15_000;
     private String notice = "正在读取音效配置…";
     private NoticeTone noticeTone = NoticeTone.INFO;
-    private String saveError;
     private boolean loading = true, busy, importing;
     private volatile boolean hostAlive = true;
     private boolean ownsInput = true;
-    private long operation, editorEpoch, editRevision;
-    private long queuedRevision = -1;
-    private int pendingSaves;
-    private final Deque<ViperPresetEditor> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
+    private long operation;
+    private final EffectsEdits edits = new EffectsEdits();
     private final List<Hit> hits = new ArrayList<>();
     private final Map<String, EffectsMotion> hover = new HashMap<>(), selection = new HashMap<>();
     private final Map<String, EffectsMotion.Spring> shape = new HashMap<>(), press = new HashMap<>();
@@ -469,9 +461,9 @@ public class EffectsWorkbench extends NcmSheet {
                 () -> flipEnvironment(current), !loading && !busy && (current != Page.TRACKS || PortablePlatform.SUPPORTED), bar);
         else {
             iconButton(canvas, "undo", new Box(bar.right() - 130, bar.y() + 6, 30, 30), Icon.UNDO, this::undo,
-                    editor != null && !undo.isEmpty() && !busy, false, bar);
+                    editor != null && edits.canUndo() && !busy, false, bar);
             iconButton(canvas, "redo", new Box(bar.right() - 94, bar.y() + 6, 30, 30), Icon.REDO, this::redo,
-                    editor != null && !redo.isEmpty() && !busy, false, bar);
+                    editor != null && edits.canRedo() && !busy, false, bar);
             toggle(canvas, "viper.master", new Box(bar.right() - 51, bar.y() + 7, 48, 30), enabled,
                     this::flipViper, !loading && !busy, bar);
         }
@@ -546,21 +538,21 @@ public class EffectsWorkbench extends NcmSheet {
     private void drawStatus(Canvas canvas) {
         Box status = layout.status;
         painter.line(canvas, status.x(), status.y(), status.right(), status.y(), 1, alpha(OUTLINE, .45));
-        int color = saveError != null ? ERROR : switch (noticeTone) {
+        int color = edits.error() != null ? ERROR : switch (noticeTone) {
             case INFO -> MUTED;
             case SUCCESS -> GREEN;
             case WARNING -> AMBER;
             case ERROR -> ERROR;
         };
-        String text = saveError != null ? "保存失败：" + saveError : pendingSaves > 0 ? "正在保存并应用…" : notice;
-        if (current == Page.TRACKS && saveError == null && pendingSaves == 0) {
+        String text = edits.error() != null ? "保存失败：" + edits.error() : edits.saving() ? "正在保存并应用…" : notice;
+        if (current == Page.TRACKS && edits.error() == null && !edits.saving()) {
             text = PortablePlatform.SUPPORTED ? tracks.detail() : "当前平台不支持随身多音轨";
             color = MUTED;
         }
         painter.circle(canvas, status.x() + 4, status.centerY(), 2.5, color);
-        painter.text(canvas, EffectsTypography.caption(), text, status.x() + 16, status.centerY(), Math.max(1, status.width() - (saveError == null ? 20 : 72)), color);
-        if (saveError != null) button(canvas, "save.retry", new Box(status.right() - 56, status.y() + 5, 56, 27), "重试", null,
-                () -> { queuedRevision = -1; commitEditor(); }, !busy && pendingSaves == 0, false, status);
+        painter.text(canvas, EffectsTypography.caption(), text, status.x() + 16, status.centerY(), Math.max(1, status.width() - (edits.error() == null ? 20 : 72)), color);
+        if (edits.error() != null) button(canvas, "save.retry", new Box(status.right() - 56, status.y() + 5, 56, 27), "重试", null,
+                this::commitEditor, !busy && !edits.saving(), false, status);
     }
 
     private double hover(String id, Box box, boolean available) {
@@ -762,7 +754,7 @@ public class EffectsWorkbench extends NcmSheet {
     private void reloadPresets() {
         Runnable reload = () -> stateJob(() -> { ViperRuntime.reload(); return load(); },
                 value -> applyLoaded(value, true), "已从磁盘重新读取音效配置");
-        if (saveError != null) confirm("重新读取配置", "将用磁盘版本替换当前工作副本。未成功保存的修改会丢弃。", reload);
+        if (edits.error() != null) confirm("重新读取配置", "将用磁盘版本替换当前工作副本。未成功保存的修改会丢弃。", reload);
         else reload.run();
     }
 
@@ -857,7 +849,7 @@ public class EffectsWorkbench extends NcmSheet {
             painter.line(canvas, x, plot.y(), x, plot.bottom(), .7, alpha(OUTLINE, .3));
             painter.centered(canvas, EffectsTypography.caption(), frequencyText(hz), new Box(x - 21, plot.bottom() + 10, 42, 19), MUTED);
         }
-        drawCurve(canvas, frequencies, display, plot, eq.enabled() ? PRIMARY : MUTED);
+        painter.equalizerCurve(canvas, frequencies, display, plot, eq.enabled() ? PRIMARY : MUTED);
         int shownBand = Math.max(0, Math.min(count - 1, view.eqBand));
         if (interactive) selectedBand = shownBand;
         double focus = Math.max(0, Math.min(1, shape("eq.focus", drag != null && drag.id.startsWith("eq."))));
@@ -963,21 +955,6 @@ public class EffectsWorkbench extends NcmSheet {
         };
     }
 
-    private void drawCurve(Canvas canvas, double[] frequencies, double[] gains, Box plot, int color) {
-        try (PathBuilder builder = new PathBuilder()) {
-            for (int i = 0; i < frequencies.length; i++) {
-                float x = (float) EffectsLayout.frequencyX(frequencies[i], plot), y = (float) EffectsLayout.gainY(gains[i], plot);
-                if (i == 0) builder.moveTo(x, y);
-                else {
-                    float px = (float) EffectsLayout.frequencyX(frequencies[i - 1], plot), py = (float) EffectsLayout.gainY(gains[i - 1], plot);
-                    float mid = (px + x) * .5f;
-                    builder.cubicTo(mid, py, mid, y, x, y);
-                }
-            }
-            try (Path line = builder.build()) { painter.path(canvas, line, 2.3, color); }
-        }
-    }
-
     private double drawFaders(Canvas canvas, ViperEqualizerModel eq, double top, int selected, boolean interactive) {
         double width = layout.viewport.width();
         double[] gains = eq.gains(), frequencies = eq.frequencies();
@@ -1064,11 +1041,11 @@ public class EffectsWorkbench extends NcmSheet {
             double stateTop = 18 + titleHeight + descriptionHeight;
             Box card = new Box(layout.viewport.x(), top, width, Math.max(88, stateTop + 28));
             painter.round(canvas, card, 18, CONTAINER);
-            painter.icon(canvas, categoryIcon(itemCategory), new Box(card.x() + 15, card.y() + 22, 25, 25), state.color);
+            painter.icon(canvas, categoryIcon(itemCategory), new Box(card.x() + 15, card.y() + 22, 25, 25), state.color());
             painter.paragraph(canvas, EffectsTypography.section(), title, card.x() + 54, card.y() + 12, titleWidth, TEXT);
             painter.paragraph(canvas, EffectsTypography.caption(), description, card.x() + 54, card.y() + 16 + titleHeight, textWidth, MUTED);
-            painter.text(canvas, EffectsTypography.caption(), state.label,
-                    card.x() + 54, card.y() + stateTop + 12, textWidth, state.color);
+            painter.text(canvas, EffectsTypography.caption(), state.label(),
+                    card.x() + 54, card.y() + stateTop + 12, textWidth, state.color());
             Box switchBox = new Box(card.right() - 105, card.y() + 10, 42, 30);
             if ("dynamicEq".equals(key)) {
                 menuSafeDynamicEnable(canvas, "group.toggle." + key, switchBox, on, interactive);
@@ -1102,58 +1079,14 @@ public class EffectsWorkbench extends NcmSheet {
         };
     }
 
-    private record EffectState(String label, int color) { }
-
-    private static String resourceField(String key) {
-        return switch (key) {
-            case "convolver" -> "kernelFile";
-            case "ddc" -> "device";
-            default -> null;
-        };
-    }
-
     private EffectState effectState(ViperPresetEditor draft, int group, boolean on) {
-        String key = draft.groupKey(group);
-        String field = resourceField(key);
-        boolean kernel = "convolver".equals(key);
-        String file = field == null ? "" : draft.getString(group, draft.fieldIndex(group, field), "").trim();
-        if (field != null && file.isEmpty()) {
-            return new EffectState(kernel ? "需选择卷积文件" : "需选择耳机校正文件", on ? AMBER : MUTED);
-        }
-        if (!on) return new EffectState(file.isEmpty() ? "已关闭" : "已关闭 · " + file, MUTED);
-        if (!enabled) return new EffectState("ViPER 总开关已关", AMBER);
-        if (saveError != null) return new EffectState("保存失败，当前修改未确认", AMBER);
-        if (pendingSaves > 0) return new EffectState("正在保存…", MUTED);
-        if (active == null) return new EffectState("尚未选用预设", MUTED);
-        if (field != null) {
-            var resources = ViperRuntime.preparedResources();
-            if (!file.equals(kernel ? resources.kernel() : resources.device())) {
-                return new EffectState("尚未加载 · " + file, AMBER);
-            }
-            boolean loaded = kernel ? resources.kernelLoaded() : resources.deviceLoaded();
-            if (loaded && kernel && draft.getNumber(group, draft.fieldIndex(group, "wet"), 1) == 0) {
-                return new EffectState("混合比例为 0%，只听到卷积前的声音", AMBER);
-            }
-            return loaded ? new EffectState("已加载 · " + file, GREEN) : new EffectState("文件不可用，已跳过 · " + file, AMBER);
-        }
-        if ("reverb".equals(key) && draft.getNumber(group, draft.fieldIndex(group, "wet"), 0) == 0) {
-            return new EffectState(silentMix(draft, group) ? "干声、湿声均为零，输出静音" : "湿声为零，只有原声", AMBER);
-        }
-        if ("masterLimiter".equals(key)) return new EffectState("固定输出段", MUTED);
-        String notice = ViperWorkbenchCatalog.settingNotice(draft, group);
-        if (notice != null) return new EffectState(notice, AMBER);
-        return new EffectState("已开启", GREEN);
-    }
-
-    private static boolean silentMix(ViperPresetEditor draft, int group) {
-        return draft.getNumber(group, draft.fieldIndex(group, "wet"), 0) == 0
-                && draft.getNumber(group, draft.fieldIndex(group, "dry"), 0) == 0;
+        return EffectState.describe(draft, group, on, enabled, active != null, edits, palette);
     }
 
     private void toggleEffect(int group, int enable, Box anchor) {
         String key = editor.groupKey(group);
         boolean next = !editor.getBoolean(group, enable, false);
-        String field = resourceField(key);
+        String field = EffectState.resourceField(key);
         if (next && field != null) {
             int index = editor.fieldIndex(group, field);
             if (editor.getString(group, index, "").isBlank()) {
@@ -1167,7 +1100,7 @@ public class EffectsWorkbench extends NcmSheet {
                 return;
             }
         }
-        if (next && "reverb".equals(key) && silentMix(editor, group)) {
+        if (next && "reverb".equals(key) && EffectState.silentMix(editor, group)) {
             confirm("使用轻混响？", "当前原声和回响都是 0%，直接开启会静音。将干声设为 50%、湿声设为 10% 并开启混响。",
                     () -> edit(() -> {
                         editor.setNumberQuiet(group, editor.fieldIndex(group, "dry"), 0.5);
@@ -1187,7 +1120,7 @@ public class EffectsWorkbench extends NcmSheet {
         String description = ViperWorkbenchCatalog.description(key);
         boolean on = enable < 0 || draft.getBoolean(view.group, enable, false);
         EffectState state = effectState(draft, view.group, on);
-        String hint = state.label;
+        String hint = state.label();
         double descriptionHeight = painter.lines(EffectsTypography.label(), description, textWidth).length
                 * painter.lineHeight(EffectsTypography.label());
         double hintHeight = painter.lines(EffectsTypography.caption(), hint, textWidth).length
@@ -1196,7 +1129,7 @@ public class EffectsWorkbench extends NcmSheet {
         Box intro = new Box(layout.viewport.x(), top, layout.viewport.width(), height);
         painter.round(canvas, intro, 18, CONTAINER);
         painter.paragraph(canvas, EffectsTypography.label(), description, intro.x() + 16, intro.y() + 13, textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.caption(), hint, intro.x() + 16, intro.y() + 18 + descriptionHeight, textWidth, state.color);
+        painter.paragraph(canvas, EffectsTypography.caption(), hint, intro.x() + 16, intro.y() + 18 + descriptionHeight, textWidth, state.color());
         Box switchBox = new Box(intro.right() - 65, intro.y() + 22, 45, 30);
         if ("dynamicEq".equals(key)) {
             menuSafeDynamicEnable(canvas, "detail.enable", switchBox, on, interactive);
@@ -1272,7 +1205,7 @@ public class EffectsWorkbench extends NcmSheet {
                     top = readonly(canvas, "目录中暂无文件", help, new Box(layout.viewport.x(), top, width, 55)) + 10;
                 }
                 button(canvas, id + ".refresh", new Box(layout.viewport.x(), top, width, 32), "刷新并重新加载文件",
-                        Icon.REFRESH, this::refreshResources, interactive && !busy && saveError == null, false, pageClip);
+                        Icon.REFRESH, this::refreshResources, interactive && !busy && edits.error() == null, false, pageClip);
                 top += 42;
             } else if (kind.isArray()) {
                 if (multiband && !"crossovers".equals(field)) {
@@ -1569,9 +1502,8 @@ public class EffectsWorkbench extends NcmSheet {
 
     private final PortableTracks tracks = PortableTracks.INSTANCE;
     private static final int[] TRACK_COLORS = {0xFF68D3C4, 0xFF91B8FF, 0xFFFF9FC6, 0xFFFFCA80, 0xFFBBA3FF, 0xFFA6E594};
-    private int trackSelected, heldTrack;
-    private double trackPressX, trackPressY, trackRadius, trackOriginX, trackOriginY;
-    private TrackField trackStart;
+    private int trackSelected;
+    private TrackGesture trackGesture;
 
     private void drawTracks(Canvas canvas, View view, boolean live) {
         if (!PortablePlatform.SUPPORTED) {
@@ -1769,13 +1701,8 @@ public class EffectsWorkbench extends NcmSheet {
             }
             painter.centered(canvas, EffectsTypography.label(), field.name(i), target, audible ? 0xFF13172B : light);
             addHit(id, target, pageClip, () -> {
-                trackSelected = heldTrack = i;
-                trackPressX = mouseX;
-                trackPressY = mouseY;
-                trackRadius = radius;
-                trackOriginX = field.x(i, phase);
-                trackOriginY = field.y(i, phase);
-                trackStart = field;
+                trackSelected = i;
+                trackGesture = TrackGesture.begin(field, i, phase, mouseX, mouseY, radius);
             }, ignored -> {}, false, true, null, live);
         }
         double right = field.x(trackSelected, phase), front = field.y(trackSelected, phase);
@@ -1965,15 +1892,14 @@ public class EffectsWorkbench extends NcmSheet {
         ConcertStage stage = session.concert();
         StageRack rack = stage.rack();
         double x = layout.viewport.x();
-        int columns = width < (rack.six() ? 720 : 450) ? 3 : 6;
-        double w = (width - 6 * (columns - 1)) / columns;
+        var grid = EffectsLayout.StageGrid.fit(x, top, width, rack.six());
         int slot = stageBox;
         for (int i = 0; i < 6; i++) {
             int index = i;
-            chip(canvas, "stage.box." + i, new Box(x + (i % columns) * (w + 6), top, w, 30),
+            chip(canvas, "stage.box." + i, grid.cell(i),
                     rack.six() ? rack.label(i) + " · " + stage.label(rack.source(i)) : rack.label(i), slot == i, () -> stageBox = index, interactive, pageClip);
-            if ((i + 1) % columns == 0) top += 36;
         }
+        top = grid.nextTop();
         var box = rack.box(boxes, slot);
         boolean sub = slot == StageRack.SUB && !rack.six();
         boolean armed = stage.armed() == slot;
@@ -2000,15 +1926,14 @@ public class EffectsWorkbench extends NcmSheet {
             boolean fill = slot == StageRack.FILL && !rack.six();
             top = rayText(canvas, top, width, fill ? "补声信号" : "选择信号，与原箱交换");
             int count = rack.six() ? 6 : fill ? 5 : 4;
-            int cols = width < 320 ? 2 : count;
-            w = (width - 6 * (cols - 1)) / cols;
+            var routes = EffectsLayout.StageGrid.routing(x, top, width, count);
             for (int i = 0; i < count; i++) {
                 int track = fill && i == 4 ? -1 : i;
-                chip(canvas, "stage.route." + slot + "." + i, new Box(x + (i % cols) * (w + 6), top, w, 30),
+                chip(canvas, "stage.route." + slot + "." + i, routes.cell(i),
                         track < 0 ? "全混" : stage.label(track), rack.source(slot) == track,
                         () -> stage.route(slot, track), interactive, pageClip);
-                if ((i + 1) % cols == 0 || i + 1 == count) top += 36;
             }
+            top = routes.nextTop();
         }
         String gain = rack.db(slot) == StageRack.MUTE_DB ? "静音" : rack.db(slot) + " dB";
         top = rayText(canvas, top, width, "音量  " + gain);
@@ -2226,19 +2151,14 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void replaceEditor(ViperPresetEditor next) {
         editor = next;
-        editorEpoch++;
-        editRevision = 0;
-        queuedRevision = -1;
-        undo.clear();
-        redo.clear();
-        saveError = null;
+        edits.reset();
         selectedBand = dynamicBand = arrayBand = 0;
     }
 
     private <T> void stateJob(Job<T> action, Consumer<T> accept, String success) {
         if (busy || loading) return;
         finishDrag(true);
-        if (pendingSaves > 0) { message("正在保存上一项修改，请稍候…", NoticeTone.INFO); return; }
+        if (edits.saving()) { message("正在保存上一项修改，请稍候…", NoticeTone.INFO); return; }
         long ticket = ++operation;
         busy = true;
         IO.execute(() -> {
@@ -2270,36 +2190,17 @@ public class EffectsWorkbench extends NcmSheet {
         ViperPresetEditor before = editor.copy();
         try {
             action.run();
-            if (!different(before, editor)) return;
-            remember(before);
-            editRevision++;
-            queuedRevision = -1;
-            commitEditor();
+            if (edits.finish(before, editor)) commitEditor();
         } catch (IllegalArgumentException failure) {
             editor = before;
             message(errorMessage(failure), NoticeTone.ERROR);
         }
     }
 
-    private static boolean different(ViperPresetEditor before, ViperPresetEditor after) {
-        for (int i = 0; i < before.groupCount(); i++) {
-            if (!before.presetGroup(before.groupKey(i)).equals(after.presetGroup(after.groupKey(i)))) return true;
-        }
-        return false;
-    }
-
-    private void remember(ViperPresetEditor before) {
-        undo.addLast(before);
-        while (undo.size() > HISTORY_LIMIT) undo.removeFirst();
-        redo.clear();
-    }
-
     private void commitEditor() {
-        if (editor == null || editRevision == queuedRevision) return;
-        final ViperPresetEditor snapshot = editor.copy();
-        final long revision = editRevision, epoch = editorEpoch;
-        queuedRevision = revision;
-        pendingSaves++;
+        EffectsEdits.Save save = edits.submit(editor);
+        if (save == null) return;
+        final ViperPresetEditor snapshot = save.snapshot();
         IO.execute(() -> {
             try {
                 snapshot.persistChecked();
@@ -2307,21 +2208,19 @@ public class EffectsWorkbench extends NcmSheet {
                 String selected = ViperRuntime.activePresetName();
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!hostAlive) return;
-                    pendingSaves = Math.max(0, pendingSaves - 1);
-                    if (epoch != editorEpoch) return;
+                    EffectsEdits.Result result = edits.complete(save, null);
+                    if (result == EffectsEdits.Result.STALE) return;
                     editor.acknowledgeCommit(snapshot);
                     presets = List.copyOf(names);
                     active = selected;
-                    if (revision == editRevision) {
-                        saveError = null;
+                    if (result == EffectsEdits.Result.CURRENT) {
                         message(enabled ? "已保存 ·「" + targetName() + "」" : "已保存 · 开启 ViPER 总链后生效", enabled ? NoticeTone.SUCCESS : NoticeTone.INFO);
                     }
                 });
             } catch (Exception failure) {
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!hostAlive) return;
-                    pendingSaves = Math.max(0, pendingSaves - 1);
-                    if (epoch == editorEpoch && revision == editRevision) saveError = errorMessage(failure);
+                    edits.complete(save, errorMessage(failure));
                 });
             }
         });
@@ -2329,19 +2228,15 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void undo() {
         finishDrag(true);
-        if (undo.isEmpty() || busy || editor == null) return;
-        redo.addLast(editor.copy());
-        editor = undo.removeLast();
-        editRevision++;
+        if (!edits.canUndo() || busy || editor == null) return;
+        editor = edits.undo(editor);
         commitEditor();
     }
 
     private void redo() {
         finishDrag(true);
-        if (redo.isEmpty() || busy || editor == null) return;
-        undo.addLast(editor.copy());
-        editor = redo.removeLast();
-        editRevision++;
+        if (!edits.canRedo() || busy || editor == null) return;
+        editor = edits.redo(editor);
         commitEditor();
     }
 
@@ -2840,9 +2735,8 @@ public class EffectsWorkbench extends NcmSheet {
     private void applyDrag(double x, double y) {
         if (drag == null) return;
         if (drag.id.startsWith("tracks.node.")) {
-            double dx = x - trackPressX, dy = y - trackPressY;
-            if (tracks.field().count() != trackStart.count() || !dragChanged && Math.hypot(dx, dy) < 4) return;
-            tracks.move(heldTrack, trackOriginX + dx / trackRadius, trackOriginY - dy / trackRadius);
+            if (!trackGesture.moving(tracks.field(), x, y, dragChanged)) return;
+            tracks.move(trackGesture.index(), trackGesture.right(x), trackGesture.front(y));
             dragChanged = true;
             return;
         }
@@ -2894,8 +2788,8 @@ public class EffectsWorkbench extends NcmSheet {
         drag = null;
         touchGraphOwned = false;
         if (ended.id.startsWith("tracks.node.")) {
-            if (commit && !dragChanged && trackStart == tracks.field()) tracks.mute(heldTrack);
-            trackStart = null;
+            if (commit && trackGesture.click(tracks.field(), dragChanged)) tracks.mute(trackGesture.index());
+            trackGesture = null;
         } else if (!commit) {
             if (dragBaseline != null) editor = dragBaseline;
             strength = dragStrength;
@@ -2903,11 +2797,7 @@ public class EffectsWorkbench extends NcmSheet {
         } else if (dragChanged) {
             if (ended.id.startsWith("acoustics.")) saveEnvironment(Page.ACOUSTICS);
             else if (ended.id.startsWith("ambient.")) saveEnvironment(Page.AMBIENT);
-            else if (dragBaseline != null && different(dragBaseline, editor)) {
-                remember(dragBaseline);
-                editRevision++;
-                commitEditor();
-            }
+            else if (dragBaseline != null && edits.finish(dragBaseline, editor)) commitEditor();
         }
         dragBaseline = null;
         dragChanged = false;
@@ -3012,8 +2902,7 @@ public class EffectsWorkbench extends NcmSheet {
         departing.clear();
         retiringMenu = null;
         retiringDialog = null;
-        undo.clear();
-        redo.clear();
+        edits.reset();
         if (painter != null) { painter.close(); painter = null; }
     }
 }

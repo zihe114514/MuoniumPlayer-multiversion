@@ -99,6 +99,27 @@ public final class EffectsLayout {
         return new EffectsLayout(surface, navigation, toolbar, viewport, status, rail, w >= 280 && h >= 260);
     }
 
+    record StageGrid(double x, double top, int count, int columns, double cellWidth) {
+        static StageGrid fit(double x, double top, double width, boolean sixChannels) {
+            int columns = width < (sixChannels ? 720 : 450) ? 3 : 6;
+            return grid(x, top, width, 6, columns);
+        }
+
+        static StageGrid routing(double x, double top, double width, int count) {
+            return grid(x, top, width, count, width < 320 ? 2 : count);
+        }
+
+        private static StageGrid grid(double x, double top, double width, int count, int columns) {
+            return new StageGrid(x, top, count, columns, (width - 6 * (columns - 1)) / columns);
+        }
+
+        Box cell(int index) {
+            return new Box(x + (index % columns) * (cellWidth + 6), top + (index / columns) * 36, cellWidth, 30);
+        }
+
+        double nextTop() { return top + ((count + columns - 1) / columns) * 36; }
+    }
+
     public static Box chart(Box card) {
         return new Box(card.x + 40, card.y + 40, Math.max(1, card.width - 58), Math.max(1, card.height - 76));
     }

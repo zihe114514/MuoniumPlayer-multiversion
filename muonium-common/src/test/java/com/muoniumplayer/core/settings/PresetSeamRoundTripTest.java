@@ -171,7 +171,7 @@ class PresetSeamRoundTripTest {
                 "JSON 导出必须写出当前布尔值");
 
         String settings = java.nio.file.Files.readString(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java")));
+                "com", "muoniumplayer", "core", "screens", "hud", "IslandHudSection.java")));
         assertTrue(settings.contains("new Group(\"通知\", HudSettingsIcons.NOTE"));
         assertTrue(settings.contains("toggle(\"辅助通知\""));
         assertTrue(settings.contains("() -> HudConfig.islandAuxiliaryNotices"));

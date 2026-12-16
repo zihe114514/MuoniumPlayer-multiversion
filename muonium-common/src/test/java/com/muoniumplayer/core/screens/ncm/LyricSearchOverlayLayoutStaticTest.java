@@ -124,7 +124,7 @@ class LyricSearchOverlayLayoutStaticTest {
         assertTrue(setting.contains("case LYRIC_SEARCH_UI_SCALE: HudConfig.lyricSearchUiScale = clamped;"),
                 "枚举写值那一支要在");
 
-        String model = read(coreSource("screens", "hud", "HudSettingsModel.java"));
+        String model = read(coreSource("screens", "hud", "AppearanceHudSection.java"));
         assertTrue(model.contains("slider(HudSetting.LYRIC_SEARCH_UI_SCALE,"),
                 "界面上要有那一根滑杆，不然这一档等于不存在");
     }

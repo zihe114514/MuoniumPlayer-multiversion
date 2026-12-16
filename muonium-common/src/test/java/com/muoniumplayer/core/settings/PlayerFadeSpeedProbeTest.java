@@ -29,7 +29,7 @@ class PlayerFadeSpeedProbeTest {
     private static final Path NCM_SCREEN =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "NCMScreen.java"));
     private static final Path SETTINGS_MODEL =
-            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java"));
+            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "hud", "GeneralHudSection.java"));
 
     @Test
     @DisplayName("配置项：默认 3.00×，区间 0.30×~3.00×，越界被夹住")
@@ -72,7 +72,7 @@ class PlayerFadeSpeedProbeTest {
         Path core = ProjectPaths.sharedJava().resolve("com/muoniumplayer/core");
         Set<Path> expected = Set.of(
                 core.resolve("settings/HudConfig.java"), core.resolve("settings/HudSetting.java"),
-                core.resolve("screens/hud/HudSettingsModel.java"), core.resolve("preset/domain/HudPresetDomain.java"),
+                core.resolve("screens/hud/HudSettingsModel.java"), core.resolve("screens/hud/GeneralHudSection.java"), core.resolve("preset/domain/HudPresetDomain.java"),
                 core.resolve("screens/ncm/NCMScreen.java"), core.resolve("screens/ncm/CoverflowOverlay.java"));
         Set<Path> referencing = new HashSet<>();
         for (Path file : ProjectPaths.allJavaFiles()) {

@@ -55,8 +55,7 @@ class IslandNoticeQueueTest {
         queue().clear();
         invoke("publishActiveNoticeLocked", new Class<?>[]{typeClass(), String.class, String.class,
                 boolean.class, boolean.class, long.class}, type("NONE"), "", "", false, false, now());
-        set("transcoding", false);
-        set("transcodeProgressAdvancedAt", 0L);
+        set("transcode", TranscodeProgress.IDLE);
     }
 
     @AfterEach
@@ -72,7 +71,7 @@ class IslandNoticeQueueTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Deque<Object> recent() throws Exception { return (Deque<Object>) get("RECENT"); }
+    private static Deque<Object> recent() throws Exception { return (Deque<Object>) field(get("HISTORY"), "recent"); }
 
     @Test
     void historyGroupsRepeatsWithoutRemovingLiveErrors() throws Exception {
@@ -347,8 +346,8 @@ class IslandNoticeQueueTest {
         DownloadDynamicIsland.beginTranscode("A", "mp3", "wav");
         DownloadDynamicIsland.beginTranscode("B", "mp3", "wav");
         DownloadDynamicIsland.finishTranscode("A", "mp3", "wav", 10L);
-        assertTrue((Boolean)get("transcoding"));
-        assertEquals("TRANSCODING:B", get("transcodeChannelKey"));
+        assertTrue(((TranscodeProgress)get("transcode")).running());
+        assertEquals("TRANSCODING:B", ((TranscodeProgress)get("transcode")).channel());
         assertTrue(keys().contains("TRANSCODING:B"));
     }
 
@@ -388,8 +387,8 @@ class IslandNoticeQueueTest {
         DownloadDynamicIsland.updateTranscodeProgress("B", .40);
         DownloadDynamicIsland.updateTranscodeProgress("A", .90);
         DownloadDynamicIsland.cancelTranscode("A");
-        assertTrue((Boolean)get("transcoding"));
-        assertEquals(.40, (Double)get("transcodeProgress"), .0001);
+        assertTrue(((TranscodeProgress)get("transcode")).running());
+        assertEquals(.40, ((TranscodeProgress)get("transcode")).progress(), .0001);
         assertEquals("TRANSCODING:B", get("noticeChannelKey"));
     }
 
@@ -482,7 +481,7 @@ class IslandNoticeQueueTest {
         return field.get(owner);
     }
     @SuppressWarnings("unchecked")
-    private static Deque<Object> queue() throws Exception { return (Deque<Object>)get("NOTICE_QUEUE"); }
+    private static Deque<Object> queue() throws Exception { return (Deque<Object>)field(get("BACKLOG"), "waitingNotices"); }
     private static IslandVisibleClock clock() throws Exception { return (IslandVisibleClock)get("NOTICE_VISIBLE_CLOCK"); }
     private static long clockField(String name) throws Exception { return (Long)field(clock(),name); }
     private static void setClockField(String name,long value) throws Exception {

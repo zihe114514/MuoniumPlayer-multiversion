@@ -171,7 +171,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     public void flush() {
         this.openChoice = null;
         this.editingColor = null;
-        this.colorDragChannel = COLOR_DRAG_NONE;
+        resetColorEditorState();
         // 输到一半的数值：按「失焦即提交」处理，别把草稿丢掉。
         if (editingSlider != null) editingSlider.commitEdit();
         commit();
@@ -785,13 +785,66 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         return out.toString();
     }
 
+    /** 行离开当前页或失去可编辑性时收回输入，仍可见的同行继续使用原来的动画。 */
+    private void releaseRow(HudSettingsModel.Entry entry, Control control) {
+        if (entry == openChoice) openChoice = null;
+        if (entry == editingColor) closeColorEditor();
+        if (control instanceof SliderControl slider) {
+            if (slider.editing) slider.commitEdit();
+            if (slider.dragging) {
+                slider.dragging = false;
+                commit();
+            }
+        }
+    }
+
+    private void buildSearchRows() {
+        // 把所有条目摊平成纯文本文档，交给 SettingsSearch 匹配并按相关度排序。
+        // documents 与 entries 同下标：命中里的 index 两边通用。
+        // 额外键里保留条目的英文枚举名（如 OSD_WIDTH）：旧搜索一直能按它找，不能丢。
+        List<SettingsSearch.Document> documents = new ArrayList<>();
+        List<HudSettingsModel.Entry> entries = new ArrayList<>();
+        List<HudSettingsModel.Category> owners = new ArrayList<>();
+        for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
+            for (HudSettingsModel.Group group : category.groups) {
+                for (HudSettingsModel.Entry entry : group.entries) {
+                    if (!entry.isVisible()) continue;
+                    String enumName = entry.setting != null ? entry.setting.name() : null;
+                    // 额外键：滑条的枚举名（OSD_WIDTH 这种），旧搜索一直能按它找，不能丢。
+                    // 拼音走 withPinyin：标签与说明都带，且命中能换算回原文位置 —— 于是输「ldd」
+                    // 或「lingdongdao」都能搜到「灵动岛」，输说明里的词的拼音也能搜到，命中处还会点亮。
+                    String label = entry.getLabel();
+                    documents.add(SettingsSearch.Document.withPinyin(label, entry.description,
+                            group.title, category.title, enumName));
+                    entries.add(entry);
+                    owners.add(category);
+                }
+            }
+        }
+        // 传原始查询文本：切词与归一化由匹配器负责，这里不预先处理。
+        for (SettingsSearch.Hit hit : SettingsSearch.search(documents, query())) {
+            SearchResultRow row = new SearchResultRow(entries.get(hit.index), owners.get(hit.index), hit);
+            searchList.addChild(row);
+            contentRows.add(row);
+        }
+        if (searchList.getChildren().isEmpty()) {
+            SearchResultRow empty = new SearchResultRow(null, null, null);
+            searchList.addChild(empty);
+        }
+    }
+
     private void rebuild(boolean navigate) {
         // 联动显隐时复用仍在原页的控件，保留开关补间、编辑草稿和滚动位置。
         var retained = new java.util.IdentityHashMap<HudSettingsModel.Entry, SettingRow>();
-        if (!navigate) {
-            for (SettingRow row : rows) retained.put(row.entry, row);
+        for (SettingRow row : rows) {
+            if (navigate || !usable(row.entry)) releaseRow(row.entry, row.control);
+            if (!navigate) retained.put(row.entry, row);
         }
-        for (AbstractWidget<?> row : contentRows) row.clearViewportHover();
+        for (AbstractWidget<?> row : contentRows) {
+            // 搜索结果每次重新排序都会新建行，内联控件不能跨行接管输入。
+            if (row instanceof SearchResultRow result) releaseRow(result.entry, result.inline);
+            row.clearViewportHover();
+        }
         body.getChildren().clear();
         searchList.getChildren().clear();
         contentRows.clear();
@@ -833,38 +886,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 break;
             }
         } else {
-            // 把所有条目摊平成纯文本文档，交给 SettingsSearch 匹配并按相关度排序。
-            // documents 与 entries 同下标：命中里的 index 两边通用。
-            // 额外键里保留条目的英文枚举名（如 OSD_WIDTH）：旧搜索一直能按它找，不能丢。
-            List<SettingsSearch.Document> documents = new ArrayList<>();
-            List<HudSettingsModel.Entry> entries = new ArrayList<>();
-            List<HudSettingsModel.Category> owners = new ArrayList<>();
-            for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
-                for (HudSettingsModel.Group group : category.groups) {
-                    for (HudSettingsModel.Entry entry : group.entries) {
-                        if (!entry.isVisible()) continue;
-                        String enumName = entry.setting != null ? entry.setting.name() : null;
-                        // 额外键：滑条的枚举名（OSD_WIDTH 这种），旧搜索一直能按它找，不能丢。
-                        // 拼音走 withPinyin：标签与说明都带，且命中能换算回原文位置 —— 于是输「ldd」
-                        // 或「lingdongdao」都能搜到「灵动岛」，输说明里的词的拼音也能搜到，命中处还会点亮。
-                        String label = entry.getLabel();
-                        documents.add(SettingsSearch.Document.withPinyin(label, entry.description,
-                                group.title, category.title, enumName));
-                        entries.add(entry);
-                        owners.add(category);
-                    }
-                }
-            }
-            // 传原始查询文本：切词与归一化由匹配器负责，这里不预先处理。
-            for (SettingsSearch.Hit hit : SettingsSearch.search(documents, query())) {
-                SearchResultRow row = new SearchResultRow(entries.get(hit.index), owners.get(hit.index), hit);
-                searchList.addChild(row);
-                contentRows.add(row);
-            }
-            if (searchList.getChildren().isEmpty()) {
-                SearchResultRow empty = new SearchResultRow(null, null, null);
-                searchList.addChild(empty);
-            }
+            buildSearchRows();
         }
         body.invalidateLayout();
         searchList.invalidateLayout();
@@ -2129,6 +2151,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private void closeColorEditor() {
         if (editingColor == null) return;
         editingColor = null;
+        resetColorEditorState();
         commit();
     }
 

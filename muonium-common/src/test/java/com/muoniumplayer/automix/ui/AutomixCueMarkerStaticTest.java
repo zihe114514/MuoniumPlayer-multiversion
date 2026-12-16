@@ -37,7 +37,7 @@ class AutomixCueMarkerStaticTest {
     private static final Path LYRICS = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "MusicLyricsPanel.java"));
     private static final Path MODEL = ProjectPaths.sourceFile(Paths.get(
-            "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java"));
+            "com", "muoniumplayer", "core", "screens", "hud", "PlaybackHudSection.java"));
 
     private static String read(Path path) throws IOException {
         return new String(java.nio.file.Files.readAllBytes(path), StandardCharsets.UTF_8);

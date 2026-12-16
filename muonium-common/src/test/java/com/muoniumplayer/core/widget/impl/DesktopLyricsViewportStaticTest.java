@@ -79,7 +79,7 @@ class DesktopLyricsViewportStaticTest {
     @Test
     @DisplayName("设置界面提供歌词卡宽高，两个滑块都接到同一模型")
     void settingsExposeViewportSize() throws IOException {
-        String model = read(hud("HudSettingsModel.java"));
+        String model = read(hud("DesktopLyricsHudSection.java")) + read(hud("HudSettingsModel.java"));
         // 组名随 HUD 设置分类收口从「大小与换行」改到「样式与大小」（面板与卡片分类）。
         assertTrue(model.contains("new Group(\"样式与大小\""));
         assertTrue(model.contains("slider(HudSetting.OSD_WIDTH"));

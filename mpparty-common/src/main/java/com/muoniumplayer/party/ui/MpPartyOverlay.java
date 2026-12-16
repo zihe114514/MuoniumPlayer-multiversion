@@ -34,6 +34,7 @@ import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.Location;
+import static com.muoniumplayer.party.ui.PartyPresentation.has;
 import com.muoniumplayer.party.MpInvite;
 import com.muoniumplayer.party.MpMember;
 import com.muoniumplayer.party.MpPartyClient;
@@ -477,7 +478,7 @@ public final class MpPartyOverlay extends NCMPanel {
             kicker.setPosition(PAD + title.getWidth() + 10, inkTop(kicker, 25.0));
         });
 
-        LabelWidget subtitle = label(dialog, this::headerSubtitle, FontManager.pf12);
+        LabelWidget subtitle = label(dialog, PartyPresentation::headerSubtitle, FontManager.pf12);
         subtitle.setBeforeRenderCallback(() -> {
             subtitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             // 两颗胶囊收在副标题上面那一行（见 TOGGLE_HEIGHT 的说明），这里只用避开「‹ 一起听」
@@ -506,38 +507,6 @@ public final class MpPartyOverlay extends NCMPanel {
         });
 
         addContributeToggles(dialog, bar);
-    }
-
-    private String headerSubtitle() {
-        // 来源前缀：与标题旁角标、房间页色带同一套口径——用户在任何一处都能读出
-        // 当前会话是哪条链路的。
-        String source = com.muoniumplayer.party.direct.MpDirect.isActive() ? "【直连房间】"
-                : MpPartyClient.inRoom() ? "【服务器房间】" : "";
-        if (!MpPartyClient.serverPresent() && !com.muoniumplayer.party.direct.MpDirect.isActive()) {
-            return source + "同一台服务器里的玩家共享一条播放进度 · 不限播放源";
-        }
-        StringBuilder sb = new StringBuilder(source);
-        sb.append("在线 ").append(Math.max(0, MpPartyClient.onlineCount())).append(" 人");
-        if (!MpPartyClient.v2()) {
-            // proto==0 = 从没处理过任何 S_HELLO，与「对端回了 hello 但协议是 v1」是两回事：
-            // 前者多半不是服务端没装，而是帧没回来 —— 直连托管占用了本世界的引擎（主机侧），
-            // 或者服务端 mod 启动异常 / 版本过旧。文案要让用户能对着这两种情况自查，
-            // 而不是把「明明装了 mod」误读成「旧版本」。
-            if (MpPartyClient.serverProtocol() <= 0) {
-                sb.append(" · 服务端没有应答握手：若这是自己的世界且开着直连房间，"
-                        + "局域网一起听正被直连托管占用（关闭直连后自动恢复）；"
-                        + "否则请检查服务端 mod 是否正常启动或版本过旧");
-            } else {
-                sb.append(" · 服务端是旧版协议 v").append(MpPartyClient.serverProtocol())
-                        .append("，在线态与公开房间不可用");
-            }
-            return sb.toString();
-        }
-        sb.append("  ·  会员解析 ").append(MpPartyClient.serverResolve() ? "服务端已配置" : "靠玩家贡献");
-        if (MpPartyClient.channelEnabled()) {
-            sb.append("  ·  频道「").append(MpPartyClient.channelName()).append("」");
-        }
-        return sb.toString();
     }
 
     /**
@@ -1102,14 +1071,8 @@ public final class MpPartyOverlay extends NCMPanel {
                         : NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
                 .setPosition(20, 18));
 
-        LabelWidget sub = label(card, () -> {
-            if (MpPartyClient.isBanned()) return "封禁到期后才能建房或加入，具体原因见上方横幅。";
-            if (!MpPartyClient.v2()) return "旧版服务端：只有创建 / 加入房间可用。";
-            if (MpPartyClient.channelEnabled()) {
-                return "建一个自己的房间，或者直接进服务器频道 —— 全服共用的大房间，切歌由投票决定。";
-            }
-            return "建一个房间把好友请进来，或者用别人给的邀请码加入。";
-        }, FontManager.pf12);
+        LabelWidget sub = label(card, () -> PartyPresentation.lobbyHint(
+                MpPartyClient.isBanned(), MpPartyClient.v2(), MpPartyClient.channelEnabled()), FontManager.pf12);
         sub.setBeforeRenderCallback(() -> {
             sub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             sub.setMaxWidth(Math.max(1, card.getWidth() - 40));
@@ -1152,12 +1115,9 @@ public final class MpPartyOverlay extends NCMPanel {
         }
 
         lobbyLine(host, 0,
-                () -> has(MpPartyClient.inviteCode()) ? PartyIcons.MAIL_UNREAD : PartyIcons.MAIL, () -> {
-            String code = MpPartyClient.inviteCode();
-            if (code == null || code.isEmpty()) return "还没有收到邀请。别人邀请你时会出现在「邀请」页，不刷聊天框。";
-            return "来自 " + MpPartyClient.inviteFrom() + " 的邀请  ·  房间「"
-                    + MpPartyClient.inviteRoomName() + "」·  邀请码 " + code;
-        }, true);
+                () -> has(MpPartyClient.inviteCode()) ? PartyIcons.MAIL_UNREAD : PartyIcons.MAIL,
+                () -> PartyPresentation.invitation(MpPartyClient.inviteCode(), MpPartyClient.inviteFrom(),
+                        MpPartyClient.inviteRoomName()), true);
         lobbyLine(host, 1,
                 () -> MpPartyClient.serverResolve() ? PartyIcons.CLOUD_DONE : PartyIcons.CLOUD_OFF,
                 () -> MpPartyClient.serverResolve()
@@ -1263,25 +1223,13 @@ public final class MpPartyOverlay extends NCMPanel {
         // 不然文字会半埋进右上角那两颗按钮底下。
         metaChips(host, () -> PAD, () -> bannerInset + 37.0, ICON_S, FontManager.pf10bold,
                 () -> Math.max(PAD + 120, host.getWidth() - PAD - 172 - 12),
-                meta(PartyIcons.KEY, () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room == null || room.channel ? "" : room.code;
-                }),
-                meta(PartyIcons.GROUP, () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room == null ? "" : room.members.size() + " 人";
-                }),
-                meta(PartyIcons.HEADPHONES, () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room == null ? "" : room.listeners + " 在听";
-                }, () -> {
+                meta(PartyIcons.KEY, () -> PartyPresentation.roomCode(MpPartyClient.room())),
+                meta(PartyIcons.GROUP, () -> PartyPresentation.members(MpPartyClient.room())),
+                meta(PartyIcons.HEADPHONES, () -> PartyPresentation.listeners(MpPartyClient.room()), () -> {
                     MpRoom room = MpPartyClient.room();
                     return room != null && room.listeners > 0 ? OK_COLOR : secondary();
                 }),
-                meta(PartyIcons.VIP, () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room == null || room.vipCount() <= 0 ? "" : room.vipCount() + " 会员";
-                }, () -> VIP_COLOR),
+                meta(PartyIcons.VIP, () -> PartyPresentation.vip(MpPartyClient.room()), () -> VIP_COLOR),
                 meta(() -> repeatGlyph(), () -> {
                     MpRoom room = MpPartyClient.room();
                     return room == null ? "" : room.repeatLabel();
@@ -1899,11 +1847,8 @@ public final class MpPartyOverlay extends NCMPanel {
             cover.setPosition(0, 0);
         });
 
-        LabelWidget title = label(bg, () -> {
-            MpTrack track = queueAt(list, slot);
-            if (track == null) return "";
-            return (list.base() + slot + 1) + ".  " + track.name;
-        }, FontManager.pf12bold);
+        LabelWidget title = label(bg, () -> PartyPresentation.queueTitle(
+                queueAt(list, slot), list.base() + slot), FontManager.pf12bold);
         title.setBeforeRenderCallback(() -> {
             title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             title.setMaxWidth(Math.max(1, bg.getWidth() - 230));
@@ -1911,29 +1856,7 @@ public final class MpPartyOverlay extends NCMPanel {
             title.setPosition(52, 9);
         });
 
-        LabelWidget sub = label(bg, () -> {
-            MpTrack track = queueAt(list, slot);
-            if (track == null) return "";
-            StringBuilder sb = new StringBuilder();
-            // 「交接点已算好」放在最前：它是这一行唯一一条关于「房间现在处于什么状态」的信息，
-            // 后面两句都是静态元数据。没有它，分析这件事在整个界面上完全不可见。
-            if (track.planReady) sb.append("无缝已就绪");
-            if (has(track.artist)) {
-                if (sb.length() > 0) sb.append("  ·  ");
-                sb.append(track.artist);
-            }
-            if (track.fromPlaylist()) {
-                // 灌进来的那批<b>不写「点歌 某人」</b>：一行行全是「点歌 张三」时，别人看不出
-                // 后面几十首是自动排的，更不知道自己刚点的那首其实插在那批歌前面 —— 看起来就像
-                // 排序坏了。这里换成歌单名，优先级这件事才在界面上看得见。
-                if (sb.length() > 0) sb.append("  ·  ");
-                sb.append("歌单 ").append(track.playlist);
-            } else if (has(track.requesterName)) {
-                if (sb.length() > 0) sb.append("  ·  ");
-                sb.append("点歌 ").append(track.requesterName);
-            }
-            return sb.toString();
-        }, FontManager.pf10bold);
+        LabelWidget sub = label(bg, () -> PartyPresentation.queueSubtitle(queueAt(list, slot)), FontManager.pf10bold);
         sub.setBeforeRenderCallback(() -> {
             // 有标记时用强调色：这一行会在整列灰字里跳出来，用户一眼就能看到「这首已经准备好了」。
             MpTrack track = queueAt(list, slot);
@@ -2039,11 +1962,8 @@ public final class MpPartyOverlay extends NCMPanel {
             return member == null ? "" : member.name;
         }, 10, 6, 34);
 
-        LabelWidget name = label(bg, () -> {
-            MpMember member = memberAt(list, slot);
-            if (member == null) return "";
-            return member.name + (isSelf(member) ? "（你）" : "");
-        }, FontManager.pf12bold);
+        LabelWidget name = label(bg, () -> PartyPresentation.memberName(
+                memberAt(list, slot), MpPartyClient.self()), FontManager.pf12bold);
         // 右列从右往左是一条按钮链：右缘留 10 → 踢出 → 6 → 转房主 → 6 → 撤管理。
         // 原来三颗宽度写死（76/62/62，链占 222），行宽不够时名字列被 max(1,…) 夹成 1px、
         // 昵称整体消失。现在链宽随行宽收缩（见 memberToolsWidth），名字列地板 72。
@@ -2057,11 +1977,11 @@ public final class MpPartyOverlay extends NCMPanel {
             String mark = member == null ? "" : member.automixLabel();
             double reserve = has(mark)
                     ? FontManager.pf10bold.getStringWidthD(mark) + MARK_PAD * 2 + 6.0 : 0.0;
-            // 名字列右界 = 工具链左缘（W−222，随行宽收缩见 memberToolsLeft）再往左让出
+            // 名字列右界 = 工具链左缘（W−222，随行宽收缩见 MemberTools）再往左让出
             // 徽标余量 13 与「贡献/VIP chip 列」那一档。chip 列只在行宽充裕时保留：
             // 窄行（toolsLeft 已收到 318 以内）整列淡出，名字直接吃满到链左缘。
             double chipLane = bg.getWidth() >= 480 ? 58.0 : 0.0;
-            name.setMaxWidth(Math.max(72, memberToolsLeft(bg) - 54 - 13 - chipLane - reserve));
+            name.setMaxWidth(Math.max(72, MemberTools.at(bg.getWidth()).left() - 54 - 13 - chipLane - reserve));
             name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             name.setPosition(54, inkTop(name, 16.0));
         });
@@ -2114,7 +2034,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, () -> {
             MpMember member = memberAt(list, slot);
             return member != null && member.vip && bg.getWidth() >= 480.0;
-        }, b -> b.setPosition(Math.max(1, memberToolsLeft(bg) - 58), 15));
+        }, b -> b.setPosition(Math.max(1, MemberTools.at(bg.getWidth()).left() - 58), 15));
 
         // automix 能力标记：这一台能不能替房间算下一首的交接点。挂在「贡献 / VIP」那颗左边
         // —— 那一列本来就是「这个人能给房间什么」的位置。行宽不够时 chip 列整体让位
@@ -2124,14 +2044,13 @@ public final class MpPartyOverlay extends NCMPanel {
             MpMember member = memberAt(list, slot);
             return member == null ? "" : member.automixLabel();
         }, () -> automixTint(memberAt(list, slot)),
-                b -> b.setPosition(Math.max(1, memberToolsLeft(bg) - 64 - b.getWidth()), 15));
+                b -> b.setPosition(Math.max(1, MemberTools.at(bg.getWidth()).left() - 64 - b.getWidth()), 15));
 
         final Panel tools = rowTools(bg);
 
         // 三颗按钮从右往左的次序与间距（6）不变，宽度随行宽收缩：宽行维持 76/62/62 的
-        // 原节奏，窄行按 memberToolsLeft 的链占位等比压缩（最窄 34/27/27，文字由
+        // 原节奏，窄行按 MemberTools 的链占位等比压缩（最窄 34/27/27，文字由
         // 窄按钮的截断兜底）。链内从左往右排：撤管理 → 转房主 → 踢出。
-        double[] box = memberToolBoxes(bg);
         btn(tools, () -> PartyIcons.GAVEL, () -> {
             MpMember member = memberAt(list, slot);
             return member != null && "admin".equals(member.role) ? "撤管理" : "设管理";
@@ -2143,8 +2062,9 @@ public final class MpPartyOverlay extends NCMPanel {
             MpMember member = memberAt(list, slot);
             if (member != null) MpPartyClient.setAdmin(member.name, !"admin".equals(member.role));
         }, STYLE_ROW, b -> {
-            b.setBounds(box[0], 26);
-            b.setPosition(memberToolsLeft(bg), 10);
+            MemberTools layout = MemberTools.at(bg.getWidth());
+            b.setBounds(layout.firstWidth(), 26);
+            b.setPosition(layout.left(), 10);
         });
 
         btn(tools, () -> PartyIcons.HOST, () -> "转房主", () -> {
@@ -2155,8 +2075,9 @@ public final class MpPartyOverlay extends NCMPanel {
             MpMember member = memberAt(list, slot);
             if (member != null) MpPartyClient.transferOwner(member.name);
         }, STYLE_ROW, b -> {
-            b.setBounds(box[1], 26);
-            b.setPosition(memberToolsLeft(bg) + box[0] + 6, 10);
+            MemberTools layout = MemberTools.at(bg.getWidth());
+            b.setBounds(layout.firstWidth(), 26);
+            b.setPosition(layout.secondLeft(), 10);
         });
 
         // 频道里的普通成员踢人得走投票；自己的房间里房主 / 管理员直接踢。
@@ -2176,21 +2097,10 @@ public final class MpPartyOverlay extends NCMPanel {
                 MpPartyClient.kick(member.name);
             }
         }, STYLE_ROW_DANGER, b -> {
-            b.setBounds(box[2], 26);
-            b.setPosition(memberToolsLeft(bg) + box[0] + 6 + box[1] + 6, 10);
+            MemberTools layout = MemberTools.at(bg.getWidth());
+            b.setBounds(layout.lastWidth(), 26);
+            b.setPosition(layout.lastLeft(), 10);
         });
-    }
-
-    /**
-     * 三颗成员操作按钮的宽度 {@code [撤管理, 转房主, 踢出]}：行宽充裕时是原来的
-     * 62/62/76，随 {@link #memberToolsLeft} 的收缩量等比压缩。
-     */
-    private static double[] memberToolBoxes(final Row bg) {
-        double squeeze = Math.max(0.0, Math.min(126.0, 518.0 - bg.getWidth()));
-        // 收缩量按原宽比例分摊：62/62/76 → 最窄 27/27/34（+两道 6 间隙 + 右缘 10）。
-        return new double[]{62.0 - squeeze * 35.0 / 126.0,
-                62.0 - squeeze * 35.0 / 126.0,
-                76.0 - squeeze * 56.0 / 126.0};
     }
 
     private MpMember memberAt(final ListView list, final int slot) {
@@ -2198,28 +2108,8 @@ public final class MpPartyOverlay extends NCMPanel {
         return list.window.item(members, slot);
     }
 
-    /**
-     * 成员行右列按钮链的<b>左缘</b>（相对行）。
-     *
-     * <p>原来三颗按钮写死 76/62/62、链占 222，行宽（弹窗被窄视口夹到 340 时行只剩 ~296）
-     * 一旦不够 222+名字可读宽度，名字列就被 {@code max(1,…)} 夹没、昵称整行消失，
-     * 徽标还压进按钮底下。现在链占位随行宽收缩：宽行保持 222 的原节奏，窄行按比例
-     * 压按钮宽（地板 232——三颗按钮收到 48/44/44 仍可点），到地板就停，多余的挤占
-     * 由名字列的 72 地板与 chip 淡出吸收。</p>
-     */
-    private static double memberToolsLeft(final Row bg) {
-        double width = bg.getWidth();
-        if (width >= 518.0) {
-            return width - 222.0;
-        }
-        // 可收缩量 = 222 − 地板 96（三颗按 34/27/27、两道间隙 6、右缘 10 的极限形态）。
-        double squeezed = Math.max(96.0, 222.0 - (518.0 - width));
-        return width - squeezed;
-    }
-
     private static boolean isSelf(MpMember member) {
-        MpMember me = MpPartyClient.self();
-        return me != null && member != null && me.uuid != null && me.uuid.equals(member.uuid);
+        return PartyPresentation.isSelf(member, MpPartyClient.self());
     }
     // ──────────────────────────── 在线页 ────────────────────────────
 
@@ -2514,11 +2404,7 @@ public final class MpPartyOverlay extends NCMPanel {
             headline.setPosition(52, 12);
         });
 
-        LabelWidget sub = label(bg, () -> {
-            MpInvite invite = inviteAt(list, slot);
-            if (invite == null) return "";
-            return has(invite.code) ? "邀请码 " + invite.code : "点「接受」直接进房";
-        }, FontManager.pf10bold);
+        LabelWidget sub = label(bg, () -> PartyPresentation.inviteHint(inviteAt(list, slot)), FontManager.pf10bold);
         sub.setBeforeRenderCallback(() -> {
             sub.setColor(secondary());
             sub.setMaxWidth(Math.max(1, bg.getWidth() - 200));
@@ -4051,7 +3937,6 @@ public final class MpPartyOverlay extends NCMPanel {
         return mark;
     }
 
-
     /** 一条「图标 + 文字」信息：{@link #metaChips} 的一格。 */
     private static final class Chip {
         private final Supplier<String> glyph;
@@ -4317,10 +4202,6 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     // ──────────────────────────── 纯工具 ────────────────────────────
-
-    private static boolean has(String value) {
-        return value != null && !value.trim().isEmpty();
-    }
 
     private static String mmss(long millis) {
         if (millis <= 0L) return "00:00";

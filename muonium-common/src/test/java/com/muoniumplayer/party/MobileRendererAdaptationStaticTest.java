@@ -57,6 +57,7 @@ class MobileRendererAdaptationStaticTest {
     @Test
     void sharedModelExposesExperimentalToggleAndLockByHardDisabled() throws Exception {
         String model = shared("com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java");
+        model += shared("com", "muoniumplayer", "core", "screens", "hud", "AppearanceHudSection.java");
         assertTrue(model.contains("HudConfig.glassMobileExperimental"),
                 "HudSettingsModel 缺「真玻璃（实验）」开关条目");
         assertTrue(model.contains("GlassMobileTier.hardDisabled()"),

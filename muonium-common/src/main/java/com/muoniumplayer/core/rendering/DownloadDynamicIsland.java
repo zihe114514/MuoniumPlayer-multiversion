@@ -1,9 +1,11 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.core.rendering.BounceNoticeStack.BounceRow;
+import static com.muoniumplayer.core.rendering.IslandNoticeBacklog.*;
+
 import com.muoniumplayer.automix.ui.AutomixIslandRenderer;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 
-import com.muoniumplayer.compat.gl.GL11;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
@@ -25,9 +27,6 @@ import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.Location;
 
 import java.awt.Color;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
@@ -191,19 +190,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         publishNotice(IslandNoticeType.STYLE, "灵动岛样式", getStyleName());
     }
 
-    private static volatile boolean downloading;
-    private static volatile double downloadProgress;
-    private static volatile String downloadSpeed = "0 b/s";
-    private static volatile long downloadStartedAt;
-    private static volatile long downloadCompletedAt;
-    private static volatile boolean transcoding;
-    private static volatile double transcodeProgress;
-    /**
-     * 当前持久卡片放弃的绝对时刻。每个状态通道只捕获一次，因此重复的
-     * "仍在处理" 更新（再次点击刷新、重试解析）再也无法把截止时间往后推，
-     * 从而让岛屿永久卡在加载状态。
-     */
-    private static volatile long transcodeProgressAdvancedAt;
+    private static final IslandDownload DOWNLOAD = new IslandDownload();
+    private static TranscodeProgress transcode = TranscodeProgress.IDLE;
 
     private static volatile IslandNoticeType noticeType = IslandNoticeType.NONE;
     private static volatile String noticeTitle = "";
@@ -211,54 +199,16 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static volatile long noticeShownAt;
     private static volatile long noticeRevision;
     private static volatile boolean noticePersistent;
-    /** 仅对属于多消息队列中的普通通知为 true。 */
     private static final Object NOTICE_QUEUE_LOCK = new Object();
-    private static final Deque<QueuedNotice> NOTICE_QUEUE = new ArrayDeque<QueuedNotice>();
-    // 仅从发布入口记录。恢复被抢占的通知不重复计数，不修改实时队列的优先级。
-    private record RecentNotice(String title, String value, long time, int count) {}
-    private static final Deque<RecentNotice> RECENT = new ArrayDeque<>();
-
-    private static void rememberLocked(IslandNoticeType type, String title, String value, long now) {
-        if (!isHighPriorityNotice(type) && type != IslandNoticeType.PLAYLIST_TRACK_ADD_SUCCESS
-                && type != IslandNoticeType.PLAYLIST_TRACK_ALREADY_EXISTS && type != IslandNoticeType.REFRESH_SUCCESS
-                && type != IslandNoticeType.FONT_ASSET_ERROR && type != IslandNoticeType.LX_TRANSPILER_ERROR
-                && type != IslandNoticeType.QISHUI_BACKEND_ERROR && type != IslandNoticeType.APPLE_GAMDL_ERROR
-                && type != IslandNoticeType.ZSTD_NATIVE_ERROR) return;
-        title = historyText(title, 48);
-        value = historyText(value, 180);
-        RecentNotice last = RECENT.peekFirst();
-        int count = 1;
-        if (last != null && now - last.time >= 0 && now - last.time <= 5000
-                && last.title.equals(title) && last.value.equals(value)) {
-            count = RECENT.removeFirst().count + 1;
-        }
-        if (RECENT.size() >= 12) RECENT.removeLast();
-        RECENT.addFirst(new RecentNotice(title, value, now, count));
-    }
-
-    private static String historyText(String text, int limit) {
-        String single = text.replace('\n', ' ').replace('\r', ' ');
-        if (single.length() <= limit || single.codePointCount(0, single.length()) <= limit) return single;
-        return single.substring(0, single.offsetByCodePoints(0, limit)) + "…";
-    }
+    private static final IslandNoticeBacklog BACKLOG = new IslandNoticeBacklog();
+    private static final IslandNoticeHistory HISTORY = new IslandNoticeHistory();
 
     public static List<String> recentNotices() {
-        List<RecentNotice> snapshot;
+        List<IslandNoticeHistory.RecentNotice> snapshot;
         synchronized (NOTICE_QUEUE_LOCK) {
-            snapshot = List.copyOf(RECENT);
+            snapshot = HISTORY.snapshot();
         }
-        if (snapshot.isEmpty()) return List.of("暂无提醒。播放异常、歌单操作结果和组件错误会显示在这里。");
-        List<String> lines = new ArrayList<>();
-        for (RecentNotice n : snapshot) {
-            String time = String.format(java.util.Locale.ROOT, "%1$tH:%1$tM", n.time);
-            lines.add(time + "   " + n.title + (n.count > 1 ? "  ×" + n.count : "") + "\n" + n.value);
-        }
-        return lines;
-    }
-    private enum NoticePriority {
-        LOW(0), NORMAL(1), INSTANT(2), HIGH(3);
-        final int rank;
-        NoticePriority(int rank) { this.rank = rank; }
+        return IslandNoticeHistory.format(snapshot);
     }
     /** 动画展开后的边界；紧凑入场/出场仍由 {@link #expansion} 驱动。 */
     private static final long PLAYLIST_REFRESH_NOTICE_TIMEOUT_MILLIS = 30_000L;
@@ -279,7 +229,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static volatile long noticeBudgetMillis;
     private static boolean noticeProtectedResume;
     private static String noticeChannelKey="";
-    private static volatile String transcodeChannelKey="TRANSCODING";
     private final IslandVisibleClock completionVisibleClock = new IslandVisibleClock();
     private volatile long acknowledgedCompletionAt;
     /**
@@ -349,7 +298,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     /** 上一帧的纳秒时刻；0 表示还没跑过第一帧。弹簧按真实 dt 积分，帧率无关。 */
     private long bounceLastFrameNanos;
     /** 堆叠通知行的到达时刻，按「类型+文案」对齐，每行算自己的淡入淡出。 */
-    private final List<BounceRow> bounceRows = new ArrayList<BounceRow>();
+    private final BounceNoticeStack bounceRows = new BounceNoticeStack();
     /** 本帧的秒级帧间隔；弹簧与底色渐变共用，一帧只能推进一次时间戳。 */
     private double bounceFrameDelta = 1.0 / 60.0;
 
@@ -550,7 +499,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /**
      * 常驻内容与通知内容之间的交叉淡入进度：1 为常驻状态栏，0 为通知/下载卡片。
-     * 常驻不是一种通知，因此它只参与这一层内容混合，完全不进 {@link #NOTICE_QUEUE}。
+     * 常驻不是一种通知，因此它只参与这一层内容混合，完全不进 {@link #BACKLOG}。
      */
     private float ambientBlend;
     private boolean previousAlwaysOn;
@@ -825,10 +774,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     /** 仅在配置的模型返回可用证据后才完成实时卡片。 */
     public static void beginTranscode(String trackName, String sourceFormat, String targetFormat) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            transcoding = true;
-            transcodeProgress = 0.0;
-            transcodeProgressAdvancedAt = System.currentTimeMillis();
-            transcodeChannelKey=operationKey(IslandNoticeType.TRANSCODING,trackName);
+            transcode = TranscodeProgress.start(operationKey(IslandNoticeType.TRANSCODING, trackName), System.currentTimeMillis());
             publishOperation(IslandNoticeType.TRANSCODING,"音频转码",
                     formatTranscodeValue(trackName,sourceFormat,targetFormat),trackName);
         }
@@ -836,34 +782,21 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 模型尝试失败并回退到确定性分析后的终止状态。 */
     public static void updateTranscodeProgress(double progress) {
-        synchronized (NOTICE_QUEUE_LOCK) { updateTranscodeProgressLocked(progress); }
+        synchronized (NOTICE_QUEUE_LOCK) { transcode = transcode.advance(transcode.channel(), progress, System.currentTimeMillis()); }
     }
 
     /** Late callbacks from an older track cannot drive the current track's loader. */
     public static void updateTranscodeProgress(String trackName, double progress) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            if (operationKey(IslandNoticeType.TRANSCODING,trackName).equals(transcodeChannelKey)) {
-                updateTranscodeProgressLocked(progress);
-            }
+            transcode = transcode.advance(operationKey(IslandNoticeType.TRANSCODING, trackName), progress, System.currentTimeMillis());
         }
-    }
-
-    private static void updateTranscodeProgressLocked(double progress) {
-        if (!transcoding) return;
-        double clamped = DynamicIslandMath.clamp01(progress);
-        if (clamped > transcodeProgress) transcodeProgressAdvancedAt = System.currentTimeMillis();
-        transcodeProgress = clamped;
     }
 
     /** 通报一次已校验的新歌单收藏。 */
     public static void finishTranscode(String trackName, String sourceFormat, String targetFormat,
                                        long elapsedMillis) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            if (operationKey(IslandNoticeType.TRANSCODING,trackName).equals(transcodeChannelKey)) {
-                transcoding = false;
-                transcodeProgress = 1.0;
-                transcodeProgressAdvancedAt = 0L;
-            }
+            transcode = transcode.end(operationKey(IslandNoticeType.TRANSCODING, trackName), true);
         }
         /** 通报单独校验过的空操作状态，而不声称新增成功。 */
         /** 通报请求未被目标歌单的 trackIds 校验通过。 */
@@ -878,7 +811,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
      * 但有意不对该容器转码。
      */
     public static void cancelTranscode() {
-        synchronized (NOTICE_QUEUE_LOCK) { cancelTranscodeLocked(transcodeChannelKey); }
+        synchronized (NOTICE_QUEUE_LOCK) { cancelTranscodeLocked(transcode.channel()); }
     }
 
     public static void cancelTranscode(String trackName) {
@@ -888,15 +821,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     private static void cancelTranscodeLocked(String channelKey) {
-        if (channelKey.equals(transcodeChannelKey)) {
-            transcoding = false;
-            transcodeProgress = 0.0;
-            transcodeProgressAdvancedAt = 0L;
-        }
-        dropQueuedOperationLocked(channelKey);
+        transcode = transcode.end(channelKey, false);
+        BACKLOG.dropQueuedOperationLocked(channelKey);
         if (noticeType == IslandNoticeType.TRANSCODING && noticeChannelKey.equals(channelKey)) {
             long now=System.currentTimeMillis();
-            QueuedNotice next=pollNextNoticeLocked(now);
+            QueuedNotice next=BACKLOG.pollNextNoticeLocked(now);
             if (next != null) restoreQueuedNoticeLocked(next,now);
             else publishActiveNoticeLocked(IslandNoticeType.NONE,"","",false,false,now);
         }
@@ -1271,7 +1200,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 gdSourceChannelKey());
     }
 
-
     /** 网易云解灰搜索属于取流内部过程，成功/失败结果按最终起播或错误路径展示。 */
     public static void showNeteaseUnblockSearching(String trackName) {
     }
@@ -1387,22 +1315,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
         synchronized (NOTICE_QUEUE_LOCK) {
             if (safeType == IslandNoticeType.NONE) return; // 取消必须走自己的通道，不能全队列清空。
-            rememberLocked(safeType, safeTitle, safeValue, now);
+            HISTORY.remember(safeType, safeTitle, safeValue, now);
             boolean latestOnly = isInstantStateChannel(safeType) || persistent
                     || safeType == IslandNoticeType.AUTOMIX_BLENDING || isLowestPriorityNotice(safeType);
             long originalDeadline=0L;
             if (persistent) {
-                for (QueuedNotice waiting:NOTICE_QUEUE) {
-                    if (waiting.persistent && waiting.channelKey.equals(channelKey)) originalDeadline=waiting.deadlineAt;
-                }
-                dropQueuedOperationLocked(channelKey);
+                originalDeadline = BACKLOG.replaceOperation(channelKey);
             } else if (isLowestPriorityNotice(safeType)) {
-                java.util.Iterator<QueuedNotice> iterator=NOTICE_QUEUE.iterator();
-                while (iterator.hasNext()) {
-                    QueuedNotice waiting=iterator.next();
-                    if (isLowestPriorityNotice(waiting.type) && waiting.channelKey.equals(channelKey)) iterator.remove();
-                }
-            } else if (latestOnly) dropQueuedNoticesOfTypeLocked(safeType);
+                BACKLOG.dropTelemetry(channelKey);
+            } else if (latestOnly) BACKLOG.dropQueuedNoticesOfTypeLocked(safeType);
             boolean sameTelemetryChannel = isLowestPriorityNotice(safeType)
                     && isLowestPriorityNotice(noticeType) && noticeChannelKey.equals(channelKey);
             if (latestOnly && noticePersistent == persistent && noticeChannelKey.equals(channelKey)
@@ -1428,72 +1349,13 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 if (persistent && originalDeadline > 0L) noticeDeadlineAt=originalDeadline;
                 return;
             }
-            markQueuedNoticesUseQueueIntervalLocked();
+            BACKLOG.markQueuedNoticesUseQueueIntervalLocked();
             QueuedNotice waiting=new QueuedNotice(safeType,safeTitle,safeValue,persistent,true,expiresAt,
                     -1L,persistent ? originalDeadline > 0L ? originalDeadline
                     : now + persistentNoticeTimeoutMillis(safeType) : 0L);
             waiting.channelKey=channelKey;
-            enqueueQueuedNoticeLocked(waiting);
+            BACKLOG.enqueueQueuedNoticeLocked(waiting);
         }
-    }
-
-    private static void enqueueQueuedNoticeLocked(QueuedNotice notice) {
-        enqueueQueuedNoticeLocked(notice,false);
-    }
-
-    private static void enqueueQueuedNoticeLocked(QueuedNotice notice,boolean resumeBeforePeers) {
-        if (notice == null) return;
-        if (NOTICE_QUEUE.isEmpty() || (resumeBeforePeers ? NOTICE_QUEUE.peekLast().priority.rank > notice.priority.rank
-                : NOTICE_QUEUE.peekLast().priority.rank >= notice.priority.rank)) {
-            NOTICE_QUEUE.addLast(notice);
-            return;
-        }
-        Deque<QueuedNotice> reordered = new ArrayDeque<QueuedNotice>(NOTICE_QUEUE.size() + 1);
-        boolean inserted = false;
-        for (QueuedNotice current : NOTICE_QUEUE) {
-            if (!inserted && (current.priority.rank < notice.priority.rank
-                    || resumeBeforePeers && current.priority.rank == notice.priority.rank)) {
-                reordered.addLast(notice);
-                inserted = true;
-            }
-            reordered.addLast(current);
-        }
-        if (!inserted) reordered.addLast(notice);
-        NOTICE_QUEUE.clear();
-        NOTICE_QUEUE.addAll(reordered);
-    }
-
-    private static void dropQueuedOperationLocked(String channelKey) {
-        java.util.Iterator<QueuedNotice> iterator=NOTICE_QUEUE.iterator();
-        while (iterator.hasNext()) {
-            QueuedNotice waiting=iterator.next();
-            if (waiting.persistent && waiting.channelKey.equals(channelKey)) iterator.remove();
-        }
-    }
-
-    /** 丢掉队列里所有同类通知。用于「同一件事只保留最新那一张卡」。 */
-    private static void dropQueuedNoticesOfTypeLocked(IslandNoticeType type) {
-        java.util.Iterator<QueuedNotice> iterator = NOTICE_QUEUE.iterator();
-        while (iterator.hasNext()) {
-            if (iterator.next().type == type) iterator.remove();
-        }
-    }
-
-    /**
-     * 取下一条<b>仍然有效</b>的排队通知。
-     *
-     * <p>带时效的通知（目前只有智能过渡）过期就直接丢弃：它描述的是一件正在发生的事，等它排到时
-     * 事情已经结束了，弹出来只会误导。丢弃发生在出队这一刻，所以它既不会抢别人的位置，也不会
-     * 因为前面排了几张卡就把自己变成一张过期卡。</p>
-     *
-     * @return 下一条可显示的通知，队列里已经没有有效通知时返回 {@code null}
-     */
-    private static QueuedNotice pollNextNoticeLocked(long now) {
-        while (!NOTICE_QUEUE.isEmpty()) {
-            QueuedNotice next = NOTICE_QUEUE.removeFirst();
-            if (next.expiresAt <= 0L || now < next.expiresAt) return next;
-        }
-        return null;
     }
 
     // 而不是从与当前常驻岛屿不匹配的紧凑药丸起步。
@@ -1506,11 +1368,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                                                  String title,String value,String channelKey) {
         long now = System.currentTimeMillis();
         synchronized (NOTICE_QUEUE_LOCK) {
-            dropQueuedOperationLocked(channelKey);
+            BACKLOG.dropQueuedOperationLocked(channelKey);
             if (noticeType == loadingType && noticePersistent && noticeChannelKey.equals(channelKey)) {
-                rememberLocked(resultType, safeNoticeValue(title, "状态"), safeNoticeValue(value, "—"), now);
-                boolean queueMode = !NOTICE_QUEUE.isEmpty();
-                if (queueMode) markQueuedNoticesUseQueueIntervalLocked();
+                HISTORY.remember(resultType, safeNoticeValue(title, "状态"), safeNoticeValue(value, "—"), now);
+                boolean queueMode = !BACKLOG.isEmpty();
+                if (queueMode) BACKLOG.markQueuedNoticesUseQueueIntervalLocked();
                 publishActiveNoticeLocked(resultType, safeNoticeValue(title, "状态"),
                         safeNoticeValue(value, "—"), false, queueMode, now);
                 return;
@@ -1523,59 +1385,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static void completePersistentNoticeSilently(IslandNoticeType loadingType, String channelKey) {
         long now = System.currentTimeMillis();
         synchronized (NOTICE_QUEUE_LOCK) {
-            dropQueuedOperationLocked(channelKey);
+            BACKLOG.dropQueuedOperationLocked(channelKey);
             if (noticeType != loadingType || !noticePersistent || !noticeChannelKey.equals(channelKey)) return;
-            QueuedNotice next = pollNextNoticeLocked(now);
+            QueuedNotice next = BACKLOG.pollNextNoticeLocked(now);
             if (next != null) restoreQueuedNoticeLocked(next, now);
             else publishActiveNoticeLocked(IslandNoticeType.NONE, "", "", false, false, now);
         }
-    }
-
-    private static NoticePriority noticePriority(IslandNoticeType type, boolean persistent) {
-        if (isLowestPriorityNotice(type)) return NoticePriority.LOW;
-        if (isHighPriorityNotice(type)) return NoticePriority.HIGH;
-        if (isInstantStateChannel(type)) return NoticePriority.INSTANT;
-        return NoticePriority.NORMAL;
-    }
-
-    private static boolean isHighPriorityNotice(IslandNoticeType type) {
-        return type == IslandNoticeType.PLAYBACK_ERROR
-                || type == IslandNoticeType.NETWORK_ERROR
-                || type == IslandNoticeType.REFRESH_ERROR
-                || type == IslandNoticeType.PLAYLIST_TRACK_ADD_ERROR
-                || type == IslandNoticeType.GD_SOURCE_ERROR
-                || type == IslandNoticeType.MODEL_INFERENCE_FAILURE
-                ;
-    }
-
-    private static boolean isLowestPriorityNotice(IslandNoticeType type) {
-        return type == IslandNoticeType.LISTENING_DURATION_SUCCESS
-                || type == IslandNoticeType.LISTENING_DURATION_ERROR
-                // 上报进行中与上报结果是同一条遥测链路，优先级必须一致，否则"上报中"会插到
-                // 用户触发的反馈前面，而它的结果卡片还老实排在后面。
-                || type == IslandNoticeType.NETEASE_UPLOADING
-                || type == IslandNoticeType.RECENT_PLAY_SUCCESS || type == IslandNoticeType.RECENT_PLAY_ERROR;
-    }
-
-    /**
-     * 状态镜像通道：这条通知报的是「某样东西<b>现在</b>是什么」，不是「刚刚发生了什么」。
-     *
-     * <p>判据只有一条：同一通道永远只有一份真相，旧值不是「已经播过了的历史」，而是「已经
-     * 不成立了的假消息」。主题、灵动岛样式、播放器大小、当前音质、暂停/继续全是这一类 ——
-     * 它们原先走的是普通事件通道，于是连点五次主题就是 5 × 2.1 秒把五个早已作废的主题名挨个
-     * 放给人看（回弹胶囊那款还会把它们叠成五行一起显示）。这里把它们改成：顶掉当前那张卡，
-     * 并且队列里同类的过期副本当场作废。</p>
-     *
-     * <p>反面清单：一次下载、一次上报、一次加入歌单、一次播放失败都是<b>事件</b>，发生了 N 件
-     * 就该看见 N 件，不许进这个集合。</p>
-     */
-    private static boolean isInstantStateChannel(IslandNoticeType type) {
-        return type == IslandNoticeType.THEME
-                || type == IslandNoticeType.STYLE
-                || type == IslandNoticeType.SCALE
-                || type == IslandNoticeType.VOLUME
-                || type == IslandNoticeType.QUALITY
-                || type == IslandNoticeType.PLAYBACK_TOGGLE;
     }
 
     // 让图标安全地位于圆角轮廓内部，并在文字前留出真正的间距。
@@ -1586,13 +1401,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         QueuedNotice interrupted=new QueuedNotice(noticeType,noticeTitle,noticeValue,noticePersistent,
                 noticeUsesQueueInterval,noticeExpiresAt,remaining,noticeDeadlineAt);
         interrupted.channelKey=noticeChannelKey;
-        enqueueQueuedNoticeLocked(interrupted,true);
-    }
-
-    private static void markQueuedNoticesUseQueueIntervalLocked() {
-        for (QueuedNotice notice : NOTICE_QUEUE) {
-            notice.useQueueInterval = true;
-        }
+        BACKLOG.enqueueQueuedNoticeLocked(interrupted,true);
     }
 
     private static void publishActiveNoticeLocked(IslandNoticeType type, String title, String value,
@@ -1656,33 +1465,24 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     private static void advanceQueuedNotice(long now) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            List<QueuedNotice> timedOut=new ArrayList<QueuedNotice>();
-            java.util.Iterator<QueuedNotice> waitingIterator=NOTICE_QUEUE.iterator();
-            while (waitingIterator.hasNext()) {
-                QueuedNotice waiting=waitingIterator.next();
-                boolean stalled=waiting.type == IslandNoticeType.TRANSCODING && waiting.persistent
-                        && waiting.channelKey.equals(transcodeChannelKey) && transcodeProgressAdvancedAt > 0L
-                        ? now - transcodeProgressAdvancedAt >= TRANSCODE_STALL_TIMEOUT_MILLIS
-                        : waiting.persistent && waiting.deadlineAt > 0L && now >= waiting.deadlineAt;
-                if (stalled) { waitingIterator.remove(); timedOut.add(waiting); }
-            }
-            for (QueuedNotice waiting:timedOut) enqueueQueuedNoticeLocked(timeoutNotice(waiting));
+            List<QueuedNotice> timedOut = BACKLOG.removeExpired(now, transcode, TRANSCODE_STALL_TIMEOUT_MILLIS);
+            for (QueuedNotice waiting:timedOut) BACKLOG.enqueueQueuedNoticeLocked(timeoutNotice(waiting));
             if (!timedOut.isEmpty() && noticeType != IslandNoticeType.NONE
                     && noticePriority(noticeType,noticePersistent).rank < NoticePriority.HIGH.rank) {
                 preserveActiveQueuedNoticeLocked(now);
-                QueuedNotice urgent=pollNextNoticeLocked(now);
+                QueuedNotice urgent=BACKLOG.pollNextNoticeLocked(now);
                 if (urgent != null) restoreQueuedNoticeLocked(urgent,now);
             }
             if (noticeType == IslandNoticeType.NONE) {
-                QueuedNotice ready=pollNextNoticeLocked(now);
+                QueuedNotice ready=BACKLOG.pollNextNoticeLocked(now);
                 if (ready != null) restoreQueuedNoticeLocked(ready,now);
                 return;
             }
 
             if (noticePersistent) {
                 if (isPersistentNoticeTimedOut(now)) {
-                    boolean queueMode = !NOTICE_QUEUE.isEmpty();
-                    if (queueMode) markQueuedNoticesUseQueueIntervalLocked();
+                    boolean queueMode = !BACKLOG.isEmpty();
+                    if (queueMode) BACKLOG.markQueuedNoticesUseQueueIntervalLocked();
                     if (noticeType == IslandNoticeType.REFRESHING) {
                         publishActiveNoticeLocked(IslandNoticeType.REFRESH_ERROR, "歌单同步超时",
                                 "30 秒内未收到结果 · 请稍后重试", false, queueMode, now);
@@ -1693,10 +1493,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         publishActiveNoticeLocked(IslandNoticeType.PLAYLIST_TRACK_ADD_ERROR, "加入歌单超时",
                                 "20 秒内未收到确认 · 请稍后重试", false, queueMode, now);
                     } else if (noticeType == IslandNoticeType.TRANSCODING) {
-                        if (noticeChannelKey.equals(transcodeChannelKey)) {
-                            transcoding = false;
-                            transcodeProgress = 0.0;
-                        }
+                        transcode = transcode.end(noticeChannelKey, false);
                         publishActiveNoticeLocked(IslandNoticeType.PLAYBACK_ERROR, "转码无响应",
                                 "30 秒内解码进度没有变化 · 已结束提示", false, queueMode, now);
                     } else if (noticeType == IslandNoticeType.MODEL_INFERENCE) {
@@ -1705,7 +1502,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     } else {
                         // 通知刷新保持岛屿本身稳定。上一份文案向上退出，
                         // 最新值从下方进入；快速更新由 renderInternal 合并，
-                        QueuedNotice next = pollNextNoticeLocked(now);
+                        QueuedNotice next = BACKLOG.pollNextNoticeLocked(now);
                         if (next != null) {
                             restoreQueuedNoticeLocked(next,now);
                         } else {
@@ -1718,7 +1515,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             boolean realTimeExpired=noticeExpiresAt > 0L && now >= noticeExpiresAt;
             if (!realTimeExpired && NOTICE_VISIBLE_CLOCK.elapsed() < noticeBudgetMillis) return;
 
-            QueuedNotice next = pollNextNoticeLocked(now);
+            QueuedNotice next = BACKLOG.pollNextNoticeLocked(now);
             if (next != null) {
                 restoreQueuedNoticeLocked(next,now);
                 return;
@@ -1734,9 +1531,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : waiting.type == IslandNoticeType.PLAYLIST_TRACK_ADDING ? IslandNoticeType.PLAYLIST_TRACK_ADD_ERROR
                 : waiting.type == IslandNoticeType.MODEL_INFERENCE ? IslandNoticeType.MODEL_INFERENCE_FAILURE
                 : IslandNoticeType.PLAYBACK_ERROR;
-        if (waiting.type == IslandNoticeType.TRANSCODING && waiting.channelKey.equals(transcodeChannelKey)) {
-            transcoding=false; transcodeProgress=0.0;
-        }
+        if (waiting.type == IslandNoticeType.TRANSCODING) transcode = transcode.end(waiting.channelKey, false);
         return new QueuedNotice(error,waiting.title + "超时",waiting.value + " · 未收到完成结果，请稍后重试",
                 false,true,0L);
     }
@@ -1744,9 +1539,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     // 而不是不断重启该过渡。
     private static boolean isPersistentNoticeTimedOut(long now) {
         if (noticeShownAt <= 0L) return false;
-        if (noticeType == IslandNoticeType.TRANSCODING && noticeChannelKey.equals(transcodeChannelKey)) {
+        if (noticeType == IslandNoticeType.TRANSCODING && noticeChannelKey.equals(transcode.channel())) {
             // 转码检测真实进度的停滞，其余持久通道仍按自身的原始截止时间。
-            long advancedAt = transcodeProgressAdvancedAt;
+            long advancedAt = transcode.advancedAt();
             return advancedAt > 0L && now - advancedAt >= TRANSCODE_STALL_TIMEOUT_MILLIS;
         }
         return noticeDeadlineAt > 0L && now >= noticeDeadlineAt;
@@ -1761,84 +1556,35 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (type == IslandNoticeType.MODEL_INFERENCE) return MODEL_INFERENCE_TIMEOUT_MILLIS;
         return DEFAULT_PERSISTENT_NOTICE_TIMEOUT_MILLIS;
     }
-    private static final class QueuedNotice {
-        private final IslandNoticeType type;
-        private final String title;
-        private final String value;
-        private final boolean persistent;
-        private final NoticePriority priority;
-        private boolean useQueueInterval;
-        /** 出队后仍然有效的截止时刻；{@code <= 0} 表示永不过期。 */
-        private final long expiresAt;
-        private final long remainingVisibleMillis;
-        private final long deadlineAt;
-        private String channelKey;
-
-        private QueuedNotice(IslandNoticeType type, String title, String value,
-                             boolean persistent, boolean useQueueInterval, long expiresAt) {
-            this(type,title,value,persistent,useQueueInterval,expiresAt,-1L,0L);
-        }
-
-        private QueuedNotice(IslandNoticeType type,String title,String value,boolean persistent,
-                             boolean useQueueInterval,long expiresAt,long remainingVisibleMillis,long deadlineAt) {
-            this.channelKey=type.name();
-            this.remainingVisibleMillis=remainingVisibleMillis;
-            this.deadlineAt=deadlineAt;
-            this.type = type;
-            this.title = title;
-            this.value = value;
-            this.persistent = persistent;
-            this.priority = noticePriority(type, persistent);
-            this.useQueueInterval = useQueueInterval;
-            this.expiresAt = expiresAt;
-        }
-    }
 
     private static String safeNoticeValue(String value, String fallback) {
         return value == null || value.trim().isEmpty() ? fallback : value.trim();
     }
 
-    // 紧凑的均衡器使播放质量通知区别于其他状态。
     public static boolean isDownloadActive() {
-        return downloading || INSTANCE.completing
-                || downloadCompletedAt > 0L && downloadCompletedAt != INSTANCE.acknowledgedCompletionAt;
+        var snapshot = DOWNLOAD.snapshot();
+        return snapshot.running() || INSTANCE.completing || snapshot.awaitingReceipt(INSTANCE.acknowledgedCompletionAt);
     }
 
-    // 不要使用固定基线：Fontello 字形有不同的上伸部和
     public static void beginDownload() {
-        downloadProgress = 0.0;
-        downloadSpeed = "0 b/s";
-        downloadCompletedAt = 0L;
-        downloadStartedAt = System.currentTimeMillis();
-        downloading = true;
+        DOWNLOAD.begin(System.currentTimeMillis());
     }
 
-    // 下伸部边界。按度量居中可让每个左侧通知图标保持在
     public static void updateProgress(double progress) {
-        downloadProgress = DynamicIslandMath.clamp01(progress);
-        if (progress >= 1.0) {
-            downloadCompletedAt = System.currentTimeMillis();
-            downloading = false;
-        }
+        DOWNLOAD.update(progress, System.currentTimeMillis());
     }
 
     public static void updateSpeed(String speed) {
-        downloadSpeed = speed == null ? "" : speed;
+        DOWNLOAD.speed(speed);
     }
 
-    // 其圆形底盘的中央。
     public static void finishDownload() {
-        downloadProgress = 1.0;
-        downloadCompletedAt = System.currentTimeMillis();
-        downloading = false;
+        DOWNLOAD.update(1, System.currentTimeMillis());
     }
 
     /** 清除本次下载的进度与完成停留状态。 */
     public static void cancelDownload() {
-        downloadProgress = 0.0;
-        downloadStartedAt = 0L;
-        downloadCompletedAt = 0L;
-        downloading = false;
+        DOWNLOAD.cancel();
     }
 
     private void renderInternal() {
@@ -1856,18 +1602,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             MusicCapsuleCard.INSTANCE.cancelConfirmation();
             return;
         }
-        double rawProgress = DynamicIslandMath.clamp01(downloadProgress);
-        boolean activeDownload = downloading;
+        var download = DOWNLOAD.snapshot();
+        double rawProgress = download.progress();
+        boolean activeDownload = download.running();
         final double sourceTranscodeProgress;
-        long sourceStartedAt = downloadStartedAt;
-        long sourceCompletedAt = downloadCompletedAt;
+        long sourceStartedAt = download.startedAt();
+        long sourceCompletedAt = download.completedAt();
         final long sourceNoticeShownAt, sourceNoticeExpiresAt, sourceNoticeRevision;
         final IslandNoticeType sourceNoticeType;
         final String sourceNoticeTitle, sourceNoticeValue;
         final boolean sourceNoticePersistent, sourceNoticeQueueMode;
         synchronized (NOTICE_QUEUE_LOCK) {
-            sourceTranscodeProgress=noticeChannelKey.equals(transcodeChannelKey)
-                    ? DynamicIslandMath.clamp01(transcodeProgress) : 0.0;
+            sourceTranscodeProgress = transcode.progressFor(noticeChannelKey);
             sourceNoticeShownAt=noticeShownAt; sourceNoticeExpiresAt=noticeExpiresAt;
             sourceNoticeRevision=noticeRevision; sourceNoticeType=noticeType;
             sourceNoticeTitle=noticeTitle; sourceNoticeValue=noticeValue;
@@ -2162,7 +1908,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         final double easedExpansion = DynamicIslandMath.smoothStep(expansion);
         final float alpha = DynamicIslandMath.clamp01f(visibility);
         final float renderedContentTransition = DynamicIslandMath.clamp01f(contentTransition);
-        final String speed = downloadSpeed;
+        final String speed = download.speed();
         final boolean renderNotice = noticeMode;
         final boolean renderedHoldingCompletion = !cardOwnsFrame && frameHoldingCompletion;
         final long renderedCardRevision = musicCardInteraction.eventRevision();
@@ -2229,7 +1975,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 // 只是停止打点的话，回到 HUD 后的第一帧会把中间的间隔（截到 250ms）偷算进去。
                 if (renderedHoldingCompletion && !inferenceSuccessBubble && !transcodeSuccessBubble
                         && bubblePresented && mixFrame == null
-                        && !downloading && downloadCompletedAt == sourceCompletedAt
+                        && DOWNLOAD.snapshot().stillComplete(sourceCompletedAt)
                         && backendReady) {
                     completionVisibleClock.record(System.currentTimeMillis());
                 } else if (holdingCompletion) completionVisibleClock.pause();
@@ -4229,57 +3975,14 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return BounceIslandMath.NOTICE_TEXT_SCALE * bouncePlainRowTextScale(layout);
     }
 
-    /**
-     * 收集本帧要堆叠的行：当前正在显示的通知，加上队列里排在后面的几条。
-     *
-     * <p>这是这一款和其他七款在信息量上的唯一差别——别的样式一条盖一条，它按到达顺序
-     * 往上叠。每行的到达时刻按「类型 + 标题 + 正文」从上一帧的结果里对齐取回，所以行
-     * 往上挪的时候不会把自己那条淡入动画重置掉。</p>
-     */
     private List<BounceRow> bounceCollectRows(long now, boolean noticeMode, IslandNoticeType type,
                                               String title, String value, boolean preview) {
-        List<BounceRow> fresh = new ArrayList<BounceRow>(BounceIslandMath.MAX_ROWS);
-        if (preview) {
-            // 预览里必须看得见「堆叠」这件事，否则这一款在编辑器里和其他样式没有区别，没人会选它。
-            fresh.add(new BounceRow(IslandNoticeType.STYLE, "回弹胶囊", "弹簧尺寸 + 逐行堆叠", now, 0L));
-            fresh.add(new BounceRow(IslandNoticeType.REFRESH_SUCCESS, "音源刷新完成",
-                    "已更新 12 首", now, now + 2_600L));
-            fresh.add(new BounceRow(IslandNoticeType.VOLUME, "音量", "62%", now, 0L));
-            return bounceSwapRows(fresh);
-        }
         synchronized (NOTICE_QUEUE_LOCK) {
-            if (noticeMode && type != IslandNoticeType.NONE) {
-                long activeExpiry = noticePersistent ? 0L
-                        : now + Math.max(0L,noticeBudgetMillis - NOTICE_VISIBLE_CLOCK.elapsed());
-                if (noticeExpiresAt > 0L) activeExpiry=Math.min(activeExpiry,noticeExpiresAt);
-                fresh.add(new BounceRow(type, safeNoticeValue(title, "状态"), safeNoticeValue(value, "—"),
-                        bounceRowArrivedAt(now, type, title, value), activeExpiry));
-            }
-            for (QueuedNotice queued : NOTICE_QUEUE) {
-                if (fresh.size() >= BounceIslandMath.MAX_ROWS) break;
-                if (queued.expiresAt > 0L && now >= queued.expiresAt) continue;
-                fresh.add(new BounceRow(queued.type, queued.title, queued.value,
-                        bounceRowArrivedAt(now, queued.type, queued.title, queued.value),
-                        queued.expiresAt));
-            }
+            long expiry = noticePersistent ? 0L : now + Math.max(0L, noticeBudgetMillis - NOTICE_VISIBLE_CLOCK.elapsed());
+            if (noticeExpiresAt > 0L) expiry = Math.min(expiry, noticeExpiresAt);
+            return bounceRows.collect(now, noticeMode, type, safeNoticeValue(title, "状态"),
+                    safeNoticeValue(value, "—"), preview, expiry, BACKLOG.rows());
         }
-        return bounceSwapRows(fresh);
-    }
-
-    /** 上一帧同一行文案的到达时刻；没对上就当作本帧新到。 */
-    private long bounceRowArrivedAt(long now, IslandNoticeType type, String title, String value) {
-        String key = BounceRow.key(type, title, value);
-        for (int i = 0; i < bounceRows.size(); i++) {
-            BounceRow previous = bounceRows.get(i);
-            if (key.equals(previous.key)) return previous.arrivedAt;
-        }
-        return now;
-    }
-
-    private List<BounceRow> bounceSwapRows(List<BounceRow> fresh) {
-        bounceRows.clear();
-        bounceRows.addAll(fresh);
-        return fresh;
     }
 
     /** 堆叠态需要的最小宽度：左栏（徽标 / 开关那一列）+ 最宽的一行正文 + 端距。 */
@@ -4312,115 +4015,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return BounceIslandMath.DIVIDER_GAP * 2.0 + FontManager.pf12.getStringWidthD("-");
     }
 
-    /** 堆叠通知的一行。到达时刻跨帧保留，用于逐行淡入淡出。 */
-    private static final class BounceRow {
-        final IslandNoticeType type;
-        final String title;
-        final String value;
-        final long arrivedAt;
-        /** 到期时刻；{@code <= 0} 表示这条没有时效（常驻卡片、音量这类）。 */
-        final long expiresAt;
-        final String key;
-
-        BounceRow(IslandNoticeType type, String title, String value, long arrivedAt, long expiresAt) {
-            this.type = type;
-            this.title = title;
-            this.value = value;
-            this.arrivedAt = arrivedAt;
-            this.expiresAt = expiresAt;
-            this.key = key(type, title, value);
-        }
-
-        static String key(IslandNoticeType type, String title, String value) {
-            return type.name() + '\u0000' + title + '\u0000' + value;
-        }
-    }
-
-    /** 事件语义 -> 底色分类。参考稿是「内容决定整座岛的气质」，不是只染一个图标。 */
-    private static int bounceTintCategory(boolean noticeMode, IslandNoticeType type,
-                                          boolean progressMode, boolean completed) {
-        if (completed) return BounceIslandMath.TINT_CATEGORY_SUCCESS;
-        if (progressMode) return BounceIslandMath.TINT_CATEGORY_PROGRESS;
-        if (!noticeMode || type == null) return BounceIslandMath.TINT_CATEGORY_NEUTRAL;
-        switch (type) {
-            case REFRESH_SUCCESS:
-            case PLAYLIST_TRACK_ADD_SUCCESS:
-            case PLAYLIST_TRACK_ALREADY_EXISTS:
-            case TRANSCODE_SUCCESS:
-            case NETWORK_SUCCESS:
-            case RECENT_PLAY_SUCCESS:
-            case LISTENING_DURATION_SUCCESS:
-            case GD_SOURCE_SUCCESS:
-            case GD_SOURCE_HEALTHY:
-            case MODEL_INFERENCE_SUCCESS:
-            case FONT_ASSET_SUCCESS:
-            case LX_TRANSPILER_SUCCESS:
-            case ZSTD_NATIVE_SUCCESS:
-                return BounceIslandMath.TINT_CATEGORY_SUCCESS;
-            case REFRESH_ERROR:
-            case PLAYLIST_TRACK_ADD_ERROR:
-            case PLAYBACK_ERROR:
-            case NETWORK_ERROR:
-            case RECENT_PLAY_ERROR:
-            case LISTENING_DURATION_ERROR:
-            case GD_SOURCE_ERROR:
-            case MODEL_INFERENCE_FAILURE:
-            case FONT_ASSET_ERROR:
-            case LX_TRANSPILER_ERROR:
-            case ZSTD_NATIVE_ERROR:
-                return BounceIslandMath.TINT_CATEGORY_DANGER;
-            case REFRESHING:
-            case PLAYLIST_TRACK_ADDING:
-            case TRANSCODING:
-            case NETEASE_UPLOADING:
-            case GD_SOURCE_LOADING:
-            case MODEL_INFERENCE:
-            case AUTOMIX_BLENDING:
-            case VOLUME:
-            case FONT_ASSET:
-            case LX_TRANSPILER:
-            case ZSTD_NATIVE:
-                return BounceIslandMath.TINT_CATEGORY_PROGRESS;
-            default:
-                return BounceIslandMath.TINT_CATEGORY_NEUTRAL;
-        }
-    }
-
-    /** 这一行的开关状态：+1 成功/开，-1 失败/关，0 不画开关而画类型字形。 */
-    private static int bounceRowState(IslandNoticeType type) {
-        switch (type) {
-            case REFRESH_SUCCESS:
-            case PLAYLIST_TRACK_ADD_SUCCESS:
-            case TRANSCODE_SUCCESS:
-            case NETWORK_SUCCESS:
-            case RECENT_PLAY_SUCCESS:
-            case LISTENING_DURATION_SUCCESS:
-            case GD_SOURCE_SUCCESS:
-            case GD_SOURCE_HEALTHY:
-            case MODEL_INFERENCE_SUCCESS:
-            case FONT_ASSET_SUCCESS:
-            case LX_TRANSPILER_SUCCESS:
-            case ZSTD_NATIVE_SUCCESS:
-            case PLAY_NEXT:
-                return 1;
-            case REFRESH_ERROR:
-            case PLAYLIST_TRACK_ADD_ERROR:
-            case PLAYLIST_TRACK_ALREADY_EXISTS:
-            case PLAYBACK_ERROR:
-            case NETWORK_ERROR:
-            case RECENT_PLAY_ERROR:
-            case LISTENING_DURATION_ERROR:
-            case GD_SOURCE_ERROR:
-            case MODEL_INFERENCE_FAILURE:
-            case FONT_ASSET_ERROR:
-            case LX_TRANSPILER_ERROR:
-            case ZSTD_NATIVE_ERROR:
-                return -1;
-            default:
-                return 0;
-        }
-    }
-
     /**
      * 回弹胶囊的整块表面与内容。进来时矩阵已经在 {@code scaleAtPos} 之下，调用方负责 popMatrix。
      */
@@ -4432,7 +4026,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                                   IslandLayout layout, List<BounceRow> stack, double progress,
                                   float success, double configuredScale, int accentColor) {
         if (alpha <= .01f) return;
-        bounceTint.stepTo(bounceTintCategory(noticeMode, type,
+        bounceTint.stepTo(BounceNoticeStack.bounceTintCategory(noticeMode, type,
                 progress > .0001 && !noticeMode, success > .52f), bounceFrameDelta);
         // 参考稿只有一层纯色平面：没有阴影、没有描边、没有顶部高光条。这三样恰恰是
         // 其他七款看起来"精致"的来源，去掉它才像那块屏——所以整款自己走这条分支。
@@ -4545,7 +4139,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     ? (float) (alpha * BounceIslandMath.rowAlpha(now - row.arrivedAt, (long) lifetime))
                     : alpha;
             if (rowAlpha <= .01f) continue;
-            int state = bounceRowState(row.type);
+            int state = BounceNoticeStack.bounceRowState(row.type);
             double toggleX = x + 7.0 * ns;
             double toggleY = rowY + 13.0 * ns;
             if (state != 0) {
@@ -4669,7 +4263,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return font.getStringWidthD(drawn) * scale;
     }
 
-    private enum IslandNoticeType {
+    enum IslandNoticeType {
         NONE,
         THEME,
         STYLE,
@@ -4739,6 +4333,5 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         /** 环境选曲按心情自动切歌。 */
         AMBIENT_SCENE
     }
-
 
 }

@@ -98,7 +98,7 @@ file com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics	1055
 file com.muoniumplayer.core.ncm.music.audio.OpenAlReverbBus	869
 file com.muoniumplayer.core.ncm.music.dto.Music	2252
 file com.muoniumplayer.core.ncm.spotify.SpotifyMusicService	848
-file com.muoniumplayer.core.rendering.DownloadDynamicIsland	4744
+file com.muoniumplayer.core.rendering.DownloadDynamicIsland	4337
 file com.muoniumplayer.core.rendering.FoliaLucideIcons	804
 file com.muoniumplayer.core.rendering.MusicCapsuleCard	1545
 file com.muoniumplayer.core.rendering.SPlayerIconData	664
@@ -108,7 +108,7 @@ file com.muoniumplayer.core.rendering.font.TextGlow	962
 file com.muoniumplayer.core.rendering.svg.SmilSvg	1767
 file com.muoniumplayer.core.rendering.ui.AbstractWidget	1155
 file com.muoniumplayer.core.rendering.ui.container.ScrollPanel	1083
-file com.muoniumplayer.core.screens.hud.HudSettingsModel	3012
+file com.muoniumplayer.core.screens.hud.HudSettingsModel	1522
 file com.muoniumplayer.core.screens.ncm.AccountManagerOverlay	2868
 file com.muoniumplayer.core.screens.ncm.AddToPlaylistOverlay	744
 file com.muoniumplayer.core.screens.ncm.AnnouncementOverlay	618
@@ -126,9 +126,9 @@ file com.muoniumplayer.core.screens.ncm.NCMScreen	2911
 file com.muoniumplayer.core.screens.ncm.NCMTheme	623
 file com.muoniumplayer.core.screens.ncm.NcmSheet	1233
 file com.muoniumplayer.core.screens.ncm.PlaylistCreateSheet	632
-file com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet	2516
+file com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet	2321
 file com.muoniumplayer.core.screens.ncm.UpdateNoticeOverlay	605
-file com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench	3019
+file com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench	2908
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost	631
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions	801
 file com.muoniumplayer.core.screens.ncm.panels.ArtistPanel	765
@@ -159,7 +159,7 @@ file com.muoniumplayer.core.widget.impl.MusicLyricsWidget	1388
 file com.muoniumplayer.ffmpeg.bridge.FfmpegNativeAssetsImpl	616
 file com.muoniumplayer.party.MpPartyClient	2744
 file com.muoniumplayer.party.relay.MpRelay	616
-file com.muoniumplayer.party.ui.MpPartyOverlay	4700
+file com.muoniumplayer.party.ui.MpPartyOverlay	4374
 file com.muoniumplayer.render.skija.GlassBackdrop	1276
 file com.muoniumplayer.render.skija.SkijaFluidBackground	1180
 file com.muoniumplayer.render.skija.SkijaGlRedirector	765
@@ -245,7 +245,6 @@ method com.muoniumplayer.core.rendering.font.CFontRenderer/CFontRenderer#drawGly
 method com.muoniumplayer.core.rendering.font.TextGlow/TextGlow#bakeRowGlowPixels(float[],int,int,float,double,double,int)	113
 method com.muoniumplayer.core.rendering.svg.SmilSvg/SmilSvg/Channel#of(String,Map<String, String>)	108
 method com.muoniumplayer.core.rendering.ui.AbstractWidget/AbstractWidget#renderWidget(double,double,int)	96
-method com.muoniumplayer.core.screens.hud.HudSettingsModel/HudSettingsModel#build()	1492
 method com.muoniumplayer.core.screens.hudstudio.HudStudioScreen/HudStudioScreen#step(long)	81
 method com.muoniumplayer.core.screens.hudstudio.StudioChrome/StudioChrome#layout(double,double,double,double)	112
 method com.muoniumplayer.core.screens.ncm.AccountManagerOverlay/AccountManagerOverlay#qishuiAccountRow(Panel,int,QishuiAccountProfiles.Account,long)	87
@@ -288,7 +287,6 @@ method com.muoniumplayer.core.screens.ncm.PendoloLyricRenderer/PendoloLyricRende
 method com.muoniumplayer.core.screens.ncm.PlaylistCreateSheet/PlaylistCreateSheet#buildNameForm(Panel)	81
 method com.muoniumplayer.core.screens.ncm.QPlayerFluidLyricBackground/QPlayerFluidLyricBackground#render(double,double,double,double,float,Music)	119
 method com.muoniumplayer.core.screens.ncm.SPlayerButton/SPlayerButton#paint(long,double,double,double,double,double,double,double,float,boolean)	101
-method com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet/SPlayerSettingsSheet#rebuild(boolean)	105
 method com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet/SPlayerSettingsSheet/SliderControl#onRender(double,double)	89
 method com.muoniumplayer.core.screens.ncm.SponsorNoticeOverlay/SponsorNoticeOverlay#onInit()	83
 method com.muoniumplayer.core.screens.ncm.SpotifyConnectSheet/SpotifyConnectSheet#buildNowPlaying(ScrollPanel)	117
@@ -298,7 +296,7 @@ method com.muoniumplayer.core.screens.ncm.VolumeControl/VolumeControl#render(dou
 method com.muoniumplayer.core.screens.ncm.effects.EffectsPaint/EffectsPaint#icon(Canvas,Icon,Box,int)	103
 method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawEqualizer(Canvas,View,boolean)	145
 method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawGroup(Canvas,View,boolean)	110
-method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawOrbit(Canvas,Box,TrackField,boolean)	109
+method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawOrbit(Canvas,Box,TrackField,boolean)	104
 method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawTracks(Canvas,View,boolean)	106
 method com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost/FoliaBackgroundHost#drawLatent(Canvas,float,float,FoliaTheme,float)	86
 method com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost/FoliaBackgroundHost#render(double,double,double,double,float,Music)	84
@@ -356,10 +354,10 @@ method com.muoniumplayer.party.direct.DirectServer/DirectServer#serve(Socket)	85
 method com.muoniumplayer.party.direct.MpDirect/MpDirect#hostRoom(int,Runnable)	100
 method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#btn(AbstractWidget<?>,Supplier<String>,Supplier<String>,BooleanSupplier,Runnable,int,Layout)	113
 method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildBanner(Panel)	82
-method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildMemberRow(ListView,int)	149
+method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildMemberRow(ListView,int)	148
 method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildQueuePane(Panel)	92
-method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildQueueRow(ListView,int)	116
-method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildRoomIdentity(Panel)	104
+method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildQueueRow(ListView,int)	91
+method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildRoomIdentity(Panel)	92
 method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#buildTab(Panel,Tab,int,int)	108
 method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#showDirectPage()	229
 method com.muoniumplayer.party.ui.MpPartyOverlay/MpPartyOverlay#showRelayPage()	210

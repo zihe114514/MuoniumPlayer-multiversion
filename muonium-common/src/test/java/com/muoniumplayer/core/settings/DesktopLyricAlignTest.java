@@ -89,7 +89,7 @@ class DesktopLyricAlignTest {
         Path model = ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java"));
         assertTrue(Files.isRegularFile(model), "找不到 HudSettingsModel（本树源根与共享根都没有）：" + model);
-        String source = read(model);
+        String source = read(model.resolveSibling("DesktopLyricsHudSection.java")) + read(model);
 
         assertTrue(source.contains("osdAlignChoice()"), "设置页必须挂上「桌面歌词对齐」这一项");
         assertTrue(source.contains("DesktopLyricSetting.labels()"), "三档选项要从共享配置里取，别手写一份");

@@ -31,6 +31,10 @@ class PresetUiWiringStaticTest {
         String text = Files.readString(ProjectPaths.sourceFile(HUD + "HudSettingsModel.java"));
         // 按 id 定位而不是按标题：标题是给玩家看的，会随分类重排改（「模板预设」→「模板与缓存」）；
         // id "presets" 是稳定标识，模板宿主靠它在各版本树里认同一个分类，所以它本身就是被守的东西之一。
+        assertTrue(text.indexOf("PresetsHudSection.create()") >= 0);
+        assertTrue(text.indexOf("AboutHudSection.create()") > text.indexOf("PresetsHudSection.create()"));
+        text += Files.readString(ProjectPaths.sourceFile(HUD + "PresetsHudSection.java"))
+                + Files.readString(ProjectPaths.sourceFile(HUD + "AboutHudSection.java"));
         int start = text.indexOf("new Category(\"presets\",");
         assertTrue(start >= 0, "找不到 id 为 presets 的分类：这个稳定标识不能丢");
         int end = text.indexOf("new Category(", start + 10);

@@ -102,11 +102,13 @@ class AutomixIntegrationStaticTest {
                 "repackage", "processing", "sound", "WsolaTimeStretch.java"))));
 
         String settingsUi = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java")));
+                "com", "muoniumplayer", "core", "screens", "hud", "PlaybackHudSection.java")));
         String controls = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java")));
         assertTrue(settingsUi.contains("AutomixSettings.setEnabled(!AutomixSettings.isEnabled())"));
-        assertTrue(settingsUi.contains("AutomixSettings.setEngine(AutomixSettings.Engine.fromStored(value))"),
+        assertTrue(settingsUi.contains("HudSettingsModel::setEngineChoice"));
+        String model = read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/screens/hud/HudSettingsModel.java"));
+        assertTrue(model.contains("AutomixSettings.setEngine(AutomixSettings.Engine.fromStored(value))"),
                 "HUD 选处理方案时必须显式写回引擎配置（下拉直写路径）");
         assertTrue(controls.contains("AutomixSettings.setEnabled(enabled)"));
     }
@@ -116,7 +118,7 @@ class AutomixIntegrationStaticTest {
     void modelInferenceStatusNotificationsAreWired() throws IOException {
         String settings = read(music("AutomixSettings.java"));
         String hud = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java")));
+                "com", "muoniumplayer", "core", "screens", "hud", "PlaybackHudSection.java")));
         String island = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "DownloadDynamicIsland.java")));
         String profiler = read(music("FoliaTrackProfiler.java"));
