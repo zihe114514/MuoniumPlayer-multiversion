@@ -99,7 +99,7 @@ class ManualAutomixSelectionStaticTest {
         int accepted = policy.indexOf("return !incoming.isPausing()");
         int checked = commit.indexOf("if (!handover.start(outgoing, incoming,");
         int previousFade = commit.indexOf("if (selection != null) finishAutomixFade()");
-        int queue = commit.indexOf("playList = songs");
+        int queue = commit.indexOf("installQueue(songs, target)");
         int session = commit.indexOf("CloudMusic.beginNewSession(track.song)");
         assertTrue(start >= 0 && accepted > start && checked > 0 && previousFade > checked);
         assertTrue(queue > previousFade && session > queue);
@@ -207,7 +207,9 @@ class ManualAutomixSelectionStaticTest {
                 "natural handover must wait for a safely re-armed deck");
 
         String ordinary = region(cloud, "private void performOrdinaryNextAfterFailedHandover()", "private boolean tryAutomixHandover(");
-        assertTrue(ordinary.contains("stopCurrentPlayback()"), "hard-switch fallback remains only for failed/unavailable preparation");
+        assertTrue(ordinary.contains("stepLocal(1, this)"));
+        String step = region(cloud, "private static void stepLocal(", "private static void noteIslandTrackSelection(");
+        assertTrue(step.contains("playThread != expected") && step.contains("active.stopForReplacement()"), "hard-switch fallback remains only for failed/unavailable preparation");
     }
 
     @Test

@@ -12,7 +12,6 @@ import io.github.humbleui.skija.EncoderPNG;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.RRect;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -25,11 +24,7 @@ import java.util.Collections;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledOnOs(OS.WINDOWS)
-class MusicCardSeamRenderTest {
-    @BeforeAll
-    static void fonts() {
-        MusicCardRenderTest.fonts();
-    }
+class MusicCardSeamRenderTest extends MusicCardRenderFixture {
 
     @Test
     void closingSilhouetteTouchesTheIslandThenSettlesWithoutRetracting() throws Exception {

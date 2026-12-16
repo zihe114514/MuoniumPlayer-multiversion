@@ -13,6 +13,9 @@ class PlaybackPresentationTest {
         PlaybackPresentation snapshot = new PlaybackPresentation(old, next, 42L);
         assertSame(old, snapshot.audibleTrack);
         assertSame(next, snapshot.displayTrack);
+        assertEquals("next", snapshot.title);
+        assertEquals("album", snapshot.album);
+        assertEquals(next.getArtistsName(), snapshot.artists);
         assertFalse(snapshot.isSelected(old));
         assertTrue(snapshot.isSelected(next));
         assertTrue(snapshot.preparing);
@@ -30,6 +33,9 @@ class PlaybackPresentationTest {
         PlaybackPresentation empty = new PlaybackPresentation(null, null, 42L);
         assertFalse(empty.preparing);
         assertEquals("", empty.displayKey());
+        assertEquals("", empty.title);
+        assertEquals("", empty.album);
+        assertEquals("", empty.artists);
         assertFalse(empty.isSelected(song(1, "a")));
         Music audible = song(1, "a");
         PlaybackPresentation playing = new PlaybackPresentation(audible, null, 42L);

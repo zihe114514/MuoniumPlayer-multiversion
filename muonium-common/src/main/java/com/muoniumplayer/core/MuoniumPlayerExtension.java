@@ -5,6 +5,7 @@ import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.core.management.AbstractManager;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.module.impl.OpenNCMScreen;
+import com.muoniumplayer.core.screens.ncm.NcmPlaybackView;
 import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.QishuiBackendLifecycle;
@@ -69,6 +70,7 @@ public class MuoniumPlayerExtension {
         // 用户真要用自定义源时多半已经就位。下载在后台守护线程上，这里只做判断就走。
         com.muoniumplayer.core.ncm.lxsource.ClosureCompilerDownload.ensureDownload();
         CloudMusic.quality = NCMPlayerConfig.getAudioQuality();
+        CloudMusic.bindView(new NcmPlaybackView());
         MultiThreadingUtil.runAsync(CloudMusic::initNCM);
         // 汽水签名后端:装了伴生包就随游戏隐藏拉起(独立进程,游戏退出自动收掉);
         // 还没装则不惊动,首次点进汽水源时按需下载伴生包。

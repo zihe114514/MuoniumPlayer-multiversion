@@ -15,7 +15,6 @@ import io.github.humbleui.skija.EncoderPNG;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.Rect;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -28,9 +27,7 @@ import java.util.Collections;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledOnOs(OS.WINDOWS)
-class MusicCapsuleRowRenderTest {
-    @BeforeAll
-    static void fonts() { MusicCardRenderTest.fonts(); }
+class MusicCapsuleRowRenderTest extends MusicCardRenderFixture {
 
     @Test
     void compactRowCentersSmallArtworkAndTextWithoutDrawingPlaybackRail() throws Exception {

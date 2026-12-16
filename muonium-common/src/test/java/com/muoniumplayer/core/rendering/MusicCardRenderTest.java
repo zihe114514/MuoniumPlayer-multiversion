@@ -1,14 +1,5 @@
 package com.muoniumplayer.core.rendering;
 
-import com.muoniumplayer.api.OpenAPI;
-import com.muoniumplayer.api.features.ExtensionScreen;
-import com.muoniumplayer.api.interfaces.EventHandler;
-import com.muoniumplayer.api.interfaces.modules.values.ValueManager;
-import com.muoniumplayer.api.interfaces.render.FontUtil;
-import com.muoniumplayer.api.interfaces.render.GLStateManager;
-import com.muoniumplayer.api.interfaces.render.RenderUtil;
-import com.muoniumplayer.api.interfaces.render.ShaderUtil;
-import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -17,7 +8,6 @@ import com.muoniumplayer.core.screens.ncm.panels.LikeButton;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
-import com.muoniumplayer.render.skija.SkijaNatives;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import io.github.humbleui.skija.Bitmap;
@@ -28,7 +18,6 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.Rect;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -38,24 +27,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledOnOs(OS.WINDOWS)
-class MusicCardRenderTest {
-    @BeforeAll
-    static void fonts() {
-        assertTrue(SkijaNatives.ensureLoaded());
-        if (OpenAPI.getInstance() == null) OpenAPI.setInstance(new OpenAPI() {
-            public void registerEvent(EventHandler handler) { }
-            public void unregisterEvent(EventHandler handler) { }
-            public void registerFeature(Object feature) { }
-            public void displayScreen(ExtensionScreen screen) { }
-            public void printMessage(String message) { }
-            public ValueManager getValueManager() { return new com.muoniumplayer.api.impl.ValueManagerImpl(); }
-            public GLStateManager getGLStateManager() { return new com.muoniumplayer.api.impl.GLStateManagerImpl(); }
-            public ShaderUtil getShaderUtil() { return null; }
-            public FontUtil getFontUtil() { return null; }
-            public RenderUtil getRenderUtil() { return null; }
-        });
-        FontManager.loadFonts();
-    }
+class MusicCardRenderTest extends MusicCardRenderFixture {
 
     private static Field field(Class<?> owner, String name) throws Exception {
         Field field = owner.getDeclaredField(name);

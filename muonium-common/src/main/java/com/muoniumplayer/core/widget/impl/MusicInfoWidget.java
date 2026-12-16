@@ -313,12 +313,12 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
                 secondaryText = current.getLyric();
             } else {
                 cardText.scroll(artists, false, 0L);
-                secondaryText = cardText.artist(playingMusic.getArtistsName(), presentation.preparing);
+                secondaryText = cardText.artist(presentation.artists, presentation.preparing);
             }
 
             double progressBarWidth = width - (imgSize + imgSpacing * 3.25);
 
-            String name1 = playingMusic.getName();
+            String name1 = presentation.title;
 
             double musicNameY = imgY + 3 + selectionMotion.offset() * .5;
             musicName.render(FontManager.pf25bold, name1, imgX + imgSize + imgSpacing, musicNameY, progressBarWidth, new Color(1f, 1f, 1f, alpha).getRGB());

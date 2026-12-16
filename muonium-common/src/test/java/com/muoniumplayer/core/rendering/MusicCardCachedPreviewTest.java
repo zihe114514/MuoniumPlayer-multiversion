@@ -1,17 +1,14 @@
 package com.muoniumplayer.core.rendering;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.CoverPalette;
 import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
-import io.github.humbleui.skija.Bitmap;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.Data;
 import io.github.humbleui.skija.EncoderPNG;
@@ -38,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 显式指定本地素材清单时才导出，不把本机缓存路径或试听数据写进生产代码。 */
 @EnabledIfSystemProperty(named = "muonium.island.cachedPreviewManifest", matches = ".+")
-class MusicCardCachedPreviewTest {
+class MusicCardCachedPreviewTest extends MusicCardRenderFixture {
     private static Field field(Class<?> owner, String name) throws Exception {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
@@ -47,7 +44,6 @@ class MusicCardCachedPreviewTest {
 
     @Test
     void exportActualCardWithMatchingCachedMusicCoverAndLyrics() throws Exception {
-        MusicCardRenderTest.fonts();
         Path manifestFile = Path.of(System.getProperty("muonium.island.cachedPreviewManifest"));
         JsonObject manifest = JsonParser.parseString(Files.readString(manifestFile, StandardCharsets.UTF_8)).getAsJsonObject();
         Path output = Path.of(manifest.get("output").getAsString());

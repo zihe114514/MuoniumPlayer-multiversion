@@ -22,6 +22,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 只钉「存在 + 相对顺序」，不钉行号与措辞。</p>
  */
 class PlaybackResumeWiringStaticTest {
+    @Test
+    void clientSeesAlignedLyricsOnlyAfterOffsetAndPlaybackPositionAreRestored() throws IOException {
+        String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
+        int install = cloud.indexOf("long revision = installLyrics(rawLyricData, current, parsedLyrics)");
+        int offset = cloud.indexOf("restoreLyricOffsetFor(current)", install);
+        int position = cloud.indexOf("updateCurrentLyric(p.getCurrentTimeMillis())", offset);
+        int notify = cloud.indexOf("notifyLyrics(current, revision)", install);
+        assertTrue(install >= 0 && offset > install && position > offset && notify > position);
+        assertTrue(cloud.contains("lyricsRevision == revision && currentlyPlaying == music"));
+        assertFalse(cloud.contains("NCMScreen.getInstance()"));
+        assertFalse(cloud.contains("MusicLyricsPanel.updateLyricPositionsImmediate"));
+    }
+
 
     private static String shared(String packageName, String fileName) throws IOException {
         String[] parts = packageName.split("\\.");
@@ -76,10 +89,14 @@ class PlaybackResumeWiringStaticTest {
     void resumeOffsetConsumedExactlyOnce() throws Exception {
         String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
         int restoreWrite = cloud.indexOf("pendingResume.set(resume);");
-        int transfer = cloud.indexOf("playThread = new PlayThread(songs, startIdx, Math.max(0L, resumeOffset));");
+        int transfer = cloud.indexOf("PlayThread next = new PlayThread(songs, startIdx, Math.max(0L, resumeOffset));");
         int consume = cloud.indexOf("activePlayer.playFrom(target);");
         assertTrue(restoreWrite >= 0, "restore 必须写入带曲目身份的续播位置");
         assertTrue(transfer > restoreWrite, "startNewPlayThread 必须把偏移一次性转交给 PlayThread");
+        int install = cloud.indexOf("installQueue(songs, startIdx);", transfer);
+        int publish = cloud.indexOf("playThread = next;", install);
+        int launch = cloud.indexOf("next.start();", publish);
+        assertTrue(install > transfer && publish > install && launch > publish && launch < consume);
         assertTrue(consume > transfer, "startPlayback 必须用 playFrom 消费偏移（automix 同款路径）");
         assertTrue(cloud.contains("startPlaybackList(songs, startIdx, false);"), "普通点歌不能隐式续播");
         assertTrue(cloud.contains("startPlaybackList(playList, curIdx, true);"), "恢复态播放按钮才请求续播");

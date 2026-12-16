@@ -13,7 +13,6 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.Rect;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -27,9 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** One small synthetic raster supply; no cached-art manifest, network or mass-render loop. */
 @EnabledOnOs(OS.WINDOWS)
-class MusicCardEffectsRenderTest {
-    @BeforeAll
-    static void fonts() { MusicCardRenderTest.fonts(); }
+class MusicCardEffectsRenderTest extends MusicCardRenderFixture {
 
     @Test
     void vectorInkCentersAndProductionWaveStaysBehindRoundedCoversInsideCardClip() throws Exception {

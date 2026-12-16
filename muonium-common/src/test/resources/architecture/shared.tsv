@@ -1,10 +1,7 @@
 edge com.muoniumplayer.core.ncm.music.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.MusicLyricsPanel	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
-edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.ncm.music.CrossSourceSwitcher -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.ncm.music.ExternalPlayback -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
@@ -71,10 +68,10 @@ file com.muoniumplayer.core.ncm.lxsource.LxSourceService	972
 file com.muoniumplayer.core.ncm.music.AudioPlayer	1369
 file com.muoniumplayer.core.ncm.music.BilibiliMusicService	910
 file com.muoniumplayer.core.ncm.music.BodianMusicService	1088
-file com.muoniumplayer.core.ncm.music.CloudMusic	6767
+file com.muoniumplayer.core.ncm.music.CloudMusic	6596
 file com.muoniumplayer.core.ncm.music.CrossSourceSwitcher	1086
 file com.muoniumplayer.core.ncm.music.ExternalMediaService	735
-file com.muoniumplayer.core.ncm.music.ExternalPlayback	670
+file com.muoniumplayer.core.ncm.music.ExternalPlayback	666
 file com.muoniumplayer.core.ncm.music.GdStudioMusicService	1118
 file com.muoniumplayer.core.ncm.music.KuGouListenTogetherService	1019
 file com.muoniumplayer.core.ncm.music.KuGouMusicService	1803
@@ -96,7 +93,7 @@ file com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService	610
 file com.muoniumplayer.core.ncm.music.YouTubeMusicService	1700
 file com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics	1055
 file com.muoniumplayer.core.ncm.music.audio.OpenAlReverbBus	869
-file com.muoniumplayer.core.ncm.music.dto.Music	2252
+file com.muoniumplayer.core.ncm.music.dto.Music	2110
 file com.muoniumplayer.core.ncm.spotify.SpotifyMusicService	848
 file com.muoniumplayer.core.rendering.DownloadDynamicIsland	4337
 file com.muoniumplayer.core.rendering.FoliaLucideIcons	804
@@ -132,7 +129,7 @@ file com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench	2908
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost	631
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions	801
 file com.muoniumplayer.core.screens.ncm.panels.ArtistPanel	765
-file com.muoniumplayer.core.screens.ncm.panels.ControlsBar	1530
+file com.muoniumplayer.core.screens.ncm.panels.ControlsBar	1519
 file com.muoniumplayer.core.screens.ncm.panels.DropdownMenu	736
 file com.muoniumplayer.core.screens.ncm.panels.HomePanel	1814
 file com.muoniumplayer.core.screens.ncm.panels.HomeSections	730
@@ -207,13 +204,13 @@ method com.muoniumplayer.core.ncm.apple.AppleNativeEngine/AppleNativeEngine#fetc
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#buildClassicMoov(byte[],int,int,List<Integer>,List<Integer>,int,long)	84
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#decryptFragmentCollect(byte[],byte[],AppleCencDecryptor.BoxView,AppleCencDecryptor.BoxView,ByteArrayOutputStream,List<Integer>,List<Integer>)	93
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#analyseArmedTrack(ArmPreparation,Music,int,long,long,File,AudioPlayer,long)	100
-method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#armTrack(ArmPreparation,Music,int,long,long)	112
+method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#armTrack(ArmPreparation,Music,int,long,long)	103
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#cachedAudioFileLocked(String,String,Music,Quality,boolean,boolean,String,File)	141
-method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#completeHandover(AudioPlayer,ArmedTrack,long,ManualSelection)	115
+method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#completeHandover(AudioPlayer,ArmedTrack,long,ManualSelection)	114
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#initializeAndPlaySong(Music,Tuple<String, String>,PlaybackSession)	117
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#prepareAndPlaySong(Music)	168
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#prepareSelectionDeck(ManualSelection,boolean)	86
-method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#run()	100
+method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#run()	84
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#waitForPlaybackCompletion()	161
 method com.muoniumplayer.core.ncm.music.CoverRepresentativeColors/CoverRepresentativeColors#extract(int[],int,int,int)	105
 method com.muoniumplayer.core.ncm.music.CrossSourceSwitcher/CrossSourceSwitcher#findReplacement(Music,Quality)	93

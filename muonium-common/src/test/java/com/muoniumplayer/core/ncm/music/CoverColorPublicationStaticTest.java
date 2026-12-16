@@ -59,7 +59,7 @@ class CoverColorPublicationStaticTest {
                         .contains("publishCoverColors(music)"),
                 "外部镜像接管后不能继续显示内部播放那首的取色");
         assertTrue(region(cloud, "public static void adoptLiveStreamNowPlaying",
-                        "playList = new ArrayList<>()")
+                        "installQueue(new ArrayList<>(), 0)")
                         .contains("publishCoverColors(standIn)"),
                 "直播接管没有可取色的封面，渐变必须回到底色");
         assertTrue(region(cloud, "public static void clearExternalMirrorState()",

@@ -33,6 +33,36 @@ class QueueReorderIdentityTest {
     private long originalRevision;
 
     @Test
+    void delayedClearCannotEraseAReplacementOrANewerSessionOfTheSameSong() {
+        var old = queue(2);
+        var next = new ArrayList<>(old);
+        long generation = CloudMusic.generation.get();
+        CloudMusic.installQueue(next, 1);
+        long revision = CloudMusic.queueRevision;
+        assertFalse(CloudMusic.clearStoppedQueue(old, generation, null));
+        assertFalse(CloudMusic.clearStoppedQueue(next, generation - 1, null));
+        assertSame(next, CloudMusic.playList);
+        assertEquals(1, CloudMusic.curIdx);
+        assertEquals(revision, CloudMusic.queueRevision);
+    }
+
+    @Test
+    void replacingQueueCommitsIndexAndInvalidatesOldUndoExactlyOnce() {
+        var original = queue(3);
+        CloudMusic.installQueue(original, 0);
+        CloudMusic.playNextLedger.enqueue(original, 0, original.get(1));
+        var undo = CloudMusic.removeQueuedNextForUndo(0, original.get(1));
+        var replacement = queue(4);
+        long revision = CloudMusic.queueRevision;
+        CloudMusic.installQueue(replacement, 2);
+        assertSame(replacement, CloudMusic.playList);
+        assertEquals(2, CloudMusic.curIdx);
+        assertEquals(revision + 1, CloudMusic.queueRevision);
+        assertEquals(0, CloudMusic.getQueuedNextCount());
+        assertFalse(undo.restore());
+    }
+
+    @Test
     void undoRestoresExactDuplicateOnceAndRejectsStaleEdits() {
         List<Music> songs = queue(3);
         CloudMusic.playList = songs;

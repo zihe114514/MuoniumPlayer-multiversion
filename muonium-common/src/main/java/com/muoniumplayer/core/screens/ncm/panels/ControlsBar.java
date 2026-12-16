@@ -503,7 +503,7 @@ public class ControlsBar extends NCMPanel {
                 if (!presentation.preparing && presentation.displayTrack != null
                         && NCMScreen.getInstance().musicLyricsPanel == null
                         && !PlayerIslandTransition.isRunning() && !CoverHeroTransition.isRunning()) {
-                    String trackKey = presentation.displayTrack.getStableKey();
+                    String trackKey = presentation.displayKey();
                     if (!trackKey.equals(lyricPrewarmTrackKey)) {
                         lyricPrewarmTrackKey = trackKey;
                         lyricPrewarmStableFrames = 0;
@@ -935,20 +935,13 @@ public class ControlsBar extends NCMPanel {
             double centerY = bar.getHeight() * .5;
             CFontRenderer titleFont = SPlayerStyle.textBase(true);
             CFontRenderer subFont = SPlayerStyle.textSm(false);
-            Music playing = presentation.displayTrack;
-            String title = playing == null ? "未在播放" : presentation.displayTrack.getName();
+            boolean empty = presentation.displayTrack == null;
+            String title = empty ? "未在播放" : presentation.title;
             String sub;
-            if (playing == null) {
-                sub = "选一首歌开始吧";
-            } else if (presentation.preparing) {
-                sub = "准备播放 · " + playing.getArtistsName() + " · 原曲继续播放";
-            } else {
-                // 专辑可以是 null（单曲、电台、以及一起听下发的曲目都可能没有专辑），
-                // 那时只显示歌手，不要为了拼一个「 - 」把整条播放条崩掉。
-                String album = playing.getAlbum() == null ? null : playing.getAlbum().getName();
-                sub = album == null || album.isEmpty() ? playing.getArtistsName()
-                        : playing.getArtistsName() + " - " + album;
-            }
+            if (empty) sub = "选一首歌开始吧";
+            else if (presentation.preparing) sub = "准备播放 · " + presentation.artists + " · 原曲继续播放";
+            else sub = presentation.album.isEmpty() ? presentation.artists
+                    : presentation.artists + " - " + presentation.album;
             // 歌名右侧给喜欢键让位（支持时）。「⋮」已挪到右段工具条，不再占歌名旁边的宽度。
             double likeReserve = barCanLike() ? SPlayerStyle.px(32) : 0;
             double titleWidth = Math.min(titleFont.getStringWidthD(title), Math.max(0.0, limit - likeReserve));

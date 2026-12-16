@@ -151,11 +151,10 @@ class SearchQueueContinuationTest {
         assertTrue(count.contains("pendingRun"), "读数必须来自现算的连续段");
         assertFalse(count.contains("- current"), "旧病根就是这一句减法");
 
-        String random = region(cloud, "if (playMode == PlayMode.Random) {", "PlayMode.LoopInList && curIdx");
-        assertTrue(random.contains("clearQueuedNext()"), "重洗完列表必须忘掉那几格的承诺");
-        String loop = region(cloud, "if (playMode == PlayMode.LoopInList && curIdx >= playList.size()) {",
-                "private void sleep(int millis)");
-        assertTrue(loop.contains("clearQueuedNext()"), "回到队首就是新一轮歌单");
+        String advance = region(cloud, "private void updateCurIdx()", "private void sleep(int millis)");
+        assertTrue(advance.contains("QueueNavigation.finish("));
+        assertTrue(advance.contains("if (step.shuffle()) reshuffleRandomQueueForNextCycle(songs)"));
+        assertTrue(advance.contains("if (step.newCycle()) clearQueuedNext()"), "回到队首必须清空账本");
 
         // 两处独立起播路径要销账：普通起播与无缝交接（另外一处是这个方法本身）。
         assertEquals(3, occurrences(cloud, "noteQueuedTrackStarted("),
