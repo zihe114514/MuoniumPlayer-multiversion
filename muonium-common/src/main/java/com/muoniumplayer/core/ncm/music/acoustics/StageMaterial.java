@@ -117,7 +117,7 @@ final class StageMaterial {
     }
 
     /** 左右主箱、两台附加箱。原始立体声分轨可保持 L/R 送主扩，也可折为独立点源。 */
-    void read(int frame, double[] gains, double mains, double[] out) {
+    void split(int frame, double[] gains, double[] out) {
         double l = 0, r = 0, a = 0, b = 0;
         if (stems) {
             for (int i = 0; i < 4; i++) {
@@ -130,9 +130,9 @@ final class StageMaterial {
                 out[i] = point;
             }
             // 每个 SpeakerVoice 自带 1/2 余量。四点模式中每条轨只出现一次。
-            for (int i = 0; i < 4; i++) out[i] *= 1.6 * (1 - mains);
-            out[0] += l * mains;
-            out[1] += r * mains;
+            for (int i = 0; i < 4; i++) out[i] *= 1.6;
+            out[4] = l;
+            out[5] = r;
         } else {
             Track t = tracks[0];
             l = t.sample(frame, 0);
@@ -144,10 +144,12 @@ final class StageMaterial {
             }
             a = t.sample(frame, channels - 2) * gains[2];
             b = t.sample(frame, channels - 1) * gains[3];
-            out[0] = (l * gains[0] + a * mains * .70710678) * .8;
-            out[1] = (r * gains[1] + b * mains * .70710678) * .8;
-            out[2] = a * (1 - mains) * .8;
-            out[3] = b * (1 - mains) * .8;
+            out[0] = l * gains[0] * .8;
+            out[1] = r * gains[1] * .8;
+            out[2] = a * .8;
+            out[3] = b * .8;
+            out[4] = out[0] + out[2] * .70710678;
+            out[5] = out[1] + out[3] * .70710678;
         }
     }
 }

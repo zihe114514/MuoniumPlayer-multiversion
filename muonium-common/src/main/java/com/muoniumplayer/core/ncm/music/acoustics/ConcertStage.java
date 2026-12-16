@@ -20,6 +20,8 @@ public final class ConcertStage {
     private static final Controls DEFAULT = new Controls(Mode.FOUR, -1, 0);
     private static final String[] STEM_NAMES = {"贝斯", "其他", "人声", "鼓组"};
     private static final String[] CHANNEL_NAMES = {"前左", "前右", "环左", "环右"};
+    private static final String[] STEREO_NAMES = {"左主", "右主", "左补", "右补"};
+    private int armed = -1;
     private AudioPlayer deck;
     private SoundFile sound;
     private VariableRateStereoReader reader;
@@ -47,16 +49,21 @@ public final class ConcertStage {
 
         StageMix prepare(double[] pcm, int channels, int rate, int offset, int frames, StagePlan plan) {
             Controls c = controls;
-            boolean spatial = plan != null && plan.rig() == mix.rig;
+            StageRack rack = mix.rack;
+            boolean spatial = plan != null && plan.rig() == rack.rig;
             long end = clock.getAsLong();
             if (channels != 2 || rate != StageMaterial.RATE || end < 0) {
                 status = "原曲 · 需正常速度、关闭 ViPER 且无交接";
                 mix.reset();
                 return null;
             }
-            boolean valid = mix.prepare(pcm, offset, frames, end, c, spatial);
+            boolean valid = mix.prepare(pcm, offset, frames, end, c, spatial, plan, rack);
             status = c.mode == Mode.ORIGINAL ? "原曲" : !valid ? "原曲 · 等待帧同步"
-                    : c.mode == Mode.MAINS ? "双箱主扩" : spatial ? "四箱定位" : "双箱主扩 · 等待完整声路";
+                    : c.mode == Mode.MAINS ? "双箱主扩" : !spatial ? "双箱主扩 · 等待完整声路"
+                    : rack.fill != null && !mix.useFill ? "四箱定位 · 补声路径不可用"
+                    : rack.sub != null && !mix.useSub ? "四箱定位 · 低音炮不可用，已恢复全频"
+                    : mix.useFill && mix.useSub ? "四箱 + 补声 + 低音炮"
+                    : mix.useFill ? "四箱 + 补声" : mix.useSub ? "四箱 + 低音炮" : "四箱定位";
             return valid ? mix : null;
         }
     }
@@ -64,11 +71,43 @@ public final class ConcertStage {
     public boolean occupied() { return active != null || pending != null; }
     public boolean loaded() { return active != null; }
     public String status() {
-        return active == null ? message : active.mix.material.description + " · " + active.status;
+        if (active == null) return message;
+        return (active.mix.material == null ? "立体声 · 同侧补声" : active.mix.material.description) + " · " + active.status;
     }
     public Controls controls() { return active == null ? DEFAULT : active.controls; }
-    public String label(int i) { return active.mix.material.stems ? STEM_NAMES[i] : CHANNEL_NAMES[i]; }
+    public String label(int i) {
+        return active.mix.material == null ? STEREO_NAMES[i] : active.mix.material.stems ? STEM_NAMES[i] : CHANNEL_NAMES[i];
+    }
+
+    public StageRack rack() { return active == null ? null : active.mix.rack; }
+    public int armed() { return armed; }
+    void arm(int slot) { armed = slot; }
+
+    void publish(StageRack next) {
+        if (active != null) active.mix.rack = next;
+    }
+
+    public void adjust(int i, int db, double ms) {
+        if (active != null) publish(rack().adjust(i, db, ms));
+    }
+
+    public void route(int i, int track) {
+        if (active != null) publish(rack().route(i, track));
+    }
+
+    public void removeAux(int i) {
+        if (active != null && (i == StageRack.FILL || i == StageRack.SUB)) {
+            armed = -1;
+            publish(rack().position(i, null).clearDelays());
+        }
+    }
+
+    public void resetDelays() {
+        if (active != null) publish(rack().clearDelays());
+    }
+
     public void mode(Mode mode) {
+        armed = -1;
         if (active != null) active.controls = new Controls(mode, controls().solo, controls().muted);
     }
     public void solo(int i) {
@@ -76,6 +115,29 @@ public final class ConcertStage {
     }
     public void mute(int i) {
         if (active != null) active.controls = new Controls(controls().mode, -1, controls().muted ^ (1 << i));
+    }
+
+    /** 直接使用现有后处理立体声。无需再开解码器、读头或 PCM 缓存。 */
+    public void stereo(SpeakerLayout boxes) {
+        if (occupied()) return;
+        AudioPlayer selected = CloudMusic.player;
+        if (selected == null || selected.player == null) {
+            message = "请先播放歌曲";
+            return;
+        }
+        SpeakerLayout rig = StagePlan.arrange(boxes, false);
+        if (rig == null) {
+            message = "请将主箱水平间距设为 1.6–24 格，高差不超过 3 格";
+            return;
+        }
+        deck = selected;
+        sound = selected.player;
+        install(new Playback(() -> CloudMusic.player == selected ? 0 : -1, new StageMix(null, rig)));
+    }
+
+    void install(Playback playback) {
+        active = playback;
+        message = "";
     }
 
     /** 对话框返回时必须仍是同一首歌、同一布局。 */
@@ -115,7 +177,7 @@ public final class ConcertStage {
 
     Playback tick(SpeakerLayout layout, boolean enabled) {
         if (deck == null) return null;
-        if (CloudMusic.player != deck || deck.player != sound || sound.player != reader) {
+        if (CloudMusic.player != deck || deck.player != sound || (reader != null && sound.player != reader)) {
             clear();
             return null;
         }
@@ -129,11 +191,11 @@ public final class ConcertStage {
                 message = error == null ? "素材解码失败或音箱位置无效" : error;
                 return null;
             }
-            active = new Playback(clock(deck, sound, reader), new StageMix(material, rig));
+            install(new Playback(clock(deck, sound, reader), new StageMix(material, rig)));
         }
         if (active == null) return null;
         if (!enabled) active.status = "请开启场景声学和世界音响";
-        if (observing != enabled) {
+        if (reader != null && observing != enabled) {
             reader.setFrameObserver(enabled ? active.mix : null);
             observing = enabled;
         }
@@ -141,6 +203,7 @@ public final class ConcertStage {
     }
 
     public void clear() {
+        armed = -1;
         if (pending != null) {
             pending.cancel.cancel();
             pending.job.cancel(false);

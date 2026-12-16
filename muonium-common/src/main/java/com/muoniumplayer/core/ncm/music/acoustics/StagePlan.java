@@ -3,7 +3,10 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 import java.util.UUID;
 
 /** 两只临时点声源。只携带几何和传播参数，后台采样和世界标记均不持有音频素材。 */
-record StagePlan(SpeakerLayout rig, RoomPlan a, RoomPlan b) {
+record StagePlan(SpeakerLayout rig, RoomPlan a, RoomPlan b, RoomPlan fill, RoomPlan sub) {
+    StagePlan(SpeakerLayout rig, RoomPlan a, RoomPlan b) {
+        this(rig, a, b, null, null);
+    }
     static SpeakerLayout arrange(SpeakerLayout pair, boolean stems) {
         if (!pair.paired()) return null;
         SpeakerState l = pair.first(), r = pair.second();
@@ -26,13 +29,25 @@ record StagePlan(SpeakerLayout rig, RoomPlan a, RoomPlan b) {
         return a == null || b == null ? null : new SpeakerLayout(a, b);
     }
 
+    static StageRack geometry(Object key) {
+        var playback = SpeakerSession.playback(key);
+        if (playback == null || (playback.controls.mode() != ConcertStage.Mode.FOUR
+                && !playback.mix.renderingExtras)) return null;
+        return playback.mix.rack;
+    }
+
     static StagePlan capture(AcousticsRuntime.ListenerSampler left, AcousticsRuntime.ListenerSampler right,
                              StereoPlan pair) {
-        SpeakerLayout rig = SpeakerSession.stageRig(left.contextKey());
-        if (rig == null || !pair.left().hasSpeakerAnchor || !pair.right().hasSpeakerAnchor) return null;
+        StageRack rack = geometry(left.contextKey());
+        if (rack == null || !pair.left().hasSpeakerAnchor || !pair.right().hasSpeakerAnchor) return null;
+        SpeakerLayout rig = rack.rig;
         RoomPlan a = direct(rig.first(), left.stagePath(rig.first()), pair.room());
         RoomPlan b = direct(rig.second(), right.stagePath(rig.second()), pair.room());
-        return a == null || b == null ? null : new StagePlan(rig, a, b);
+        if (a == null || b == null) return null;
+        // 只有已放置的辅助箱才增加直达测量，不复制新区段，不追加反射采样。
+        RoomPlan fill = rack.fill == null ? null : direct(rack.fill, left.stagePath(rack.fill), pair.room());
+        RoomPlan sub = rack.sub == null ? null : direct(rack.sub, right.stagePath(rack.sub), pair.room());
+        return new StagePlan(rig, a, b, fill, sub);
     }
 
     static RoomPlan direct(SpeakerState source, AcousticPassage path, RoomPlan room) {

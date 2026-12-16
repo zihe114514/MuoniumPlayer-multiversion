@@ -74,9 +74,71 @@ public final class SpeakerSession {
         return key instanceof Route route ? route.stage : null;
     }
 
-    static SpeakerLayout stageRig(Object key) {
-        ConcertStage.Playback play = playback(key);
-        return play == null ? null : play.mix.rig;
+    public String armStage(SpeakerLayout expected, int slot) {
+        if (layout != expected || !concert.loaded() || concert.controls().mode() != ConcertStage.Mode.FOUR)
+            return "请先启用四箱";
+        if (hidden()) return "请先关闭隐藏音响标记";
+        cancelPreview();
+        selected = -1;
+        concert.arm(concert.armed() == slot ? -1 : slot);
+        return concert.armed() < 0 ? "已取消摆位" : "回到世界，瞄准方块按音响键放置" + StageRack.name(slot) + "，朝空处按键取消";
+    }
+
+    public String alignStage(SpeakerLayout expected) {
+        if (layout != expected || !eyeReady || !concert.loaded()) return "请回到世界选择听音位";
+        StageRack next = concert.rack().align(layout, eyeX, eyeY, eyeZ);
+        if (next == null) return "请离各箱至少 0.7 格，最远和最近箱的距离差不能超过 34.3 格";
+        concert.publish(next);
+        return "已按当前位置对齐舞台各箱的直达声";
+    }
+
+    public String faceStage(SpeakerLayout expected, int slot) {
+        if (layout != expected || !eyeReady || !concert.loaded()) return "请回到世界再调整朝向";
+        SpeakerState box = concert.rack().box(layout, slot);
+        if (box == null || slot == StageRack.SUB) return "请先放置有方向的音响";
+        if (box.distanceTo(eyeX, eyeY, eyeZ) < .4) return "请稍微离开音响";
+        SpeakerState next = box.facing(eyeX - box.x(), eyeY - box.y(), eyeZ - box.z());
+        if (slot < 2) {
+            updateMain(slot, next, true);
+            SpeakerStore.save(store);
+        } else concert.publish(concert.rack().position(slot, next));
+        return StageRack.name(slot) + "已朝向当前位置";
+    }
+
+    private void updateMain(int slot, SpeakerState next, boolean rotation) {
+        undo = layout;
+        undoWorld = worldOutput();
+        layout = layout.replace(slot, next).withSeat(rotation ? layout.seat() : null);
+        store.replace(key, dimension, layout, undoWorld);
+        SpeakerState.set(layout.first());
+        token.trim = layout.correction();
+        SceneAcoustics.audition(token, -1);
+        selected = -1;
+    }
+
+    private boolean placeStage(SpeakerState anchor, Consumer<String> notify) {
+        int slot = concert.armed();
+        StageRack rack = concert.rack();
+        if (anchor == null || rack == null || hidden()) {
+            concert.arm(-1);
+            notify.accept("[舞台] 已取消摆位。");
+            return false;
+        }
+        for (int i = 0; i < 6; i++) {
+            SpeakerState other = rack.box(layout, i);
+            if (i != slot && other != null && !separated(other, anchor, notify)) return false;
+        }
+        SpeakerState old = rack.box(layout, slot);
+        SpeakerState next = old == null ? anchor : old.movedTo(anchor);
+        if (slot != StageRack.SUB && old == null) {
+            next = next.facing(eyeX - next.x(), eyeY - next.y(), eyeZ - next.z());
+        }
+        if (slot < 2) updateMain(slot, next, false);
+        else rack = rack.position(slot, next);
+        concert.publish(rack.clearDelays());
+        concert.arm(-1);
+        notify.accept("[舞台] " + StageRack.name(slot) + "已就位。位置已变，请重做延时校准。");
+        return slot < 2;
     }
 
     static SpeakerSeat.Correction correction(Object key) {
@@ -216,6 +278,7 @@ public final class SpeakerSession {
 
     public void preview(SpeakerLayout expected, SpeakerPlacement.Preset preset) {
         if (!ready() || expected != layout) return;
+        concert.arm(-1);
         cancelPreview();
         if (preset != null) {
             placement = new SpeakerPlacement(preset, layout);
@@ -253,9 +316,9 @@ public final class SpeakerSession {
     public SpeakerMarkers markers() {
         SpeakerLayout visible = hidden() ? SpeakerLayout.EMPTY : layout;
         if (visible.first() == null && !preview.paired()) return null;
-        SpeakerLayout extra = visible.paired() && concert.controls().mode() == ConcertStage.Mode.FOUR
-                ? stageRig(token) : null;
-        return new SpeakerMarkers(visible, preview, color(0), color(1), selected, extra);
+        StageRack rack = visible.paired() && concert.controls().mode() == ConcertStage.Mode.FOUR
+                ? concert.rack() : null;
+        return new SpeakerMarkers(visible, preview, color(0), color(1), selected, rack);
     }
 
     private void announce(int channel, SpeakerState.Status next, Consumer<String> notify) {
@@ -271,6 +334,7 @@ public final class SpeakerSession {
 
     /** true 表示布局或播放方式发生改变，需要写回。 */
     public boolean emptyAction(boolean sneak, Consumer<String> notify) {
+        if (concert.armed() >= 0) return placeStage(null, notify);
         if (placement != null) {
             cancelPreview();
             notify.accept("[声源] 已取消双箱预览。");
@@ -297,6 +361,7 @@ public final class SpeakerSession {
 
     public boolean edit(boolean sneak, SpeakerState anchor, double x, double y, double z,
                         double hitX, double hitY, double hitZ, Consumer<String> notify) {
+        if (concert.armed() >= 0) return placeStage(anchor, notify);
         if (hidden() && layout.first() != null) {
             if (anchor == null) return emptyAction(sneak, notify);
             notify.accept("[声源] 请先在场景声学里显示音响，再调整位置。");
@@ -310,14 +375,8 @@ public final class SpeakerSession {
                     notify.accept("[声源] 离音响稍远一点再调整朝向。");
                     return false;
                 }
-                undo = layout;
-                undoWorld = worldOutput();
-                layout = layout.replace(hit, box.facing(x - box.x(), y - box.y(), z - box.z())).withSeat(layout.seat());
-                store.replace(key, dimension, layout, undoWorld);
-                SpeakerState.set(layout.first());
-                selected = -1;
                 // 旋转只改变辐射方向，保留当前路由和传播中的声音。
-                SceneAcoustics.audition(token, -1);
+                updateMain(hit, box.facing(x - box.x(), y - box.y(), z - box.z()), true);
                 notify.accept("[声源] 音响已朝向你的位置。潜行朝空处按键可撤销。");
                 return true;
             }
@@ -359,6 +418,10 @@ public final class SpeakerSession {
             return false;
         } else {
             int move = layout.paired() ? selected : 0;
+            if (concert.loaded()) {
+                concert.arm(move);
+                return placeStage(anchor, notify);
+            }
             if (layout.paired() && !separated(layout.at(1 - move), anchor, notify)) return false;
             commit(layout.replace(move, layout.at(move).movedTo(anchor)), true);
             notify.accept("[声源] 音响已挪位。潜行朝空处按键可撤销。");

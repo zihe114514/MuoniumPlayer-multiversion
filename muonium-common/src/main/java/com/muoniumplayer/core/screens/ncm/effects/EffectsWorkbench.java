@@ -10,6 +10,7 @@ import com.muoniumplayer.core.ncm.music.acoustics.SpeakerLayout;
 import com.muoniumplayer.core.ncm.music.acoustics.SpeakerPlacement;
 import com.muoniumplayer.core.ncm.music.acoustics.SpeakerSession;
 import com.muoniumplayer.core.ncm.music.acoustics.ConcertStage;
+import com.muoniumplayer.core.ncm.music.acoustics.StageRack;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientSettings;
@@ -168,6 +169,7 @@ public class EffectsWorkbench extends NcmSheet {
     private boolean acoustics, submersion, enclosure, rainfall, ambient, loudnessEnabled;
     private AcousticRayDebug.Report lastRayReport;
     private boolean speakerDetails;
+    private int stageBox;
     private SpeakerLayout describedLayout;
     private String seatDescription;
     private static final SpeakerPlacement.Preset[] SPEAKER_PRESETS = SpeakerPlacement.Preset.values();
@@ -1656,6 +1658,12 @@ public class EffectsWorkbench extends NcmSheet {
         ConcertStage stage = session.concert();
         double x = layout.viewport.x();
         boolean occupied = stage.occupied();
+        if (!occupied) {
+            button(canvas, "stage.stereo", new Box(x, top, width, 34), "用当前立体声歌曲搭台", null,
+                    () -> { if (session.layout() == boxes) stage.stereo(boxes); },
+                    interactive && !importing, false, pageClip);
+            top += 42;
+        }
         button(canvas, "stage.material", new Box(x, top, width, 34),
                 stage.loaded() ? "卸载本曲舞台" : occupied ? "取消解码" : "导入本曲分轨或多声道",
                 null, () -> {
@@ -1689,7 +1697,79 @@ public class EffectsWorkbench extends NcmSheet {
                     state.solo() < 0 && (state.muted() & (1 << i)) != 0, () -> stage.mute(track), on, pageClip);
             top += 36;
         }
-        return rayText(canvas, top, width, "四箱按蓝、红、绿、橙依次发声。独听优先，再按恢复。切歌或重新布置时卸载。");
+        top = rayText(canvas, top, width, "独听优先，再按恢复。切歌或整组重建时卸载舞台。");
+        if (state.mode() != ConcertStage.Mode.FOUR) return top;
+        return drawStageBox(canvas, top, width, session, boxes, interactive);
+    }
+
+    private double drawStageBox(Canvas canvas, double top, double width, SpeakerSession session,
+                                SpeakerLayout boxes, boolean interactive) {
+        ConcertStage stage = session.concert();
+        StageRack rack = stage.rack();
+        double x = layout.viewport.x();
+        int columns = width < 450 ? 3 : 6;
+        double w = (width - 6 * (columns - 1)) / columns;
+        int slot = stageBox;
+        for (int i = 0; i < 6; i++) {
+            int index = i;
+            chip(canvas, "stage.box." + i, new Box(x + (i % columns) * (w + 6), top, w, 30),
+                    StageRack.name(i), slot == i, () -> stageBox = index, interactive, pageClip);
+            if ((i + 1) % columns == 0) top += 36;
+        }
+        var box = rack.box(boxes, slot);
+        boolean sub = slot == StageRack.SUB;
+        boolean armed = stage.armed() == slot;
+        if (stage.armed() >= 0) top = rayText(canvas, top, width, "正在摆放" + StageRack.name(stage.armed())
+                + "，回到世界瞄准方块按音响键，朝空处取消。");
+        if (box != null) {
+            top = rayText(canvas, top, width, String.format(Locale.ROOT, "%s  (%.1f, %.1f, %.1f)  ·  %s",
+                    StageRack.name(slot), box.x(), box.y(), box.z(), slot < 2 ? "主箱位置随世界保存" : "本曲有效"));
+        }
+        boolean face = box != null && !sub;
+        double half = (width - 6) * .5;
+        button(canvas, "stage.place", new Box(x, top, face ? half : width, 32),
+                armed ? "取消摆位" : box == null ? "放置" + StageRack.name(slot) : "移动此箱", null,
+                () -> message(session.armStage(boxes, slot), NoticeTone.INFO), interactive, false, pageClip);
+        if (face) button(canvas, "stage.face", new Box(x + half + 6, top, half, 32), "朝向我", null,
+                () -> message(session.faceStage(boxes, slot), NoticeTone.INFO), interactive, false, pageClip);
+        top += 40;
+        if (slot >= StageRack.FILL) {
+            top = rayText(canvas, top, width, sub ? "黄色低音炮 · 全向，90 Hz 分频。静音或移除后各箱恢复全频。"
+                    : "紫色补声箱 · 可给后排补全混音或单独一路。放好后请在听音位校准。");
+            if (box == null) return top;
+        }
+        if (!sub) {
+            boolean fill = slot == StageRack.FILL;
+            top = rayText(canvas, top, width, fill ? "补声信号" : "选择信号，与原箱交换");
+            int count = fill ? 5 : 4;
+            int cols = width < 320 ? 2 : count;
+            w = (width - 6 * (cols - 1)) / cols;
+            for (int i = 0; i < count; i++) {
+                int track = i == 4 ? -1 : i;
+                chip(canvas, "stage.route." + slot + "." + i, new Box(x + (i % cols) * (w + 6), top, w, 30),
+                        track < 0 ? "全混" : stage.label(track), rack.source(slot) == track,
+                        () -> stage.route(slot, track), interactive, pageClip);
+                if ((i + 1) % cols == 0 || i + 1 == count) top += 36;
+            }
+        }
+        String gain = rack.db(slot) == StageRack.MUTE_DB ? "静音" : rack.db(slot) + " dB";
+        top = rayText(canvas, top, width, "音量  " + gain);
+        slider(canvas, "stage.gain." + slot, new Box(x + 12, top, width - 24, 22), rack.db(slot),
+                StageRack.MUTE_DB, 6, false, v -> stage.adjust(slot, (int) Math.round(v), rack.ms(slot)), interactive);
+        top = rayText(canvas, top + 30, width, String.format(Locale.ROOT, "附加延时  %.1f ms", rack.ms(slot)));
+        slider(canvas, "stage.delay." + slot, new Box(x + 12, top, width - 24, 22), rack.ms(slot), 0,
+                StageRack.MAX_MS, false, v -> stage.adjust(slot, rack.db(slot), Math.round(v * 10) / 10.0), interactive);
+        top += 32;
+        if (slot >= StageRack.FILL) {
+            button(canvas, "stage.remove", new Box(x, top, width, 32), "移除" + StageRack.name(slot), null,
+                    () -> stage.removeAux(slot), interactive, false, pageClip);
+            top += 40;
+        }
+        button(canvas, "stage.align", new Box(x, top, half, 32), "在此对齐全场", null,
+                () -> message(session.alignStage(boxes), NoticeTone.INFO), interactive, true, pageClip);
+        button(canvas, "stage.resetDelay", new Box(x + half + 6, top, half, 32), "清空全场延时", null,
+                stage::resetDelays, interactive, false, pageClip);
+        return rayText(canvas, top + 40, width, "按当前座位对齐直达声，移动箱体后重置。四箱模式使用上方舞台延时，下方校准仅作用于双箱。");
     }
 
     private void speakerAction(SpeakerSession session, SpeakerLayout boxes, SpeakerSession.Action action) {

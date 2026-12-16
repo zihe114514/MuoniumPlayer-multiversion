@@ -33,6 +33,7 @@ final class AcousticsSamplerScheduler {
     private Object context;
     private int availableChannels;
     private SpeakerState leftEmitter, rightEmitter;
+    private StageRack lastRack;
     private Task inFlight;
     private Request pending;
     private boolean hasSubmitted;
@@ -83,7 +84,10 @@ final class AcousticsSamplerScheduler {
             var partner = sampler.partner();
             int channels = (sampler.available() ? 1 : 0) | (partner != null && partner.available() ? 2 : 0);
             SpeakerState left = sampler.emitter(), right = partner == null ? null : partner.emitter();
-            if (channels != availableChannels || left != leftEmitter || right != rightEmitter) {
+            StageRack rack = partner == null ? null : StagePlan.geometry(key);
+            // 摆位变化立即获取新路径。增益、延时和换线不改变几何，不打断采样周期。
+            if (channels != availableChannels || left != leftEmitter || right != rightEmitter
+                    || !StageRack.sameGeometry(lastRack, rack)) {
                 // 单侧卸载、恢复或旋转时立即重采，拒绝旧结果，保留延迟和尾音。
                 epoch++;
                 pending = null;
@@ -91,6 +95,7 @@ final class AcousticsSamplerScheduler {
                 availableChannels = channels;
                 leftEmitter = left;
                 rightEmitter = right;
+                lastRack = rack;
                 rayBudget.reset();
                 if (AcousticRayDebug.enabled()) AcousticRayDebug.publish(null);
                 if (channels == 0) clearTargetLocked();
@@ -131,6 +136,7 @@ final class AcousticsSamplerScheduler {
         context = null;
         availableChannels = 0;
         leftEmitter = rightEmitter = null;
+        lastRack = null;
         pending = null;
         hasSubmitted = false;
         hasOrigin = false;

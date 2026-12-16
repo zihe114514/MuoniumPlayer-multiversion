@@ -39,6 +39,16 @@ public class SpeakerSetupTest {
         return fixture.session;
     }
 
+    public static SpeakerSession concertStage() {
+        var session = calibratedPair();
+        var rig = StagePlan.arrange(session.layout(), false);
+        var mix = new StageMix(null, rig);
+        mix.rack = mix.rack.position(4, SpeakerState.place(1, 0, 8, DIM))
+                .position(5, SpeakerState.place(1, 0, 1, DIM));
+        session.concert().install(new ConcertStage.Playback(() -> 0, mix));
+        return session;
+    }
+
     @Test
     void previewFollowsSurfaceAndUsesListenerLeftAtLargeCoordinates() {
         for (var preset : SpeakerPlacement.Preset.values()) {

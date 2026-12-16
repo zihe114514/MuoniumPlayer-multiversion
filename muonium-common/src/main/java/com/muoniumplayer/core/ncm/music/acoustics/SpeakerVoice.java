@@ -20,7 +20,7 @@ final class SpeakerVoice {
 
     void rebuild(int sampleRate) {
         rate = sampleRate;
-        line.rebuild((int) ((168.0 + SpeakerSeat.MAX_EXTRA_METERS) * rate / SPEED) + 8);
+        line.rebuild((int) ((168.0 / SPEED + StageRack.MAX_MS / 1000.0) * rate) + 8);
         if (early != null) early.rebuild(rate);
         radiation.rebuild(rate);
         fadeStep = 1.0 / (rate * .025);

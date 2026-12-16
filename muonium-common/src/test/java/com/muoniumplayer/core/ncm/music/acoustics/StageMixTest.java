@@ -50,26 +50,24 @@ class StageMixTest {
         StageMaterial m = stems();
         assertTrue(m.stems);
         assertEquals(5, m.channels);
-        double[] out = new double[4];
-        m.read(4000, ALL, 0, out);
-        assertArrayEquals(new double[]{.05, .1, .15, .2}, out, .0002);
-        m.read(19000, ALL, 1, out);
-        assertArrayEquals(new double[]{-9.0/32, -11.0/32, 0, 0}, out, .0003);
+        double[] out = new double[6];
+        m.split(4000, ALL, out);
+        assertArrayEquals(new double[]{.05, .1, .15, .2, 9.0/32, 11.0/32}, out, .0002);
+        m.split(19000, ALL, out);
+        assertArrayEquals(new double[]{-.05, -.1, -.15, -.2, -9.0/32, -11.0/32}, out, .0003);
     }
 
     @Test void quadAndSurroundUseMasksFoldCenterAndKeepRearsSeparate() throws IOException {
-        double[] out = new double[4];
+        double[] out = new double[6];
         StageMaterial quad = StageMaterial.load(wav("quad", 48000, 0x33, 0, 0, 4096, -4096),
                 FRAMES, new CancellationToken());
-        quad.read(3000, ALL, 0, out);
-        assertArrayEquals(new double[]{0, 0, .1, -.1}, out, .0002);
-        quad.read(3000, ALL, 1, out);
-        assertArrayEquals(new double[]{.07071, -.07071, 0, 0}, out, .0002);
+        quad.split(3000, ALL, out);
+        assertArrayEquals(new double[]{0, 0, .1, -.1, .07071, -.07071}, out, .0002);
         StageMaterial surround = StageMaterial.load(wav("surround", 48000, 0x60f, 0, 0, 4096, 4096, 2048, 0),
                 FRAMES, new CancellationToken());
-        surround.read(3000, ALL, 0, out);
+        surround.split(3000, ALL, out);
         double center = (.70710678 + .25) * .125 * .65 * .8;
-        assertArrayEquals(new double[]{center, center, .05, 0}, out, .0002);
+        assertArrayEquals(new double[]{center, center, .05, 0, center + .05 * .70710678, center}, out, .0002);
         assertFalse(StageMaterial.supported(4, 0));
         assertFalse(StageMaterial.supported(4, 0xf));
     }

@@ -277,6 +277,40 @@ class EffectsWorkbenchRenderTest {
     }
 
     @Test
+    void stageBoxesExposeIndependentControlsAtBothWidths() throws Exception {
+        var anchor = SpeakerState.get();
+        Field session = field(SpeakerManager.class, "session");
+        Object previous = session.get(null);
+        try {
+            session.set(null, SpeakerSetupTest.concertStage());
+            for (int width : new int[]{360, 928}) {
+                // 离屏图使用固定时钟，逐箱新建实例，避免上一张的切换动画停在首帧。
+                for (int slot : new int[]{2, 4, 5}) {
+                    EffectsWorkbench workbench = fixture(width, 600, "ACOUSTICS");
+                    try {
+                        field(EffectsWorkbench.class, "speakerDetails").setBoolean(workbench, true);
+                        field(EffectsWorkbench.class, "stageBox").setInt(workbench, slot);
+                        render(workbench, width, 600, null);
+                        scrollTo(workbench, "scroll", .80);
+                        render(workbench, width, 600, output("stage-" + slot + "-" + width));
+                        List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+                        for (String id : new String[]{"stage.gain." + slot, "stage.delay." + slot,
+                                "stage.align", "stage.resetDelay", "stage.place", "stage.box.5"}) {
+                            assertTrue(hitBox(findHit(hits, id)).width() > 30);
+                        }
+                        if (slot != 5) assertNotNull(findHit(hits, "stage.face"));
+                        if (slot == 4) assertNotNull(findHit(hits, "stage.route.4.4"));
+                        if (slot >= 4) assertNotNull(findHit(hits, "stage.remove"));
+                    } finally { workbench.onHostClosed(); }
+                }
+            }
+        } finally {
+            session.set(null, previous);
+            SpeakerState.set(anchor);
+        }
+    }
+
+    @Test
     void stereoDebugControlsStayReachableInNarrowAndWideLayouts() throws Exception {
         AcousticRayDebug.setEnabled(true);
         try {

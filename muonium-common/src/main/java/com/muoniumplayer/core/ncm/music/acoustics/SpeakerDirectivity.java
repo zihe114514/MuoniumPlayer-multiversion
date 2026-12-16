@@ -36,6 +36,8 @@ final class SpeakerDirectivity {
     }
 
     void update(RoomPlan plan, double ex, double ey, double ez) {
+        if (Math.abs(low) < 1e-24) low = 0;
+        if (Math.abs(broad) < 1e-24) broad = 0;
         SpeakerState source = plan.emitter;
         target = 0;
         if (source != null && source.directional()) {
