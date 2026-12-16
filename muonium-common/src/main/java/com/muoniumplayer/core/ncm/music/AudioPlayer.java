@@ -171,6 +171,14 @@ public class AudioPlayer {
         return playRequested;
     }
 
+    /** 仅在单播放器、原速和未进行交接处理时，允许按同一读头换入外部舞台素材。 */
+    public boolean stageClockReady() {
+        return !closed && playRequested && !replacementStopped && !manualTransitionProcessing
+                && CloudMusic.player == this && CloudMusic.fadingOutPlayer == null
+                && fadeGain == 1f && playbackRate == 1f && pitchRatio == 1f
+                && bassGainDb == 0f && midGainDb == 0f && highGainDb == 0f && vocalDuckDepth == 0f;
+    }
+
     public AudioPlayer(File file) {
         this(loadUsableSoundFile(file), file, null);
     }

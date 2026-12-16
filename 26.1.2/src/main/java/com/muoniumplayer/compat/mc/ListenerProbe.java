@@ -171,6 +171,11 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     }
 
     @Override
+    public AcousticPassage stagePath(SpeakerState source) {
+        return snapshot == null ? null : snapshot.directOcclusion(new Vec3(source.x(), source.y(), source.z()), eye);
+    }
+
+    @Override
     public ListenerSample capture(SceneRayBudget.Share share) {
         final Snapshot world = snapshot;
         final Vec3 origin = speaker != null ? new Vec3(speaker.x(), speaker.y(), speaker.z()) : eye;

@@ -110,6 +110,12 @@ public final class SceneAcoustics {
     private static final SpeakerRay pairRightRay = new SpeakerRay(true);
     private static final SpeakerVoice leftBox = new SpeakerVoice();
     private static final SpeakerVoice rightBox = new SpeakerVoice();
+    private static final SpeakerVoice extraA = new SpeakerVoice(false), extraB = new SpeakerVoice(false);
+    private static final SpeakerRay rayA = new SpeakerRay(false), rayB = new SpeakerRay(true);
+    private static final StereoDelayLine stageEar = new StereoDelayLine();
+    private static final double[][] stageBand = new double[2][4];
+    private static final float[] stageDry = new float[SPATIAL_BUFFER_FRAMES * 2];
+    private static SpeakerLayout playingRig;
     private static final float[] pairEcho = new float[SPATIAL_BUFFER_FRAMES * 2];
     private static final StereoDelayLine wetPropagation = new StereoDelayLine();
     private static final EarlyReflections reflections = new EarlyReflections();
@@ -532,9 +538,28 @@ public final class SceneAcoustics {
         rightBox.update(pair.right(), pair.room().wet, listenerX, listenerY, listenerZ, frames, channel == 0, seat.right());
         pairLeftRay.update(leftBox.x, leftBox.y, leftBox.z, rate);
         pairRightRay.update(rightBox.x, rightBox.y, rightBox.z, rate);
+        ConcertStage.Playback playback = SpeakerSession.playback(playing.token);
+        StagePlan stage = pair.stage();
+        StageMix mix = playback == null ? null : playback.prepare(pcm, channels, rate, offset, frames, stage);
+        boolean extra = mix != null && mix.hasExtraOutput();
+        if (playingRig != null && (!extra || playingRig != stage.rig())) clearStage();
+        if (extra) {
+            playingRig = stage.rig();
+            extraA.update(stage.a(), pair.room().wet, listenerX, listenerY, listenerZ, frames,
+                    channel >= 0, SpeakerSeat.PHYSICAL.left());
+            extraB.update(stage.b(), pair.room().wet, listenerX, listenerY, listenerZ, frames,
+                    channel >= 0, SpeakerSeat.PHYSICAL.right());
+            rayA.update(extraA.x, extraA.y, extraA.z, rate);
+            rayB.update(extraB.x, extraB.y, extraB.z, rate);
+        }
         for (int f = 0; f < frames; f++) {
             int index = (offset + f) * channels;
             double l = pcm[index], r = ch > 1 ? pcm[index + 1] : l;
+            if (mix != null) {
+                mix.next(l, r);
+                l = mix.output[0];
+                r = mix.output[1];
+            }
             if (bandActive) {
                 l = biquad(l, bandState[0]);
                 r = ch > 1 ? biquad(r, bandState[1]) : l;
@@ -547,12 +572,25 @@ public final class SceneAcoustics {
             pairEcho[2 * f] = leftBox.echoL + rightBox.echoL;
             pairEcho[2 * f + 1] = leftBox.echoR + rightBox.echoR;
             wetInput[2 * f] = wetInput[2 * f + 1] = leftBox.tail + rightBox.tail;
+            if (extra) {
+                double a = mix.output[2], b = mix.output[3];
+                extraA.process((float) (bandActive ? biquad(a, stageBand[0]) : a), dcFeedback);
+                extraB.process((float) (bandActive ? biquad(b, stageBand[1]) : b), dcFeedback);
+                stageEar.write(extraA.direct, extraB.direct);
+                stageDry[2 * f] = rayA.left.sample(stageEar) + rayB.left.sample(stageEar);
+                stageDry[2 * f + 1] = rayA.right.sample(stageEar) + rayB.right.sample(stageEar);
+                wetInput[2 * f] += extraA.tail + extraB.tail;
+                wetInput[2 * f + 1] = wetInput[2 * f];
+            }
             if (ready != null) {
                 midInput[f] = leftBox.direct;
                 sideInput[f] = rightBox.direct;
             }
         }
-        return renderSpatial(ready, frames, rate, 0, 0, 0, 0, 0);
+        boolean spatial = renderSpatial(ready, frames, rate, 0, 0, 0, 0, 0);
+        // 主箱仍可用原生 HRTF。附加箱走软件双耳，避免再开一组回环和混响总线。
+        if (extra) for (int i = 0; i < frames * 2; i++) dryInput[i] += stageDry[i];
+        return spatial;
     }
 
     private static void updateListener(ListenerPose pose, int frames, int rate) {
@@ -750,6 +788,9 @@ public final class SceneAcoustics {
         directLine.rebuild((int) (rate * (168.0 / SPEED_OF_SOUND + LEGACY_ITD_SEC)) + 8);
         leftBox.rebuild(rate);
         rightBox.rebuild(rate);
+        extraA.rebuild(rate);
+        extraB.rebuild(rate);
+        stageEar.rebuild((int) (rate * DirectPath.MAX_EAR_DELAY_SEC) + 8);
         midRadiation.rebuild(rate);
         sideRadiation.rebuild(rate);
         earLine.rebuild((int) (rate * DirectPath.MAX_EAR_DELAY_SEC) + 8);
@@ -779,7 +820,19 @@ public final class SceneAcoustics {
         lastCoefBand = -1;
     }
 
+    private static void clearStage() {
+        playingRig = null;
+        extraA.clear();
+        extraB.clear();
+        rayA.clear();
+        rayB.clear();
+        stageEar.flush();
+        java.util.Arrays.fill(stageBand[0], 0);
+        java.util.Arrays.fill(stageBand[1], 0);
+    }
+
     private static void clearDirectHistory() {
+        if (playingRig != null) clearStage();
         directMidState = directSideState = 0;
         midRadiation.clear();
         sideRadiation.clear();
@@ -904,9 +957,13 @@ public final class SceneAcoustics {
         }
 
         float sample() {
-            double in = side ? earLine.right(newDelay) : earLine.left(newDelay);
+            return sample(earLine);
+        }
+
+        float sample(StereoDelayLine line) {
+            double in = side ? line.right(newDelay) : line.left(newDelay);
             if (delayBlend < 1.0) {
-                final double old = side ? earLine.right(oldDelay) : earLine.left(oldDelay);
+                final double old = side ? line.right(oldDelay) : line.left(oldDelay);
                 delayBlend = Math.min(1.0, delayBlend + earFadeStep);
                 in = old + (in - old) * delayBlend;
             }

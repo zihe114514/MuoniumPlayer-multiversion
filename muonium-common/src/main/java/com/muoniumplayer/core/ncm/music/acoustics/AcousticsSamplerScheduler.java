@@ -263,6 +263,9 @@ final class AcousticsSamplerScheduler {
                     task.pair = StereoPlan.of(plan, SceneResponse.respond(task.rightSample,
                             task.request.strength, partner.emitter()));
                     plan = task.pair.room();
+                    StagePlan stage = StagePlan.capture(primary, partner, task.pair);
+                    if (stage != null) task.pair = new StereoPlan(task.pair.left(),
+                            task.pair.right(), plan, stage);
                 }
                 task.elapsedNs = System.nanoTime() - start;
                 if (partner == null) task.leftNs = task.elapsedNs;
@@ -317,7 +320,7 @@ final class AcousticsSamplerScheduler {
                         target.apply(sample, room);
                     } else {
                         target.applyPair(sample, task.rightSample,
-                                new StereoPlan(task.pair.left(), task.pair.right(), room));
+                                new StereoPlan(task.pair.left(), task.pair.right(), room, task.pair.stage()));
                     }
                     rayBudget.accept(task.round, task.pair, task.elapsedNs);
                     if (AcousticRayDebug.recording()) {

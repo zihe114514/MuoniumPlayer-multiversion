@@ -98,6 +98,8 @@ public final class AcousticPassage {
         return enter < exit;
     }
 
+    double meters() { return length; }
+
     public Transmission transmission() {
         double loss = 0, depth = 0;
         for (Material m : MATERIALS) {

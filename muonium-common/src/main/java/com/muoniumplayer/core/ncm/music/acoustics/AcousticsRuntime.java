@@ -302,6 +302,7 @@ public final class AcousticsRuntime {
 
         /** 不可变的真实箱体，含发射方向。绕射到达点由声学计划另存。 */
         default SpeakerState emitter() { return null; }
+        default AcousticPassage stagePath(SpeakerState source) { return null; }
 
         /** 非空表示左右声道必须在同一任务采样、同一缓冲发布。 */
         default ListenerSampler partner() { return null; }

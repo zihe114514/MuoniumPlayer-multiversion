@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 /** 只在客户端线程更新。采样使用独立身份令牌，不把存档、玩家或世界交给后台。 */
 public final class SpeakerSession {
     private final SpeakerStore store;
+    private final ConcertStage concert = new ConcertStage();
     private Object level;
     private String key;
     private String dimension;
@@ -14,8 +15,9 @@ public final class SpeakerSession {
     private boolean undoWorld;
     private int selected = -1;
     // 路由身份只在换源时改变。校准切换只发布成对的参数，不清空传播历史。
-    private static final class Route {
+    static final class Route {
         volatile SpeakerSeat.Correction trim;
+        volatile ConcertStage.Playback stage;
         Route(SpeakerLayout layout) { trim = layout.correction(); }
     }
     private Route token = new Route(layout);
@@ -46,6 +48,7 @@ public final class SpeakerSession {
     }
 
     private void refresh() {
+        clearStage();
         cancelPreview();
         selected = -1;
         status = rightStatus = null;
@@ -58,6 +61,22 @@ public final class SpeakerSession {
 
     public Object token() {
         return token;
+    }
+
+    public ConcertStage concert() { return concert; }
+
+    public void clearStage() {
+        token.stage = null;
+        concert.clear();
+    }
+
+    static ConcertStage.Playback playback(Object key) {
+        return key instanceof Route route ? route.stage : null;
+    }
+
+    static SpeakerLayout stageRig(Object key) {
+        ConcertStage.Playback play = playback(key);
+        return play == null ? null : play.mix.rig;
     }
 
     static SpeakerSeat.Correction correction(Object key) {
@@ -78,6 +97,7 @@ public final class SpeakerSession {
             return false;
         }
         store.toggleOutput(key);
+        token.stage = null;
         status = null;
         token = new Route(layout);
         notify.accept(worldOutput() ? "§a[声源] 已切换到世界音响。"
@@ -110,7 +130,10 @@ public final class SpeakerSession {
             boolean wasAudible = status == SpeakerState.Status.ACTIVE || rightStatus == SpeakerState.Status.ACTIVE;
             boolean audible = left == SpeakerState.Status.ACTIVE || right == SpeakerState.Status.ACTIVE;
             // 一侧离开可听范围时保留另一侧的传播历史，整组不可听才撤销路由。
-            if (!layout.paired() || wasAudible != audible) token = new Route(layout);
+            if (!layout.paired() || wasAudible != audible) {
+                token.stage = null;
+                token = new Route(layout);
+            }
             if (enabled) {
                 if (left != status) announce(0, left, notify);
                 if (right != null && right != rightStatus) announce(1, right, notify);
@@ -118,6 +141,7 @@ public final class SpeakerSession {
             status = left;
             rightStatus = right;
         }
+        token.stage = concert.tick(layout, active && layout.paired());
         if (!prompted && key != null && !SpeakerState.active() && store.legacy(dimension) != null) {
             prompted = true;
             SpeakerState old = store.legacy(dimension);
@@ -229,7 +253,9 @@ public final class SpeakerSession {
     public SpeakerMarkers markers() {
         SpeakerLayout visible = hidden() ? SpeakerLayout.EMPTY : layout;
         if (visible.first() == null && !preview.paired()) return null;
-        return new SpeakerMarkers(visible, preview, color(0), color(1), selected);
+        SpeakerLayout extra = visible.paired() && concert.controls().mode() == ConcertStage.Mode.FOUR
+                ? stageRig(token) : null;
+        return new SpeakerMarkers(visible, preview, color(0), color(1), selected, extra);
     }
 
     private void announce(int channel, SpeakerState.Status next, Consumer<String> notify) {

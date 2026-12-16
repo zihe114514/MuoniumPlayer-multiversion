@@ -5,7 +5,10 @@ final class SpeakerVoice {
     private static final double SPEED = SpeakerSeat.SPEED;
     private final StereoDelayLine line = new StereoDelayLine();
     private final SpeakerDirectivity radiation = new SpeakerDirectivity();
-    private final EarlyReflections early = new EarlyReflections();
+    private final EarlyReflections early;
+
+    SpeakerVoice() { this(true); }
+    SpeakerVoice(boolean reflections) { early = reflections ? new EarlyReflections() : null; }
     private final float[] echo = new float[2];
     private double oldDirect, newDirect, oldWet, newWet, blend, fadeStep;
     private double cutoff, coefficient, low, dc, previous;
@@ -18,7 +21,7 @@ final class SpeakerVoice {
     void rebuild(int sampleRate) {
         rate = sampleRate;
         line.rebuild((int) ((168.0 + SpeakerSeat.MAX_EXTRA_METERS) * rate / SPEED) + 8);
-        early.rebuild(rate);
+        if (early != null) early.rebuild(rate);
         radiation.rebuild(rate);
         fadeStep = 1.0 / (rate * .025);
         smoothing = 1 - Math.exp(-1.0 / (rate * .02));
@@ -27,7 +30,7 @@ final class SpeakerVoice {
 
     void clear() {
         line.flush();
-        early.flush();
+        if (early != null) early.flush();
         radiation.clear();
         initialized = audible = hasEcho = false;
         low = dc = previous = level = 0;
@@ -76,8 +79,10 @@ final class SpeakerVoice {
         }
         coefficient = cutoff >= Math.log(DirectPath.FC_OPEN) - .001 ? 1
                 : 1 - Math.exp(-2 * Math.PI * Math.min(.45, Math.exp(cutoff) / rate));
-        early.update(plan);
-        hasEcho = early.hasOutput();
+        if (early != null) {
+            early.update(plan);
+            hasEcho = early.hasOutput();
+        }
     }
 
     void process(float input, double dcFeedback) {
@@ -96,6 +101,7 @@ final class SpeakerVoice {
         }
         direct = (float) (dry * gain * level);
         tail = (float) (wet * send * level);
+        if (early == null) return;
         dc = wet - previous + dcFeedback * dc;
         previous = wet;
         if (hasEcho) {

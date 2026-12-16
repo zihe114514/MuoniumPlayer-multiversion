@@ -9,6 +9,8 @@ import com.muoniumplayer.compat.mc.SpeakerManager;
 import com.muoniumplayer.core.ncm.music.acoustics.SpeakerLayout;
 import com.muoniumplayer.core.ncm.music.acoustics.SpeakerPlacement;
 import com.muoniumplayer.core.ncm.music.acoustics.SpeakerSession;
+import com.muoniumplayer.core.ncm.music.acoustics.ConcertStage;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientSettings;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
@@ -1619,6 +1621,7 @@ public class EffectsWorkbench extends NcmSheet {
             top += 42;
         }
         if (!boxes.paired()) return top + 8;
+        top = drawConcert(canvas, top + 4, width, session, boxes, interactive);
         if (describedLayout != boxes) {
             describedLayout = boxes;
             seatDescription = boxes.seat() == null ? null : boxes.seat().describe(boxes);
@@ -1643,6 +1646,50 @@ public class EffectsWorkbench extends NcmSheet {
                     interactive, false, pageClip);
         }
         return top + 50;
+    }
+
+    private static final ConcertStage.Mode[] STAGE_MODES = ConcertStage.Mode.values();
+    private static final String[] STAGE_LABELS = {"原曲", "四箱", "双箱"};
+
+    private double drawConcert(Canvas canvas, double top, double width, SpeakerSession session,
+                               SpeakerLayout boxes, boolean interactive) {
+        ConcertStage stage = session.concert();
+        double x = layout.viewport.x();
+        boolean occupied = stage.occupied();
+        button(canvas, "stage.material", new Box(x, top, width, 34),
+                stage.loaded() ? "卸载本曲舞台" : occupied ? "取消解码" : "导入本曲分轨或多声道",
+                null, () -> {
+                    if (session.layout() != boxes) return;
+                    if (occupied) session.clearStage();
+                    else browseForStage(session, boxes);
+                }, interactive && !importing, false, pageClip);
+        top += 42;
+        String status = stage.status();
+        if (!status.isEmpty()) top = rayText(canvas, top, width, status);
+        if (!stage.loaded()) {
+            return rayText(canvas, top, width, "选同目录同格式的 vocals、drums、bass、other 中的 vocals 文件，"
+                    + "或四声道、5.1 文件。支持 WAV / FLAC / AIFF，起点和长度须与原曲一致。");
+        }
+        var state = stage.controls();
+        double w = (width - 12) / 3;
+        for (int i = 0; i < STAGE_MODES.length; i++) {
+            var mode = STAGE_MODES[i];
+            chip(canvas, "stage.mode." + mode, new Box(x + i * (w + 6), top, w, 30),
+                    STAGE_LABELS[i], state.mode() == mode, () -> stage.mode(mode), interactive, pageClip);
+        }
+        top += 38;
+        w = (width - 6) / 2;
+        for (int i = 0; i < 4; i++) {
+            int track = i;
+            String title = stage.label(i);
+            boolean on = interactive && state.mode() != ConcertStage.Mode.ORIGINAL;
+            chip(canvas, "stage.solo." + i, new Box(x, top, w, 30), title + "独听",
+                    state.solo() == i, () -> stage.solo(track), on, pageClip);
+            chip(canvas, "stage.mute." + i, new Box(x + w + 6, top, w, 30), title + "静音",
+                    state.solo() < 0 && (state.muted() & (1 << i)) != 0, () -> stage.mute(track), on, pageClip);
+            top += 36;
+        }
+        return rayText(canvas, top, width, "四箱按蓝、红、绿、橙依次发声。独听优先，再按恢复。切歌或重新布置时卸载。");
     }
 
     private void speakerAction(SpeakerSession session, SpeakerLayout boxes, SpeakerSession.Action action) {
@@ -2019,6 +2066,48 @@ public class EffectsWorkbench extends NcmSheet {
         });
     }
 
+    private static String selectFile(String title) throws ReflectiveOperationException {
+        Class<?> dialogs = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
+        Class<?> pointers = Class.forName("org.lwjgl.PointerBuffer");
+        Object result = dialogs.getMethod("tinyfd_openFileDialog", CharSequence.class, CharSequence.class,
+                pointers, CharSequence.class, boolean.class).invoke(null, title, "", null, null, Boolean.FALSE);
+        return result == null ? null : result.toString();
+    }
+
+    private void browseForStage(SpeakerSession session, SpeakerLayout boxes) {
+        if (importing || busy || loading) return;
+        var deck = CloudMusic.player;
+        if (deck == null || deck.getSourceFile() == null) {
+            message("请先播放已完整解码的本地或缓存歌曲", NoticeTone.INFO);
+            return;
+        }
+        finishDrag(true);
+        importing = true;
+        Thread picker = new Thread(() -> {
+            try {
+                String path = selectFile("选择 vocals 分轨或多声道文件");
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!hostAlive) return;
+                    importing = false;
+                    if (path == null || path.isBlank()) return;
+                    if (session.layout() != boxes || deck != CloudMusic.player) {
+                        message("歌曲或音响布局已变化，请重新选择", NoticeTone.INFO);
+                        return;
+                    }
+                    session.concert().load(new File(path).toPath(), deck, boxes);
+                });
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!hostAlive) return;
+                    importing = false;
+                    message("文件选择器不可用", NoticeTone.ERROR);
+                });
+            }
+        }, "MuoniumPlayer-StagePicker");
+        picker.setDaemon(true);
+        picker.start();
+    }
+
     private void browseForPreset() {
         if (importing || busy || loading) return;
         finishDrag(true);
@@ -2027,11 +2116,7 @@ public class EffectsWorkbench extends NcmSheet {
         Thread picker = new Thread(() -> {
             final String path;
             try {
-                Class<?> dialogs = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
-                Class<?> pointers = Class.forName("org.lwjgl.PointerBuffer");
-                Object result = dialogs.getMethod("tinyfd_openFileDialog", CharSequence.class, CharSequence.class,
-                        pointers, CharSequence.class, boolean.class).invoke(null, "选择 ViPER 预设文件", "", null, null, Boolean.FALSE);
-                path = result == null ? null : result.toString();
+                path = selectFile("选择 ViPER 预设文件");
             } catch (ReflectiveOperationException | LinkageError unavailable) {
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!hostAlive) return;

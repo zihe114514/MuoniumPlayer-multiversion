@@ -3,11 +3,16 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug.LineSink;
 
 /** 帧快照。延后提交几何的宿主只捕获不可变数据，不回读玩家或当前会话。 */
-public record SpeakerMarkers(SpeakerLayout visible, SpeakerLayout preview, int left, int right, int selected) {
+public record SpeakerMarkers(SpeakerLayout visible, SpeakerLayout preview, int left, int right, int selected,
+                             SpeakerLayout extra) {
     public void draw(double x, double y, double z, LineSink lines) {
         if (visible.first() != null) {
             box(visible.first(), x, y, z, left, selected == 0, false, lines);
             if (visible.paired()) box(visible.second(), x, y, z, right, selected == 1, false, lines);
+        }
+        if (extra != null) {
+            box(extra.first(), x, y, z, 0x61EEC2, false, false, lines);
+            box(extra.second(), x, y, z, 0xFFB642, false, false, lines);
         }
         if (!preview.paired()) return;
         SpeakerState a = preview.first(), b = preview.second();
