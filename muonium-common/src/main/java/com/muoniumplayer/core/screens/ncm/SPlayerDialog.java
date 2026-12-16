@@ -2,6 +2,8 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.render.skija.SkijaGfx;
 
 /**
@@ -14,10 +16,10 @@ abstract class SPlayerDialog extends ScaledDialogPanel {
     private static final double MAX_HEIGHT_RATIO = .85;
     private static final double MARGIN = 16.0;
 
-    private SPlayerSettingsMotion.Tween dialog = new SPlayerSettingsMotion.Tween(
+    private Tween dialog = new Tween(
             0, 240, TransitionCurveCache.COVER);
-    private SPlayerSettingsMotion.Tween scrim = new SPlayerSettingsMotion.Tween(
-            0, SPlayerSettingsMotion.OVERLAY_IN_MS, SPlayerSettingsMotion.EASE_OUT);
+    private Tween scrim = new Tween(
+            0, SettingsMotion.OVERLAY_IN_MS, SettingsMotion.EASE_OUT);
 
     private final double designWidth;
     private double externalAlpha = 1.0;
@@ -54,10 +56,10 @@ abstract class SPlayerDialog extends ScaledDialogPanel {
     /** 关闭对话框：点遮罩、ESC、右上角叉都走这里。 */
     public void requestClose() {
         if (this.closing) return;
-        this.dialog = new SPlayerSettingsMotion.Tween(this.dialog.value(),
-                SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
-        this.scrim = new SPlayerSettingsMotion.Tween(this.scrim.value(),
-                SPlayerSettingsMotion.OVERLAY_OUT_MS, SPlayerSettingsMotion.EASE_IN);
+        this.dialog = new Tween(this.dialog.value(),
+                SettingsMotion.DIALOG_OUT_MS, SettingsMotion.EASE_IN);
+        this.scrim = new Tween(this.scrim.value(),
+                SettingsMotion.OVERLAY_OUT_MS, SettingsMotion.EASE_IN);
         this.closing = true;
         onCloseRequested();
     }
@@ -178,8 +180,7 @@ abstract class SPlayerDialog extends ScaledDialogPanel {
     }
 
     protected final class CloseButton extends Panel {
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
         private final Runnable action;
 
         CloseButton(Runnable action) {

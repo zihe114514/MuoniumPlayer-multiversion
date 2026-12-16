@@ -133,7 +133,7 @@ class SPlayerSettingsRenderProbeTest {
 
     /**
      * 进场动画必须是 SPlayer 的 {@code dialog-in}：200ms、{@code scale .96 → 1}、expo 曲线；
-     * 条目按 30ms 错峰、250ms 滑入。用可控时钟逐毫秒采样，不依赖机器快慢。
+     * 条目每档错开 18ms，第六项起同档，滑入历时 210ms。用可控时钟采样。
      */
     @Test
     void dialogEntersWithSPlayerTiming() throws Exception {

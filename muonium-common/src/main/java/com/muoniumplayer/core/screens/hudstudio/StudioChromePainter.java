@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -24,7 +26,7 @@ import java.util.Map;
  */
 final class StudioChromePainter {
 
-    private final Map<Object, StudioTween.Tween> tweens = new java.util.HashMap<>();
+    private final Map<Object, Tween> tweens = new java.util.HashMap<>();
 
     /**
      * 顶栏排版用的真实字宽：一段文字在<b>设计像素</b>下的宽度（顶栏组件名是 13 号字）。
@@ -46,9 +48,9 @@ final class StudioChromePainter {
      *
      * <p>通道按 key 累积，不会变多：组件只有五个、按钮两枚，所以不用清理。</p>
      */
-    private StudioTween.Tween tween(Object key, String channel, double millis) {
+    private Tween tween(Object key, String channel, double millis) {
         Object id = key + "|" + channel;
-        return tweens.computeIfAbsent(id, k -> new StudioTween.Tween(0, millis, StudioTween.EASE_OUT));
+        return tweens.computeIfAbsent(id, k -> new Tween(0, millis, SettingsMotion.EASE_OUT));
     }
 
     // ──────────────────────────── 通用底板 ────────────────────────────
@@ -72,8 +74,8 @@ final class StudioChromePainter {
             boolean on = slot.item.visible();
             boolean isSelected = slot.item == selected;
             boolean hover = !closing && slot.box.contains(mouseX, mouseY);
-            double hovered = tween(slot.item, "hover", StudioTween.HOVER_MS).update(hover ? 1 : 0, now);
-            double lit = tween(slot.item, "selected", StudioTween.CARD_MS).update(isSelected ? 1 : 0, now);
+            double hovered = tween(slot.item, "hover", SettingsMotion.HOVER_MS).update(hover ? 1 : 0, now);
+            double lit = tween(slot.item, "selected", SettingsMotion.CARD_MS).update(isSelected ? 1 : 0, now);
             if (hovered > .001) {
                 StudioDraw.fill(slot.box, StudioSkin.RADIUS_MD,
                         StudioSkin.a(StudioSkin.onSurface(), .05 * hovered, alpha));
@@ -107,7 +109,7 @@ final class StudioChromePainter {
 
         for (StudioChrome.Button button : frame.buttons) {
             boolean hover = !closing && button.box.contains(mouseX, mouseY);
-            double hovered = tween(button.id, "hover", StudioTween.CARD_MS).update(hover ? 1 : 0, now);
+            double hovered = tween(button.id, "hover", SettingsMotion.CARD_MS).update(hover ? 1 : 0, now);
             int ink = StudioSkin.a(StudioSkin.primary(), .95, alpha);
             StudioDraw.fill(button.box, StudioSkin.BAR_RADIUS, StudioSkin.a(StudioSkin.primary(), .10 + .10 * hovered, alpha));
             StudioDraw.stroke(button.box, StudioSkin.BAR_RADIUS, 1,
@@ -174,11 +176,11 @@ final class StudioChromePainter {
         // 折叠箭头：一枚描边圆钮，展开时朝上（点了收起），折叠时朝下。
         HudItem.Rect toggle = frame.panelToggle;
         boolean hover = !closing && toggle.contains(mouseX, mouseY);
-        double hovered = tween("toggle", "hover", StudioTween.HOVER_MS).update(hover ? 1 : 0, now);
+        double hovered = tween("toggle", "hover", SettingsMotion.HOVER_MS).update(hover ? 1 : 0, now);
         StudioDraw.fill(toggle, StudioSkin.RADIUS_MD,
                 StudioSkin.a(StudioSkin.onSurface(), .05 + .05 * hovered, alpha));
         double collapsed = frame.panelBody.height <= 0 ? 1 : 0;
-        double turned = tween("toggle", "chevron", StudioTween.CHEVRON_MS).update(collapsed, now);
+        double turned = tween("toggle", "chevron", SettingsMotion.CHEVRON_MS).update(collapsed, now);
         int ink = StudioSkin.a(StudioSkin.onSurfaceVariant(), 1, alpha);
         String icon = SPlayerIcons.CHEVRON_UP;
         double cx = toggle.x + toggle.width * .5, cy = toggle.y + toggle.height * .5;

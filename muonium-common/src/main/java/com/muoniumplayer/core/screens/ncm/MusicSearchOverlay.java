@@ -12,6 +12,8 @@ import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -124,13 +126,13 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
      * 弹窗的进场进度。曲线按方向切换：进场是 SPlayer 的 {@code dialog-in-top}
      * （240ms，平滑加速后收住），退场是 {@code dialog-out-top}（150ms，ease-in）。
      */
-    private SPlayerSettingsMotion.Tween dialog = new SPlayerSettingsMotion.Tween(
+    private Tween dialog = new Tween(
             0, 240, TransitionCurveCache.COVER);
     /** 遮罩与弹窗分开计时：SPlayer 的 {@code overlay-in} 是 200ms ease-out 的纯淡入。 */
-    private SPlayerSettingsMotion.Tween scrim = new SPlayerSettingsMotion.Tween(
-            0, SPlayerSettingsMotion.DIALOG_IN_MS, SPlayerSettingsMotion.EASE_OUT);
+    private Tween scrim = new Tween(
+            0, SettingsMotion.DIALOG_IN_MS, SettingsMotion.EASE_OUT);
     /** 首帧直接使用自然高度，只在内容变化时补间，避免打开时从一条细缝展开。 */
-    private SPlayerSettingsMotion.Tween bodyHeight;
+    private Tween bodyHeight;
     private double externalAlpha = 1.0;
     private double dialogX, dialogY, dialogWidth, dialogHeight;
     /** 同一帧的绘制和点击共用此缩放。 */
@@ -374,10 +376,10 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         if (this.closing) return;
         this.searchField.setFocused(false);
         // 退场换一条曲线和时长：从当前进度出发，入场中途被关掉也不会跳变。
-        this.dialog = new SPlayerSettingsMotion.Tween(this.dialog.value(),
-                SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
-        this.scrim = new SPlayerSettingsMotion.Tween(this.scrim.value(),
-                SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
+        this.dialog = new Tween(this.dialog.value(),
+                SettingsMotion.DIALOG_OUT_MS, SettingsMotion.EASE_IN);
+        this.scrim = new Tween(this.scrim.value(),
+                SettingsMotion.DIALOG_OUT_MS, SettingsMotion.EASE_IN);
         this.closing = true;
     }
 
@@ -422,7 +424,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         double bodyTarget = Math.min(maxBody, this.measureContentHeight());
         // 退场时正文高度保持不动，只让弹窗缩回去，内容不会在关闭的一瞬重新排版。
         if (this.bodyHeight == null) {
-            this.bodyHeight = new SPlayerSettingsMotion.Tween(bodyTarget, BODY_HEIGHT_MS, SPlayerSettingsMotion.EASE_OUT);
+            this.bodyHeight = new Tween(bodyTarget, BODY_HEIGHT_MS, SettingsMotion.EASE_OUT);
         }
         double body = this.bodyHeight.update(this.closing ? this.bodyHeight.value() : bodyTarget, now);
         this.dialogHeight = Math.min(Math.max(1.0, height - DIALOG_MARGIN * 2),
@@ -633,8 +635,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
 
     /** 同一批共用时钟，只错开前几行，滚动后才露出的条目不用重新排队。 */
     private abstract class SearchEntry extends Panel {
-        private final SPlayerSettingsMotion.Tween hoverMotion =
-                new SPlayerSettingsMotion.Tween(0, 145, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hoverMotion = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
         private final long started;
         private final int order;
         private double reveal;
@@ -660,7 +661,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             boolean selected = isSelected(this);
             if (reveal < 1) {
                 reveal = started == 0 || selected ? 1
-                        : SPlayerSettingsMotion.enter(started, now, order, 190, TransitionCurveCache.MOTION);
+                        : SettingsMotion.enter(started, now, order, 190, TransitionCurveCache.MOTION);
                 setAlpha((float) reveal);
                 setClickable(reveal > .12);
                 lift = SPlayerStyle.px(5) * (1 - reveal);
@@ -911,8 +912,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             return testHovered(x, y);
         }
 
-        private final SPlayerSettingsMotion.Tween hoverMotion =
-                new SPlayerSettingsMotion.Tween(0, 145, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hoverMotion = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
 
         ClearHistoryButton() {
             this.setBounds(CLEAR_BUTTON_SIZE, CLEAR_BUTTON_SIZE);

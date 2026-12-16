@@ -109,6 +109,7 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 ### 6.1 重构期间的共享层检查（2026-12-16）
 
 - 共享基础控件从调用方接收主题、时间、焦点与动作。页面选择数据源，决定提交、取消、保存和撤销。复用前先查现有控件、时钟和绘制函数。Widget 树与即时绘制可共用几何、状态和绘制，不强求统一宿主。
+- 设置与 HUD 工作室的定时补间优先用 `core.rendering.ui.motion` 下的 `Tween` 和 `SettingsMotion`。曲线表可共享，每个控件独立拥有补间状态。宿主传单调纳秒，时长用毫秒，不能拿时间戳的正负或零值表示未启动。
 - 在已有行为用例保护下逐个迁移入口。包移动与语义修改分开。输入路由、播放写入、设备和原生资源在交接期间各有唯一拥有者。按实际时间单位命名，写清后台结果何时作废。
 - `SharedArchitectureTest` 随七树 Fabric 测试扫描本目录和一起听共享生产 Java。它检查基础 UI 与播放包指向页面包、基础 UI 指向播放包的新增显式引用。旧引用记录在 `src/test/resources/architecture/shared.tsv`，清除后同步删掉对应 edge 行。禁止直接用扫描结果覆盖清单。
 - 从仓库根用完整 JDK 17 或更高版本执行 `java '-Dfile.encoding=UTF-8' muonium-common/src/test/java/com/muoniumplayer/testsupport/ArchitectureScan.java`。输出在根 `build/architecture/`。超过 600 行的文件、超过 80 行的方法按相对基线的增量审查，尺寸本身不判失败。测试实际执行时还写入各树 `build/architecture/increases.txt`。按职责判断是否拆分，勿为缩行压代码。

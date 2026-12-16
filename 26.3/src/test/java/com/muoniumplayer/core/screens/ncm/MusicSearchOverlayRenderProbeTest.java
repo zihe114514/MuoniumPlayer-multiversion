@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.api.interfaces.EventHandler;
@@ -173,25 +175,29 @@ class MusicSearchOverlayRenderProbeTest {
         try (Surface surface = Surface.makeRasterN32Premul(900, 620)) {
             center.setAlpha(1f);
             center.setBounds(0, 0, 900, 620);
-            renderCenter(surface, center, 240, 53);
+            renderCenter(surface, center, -1, -1);
             assertTrue(hasVisibleLabel(center, "账号概览"));
+            assertTrue(hasVisibleLabel(center, "我的平台"));
             write(surface, output.resolve("accounts.png"));
-            center.onMouseClickReceived(240, 53, 0);
-            renderCenter(surface, center, 125, 192);
-            assertTrue(hasVisibleLabel(center, "官方平台"));
+            clickCenterLabel(surface, center, "音源选择");
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "音源与解析"));
+            assertTrue(hasVisibleLabel(center, "内容来源"));
+            assertFalse(hasVisibleLabel(center, "我的平台"));
             write(surface, output.resolve("sources.png"));
             // 先缩窄再选择，覆盖只有列表、只有详情两种布局。
             center.setBounds(0, 0, 410, 500);
-            renderCenter(surface, center, 80, 178);
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "音源与解析"));
             assertFalse(hasVisibleLabel(center, "内容来源"));
-            center.onMouseClickReceived(80, 178, 0);
+            clickCenterLabel(surface, center, "网易云");
             renderCenter(surface, center, -1, -1);
             assertTrue(hasVisibleLabel(center, "内容来源"));
-            assertFalse(hasVisibleLabel(center, "官方平台"));
+            assertFalse(hasVisibleLabel(center, "音源与解析"));
             write(surface, output.resolve("detail.png"));
             center.handleEscape();
             renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "官方平台"));
+            assertTrue(hasVisibleLabel(center, "音源与解析"));
             assertFalse(hasVisibleLabel(center, "内容来源"));
             write(surface, output.resolve("list.png"));
             center.openPlatform(com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
@@ -199,7 +205,7 @@ class MusicSearchOverlayRenderProbeTest {
             assertTrue(hasVisibleLabel(center, "YouTube · 登录"));
             center.handleEscape();
             renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "官方平台"));
+            assertTrue(hasVisibleLabel(center, "音源与解析"));
             assertFalse(center.isDismissing());
             assertEquals(current, com.muoniumplayer.core.ncm.music.NeteaseMusicService.getCurrentPlatform());
         } finally {
@@ -208,12 +214,27 @@ class MusicSearchOverlayRenderProbeTest {
     }
 
     private static boolean hasVisibleLabel(AbstractWidget<?> widget, String expected) {
-        if (widget.isHidden()) return false;
-        if (widget instanceof LabelWidget label && expected.equals(label.getLabel())) return true;
+        return visibleLabel(widget, expected) != null;
+    }
+
+    private static LabelWidget visibleLabel(AbstractWidget<?> widget, String expected) {
+        if (widget.isHidden()) return null;
+        if (widget instanceof LabelWidget label && expected.equals(label.getLabel())) return label;
         for (AbstractWidget<?> child : widget.getChildren()) {
-            if (hasVisibleLabel(child, expected)) return true;
+            LabelWidget match = visibleLabel(child, expected);
+            if (match != null) return match;
         }
-        return false;
+        return null;
+    }
+
+    private static void clickCenterLabel(Surface surface, AccountManagerOverlay center, String text) {
+        LabelWidget label = visibleLabel(center, text);
+        if (label == null) throw new AssertionError("找不到可见标签 " + text);
+        int x = (int) Math.round(label.getX() + label.getWidth() / 2);
+        int y = (int) Math.round(label.getY() + label.getHeight() / 2);
+        // 控件树按上一绘制帧的悬停状态分发点击。缩放后重新取实际绘制坐标。
+        renderCenter(surface, center, x, y);
+        center.onMouseClickReceived(x, y, 0);
     }
 
     private static void renderCenter(Surface surface, AccountManagerOverlay center, int x, int y) {
@@ -520,7 +541,7 @@ class MusicSearchOverlayRenderProbeTest {
      */
     @Test
     void dialogTweensLastExactlyTheirConfiguredDuration() {
-        SPlayerSettingsMotion.Tween enter = new SPlayerSettingsMotion.Tween(
+        Tween enter = new Tween(
                 0, 240, TransitionCurveCache.COVER);
         long start = SPlayerSettingsMotion.now();
         assertEquals(0.0, enter.update(1, start), 0.0, "起点应为 0");
@@ -530,13 +551,13 @@ class MusicSearchOverlayRenderProbeTest {
         assertEquals(1.0, atEnd, 0.0, "到期时应精确到位");
         assertEquals(1.0, enter.update(1, start + 10_000_000_000L), 0.0, "到期后不得越过 1");
 
-        SPlayerSettingsMotion.Tween leave = new SPlayerSettingsMotion.Tween(
-                1, SPlayerSettingsMotion.DIALOG_OUT_MS, SPlayerSettingsMotion.EASE_IN);
+        Tween leave = new Tween(
+                1, SettingsMotion.DIALOG_OUT_MS, SettingsMotion.EASE_IN);
         long closeStart = SPlayerSettingsMotion.now();
         leave.update(0, closeStart);
-        double closing = leave.update(0, closeStart + (long) (SPlayerSettingsMotion.DIALOG_OUT_MS * .5 * 1_000_000L));
+        double closing = leave.update(0, closeStart + (long) (SettingsMotion.DIALOG_OUT_MS * .5 * 1_000_000L));
         assertTrue(closing > 0.0 && closing < 1.0, "退场走到一半时不应已经归零，实测 " + closing);
-        assertEquals(0.0, leave.update(0, closeStart + (long) (SPlayerSettingsMotion.DIALOG_OUT_MS * 1_000_000L)),
+        assertEquals(0.0, leave.update(0, closeStart + (long) (SettingsMotion.DIALOG_OUT_MS * 1_000_000L)),
                 0.0, "退场到期时应精确归零");
     }
 

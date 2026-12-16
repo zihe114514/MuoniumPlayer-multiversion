@@ -9,6 +9,9 @@ import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.motion.MotionCurve;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
@@ -200,11 +203,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double frameMs = stamp == 0L ? 0.0 : (now - stamp) / 1_000_000.0;
             stamp = now;
             frameMs = Math.max(0.0, Math.min(50.0, frameMs));
-            double ms = closing ? SPlayerSettingsMotion.DIALOG_OUT_MS : SPlayerSettingsMotion.DIALOG_IN_MS;
+            double ms = closing ? SettingsMotion.DIALOG_OUT_MS : SettingsMotion.DIALOG_IN_MS;
             t = closing ? Math.max(0.0, t - frameMs / ms) : Math.min(1.0, t + frameMs / ms);
             // 进场走 dialog-in 的 expo；退场是它的镜像（dialog-out 的 keyframes 反着写，配 ease-in）。
-            double shown = closing ? 1.0 - SPlayerSettingsMotion.EASE_IN.at(1.0 - t)
-                    : SPlayerSettingsMotion.EXPO.at(t);
+            double shown = closing ? 1.0 - SettingsMotion.EASE_IN.at(1.0 - t)
+                    : SettingsMotion.EXPO.at(t);
             return shown;
         }
 
@@ -250,8 +253,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     /** 左栏顶部那两行：{@code h2 text-2xl font-bold} 与 {@code p text-sm}。 */
     private final class Heading extends AbstractWidget<Heading> {
         /** 「编辑 HUD」按钮：整条标题行右侧的胶囊，进出场与标题同步淡入。 */
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CARD_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.CARD_MS, SettingsMotion.EASE_OUT);
         /**
          * 本帧按钮矩形，<b>相对本组件原点</b>（{@code x, y, w, h}）。
          *
@@ -374,8 +376,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** 搜索框聚焦进度（SInput 的 {@code transition 250ms}）。 */
     private double focusT;
-    private final SPlayerSettingsMotion.Tween focusTween =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.EASE_OUT);
+    private final Tween focusTween = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
 
     private void buildMenu() {
         menu = new ScrollPanel();
@@ -543,9 +544,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     overlayStamp = now;
                     overlayFrom = overlay;
                 }
-                double ms = closingNow ? SPlayerSettingsMotion.OVERLAY_OUT_MS : SPlayerSettingsMotion.OVERLAY_IN_MS;
+                double ms = closingNow ? SettingsMotion.OVERLAY_OUT_MS : SettingsMotion.OVERLAY_IN_MS;
                 double t = (now - overlayStamp) / 1_000_000.0 / ms;
-                TransitionCurveCache.CachedBezier curve = closingNow ? SPlayerSettingsMotion.EASE_IN : SPlayerSettingsMotion.EASE_OUT;
+                MotionCurve curve = closingNow ? SettingsMotion.EASE_IN : SettingsMotion.EASE_OUT;
                 overlay = overlayFrom + ((closingNow ? 0 : 1) - overlayFrom) * curve.at(Math.max(0, Math.min(1, t)));
                 mask.setAlpha((float) (overlay * .40));
             });
@@ -710,9 +711,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             searchSwapStamp = now;
             searchSwapFrom = searchSwap;
         }
-        double ms = active ? SPlayerSettingsMotion.POPOVER_IN_MS : SPlayerSettingsMotion.POPOVER_OUT_MS;
-        TransitionCurveCache.CachedBezier curve = active
-                ? SPlayerSettingsMotion.EASE_OUT : SPlayerSettingsMotion.EASE_IN;
+        double ms = active ? SettingsMotion.POPOVER_IN_MS : SettingsMotion.POPOVER_OUT_MS;
+        MotionCurve curve = active
+                ? SettingsMotion.EASE_OUT : SettingsMotion.EASE_IN;
         double t = Math.max(0, Math.min(1, (now - searchSwapStamp) / 1_000_000.0 / ms));
         searchSwap = searchSwapFrom + ((active ? 1 : 0) - searchSwapFrom) * curve.at(t);
     }
@@ -904,8 +905,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     /** SPlayer：切分类时整块走 {@code animate-fade-in}（150ms ease-out）。 */
     private double pageAlpha() {
         if (pageEnteredAt <= 0L) return 1.0;
-        double t = (SPlayerSettingsMotion.now() - pageEnteredAt) / 1_000_000.0 / SPlayerSettingsMotion.FADE_IN_MS;
-        return SPlayerSettingsMotion.EASE_OUT.at(Math.max(0.0, Math.min(1.0, t)));
+        double t = (SPlayerSettingsMotion.now() - pageEnteredAt) / 1_000_000.0 / SettingsMotion.FADE_IN_MS;
+        return SettingsMotion.EASE_OUT.at(Math.max(0.0, Math.min(1.0, t)));
     }
 
     /** 把右栏滚动区的视口尺寸立刻定下来，不等到它的 beforeRender。 */
@@ -958,8 +959,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
          * 在结果行的宽度里都不好使，这两类仍然跳转。
          */
         private Control inline;
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
 
         SearchResultRow(HudSettingsModel.Entry entry, HudSettingsModel.Category category, SettingsSearch.Hit hit) {
             this.entry = entry;
@@ -1142,10 +1142,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final HudSettingsModel.Category category;
         private final String icon;
         /** SMenu：{@code transition-[background-color,color] duration-250}，按墙上的毫秒走。 */
-        private final SPlayerSettingsMotion.Tween hovered =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.CSS_EASE);
-        private final SPlayerSettingsMotion.Tween activated =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.CSS_EASE);
+        private final Tween hovered = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.CSS_EASE);
+        private final Tween activated = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.CSS_EASE);
 
         CategoryRow(HudSettingsModel.Category category) {
             this.category = category;
@@ -1293,8 +1291,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            double enter = SPlayerSettingsMotion.enter(pageEnteredAt, SPlayerSettingsMotion.now(), index,
-                    SPlayerSettingsMotion.ITEM_IN_MS, SPlayerSettingsMotion.SLIDE_ITEM);
+            double enter = SettingsMotion.itemEnter(pageEnteredAt, SPlayerSettingsMotion.now(), index);
             float alpha = getAlpha() * (float) enter;
             if (alpha <= .003f) return;
             double tickW = u(3), tickH = u(16);
@@ -1320,8 +1317,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final HudSettingsModel.Group group;
         private int index;
         /** 描边与底色共用一条悬停过渡。 */
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CARD_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.CARD_MS, SettingsMotion.EASE_OUT);
         private double labelHeight;
         /** 标签那一行的 CSS 行盒高（逻辑单位）。 */
         private double titleLineHeight;
@@ -1469,9 +1465,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         /** 本行的 slide-in-item 进度：整层首次打开、以及每次切换分类，都从这一页的起点算。 */
         private double enterProgress() {
-            return SPlayerSettingsMotion.enter(SPlayerSettingsSheet.this.pageEnteredAt,
-                    SPlayerSettingsMotion.now(), index, SPlayerSettingsMotion.ITEM_IN_MS,
-                    SPlayerSettingsMotion.SLIDE_ITEM);
+            return SettingsMotion.itemEnter(SPlayerSettingsSheet.this.pageEnteredAt,
+                    SPlayerSettingsMotion.now(), index);
         }
     }
 
@@ -1537,12 +1532,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     /** {@code SSwitch}：40×24 胶囊，关态 on-surface/20、开态 primary/80。 */
     private final class ToggleControl extends Control {
         /** 首帧按真实值显示，只有用户改动时才播放开关动画。 */
-        private final SPlayerSettingsMotion.Tween knob =
-                new SPlayerSettingsMotion.Tween(entry.isOn() ? 1 : 0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.SWITCH);
-        private final SPlayerSettingsMotion.Tween track =
-                new SPlayerSettingsMotion.Tween(entry.isOn() ? 1 : 0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.EASE_OUT);
-        private final SPlayerSettingsMotion.Tween pressed =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween knob = SettingsMotion.switchKnob(entry.isOn());
+        private final Tween track = SettingsMotion.switchTrack(entry.isOn());
+        private final Tween pressed = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
 
         private float highlight;
 
@@ -1607,11 +1599,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private static final double FIELD_CSS = 72, FIELD_GAP_CSS = 8;
 
         private boolean dragging;
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
         /** 数值框聚焦进度：边框换成主色、外圈光环淡入。 */
-        private final SPlayerSettingsMotion.Tween focused =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween focused = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
         private final TextFieldWidget field = new TextFieldWidget(font(u(14), false));
         private boolean editing;
 
@@ -1878,11 +1868,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** {@code SSelect}：34px 高触发器（bg-field、on-surface/20 描边、右侧下箭头），点开浮层。 */
     private final class ChoiceControl extends Control {
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
         /** SSelect 箭头：{@code transition-transform duration-200}，打开转 180°。 */
-        private final SPlayerSettingsMotion.Tween chevron =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EXPO);
+        private final Tween chevron = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EXPO);
 
         ChoiceControl(HudSettingsModel.Entry entry) {
             super(entry);
@@ -1979,8 +1967,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     /** {@code SButton} secondary small：动作与无选项的 CHOICE。 */
     private final class ButtonControl extends Control {
         /** SButton secondary：{@code hover:bg-primary/22}，颜色过渡 200ms。 */
-        private final SPlayerSettingsMotion.Tween hover =
-                new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
+        private final Tween hover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
 
         ButtonControl(HudSettingsModel.Entry entry) {
             super(entry);
@@ -2245,8 +2232,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     /** HEX 框的聚焦过渡。 */
-    private final SPlayerSettingsMotion.Tween hexFocus =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.FIELD_MS, SPlayerSettingsMotion.EASE_OUT);
+    private final Tween hexFocus = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
 
     /** 弹层几何：宽 176，高 = 内边距 + SV 正方形 + 间距 + 色相条 + 间距 + HEX 框 + 内边距。 */
     private ColorEditorLayout colorEditorLayout() {

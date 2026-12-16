@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.AudioPlayer;
 import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
@@ -38,10 +40,8 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     private static final double BUTTON_HEIGHT = SPlayerStyle.px(36);
     private static final double BUTTON_RADIUS = SPlayerStyle.px(6);
 
-    private final SPlayerSettingsMotion.Tween reloadHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween closeHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
+    private final Tween reloadHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+    private final Tween closeHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
 
     private double mouseInX, mouseInY;
     private double reloadLeft, reloadTop, reloadWidth;
