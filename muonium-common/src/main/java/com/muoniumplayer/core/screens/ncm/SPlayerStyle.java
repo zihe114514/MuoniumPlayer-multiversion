@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.control.UiShapes;
+import com.muoniumplayer.core.rendering.ui.theme.UiColors;
 import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -7,7 +9,6 @@ import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
-import com.muoniumplayer.render.skija.SkijaShapes;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.FilterBlurMode;
 import io.github.humbleui.skija.MaskFilter;
@@ -115,8 +116,7 @@ public final class SPlayerStyle {
 
     /** 给 0xRRGGBB 配上透明度（0..1），再乘上组件自身的整体透明度。 */
     public static int a(int rgb, double alpha, float widgetAlpha) {
-        double value = Math.max(0.0, Math.min(1.0, alpha * widgetAlpha));
-        return ((int) Math.round(value * 255.0) << 24) | (rgb & 0xFFFFFF);
+        return UiColors.alpha(rgb, alpha, widgetAlpha);
     }
 
     public static int a(int rgb, double alpha) {
@@ -167,8 +167,7 @@ public final class SPlayerStyle {
     // ------------------------------------------------------------------
 
     public static void fill(double x, double y, double width, double height, double radius, int argb) {
-        if ((argb >>> 24) == 0 || width <= 0 || height <= 0) return;
-        SkijaShapes.roundedRect(x, y, width, height, Math.min(radius, Math.min(width, height) * .5), argb);
+        UiShapes.fill(x, y, width, height, radius, argb);
     }
 
     /**
@@ -176,19 +175,11 @@ public final class SPlayerStyle {
      */
     public static void stroke(double x, double y, double width, double height, double radius,
                               double thickness, int argb) {
-        if ((argb >>> 24) == 0 || width <= 0 || height <= 0 || SkijaClip.recording()) return;
-        Canvas canvas = SkijaGfx.canvas();
-        if (canvas == null) return;
-        double half = thickness * .5;
-        double r = Math.max(0.0, Math.min(radius, Math.min(width, height) * .5) - half);
-        RRect rect = RRect.makeXYWH((float) (x + half), (float) (y + half),
-                (float) (width - thickness), (float) (height - thickness), (float) r);
-        canvas.drawRRect(rect, SkijaGfx.stroke(argb, thickness));
+        UiShapes.stroke(x, y, width, height, radius, thickness, argb);
     }
 
     public static void circle(double centerX, double centerY, double radius, int argb) {
-        if ((argb >>> 24) == 0 || radius <= 0) return;
-        SkijaShapes.roundedRect(centerX - radius, centerY - radius, radius * 2, radius * 2, radius, argb);
+        UiShapes.circle(centerX, centerY, radius, argb);
     }
 
     /** 竖直/水平细线（分隔线、侧栏右边框）。 */

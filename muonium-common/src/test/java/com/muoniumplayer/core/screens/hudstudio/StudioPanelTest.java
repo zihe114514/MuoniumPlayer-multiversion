@@ -251,8 +251,9 @@ class StudioPanelTest {
             String[] options = entry.getChoices();
             int index = -1;
             for (int i = 0; i < options.length; i++) if (options[i].equals(target)) index = i;
-            Rect item = StudioPopup.menu(entry, row.control, layout.body).items.get(index);
-            assertTrue(edit.step(layout, true, mid(item.x, item.width), mid(item.y, item.height)), "选档要落盘");
+            var menu = StudioPopup.menu(options.length, row.control, layout.body);
+            assertTrue(edit.step(layout, true, mid(menu.itemX(), menu.itemWidth()),
+                    mid(menu.itemY(index), menu.rowHeight())), "选档要落盘");
             assertEquals(target, entry.getValueText());
             assertNull(edit.openChoice(), "选完菜单要关");
         } finally {

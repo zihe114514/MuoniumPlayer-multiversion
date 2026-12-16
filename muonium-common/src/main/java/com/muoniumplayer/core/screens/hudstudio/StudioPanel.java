@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.control.SliderScale;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
@@ -287,8 +288,7 @@ public final class StudioPanel {
         if (entry.kind == HudSettingsModel.Kind.SLIDER) {
             // 滑条在左、数值框在右，中间隔 8。
             double fieldW = StudioSkin.u(SettingsMetrics.FIELD_W);
-            double fieldGap = StudioSkin.u(SettingsMetrics.FIELD_GAP);
-            track = new HudItem.Rect(control.x, control.y, Math.max(1, control.width - fieldW - fieldGap), control.height);
+            track = new HudItem.Rect(control.x, control.y, SliderScale.trackWidth(control.width, StudioSkin.unit()), control.height);
             field = new HudItem.Rect(control.right() - fieldW, control.y, fieldW, control.height);
         } else if (entry.kind == HudSettingsModel.Kind.ACTION
                 || entry.kind == HudSettingsModel.Kind.CHOICE && entry.getChoices().length == 0) {

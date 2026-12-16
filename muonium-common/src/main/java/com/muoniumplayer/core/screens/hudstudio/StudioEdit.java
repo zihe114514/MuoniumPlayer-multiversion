@@ -1,8 +1,8 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.screens.hud.SettingSlider;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
-import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel.Entry;
 import com.muoniumplayer.core.screens.hudstudio.StudioPanel.Layout;
@@ -24,15 +24,6 @@ public final class StudioEdit {
 
     /** 按住的东西。 */
     private enum Hold { NONE, TRACK, SV, HUE, BLANK }
-
-    /** 滑条写值后的派生同步，与设置页同一条路径。 */
-    public static void writeSlider(Entry entry, float value) {
-        entry.setting.setValue(value);
-        HudSettingsModel.syncWorldLyricsQuality();
-        HudSettingsModel.syncAnimatedCoverModuleValue();
-        HudSettingsModel.syncLyricViewportModuleValues();
-    }
-
 
     private Hold hold = Hold.NONE;
     private Entry held;
@@ -216,11 +207,9 @@ public final class StudioEdit {
     private void sliderTo(Row row, double x) {
         Entry entry = row.entry;
         if (entry.setting == null || !StudioPanel.usable(entry)) return;
-        float min = entry.setting.getMin(), max = entry.setting.getMax();
-        double t = (x - row.track.x) / Math.max(1, row.track.width);
-        float value = min + (max - min) * (float) (t < 0 ? 0 : t > 1 ? 1 : t);
+        float value = SettingSlider.valueAt(entry.setting, x, row.track.x, row.track.width);
         if (Math.abs(value - entry.setting.getValue()) < 1e-4f) return;
-        writeSlider(entry, value);
+        SettingSlider.write(entry.setting, value);
     }
 
     // ──────────────── 取色器 ────────────────
@@ -258,7 +247,7 @@ public final class StudioEdit {
         openChoice = null;
         if (anchor == null) return false;
         String[] choices = entry.getChoices();
-        int index = StudioPopup.menu(entry, anchor, layout.body).itemAt(x, y);
+        int index = StudioPopup.menu(choices.length, anchor, layout.body).itemAt(x, y);
         if (index < 0 || index >= choices.length || !StudioPanel.usable(entry)) return false;
         entry.setChoice(choices[index]);
         return true;
@@ -306,7 +295,7 @@ public final class StudioEdit {
             if (entry == null || entry.setting == null || !StudioPanel.usable(entry)) return false;
             Float value = current.commitNumber();
             if (value == null || Math.abs(value - entry.setting.getValue()) < 1e-6f) return false;
-            writeSlider(entry, value);
+            SettingSlider.write(entry.setting, value);
             return true;
         }
         if (openColor == null || !StudioPanel.usable(openColor)) return false;

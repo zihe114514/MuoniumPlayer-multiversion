@@ -13,14 +13,18 @@ class StudioTweenContractTest {
     void switchReversesFromTheLastRenderedValue() {
         var page = new StudioTweens();
         var entry = firstToggle();
-        var knob = page.switchKnob(entry);
-        assertEquals(entry.isOn() ? 1 : 0, knob.value(), 0);
-        assertSame(knob, page.switchKnob(entry));
-        assertEquals(knob.value(), page.switchTrack(entry).value(), 0);
-        knob.jump(0);
-        SettingsMotionContract.verifySwitch(knob::update);
+        var toggle = page.toggle(entry);
+        assertEquals(entry.isOn() ? 1 : 0, toggle.position(), 0);
+        assertSame(toggle, page.toggle(entry));
+        assertEquals(toggle.position(), toggle.tint(), 0);
+        toggle.update(false, -2_000_000_000L);
+        toggle.update(false, -1_000_000_000L);
+        SettingsMotionContract.verifySwitch((target, now) -> {
+            toggle.update(target != 0, now);
+            return toggle.position();
+        });
         page.beginPage(0);
-        assertNotSame(knob, page.switchKnob(entry));
+        assertNotSame(toggle, page.toggle(entry));
     }
 
     private static HudSettingsModel.Entry firstToggle() {

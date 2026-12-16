@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.control.SettingInput;
+import com.muoniumplayer.core.screens.hud.SettingSlider;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel.Entry;
 
@@ -36,7 +38,7 @@ public final class StudioField {
     /** 打开某个滑条的数值框：草稿是当前值去掉单位后缀。 */
     public static StudioField number(Entry entry) {
         String shown = HudSettingsModel.formatValue(entry.setting, entry.setting.getValue());
-        return new StudioField(Kind.NUMBER, entry, trimSuffix(shown));
+        return new StudioField(Kind.NUMBER, entry, SettingInput.trimSuffix(shown));
     }
 
     /** 打开取色器的 HEX 框：草稿是当前色的六位十六进制（不带 {@code #}）。 */
@@ -155,59 +157,10 @@ public final class StudioField {
      */
     public Float commitNumber() {
         if (kind != Kind.NUMBER || entry == null || entry.setting == null) return null;
-        Float display = parseNumber(draft.toString());
-        if (display == null) return null;
-        // 编辑框里填的是用户看到的那个数（{@code 101%} 的 {@code 101}），提交时换回存储值。
-        boolean percent = HudSettingsModel.formatValue(entry.setting, entry.setting.getValue()).endsWith("%");
-        return percent ? display / 100f : display;
+        return SettingSlider.parse(entry.setting, draft.toString());
     }
 
-    /** HEX 框提交：交回 0xRRGGBB。接受 {@code #RRGGBB} 与 {@code RRGGBB}；解析不了返回 {@code null}。 */
     public Integer commitHex() {
-        if (kind != Kind.HEX) return null;
-        String text = draft.toString().trim();
-        if (text.startsWith("#")) text = text.substring(1);
-        if (text.length() != 6 || !text.matches("[0-9a-fA-F]{6}")) return null;
-        return Integer.parseInt(text, 16);
-    }
-
-    /** 解析用户输入的数字；允许末尾带单位或百分号，允许前后空白。 */
-    public static Float parseNumber(String raw) {
-        if (raw == null) return null;
-        String text = raw.trim();
-        int end = 0;
-        boolean digit = false;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (Character.isDigit(c)) {
-                digit = true;
-                end = i + 1;
-            } else if (c == '.' || c == '-' || c == '+') {
-                end = i + 1;
-            } else if (c == '%' && i == text.length() - 1) {
-                end = i;
-            } else if (Character.isWhitespace(c) && end == 0) {
-                continue;
-            } else {
-                break;
-            }
-        }
-        if (!digit || end == 0) return null;
-        try {
-            return Float.parseFloat(text.substring(0, end));
-        } catch (NumberFormatException failure) {
-            return null;
-        }
-    }
-
-    /** 去掉格式化值末尾的非数字后缀（%、×、px 等），只留给输入框可编辑的数字部分。 */
-    static String trimSuffix(String formatted) {
-        int end = formatted.length();
-        while (end > 0) {
-            char c = formatted.charAt(end - 1);
-            if (Character.isDigit(c) || c == '.' || c == '-') break;
-            end--;
-        }
-        return formatted.substring(0, end).trim();
+        return kind == Kind.HEX ? SettingInput.hex(draft.toString()) : null;
     }
 }

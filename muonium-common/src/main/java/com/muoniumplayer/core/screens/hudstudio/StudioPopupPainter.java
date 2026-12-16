@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.control.ChoiceMenuLayout;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
@@ -44,25 +45,25 @@ final class StudioPopupPainter {
     private static void menu(StudioEdit edit, StudioPanel.Layout layout, double mouseX, double mouseY,
                              float alpha) {
         var entry = edit.openChoice();
-        StudioPopup.Menu menu = StudioPopup.menu(entry, layout.of(entry).control, layout.body);
-        surface(menu.box, SettingsMetrics.RADIUS_XL, alpha);
         String[] choices = entry.getChoices();
+        ChoiceMenuLayout menu = StudioPopup.menu(choices.length, layout.of(entry).control, layout.body);
+        surface(new Rect(menu.x(), menu.y(), menu.width(), menu.height()), SettingsMetrics.RADIUS_XL, alpha);
+        int hover = menu.itemAt(mouseX, mouseY);
         String current = entry.getValueText();
         CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
-        for (int i = 0; i < menu.items.size() && i < choices.length; i++) {
-            Rect item = menu.items.get(i);
-            boolean hovered = item.contains(mouseX, mouseY);
+        for (int i = 0; i < choices.length; i++) {
+            double rowY = menu.itemY(i), centerY = rowY + menu.rowHeight() * .5;
             boolean selected = choices[i].equals(current);
-            if (hovered) {
-                StudioDraw.fill(item, SettingsMetrics.RADIUS_MD,
-                        StudioSkin.a(StudioSkin.colors().onSurface(), .08, alpha));
+            if (i == hover) {
+                StudioDraw.fill(new Rect(menu.itemX(), rowY, menu.itemWidth(), menu.rowHeight()),
+                        SettingsMetrics.RADIUS_MD, StudioSkin.a(StudioSkin.colors().onSurface(), .08, alpha));
             }
-            StudioDraw.text(font, choices[i], item.x + StudioSkin.u(12),
-                    item.y + item.height * .5, item.width - StudioSkin.u(40),
+            StudioDraw.text(font, choices[i], menu.itemX() + StudioSkin.u(12),
+                    centerY, menu.itemWidth() - StudioSkin.u(40),
                     StudioSkin.a(selected ? StudioSkin.colors().primary() : StudioSkin.colors().onSurface(), 1, alpha));
             if (selected && SPlayerIcons.has(SPlayerIcons.CHECK)) {
-                SPlayerIcons.draw(SPlayerIcons.CHECK, item.right() - StudioSkin.u(14),
-                        item.y + item.height * .5, StudioSkin.u(14),
+                SPlayerIcons.draw(SPlayerIcons.CHECK, menu.itemX() + menu.itemWidth() - StudioSkin.u(14),
+                        centerY, StudioSkin.u(14),
                         StudioSkin.a(StudioSkin.colors().primary(), 1, alpha));
             }
         }

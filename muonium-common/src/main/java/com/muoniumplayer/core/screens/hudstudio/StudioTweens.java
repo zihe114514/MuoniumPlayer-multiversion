@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.control.ToggleMotion;
 import com.muoniumplayer.core.rendering.ui.motion.MotionCurve;
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
@@ -39,8 +40,7 @@ final class StudioTweens {
         fields.clear();
         hover.clear();
         sliderHover.clear();
-        switchKnob.clear();
-        switchTrack.clear();
+        toggles.clear();
         chevron.clear();
         focus.jump(0);
     }
@@ -57,8 +57,7 @@ final class StudioTweens {
         return tween(fields, entry, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
     }
 
-    private final Map<Entry, Tween> switchKnob = new HashMap<>();
-    private final Map<Entry, Tween> switchTrack = new HashMap<>();
+    private final Map<Entry, ToggleMotion> toggles = new HashMap<>();
     private final Map<Entry, Tween> hover = new HashMap<>();
     private final Map<Entry, Tween> chevron = new HashMap<>();
     private final Map<Entry, Tween> sliderHover = new HashMap<>();
@@ -70,14 +69,8 @@ final class StudioTweens {
         return map.computeIfAbsent(entry, key -> new Tween(0, millis, curve));
     }
 
-    /** 开关滑块的位移（0 关 → 1 开）。 */
-    Tween switchKnob(Entry entry) {
-        return switchKnob.computeIfAbsent(entry, key -> SettingsMotion.switchKnob(key.isOn()));
-    }
-
-    /** 开关轨道的染色（0 关 → 1 开）。 */
-    Tween switchTrack(Entry entry) {
-        return switchTrack.computeIfAbsent(entry, key -> SettingsMotion.switchTrack(key.isOn()));
+    ToggleMotion toggle(Entry entry) {
+        return toggles.computeIfAbsent(entry, key -> new ToggleMotion(key.isOn()));
     }
 
     /** 行 / 按钮 / 下拉触发器的悬停（0 → 1）。 */
