@@ -70,7 +70,7 @@ class QualityMenuStaticTest {
                 "音质菜单又排成了多列：SPlayer 的 SPopselect 是单列");
         assertFalse(body.contains("qualityTierIcon"),
                 "选项里又画上了档位图标：SPlayer 的选项只有文字");
-        assertEquals(1, count(body, "final int optionRow = index;"),
+        assertEquals(1, count(body, "buildQualityOption(qualitySelector, menuWidth, hover, index);"),
                 "选项不再是自上而下一列：读的顺序应当就是档位从低到高");
         // 菜单比那颗按钮宽，所以对齐的是右边缘（按钮贴在页脚右侧），只有放不下才顶回去。
         assertTrue(flat(body).contains("qualitySelector.getRelativeX() + qualitySelector.getWidth() - menuWidth"),

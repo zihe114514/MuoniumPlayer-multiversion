@@ -160,3 +160,9 @@ CloudMusic 保留普通起播、手动交接和监督入口。PairEnvelopeWarmup
 本机离线复查采用两首缓存歌曲的 19 秒和 22 秒片段。以 48 kHz 的 912000 帧和 1056000 帧为完整区间，依次执行第一首整曲分轨、第二首的 4 秒 AUTOMIX 分析、预分开头、恢复并完成第二首，检查整个序列只有一个模型子进程。两档的 AUTOMIX 均得到 176400 帧 float32 人声。第二首从进入 prepare 到首段发布，四轨约 51 ms，六轨约 108 ms，不包含提前计算和播放器交接。六轨子进程峰值工作集约 1093 MiB，末块回收后约 318 MiB，空闲约一分钟退出。以上是单次记录，受并行构建和系统负载影响。
 
 另以真实解码的两首歌和模拟输出设备检查切换，在预备槽清空与新曲发布之间插入多个 tick，确认队列修订能使旧候选失效，同一个播放器接棒后保留声源位置、静音和增益。强制终止自建模型子进程后立即再次借用，P/R 探活能淘汰旧管道并重建。该检查没有启动 Minecraft 或实测扬声器听感。
+
+## 监督循环与自然交接（2026-12-17）
+
+共享 `CloudMusic.PlayThread` 在 `waitForPlaybackCompletion` 校验会话和设备后，经 `observePlayback` 更新歌词、检查输出恢复、报告收听及记录续播心跳。消费跳转后的淡化取消标记仍早于 `automixPlayback.tick`。手动选择、手动下一首、预备与接缝判断先于自然交接。
+
+`advanceNaturalSelection` 在监督线程返回 `NaturalStep`。WAIT 走原有 10 ms 等待，中断后恢复中断标志并退出。RETRY 用于持锁复核时发现选择已被替换，直接重读。STOP 交回原有完成处理。HANDED_OVER 由监督循环设置交接标志并返回。无缝关闭时保留下一首预备，禁止提前 1,200 ms 截断当前曲目。静态顺序与行为复查见 ManualAutomixSelectionStaticTest、AutomixAudioThreadExecutionStaticTest、AutomixHandoverTest。

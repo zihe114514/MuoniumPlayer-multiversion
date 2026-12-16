@@ -387,7 +387,9 @@ class BilibiliFeatureStaticTest {
                 "侧栏未走统一歌单搜索分发");
         assertTrue(unifiedSearch.contains("BilibiliPlaylistService.searchPlaylists"),
                 "统一搜索未接入 B 站合集/分P搜索");
-        assertTrue(navigate.contains("BilibiliFavoriteService.getUserPlaylistsSnapshot"), "侧栏没有收藏夹");
+        assertTrue(navigate.contains("SidebarLibrary.load(platform,")
+                && read(PANELS_DIR, "SidebarLibrary.java").contains("case BILIBILI -> BilibiliFavoriteService.getUserPlaylistsSnapshot()"),
+                "侧栏没有收藏夹");
         String home = read(PANELS_DIR, "HomePanel.java");
         assertTrue(home.contains("HomeRecommendations.subscribe(platform,")
                 && read(MUSIC_DIR, "HomeRecommendations.java").contains("BilibiliFavoriteService.userPlaylists()"), "首页没有 B 站内容");

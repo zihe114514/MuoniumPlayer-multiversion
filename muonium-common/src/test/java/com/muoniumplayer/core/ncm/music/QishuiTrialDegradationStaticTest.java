@@ -85,8 +85,8 @@ class QishuiTrialDegradationStaticTest {
         assertFalse(epoch.contains("isAvailable()"),
                 "世代计算绝不许调 QishuiBackend.isAvailable()：它会阻塞并触发下载调度");
 
-        String cloud = read(MUSIC + "CloudMusic.java");
-        String prefix = methodBody(cloud, "private static String audioCachePrefix(Music song)");
+        String files = read(MUSIC + "PlaybackFiles.java");
+        String prefix = methodBody(files, "private static String audioCachePrefix(Music song)");
         assertTrue(prefix.contains("QishuiMusicService.audioCacheEpoch()"),
                 "汽水缓存键必须折进权益世代（与酷狗 AUDIO_CACHE_EPOCH 同款先例）");
         assertTrue(prefix.contains("song.isQishui()"),

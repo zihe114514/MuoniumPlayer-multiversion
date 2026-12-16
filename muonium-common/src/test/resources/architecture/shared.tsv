@@ -64,7 +64,7 @@ file com.muoniumplayer.core.ncm.lxsource.LxSourceService	972
 file com.muoniumplayer.core.ncm.music.AudioPlayer	1369
 file com.muoniumplayer.core.ncm.music.BilibiliMusicService	910
 file com.muoniumplayer.core.ncm.music.BodianMusicService	1088
-file com.muoniumplayer.core.ncm.music.CloudMusic	6581
+file com.muoniumplayer.core.ncm.music.CloudMusic	6213
 file com.muoniumplayer.core.ncm.music.CrossSourceSwitcher	1082
 file com.muoniumplayer.core.ncm.music.ExternalMediaService	735
 file com.muoniumplayer.core.ncm.music.ExternalPlayback	666
@@ -125,13 +125,13 @@ file com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench	2908
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost	631
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions	801
 file com.muoniumplayer.core.screens.ncm.panels.ArtistPanel	765
-file com.muoniumplayer.core.screens.ncm.panels.ControlsBar	1519
+file com.muoniumplayer.core.screens.ncm.panels.ControlsBar	1490
 file com.muoniumplayer.core.screens.ncm.panels.DropdownMenu	736
 file com.muoniumplayer.core.screens.ncm.panels.HomePanel	1814
 file com.muoniumplayer.core.screens.ncm.panels.HomeSections	730
 file com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel	927
 file com.muoniumplayer.core.screens.ncm.panels.MusicWidget	838
-file com.muoniumplayer.core.screens.ncm.panels.NavigateBar	3376
+file com.muoniumplayer.core.screens.ncm.panels.NavigateBar	2993
 file com.muoniumplayer.core.screens.ncm.panels.NeteaseDiscoveryPanel	858
 file com.muoniumplayer.core.screens.ncm.panels.PersonalFmPanel	1426
 file com.muoniumplayer.core.screens.ncm.panels.PlayQueuePanel	977
@@ -201,13 +201,11 @@ method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssemb
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#decryptFragmentCollect(byte[],byte[],AppleCencDecryptor.BoxView,AppleCencDecryptor.BoxView,ByteArrayOutputStream,List<Integer>,List<Integer>)	93
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#analyseArmedTrack(ArmPreparation,Music,int,long,long,File,AudioPlayer,long)	99
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#armTrack(ArmPreparation,Music,int,long,long)	103
-method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#cachedAudioFileLocked(String,String,Music,Quality,boolean,boolean,String,File)	141
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#completeHandover(AudioPlayer,ArmedTrack,long,ManualSelection)	114
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#initializeAndPlaySong(Music,Tuple<String, String>,PlaybackSession)	117
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#prepareAndPlaySong(Music)	168
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#prepareSelectionDeck(ManualSelection,boolean)	86
 method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#run()	84
-method com.muoniumplayer.core.ncm.music.CloudMusic/CloudMusic/PlayThread#waitForPlaybackCompletion()	161
 method com.muoniumplayer.core.ncm.music.CoverRepresentativeColors/CoverRepresentativeColors#extract(int[],int,int,int)	105
 method com.muoniumplayer.core.ncm.music.CrossSourceSwitcher/CrossSourceSwitcher#findReplacement(Music,Quality)	93
 method com.muoniumplayer.core.ncm.music.LyricLoadService/LyricLoadService#autoWordSource(Music,List<LyricLine>)	101
@@ -296,8 +294,6 @@ method com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost/FoliaBackg
 method com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions/FoliaBackgroundOptions#rowsForFoliaMode(FoliaBackgroundMode)	83
 method com.muoniumplayer.core.screens.ncm.panels.ArtistPanel/ArtistPanel#onInit()	104
 method com.muoniumplayer.core.screens.ncm.panels.BroadcastPanel/BroadcastPanel#buildShell()	82
-method com.muoniumplayer.core.screens.ncm.panels.ControlsBar/ControlsBar#buildQualityMenu(QualityChip)	152
-method com.muoniumplayer.core.screens.ncm.panels.ControlsBar/ControlsBar#onInit()	439
 method com.muoniumplayer.core.screens.ncm.panels.ControlsBar/ControlsBar/ProgressStrip#onRender(double,double)	95
 method com.muoniumplayer.core.screens.ncm.panels.DetailHeader/DetailHeader#frame()	105
 method com.muoniumplayer.core.screens.ncm.panels.DifmPanel/DifmPanel#buildShell()	111
@@ -308,9 +304,8 @@ method com.muoniumplayer.core.screens.ncm.panels.HomeSections/HomeSections/Daily
 method com.muoniumplayer.core.screens.ncm.panels.HomeSections/HomeSections/RepeatListening#onRender(double,double)	83
 method com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel/MusicSearchResultsPanel#load(boolean)	95
 method com.muoniumplayer.core.screens.ncm.panels.MusicWidget/MusicWidget#<init>(Music,PlayList,int,RowLayout)	401
-method com.muoniumplayer.core.screens.ncm.panels.NavigateBar/NavigateBar#layout()	512
 method com.muoniumplayer.core.screens.ncm.panels.NavigateBar/NavigateBar/HeaderLayer#build()	133
-method com.muoniumplayer.core.screens.ncm.panels.NavigateBar/NavigateBar/PlaylistItem#<init>(String,CFontRenderer,Location,Supplier<Integer>,Supplier<String>,Runnable,String)	83
+method com.muoniumplayer.core.screens.ncm.panels.NavigateBar/NavigateBar/PlaylistItem#<init>(String,CFontRenderer,Location,Supplier<Integer>,Supplier<String>,Runnable,String)	82
 method com.muoniumplayer.core.screens.ncm.panels.PanelStateWidget/PanelStateWidget#drawState(State,float,boolean)	110
 method com.muoniumplayer.core.screens.ncm.panels.PlayQueuePanel/PlayQueuePanel/QueueRow#<init>(Music)	113
 method com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel/PlaylistPanel#buildHeader()	115

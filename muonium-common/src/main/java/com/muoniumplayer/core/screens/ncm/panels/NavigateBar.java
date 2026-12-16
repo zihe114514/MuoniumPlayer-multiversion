@@ -6,7 +6,6 @@ import lombok.Setter;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
@@ -625,6 +624,17 @@ public class NavigateBar extends NCMPanel {
     }
 
     private void layout() {
+        buildSidebarFrame();
+        addHomeAndStats();
+        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        addDiscovery(platform);
+        addLibraryLinks(SidebarLibrary.usesNeteaseLibrary(platform));
+        addLocalPlaylists();
+        addAccountPlaylists(platform);
+        finishSidebar();
+    }
+
+    private void buildSidebarFrame() {
         // 侧栏底（surfacePanel）+ 右缘一条 border-primary/10，与 SPlayer 默认布局一致。
         RectWidget bg = new RectWidget() {
             @Override
@@ -694,7 +704,9 @@ public class NavigateBar extends NCMPanel {
         });
 
         this.playlistPanel.setSpacing(SPlayerStyle.NAV_GAP);
+    }
 
+    private void addHomeAndStats() {
         {
             PlaylistItem item = new PlaylistItem("A", () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                     () -> "主页", () -> {
@@ -722,169 +734,179 @@ public class NavigateBar extends NCMPanel {
                     });
             this.addSidebarRow("nav:stats", stats);
         }
+    }
 
-        boolean qqMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ;
-        boolean kugouMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU;
-        boolean youtubeMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.YOUTUBE;
-        boolean bilibiliMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.BILIBILI;
-        boolean qishuiMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QISHUI;
-        boolean bodianMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.BODIAN;
-        boolean spotifyMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.SPOTIFY;
-        boolean appleMode = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.APPLE;
-        // GD 聚合源沿用网易云那一套入口（原来 neteaseMode 就是这个含义），这里只把自有入口的平台单独拆出来。
-        // Spotify 沿用网易云的发现入口（它的搜索就是网易云同款形态），账号歌单走自己的快照。
-        boolean neteaseMode = !qqMode && !kugouMode && !youtubeMode && !bilibiliMode && !qishuiMode && !bodianMode
-                && !spotifyMode && !appleMode;
-        {
-            SectionHeader lblDiscovery = new SectionHeader(
-                    qishuiMode ? "汽水音乐" : bodianMode ? "波点音乐" : bilibiliMode ? "哔哩哔哩" : youtubeMode ? "YouTube Music"
-                            : kugouMode ? "酷狗音乐发现" : spotifyMode ? "Spotify"
-                            : appleMode ? "Apple Music"
-                            : qqMode ? "QQ 音乐发现" : "网易云发现", true);
-            this.addSidebarSection("section:discovery", lblDiscovery);
+    private void addDiscovery(MusicPlatform platform) {
+        boolean qqMode = platform == MusicPlatform.QQ;
+        boolean kugouMode = platform == MusicPlatform.KUGOU;
+        boolean youtubeMode = platform == MusicPlatform.YOUTUBE;
+        boolean bilibiliMode = platform == MusicPlatform.BILIBILI;
+        boolean qishuiMode = platform == MusicPlatform.QISHUI;
+        boolean bodianMode = platform == MusicPlatform.BODIAN;
+        boolean spotifyMode = platform == MusicPlatform.SPOTIFY;
+        boolean appleMode = platform == MusicPlatform.APPLE;
+        SectionHeader lblDiscovery = new SectionHeader(
+                qishuiMode ? "汽水音乐" : bodianMode ? "波点音乐" : bilibiliMode ? "哔哩哔哩" : youtubeMode ? "YouTube Music"
+                        : kugouMode ? "酷狗音乐发现" : spotifyMode ? "Spotify"
+                        : appleMode ? "Apple Music"
+                        : qqMode ? "QQ 音乐发现" : "网易云发现", true);
+        this.addSidebarSection("section:discovery", lblDiscovery);
 
-            // 卡片墙和歌曲列表各自在目标页面加载，历史中只保留目标页。
-            if (!youtubeMode && !bilibiliMode && !qishuiMode && !bodianMode && !spotifyMode) {
-                this.addSidebarRow("nav:chart", new PlaylistItem(FontelloIcons.LEADERBOARD, FontManager.fontello16,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "排行榜", () -> {
-                    if (qqMode) {
-                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
-                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
-                                    List<PlayList> cards = NeteaseDiscoveryPanel.loadQQTopListsCardItems();
-                                    return cards.isEmpty() ? null
-                                            : new HomePanel.AsyncCardsResult(cards, "QQ 音乐榜单 · " + cards.size());
-                                }));
-                    } else if (kugouMode) {
-                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
-                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
-                                    List<PlayList> ranks = KuGouMusicService.rankPlaylists();
-                                    return ranks == null || ranks.isEmpty() ? null
-                                            : new HomePanel.AsyncCardsResult(ranks, "酷狗榜单 · " + ranks.size());
-                                }));
-                    } else if (appleMode) {
-                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
-                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
-                                    List<PlayList> cards = com.muoniumplayer.core.ncm.apple.chart.AppleChartsPanels.chartCards();
-                                    return cards == null || cards.isEmpty() ? null
-                                            : new HomePanel.AsyncCardsResult(cards, "Apple Music 排行榜 · " + cards.size());
-                                }));
-                    } else {
-                        NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
-                                "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
-                                    List<PlayList> cards = NeteaseDiscoveryPanel.loadTopListsCardItems();
-                                    return cards.isEmpty() ? null
-                                            : new HomePanel.AsyncCardsResult(cards, "排行榜 · " + cards.size());
-                                }));
-                    }
-                }));
-            }
-            if (qqMode) {
-                this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "电台", () -> NCMScreen.getInstance().setCurrentPanel(new RadioHubPanel())));
-                this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM,
-                        FontManager.musicBrand16,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "私人 FM", () -> NCMScreen.getInstance()
-                        .setCurrentPanel(new PersonalFmPanel())));
-            }
-            if (qishuiMode) {
-                this.addSidebarRow("nav:qishui-radio", new PlaylistItem("台", FontManager.pf12bold,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "电台", () -> NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
-                                "汽水电台", SPlayerIcons.RADIO, "暂无汽水电台内容", () -> {
-                                    List<PlayList> radios = QishuiMusicService.recommendRadios(80);
-                                    return radios.isEmpty() ? null
-                                            : new HomePanel.AsyncCardsResult(radios, "汽水电台 · " + radios.size());
-                                }))));
-            }
-            if (kugouMode) {
-                this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
-                                "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
-                                NeteaseDiscoveryPanel::loadKuGouRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
-                this.addSidebarRow("nav:daily", new PlaylistItem("每", FontManager.pf12bold,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "每日推荐", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
-                                "每日推荐", SPlayerIcons.MUSIC, "酷狗每日推荐暂无内容",
-                                NeteaseDiscoveryPanel::loadKuGouDailyPlaylist))));
-                this.addSidebarRow("nav:free-listen", new PlaylistItem("免", FontManager.pf12bold,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "免费听", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
-                                "酷狗免费听", SPlayerIcons.MUSIC, "酷狗概念版免费听暂无内容",
-                                NeteaseDiscoveryPanel::loadKuGouFreeListenPlaylist))));
-                this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM, FontManager.musicBrand16,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
-            }
-            if (neteaseMode) {
-                this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
-                                "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
-                                NeteaseDiscoveryPanel::loadRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
-                this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "电台 · 播客", () -> NCMScreen.getInstance().setCurrentPanel(new RadioHubPanel())));
-                this.addSidebarRow("nav:digital-albums", PlaylistItem.withLucideIcon(FoliaLucideIcons.ALBUM,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "已购专辑", () -> NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
-                                "已购专辑", SPlayerIcons.DISC, "还没有已购数字专辑", () -> {
-                                    java.util.Map<Long, Runnable> actions = new java.util.HashMap<>();
-                                    List<PlayList> cards = NeteaseDiscoveryPanel.loadDigitalAlbumCardItems(actions);
-                                    return cards.isEmpty() ? null
-                                            : new HomePanel.AsyncCardsResult(cards, "我的数字专辑 · " + cards.size(), actions);
-                                }))));
-                this.addSidebarRow("nav:netease-cloud", PlaylistItem.withLucideIcon(FoliaLucideIcons.CLOUD_DOWNLOAD,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "音乐云盘", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
-                                "音乐云盘", SPlayerIcons.FOLDER, "音乐云盘暂无歌曲",
-                                NeteaseDiscoveryPanel::loadCloudSongsPlaylist))));
-                this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM, FontManager.musicBrand16,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
-            }
-            if (qishuiMode) {
-                this.addSidebarRow("nav:qishui-recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
-                                "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
-                                NeteaseDiscoveryPanel::loadQishuiRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
-                // 汽水发现流与私人 FM 同构（上报已听 → 无限续个性化流），复用同一面板。
-                // 面板里的模式选择器在汽水下不生效——发现流没有模式参数，状态文案会说明。
-                this.addSidebarRow("nav:qishui-fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM,
-                        FontManager.musicBrand16,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        () -> "发现流 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
-            }
-            if (spotifyMode) {
-                // Spotify 的设备控制：遥控 / 接管账号里正在播放的 Spotify 客户端
-                //（Web API 客户端控制，见 SpotifyConnectSheet 与 SpotifyConnectMirror）。
-                this.addSidebarRow("nav:spotify-devices", new PlaylistItem("控", FontManager.pf12bold,
-                        () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        () -> "设备控制", () -> NCMScreen.getInstance().openSpotifyConnectSheet()));
-            }
+        // 卡片墙和歌曲列表各自在目标页面加载，历史中只保留目标页。
+        if (!youtubeMode && !bilibiliMode && !qishuiMode && !bodianMode && !spotifyMode) {
+            this.addSidebarRow("nav:chart", new PlaylistItem(FontelloIcons.LEADERBOARD, FontManager.fontello16,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "排行榜", () -> {
+                if (qqMode) {
+                    NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                            "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                List<PlayList> cards = NeteaseDiscoveryPanel.loadQQTopListsCardItems();
+                                return cards.isEmpty() ? null
+                                        : new HomePanel.AsyncCardsResult(cards, "QQ 音乐榜单 · " + cards.size());
+                            }));
+                } else if (kugouMode) {
+                    NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                            "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                List<PlayList> ranks = KuGouMusicService.rankPlaylists();
+                                return ranks == null || ranks.isEmpty() ? null
+                                        : new HomePanel.AsyncCardsResult(ranks, "酷狗榜单 · " + ranks.size());
+                            }));
+                } else if (appleMode) {
+                    NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                            "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                List<PlayList> cards = com.muoniumplayer.core.ncm.apple.chart.AppleChartsPanels.chartCards();
+                                return cards == null || cards.isEmpty() ? null
+                                        : new HomePanel.AsyncCardsResult(cards, "Apple Music 排行榜 · " + cards.size());
+                            }));
+                } else {
+                    NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                            "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
+                                List<PlayList> cards = NeteaseDiscoveryPanel.loadTopListsCardItems();
+                                return cards.isEmpty() ? null
+                                        : new HomePanel.AsyncCardsResult(cards, "排行榜 · " + cards.size());
+                            }));
+                }
+            }));
         }
+        addRadioEntries(qqMode, qishuiMode);
+        addSourceEntries(platform);
+    }
 
+    private void addRadioEntries(boolean qqMode, boolean qishuiMode) {
+        if (qqMode) {
+            this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "电台", () -> NCMScreen.getInstance().setCurrentPanel(new RadioHubPanel())));
+            this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM,
+                    FontManager.musicBrand16,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                    () -> "私人 FM", () -> NCMScreen.getInstance()
+                    .setCurrentPanel(new PersonalFmPanel())));
+        }
+        if (qishuiMode) {
+            this.addSidebarRow("nav:qishui-radio", new PlaylistItem("台", FontManager.pf12bold,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "电台", () -> NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                            "汽水电台", SPlayerIcons.RADIO, "暂无汽水电台内容", () -> {
+                                List<PlayList> radios = QishuiMusicService.recommendRadios(80);
+                                return radios.isEmpty() ? null
+                                        : new HomePanel.AsyncCardsResult(radios, "汽水电台 · " + radios.size());
+                            }))));
+        }
+    }
+
+    private void addSourceEntries(MusicPlatform platform) {
+        boolean kugouMode = platform == MusicPlatform.KUGOU;
+        boolean neteaseMode = SidebarLibrary.usesNeteaseLibrary(platform);
+        boolean qishuiMode = platform == MusicPlatform.QISHUI;
+        boolean spotifyMode = platform == MusicPlatform.SPOTIFY;
+        if (kugouMode) {
+            this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                            "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
+                            NeteaseDiscoveryPanel::loadKuGouRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
+            this.addSidebarRow("nav:daily", new PlaylistItem("每", FontManager.pf12bold,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "每日推荐", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                            "每日推荐", SPlayerIcons.MUSIC, "酷狗每日推荐暂无内容",
+                            NeteaseDiscoveryPanel::loadKuGouDailyPlaylist))));
+            this.addSidebarRow("nav:free-listen", new PlaylistItem("免", FontManager.pf12bold,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                    () -> "免费听", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                            "酷狗免费听", SPlayerIcons.MUSIC, "酷狗概念版免费听暂无内容",
+                            NeteaseDiscoveryPanel::loadKuGouFreeListenPlaylist))));
+            this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM, FontManager.musicBrand16,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                    () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
+        }
+        if (neteaseMode) {
+            this.addSidebarRow("nav:recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                            "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
+                            NeteaseDiscoveryPanel::loadRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
+            this.addSidebarRow("nav:radio", new PlaylistItem("台", FontManager.pf12bold,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "电台 · 播客", () -> NCMScreen.getInstance().setCurrentPanel(new RadioHubPanel())));
+            this.addSidebarRow("nav:digital-albums", PlaylistItem.withLucideIcon(FoliaLucideIcons.ALBUM,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "已购专辑", () -> NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
+                            "已购专辑", SPlayerIcons.DISC, "还没有已购数字专辑", () -> {
+                                java.util.Map<Long, Runnable> actions = new java.util.HashMap<>();
+                                List<PlayList> cards = NeteaseDiscoveryPanel.loadDigitalAlbumCardItems(actions);
+                                return cards.isEmpty() ? null
+                                        : new HomePanel.AsyncCardsResult(cards, "我的数字专辑 · " + cards.size(), actions);
+                            }))));
+            this.addSidebarRow("nav:netease-cloud", PlaylistItem.withLucideIcon(FoliaLucideIcons.CLOUD_DOWNLOAD,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "音乐云盘", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                            "音乐云盘", SPlayerIcons.FOLDER, "音乐云盘暂无歌曲",
+                            NeteaseDiscoveryPanel::loadCloudSongsPlaylist))));
+            this.addSidebarRow("nav:fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM, FontManager.musicBrand16,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                    () -> "私人 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
+        }
+        if (qishuiMode) {
+            this.addSidebarRow("nav:qishui-recent", new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "最近播放", () -> NCMScreen.getInstance().setCurrentPanel(PlaylistPanel.async(
+                            "最近播放", SPlayerIcons.HISTORY, "暂无最近播放记录或登录状态已失效",
+                            NeteaseDiscoveryPanel::loadQishuiRecentSongsPlaylist))).withSPlayerIcon(SPlayerIcons.HISTORY));
+            // 汽水发现流与私人 FM 同构（上报已听 → 无限续个性化流），复用同一面板。
+            // 面板里的模式选择器在汽水下不生效——发现流没有模式参数，状态文案会说明。
+            this.addSidebarRow("nav:qishui-fm", new PlaylistItem(MusicBrandIcons.PERSONAL_FM,
+                    FontManager.musicBrand16,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                    () -> "发现流 FM", () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
+        }
+        if (spotifyMode) {
+            // Spotify 的设备控制：遥控 / 接管账号里正在播放的 Spotify 客户端
+            //（Web API 客户端控制，见 SpotifyConnectSheet 与 SpotifyConnectMirror）。
+            this.addSidebarRow("nav:spotify-devices", new PlaylistItem("控", FontManager.pf12bold,
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> "设备控制", () -> NCMScreen.getInstance().openSpotifyConnectSheet()));
+        }
+    }
+
+    private void addLibraryLinks(boolean neteaseMode) {
         // 固定栏目（SPlayer 的 sidebarNav：首页 … 统计 / 我喜欢的音乐 / 我的收藏 / 我的云盘 …）。
         // 这两行不属于任何平台：网易云、QQ、酷狗还是别的源，它们都在同一个位置。它们是「页面」而
         // 不是「某张歌单」—— 行上不挂 PlayList，内容由各自的面板按当前平台去取。
-        {
-            // 「我喜欢的音乐」：行尾一颗心动模式按钮（SPlayer renderHeartModeTrailing）。
-            // 心动模式走的是网易云智能播放接口，所以只有网易云源下才出这颗按钮；行本身任何源都在。
-            PlaylistItem liked = PlaylistItem.withLucideIcon(SPlayerIcons.HEART,
-                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                    () -> "我喜欢的音乐", () -> NCMScreen.getInstance().openLikedMusic());
-            liked.setShouldOverrideMouseCursor(true);
-            if (neteaseMode) liked.withHeartModeTrailing();
-            this.addSidebarRow("nav:liked", liked);
+        // 「我喜欢的音乐」：行尾一颗心动模式按钮（SPlayer renderHeartModeTrailing）。
+        // 心动模式走的是网易云智能播放接口，所以只有网易云源下才出这颗按钮；行本身任何源都在。
+        PlaylistItem liked = PlaylistItem.withLucideIcon(SPlayerIcons.HEART,
+                () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                () -> "我喜欢的音乐", () -> NCMScreen.getInstance().openLikedMusic());
+        liked.setShouldOverrideMouseCursor(true);
+        if (neteaseMode) liked.withHeartModeTrailing();
+        this.addSidebarRow("nav:liked", liked);
 
-            PlaylistItem favorites = PlaylistItem.withLucideIcon(SPlayerIcons.STAR,
-                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                    () -> "我的收藏", () -> NCMScreen.getInstance().openFavorites());
-            favorites.setShouldOverrideMouseCursor(true);
-            this.addSidebarRow("nav:favorites", favorites);
-        }
+        PlaylistItem favorites = PlaylistItem.withLucideIcon(SPlayerIcons.STAR,
+                () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                () -> "我的收藏", () -> NCMScreen.getInstance().openFavorites());
+        favorites.setShouldOverrideMouseCursor(true);
+        this.addSidebarRow("nav:favorites", favorites);
+    }
 
+    private void addLocalPlaylists() {
         // 「Mu本地歌单」独立成栏，排在账号歌单之上：这一栏里的单子只活在本机 —— 上面几张是用户
         // 自己新建的（连曲目一起存），下面几张是粘贴链接带进来的引用。标题行右侧那颗「＋」开建单页，
         // 建单页里另有一颗「从链接导入」：建单和导入回答的是同一个问题，不必各占一个入口。
@@ -905,35 +927,57 @@ public class NavigateBar extends NCMPanel {
             hint.setShouldOverrideMouseCursor(true);
             this.addSidebarRow("hint:local-empty", hint);
         }
-        for (PlayList local : localPlaylists) {
-            final PlayList ready = local;
-            PlaylistItem item = new PlaylistItem("D",
-                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                    ready::getName,
-                    () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(ready)));
-            item.setPlaylist(ready);
-            item.setShouldOverrideMouseCursor(true);
+        for (PlayList ready : localPlaylists) {
+            PlaylistItem item = playlistItem(ready);
             item.setOnSecondaryClick(() -> removeLocalPlaylist(ready));
-            this.playlistItems.add(item);
             this.addSidebarRow(playlistRowKey("local", ready), item);
         }
-        for (PlayList imported : importedPlaylists) {
-            final PlayList ready = imported;
-            PlaylistItem item = new PlaylistItem("D",
-                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                    ready::getName,
-                    () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(ready)));
-            item.setPlaylist(ready);
-            item.setShouldOverrideMouseCursor(true);
+        for (PlayList ready : importedPlaylists) {
+            PlaylistItem item = playlistItem(ready);
             item.setOnSecondaryClick(() -> removeImportedPlaylist(ready));
-            this.playlistItems.add(item);
             this.addSidebarRow(playlistRowKey("imported", ready), item);
         }
+    }
 
+    private PlaylistItem playlistItem(PlayList ready) {
+        PlaylistItem item = new PlaylistItem("D",
+                () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                ready::getName,
+                () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(ready)));
+        item.setPlaylist(ready);
+        item.setShouldOverrideMouseCursor(true);
+        this.playlistItems.add(item);
+        return item;
+    }
+
+    private void addAccountPlaylists(MusicPlatform platform) {
         SectionHeader playlistsHeader = new SectionHeader("我的账号歌单", true);
         this.addSidebarSection("section:account", playlistsHeader);
+        addAccountActions(platform);
+        SidebarLibrary library = SidebarLibrary.load(platform, () ->
+                MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
+        for (PlayList playList : library.account()) {
+            this.addSidebarRow(playlistRowKey("account", playList), playlistItem(playList));
+        }
+        if (library.status() != null) {
+            String status = library.status();
+            PlaylistItem statusItem = new PlaylistItem("·",
+                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    () -> status,
+                    () -> NCMScreen.getInstance().openAccountManager());
+            statusItem.setShouldOverrideMouseCursor(true);
+            this.addSidebarRow("status:" + status, statusItem);
+        }
+        SectionHeader lblSubscribed = new SectionHeader("收藏歌单", true);
+        lblSubscribed.setHidden(!SidebarLibrary.usesNeteaseLibrary(platform));
+        this.addSidebarSection("section:subscribed", lblSubscribed);
+        for (PlayList playList : library.subscribed()) {
+            this.addSidebarRow(playlistRowKey("subscribed", playList), playlistItem(playList));
+        }
+    }
 
-        if (qishuiMode) {
+    private void addAccountActions(MusicPlatform platform) {
+        if (platform == MusicPlatform.QISHUI) {
             if (NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)) {
                 // 账号歌单不再独占一行跳到二级页：走快照异步加载，
                 // 直接摊在下面「我的账号歌单」栏里（与 QQ / 酷狗一致）。
@@ -955,7 +999,7 @@ public class NavigateBar extends NCMPanel {
             }
         }
 
-        if (qqMode && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
+        if (platform == MusicPlatform.QQ && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
             PlaylistItem qqCreate = new PlaylistItem("+",
                     () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                     () -> "新建 QQ 音乐歌单",
@@ -964,7 +1008,7 @@ public class NavigateBar extends NCMPanel {
             this.addSidebarRow("nav:qq-playlist-create", qqCreate);
         }
 
-        if (bodianMode && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)) {
+        if (platform == MusicPlatform.BODIAN && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)) {
             PlaylistItem bodianCreate = new PlaylistItem("+",
                     () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
                     () -> "新建波点云歌单",
@@ -972,150 +1016,9 @@ public class NavigateBar extends NCMPanel {
             bodianCreate.setShouldOverrideMouseCursor(true);
             this.addSidebarRow("nav:bodian-playlist-create", bodianCreate);
         }
+    }
 
-        // QQ / 酷狗 / B 站 / 汽水 / 波点 / Spotify / Apple 的账号歌单都是异步加载的快照；网易云继续使用现有 CloudMusic 缓存。
-        List<PlayList> pl = bodianMode ? BodianMusicService.getUserPlaylistsSnapshot()
-                : qqMode
-                ? NeteaseMusicService.getQQUserPlaylistsSnapshot()
-                : kugouMode ? KuGouMusicService.getUserPlaylistsSnapshot()
-                : bilibiliMode ? BilibiliFavoriteService.getUserPlaylistsSnapshot()
-                : qishuiMode ? QishuiMusicService.getUserPlaylistsSnapshot()
-                : spotifyMode ? com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.getUserPlaylistsSnapshot()
-                : appleMode ? com.muoniumplayer.core.ncm.apple.AppleMusicService.getUserPlaylistsSnapshot()
-                : youtubeMode ? Collections.emptyList() : CloudMusic.playLists;
-
-        if (qqMode && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)
-                && !NeteaseMusicService.areQQUserPlaylistsLoaded()) {
-            NeteaseMusicService.ensureQQUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-        if (bodianMode && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)
-                && !BodianMusicService.areUserPlaylistsLoaded()) {
-            BodianMusicService.ensureUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-        if (kugouMode && NeteaseMusicService.isLoggedIn(MusicPlatform.KUGOU)
-                && !KuGouMusicService.areUserPlaylistsLoaded()) {
-            KuGouMusicService.ensureUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-        if (bilibiliMode && NeteaseMusicService.isLoggedIn(MusicPlatform.BILIBILI)
-                && !BilibiliFavoriteService.areUserPlaylistsLoaded()) {
-            BilibiliFavoriteService.ensureUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-        if (qishuiMode && NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)
-                && !QishuiMusicService.areUserPlaylistsLoaded()) {
-            QishuiMusicService.ensureUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-        if (spotifyMode && NeteaseMusicService.isLoggedIn(MusicPlatform.SPOTIFY)
-                && !com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.areUserPlaylistsLoaded()) {
-            com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.ensureUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-        if (appleMode && NeteaseMusicService.isLoggedIn(MusicPlatform.APPLE)
-                && !com.muoniumplayer.core.ncm.apple.AppleMusicService.areUserPlaylistsLoaded()) {
-            com.muoniumplayer.core.ncm.apple.AppleMusicService.ensureUserPlaylistsAsync(() ->
-                    MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
-        }
-
-        if (pl != null && !pl.isEmpty()) {
-            if (qqMode || kugouMode || bilibiliMode || qishuiMode || bodianMode || spotifyMode || appleMode) {
-                for (PlayList playList : pl) {
-                    PlaylistItem item = new PlaylistItem("D",
-                            () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                            playList::getName,
-                            () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playList)));
-                    item.setPlaylist(playList);
-                    this.playlistItems.add(item);
-                    item.setShouldOverrideMouseCursor(true);
-                    this.addSidebarRow(playlistRowKey("account", playList), item);
-                }
-            } else {
-                // 第一张自建歌单是「我喜欢的音乐」，它已经作为上面的固定栏目单独有一行（SPlayer：
-                // createdPlaylists.slice(1)）。这里再列一遍就成了同一张单出现两次。
-                List<PlayList> playLists = pl.stream()
-                        .filter(playList -> !playList.isSubscribed())
-                        .skip(1)
-                        .collect(java.util.stream.Collectors.toList());
-                for (PlayList playList : playLists) {
-                    PlaylistItem item = new PlaylistItem("D",
-                            () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                            playList::getName,
-                            () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playList)));
-                    item.setPlaylist(playList);
-                    this.playlistItems.add(item);
-                    item.setShouldOverrideMouseCursor(true);
-                    this.addSidebarRow(playlistRowKey("account", playList), item);
-                }
-            }
-        } else if (qqMode || kugouMode || bilibiliMode || qishuiMode || bodianMode || spotifyMode || appleMode) {
-            String status;
-            if (bilibiliMode) {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.BILIBILI)
-                        ? "登录哔哩哔哩后加载收藏夹"
-                        : (BilibiliFavoriteService.areUserPlaylistsLoading()
-                        ? "正在加载 B 站收藏夹…" : "暂无可用收藏夹");
-            } else if (kugouMode) {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.KUGOU)
-                        ? "登录酷狗音乐后加载歌单"
-                        : (KuGouMusicService.areUserPlaylistsLoading()
-                        ? "正在加载酷狗歌单…" : "暂无可用酷狗歌单");
-            } else if (qishuiMode) {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)
-                        ? "登录汽水音乐后加载歌单"
-                        : (QishuiMusicService.areUserPlaylistsLoading()
-                        ? "正在加载汽水歌单…" : "暂无可用汽水歌单");
-            } else if (bodianMode) {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)
-                        ? "登录波点音乐后加载歌单"
-                        : (BodianMusicService.areUserPlaylistsLoading()
-                        ? "正在加载波点歌单…" : "暂无可用波点歌单");
-            } else if (spotifyMode) {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.SPOTIFY)
-                        ? "完成 Spotify 授权后加载歌单（音源浮层里登录）"
-                        : (com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.areUserPlaylistsLoading()
-                        ? "正在加载 Spotify 歌单…" : "暂无可用 Spotify 歌单");
-            } else if (appleMode) {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.APPLE)
-                        ? "导入 Apple cookies 后加载歌单（音源浮层里登录）"
-                        : (com.muoniumplayer.core.ncm.apple.AppleMusicService.areUserPlaylistsLoading()
-                        ? "正在加载 Apple 歌单…" : "暂无可用 Apple 歌单");
-            } else {
-                status = !NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)
-                        ? "登录 QQ 音乐后加载歌单"
-                        : (NeteaseMusicService.areQQUserPlaylistsLoading()
-                        ? "正在加载 QQ 歌单…" : "暂无可用 QQ 歌单");
-            }
-            PlaylistItem statusItem = new PlaylistItem("·",
-                    () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                    () -> status,
-                    () -> NCMScreen.getInstance().openAccountManager());
-            statusItem.setShouldOverrideMouseCursor(true);
-            this.addSidebarRow("status:" + status, statusItem);
-        }
-
-        SectionHeader lblSubscribed = new SectionHeader("收藏歌单", true);
-
-        // 收藏歌单是网易云独有的分组：QQ 与酷狗的收藏歌单都已经并入上面的"我的账号歌单"。
-        lblSubscribed.setHidden(qqMode || kugouMode || youtubeMode || bilibiliMode || qishuiMode || bodianMode
-                || spotifyMode || appleMode);
-        this.addSidebarSection("section:subscribed", lblSubscribed);
-
-        if (neteaseMode && pl != null) {
-            List<PlayList> subscribedPlaylists = pl.stream()
-                    .filter(PlayList::isSubscribed)
-                    .collect(java.util.stream.Collectors.toList());
-            subscribedPlaylists.forEach(playList -> {
-                PlaylistItem item = new PlaylistItem("D", () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        playList::getName, () -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playList)));
-                item.setPlaylist(playList);
-                this.playlistItems.add(item);
-                item.setShouldOverrideMouseCursor(true);
-                this.addSidebarRow(playlistRowKey("subscribed", playList), item);
-            });
-        }
+    private void finishSidebar() {
         // 上一次有、这一次没有的那些行交给退场。签名要在装配<b>全部</b>做完之后才交还：只记到一半
         // 会让没记上的那批无辜重亮一次，或者反过来把该退的那批漏掉。
         // 静默换代（音源切换）时这一整段跳过：旧行直接随旧树一起丢掉，不再演退场。

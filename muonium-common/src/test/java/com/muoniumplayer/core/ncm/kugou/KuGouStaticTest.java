@@ -209,13 +209,13 @@ class KuGouStaticTest {
         String api = read("KuGouMusicApi.java");
         assertTrue(api.contains("public static final String AUDIO_CACHE_EPOCH"),
                 "缓存世代标记要有唯一出处，不能散落在播放侧");
-        String cloud = readService("CloudMusic.java");
-        assertTrue(cloud.contains("KuGouMusicApi.AUDIO_CACHE_EPOCH"), "缓存名要真的用上这个标记");
-        assertTrue(cloud.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"),
+        String files = readService("PlaybackFiles.java");
+        assertTrue(files.contains("KuGouMusicApi.AUDIO_CACHE_EPOCH"), "缓存名要真的用上这个标记");
+        assertTrue(files.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"),
                 "只有酷狗丢缓存：别的音源没有静默换歌的问题，不该跟着重下");
-        assertTrue(cloud.contains("String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
+        assertTrue(files.contains("String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "缓存键必须走统一的构造函数");
-        assertTrue(cloud.contains("removeOtherQualityCaches(musicCacheDir, song, quality.getQuality())"),
+        assertTrue(files.contains("removeOtherQualityCaches(musicCacheDir, song, quality.getQuality())"),
                 "「删掉其它音质」的前缀也来自同一个构造函数，否则改名规则会与淘汰逻辑脱节");
     }
 

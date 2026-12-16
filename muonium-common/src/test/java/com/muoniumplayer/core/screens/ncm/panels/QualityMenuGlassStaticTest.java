@@ -62,7 +62,7 @@ class QualityMenuGlassStaticTest {
     @DisplayName("菜单里那八格档位走 RIM，不重复贴真背景")
     void optionTilesStayOnRim() throws Exception {
         String src = source();
-        int at = src.indexOf("qualityOption\n                                .setBounds");
+        int at = src.indexOf("qualityOption\n                            .setBounds");
         assertTrue(at > 0, "找不到档位选项的绘制回调");
         String tile = src.substring(at, at + 1600);
         assertTrue(tile.contains("setGlassRim(GlassLook.Surface.PLAYER)"),

@@ -56,15 +56,16 @@ class RoomPrefetchStaticTest {
     @DisplayName("提前下载与实播共用唯一那一条落盘序列，缓存键全文件只算一次")
     void prefetchSharesTheOneAndOnlyCacheKeyImplementation() throws IOException {
         String source = cloudMusic();
-        String sequence = region(source,
+        String files = playbackFiles();
+        String sequence = region(files,
                 "static File cachedAudioFile(String playUrl",
                 "static File resolvePlayableAudioFile(");
         String delegate = region(source,
                 "private File getCachedOrTempFile(",
-                "static File cachedAudioFile(String playUrl");
+                "private AudioPlayer tryProgressivePlayer(");
 
         // 「audioCacheKey(」= 一处声明 + 一处调用，那一处调用必须就在共用的那条序列里。
-        assertEquals(2, count(source, "audioCacheKey("),
+        assertEquals(2, count(source + files, "audioCacheKey("),
                 "缓存键的声明与调用合计只能两处；出现第三处就是有人又拼了一遍键，预下载将永远命中不上");
         assertEquals(1, count(sequence, "audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "唯一的调用点必须在共用的落盘序列里");
@@ -76,7 +77,7 @@ class RoomPrefetchStaticTest {
                 "共用序列必须显式收音质，否则提前下载与实播可能各按一档算键");
 
         // 磁盘查找同理：只许出现在那一条序列里。
-        assertEquals(1, count(source, "findCachedAudioFile("), "查盘入口只能有一份");
+        assertEquals(1, count(source + files, "findCachedAudioFile("), "查盘入口只能有一份");
         assertTrue(sequence.contains("findCachedAudioFile(musicCacheDir, cacheKey, type, namedKey)"),
                 "查盘必须用序列里算出来的那个 cacheKey");
 
@@ -110,7 +111,7 @@ class RoomPrefetchStaticTest {
         String probe = region(source, "public static File cachedAudioFileFor(",
                 "public static long audioCacheUsedBytes(");
         assertTrue(prefetch.contains("song, selected, true)"), "提前下载走 downloadIfMissing = true 那一张脸");
-        assertTrue(probe.contains("PlayThread.cachedAudioFile(null, null, song, quality, false)"),
+        assertTrue(probe.contains("PlaybackFiles.cachedAudioFile(null, null, song, quality, false)"),
                 "探测走 downloadIfMissing = false：只问磁盘，且复用同一个键实现，不另拼一份");
         assertFalse(prefetch.contains("getPlayUrl("), "提前下载绝不解析：直链由调用方给");
         assertTrue(prefetch.contains("playUrl.trim().isEmpty()"), "没有可用直链就地拒绝，不去换链接");
@@ -253,7 +254,7 @@ class RoomPrefetchStaticTest {
         assertTrue(warm.contains("deck.close()"), "用完必须关掉：第二个常驻 PCM 会让内存翻倍");
         assertFalse(warm.contains("CloudMusic.player ="), "预热的播放牌不许挂成活动播放器");
         assertTrue(warm.contains("AutomixSettings.maxDeckBytes()"), "与预备同一道体积闸");
-        assertTrue(warm.contains("PlayThread.resolvePlayableAudioFile(cached, song)"),
+        assertTrue(warm.contains("PlaybackFiles.resolvePlayableAudioFile(cached, song)"),
                 "profile 键含音频文件绝对路径：必须建在实播会用到的那个文件上（AAC 是 .decoded.wav 边车），"
                         + "否则预热写出去的 profile 真交接时命不中");
 
@@ -429,12 +430,16 @@ class RoomPrefetchStaticTest {
         assertTrue(count(downloader, "if (!quiet)") >= 4,
                 "开始/进度/速度/收尾四处发布点都要问一遍，漏一处就会在实播卡片上串台");
 
-        String resolve = region(cloud, "static File resolvePlayableAudioFile(File sourceFile, Music song) {",
+        String resolve = region(playbackFiles(), "static File resolvePlayableAudioFile(File sourceFile, Music song) {",
                 "/** 取缓存文件的后缀作为转码卡片上的格式标签");
         assertTrue(resolve.contains("final boolean quietTranscode = quietDownload();"),
                 "预热走的也是同一条解析序列，转码卡片同样要免扰");
         assertEquals(4, count(resolve, "if (!quietTranscode)"),
                 "beginTranscode / 进度 / cancel / finish 四处都要挡住");
+    }
+
+    private static String playbackFiles() throws IOException {
+        return read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music", "PlaybackFiles.java")));
     }
 
     private static String cloudMusic() throws IOException {

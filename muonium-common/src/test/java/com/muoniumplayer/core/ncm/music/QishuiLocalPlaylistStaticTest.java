@@ -94,9 +94,13 @@ class QishuiLocalPlaylistStaticTest {
         String sidebar = read(ProjectPaths.sharedJava()
                 .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")),
                 "NavigateBar.java");
-        assertTrue(sidebar.contains("QishuiMusicService.getUserPlaylistsSnapshot()"),
+        assertTrue(sidebar.contains("SidebarLibrary.load(platform,"));
+        String library = read(ProjectPaths.sharedJava()
+                .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")),
+                "SidebarLibrary.java");
+        assertTrue(library.contains("QishuiMusicService.getUserPlaylistsSnapshot()"),
                 "侧栏没走快照：账号歌单大概又回到了点开才同步拉取的老路");
-        assertTrue(sidebar.contains("QishuiMusicService.ensureUserPlaylistsAsync"),
+        assertTrue(library.contains("QishuiMusicService.ensureUserPlaylistsAsync"),
                 "侧栏未接线异步加载");
         assertFalse(sidebar.contains("我的汽水歌单"), "跳二级页的旧入口还留在侧栏");
         assertFalse(sidebar.contains("loadQishuiUserPlaylists"), "二级页加载方法没删干净");

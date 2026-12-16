@@ -22,7 +22,7 @@ class TrackSelectionFeedbackStaticTest {
         assertTrue(loading > 0 && bar.substring(loading, seek).contains("return;"));
         assertTrue(bar.contains("if (presentation.preparing) return"));
         int fillStart = bar.indexOf("private final class ProgressStrip");
-        int fillEnd = bar.indexOf("private final class VolumePopover", fillStart);
+        int fillEnd = bar.indexOf("private void advanceQualityMenu()", fillStart);
         assertTrue(fillStart >= 0 && fillEnd > fillStart);
         String fill = bar.substring(fillStart, fillEnd);
         int preparing = fill.indexOf("if (presentation.preparing)");

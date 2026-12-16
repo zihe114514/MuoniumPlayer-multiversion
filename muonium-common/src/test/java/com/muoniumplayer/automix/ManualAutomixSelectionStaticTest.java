@@ -119,10 +119,12 @@ class ManualAutomixSelectionStaticTest {
         String cloud = source();
         assertTrue(cloud.contains("final List<Music> installedQueue = selectedPlaybackQueue()"));
         assertTrue(cloud.contains("selectedPlaybackQueue() != installedQueue"));
-        String cache = region(cloud, "static File cachedAudioFile(", "private static File cachedAudioFileLocked(");
+        String files = Files.readString(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "ncm", "music", "PlaybackFiles.java")));
+        String cache = region(files, "static File cachedAudioFile(", "private static File cachedAudioFileLocked(");
         assertTrue(cache.contains("synchronized (audioPreparationLock(song, playUrl))"));
         assertTrue(cache.indexOf("if (!downloadIfMissing)") < cache.indexOf("synchronized"));
-        String decode = region(cloud, "static File resolvePlayableAudioFile(", "private static File resolvePlayableAudioFileLocked(");
+        String decode = region(files, "static File resolvePlayableAudioFile(", "private static File resolvePlayableAudioFileLocked(");
         assertTrue(decode.contains("synchronized (audioPreparationLock(song, sourceFile.getAbsolutePath()))"));
     }
 
@@ -231,7 +233,7 @@ class ManualAutomixSelectionStaticTest {
     void naturalAdvanceDoesNotCutCurrentTrackEarlyWhenAutomixIsDisabled() throws Exception {
         String cloud = source();
         String naturalBlock = region(cloud, "if (natural != null && natural.ready != null) {",
-                "if (!playing.get()) {");
+                "return NaturalStep.WAIT;");
         assertTrue(naturalBlock.contains("boolean allowEarlyOverlap = AutomixSettings.isEnabled();"),
                 "关闭无缝切换时只允许在当前曲自然播完后切下一首，不提前截断尾奏");
         assertTrue(naturalBlock.contains("allowEarlyOverlap && remaining <= NATURAL_QUICK_MIX_MILLIS"),

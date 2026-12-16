@@ -234,14 +234,14 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("权益世代进了酷狗的音频缓存键：免费听的 ogg 与会员的 mp3 不能共用一个键位")
     void audioCacheKeyCarriesMembershipEpoch() throws Exception {
-        String cloud = read(MUSIC, "CloudMusic.java");
+        String files = read(MUSIC, "PlaybackFiles.java");
         // 既有守卫钉的子串必须原样保留（见 KuGouStaticTest.kuGouCacheEpochIsWired）。
-        assertTrue(cloud.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"));
-        assertTrue(cloud.contains("KuGouMembership.audioCacheEpoch()"),
+        assertTrue(files.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"));
+        assertTrue(files.contains("KuGouMembership.audioCacheEpoch()"),
                 "权益世代要真的拼进键里");
-        assertTrue(cloud.contains("\"e\" + com.muoniumplayer.core.ncm.kugou.KuGouMembership.audioCacheEpoch() + \"_\""),
+        assertTrue(files.contains("\"e\" + com.muoniumplayer.core.ncm.kugou.KuGouMembership.audioCacheEpoch() + \"_\""),
                 "世代段与前后段之间要有分隔符：不加分隔符的话 kg2 与世代数字会拼成别的组合");
-        assertFalse(cloud.contains("? \"pv_\" : \"\");\n                    + (song.isApple()"),
+        assertFalse(files.contains("? \"pv_\" : \"\");\n                + (song.isApple()"),
                 "audioCachePrefix 不许残留重复行");
 
         String membership = read(KUGOU, "KuGouMembership.java");
