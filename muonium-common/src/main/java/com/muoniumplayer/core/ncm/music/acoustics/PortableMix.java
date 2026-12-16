@@ -11,7 +11,7 @@ final class PortableMix {
     private int cursor, wet, next = -1;
     private TrackField previous;
     volatile double phase;
-    volatile boolean synced;
+    volatile boolean synced, buffering;
 
     private static final class Emitter {
         final double[] history = new double[MASK + 1];
@@ -80,7 +80,7 @@ final class PortableMix {
         next = -1;
         wet = 0;
         previous = null;
-        synced = false;
+        synced = buffering = false;
     }
 
     private static double ceiling(double v) {
@@ -97,6 +97,12 @@ final class PortableMix {
         }
         int first = clock.source();
         if (first != next) reset();
+        buffering = material != null && !material.playable(first, frames, wet > 0);
+        if (buffering && (wet == 0 || material.availableEnd(first) < first + frames)) {
+            reset();
+            buffering = true;
+            return;
+        }
         synced = true;
         int count = field.count();
         double angle = phase;
@@ -124,7 +130,7 @@ final class PortableMix {
                 r += e.lowR * e.right;
             }
             cursor = (cursor + 1) & MASK;
-            wet = enabled ? Math.min(960, wet + 1) : Math.max(0, wet - 1);
+            wet = enabled && !buffering ? Math.min(960, wet + 1) : Math.max(0, wet - 1);
             double blend = wet / 960.0;
             pcm[p] += (ceiling(l) - pcm[p]) * blend;
             pcm[p + 1] += (ceiling(r) - pcm[p + 1]) * blend;

@@ -29,6 +29,9 @@ if source.shape != [1, 2, size] or source.type != "tensor(float)":
     raise ValueError("Unexpected HTDemucs input")
 batch = np.empty((1, 2, size), dtype="<f4")
 mono = np.empty((tracks, size), dtype="<f4")
+# The player picks the current playback window only after session startup.
+sys.stdout.buffer.write(b"R")
+sys.stdout.buffer.flush()
 while True:
     length = sys.stdin.buffer.readinto(batch)
     if not length:

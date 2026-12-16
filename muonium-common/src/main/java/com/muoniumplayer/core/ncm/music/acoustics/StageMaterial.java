@@ -7,7 +7,9 @@ import com.muoniumplayer.core.audio.ffmpeg.FfmpegAudioDecoder;
 import com.muoniumplayer.core.audio.ffmpeg.OutputSpec;
 import com.muoniumplayer.core.audio.ffmpeg.PcmBlock;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.SequenceInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -24,19 +26,123 @@ final class StageMaterial {
     final int channels;
     final String description;
     private final Track[] tracks;
+    private final Live live;
+    volatile boolean withdrawn;
+
+    // 每个音频块只读一次就绪区间。提前留足 20 ms 淡出，恢复时等到至少半秒连续样本。
+    boolean playable(int start, int count, boolean playing) {
+        if (withdrawn) return false;
+        int end = availableEnd(start);
+        return end == frames || end - start >= count + (playing ? 960 : RATE / 2);
+    }
 
     private StageMaterial(Track[] tracks, int frames, int channels) {
         this(tracks, frames, channels, false);
     }
 
     private StageMaterial(Track[] tracks, int frames, int channels, boolean ai) {
+        this(tracks, frames, channels, ai, null);
+    }
+
+    static StageMaterial streaming(int frames, Profile profile) throws IOException {
+        PortableStemCache.checkBudget(frames, profile);
+        return new StageMaterial(new Track[]{new Track(profile.channels, frames, true)}, frames,
+                profile.channels, true, new Live(profile, frames));
+    }
+
+    private StageMaterial(Track[] tracks, int frames, int channels, boolean ai, Live live) {
+        this.live = live;
         this.ai = ai;
         this.tracks = tracks;
         this.frames = frames;
         this.channels = channels;
         stems = tracks.length == 4;
-        description = (ai ? "AI 六轨" : stems ? "原始分轨 · 4 轨" : channels == 6 ? "原生 5.1 · 四箱下混" : "原生四声道")
+        description = (ai ? (channels == 6 ? "AI 六轨" : "AI 四轨") : stems ? "原始分轨 · 4 轨" : channels == 6 ? "原生 5.1 · 四箱下混" : "原生四声道")
                 + " · " + ((long) frames * channels * 2 >> 20) + " MiB";
+    }
+
+    // 仅工作线程写。重叠区等左右两块都到达才发布，此后不再修改已发布的样本。
+    private static final class Live {
+        final Profile profile;
+        final boolean[] loaded;
+        volatile int[] ranges = new int[0];
+
+        Live(Profile profile, int frames) {
+            this.profile = profile;
+            int length = (int) Math.round(frames * 147.0 / 160);
+            loaded = new boolean[profile.windows(length)];
+        }
+
+        void publish(int i, int frames) {
+            loaded[i] = true;
+            int[] pairs = new int[loaded.length * 2];
+            int n = 0;
+            for (int k = 0; k < loaded.length; k++) {
+                if (!loaded[k]) continue;
+                pairs[n++] = k == 0 ? 0 : at(k * profile.hop + profile.overlap);
+                while (k + 1 < loaded.length && loaded[k + 1]) k++;
+                pairs[n++] = k == loaded.length - 1 ? frames : at((k + 1) * profile.hop);
+            }
+            ranges = java.util.Arrays.copyOf(pairs, n);
+        }
+    }
+
+    private static int at(int frame) { return (int) Math.round(frame * 160.0 / 147); }
+
+    int availableEnd(int frame) {
+        if (live == null) return frames;
+        int[] ranges = live.ranges;
+        for (int i = 0; i < ranges.length; i += 2) {
+            if (frame < ranges[i]) break;
+            if (frame < ranges[i + 1]) return ranges[i + 1];
+        }
+        return frame;
+    }
+
+    void append(int index, byte[] pcm, int bytes, CancellationToken cancel) throws IOException {
+        Profile p = live.profile;
+        int from = index * p.hop;
+        // 向前补至 147 的整数倍，使每次 swresample 与整曲 160:147 的相位相同。
+        int pad = from % 147, stride = channels * 2;
+        byte[] prefix = new byte[68 + pad * stride];
+        byte[] header = com.muoniumplayer.automix.inference.FoliaMusicSeparator.header(p, pad + bytes / stride);
+        System.arraycopy(header, 0, prefix, 0, header.length);
+        int base = at(from - pad), start = at(from);
+        int left = at(from + p.overlap), right = at(from + p.hop);
+        boolean last = index == live.loaded.length - 1;
+        int end = last ? frames : at(from + p.size);
+        Track track = tracks[0];
+        // 直接拼接小文件头和可复用模型输出，避免六轨每块额外复制约 4 MiB。
+        try (var wave = new SequenceInputStream(new ByteArrayInputStream(prefix), new ByteArrayInputStream(pcm, 0, bytes));
+             var decoder = FfmpegAudioDecoder.open(AudioInput.sequential(wave, prefix.length + bytes),
+                     new OutputSpec(RATE, null), cancel)) {
+            if (decoder.info().outputChannels() != channels || decoder.outputChannelMask() != p.mask)
+                throw new IOException("分轨块声道不匹配");
+            PcmBlock block = new PcmBlock(PAGE, channels);
+            int pos = base;
+            for (int n; (n = decoder.read(block)) >= 0;) {
+                cancel.throwIfCancelled();
+                for (int f = 0; f < n; f++, pos++) {
+                    if (pos < start || pos >= end) continue;
+                    double t = 1;
+                    if (pos < left && index > 0 && live.loaded[index - 1])
+                        t = (pos - start) / (double) (left - start - 1);
+                    else if (pos >= right && !last && live.loaded[index + 1])
+                        t = (end - pos - 1) / (double) (end - right - 1);
+                    short[] page = track.page(pos);
+                    int offset = (pos & (PAGE - 1)) * channels;
+                    for (int c = 0; c < channels; c++) {
+                        double v = block.samples()[f * channels + c] * 32768.0;
+                        if (!Double.isFinite(v)) throw new IOException("分轨电平异常");
+                        int old = page[offset + c];
+                        page[offset + c] = (short) Math.round(Math.max(-32767, Math.min(32767, old + t * (v - old))));
+                    }
+                }
+            }
+            if (pos < end - (last ? 1 : 0) || pos > end + 1) throw lengthError("AI 分轨块");
+            if (pos < end) track.page(pos);
+        }
+        live.publish(index, frames);
     }
 
     static StageMaterial load(Path selected, int frames, CancellationToken cancel) throws IOException {
@@ -138,10 +244,17 @@ final class StageMaterial {
     private static final class Track {
         final short[][] pcm;
         final int channels;
-        Track(int channels, int frames) {
+        Track(int channels, int frames) { this(channels, frames, false); }
+        Track(int channels, int frames, boolean lazy) {
             this.channels = channels;
             pcm = new short[(frames + PAGE - 1) >> SHIFT][];
+            if (lazy) return;
             for (int i = 0; i < pcm.length; i++) pcm[i] = new short[channels * Math.min(PAGE, frames - i * PAGE)];
+        }
+        short[] page(int f) {
+            int i = f >> SHIFT;
+            if (pcm[i] == null) pcm[i] = new short[channels * PAGE];
+            return pcm[i];
         }
         float sample(int f, int c) {
             return pcm[f >> SHIFT][(f & (PAGE - 1)) * channels + c] * (1f / 16383);

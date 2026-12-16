@@ -103,4 +103,44 @@ class FoliaMusicSeparatorTest {
             public void infer(float[] in, float[][] out) { out[0][0] = Float.NaN; }
         }));
     }
+
+    @Test void seekAndResumeReuseRawWindowsAndRebuildIdenticalOverlaps() throws Exception {
+        int n = 3 * HOP + OVERLAP + 213;
+        int frames = (int) Math.round(n * 48000.0 / 44100);
+        Path input = song(n), target = dir.resolve("out.wav");
+        var stored = new java.util.HashMap<Integer, byte[]>();
+        var order = new java.util.ArrayList<Integer>();
+        Blocks checkpoints = new Blocks() {
+            public boolean restore(int i, byte[] buffer, int bytes) {
+                byte[] block = stored.get(i);
+                if (block == null) return false;
+                assertEquals(bytes, block.length);
+                System.arraycopy(block, 0, buffer, 0, bytes);
+                return true;
+            }
+            public void accept(int i, byte[] buffer, int bytes, boolean reused) {
+                assertEquals(stored.containsKey(i), reused);
+                if (!reused) stored.put(i, Arrays.copyOf(buffer, bytes));
+                order.add(i);
+            }
+        };
+        var cancel = new CancellationToken();
+        Stub first = new Stub();
+        assertThrows(InterruptedIOException.class, () -> new StemWindows(Profile.FOUR, frames, cancel)
+                .run(input, target, p -> { if (order.size() == 2) cancel.cancel(); },
+                        () -> order.isEmpty() ? HOP * 2 : 0, checkpoints, first));
+        assertEquals(java.util.List.of(2, 0), order);
+        order.clear();
+        Stub second = new Stub();
+        new StemWindows(Profile.FOUR, frames, new CancellationToken()).run(input, target, p -> {},
+                () -> 3 * HOP, checkpoints, second);
+        assertEquals(java.util.List.of(0, 2, 3, 1), order);
+        assertEquals(2, second.calls);
+        byte[] complete = Files.readAllBytes(target);
+        assertEquals(68 + n * 8, complete.length);
+        new StemWindows(Profile.FOUR, frames, new CancellationToken()).run(input, target, p -> {},
+                () -> HOP, checkpoints, second);
+        assertEquals(2, second.calls);
+        assertArrayEquals(complete, Files.readAllBytes(target));
+    }
 }

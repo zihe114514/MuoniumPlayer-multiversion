@@ -10,19 +10,42 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.Comparator;
 import java.util.HexFormat;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 
-/** 仅本机、按内容和模型分区，不含歌名或账号。只回收本功能写入的完整文件。 */
+/** 仅本机、按内容和模型分区，不含歌名或账号。只回收本功能的整曲与断点。 */
 public final class PortableStemCache {
     private static final long CAP = 768L << 20;
-    private static final AtomicBoolean RUNNING = new AtomicBoolean();
+    private static final Semaphore RUNNING = new Semaphore(1, true);
     private static final java.util.regex.Pattern OWN = java.util.regex.Pattern.compile(
             "(?:" + Profile.FOUR.prefix + "|" + Profile.SIX.prefix + ")[0-9a-f]{64}-[0-9a-f]{64}\\.wav");
+
+    private static final java.util.regex.Pattern BLOCK = java.util.regex.Pattern.compile(
+            "(?:" + Profile.FOUR.prefix + "|" + Profile.SIX.prefix + ")[0-9a-f]{64}-[0-9]+-[0-9]+\\.stem");
+
+    private static final java.util.regex.Pattern TEMP = java.util.regex.Pattern.compile(
+            "(?:preparing|block)-[0-9]+\\.part");
+
+    private static void expireInterruptedWrites(Path dir) {
+        long cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1);
+        try (var entries = Files.newDirectoryStream(dir, "*.part")) {
+            for (Path path : entries) {
+                if (TEMP.matcher(path.getFileName().toString()).matches()
+                        && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                        && Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis() < cutoff)
+                    Files.deleteIfExists(path);
+            }
+        } catch (IOException failure) {
+            System.err.println("[Muonium/Tracks] 回收中断的临时文件失败 " + failure.getMessage());
+        }
+    }
 
     static void checkBudget(int frames, Profile profile) throws IOException {
         long bytes = frames * 2L * profile.channels;
@@ -88,14 +111,21 @@ public final class PortableStemCache {
         return out;
     }
 
-    static StageMaterial prepare(Profile profile, Path source, int frames, CancellationToken cancel, Consumer<String> status)
+    static StageMaterial prepare(Profile profile, Path source, int frames, CancellationToken cancel, Consumer<String> status,
+                                 IntSupplier cursor, Consumer<StageMaterial> publish)
             throws Exception {
-        if (!RUNNING.compareAndSet(false, true)) throw new IOException("上一项分轨正在结束，请稍后重试");
+        while (!RUNNING.tryAcquire(100, TimeUnit.MILLISECONDS)) {
+            cancel.throwIfCancelled();
+            status.accept("正在交接分轨任务");
+        }
         try {
+            cancel.throwIfCancelled();
             checkBudget(frames, profile);
             Path dir = MusicAudioCache.directory().toPath().resolveSibling("portable-stems");
             Files.createDirectories(dir);
+            expireInterruptedWrites(dir);
             status.accept("检查本曲分轨缓存");
+            var original = SourceStamp.capture(source);
             String prefix = profile.prefix + digest(source, cancel) + "-";
             try (var files = Files.newDirectoryStream(dir, prefix + "*.wav")) {
                 for (Path file : files) {
@@ -107,29 +137,119 @@ public final class PortableStemCache {
                     return hit;
                 }
             }
-            status.accept("校验模型与本地运行组件");
-            if (Files.getFileStore(dir).getUsableSpace() < frames * 2L * profile.channels + (64L << 20))
+            long reserve = frames * 5L * profile.channels + (64L << 20);
+            if (Files.getFileStore(dir).getUsableSpace() < reserve)
                 throw new IOException("磁盘空间不足，无法暂存分轨");
+            StageMaterial material = StageMaterial.streaming(frames, profile);
+            Checkpoints blocks = new Checkpoints(dir, prefix + frames + "-", cancel, material, publish, original);
             Path part = Files.createTempFile(dir, "preparing-", ".part");
             try {
-                part.toFile().deleteOnExit();
+                status.accept("正在准备分轨 · 原曲继续播放");
                 FoliaMusicSeparator.separate(profile, source, part, frames, cancel,
-                        p -> status.accept("本地分离" + profile.label + " · " + p + "%"));
+                        p -> status.accept("分离" + profile.label + " · " + p + "%" +
+                                (blocks.reused == 0 ? "" : " · 复用 " + blocks.reused + " 块")), cursor, blocks);
                 cancel.throwIfCancelled();
-                status.accept("校验" + profile.label + "与原曲时长");
-                StageMaterial material = StageMaterial.ai(part, frames, cancel, profile);
+                status.accept("保存整曲分轨");
                 String checksum = digest(part, cancel);
-                if (!prefix.equals(profile.prefix + digest(source, cancel) + "-")) throw new IOException("歌曲已更换");
+                if (!prefix.equals(profile.prefix + digest(source, cancel) + "-")) {
+                    blocks.discard();
+                    throw new IOException("歌曲已更换");
+                }
                 cancel.throwIfCancelled();
                 Path target = dir.resolve(prefix + checksum + ".wav");
                 Files.move(part, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                blocks.discard();
                 prune(dir, target);
                 return material;
             } finally {
                 Files.deleteIfExists(part);
+                if (!blocks.finished) prune(dir, null);
             }
         } finally {
-            RUNNING.set(false);
+            RUNNING.release();
+        }
+    }
+
+    record SourceStamp(Path path, long size, FileTime modified, Object key) {
+        static SourceStamp capture(Path source) throws IOException {
+            var attrs = Files.readAttributes(source, BasicFileAttributes.class);
+            return new SourceStamp(source, attrs.size(), attrs.lastModifiedTime(), attrs.fileKey());
+        }
+    }
+
+    static final class Checkpoints implements FoliaMusicSeparator.Blocks {
+        private final Path dir;
+        private final String prefix;
+        private final CancellationToken cancel;
+        private final StageMaterial material;
+        private final SourceStamp original;
+        private final Consumer<StageMaterial> publish;
+        private final java.util.List<Path> files = new java.util.ArrayList<>();
+        private int reused;
+        private boolean finished;
+
+        Checkpoints(Path dir, String prefix, CancellationToken cancel, StageMaterial material,
+                    Consumer<StageMaterial> publish, SourceStamp original) {
+            this.original = original;
+            this.dir = dir;
+            this.prefix = prefix;
+            this.cancel = cancel;
+            this.material = material;
+            this.publish = publish;
+        }
+
+        private Path file(int i) { return dir.resolve(prefix + i + ".stem"); }
+
+        private byte[] signature(int i, byte[] pcm, int bytes) throws Exception {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            hash.update(file(i).getFileName().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            hash.update(pcm, 0, bytes);
+            return hash.digest();
+        }
+
+        public boolean restore(int i, byte[] pcm, int bytes) throws Exception {
+            Path path = file(i);
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != bytes + 32L) return false;
+            try (var in = Files.newInputStream(path)) {
+                byte[] stored = in.readNBytes(32);
+                return in.readNBytes(pcm, 0, bytes) == bytes && MessageDigest.isEqual(stored, signature(i, pcm, bytes));
+            }
+        }
+
+        public void accept(int i, byte[] pcm, int bytes, boolean hit) throws Exception {
+            cancel.throwIfCancelled();
+            if (!original.equals(SourceStamp.capture(original.path()))) {
+                discard();
+                throw new IOException("分轨期间歌曲已更换");
+            }
+            Path path = file(i);
+            if (!hit) {
+                Path tmp = Files.createTempFile(dir, "block-", ".part");
+                try {
+                    try (var out = Files.newOutputStream(tmp)) {
+                        out.write(signature(i, pcm, bytes));
+                        out.write(pcm, 0, bytes);
+                    }
+                    Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    Files.deleteIfExists(tmp);
+                }
+            } else {
+                reused++;
+                try { Files.setLastModifiedTime(path, FileTime.fromMillis(System.currentTimeMillis())); }
+                catch (IOException ignored) { /* 读取不依赖更新时间 */ }
+            }
+            files.add(path);
+            material.append(i, pcm, bytes, cancel);
+            if (files.size() == 1) publish.accept(material);
+        }
+
+        void discard() {
+            finished = true;
+            for (Path path : files) {
+                try { Files.deleteIfExists(path); }
+                catch (IOException failure) { System.err.println("[Muonium/Tracks] 清理断点失败 " + failure.getMessage()); }
+            }
         }
     }
 
@@ -140,8 +260,9 @@ public final class PortableStemCache {
 
     private static void prune(Path dir, Path keep) {
         try (var entries = Files.list(dir)) {
-            long total = Files.size(keep);
-            var ordered = entries.filter(p -> !p.equals(keep) && owned(p))
+            long total = keep == null ? 0 : Files.size(keep);
+            var ordered = entries.filter(p -> !p.equals(keep) && (owned(p)
+                    || Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) && BLOCK.matcher(p.getFileName().toString()).matches()))
                     .sorted(Comparator.comparingLong((Path p) -> p.toFile().lastModified()).reversed()).toList();
             for (var p : ordered) {
                 long size = Files.size(p);

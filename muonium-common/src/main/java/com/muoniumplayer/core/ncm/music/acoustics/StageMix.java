@@ -26,6 +26,8 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
     StageRack current;
     final StageMaterial material;
     private double amount, mains;
+    private int expected = -1;
+    boolean buffering;
     private int enabled;
     private boolean toMains, original;
     private int draining;
@@ -54,9 +56,18 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
 
     boolean prepare(double[] pcm, int offset, int frames, long end, ConcertStage.Controls controls, boolean spatial,
                     StagePlan plan, StageRack next) {
+        buffering = false;
         original = controls.mode() == ConcertStage.Mode.ORIGINAL;
         if (original && amount == 0) return reset();
         if (material != null && !clock.aligned(pcm, offset, frames, end, material)) return reset();
+        if (tracks == 6) {
+            int first = clock.source();
+            if (first != expected) reset();
+            expected = first + frames;
+            buffering = !material.playable(first, frames, amount > 0);
+            if (buffering && (amount == 0 || material.availableEnd(first) < expected)) return reset();
+            original |= buffering;
+        }
         if (current != next) {
             for (int i = 0; i < (tracks == 6 ? 6 : 5); i++) {
                 if (current == null || current.source(i) != next.source(i)) {
@@ -83,6 +94,7 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
 
     boolean reset() {
         amount = 0;
+        expected = -1;
         draining = 0;
         if (renderingExtras) renderingExtras = false;
         if (split != 0) crossover.clear();

@@ -1,15 +1,15 @@
 package com.muoniumplayer.automix.inference;
 
 import com.muoniumplayer.automix.model.FoliaModelManager;
-import com.muoniumplayer.core.audio.ffmpeg.*;
+import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 
 /** 专用于完整歌曲。只有用户请求后才建立会话，推理、拼接与写入全部在后台串行执行。 */
 public final class FoliaMusicSeparator {
@@ -23,9 +23,13 @@ public final class FoliaMusicSeparator {
         public final FoliaModelManager.Kind kind;
         public final String label, prefix;
         public final int channels, mask;
-        final int size, overlap, hop;
+        public final int size, overlap, hop;
         // 缓存顺序为贝斯、其他、人声、鼓、吉他、钢琴。声道掩码仅用于无下混的 PCM 容器。
-        private final int[] order;
+        final int[] order;
+
+        public int windows(int length) {
+            return Math.max(1, (length - overlap + hop - 1) / hop);
+        }
 
         Profile(FoliaModelManager.Kind kind, String label, int size, int mask, String prefix, int... order) {
             this.kind = kind;
@@ -47,94 +51,69 @@ public final class FoliaMusicSeparator {
     }
 
     interface Model extends AutoCloseable {
+        default void open() throws Exception {}
         void infer(float[] input, float[][] output) throws Exception;
         @Override void close();
     }
 
+    /** 块内保留头尾重叠区，所有位置以 44.1 kHz 原点为准。回调只能在分轨工作线程执行。 */
+    public interface Blocks {
+        boolean restore(int index, byte[] pcm, int bytes) throws Exception;
+        void accept(int index, byte[] pcm, int bytes, boolean reused) throws Exception;
+    }
+
     public static void separate(Profile profile, Path source, Path target, int frames, CancellationToken cancel,
-                                IntConsumer progress) throws Exception {
+                                IntConsumer progress, IntSupplier cursor, Blocks blocks) throws Exception {
         if (!PortablePlatform.SUPPORTED) throw new IOException("随身多音轨仅适用于 Windows x64");
-        cancel.throwIfCancelled();
-        if (!FoliaModelManager.runtimeReady() || !FoliaModelManager.verifiedStems(profile.kind)) throw new Missing();
-        cancel.throwIfCancelled();
-        File weights = FoliaModelManager.path(profile.kind);
-        while (!INFERENCE.tryAcquire(150, TimeUnit.MILLISECONDS)) cancel.throwIfCancelled();
         int priority = FoliaInferenceBudget.lowerCurrentThread();
-        try (Model model = desktop(profile, FoliaModelManager.pythonExecutable(), weights, cancel)) {
-            stream(profile, source, target, frames, cancel, progress, model);
+        try (Model model = new LazyModel(profile, cancel)) {
+            new StemWindows(profile, frames, cancel).run(source, target, progress, cursor, blocks, model);
         } finally {
-            INFERENCE.release();
             FoliaInferenceBudget.restoreCurrentThread(priority);
+        }
+    }
+
+    // 所有断点都能复用时无需权重、子进程或推理名额。
+    private static final class LazyModel implements Model {
+        private final Profile profile;
+        private final CancellationToken cancel;
+        private Model active;
+        LazyModel(Profile profile, CancellationToken cancel) {
+            this.profile = profile;
+            this.cancel = cancel;
+        }
+
+        public void open() throws Exception {
+            if (active == null) {
+                if (!FoliaModelManager.runtimeReady() || !FoliaModelManager.verifiedStems(profile.kind)) throw new Missing();
+                while (!INFERENCE.tryAcquire(150, TimeUnit.MILLISECONDS)) cancel.throwIfCancelled();
+                try {
+                    cancel.throwIfCancelled();
+                    active = desktop(profile, FoliaModelManager.pythonExecutable(), FoliaModelManager.path(profile.kind), cancel);
+                } finally {
+                    if (active == null) INFERENCE.release();
+                }
+            }
+            active.open();
+        }
+
+        public void infer(float[] input, float[][] output) throws Exception {
+            active.infer(input, output);
+        }
+
+        public void close() {
+            if (active != null) {
+                try { active.close(); } finally { INFERENCE.release(); }
+            }
         }
     }
 
     static void stream(Profile profile, Path source, Path target, int frames, CancellationToken cancel,
                        IntConsumer progress, Model model) throws Exception {
-        int size = profile.size, overlap = profile.overlap, hop = profile.hop, channels = profile.channels;
-        try (var decoder = FfmpegAudioDecoder.open(AudioInput.file(source), OutputSpec.stereo(RATE), cancel);
-             RandomAccessFile file = new RandomAccessFile(target.toFile(), "rw")) {
-            file.setLength(0);
-            file.write(header(profile, 0));
-            float[] batch = new float[2 * size];
-            float[][] prediction = new float[channels][size], tail = new float[channels][overlap];
-            ByteBuffer encoded = ByteBuffer.allocate(size * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
-            PcmBlock block = new PcmBlock(8192, 2);
-            int pos = 0, count = 0, carried = 0, written = 0;
-            int expected = (int) Math.round(frames * (RATE / 48000.0));
-            for (;;) {
-                cancel.throwIfCancelled();
-                int n = carried;
-                while (n < size) {
-                    if (pos == count) {
-                        count = decoder.read(block);
-                        pos = 0;
-                        if (count < 0) break;
-                    }
-                    int take = Math.min(size - n, count - pos);
-                    for (int i = 0; i < take; i++) {
-                        batch[n + i] = block.samples()[(pos + i) * 2];
-                        batch[size + n + i] = block.samples()[(pos + i) * 2 + 1];
-                    }
-                    n += take;
-                    pos += take;
-                }
-                if (written + n > expected + 40) throw new IOException("歌曲长度与播放时间轴不一致");
-                boolean last = n < size;
-                if (n > carried) {
-                    Arrays.fill(batch, n, size, 0);
-                    Arrays.fill(batch, size + n, 2 * size, 0);
-                    cancel.throwIfCancelled();
-                    model.infer(batch, prediction);
-                    cancel.throwIfCancelled();
-                }
-                int emit = last ? n : hop;
-                encoded.clear();
-                for (int i = 0; i < emit; i++) {
-                    float blend = i < carried ? i / (float) (overlap - 1) : 1;
-                    for (int s : profile.order) {
-                        float v = prediction[s][i];
-                        if (n == carried) v = tail[s][i];
-                        else if (i < carried) v = tail[s][i] + (v - tail[s][i]) * blend;
-                        if (!Float.isFinite(v) || Math.abs(v) > 2) throw new IOException("分轨模型返回异常电平");
-                        encoded.putShort((short) Math.round(v * 16383));
-                    }
-                }
-                file.write(encoded.array(), 0, encoded.position());
-                written += emit;
-                progress.accept((int) Math.min(99, written * 100L / Math.max(1, expected)));
-                if (last) break;
-                for (int s = 0; s < channels; s++) System.arraycopy(prediction[s], hop, tail[s], 0, overlap);
-                for (int c = 0; c < 2; c++) System.arraycopy(batch, c * size + hop, batch, c * size, overlap);
-                carried = overlap;
-                FoliaInferenceBudget.yieldToGame();
-            }
-            if (written == 0 || Math.abs(written - expected) > 40) throw new IOException("歌曲长度与播放时间轴不一致");
-            file.seek(0);
-            file.write(header(profile, written));
-        }
+        new StemWindows(profile, frames, cancel).run(source, target, progress, () -> 0, null, model);
     }
 
-    private static byte[] header(Profile profile, int frames) {
+    public static byte[] header(Profile profile, int frames) {
         int stride = profile.channels * 2, bytes = frames * stride;
         return ByteBuffer.allocate(68).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(0x46464952).putInt(60 + bytes).putInt(0x45564157).putInt(0x20746d66).putInt(40)
@@ -185,6 +164,12 @@ public final class FoliaMusicSeparator {
             }, "Muonium-Stage-Inference-Watch");
             guard.setDaemon(true);
             guard.start();
+        }
+
+        public void open() throws IOException {
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+            if (process.getInputStream().read() != 'R') throw new IOException("分轨模型初始化失败");
+            deadline = 0;
         }
 
         public void infer(float[] samples, float[][] output) throws IOException {

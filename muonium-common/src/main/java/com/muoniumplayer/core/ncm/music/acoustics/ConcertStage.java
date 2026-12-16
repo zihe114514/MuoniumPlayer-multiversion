@@ -60,7 +60,7 @@ public final class ConcertStage {
                 return null;
             }
             boolean valid = mix.prepare(pcm, offset, frames, end, c, spatial, plan, rack);
-            status = c.mode == Mode.ORIGINAL ? "原曲" : !valid ? "原曲 · 等待帧同步"
+            status = c.mode == Mode.ORIGINAL ? "原曲" : mix.buffering ? "原曲 · 等待当前位置分轨" : !valid ? "原曲 · 等待帧同步"
                     : c.mode == Mode.MAINS ? "双箱主扩" : !spatial ? "双箱主扩 · 等待完整声路"
                     : rack.six() ? mix.useFill && mix.useSub ? "六箱独立定位" : "部分侧箱不可用 · 已转到主箱"
                     : rack.fill != null && !mix.useFill ? "四箱定位 · 补声路径不可用"
@@ -106,6 +106,7 @@ public final class ConcertStage {
     public String status() {
         if (waitingSix) return PortableTracks.INSTANCE.detail();
         if (active == null) return message;
+        if (six() && PortableTracks.INSTANCE.preparing()) return active.status + " · " + PortableTracks.INSTANCE.detail();
         return (active.mix.material == null ? "立体声 · 同侧补声" : active.mix.material.description) + " · " + active.status;
     }
     public Controls controls() { return active == null ? DEFAULT : active.controls; }
@@ -218,9 +219,9 @@ public final class ConcertStage {
         if (waitingSix) {
             PortableTracks tracks = PortableTracks.INSTANCE;
             if (layout != expectedLayout) { clear(); return null; }
-            if (tracks.preparing()) return null;
             StageMaterial six = tracks.concertMaterial();
-            waitingSix = ownsRequest = false;
+            if (six == null && tracks.preparing()) return null;
+            waitingSix = false;
             expectedLayout = null;
             StageRack rack = StageRack.concert(layout);
             if (six == null || rack == null) {
@@ -243,6 +244,11 @@ public final class ConcertStage {
             install(new Playback(clock(deck, sound, reader), new StageMix(material, rig)));
         }
         if (active == null) return null;
+        if (six() && active.mix.material.withdrawn) {
+            clear();
+            message = PortableTracks.INSTANCE.detail();
+            return null;
+        }
         if (!enabled) active.status = "请开启场景声学和世界音响";
         if (reader != null && observing != enabled) {
             if (enabled) reader.setFrameObserver(active.mix);
@@ -253,7 +259,7 @@ public final class ConcertStage {
     }
 
     public void clear() {
-        if (waitingSix && ownsRequest) PortableTracks.INSTANCE.cancelConcert();
+        if (ownsRequest) PortableTracks.INSTANCE.cancelConcert();
         waitingSix = ownsRequest = false;
         expectedLayout = null;
         armed = -1;

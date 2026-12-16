@@ -48,7 +48,10 @@ public final class PortableTracks {
         Request(Profile profile) { this.profile = profile; }
         final CancellationToken cancel = new CancellationToken();
         volatile String text = "等待本地处理";
-        volatile StageMaterial result;
+        volatile StageMaterial preview, result;
+        volatile int cursor;
+        volatile boolean playing;
+        boolean attached;
         volatile boolean missing, done;
         volatile Kind downloading;
     }
@@ -75,7 +78,7 @@ public final class PortableTracks {
     boolean needsModel() { return missing && missingKind == Profile.SIX; }
 
     StageMaterial concertMaterial() {
-        return bound != null && bound.current() && bound.material != null && bound.material.channels == 6
+        return bound != null && bound.current() && bound.material != null && bound.material.channels == 6 && !bound.material.withdrawn
                 ? bound.material : null;
     }
 
@@ -90,7 +93,7 @@ public final class PortableTracks {
     void cancelConcert() {
         if (pending != null && pending.downloading == null) {
             cancel();
-            notice = "已取消分轨";
+            notice = "已暂停分轨 · 再次开始可续分";
         }
     }
 
@@ -127,6 +130,7 @@ public final class PortableTracks {
         if (bound != null && bound.failed) return "多音轨已旁路 · 重新开启可重试";
         if (!enabled) return "原声 · 打开右上角开关试听";
         if (bound == null) return "等待可用的双声道歌曲";
+        if (bound.mix.buffering) return "原声 · 等待当前位置的分轨";
         if (!bound.mix.synced) return "原声 · 等待原速播放与读头同步";
         return field.ai() ? "AI " + (field.count() == 6 ? "六轨" : "四轨") + " · 本地播放" : "双声道预听 · 尚未分轨";
     }
@@ -136,7 +140,7 @@ public final class PortableTracks {
         if (pending != null) return pending.downloading != null ? "正在安装" : "取消分轨";
         if (field.count() == preferred.channels) return "返回双声道";
         if (preferred == Profile.SIX && concertMaterial() != null) return "使用六轨";
-        return missing ? "下载缺少的组件" : "准备本曲 AI " + preferred.label;
+        return missing ? "下载缺少的组件" : (enabled ? "边听边分 · " : "预制本曲 AI ") + preferred.label;
     }
 
     public boolean available() { return PortablePlatform.SUPPORTED && (pending == null ? canSelect() : pending.downloading == null); }
@@ -175,15 +179,32 @@ public final class PortableTracks {
     }
 
     private void cancel() {
-        if (pending != null) pending.cancel.cancel();
+        if (pending != null) {
+            pending.cancel.cancel();
+            withdraw(pending);
+        }
         pending = null;
+    }
+
+    private void withdraw(Request request) {
+        if (request.attached) {
+            request.preview.withdrawn = true;
+            transition(null);
+        }
+    }
+
+    private void follow(Request request) {
+        int frame = Math.round(bound.deck.getCurrentTimeMillis() * 48);
+        // 给正在播放的曲目留半个步长的推理提前量。暂停预制则优先当前位置。
+        request.playing = bound.deck.isPlaying();
+        request.cursor = (int) (frame * 147L / 160);
     }
 
     public void act() {
         if (!available()) return;
         if (pending != null) {
             cancel();
-            notice = "已取消分轨";
+            notice = "已暂停分轨 · 再次开始可续分";
             return;
         }
         bind();
@@ -212,6 +233,7 @@ public final class PortableTracks {
         Path source = file.toPath();
         int frames = bound.frames;
         Request request = new Request(preferred);
+        follow(request);
         pending = request;
         if (missing && missingKind == preferred) BackgroundWork.submit(() -> install(request, source, frames));
         else prepare(request, source, frames);
@@ -255,7 +277,8 @@ public final class PortableTracks {
                 request.cancel.throwIfCancelled();
                 Profile actual = request.profile == Profile.FOUR && FoliaModelManager.stemKind() == Kind.HTDEMUCS
                         ? Profile.FOUR : Profile.SIX;
-                request.result = PortableStemCache.prepare(actual, source, frames, request.cancel, text -> request.text = text);
+                request.result = PortableStemCache.prepare(actual, source, frames, request.cancel,
+                        text -> request.text = text, () -> request.cursor + (request.playing ? actual.hop / 2 : 0), material -> request.preview = material);
                 if (actual == Profile.SIX) INSTANCE.legacyPresent = FoliaModelManager.isInstalled(Kind.HTDEMUCS)
                         && FoliaModelManager.isInstalled(Kind.HTDEMUCS_6S);
             } catch (Exception | LinkageError failure) {
@@ -295,13 +318,18 @@ public final class PortableTracks {
         this.world = world;
         if (bound == null && !enabled && pending == null) return;
         bind();
+        if (pending != null) follow(pending);
         if (pending != null && pending.done) {
             StageMaterial ready = pending.result;
             missing = pending.missing;
             missingKind = missing ? pending.profile : null;
             notice = ready == null ? pending.text : "";
+            if (ready == null) withdraw(pending);
+            else if (!pending.attached) transition(ready);
             pending = null;
-            if (ready != null) transition(ready);
+        } else if (pending != null && pending.preview != null && !pending.attached) {
+            pending.attached = true;
+            transition(pending.preview);
         }
         if (retireTicks > 0 && (output == null || !output.mix.synced || --retireTicks == 0)) replace();
         if (world || bound != null && bound.failed || !enabled && (output == null || !output.mix.synced)) detach();
