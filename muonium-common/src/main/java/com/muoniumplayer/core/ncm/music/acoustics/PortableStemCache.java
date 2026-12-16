@@ -170,6 +170,34 @@ public final class PortableStemCache {
         }
     }
 
+    static boolean prefetch(Profile profile, Path source, int frames, CancellationToken cancel) throws Exception {
+        if (!RUNNING.tryAcquire()) return false;
+        try {
+            cancel.throwIfCancelled();
+            checkBudget(frames, profile);
+            Path dir = MusicAudioCache.directory().toPath().resolveSibling("portable-stems");
+            Files.createDirectories(dir);
+            SourceStamp original = SourceStamp.capture(source);
+            String prefix = profile.prefix + digest(source, cancel) + "-";
+            try (var files = Files.newDirectoryStream(dir, prefix + "*.wav")) {
+                for (Path file : files) {
+                    if (owned(file) && file.getFileName().toString().equals(prefix + digest(file, cancel) + ".wav"))
+                        return true;
+                }
+            }
+            if (Files.getFileStore(dir).getUsableSpace() < (96L << 20)) return false;
+            Checkpoints blocks = new Checkpoints(dir, prefix + frames + "-", cancel, null, null, original);
+            try {
+                FoliaMusicSeparator.intro(profile, source, frames, cancel, blocks);
+                return blocks.reused + blocks.files.size() > 0;
+            } finally {
+                if (!blocks.files.isEmpty()) prune(dir, null);
+            }
+        } finally {
+            RUNNING.release();
+        }
+    }
+
     record SourceStamp(Path path, long size, FileTime modified, Object key) {
         static SourceStamp capture(Path source) throws IOException {
             var attrs = Files.readAttributes(source, BasicFileAttributes.class);
@@ -212,7 +240,9 @@ public final class PortableStemCache {
             if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != bytes + 32L) return false;
             try (var in = Files.newInputStream(path)) {
                 byte[] stored = in.readNBytes(32);
-                return in.readNBytes(pcm, 0, bytes) == bytes && MessageDigest.isEqual(stored, signature(i, pcm, bytes));
+                boolean valid = in.readNBytes(pcm, 0, bytes) == bytes && MessageDigest.isEqual(stored, signature(i, pcm, bytes));
+                if (valid) reused++;
+                return valid;
             }
         }
 
@@ -235,13 +265,14 @@ public final class PortableStemCache {
                     Files.deleteIfExists(tmp);
                 }
             } else {
-                reused++;
                 try { Files.setLastModifiedTime(path, FileTime.fromMillis(System.currentTimeMillis())); }
                 catch (IOException ignored) { /* 读取不依赖更新时间 */ }
             }
             files.add(path);
-            material.append(i, pcm, bytes, cancel);
-            if (files.size() == 1) publish.accept(material);
+            if (material != null) {
+                material.append(i, pcm, bytes, cancel);
+                if (files.size() == 1) publish.accept(material);
+            }
         }
 
         void discard() {

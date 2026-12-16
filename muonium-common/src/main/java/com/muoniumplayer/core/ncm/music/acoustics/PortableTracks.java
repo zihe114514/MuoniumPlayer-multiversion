@@ -62,6 +62,15 @@ public final class PortableTracks {
     private boolean world;
     private volatile TrackField field = TrackField.initial(2);
     private Request pending;
+    private final StemLookahead lookahead = new StemLookahead();
+
+    public boolean prefetchNext() { return lookahead.enabled; }
+    public void togglePrefetch() {
+        if (!PortablePlatform.SUPPORTED) return;
+        lookahead.enabled = !lookahead.enabled;
+        if (!lookahead.enabled) lookahead.cancelNext();
+    }
+
     private Profile preferred = Profile.SIX;
     private Profile missingKind;
     private boolean missing;
@@ -71,6 +80,7 @@ public final class PortableTracks {
     public void removeLegacy() throws java.io.IOException { FoliaModelManager.removeLegacyStems(); }
     public boolean stageDownload() { return needsModel() && !preparing() && concertMaterial() == null; }
     private StageMaterial replacement;
+    private TrackField continuingField;
     private int retireTicks;
     private String notice = "";
 
@@ -102,7 +112,9 @@ public final class PortableTracks {
     public void select(boolean six) {
         Profile next = six ? Profile.SIX : Profile.FOUR;
         if (!canSelect() || next == preferred) return;
+        lookahead.stop();
         preferred = next;
+        if (enabled && (bound == null || bound.material == null)) lookahead.warm(next);
         missing = false;
         notice = "";
         if (bound != null && bound.material != null && bound.material.channels == 6) transition(bound.material);
@@ -112,7 +124,13 @@ public final class PortableTracks {
     public void toggle() {
         if (!PortablePlatform.SUPPORTED) return;
         enabled = !enabled;
-        if (enabled && bound != null) bound.failed = false;
+        if (enabled) {
+            if (bound != null) bound.failed = false;
+            if (pending == null && (bound == null || bound.material == null)) lookahead.warm(preferred);
+        } else {
+            lookahead.stop();
+            if (pending == null && !world) FoliaMusicSeparator.releaseIdle();
+        }
     }
     public TrackField field() { return field; }
     public void preset(TrackField.Preset preset) { field = field.preset(preset); }
@@ -153,6 +171,10 @@ public final class PortableTracks {
                     + " · " + FoliaModelManager.progressPercent(kind) + "%";
         }
         if (!notice.isEmpty()) return notice;
+        String status = lookahead.status();
+        if (status != null) return status;
+        if (!field.ai() && enabled && (FoliaMusicSeparator.warm(preferred)
+                || !six() && FoliaMusicSeparator.warm(Profile.SIX))) return "模型已预热 · 可开始分轨";
         if (field.count() == preferred.channels) return preferred.label + "已缓存 · 可随时切回原声";
         return six() ? "共用六轨模型约 130 MiB · 增加吉他、钢琴" : "兼容旧四轨 · 已装六轨时自动合并伴奏";
     }
@@ -173,12 +195,16 @@ public final class PortableTracks {
     private void replace() {
         detach();
         bound = new Playback(bound.deck, bound.sound, bound.reader, replacement);
-        field = TrackField.initial(replacement == null ? 2 : preferred.channels);
+        int channels = replacement == null ? 2 : preferred.channels;
+        field = continuingField != null && continuingField.count() == channels
+                ? continuingField : TrackField.initial(channels);
+        continuingField = null;
         replacement = null;
         retireTicks = 0;
     }
 
     private void cancel() {
+        continuingField = null;
         if (pending != null) {
             pending.cancel.cancel();
             withdraw(pending);
@@ -209,6 +235,7 @@ public final class PortableTracks {
         }
         bind();
         if (field.count() == preferred.channels) {
+            lookahead.cancelNext();
             transition(null);
             notice = "";
             return;
@@ -221,6 +248,7 @@ public final class PortableTracks {
     }
 
     private void begin() {
+        lookahead.cancelNext();
         if (MediaStorage.memoryOnly()) {
             notice = "内存播放中 · 生成分轨需先开启本地缓存";
             return;
@@ -275,8 +303,7 @@ public final class PortableTracks {
         Thread worker = new Thread(() -> {
             try {
                 request.cancel.throwIfCancelled();
-                Profile actual = request.profile == Profile.FOUR && FoliaModelManager.stemKind() == Kind.HTDEMUCS
-                        ? Profile.FOUR : Profile.SIX;
+                Profile actual = StemLookahead.actual(request.profile);
                 request.result = PortableStemCache.prepare(actual, source, frames, request.cancel,
                         text -> request.text = text, () -> request.cursor + (request.playing ? actual.hop / 2 : 0), material -> request.preview = material);
                 if (actual == Profile.SIX) INSTANCE.legacyPresent = FoliaModelManager.isInstalled(Kind.HTDEMUCS)
@@ -294,7 +321,11 @@ public final class PortableTracks {
     }
 
     private void bind() {
-        if (bound != null && !bound.current()) {
+        boolean changed = bound != null && !bound.current();
+        AudioPlayer deck = CloudMusic.player;
+        TrackField previous = null;
+        if (changed) {
+            if (lookahead.consume(deck, preferred) && enabled && !world) previous = field;
             detach();
             cancel();
             bound = null;
@@ -304,12 +335,15 @@ public final class PortableTracks {
             missing = false;
             notice = "";
         }
-        AudioPlayer deck = CloudMusic.player;
         SoundFile sound = deck == null ? null : deck.player;
         if (bound == null && sound != null && sound.player instanceof VariableRateStereoReader reader
                 && deck.sampleRate() == StageMaterial.RATE) {
             bound = new Playback(deck, sound, reader, null);
             notice = "";
+            if (previous != null) {
+                begin();
+                if (pending != null) continuingField = previous;
+            }
         }
     }
 
@@ -324,14 +358,22 @@ public final class PortableTracks {
             missing = pending.missing;
             missingKind = missing ? pending.profile : null;
             notice = ready == null ? pending.text : "";
-            if (ready == null) withdraw(pending);
-            else if (!pending.attached) transition(ready);
+            if (ready == null) {
+                continuingField = null;
+                withdraw(pending);
+            } else if (!pending.attached) transition(ready);
             pending = null;
         } else if (pending != null && pending.preview != null && !pending.attached) {
             pending.attached = true;
             transition(pending.preview);
         }
         if (retireTicks > 0 && (output == null || !output.mix.synced || --retireTicks == 0)) replace();
+        if (lookahead.enabled && bound != null && !preparing() && (enabled || world)
+                && bound.material != null && bound.material.ai && !bound.failed) {
+            lookahead.tick(bound.deck, preferred);
+        } else if (lookahead.enabled) {
+            lookahead.cancelNext();
+        }
         if (world || bound != null && bound.failed || !enabled && (output == null || !output.mix.synced)) detach();
         else if (enabled && bound != null && output == null) {
             bound.reader.setFrameObserver(bound.clock);

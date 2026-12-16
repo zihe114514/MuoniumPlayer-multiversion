@@ -1658,6 +1658,14 @@ public class EffectsWorkbench extends NcmSheet {
             top += painter.lines(EffectsTypography.body(), tip, column).length * painter.lineHeight(EffectsTypography.body());
         }
         top = Math.max(orbit.bottom(), top) + 15;
+        painter.text(canvas, EffectsTypography.label(), "智能预分下一首", x, top + 15, w - 64, TEXT);
+        toggle(canvas, "tracks.next", new Box(x + w - 50, top, 48, 30),
+                tracks.prefetchNext(), tracks::togglePrefetch, live && !busy, pageClip);
+        top += 36;
+        String advance = "本次运行有效。分完本曲后，在曲尾提前处理下一首开头，随身听切歌后自动续分。";
+        painter.paragraph(canvas, EffectsTypography.caption(), advance, x, top, w, MUTED);
+        top += painter.lines(EffectsTypography.caption(), advance, w).length
+                * painter.lineHeight(EffectsTypography.caption()) + 12;
         String hint = "六轨模型约 130 MiB · 智能混音和世界舞台共用。四轨可合并吉他与钢琴，兼容旧模型。"
                 + "运行组件约 34 MiB，音频只在本机处理。";
         if (tracks.canClean()) {

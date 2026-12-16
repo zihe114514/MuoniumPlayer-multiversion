@@ -66,25 +66,53 @@ final class StemWindows {
             while (done < ready.length) {
                 cancel.throwIfCancelled();
                 int i = next(cursor.getAsInt());
-                input.read(i);
-                cancel.throwIfCancelled();
-                model.infer(input.batch, prediction);
-                cancel.throwIfCancelled();
-                pcm.clear();
-                int samples = bytes(i) / stride;
-                for (int f = 0; f < samples; f++) {
-                    for (int s : profile.order) {
-                        float v = prediction[s][f];
-                        if (!Float.isFinite(v) || Math.abs(v) > 2) throw new IOException("分轨模型返回异常电平");
-                        pcm.putShort((short) Math.round(v * 16383));
-                    }
-                }
+                predict(input, model, prediction, i, done + 1 == ready.length);
                 publish(wav, i, blocks, false);
                 progress.accept(++done * 99 / ready.length);
                 FoliaInferenceBudget.yieldToGame();
             }
             cancel.throwIfCancelled();
             if (wav.length() != 68L + length * (long) stride) throw mismatch();
+        }
+    }
+
+    // 只写下一首的原始断点，不创建整曲 WAV，也不持有下一首的播放页。
+    void intro(Path source, Blocks blocks, Model model) throws Exception {
+        int limit = Math.min(ready.length, profile == Profile.SIX ? 2 : 3);
+        int missing = 0;
+        for (int i = 0; i < limit; i++) {
+            cancel.throwIfCancelled();
+            ready[i] = blocks.restore(i, pcm.array(), bytes(i));
+            if (!ready[i]) missing++;
+        }
+        if (missing == 0) return;
+        try (Input input = new Input(source)) {
+            input.open();
+            model.open();
+            float[][] prediction = new float[profile.channels][profile.size];
+            for (int i = 0; i < limit; i++) {
+                if (ready[i]) continue;
+                predict(input, model, prediction, i, --missing == 0);
+                blocks.accept(i, pcm.array(), bytes(i), false);
+                FoliaInferenceBudget.yieldToGame();
+            }
+        }
+    }
+
+    private void predict(Input input, Model model, float[][] prediction, int i, boolean last) throws Exception {
+        cancel.throwIfCancelled();
+        input.read(i);
+        cancel.throwIfCancelled();
+        model.infer(input.batch, prediction, last);
+        cancel.throwIfCancelled();
+        pcm.clear();
+        int samples = bytes(i) / stride;
+        for (int f = 0; f < samples; f++) {
+            for (int s : profile.order) {
+                float v = prediction[s][f];
+                if (!Float.isFinite(v) || Math.abs(v) > 2) throw new IOException("分轨模型返回异常电平");
+                pcm.putShort((short) Math.round(v * 16383));
+            }
         }
     }
 

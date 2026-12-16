@@ -1,4 +1,4 @@
-"""One local CPU session per song. No file or network outputs."""
+"""One local CPU session shared by sequential requests. No file or network outputs."""
 import sys
 if sys.platform != "win32":
     raise SystemExit("Portable tracks require Windows")
@@ -23,6 +23,11 @@ if tracks == 6:
     opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
 opt.add_session_config_entry("session.intra_op.allow_spinning", "0")
 opt.add_session_config_entry("session.inter_op.allow_spinning", "0")
+# Importing the runtime overlaps Java's model digest. Wait for validation before opening weights.
+if sys.stdin.buffer.read(1) != b"L":
+    raise SystemExit()
+trim = ort.RunOptions()
+trim.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
 session = ort.InferenceSession(sys.argv[1], sess_options=opt, providers=["CPUExecutionProvider"])
 source = session.get_inputs()[0]
 if source.shape != [1, 2, size] or source.type != "tensor(float)":
@@ -33,12 +38,19 @@ mono = np.empty((tracks, size), dtype="<f4")
 sys.stdout.buffer.write(b"R")
 sys.stdout.buffer.flush()
 while True:
-    length = sys.stdin.buffer.readinto(batch)
-    if not length:
+    command = sys.stdin.buffer.read(1)
+    if not command:
         break
+    if command == b"P":
+        sys.stdout.buffer.write(b"R")
+        sys.stdout.buffer.flush()
+        continue
+    if command not in (b"B", b"T"):
+        raise ValueError("Invalid window command")
+    length = sys.stdin.buffer.readinto(batch)
     if length != batch.nbytes:
         raise EOFError("Truncated stereo block")
-    prediction = session.run(None, {source.name: batch})[0]
+    prediction = session.run(None, {source.name: batch}, trim if command == b"T" else None)[0]
     if prediction.shape != (1, tracks, 2, size):
         raise ValueError("Unexpected HTDemucs output")
     # Keep actual stereo evidence during separation. Each output becomes a single point emitter.

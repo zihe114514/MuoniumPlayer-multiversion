@@ -683,13 +683,26 @@ public final class FoliaModelManager {
                 && verify(path(kind), kind);
     }
 
+    /** 分轨工作线程校验即将交给本地进程的同一个文件，切歌时可中止慢盘上的读取。 */
+    public static boolean verifyStemFile(File file, Kind kind, java.util.function.BooleanSupplier cancelled) {
+        return (kind == Kind.HTDEMUCS || kind == Kind.HTDEMUCS_6S && PortablePlatform.SUPPORTED)
+                && file.getAbsoluteFile().equals(path(kind).getAbsoluteFile()) && verify(file, kind, cancelled);
+    }
+
     private static boolean verify(File file, Kind kind) {
+        return verify(file, kind, () -> false);
+    }
+
+    private static boolean verify(File file, Kind kind, java.util.function.BooleanSupplier cancelled) {
         if (kind.bytes <= 0L || file.length() != kind.bytes || kind.sha256 == null) return false;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(file))) {
-                byte[] buf = new byte[64 * 1024]; int read;
-                while ((read = in.read(buf)) >= 0) digest.update(buf, 0, read);
+                byte[] buf = new byte[1024 * 1024];
+                for (int read; (read = in.read(buf)) >= 0;) {
+                    if (cancelled.getAsBoolean()) return false;
+                    digest.update(buf, 0, read);
+                }
             }
             return kind.sha256.equalsIgnoreCase(hex(digest.digest()));
         } catch (Throwable ignored) { return false; }

@@ -104,6 +104,66 @@ class FoliaMusicSeparatorTest {
         }));
     }
 
+    @Test void introIsBoundedRestoresHolesAndFeedsForegroundWithoutRepeatingInference() throws Exception {
+        int n = SIZE + HOP * 3, frames = (int) Math.round(n * 48000.0 / 44100);
+        Path input = song(n);
+        var stored = new java.util.HashMap<Integer, byte[]>();
+        var last = new java.util.ArrayList<Boolean>();
+        Blocks blocks = new Blocks() {
+            public boolean restore(int index, byte[] pcm, int bytes) {
+                byte[] data = stored.get(index);
+                if (data == null) return false;
+                System.arraycopy(data, 0, pcm, 0, bytes);
+                return true;
+            }
+            public void accept(int index, byte[] pcm, int bytes, boolean reused) {
+                assertEquals(stored.containsKey(index), reused);
+                stored.put(index, Arrays.copyOf(pcm, bytes));
+            }
+        };
+        Stub model = new Stub() {
+            public void infer(float[] in, float[][] out, boolean trim) {
+                last.add(trim);
+                super.infer(in, out);
+            }
+        };
+        new StemWindows(Profile.FOUR, frames, new CancellationToken()).intro(input, blocks, model);
+        assertEquals(java.util.Set.of(0, 1, 2), stored.keySet());
+        assertEquals(java.util.List.of(false, false, true), last);
+        new StemWindows(Profile.FOUR, frames, new CancellationToken()).intro(input, blocks, new Stub() {
+            public void open() { fail("cached prefix should not start a process"); }
+        });
+        stored.remove(1);
+        new StemWindows(Profile.FOUR, frames, new CancellationToken()).intro(input, blocks, model);
+        assertEquals(4, model.calls);
+        new StemWindows(Profile.FOUR, frames, new CancellationToken()).run(input, dir.resolve("intro.wav"),
+                p -> {}, () -> 0, blocks, model);
+        assertEquals(java.util.List.of(false, false, true, true, true), last);
+        assertEquals(4, stored.size());
+    }
+
+    @Test void automixReusesStereoPipeWithMonoInputAndItsOwnQuarterOverlap() throws Exception {
+        int overlap = SIZE / 4, hop = SIZE - overlap;
+        float[] samples = new float[SIZE + 100];
+        Arrays.fill(samples, .25f);
+        var result = FoliaStemSeparator.analyseWindows(Profile.FOUR, samples, new Stub() {
+            public void infer(float[] in, float[][] out, boolean last) {
+                assertEquals(.25f, in[SIZE]);
+                assertEquals(calls++ > 0, last);
+                assertEquals(last ? 0f : .25f, in[SIZE - 1]);
+                assertEquals(last ? 0f : .25f, in[2 * SIZE - 1]);
+                for (int i = 0; i < out.length; i++) Arrays.fill(out[i], (i + calls) * .125f);
+            }
+        });
+        assertEquals(3, result.length);
+        assertEquals(.125f, result[0][hop]);
+        assertEquals(.25f, result[1][hop]);
+        assertEquals(.5f, result[2][hop]);
+        assertEquals(.5625f, result[2][hop + overlap / 2], .00001f);
+        assertEquals(.625f, result[2][SIZE - 1]);
+        assertEquals(.625f, result[2][SIZE + 99]);
+    }
+
     @Test void seekAndResumeReuseRawWindowsAndRebuildIdenticalOverlaps() throws Exception {
         int n = 3 * HOP + OVERLAP + 213;
         int frames = (int) Math.round(n * 48000.0 / 44100);

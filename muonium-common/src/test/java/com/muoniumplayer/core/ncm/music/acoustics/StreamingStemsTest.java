@@ -16,6 +16,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class StreamingStemsTest {
     @TempDir Path dir;
 
+    @Test void lookaheadIsOptInAndRequiresEnoughPlaybackAndLeadTime() {
+        assertFalse(new StemLookahead().enabled);
+        assertFalse(StemLookahead.inRange(7999, 17000));
+        assertFalse(StemLookahead.inRange(8000, 53001));
+        assertTrue(StemLookahead.inRange(8000, 53000));
+        assertTrue(StemLookahead.inRange(96500, 100000));
+        assertFalse(StemLookahead.inRange(96501, 100000));
+        assertFalse(StemLookahead.inRange(50000, Float.NaN));
+    }
+
     private static int at(int frame) { return (int) Math.round(frame * 160.0 / 147); }
 
     private static byte[] signal(Profile p, int value) {

@@ -70,7 +70,6 @@ public final class FoliaStemSeparator {
         }
         if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME)) return null;
         File input = null, output = null, script = null;
-        boolean acquired = false;
         try {
             float[] mono = decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis);
             if (mono.length < MODEL_RATE / 2) return null;
@@ -81,16 +80,18 @@ public final class FoliaStemSeparator {
                         ? FoliaMusicSeparator.Profile.SIX : FoliaMusicSeparator.Profile.FOUR;
                 float[][] cached = PortableStemCache.analysisWindow(source.toPath(), type, startMillis, samples.length);
                 AutomixWork.checkCancelled();
-                if (cached != null) {
-                    FoliaStemProfile hit = FoliaStemOnnx.evidence(samples, cached, startMillis, lengthMillis,
-                            materialPart != null, materialPart);
-                    if (!hit.isUsable() || Thread.currentThread().isInterrupted()) return null;
-                    if (materialPart != null && !publishMaterial(materialPart, material, hit)) hit.materialFrames = 0;
-                    return hit;
+                if (cached == null) {
+                    try (var session = new StemSession(type, new com.muoniumplayer.core.audio.ffmpeg.CancellationToken(), true)) {
+                        session.open();
+                        cached = analyseWindows(type, samples, session);
+                    }
                 }
-                acquired = FoliaMusicSeparator.INFERENCE.tryAcquire(200, java.util.concurrent.TimeUnit.MILLISECONDS);
-                if (!acquired) throw new Busy();
-                if (!FoliaModelManager.verifiedStems(kind)) return null;
+                AutomixWork.checkCancelled();
+                FoliaStemProfile hit = FoliaStemOnnx.evidence(samples, cached, startMillis, lengthMillis,
+                        materialPart != null, materialPart);
+                if (!hit.isUsable() || Thread.currentThread().isInterrupted()) return null;
+                if (materialPart != null && !publishMaterial(materialPart, material, hit)) hit.materialFrames = 0;
+                return hit;
             }
             input = File.createTempFile("folia-stems-", ".f32");
             output = File.createTempFile("folia-stems-", ".json");
@@ -135,12 +136,46 @@ public final class FoliaStemSeparator {
             System.err.println("[Automix/Folia] HTDemucs unavailable: " + failure.getMessage());
             return null;
         } finally {
-            if (acquired) FoliaMusicSeparator.INFERENCE.release();
             FoliaRunner.delete(materialPart);
             FoliaRunner.delete(input);
             FoliaRunner.delete(output);
             FoliaRunner.delete(script);
         }
+    }
+
+    /** 与桌面窗口分析相同的 1/4 交叠及首尾权重。管道已经将左右预测取均值。 */
+    static float[][] analyseWindows(FoliaMusicSeparator.Profile profile, float[] mono, FoliaMusicSeparator.Model model)
+            throws Exception {
+        int size = profile.size, overlap = size / 4, hop = size - overlap;
+        float[] batch = new float[2 * size];
+        float[][] prediction = new float[profile.channels][size];
+        float[][] out = new float[3][mono.length];
+        int[] stems = {0, 1, 3};
+        for (int start = 0; start < mono.length; start += hop) {
+            AutomixWork.checkCancelled();
+            int count = Math.min(size, mono.length - start);
+            boolean last = start + count == mono.length;
+            for (int c = 0; c < 2; c++) {
+                System.arraycopy(mono, start, batch, c * size, count);
+                if (last) java.util.Arrays.fill(batch, c * size + count, (c + 1) * size, 0);
+            }
+            model.infer(batch, prediction, last);
+            for (int s = 0; s < stems.length; s++) {
+                float[] values = prediction[stems[s]];
+                for (int f = 0; f < count; f++) {
+                    float v = values[f];
+                    if (!Float.isFinite(v)) throw new java.io.IOException("分轨模型电平异常");
+                    if (start != 0 && f < overlap) {
+                        float old = out[s][start + f];
+                        v = old + (v - old) * (f / (float) (overlap - 1));
+                    }
+                    out[s][start + f] = v;
+                }
+            }
+            if (last) break;
+            FoliaInferenceBudget.yieldToGame();
+        }
+        return out;
     }
 
     /**

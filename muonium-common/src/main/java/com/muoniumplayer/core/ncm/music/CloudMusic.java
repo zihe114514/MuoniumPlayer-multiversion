@@ -1799,6 +1799,7 @@ public class CloudMusic implements SharedConstants {
                 active.interrupt();
             }
             // 全局分析池只在游戏退出时关闭，普通切歌只取消所属任务。
+            com.muoniumplayer.automix.inference.FoliaMusicSeparator.shutdown();
             AutomixWork.shutdown();
         }, "MuoniumPlayer-PlaybackShutdown"));
     }
@@ -1818,6 +1819,7 @@ public class CloudMusic implements SharedConstants {
         private volatile AudioPlayer ownedPlayer;
         /** 下一首曲目已解码完成，正在空闲播放牌上静默等待。 */
         private volatile ArmedTrack armed;
+        private volatile AudioPlayer incomingForHandover;
         private volatile ManualSelection manualSelection;
         private volatile ManualSelection naturalSelection;
         private volatile long nextCrossfadePrepareAt;
@@ -5265,6 +5267,17 @@ public class CloudMusic implements SharedConstants {
         /** 取走预备牌，锁外准备，锁内复核并起播，最后由监督线程发布界面和历史事件。 */
         private boolean performAutomixHandover(AudioPlayer outgoing, ArmedTrack track,
                                                long overlapOverrideMillis, ManualSelection selection) {
+            // 从预备槽取走到新播放器发布之间，客户端仍可识别正在交接的同一个候选。
+            if (selection == null || selection.naturalAdvance) incomingForHandover = track.deck;
+            try {
+                return completeHandover(outgoing, track, overlapOverrideMillis, selection);
+            } finally {
+                incomingForHandover = null;
+            }
+        }
+
+        private boolean completeHandover(AudioPlayer outgoing, ArmedTrack track,
+                                         long overlapOverrideMillis, ManualSelection selection) {
             AudioPlayer incoming = track.deck;
             if (incoming == null) return false;
             // 从已预备槽取走所有权。即使准备期间用户切换目标，取消方也不能同时关闭同一播放牌。
@@ -5762,6 +5775,26 @@ public class CloudMusic implements SharedConstants {
             if (natural != null && name.startsWith(natural.selectedSong.getStableKey() + "_")) return true;
         }
         return false;
+    }
+
+    public static boolean handingOverTo(AudioPlayer candidate) {
+        return candidate != null && playThread instanceof PlayThread owner
+                && (owner.incomingForHandover == candidate || player == candidate);
+    }
+
+    /** 只借用已发布的下一张播放牌识别来源，不解析 URL、不移动队列或启动播放。 */
+    public static AudioPlayer preparedStemDeck(AudioPlayer current) {
+        if (current == null || current != player || !(playThread instanceof PlayThread owner)
+                || doBreak || owner.manualSelection != null || !owner.isSessionUsable(owner.session)
+                || MpPartyClient.inRoom() || NeteaseListenTogetherService.isActive()
+                || KuGouListenTogetherService.isActive()) return null;
+        PlayThread.ManualSelection natural = owner.naturalSelection;
+        PlayThread.ArmedTrack track = natural == null ? owner.armed : natural.ready;
+        if (track == null || track.roomMode || track.deck == current || track.deck == null
+                || track.generation != generation.get() || track.queueRevision != queueRevision
+                || track.index != owner.peekNextIndex() || track.deck.getSourceFile() == null
+                || !track.deck.isPrepared()) return null;
+        return track.deck;
     }
 
     private static boolean usesCacheFile(AudioPlayer deck, java.nio.file.Path file) {
