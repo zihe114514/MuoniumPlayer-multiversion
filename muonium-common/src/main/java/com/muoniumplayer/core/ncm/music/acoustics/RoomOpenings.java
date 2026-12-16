@@ -27,6 +27,10 @@ final class RoomOpenings {
         returned = new float[rays];
     }
 
+    void unknown(int i) {
+        distance[i] = -1;
+    }
+
     void first(int i, double dx, double dy, double dz, AcousticRayField.Hit hit, double meters,
                double midEnergy) {
         directions[3 * i] = (float) dx;
@@ -77,6 +81,7 @@ final class RoomOpenings {
         int outside = 0, attempts = 0, indirect = 0;
         double coupled = 0, extra = 0;
         for (int i = 0; i < distance.length; i++) {
+            if (distance[i] < 0) continue;
             if (distance[i] == 0) {
                 outside++;
                 continue;

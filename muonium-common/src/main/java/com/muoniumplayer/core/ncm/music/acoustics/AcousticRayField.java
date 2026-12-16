@@ -103,6 +103,8 @@ public final class AcousticRayField {
 
     /** 一次命中:位置、面法线(整数轴向)、方块键。 */
     public static final class Hit {
+        /** 未加载区段不能证明声线已逃逸，也不能让回耳验证穿透未知区域。 */
+        public static final Hit UNKNOWN = new Hit(0, 0, 0, 0, 0, 0, null);
         public final double x;
         public final double y;
         public final double z;
@@ -246,6 +248,10 @@ public final class AcousticRayField {
             for (int bounce = 0; bounce <= MAX_BOUNCES; bounce++) {
                 final Hit hit = world.cast(fx, fy, fz,
                         fx + dx * RAY_RANGE, fy + dy * RAY_RANGE, fz + dz * RAY_RANGE, ignore);
+                if (hit == Hit.UNKNOWN) {
+                    if (bounce == 0) openings.unknown(i);
+                    break;
+                }
                 if (hit == null) {
                     if (bounce > 0) {
                         escapeTransitions++;

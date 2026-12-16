@@ -11,7 +11,7 @@ import repackage.processing.sound.Engine;
  * <ul>
  *   <li><b>游戏线程</b>:{@link #onClientTick(ListenerSampler)} 由各版本树的共享 tick
  *       桥调进来。每 tick 检查开关/上下文、目标有效期与节流,把最新采样请求
- *       交给后台池;主线程不做方块读和射线采样。异常只令目标回静息。</li>
+ *       交给后台池;到期时只截取局部区段快照，射线计算仍在后台。</li>
  *   <li><b>后台线程</b>:消费树侧采样器 {@code capture()},把一帧
  *       {@link ListenerSample} 交给推导。调度锁只保护 epoch、最新待办和发布;
  *       几何采样在锁外,同刻至多一轮。关闭/换世界不提前拆闸,旧结果与旧异常
@@ -58,6 +58,11 @@ public final class AcousticsRuntime {
             () -> System.nanoTime() / 1_000_000L, BackgroundWork::submit,
             new AcousticsSamplerScheduler.TargetSink() {
                 @Override
+                public void route(Object token, boolean speaker) {
+                    SceneAcoustics.route(token, speaker);
+                }
+
+                @Override
                 public void apply(ListenerSample sample, RoomPlan plan) {
                     SceneAcoustics.applyTarget(plan);
                     AcousticRayDebug.publish(sample == null ? null : sample.debugPaths());
@@ -80,7 +85,8 @@ public final class AcousticsRuntime {
             INTERVAL_MOVING_MS, INTERVAL_SETTLED_MS, SETTLE_AFTER_MS);
     /** 一次性诊断(只在调度锁内):首次成功采样 / 首次采样异常 / 房间跨越。 */
     private static boolean sampleLogged;
-    private static boolean sampleFailureLogged;
+    private static final java.util.concurrent.atomic.AtomicBoolean sampleFailureLogged =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private static boolean roomLogged;
     /** 房间声学诊断的触发阈:低于它的湿声不值得占日志。 */
     private static final float ROOM_LOG_WET = 0.05f;
@@ -142,6 +148,7 @@ public final class AcousticsRuntime {
             // tick 失败只撤销 epoch/目标;真实 capture 的结束才有权释放在飞闸。
             try {
                 SAMPLER.invalidate();
+                logFailure(failure);
             } catch (Throwable ignored) {
             }
         }
@@ -174,8 +181,7 @@ public final class AcousticsRuntime {
     }
 
     private static void logFailure(Throwable failure) {
-        if (!sampleFailureLogged) {
-            sampleFailureLogged = true;
+        if (sampleFailureLogged.compareAndSet(false, true)) {
             System.out.println("[MuoniumPlayer/Acoustics] 采样异常,已回静息(此后静默):" + failure);
         }
     }
@@ -272,6 +278,14 @@ public final class AcousticsRuntime {
     /** 树侧实现:从当前游戏状态采一帧环境。 */
     public interface ListenerSampler {
         ListenerSample capture();
+
+        /** 仅当本轮需要提交时在客户端线程执行，后台只使用已冻结的输入。 */
+        default void prepareCapture() { }
+
+        /** 有世界布局但当前无有效锚点时，保持静音而非回到随身音乐。 */
+        default boolean worldOutput() { return false; }
+
+        default boolean available() { return true; }
 
         /**
          * 中立上下文身份(世界/会话等):每 tick 在游戏线程读取,按引用身份比较。

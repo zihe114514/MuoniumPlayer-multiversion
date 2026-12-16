@@ -40,16 +40,18 @@ public final class SpeakerState {
      *  「源→墙→耳」的几何才追得全;超出即 OUT_OF_RANGE 淡出。 */
     public static final double RANGE_METERS = 160.0;
 
-    /** 当前生效的锚点(null = 没有音箱,一切按「玩家即声源」旧语义)。 */
+    /** 当前维度可见的锚点。是否应当听到随身播放由输出路由单独决定。 */
     private static volatile SpeakerState current;
 
+    private final java.util.UUID id;
     private final double x;
     private final double y;
     private final double z;
     /** 维度标识(树侧用 {@code level.dimension().toString()});null = 未知。 */
     private final String dimension;
 
-    private SpeakerState(double x, double y, double z, String dimension) {
+    private SpeakerState(java.util.UUID id, double x, double y, double z, String dimension) {
+        this.id = id;
         this.x = x;
         this.y = y;
         this.z = z;
@@ -58,10 +60,15 @@ public final class SpeakerState {
 
     /** 放置/更新锚点;坐标非有限时拒绝(返回 null,调用方负责提示失败)。 */
     public static SpeakerState place(double x, double y, double z, String dimension) {
-        if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-            return null;
-        }
-        return new SpeakerState(x, y, z, dimension);
+        return sanitize(x, y, z, dimension);
+    }
+
+    public java.util.UUID id() {
+        return id;
+    }
+
+    SpeakerState withId(java.util.UUID stableId) {
+        return new SpeakerState(stableId, x, y, z, dimension);
     }
 
     public double x() {
@@ -110,7 +117,7 @@ public final class SpeakerState {
         if (dimension == null || dimension.isEmpty() || dimension.length() > 256) {
             return null;
         }
-        return new SpeakerState(x, y, z, dimension);
+        return new SpeakerState(java.util.UUID.randomUUID(), x, y, z, dimension);
     }
 
     /** 到给定听者位置的水平+垂直总距离(米)。 */

@@ -48,7 +48,11 @@ public final class SceneAcoustics {
 
     // ---- 跨线程交接:复合数据只发布一份引用 ----
 
-    private static volatile RoomPlan targetPlan = RoomPlan.idle();
+    private record Output(Object token, boolean world, RoomPlan plan) {
+        boolean muted() { return world && !plan.hasSpeakerAnchor; }
+    }
+    private static final RoomPlan IDLE = RoomPlan.idle();
+    private static volatile Output targetPlan = new Output(null, false, IDLE);
     private static volatile ListenerPose listenerPose = new ListenerPose(0, 0, 0,
             0f, 0f, 1f, 0f, 1f, 0f);
     private static final AtomicBoolean flushRequested = new AtomicBoolean();
@@ -59,6 +63,8 @@ public final class SceneAcoustics {
     // ---- 音频线程独占 ----
 
     private static int ownedRate = -1;
+    private static Output playing = targetPlan;
+    private static double routeGain = 1.0;
     private static double logBand = LOG_BAND_OPEN;
     private static float wet;
     private static float loudness = 1f;
@@ -125,12 +131,22 @@ public final class SceneAcoustics {
     private SceneAcoustics() {
     }
 
+    /** 调度锁内切换路由。世界音响必须等到同一代的定位计划就绪才能发声。 */
+    static void route(Object token, boolean world) {
+        Output previous = targetPlan;
+        if (previous.token != token || previous.world != world) {
+            targetPlan = new Output(token, world, IDLE);
+        }
+    }
+
     public static void applyTarget(RoomPlan plan) {
-        targetPlan = plan == null ? RoomPlan.idle() : plan;
+        Output previous = targetPlan;
+        RoomPlan next = plan == null ? IDLE : plan;
+        if (previous.plan != next) targetPlan = new Output(previous.token, previous.world, next);
     }
 
     public static void clearTarget() {
-        applyTarget(RoomPlan.idle());
+        applyTarget(IDLE);
     }
 
     /** 控制线程只请求清态,所有延迟/原生队列由音频线程在缓冲头清理。 */
@@ -154,7 +170,7 @@ public final class SceneAcoustics {
 
     /** 游戏 tick 调用;原生库/HRIR 初始化只进入后台池,失败同一采样率不反复加载。 */
     public static void prepareSpatialAudio() {
-        final RoomPlan plan = targetPlan;
+        final RoomPlan plan = targetPlan.plan;
         final int rate = requestedRate;
         if (!plan.hasSpeakerAnchor || !plan.useOpenAlReverb || attemptedRate == rate
                 || !preparingSpatialAudio.compareAndSet(false, true)) {
@@ -178,7 +194,7 @@ public final class SceneAcoustics {
         }
         final int frames = interleaved.length / channels;
         final int ch = Math.min(channels, 2);
-        final RoomPlan plan = targetPlan;
+        final Output requested = targetPlan;
         requestedRate = sampleRate;
         final boolean reset = flushRequested.getAndSet(false);
         if (sampleRate != ownedRate) {
@@ -186,9 +202,20 @@ public final class SceneAcoustics {
         } else if (bandState.length != ch) {
             bandState = new double[ch][4];
         }
-        if (reset) {
-            doFlush(plan);
+        // 丢失锚点时让原定位信号衰减，绝不在淡出期间混入未定位的原曲。
+        // 同一世界的普通采样更新仍由原有延迟双读头与反射淡化处理。
+        final boolean changed = requested.token != playing.token || requested.muted() != playing.muted();
+        final boolean fadeOut = changed && !reset && routeGain > 0 && (playing.world || requested.world);
+        if (!fadeOut) {
+            playing = requested;
+            if (reset || changed) doFlush(playing.plan);
+            if (playing.muted()) {
+                routeGain = 0;
+                Arrays.fill(interleaved, 0.0);
+                return;
+            }
         }
+        final RoomPlan plan = playing.plan;
         final ListenerPose pose = listenerPose;
         final OpenAlReverbBus ready = plan.hasSpeakerAnchor && plan.useOpenAlReverb
                 ? OpenAlReverbBus.get() : null;
@@ -199,6 +226,13 @@ public final class SceneAcoustics {
             final int count = Math.min(blockSize, frames - offset);
             renderBlock(interleaved, channels, ch, sampleRate, plan, pose, ready, offset, count);
             offset += count;
+        }
+        if (fadeOut || routeGain < 1.0) {
+            double delta = (fadeOut ? -1.0 : 1.0) / (sampleRate * 0.025);
+            for (int f = 0; f < frames; f++) {
+                routeGain = Math.max(0.0, Math.min(1.0, routeGain + delta));
+                for (int c = 0; c < channels; c++) interleaved[f * channels + c] *= routeGain;
+            }
         }
     }
 

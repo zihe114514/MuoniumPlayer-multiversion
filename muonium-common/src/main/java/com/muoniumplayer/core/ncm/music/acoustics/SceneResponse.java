@@ -45,7 +45,7 @@ public final class SceneResponse {
             return RoomPlan.idle();
         }
         final float s = clamp01(strength);
-        if (s <= 0f) {
+        if (s <= 0f && !sample.hasDirectSource()) {
             return RoomPlan.idle();
         }
 

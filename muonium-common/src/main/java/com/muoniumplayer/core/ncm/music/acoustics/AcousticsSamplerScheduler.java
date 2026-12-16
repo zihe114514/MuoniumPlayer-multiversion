@@ -63,29 +63,37 @@ final class AcousticsSamplerScheduler {
     }
 
     void onClientTick(boolean enabled, AcousticsRuntime.ListenerSampler sampler, float strength) {
-        final Task next;
+        final Request request;
         synchronized (lock) {
             if (!enabled || sampler == null) {
+                target.route(null, false);
                 invalidateLocked();
                 return;
             }
             final Object key = sampler.contextKey();
             if (!active || context != key) {
+                target.route(key, sampler.worldOutput());
                 invalidateLocked();
                 active = true;
                 context = key;
             }
+            if (!sampler.available()) return;
             final long now = clock.getAsLong();
             if (hasTarget && expired(now, targetRequestedMs)) {
                 clearTargetLocked();
             }
             updateSettleStateLocked(now, sampler);
             final long interval = settled ? settledIntervalMs : movingIntervalMs;
-            if (!hasSubmitted || now - lastSampleMs >= interval) {
-                // 单待办槽保留真实的最新采样器与 tick 强度,不是续投旧 sampler。
-                pending = new Request(epoch, key, sampler, strength, now);
-            }
-            next = takePendingLocked(now);
+            if (hasSubmitted && now - lastSampleMs < interval) return;
+            request = new Request(epoch, key, sampler, strength, now);
+        }
+        // 快照复制不占发布锁；构造完成后再交给在飞任务的完成回调。
+        sampler.prepareCapture();
+        final Task next;
+        synchronized (lock) {
+            if (!current(request)) return;
+            pending = request;
+            next = takePendingLocked(clock.getAsLong());
         }
         submit(next);
     }
@@ -295,6 +303,8 @@ final class AcousticsSamplerScheduler {
 
     /** 回调只在调度锁内执行,必须是短时的目标发布/诊断,不能启动音频引擎。 */
     interface TargetSink {
+        default void route(Object token, boolean speaker) { }
+
         void apply(ListenerSample sample, RoomPlan plan);
 
         void clear();

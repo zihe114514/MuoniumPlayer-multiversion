@@ -261,9 +261,7 @@ public final class ConfigPaths {
     /**
      * 世界声源的锚点记忆(「虚拟音箱」放哪了)。
      *
-     * <p>与 {@link #SCENE_ACOUSTICS} 同理单独一个文件:只存一组坐标 + 维度串,
-     * 退出重进后据此恢复锚点;读失败的代价只是「没有音箱」,不该牵连任何
-     * 播放器主配置。数据经由 {@code SpeakerState#sanitize} 逐字段校验后才生效。</p>
+     * <p>按存档或服务器摘要、维度保存布局。旧单锚点在玩家主动认领前单独保留。</p>
      */
     public static final File SPEAKER = new File(CONFIG_DIRECTORY, "speaker.json");
 
