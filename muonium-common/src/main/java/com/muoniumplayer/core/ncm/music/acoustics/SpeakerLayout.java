@@ -1,10 +1,15 @@
 package com.muoniumplayer.core.ncm.music.acoustics;
 
 /** 有序音箱对。声道跟着实体走，不根据听者朝向重排。 */
-public record SpeakerLayout(SpeakerState first, SpeakerState second) {
+public record SpeakerLayout(SpeakerState first, SpeakerState second, SpeakerSeat seat) {
     static final SpeakerLayout EMPTY = new SpeakerLayout(null, null);
 
+    public SpeakerLayout(SpeakerState first, SpeakerState second) {
+        this(first, second, null);
+    }
+
     public SpeakerLayout {
+        if (seat != null && second == null) throw new IllegalArgumentException("听音位需要双箱");
         if (second != null && (first == null || first.id().equals(second.id())
                 || !first.dimension().equals(second.dimension()))) {
             throw new IllegalArgumentException("无效的立体声音箱对");
@@ -13,6 +18,14 @@ public record SpeakerLayout(SpeakerState first, SpeakerState second) {
 
     public boolean paired() {
         return second != null;
+    }
+
+    SpeakerLayout withSeat(SpeakerSeat next) {
+        return new SpeakerLayout(first, second, next);
+    }
+
+    SpeakerSeat.Correction correction() {
+        return seat != null && seat.enabled() ? seat.correction(this) : SpeakerSeat.PHYSICAL;
     }
 
     public SpeakerState at(int index) {

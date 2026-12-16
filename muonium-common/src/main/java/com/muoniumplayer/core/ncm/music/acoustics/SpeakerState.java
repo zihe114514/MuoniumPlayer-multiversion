@@ -69,6 +69,12 @@ public final class SpeakerState {
         return sanitize(x, y, z, dimension);
     }
 
+    static SpeakerState candidate(java.util.UUID id, double x, double y, double z, String dimension,
+                                  double eyeX, double eyeY, double eyeZ) {
+        if (!valid(x, y, z, dimension)) return null;
+        return new SpeakerState(id, x, y, z, dimension, 0, 0, 0).facing(eyeX - x, eyeY - y, eyeZ - z);
+    }
+
     public java.util.UUID id() {
         return id;
     }
@@ -135,17 +141,14 @@ public final class SpeakerState {
      * 维度串限长防极端文件;坐标超 ±3e7(远超世界边界)视为损坏。
      */
     public static SpeakerState sanitize(double x, double y, double z, String dimension) {
-        if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-            return null;
-        }
-        final double bound = 3.0e7;
-        if (Math.abs(x) > bound || Math.abs(y) > bound || Math.abs(z) > bound) {
-            return null;
-        }
-        if (dimension == null || dimension.isEmpty() || dimension.length() > 256) {
-            return null;
-        }
+        if (!valid(x, y, z, dimension)) return null;
         return new SpeakerState(java.util.UUID.randomUUID(), x, y, z, dimension, 0, 0, 0);
+    }
+
+    private static boolean valid(double x, double y, double z, String dimension) {
+        final double bound = 3.0e7;
+        return Math.abs(x) <= bound && Math.abs(y) <= bound && Math.abs(z) <= bound
+                && dimension != null && !dimension.isEmpty() && dimension.length() <= 256;
     }
 
     /** 到给定听者位置的水平+垂直总距离(米)。 */
@@ -154,10 +157,6 @@ public final class SpeakerState {
         final double dy = ey - y;
         final double dz = ez - z;
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
-    }
-
-    private static boolean isFinite(double v) {
-        return Double.isFinite(v);
     }
 
     @Override

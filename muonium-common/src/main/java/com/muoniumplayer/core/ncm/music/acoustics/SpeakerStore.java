@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /** 客户端持有的音箱布局。文件只保存世界摘要，未知来源的旧锚点等待玩家认领。 */
 public final class SpeakerStore {
@@ -24,6 +25,10 @@ public final class SpeakerStore {
     private static final int VERSION = 2;
     private final Map<String, Map<UUID, SpeakerState>> worlds = new LinkedHashMap<>();
     private final Set<String> portable = new HashSet<>();
+    private final Set<String> hidden = new HashSet<>();
+    private record Zone(String world, String dimension) { }
+    private final Map<Zone, SpeakerSeat> seats = new LinkedHashMap<>();
+    private CompletableFuture<Boolean> pending = CompletableFuture.completedFuture(true);
     private SpeakerState legacy;
     private boolean readOnly;
 
@@ -42,33 +47,59 @@ public final class SpeakerStore {
         try {
             JsonObject root = JsonConfigStorage.readObject(ConfigPaths.SPEAKER, GSON);
             if (root == null) return store;
-            if (!root.has("version")) {
-                store.legacy = decode(root);
-            } else if (root.get("version").getAsInt() == VERSION) {
-                store.legacy = decode(root.get("legacy"));
-                for (JsonElement item : root.getAsJsonArray("speakers")) {
-                    SpeakerState speaker = decode(item);
-                    if (speaker == null) continue;
-                    JsonElement key = item.getAsJsonObject().get("world");
-                    if (key == null || !key.isJsonPrimitive() || !key.getAsString().matches("[0-9a-f]{64}"))
-                        continue;
-                    store.put(key.getAsString(), speaker);
-                }
-                if (root.has("portable") && root.get("portable").isJsonArray()) {
-                    for (JsonElement key : root.getAsJsonArray("portable")) {
-                        if (key.isJsonPrimitive() && store.hasLayout(key.getAsString())) {
-                            store.portable.add(key.getAsString());
-                        }
-                    }
-                }
-            } else {
-                store.readOnly = true;
-            }
+            store.restore(root);
         } catch (IOException | RuntimeException failure) {
             store.readOnly = true;
             System.err.println("[MuoniumPlayer/Acoustics] 无法读取音箱布局，保留原文件: " + failure);
         }
         return store;
+    }
+
+    void restore(JsonObject root) {
+        if (!root.has("version")) {
+            legacy = decode(root);
+            return;
+        }
+        if (root.get("version").getAsInt() != VERSION) {
+            readOnly = true;
+            return;
+        }
+        legacy = decode(root.get("legacy"));
+        for (JsonElement item : root.getAsJsonArray("speakers")) {
+            SpeakerState speaker = decode(item);
+            if (speaker == null) continue;
+            JsonElement key = item.getAsJsonObject().get("world");
+            if (key == null || !key.isJsonPrimitive() || !key.getAsString().matches("[0-9a-f]{64}")) continue;
+            put(key.getAsString(), speaker);
+        }
+        readWorlds(root, "portable", portable);
+        readWorlds(root, "hidden", hidden);
+        if (root.has("seats") && root.get("seats").isJsonArray()) {
+            for (JsonElement item : root.getAsJsonArray("seats")) restoreSeat(item);
+        }
+    }
+
+    private void readWorlds(JsonObject root, String field, Set<String> target) {
+        if (!root.has(field) || !root.get(field).isJsonArray()) return;
+        for (JsonElement key : root.getAsJsonArray(field)) {
+            if (key.isJsonPrimitive() && hasLayout(key.getAsString())) target.add(key.getAsString());
+        }
+    }
+
+    private void restoreSeat(JsonElement value) {
+        if (!value.isJsonObject()) return;
+        JsonObject item = value.getAsJsonObject();
+        try {
+            Zone zone = new Zone(item.get("world").getAsString(), item.get("dimension").getAsString());
+            SpeakerLayout pair = layout(zone.world, zone.dimension);
+            if (!pair.paired() || !pair.first().id().toString().equals(item.get("left").getAsString())
+                    || !pair.second().id().toString().equals(item.get("right").getAsString())) return;
+            SpeakerSeat seat = SpeakerSeat.at(pair, item.get("x").getAsDouble(), item.get("y").getAsDouble(),
+                    item.get("z").getAsDouble(), item.get("enabled").getAsBoolean());
+            if (seat != null) seats.put(zone, seat);
+        } catch (RuntimeException malformedSeat) {
+            // 可选听音位损坏时保留音箱，继续使用物理模式。
+        }
     }
 
     private static SpeakerState decode(JsonElement value) {
@@ -112,22 +143,57 @@ public final class SpeakerStore {
         return item;
     }
 
-    /** 只在显式放置、移除或认领时写入，临时文件由 JsonConfigStorage 原子替换。 */
-    public static boolean save(SpeakerStore store) {
-        if (store.readOnly) return false;
+    JsonObject snapshot() {
         JsonObject root = new JsonObject();
         root.addProperty("version", VERSION);
-        if (store.legacy != null) root.add("legacy", encode(store.legacy));
+        if (legacy != null) root.add("legacy", encode(legacy));
         JsonArray speakers = new JsonArray();
-        store.worlds.forEach((key, layout) -> layout.values().forEach(s -> {
+        worlds.forEach((key, layout) -> layout.values().forEach(s -> {
             JsonObject item = encode(s);
             item.addProperty("world", key);
             speakers.add(item);
         }));
         root.add("speakers", speakers);
-        JsonArray portable = new JsonArray();
-        store.portable.forEach(portable::add);
-        root.add("portable", portable);
+        JsonArray portableKeys = new JsonArray(), hiddenKeys = new JsonArray();
+        portable.forEach(portableKeys::add);
+        hidden.forEach(hiddenKeys::add);
+        root.add("portable", portableKeys);
+        root.add("hidden", hiddenKeys);
+        JsonArray savedSeats = new JsonArray();
+        seats.forEach((zone, seat) -> {
+            SpeakerLayout pair = layout(zone.world, zone.dimension);
+            JsonObject item = new JsonObject();
+            item.addProperty("world", zone.world);
+            item.addProperty("dimension", zone.dimension);
+            item.addProperty("left", pair.first().id().toString());
+            item.addProperty("right", pair.second().id().toString());
+            item.addProperty("x", seat.x());
+            item.addProperty("y", seat.y());
+            item.addProperty("z", seat.z());
+            item.addProperty("enabled", seat.enabled());
+            savedSeats.add(item);
+        });
+        root.add("seats", savedSeats);
+        return root;
+    }
+
+    /** 客户端捕获独立快照，按编辑顺序串行替换文件。按键与工作台共用这条写入队列。 */
+    public static void save(SpeakerStore store) {
+        if (store.readOnly) {
+            store.pending = CompletableFuture.completedFuture(false);
+            return;
+        }
+        JsonObject root = store.snapshot();
+        store.pending = store.pending.handleAsync((previous, failure) -> write(root));
+    }
+
+    public boolean consumeSaveFailure() {
+        if (!pending.isDone() || (!pending.isCompletedExceptionally() && pending.getNow(true))) return false;
+        pending = CompletableFuture.completedFuture(true);
+        return true;
+    }
+
+    private static boolean write(JsonObject root) {
         try {
             JsonConfigStorage.writeObject(ConfigPaths.SPEAKER, GSON, root);
             return true;
@@ -153,6 +219,14 @@ public final class SpeakerStore {
         if (hasLayout(key) && !portable.remove(key)) portable.add(key);
     }
 
+    boolean hidden(String key) {
+        return hidden.contains(key);
+    }
+
+    void toggleHidden(String key) {
+        if (hasLayout(key) && !hidden.remove(key)) hidden.add(key);
+    }
+
     /** 同维度按 JSON 数组顺序保存。单箱播放完整音乐，双箱依次为 L、R。 */
     SpeakerLayout layout(String key, String dimension) {
         Map<UUID, SpeakerState> layout = worlds.get(key);
@@ -160,7 +234,7 @@ public final class SpeakerStore {
         SpeakerState first = null;
         for (SpeakerState speaker : layout.values()) {
             if (!speaker.dimension().equals(dimension)) continue;
-            if (first != null) return new SpeakerLayout(first, speaker);
+            if (first != null) return new SpeakerLayout(first, speaker, seats.get(new Zone(key, dimension)));
             first = speaker;
         }
         return first == null ? SpeakerLayout.EMPTY : new SpeakerLayout(first, null);
@@ -181,6 +255,10 @@ public final class SpeakerStore {
             put(key, next.first());
         }
         if (next.second() != null) put(key, next.second());
+        Zone zone = new Zone(key, dimension);
+        if (next.seat() == null) seats.remove(zone);
+        else seats.put(zone, next.seat());
+        if (!hasLayout(key)) hidden.remove(key);
         if (!hasLayout(key) || worldOutput) portable.remove(key);
         else portable.add(key);
     }

@@ -13,7 +13,16 @@ public final class SpeakerSession {
     private SpeakerLayout undo;
     private boolean undoWorld;
     private int selected = -1;
-    private Object token = new Object();
+    // 路由身份只在换源时改变。校准切换只发布成对的参数，不清空传播历史。
+    private static final class Route {
+        volatile SpeakerSeat.Correction trim;
+        Route(SpeakerLayout layout) { trim = layout.correction(); }
+    }
+    private Route token = new Route(layout);
+    private SpeakerPlacement placement;
+    private SpeakerLayout preview = SpeakerLayout.EMPTY;
+    private double eyeX, eyeY, eyeZ;
+    private boolean eyeReady;
     private boolean prompted;
     private boolean enabled;
 
@@ -30,21 +39,29 @@ public final class SpeakerSession {
         key = identity == null ? null : SpeakerStore.worldKey(identity);
         this.dimension = dimension;
         prompted = false;
+        eyeReady = false;
         status = null;
         undo = null;
         refresh();
     }
 
     private void refresh() {
+        cancelPreview();
         selected = -1;
         status = rightStatus = null;
         layout = key == null ? SpeakerLayout.EMPTY : store.layout(key, dimension);
+        // 空布局也要区分世界，避免上一维度的工作台点击落到新世界。
+        if (key != null && layout == SpeakerLayout.EMPTY) layout = new SpeakerLayout(null, null);
         SpeakerState.set(layout.first());
-        token = new Object();
+        token = new Route(layout);
     }
 
     public Object token() {
         return token;
+    }
+
+    static SpeakerSeat.Correction correction(Object key) {
+        return key instanceof Route route ? route.trim : SpeakerSeat.PHYSICAL;
     }
 
     public boolean hasLayout() {
@@ -62,7 +79,7 @@ public final class SpeakerSession {
         }
         store.toggleOutput(key);
         status = null;
-        token = new Object();
+        token = new Route(layout);
         notify.accept(worldOutput() ? "§a[声源] 已切换到世界音响。"
                 : "§a[声源] 已切回随身播放，音响位置已保留。");
         return true;
@@ -93,7 +110,7 @@ public final class SpeakerSession {
             boolean wasAudible = status == SpeakerState.Status.ACTIVE || rightStatus == SpeakerState.Status.ACTIVE;
             boolean audible = left == SpeakerState.Status.ACTIVE || right == SpeakerState.Status.ACTIVE;
             // 一侧离开可听范围时保留另一侧的传播历史，整组不可听才撤销路由。
-            if (!layout.paired() || wasAudible != audible) token = new Object();
+            if (!layout.paired() || wasAudible != audible) token = new Route(layout);
             if (enabled) {
                 if (left != status) announce(0, left, notify);
                 if (right != null && right != rightStatus) announce(1, right, notify);
@@ -113,6 +130,108 @@ public final class SpeakerSession {
         return key != null;
     }
 
+    public void updateEye(double x, double y, double z) {
+        eyeX = x;
+        eyeY = y;
+        eyeZ = z;
+        eyeReady = true;
+    }
+
+    public boolean hidden() {
+        return ready() && store.hidden(key);
+    }
+
+    public enum Action { OUTPUT, HIDE, CALIBRATE, COMPARE, RESET }
+
+    /** 工作台在客户端调用。用绘制按钮时的布局身份拦截切维度或挪位后的旧点击。 */
+    public void control(SpeakerLayout expected, Action action, Consumer<String> notify) {
+        if (change(expected, action, notify)) SpeakerStore.save(store);
+    }
+
+    boolean change(SpeakerLayout expected, Action action, Consumer<String> notify) {
+        if (!ready() || expected != layout || !hasLayout()) return false;
+        switch (action) {
+            case OUTPUT -> {
+                return toggleOutput(notify);
+            }
+            case HIDE -> {
+                store.toggleHidden(key);
+                selected = -1;
+                notify.accept(hidden() ? "已隐藏本世界的音响标记，声音继续播放" : "已显示音响和正面箭头");
+            }
+            case CALIBRATE, COMPARE, RESET -> {
+                if (!layout.paired()) return false;
+                SpeakerSeat seat = layout.seat();
+                if (action == Action.CALIBRATE) {
+                    if (!eyeReady || status != SpeakerState.Status.ACTIVE || rightStatus != SpeakerState.Status.ACTIVE) {
+                        notify.accept("请等两台音响都在范围内并已加载后再校准");
+                        return false;
+                    }
+                    seat = SpeakerSeat.at(layout, eyeX, eyeY, eyeZ, true);
+                    if (seat == null) {
+                        notify.accept("请离箱体至少 0.7 格，并向两箱中间靠近后再校准");
+                        return false;
+                    }
+                } else if (seat == null) return false;
+                else if (action == Action.RESET) seat = null;
+                else seat = new SpeakerSeat(seat.x(), seat.y(), seat.z(), !seat.enabled());
+                layout = layout.withSeat(seat);
+                store.replace(key, dimension, layout, worldOutput());
+                SceneAcoustics.audition(token, -1);
+                token.trim = layout.correction();
+                notify.accept(seat == null ? "已清除听音位，恢复物理模式"
+                        : seat.enabled() ? "已按固定听音位校准" : "已切回物理模式，听音位已保留");
+            }
+        }
+        return true;
+    }
+
+    public SpeakerPlacement.Preset preset() {
+        return placement == null ? null : placement.preset;
+    }
+
+    public void preview(SpeakerLayout expected, SpeakerPlacement.Preset preset) {
+        if (!ready() || expected != layout) return;
+        cancelPreview();
+        if (preset != null) {
+            placement = new SpeakerPlacement(preset, layout);
+            selected = -1;
+            SceneAcoustics.audition(token, -1);
+        }
+    }
+
+    private void cancelPreview() {
+        placement = null;
+        preview = SpeakerLayout.EMPTY;
+    }
+
+    public void clearAim() { preview = SpeakerLayout.EMPTY; }
+
+    public void aim(double x, double y, double z, double nx, double nz) {
+        preview = placement == null || !eyeReady ? SpeakerLayout.EMPTY
+                : placement.project(dimension, x, y, z, nx, nz, eyeX, eyeY, eyeZ);
+    }
+
+    public boolean placePreview(Consumer<String> notify) {
+        if (placement == null) return false;
+        if (!preview.paired()) {
+            notify.accept("[声源] 请退后一点，瞄准两箱之间的墙面或地面。");
+            return false;
+        }
+        String name = placement.preset.title;
+        commit(preview, true);
+        notify.accept("[声源] 已布置" + name + "双箱。" + (hidden() ? "标记仍隐藏。" : "蓝左红右。")
+                + "潜行朝空处按键可撤销。");
+        if (!AcousticsSettings.isEnabled()) notify.accept("[声源] 开启场景声学后可听到定位效果。");
+        return true;
+    }
+
+    public SpeakerMarkers markers() {
+        SpeakerLayout visible = hidden() ? SpeakerLayout.EMPTY : layout;
+        if (visible.first() == null && !preview.paired()) return null;
+        return new SpeakerMarkers(visible, preview, color(0), color(1), selected);
+    }
+
     private void announce(int channel, SpeakerState.Status next, Consumer<String> notify) {
         if (next == SpeakerState.Status.ACTIVE && (channel == 0 ? status : rightStatus) == null) return;
         String label = layout.paired() ? (channel == 0 ? "左箱" : "右箱") : "声源";
@@ -126,6 +245,11 @@ public final class SpeakerSession {
 
     /** true 表示布局或播放方式发生改变，需要写回。 */
     public boolean emptyAction(boolean sneak, Consumer<String> notify) {
+        if (placement != null) {
+            cancelPreview();
+            notify.accept("[声源] 已取消双箱预览。");
+            return false;
+        }
         if (!sneak && hasLayout()) return toggleOutput(notify);
         if (sneak && undo != null) {
             store.replace(key, dimension, undo, undoWorld);
@@ -147,6 +271,11 @@ public final class SpeakerSession {
 
     public boolean edit(boolean sneak, SpeakerState anchor, double x, double y, double z,
                         double hitX, double hitY, double hitZ, Consumer<String> notify) {
+        if (hidden() && layout.first() != null) {
+            if (anchor == null) return emptyAction(sneak, notify);
+            notify.accept("[声源] 请先在场景声学里显示音响，再调整位置。");
+            return false;
+        }
         int hit = layout.pick(x, y, z, hitX, hitY, hitZ);
         if (hit >= 0) {
             if (!sneak && selected == hit) {
@@ -157,7 +286,7 @@ public final class SpeakerSession {
                 }
                 undo = layout;
                 undoWorld = worldOutput();
-                layout = layout.replace(hit, box.facing(x - box.x(), y - box.y(), z - box.z()));
+                layout = layout.replace(hit, box.facing(x - box.x(), y - box.y(), z - box.z())).withSeat(layout.seat());
                 store.replace(key, dimension, layout, undoWorld);
                 SpeakerState.set(layout.first());
                 selected = -1;
@@ -173,7 +302,7 @@ public final class SpeakerSession {
                 return true;
             }
             if (layout.paired() && selected == hit) {
-                commit(new SpeakerLayout(layout.second(), layout.first()), true);
+                commit(new SpeakerLayout(layout.second(), layout.first(), layout.seat()), true);
                 notify.accept("[声源] 已交换左右声道。潜行朝空处按键可撤销。");
                 return true;
             }

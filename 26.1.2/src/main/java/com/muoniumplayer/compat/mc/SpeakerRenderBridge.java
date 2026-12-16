@@ -26,11 +26,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
  */
 public final class SpeakerRenderBridge {
 
-    /** 音箱线框的半边长(格):约 0.35 = 一个 0.7 大小的方块体。 */
-    private static final float HALF = 0.35f;
-    /** 底座十字半径(格)。 */
-    private static final float BASE_R = 0.55f;
-
     /** 渲染失败即停(照 WorldLyricsBridge 的 broken 先例)。 */
     private static boolean broken;
 
@@ -45,7 +40,9 @@ public final class SpeakerRenderBridge {
      */
     public static void collect(SubmitNodeCollector collector) {
         final AcousticRayDebug.Paths rays = AcousticRayDebug.current();
-        if (broken || collector == null || (rays == null && !SpeakerManager.hasSpeaker())) {
+        final var session = SpeakerManager.controls();
+        final var markers = session == null ? null : session.markers();
+        if (broken || collector == null || (rays == null && markers == null)) {
             return;
         }
         try {
@@ -53,64 +50,18 @@ public final class SpeakerRenderBridge {
             if (mc.player == null || mc.level == null || mc.gameRenderer == null) {
                 return;
             }
-            final var layout = SpeakerManager.layout();
-            if (layout.first() == null && rays == null) {
-                return;
-            }
             final Vec3 cam = mc.gameRenderer.getMainCamera().position();
-            final int firstColor = SpeakerManager.color(0);
-            final int secondColor = SpeakerManager.color(1);
             final PoseStack poseStack = new PoseStack(); // 根矩阵 = 单位阵(见类注释)
 
             collector.submitCustomGeometry(poseStack, RenderTypes.lines(), (pose, consumer) -> {
                 AcousticRayDebug.LineSink lines = (ax, ay, az, bx, by, bz, color, alpha) ->
                         line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha);
                 if (rays != null) rays.draw(cam.x, cam.y, cam.z, lines);
-                for (int i = 0; i < 2; i++) {
-                    var speaker = layout.at(i);
-                    if (speaker == null) break;
-                    int rgb = i == 0 ? firstColor : secondColor;
-                    float cx = (float) (speaker.x() - cam.x);
-                    float cy = (float) (speaker.y() - cam.y);
-                    float cz = (float) (speaker.z() - cam.z);
-                    box(consumer, pose, cx, cy, cz, HALF, rgb, 230);
-                    cross(consumer, pose, cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
-                    AcousticRayDebug.drawFacing(speaker, cx, cy, cz, rgb, lines);
-                }
+                if (markers != null) markers.draw(cam.x, cam.y, cam.z, lines);
             });
         } catch (Throwable ignored) {
             broken = true; // 渲染失败永久停用,绝不能带崩帧
         }
-    }
-
-    /** 轴对齐立方体线框。 */
-    private static void box(VertexConsumer c, PoseStack.Pose pose,
-                            float cx, float cy, float cz, float h, int rgb, int a) {
-        final float x0 = cx - h, x1 = cx + h;
-        final float y0 = cy - h, y1 = cy + h;
-        final float z0 = cz - h, z1 = cz + h;
-        // 底面 4 条
-        line(c, pose, x0, y0, z0, x1, y0, z0, rgb, a);
-        line(c, pose, x1, y0, z0, x1, y0, z1, rgb, a);
-        line(c, pose, x1, y0, z1, x0, y0, z1, rgb, a);
-        line(c, pose, x0, y0, z1, x0, y0, z0, rgb, a);
-        // 顶面 4 条
-        line(c, pose, x0, y1, z0, x1, y1, z0, rgb, a);
-        line(c, pose, x1, y1, z0, x1, y1, z1, rgb, a);
-        line(c, pose, x1, y1, z1, x0, y1, z1, rgb, a);
-        line(c, pose, x0, y1, z1, x0, y1, z0, rgb, a);
-        // 立柱 4 条
-        line(c, pose, x0, y0, z0, x0, y1, z0, rgb, a);
-        line(c, pose, x1, y0, z0, x1, y1, z0, rgb, a);
-        line(c, pose, x1, y0, z1, x1, y1, z1, rgb, a);
-        line(c, pose, x0, y0, z1, x0, y1, z1, rgb, a);
-    }
-
-    /** 水平十字(底座)。 */
-    private static void cross(VertexConsumer c, PoseStack.Pose pose,
-                              float cx, float cy, float cz, float r, int rgb, int a) {
-        line(c, pose, cx - r, cy, cz, cx + r, cy, cz, rgb, a);
-        line(c, pose, cx, cy, cz - r, cx, cy, cz + r, rgb, a);
     }
 
     private static void line(VertexConsumer c, PoseStack.Pose pose,

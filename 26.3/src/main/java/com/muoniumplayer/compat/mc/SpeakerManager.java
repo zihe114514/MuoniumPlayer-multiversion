@@ -31,8 +31,8 @@ public final class SpeakerManager {
         return session.layout();
     }
 
-    static int color(int channel) {
-        return session.color(channel);
+    public static SpeakerSession controls() {
+        return session;
     }
 
     public static boolean hasSpeaker() {
@@ -78,11 +78,19 @@ public final class SpeakerManager {
             say(mc, "§e[声源] 暂时无法识别存档或服务器，未更改音响。");
             return;
         }
+        Vec3 eye = mc.player.getEyePosition();
+        session.updateEye(eye.x, eye.y, eye.z);
+        if (target(mc, eye, true)) SpeakerStore.save(store);
+    }
+
+    /** 仅预览时由 tick 刷新，实际按键重新取准星，避免提交已失效的命中。 */
+    private static boolean target(Minecraft mc, Vec3 eye, boolean apply) {
         final HitResult hit = mc.hitResult;
-        boolean sneak = mc.player.isShiftKeyDown();
-        if (hit == null) {
-            if (session.emptyAction(sneak, message -> say(mc, message))) save(mc);
-            return;
+        if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+            session.clearAim();
+            if (!apply || (hit != null && hit.getType() != HitResult.Type.MISS)) return false;
+            if (hit == null || session.preset() != null)
+                return session.emptyAction(mc.player.isShiftKeyDown(), message -> say(mc, message));
         }
         final Vec3 loc = hit.getLocation();
         SpeakerState placed = null;
@@ -90,22 +98,18 @@ public final class SpeakerManager {
             final Vec3 normal = new Vec3(blockHit.getDirection().getStepX(),
                     blockHit.getDirection().getStepY(), blockHit.getDirection().getStepZ());
             final Vec3 anchor = loc.add(normal.scale(SURFACE_OFFSET));
-            placed = SpeakerState.place(
-                    anchor.x, anchor.y, anchor.z, mc.level.dimension().toString());
-            if (placed == null) {
-                say(mc, "§c[声源] 坐标非法,放置失败。");
-                return;
+            if (session.preset() != null) {
+                session.aim(anchor.x, anchor.y, anchor.z, normal.x, normal.z);
+                return apply && session.placePreview(message -> say(mc, message));
             }
-        } else if (hit.getType() != HitResult.Type.MISS) {
-            return;
+            placed = SpeakerState.place(anchor.x, anchor.y, anchor.z, mc.level.dimension().toString());
+            if (placed == null) {
+                say(mc, "§c[声源] 坐标非法，放置失败。");
+                return false;
+            }
         }
-        Vec3 eye = mc.player.getEyePosition();
-        if (session.edit(sneak, placed, eye.x, eye.y, eye.z, loc.x, loc.y, loc.z,
-                message -> say(mc, message))) save(mc);
-    }
-
-    private static void save(Minecraft mc) {
-        if (!SpeakerStore.save(store)) say(mc, "§e[声源] 布局未能写入文件，本次更改仅在本局生效。");
+        return apply && session.edit(mc.player.isShiftKeyDown(), placed, eye.x, eye.y, eye.z,
+                loc.x, loc.y, loc.z, message -> say(mc, message));
     }
 
     public static void tick() {
@@ -113,6 +117,9 @@ public final class SpeakerManager {
         bind(mc);
         if (mc.level == null || mc.player == null) return;
         Vec3 eye = mc.player.getEyePosition();
+        if (store.consumeSaveFailure()) say(mc, "§e[声源] 布局未能写入文件，本次更改仅在本局生效。");
+        session.updateEye(eye.x, eye.y, eye.z);
+        if (session.preset() != null) target(mc, eye, false);
         SpeakerLayout layout = layout();
         session.update(status(mc.level, eye, layout.first()),
                 layout.paired() ? status(mc.level, eye, layout.second()) : null, message -> say(mc, message));

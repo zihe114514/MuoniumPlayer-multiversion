@@ -20,6 +20,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntimeTest;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerSetupTest;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerState;
+import com.muoniumplayer.compat.mc.SpeakerManager;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -245,6 +248,32 @@ class EffectsWorkbenchRenderTest {
         Method method = EffectsWorkbench.class.getDeclaredMethod(name);
         method.setAccessible(true);
         method.invoke(workbench);
+    }
+
+    @Test
+    void speakerCalibrationFitsNarrowAndWideLayouts() throws Exception {
+        var anchor = SpeakerState.get();
+        Field session = field(SpeakerManager.class, "session");
+        Object previous = session.get(null);
+        try {
+            session.set(null, SpeakerSetupTest.calibratedPair());
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench workbench = fixture(width, 600, "ACOUSTICS");
+                try {
+                    field(EffectsWorkbench.class, "speakerDetails").setBoolean(workbench, true);
+                    render(workbench, width, 600, null);
+                    scrollTo(workbench, "scroll", 1);
+                    render(workbench, width, 600, output("acoustics-seat-" + width));
+                    List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+                    for (String key : new String[]{"compare", "calibrate", "reset"}) {
+                        assertNotNull(findHit(hits, "speaker." + key));
+                    }
+                } finally { workbench.onHostClosed(); }
+            }
+        } finally {
+            session.set(null, previous);
+            SpeakerState.set(anchor);
+        }
     }
 
     @Test

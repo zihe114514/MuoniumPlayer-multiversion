@@ -527,8 +527,9 @@ public final class SceneAcoustics {
         Audition solo = audition;
         int channel = solo != null && solo.token == playing.token && solo.until - System.nanoTime() > 0
                 ? solo.channel : -1;
-        leftBox.update(pair.left(), pair.room().wet, listenerX, listenerY, listenerZ, frames, channel == 1);
-        rightBox.update(pair.right(), pair.room().wet, listenerX, listenerY, listenerZ, frames, channel == 0);
+        SpeakerSeat.Correction seat = SpeakerSession.correction(playing.token);
+        leftBox.update(pair.left(), pair.room().wet, listenerX, listenerY, listenerZ, frames, channel == 1, seat.left());
+        rightBox.update(pair.right(), pair.room().wet, listenerX, listenerY, listenerZ, frames, channel == 0, seat.right());
         pairLeftRay.update(leftBox.x, leftBox.y, leftBox.z, rate);
         pairRightRay.update(rightBox.x, rightBox.y, rightBox.z, rate);
         for (int f = 0; f < frames; f++) {

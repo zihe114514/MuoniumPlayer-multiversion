@@ -2,7 +2,7 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 
 /** 一只物理音箱的音频线程状态。左读头传直达声，右读头传未遮挡的反射激励。 */
 final class SpeakerVoice {
-    private static final double SPEED = 343.0;
+    private static final double SPEED = SpeakerSeat.SPEED;
     private final StereoDelayLine line = new StereoDelayLine();
     private final SpeakerDirectivity radiation = new SpeakerDirectivity();
     private final EarlyReflections early = new EarlyReflections();
@@ -17,7 +17,7 @@ final class SpeakerVoice {
 
     void rebuild(int sampleRate) {
         rate = sampleRate;
-        line.rebuild((int) (168.0 * rate / SPEED) + 8);
+        line.rebuild((int) ((168.0 + SpeakerSeat.MAX_EXTRA_METERS) * rate / SPEED) + 8);
         early.rebuild(rate);
         radiation.rebuild(rate);
         fadeStep = 1.0 / (rate * .025);
@@ -36,9 +36,9 @@ final class SpeakerVoice {
     }
 
     void update(RoomPlan plan, float roomWet, double listenerX, double listenerY, double listenerZ,
-                int frames, boolean soloOther) {
+                int frames, boolean soloOther, SpeakerSeat.Trim trim) {
         audible = plan.hasSpeakerAnchor;
-        targetLevel = audible && !soloOther ? .5 : 0;
+        targetLevel = audible && !soloOther ? .5 * trim.gain() : 0;
         if (!audible) {
             if (initialized && level == 0) clear();
             return;
@@ -47,8 +47,9 @@ final class SpeakerVoice {
         y = plan.speakerY - listenerY;
         z = plan.speakerZ - listenerZ;
         radiation.update(plan, listenerX, listenerY, listenerZ);
-        double nextDirect = plan.directPathMeters * rate / SPEED;
-        double nextWet = plan.directDistanceMeters * rate / SPEED;
+        // 同一只箱的直达、早反射和尾音激励一同晚发，保留真实绕行距离。
+        double nextDirect = (plan.directPathMeters + trim.extraMeters()) * rate / SPEED;
+        double nextWet = (plan.directDistanceMeters + trim.extraMeters()) * rate / SPEED;
         double nextGain = plan.directGain * plan.dryGain;
         double nextSend = roomWet > 0 ? Math.min(1.0, plan.wet / roomWet) : 0;
         double targetCutoff = Math.log(plan.directCutoffHz);

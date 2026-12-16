@@ -5,6 +5,10 @@ import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+import com.muoniumplayer.compat.mc.SpeakerManager;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerLayout;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerPlacement;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerSession;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientSettings;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
@@ -161,6 +165,10 @@ public class EffectsWorkbench extends NcmSheet {
     private String active;
     private boolean acoustics, submersion, enclosure, rainfall, ambient, loudnessEnabled;
     private AcousticRayDebug.Report lastRayReport;
+    private boolean speakerDetails;
+    private SpeakerLayout describedLayout;
+    private String seatDescription;
+    private static final SpeakerPlacement.Preset[] SPEAKER_PRESETS = SpeakerPlacement.Preset.values();
     private String rayTiming, firstRayStats, secondRayStats;
     private int strength = 100, stableMs = 15_000;
     private String notice = "正在读取音效配置…";
@@ -1556,6 +1564,7 @@ public class EffectsWorkbench extends NcmSheet {
         slider(canvas, "acoustics.strength", new Box(row.x() + 17, row.y() + 58, width - 34, 24), strength, 0, 100, false,
                 v -> strength = (int) Math.round(v), interactive);
         top += 105;
+        top = drawSpeakers(canvas, top, width, interactive && !busy);
         boolean tracing = AcousticRayDebug.enabled();
         String hint = !acoustics || !enclosure
                 ? "开启场景声学和封闭空间后，回到世界查看声音路径。"
@@ -1565,6 +1574,79 @@ public class EffectsWorkbench extends NcmSheet {
                 () -> AcousticRayDebug.setEnabled(!AcousticRayDebug.enabled()), interactive);
         if (tracing && acoustics && enclosure) top = drawRayReport(canvas, top + 10, width, interactive);
         contentBounds(canvas, top + 12 - contentTop(view), interactive);
+    }
+
+    private double drawSpeakers(Canvas canvas, double top, double width, boolean interactive) {
+        double x = layout.viewport.x();
+        SpeakerSession session = SpeakerManager.controls();
+        boolean ready = session != null && session.ready();
+        String label = !ready ? "进入世界后可布置音响" : speakerDetails ? "收起音响布置与校准"
+                : session.preset() != null ? session.preset().title + "双箱 · 正在预览"
+                : session.worldOutput() ? "世界音响 · 布置与校准" : "随身播放 · 布置音响";
+        button(canvas, "acoustics.speakers", new Box(x, top, width, 36), label, Icon.CHEVRON,
+                () -> speakerDetails = !speakerDetails, ready && interactive, false, pageClip);
+        top += 48;
+        if (!ready || !speakerDetails) return top;
+        SpeakerLayout boxes = session.layout();
+        var preset = session.preset();
+        if (session.hasLayout()) {
+            String output = !acoustics ? "开启场景声学后可切换播放位置。"
+                    : boxes.first() == null ? "音响在其他维度。关闭可切回随身播放。"
+                    : boxes.paired() ? "蓝色为左箱，红色为右箱。关闭后保留布局，切回随身播放。"
+                    : "单箱播放整首歌。潜行瞄准另一处按音响键可添加右箱。";
+            top = environmentRow(canvas, "speaker.output", "使用世界音响", output, Icon.ROOM,
+                    new Box(x, top, width, 72), session.worldOutput(),
+                    () -> speakerAction(session, boxes, SpeakerSession.Action.OUTPUT), interactive && acoustics) + 10;
+            top = environmentRow(canvas, "speaker.hide", "隐藏音响标记", "只隐藏本世界的箱体与箭头。预览和调试射线仍可见。",
+                    Icon.ROOM, new Box(x, top, width, 72), session.hidden(),
+                    () -> speakerAction(session, boxes, SpeakerSession.Action.HIDE), interactive) + 12;
+        }
+        top = rayText(canvas, top, width, preset == null
+                ? "选一组双箱回到世界预览。也可以直接瞄准方块按音响键，逐台摆放。"
+                : "瞄准两箱中点，按音响键放置并替换本维度布局，朝空处按键取消。潜行朝空处按键可撤销。");
+        int columns = width < 315 ? 1 : 3;
+        double w = (width - 8 * (columns - 1)) / columns;
+        for (int i = 0; i < SPEAKER_PRESETS.length; i++) {
+            var choice = SPEAKER_PRESETS[i];
+            chip(canvas, "speaker.preset." + choice.name(), new Box(x + (i % columns) * (w + 8), top, w, 32),
+                    choice.title + " " + choice.spacing + " 格", preset == choice,
+                    () -> session.preview(boxes, preset == choice ? null : choice), interactive, pageClip);
+            if ((i + 1) % columns == 0) top += 40;
+        }
+        if (preset != null) {
+            button(canvas, "speaker.cancel", new Box(x, top, width, 32), "取消预览", null,
+                    () -> session.preview(boxes, null), interactive, false, pageClip);
+            top += 42;
+        }
+        if (!boxes.paired()) return top + 8;
+        if (describedLayout != boxes) {
+            describedLayout = boxes;
+            seatDescription = boxes.seat() == null ? null : boxes.seat().describe(boxes);
+        }
+        top = rayText(canvas, top + 6, width, "按座位距离对齐两箱的声音。走开后补偿固定。"
+                + (acoustics && session.worldOutput() ? "" : "\n开启场景声学和世界音响后可试听。"));
+        if (boxes.seat() != null) {
+            top = environmentRow(canvas, "speaker.compare", "听音位校准", "关闭即可对比原始物理声场，保留听音位。",
+                    Icon.ROOM, new Box(x, top, width, 72), boxes.seat().enabled(),
+                    () -> speakerAction(session, boxes, SpeakerSession.Action.COMPARE), interactive) + 10;
+            top = rayText(canvas, top, width, seatDescription);
+        }
+        boolean split = boxes.seat() != null && width >= 315;
+        double actionWidth = split ? (width - 8) * .5 : width;
+        button(canvas, "speaker.calibrate", new Box(x, top, actionWidth, 34),
+                boxes.seat() == null ? "在此校准双箱" : "改用当前位置", null,
+                () -> speakerAction(session, boxes, SpeakerSession.Action.CALIBRATE), interactive, true, pageClip);
+        if (boxes.seat() != null) {
+            if (!split) top += 42;
+            button(canvas, "speaker.reset", new Box(split ? x + actionWidth + 8 : x, top, actionWidth, 34),
+                    "清除校准", null, () -> speakerAction(session, boxes, SpeakerSession.Action.RESET),
+                    interactive, false, pageClip);
+        }
+        return top + 50;
+    }
+
+    private void speakerAction(SpeakerSession session, SpeakerLayout boxes, SpeakerSession.Action action) {
+        session.control(boxes, action, text -> message(text.replace("§a", "").replace("§e", ""), NoticeTone.INFO));
     }
 
     private double drawRayReport(Canvas canvas, double top, double width, boolean interactive) {
