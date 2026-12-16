@@ -97,10 +97,8 @@ public final class FoliaStemSeparator {
             output = File.createTempFile("folia-stems-", ".json");
             FoliaRunner.writePlanes(input, samples, 2);
             script = FoliaRunner.script("folia_htdemucs.py");
-            FoliaRunner.run(output, new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
-                    script.getAbsolutePath(), input.getAbsolutePath(), "-",
-                    FoliaModelManager.path(kind).getAbsolutePath(),
-                    materialPart == null ? "-" : materialPart.getAbsolutePath()), TIMEOUT_SECONDS);
+            FoliaRunner.run(output, FoliaRunner.stemCommand(FoliaModelManager.pythonExecutable(),
+                    script, input, FoliaModelManager.path(kind), materialPart), TIMEOUT_SECONDS);
             JsonObject root = JsonParser.parseString(new String(Files.readAllBytes(output.toPath()),
                     StandardCharsets.UTF_8)).getAsJsonObject();
             FoliaStemProfile profile = new FoliaStemProfile();

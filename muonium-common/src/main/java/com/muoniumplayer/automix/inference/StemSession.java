@@ -156,9 +156,7 @@ final class StemSession implements FoliaMusicSeparator.Model {
             script = FoliaRunner.script("folia_music_stems.py");
             try {
                 int threads = Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors() / 3));
-                process = new ProcessBuilder(id.python.path.getAbsolutePath(), script.getAbsolutePath(),
-                        id.weights.path.getAbsolutePath(), Integer.toString(threads), Integer.toString(id.profile.channels))
-                        .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                process = FoliaRunner.startStemSession(id.python.path, script, id.weights.path, threads, id.profile.channels);
             } catch (IOException | RuntimeException failure) {
                 FoliaRunner.delete(script);
                 throw failure;

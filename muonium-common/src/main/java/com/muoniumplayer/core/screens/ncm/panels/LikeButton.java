@@ -79,14 +79,13 @@ public final class LikeButton {
         outline.setHidden(!likeable);
         outline.setClickable(likeable);
 
-        this.solid = new AnimatedSvgWidget(AnimatedIcons.like());
+        this.solid = new AnimatedSvgWidget(AnimatedIcons::like, AnimatedIcons::likeSolid);
         host.addChild(solid);
         solid.setShouldOverrideMouseCursor(true);
         solid.setClickable(likeable);
         // 先按未喜欢收起来，等下面那个每帧都跑的回调来翻 —— 别让它自己藏自己，
         // renderWidget 在 isHidden() 时连 beforeRenderCallback 都不跑，藏了就没机会回来。
         solid.setHidden(true);
-        solid.setPlayback(AnimatedIcons.likeSolid());
 
         final AbstractWidget.OnClickCallback click = (x, y, mouseButton) ->
                 mouseButton == 0 && likeable && toggleLiked(music, solid);
@@ -120,7 +119,7 @@ public final class LikeButton {
         music = target;
         outline.setAlpha(1f);
         solid.setHidden(true);
-        solid.setPlayback(AnimatedIcons.likeSolid());
+        solid.resetPlayback();
     }
 
     double getWidth() {

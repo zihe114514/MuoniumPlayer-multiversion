@@ -14,6 +14,18 @@ import java.util.concurrent.TimeUnit;
 final class FoliaRunner {
     private FoliaRunner() {}
 
+    static ProcessBuilder stemCommand(File python, File script, File input, File weights, File material) {
+        return new ProcessBuilder(python.getAbsolutePath(), script.getAbsolutePath(), input.getAbsolutePath(),
+                "-", weights.getAbsolutePath(), material == null ? "-" : material.getAbsolutePath());
+    }
+
+    static Process startStemSession(File python, File script, File weights, int threads, int channels)
+            throws IOException {
+        return new ProcessBuilder(python.getAbsolutePath(), script.getAbsolutePath(), weights.getAbsolutePath(),
+                Integer.toString(threads), Integer.toString(channels))
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+
     static float[] resample(float[] input, int from, int to) {
         if (from == to || input.length == 0) return input;
         int length = Math.max(1, (int) Math.round(input.length * (double) to / from));

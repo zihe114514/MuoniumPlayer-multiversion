@@ -19,16 +19,23 @@ import java.util.function.Supplier;
 public class AnimatedSvgWidget extends AbstractWidget<AnimatedSvgWidget> {
 
     private final Supplier<SmilSvg> source;
+    private final Supplier<SvgPlayback> initialPlayback;
     private SvgPlayback playback;
 
-    private AnimatedSvgWidget(Supplier<SmilSvg> source) {
-        this.source = source == null ? () -> null : source;
-        this.playback = SvgPlayback.looping(this.source.get());
+    /** 列表布局及复用不需要原生画布，等可见图标第一次绘制时再加载。 */
+    public AnimatedSvgWidget(Supplier<SmilSvg> source, Supplier<SvgPlayback> initialPlayback) {
+        this.source = source;
+        this.initialPlayback = initialPlayback;
         this.setClickable(false);
     }
 
     public AnimatedSvgWidget(SmilSvg svg) {
-        this(() -> svg);
+        this(() -> svg, () -> SvgPlayback.looping(svg));
+        this.playback = initialPlayback.get();
+    }
+
+    public void resetPlayback() {
+        playback = null;
     }
 
     /** 换掉时钟：从循环改成「只播一轮」，或者反过来。 */
@@ -40,9 +47,9 @@ public class AnimatedSvgWidget extends AbstractWidget<AnimatedSvgWidget> {
     @Override
     public void onRender(double mouseX, double mouseY) {
         SmilSvg svg = source.get();
-        if (svg == null || playback == null) {
-            return;
-        }
+        if (svg == null) return;
+        if (playback == null) playback = initialPlayback.get();
+        if (playback == null) return;
         // 染色口子留在这里但默认不开：这几枚素材各自带色（红心、紫星光、红扫描框），
         // 染成单色反而难看；真要跟着主题色，走 PanelLoadingWidget 那条按强调色染的路。
         svg.drawIn(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
