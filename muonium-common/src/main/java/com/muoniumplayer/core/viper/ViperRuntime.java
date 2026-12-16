@@ -343,7 +343,11 @@ public final class ViperRuntime {
                 return;
             }
             com.muoniumplayer.core.ncm.music.AudioPlayer.ensureAudioBackend();
-            Engine.getEngine().setOutputProcessor(PROCESSOR);
+            var tracks = com.muoniumplayer.core.ncm.music.acoustics.PortableTracks.INSTANCE;
+            Engine.getEngine().setOutputProcessor((samples, channels, rate) -> {
+                tracks.process(samples, channels, rate);
+                PROCESSOR.process(samples, channels, rate);
+            });
             installed = true;
             System.out.println("[MuoniumPlayer/ViPER] 输出处理器已挂接（" + ConfigPaths.VIPER_DIR + "）");
         }

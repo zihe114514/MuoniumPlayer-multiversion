@@ -277,6 +277,46 @@ class EffectsWorkbenchRenderTest {
     }
 
     @Test
+    void portableTrackPanelHasIndependentSwitchAndDraggableMuteTargets() throws Exception {
+        var tracks = com.muoniumplayer.core.ncm.music.acoustics.PortableTracks.INSTANCE;
+        var state = field(tracks.getClass(), "field");
+        Object previous = state.get(tracks);
+        try {
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench sheet = fixture(width, 600, "TRACKS");
+                try {
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(false));
+                    render(sheet, width, 600, output("portable-stereo-" + width)).geometry.assertContained();
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(true));
+                    render(sheet, width, 600, output("portable-" + width)).geometry.assertContained();
+                    var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
+                    for (String id : new String[]{"nav.TRACKS", "page.master", "tracks.prepare", "tracks.preset.VOCAL",
+                            "tracks.mute.1", "tracks.solo.2", "tracks.level.3"}) assertNotNull(findHit(hits, id));
+                    Object node = findHit(hits, "tracks.node.2");
+                    Box box = hitBox(node);
+                    field(EffectsWorkbench.class, "mouseX").setDouble(sheet, box.centerX());
+                    field(EffectsWorkbench.class, "mouseY").setDouble(sheet, box.centerY());
+                    Method start = EffectsWorkbench.class.getDeclaredMethod("beginDrag", node.getClass());
+                    Method drag = EffectsWorkbench.class.getDeclaredMethod("applyDrag", double.class, double.class);
+                    Method end = EffectsWorkbench.class.getDeclaredMethod("finishDrag", boolean.class);
+                    start.setAccessible(true);
+                    drag.setAccessible(true);
+                    end.setAccessible(true);
+                    start.invoke(sheet, node);
+                    drag.invoke(sheet, box.centerX() - 45, box.centerY() + 22);
+                    end.invoke(sheet, true);
+                    assertTrue(tracks.field().x(2, 0) < 0);
+                    assertFalse(tracks.field().muted(2));
+                    render(sheet, width, 600, null);
+                    start.invoke(sheet, findHit(hits, "tracks.node.2"));
+                    end.invoke(sheet, true);
+                    assertTrue(tracks.field().muted(2));
+                } finally { sheet.onHostClosed(); }
+            }
+        } finally { state.set(tracks, previous); }
+    }
+
+    @Test
     void stageBoxesExposeIndependentControlsAtBothWidths() throws Exception {
         var anchor = SpeakerState.get();
         Field session = field(SpeakerManager.class, "session");

@@ -196,7 +196,8 @@ public final class ConcertStage {
         if (active == null) return null;
         if (!enabled) active.status = "请开启场景声学和世界音响";
         if (reader != null && observing != enabled) {
-            reader.setFrameObserver(enabled ? active.mix : null);
+            if (enabled) reader.setFrameObserver(active.mix);
+            else reader.clearFrameObserver(active.mix);
             observing = enabled;
         }
         return enabled ? active : null;
@@ -209,7 +210,7 @@ public final class ConcertStage {
             pending.job.cancel(false);
             pending = null;
         }
-        if (reader != null) reader.setFrameObserver(null);
+        if (reader != null && active != null) reader.clearFrameObserver(active.mix);
         observing = false;
         reader = null;
         active = null;

@@ -34,7 +34,7 @@ public final class EffectsPaint implements AutoCloseable {
         this.palette = java.util.Objects.requireNonNull(palette, "palette");
     }
 
-    public enum Icon { PRESETS, EQ, EFFECTS, ROOM, AMBIENT, LOUDNESS, CLOSE, BACK, CHECK, PLUS, IMPORT,
+    public enum Icon { PRESETS, EQ, EFFECTS, TRACKS, ROOM, AMBIENT, LOUDNESS, CLOSE, BACK, CHECK, PLUS, IMPORT,
         REFRESH, COPY, DELETE, UNDO, REDO, POWER, SEARCH, CHEVRON, WATER, RAIN, SAVE }
 
     private final Paint fill = new Paint().setAntiAlias(true);
@@ -254,6 +254,12 @@ public final class EffectsPaint implements AutoCloseable {
                     outline(canvas, new Box(3, 4, 14, 13), 4, 1.6, color);
                     segment(canvas, 6, 1, 14, 1, color);
                     circle(canvas, 10, 10.5, 2.3, color);
+                }
+                case TRACKS -> {
+                    outline(canvas, new Box(2.5, 2.5, 15, 15), 7.5, 1.3, color);
+                    circle(canvas, 10, 10, 2.6, color);
+                    circle(canvas, 4.7, 4.7, 2.2, color);
+                    circle(canvas, 16.2, 14.2, 2.2, color);
                 }
                 case ROOM -> {
                     segment(canvas, 3, 9, 10, 3, color); segment(canvas, 10, 3, 17, 9, color);

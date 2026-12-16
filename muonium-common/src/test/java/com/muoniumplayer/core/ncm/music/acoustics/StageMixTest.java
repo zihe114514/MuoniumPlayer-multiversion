@@ -148,6 +148,46 @@ class StageMixTest {
         }
     }
 
+    @Test void portablePointsFollowActualReaderAndDoNotStealANewerObserver() throws IOException {
+        StageMaterial material = StageMaterial.ai(wav("ai", 48000, 0x33, 0, 0, 4096, 0),
+                FRAMES, new CancellationToken());
+        SynthesisEngine engine = new SynthesisEngine(null);
+        engine.setRealTime(false);
+        engine.start(48000);
+        try {
+            VariableRateStereoReader reader = new VariableRateStereoReader();
+            engine.add(reader);
+            for (int i = 0; i < 2; i++) {
+                ChannelOut channel = new ChannelOut();
+                engine.add(channel);
+                channel.setChannelIndex(i);
+                reader.output.connect(i, channel.input, 0);
+                channel.start();
+            }
+            var clock = new StemClock();
+            var mix = new PortableMix();
+            var controls = TrackField.initial(true).solo(2).move(2, 1, 0, 0);
+            reader.rate.set(48000);
+            reader.amplitude.set(.5);
+            reader.dataQueue.queue(new FloatSample(new float[FRAMES * 2], 2), 13000, 11000);
+            reader.setFrameObserver(clock);
+            reader.clearFrameObserver(new StemClock());
+            double[] last = new double[2];
+            engine.setOutputProcessor((pcm, channels, rate) -> {
+                mix.render(pcm, clock, engine.getFrameCount(), FRAMES, material, controls, true);
+                last[0] = pcm[0];
+                last[1] = pcm[1];
+            });
+            for (int i = 0; i < 42; i++) engine.generateNextBuffer();
+            assertTrue(mix.synced);
+            assertTrue(last[1] < -.09 && last[0] < 0 && last[0] > last[1] * .4, Arrays.toString(last));
+            reader.clearFrameObserver(clock);
+            engine.generateNextBuffer();
+            assertFalse(mix.synced);
+            assertArrayEquals(new double[2], last);
+        } finally { engine.stop(); }
+    }
+
     @Test void isolatedSurroundVoiceReachesBothEarsAndReversesOnTurningAround() throws IOException {
         StageMaterial material = StageMaterial.load(wav("quad", 48000, 0x33, 0, 0, 8192, 0),
                 FRAMES, new CancellationToken());

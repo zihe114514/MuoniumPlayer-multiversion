@@ -638,6 +638,9 @@ public final class FoliaModelManager {
         return found;
     }
 
+    /** 仅后台调用，长曲推理前同时检查大小和内容。 */
+    public static boolean verifiedStems() { return verify(path(Kind.HTDEMUCS), Kind.HTDEMUCS); }
+
     private static boolean verify(File file, Kind kind) {
         if (kind.bytes <= 0L || file.length() != kind.bytes || kind.sha256 == null) return false;
         try {

@@ -143,6 +143,7 @@ public final class AcousticsRuntime {
     public static void onClientTick(ListenerSampler sampler) {
         try {
             final boolean enabled = AcousticsSettings.isEnabled();
+            PortableTracks.INSTANCE.tick(enabled && sampler != null && sampler.worldOutput());
             if (AcousticRayDebug.enabled() && !wantsEnclosure() && AcousticRayDebug.current() != null) {
                 AcousticRayDebug.publish(null);
             }

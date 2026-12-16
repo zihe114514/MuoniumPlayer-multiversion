@@ -6,11 +6,8 @@ import java.util.Arrays;
 
 /** 读头与最终输出回调在同一条合成线程。仅保留最近一段的对应关系，不维护第二个播放时钟。 */
 final class StageMix implements VariableRateStereoReader.FrameObserver {
-    private static final int SIZE = 512, MASK = SIZE - 1;
     private static final double STEP = 1.0 / (StageMaterial.RATE * .020);
-    private final long[] stamp = new long[SIZE];
-    private final int[] source = new int[SIZE];
-    private final double[] amp = new double[SIZE], left = new double[SIZE], right = new double[SIZE];
+    private final StemClock clock = new StemClock();
     private final double[] gains = {1, 1, 1, 1};
     final double[] output = new double[4];
     private final double[] points = new double[6];
@@ -25,7 +22,6 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
     volatile StageRack rack;
     StageRack current;
     final StageMaterial material;
-    private int index;
     private double amount, mains;
     private int enabled;
     private boolean toMains, original;
@@ -36,16 +32,10 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
         rack = new StageRack(rig);
         for (int i = 0; i < 4; i++) sends[i * 4 + i] = 1;
         Arrays.fill(sends, 16, 20, .5);
-        Arrays.fill(stamp, Long.MIN_VALUE);
     }
 
     @Override public void frame(long outputFrame, int sampleFrame, double gain, double l, double r) {
-        int i = (int) outputFrame & MASK;
-        stamp[i] = outputFrame;
-        source[i] = sampleFrame;
-        amp[i] = gain;
-        left[i] = l;
-        right[i] = r;
+        clock.frame(outputFrame, sampleFrame, gain, l, r);
     }
 
     boolean prepare(double[] pcm, int offset, int frames, long end, ConcertStage.Controls controls, boolean spatial) {
@@ -56,7 +46,7 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
                     StagePlan plan, StageRack next) {
         original = controls.mode() == ConcertStage.Mode.ORIGINAL;
         if (original && amount == 0) return reset();
-        if (material != null && !aligned(pcm, offset, frames, end)) return reset();
+        if (material != null && !clock.aligned(pcm, offset, frames, end, material)) return reset();
         if (current != next) {
             for (int i = 0; i < 5; i++) {
                 if (current == null || current.source(i) != next.source(i)) {
@@ -80,22 +70,6 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
         return true;
     }
 
-    private boolean aligned(double[] pcm, int offset, int frames, long end) {
-        if (pcm.length / 2 > SIZE) return false;
-        long start = end - pcm.length / 2 + offset;
-        index = (int) start & MASK;
-        int first = source[index];
-        if (first < 0 || first > material.frames - frames) return false;
-        for (int f = 0; f < frames; f++) {
-            int i = (index + f) & MASK;
-            int p = 2 * (offset + f);
-            // 不覆盖其他播放器、转场、失效的队列数据或未识别的后处理。
-            if (stamp[i] != start + f || source[i] != first + f
-                    || !(Math.abs(left[i] - pcm[p]) < 1e-5 && Math.abs(right[i] - pcm[p + 1]) < 1e-5)
-                    || !Double.isFinite(amp[i])) return false;
-        }
-        return true;
-    }
 
     boolean reset() {
         amount = 0;
@@ -140,8 +114,8 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
             points[4] = points[0] + points[2] * .625;
             points[5] = points[1] + points[3] * .625;
         } else {
-            material.split(source[index], gains, points);
-            level *= amp[index];
+            material.split(clock.source(), gains, points);
+            level *= clock.advance();
         }
         // 分频在路由之前，每条轨只滤一次。低音炮不可用或静音时自动恢复全频。
         boolean bass = useSub && current.db(StageRack.SUB) > StageRack.MUTE_DB && !toMains && !original;
@@ -165,6 +139,5 @@ final class StageMix implements VariableRateStereoReader.FrameObserver {
         output[1] = r * (1 - amount) + output[1] * level;
         output[2] *= level;
         output[3] *= level;
-        index = (index + 1) & MASK;
     }
 }

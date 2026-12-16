@@ -74,8 +74,28 @@ final class StageMaterial {
                 || (count == 6 && (mask == 0x3f || mask == 0x60f));
     }
 
+    static StageMaterial ai(Path file, int frames, CancellationToken cancel) throws IOException {
+        PortableStemCache.checkBudget(frames);
+        try (var decoder = FfmpegAudioDecoder.open(AudioInput.file(file), new OutputSpec(RATE, null), cancel)) {
+            if (decoder.info().outputChannels() != 4 || decoder.outputChannelMask() != 0x33)
+                throw new IOException("分轨缓存声道不匹配");
+            Track packed = decode(decoder, 4, frames, "AI 分轨", cancel, 2);
+            return new StageMaterial(new Track[]{packed}, frames, 4);
+        }
+    }
+
+    /** AI 缓存内部顺序是贝斯、其他、人声、鼓，每轨为一个单独的点声源。 */
+    void points(int frame, double[] values) {
+        for (int i = 0; i < 4; i++) values[i] = tracks[0].sample(frame, i);
+    }
+
     private static Track decode(FfmpegAudioDecoder decoder, int channels, int frames, String label,
                                 CancellationToken cancel) throws IOException {
+        return decode(decoder, channels, frames, label, cancel, 1);
+    }
+
+    private static Track decode(FfmpegAudioDecoder decoder, int channels, int frames, String label,
+                                CancellationToken cancel, int scale) throws IOException {
         Track track = new Track(channels, frames);
         PcmBlock block = new PcmBlock(PAGE, channels);
         int pos = 0;
@@ -87,7 +107,7 @@ final class StageMaterial {
                 short[] page = track.pcm[index >> SHIFT];
                 int base = (index & (PAGE - 1)) * channels;
                 for (int c = 0; c < channels; c++) {
-                    float sample = block.samples()[f * channels + c];
+                    float sample = block.samples()[f * channels + c] * scale;
                     if (!Float.isFinite(sample) || Math.abs(sample) > 2) throw new IOException(label + " 电平异常");
                     // 保留 6 dB 峰值余量，按声道量化。最后仍有主输出保护。
                     page[base + c] = (short) Math.round(sample * 16383);

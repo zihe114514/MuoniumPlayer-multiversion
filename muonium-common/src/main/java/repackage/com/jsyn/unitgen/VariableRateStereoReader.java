@@ -43,8 +43,12 @@ public class VariableRateStereoReader extends VariableRateDataReader {
     }
     private volatile FrameObserver observer;
 
-    public void setFrameObserver(FrameObserver observer) {
+    public synchronized void setFrameObserver(FrameObserver observer) {
         this.observer = observer;
+    }
+
+    public synchronized void clearFrameObserver(FrameObserver expected) {
+        if (observer == expected) observer = null;
     }
 
     public VariableRateStereoReader() {
