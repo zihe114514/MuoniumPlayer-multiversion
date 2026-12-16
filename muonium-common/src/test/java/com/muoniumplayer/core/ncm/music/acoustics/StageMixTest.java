@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music.acoustics;
 
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
+import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import repackage.com.jsyn.data.FloatSample;
@@ -18,7 +19,7 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class StageMixTest {
+public class StageMixTest {
     @TempDir Path folder;
     private static final double[] ALL = {1, 1, 1, 1};
     private static final ConcertStage.Controls FOUR = new ConcertStage.Controls(ConcertStage.Mode.FOUR, -1, 0);
@@ -148,9 +149,19 @@ class StageMixTest {
         }
     }
 
+    @Test void sixPointsRemainDiscreteAfterFfmpegResampling() throws IOException {
+        StageMaterial six = StageMaterial.ai(wav("six", 44100, 0x3f, 0, 0, 0, 0, 4096, -2048),
+                FRAMES, new CancellationToken(), Profile.SIX);
+        double[] out = new double[6];
+        six.points(4500, out);
+        assertArrayEquals(new double[]{0, 0, 0, 0, .25, -.125}, out, .0002);
+        six.points(18000, out);
+        assertArrayEquals(new double[]{0, 0, 0, 0, -.25, .125}, out, .0002);
+    }
+
     @Test void portablePointsFollowActualReaderAndDoNotStealANewerObserver() throws IOException {
         StageMaterial material = StageMaterial.ai(wav("ai", 48000, 0x33, 0, 0, 4096, 0),
-                FRAMES, new CancellationToken());
+                FRAMES, new CancellationToken(), Profile.FOUR);
         SynthesisEngine engine = new SynthesisEngine(null);
         engine.setRealTime(false);
         engine.start(48000);
@@ -166,7 +177,7 @@ class StageMixTest {
             }
             var clock = new StemClock();
             var mix = new PortableMix();
-            var controls = TrackField.initial(true).solo(2).move(2, 1, 0, 0);
+            var controls = TrackField.initial(4).solo(2).move(2, 1, 0, 0);
             reader.rate.set(48000);
             reader.amplitude.set(.5);
             reader.dataQueue.queue(new FloatSample(new float[FRAMES * 2], 2), 13000, 11000);
@@ -194,12 +205,29 @@ class StageMixTest {
         var pair = new SpeakerLayout(SpeakerState.place(-3, 0, 0, "world"), SpeakerState.place(3, 0, 0, "world"));
         SpeakerLayout rig = StagePlan.arrange(pair, false);
         var mix = new StageMix(material, rig);
+        assertDirectional(pair, mix, new StagePlan(rig, plan(rig.first()), plan(rig.second())));
+    }
+
+    @Test void guitarAndPianoEachFollowTheirOwnWorldPositionWhenTurning() throws IOException {
+        var pair = new SpeakerLayout(SpeakerState.place(-3, 0, 0, "world"), SpeakerState.place(3, 0, 0, "world"));
+        StageRack rack = StageRack.concert(pair);
+        StagePlan plan = new StagePlan(rack.rig, plan(rack.rig.first()), plan(rack.rig.second()),
+                plan(rack.fill), plan(rack.sub));
+        double[] balance = new double[2];
+        for (int i = 0; i < 2; i++) {
+            var material = StageMaterial.ai(wav("wing" + i, 48000, 0x3f, 0, 0, 0, 0,
+                    i == 0 ? 4096 : 0, i == 1 ? 4096 : 0), FRAMES, new CancellationToken(), Profile.SIX);
+            balance[i] = assertDirectional(pair, new StageMix(material, rack, true), plan);
+        }
+        assertTrue(balance[0] * balance[1] < -.001, Arrays.toString(balance));
+    }
+
+    private static double assertDirectional(SpeakerLayout pair, StageMix mix, StagePlan stage) {
         var token = new SpeakerSession.Route(pair);
         long[] end = {0};
         token.stage = new ConcertStage.Playback(() -> end[0], mix);
         var left = plan(pair.first());
         var right = plan(pair.second());
-        var stage = new StagePlan(rig, plan(rig.first()), plan(rig.second()));
         try {
             SceneAcoustics.route(token, true);
             SceneAcoustics.applyPair(new StereoPlan(left, right, left, stage));
@@ -225,6 +253,7 @@ class StageMixTest {
                 balance[side] = (l - r) / (l + r);
             }
             assertTrue(balance[0] * balance[1] < -.001, Arrays.toString(balance));
+            return balance[0];
         } finally {
             SceneAcoustics.route(null, false);
             SceneAcoustics.setListenerPose(0, 0, 0, 0, 0, 1, 0, 1, 0);
@@ -235,6 +264,93 @@ class StageMixTest {
     private static RoomPlan plan(SpeakerState box) {
         return StagePlan.direct(box, new AcousticPassage(new AcousticPassage.Point(box.x(), box.y(), box.z()),
                 new AcousticPassage.Point(0, 0, 4)), RoomPlan.idle());
+    }
+
+    public static SpeakerSession sixStage(Path directory) throws IOException {
+        StageMixTest fixture = new StageMixTest();
+        fixture.folder = directory;
+        Path wave = fixture.wav("concert", 44100, 0x3f, 1024, 2048, 3072, 4096, 5120, 6144);
+        StageMaterial material = StageMaterial.ai(wave, FRAMES, new CancellationToken(), Profile.SIX);
+        SpeakerSession session = SpeakerSetupTest.calibratedPair();
+        StageRack rack = StageRack.concert(session.layout());
+        assertNotNull(rack);
+        session.concert().install(new ConcertStage.Playback(() -> 0, new StageMix(material, rack, true)));
+        return session;
+    }
+
+    @Test void concertSendsAllSixFullRangeTracksAndSwapsThemWithoutChangingSeatOrTrim() throws Exception {
+        SpeakerState previous = SpeakerState.get();
+        SpeakerSession session;
+        try { session = sixStage(folder); }
+        finally { SpeakerState.set(previous); }
+        var stage = session.concert();
+        StageRack rack = stage.rack();
+        assertTrue(stage.six());
+        assertEquals("钢琴", stage.label(5));
+        for (int i = 0; i < 6; i++) {
+            assertEquals(i, rack.source(i));
+            assertNotNull(rack.box(session.layout(), i));
+            for (int j = 0; j < i; j++) assertNotEquals(rack.box(session.layout(), i), rack.box(session.layout(), j));
+        }
+        var layout = session.layout();
+        var aligned = rack.align(layout, 0, 2, 8);
+        assertNotNull(aligned);
+        var swap = aligned.adjust(5, -4, 8).route(5, 2);
+        assertEquals(5, swap.source(2));
+        assertEquals(2, swap.source(5));
+        assertEquals(8, swap.ms(5));
+        assertEquals(-4, swap.db(5));
+        assertSame(swap, swap.route(4, -1));
+        assertTrue(StageRack.sameGeometry(swap, rack));
+        stage.route(4, 1);
+        assertEquals(1, stage.rack().source(4));
+        assertEquals(4, stage.rack().source(1));
+        stage.removeAux(5);
+        assertNotNull(stage.rack().sub);
+
+        Path wav = folder.resolve("concert.wav");
+        try (var file = new java.io.RandomAccessFile(wav.toFile(), "r")) {
+            float[][] cached = PortableStemCache.readWindow(file, Profile.SIX, 300, 3000);
+            assertNotNull(cached);
+            assertEquals(-.25, cached[0][0], .0001);
+            assertEquals(-.0625, cached[1][0], .0001);
+            assertEquals(-.1875, cached[2][0], .0001);
+            assertNull(PortableStemCache.readWindow(file, Profile.FOUR, 0, 100));
+            assertNull(PortableStemCache.readWindow(file, Profile.SIX, 495, 2000));
+        }
+        StageMaterial material = StageMaterial.ai(wav, FRAMES, new CancellationToken(), Profile.SIX);
+        var mix = new StageMix(material, rack, true);
+        var full = new StagePlan(rack.rig, plan(rack.rig.first()), plan(rack.rig.second()), plan(rack.fill), plan(rack.sub));
+        var partial = new StagePlan(rack.rig, full.a(), full.b(), full.fill(), null);
+        double[] pcm = new double[128];
+        for (int block = 0; block < 100; block++) {
+            int f = block * 64;
+            for (int i = 0; i < 64; i++) mix.frame(f + i, f + i, 1, 0, 0);
+            var controls = block < 64 ? FOUR : new ConcertStage.Controls(ConcertStage.Mode.FOUR, 2, 0);
+            assertTrue(mix.prepare(pcm, 0, 64, f+64, controls, true, block < 88 ? full : partial,
+                    block < 32 ? rack : swap));
+            for (int i = 0; i < 64; i++) mix.next(0, 0);
+            if (block == 30) {
+                for (int i = 0; i < 4; i++) assertEquals((i+1)*1.55/16, mix.output[i], .0003);
+                assertEquals(5*1.55/16, mix.fill, .0003);
+                assertEquals(6*1.55/16, mix.sub, .0003);
+            }
+            if (block == 60) {
+                assertEquals(3*1.55/16, mix.sub, .0003);
+                assertEquals(6*1.55/16, mix.output[2], .0003);
+            }
+            if (block == 84) {
+                assertArrayEquals(new double[4], mix.output, .0001);
+                assertEquals(3*1.55/16, mix.sub, .0003);
+            }
+        }
+        assertEquals(3*1.55/16, mix.output[1], .0003);
+        assertEquals(0, mix.sub, 1e-6);
+        float[] wet = new float[2];
+        mix.aimTail(5, 3, 0, 0, 1, 0, 0, 2048);
+        mix.addTail(5, 1, wet, 0);
+        assertTrue(wet[1] > wet[0]);
+        assertEquals(.78, (wet[0]+wet[1])*.5, .001);
     }
 
     @Test void rigUsesWorldSpaceAndExtraPathsRespectWallsAndRange() {

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music.acoustics;
 
+import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
 import com.muoniumplayer.core.audio.ffmpeg.AudioInput;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.audio.ffmpeg.FfmpegAudioDecoder;
@@ -18,17 +19,23 @@ final class StageMaterial {
     private static final String[] STEM_FILES = {"bass", "other", "vocals", "drums"};
     private static final long MAX_BYTES = 256L << 20;
     final boolean stems;
+    final boolean ai;
     final int frames;
     final int channels;
     final String description;
     private final Track[] tracks;
 
     private StageMaterial(Track[] tracks, int frames, int channels) {
+        this(tracks, frames, channels, false);
+    }
+
+    private StageMaterial(Track[] tracks, int frames, int channels, boolean ai) {
+        this.ai = ai;
         this.tracks = tracks;
         this.frames = frames;
         this.channels = channels;
         stems = tracks.length == 4;
-        description = (stems ? "原始分轨 · 4 轨" : channels == 6 ? "原生 5.1 · 四箱下混" : "原生四声道")
+        description = (ai ? "AI 六轨" : stems ? "原始分轨 · 4 轨" : channels == 6 ? "原生 5.1 · 四箱下混" : "原生四声道")
                 + " · " + ((long) frames * channels * 2 >> 20) + " MiB";
     }
 
@@ -74,19 +81,24 @@ final class StageMaterial {
                 || (count == 6 && (mask == 0x3f || mask == 0x60f));
     }
 
-    static StageMaterial ai(Path file, int frames, CancellationToken cancel) throws IOException {
-        PortableStemCache.checkBudget(frames);
+    static StageMaterial ai(Path file, int frames, CancellationToken cancel, Profile profile) throws IOException {
+        PortableStemCache.checkBudget(frames, profile);
         try (var decoder = FfmpegAudioDecoder.open(AudioInput.file(file), new OutputSpec(RATE, null), cancel)) {
-            if (decoder.info().outputChannels() != 4 || decoder.outputChannelMask() != 0x33)
+            if (decoder.info().outputChannels() != profile.channels || decoder.outputChannelMask() != profile.mask)
                 throw new IOException("分轨缓存声道不匹配");
-            Track packed = decode(decoder, 4, frames, "AI 分轨", cancel, 2);
-            return new StageMaterial(new Track[]{packed}, frames, 4);
+            Track packed = decode(decoder, profile.channels, frames, "AI 分轨", cancel, 2);
+            return new StageMaterial(new Track[]{packed}, frames, profile.channels, true);
         }
     }
 
-    /** AI 缓存内部顺序是贝斯、其他、人声、鼓，每轨为一个单独的点声源。 */
+    /** AI 缓存内部顺序是贝斯、其他、人声、鼓，六轨再加吉他和钢琴，每轨为一个单独的点声源。 */
     void points(int frame, double[] values) {
-        for (int i = 0; i < 4; i++) values[i] = tracks[0].sample(frame, i);
+        for (int i = 0; i < channels; i++) values[i] = tracks[0].sample(frame, i);
+    }
+
+    void portablePoints(int frame, double[] values, int count) {
+        points(frame, values);
+        if (count == 4 && channels == 6) values[1] += values[4] + values[5];
     }
 
     private static Track decode(FfmpegAudioDecoder decoder, int channels, int frames, String label,

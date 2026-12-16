@@ -285,9 +285,15 @@ class EffectsWorkbenchRenderTest {
             for (int width : new int[]{360, 928}) {
                 EffectsWorkbench sheet = fixture(width, 600, "TRACKS");
                 try {
-                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(false));
+                    if (!com.muoniumplayer.automix.inference.PortablePlatform.SUPPORTED) {
+                        render(sheet, width, 600, null).geometry.assertContained();
+                        assertFalse(tracks.available());
+                        assertFalse(tracks.canSelect());
+                        continue;
+                    }
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(2));
                     render(sheet, width, 600, output("portable-stereo-" + width)).geometry.assertContained();
-                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(true));
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(4));
                     render(sheet, width, 600, output("portable-" + width)).geometry.assertContained();
                     var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
                     for (String id : new String[]{"nav.TRACKS", "page.master", "tracks.prepare", "tracks.preset.VOCAL",
@@ -311,9 +317,50 @@ class EffectsWorkbenchRenderTest {
                     start.invoke(sheet, findHit(hits, "tracks.node.2"));
                     end.invoke(sheet, true);
                     assertTrue(tracks.field().muted(2));
+                    tracks.select(true);
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(6));
+                    render(sheet, width, 600, null);
+                    settle(sheet);
+                    render(sheet, width, 600, output("portable-six-" + width)).geometry.assertContained();
+                    for (String id : new String[]{"tracks.four", "tracks.six", "tracks.space", "tracks.node.4",
+                            "tracks.node.5", "tracks.unity.4", "tracks.level.5"}) assertNotNull(findHit(hits, id));
+                    tracks.preset(com.muoniumplayer.core.ncm.music.acoustics.TrackField.Preset.CLOCKWISE);
+                    render(sheet, width, 600, null);
+                    settle(sheet);
+                    render(sheet, width, 600, output("portable-rotate-" + width)).geometry.assertContained();
+                    assertNotNull(findHit(hits, "tracks.speed.2"));
+                    tracks.select(false);
                 } finally { sheet.onHostClosed(); }
             }
-        } finally { state.set(tracks, previous); }
+        } finally { tracks.select(false); state.set(tracks, previous); }
+    }
+
+    @Test
+
+    void concertSixBoxesShowFullRangeRoutingOnBothWidths(@org.junit.jupiter.api.io.TempDir Path folder) throws Exception {
+        var anchor = SpeakerState.get();
+        Field session = field(SpeakerManager.class, "session");
+        Object previous = session.get(null);
+        try {
+            session.set(null, com.muoniumplayer.core.ncm.music.acoustics.StageMixTest.sixStage(folder));
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench sheet = fixture(width, 600, "ACOUSTICS");
+                try {
+                    field(EffectsWorkbench.class, "speakerDetails").setBoolean(sheet, true);
+                    field(EffectsWorkbench.class, "stageBox").setInt(sheet, 5);
+                    render(sheet, width, 600, null);
+                    scrollTo(sheet, "scroll", .82);
+                    render(sheet, width, 600, output("concert-six-" + width)).geometry.assertContained();
+                    var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
+                    for (String id : new String[]{"stage.face", "stage.place", "stage.solo.5", "stage.mute.4",
+                            "stage.gain.5", "stage.delay.5", "stage.align", "stage.route.5.4", "stage.route.5.5"})
+                        assertNotNull(findHit(hits, id));
+                } finally { sheet.onHostClosed(); }
+            }
+        } finally {
+            session.set(null, previous);
+            SpeakerState.set(anchor);
+        }
     }
 
     @Test

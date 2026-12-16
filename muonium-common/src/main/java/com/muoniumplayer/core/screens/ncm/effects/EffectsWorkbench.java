@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.screens.ncm.effects;
 
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
+
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings;
@@ -447,7 +449,7 @@ public class EffectsWorkbench extends NcmSheet {
             case EFFECTS -> !enabled ? "ViPER 总开关已关，打开右上角开关后试听" :
                     selectedGroup < 0 ? "可逐项开关，听听同一段音乐的变化" : "编辑：「" + targetName() + "」";
             case ACOUSTICS -> "环境改变声音，不改变正在播放的歌曲";
-            case TRACKS -> "玩家随身听 · 点按静音，拖动改变方位和远近";
+            case TRACKS -> PortablePlatform.SUPPORTED ? "戴上耳机 · 轻点音球静音，拖动改变方向和远近" : "仅支持 Windows x64 桌面端";
             case AMBIENT -> "环境改变选曲，不属于音效处理链";
         };
         double titleX = bar.x();
@@ -464,7 +466,7 @@ public class EffectsWorkbench extends NcmSheet {
         painter.text(canvas, EffectsTypography.body(), subtitle, bar.x(), bar.y() + 45, bar.width(), MUTED);
         if (independent) toggle(canvas, "page.master", new Box(bar.right() - 52, bar.y() + 7, 48, 30),
                 current == Page.TRACKS ? tracks.enabled() : current == Page.ACOUSTICS ? acoustics : current == Page.AMBIENT ? ambient : loudnessEnabled,
-                () -> flipEnvironment(current), !loading && !busy, bar);
+                () -> flipEnvironment(current), !loading && !busy && (current != Page.TRACKS || PortablePlatform.SUPPORTED), bar);
         else {
             iconButton(canvas, "undo", new Box(bar.right() - 130, bar.y() + 6, 30, 30), Icon.UNDO, this::undo,
                     editor != null && !undo.isEmpty() && !busy, false, bar);
@@ -482,11 +484,17 @@ public class EffectsWorkbench extends NcmSheet {
         } else {
             searchBox = new Box(0, 0, 0, 0);
             if (current == Page.TRACKS) {
-                double width = Math.min(bar.width(), 142);
-                button(canvas, "tracks.prepare", new Box(bar.x(), bar.y() + 60, width, 32),
-                        tracks.action(), null, tracks::act, tracks.available(), !tracks.field().ai(), bar);
-                painter.text(canvas, EffectsTypography.caption(), tracks.status(), bar.x() + width + 10,
-                        bar.y() + 76, Math.max(1, bar.width() - width - 10), tracks.enabled() ? GREEN : MUTED);
+                if (!PortablePlatform.SUPPORTED) return;
+                double option = Math.min(86, (bar.width() - 148) / 2);
+                chip(canvas, "tracks.four", new Box(bar.x(), bar.y() + 60, option, 32),
+                        option < 76 ? "四轨" : "标准四轨", !tracks.six(), () -> tracks.select(false), tracks.canSelect(), bar);
+                chip(canvas, "tracks.six", new Box(bar.x() + option + 5, bar.y() + 60, option, 32),
+                        option < 76 ? "六轨" : "乐器六轨", tracks.six(), () -> tracks.select(true), tracks.canSelect(), bar);
+                double actionX = bar.x() + option * 2 + 14;
+                button(canvas, "tracks.prepare", new Box(actionX, bar.y() + 60, 134, 32),
+                        tracks.action(), null, tracks::act, tracks.available(), true, bar);
+                if (bar.width() > 550) painter.text(canvas, EffectsTypography.caption(), tracks.status(),
+                        actionX + 148, bar.y() + 76, bar.right() - actionX - 148, tracks.enabled() ? GREEN : MUTED);
                 return;
             }
             boolean on = independent
@@ -546,7 +554,7 @@ public class EffectsWorkbench extends NcmSheet {
         };
         String text = saveError != null ? "保存失败：" + saveError : pendingSaves > 0 ? "正在保存并应用…" : notice;
         if (current == Page.TRACKS && saveError == null && pendingSaves == 0) {
-            text = tracks.detail();
+            text = PortablePlatform.SUPPORTED ? tracks.detail() : "当前平台不支持随身多音轨";
             color = MUTED;
         }
         painter.circle(canvas, status.x() + 4, status.centerY(), 2.5, color);
@@ -1560,17 +1568,26 @@ public class EffectsWorkbench extends NcmSheet {
     }
 
     private final PortableTracks tracks = PortableTracks.INSTANCE;
-    private static final int[] TRACK_COLORS = {0xFF68D3C4, 0xFF91B8FF, 0xFFFF9FC6, 0xFFFFCA80};
+    private static final int[] TRACK_COLORS = {0xFF68D3C4, 0xFF91B8FF, 0xFFFF9FC6, 0xFFFFCA80, 0xFFBBA3FF, 0xFFA6E594};
     private int trackSelected, heldTrack;
     private double trackPressX, trackPressY, trackRadius, trackOriginX, trackOriginY;
     private TrackField trackStart;
 
     private void drawTracks(Canvas canvas, View view, boolean live) {
+        if (!PortablePlatform.SUPPORTED) {
+            section(canvas, "此设备已禁用随身多音轨", "模型不会下载。ViPER 与场景声学仍可使用。", contentTop(view) + 14, layout.viewport.width());
+            contentBounds(canvas, 110, live);
+            return;
+        }
         TrackField field = tracks.field();
         double y = contentTop(view), x = layout.viewport.x(), w = layout.viewport.width() - 6;
+        if (layout.toolbar.width() <= 550) {
+            painter.text(canvas, EffectsTypography.caption(), tracks.status(), x + 2, y + 7, w, tracks.enabled() ? GREEN : MUTED);
+            y += 22;
+        }
         boolean split = w >= 780;
         double column = split ? Math.min(446, w * .44) : w;
-        double height = split ? Math.min(600, Math.max(456, layout.viewport.height() - 110))
+        double height = split ? Math.min(586, Math.max(460, layout.viewport.height() - 90))
                 : Math.min(w, Math.max(304, Math.min(380, layout.viewport.height() * .51)));
         Box orbit = new Box(x, y, split ? w - column - 18 : w, height);
         drawOrbit(canvas, orbit, field, live);
@@ -1588,17 +1605,33 @@ public class EffectsWorkbench extends NcmSheet {
                     () -> tracks.preset(preset), live, pageClip);
             cell++;
         }
-        top += 90;
-        painter.text(canvas, EffectsTypography.section(), field.ai() ? "四轨混音" : "双声道预听",
+        top += 86;
+        if (field.moving()) {
+            painter.text(canvas, EffectsTypography.captionStrong(), "运动速度", left, top + 14, 72, MUTED);
+            double step = (column - 80) / 3;
+            for (int k = 0; k < 3; k++) {
+                double speed = k == 0 ? .5 : k == 1 ? 1 : 2;
+                chip(canvas, "tracks.speed." + k, new Box(left + 80 + k * step, top, step - 4, 28),
+                        k == 0 ? "慢" : k == 1 ? "标准" : "快", field.speed == speed,
+                        () -> tracks.speed(speed), live, pageClip);
+            }
+            top += 42;
+        }
+        painter.text(canvas, EffectsTypography.section(), field.count() == 6 ? "六轨混音" : field.ai() ? "四轨混音" : "双声道预听",
                 left, top + 12, column * .5, TEXT);
-        painter.text(canvas, EffectsTypography.caption(), "点击轨名选中音球", left + column - 116, top + 12, 116, MUTED);
+        painter.text(canvas, EffectsTypography.caption(), "点击分贝值归零", left + column - 100, top + 12, 100, MUTED);
         top += 32;
         for (int i = 0; i < field.count(); i++) {
             int index = i;
             Box row = new Box(left, top, column, 52);
             boolean active = trackSelected == i;
             painter.round(canvas, row, 15, active ? PRIMARY_CONTAINER : CONTAINER);
-            painter.circle(canvas, left + 14, top + 26, 5, TRACK_COLORS[i]);
+            int tint = TRACK_COLORS[i];
+            if (active) painter.outline(canvas, row, 15, 1.3, alpha(tint, .62));
+            double level = field.audible(i) && !reducedMotion ? Math.sqrt(tracks.meter(i)) : 0;
+            painter.round(canvas, new Box(left + 12, top + 14, 5, 24), 2.5, alpha(tint, .24));
+            painter.round(canvas, new Box(left + 12, top + 38 - (5 + level * 19), 5, 5 + level * 19), 2.5,
+                    field.audible(i) ? tint : OUTLINE);
             painter.text(canvas, EffectsTypography.label(), field.name(i), left + 25, top + 26, 39, TEXT);
             addHit("tracks.select." + i, new Box(left, top, 64, 52), pageClip,
                     () -> trackSelected = index, null, false, false, null, live);
@@ -1607,6 +1640,8 @@ public class EffectsWorkbench extends NcmSheet {
                     field.gain(i), -24, 6, false, v -> { if (index < tracks.field().count()) tracks.gain(index, v); }, live);
             painter.centered(canvas, EffectsTypography.captionStrong(), (int) field.gain(i) + " dB",
                     new Box(right - 179, top, 56, 52), TEXT);
+            addHit("tracks.unity." + i, new Box(right - 179, top, 56, 52), pageClip,
+                    () -> tracks.gain(index, 0), null, false, false, null, live);
             chip(canvas, "tracks.solo." + i, new Box(right - 119, top + 10, 53, 32), "独听",
                     field.solo == i, () -> tracks.solo(index), live, pageClip);
             chip(canvas, "tracks.mute." + i, new Box(right - 61, top + 10, 53, 32), "静音",
@@ -1615,28 +1650,48 @@ public class EffectsWorkbench extends NcmSheet {
         }
         if (!field.ai()) {
             top += 8;
-            painter.text(canvas, EffectsTypography.label(), "想单独听人声或鼓组？", left, top + 12, column, TEXT);
+            painter.text(canvas, EffectsTypography.label(), tracks.six() ? "分开听吉他和钢琴" : "分开听人声和乐队", left, top + 12, column, TEXT);
             top += 29;
-            String tip = "准备本曲后，可分别摆放人声、鼓组、贝斯与其余伴奏。缺少组件时，再次确认才会下载。";
+            String tip = tracks.six() ? "六轨会从伴奏中再分离吉他和钢琴。乐器较弱时会有串音，建议先独听。"
+                    : "四轨包含人声、鼓组、贝斯和伴奏。无需下载即可试摆左右声道。";
             painter.paragraph(canvas, EffectsTypography.body(), tip, left, top, column, MUTED);
             top += painter.lines(EffectsTypography.body(), tip, column).length * painter.lineHeight(EffectsTypography.body());
         }
         top = Math.max(orbit.bottom(), top) + 15;
-        String hint = "本机分轨 · 音频不上传。模型约 104 MiB，运行组件另计。桌面推理建议预留 1.5 GiB 内存，低配设备可先用双声道。";
+        String hint = "六轨模型约 130 MiB · 智能混音和世界舞台共用。四轨可合并吉他与钢琴，兼容旧模型。"
+                + "运行组件约 34 MiB，音频只在本机处理。";
+        if (tracks.canClean()) {
+            button(canvas, "tracks.clean", new Box(x, top, 186, 30), "清理旧四轨模型", Icon.DELETE,
+                    () -> confirm("清理旧四轨模型？", "校验通过后将删除旧四轨权重，释放约 104 MiB。保留六轨、节拍模型和歌曲缓存。",
+                            () -> stateJob(() -> { tracks.removeLegacy(); return true; }, ok -> tracks.cleaned(), "已清理旧四轨模型")),
+                    live && !busy, false, pageClip);
+            top += 38;
+        }
         painter.paragraph(canvas, EffectsTypography.caption(), hint, x, top, w, MUTED);
-        contentBounds(canvas, top - y + painter.lines(EffectsTypography.caption(), hint, w).length
+        contentBounds(canvas, top - contentTop(view) + painter.lines(EffectsTypography.caption(), hint, w).length
                 * painter.lineHeight(EffectsTypography.caption()) + 8, live);
     }
 
     private void drawOrbit(Canvas canvas, Box box, TrackField field, boolean live) {
         if (trackSelected >= field.count()) trackSelected = 0;
-        double cx = box.centerX(), cy = box.centerY() + 4;
+        double cx = box.centerX(), cy = box.centerY();
         double radius = Math.max(1, Math.min(box.width() - 94, box.height() - 112) / 2);
         double phase = tracks.phase();
-        painter.round(canvas, box, 26, 0xFF161A30);
+        painter.round(canvas, box, 26, 0xFF101529);
+        painter.outline(canvas, box.inset(.8), 26, 1.3, 0xFF2F3755);
+        double halo = radius + 28;
+        for (int k = 10; k > 0; k--)
+            painter.circle(canvas, cx, cy, halo * k / 10, alpha(0xFF768BF9, .022));
+        for (int k = 0; k < 56; k++) {
+            double angle = k * 2.399963;
+            double distance = radius * Math.sqrt((k + 1) / 56.0);
+            painter.circle(canvas, cx + Math.cos(angle) * distance, cy + Math.sin(angle) * distance,
+                    k % 5 == 0 ? 1.3 : .75, alpha(0xFFB8BCFF, .22));
+        }
         int light = 0xFFD2DAF9;
-        painter.text(canvas, EffectsTypography.captionStrong(), field.preset.label, box.x() + 17, box.y() + 22, 98, light);
-        painter.text(canvas, EffectsTypography.captionStrong(), "随身听", box.right() - 62, box.y() + 22, 54, light);
+        painter.circle(canvas, box.x() + 21, box.y() + 23, 3.6, tracks.enabled() ? 0xFF68D3C4 : 0xFF878CAB);
+        painter.text(canvas, EffectsTypography.captionStrong(), field.preset.label, box.x() + 33, box.y() + 23, 88, light);
+        painter.text(canvas, EffectsTypography.captionStrong(), field.ai() ? "AI  /  0" + field.count() : "STEREO", box.right() - 76, box.y() + 23, 66, light);
         for (int j = 4; j > 0; j--) {
             double r = radius * j / 4;
             painter.circle(canvas, cx, cy, r, alpha(0xFF859CFF, .044));
@@ -1644,8 +1699,9 @@ public class EffectsWorkbench extends NcmSheet {
         }
         for (int k = 0; k < 48; k++) {
             double angle = k * Math.PI / 24;
-            painter.circle(canvas, cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius,
-                    k % 6 == 0 ? 2 : 1, alpha(light, k % 6 == 0 ? .76 : .3));
+            double dx = Math.cos(angle), dy = Math.sin(angle), tick = k % 6 == 0 ? 10 : 5;
+            painter.line(canvas, cx + dx * (radius + 2), cy + dy * (radius + 2),
+                    cx + dx * (radius + tick), cy + dy * (radius + tick), 1.4, alpha(light, k % 6 == 0 ? .7 : .24));
         }
         painter.centered(canvas, EffectsTypography.caption(), "前", new Box(cx - 18, box.y() + 4, 36, 24), light);
         painter.centered(canvas, EffectsTypography.caption(), "后", new Box(cx - 18, box.bottom() - 23, 36, 20), light);
@@ -1655,7 +1711,28 @@ public class EffectsWorkbench extends NcmSheet {
             if (field.audible(i)) painter.line(canvas, cx, cy, cx + field.x(i, phase) * radius,
                     cy - field.y(i, phase) * radius, 1, alpha(TRACK_COLORS[i], .3));
         }
+        int focusColor = TRACK_COLORS[trackSelected];
+        double fx = field.x(trackSelected, phase), fy = field.y(trackSelected, phase);
+        double angle = Math.atan2(fx, fy);
+        if (Math.hypot(fx, fy) > .05) {
+            for (int k = -5; k <= 5; k++) {
+                double dx = Math.sin(angle + k * .025), dy = -Math.cos(angle + k * .025);
+                painter.line(canvas, cx + dx * (radius + 1), cy + dy * (radius + 1),
+                        cx + dx * (radius + 10 - Math.abs(k)), cy + dy * (radius + 10 - Math.abs(k)),
+                        1.6, alpha(focusColor, 1 - Math.abs(k) * .14));
+            }
+        }
+        painter.circle(canvas, cx, cy, 26, alpha(focusColor, .11));
         painter.circle(canvas, cx, cy, 21, 0xFF13162A);
+        painter.outline(canvas, new Box(cx - 21, cy - 21, 42, 42), 21, 1.6, alpha(focusColor, .75));
+        for (int side : new int[]{-1, 1})
+            painter.round(canvas, new Box(cx + 13 * side - 1.6, cy - 5, 3.2, 10), 2, light);
+        int focused = trackSelected;
+        Box space = new Box(cx - radius, cy - radius, radius * 2, radius * 2);
+        addHit("tracks.space", space, pageClip, () -> {
+            if (tracks.field() == field) tracks.move(focused,
+                    (mouseX - pageOffset.value(now) - cx) / radius, (cy - mouseY) / radius);
+        }, null, false, false, null, live);
         painter.circle(canvas, cx, cy - 2, 7, light);
         painter.round(canvas, new Box(cx - 9, cy + 6, 18, 5), 3, light);
         painter.line(canvas, cx - 4, cy - 12, cx, cy - 16, 1.8, light);
@@ -1676,7 +1753,12 @@ public class EffectsWorkbench extends NcmSheet {
             }
             if (i == trackSelected) painter.outline(canvas,
                     new Box(px - size - 3, py - size - 3, 2*size + 6, 2*size + 6), size + 3, 1.7, light);
+            painter.circle(canvas, px, py + 3, size, alpha(0xFF070A12, .42));
             painter.circle(canvas, px, py, size, tint);
+            if (audible) {
+                painter.circle(canvas, px - 2, py - 4, size - 4, alpha(0xFFFFFFFF, .12));
+                painter.outline(canvas, new Box(px - size, py - size, 2 * size, 2 * size), size, 1, alpha(0xFFFFFFFF, .45));
+            }
             painter.centered(canvas, EffectsTypography.label(), field.name(i), target, audible ? 0xFF13172B : light);
             addHit(id, target, pageClip, () -> {
                 trackSelected = heldTrack = i;
@@ -1691,8 +1773,13 @@ public class EffectsWorkbench extends NcmSheet {
         double right = field.x(trackSelected, phase), front = field.y(trackSelected, phase);
         String bearing = Math.max(Math.abs(right), Math.abs(front)) <= .12 ? "中心" : (right < -.12 ? "左" : right > .12 ? "右" : "")
                 + (front > .12 ? "前" : front < -.12 ? "后" : "");
-        painter.text(canvas, EffectsTypography.caption(), field.name(trackSelected) + " · " + bearing + " · "
-                + Math.round(100 * Math.hypot(right, front)) + "%", box.x() + 16, box.bottom() - 19, box.width() * .47, light);
+        int azimuth = (int) Math.round(Math.toDegrees(angle));
+        String state = !field.audible(trackSelected) ? "静音" : field.solo == trackSelected ? "独听" : bearing;
+        painter.text(canvas, EffectsTypography.captionStrong(), field.name(trackSelected) + "  /  " + state + "  "
+                + (Math.abs(azimuth) > 0 && !bearing.equals("中心") ? Math.abs(azimuth) + "°" : ""),
+                box.x() + 16, box.bottom() - 19, box.width() * .45, focusColor);
+        painter.text(canvas, EffectsTypography.caption(), "距离  " + Math.round(100 * Math.hypot(right, front)) + "%",
+                box.right() - 88, box.bottom() - 19, 80, light);
     }
 
     private void drawAcoustics(Canvas canvas, View view, boolean interactive) {
@@ -1814,13 +1901,21 @@ public class EffectsWorkbench extends NcmSheet {
         double x = layout.viewport.x();
         boolean occupied = stage.occupied();
         if (!occupied) {
+            if (PortablePlatform.SUPPORTED) {
+                boolean install = tracks.stageDownload();
+                button(canvas, "stage.six", new Box(x, top, width, 36), stage.aiAction(), Icon.TRACKS,
+                        () -> {
+                            if (session.layout() == boxes && tracks.stageDownload() == install) stage.prepareSix(boxes);
+                        }, interactive && !importing, true, pageClip);
+                top = rayText(canvas, top + 42, width, "主箱定舞台宽度，紫箱吉他、黄箱钢琴。六轨与随身听、智能混音共用一份模型。");
+            }
             button(canvas, "stage.stereo", new Box(x, top, width, 34), "用当前立体声歌曲搭台", null,
                     () -> { if (session.layout() == boxes) stage.stereo(boxes); },
                     interactive && !importing, false, pageClip);
             top += 42;
         }
         button(canvas, "stage.material", new Box(x, top, width, 34),
-                stage.loaded() ? "卸载本曲舞台" : occupied ? "取消解码" : "导入本曲分轨或多声道",
+                stage.loaded() ? "卸载本曲舞台" : occupied ? "取消搭台" : "导入本曲分轨或多声道",
                 null, () -> {
                     if (session.layout() != boxes) return;
                     if (occupied) session.clearStage();
@@ -1838,11 +1933,11 @@ public class EffectsWorkbench extends NcmSheet {
         for (int i = 0; i < STAGE_MODES.length; i++) {
             var mode = STAGE_MODES[i];
             chip(canvas, "stage.mode." + mode, new Box(x + i * (w + 6), top, w, 30),
-                    STAGE_LABELS[i], state.mode() == mode, () -> stage.mode(mode), interactive, pageClip);
+                    stage.six() && mode == ConcertStage.Mode.FOUR ? "六箱" : STAGE_LABELS[i], state.mode() == mode, () -> stage.mode(mode), interactive, pageClip);
         }
         top += 38;
         w = (width - 6) / 2;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < (stage.six() ? 6 : 4); i++) {
             int track = i;
             String title = stage.label(i);
             boolean on = interactive && state.mode() != ConcertStage.Mode.ORIGINAL;
@@ -1862,45 +1957,45 @@ public class EffectsWorkbench extends NcmSheet {
         ConcertStage stage = session.concert();
         StageRack rack = stage.rack();
         double x = layout.viewport.x();
-        int columns = width < 450 ? 3 : 6;
+        int columns = width < (rack.six() ? 720 : 450) ? 3 : 6;
         double w = (width - 6 * (columns - 1)) / columns;
         int slot = stageBox;
         for (int i = 0; i < 6; i++) {
             int index = i;
             chip(canvas, "stage.box." + i, new Box(x + (i % columns) * (w + 6), top, w, 30),
-                    StageRack.name(i), slot == i, () -> stageBox = index, interactive, pageClip);
+                    rack.six() ? rack.label(i) + " · " + stage.label(rack.source(i)) : rack.label(i), slot == i, () -> stageBox = index, interactive, pageClip);
             if ((i + 1) % columns == 0) top += 36;
         }
         var box = rack.box(boxes, slot);
-        boolean sub = slot == StageRack.SUB;
+        boolean sub = slot == StageRack.SUB && !rack.six();
         boolean armed = stage.armed() == slot;
-        if (stage.armed() >= 0) top = rayText(canvas, top, width, "正在摆放" + StageRack.name(stage.armed())
+        if (stage.armed() >= 0) top = rayText(canvas, top, width, "正在摆放" + rack.label(stage.armed())
                 + "，回到世界瞄准方块按音响键，朝空处取消。");
         if (box != null) {
             top = rayText(canvas, top, width, String.format(Locale.ROOT, "%s  (%.1f, %.1f, %.1f)  ·  %s",
-                    StageRack.name(slot), box.x(), box.y(), box.z(), slot < 2 ? "主箱位置随世界保存" : "本曲有效"));
+                    rack.label(slot), box.x(), box.y(), box.z(), slot < 2 ? "主箱位置随世界保存" : "本曲有效"));
         }
         boolean face = box != null && !sub;
         double half = (width - 6) * .5;
         button(canvas, "stage.place", new Box(x, top, face ? half : width, 32),
-                armed ? "取消摆位" : box == null ? "放置" + StageRack.name(slot) : "移动此箱", null,
+                armed ? "取消摆位" : box == null ? "放置" + rack.label(slot) : "移动此箱", null,
                 () -> message(session.armStage(boxes, slot), NoticeTone.INFO), interactive, false, pageClip);
         if (face) button(canvas, "stage.face", new Box(x + half + 6, top, half, 32), "朝向我", null,
                 () -> message(session.faceStage(boxes, slot), NoticeTone.INFO), interactive, false, pageClip);
         top += 40;
-        if (slot >= StageRack.FILL) {
+        if (!rack.six() && slot >= StageRack.FILL) {
             top = rayText(canvas, top, width, sub ? "黄色低音炮 · 全向，90 Hz 分频。静音或移除后各箱恢复全频。"
                     : "紫色补声箱 · 可给后排补全混音或单独一路。放好后请在听音位校准。");
             if (box == null) return top;
         }
         if (!sub) {
-            boolean fill = slot == StageRack.FILL;
+            boolean fill = slot == StageRack.FILL && !rack.six();
             top = rayText(canvas, top, width, fill ? "补声信号" : "选择信号，与原箱交换");
-            int count = fill ? 5 : 4;
+            int count = rack.six() ? 6 : fill ? 5 : 4;
             int cols = width < 320 ? 2 : count;
             w = (width - 6 * (cols - 1)) / cols;
             for (int i = 0; i < count; i++) {
-                int track = i == 4 ? -1 : i;
+                int track = fill && i == 4 ? -1 : i;
                 chip(canvas, "stage.route." + slot + "." + i, new Box(x + (i % cols) * (w + 6), top, w, 30),
                         track < 0 ? "全混" : stage.label(track), rack.source(slot) == track,
                         () -> stage.route(slot, track), interactive, pageClip);
@@ -1915,8 +2010,8 @@ public class EffectsWorkbench extends NcmSheet {
         slider(canvas, "stage.delay." + slot, new Box(x + 12, top, width - 24, 22), rack.ms(slot), 0,
                 StageRack.MAX_MS, false, v -> stage.adjust(slot, rack.db(slot), Math.round(v * 10) / 10.0), interactive);
         top += 32;
-        if (slot >= StageRack.FILL) {
-            button(canvas, "stage.remove", new Box(x, top, width, 32), "移除" + StageRack.name(slot), null,
+        if (!rack.six() && slot >= StageRack.FILL) {
+            button(canvas, "stage.remove", new Box(x, top, width, 32), "移除" + rack.label(slot), null,
                     () -> stage.removeAux(slot), interactive, false, pageClip);
             top += 40;
         }
@@ -1924,7 +2019,7 @@ public class EffectsWorkbench extends NcmSheet {
                 () -> message(session.alignStage(boxes), NoticeTone.INFO), interactive, true, pageClip);
         button(canvas, "stage.resetDelay", new Box(x + half + 6, top, half, 32), "清空全场延时", null,
                 stage::resetDelays, interactive, false, pageClip);
-        return rayText(canvas, top + 40, width, "按当前座位对齐直达声，移动箱体后重置。四箱模式使用上方舞台延时，下方校准仅作用于双箱。");
+        return rayText(canvas, top + 40, width, "按当前座位对齐直达声，移动箱体后重置。多箱舞台使用上方延时，下方校准仅作用于双箱。");
     }
 
     private void speakerAction(SpeakerSession session, SpeakerLayout boxes, SpeakerSession.Action action) {
@@ -2738,7 +2833,7 @@ public class EffectsWorkbench extends NcmSheet {
         if (drag == null) return;
         if (drag.id.startsWith("tracks.node.")) {
             double dx = x - trackPressX, dy = y - trackPressY;
-            if (tracks.field().ai() != trackStart.ai() || !dragChanged && Math.hypot(dx, dy) < 4) return;
+            if (tracks.field().count() != trackStart.count() || !dragChanged && Math.hypot(dx, dy) < 4) return;
             tracks.move(heldTrack, trackOriginX + dx / trackRadius, trackOriginY - dy / trackRadius);
             dragChanged = true;
             return;

@@ -2,6 +2,7 @@ package com.muoniumplayer.automix.inference;
 
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.ncm.music.AnalysisAudio;
+import com.muoniumplayer.core.ncm.music.acoustics.PortableStemCache;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -20,12 +21,14 @@ public final class FoliaStemSeparator {
     private static final int FLOAT_BYTES = 4;
     private static final long TIMEOUT_SECONDS = 180L;
 
+    public static final class Busy extends CancellationException {}
+
     private FoliaStemSeparator() {}
 
     public static FoliaStemProfile analyse(File source, long startMillis, long lengthMillis,
                                     AnalysisAudio audio, float[] decodedMono, boolean outgoing, File material) {
         if (source == null || audio == null || lengthMillis <= 0L
-                || !FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS)) return null;
+                || !FoliaModelManager.hasStemModel()) return null;
         File materialPart = material == null ? null : new File(material.getAbsolutePath() + ".part");
         // 推理引擎按平台各一条：安卓走进程内 ONNX Runtime，桌面走 Python 子进程。
         if (FoliaModelManager.preferOnnxInference()) {
@@ -67,17 +70,35 @@ public final class FoliaStemSeparator {
         }
         if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME)) return null;
         File input = null, output = null, script = null;
+        boolean acquired = false;
         try {
             float[] mono = decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis);
             if (mono.length < MODEL_RATE / 2) return null;
             float[] samples = FoliaRunner.resample(mono, audio.sampleRate(), MODEL_RATE);
+            var kind = FoliaModelManager.stemKind();
+            if (PortablePlatform.SUPPORTED) {
+                var type = kind == FoliaModelManager.Kind.HTDEMUCS_6S
+                        ? FoliaMusicSeparator.Profile.SIX : FoliaMusicSeparator.Profile.FOUR;
+                float[][] cached = PortableStemCache.analysisWindow(source.toPath(), type, startMillis, samples.length);
+                AutomixWork.checkCancelled();
+                if (cached != null) {
+                    FoliaStemProfile hit = FoliaStemOnnx.evidence(samples, cached, startMillis, lengthMillis,
+                            materialPart != null, materialPart);
+                    if (!hit.isUsable() || Thread.currentThread().isInterrupted()) return null;
+                    if (materialPart != null && !publishMaterial(materialPart, material, hit)) hit.materialFrames = 0;
+                    return hit;
+                }
+                acquired = FoliaMusicSeparator.INFERENCE.tryAcquire(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (!acquired) throw new Busy();
+                if (!FoliaModelManager.verifiedStems(kind)) return null;
+            }
             input = File.createTempFile("folia-stems-", ".f32");
             output = File.createTempFile("folia-stems-", ".json");
             FoliaRunner.writePlanes(input, samples, 2);
             script = FoliaRunner.script("folia_htdemucs.py");
-            FoliaRunner.run(new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
-                    script.getAbsolutePath(), input.getAbsolutePath(), output.getAbsolutePath(),
-                    FoliaModelManager.path(FoliaModelManager.Kind.HTDEMUCS).getAbsolutePath(),
+            FoliaRunner.run(output, new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
+                    script.getAbsolutePath(), input.getAbsolutePath(), "-",
+                    FoliaModelManager.path(kind).getAbsolutePath(),
                     materialPart == null ? "-" : materialPart.getAbsolutePath()), TIMEOUT_SECONDS);
             JsonObject root = JsonParser.parseString(new String(Files.readAllBytes(output.toPath()),
                     StandardCharsets.UTF_8)).getAsJsonObject();
@@ -103,6 +124,8 @@ public final class FoliaStemSeparator {
                 profile.materialFrames = 0L;
             }
             return profile;
+        } catch (Busy busy) {
+            throw busy;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return null;
@@ -112,6 +135,7 @@ public final class FoliaStemSeparator {
             System.err.println("[Automix/Folia] HTDemucs unavailable: " + failure.getMessage());
             return null;
         } finally {
+            if (acquired) FoliaMusicSeparator.INFERENCE.release();
             FoliaRunner.delete(materialPart);
             FoliaRunner.delete(input);
             FoliaRunner.delete(output);

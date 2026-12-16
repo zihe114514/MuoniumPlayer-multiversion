@@ -39,6 +39,11 @@ def make_session(model_path):
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    if sys.platform == "win32":
+        options.enable_mem_reuse = False
+        options.enable_mem_pattern = False
+        if os.path.basename(model_path) == "htdemucs_6s_fp16weights.onnx":
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     options.add_session_config_entry("session.inter_op.allow_spinning", "0")
     return ort.InferenceSession(model_path, sess_options=options, providers=["CPUExecutionProvider"])
@@ -49,7 +54,7 @@ def separate(session, left, right):
     segment = segment_of(session)
     overlap = segment // 4
     stride = segment - overlap
-    chunks = max(1, (total + stride - 1) // stride)
+    chunks = 1 + max(0, (total - segment + stride - 1) // stride)
     output = np.zeros((len(RETURNED), 2, total), dtype=np.float32)
     weight = np.zeros(total, dtype=np.float32)
     window = build_window(segment)
@@ -66,7 +71,16 @@ def separate(session, left, right):
         batch[0, 0, :count] = left[start:end]
         batch[0, 1, :count] = right[start:end]
         prediction = np.asarray(session.run(None, {input_name: batch})[0])
+        if prediction.shape not in ((1, 4, 2, segment), (1, 6, 2, segment)):
+            raise ValueError("Unexpected HTDemucs output")
+        if chunk == 0:
+            window[:overlap] = 1
+        elif chunk == 1:
+            window[:overlap] = window[-overlap:][::-1]
+        if chunk + 1 == chunks:
+            window[-overlap:] = 1
         output[:, :, start:end] += prediction[0, indices, :, :count] * window[:count]
+        del prediction
         weight[start:end] += window[:count]
     np.divide(output, np.maximum(weight, 1e-8)[None, None, :], out=output)
     return {name: (output[index, 0], output[index, 1]) for index, name in enumerate(RETURNED)}
@@ -225,7 +239,7 @@ def main():
         "vocal_projection": round(projection, 5),
         "sample_rate": sample_rate,
         "samples": total,
-    }, open(output_path, "w", encoding="utf-8"), ensure_ascii=False)
+    }, sys.stdout if output_path == "-" else open(output_path, "w", encoding="utf-8"), ensure_ascii=False)
 
 
 if __name__ == "__main__":

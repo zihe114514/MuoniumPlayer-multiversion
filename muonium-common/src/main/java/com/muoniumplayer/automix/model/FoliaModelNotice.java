@@ -21,7 +21,7 @@ public final class FoliaModelNotice {
         // 安卓展示 ONNX 运行时（Python 装不了），桌面展示 Python。
         return new FoliaModelManager.Kind[] {
                 FoliaModelManager.Kind.BEAT_THIS,
-                FoliaModelManager.Kind.HTDEMUCS,
+                FoliaModelManager.stemKind(),
                 FoliaModelManager.runtimeKind()
         };
     }

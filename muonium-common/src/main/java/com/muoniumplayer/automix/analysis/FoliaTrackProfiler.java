@@ -154,6 +154,9 @@ public final class FoliaTrackProfiler {
             profile.endsHot = !outgoing || endsHot(mono, rate);
             profile.sectionMillis = sectionEdges(mono, rate, start);
             return profile;
+        } catch (FoliaStemSeparator.Busy occupied) {
+            // 不将此次未取得分离资源的画像写入缓存，后续交接仍可重新准备。
+            return null;
         } catch (Throwable failure) {
             System.err.println("[Automix/Folia] profile failed for "+source.getName()+": "+failure.getMessage());
             return null;
@@ -285,7 +288,7 @@ public final class FoliaTrackProfiler {
 
     private static boolean hasStemModel() {
         return AutomixSettings.isPerformanceModeEnabled()
-                && FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS)
+                && FoliaModelManager.hasStemModel()
                 && FoliaModelManager.runtimeReady();
     }
 
@@ -351,8 +354,8 @@ public final class FoliaTrackProfiler {
     static String cacheKey(File source, boolean outgoing) {
         String models = (FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS) ? "B" : "-")
                 + (AutomixSettings.isPerformanceModeEnabled()
-                && FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS)
-                && FoliaModelManager.runtimeReady() ? "S" : "-");
+                && FoliaModelManager.hasStemModel()
+                && FoliaModelManager.runtimeReady() ? (FoliaModelManager.stemKind() == FoliaModelManager.Kind.HTDEMUCS_6S ? "6" : "S") : "-");
         String role = outgoing ? "outro" : "intro";
         String value=source.getAbsolutePath()+'|'+source.length()+'|'+source.lastModified()+'|'+models+'|'+role;
         long hash=0xcbf29ce484222325L;

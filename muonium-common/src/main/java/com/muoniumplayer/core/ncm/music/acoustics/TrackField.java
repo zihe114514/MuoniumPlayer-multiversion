@@ -11,10 +11,12 @@ public final class TrackField {
 
     public final Preset preset;
     public final int solo;
+    public final double speed;
     private final int mute;
     private final double[] x, y, db;
 
-    private TrackField(Preset preset, int solo, int mute, double[] x, double[] y, double[] db) {
+    private TrackField(Preset preset, int solo, int mute, double[] x, double[] y, double[] db, double speed) {
+        this.speed = speed;
         this.preset = preset;
         this.solo = solo;
         this.mute = mute;
@@ -23,17 +25,36 @@ public final class TrackField {
         this.db = db;
     }
 
-    public static TrackField initial(boolean ai) {
-        return ai ? new TrackField(Preset.LIVE, -1, 0, new double[]{-.64,.66,0,.08},
-                new double[]{.35,.32,.77,-.64}, new double[4])
-                : new TrackField(Preset.LIVE, -1, 0, new double[]{-.66,.66}, new double[]{.38,.38}, new double[2]);
+    public static TrackField initial(int channels) {
+        double[] x, y;
+        switch (channels) {
+            case 2 -> { x = new double[]{-.66,.66}; y = new double[]{.38,.38}; }
+            case 4 -> { x = new double[]{-.64,.66,0,.08}; y = new double[]{.35,.32,.77,-.64}; }
+            case 6 -> {
+                x = new double[]{-.64,.64,0,0,-.67,.67};
+                y = new double[]{-.35,-.35,.73,-.8,.39,.39};
+            }
+            default -> throw new IllegalArgumentException("Unsupported channel layout");
+        }
+        return new TrackField(Preset.LIVE, -1, 0, x, y, new double[channels], 1);
+    }
+
+    public boolean moving() {
+        return preset == Preset.CLOCKWISE || preset == Preset.REVERSE || preset == Preset.PULSE
+                || preset == Preset.VOCAL;
+    }
+
+    TrackField speed(double multiplier) {
+        return Double.isFinite(multiplier) ? new TrackField(preset, solo, mute, x, y, db,
+                Math.max(.5, Math.min(2, multiplier))) : this;
     }
 
     public int count() { return x.length; }
-    public boolean ai() { return count() == 4; }
+    public boolean ai() { return count() > 2; }
     public String name(int i) {
         if (!ai()) return i == 0 ? "左轨" : "右轨";
-        return switch (i) { case 0 -> "贝斯"; case 1 -> "伴奏"; case 2 -> "人声"; default -> "鼓组"; };
+        return switch (i) { case 0 -> "贝斯"; case 1 -> count() == 6 ? "其他" : "伴奏"; case 2 -> "人声";
+            case 3 -> "鼓组"; case 4 -> "吉他"; default -> "钢琴"; };
     }
     public boolean muted(int i) { return (mute & 1 << i) != 0; }
     public boolean audible(int i) { return solo >= 0 ? i == solo : !muted(i); }
@@ -62,19 +83,25 @@ public final class TrackField {
     }
 
     TrackField preset(Preset next) {
-        TrackField base = initial(ai());
+        TrackField base = initial(count());
         if (next == Preset.WIDE) {
             base.x[0] = -.82;
             base.x[1] = .82;
             base.y[0] = base.y[1] = -.32;
+            if (count() == 6) { base.x[4] = -.8; base.x[5] = .8; base.y[4] = base.y[5] = .51; }
         } else if (next == Preset.VOCAL && ai()) {
             base.y[2] = .98;
             base.x[0] = -.41;
             base.x[1] = .41;
-            base.y[0] = base.y[1] = .21;
+            base.y[0] = base.y[1] = count() == 6 ? -.21 : .21;
+            if (count() == 6) {
+                base.x[4] = -.38;
+                base.x[5] = .38;
+                base.y[4] = base.y[5] = .32;
+            }
             base.y[3] = -.45;
         }
-        return new TrackField(next, solo, mute, base.x, base.y, db);
+        return new TrackField(next, solo, mute, base.x, base.y, db, speed);
     }
 
     TrackField move(int i, double right, double forward, double phase) {
@@ -87,13 +114,13 @@ public final class TrackField {
         double r = Math.max(1, Math.hypot(right, forward));
         nx[i] = right / r;
         ny[i] = forward / r;
-        return new TrackField(Preset.CUSTOM, solo, mute, nx, ny, db);
+        return new TrackField(Preset.CUSTOM, solo, mute, nx, ny, db, speed);
     }
-    TrackField mute(int i) { return new TrackField(preset, -1, mute ^ (1 << i), x, y, db); }
-    TrackField solo(int i) { return new TrackField(preset, solo == i ? -1 : i, mute, x, y, db); }
+    TrackField mute(int i) { return new TrackField(preset, -1, mute ^ (1 << i), x, y, db, speed); }
+    TrackField solo(int i) { return new TrackField(preset, solo == i ? -1 : i, mute, x, y, db, speed); }
     TrackField gain(int i, double value) {
         double[] next = db.clone();
         next[i] = Double.isFinite(value) ? Math.max(-24, Math.min(6, Math.rint(value))) : 0;
-        return new TrackField(preset, solo, mute, x, y, next);
+        return new TrackField(preset, solo, mute, x, y, next, speed);
     }
 }

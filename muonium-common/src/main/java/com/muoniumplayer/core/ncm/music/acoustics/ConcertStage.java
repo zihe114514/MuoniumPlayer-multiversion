@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music.acoustics;
 
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.ncm.music.AudioPlayer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -18,7 +19,7 @@ public final class ConcertStage {
     public enum Mode { ORIGINAL, FOUR, MAINS }
     public record Controls(Mode mode, int solo, int muted) {}
     private static final Controls DEFAULT = new Controls(Mode.FOUR, -1, 0);
-    private static final String[] STEM_NAMES = {"贝斯", "其他", "人声", "鼓组"};
+    private static final String[] STEM_NAMES = {"贝斯", "其他", "人声", "鼓组", "吉他", "钢琴"};
     private static final String[] CHANNEL_NAMES = {"前左", "前右", "环左", "环右"};
     private static final String[] STEREO_NAMES = {"左主", "右主", "左补", "右补"};
     private int armed = -1;
@@ -27,7 +28,8 @@ public final class ConcertStage {
     private VariableRateStereoReader reader;
     private Import pending;
     private Playback active;
-    private boolean observing;
+    private boolean observing, waitingSix, ownsRequest;
+    private SpeakerLayout expectedLayout;
     private String message = "";
 
     private static final class Import {
@@ -60,6 +62,7 @@ public final class ConcertStage {
             boolean valid = mix.prepare(pcm, offset, frames, end, c, spatial, plan, rack);
             status = c.mode == Mode.ORIGINAL ? "原曲" : !valid ? "原曲 · 等待帧同步"
                     : c.mode == Mode.MAINS ? "双箱主扩" : !spatial ? "双箱主扩 · 等待完整声路"
+                    : rack.six() ? mix.useFill && mix.useSub ? "六箱独立定位" : "部分侧箱不可用 · 已转到主箱"
                     : rack.fill != null && !mix.useFill ? "四箱定位 · 补声路径不可用"
                     : rack.sub != null && !mix.useSub ? "四箱定位 · 低音炮不可用，已恢复全频"
                     : mix.useFill && mix.useSub ? "四箱 + 补声 + 低音炮"
@@ -68,15 +71,46 @@ public final class ConcertStage {
         }
     }
 
-    public boolean occupied() { return active != null || pending != null; }
+    public boolean occupied() { return active != null || pending != null || waitingSix; }
+    public boolean six() { return active != null && active.mix.rack.six(); }
+    public String aiAction() {
+        PortableTracks tracks = PortableTracks.INSTANCE;
+        if (tracks.concertMaterial() != null) return "复用本曲六轨搭台";
+        if (tracks.preparing()) return "接入正在准备的六轨";
+        return tracks.needsModel() ? "下载六轨组件并搭台" : "用本地 AI 六轨搭台";
+    }
+
+    /** 世界和随身听共用唯一的整曲请求及只读样本。保留各自的混音状态和独立读头观察者。 */
+    public void prepareSix(SpeakerLayout layout) {
+        if (!PortablePlatform.SUPPORTED || occupied()) return;
+        AudioPlayer player = CloudMusic.player;
+        if (player == null || player.player == null || player.sampleRate() != StageMaterial.RATE
+                || !(player.player.player instanceof VariableRateStereoReader stereo)) {
+            message = "请先播放完整解码的本地或缓存歌曲";
+            return;
+        }
+        if (StagePlan.arrange(layout, true) == null) {
+            message = "请将主箱水平间距设为 1.6–24 格，高差不超过 3 格";
+            return;
+        }
+        deck = player;
+        sound = player.player;
+        reader = stereo;
+        expectedLayout = layout;
+        PortableTracks tracks = PortableTracks.INSTANCE;
+        ownsRequest = tracks.concertMaterial() == null && !tracks.preparing();
+        waitingSix = true;
+        if (ownsRequest) tracks.prepareConcert();
+    }
     public boolean loaded() { return active != null; }
     public String status() {
+        if (waitingSix) return PortableTracks.INSTANCE.detail();
         if (active == null) return message;
         return (active.mix.material == null ? "立体声 · 同侧补声" : active.mix.material.description) + " · " + active.status;
     }
     public Controls controls() { return active == null ? DEFAULT : active.controls; }
     public String label(int i) {
-        return active.mix.material == null ? STEREO_NAMES[i] : active.mix.material.stems ? STEM_NAMES[i] : CHANNEL_NAMES[i];
+        return active.mix.material == null ? STEREO_NAMES[i] : (active.mix.material.stems || six()) ? STEM_NAMES[i] : CHANNEL_NAMES[i];
     }
 
     public StageRack rack() { return active == null ? null : active.mix.rack; }
@@ -96,7 +130,7 @@ public final class ConcertStage {
     }
 
     public void removeAux(int i) {
-        if (active != null && (i == StageRack.FILL || i == StageRack.SUB)) {
+        if (active != null && !six() && (i == StageRack.FILL || i == StageRack.SUB)) {
             armed = -1;
             publish(rack().position(i, null).clearDelays());
         }
@@ -181,6 +215,21 @@ public final class ConcertStage {
             clear();
             return null;
         }
+        if (waitingSix) {
+            PortableTracks tracks = PortableTracks.INSTANCE;
+            if (layout != expectedLayout) { clear(); return null; }
+            if (tracks.preparing()) return null;
+            StageMaterial six = tracks.concertMaterial();
+            waitingSix = ownsRequest = false;
+            expectedLayout = null;
+            StageRack rack = StageRack.concert(layout);
+            if (six == null || rack == null) {
+                clear();
+                message = six == null ? tracks.detail() : "双箱布局已变更，请重新搭台";
+                return null;
+            }
+            install(new Playback(clock(deck, sound, reader), new StageMix(six, rack, true)));
+        }
         if (pending != null && pending.job.isDone()) {
             StageMaterial material = pending.result;
             String error = pending.error;
@@ -204,6 +253,9 @@ public final class ConcertStage {
     }
 
     public void clear() {
+        if (waitingSix && ownsRequest) PortableTracks.INSTANCE.cancelConcert();
+        waitingSix = ownsRequest = false;
+        expectedLayout = null;
         armed = -1;
         if (pending != null) {
             pending.cancel.cancel();

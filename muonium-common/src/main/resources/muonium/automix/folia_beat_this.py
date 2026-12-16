@@ -197,8 +197,12 @@ def main():
     elif not beats:
         downbeats = []
 
-    with open(output_path, 'w', encoding='utf-8') as output:
-        json.dump({'beats': beats, 'downbeats': downbeats}, output, ensure_ascii=False)
+    result = {'beats': beats, 'downbeats': downbeats}
+    if output_path == "-":
+        json.dump(result, sys.stdout, ensure_ascii=False)
+    else:
+        with open(output_path, 'w', encoding='utf-8') as output:
+            json.dump(result, output, ensure_ascii=False)
 
 
 if __name__ == '__main__':

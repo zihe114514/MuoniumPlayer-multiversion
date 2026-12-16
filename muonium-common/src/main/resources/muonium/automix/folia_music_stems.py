@@ -1,30 +1,46 @@
-"""Persistent, local CPU inference for the portable four-track player. No file or network outputs."""
+"""One local CPU session per song. No file or network outputs."""
 import sys
+if sys.platform != "win32":
+    raise SystemExit("Portable tracks require Windows")
+
 import numpy as np
 import onnxruntime as ort
 
-size = 172032
+tracks = int(sys.argv[3])
+size = {4: 172032, 6: 343980}[tracks]
 opt = ort.SessionOptions()
 opt.intra_op_num_threads = int(sys.argv[2])
 opt.inter_op_num_threads = 1
 opt.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-opt.enable_cpu_mem_arena = False
+# In these fixed attention graphs, reserving the whole reuse plan pins hundreds
+# of MiB. Allow transient tensors to return to the arena between layers.
+opt.enable_mem_reuse = False
+opt.enable_cpu_mem_arena = True
 opt.enable_mem_pattern = False
+if tracks == 6:
+    # Constant folding expands this export's fixed inverse-STFT normalization
+    # into a large sequence of intermediate tensors during session creation.
+    opt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
 opt.add_session_config_entry("session.intra_op.allow_spinning", "0")
 opt.add_session_config_entry("session.inter_op.allow_spinning", "0")
 session = ort.InferenceSession(sys.argv[1], sess_options=opt, providers=["CPUExecutionProvider"])
 source = session.get_inputs()[0]
-if source.shape != [1, 2, size]:
+if source.shape != [1, 2, size] or source.type != "tensor(float)":
     raise ValueError("Unexpected HTDemucs input")
+batch = np.empty((1, 2, size), dtype="<f4")
+mono = np.empty((tracks, size), dtype="<f4")
 while True:
-    data = sys.stdin.buffer.read(2 * size * 4)
-    if not data:
+    length = sys.stdin.buffer.readinto(batch)
+    if not length:
         break
-    batch = np.frombuffer(data, dtype="<f4").reshape(1, 2, size)
+    if length != batch.nbytes:
+        raise EOFError("Truncated stereo block")
     prediction = session.run(None, {source.name: batch})[0]
-    if prediction.shape != (1, 4, 2, size):
+    if prediction.shape != (1, tracks, 2, size):
         raise ValueError("Unexpected HTDemucs output")
     # Keep actual stereo evidence during separation. Each output becomes a single point emitter.
-    mono = (prediction[0, :, 0] + prediction[0, :, 1]) * .5
-    sys.stdout.buffer.write(mono.astype("<f4", copy=False).tobytes())
+    np.add(prediction[0, :, 0], prediction[0, :, 1], out=mono)
+    del prediction
+    mono *= .5
+    sys.stdout.buffer.write(mono)
     sys.stdout.buffer.flush()

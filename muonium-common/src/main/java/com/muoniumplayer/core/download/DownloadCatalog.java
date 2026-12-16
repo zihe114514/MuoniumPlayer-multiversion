@@ -250,9 +250,13 @@ public final class DownloadCatalog {
 
     private static void addFolia(List<Item> items) {
         for (FoliaModelManager.Kind kind : FoliaModelManager.Kind.values()) {
+            boolean six = kind == FoliaModelManager.Kind.HTDEMUCS_6S;
+            if (six && !com.muoniumplayer.automix.inference.PortablePlatform.SUPPORTED) continue;
             if (kind == FoliaModelManager.Kind.RUNTIME && FoliaModelManager.isAndroidPlatform()) continue;
             if (kind == FoliaModelManager.Kind.ONNX_RUNTIME && !FoliaModelManager.isAndroidPlatform()) continue;
             boolean installed = FoliaModelManager.isInstalled(kind);
+            if (kind == FoliaModelManager.Kind.HTDEMUCS && !installed
+                    && com.muoniumplayer.automix.inference.PortablePlatform.SUPPORTED) continue;
             boolean downloading = FoliaModelManager.isDownloading(kind);
             boolean installing = FoliaModelManager.isInstalling(kind);
             Status status = installed ? Status.INSTALLED : downloading
@@ -261,7 +265,7 @@ public final class DownloadCatalog {
             String title = kind == FoliaModelManager.Kind.BEAT_THIS ? "Beat This!"
                     : kind == FoliaModelManager.Kind.HTDEMUCS ? "HTDemucs" : FoliaModelManager.kindLabel(kind);
             items.add(item("folia-" + kind.name().toLowerCase(java.util.Locale.ROOT),
-                    "Folia · " + title, "智能混音 · 可选模型/运行组件",
+                    "Folia · " + title, six ? "智能混音、随身听与世界舞台共用 · 130 MiB" : "智能混音 · 可选模型/运行组件",
                     FoliaModelManager.path(kind).getAbsolutePath(), Group.AUTOMIX, status,
                     FoliaModelManager.progressPercent(kind), "", true,
                     installed || downloading || installing ? "" : "安装",

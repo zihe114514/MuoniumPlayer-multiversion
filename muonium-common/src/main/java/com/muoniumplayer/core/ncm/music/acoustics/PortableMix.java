@@ -6,8 +6,8 @@ import java.util.Arrays;
 final class PortableMix {
     private static final int MASK = 63, FADE = 480;
     private static final double STEP = 2 * Math.PI / (16 * StageMaterial.RATE);
-    private final double[] sources = new double[4];
-    private final Emitter[] emitters = {new Emitter(), new Emitter(), new Emitter(), new Emitter()};
+    private final double[] sources = new double[6];
+    private final Emitter[] emitters = {new Emitter(), new Emitter(), new Emitter(), new Emitter(), new Emitter(), new Emitter()};
     private int cursor, wet, next = -1;
     private TrackField previous;
     volatile double phase;
@@ -17,12 +17,15 @@ final class PortableMix {
         final double[] history = new double[MASK + 1];
         int oldTap, newTap, targetTap, fade;
         double left, right, lowL, lowR, gainL, gainR, poleL, poleR, peak;
+        double targetPoleL, targetPoleR, notch, targetNotch;
         volatile double level;
 
         void reset() {
             Arrays.fill(history, 0);
             left = right = lowL = lowR = peak = level = 0;
             oldTap = newTap = fade = 0;
+            poleL = poleR = 1;
+            notch = 0;
         }
 
         void aim(double x, double y, double db, boolean audible) {
@@ -34,9 +37,12 @@ final class PortableMix {
             gainR = volume * Math.sqrt(1 + .86 * pan);
             // 头影、背向和距离分别压低高频；近中心收拢两耳时差。
             double hf = .97 - .38 * back - .11 * radius;
-            poleL = hf / (1 + 1.7 * Math.max(0, pan));
-            poleR = hf / (1 + 1.7 * Math.max(0, -pan));
-            targetTap = (int) Math.round(29 * pan);
+            targetPoleL = hf / (1 + 1.7 * Math.max(0, pan));
+            targetPoleR = hf / (1 + 1.7 * Math.max(0, -pan));
+            // 让背向声源在 8 kHz 附近有独立的凹陷。固定 3 帧群延时，两耳一致。
+            targetNotch = .32 * back;
+            // 球形头部的近似绕行时差，头部半径约 8.7 cm，最大约 0.65 ms。
+            targetTap = (int) Math.round(12.2 * (pan + Math.asin(Math.max(-1, Math.min(1, pan)))));
             if (fade == 0 && newTap != targetTap) {
                 oldTap = newTap;
                 newTap = targetTap;
@@ -44,14 +50,22 @@ final class PortableMix {
             }
         }
 
+        double ear(int index) {
+            double center = history[(index - 3) & MASK];
+            return center + notch * (.5 * (history[index & MASK] + history[(index - 6) & MASK]) - center);
+        }
+
         void sample(double value, int head) {
+            notch += .004 * (targetNotch - notch);
+            poleL += .004 * (targetPoleL - poleL);
+            poleR += .004 * (targetPoleR - poleR);
             history[head] = value;
-            double l = history[(head - Math.max(0, newTap)) & MASK];
-            double r = history[(head + Math.min(0, newTap)) & MASK];
+            double l = ear(head - Math.max(0, newTap));
+            double r = ear(head + Math.min(0, newTap));
             if (fade > 0) {
                 double mix = fade-- / (double) FADE;
-                l += (history[(head - Math.max(0, oldTap)) & MASK] - l) * mix;
-                r += (history[(head + Math.min(0, oldTap)) & MASK] - r) * mix;
+                l += (ear(head - Math.max(0, oldTap)) - l) * mix;
+                r += (ear(head + Math.min(0, oldTap)) - r) * mix;
             }
             lowL += poleL * (l - lowL);
             lowR += poleR * (r - lowR);
@@ -86,8 +100,7 @@ final class PortableMix {
         synced = true;
         int count = field.count();
         double angle = phase;
-        if (previous != field || field.preset != TrackField.Preset.CUSTOM && field.preset != TrackField.Preset.LIVE
-                && field.preset != TrackField.Preset.WIDE || emittersMoving(count)) {
+        if (previous != field || field.moving() || emittersMoving(count)) {
             for (int i = 0; i < count; i++)
                 emitters[i].aim(field.x(i, angle), field.y(i, angle), field.gain(i), field.audible(i));
             previous = field;
@@ -99,7 +112,7 @@ final class PortableMix {
                 sources[1] = pcm[p + 1] * .65;
                 clock.advance();
             } else {
-                material.points(clock.source(), sources);
+                material.portablePoints(clock.source(), sources, count);
                 double amp = clock.advance();
                 for (int i = 0; i < count; i++) sources[i] *= amp;
             }
@@ -118,7 +131,7 @@ final class PortableMix {
         }
         for (int i = 0; i < count; i++) emitters[i].level = Math.min(1, emitters[i].peak);
         next = first + frames;
-        phase = (angle + frames * STEP) % (2 * Math.PI);
+        phase = (angle + frames * STEP * field.speed) % (2 * Math.PI);
     }
 
     private boolean emittersMoving(int count) {

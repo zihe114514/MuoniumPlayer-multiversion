@@ -61,12 +61,12 @@ final class FoliaRunner {
     }
 
     /** Redirect before waiting so a full stdout pipe cannot stall the worker. */
-    static void run(ProcessBuilder builder, long timeoutSeconds) throws IOException, InterruptedException {
+    static void run(File result, ProcessBuilder builder, long timeoutSeconds) throws IOException, InterruptedException {
         AutomixWork.checkCancelled();
         File log = File.createTempFile("folia-", ".log");
         Process process = null;
         try {
-            process = builder.redirectErrorStream(true).redirectOutput(log).start();
+            process = builder.redirectError(log).redirectOutput(result).start();
             if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 throw new IOException("Model timed out after " + timeoutSeconds + "s");
             }

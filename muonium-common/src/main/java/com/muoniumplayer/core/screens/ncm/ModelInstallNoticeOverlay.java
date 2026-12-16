@@ -19,9 +19,9 @@ import java.util.List;
  */
 public final class ModelInstallNoticeOverlay extends NCMPanel {
 
-    private static final FoliaModelManager.Kind[] KINDS = {
+    private final FoliaModelManager.Kind[] KINDS = {
             FoliaModelManager.Kind.BEAT_THIS,
-            FoliaModelManager.Kind.HTDEMUCS,
+            FoliaModelManager.stemKind(),
             // 安卓展示 ONNX 运行时（Python 装不了），桌面展示 Python。
             FoliaModelManager.runtimeKind()
     };
@@ -347,12 +347,14 @@ public final class ModelInstallNoticeOverlay extends NCMPanel {
 
     private static String rowTitle(FoliaModelManager.Kind kind) {
         if (kind == FoliaModelManager.Kind.BEAT_THIS) return "Beat This!";
+        if (kind == FoliaModelManager.Kind.HTDEMUCS_6S) return "HTDemucs 六轨";
         if (kind == FoliaModelManager.Kind.HTDEMUCS) return "HTDemucs";
         return runtimeTitle(kind);
     }
 
     private static String rowDetail(FoliaModelManager.Kind kind) {
         if (kind == FoliaModelManager.Kind.BEAT_THIS) return "beat_this.onnx · 79.2 MiB";
+        if (kind == FoliaModelManager.Kind.HTDEMUCS_6S) return "智能混音与六轨舞台共用 · 130 MiB";
         if (kind == FoliaModelManager.Kind.HTDEMUCS) return "htdemucs.onnx · 103.6 MiB · 桌面还需 Python 运行组件";
         return runtimeDetail(kind);
     }

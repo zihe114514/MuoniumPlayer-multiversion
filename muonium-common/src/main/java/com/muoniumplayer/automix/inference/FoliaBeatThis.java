@@ -50,10 +50,10 @@ public final class FoliaBeatThis {
             output = File.createTempFile("folia-beat-", ".json");
             FoliaRunner.writePlanes(input, resampled, 1);
             script = FoliaRunner.script("folia_beat_this.py");
-            FoliaRunner.run(new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
+            FoliaRunner.run(output, new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
                     script.getAbsolutePath(), input.getAbsolutePath(),
                     FoliaModelManager.path(FoliaModelManager.Kind.BEAT_THIS).getAbsolutePath(),
-                    output.getAbsolutePath()), 120L);
+                    "-"), 120L);
             JsonObject root = JsonParser.parseString(new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8)).getAsJsonObject();
             double[] beats = numbers(root.getAsJsonArray("beats"));
             double[] downbeats = numbers(root.getAsJsonArray("downbeats"));
@@ -67,7 +67,8 @@ public final class FoliaBeatThis {
             System.err.println("[Automix/Folia] Beat This unavailable: " + failure.getMessage());
             return null;
         } finally {
-            FoliaRunner.delete(input); FoliaRunner.delete(output); FoliaRunner.delete(script);
+            FoliaRunner.delete(input); FoliaRunner.delete(output);
+            FoliaRunner.delete(script);
         }
     }
 

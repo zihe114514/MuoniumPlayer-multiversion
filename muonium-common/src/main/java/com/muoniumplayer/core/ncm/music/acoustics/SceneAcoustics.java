@@ -537,6 +537,7 @@ public final class SceneAcoustics {
         SpeakerSeat.Correction seat = SpeakerSession.correction(playing.token);
         StageRack rack = extra ? mix.current : null;
         boolean calibrated = extra && mix.useStageTrim;
+        boolean concert = calibrated && rack.six();
         float roomWet = pair.room().wet;
         leftBox.update(pair.left(), roomWet, listenerX, listenerY, listenerZ, frames, channel == 1,
                 calibrated ? rack.trim(0) : seat.left());
@@ -551,6 +552,14 @@ public final class SceneAcoustics {
             else fillBox.clear();
             if (mix.useSub) subBox.update(stage.sub(), roomWet, frames, channel >= 0, rack.trim(StageRack.SUB));
             else subBox.clear();
+            if (concert) {
+                aimTail(mix, 0, leftBox, frames);
+                aimTail(mix, 1, rightBox, frames);
+                aimTail(mix, 2, extraA.box, frames);
+                aimTail(mix, 3, extraB.box, frames);
+                if (mix.useFill) aimTail(mix, 4, fillBox.box, frames);
+                if (mix.useSub) aimTail(mix, 5, subBox.box, frames);
+            }
         } else if (extraA.active) {
             clearStage();
         }
@@ -580,7 +589,16 @@ public final class SceneAcoustics {
                 extraB.add(f, mix.output[3], bandActive);
                 if (mix.useFill) fillBox.add(f, mix.fill, bandActive);
                 if (mix.useSub) subBox.add(f, mix.sub, bandActive);
-                wetInput[2 * f + 1] = wetInput[2 * f];
+                if (concert) {
+                    int indexWet = 2 * f;
+                    wetInput[indexWet] = wetInput[indexWet + 1] = 0;
+                    mix.addTail(0, leftBox.tail, wetInput, indexWet);
+                    mix.addTail(1, rightBox.tail, wetInput, indexWet);
+                    mix.addTail(2, extraA.box.tail, wetInput, indexWet);
+                    mix.addTail(3, extraB.box.tail, wetInput, indexWet);
+                    if (mix.useFill) mix.addTail(4, fillBox.box.tail, wetInput, indexWet);
+                    if (mix.useSub) mix.addTail(5, subBox.box.tail, wetInput, indexWet);
+                } else wetInput[2 * f + 1] = wetInput[2 * f];
             }
             if (ready != null) {
                 midInput[f] = leftBox.direct;
@@ -591,6 +609,10 @@ public final class SceneAcoustics {
         // 主箱仍可用原生 HRTF。附加箱走软件双耳，避免再开一组回环和混响总线。
         if (extra) for (int i = 0; i < frames * 2; i++) dryInput[i] += stageDry[i];
         return spatial;
+    }
+
+    private static void aimTail(StageMix mix, int slot, SpeakerVoice box, int frames) {
+        mix.aimTail(slot, box.x, box.y, box.z, rightX, rightY, rightZ, frames);
     }
 
     private static void updateListener(ListenerPose pose, int frames, int rate) {

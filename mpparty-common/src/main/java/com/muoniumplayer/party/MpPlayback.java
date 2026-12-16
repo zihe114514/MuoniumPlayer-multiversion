@@ -229,7 +229,7 @@ public final class MpPlayback {
             if (!AutomixSettings.isFoliaEngine()) return "dsp";
             // 两套权重缺一不可：Beat This! 出节拍栅格，HTDemucs 出 stem 分离。
             boolean beats = FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS);
-            boolean stems = FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS);
+            boolean stems = FoliaModelManager.hasStemModel();
             boolean runtime = FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME);
             return beats && stems && runtime ? "model" : "dsp";
         } catch (Throwable ignored) {

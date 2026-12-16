@@ -29,6 +29,35 @@ public final class StageRack {
         this.channels = channels;
     }
 
+    /** 保留一对世界主箱，鼓组在主唱后侧，吉他与钢琴各自位于舞台两翼。 */
+    static StageRack concert(SpeakerLayout pair) {
+        SpeakerLayout rig = StagePlan.arrange(pair, true);
+        if (rig == null) return null;
+        SpeakerState left = pair.first(), right = pair.second(), center = rig.first(), drum = rig.second();
+        double dx = right.x() - left.x(), dz = right.z() - left.z();
+        double width = Math.hypot(dx, dz);
+        double back = Math.max(2, Math.min(5, width * .5));
+        double scale = back / Math.hypot(drum.x() - center.x(), drum.z() - center.z());
+        double bx = (drum.x() - center.x()) * scale, bz = (drum.z() - center.z()) * scale;
+        double spread = .56 + .7 / width;
+        SpeakerState[] wings = new SpeakerState[2];
+        for (int i = 0; i < 2; i++) {
+            double side = i == 0 ? -spread : spread;
+            wings[i] = SpeakerState.candidate(java.util.UUID.randomUUID(), center.x() + side * dx + bx,
+                    center.y(), center.z() + side * dz + bz, center.dimension(),
+                    center.x() - bx * 2, center.y(), center.z() - bz * 2);
+            if (wings[i] == null) return null;
+        }
+        Channel[] channels = new Channel[6];
+        for (int i = 0; i < channels.length; i++) channels[i] = new Channel(i, 0, 0);
+        return new StageRack(rig, wings[0], wings[1], channels);
+    }
+
+    public boolean six() { return channels[SUB].source >= 0; }
+    public String label(int slot) {
+        return six() && slot >= FILL ? (slot == FILL ? "紫箱" : "黄箱") : name(slot);
+    }
+
     public static String name(int i) { return NAMES[i]; }
     public int db(int i) { return channels[i].db; }
     public double ms(int i) { return channels[i].ms; }
@@ -69,10 +98,12 @@ public final class StageRack {
 
     /** 四个主路一一对应，改派时互换，保证不会意外丢掉某条分轨。补声可以挑一路或全混。 */
     StageRack route(int i, int source) {
-        if (i < 0 || i > FILL || source < (i == FILL ? -1 : 0) || source > 3 || source == source(i)) return this;
+        boolean concert = six();
+        if (i < 0 || i > (concert ? SUB : FILL) || source < (!concert && i == FILL ? -1 : 0)
+                || source >= (concert ? 6 : 4) || source == source(i)) return this;
         Channel[] next = channels.clone();
-        if (i < FILL) {
-            for (int j = 0; j < 4; j++) {
+        if (concert || i < FILL) {
+            for (int j = 0; j < (concert ? 6 : 4); j++) {
                 if (source(j) == source) next[j] = new Channel(source(i), db(j), ms(j));
             }
         }

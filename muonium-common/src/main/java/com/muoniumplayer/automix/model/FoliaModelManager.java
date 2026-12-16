@@ -1,6 +1,7 @@
 package com.muoniumplayer.automix.model;
 
 import com.muoniumplayer.automix.config.AutomixSettings;
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -29,6 +30,8 @@ public final class FoliaModelManager {
                 "c5c1466e08abdb03fdeb50668a06f244b787d564c212490482231a9cfbe9ccbd", false),
         HTDEMUCS("HTDemucs", "htdemucs.onnx", 108_644_650L,
                 "099b5be76c1f6922124d07f850250f39d1f33f254a0b8cc90f4ec0dfd0912329", false),
+        HTDEMUCS_6S("HTDemucs 六轨", "htdemucs_6s_fp16weights.onnx", 136_428_532L,
+                "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869", false),
         RUNTIME("必要组件", null, 0L, null, true),
         /**
          * ONNX Runtime 的 Java 运行时——<b>安卓专用</b>（桌面保持 Python 路线）。
@@ -198,6 +201,18 @@ public final class FoliaModelManager {
         return isAndroidPlatform();
     }
 
+    /** Windows 新装只推荐六轨。已装旧版时继续使用，直到用户主动升级。 */
+    public static Kind stemKind() {
+        if (!PortablePlatform.SUPPORTED) return Kind.HTDEMUCS;
+        return chooseStem(isInstalled(Kind.HTDEMUCS), isInstalled(Kind.HTDEMUCS_6S));
+    }
+
+    static Kind chooseStem(boolean four, boolean six) {
+        return six || !four ? Kind.HTDEMUCS_6S : Kind.HTDEMUCS;
+    }
+
+    public static boolean hasStemModel() { return isInstalled(stemKind()); }
+
     public static boolean isInstalled(Kind kind) {
         if (kind == Kind.ONNX_RUNTIME) return isOnnxRuntimeInstalled();
         if (kind == Kind.RUNTIME) {
@@ -238,7 +253,7 @@ public final class FoliaModelManager {
         StringBuilder text = new StringBuilder();
         text.append(isAndroidPlatform() ? "android" : "desktop");
         text.append(" · Beat This!=").append(isInstalled(Kind.BEAT_THIS) ? "有" : "无");
-        text.append(" · HTDemucs=").append(isInstalled(Kind.HTDEMUCS) ? "有" : "无");
+        text.append(" · ").append(kindLabel(stemKind())).append("=").append(hasStemModel() ? "有" : "无");
         text.append(" · 运行时=");
         if (isAndroidPlatform()) {
             String status = onnxRuntimeStatus();
@@ -341,6 +356,8 @@ public final class FoliaModelManager {
     }
 
     public static void download(Kind kind, Progress progress) throws Exception {
+        if (kind == Kind.HTDEMUCS_6S && !PortablePlatform.SUPPORTED)
+            throw new IllegalStateException("随身多音轨仅适用于 Windows x64");
         // 运行组件的两条腿按平台互斥：安卓是 ONNX 运行时（Python 在手机上不存在），
         // 桌面是 Python 运行组件。少了这道闸，安卓会把 os.name=Linux 匹配到
         // linux-x64 的 Python 包下下来（纯浪费流量），桌面则会下到用不上的安卓包。
@@ -404,8 +421,12 @@ public final class FoliaModelManager {
             throw new IllegalStateException("下载条目缺字节数或 sha256 钉值：" + name);
         }
         List<String> urls = new ArrayList<String>(MIRRORS.length);
-        for (String mirror : MIRRORS) {
-            urls.add(mirror + name);
+        if (name.equals(Kind.HTDEMUCS_6S.file)) {
+            // adowu/htdemucs-6s-onnx (MIT). 固定导出版本，与四轨和节拍模型独立。
+            urls.add("https://huggingface.co/adowu/htdemucs-6s-onnx/resolve/"
+                    + "d83893853e32af79f4ddc8d97d7e513eb5058d14/" + name);
+        } else {
+            for (String mirror : MIRRORS) urls.add(mirror + name);
         }
         if (HttpDownloadRace.enabled()) {
             HttpDownloadRace.fetch(urls, expectedBytes, expectedHash, part, percent -> {
@@ -417,9 +438,9 @@ public final class FoliaModelManager {
         }
         // 串行回退（竞速被关）：与旧实现同形，但补上同路 Range 续传。
         Exception last = null;
-        for (String mirror : MIRRORS) {
+        for (String address : urls) {
             try {
-                URL url = URI.create(mirror + name).toURL();
+                URL url = URI.create(address).toURL();
                 long already = part.isFile() && part.length() > 0L && part.length() < expectedBytes
                         ? part.length() : 0L;
                 HttpURLConnection connection = openFollowing(url, 0, already);
@@ -433,9 +454,14 @@ public final class FoliaModelManager {
                 }
                 if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
                 if (already > 0L && code != 206) throw new IllegalStateException("resume rejected: HTTP " + code);
-                long total = connection.getContentLengthLong();
-                if (total > 0L && total != expectedBytes - already) total = expectedBytes;
+                long total = expectedBytes;
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                if (already > 0L) {
+                    try (InputStream prefix = new BufferedInputStream(Files.newInputStream(part.toPath()))) {
+                        byte[] buffer = new byte[65536];
+                        for (int n; (n = prefix.read(buffer)) >= 0;) digest.update(buffer, 0, n);
+                    }
+                }
                 try (InputStream input = new BufferedInputStream(connection.getInputStream());
                      FileOutputStream output = new FileOutputStream(part, already > 0L)) {
                     byte[] buffer = new byte[64 * 1024]; long done = already; int read;
@@ -444,6 +470,7 @@ public final class FoliaModelManager {
                         if (progress != null) progress.onProgress(done, total > 0L ? total : expectedBytes);
                     }
                 }
+
                 if (part.length() != expectedBytes) throw new IllegalStateException("size mismatch");
                 String actual = hex(digest.digest());
                 if (!expectedHash.equalsIgnoreCase(actual)) throw new IllegalStateException("sha256 mismatch");
@@ -585,6 +612,17 @@ public final class FoliaModelManager {
         return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
+    /** 由本机用户明确确认，后台校验两份权重后仅删除旧文件。 */
+    public static void removeLegacyStems() throws java.io.IOException {
+        File old = path(Kind.HTDEMUCS);
+        File six = path(Kind.HTDEMUCS_6S);
+        if (!PortablePlatform.SUPPORTED || !verify(six, Kind.HTDEMUCS_6S) || !verify(old, Kind.HTDEMUCS)
+                || !old.equals(path(Kind.HTDEMUCS)) || !six.equals(path(Kind.HTDEMUCS_6S))
+                || isDownloading(Kind.HTDEMUCS) || isDownloading(Kind.HTDEMUCS_6S))
+            throw new java.io.IOException("请确认六轨模型和旧模型均已安装且校验通过");
+        Files.delete(old.toPath());
+    }
+
     public static void deleteAll() {
         invalidatePythonCache();
         for (Kind kind : Kind.values()) {
@@ -622,6 +660,7 @@ public final class FoliaModelManager {
             if (file.isDirectory()) found += scan(file, depth + 1);
             else if (file.isFile()) {
                 for (Kind kind : Kind.values()) {
+                    if (kind == Kind.HTDEMUCS_6S && !PortablePlatform.SUPPORTED) continue;
                     if (kind.file != null && kind.file.equalsIgnoreCase(file.getName()) && verify(file, kind)) {
                         try {
                             File target = path(kind);
@@ -639,7 +678,10 @@ public final class FoliaModelManager {
     }
 
     /** 仅后台调用，长曲推理前同时检查大小和内容。 */
-    public static boolean verifiedStems() { return verify(path(Kind.HTDEMUCS), Kind.HTDEMUCS); }
+    public static boolean verifiedStems(Kind kind) {
+        return (kind == Kind.HTDEMUCS || kind == Kind.HTDEMUCS_6S && PortablePlatform.SUPPORTED)
+                && verify(path(kind), kind);
+    }
 
     private static boolean verify(File file, Kind kind) {
         if (kind.bytes <= 0L || file.length() != kind.bytes || kind.sha256 == null) return false;

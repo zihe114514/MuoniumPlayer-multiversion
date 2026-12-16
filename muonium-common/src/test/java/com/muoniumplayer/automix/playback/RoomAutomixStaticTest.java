@@ -403,7 +403,7 @@ class RoomAutomixStaticTest {
         assertTrue(playback.contains("RoomAutomix.setCapability(AutomixSettings.isEnabled(), capabilityEngine());"),
                 "能力位要随角色刷新一起上报");
         assertTrue(playback.contains("boolean beats = FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS);"));
-        assertTrue(playback.contains("boolean stems = FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS);"),
+        assertTrue(playback.contains("boolean stems = FoliaModelManager.hasStemModel();"),
                 "两套权重缺一不可：只报了 Folia 却没装模型，算出来的和内置信号处理没区别");
         assertTrue(playback.contains("return beats && stems && runtime ? \"model\" : \"dsp\";"),
                 "没装模型就要老实报 lowest 档，否则服务端会优先把活派给一台其实给不出东西的机器");

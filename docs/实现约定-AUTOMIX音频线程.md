@@ -128,3 +128,10 @@ Java 与 Python 按 1,500 帧、两端各 6 帧的边界分块，右补齐量不
 ## 2026-12-14 出场包络预热
 
 CloudMusic 保留普通起播、手动交接和监督入口。PairEnvelopeWarmup.register 将待办键存入对应 AudioPlayer 的单个原子槽，成功换音频时清空。监督循环仍在其他预备后、复查接缝前调用 flush。未登记或播放不足 8 秒时不读取文件元数据。到点通过 CAS 取得待办，复查文件路径、长度和修改时间组成的键，失配则丢弃。只有在途扫描使用全局去重集合。提交异常由调用方清理，返回 future 后统一由完成回调移除，避免旧任务二次移除新登记。扫描仍经 AutomixWork，有效性校验与房间同步预备路径沿用原规则。此变更不涉及 JSyn 回调、规划参数或淡化曲线。守卫见 AutomixAdvancedModeStaticTest。
+
+## 2026-12-16 · Windows x64 共用分离模型
+
+- FoliaModelManager.stemKind 在全新安装时推荐六轨，只有旧四轨时继续使用旧模型，两者都存在时优先六轨。其他平台仍选旧四轨。Beat This! 仍负责节拍。安装提示、首次引导、设置、预热以及一起听的本地能力声明使用同一选择规则。旧四轨画像键保留 S，六轨用 6，两者不会相互覆盖。一起听不传输音频或分轨。
+- FoliaStemSeparator 首先检查有无本机整曲缓存。只在后台核对内容摘要、模型前缀、容器布局、采样率和长度。按 44.1 kHz 的窗口起点定位，仅读出所需的鼓、贝斯和人声，复用 FoliaStemOnnx.evidence 计算阈值、时间戳和投影，进场侧按原格式生成单声道人声，出场侧不写素材。缓存读取仍需摘要校验，不是零磁盘开销。
+- 未命中时按现有有界窗口分析，六轨取模型的第 0、1、3 路。桌面 HTDemucs 整曲与窗口共用一个推理信号量，AUTOMIX 最多等待 200 ms，超时不保存未完成画像，保留降级规划，后续可以重试。Beat This! 独立。桌面脚本以标准输出交付 JSON，Java 将结果和诊断日志分别重定向，避免 Windows 拒绝子进程覆盖 JSON。
+- 复查 FoliaMusicSeparatorTest、StageMixTest、VocalMaterialStaticTest、RoomPrefetchStaticTest、RoomAutomixStaticTest、ModelInstallNoticeStaticTest 和 FoliaRunnerTest。实际验证分离模型时须区分仅窗口推理、整曲缓存命中、节拍模型与真实房间交接。

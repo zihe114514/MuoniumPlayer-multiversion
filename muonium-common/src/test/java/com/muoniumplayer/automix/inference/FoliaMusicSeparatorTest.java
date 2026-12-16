@@ -17,6 +17,16 @@ import static com.muoniumplayer.automix.inference.FoliaMusicSeparator.*;
 
 class FoliaMusicSeparatorTest {
     @TempDir Path dir;
+    private static final int SIZE = Profile.FOUR.size, OVERLAP = Profile.FOUR.overlap, HOP = Profile.FOUR.hop;
+
+    @Test void windowsX64Only() {
+        assertTrue(PortablePlatform.supports("Windows 11", "amd64", "OpenJDK"));
+        assertTrue(PortablePlatform.supports("Windows 10", "x86_64", "Temurin"));
+        assertFalse(PortablePlatform.supports("Linux", "amd64", "Android Runtime"));
+        assertFalse(PortablePlatform.supports("Darwin", "amd64", "OpenJDK"));
+        assertFalse(PortablePlatform.supports("Windows 11", "aarch64", "OpenJDK"));
+        assertFalse(PortablePlatform.supports("Windows 10", "amd64", "Android Runtime"));
+    }
 
     private Path song(int n) throws IOException {
         ByteBuffer b = ByteBuffer.allocate(44 + n * 4).order(ByteOrder.LITTLE_ENDIAN);
@@ -42,7 +52,7 @@ class FoliaMusicSeparatorTest {
         for (int n : new int[]{1024, SIZE, SIZE + 123, SIZE + HOP}) {
             Stub stub = new Stub();
             Path file = dir.resolve("cache.wav");
-            stream(song(n), file, (int) Math.round(n * 48000.0 / 44100), new CancellationToken(), p -> {}, stub);
+            stream(Profile.FOUR, song(n), file, (int) Math.round(n * 48000.0 / 44100), new CancellationToken(), p -> {}, stub);
             ByteBuffer wav = ByteBuffer.wrap(Files.readAllBytes(file)).order(ByteOrder.LITTLE_ENDIAN);
             assertEquals(n * 8 + 68, wav.capacity());
             assertEquals(n > SIZE ? 2 : 1, stub.calls);
@@ -59,15 +69,37 @@ class FoliaMusicSeparatorTest {
         }
     }
 
+    @Test void sixStemModelPreservesGuitarPianoAndPartialLastBlock() throws Exception {
+        Profile profile = Profile.SIX;
+        int n = profile.size + 500;
+        Path file = dir.resolve("six.wav");
+        stream(profile, song(n), file, (int) Math.round(n * 48000.0 / 44100), new CancellationToken(), p -> {},
+                new Stub() {
+                    @Override public void infer(float[] in, float[][] out) {
+                        assertEquals(6, out.length);
+                        assertEquals(-.25f, in[profile.size]);
+                        for (int s = 0; s < out.length; s++) Arrays.fill(out[s], (s + 1) * .125f);
+                    }
+                });
+        ByteBuffer wav = ByteBuffer.wrap(Files.readAllBytes(file)).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(68 + n * 12, wav.capacity());
+        assertEquals(6, wav.getShort(22));
+        assertEquals(0x3f, wav.getInt(40));
+        for (int frame : new int[]{0, profile.hop + 4, n - 1}) {
+            assertEquals(10240, wav.getShort(68 + 12 * frame + 8), 1);
+            assertEquals(12288, wav.getShort(68 + 12 * frame + 10), 1);
+        }
+    }
+
     @Test void stopsOnCancellationInvalidModelAndMismatchedLength() throws Exception {
         Path file = dir.resolve("cache.wav"), input = song(SIZE + 10);
         var token = new CancellationToken();
         int frames = (int) Math.round((SIZE + 10) * 48000.0 / 44100);
         Stub stub = new Stub();
-        assertThrows(InterruptedIOException.class, () -> stream(input, file, frames, token, p -> token.cancel(), stub));
+        assertThrows(InterruptedIOException.class, () -> stream(Profile.FOUR, input, file, frames, token, p -> token.cancel(), stub));
         assertEquals(1, stub.calls);
-        assertThrows(IOException.class, () -> stream(input, file, frames - 1000, new CancellationToken(), p -> {}, stub));
-        assertThrows(IOException.class, () -> stream(input, file, frames, new CancellationToken(), p -> {}, new Stub() {
+        assertThrows(IOException.class, () -> stream(Profile.FOUR, input, file, frames - 1000, new CancellationToken(), p -> {}, stub));
+        assertThrows(IOException.class, () -> stream(Profile.FOUR, input, file, frames, new CancellationToken(), p -> {}, new Stub() {
             public void infer(float[] in, float[][] out) { out[0][0] = Float.NaN; }
         }));
     }

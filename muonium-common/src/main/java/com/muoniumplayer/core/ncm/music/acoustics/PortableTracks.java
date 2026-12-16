@@ -2,6 +2,8 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.automix.inference.FoliaMusicSeparator;
+import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.automix.model.FoliaModelManager.Kind;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.ncm.music.AudioPlayer;
@@ -42,6 +44,8 @@ public final class PortableTracks {
     }
 
     private static final class Request {
+        final Profile profile;
+        Request(Profile profile) { this.profile = profile; }
         final CancellationToken cancel = new CancellationToken();
         volatile String text = "等待本地处理";
         volatile StageMaterial result;
@@ -53,24 +57,67 @@ public final class PortableTracks {
     private Playback bound;
     private volatile boolean enabled;
     private boolean world;
-    private volatile TrackField field = TrackField.initial(false);
+    private volatile TrackField field = TrackField.initial(2);
     private Request pending;
+    private Profile preferred = Profile.SIX;
+    private Profile missingKind;
     private boolean missing;
+    private volatile boolean legacyPresent;
+    public boolean canClean() { return legacyPresent && canSelect(); }
+    public void cleaned() { legacyPresent = false; notice = "已清理旧模型，四轨模式仍可使用"; }
+    public void removeLegacy() throws java.io.IOException { FoliaModelManager.removeLegacyStems(); }
+    public boolean stageDownload() { return needsModel() && !preparing() && concertMaterial() == null; }
     private StageMaterial replacement;
     private int retireTicks;
     private String notice = "";
 
+    boolean preparing() { return pending != null || retireTicks > 0; }
+    boolean needsModel() { return missing && missingKind == Profile.SIX; }
+
+    StageMaterial concertMaterial() {
+        return bound != null && bound.current() && bound.material != null && bound.material.channels == 6
+                ? bound.material : null;
+    }
+
+    void prepareConcert() {
+        if (!PortablePlatform.SUPPORTED || preparing()) return;
+        bind();
+        if (concertMaterial() != null) return;
+        preferred = Profile.SIX;
+        begin();
+    }
+
+    void cancelConcert() {
+        if (pending != null && pending.downloading == null) {
+            cancel();
+            notice = "已取消分轨";
+        }
+    }
+
+    public boolean six() { return preferred == Profile.SIX; }
+    public boolean canSelect() { return PortablePlatform.SUPPORTED && !world && pending == null && retireTicks == 0; }
+    public void select(boolean six) {
+        Profile next = six ? Profile.SIX : Profile.FOUR;
+        if (!canSelect() || next == preferred) return;
+        preferred = next;
+        missing = false;
+        notice = "";
+        if (bound != null && bound.material != null && bound.material.channels == 6) transition(bound.material);
+    }
+
     public boolean enabled() { return enabled; }
     public void toggle() {
+        if (!PortablePlatform.SUPPORTED) return;
         enabled = !enabled;
         if (enabled && bound != null) bound.failed = false;
     }
     public TrackField field() { return field; }
     public void preset(TrackField.Preset preset) { field = field.preset(preset); }
-    public void reset() { field = TrackField.initial(field.ai()); }
+    public void reset() { field = TrackField.initial(field.count()); }
     public void move(int i, double x, double y) { field = field.move(i, x, y, phase()); }
     public void mute(int i) { field = field.mute(i); }
     public void solo(int i) { field = field.solo(i); }
+    public void speed(double multiplier) { field = field.speed(multiplier); }
     public void gain(int i, double db) { field = field.gain(i, db); }
     public double phase() { return bound == null ? 0 : bound.mix.phase; }
     public double meter(int i) { return enabled && output != null ? output.mix.meter(i) : 0; }
@@ -81,17 +128,18 @@ public final class PortableTracks {
         if (!enabled) return "原声 · 打开右上角开关试听";
         if (bound == null) return "等待可用的双声道歌曲";
         if (!bound.mix.synced) return "原声 · 等待原速播放与读头同步";
-        return field.ai() ? "AI 四轨 · 本地播放" : "双声道预听 · 尚未分轨";
+        return field.ai() ? "AI " + (field.count() == 6 ? "六轨" : "四轨") + " · 本地播放" : "双声道预听 · 尚未分轨";
     }
 
     public String action() {
         if (retireTicks > 0) return "切换中";
         if (pending != null) return pending.downloading != null ? "正在安装" : "取消分轨";
-        if (field.ai()) return "返回双声道";
-        return missing ? "下载缺少的组件" : "准备本曲 AI 四轨";
+        if (field.count() == preferred.channels) return "返回双声道";
+        if (preferred == Profile.SIX && concertMaterial() != null) return "使用六轨";
+        return missing ? "下载缺少的组件" : "准备本曲 AI " + preferred.label;
     }
 
-    public boolean available() { return retireTicks == 0 && !world && (pending == null || pending.downloading == null); }
+    public boolean available() { return PortablePlatform.SUPPORTED && (pending == null ? canSelect() : pending.downloading == null); }
 
     public String detail() {
         Request request = pending;
@@ -101,7 +149,8 @@ public final class PortableTracks {
                     + " · " + FoliaModelManager.progressPercent(kind) + "%";
         }
         if (!notice.isEmpty()) return notice;
-        return field.ai() ? "人声、鼓组、贝斯与其余伴奏 · 已缓存" : "本地处理 · 可复用已生成的四轨";
+        if (field.count() == preferred.channels) return preferred.label + "已缓存 · 可随时切回原声";
+        return six() ? "共用六轨模型约 130 MiB · 增加吉他、钢琴" : "兼容旧四轨 · 已装六轨时自动合并伴奏";
     }
 
     private void detach() {
@@ -120,7 +169,7 @@ public final class PortableTracks {
     private void replace() {
         detach();
         bound = new Playback(bound.deck, bound.sound, bound.reader, replacement);
-        field = TrackField.initial(replacement != null);
+        field = TrackField.initial(replacement == null ? 2 : preferred.channels);
         replacement = null;
         retireTicks = 0;
     }
@@ -138,13 +187,21 @@ public final class PortableTracks {
             return;
         }
         bind();
-        if (field.ai()) {
+        if (field.count() == preferred.channels) {
             transition(null);
             notice = "";
             return;
         }
+        if (concertMaterial() != null) {
+            transition(bound.material);
+            return;
+        }
+        begin();
+    }
+
+    private void begin() {
         if (MediaStorage.memoryOnly()) {
-            notice = "内存播放中 · 生成四轨需先开启本地缓存";
+            notice = "内存播放中 · 生成分轨需先开启本地缓存";
             return;
         }
         var file = bound == null ? null : bound.deck.getSourceFile();
@@ -154,9 +211,9 @@ public final class PortableTracks {
         }
         Path source = file.toPath();
         int frames = bound.frames;
-        Request request = new Request();
+        Request request = new Request(preferred);
         pending = request;
-        if (missing) BackgroundWork.submit(() -> install(request, source, frames));
+        if (missing && missingKind == preferred) BackgroundWork.submit(() -> install(request, source, frames));
         else prepare(request, source, frames);
         missing = false;
     }
@@ -164,8 +221,11 @@ public final class PortableTracks {
     /** 只在缺件提示后再次点下载时进入。已开始的共享组件安装独立完成，不替新曲发起推理。 */
     private static void install(Request request, Path source, int frames) {
         if (request.cancel.isCancelled()) return;
-        Kind kind = !FoliaModelManager.runtimeReady() ? FoliaModelManager.runtimeKind()
-                : !FoliaModelManager.verifiedStems() ? Kind.HTDEMUCS : null;
+        Kind kind = null;
+        if (!FoliaModelManager.runtimeReady()) kind = FoliaModelManager.runtimeKind();
+        else if (!FoliaModelManager.verifiedStems(Kind.HTDEMUCS_6S)
+                && (request.profile == Profile.SIX || !FoliaModelManager.verifiedStems(Kind.HTDEMUCS)))
+            kind = Kind.HTDEMUCS_6S;
         if (kind == null) {
             request.downloading = null;
             prepare(request, source, frames);
@@ -177,8 +237,9 @@ public final class PortableTracks {
             return;
         }
         request.downloading = kind;
-        FoliaModelManager.downloadAsync(kind, (ok, detail) -> {
-            if (ok && (kind == Kind.HTDEMUCS ? FoliaModelManager.verifiedStems() : FoliaModelManager.runtimeReady())) {
+        Kind installing = kind;
+        FoliaModelManager.downloadAsync(installing, (ok, detail) -> {
+            if (ok && (installing == Kind.HTDEMUCS_6S ? FoliaModelManager.verifiedStems(installing) : FoliaModelManager.runtimeReady())) {
                 install(request, source, frames);
             } else {
                 request.text = ok ? "组件不可用，请检查模型目录" : detail;
@@ -192,7 +253,11 @@ public final class PortableTracks {
         Thread worker = new Thread(() -> {
             try {
                 request.cancel.throwIfCancelled();
-                request.result = PortableStemCache.prepare(source, frames, request.cancel, text -> request.text = text);
+                Profile actual = request.profile == Profile.FOUR && FoliaModelManager.stemKind() == Kind.HTDEMUCS
+                        ? Profile.FOUR : Profile.SIX;
+                request.result = PortableStemCache.prepare(actual, source, frames, request.cancel, text -> request.text = text);
+                if (actual == Profile.SIX) INSTANCE.legacyPresent = FoliaModelManager.isInstalled(Kind.HTDEMUCS)
+                        && FoliaModelManager.isInstalled(Kind.HTDEMUCS_6S);
             } catch (Exception | LinkageError failure) {
                 request.missing = failure instanceof FoliaMusicSeparator.Missing;
                 request.text = failure.getMessage() == null ? "分轨失败，请检查运行组件" : failure.getMessage();
@@ -212,7 +277,7 @@ public final class PortableTracks {
             bound = null;
             replacement = null;
             retireTicks = 0;
-            if (field.ai()) field = TrackField.initial(false);
+            if (field.ai()) field = TrackField.initial(2);
             missing = false;
             notice = "";
         }
@@ -226,12 +291,14 @@ public final class PortableTracks {
     }
 
     void tick(boolean world) {
+        if (!PortablePlatform.SUPPORTED) return;
         this.world = world;
-        if (bound == null && !enabled) return;
+        if (bound == null && !enabled && pending == null) return;
         bind();
         if (pending != null && pending.done) {
             StageMaterial ready = pending.result;
             missing = pending.missing;
+            missingKind = missing ? pending.profile : null;
             notice = ready == null ? pending.text : "";
             pending = null;
             if (ready != null) transition(ready);
@@ -246,6 +313,7 @@ public final class PortableTracks {
 
     /** 合成线程，在母线效果和场景混响之前检查原始帧。 */
     public void process(double[] pcm, int channels, int rate) {
+        if (!PortablePlatform.SUPPORTED) return;
         Playback p = output;
         if (p == null || p.failed) return;
         try {
@@ -261,7 +329,7 @@ public final class PortableTracks {
         var engine = p.reader.getSynthesisEngine();
         if (!p.current() || !p.deck.stageClockReady() || p.sound.isTimeStretching()
                 || engine == null || rate != StageMaterial.RATE || channels != 2
-                || controls.ai() != (p.material != null)) {
+                || controls.ai() != (p.material != null) || p.material != null && controls.count() > p.material.channels) {
             p.mix.reset();
             return;
         }
