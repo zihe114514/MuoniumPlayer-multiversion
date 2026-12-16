@@ -73,7 +73,8 @@ public final class SceneResponse {
         float tone = NEUTRAL_TONE;
         // 反射率(方法级:直射链的 EAX 参数推导在块外也要读;块内更新)
         float rho = DEFAULT_REFLECTIVITY;
-        int tapCount = 0;
+        final AcousticRayField.View view = sample.reflectionView();
+        float[] lateral = EMPTY;
         float[] tapDelay = EMPTY;
         float[] tapGainL = EMPTY;
         float[] tapGainR = EMPTY;
@@ -223,8 +224,9 @@ public final class SceneResponse {
 
             // ---- 早期反射抽头:定标 + 强度 + 等功率声像 ----
             final int[] picked = pickTaps(sample);
-            tapCount = picked.length;
+            int tapCount = picked.length;
             if (tapCount > 0) {
+                if (view != null) lateral = new float[Math.min(RoomPlan.DIRECTIONAL_TAPS, tapCount)];
                 tapDelay = new float[tapCount];
                 tapGainL = new float[tapCount];
                 tapGainR = new float[tapCount];
@@ -254,7 +256,15 @@ public final class SceneResponse {
                 for (int i = 0; i < tapCount; i++) {
                     final float gain = sample.tapGains()[picked[i]] * norm * s;
                     // 按到达方向分耳。可达路径增减会改变数组下标，不能用下标扰动声像。
-                    final float pan = sample.tapPans()[picked[i]];
+                    float pan = sample.tapPans()[picked[i]];
+                    if (i < lateral.length) {
+                        // 留出远耳的低频。真实侧向分量另用于耳间时差和高频头影。
+                        int path = picked[i];
+                        lateral[i] = pan;
+                        pan *= .62f;
+                        tapHighRatio[i] *= 1f + .16f * Math.min(0f, view.forward[path])
+                                + .08f * Math.min(0f, view.height[path]);
+                    }
                     tapGainL[i] = (float) (gain * DirectPath.gainL(pan));
                     tapGainR[i] = (float) (gain * DirectPath.gainR(pan));
                     sumL += tapGainL[i];
@@ -266,6 +276,15 @@ public final class SceneResponse {
                 for (int i = 0; i < tapCount; i++) {
                     tapGainL[i] *= sumNorm;
                     tapGainR[i] *= sumNorm;
+                }
+                if (view != null && tapCount > lateral.length) {
+                    int kept = mergeDiffuse(view, picked, lateral.length, tapDelay, tapGainL, tapGainR, tapHighRatio);
+                    if (kept < tapCount) {
+                        tapDelay = java.util.Arrays.copyOf(tapDelay, kept);
+                        tapGainL = java.util.Arrays.copyOf(tapGainL, kept);
+                        tapGainR = java.util.Arrays.copyOf(tapGainR, kept);
+                        tapHighRatio = java.util.Arrays.copyOf(tapHighRatio, kept);
+                    }
                 }
             }
 
@@ -340,7 +359,42 @@ public final class SceneResponse {
                 directGain, directCutoff, directPan, directDist,
                 useEax, reverbHfRatio, reverbDiff,
                 sample.hasDirectSource(), arrivalX, arrivalY, arrivalZ,
-                0f, diffracted, directPath, emitter, diffracted && route != null ? route.launch() : null);
+                0f, diffracted, directPath, emitter, diffracted && route != null ? route.launch() : null,
+                lateral, view == null ? RoomOpenings.Flow.NONE : view.flow);
+    }
+
+    /** 只在弱路径之间合并。保留组内最强路径的固定到达时间和方向，两耳各自按能量求和。 */
+    static int mergeDiffuse(AcousticRayField.View view, int[] paths, int protectedCount,
+                            float[] delay, float[] left, float[] right, float[] high) {
+        int count = protectedCount;
+        for (int i = protectedCount; i < paths.length; i++) {
+            int a = paths[i];
+            int j = protectedCount;
+            for (; j < count; j++) {
+                if (Math.abs(delay[j] - delay[i]) > .0015f || Math.abs(high[j] - high[i]) > .12f) continue;
+                int b = paths[j];
+                float dot = view.pans[a] * view.pans[b] + view.height[a] * view.height[b]
+                        + view.forward[a] * view.forward[b];
+                if (dot >= .95f) break;
+            }
+            if (j == count) {
+                paths[j] = a;
+                delay[j] = delay[i];
+                left[j] = left[i];
+                right[j] = right[i];
+                high[j] = high[i];
+                count++;
+            } else {
+                float old = left[j] * left[j] + right[j] * right[j];
+                float add = left[i] * left[i] + right[i] * right[i];
+                if (old + add > 0) {
+                    high[j] = (float) Math.sqrt((old * high[j] * high[j] + add * high[i] * high[i]) / (old + add));
+                }
+                left[j] = (float) Math.hypot(left[j], left[i]);
+                right[j] = (float) Math.hypot(right[j], right[i]);
+            }
+        }
+        return count;
     }
 
     /**

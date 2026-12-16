@@ -88,7 +88,8 @@ public interface ListenerSample {
         return null;
     }
 
-    /** 每条反射的到达向量(墙→耳)由树侧用于按当前视角现算声像。 */
+    /** 与抽头同一批的三维来向与开口数据。旧采样保留水平声像。 */
+    default AcousticRayField.View reflectionView() { return null; }
 
     float[] tapPans();
 

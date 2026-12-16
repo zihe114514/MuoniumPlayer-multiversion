@@ -21,7 +21,7 @@ final class EarlyReflections {
     void rebuild(int sampleRate) {
         rate = sampleRate;
         fadeFrames = Math.max(1, (int) Math.round(rate * FADE_SEC));
-        ring.rebuild((int) (sampleRate * (0.24 + ITD_SEC)) + 8);
+        ring.rebuild((int) (sampleRate * (0.24 + DirectPath.MAX_EAR_DELAY_SEC)) + 8);
         flush();
     }
 
@@ -51,6 +51,7 @@ final class EarlyReflections {
                 && Arrays.equals(a.tapDelaySec, b.tapDelaySec)
                 && Arrays.equals(a.tapGainL, b.tapGainL)
                 && Arrays.equals(a.tapGainR, b.tapGainR)
+                && Arrays.equals(a.lateral, b.lateral)
                 && Arrays.equals(a.tapHighRatio, b.tapHighRatio);
     }
 
@@ -96,14 +97,21 @@ final class EarlyReflections {
         private final float[] airLowR = new float[CAPACITY];
         private final float[] materialLowL = new float[CAPACITY];
         private final float[] materialLowR = new float[CAPACITY];
+        private final float[] shadowLow = new float[RoomPlan.DIRECTIONAL_TAPS];
+        private float[] lateral;
+        private float shadowAlpha;
         private int count;
 
         void build(RoomPlan plan, int rate) {
             count = plan.tapCount;
+            lateral = plan.lateral;
+            shadowAlpha = (float) (1 - Math.exp(-2 * Math.PI * 1600 / rate));
+            Arrays.fill(shadowLow, 0f);
             for (int i = 0; i < count; i++) {
                 airLowL[i] = airLowR[i] = materialLowL[i] = materialLowR[i] = 0f;
                 final int delay = sampleDelay(plan, i, rate);
-                final double itd = DirectPath.panFromGains(plan.tapGainL[i], plan.tapGainR[i]) * ITD_SEC * rate;
+                final double itd = rate * (i < lateral.length ? DirectPath.earDelaySeconds(lateral[i])
+                        : DirectPath.panFromGains(plan.tapGainL[i], plan.tapGainR[i]) * ITD_SEC);
                 final double left = delay + Math.max(0.0, itd);
                 final double right = delay + Math.max(0.0, -itd);
                 delayL[i] = (int) left;
@@ -133,8 +141,16 @@ final class EarlyReflections {
             float l = 0f;
             float r = 0f;
             for (int i = 0; i < count; i++) {
-                final float sampleL = ring.left(delayL[i], fractionL[i]);
-                final float sampleR = ring.right(delayR[i], fractionR[i]);
+                float sampleL = ring.left(delayL[i], fractionL[i]);
+                float sampleR = ring.right(delayR[i], fractionR[i]);
+                if (i < lateral.length) {
+                    float pan = lateral[i];
+                    float far = pan > 0 ? sampleL : sampleR;
+                    shadowLow[i] += shadowAlpha * (far - shadowLow[i]);
+                    float loss = .44f * Math.abs(pan) * (far - shadowLow[i]);
+                    if (pan > 0) sampleL -= loss;
+                    else sampleR -= loss;
+                }
                 if (airAlpha[i] == 1f && highRatio[i] == 1f) {
                     l += sampleL * gainL[i];
                     r += sampleR * gainR[i];

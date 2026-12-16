@@ -150,10 +150,10 @@ public final class AcousticRayField {
         public final float[] tapDelays;
         public final float[] tapGains;
         public final float[] tapHighRatio;
-        /** 每条抽头的到达向量(墙→耳)水平分量与模长:声像每次采样按视角现算。 */
+        /** 每条抽头的到达向量(墙→耳)三维分量:声像每次采样按视角现算。 */
         public final float[] tapArrX;
         public final float[] tapArrZ;
-        public final float[] tapHoriz;
+        public final float[] tapArrY;
         public final EnergyField histogram;
         public final AcousticRayDebug.Paths debugPaths;
         final RoomOpenings.Flow flow;
@@ -162,7 +162,7 @@ public final class AcousticRayField {
               float firstHitMean, float segMean,
               float reflectivity, float[] bandRho, float reachable, int tapCount,
               float[] tapDelays, float[] tapGains, float[] tapHighRatio,
-              float[] tapArrX, float[] tapArrZ, float[] tapHoriz, EnergyField histogram,
+              float[] tapArrX, float[] tapArrZ, float[] tapArrY, EnergyField histogram,
               AcousticRayDebug.Paths debugPaths, RoomOpenings.Flow flow) {
             this.flow = flow;
             this.enclosure = enclosure;
@@ -180,9 +180,33 @@ public final class AcousticRayField {
             this.tapHighRatio = tapHighRatio;
             this.tapArrX = tapArrX;
             this.tapArrZ = tapArrZ;
-            this.tapHoriz = tapHoriz;
+            this.tapArrY = tapArrY;
             this.histogram = histogram;
             this.debugPaths = debugPaths;
+        }
+    }
+
+    /** 采样线程按当前水平朝向投影。墙到耳的向量与听者指向反射面的方向相反。 */
+    public static final class View {
+        public final float[] pans;
+        final float[] forward;
+        final float[] height;
+        final RoomOpenings.Flow flow;
+
+        public View(Stats stats, float yaw) {
+            flow = stats.flow;
+            pans = new float[stats.tapCount];
+            forward = new float[stats.tapCount];
+            height = new float[stats.tapCount];
+            double cos = Math.cos(yaw), sin = Math.sin(yaw);
+            for (int i = 0; i < stats.tapCount; i++) {
+                double x = stats.tapArrX[i], y = stats.tapArrY[i], z = stats.tapArrZ[i];
+                double length = Math.sqrt(x * x + y * y + z * z);
+                if (!(length > 1e-6)) continue;
+                pans[i] = (float) ((x * cos + z * sin) / length);
+                forward[i] = (float) ((x * sin - z * cos) / length);
+                height[i] = (float) (-y / length);
+            }
         }
     }
 
@@ -214,7 +238,7 @@ public final class AcousticRayField {
         final float[] tapHighRatio = new float[tapDelays.length];
         final float[] tapArrX = new float[tapDelays.length];
         final float[] tapArrZ = new float[tapDelays.length];
-        final float[] tapHoriz = new float[tapDelays.length];
+        final float[] tapArrY = new float[tapDelays.length];
         int tapCount = 0;
         int weakest = 0;
 
@@ -333,7 +357,7 @@ public final class AcousticRayField {
                         tapHighRatio[slot] = (float) Math.sqrt(Math.min(1.0, eRet[2] / eRet[1]));
                         tapArrX[slot] = (float) rx;
                         tapArrZ[slot] = (float) rz;
-                        tapHoriz[slot] = (float) Math.sqrt(rx * rx + rz * rz);
+                        tapArrY[slot] = (float) ry;
                         if (slot == weakest && tapCount == tapGains.length) {
                             for (int k = 0; k < tapCount; k++) {
                                 if (tapGains[k] < tapGains[weakest]) weakest = k;
@@ -373,7 +397,7 @@ public final class AcousticRayField {
         // 镜像只校正早反射，不向晚期直方图重复注入一次反射能量。
         if (firstHits > 0) {
             tapCount = imageTaps(world, sourceKey, ox, oy, oz, ex, ey, ez, directBase, rho, eRet,
-                    tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz);
+                    tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapArrY);
         }
         // 一条射线从首命中继续多次无命中,等价于声线持续逸出;用它降低实际
         // 晚期围合,避免把超过射程的开口当成被困射线。
@@ -399,7 +423,7 @@ public final class AcousticRayField {
                 lateEnclosure,
                 escape,
                 escapeTransitions, firstMean, segMean, reflectivity, bandRho, reach,
-                tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapHoriz, histogram,
+                tapCount, tapDelays, tapGains, tapHighRatio, tapArrX, tapArrZ, tapArrY, histogram,
                 recorder == null ? null : recorder.finish(), flow);
     }
 
@@ -412,7 +436,7 @@ public final class AcousticRayField {
     private static int imageTaps(Tracer world, Object source, double ox, double oy, double oz,
                                  double ex, double ey, double ez, double direct, float[] rho, double[] power,
                                  int count, float[] delays, float[] gains, float[] high,
-                                 float[] xs, float[] zs, float[] horizontal) {
+                                 float[] xs, float[] zs, float[] ys) {
         for (int side = 0; side < 6; side++) {
             int sign = (side & 1) == 0 ? 1 : -1;
             int nx = side < 2 ? sign : 0;
@@ -455,7 +479,8 @@ public final class AcousticRayField {
             for (int i = 0; i < count; i++) {
                 if (gains[i] < gains[weakest]) weakest = i;
                 if (Math.abs(delays[i] - delay) < .00015 && Math.abs(xs[i] - rx) < .08
-                        && Math.abs(zs[i] - rz) < .08 && Math.abs(high[i] - ratio) < .05) {
+                        && Math.abs(zs[i] - rz) < .08 && Math.abs(ys[i] - (ey - y)) < .08
+                        && Math.abs(high[i] - ratio) < .05) {
                     slot = i;
                     break;
                 }
@@ -469,7 +494,7 @@ public final class AcousticRayField {
             high[slot] = ratio;
             xs[slot] = (float) rx;
             zs[slot] = (float) rz;
-            horizontal[slot] = (float) Math.sqrt(rx * rx + rz * rz);
+            ys[slot] = (float) (ey - y);
         }
         return count;
     }

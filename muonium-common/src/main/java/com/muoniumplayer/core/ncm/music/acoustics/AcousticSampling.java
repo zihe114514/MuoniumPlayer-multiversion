@@ -119,6 +119,7 @@ public final class AcousticSampling<K, G> {
     private Stats combine(Stats fresh) {
         int total = 0;
         float trapped = 0, escape = 0, segment = 0, reflect = 0, reach = 0;
+        float coupling = 0, depth = 0;
         float[] bands = new float[EnergyField.BANDS];
         EnergyField histogram = new EnergyField();
         for (int i = 0; i < history.length; i++) {
@@ -131,6 +132,8 @@ public final class AcousticSampling<K, G> {
             segment += s.segMean * n;
             reflect += s.reflectivity * n;
             reach += s.reachable * n;
+            coupling += s.flow.coupled() * n;
+            depth += s.flow.extraMeters() * n;
             for (int b = 0; b < bands.length; b++) bands[b] += s.bandRho[b] * n;
             histogram.add(s.histogram);
         }
@@ -140,6 +143,8 @@ public final class AcousticSampling<K, G> {
         return new Stats(fresh.enclosure, trapped / total, escape / total, fresh.escapeTransitions,
                 fresh.firstHitMean, segment / total, reflect / total, bands, reach / total,
                 early.tapCount, early.tapDelays, early.tapGains, early.tapHighRatio, early.tapArrX,
-                early.tapArrZ, early.tapHoriz, histogram, fresh.debugPaths, fresh.flow);
+                early.tapArrZ, early.tapArrY, histogram, fresh.debugPaths,
+                new RoomOpenings.Flow(fresh.flow.outside(), coupling / total, depth / total,
+                        fresh.flow.indirectReturns()));
     }
 }

@@ -32,7 +32,7 @@ public final class SceneAcoustics {
     private static final float SPEAKER_SIDE_GAIN = 0.55f;
     // Reserve headroom for the sum of three convolved PCM16 sources.
     private static final float NATIVE_PCM_SCALE = 0.25f;
-    private static final float WET_FLOOR = 0.003f;
+    static final float WET_FLOOR = 0.003f;
     private static final double BUTTERWORTH_Q = 0.7071067811865476;
     private static final double LIMITER_KNEE = 0.89;
     private static final double TAIL_MAKEUP = 2.0;
@@ -71,10 +71,6 @@ public final class SceneAcoustics {
     private static float wet;
     private static float loudness = 1f;
     private static float dryGain = 1f;
-    private static float decaySec;
-    private static float decayLowSec;
-    private static float decayHighSec;
-    private static float tone = SceneResponse.NEUTRAL_TONE;
     private static float directGain = 1f;
     private static double directLogCutoff = LOG_BAND_OPEN;
     private static float directPan;
@@ -116,9 +112,8 @@ public final class SceneAcoustics {
     private static final SpeakerVoice rightBox = new SpeakerVoice();
     private static final float[] pairEcho = new float[SPATIAL_BUFFER_FRAMES * 2];
     private static final StereoDelayLine wetPropagation = new StereoDelayLine();
-    private static final TailPredelay tailPredelay = new TailPredelay();
     private static final EarlyReflections reflections = new EarlyReflections();
-    private static final FdnTail fdn = new FdnTail();
+    private static final RoomTails tails = new RoomTails();
     private static final float[] erOut = new float[2];
     private static final float[] fdnOut = new float[2];
 
@@ -268,10 +263,6 @@ public final class SceneAcoustics {
         wet += (plan.wet - wet) * wetStep;
         loudness += (plan.loudness - loudness) * wetStep;
         dryGain += (plan.dryGain - dryGain) * wetStep;
-        decaySec += (plan.decaySec - decaySec) * wetStep;
-        decayLowSec += (plan.decayLowSec - decayLowSec) * wetStep;
-        decayHighSec += (plan.decayHighSec - decayHighSec) * wetStep;
-        tone += (plan.tone - tone) * wetStep;
         final double directStep = step(frames, sampleRate, DIRECT_TAU_SEC);
         directGain += (plan.directGain - directGain) * directStep;
         final double targetLogCutoff = Math.log10(plan.directCutoffHz);
@@ -280,7 +271,7 @@ public final class SceneAcoustics {
         directPan += (plan.directPan - directPan) * step(frames, sampleRate, PAN_TAU_SEC);
 
         final boolean bandActive = logBand < LOG_BAND_OPEN - 0.001;
-        final boolean tailActive = wet > WET_FLOOR;
+        final boolean tailActive = tails.hasOutput() || (plan.wet > WET_FLOOR && wet > WET_FLOOR);
         final StereoPlan pair = playing.pair;
         final boolean erActive = pair != null || plan.tapCount > 0 || reflections.hasOutput();
         final boolean wetActive = tailActive || erActive;
@@ -328,12 +319,7 @@ public final class SceneAcoustics {
                 reflections.update(plan);
             }
             if (tailActive) {
-                tailPredelay.update(plan);
-                final double low = decayLowSec > 0 ? decayLowSec : decaySec;
-                final double high = decayHighSec > 0 ? decayHighSec : decaySec * (1.0 - 0.45 * tone);
-                fdn.update(low, decaySec, high);
-                fdn.setDiffusion(plan.diffusion);
-                fdn.advanceModulation(frames, sampleRate);
+                tails.update(plan, wet, wetStep, frames);
             }
         }
 
@@ -360,16 +346,13 @@ public final class SceneAcoustics {
                     reflections.process((float) blockedL, (float) blockedR, erOut);
                 }
                 if (tailActive) {
-                    tailPredelay.process((float) blockedL, (float) blockedR);
-                    final float delayedL = tailPredelay.left;
-                    final float delayedR = tailPredelay.right;
-                    final double mono = (delayedL + delayedR) * 0.5;
+                    final double mono = (blockedL + blockedR) * 0.5;
                     final double midBand = midBPB0 * mono + midBPB1 * midBPX1 + midBPB2 * midBPX2
                             - midBPA1 * midBPY1 - midBPA2 * midBPY2;
                     midBPX2 = midBPX1; midBPX1 = mono;
                     midBPY2 = midBPY1; midBPY1 = midBand;
-                    fdn.process((float) (delayedL - midBand * MID_PROTECT_RATIO),
-                            (float) (delayedR - midBand * MID_PROTECT_RATIO), fdnOut);
+                    tails.process((float) (blockedL - midBand * MID_PROTECT_RATIO),
+                            (float) (blockedR - midBand * MID_PROTECT_RATIO), fdnOut);
 
                     scLpL += (blockedL - scLpL) * scLpCoef;
                     scLpR += (blockedR - scLpR) * scLpCoef;
@@ -377,7 +360,7 @@ public final class SceneAcoustics {
                     final float scTarget = energy > SC_ENV_THRESHOLD ? SIDECHAIN_DUCK : 1f;
                     sidechainGain += (scTarget - sidechainGain)
                             * (scTarget < sidechainGain ? scAttack : scRelease);
-                    final float amount = wet * loudness * sidechainGain;
+                    final float amount = loudness * sidechainGain;
                     tailL = fdnOut[0] * tailMakeup * amount;
                     tailR = fdnOut[1] * tailMakeup * amount;
                 } else {
@@ -774,9 +757,8 @@ public final class SceneAcoustics {
         earLevelStep = step(1, rate, 0.010);
         earFadeStep = 1.0 / (rate * 0.004);
         wetPropagation.rebuild((int) (rate * 160.0 / SPEED_OF_SOUND) + 8);
-        tailPredelay.rebuild(rate);
         reflections.rebuild(rate);
-        fdn.rebuild(rate);
+        tails.rebuild(rate);
         dcFeedback = Math.exp(-2.0 * Math.PI * 10.0 / rate);
         shelfCoef = 1.0 - Math.exp(-2.0 * Math.PI * WET_SHELF_HZ / rate);
         scLpCoef = 1.0 - Math.exp(-2.0 * Math.PI * SIDECHAIN_LP_HZ / rate);
@@ -820,8 +802,7 @@ public final class SceneAcoustics {
     }
 
     private static void clearTailHistory() {
-        tailPredelay.flush();
-        fdn.flush();
+        tails.flush();
         midBPX1 = midBPX2 = midBPY1 = midBPY2 = 0;
         scLpL = scLpR = 0;
         sidechainGain = 1f;
@@ -830,9 +811,7 @@ public final class SceneAcoustics {
     private static void doFlush(RoomPlan plan) {
         logBand = Math.log10(plan.bandHz);
         wet = plan.wet; loudness = plan.loudness; dryGain = plan.dryGain;
-        decaySec = plan.decaySec;
-        decayLowSec = plan.decayLowSec; decayHighSec = plan.decayHighSec;
-        tone = plan.tone; directGain = plan.directGain;
+        directGain = plan.directGain;
         directLogCutoff = Math.log10(plan.directCutoffHz);
         directPan = plan.directPan;
         directDelayOld = directDelayNew = plan.hasSpeakerAnchor

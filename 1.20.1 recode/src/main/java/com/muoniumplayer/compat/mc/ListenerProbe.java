@@ -194,24 +194,22 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
                 eye.x - diff.arrival().x(), eye.z - diff.arrival().z(), yawRad);
 
         field.observePath(transmission, diff);
-        final GeomStats stats;
+        final AcousticRayField.Stats stats;
         if (!enclosure) {
-            stats = GeomStats.NONE;
+            stats = AcousticRayField.Stats.NONE;
             field.clear();
         } else {
             stats = castField(world, origin, eye);
         }
 
-        // 声像 = 到达方向在玩家右手方向上的水平投影,每次采样按当前视角重算
-        // (站定时几何走缓存,这一步是唯一的逐帧几何计算)。
-        final float[] pans = computePans(stats, yawRad);
+        final AcousticRayField.View view = new AcousticRayField.View(stats, yawRad);
 
         return new ListenerSample() {
             @Override public boolean submerged() { return submerged; }
             @Override public boolean openSky() { return openSky; }
             @Override public float enclosure() { return stats.enclosure; }
-            @Override public float lateEnclosure() { return stats.lateEnclosure; }
-            @Override public float escapeFraction() { return stats.escapeFraction; }
+            @Override public float lateEnclosure() { return stats.trapped; }
+            @Override public float escapeFraction() { return stats.escape; }
             @Override public float precipitation() { return precipitation; }
             @Override public float firstHitMeanMeters() { return stats.firstHitMean; }
             @Override public float bounceSegmentMeanMeters() { return stats.segMean; }
@@ -222,9 +220,10 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
             @Override public float[] tapDelaysSec() { return stats.tapDelays; }
             @Override public float[] tapGains() { return stats.tapGains; }
             @Override public float[] tapHighRatios() { return stats.tapHighRatio; }
-            @Override public float[] tapPans() { return pans; }
+            @Override public float[] tapPans() { return view.pans; }
+            @Override public AcousticRayField.View reflectionView() { return view; }
             @Override public EnergyField bandHistogram() { return stats.histogram; }
-            @Override public AcousticRayDebug.Paths debugPaths() { return stats.rays; }
+            @Override public AcousticRayDebug.Paths debugPaths() { return stats.debugPaths; }
             @Override public boolean hasDirectSource() { return hasSource; }
             @Override public float directDistanceMeters() { return directDist; }
             @Override public AcousticPassage.Transmission transmission() { return transmission; }
@@ -285,50 +284,7 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
     /** 站定判定的复用缓冲(仅游戏线程读写)。 */
     private static final double[] ORIGIN = new double[5];
 
-    /** 射线场的统计摘要;{@link #NONE} 即「没采/旷野」。 */
-    private static final class GeomStats {
-        static final GeomStats NONE = new GeomStats(AcousticRayField.Stats.NONE);
-
-        final float enclosure;
-        final float lateEnclosure;
-        final float escapeFraction;
-        final float firstHitMean;
-        final float segMean;
-        final float reflectivity;
-        final float[] bandRho;
-        final float reachable;
-        final int tapCount;
-        final float[] tapDelays;
-        final float[] tapGains;
-        final float[] tapHighRatio;
-        final float[] tapArrX;
-        final float[] tapArrZ;
-        final float[] tapHoriz;
-        final EnergyField histogram;
-        final AcousticRayDebug.Paths rays;
-
-        GeomStats(AcousticRayField.Stats stats) {
-            this.enclosure = stats.enclosure;
-            this.lateEnclosure = stats.trapped;
-            this.escapeFraction = stats.escape;
-            this.firstHitMean = stats.firstHitMean;
-            this.segMean = stats.segMean;
-            this.reflectivity = stats.reflectivity;
-            this.bandRho = stats.bandRho;
-            this.reachable = stats.reachable;
-            this.tapCount = stats.tapCount;
-            this.tapDelays = stats.tapDelays;
-            this.tapGains = stats.tapGains;
-            this.tapHighRatio = stats.tapHighRatio;
-            this.tapArrX = stats.tapArrX;
-            this.tapArrZ = stats.tapArrZ;
-            this.tapHoriz = stats.tapHoriz;
-            this.histogram = stats.histogram;
-            this.rays = stats.debugPaths;
-        }
-    }
-
-    private GeomStats castField(Snapshot world, Vec3 origin, Vec3 ear) {
+    private AcousticRayField.Stats castField(Snapshot world, Vec3 origin, Vec3 ear) {
         final AcousticRayField.Tracer tracer = new AcousticRayField.Tracer() {
             @Override public SpeakerState emitter() { return speaker; }
 
@@ -362,20 +318,11 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
                 ListenerProbe.reflectivity(world, (BlockPos) blockKey, outBands);
             }
         };
-        return new GeomStats(field.sample(speaker == null ? token : speaker, AcousticsRuntime.geometryEpoch(), tracer,
+        return field.sample(speaker == null ? token : speaker, AcousticsRuntime.geometryEpoch(), tracer,
                 (pos, cell) -> world.known(pos) && world.getBlockState(pos) == cell.state,
                 origin.x, origin.y, origin.z, ear.x, ear.y, ear.z,
                 paired ? RAY_COUNT_MOVING / 2 : RAY_COUNT_MOVING,
-                paired ? RAY_COUNT_SETTLED / 2 : RAY_COUNT_SETTLED));
-    }
-
-    private static float[] computePans(GeomStats stats, float yawRad) {
-        final float[] pans = new float[stats.tapCount];
-        // 缓存向量是墙→耳,不是耳→墙;投影符号必须与 HRTF 的声源方位一致。
-        for (int i = 0; i < stats.tapCount; i++) {
-            pans[i] = DirectPath.arrivalPan(stats.tapArrX[i], stats.tapArrZ[i], yawRad);
-        }
-        return pans;
+                paired ? RAY_COUNT_SETTLED / 2 : RAY_COUNT_SETTLED);
     }
 
     /**
