@@ -10,7 +10,6 @@ import com.muoniumplayer.core.ncm.music.NeteaseSearchSuggestService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
@@ -200,7 +199,7 @@ final class SidebarSearch {
             return;
         }
 
-        this.suggestReveal = Interpolations.interpolate(this.suggestReveal, 1f, .4f);
+        this.suggestReveal = SPlayerStyle.approach(this.suggestReveal, 1f);
         // 收起层铺满搜索栏以下的整条侧栏。它没有任何绘制（Panel 是隐形容器），只负责接一次点击。
         this.suggestionDismissLayer.setHidden(false);
         // 收起层铺满顶栏以下的整个播放器（侧栏、内容区、播放栏）：坐标相对顶栏图层。

@@ -358,7 +358,7 @@ public final class SPlayerStyle {
         return frameActive ? FRAME.lastNanos() : System.nanoTime();
     }
 
-    static double frameMillis() {
+    public static double frameMillis() {
         return elapsedMillis;
     }
 

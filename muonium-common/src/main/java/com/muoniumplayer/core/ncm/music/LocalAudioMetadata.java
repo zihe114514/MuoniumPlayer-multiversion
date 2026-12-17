@@ -9,7 +9,7 @@ import java.util.Locale;
 /**
  * 从本地音频文件的标签里读基础元数据：标题、歌手、专辑、时长、嵌入封面与嵌入歌词。
  *
- * <p>覆盖三种容器，与 {@link EmbeddedLyricsReader} 同一范围（ID3v2 / FLAC Vorbis Comment /
+ * <p>覆盖三种容器，与 {@code EmbeddedLyricsReader} 同一范围（ID3v2 / FLAC Vorbis Comment /
  * MP4 ilst），解析器结构也是同构扩展——那份文件只取歌词，这里把同一批标签里的
  * 身份字段和封面图一起拿走，一份文件只用打开一次。</p>
  *

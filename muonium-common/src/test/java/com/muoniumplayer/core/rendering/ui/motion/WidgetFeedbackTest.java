@@ -21,4 +21,29 @@ class WidgetFeedbackTest {
         }
         assertEquals(.28f, WidgetFeedback.approach(0, 1));
     }
+
+    @Test
+    void clickPeaksAndReturnsWithoutLeakingIntoReusedIcons() {
+        WidgetFeedback.Pulse pulse = new WidgetFeedback.Pulse();
+        try {
+            WidgetFeedback.beginFrame(16);
+            pulse.click();
+            pulse.update(true);
+            assertEquals(WidgetFeedback.approach(0, 1), pulse.press());
+            assertEquals(pulse.hover(), pulse.press());
+            pulse.update(false);
+            for (int i = 0; i < 20; i++) pulse.update(false);
+            assertEquals(0f, pulse.press());
+            assertEquals(0f, pulse.hover());
+
+            pulse.click();
+            pulse.update(true);
+            pulse.reset();
+            pulse.update(false);
+            assertEquals(0f, pulse.press());
+            assertEquals(0f, pulse.hover());
+        } finally {
+            WidgetFeedback.endFrame();
+        }
+    }
 }

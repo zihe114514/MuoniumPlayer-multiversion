@@ -405,7 +405,7 @@ class YouTubeStaticTest {
     @Test
     @DisplayName("未登录时不许白打歌词那两跳")
     void lyricsSkipAnonymously() throws Exception {
-        String source = read("core/ncm/music/LyricLoadService.java");
+        String source = read("core/ncm/music/lyrics/LyricLoadService.java");
         int at = source.indexOf("youTubeLyrics");
         assertTrue(at > 0, "YouTube 官方歌词没接进歌词链路");
         assertTrue(source.contains("if (!YouTubeSessionStore.isLoggedIn()) return null"),

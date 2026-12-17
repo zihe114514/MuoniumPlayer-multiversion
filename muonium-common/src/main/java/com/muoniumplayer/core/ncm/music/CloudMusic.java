@@ -16,6 +16,14 @@ import com.muoniumplayer.automix.playback.RoomAutomix;
 import com.muoniumplayer.automix.ui.AutomixCueMarker;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.automix.ui.AutomixTransitionCurve;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricChorusMarker;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricDisplay;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricManualMemory;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricOffsetMemory;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricRequests;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricSearchHit;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricSelection;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricTimelineSupport;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import repackage.com.jsyn.exceptions.ChannelMismatchException;
@@ -4832,21 +4840,10 @@ public class CloudMusic implements SharedConstants {
     }
 
     private static long installLyrics(JsonObject rawLyricData, Music music, List<LyricLine> parsedLyrics) {
-        resetLyricFlags();
-        if (rawLyricData != null) {
-            detectTranslations(rawLyricData);
-        }
-        if (parsedLyrics != null) {
-            for (LyricLine line : parsedLyrics) {
-                if (line == null) continue;
-                if (line.translationText != null && !line.translationText.trim().isEmpty()) hasTransLyrics = true;
-                if (line.romanizationText != null && !line.romanizationText.trim().isEmpty()) hasRomanization = true;
-            }
-        }
-
         synchronized (lyrics) {
-            LyricTimelineSupport.PreparedTimeline timeline = LyricTimelineSupport.prepare(
-                    parsedLyrics == null ? Collections.<LyricLine>emptyList() : parsedLyrics);
+            var timeline = LyricTimelineSupport.prepare(rawLyricData, parsedLyrics);
+            hasTransLyrics = timeline.translated;
+            hasRomanization = timeline.romanized;
             lyrics.clear();
             lyrics.addAll(timeline.lines);
             currentLyric = lyrics.get(0);
@@ -5064,16 +5061,7 @@ public class CloudMusic implements SharedConstants {
         currentSession = new PlaybackSession(generation.incrementAndGet(), standIn.getStableKey(), standIn.getId());
         playing.set(true);
         // 直播没有歌词：主动清掉上一首的时间轴，桌面歌词/歌词页显示"暂无歌词"。
-        synchronized (lyrics) {
-            lyrics.clear();
-            lyricTimeline = null;
-            lyricsRevision++;
-        }
-        currentLyric = null;
-        lyricsTrackKey = null;
-        haveNoWords = true;
-        hasTransLyrics = false;
-        hasRomanization = false;
+        clearLyrics(true);
     }
 
     /**
@@ -5089,16 +5077,7 @@ public class CloudMusic implements SharedConstants {
         publishCoverColors(null);
         currentSession = null;
         installQueue(new ArrayList<>(), 0);
-        synchronized (lyrics) {
-            lyrics.clear();
-            lyricTimeline = null;
-            lyricsRevision++;
-        }
-        currentLyric = null;
-        lyricsTrackKey = null;
-        haveNoWords = false;
-        hasTransLyrics = false;
-        hasRomanization = false;
+        clearLyrics(false);
     }
 
     /**
@@ -5132,22 +5111,17 @@ public class CloudMusic implements SharedConstants {
         loadLyric(music, session);
     }
 
-    private static void resetLyricFlags() {
-        hasTransLyrics = false;
-        hasRomanization = false;
-    }
-
-    private static void detectTranslations(JsonObject lyric) {
-        if (hasLyricsType(lyric, "tlyric") || hasLyricsType(lyric, "ytlrc")) hasTransLyrics = true;
-        if (hasLyricsType(lyric, "romalrc") || hasLyricsType(lyric, "yromalrc")) hasRomanization = true;
-    }
-
-    private static boolean hasLyricsType(JsonObject lyric, String type) {
-        if (lyric.has(type) && lyric.get(type).isJsonObject()) {
-            JsonObject lyricTypeObj = lyric.get(type).getAsJsonObject();
-            return lyricTypeObj.has("lyric") && !lyricTypeObj.get("lyric").getAsString().isEmpty();
+    private static void clearLyrics(boolean haveNoTimedWords) {
+        synchronized (lyrics) {
+            lyrics.clear();
+            lyricTimeline = null;
+            currentLyric = null;
+            lyricsTrackKey = null;
+            haveNoWords = haveNoTimedWords;
+            hasTransLyrics = false;
+            hasRomanization = false;
+            lyricsRevision++;
         }
-        return false;
     }
 
     /**
@@ -5235,143 +5209,41 @@ public class CloudMusic implements SharedConstants {
         });
     }
 
-    /**
-     * 手动「重取歌词」：清掉全部缓存与各源的记忆，再走一遍完整解析链。
-     *
-     * <p>自动匹配必然有边界情况（同名不同版本、歌词库缺条目、上游换了歌词），没有手动兜底时用户
-     * 只能等缓存过期。这里刻意<b>只清当前这一首</b>，队列里其它歌的缓存不动。</p>
-     *
-     * <p><b>它修不好「匹配错了」。</b>重取只是把同一条确定性链路再跑一遍——输入（本地元数据、
-     * 检索词、打分规则）没变，输出必然一模一样。用户手里的错歌词属于这种情况时，唯一出路是换一个源，
-     * 那由 {@link #setLyricSource(int)} 负责。两者刻意分开：换源是「这首歌用哪个库」的持久偏好，
-     * 重取是「同一个库再问一次」的一次性动作。</p>
-     *
-     * <p><b>重取会把用户手动钉住的那一条一起丢掉。</b>这一条是「把上一份结果整个作废」的总开关，
-     * 手动结果同样是上一份结果；留着它的话，重取永远拿回同一份人工歌词，那个按钮就白点了。
-     * 改来源偏好（{@link #setLyricSource(int)}）不清它——钉住比偏好更具体，用户挑过的词不该被
-     * 一次「换库」顺带走。</p>
-     */
+    /** 仅重取当前歌曲，连同手动钉选一起清除。换来源则保留钉选。 */
     public static void reloadLyrics() {
-        reloadLyrics(true);
+        LyricSelection.reload(currentlyPlaying, true);
     }
 
-    /**
-     * @param dropManualPin 是否连带丢掉用户手动钉住的那一条。界面上的「重取歌词」传 {@code true}
-     *                      （那就是「上一份结果整个作废」的入口）；换来源只是改偏好，传 {@code false}。
-     */
-    private static void reloadLyrics(boolean dropManualPin) {
-        final Music music = currentlyPlaying;
-        final PlaybackSession session = currentSession;
-        if (music == null || session == null || !session.isActive()) return;
-
-        int source = LyricSourceMemory.read(music.getStableKey());
-        System.out.println("[Music] 重取歌词: " + music.getStableKey()
-                + "（来源 " + LyricSourceMemory.displayName(source) + "）"
-                + (dropManualPin && LyricManualMemory.has(music.getStableKey())
-                ? "，并丢掉手动钉住的那一条" : ""));
-        // 先清缓存、后删钉住记录：缓存键里带着钉住的那一条，记录还在才算得出那个键。
-        LyricLoadService.invalidateAll(music);
-        if (dropManualPin) LyricManualMemory.clear(music.getStableKey());
-        // 用户显式自救 = 负缓存失效信号：不移除的话 loadLyric 入口会被
-        // 负缓存守卫直接拦下，「重取歌词/换来源/钉词」三条路全部空转
-        LyricRequests.retry(music.getStableKey());
-        loadLyric(music, session);
-    }
-
-    /** 当前这首歌指定的歌词来源；没有正在播放的曲子时返回「自动」。 */
     public static int getLyricSource() {
-        Music current = currentlyPlaying;
-        return current == null ? LyricSourceMemory.AUTO
-                : LyricSourceMemory.read(current.getStableKey());
+        return LyricSelection.source(currentlyPlaying);
     }
 
-    /**
-     * 上一轮实际服务这首歌的来源；界面显示「现在用的是哪个源」用。
-     *
-     * @return {@link LyricSourceMemory#AMLL} 等具体来源，或 {@code -1} 表示本次进程还没解析过
-     */
     public static int getServedLyricSource() {
-        Music current = currentlyPlaying;
-        return current == null ? -1 : LyricLoadService.servedSource(current.getStableKey());
+        return LyricSelection.servedSource(currentlyPlaying);
     }
 
-    /**
-     * 指定这首歌的歌词来源并立刻重取。
-     *
-     * <p>写盘与重取一起做：来源是<b>按歌记住的偏好</b>，切歌回来、重启之后仍然有效，
-     * 所以不能在内存里飘着。</p>
-     *
-     * <p>这里<b>不</b>清手动钉住的那一条：钉住是「这一首用哪份词」的人工确认，比来源偏好更具体，
-     * 换库不该把它顺带走。代价是钉住期间换源看不出效果——界面上「歌词同步」那一行会把「已手动
-     * 选择 …」显示出来，这本身就是解释。想丢掉那份结果有「取消钉住」与「重取歌词」两个入口。</p>
-     */
     public static void setLyricSource(int source) {
-        final Music music = currentlyPlaying;
-        if (music == null) return;
-        LyricSourceMemory.write(music.getStableKey(), LyricSourceMemory.clamp(source));
-        reloadLyrics(false);
+        LyricSelection.setSource(currentlyPlaying, source);
     }
 
-    /** 在可选来源之间绕圈，{@code forward=false} 时往前一档。 */
     public static void cycleLyricSource(boolean forward) {
-        int current = getLyricSource();
-        setLyricSource(forward ? LyricSourceMemory.next(current) : LyricSourceMemory.previous(current));
+        LyricSelection.cycleSource(currentlyPlaying, forward);
     }
 
-    /**
-     * 用户在歌词搜索弹窗里亲手挑中的那一条：钉住它，并立刻按它重取。
-     *
-     * <p>存的是「源 + 候选」而不是歌词正文本身（见 {@link LyricManualMemory}），所以这里走的是
-     * 正常的重取链路：钉住的那一条会在 {@code LyricLoadService.resolve} 的第 0 级被精确重取，
-     * 与其他歌词用同一套缓存、同一套上屏流程。</p>
-     *
-     * <p>顺序上先清缓存、再写新记录：清的那一步要把<b>旧</b>钉住留在盘上的那份结果一起抹掉，
-     * 而缓存键算得出来靠的还是旧记录。</p>
-     */
     public static void pinLyric(LyricSearchHit hit) {
-        pinLyric(currentlyPlaying, hit);
+        LyricSelection.pin(currentlyPlaying, hit);
     }
 
-    /**
-     * 把某一条歌词钉给<b>指定</b>的那首歌。
-     *
-     * <p>存在的理由：选词弹窗也能从歌曲列表的某一行打开，而那一行通常不是正在放的歌。钉词记录
-     * 本来就是按 {@code stableKey} 存的，给没在放的歌提前钉一份词是合法的 —— 下次播到它时自然
-     * 生效。只有正在这首的时候才有会话可刷，别的歌只需落盘。</p>
-     *
-     * <p>顺序上先清缓存、再写新记录：清的那一步要把<b>旧</b>钉住留在盘上的那份结果一起抹掉，
-     * 而缓存键算得出来靠的还是旧记录。</p>
-     */
     public static void pinLyric(Music music, LyricSearchHit hit) {
-        if (music == null || hit == null) return;
-
-        LyricLoadService.invalidateAll(music);
-        LyricManualMemory.Pin pin = hit.toPin();
-        LyricManualMemory.write(music.getStableKey(), pin);
-        LyricRequests.retry(music.getStableKey());
-        System.out.println("[Music/Manual] 钉住歌词 " + pin.describe()
-                + " for " + music.getStableKey());
-
-        final PlaybackSession session = currentSession;
-        if (currentlyPlaying == music && session != null && session.isActive()) {
-            loadLyric(music, session);
-        }
+        LyricSelection.pin(music, hit);
     }
 
-    /** 取消钉住，回到「指定来源 / 自动匹配」的正常链路。 */
     public static void clearPinnedLyric() {
-        final Music music = currentlyPlaying;
-        if (music == null) return;
-        if (!LyricManualMemory.has(music.getStableKey())) return;
-        LyricManualMemory.clear(music.getStableKey());
-        System.out.println("[Music/Manual] 取消钉住歌词 for " + music.getStableKey());
-        reloadLyrics(false);
+        LyricSelection.unpin(currentlyPlaying);
     }
 
-    /** 当前这首歌钉住的那一条；没有钉过返回 {@code null}。 */
     public static LyricManualMemory.Pin getPinnedLyric() {
-        Music current = currentlyPlaying;
-        return current == null ? null : LyricManualMemory.read(current.getStableKey());
+        return LyricSelection.pinned(currentlyPlaying);
     }
 
     public static void updateCurrentLyric(float songProgress) {
@@ -5392,11 +5264,7 @@ public class CloudMusic implements SharedConstants {
     /** 用同一份已发布的时间轴取相邻行，切歌期间不会跨列表拼接。 */
     public static LyricLine adjacentLyric(LyricLine line, boolean preferPrevious) {
         var timeline = lyricTimeline;
-        if (timeline == null || line == null) return null;
-        int index = timeline.indexOf(line);
-        if (index < 0) return null;
-        if (preferPrevious && index > 0) return timeline.lines.get(index - 1);
-        return index + 1 < timeline.lines.size() ? timeline.lines.get(index + 1) : null;
+        return timeline == null ? null : timeline.adjacent(line, preferPrevious);
     }
 
     /**

@@ -1,5 +1,3 @@
-edge com.muoniumplayer.core.ncm.music.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.ExternalPlayback -> com.muoniumplayer.core.screens.ncm.LyricLine	1
@@ -8,28 +6,30 @@ edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.cor
 edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.LrclibLyricsSource -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.LrclibLyricsSource -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.LyricCacheStore -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricCacheStore -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.LyricChorusMarker -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricContentCheck -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricDisplay -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricLoadService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricLoadService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.LyricRequests -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricSearchService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.LyricSearchService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.LyricTimelineSupport -> com.muoniumplayer.core.screens.ncm.LyricDuetGroups	1
-edge com.muoniumplayer.core.ncm.music.LyricTimelineSupport -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.MusicAudioCache -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.MusicCoverService -> com.muoniumplayer.core.screens.ncm.CoverBackdropArtwork	1
 edge com.muoniumplayer.core.ncm.music.NeteaseMusicService -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.NeteasePlaybackHistoryReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.PlaybackSession -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.QQQrcLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.QQQrcLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.QishuiMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.QishuiMusicService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.QishuiPlaybackReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
+edge com.muoniumplayer.core.ncm.music.lyrics.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricCacheStore -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricCacheStore -> com.muoniumplayer.core.screens.ncm.LyricParser	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricChorusMarker -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricContentCheck -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricDisplay -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricLoadService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricLoadService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricRequests -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricSearchService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricSearchService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricTimelineSupport -> com.muoniumplayer.core.screens.ncm.LyricDuetGroups	1
+edge com.muoniumplayer.core.ncm.music.lyrics.LyricTimelineSupport -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.QQQrcLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.music.lyrics.QQQrcLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.rendering.ui.AbstractWidget -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
 edge com.muoniumplayer.core.rendering.ui.AbstractWidget -> com.muoniumplayer.core.screens.ncm.SPlayerStyle	1
 edge com.muoniumplayer.core.rendering.ui.container.ScrollPanel -> com.muoniumplayer.core.screens.ncm.NCMScreen	1
@@ -64,15 +64,13 @@ file com.muoniumplayer.core.ncm.lxsource.LxSourceService	972
 file com.muoniumplayer.core.ncm.music.AudioPlayer	1369
 file com.muoniumplayer.core.ncm.music.BilibiliMusicService	910
 file com.muoniumplayer.core.ncm.music.BodianMusicService	1088
-file com.muoniumplayer.core.ncm.music.CloudMusic	5475
+file com.muoniumplayer.core.ncm.music.CloudMusic	5343
 file com.muoniumplayer.core.ncm.music.CrossSourceSwitcher	1082
 file com.muoniumplayer.core.ncm.music.ExternalMediaService	735
 file com.muoniumplayer.core.ncm.music.ExternalPlayback	666
 file com.muoniumplayer.core.ncm.music.GdStudioMusicService	1118
 file com.muoniumplayer.core.ncm.music.KuGouListenTogetherService	1019
 file com.muoniumplayer.core.ncm.music.KuGouMusicService	1803
-file com.muoniumplayer.core.ncm.music.LyricLoadService	840
-file com.muoniumplayer.core.ncm.music.LyricSearchService	780
 file com.muoniumplayer.core.ncm.music.MusicCoverService	941
 file com.muoniumplayer.core.ncm.music.MusicSpin	965
 file com.muoniumplayer.core.ncm.music.NeteaseClientLogUploader	605
@@ -80,13 +78,15 @@ file com.muoniumplayer.core.ncm.music.NeteaseListenTogetherService	949
 file com.muoniumplayer.core.ncm.music.NeteaseMusicService	1833
 file com.muoniumplayer.core.ncm.music.PersonalFmManager	821
 file com.muoniumplayer.core.ncm.music.PlaylistImportService	683
-file com.muoniumplayer.core.ncm.music.QQQrcLyricService	665
 file com.muoniumplayer.core.ncm.music.QishuiCompanionDownload	1070
 file com.muoniumplayer.core.ncm.music.QishuiMusicService	3405
 file com.muoniumplayer.core.ncm.music.YouTubeMusicService	1700
 file com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics	1055
 file com.muoniumplayer.core.ncm.music.audio.OpenAlReverbBus	869
 file com.muoniumplayer.core.ncm.music.dto.Music	2110
+file com.muoniumplayer.core.ncm.music.lyrics.LyricLoadService	840
+file com.muoniumplayer.core.ncm.music.lyrics.LyricSearchService	780
+file com.muoniumplayer.core.ncm.music.lyrics.QQQrcLyricService	665
 file com.muoniumplayer.core.ncm.spotify.SpotifyMusicService	848
 file com.muoniumplayer.core.rendering.DownloadDynamicIsland	4337
 file com.muoniumplayer.core.rendering.FoliaLucideIcons	804
@@ -104,7 +104,6 @@ file com.muoniumplayer.core.screens.ncm.AddToPlaylistOverlay	728
 file com.muoniumplayer.core.screens.ncm.AppleLyricRenderer	990
 file com.muoniumplayer.core.screens.ncm.CadenzaLyricRenderer	1330
 file com.muoniumplayer.core.screens.ncm.CappellaLyricRenderer	656
-file com.muoniumplayer.core.screens.ncm.ListenTogetherOverlay	1109
 file com.muoniumplayer.core.screens.ncm.LyricParser	1277
 file com.muoniumplayer.core.screens.ncm.LyricSearchOverlay	2259
 file com.muoniumplayer.core.screens.ncm.LyricStyleQuickPanel	1936
@@ -112,7 +111,7 @@ file com.muoniumplayer.core.screens.ncm.MusicLyricsPanel	1938
 file com.muoniumplayer.core.screens.ncm.MusicSearchOverlay	935
 file com.muoniumplayer.core.screens.ncm.MusicSourceOverlay	2236
 file com.muoniumplayer.core.screens.ncm.NCMScreen	2911
-file com.muoniumplayer.core.screens.ncm.NcmSheet	1233
+file com.muoniumplayer.core.screens.ncm.NcmSheet	1003
 file com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet	2321
 file com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench	2908
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost	631
@@ -193,13 +192,9 @@ method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssemb
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#decryptFragmentCollect(byte[],byte[],AppleCencDecryptor.BoxView,AppleCencDecryptor.BoxView,ByteArrayOutputStream,List<Integer>,List<Integer>)	93
 method com.muoniumplayer.core.ncm.music.CoverRepresentativeColors/CoverRepresentativeColors#extract(int[],int,int,int)	105
 method com.muoniumplayer.core.ncm.music.CrossSourceSwitcher/CrossSourceSwitcher#findReplacement(Music,Quality)	93
-method com.muoniumplayer.core.ncm.music.LyricLoadService/LyricLoadService#autoWordSource(Music,List<LyricLine>)	101
-method com.muoniumplayer.core.ncm.music.LyricLoadService/LyricLoadService#nativeLyrics(Music,long,long,File)	86
-method com.muoniumplayer.core.ncm.music.LyricMatchScore/LyricMatchScore#evaluate(Target,Candidate)	87
 method com.muoniumplayer.core.ncm.music.MusicAudioCache/MusicAudioCache#sweep(File,long,long,Map<String, Long>,int,long)	85
 method com.muoniumplayer.core.ncm.music.MusicDownloadService/MusicDownloadService#downloadMusic(String,File,Proxy,Music)	106
 method com.muoniumplayer.core.ncm.music.NeteaseMusicService/NeteaseMusicService#getSongUrl(Music,Quality)	87
-method com.muoniumplayer.core.ncm.music.QQQrcLyricService/QQQrcLyricService#fetchLyric(long,String,String,String,int,String)	83
 method com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField/AcousticRayField#cast(Tracer,double,double,double,double,double,double,int,int)	210
 method com.muoniumplayer.core.ncm.music.acoustics.FdnTail/FdnTail#process(float,float,float[])	92
 method com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics/SceneAcoustics#renderBlock(double[],int,int,int,RoomPlan,ListenerPose,OpenAlReverbBus,int,int)	146
@@ -209,6 +204,10 @@ method com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics/SceneAcoustics#
 method com.muoniumplayer.core.ncm.music.acoustics.SceneResponse/SceneResponse#respond(ListenerSample,float,SpeakerState)	318
 method com.muoniumplayer.core.ncm.music.audio.OpenAlReverbBus/OpenAlReverbBus#init()	87
 method com.muoniumplayer.core.ncm.music.dto.PlayList/PlayList#queryMusics()	148
+method com.muoniumplayer.core.ncm.music.lyrics.LyricLoadService/LyricLoadService#autoWordSource(Music,List<LyricLine>)	101
+method com.muoniumplayer.core.ncm.music.lyrics.LyricLoadService/LyricLoadService#nativeLyrics(Music,long,long,File)	86
+method com.muoniumplayer.core.ncm.music.lyrics.LyricMatchScore/LyricMatchScore#evaluate(Target,Candidate)	87
+method com.muoniumplayer.core.ncm.music.lyrics.QQQrcLyricService/QQQrcLyricService#fetchLyric(long,String,String,String,int,String)	83
 method com.muoniumplayer.core.rendering.DownloadDynamicIsland/DownloadDynamicIsland#drawIsland(double,float,float,double,float,String,long,long,boolean,boolean,IslandNoticeType,String,String,String,String,float,double,boolean,IslandAmbientStatus.Snapshot,float,AutomixIslandRenderer.Frame,boolean,boolean,boolean,boolean,boolean,boolean,String,long,boolean,boolean)	691
 method com.muoniumplayer.core.rendering.DownloadDynamicIsland/DownloadDynamicIsland#renderInternal()	395
 method com.muoniumplayer.core.rendering.DownloadDynamicIsland/DownloadDynamicIsland#renderNoticeIcon(IslandNoticeType,String,double,double,float,int,long)	126
@@ -236,9 +235,6 @@ method com.muoniumplayer.core.screens.ncm.CappellaLyricRenderer/CappellaLyricRen
 method com.muoniumplayer.core.screens.ncm.CappellaLyricRenderer/CappellaLyricRenderer#layout(List<LyricLine>,double,double,double)	152
 method com.muoniumplayer.core.screens.ncm.DioramaLyricRenderer/DioramaLyricRenderer#draw(double,double,double,double,float,double,LyricLine,double)	125
 method com.muoniumplayer.core.screens.ncm.FumeLyricRenderer/FumeLyricRenderer#draw(double,double,double,double,float,double,LyricLine,double)	128
-method com.muoniumplayer.core.screens.ncm.ListenTogetherOverlay/ListenTogetherOverlay#buildActive(Panel)	122
-method com.muoniumplayer.core.screens.ncm.ListenTogetherOverlay/ListenTogetherOverlay#showJoinPage()	82
-method com.muoniumplayer.core.screens.ncm.ListenTogetherOverlay/ListenTogetherOverlay#showOfficialPage()	89
 method com.muoniumplayer.core.screens.ncm.LuminousClassicLyricRenderer/LuminousClassicLyricRenderer#drawWord(Word,double,double,double,double,double,boolean)	83
 method com.muoniumplayer.core.screens.ncm.LuminousClassicLyricRenderer/LuminousClassicLyricRenderer#layout(List<FullscreenLyricStage.Token>,LyricLine,double,double)	87
 method com.muoniumplayer.core.screens.ncm.LyricScrollMotion/LyricScrollMotion#apply(List<LyricLine>,double[],double,int,double,boolean,boolean)	90
@@ -265,7 +261,6 @@ method com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet/SPlayerSettingsSh
 method com.muoniumplayer.core.screens.ncm.SponsorNoticeOverlay/SponsorNoticeOverlay#onInit()	83
 method com.muoniumplayer.core.screens.ncm.SpotifyConnectSheet/SpotifyConnectSheet#buildNowPlaying(ScrollPanel)	117
 method com.muoniumplayer.core.screens.ncm.TiltLyricRenderer/TiltLyricRenderer#drawSegments(List<Segment>,LyricLine,double,double,double,float,double)	105
-method com.muoniumplayer.core.screens.ncm.VolumeControl/VolumeControl#render(double,double,double,double,double,float)	81
 method com.muoniumplayer.core.screens.ncm.effects.EffectsPaint/EffectsPaint#icon(Canvas,Icon,Box,int)	103
 method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawEqualizer(Canvas,View,boolean)	145
 method com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench/EffectsWorkbench#drawGroup(Canvas,View,boolean)	110

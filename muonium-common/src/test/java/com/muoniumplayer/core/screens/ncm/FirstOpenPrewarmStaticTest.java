@@ -118,10 +118,11 @@ class FirstOpenPrewarmStaticTest {
     void coldIconRenderRequestsBackgroundLoadBeforeBinding() throws IOException {
         String widget = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "ui", "widgets", "ThemedTextureIconWidget.java")));
-        String render = between(widget, "public void onRender(", "private void renderInteractionFeedback()");
+        String render = widget.substring(widget.indexOf("public void onRender("));
+        assertTrue(render.contains("manager.getTexture(iconLocation)"));
         assertTrue(render.indexOf("manager.getTexture(iconLocation)") < render.indexOf("manager.bindTexture(iconLocation)"));
         assertTrue(render.contains("if (texture == null)") && render.contains("PlayerIconAssets.requestLoad(iconLocation)"));
-        assertTrue(render.contains("drawFallbackIcon()"));
+        assertTrue(render.contains("drawFallback(fallbackFont, fallbackIconSupplier)"));
         assertTrue(read(ICONS).contains("RETRY_AFTER"), "缺失资源必须节流，不能每帧重排后台任务");
     }
 

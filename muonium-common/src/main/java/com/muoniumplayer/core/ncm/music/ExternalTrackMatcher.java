@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricMatchScore;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricMatchText;
 
 import java.util.List;
 import java.util.Locale;

@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  *
  * <p><b>未登录时 {@code subtitles} 恒为 {@code []}</b> —— 官方文档明确写了这一点。所以这一层
  * 是登录态的下游功能：拿不到就返回 {@code null}，让调用方继续走
- * {@link AmllTtmlLyricService} 的按标题匹配兜底，绝不返回一份空 Lyric 把兜底也挡掉。</p>
+ * {@code AmllTtmlLyricService} 的按标题匹配兜底，绝不返回一份空 Lyric 把兜底也挡掉。</p>
  *
  * <p>{@code subtitle_url} 带 {@code auth_key}，是有时效的签名地址，因此只缓存转好的 LRC 文本，
  * 不缓存 URL 本身。</p>

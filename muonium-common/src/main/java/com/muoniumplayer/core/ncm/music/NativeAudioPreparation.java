@@ -41,7 +41,7 @@ import java.util.function.DoubleConsumer;
  * commit halfway. Failure/cancellation only removes this attempt's temporary file, never source
  * or an existing destination. Source content is checked again before publishing.
  */
-final class NativeAudioPreparation {
+public final class NativeAudioPreparation {
     static final String CACHE_VERSION = "javacpp-8.1.2-1.5.14-f32-48k-stereo-v3";
     static final long MAX_PCM_BYTES = Integer.MAX_VALUE - 65_536L; // legacy JSyn signed chunk size
     private static final int HEADER_BYTES = 56; // RIFF, fmt(16), fact(4), data
@@ -191,7 +191,7 @@ final class NativeAudioPreparation {
     }
 
     /** Read origin identity without trusting a filename; used only after managed-directory checks. */
-    static File originalSource(File decoded) {
+    public static File originalSource(File decoded) {
         try {
             String path = inspect(decoded, new CancellationToken(), false).getProperty("source.path");
             return path == null ? null : new File(path);

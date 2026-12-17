@@ -53,20 +53,21 @@ class SheetGlassCoverageStaticTest {
     }
 
     @Test
-    @DisplayName("一起听：动作卡与首页房间按钮走 RIM，主操作和返回房间保持实心")
+    @DisplayName("一起听：房间卡与首页房间按钮走 RIM，主操作和返回房间保持实心")
     void listenTogetherCardsStayOnRim() throws Exception {
-        String src = source(PARTY, "ListenTogetherOverlay.java");
-        String card = blockOf(src, "RoundedButtonWidget card = new RoundedButtonWidget(\"\", FontManager.pf14bold);");
-        assertTrue(card.contains("setGlassRim(GlassLook.Surface.PLAYER)"),
-                "动作卡没有上边缘光：它在弹窗那块玻璃里面，读起来还是一块实心深色板");
-        assertTrue(src.contains("card.setFillAlpha(primary ? 1.0f :"),
-                "主操作那张（强调色）必须保持实心，否则「哪一张是主入口」被浓度抹掉");
-        assertFalse(card.contains("setGlassPlate"), "弹窗里面的卡不许再贴一遍真背景");
-        // 服务器入口已移到首页，服务器、直连与中继共用「返回房间」主按钮。
+        String src = source(PARTY, "together/ListenTogetherOverlay.java");
+        String card = blockOf(source(PARTY, "together/ListenRoomView.java"), "RoundedRectWidget card = new RoundedRectWidget();");
+        assertTrue(card.contains("setGlassRim(GlassLook.Surface.PLAYER)"));
+        assertTrue(card.contains("card.setFillAlpha(GlassLook.washAlpha("));
+        assertFalse(card.contains("setGlassPlate"));
         String home = src.substring(src.indexOf("private void homeButton("), src.indexOf("private Panel section("));
-        assertTrue(home.contains("button.setGlassRim(GlassLook.Surface.PLAYER)"));
-        assertFalse(home.contains("setGlassPlate"));
-        assertTrue(home.contains("button.setFillAlpha(primary ? 1.0f : GlassLook.washAlpha("));
+        assertTrue(home.contains("new SheetButton("));
+        assertTrue(home.contains("button.tone(primary ? SheetButton.Tone.PRIMARY : SheetButton.Tone.NORMAL)"));
+        String button = source(PARTY, "controls/SheetButton.java");
+        assertTrue(button.contains("setGlassRim(GlassLook.Surface.PLAYER)"));
+        assertFalse(button.contains("setGlassPlate"));
+        assertTrue(button.contains("boolean solid = tone == Tone.PRIMARY"));
+        assertTrue(button.contains("setFillAlpha(solid ? 1f : GlassLook.washAlpha("));
         assertTrue(src.contains("MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin()"));
         assertTrue(src.contains("homeButton(host, 120, 0, inSession ? 2 : 1, true, () -> MpRelay.engaged() || otherRoom()"));
         assertTrue(src.contains("if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }"));
@@ -75,7 +76,7 @@ class SheetGlassCoverageStaticTest {
     @Test
     @DisplayName("一起听：白底二维码板与全屏遮罩不许上玻璃")
     void qrPlateAndMaskStayOpaque() throws Exception {
-        String src = source(PARTY, "ListenTogetherOverlay.java");
+        String src = source(PARTY, "together/ListenRoomView.java");
         String plate = blockOf(src, "RoundedRectWidget plate = new RoundedRectWidget();");
         assertFalse(plate.contains("setGlass"), "二维码底板是白底，压薄或贴背景都会让手机扫不出来");
         String mask = blockOf(source(PARTY, "NcmSheet.java"), "final RectWidget mask = new RectWidget();");

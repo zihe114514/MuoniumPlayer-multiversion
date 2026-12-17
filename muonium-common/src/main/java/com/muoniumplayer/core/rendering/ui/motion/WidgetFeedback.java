@@ -21,4 +21,34 @@ public final class WidgetFeedback {
         float next = value + (target - value) * step;
         return Math.abs(next - target) < .004f ? target : next;
     }
+
+    /** 点击只收到按下事件时，先升到可见峰值再自动回落。每个可复用控件独占一份状态。 */
+    public static final class Pulse {
+        private float hover;
+        private float press;
+        private boolean rising;
+
+        public void click() {
+            rising = true;
+        }
+
+        public void update(boolean hovered) {
+            hover = approach(hover, hovered ? 1 : 0);
+            press = approach(press, rising ? 1 : 0);
+            if (press >= .7f) rising = false;
+        }
+
+        public float hover() {
+            return hover;
+        }
+
+        public float press() {
+            return press;
+        }
+
+        public void reset() {
+            hover = press = 0;
+            rising = false;
+        }
+    }
 }

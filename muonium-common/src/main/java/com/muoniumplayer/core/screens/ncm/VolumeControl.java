@@ -42,7 +42,7 @@ public final class VolumeControl implements SharedRenderingConstants {
     private static final double VERTICAL_TRACK_CSS = 5.0;
     private static final double VERTICAL_THUMB_CSS = 15.0;
 
-    private double renderedBarHeight = MIN_BAR_HEIGHT;
+    private float horizontalReveal;
     private boolean dragging;
     /** 竖向条是否正被拖动；与横向的 {@link #dragging} 分开记，两个入口各自独立。 */
     private boolean verticalDragging;
@@ -167,15 +167,27 @@ public final class VolumeControl implements SharedRenderingConstants {
         // 避免模态浮层下面误穿 —— 与上面左键的 isModalOverlayActive 闸同一条。
         rightPressed = handleDuckerRightClick(hovering, rightPressed);
 
-        renderedBarHeight = Interpolations.interpolate(renderedBarHeight,
-                (hovering || dragging) ? MAX_BAR_HEIGHT : MIN_BAR_HEIGHT, .28f);
+        drawHorizontalTrack(sliderX, centerY, sliderWidth, alpha, hovering || dragging);
+        int iconColor = RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
+                alpha * (.64f + .31f * horizontalReveal));
+        double iconY = centerY - FontManager.music40.getHeight() * .5 - .5;
+        FontManager.music40.drawString("I", x, iconY, iconColor);
+        FontManager.music40.drawString("J", x + width - highGlyphWidth, iconY, iconColor);
+
+        if (hovering || dragging) {
+            CursorUtils.setOverride(CursorUtils.HAND);
+        }
+        return hovering || dragging;
+    }
+
+    private void drawHorizontalTrack(double sliderX, double centerY, double sliderWidth, float alpha, boolean engaged) {
+        horizontalReveal = SPlayerStyle.approach(horizontalReveal, engaged ? 1f : 0f);
+        double renderedBarHeight = MIN_BAR_HEIGHT + (MAX_BAR_HEIGHT - MIN_BAR_HEIGHT) * horizontalReveal;
         double radius = Math.min(renderedBarHeight * .5, 2.8);
         int trackColor = RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.BORDER),
-                alpha * ((hovering || dragging) ? .92f : .68f));
+                alpha * (.68f + .24f * horizontalReveal));
         // 填充与同面板的进度条同源：每帧重取强调色，切主题 / 封面跟随才跟得上。
         int fillColor = RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), alpha);
-        int iconColor = RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
-                alpha * ((hovering || dragging) ? .95f : .64f));
 
         roundedRect(sliderX, centerY - renderedBarHeight * .5, sliderWidth, renderedBarHeight,
                 radius, trackColor);
@@ -189,20 +201,11 @@ public final class VolumeControl implements SharedRenderingConstants {
 
         // 小拇指仅在交互时可见；静止状态保持紧凑，
         //与原全屏控件一样，而当前值仍易于瞄准。
-        if (hovering || dragging) {
+        if (horizontalReveal > 0) {
             double thumbX = sliderX + Math.max(0.0, Math.min(sliderWidth, filledWidth));
             roundedRect(thumbX - 1.7, centerY - 1.7, 3.4, 3.4, 1.7,
-                    RenderSystem.reAlpha(0x00FFFFFF, alpha * .94f));
+                    RenderSystem.reAlpha(0x00FFFFFF, alpha * .94f * horizontalReveal));
         }
-
-        double iconY = centerY - FontManager.music40.getHeight() * .5 - .5;
-        FontManager.music40.drawString("I", x, iconY, iconColor);
-        FontManager.music40.drawString("J", x + width - highGlyphWidth, iconY, iconColor);
-
-        if (hovering || dragging) {
-            CursorUtils.setOverride(CursorUtils.HAND);
-        }
-        return hovering || dragging;
     }
 
     // ------------------------------------------------------------------

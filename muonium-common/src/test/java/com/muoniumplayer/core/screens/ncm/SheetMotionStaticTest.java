@@ -35,7 +35,7 @@ class SheetMotionStaticTest {
     private static final String[] SHEETS = {
             "MusicSourceOverlay.java", "AccountManagerOverlay.java", "FontPickerOverlay.java",
             "PlaylistImportOverlay.java", "LyricSearchOverlay.java",
-            "ListenTogetherOverlay.java"};
+            "together/ListenTogetherOverlay.java"};
 
     /** 各自继承 {@code NCMPanel}、但同样接上 {@link SheetClock} 的那几层。 */
     private static final String[] STANDALONE = {

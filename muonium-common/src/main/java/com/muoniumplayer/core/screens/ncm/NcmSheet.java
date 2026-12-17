@@ -10,7 +10,7 @@ import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.ScissorClipManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
+import com.muoniumplayer.core.rendering.ui.control.ToggleMotion;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -791,13 +791,13 @@ public abstract class NcmSheet extends NCMPanel {
             return true;
         });
         // 滑块位置补间：直接跳会让「点了一下」这件事没有反馈。
-        final double[] knob = {state.getAsBoolean() ? 1.0 : 0.0};
+        final ToggleMotion motion = new ToggleMotion(state.getAsBoolean());
         track.setBeforeRenderCallback(() -> {
-            knob[0] = Interpolations.interpolate(knob[0], state.getAsBoolean() ? 1.0 : 0.0, .28f);
+            motion.update(state.getAsBoolean(), SPlayerStyle.frameNanos());
             track.setBounds(width, height);
             track.setPosition(rightX.getAsDouble() - width, centerY.getAsDouble() - height * .5);
             track.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND),
-                    accent.getAsInt(), knob[0] * (track.isHovering() ? 1.0 : .88)));
+                    accent.getAsInt(), motion.tint() * (track.isHovering() ? 1.0 : .88)));
         });
 
         final RoundedRectWidget dot = new RoundedRectWidget();
@@ -806,9 +806,9 @@ public abstract class NcmSheet extends NCMPanel {
             double size = height - 5.0;
             dot.setRadius(size * .5);
             dot.setBounds(size, size);
-            dot.setPosition(2.5 + (width - size - 5.0) * knob[0], 2.5);
+            dot.setPosition(2.5 + (width - size - 5.0) * motion.position(), 2.5);
             dot.setColor(0xFFFFFF);
-            dot.setAlpha(knob[0] > .5 ? 1f : .82f);
+            dot.setAlpha(motion.position() > .5 ? 1f : .82f);
         });
     }
 

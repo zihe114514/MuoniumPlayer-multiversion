@@ -1,9 +1,10 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.MuoniumPlayerExtension;
-import com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot;
 import com.muoniumplayer.core.ncm.music.CloudMusic.PlayPauseResult;
+import com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricDisplay;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConnectMirror;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.settings.HudConfig;

@@ -238,7 +238,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("房间面板不再直接叫网易云那套")
     void overlayGoesThroughTheFacade() throws Exception {
-        String overlay = read(SCREENS, "ListenTogetherOverlay.java");
+        String overlay = read(SCREENS, "together/ListenTogetherOverlay.java");
         assertFalse(overlay.contains("NeteaseListenTogetherService."),
                 "面板里所有状态与动作都要经门面，否则酷狗房间永远看不见");
         assertTrue(overlay.contains("ListenTogetherService.ownedByKuGou()"),

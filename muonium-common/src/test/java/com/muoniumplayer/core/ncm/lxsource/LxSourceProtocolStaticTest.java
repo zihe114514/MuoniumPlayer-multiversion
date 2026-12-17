@@ -424,7 +424,7 @@ public class LxSourceProtocolStaticTest {
     @DisplayName("歌词与封面是兜底：内置一条都没给出时才问脚本，且默认不问")
     public void lyricAndPicAreWiredAsFallbacks() throws IOException {
         String lyricLoader = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
-                "music", "LyricLoadService.java").toString());
+                "music", "lyrics", "LyricLoadService.java").toString());
         assertTrue(lyricLoader.contains("music.resolveLxLyrics()"), "歌词链路没有接自定义源");
         // 必须是「内置一条都没有才问」，否则脚本给的歌词会盖掉平台自己那份带翻译的。
         // 现在的结构是：nativeLyrics() 先取（含统一提供方 unifiedNative），平台结果原样返回；

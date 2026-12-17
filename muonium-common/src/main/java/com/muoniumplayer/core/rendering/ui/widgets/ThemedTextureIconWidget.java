@@ -2,14 +2,11 @@ package com.muoniumplayer.core.rendering.ui.widgets;
 
 import com.muoniumplayer.core.rendering.Image;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
-import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.screens.ncm.PlayerIconAssets;
 import com.muoniumplayer.core.utils.Location;
-
 import java.awt.Color;
 import java.util.function.Supplier;
 
@@ -18,14 +15,7 @@ import java.util.function.Supplier;
  * 悬停/点击反馈。所提供的纹理是透明背景上的白色字形，因此该组件
  * 可安全地为每个播放器主题着色，而不会引入矩形图像背景。
  */
-public class ThemedTextureIconWidget extends AbstractWidget<ThemedTextureIconWidget> {
-
-    @Override
-    public void resetForReuse() {
-        super.resetForReuse();
-        hoverAlpha = clickAlpha = 0f;
-        clicked = false;
-    }
+public class ThemedTextureIconWidget extends InteractiveIconWidget<ThemedTextureIconWidget> {
 
     private final Supplier<Location> iconLocationSupplier;
     private final Supplier<String> fallbackIconSupplier;
@@ -40,10 +30,6 @@ public class ThemedTextureIconWidget extends AbstractWidget<ThemedTextureIconWid
      * 见 {@code ControlsBar} 里播放模式那一颗。</p>
      */
     private double contentInset;
-
-    private float hoverAlpha;
-    private float clickAlpha;
-    private boolean clicked;
 
     /** 设置贴图的内缩量。真正的夹取放在绘制时，因为 bounds 是宿主每帧重写的。 */
     public ThemedTextureIconWidget setContentInset(double inset) {
@@ -115,57 +101,6 @@ public class ThemedTextureIconWidget extends AbstractWidget<ThemedTextureIconWid
             return;
         }
 
-        drawFallbackIcon();
-    }
-
-    private void renderInteractionFeedback() {
-        int alpha = (int) (this.getAlpha() * 255.0f);
-        double radius = this.getWidth() * 0.5;
-        double x = this.getX() + this.getWidth() * 0.5 - radius;
-        double y = this.getY() + this.getHeight() * 0.5 - radius;
-
-        if (this.hoverAlpha != 0.0f) {
-            roundedRect(x, y, radius * 2.0, radius * 2.0, radius - 0.5,
-                    reAlpha(this.getHexColor(), Math.min(this.hoverAlpha, alpha)));
-        }
-        if (this.clickAlpha != 0.0f) {
-            roundedRect(x, y, radius * 2.0, radius * 2.0, radius - 0.5,
-                    reAlpha(this.getHexColor(), Math.min(this.clickAlpha, alpha)));
-        }
-
-        if (this.clicked) {
-            this.clickAlpha = Interpolations.interpolate(this.clickAlpha, 40.0f * RenderSystem.DIVIDE_BY_255, 0.2f);
-            if (Math.abs(this.clickAlpha - 40.0f * RenderSystem.DIVIDE_BY_255) < 0.05f) {
-                this.clicked = false;
-            }
-        } else {
-            this.clickAlpha = Interpolations.interpolate(this.clickAlpha, 0.0f, 0.2f);
-        }
-
-        this.hoverAlpha = Interpolations.interpolate(this.hoverAlpha,
-                this.isHovering() ? 40.0f * RenderSystem.DIVIDE_BY_255 : 0.0f, 0.2f);
-    }
-
-    private void drawFallbackIcon() {
-        if (fallbackFont == null || fallbackIconSupplier == null) {
-            return;
-        }
-        String fallbackIcon = fallbackIconSupplier.get();
-        if (fallbackIcon == null || fallbackIcon.isEmpty()) {
-            return;
-        }
-
-        int width = fallbackFont.getStringWidth(fallbackIcon);
-        double height = fallbackFont.getFontHeight();
-        fallbackFont.drawString(fallbackIcon,
-                this.getX() + this.getWidth() * 0.5 - width * 0.5,
-                this.getY() + this.getHeight() * 0.5 - height * 0.5,
-                this.getHexColor());
-    }
-
-    @Override
-    public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
-        this.clicked = true;
-        return super.onMouseClicked(relativeX, relativeY, mouseButton);
+        drawFallback(fallbackFont, fallbackIconSupplier);
     }
 }
