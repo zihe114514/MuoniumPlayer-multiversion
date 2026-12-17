@@ -3,6 +3,7 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

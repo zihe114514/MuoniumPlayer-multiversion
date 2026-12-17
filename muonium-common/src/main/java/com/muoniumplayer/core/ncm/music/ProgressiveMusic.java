@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.audio.ffmpeg.*;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import repackage.com.jsyn.data.ProgressivePcmSample;
 import repackage.processing.sound.SoundFile;
 

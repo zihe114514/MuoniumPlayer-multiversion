@@ -62,14 +62,19 @@ class AutomixPreloadSwitchStaticTest {
         String body = region(cloudMusic(),
                 "private void armCrossSourceRescue(", "private long estimateLastVocalEndMillis");
 
-        assertTrue(body.contains("CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);"),
-                "预备期跑的是与 playSong 同一条自动流水线，包括每首每进程最多一次的额度守卫");
-        assertTrue(body.contains("queue.set(index, replacement.music);"),
-                "换到的替身要写回队列那一格，否则出声的还是原来那首");
-        assertTrue(body.contains("CloudMusic.queueRevision++;"),
-                "接下来要放的内容变了，必须作废按旧格做出的计划与预备预算");
-        assertTrue(body.contains("CrossSourceSwitcher.propagateUnblockLabel(song, replacement.music);"),
-                "替身是脚本解出来的流时，徽标要回写到面板绑着的那个行对象上");
+        assertTrue(body.contains("CrossSourceSwitcher.findOrReuse(song, CloudMusic.quality);"));
+        String switcher = read(music("switching/CrossSourceSwitcher.java"));
+        String lookup = region(switcher, "public static Match findOrReuse(", "public static Match resolveMissingStream(");
+        assertTrue(lookup.contains("allowsAutomaticReplacement(song, false)")
+                && lookup.contains("canSearchAgain(song.getStableKey())")
+                && lookup.contains("findReplacementForAuto(song, quality)"),
+                "预备和播放共用自动换源额度与候选验证");
+        assertTrue(body.contains("PlaybackQueueEdits.replaceSource(playList, index, song, replacement.music)"));
+        String commit = region(read(music("PlaybackQueueEdits.java")), "static boolean replaceSource(", "static boolean hasQueuedNext(");
+        assertTrue(commit.contains("queue.set(index, replacement);"), "替身必须写回原位置");
+        assertTrue(commit.contains("if (active) queueRevision++;"), "活队列换源必须作废原有预备计划");
+        assertTrue(commit.contains("CrossSourceSwitcher.propagateUnblockLabel(expected, replacement);"),
+                "换源徽标必须回写面板行对象");
     }
 
     // ════════════════════════ 脚本没起完时不许烧掉这次机会 ════════════════════════

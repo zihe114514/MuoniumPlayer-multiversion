@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.switching.TrackMatching;
 import com.muoniumplayer.core.rendering.GaussianKernel;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.AbstractTexture;
@@ -142,7 +143,7 @@ final class MusicCoverService {
      * <h3>取址优先级（三级，见 {@link #resolveCoverSources}）</h3>
      * <ol>
      *   <li><b>网易云</b>：曲目本身就来自网易云时问本尊；来自别的平台时先拿曲名 / 艺人去网易云匹配
-     *       一条真正的 songId（判据整个骑 {@link CrossSourceSwitcher} 那条已经钉死的换源流水线），
+     *       一条真正的 songId（与换源共用 {@link TrackMatching} 的曲目匹配规则），
      *       再查它的动态封面。</li>
      *   <li><b>本平台原生</b>：网易云那一级落空（没登录、匹配不上、这首歌网易云没发动态封面）才轮到，
      *       目前只有酷狗有这一级。</li>
@@ -292,7 +293,7 @@ final class MusicCoverService {
      *   <li>网易云自己的曲目：本尊 id，不查任何东西。</li>
      *   <li>没登录网易云：直接 0。{@code /api/songplay/dynamic-cover} 是登录接口，问一次只会换个
      *       失败回来。这里<b>不要求会员</b> —— 会员闸门是给取流用的（{@code hasVipAccess}），封面不取流。</li>
-     *   <li>其它平台：曲名 / 艺人去网易云搜一条，过 {@link CrossSourceSwitcher#acceptanceScore} 的
+     *   <li>其它平台：曲名 / 艺人去网易云搜一条，过 {@link TrackMatching#acceptanceScore} 的
      *       相似度 + 时长闸门后取排名最高者。不另写匹配器，判据与自动换源保持同一份。</li>
      * </ul>
      */
@@ -318,17 +319,16 @@ final class MusicCoverService {
 
     /** 在网易云搜一次并挑一条最像的。只能在后台线程调用。 */
     private static long searchNeteaseCoverId(Music music) {
-        String title = NeteaseGreyUnblocker.cleanTitle(music.getName());
+        String title = TrackMatching.cleanTitle(music.getName());
         if (title.isEmpty()) {
             return 0L;
         }
-        String artist = NeteaseGreyUnblocker.keywordArtists(music);
+        String artist = TrackMatching.keywordArtists(music);
         if (artist.isEmpty()) artist = safe(music.getArtistsName()).trim();
-        String keyword = NeteaseGreyUnblocker.searchQuery(title, artist);
+        String keyword = TrackMatching.searchQuery(title, artist);
         List<Music> results;
         try {
-            // searchPlatform 自带「带艺人搜空了就退纯曲名再搜一次」的降级。
-            results = CrossSourceSwitcher.searchPlatform(MusicPlatform.NETEASE, keyword, title, artist);
+            results = TrackMatching.searchPlatform(MusicPlatform.NETEASE, keyword, title, artist);
         } catch (Throwable failure) {
             System.err.println("[Music/Cover] 网易云匹配搜索失败 " + music.getStableKey() + ": " + failure);
             return 0L;
@@ -359,7 +359,7 @@ final class MusicCoverService {
             if (key != null && key.equals(currentKey)) {
                 continue;
             }
-            double score = CrossSourceSwitcher.acceptanceScore(name, artist, current.getDuration(),
+            double score = TrackMatching.acceptanceScore(name, artist, current.getDuration(),
                     candidate.getName(), candidate.getArtistsName(), candidate.getDuration());
             if (score <= bestScore) {
                 continue;

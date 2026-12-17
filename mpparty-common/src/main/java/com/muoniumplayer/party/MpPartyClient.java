@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.MuoniumPlayerClient;
-import com.muoniumplayer.core.ncm.music.CrossSourceSwitcher;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.PlatformAccess;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ListenTogetherService;

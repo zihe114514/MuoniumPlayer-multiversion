@@ -24,6 +24,8 @@ import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.music.switching.NeteaseGreyUnblocker;
+import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
 
@@ -1566,30 +1568,26 @@ public class Music {
      */
     private Tuple<String, String> resolveNeteaseUnblock() {
         if (!isNetease()) return null;
-        if (!com.muoniumplayer.core.ncm.music.NeteaseUnblockSettings.isEnabled()) return null;
+        if (!NeteaseUnblockSettings.isEnabled()) return null;
 
         // 先问一次「音乐是否可用」，把真正的灰色歌和一次网络抖动区分开。判定只影响歌曲行上的
         // 「灰」标，不影响是否尝试解灰 —— 官方流已经拿不到了，无论原因都该去找替代源。
-        this.greyDetected = !com.muoniumplayer.core.ncm.music.NeteaseGreyUnblocker.isPlayableOnOfficial(this);
+        this.greyDetected = !NeteaseGreyUnblocker.isPlayableOnOfficial(this);
 
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality;
-        return resolveWithTimeout(new Callable<Tuple<String, String>>() {
-            @Override
-            public Tuple<String, String> call() {
-                com.muoniumplayer.core.ncm.music.NeteaseGreyUnblocker.Result unblocked =
-                        com.muoniumplayer.core.ncm.music.NeteaseGreyUnblocker.unblock(Music.this, requestedQuality);
-                if (unblocked == null) return null;
-                Tuple<String, String> normalized = normalizePlayUrl(new Tuple<>(unblocked.url, unblocked.format));
-                if (normalized == null) return null;
-                unblockedSourceLabel = unblocked.sourceLabel;
-                // 解灰换的是「这一条取流地址」不是「这一首歌」：录取点留下的换源标记若还在
-                // （本曲曾当过兄弟格/替身），这次成功后前缀会念成「已换源 · …」——本次并没有
-                // 换曲目，复位让它回到「解灰 · …」的本义。
-                crossSourceSwitched = false;
-                playbackQuality = detectSourcePlaybackQuality(normalized.getB(), requestedQuality);
-                considerHighestQuality(normalized.getB(), 0L);
-                return normalized;
-            }
+        return resolveWithTimeout(() -> {
+            NeteaseGreyUnblocker.Result unblocked = NeteaseGreyUnblocker.unblock(this, requestedQuality);
+            if (unblocked == null) return null;
+            Tuple<String, String> normalized = normalizePlayUrl(new Tuple<>(unblocked.url, unblocked.format));
+            if (normalized == null) return null;
+            unblockedSourceLabel = unblocked.sourceLabel;
+            // 解灰换的是「这一条取流地址」不是「这一首歌」：录取点留下的换源标记若还在
+            // （本曲曾当过兄弟格/替身），这次成功后前缀会念成「已换源 · …」——本次并没有
+            // 换曲目，复位让它回到「解灰 · …」的本义。
+            crossSourceSwitched = false;
+            playbackQuality = detectSourcePlaybackQuality(normalized.getB(), requestedQuality);
+            considerHighestQuality(normalized.getB(), 0L);
+            return normalized;
         }, "NetEase grey unblock", StreamResolver.EXTENDED_SECONDS);
     }
 

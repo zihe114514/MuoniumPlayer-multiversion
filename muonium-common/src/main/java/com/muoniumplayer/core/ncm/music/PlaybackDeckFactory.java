@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.party.MpPartyClient;

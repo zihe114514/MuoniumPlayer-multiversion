@@ -64,8 +64,8 @@ file com.muoniumplayer.core.ncm.lxsource.LxSourceService	972
 file com.muoniumplayer.core.ncm.music.AudioPlayer	1369
 file com.muoniumplayer.core.ncm.music.BilibiliMusicService	910
 file com.muoniumplayer.core.ncm.music.BodianMusicService	1088
-file com.muoniumplayer.core.ncm.music.CloudMusic	5162
-file com.muoniumplayer.core.ncm.music.CrossSourceSwitcher	1082
+file com.muoniumplayer.core.ncm.music.CloudMusic	5085
+file com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher	974
 file com.muoniumplayer.core.ncm.music.ExternalMediaService	735
 file com.muoniumplayer.core.ncm.music.ExternalPlayback	666
 file com.muoniumplayer.core.ncm.music.GdStudioMusicService	1118
@@ -83,7 +83,7 @@ file com.muoniumplayer.core.ncm.music.QishuiMusicService	3405
 file com.muoniumplayer.core.ncm.music.YouTubeMusicService	1700
 file com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics	1055
 file com.muoniumplayer.core.ncm.music.audio.OpenAlReverbBus	869
-file com.muoniumplayer.core.ncm.music.dto.Music	2110
+file com.muoniumplayer.core.ncm.music.dto.Music	2108
 file com.muoniumplayer.core.ncm.music.lyrics.LyricLoadService	840
 file com.muoniumplayer.core.ncm.music.lyrics.LyricSearchService	780
 file com.muoniumplayer.core.ncm.music.lyrics.QQQrcLyricService	665
@@ -191,7 +191,7 @@ method com.muoniumplayer.core.ncm.apple.AppleNativeEngine/AppleNativeEngine#fetc
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#buildClassicMoov(byte[],int,int,List<Integer>,List<Integer>,int,long)	84
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#decryptFragmentCollect(byte[],byte[],AppleCencDecryptor.BoxView,AppleCencDecryptor.BoxView,ByteArrayOutputStream,List<Integer>,List<Integer>)	93
 method com.muoniumplayer.core.ncm.music.CoverRepresentativeColors/CoverRepresentativeColors#extract(int[],int,int,int)	105
-method com.muoniumplayer.core.ncm.music.CrossSourceSwitcher/CrossSourceSwitcher#findReplacement(Music,Quality)	93
+method com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher/CrossSourceSwitcher#findReplacement(Music,Quality)	93
 method com.muoniumplayer.core.ncm.music.MusicAudioCache/MusicAudioCache#sweep(File,long,long,Map<String, Long>,int,long)	85
 method com.muoniumplayer.core.ncm.music.MusicDownloadService/MusicDownloadService#downloadMusic(String,File,Proxy,Music)	106
 method com.muoniumplayer.core.ncm.music.NeteaseMusicService/NeteaseMusicService#getSongUrl(Music,Quality)	87

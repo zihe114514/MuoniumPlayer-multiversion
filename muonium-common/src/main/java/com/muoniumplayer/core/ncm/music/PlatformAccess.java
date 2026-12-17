@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.kugou.KuGouDevice;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 
 /**
  * 「这台机器在某个平台上到底是什么身份」的唯一事实层。

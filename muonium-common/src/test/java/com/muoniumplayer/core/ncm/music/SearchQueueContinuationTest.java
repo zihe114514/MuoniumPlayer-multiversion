@@ -170,8 +170,10 @@ class SearchQueueContinuationTest {
         // 预备期换源会就地改写队列里那一格，而那一格很可能就是用户「下一首播放」排出来的位置：
         // 替身必须继承待播身份，否则待播段断在这里，用户看到的就是「换一次源把待播列表清空了」。
         String rescue = region(cloud, "private void armCrossSourceRescue", "showCrossSourceSwitched");
-        int migrate = rescue.indexOf("replacePendingIdentity(song, replacement.music)");
-        int swap = rescue.indexOf("queue.set(index, replacement.music)");
+        assertTrue(rescue.contains("PlaybackQueueEdits.replaceSource(playList, index, song, replacement.music)"));
+        String replace = region(edits, "static boolean replaceSource(", "static boolean hasQueuedNext(");
+        int migrate = replace.indexOf("playNextLedger.replacePendingIdentity(expected, replacement)");
+        int swap = replace.indexOf("queue.set(index, replacement)");
         assertTrue(migrate >= 0, "预备期换源没有迁移待播身份");
         assertTrue(swap > migrate, "迁移必须发生在改写那一格之前，之后旧身份已经从队列里消失了");
     }

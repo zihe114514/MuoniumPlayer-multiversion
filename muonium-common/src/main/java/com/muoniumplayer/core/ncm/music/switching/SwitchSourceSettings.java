@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.switching;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;

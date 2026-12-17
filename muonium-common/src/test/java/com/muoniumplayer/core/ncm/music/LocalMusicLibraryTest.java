@@ -141,7 +141,7 @@ class LocalMusicLibraryTest {
                 playUrl.getA());
 
         // 换源闸口：本地文件没有「被换走」一说（两个方向都堵死，见 CrossSourceSwitcher）。
-        assertFalse(com.muoniumplayer.core.ncm.music.CrossSourceSwitcher.canAutoSwitch(music),
+        assertFalse(com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.canAutoSwitch(music),
                 "LOCAL 行绝不自动换源：文件没了就该报错，换在线替身是放用户没点的歌");
     }
 

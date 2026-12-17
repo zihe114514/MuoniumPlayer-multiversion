@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.CloudMusic.QueuedRemoval;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -16,9 +17,43 @@ import static com.muoniumplayer.core.ncm.music.CloudMusic.playList;
 import static com.muoniumplayer.core.ncm.music.CloudMusic.playNextLedger;
 import static com.muoniumplayer.core.ncm.music.CloudMusic.queueRevision;
 
-/** 待播段编辑、私人 FM 续接和房间队尾替换。队列与修订号在同一把账本锁内更新。 */
+/** 待播段编辑、换源、私人 FM 续接和房间队尾替换。队列与修订号在同一把账本锁内更新。 */
 final class PlaybackQueueEdits {
     private PlaybackQueueEdits() {}
+
+    /**
+     * 手动换源、播放失败和预备救援共用同一次写入。搜索返回时原位置可能已被重排，
+     * 必须核对对象身份。面板私有列表只更新行，活队列同时转移待播身份并作废旧计划。
+     */
+    static boolean replaceSource(List<Music> queue, int index, Music expected, Music replacement) {
+        synchronized (playNextLedger) {
+            if (queue == null || expected == null || replacement == null || index < 0
+                    || index >= queue.size() || queue.get(index) != expected) return false;
+            boolean active = queue == playList;
+            boolean migrated = active && playNextLedger.replacePendingIdentity(expected, replacement);
+            try {
+                queue.set(index, replacement);
+            } catch (UnsupportedOperationException readOnly) {
+                if (migrated) playNextLedger.replacePendingIdentity(replacement, expected);
+                throw readOnly;
+            }
+            CrossSourceSwitcher.propagateUnblockLabel(expected, replacement);
+
+            // 同曲各占一个对象，沿用刚建立的配对键，避免起播时消费其他格的待播资格。
+            for (int i = 0; i < queue.size(); i++) {
+                Music sibling = queue.get(i);
+                if (sibling == null || sibling == expected || sibling == replacement || !sibling.equals(expected)) continue;
+                Music copy = replacement.queueIdentityCopy();
+                copy.setUnblockedSourceLabel(replacement.getUnblockedSourceLabel());
+                copy.setCrossSourcePeerKey(replacement.getCrossSourcePeerKey());
+                CrossSourceSwitcher.propagateUnblockLabel(sibling, copy);
+                queue.set(i, copy);
+                if (active) playNextLedger.replacePendingIdentity(sibling, copy);
+            }
+            if (active) queueRevision++;
+            return true;
+        }
+    }
 
     /** 用户加入队列的曲目是否仍在等待播放。 */
     static boolean hasQueuedNext() {

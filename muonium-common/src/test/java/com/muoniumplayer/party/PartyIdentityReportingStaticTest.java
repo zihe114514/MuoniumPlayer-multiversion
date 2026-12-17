@@ -170,7 +170,7 @@ class PartyIdentityReportingStaticTest {
     @DisplayName("party 层能拿到换源闸门与脚本覆盖判据（上报与实播必须同一份代码）")
     void coreJudgementsAreVisibleToThePartyLayer() throws IOException {
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
-                "CrossSourceSwitcher.java")));
+                "switching", "CrossSourceSwitcher.java")));
         assertTrue(switcher.contains("public static boolean hasVipAccess(MusicPlatform platform)"),
                 "party 层在另一个包，包级可见就拿不到同一份闸门判据");
         assertTrue(switcher.contains("public static boolean lxCovers(MusicPlatform platform)"),

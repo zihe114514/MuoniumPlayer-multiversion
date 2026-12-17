@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.ncm.music.queue;
 
-import com.muoniumplayer.core.ncm.music.CrossSourceSwitcher;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;

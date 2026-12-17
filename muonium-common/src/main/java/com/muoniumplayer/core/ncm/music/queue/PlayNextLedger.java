@@ -87,11 +87,13 @@ public final class PlayNextLedger {
         return queued.contains(entry);
     }
 
-    public synchronized void replacePendingIdentity(Music replaced, Music replacement) {
+    public synchronized boolean replacePendingIdentity(Music replaced, Music replacement) {
         if (replacement != null && replaced != replacement && queued.remove(replaced)) {
             snapshot = null;
             queued.add(replacement);
+            return true;
         }
+        return false;
     }
 
     public synchronized boolean hasPending(List<Music> queue, int current) {

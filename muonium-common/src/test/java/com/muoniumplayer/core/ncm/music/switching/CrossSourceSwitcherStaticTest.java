@@ -1,7 +1,11 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.switching;
 
 import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.Test;
 
@@ -14,11 +18,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -34,34 +40,98 @@ public class CrossSourceSwitcherStaticTest {
     // ── 归一化与相似度 ──────────────────────────────────────────────────────
 
     @Test
+    @SuppressWarnings("unchecked")
+    void disabledAutoSwitchDoesNotReuseAFormerMatch() throws ReflectiveOperationException {
+        // 隔离用户的磁盘配置，模拟开关关闭前已有成功记录的场景。
+        var loaded = SwitchSourceSettings.class.getDeclaredField("loaded");
+        var enabled = SwitchSourceSettings.class.getDeclaredField("enabled");
+        var known = CrossSourceSwitcher.class.getDeclaredField("KNOWN_REPLACEMENTS");
+        loaded.setAccessible(true);
+        enabled.setAccessible(true);
+        known.setAccessible(true);
+        boolean wasLoaded = loaded.getBoolean(null);
+        boolean wasEnabled = enabled.getBoolean(null);
+        Map<String, Music> matches = (Map<String, Music>) known.get(null);
+        Music original = toTestMusicWithId(712009L);
+        String key = original.getStableKey();
+        Music previous = matches.put(key, toTestMusicWithId(712010L));
+        try {
+            loaded.setBoolean(null, true);
+            enabled.setBoolean(null, false);
+            assertFalse(CrossSourceSwitcher.canAutoSwitch(original));
+            assertNull(CrossSourceSwitcher.findOrReuse(original, null));
+            assertNull(CrossSourceSwitcher.resolveMissingStream(original, null, () -> true));
+        } finally {
+            if (previous == null) matches.remove(key);
+            else matches.put(key, previous);
+            enabled.setBoolean(null, wasEnabled);
+            loaded.setBoolean(null, wasLoaded);
+        }
+    }
+
+    @Test
+    void manualRetryUsesThePairedSlotOnlyAndLeavesTheAudibleTrackAlone() {
+        Music original = toTestMusicWithId(10L);
+        Music standIn = new Music("替身", "替身", "", 11L, List.of(), List.of(), null,
+                200_000L, 0L, 0L, List.of()) {
+            @Override
+            public Tuple<String, String> getPlayUrl() {
+                return new Tuple<>("test-stream", "mp3");
+            }
+        };
+        List<Music> queue = List.of(toTestMusicWithId(10L), standIn);
+        CrossSourceSwitcher.propagateUnblockLabel(original, standIn);
+        assertNull(CrossSourceSwitcher.retryWithQueuedStandIn(queue, 0, original));
+        assertNull(CrossSourceSwitcher.retryWithQueuedStandIn(queue, 2, original));
+        var match = CrossSourceSwitcher.retryWithQueuedStandIn(queue, 1, original);
+        assertSame(standIn, match.music);
+        assertEquals("test-stream", match.url.getA());
+        Music previous = CloudMusic.currentlyPlaying;
+        try {
+            CloudMusic.currentlyPlaying = standIn;
+            assertNull(CrossSourceSwitcher.retryWithQueuedStandIn(queue, 1, original));
+        } finally {
+            CloudMusic.currentlyPlaying = previous;
+        }
+    }
+
+    @Test
+    void searchTextPreservesSongAndArtistWithoutCoverCredits() {
+        assertEquals("夜曲", TrackMatching.cleanTitle("夜曲 （翻自：周杰伦）"));
+        assertEquals("Yellow", TrackMatching.cleanTitle("Yellow (Cover: Coldplay)"));
+        assertEquals("夜曲 测试艺人", TrackMatching.searchQuery(" 夜曲 ", TrackMatching.keywordArtists(toTestMusic(120_000L))));
+        assertEquals("夜曲", TrackMatching.searchQuery("夜曲", " "));
+    }
+
+    @Test
     public void normalizeTextKeepsLettersDigitsAndDropsPunctuation() {
-        assertEquals("夜曲", CrossSourceSwitcher.normalizeText("夜 曲"));
-        assertEquals("yellowlive", CrossSourceSwitcher.normalizeText("Yellow (Live)"));
-        assertEquals("featabc", CrossSourceSwitcher.normalizeText("feat.-A/B~C"));
-        assertEquals("", CrossSourceSwitcher.normalizeText(null));
-        assertEquals("", CrossSourceSwitcher.normalizeText("!!! ???"));
+        assertEquals("夜曲", TrackMatching.normalizeText("夜 曲"));
+        assertEquals("yellowlive", TrackMatching.normalizeText("Yellow (Live)"));
+        assertEquals("featabc", TrackMatching.normalizeText("feat.-A/B~C"));
+        assertEquals("", TrackMatching.normalizeText(null));
+        assertEquals("", TrackMatching.normalizeText("!!! ???"));
     }
 
     @Test
     public void similarityScoreIsLevenshteinRatioCappedAtOne() {
-        assertEquals(1.0, CrossSourceSwitcher.similarityScore("晴天", "晴天"), EPS);
+        assertEquals(1.0, TrackMatching.similarityScore("晴天", "晴天"), EPS);
         // "yellow" vs "yellox"：距离 1，长度 6 → 5/6。括号等噪音已在归一化里剃掉。
-        assertEquals(5.0 / 6.0, CrossSourceSwitcher.similarityScore("Yellow", "yellox"), EPS);
-        assertEquals(0.0, CrossSourceSwitcher.similarityScore("abc", ""), EPS);
+        assertEquals(5.0 / 6.0, TrackMatching.similarityScore("Yellow", "yellox"), EPS);
+        assertEquals(0.0, TrackMatching.similarityScore("abc", ""), EPS);
         // 编辑距离不小于较长串时记 0，不给负数留口子。
-        assertEquals(0.0, CrossSourceSwitcher.similarityScore("aaaaa", "bbbbb"), EPS);
+        assertEquals(0.0, TrackMatching.similarityScore("aaaaa", "bbbbb"), EPS);
     }
 
     @Test
     public void songSimilarityWeightsNameOverArtistSevenThree() {
         // 曲名完全一致（1.0）、艺人不一致（0.0）→ 0.7
-        assertEquals(0.7, CrossSourceSwitcher.songSimilarity("夜曲", "周杰伦", "夜曲", "林俊杰"), EPS);
-        assertEquals(1.0, CrossSourceSwitcher.songSimilarity("夜曲", "", "夜曲", "周杰伦"), EPS);
-        assertEquals(1.0, CrossSourceSwitcher.songSimilarity("夜曲", "周杰伦", "夜曲", ""), EPS);
+        assertEquals(0.7, TrackMatching.songSimilarity("夜曲", "周杰伦", "夜曲", "林俊杰"), EPS);
+        assertEquals(1.0, TrackMatching.songSimilarity("夜曲", "", "夜曲", "周杰伦"), EPS);
+        assertEquals(1.0, TrackMatching.songSimilarity("夜曲", "周杰伦", "夜曲", ""), EPS);
         // 曲名彻底不像时艺人再像也是 0。
-        assertEquals(0.0, CrossSourceSwitcher.songSimilarity("夜曲", "周杰伦", "听妈妈的话", "周杰伦"), EPS);
+        assertEquals(0.0, TrackMatching.songSimilarity("夜曲", "周杰伦", "听妈妈的话", "周杰伦"), EPS);
         // 双全一致 = 1.0，这是高置信提前返回的入口。
-        assertEquals(1.0, CrossSourceSwitcher.songSimilarity("夜曲", "周杰伦", "夜曲", "周杰伦"), EPS);
+        assertEquals(1.0, TrackMatching.songSimilarity("夜曲", "周杰伦", "夜曲", "周杰伦"), EPS);
     }
 
     // ── 时长门槛 ────────────────────────────────────────────────────────────
@@ -70,17 +140,17 @@ public class CrossSourceSwitcherStaticTest {
     public void durationCloseAcceptsTenSecondsOrFifteenPercent() {
         long fourMin = 240_000L;
         // 4 分钟的歌：15% = 36 秒 > 10 秒下限，35 秒差 → 放行。
-        assertTrue(CrossSourceSwitcher.isDurationClose(fourMin, fourMin + 35_000L));
+        assertTrue(TrackMatching.isDurationClose(fourMin, fourMin + 35_000L));
         // 3 分钟的歌：15% = 27 秒 > 10 秒下限，26 秒差 → 放行。
         long threeMin = 180_000L;
-        assertTrue(CrossSourceSwitcher.isDurationClose(threeMin, threeMin - 26_000L));
+        assertTrue(TrackMatching.isDurationClose(threeMin, threeMin - 26_000L));
         // 短歌走绝对值下限：1 分钟的歌 15% 只有 9 秒，取 10 秒下限，11 秒差 → 拒绝；
         // 2 分钟的歌 15% = 18 秒，11 秒差 → 放行。
-        assertFalse(CrossSourceSwitcher.isDurationClose(60_000L, 71_000L));
-        assertTrue(CrossSourceSwitcher.isDurationClose(120_000L, 131_000L));
+        assertFalse(TrackMatching.isDurationClose(60_000L, 71_000L));
+        assertTrue(TrackMatching.isDurationClose(120_000L, 131_000L));
         // 任何一侧时长未知：闸门直接放行，交给打分线兜底。
-        assertTrue(CrossSourceSwitcher.isDurationClose(0L, 9_999_999L));
-        assertTrue(CrossSourceSwitcher.isDurationClose(9_999_999L, 0L));
+        assertTrue(TrackMatching.isDurationClose(0L, 9_999_999L));
+        assertTrue(TrackMatching.isDurationClose(9_999_999L, 0L));
     }
 
     // ── 候选录取（acceptanceScore 是唯一判据）──────────────────────────────
@@ -88,23 +158,23 @@ public class CrossSourceSwitcherStaticTest {
     @Test
     public void acceptanceRejectsDurationMismatchEvenAtPerfectSimilarity() {
         // 同名同艺人但时长差 90 秒 → 时长闸门淘汰，防「同名翻唱/现场版」。
-        assertEquals(0.0, CrossSourceSwitcher.acceptanceScore(
+        assertEquals(0.0, TrackMatching.acceptanceScore(
                 "夜曲", "周杰伦", 200_000L, "夜曲", "周杰伦", 290_000L), EPS);
     }
 
     @Test
     public void acceptanceRequiresHighScoreWhenDurationUnknown() {
         // GD 搜索结果没有时长：曲名一致艺人一致（score 1.0）→ 收。
-        assertTrue(CrossSourceSwitcher.acceptanceScore(
+        assertTrue(TrackMatching.acceptanceScore(
                 "夜曲", "周杰伦", 200_000L, "夜曲", "周杰伦", 0L) >= 0.85);
         // 时长未知且相似度不到 0.85 → 拒（防错配，宁可错杀）。
-        assertEquals(0.0, CrossSourceSwitcher.acceptanceScore(
+        assertEquals(0.0, TrackMatching.acceptanceScore(
                 "听妈妈的话", "周杰伦", 200_000L, "听妈妈的話(钢琴版)", "周杰伦", 0L), EPS);
     }
 
     @Test
     public void acceptanceKeepsMatchWhoseDifferenceIsPunctuationOnly() {
-        double score = CrossSourceSwitcher.acceptanceScore(
+        double score = TrackMatching.acceptanceScore(
                 "夜曲（原版）", "周杰伦", 200_000L, "夜曲(原版)", "周杰倫", 205_000L);
         // 全角/半角括号与空白在归一化里被剃掉 → 曲名等价；时长差 5 秒在门槛内。
         // （注意：「(Live)」这类带字母的尾巴剃不掉符号但留着字母，会实打实拉低分 —— 与上游一致。）
@@ -240,11 +310,11 @@ public class CrossSourceSwitcherStaticTest {
 
     @Test
     public void levenshteinBasics() {
-        assertEquals(0, CrossSourceSwitcher.levenshtein("abc", "abc"));
-        assertEquals(3, CrossSourceSwitcher.levenshtein("abc", ""));
-        assertEquals(3, CrossSourceSwitcher.levenshtein("", "abc"));
-        assertEquals(1, CrossSourceSwitcher.levenshtein("kitten", "sitten"));
-        assertEquals(3, CrossSourceSwitcher.levenshtein("kitten", "sitting"));
+        assertEquals(0, TrackMatching.levenshtein("abc", "abc"));
+        assertEquals(3, TrackMatching.levenshtein("abc", ""));
+        assertEquals(3, TrackMatching.levenshtein("", "abc"));
+        assertEquals(1, TrackMatching.levenshtein("kitten", "sitten"));
+        assertEquals(3, TrackMatching.levenshtein("kitten", "sitting"));
     }
 
     @Test

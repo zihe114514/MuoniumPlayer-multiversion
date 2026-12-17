@@ -225,10 +225,11 @@ class PartyTieredResolveStaticTest {
     @DisplayName("房间救援只放开「在房间里」那一道闸，官方一起听照旧拦")
     void rescueOpensOnlyTheInRoomGate() throws IOException {
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
-                "CrossSourceSwitcher.java")));
+                "switching", "CrossSourceSwitcher.java")));
         String gate = region(switcher, "public static boolean canAutoSwitch(Music current, boolean allowInRoom) {",
                 "自动路径：记一次「试过」，再跑流水线");
 
+        assertTrue(gate.contains("allowsAutomaticReplacement(current, allowInRoom) && canSearchAgain(current.getStableKey())"));
         assertTrue(gate.contains("if (!allowInRoom && MpPartyClient.inRoom()) return false;"),
                 "唯一的放行位就是这一条");
         assertTrue(gate.contains("if (NeteaseListenTogetherService.isActive()) return false;"),
@@ -247,7 +248,7 @@ class PartyTieredResolveStaticTest {
     @DisplayName("渠道键的判据只有一份：lxCovers 与 lxChannelKey 共用同一次正反映射")
     void channelKeyHasASingleSourceOfTruth() throws IOException {
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
-                "CrossSourceSwitcher.java")));
+                "switching", "CrossSourceSwitcher.java")));
         String covers = region(switcher, "public static boolean lxCovers(MusicPlatform platform) {",
                 "private static String platformLabel(MusicPlatform platform)");
         assertTrue(covers.contains("String key = lxChannelKey(platform);"),
@@ -272,7 +273,7 @@ class PartyTieredResolveStaticTest {
                         + "整个跨平台救援就是死代码");
 
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
-                "CrossSourceSwitcher.java")));
+                "switching", "CrossSourceSwitcher.java")));
         String capable = region(switcher, "public static boolean rescueCapable() {",
                 "自动路径：记一次「试过」，再跑流水线");
         assertTrue(capable.contains("return SwitchSourceSettings.isEnabled();"),

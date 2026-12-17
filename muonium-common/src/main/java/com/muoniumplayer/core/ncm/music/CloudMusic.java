@@ -30,6 +30,7 @@ import com.muoniumplayer.core.ncm.music.preload.PreparationSchedule;
 import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
 import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
 import com.muoniumplayer.core.ncm.music.queue.QueueNavigation;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import repackage.com.jsyn.exceptions.ChannelMismatchException;
@@ -86,6 +87,13 @@ public class CloudMusic implements SharedConstants {
         MultiThreadingUtil.runOnMainThread(() -> {
             if (view == playbackView) update.accept(view);
         });
+    }
+
+    /** 手动换源回到主线程后提交。面板通知只在队列锁外发布。 */
+    public static boolean applyManualSourceSwitch(List<Music> songs, int index, Music expected, Music replacement) {
+        if (!PlaybackQueueEdits.replaceSource(songs, index, expected, replacement)) return false;
+        postView(PlaybackView::panelChanged);
+        return true;
     }
 
     @Getter
@@ -1917,44 +1925,9 @@ public class CloudMusic implements SharedConstants {
         }
 
         private CrossSourceSwitcher.Match resolveMissingStream(Music song, boolean lxStillLoading) {
-            CrossSourceSwitcher.Match replacement = null;
-            if (!lxStillLoading && CrossSourceSwitcher.canAutoSwitch(song)) {
-                DownloadDynamicIsland.showCrossSourceSearching(song.getName());
-                try {
-                    replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
-                } catch (Throwable failure) {
-                    System.err.println("[Music/Switch] 自动换源流水线异常 "
-                            + song.getStableKey() + ": " + failure);
-                }
-            } else if (!lxStillLoading) {
-                // 账本拦住了重搜（10 分钟内这首已经自动换过一次源），但成功账里可能
-                // 躺着上次验证过的替身：用户从歌单重播这首歌时点到的还是原曲对象，
-                // 「明明换过源的重播却报无音频源」说的就是这一步。直链不缓存，重新
-                // 解析一次（几秒）；替身这次要是也取不到流，还有第二级触发兜底。
-                replacement = CrossSourceSwitcher.knownReplacementFor(song);
-                if (replacement != null) {
-                    replacement.url = null;
-                    DownloadDynamicIsland.showCrossSourceSearching(song.getName());
-                }
-            }
-            if (replacement != null && replacement.url == null) {
-                // 成功账路径：Match 不带直链，对替身重新取流；取不到按没找到处理。
-                try {
-                    Tuple<String, String> standInUrl = replacement.music.getPlayUrl();
-                    if (standInUrl != null && !isPlaybackCancelled() && !playListChanged()) {
-                        replacement.url = standInUrl;
-                    }
-                } catch (Throwable failure) {
-                    System.err.println("[Music/Switch] 已知替身重新取流失败 "
-                            + replacement.music.getStableKey() + ": " + failure);
-                }
-                if (replacement.url == null) {
-                    // 已知替身也取不到流了（脚本关了/候选下架）：成功账过期，下次重搜。
-                    CrossSourceSwitcher.expireKnownReplacement(replacement.music);
-                    replacement = null;
-                }
-            }
-            return replacement;
+            if (lxStillLoading) return null;
+            return CrossSourceSwitcher.resolveMissingStream(song, CloudMusic.quality,
+                    () -> !isPlaybackCancelled() && !playListChanged());
         }
 
         private boolean playResolvedStream(Music song, Tuple<String, String> playUrl) {
@@ -2060,20 +2033,14 @@ public class CloudMusic implements SharedConstants {
             synchronized (PLAYER_STATE_LOCK) {
                 if (!isSessionUsable(session) || playThread != this) return false;
                 synchronized (playNextLedger) {
-                    if (playListChanged() || curIdx < 0 || curIdx >= songs.size()
-                            || songs.get(curIdx) != oldSong) return false;
-                    songs.set(curIdx, replacement.music);
-                    CrossSourceSwitcher.propagatePeerKeyToSiblings(songs, oldSong, replacement.music);
-                    queueRevision++;
+                    if (playListChanged() || !PlaybackQueueEdits.replaceSource(
+                            songs, curIdx, oldSong, replacement.music)) return false;
                 }
                 session = CloudMusic.beginNewSession(replacement.music);
                 islandRequestNanos = preparingRequestNanos;
                 islandRequestSession = session.sessionId;
                 currentlyPlaying = replacement.music;
             }
-            // 队列是面板列表的浅拷贝，行 widget 还绑在 oldSong 上：替身若走的是脚本流，
-            // 徽标不回写这一行就永远显示不出来（验证关只写到了替身对象上）。
-            CrossSourceSwitcher.propagateUnblockLabel(oldSong, replacement.music);
             publishCoverColors(replacement.music);
             if (personalFmActive) PersonalFmManager.noteFmTrackStarted(replacement.music);
             loadMusicCover(replacement.music);
@@ -3220,24 +3187,7 @@ public class CloudMusic implements SharedConstants {
                 }
                 return;
             }
-            CrossSourceSwitcher.Match replacement = null;
-            if (CrossSourceSwitcher.canAutoSwitch(song)) {
-                DownloadDynamicIsland.showCrossSourceSearching(song.getName());
-                try {
-                    replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
-                } catch (Throwable failure) {
-                    System.err.println("[Music/Switch] 预备期换源流水线异常 "
-                            + song.getStableKey() + ": " + failure);
-                }
-            } else {
-                // 账拦住了重搜（10 分钟内换过）：成功账里有验证过的替身就直接采用 ——
-                // 不用它的旧直链（分钟级过期），录取后下一轮 arm 会对替身重新取流预备。
-                replacement = CrossSourceSwitcher.knownReplacementFor(song);
-                if (replacement != null) {
-                    replacement.url = null;
-                    DownloadDynamicIsland.showCrossSourceSearching(song.getName());
-                }
-            }
+            CrossSourceSwitcher.Match replacement = CrossSourceSwitcher.findOrReuse(song, CloudMusic.quality);
             if (replacement == null) {
                 // 预备期没换成不报错：这一首真到队尾时 playSong 的三级触发还会再兜一次，
                 // 由那边给出用户看得懂的原因。这里只留一行日志，供事后查「为什么没提前换」。
@@ -3248,14 +3198,8 @@ public class CloudMusic implements SharedConstants {
             synchronized (playNextLedger) {
                 // 搜索期间用户可能已重排或移除目标。确认后才能修改本格和同曲副本。
                 if (!armStillValid(armGeneration, armRevision)) return;
-                List<Music> queue = playList;
-                if (queue == null || index < 0 || index >= queue.size() || queue.get(index) != song) return;
+                if (!PlaybackQueueEdits.replaceSource(playList, index, song, replacement.music)) return;
                 armTrialSwitches++;
-                CrossSourceSwitcher.propagateUnblockLabel(song, replacement.music);
-                playNextLedger.replacePendingIdentity(song, replacement.music);
-                queue.set(index, replacement.music);
-                CrossSourceSwitcher.propagatePeerKeyToSiblings(queue, song, replacement.music);
-                CloudMusic.queueRevision++;
             }
             DownloadDynamicIsland.showCrossSourceSwitched(replacement.music.getName(),
                     replacement.platformLabel);
@@ -3903,17 +3847,17 @@ public class CloudMusic implements SharedConstants {
                     if (attempt == 0 && CrossSourceSwitcher.canAutoSwitch(song)) {
                         replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
                     } else if (attempt == 0 && !natural) {
-                        replacement = retryWithQueuedStandIn(selection, song);
+                        replacement = CrossSourceSwitcher.retryWithQueuedStandIn(selection.songs, selection.index, song);
                     }
                     if (replacement == null) {
                         if (streamFailure != null) throw streamFailure;
                         if (song.isKuGou()) throw new KuGouNoStream(song.kuGouPlaybackFailureHint());
                         throw new IllegalStateException("没有可用音频源");
                     }
+                    if (!selectionCurrent(selection, natural)) return;
                     CrossSourceSwitcher.propagateUnblockLabel(song, replacement.music);
                     song = replacement.music;
                     url = replacement.url;
-                    if (!selectionCurrent(selection, natural)) return;
                 }
             } catch (Throwable failure) {
                 synchronized (PLAYER_STATE_LOCK) {
@@ -3947,27 +3891,6 @@ public class CloudMusic implements SharedConstants {
         /** 固定短频谱交接：从歌曲开头起播，轻量 EQ，不等待分析、变速或移调。 */
         private static AutomixPlan manualSelectionPlan() {
             return AutomixPlan.manualQuickMix(MANUAL_SKIP_FADE_MILLIS);
-        }
-
-        /** 仅复用原位置已经录取的换源对象，不能把移动到这里的同曲副本当作替身。 */
-        private CrossSourceSwitcher.Match retryWithQueuedStandIn(ManualSelection selection, Music song) {
-            try {
-                List<Music> queue = selection.songs;
-                int index = selection.index;
-                if (queue == null || index < 0 || index >= queue.size()) return null;
-                Music cell = queue.get(index);
-                if (cell == null || cell == song || !cell.isCrossSourcePeerOf(song)) return null;
-                if (cell == CloudMusic.currentlyPlaying) return null;
-                Tuple<String, String> url = cell.getPlayUrl();
-                if (url == null) return null;
-                System.out.println("[Music/Switch] 手动点播撞上预备期救援：直接采用队列里的替身 "
-                        + cell.getSource() + " «" + cell.getName() + "»");
-                return new CrossSourceSwitcher.Match(cell, url, 1.0,
-                        cell.getSource() == null ? "其他平台" : cell.getSource().getDisplayName());
-            } catch (Throwable failure) {
-                System.err.println("[Music/Switch] 采用队列替身失败: " + failure);
-                return null;
-            }
         }
 
         private boolean tryNaturalSelectionHandover(AudioPlayer outgoing, ManualSelection selection) {

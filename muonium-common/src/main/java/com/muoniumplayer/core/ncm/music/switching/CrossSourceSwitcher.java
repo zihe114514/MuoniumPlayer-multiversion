@@ -1,8 +1,16 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.switching;
 
 import com.muoniumplayer.core.ncm.kugou.KuGouDevice;
 import com.muoniumplayer.core.ncm.lxsource.LxRuntime;
 import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.KuGouListenTogetherService;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.NeteaseListenTogetherService;
+import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -14,7 +22,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,6 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * 跨平台换源：一首歌在自己的链路上彻底取不到流之后，拿曲名 / 艺人去别的平台重新匹配
@@ -125,15 +133,6 @@ public final class CrossSourceSwitcher {
     static final long HIGH_CONFIDENCE_DURATION_DELTA_MILLIS = 3_000L;
     static final int VALIDATION_LIMIT = 12;
     static final int VALIDATION_PARALLELISM = 6;
-    static final long DURATION_CLOSE_ABS_MILLIS = 10_000L;
-    /** 时长按比例放行的上限（15%），小于一律按绝对值。 */
-    static final double DURATION_CLOSE_RATIO = 0.15;
-    /** 任何一侧时长未知时，相似度必须过这条线。 */
-    static final double MIN_SCORE_WITHOUT_DURATION = 0.85;
-    /** 每源搜索取回的结果条数。 */
-    static final int SEARCH_LIMIT = 10;
-    /** 一次 GD 尝试 = 一次搜索 + 一到多次取流，额度不够就整个跳过。 */
-    static final int GD_MIN_BUDGET = 12;
     /** 「试听片段」判定的最低声明时长：短过这条线的曲目本来就可能就这么长，不能起疑。 */
     static final long TRIAL_CHECK_MIN_DECLARED_MILLIS = 90_000L;
     /** 解码出的真实时长不足声明时长这个比例才可疑（70%）。 */
@@ -196,11 +195,11 @@ public final class CrossSourceSwitcher {
      *
      * <p>{@code url} 为 null 表示来自成功账（{@link #knownReplacementFor}）——替身可信、
      * 直链已过期，调用方必须对替身重新 {@code getPlayUrl()} 取流，不能直接用 url。
-     * 字段刻意非 final：成功账路径是「先发 Match 再补直链」，补完才算一次完整录取。</p>
+     * 已知替身重取直链后返回新的结果，预备期只需要曲目本体。</p>
      */
     public static final class Match {
         public final Music music;
-        public Tuple<String, String> url;
+        public final Tuple<String, String> url;
         public final double score;
         public final String platformLabel;
 
@@ -255,29 +254,6 @@ public final class CrossSourceSwitcher {
     }
 
     /**
-     * 同一首歌的其他位置也要拿到可播的替身。各位置保留独立对象，避免一次起播
-     * 或清空待播同时消费其他位置。面板自己的列表不参与活队列记账。
-     */
-    public static void propagatePeerKeyToSiblings(List<Music> queue, Music replaced, Music replacement) {
-        if (queue == null || replaced == null || replacement == null) return;
-        synchronized (CloudMusic.playNextLedger) {
-            for (int index = 0; index < queue.size(); index++) {
-                Music sibling = queue.get(index);
-                if (sibling == null || sibling == replaced || sibling == replacement) continue;
-                if (!sibling.equals(replaced)) continue;
-                Music copy = replacement.queueIdentityCopy();
-                copy.setUnblockedSourceLabel(replacement.getUnblockedSourceLabel());
-                copy.setCrossSourcePeerKey(replacement.getCrossSourcePeerKey());
-                propagateUnblockLabel(sibling, copy);
-                queue.set(index, copy);
-                if (queue == CloudMusic.playList) {
-                    CloudMusic.playNextLedger.replacePendingIdentity(sibling, copy);
-                }
-            }
-        }
-    }
-
-    /**
      * 换源落点的徽标文案：脚本流是「lx/渠道显示名」，官方流写平台显示名。
      *
      * <p>{@code MusicWidget} 与全屏页把这一位拼在前缀之后（换源换来的那一首前缀是「已换源 · 」），
@@ -321,6 +297,11 @@ public final class CrossSourceSwitcher {
      * 房间里再搜一遍也搜不出什么，那一格的救援直接放弃更省额度。</p>
      */
     public static boolean canAutoSwitch(Music current, boolean allowInRoom) {
+        return allowsAutomaticReplacement(current, allowInRoom) && canSearchAgain(current.getStableKey());
+    }
+
+    /** 复用旧匹配也会改变曲目身份，必须服从同一套开关和房间规则。 */
+    private static boolean allowsAutomaticReplacement(Music current, boolean allowInRoom) {
         if (current == null) return false;
         // 电台 / 播客节目永不自动换源：节目名是"第 N 期 · xxx"式的串行标题，
         // 拿去别的平台按歌名搜索只会匹配到毫不相干的歌，替身比失败更伤内容。
@@ -341,7 +322,10 @@ public final class CrossSourceSwitcher {
         // 手动右键正在给同一首跑流水线时自动路径让路：用户显式指定的结果必须赢，
         // 两条流水线并发录取会让耳朵、底栏、面板行指向两个不同替身（自动结果回来
         // 还会静默覆盖用户刚选的）。让路不记账 —— 手动那条的结论会落账。
-        if (IN_FLIGHT.contains(key)) return false;
+        return !IN_FLIGHT.contains(key);
+    }
+
+    private static boolean canSearchAgain(String key) {
         Long attemptedAt = AUTO_ATTEMPTED.get(key);
         if (attemptedAt != null) {
             if (System.currentTimeMillis() - attemptedAt < NEGATIVE_CACHE_MILLIS) return false;
@@ -383,6 +367,7 @@ public final class CrossSourceSwitcher {
             AUTO_ATTEMPTED.put(key, System.currentTimeMillis());
         }
         Match match = findReplacement(current, quality);
+        if (!SwitchSourceSettings.isEnabled() || manualSwitchInFlight(current)) return null;
         // 成功也要落账：重播这首歌（用户从歌单点的是原曲对象）时账本会拦住重搜，
         // 没有这份成功账，「明明换过源的重播却报无音频源」就是必然。
         if (match != null && key != null && !key.isEmpty()) {
@@ -392,16 +377,68 @@ public final class CrossSourceSwitcher {
         return match;
     }
 
+    /** 正在播放和下一首预备共用一次搜索。预备只换队列身份，不提前刷新短期直链。 */
+    public static Match findOrReuse(Music song, Quality quality) {
+        if (!allowsAutomaticReplacement(song, false)) return null;
+        if (canSearchAgain(song.getStableKey())) {
+            DownloadDynamicIsland.showCrossSourceSearching(song.getName());
+            try {
+                return findReplacementForAuto(song, quality);
+            } catch (Throwable failure) {
+                System.err.println("[Music/Switch] 自动换源流水线异常 " + song.getStableKey() + ": " + failure);
+                return null;
+            }
+        }
+        Match known = knownReplacementFor(song);
+        if (known != null) DownloadDynamicIsland.showCrossSourceSearching(song.getName());
+        return known;
+    }
+
+    /** 重播时再取直链。过期播放任务不得把仍可用的替身从缓存中踢掉。 */
+    public static Match resolveMissingStream(Music song, Quality quality, BooleanSupplier stillCurrent) {
+        Match match = findOrReuse(song, quality);
+        if (match == null || match.url != null) return match;
+        Tuple<String, String> url = null;
+        try {
+            url = match.music.getPlayUrl();
+        } catch (Throwable failure) {
+            System.err.println("[Music/Switch] 已知替身重新取流失败 " + match.music.getStableKey() + ": " + failure);
+        }
+        if (!stillCurrent.getAsBoolean() || !allowsAutomaticReplacement(song, false)) return null;
+        if (url == null) {
+            expireKnownReplacement(match.music);
+            return null;
+        }
+        return new Match(match.music, url, match.score, match.platformLabel);
+    }
+
+    /** 仅复用原位置已经录取的换源对象，不能把移动到这里的同曲副本当作替身。 */
+    public static Match retryWithQueuedStandIn(List<Music> queue, int index, Music song) {
+        try {
+            if (queue == null || index < 0 || index >= queue.size()) return null;
+            Music cell = queue.get(index);
+            if (cell == null || cell == song || !cell.isCrossSourcePeerOf(song)) return null;
+            if (cell == CloudMusic.currentlyPlaying) return null;
+            Tuple<String, String> url = cell.getPlayUrl();
+            if (url == null) return null;
+            System.out.println("[Music/Switch] 手动点播撞上预备期救援：直接采用队列里的替身 "
+                    + cell.getSource() + " «" + cell.getName() + "»");
+            return new Match(cell, url, 1.0,
+                    cell.getSource() == null ? "其他平台" : cell.getSource().getDisplayName());
+        } catch (Throwable failure) {
+            System.err.println("[Music/Switch] 采用队列替身失败: " + failure);
+            return null;
+        }
+    }
+
     /**
      * 这首死流原曲是否已有验证过的替身（成功账）；有就基于它拼一次录取。
      *
      * <p>给自动触发被 {@code AUTO_ATTEMPTED}/负缓存拦住时的兜底用：直链不缓存，
      * {@code url} 交回调用方重新解析（分钟级过期，旧链只会 403）。</p>
      */
-    public static Match knownReplacementFor(Music current) {
-        if (current == null) return null;
+    private static Match knownReplacementFor(Music current) {
         String key = current.getStableKey();
-        if (key == null || key.isEmpty()) return null;
         Music standIn = KNOWN_REPLACEMENTS.get(key);
         if (standIn == null || standIn.equals(current)) return null;
         // 缓存中的对象可能还占着另一个队列位置，不能把它再次登记为待播。
@@ -411,7 +448,7 @@ public final class CrossSourceSwitcher {
     }
 
     /** 已知替身这次也取不到流了（脚本关了/候选下架）：账过期，下次重播给一次重搜。 */
-    public static void expireKnownReplacement(Music standIn) {
+    private static void expireKnownReplacement(Music standIn) {
         if (standIn == null) return;
         KNOWN_REPLACEMENTS.values().removeIf(music -> music == standIn || music.equals(standIn));
     }
@@ -461,27 +498,15 @@ public final class CrossSourceSwitcher {
                                     "候选源没有匹配到可播放版本");
                             return;
                         }
-                        List<Music> musics = playList.getMusics();
                         try {
-                            synchronized (CloudMusic.playNextLedger) {
-                                // 搜索期间原位置可能被移除、移动或换源。过期结果不再改写任何一格。
-                                if (musics == null || index < 0 || index >= musics.size()
-                                        || musics.get(index) != current) return;
-                                musics.set(index, result.music);
-                                if (musics == CloudMusic.playList) {
-                                    CloudMusic.playNextLedger.replacePendingIdentity(current, result.music);
-                                    CloudMusic.queueRevision++;
-                                }
-                                propagateUnblockLabel(current, result.music);
-                                propagatePeerKeyToSiblings(musics, current, result.music);
-                            }
+                            if (!CloudMusic.applyManualSourceSwitch(playList.getMusics(), index, current,
+                                    result.music)) return;
                         } catch (UnsupportedOperationException readOnly) {
                             DownloadDynamicIsland.showCrossSourceFailure(current.getName(), "列表只读，无法替换曲目");
                             return;
                         }
                         DownloadDynamicIsland.showCrossSourceSwitched(result.music.getName(),
                                 result.platformLabel);
-                        CloudMusic.postView(PlaybackView::panelChanged);
                     }
                 });
             }
@@ -497,11 +522,11 @@ public final class CrossSourceSwitcher {
      */
     public static Match findReplacement(Music current, Quality quality) {
         if (current == null) return null;
-        String title = NeteaseGreyUnblocker.cleanTitle(current.getName());
+        String title = TrackMatching.cleanTitle(current.getName());
         if (title.isEmpty()) return null;
-        String artist = NeteaseGreyUnblocker.keywordArtists(current);
+        String artist = TrackMatching.keywordArtists(current);
         if (artist.isEmpty()) artist = safe(current.getArtistsName()).trim();
-        String keyword = NeteaseGreyUnblocker.searchQuery(title, artist);
+        String keyword = TrackMatching.searchQuery(title, artist);
         long durationMillis = current.getDuration();
         final Quality requestedQuality = quality == null ? CloudMusic.quality : quality;
 
@@ -516,7 +541,7 @@ public final class CrossSourceSwitcher {
             final String searchArtist = artist;
             final long originalDuration = durationMillis;
             futures.add(POOL.submit(() -> {
-                List<Music> results = searchPlatform(platform, searchKeyword, searchTitle, searchArtist);
+                List<Music> results = TrackMatching.searchPlatform(platform, searchKeyword, searchTitle, searchArtist);
                 List<Candidate> candidates = scoreCandidates(current, results, platform,
                         originalDuration, searchTitle, searchArtist);
                 return new SourceHits(platform, candidates);
@@ -693,57 +718,6 @@ public final class CrossSourceSwitcher {
             return null;
         }
     }
-
-    // ── 各源搜索 ────────────────────────────────────────────────────────────
-
-    /**
-     * 在一个源上搜一条曲目：先带艺人搜，空了就退纯曲名再搜一次。
-     *
-     * <p>平台之间的艺人写法差异（罗马音 / 团名 / 合唱顺序）比曲名差异大得多，
-     * 这条降级与 {@link NeteaseGreyUnblocker} 用的是同一个理由。</p>
-     */
-    static List<Music> searchPlatform(MusicPlatform platform, String keyword, String title, String artist) {
-        List<Music> primary = safeSearch(platform, keyword);
-        if (!primary.isEmpty()) return primary;
-        if (artist.isEmpty() || keyword.equals(title)) return primary;
-        return safeSearch(platform, title);
-    }
-
-    private static List<Music> safeSearch(MusicPlatform platform, String keyword) {
-        try {
-            if (platform == MusicPlatform.GD) return searchGd(keyword);
-            List<Music> found = NeteaseMusicService.search(platform, keyword, SEARCH_LIMIT);
-            return found == null ? new ArrayList<Music>() : found;
-        } catch (Throwable failure) {
-            System.err.println("[Music/Switch] " + platform + " 搜索失败: " + failure);
-            return new ArrayList<Music>();
-        }
-    }
-
-    /** GD 走静默链：不弹搜索失败的灵动岛提示，额度与健康度不够就整个跳过。 */
-    private static List<Music> searchGd(String keyword) {
-        String platform = GdStudioSourceSettings.getPlatform();
-        if (platform.isEmpty()) return new ArrayList<Music>();
-        try {
-            GdStudioMusicService.Health health = GdStudioMusicService.getHealth(platform);
-            if (health == null || health.unsupported || health.cooling) return new ArrayList<Music>();
-            if (GdStudioMusicService.remainingRequestBudget() < GD_MIN_BUDGET) return new ArrayList<Music>();
-            GdStudioMusicService.SearchOutcome outcome = GdStudioMusicService.searchWithFallback(
-                    platform, keyword, Math.min(20, SEARCH_LIMIT), 1);
-            if (outcome == null || outcome.isEmpty()) return new ArrayList<Music>();
-            String servedSource = outcome.source.isEmpty() ? platform : outcome.source;
-            List<Music> result = new ArrayList<Music>();
-            for (GdStudioMusicService.GdTrack track : outcome.tracks) {
-                Music adapted = Music.fromGdTrack(track, servedSource);
-                if (adapted != null) result.add(adapted);
-            }
-            return result;
-        } catch (Throwable failure) {
-            System.err.println("[Music/Switch] GD 换源搜索失败: " + failure);
-            return new ArrayList<Music>();
-        }
-    }
-
     // ── 打分与候选过滤 ──────────────────────────────────────────────────────
 
     private static List<Candidate> scoreCandidates(Music current, List<Music> results,
@@ -783,27 +757,9 @@ public final class CrossSourceSwitcher {
                 && !hasVipAccess(candidate.platform) && !lxCovers(candidate.platform)) {
             return 0.0;
         }
-        return acceptanceScore(title, artist, durationMillis,
+        return TrackMatching.acceptanceScore(title, artist, durationMillis,
                 candidate.music.getName(), candidate.music.getArtistsName(),
                 candidate.music.getDuration());
-    }
-
-    /**
-     * 一条候选能不能收，以及排名分数（0 表示淘汰）。
-     *
-     * <p>这是整条流水线唯一需要单测的判据，保持纯函数。</p>
-     */
-    static double acceptanceScore(String name, String artist, long durationMillis,
-                                  String candName, String candArtist, long candDurationMillis) {
-        double score = songSimilarity(name, artist, candName, candArtist);
-        if (score <= 0.0) return 0.0;
-        if (durationMillis > 0L && candDurationMillis > 0L) {
-            if (!isDurationClose(durationMillis, candDurationMillis)) return 0.0;
-        } else if (score < MIN_SCORE_WITHOUT_DURATION) {
-            // 任何一侧没有时长信息（GD 搜索、解码失败的曲目）时，时长闸门形同虚设，抬线防错配。
-            return 0.0;
-        }
-        return score;
     }
 
     static void sortCandidates(List<Candidate> candidates) {
@@ -822,70 +778,6 @@ public final class CrossSourceSwitcher {
         return true;
     }
 
-    /** 归一化：小写 + 只保留字母数字（汉字、假名都算字母），把 Live/括号/feat. 之类的符号噪音剃掉。 */
-    static String normalizeText(String value) {
-        if (value == null) return "";
-        String lowered = value.toLowerCase(Locale.ROOT);
-        StringBuilder builder = new StringBuilder(lowered.length());
-        for (int index = 0; index < lowered.length(); index++) {
-            char character = lowered.charAt(index);
-            if (Character.isLetterOrDigit(character)) builder.append(character);
-        }
-        return builder.toString();
-    }
-
-    /** Levenshtein 相似度：1 - 编辑距离 / 较长串长度；距离不小于较长串时记 0。 */
-    static double similarityScore(String left, String right) {
-        String a = normalizeText(left);
-        String b = normalizeText(right);
-        if (a.isEmpty() || b.isEmpty()) return 0.0;
-        if (a.equals(b)) return 1.0;
-        int maxLen = Math.max(a.length(), b.length());
-        int distance = levenshtein(a, b);
-        if (distance >= maxLen) return 0.0;
-        return 1.0 - (double) distance / (double) maxLen;
-    }
-
-    /** 综合相似度：曲名 0.7 + 艺人 0.3；任一侧艺人缺失时只按曲名。 */
-    static double songSimilarity(String name, String artist, String candName, String candArtist) {
-        double nameScore = similarityScore(name, candName);
-        if (nameScore <= 0.0) return 0.0;
-        String normalizedArtist = normalizeText(artist);
-        String normalizedCandArtist = normalizeText(candArtist);
-        if (normalizedArtist.isEmpty() || normalizedCandArtist.isEmpty()) return nameScore;
-        double artistScore = similarityScore(artist, candArtist);
-        return nameScore * 0.7 + artistScore * 0.3;
-    }
-
-    static int levenshtein(String a, String b) {
-        int[] previous = new int[b.length() + 1];
-        int[] current = new int[b.length() + 1];
-        for (int j = 0; j <= b.length(); j++) previous[j] = j;
-        for (int i = 1; i <= a.length(); i++) {
-            current[0] = i;
-            for (int j = 1; j <= b.length(); j++) {
-                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
-                int deletion = previous[j] + 1;
-                int insertion = current[j - 1] + 1;
-                int substitution = previous[j - 1] + cost;
-                current[j] = Math.min(Math.min(deletion, insertion), substitution);
-            }
-            int[] swap = previous;
-            previous = current;
-            current = swap;
-        }
-        return previous[b.length()];
-    }
-
-    /** 时长闸门：差 ≤10 秒，或 ≤原时长的 15%（下限同样是 10 秒）。任何一侧未知都放行给打分线。 */
-    static boolean isDurationClose(long originalMillis, long candidateMillis) {
-        if (originalMillis <= 0L || candidateMillis <= 0L) return true;
-        long diff = Math.abs(originalMillis - candidateMillis);
-        if (diff <= DURATION_CLOSE_ABS_MILLIS) return true;
-        long maxAllowed = Math.max(DURATION_CLOSE_ABS_MILLIS, (long) (originalMillis * DURATION_CLOSE_RATIO));
-        return diff <= maxAllowed;
-    }
-
     /**
      * 起播后完整性判定：解码器报出的真实时长远短于曲目声明时长 —— 非会员在某个平台拿到的
      * 30/60 秒试听流正是这个形状（取流成功、字节合法、解码器没有异议，前两级触发都看不见它）。
@@ -893,7 +785,7 @@ public final class CrossSourceSwitcher {
      * <p>刻意保守：声明时长本身未知（GD 搜索、元数据缺失）时不判 —— 没有参照系的猜测只会
      * 误伤完整曲目；短歌（低于 90 秒）不判 —— 前奏 / 过场 / 片段类曲目本来就这么长。</p>
      */
-    static boolean isIncompleteStream(long declaredMillis, long decodedMillis) {
+    public static boolean isIncompleteStream(long declaredMillis, long decodedMillis) {
         if (declaredMillis < TRIAL_CHECK_MIN_DECLARED_MILLIS) return false;
         if (decodedMillis <= 0L) return false;
         if (decodedMillis >= declaredMillis * TRIAL_CHECK_MAX_RATIO) return false;
@@ -910,7 +802,7 @@ public final class CrossSourceSwitcher {
      * 换到 GD 的候选宁可被多问一次（playSong 的试听归因），也不放 30 秒残曲静默过场。
      * 阈值取 120 秒：正常歌曲几乎不可能这么短，而试听片段常见 30/60 秒。</p>
      */
-    static boolean isDecoderBackedShortStream(long declaredMillis, long decodedMillis) {
+    public static boolean isDecoderBackedShortStream(long declaredMillis, long decodedMillis) {
         return declaredMillis <= 0L && decodedMillis > 0L && decodedMillis < 120_000L;
     }
 

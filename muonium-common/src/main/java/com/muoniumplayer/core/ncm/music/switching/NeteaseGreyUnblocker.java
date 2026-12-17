@@ -1,7 +1,11 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.switching;
 
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.music.dto.Artist;
+import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.Tuple;
@@ -13,7 +17,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 /**
  * 网易云「灰色歌曲」解灰。
@@ -57,8 +60,6 @@ public final class NeteaseGreyUnblocker {
     private static final long DURATION_TOLERANCE_MILLIS = 5_000L;
     /** UNM {@code select.js} 只看前几条。 */
     private static final int SELECT_WINDOW = 5;
-    /** UNM {@code find.js} 的艺人累计长度上限。 */
-    private static final int ARTIST_KEYWORD_BUDGET = 15;
 
     /** 每个候选源最多取几条结果回来挑。 */
     private static final int SEARCH_LIMIT = 10;
@@ -71,9 +72,6 @@ public final class NeteaseGreyUnblocker {
     private static final long POSITIVE_CACHE_MILLIS = 8L * 60L * 1000L;
     /** 解不开的歌记一段时间，避免每次点击都重跑整条流水线。 */
     private static final long NEGATIVE_CACHE_MILLIS = 10L * 60L * 1000L;
-
-    private static final Pattern COVER_NOISE = Pattern.compile(
-            "[（(]\\s*(?:cover|翻自)\\s*[:：]?[^）)]*[）)]", Pattern.CASE_INSENSITIVE);
 
     private static final Map<Long, CacheEntry> CACHE = new ConcurrentHashMap<Long, CacheEntry>();
 
@@ -168,9 +166,9 @@ public final class NeteaseGreyUnblocker {
             CACHE.remove(id, cached);
         }
 
-        String title = cleanTitle(music.getName());
+        String title = TrackMatching.cleanTitle(music.getName());
         if (title.isEmpty()) return null;
-        String artist = keywordArtists(music);
+        String artist = TrackMatching.keywordArtists(music);
 
         DownloadDynamicIsland.showNeteaseUnblockSearching(music.getName());
 
@@ -260,7 +258,7 @@ public final class NeteaseGreyUnblocker {
     }
 
     private static List<Music> searchOfficial(MusicPlatform platform, String title, String artist) {
-        List<Music> primary = safeOfficialSearch(platform, searchQuery(title, artist));
+        List<Music> primary = safeOfficialSearch(platform, TrackMatching.searchQuery(title, artist));
         if (!primary.isEmpty() || artist.isEmpty()) return primary;
         // 平台之间的艺人写法差异（罗马音 / 团名 / 合唱顺序）比曲名差异大得多，
         // 带艺人搜不到时再退一次纯曲名，比直接放弃这一整个源划算。
@@ -308,7 +306,7 @@ public final class NeteaseGreyUnblocker {
         if (GdStudioMusicService.remainingRequestBudget() < GD_MIN_BUDGET) return null;
 
         List<GdStudioMusicService.GdTrack> tracks =
-                GdStudioMusicService.search(platform, searchQuery(title, artist), SEARCH_LIMIT, 1);
+                GdStudioMusicService.search(platform, TrackMatching.searchQuery(title, artist), SEARCH_LIMIT, 1);
         GdStudioMusicService.GdTrack match = selectGd(tracks, title, artist);
         if (match == null && !artist.isEmpty()
                 && GdStudioMusicService.remainingRequestBudget() >= GD_MIN_BUDGET) {
@@ -321,55 +319,6 @@ public final class NeteaseGreyUnblocker {
         if (resolved == null || resolved.url == null || resolved.url.trim().isEmpty()) return null;
         return new Result(resolved.url.trim(), safe(resolved.format), candidate.key, candidate.label,
                 match.name, match.artist);
-    }
-    // ── UNM find.js：关键词构造 ─────────────────────────────────────────────
-
-    /** 清掉 {@code （cover:xxx）}/{@code （翻自xxx）} 这类会把检索带偏的后缀。 */
-    static String cleanTitle(String name) {
-        return COVER_NOISE.matcher(safe(name)).replaceAll("").trim();
-    }
-
-    /**
-     * 艺人列表按 UNM 的 {@code limit()} 截断：累计长度超过 15 就停，但至少留一个。
-     *
-     * <p>为什么要截：合唱曲的艺人可能有七八个，全拼进关键词之后没有任何平台搜得到。</p>
-     */
-    static String keywordArtists(Music music) {
-        if (music == null) return "";
-        List<String> names = new ArrayList<String>();
-        List<Artist> artists = music.getArtists();
-        if (artists != null) {
-            for (Artist artist : artists) {
-                if (artist == null) continue;
-                String name = safe(artist.getName()).trim();
-                if (name.isEmpty() || "Unknown".equalsIgnoreCase(name)) continue;
-                names.add(name);
-            }
-        }
-        if (names.isEmpty()) return "";
-
-        StringBuilder builder = new StringBuilder();
-        int used = 0;
-        for (String name : names) {
-            if (used + name.length() > ARTIST_KEYWORD_BUDGET && builder.length() > 0) break;
-            if (builder.length() > 0) builder.append(' ');
-            builder.append(name);
-            used += name.length();
-        }
-        return builder.toString();
-    }
-
-    /**
-     * 检索关键词。
-     *
-     * <p>UNM 拼的是 {@code "曲名 - 艺人A / 艺人B"}；这里去掉了 {@code -} 与 {@code /} 两个分隔符，
-     * 只保留同样的词。原因是本项目的三条搜索后端（酷狗 / QQ / GD）都是关键词匹配，
-     * 分隔符只会成为额外的噪声 token，而词本身完全一致。</p>
-     */
-    static String searchQuery(String title, String artist) {
-        String name = safe(title).trim();
-        String performer = safe(artist).trim();
-        return performer.isEmpty() ? name : name + ' ' + performer;
     }
 
     // ── UNM select.js：候选挑选 ─────────────────────────────────────────────

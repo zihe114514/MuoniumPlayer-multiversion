@@ -17,6 +17,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -173,6 +174,53 @@ class QueueReorderIdentityTest {
     }
 
     @Test
+    void lateSourceSwitchCannotReplaceAnEqualSongAtTheSameIndex() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        Music expected = songs.get(1);
+        Music moved = song(expected.getId());
+        songs.set(1, moved);
+        Music replacement = song(91L);
+        assertEquals(expected, moved);
+        assertFalse(PlaybackQueueEdits.replaceSource(songs, 1, expected, replacement));
+        assertFalse(PlaybackQueueEdits.replaceSource(songs, songs.size(), expected, replacement));
+        assertSame(moved, songs.get(1));
+        assertFalse(expected.isCrossSourceSwitched());
+        assertFalse(replacement.isCrossSourceSwitched());
+        assertEquals(originalRevision, CloudMusic.queueRevision);
+    }
+
+    @Test
+    void switchingInAPanelDoesNotMigratePendingTracksInThePlayer() {
+        List<Music> songs = queue(3);
+        CloudMusic.playList = songs;
+        CloudMusic.playNextLedger.enqueue(songs, 0, song(80L));
+        Music pending = songs.get(1);
+        List<Music> panel = new ArrayList<>(songs);
+        Music replacement = song(90L);
+        assertTrue(PlaybackQueueEdits.replaceSource(panel, 1, pending, replacement));
+        assertSame(replacement, panel.get(1));
+        assertSame(pending, songs.get(1));
+        assertSame(pending, CloudMusic.getQueuedNextSongs().get(0));
+        assertEquals(originalRevision, CloudMusic.queueRevision);
+    }
+
+    @Test
+    void readOnlyQueueKeepsItsPendingIdentityAndBadges() {
+        List<Music> songs = queue(3);
+        CloudMusic.playNextLedger.enqueue(songs, 0, song(80L));
+        CloudMusic.playList = Collections.unmodifiableList(songs);
+        Music pending = songs.get(1);
+        Music replacement = song(91L);
+        assertThrows(UnsupportedOperationException.class,
+                () -> PlaybackQueueEdits.replaceSource(CloudMusic.playList, 1, pending, replacement));
+        assertSame(pending, CloudMusic.getQueuedNextSongs().get(0));
+        assertFalse(pending.isCrossSourceSwitched());
+        assertFalse(replacement.isCrossSourceSwitched());
+        assertEquals(originalRevision, CloudMusic.queueRevision);
+    }
+
+    @Test
     @DisplayName("当前曲换源时，同曲的待播副本跟着换源，清空仍只移除插入的那一格")
     void switchingTheCurrentTrackKeepsTheQueuedCopy() {
         List<Music> songs = queue(3);
@@ -182,9 +230,11 @@ class QueueReorderIdentityTest {
         Music replacement = song(20L);
         replacement.setSource(MusicPlatform.KUWO);
         replacement.setUnblockedSourceLabel("lx/酷我");
-        songs.set(0, replacement);
-        CrossSourceSwitcher.propagateUnblockLabel(current, replacement);
-        CrossSourceSwitcher.propagatePeerKeyToSiblings(songs, current, replacement);
+        long before = CloudMusic.queueRevision;
+        assertTrue(PlaybackQueueEdits.replaceSource(songs, 0, current, replacement));
+        assertEquals(before + 1, CloudMusic.queueRevision);
+        assertTrue(current.isCrossSourcePeerOf(songs.get(1)));
+        assertTrue(replacement.isCrossSourcePeerOf(songs.get(1)));
 
         assertTrue(CloudMusic.isQueuedNext(current));
         assertEquals(replacement, songs.get(1));
@@ -223,10 +273,7 @@ class QueueReorderIdentityTest {
         CloudMusic.playNextLedger.enqueue(songs, 0, original);
         Music first = songs.get(1);
         Music replacement = song(60L);
-        CrossSourceSwitcher.propagateUnblockLabel(first, replacement);
-        CloudMusic.playNextLedger.replacePendingIdentity(first, replacement);
-        songs.set(1, replacement);
-        CrossSourceSwitcher.propagatePeerKeyToSiblings(songs, first, replacement);
+        assertTrue(PlaybackQueueEdits.replaceSource(songs, 1, first, replacement));
 
         assertEquals(2, CloudMusic.getQueuedNextCount());
         assertTrue(CloudMusic.isQueuedNext(original));
