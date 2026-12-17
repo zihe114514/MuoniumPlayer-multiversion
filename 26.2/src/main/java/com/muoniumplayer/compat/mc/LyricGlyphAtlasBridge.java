@@ -3,6 +3,11 @@ package com.muoniumplayer.compat.mc;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
+import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
+import com.muoniumplayer.compat.vulkan.VulkanLyricCanvas;
+import com.muoniumplayer.render.skija.SkijaImages;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -76,6 +81,31 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     public void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb) {
         if (page instanceof PageHandle) {
             ((PageHandle) page).texture.uploadSub(x, y, w, h, pixelsArgb);
+        }
+    }
+
+    @Override
+    public boolean supportsGpuGlow() {
+        return GpuTextGlow.enabled() && RenderSystem.isOnRenderThread()
+                && (SkijaImages.usesRasterTextures() ? SkijaVulkanLayer.lyricsReady() : SkijaTrailRenderer.available());
+    }
+
+    @Override
+    public boolean drawGpuGlow(Object page, int x, int y, GpuTextGlow glow) {
+        return page instanceof PageHandle handle && renderGlow(handle.texture, x, y, glow);
+    }
+
+    // GPU cells are regenerated on page eviction and font changes. The CPU page mirror
+    // is used only for raster uploads; never upload it over a page containing GPU cells.
+    static boolean renderGlow(AbstractTexture target, int x, int y, GpuTextGlow glow) {
+        try {
+            var texture = target.getTexture();
+            if (SkijaImages.usesRasterTextures()) return VulkanLyricCanvas.renderGlow(glow, texture, x, y);
+            int glId = ((com.mojang.blaze3d.opengl.GlTexture) texture).glId();
+            return SkijaTrailRenderer.renderGlow(glow, glId, x, y, texture.getWidth(0), texture.getHeight(0));
+        } catch (RuntimeException | LinkageError failure) {
+            GpuTextGlow.disable(failure);
+            return false;
         }
     }
 

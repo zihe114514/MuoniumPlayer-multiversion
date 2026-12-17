@@ -70,19 +70,19 @@ public final class TextGlow {
      */
     public static final int GLOW_BAKE_SCALE = 4;
 
-    private static final float BLOOM_THRESH = 0.13f;
-    private static final float BLOOM_KNEE = 0.30f;
-    private static final float BLOOM_SIGMA_PRE = 2.0f;
-    private static final float BLOOM_SIGMA_M1 = 1.6f;
-    private static final float BLOOM_SIGMA_M2 = 1.8f;
-    private static final float BLOOM_SIGMA_M3 = 1.8f;
-    private static final float BLOOM_SIGMA_UP1 = 0.6f;
-    private static final float BLOOM_SIGMA_UP2 = 0.7f;
-    private static final float BLOOM_SIGMA_CORE = 2.2f;
-    private static final float BLOOM_GAIN_WIDE = 0.34f;
-    private static final float BLOOM_GAIN_OUTER = 0.16f;
-    private static final float BLOOM_GAIN_INNER = 0.38f;
-    private static final float BLOOM_GAIN_CORE = 0.16f;
+    static final float BLOOM_THRESH = 0.13f;
+    static final float BLOOM_KNEE = 0.30f;
+    static final float BLOOM_SIGMA_PRE = 2.0f;
+    static final float BLOOM_SIGMA_M1 = 1.6f;
+    static final float BLOOM_SIGMA_M2 = 1.8f;
+    static final float BLOOM_SIGMA_M3 = 1.8f;
+    static final float BLOOM_SIGMA_UP1 = 0.6f;
+    static final float BLOOM_SIGMA_UP2 = 0.7f;
+    static final float BLOOM_SIGMA_CORE = 2.2f;
+    static final float BLOOM_GAIN_WIDE = 0.34f;
+    static final float BLOOM_GAIN_OUTER = 0.16f;
+    static final float BLOOM_GAIN_INNER = 0.38f;
+    static final float BLOOM_GAIN_CORE = 0.16f;
     private static final float BLOOM_WHITEN_INNER = 0.06f;
     private static final float BLOOM_WHITEN_CORE = 0.65f;
     private static final float BLOOM_SAT_OUTER = 1.14f;
@@ -290,7 +290,7 @@ public final class TextGlow {
         }
     }
 
-    private static float[][] bloomTints(float lr, float lg, float lb) {
+    static float[][] bloomTints(float lr, float lg, float lb) {
         float[][] tints = new float[4][3];
         float gray = 0.299f * lr + 0.587f * lg + 0.114f * lb;
         for (int layer = 0; layer < tints.length; layer++) {
@@ -490,22 +490,22 @@ public final class TextGlow {
      *
      * <p>0.30 ~ 0.45 是实测区间：字芯仍能到白热，同时只有不到 1% 的像素饱和。</p>
      */
-    private static final float ROW_GLOW_GAIN_BASE = 0.30f;
-    private static final float ROW_GLOW_GAIN_SPREAD = 0.15f;
+    static final float ROW_GLOW_GAIN_BASE = 0.30f;
+    static final float ROW_GLOW_GAIN_SPREAD = 0.15f;
 
     /**
      * 行级辉光的曝光系数。指数色调映射 c = 1 - exp(-e) 在 e = 1 时到 0.63、
      * e = 2 时到 0.86、e = 3 时 0.95 —— 乘 4 让满强度的字芯稳稳过曝成白，
      * 而晕的外圈还留在 0.1 上下，形成「中心白热、外圈带色」的层次。
      */
-    private static final float ROW_GLOW_EXPOSURE = 4.0f;
+    static final float ROW_GLOW_EXPOSURE = 4.0f;
 
     /**
      * 行级辉光合成时向白色靠拢的力度（0 = 完全不提白，1 = 高能区全白）。
      * 指数色调映射本身已让高能区趋白；再补这一档让字芯越过「亮」到「白热」。
      * 1.0 是实测定案：字芯三通道齐平 255 附近，外圈色相不受影响。
      */
-    private static final float ROW_GLOW_WHITEN = 1.0f;
+    static final float ROW_GLOW_WHITEN = 1.0f;
 
     /**
      * 行级辉光烘焙。输入整行字形覆盖掩码（0..1），输出<b>直通 alpha</b> 的

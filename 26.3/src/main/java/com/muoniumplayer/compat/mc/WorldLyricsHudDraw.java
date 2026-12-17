@@ -1,6 +1,8 @@
 package com.muoniumplayer.compat.mc;
 
 import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
+import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import com.muoniumplayer.core.utils.logging.Logger;
 
@@ -9,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 
 import org.joml.Matrix4f;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 
 /**
  * 「更激进的适配」的 26.x 兜底直画调度 —— <b>世界阶段不画、帧末落屏</b>。
@@ -60,6 +63,7 @@ public final class WorldLyricsHudDraw {
      */
     public static boolean captureModeThisFrame() {
         return ShaderPackProbe.isActive() && HudConfig.worldLyricsHudDraw
+                && (!SkijaImages.usesRasterTextures() || SkijaVulkanLayer.canPresentLyrics())
                 && !LyricPresentRenderer.VIEW.isFailed() && presentMisses < MAX_PRESENT_MISSES;
     }
 
@@ -308,6 +312,16 @@ public final class WorldLyricsHudDraw {
      * 渲染/后处理/合成之后，画上的像素物理上不可能再被任何 pass 加工。
      */
     public static void presentComposite() {
+        present(null);
+    }
+
+    /** The final color view is still owned by MC, before the swapchain blit and the Skija HUD. */
+    public static void presentVulkan(GpuTextureView color) {
+        if (!awaitingPresent && LyricPresentRenderer.quadCount() == 0) return;
+        present(color);
+    }
+
+    private static void present(GpuTextureView color) {
         if (!HudConfig.worldLyricsEnabled) {
             awaitingPresent = false;
             snapValid = false;
@@ -340,11 +354,15 @@ public final class WorldLyricsHudDraw {
                 LyricPresentRenderer.reset();
                 return;
             }
-            com.mojang.blaze3d.platform.Window win = mc.getWindow();
-            LyricPresentRenderer.drawToFbo0(snapProj, snapView,
-                    snapBobConjValid ? snapBobConj : null,
-                    win != null ? win.getWidth() : target.width,
-                    win != null ? win.getHeight() : target.height);
+            if (color != null) {
+                LyricPresentRenderer.drawVulkan(color, snapProj, snapView, snapBobConjValid ? snapBobConj : null);
+            } else {
+                com.mojang.blaze3d.platform.Window win = mc.getWindow();
+                LyricPresentRenderer.drawToFbo0(snapProj, snapView,
+                        snapBobConjValid ? snapBobConj : null,
+                        win != null ? win.getWidth() : target.width,
+                        win != null ? win.getHeight() : target.height);
+            }
             if (awaitingPresent && LyricPresentRenderer.quadCount() == 0
                     && LyricPresentRenderer.lastDrawnQuads() > 0 && !LyricPresentRenderer.VIEW.isFailed()) {
                 awaitingPresent = false;

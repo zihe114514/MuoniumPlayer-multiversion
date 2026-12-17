@@ -99,6 +99,11 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/MusicKeyPolling.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
+            // 26.2 Blaze3D / 26.3 RenderPearl window, command encoder and texture APIs.
+            "com/muoniumplayer/mixin/VulkanSurfaceMixin.java",
+            "com/muoniumplayer/compat/vulkan/SkijaVulkanLayer.java",
+            "com/muoniumplayer/compat/vulkan/VulkanLyricCanvas.java",
+            "com/muoniumplayer/compat/vulkan/VulkanProbe.java",
             "com/muoniumplayer/mixin/RenderTargetPresentMixin.java",
             "com/muoniumplayer/mixin/MouseScrollMixin.java",
             "com/muoniumplayer/mixin/MouseButtonStateMixin.java",

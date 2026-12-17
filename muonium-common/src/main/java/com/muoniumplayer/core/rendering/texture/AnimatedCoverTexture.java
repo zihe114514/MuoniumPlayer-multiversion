@@ -24,17 +24,19 @@ public final class AnimatedCoverTexture extends DynamicTexture {
     private boolean uploadingFrame;
 
     public AnimatedCoverTexture(List<BufferedImage> sourceFrames, List<Long> sourceDurations) {
-        // clearable 必须是 false:DynamicTexture 在首次上传后会把 dynamicTextureData 置空,而这里每换一帧
-        // 都要往那个数组里拷像素再上传,置空之后第一次换帧就会 NPE。
+        // 帧数组由本对象持有，上传时切换引用，不再逐帧复制整幅图。
         super(normalize(sourceFrames.get(0), sourceFrames.get(0).getWidth(), sourceFrames.get(0).getHeight()), false, true);
         int width = getWidth();
         int height = getHeight();
         this.frames = new ArrayList<int[]>(sourceFrames.size());
         this.frameDurations = new ArrayList<Long>(sourceFrames.size());
         for (int index = 0; index < sourceFrames.size(); index++) {
-            BufferedImage frame = normalize(sourceFrames.get(index), width, height);
-            int[] pixels = new int[width * height];
-            frame.getRGB(0, 0, width, height, pixels, 0, width);
+            int[] pixels = dynamicTextureData;
+            if (index != 0) {
+                BufferedImage frame = normalize(sourceFrames.get(index), width, height);
+                pixels = new int[width * height];
+                frame.getRGB(0, 0, width, height, pixels, 0, width);
+            }
             this.frames.add(pixels);
             long duration = sourceDurations != null && index < sourceDurations.size()
                     ? sourceDurations.get(index) : 100L;
@@ -98,10 +100,11 @@ public final class AnimatedCoverTexture extends DynamicTexture {
         currentFrame = next;
         rewinding = nextRewinding;
         nextFrameAt = now + localDurations.get(next);
-        System.arraycopy(pixels, 0, dynamicTextureData, 0, dynamicTextureData.length);
+        dynamicTextureData = pixels;
         uploadingFrame = true;
         try {
-            updateDynamicTexture();
+            if (!com.muoniumplayer.render.skija.SkijaImages.uploadAnimationFrame(
+                    super.getGlTextureId(), width, height, pixels)) updateDynamicTexture();
         } finally {
             uploadingFrame = false;
         }

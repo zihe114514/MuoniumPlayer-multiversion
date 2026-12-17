@@ -1,0 +1,208 @@
+package com.muoniumplayer.compat.vulkan;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanConst;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
+import io.github.humbleui.skija.BackendRenderTarget;
+import io.github.humbleui.skija.ColorType;
+import io.github.humbleui.skija.Picture;
+import io.github.humbleui.skija.Surface;
+import io.github.humbleui.skija.SurfaceOrigin;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.resources.Identifier;
+
+import java.util.Optional;
+
+import static org.lwjgl.vulkan.VK10.*;
+
+/** One slot per visible line. MC samples straight alpha, Ganesh writes premultiplied RGBA. */
+public final class VulkanLyricCanvas extends AbstractTexture {
+    private static final Optional<org.joml.Vector4fc> CLEAR = Optional.of(new org.joml.Vector4f(0, 0, 0, 0));
+    private static final RenderPipeline STRAIGHT = RenderPipeline.builder()
+            .withLocation(Identifier.fromNamespaceAndPath("muonium", "lyric_straight"))
+            .withVertexShader("core/screenquad")
+            .withFragmentShader(Identifier.fromNamespaceAndPath("muonium", "core/lyric_straight"))
+            .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
+            .withColorTargetState(ColorTargetState.DEFAULT)
+            .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+            .withCull(false).build();
+
+    private final SkijaVulkanLayer owner;
+    private GpuTexture source;
+    private GpuTextureView input;
+    private BackendRenderTarget target;
+    private Surface surface;
+    private Picture lastPicture, pendingPicture;
+    private int lastWidth, lastHeight;
+    private long lastFrame = -1;
+
+    public VulkanLyricCanvas(int width, int height) {
+        owner = SkijaVulkanLayer.current();
+        if (owner == null) throw new IllegalStateException("No Vulkan window");
+        var gpu = RenderSystem.getDevice();
+        int usage = GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT
+                | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST;
+        try {
+            texture = gpu.createTexture("Muonium lyric output", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+            textureView = gpu.createTextureView(texture);
+            sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+            source = gpu.createTexture("Muonium lyric strokes", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+            input = gpu.createTextureView(source);
+            target = BackendRenderTarget.makeVulkan(width, height, ((VulkanGpuTexture) source).vkImage(),
+                    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VulkanConst.toVk(source.getFormat()), VulkanConst.textureUsageToVk(usage, source.getFormat()), 1, 1);
+            surface = Surface.wrapBackendRenderTarget(owner.context(), target, SurfaceOrigin.TOP_LEFT, ColorType.RGBA_8888, null);
+            if (surface == null) throw new IllegalStateException("Cannot wrap Vulkan lyric texture");
+        } catch (RuntimeException | LinkageError error) {
+            close();
+            throw error;
+        }
+    }
+
+    public boolean currentWindow() {
+        return owner == SkijaVulkanLayer.current() && surface != null;
+    }
+
+    // One batch per window. Replay pictures immediately (their owners can close them
+    // before endTrailBatch). Delay only submission, conversion and the optional atlas copy.
+    static final class Batch {
+        private final VulkanLyricCanvas[] pending = new VulkanLyricCanvas[8];
+        private int count;
+        private boolean active;
+        private Throwable failure;
+
+        void drain() {
+            if (count == 0) return;
+            int size = count;
+            count = 0;
+            try {
+                var context = pending[0].owner.context();
+                context.flush();
+                if (!context.submit(false)) throw new IllegalStateException("Vulkan lyric submit failed");
+                for (int i = 0; i < size; i++) pending[i].resolve();
+            } catch (RuntimeException | LinkageError error) {
+                if (active) failure = error;
+                throw error;
+            } finally {
+                for (int i = 0; i < size; i++) {
+                    pending[i].queued = false;
+                    pending[i].pendingPicture = null;
+                    pending[i].destination = null;
+                    pending[i] = null;
+                }
+            }
+        }
+    }
+
+    private boolean queued;
+    private int pendingWidth, pendingHeight, dstX, dstY;
+    private GpuTexture destination;
+
+    public static void beginBatch() {
+        var window = SkijaVulkanLayer.current();
+        if (window != null) {
+            window.lyricBatch.failure = null;
+            window.lyricBatch.active = true;
+        }
+    }
+
+    public static void endBatch() {
+        var window = SkijaVulkanLayer.current();
+        if (window == null) return;
+        window.lyricBatch.active = false;
+        window.lyricBatch.drain();
+        if (window.lyricBatch.failure != null)
+            throw new IllegalStateException("Earlier Vulkan conversion failed", window.lyricBatch.failure);
+    }
+
+    public boolean render(Picture picture, int width, int height) {
+        return render(picture, null, width, height, null, 0, 0);
+    }
+
+    public static boolean renderGlow(GpuTextGlow glow, GpuTexture destination, int x, int y) {
+        if (!SkijaVulkanLayer.lyricsReady() || !GpuTextGlow.enabled()) return false;
+        VulkanLyricCanvas scratch = SkijaVulkanLayer.current().glowTarget(glow.width(), glow.height());
+        return scratch.render(null, glow, glow.width(), glow.height(), destination, x, y);
+    }
+
+    private boolean render(Picture picture, GpuTextGlow glow, int width, int height,
+                           GpuTexture output, int x, int y) {
+        if (!currentWindow() || !SkijaVulkanLayer.lyricsReady()) return false;
+        if (picture != null && lastPicture == picture && width == lastWidth && height == lastHeight && !queued) return true;
+        Batch batch = owner.lyricBatch;
+        if (queued || batch.count == batch.pending.length) batch.drain();
+        lastPicture = null;
+        // Same-frame reuse needs the preceding MC read and copy submitted before overwriting.
+        if (lastFrame < 0 || lastFrame == owner.frame()) {
+            var encoder = owner.encoder();
+            if (lastFrame < 0) SkijaVulkanLayer.transition(encoder, source, true);
+            encoder.submit();
+        }
+        lastFrame = owner.frame();
+        if (glow == null) SkijaTrailRenderer.replay(surface, picture, width, height);
+        else glow.draw(owner.context(), surface);
+        pendingWidth = width;
+        pendingHeight = height;
+        destination = output;
+        dstX = x;
+        dstY = y;
+        queued = true;
+        batch.pending[batch.count++] = this;
+        pendingPicture = picture;
+        if (!batch.active) batch.drain();
+        return true;
+    }
+
+    private void resolve() {
+        int width = pendingWidth, height = pendingHeight;
+        var encoder = owner.encoder();
+        SkijaVulkanLayer.transition(encoder, source, false);
+        try {
+            var commands = RenderSystem.getDevice().createCommandEncoder();
+            var pipeline = RenderSystem.getCompiledPipeline(STRAIGHT);
+            // Linear filtering can read a texel beyond the active rectangle.
+            boolean clearEdges = lastWidth == 0 || width < lastWidth || height < lastHeight;
+            try (var pass = commands.createRenderPass(() -> "Muonium lyric straight alpha", textureView,
+                    clearEdges ? CLEAR : Optional.empty())) {
+                pass.setPipeline(pipeline);
+                pass.enableScissor(0, 0, width, height);
+                pass.setUniform("InSampler", input, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                pass.draw(3, 1, 0, 0);
+            }
+        } finally {
+            SkijaVulkanLayer.transition(encoder, source, true);
+        }
+        if (destination != null) {
+            RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
+                    texture, destination, 0, dstX, dstY, 0, 0, width, height);
+        }
+        lastPicture = pendingPicture;
+        lastWidth = width;
+        lastHeight = height;
+    }
+
+    @Override
+    public void close() {
+        if (queued) owner.lyricBatch.drain();
+        lastPicture = null;
+        if (surface != null) surface.close();
+        if (target != null) target.close();
+        if (input != null) input.close();
+        if (source != null) source.close();
+        surface = null;
+        target = null;
+        input = null;
+        source = null;
+        super.close();
+    }
+}

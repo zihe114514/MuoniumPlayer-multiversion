@@ -2,6 +2,9 @@ package com.muoniumplayer.render.skija;
 
 import io.github.humbleui.skija.BackendTexture;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Surface;
 import io.github.humbleui.skija.ColorAlphaType;
 import io.github.humbleui.skija.ColorFilter;
 import io.github.humbleui.skija.ColorSpace;
@@ -60,6 +63,102 @@ public final class SkijaImages {
      * 就必须知道。所以在纹理分配的那一刻把尺寸记下来。
      */
     private static final Map<Integer, int[]> SIZES = new HashMap<>();
+    // Non-GL hosts store the decoded asset once. Skia uploads it when a GPU canvas samples it.
+    // Keys are application handles, never VkImage handles or truncated native pointers.
+    // Restoring a session may upload covers before the first window blit loads Skija.
+    // Snapshot mutable pixels now and create the native image on first use by the UI.
+    private record PendingRaster(int width, int height, byte[] bgra) {
+        Image makeImage() {
+            var info = new io.github.humbleui.skija.ImageInfo(width, height, ColorType.BGRA_8888,
+                    ColorAlphaType.UNPREMUL, ColorSpace.getSRGB());
+            return Image.makeRaster(info, bgra, 4L * width);
+        }
+    }
+    private static final Map<Integer, PendingRaster> PENDING = new HashMap<>();
+    private static final Map<Integer, Image> RASTER = new HashMap<>();
+    // Only animated assets need a persistent GPU destination. Static covers stay lazy.
+    private static final Map<Integer, Surface> STREAMS = new HashMap<>();
+    private static Bitmap staging;
+    private static int stagingW, stagingH;
+    private static boolean streamFailed;
+    private static boolean rasterTextures;
+    private static int nextHandle;
+
+    public static void useRasterTextures(boolean enabled) {
+        rasterTextures = enabled;
+    }
+
+    public static boolean usesRasterTextures() {
+        return rasterTextures;
+    }
+
+    public static int newRasterHandle() {
+        nextHandle = Math.incrementExact(nextHandle);
+        return nextHandle;
+    }
+
+    public static void uploadArgb(int id, int width, int height, int[] argb) {
+        int length = Math.multiplyExact(width, height);
+        byte[] bgra = new byte[Math.multiplyExact(length, 4)];
+        java.nio.ByteBuffer.wrap(bgra).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, length);
+        rememberSize(id, width, height);
+        PENDING.put(id, new PendingRaster(width, height, bgra));
+        Image previous = RASTER.remove(id);
+        if (previous != null) previous.close();
+    }
+
+    /** Render-thread upload. The old snapshot is retired before writing the next frame. */
+    public static boolean uploadAnimationFrame(int id, int width, int height, int[] argb) {
+        if (!rasterTextures || streamFailed || SkijaHost.context() == null) return false;
+        try {
+            Surface target = STREAMS.get(id);
+            if (target == null || target.getWidth() != width || target.getHeight() != height) {
+                deleteRaster(id);
+                target = Surface.makeRenderTarget(SkijaHost.context(), false,
+                        ImageInfo.makeN32Premul(width, height, ColorSpace.getSRGB()));
+                if (target == null) throw new IllegalStateException("Animated texture allocation failed");
+                STREAMS.put(id, target);
+            }
+            if (staging == null || stagingW != width || stagingH != height) {
+                if (staging != null) staging.close();
+                staging = new Bitmap();
+                if (!staging.allocPixels(new ImageInfo(width, height, ColorType.BGRA_8888,
+                        ColorAlphaType.UNPREMUL, ColorSpace.getSRGB()), 4L * width))
+                    throw new IllegalStateException("Animated pixel allocation failed");
+                stagingW = width;
+                stagingH = height;
+            }
+            try (var view = staging.peekPixels()) {
+                if (view == null) throw new IllegalStateException("Animated pixel access failed");
+                view.getBuffer().order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, width * height);
+            }
+            staging.notifyPixelsChanged();
+            PENDING.remove(id);
+            Image old = RASTER.remove(id);
+            if (old != null) old.close();
+            if (!target.getCanvas().writePixels(staging, 0, 0))
+                throw new IllegalStateException("Animated texture upload failed");
+            Image frame = target.makeImageSnapshot();
+            if (frame == null) throw new IllegalStateException("Animated snapshot unavailable");
+            RASTER.put(id, frame);
+            rememberSize(id, width, height);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            streamFailed = true;
+            deleteRaster(id);
+            System.err.println("[MuoniumPlayer] 动态封面改用按需上传: " + failure);
+            return false;
+        }
+    }
+
+    public static void deleteRaster(int id) {
+        Surface stream = STREAMS.remove(id);
+        if (stream != null) stream.close();
+        PENDING.remove(id);
+        Image old = RASTER.remove(id);
+        if (old != null) old.close();
+        SIZES.remove(id);
+    }
 
     private SkijaImages() {
     }
@@ -80,6 +179,14 @@ public final class SkijaImages {
         DirectContext context = SkijaHost.context();
         if (context == null) {
             return null;
+        }
+        if (rasterTextures) {
+            PendingRaster pending = PENDING.get(glId);
+            if (pending == null) return RASTER.get(glId);
+            Image image = pending.makeImage();
+            RASTER.put(glId, image);
+            PENDING.remove(glId);
+            return image;
         }
         long k = key(glId, width, height);
         Image cached = CACHE.get(k);
@@ -174,6 +281,14 @@ public final class SkijaImages {
 
     /** 渲染层整体关闭 / GL 上下文重建时清空。 */
     public static void clear() {
+        PENDING.clear();
+        for (Image image : RASTER.values()) image.close();
+        RASTER.clear();
+        for (Surface stream : STREAMS.values()) stream.close();
+        STREAMS.clear();
+        if (staging != null) staging.close();
+        staging = null;
+        streamFailed = false;
         for (Image image : CACHE.values()) {
             image.close();
         }
@@ -218,7 +333,7 @@ public final class SkijaImages {
     }
 
     public static int cacheSize() {
-        return CACHE.size();
+        return CACHE.size() + RASTER.size();
     }
 
     // ------------------------------------------------------------------

@@ -212,6 +212,119 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    @EnabledIfSystemProperty(named = "muonium.test.lyricBatchBenchmark", matches = "true")
+    void compareFourTrailSubmissions() throws Exception {
+        try (Gpu gpu = new Gpu();
+             Picture trail = recording(216f, 144f, XS, YS, 0xF08030, .75f, false)) {
+            int samples = 101;
+            long[][] time = new long[4][samples];
+            long[] phases = new long[3];
+            System.out.println("[LyricBatch] GPU " + GL11.glGetString(GL11.GL_RENDERER));
+            for (int i = -30; i < samples; i++) {
+                for (int k = 0; k < 2; k++) {
+                    int mode = (i + k) & 1;
+                    GL11.glFinish();
+                    long start = System.nanoTime();
+                    SkijaHost.beginOffscreenBatch();
+                    try {
+                        for (int n = 0; n < 4; n++) {
+                            // Timed individual draws retain the original immediate submission and shared snapshot.
+                            if (mode == 0) gpu.renderMeasured(trail, 432, 288, n, phases);
+                            else gpu.render(trail, 432, 288, n);
+                        }
+                    } finally {
+                        SkijaHost.endOffscreenBatch();
+                    }
+                    long submitted = System.nanoTime();
+                    GL11.glFinish();
+                    if (i >= 0) {
+                        time[mode][i] = submitted - start;
+                        time[mode + 2][i] = System.nanoTime() - start;
+                    }
+                }
+            }
+            for (int i = 0; i < time.length; i++) {
+                Arrays.sort(time[i]);
+                System.out.println("[LyricBatch] ns metric=" + i + " median=" + time[i][50] + " p95=" + time[i][95]);
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
+    void groupedEffectsMatchImmediatePixelsAndRestoreViewport() throws Exception {
+        try (Gpu gpu = new Gpu();
+             var file = getClass().getResourceAsStream("/muonium/fonts/sfbold.otf");
+             Picture trail = recording(113f, 57f, XS, YS, 0xF08030, .75f, false)) {
+            assertNotNull(file);
+            byte[] data = file.readAllBytes();
+            var awt = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(data));
+            SkijaText.register(awt, data);
+            try (var font = new com.muoniumplayer.core.rendering.font.CFontRenderer(awt, 24f)) {
+                var glow = new com.muoniumplayer.core.rendering.font.GpuTextGlow(font, "A",
+                        96, 96, 24, 1, .8f, 0xff6020, false);
+                gpu.render(trail, 114, 58, 0);
+                assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, 143, 13, gpu.capacityWidth, gpu.capacityHeight));
+                ByteBuffer expected = gpu.read(256, 128);
+                // Overwrite both regions so an empty batch cannot pass.
+                gpu.render(trail, 256, 128, 0);
+                GL11.glViewport(4, 5, 97, 88);
+                SkijaHost.beginOffscreenBatch();
+                try {
+                    gpu.render(trail, 114, 58, 0);
+                    assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, 143, 13, gpu.capacityWidth, gpu.capacityHeight));
+                } finally {
+                    SkijaHost.endOffscreenBatch();
+                }
+                int[] viewport = new int[4];
+                GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+                assertArrayEquals(new int[]{4, 5, 97, 88}, viewport);
+                ByteBuffer actual = gpu.read(256, 128);
+                for (int y = 0; y < 128; y++) for (int x = 0; x < 256; x++) {
+                    if (x < 114 && y < 58 || x >= 143 && x < 239 && y >= 13 && y < 109) {
+                        int offset = (y * 256 + x) * 4;
+                        assertEquals(expected.getInt(offset), actual.getInt(offset));
+                    }
+                }
+            } finally {
+                com.muoniumplayer.core.rendering.font.GpuTextGlow.release();
+            }
+        }
+    }
+
+    @Test
+    void gpuGlowWritesColoredRowAndOffsetAtlasCell() throws Exception {
+        try (Gpu gpu = new Gpu();
+             var file = getClass().getResourceAsStream("/muonium/fonts/sfbold.otf")) {
+            assertNotNull(file);
+            byte[] data = file.readAllBytes();
+            var awt = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(data));
+            SkijaText.register(awt, data);
+            try (var font = new com.muoniumplayer.core.rendering.font.CFontRenderer(awt, 24f)) {
+                for (boolean row : new boolean[]{false, true}) {
+                    int w = row ? 128 : 96, h = row ? 48 : 96;
+                    int x = row ? 0 : 143, y = row ? 0 : 13;
+                    var glow = new com.muoniumplayer.core.rendering.font.GpuTextGlow(font, row ? "Glow" : "A",
+                            w, h, 24, 1, .8f, 0xff6020, row);
+                    assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, x, y, gpu.capacityWidth, gpu.capacityHeight));
+                    ByteBuffer pixels = gpu.read(256, 128);
+                    int coverage = 0, warm = 0;
+                    for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) {
+                        int p = (j * 256 + i) * 4;
+                        int a = Byte.toUnsignedInt(pixels.get(p + 3));
+                        coverage += a;
+                        if (a > 2 && Byte.toUnsignedInt(pixels.get(p)) > Byte.toUnsignedInt(pixels.get(p + 2))) warm++;
+                    }
+                    assertTrue(coverage > 500 && warm > 8, "empty or untinted GPU glow, row=" + row);
+                    System.out.println("[GpuGlow] row=" + row + " alpha=" + coverage + " warm=" + warm);
+                }
+            } finally {
+                com.muoniumplayer.core.rendering.font.GpuTextGlow.release();
+            }
+        }
+    }
+
+    @Test
     void realGpuPreservesAlphaOrientationOverlapAndReusedTargetSizes() throws Exception {
         try (Gpu gpu = new Gpu()) {
             System.out.println("[GpuTrails] Renderer: " + GL11.glGetString(GL11.GL_RENDERER));

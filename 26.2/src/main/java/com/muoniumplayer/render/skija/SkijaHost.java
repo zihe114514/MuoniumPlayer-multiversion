@@ -18,9 +18,9 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 /**
- * Skia 宿主层：整个渲染层里<b>唯一</b>与 Minecraft 打交道的类。
+ * Skia 宿主层。Vulkan 窗口提供借用的 DirectContext，OpenGL 由本类初始化。
  *
- * <p>换 Minecraft 版本时只需要改这一个文件。它对上层只暴露「给我一块 Canvas，
+ * <p>它对上层只暴露「给我一块 Canvas，
  * 坐标系是 GUI 缩放坐标、原点左上、y 向下」这一件事。
  *
  * <h2>为什么要离屏一层</h2>
@@ -38,13 +38,13 @@ import org.lwjgl.opengl.GL30;
  *       每次只需要换帧末那个合成钩子。</li>
  * </ol>
  *
- * <h2>为什么合成也走 Skia</h2>
+ * <h2>OpenGL 合成</h2>
  * 把离屏纹理贴回主 framebuffer，在 core profile 下需要 VAO + 着色器——那正是本次重写
  * 要删掉的东西。所以合成用第二个 Skia {@code Surface} 包住 Minecraft 的 FBO，
  * 再 {@code drawImage} 过去。全程零手写 GL 绘制代码。
  *
  * <h2>线程约束</h2>
- * 所有方法都必须在渲染线程上调用，且 GL 上下文为当前。{@link #beginFrame()} 会自己检查。
+ * 所有方法都必须在渲染线程上调用，OpenGL 路径要求 GL 上下文为当前。{@link #beginFrame()} 会自己检查。
  */
 public final class SkijaHost {
 
@@ -61,6 +61,153 @@ public final class SkijaHost {
     private static final String BACKEND_OPENGL = "OpenGL";
 
     private static DirectContext context;
+    // Vulkan context belongs to the window. The Vulkan surface installs it on the first blit.
+    private static boolean vulkan;
+    private static boolean vulkanFailed;
+
+    /** Native installation is recoverable. A broken GPU submission, in contrast, needs a new window. */
+    public static boolean prepareVulkan() {
+        if (disabled) maybeResume();
+        if (disabled) return false;
+        if (SkijaNatives.ensureLoaded()) return true;
+        fail("Skija 原生库不可用: " + SkijaNatives.failure(), null);
+        return false;
+    }
+
+    public static void attachVulkan(DirectContext borrowed) {
+        if (context != null && context != borrowed) throw new IllegalStateException("Skia device already active");
+        context = java.util.Objects.requireNonNull(borrowed);
+        vulkan = true;
+        vulkanFailed = false;
+        disabled = false;
+        suspendReason = null;
+        SkijaImages.useRasterTextures(true);
+        log("Vulkan 设备已接入，界面与 HUD 使用 Skia Vulkan");
+    }
+
+    public static boolean hasVulkanFrame() {
+        return vulkan && !disabled && (pendingComposite || pendingHudComposite
+                || postCompositeOverlay != null || vulkanCine != null);
+    }
+
+    // Window-local consumer. A redraw changes the generation even when another HUD request
+    // in the same present is throttled. The low bit distinguishes HUD with/without the island.
+    private static long hudGeneration;
+
+    public static long vulkanHudKey() {
+        if (!pendingHudComposite || pendingComposite || hudOffscreen == null || vulkanCine != null) return 0;
+        if (postCompositeOverlay != null && !postCompositeFromHud) return 0;
+        return (hudGeneration << 1) | (postCompositeOverlay != null ? 1L : 0L);
+    }
+
+    public static void drawVulkanFrame(Canvas destination) {
+        if (!vulkan || inFrame) throw new IllegalStateException("Invalid Vulkan UI frame");
+        try {
+            if (pendingHudComposite && hudOffscreen != null) drawSnapshot(destination, hudOffscreen);
+            if (pendingComposite && offscreen != null) drawSnapshot(destination, offscreen);
+            if (postCompositeOverlay != null || vulkanCine != null) {
+                Window window = Minecraft.getInstance().getWindow();
+                int width = window.getWidth(), height = window.getHeight();
+                frameGuiWidth = window.getGuiScaledWidth();
+                frameGuiHeight = window.getGuiScaledHeight();
+                if (width <= 0 || height <= 0 || frameGuiWidth <= 0 || frameGuiHeight <= 0) return;
+                frameGuiScale = (double) width / frameGuiWidth;
+                boolean cacheHud = postCompositeFromHud && !pendingComposite && vulkanCine == null;
+                if (!cacheHud || !topHudCacheValid || hudRedrewThisFrame
+                        || vulkanTop == null || vulkanTop.getWidth() != width || vulkanTop.getHeight() != height) {
+                    topHudCacheValid = false;
+                    if (postCompositeOverlay != null) {
+                        GlassBackdrop.prepareExternalTopmost(pendingHudComposite ? hudOffscreen : null,
+                                pendingComposite ? offscreen : null);
+                    }
+                    try {
+                        if (vulkanTop == null || vulkanTop.getWidth() != width || vulkanTop.getHeight() != height) {
+                            closeVulkanTop();
+                            vulkanTop = Surface.makeRenderTarget(context, false, ImageInfo.makeN32Premul(width, height));
+                        }
+                        Canvas top = vulkanTop.getCanvas();
+                        top.clear(0);
+                        drawVulkanOverlay(top, postCompositeOverlay, true);
+                        drawVulkanOverlay(top, vulkanCine, false);
+                        topHudCacheValid = cacheHud;
+                    } finally {
+                        GlassBackdrop.endExternalTopmost();
+                    }
+                }
+                drawSnapshot(destination, vulkanTop);
+            } else {
+                topHudCacheValid = false;
+            }
+        } finally {
+            discardVulkanFrame();
+        }
+    }
+
+    private static Runnable vulkanCine;
+    private static Surface vulkanTop;
+
+    public static boolean deferPostCompositeCineOverlay(Runnable overlay) {
+        if (!vulkan) return deferPostCompositeOverlay(overlay);
+        if (overlay == null || disabled || context == null) return false;
+        vulkanCine = overlay;
+        return true;
+    }
+
+    private static void closeVulkanTop() {
+        if (vulkanTop != null) vulkanTop.close();
+        vulkanTop = null;
+        topHudCacheValid = false;
+    }
+
+    // Keep the GUI matrix upright for glass sampling. Only the final destination is flipped.
+    private static void drawVulkanOverlay(Canvas top, Runnable draw, boolean island) {
+        if (draw == null) return;
+        int save = top.save();
+        boolean previous = island && GlassBackdrop.pushTopmost();
+        try {
+            canvas = top;
+            inFrame = true;
+            top.scale((float) frameGuiScale, (float) frameGuiScale);
+            SkijaGfx.beginFrame();
+            SkijaClip.resetFrame();
+            draw.run();
+        } catch (RuntimeException | LinkageError failure) {
+            if (!postCompositeOverlayFailureLogged) {
+                postCompositeOverlayFailureLogged = true;
+                log("Vulkan 顶层绘制失败，跳过本次覆盖层: " + failure);
+            }
+        } finally {
+            inFrame = false;
+            try {
+                GlassEdgeBatch.abandonIfOpen();
+                SkijaGfx.restoreDepthTo(0);
+                SkijaGfx.endFrame();
+                SkijaClip.resetFrame();
+            } finally {
+                canvas = null;
+                if (island) GlassBackdrop.popTopmost(previous);
+                top.restoreToCount(save);
+            }
+        }
+    }
+
+    private static void drawSnapshot(Canvas destination, Surface source) {
+        try (Image image = source.makeImageSnapshot()) {
+            destination.drawImage(image, 0f, 0f);
+        }
+    }
+
+    public static void discardVulkanFrame() {
+        frameCleared = pendingComposite = pendingHudComposite = false;
+        postCompositeOverlay = vulkanCine = null;
+        postCompositeFromHud = false;
+    }
+
+    public static void suspendVulkan(Throwable error) {
+        vulkanFailed = true;
+        discardVulkanFrame();
+        fail("Vulkan 界面合成失败: " + error, error);
+    }
     /**
      * 初始化失败后置位，避免每帧重试刷日志。
      *
@@ -131,7 +278,7 @@ public final class SkijaHost {
     private static boolean ownedOffscreenDecision;
 
     private static boolean useOwnedOffscreen() {
-        if (LEGACY_OFFSCREEN) {
+        if (vulkan || LEGACY_OFFSCREEN) {
             return false;
         }
         // 判定结果钉住：mappedPlatform 内部有文件 stat，beginFrame 每帧都来这里，
@@ -189,33 +336,8 @@ public final class SkijaHost {
     }
 
     /**
-     * 确认当前 GPU 后端是 OpenGL；不是就 {@link #fail} 掉整个渲染层。
-     *
-     * <h2>为什么 26.2 需要这一步</h2>
-     * 26.2 引入了可切换的图形后端（{@code net.minecraft.client.PreferredGraphicsApi}：
-     * {@code DEFAULT / OPENGL / VULKAN}），并新增了完整的 Vulkan 实现
-     * （{@code com.mojang.blaze3d.vulkan.*}）。而本渲染层是 GL 互操作：
-     * {@code DirectContext.makeGL()} 让 Skia 直接复用 Minecraft 的 GL 上下文，
-     * 合成时又把 GL 帧缓冲名包成 Skia surface（见 {@link #composite}）。
-     * Vulkan 下这些前提一条都不成立，帧末钩子（{@code GlSurface#present()}）
-     * 也根本不会被调用。
-     *
-     * <p>所以这里必须<b>主动报错</b>，而不是让它静默失败。1.21.11 时期踩过的坑
-     * 就是「初始化成功、无异常、无 GL 错误，界面就是不出现」——最难排查的一类症状。
-     * 用户把画面 API 切到 Vulkan 时如果什么日志都没有，会以为是 mod 装坏了。
-     *
-     * <h2>为什么用 backendName() 而不是 instanceof</h2>
-     * 26.2 的 {@code GpuDevice} 是<b>具体类</b>，OpenGL 与 Vulkan 的差异藏在它私有的
-     * {@code GpuDeviceBackend} 字段里，从外部拿不到，用 instanceof 判不出来。
-     * 公开可达的唯一后端标识是 {@code getDeviceInfo().backendName()}，
-     * 字节码实测：{@code GlHeuristics#createDeviceInfo} 写死 {@code "OpenGL"}，
-     * {@code VulkanDevice} 写死 {@code "Vulkan"}。
-     *
-     * <p>用 {@code tryGetDevice()} 而不是 {@code getDevice()}：后者在渲染器尚未初始化时
-     * 直接抛 {@code IllegalStateException}。设备还没建好只说明「现在问得太早」，
-     * 那时应该安静地跳过这一帧，而不是把渲染层永久停用。
-     *
-     * @return true 表示可以继续；false 表示本帧必须放弃（可能是暂时的，也可能已被停用）
+     * 仅未挂接 Vulkan 窗口的路径需要检查 GL。26.2 Blaze3D 在 DeviceInfo 暴露后端名称。
+     * 渲染器尚未就绪时跳过一帧。只缓存已确认的 GL 设备，避免重试时误建 GL 上下文。
      */
     private static boolean requireOpenGlBackend() {
         if (backendChecked) {
@@ -228,13 +350,14 @@ public final class SkijaHost {
             return false;
         }
         String backend = device.getDeviceInfo().backendName();
-        backendChecked = true;
         if (BACKEND_OPENGL.equalsIgnoreCase(backend)) {
+            backendChecked = true;
             log("GPU 后端 = " + backend + "，Skia 的 GL 互操作可用");
             return true;
         }
-        fail("当前 GPU 后端是 " + backend + "，本渲染层只支持 OpenGL。"
-                + "请在 视频设置 → 图形 API 中选择 OpenGL（或 默认）后重启游戏", null);
+        // The Vulkan surface installs its context at the first window blit. Skip earlier extraction.
+        if ("Vulkan".equalsIgnoreCase(backend)) return false;
+        fail("未识别的 GPU 后端 " + backend, null);
         return false;
     }
 
@@ -277,7 +400,10 @@ public final class SkijaHost {
                 return null;
             }
 
-            if (!requireOpenGlBackend()) {
+            if (!vulkan) {
+                if (!requireOpenGlBackend()) return null;
+            } else if (context == null) {
+                suspendVulkan(new IllegalStateException("Missing Vulkan context"));
                 return null;
             }
             if (!SkijaNatives.ensureLoaded()) {
@@ -312,24 +438,26 @@ public final class SkijaHost {
                 }
             }
 
-            savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-            org.lwjgl.opengl.GL11.glGetIntegerv(
-                    org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+            if (!vulkan) {
+                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
+                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+                org.lwjgl.opengl.GL11.glGetIntegerv(
+                        org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
 
-            // Minecraft 刚刚做过大量 GL 调用，Skia 对 GL 状态的缓存已经失真。
-            // 不 reset 的话它会基于错误假设省略状态切换，画出来的东西随机出错。
-            // 顺序很重要：先拍快照（此刻的真实 GL 状态就是 Minecraft 期望的状态），
-            // 再让 Skia 忘掉它自己的状态缓存，最后才为 Skia 的字形图集上传清像素解包布局。
-            SNAPSHOT.capture();
-            context.resetAll();
-            resetPixelUnpackLayout();
+                // Minecraft 刚刚做过大量 GL 调用，Skia 对 GL 状态的缓存已经失真。
+                // 不 reset 的话它会基于错误假设省略状态切换，画出来的东西随机出错。
+                // 顺序很重要：先拍快照（此刻的真实 GL 状态就是 Minecraft 期望的状态），
+                // 再让 Skia 忘掉它自己的状态缓存，最后才为 Skia 的字形图集上传清像素解包布局。
+                SNAPSHOT.capture();
+                context.resetAll();
+                resetPixelUnpackLayout();
+            }
 
             frameGuiWidth = guiWidth;
             frameGuiHeight = guiHeight;
             frameGuiScale = (double) pixelWidth / (double) guiWidth;
 
-            if (DEBUG_DRAW_DIRECT) {
+            if (!vulkan && DEBUG_DRAW_DIRECT) {
                 canvas = beginDirect(pixelWidth, pixelHeight);
             } else {
                 canvas = beginOffscreen(pixelWidth, pixelHeight);
@@ -588,7 +716,9 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
-            if (DEBUG_DRAW_DIRECT) {
+            if (vulkan) {
+                pendingComposite = true;
+            } else if (DEBUG_DRAW_DIRECT) {
                 // 直连模式没有离屏图，本来就是即时画到 MC 的 FBO 上，只需要提交。
                 context.flushAndSubmit(directSurface);
             } else {
@@ -637,7 +767,7 @@ public final class SkijaHost {
      *
      * <p>注意这条链路只存在于 OpenGL 后端。26.2 新增了 Vulkan 后端（{@code PreferredGraphicsApi}），
      * 那种情况下本 mixin 的目标方法根本不会被调用，Skija 的 GL 互操作也无从谈起；
-     * 后端探测与明确报错在 {@link #requireOpenGlBackend()}。
+     * Vulkan 由窗口的 blitFromTexture 入口单独合成。
      * 也不需要把离屏纹理包成 {@code GpuTextureView} 塞进 GUI 批次
      * （吃 {@code GpuTextureView} 的 {@code drawTexturedQuad} 重载是 private，
      * 既要额外放开 access widener，还得处理预乘 alpha 的差异）。
@@ -795,7 +925,7 @@ public final class SkijaHost {
         if (guiWidth <= 0 || guiHeight <= 0 || pixelWidth <= 0 || pixelHeight <= 0) {
             return false;
         }
-        if (!requireOpenGlBackend() || !SkijaNatives.ensureLoaded()) {
+        if ((!vulkan && !requireOpenGlBackend()) || !SkijaNatives.ensureLoaded()) {
             return false;
         }
         if (context == null) {
@@ -816,7 +946,7 @@ public final class SkijaHost {
             return true;
         }
         if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
-            hudRedrewThisFrame = false;
+            if (!vulkan || !pendingHudComposite) hudRedrewThisFrame = false;
             pendingHudComposite = true;
             return true;
         }
@@ -824,9 +954,11 @@ public final class SkijaHost {
 
         boolean deltaOverridden = false;
         try {
-            SNAPSHOT.capture();
-            context.resetAll();
-            resetPixelUnpackLayout();
+            if (!vulkan) {
+                SNAPSHOT.capture();
+                context.resetAll();
+                resetPixelUnpackLayout();
+            }
 
             frameGuiWidth = guiWidth;
             frameGuiHeight = guiHeight;
@@ -834,7 +966,7 @@ public final class SkijaHost {
 
             if (hudOffscreen == null || hudOffscreenWidth != pixelWidth || hudOffscreenHeight != pixelHeight) {
                 closeHudOffscreen();
-                hudOffscreen = wrapHudOwnedOffscreen(pixelWidth, pixelHeight);
+                if (!vulkan) hudOffscreen = wrapHudOwnedOffscreen(pixelWidth, pixelHeight);
                 if (hudOffscreen == null) {
                     hudOffscreen = Surface.makeRenderTarget(context, false,
                             ImageInfo.makeN32Premul(pixelWidth, pixelHeight));
@@ -870,6 +1002,7 @@ public final class SkijaHost {
             }
             draw.run();
             SkijaHudCache.markValid();
+            if (vulkan) hudGeneration++;
             pendingHudComposite = true;
             return true;
         } catch (Throwable t) {
@@ -890,7 +1023,7 @@ public final class SkijaHost {
                     if (canvas != null) {
                         canvas.restore();
                     }
-                    if (hudOffscreen != null) {
+                    if (!vulkan && hudOffscreen != null) {
                         context.flushAndSubmit(hudOffscreen);
                     }
                 } catch (Throwable t) {
@@ -987,7 +1120,8 @@ public final class SkijaHost {
 
     /** Defer an overlay until the base GUI has reached the window framebuffer. */
     public static boolean deferPostCompositeOverlay(Runnable overlay) {
-        if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || (offscreen == null && hudOffscreen == null)) return false;
+        if (overlay == null || disabled || context == null) return false;
+        if (!vulkan && (DEBUG_DRAW_DIRECT || (offscreen == null && hudOffscreen == null))) return false;
         postCompositeOverlay = overlay;
         postCompositeFromHud = false;
         return true;
@@ -995,7 +1129,8 @@ public final class SkijaHost {
 
     /** Defer a HUD overlay (e.g. liquid-glass island) that shares the HUD cache cadence. */
     public static boolean deferHudPostCompositeOverlay(Runnable overlay) {
-        if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || (offscreen == null && hudOffscreen == null)) return false;
+        if (overlay == null || disabled || context == null) return false;
+        if (!vulkan && (DEBUG_DRAW_DIRECT || (offscreen == null && hudOffscreen == null))) return false;
         postCompositeOverlay = overlay;
         postCompositeFromHud = true;
         return true;
@@ -1460,6 +1595,7 @@ public final class SkijaHost {
      * 因此不需要再对任何一项做「设反值再设回」的强制刷新。
      */
     private static void restoreMinecraftState() {
+        if (vulkan) return;
         if (!SNAPSHOT.valid) return;
         try {
             org.lwjgl.opengl.GL30.glBindFramebuffer(
@@ -1507,6 +1643,7 @@ public final class SkijaHost {
      */
     /** Isolated GPU work outside a UI frame; it neither clears nor composites the UI target. */
     static boolean renderOffscreen(Runnable draw) {
+        if (vulkan) return false;
         if (draw == null || inFrame || disabled || context == null) return false;
         if (inOffscreenBatch) {
             if (!offscreenBatchCaptured) {
@@ -1517,6 +1654,7 @@ public final class SkijaHost {
                 batchDither = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
                 SNAPSHOT.capture();
                 offscreenBatchCaptured = true;
+                SkijaTrailRenderer.beginBatch();
             }
             context.resetAll();
             resetPixelUnpackLayout();
@@ -1567,12 +1705,17 @@ public final class SkijaHost {
             return;
         }
         offscreenBatchCaptured = false;
-        if (batchDither) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
-        else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
-        org.lwjgl.opengl.GL11.glClearColor(batchClearColor[0], batchClearColor[1],
-                batchClearColor[2], batchClearColor[3]);
-        restoreMinecraftState();
-        org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, batchRenderbuffer);
+        try {
+            resetPixelUnpackLayout();
+            SkijaTrailRenderer.endBatch();
+        } finally {
+            if (batchDither) org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
+            else org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
+            org.lwjgl.opengl.GL11.glClearColor(batchClearColor[0], batchClearColor[1],
+                    batchClearColor[2], batchClearColor[3]);
+            restoreMinecraftState();
+            org.lwjgl.opengl.GL30.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, batchRenderbuffer);
+        }
     }
 
     /**
@@ -1622,6 +1765,7 @@ public final class SkijaHost {
         // 背景采集与折射各自持有一个绑在<b>当前</b> GL 上下文 / DirectContext 上的对象：
         // 上下文没了之后那些 id 就是别人的了，必须在这里一起丢掉（GL 还是 current 的，
         // 所以现在删才删得掉）。丢掉之后 broken 也复位，重载完成的那一帧会重新建。
+        com.muoniumplayer.core.rendering.font.GpuTextGlow.release();
         SkijaTrailRenderer.release();
         SkijaGlBlit.release();
         GlassLiquidSurface.release();
@@ -1632,7 +1776,13 @@ public final class SkijaHost {
         SkijaImages.clear();
         closeDirect();
         closeOffscreen();
-        if (context != null) {
+        if (vulkan) {
+            discardVulkanFrame();
+            closeVulkanTop();
+            SkijaImages.useRasterTextures(false);
+            context = null;
+            vulkan = vulkanFailed = backendChecked = false;
+        } else if (context != null) {
             context.close();
             context = null;
         }
@@ -1696,11 +1846,12 @@ public final class SkijaHost {
      * 那时 GL 上下文是当前的，失败也照样会被 {@link #fail} 重新按上退避。
      */
     private static void maybeResume() {
+        if (vulkanFailed) return;
         long now = System.nanoTime();
         if (now < resumeAtNanos) {
             return;
         }
-        // 重启看门狗让路：本会话里自动下载已装好伴生包（Windows 之外的平台）时，必须重启游戏
+        // 重启看门狗让路：本会话里自动下载已装好伴生包时，必须重启游戏
         // 才能生效，热加载不再重试——重评每次都要重扫候选、重试 dlopen，手机上白烧 CPU，
         // 还会把提示层挂着的「必须重启」冲成「正在重试」。
         if (SkijaCompanionDownload.isRestartRequired()) {

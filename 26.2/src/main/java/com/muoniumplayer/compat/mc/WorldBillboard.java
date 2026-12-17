@@ -13,6 +13,10 @@ import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
+import com.muoniumplayer.compat.vulkan.VulkanLyricCanvas;
+import com.muoniumplayer.render.skija.SkijaImages;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
 
@@ -397,42 +401,26 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         poseStack.pushPose();
         try {
             // 阴影先（普通 alpha 段、同页纹理压暗色）—— 在晕之后墨之前，立体感垫层
-            RenderType shadowRt = currentWorldTextType(inkRl);
-            LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, shadowRt, (pose, vc) -> {
+            RenderType inkType = currentWorldTextType(inkRl);
+            float iu0 = cell.x / pageF + halfTexel, iv0 = cell.y / pageF + halfTexel;
+            float iu1 = (cell.x + cell.w) / pageF - halfTexel, iv1 = (cell.y + cell.h) / pageF - halfTexel;
+            boolean separateGlow = glowRl != null;
+            LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, inkType, (pose, vc) -> {
                 Matrix4f mat = pose.pose();
-                putGlyphVertex(vc, mat, shLeft, shTop, cx, cy, cos, sin, s, shadowArgb,
-                        cell.x / pageF + halfTexel, cell.y / pageF + halfTexel);
-                putGlyphVertex(vc, mat, shLeft, shBottom, cx, cy, cos, sin, s, shadowArgb,
-                        cell.x / pageF + halfTexel, (cell.y + cell.h) / pageF - halfTexel);
-                putGlyphVertex(vc, mat, shRight, shBottom, cx, cy, cos, sin, s, shadowArgb,
-                        (cell.x + cell.w) / pageF - halfTexel, (cell.y + cell.h) / pageF - halfTexel);
-                putGlyphVertex(vc, mat, shRight, shTop, cx, cy, cos, sin, s, shadowArgb,
-                        (cell.x + cell.w) / pageF - halfTexel, cell.y / pageF + halfTexel);
+                emitGlyph(vc, mat, shLeft, shTop, shRight, shBottom, cx, cy, cos, sin, s,
+                        shadowArgb, iu0, iv0, iu1, iv1);
+                // With no additive pass in between, keep both quads in one ordered node.
+                if (!separateGlow) emitGlyph(vc, mat, qLeft, qTop, qRight, qBottom, cx, cy, cos, sin, s,
+                        argb, iu0, iv0, iu1, iv1);
             });
-            if (glowRl != null) {
-                // 晕格恒走加色管线（不随光影探测切换，与 present 通路语义一致）
-                RenderType glowRt = glowType(glowRl);
-                LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, glowRt, (pose, vc) -> {
-                    Matrix4f mat = pose.pose();
-                    putGlyphVertex(vc, mat, gLeft, gTop, cx, cy, cos, sin, s, glowArgb, gu0, gv0);
-                    putGlyphVertex(vc, mat, gLeft, gBottom, cx, cy, cos, sin, s, glowArgb, gu0, gv1);
-                    putGlyphVertex(vc, mat, gRight, gBottom, cx, cy, cos, sin, s, glowArgb, gu1, gv1);
-                    putGlyphVertex(vc, mat, gRight, gTop, cx, cy, cos, sin, s, glowArgb, gu1, gv0);
-                });
+            if (separateGlow) {
+                LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, glowType(glowRl), (pose, vc) ->
+                        emitGlyph(vc, pose.pose(), gLeft, gTop, gRight, gBottom, cx, cy, cos, sin, s,
+                                glowArgb, gu0, gv0, gu1, gv1));
+                LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, inkType, (pose, vc) ->
+                        emitGlyph(vc, pose.pose(), qLeft, qTop, qRight, qBottom, cx, cy, cos, sin, s,
+                                argb, iu0, iv0, iu1, iv1));
             }
-            RenderType renderType = currentWorldTextType(inkRl);
-            LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, renderType, (pose, vc) -> {
-                Matrix4f mat = pose.pose();
-                // 四顶点：左上 → 左下 → 右下 → 右上（QUADS 环绕序）
-                putGlyphVertex(vc, mat, qLeft, qTop, cx, cy, cos, sin, s, argb,
-                        cell.x / pageF + halfTexel, cell.y / pageF + halfTexel);
-                putGlyphVertex(vc, mat, qLeft, qBottom, cx, cy, cos, sin, s, argb,
-                        cell.x / pageF + halfTexel, (cell.y + cell.h) / pageF - halfTexel);
-                putGlyphVertex(vc, mat, qRight, qBottom, cx, cy, cos, sin, s, argb,
-                        (cell.x + cell.w) / pageF - halfTexel, (cell.y + cell.h) / pageF - halfTexel);
-                putGlyphVertex(vc, mat, qRight, qTop, cx, cy, cos, sin, s, argb,
-                        (cell.x + cell.w) / pageF - halfTexel, cell.y / pageF + halfTexel);
-            });
         } finally {
             poseStack.popPose();
         }
@@ -505,6 +493,16 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         } finally {
             poseStack.popPose();
         }
+    }
+
+    private static void emitGlyph(VertexConsumer vc, Matrix4f mat,
+                                  float l, float t, float r, float b, float cx, float cy,
+                                  float cos, float sin, float scale, int argb,
+                                  float u0, float v0, float u1, float v1) {
+        putGlyphVertex(vc, mat, l, t, cx, cy, cos, sin, scale, argb, u0, v0);
+        putGlyphVertex(vc, mat, l, b, cx, cy, cos, sin, scale, argb, u0, v1);
+        putGlyphVertex(vc, mat, r, b, cx, cy, cos, sin, scale, argb, u1, v1);
+        putGlyphVertex(vc, mat, r, t, cx, cy, cos, sin, scale, argb, u1, v0);
     }
 
     private static void putGlyphVertex(VertexConsumer vc, Matrix4f mat,
@@ -879,7 +877,29 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     private static final Identifier[] trailCanvasRl = new Identifier[5];
-    private static final TrailTexture[] trailCanvasTex = new TrailTexture[trailCanvasRl.length];
+    private static final AbstractTexture[] trailCanvasTex = new AbstractTexture[trailCanvasRl.length];
+
+    private static boolean vulkanCanvases;
+    private static final boolean[] canvasReady = new boolean[trailCanvasRl.length];
+
+    public static void releaseIdleVulkanCanvases() {
+        if (vulkanCanvases && (!com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled
+                || Minecraft.getInstance().level == null)) releaseVulkanCanvases();
+    }
+
+    /** TextureManager owns the textures. Drop them before the window's DirectContext. */
+    public static void releaseVulkanCanvases() {
+        releaseRetiredTextures();
+        vulkanCanvases = false;
+        for (int slot = 0; slot < trailCanvasTex.length; slot++) {
+            if (!(trailCanvasTex[slot] instanceof VulkanLyricCanvas)) continue;
+            SONNET_TYPES.remove(trailCanvasRl[slot]);
+            Minecraft.getInstance().getTextureManager().release(trailCanvasRl[slot]);
+            trailCanvasTex[slot] = null;
+            trailCanvasRl[slot] = null;
+        }
+        LyricPresentRenderer.reset();
+    }
     private static final int[] trailCanvasW = new int[trailCanvasRl.length];
     private static final int[] trailCanvasH = new int[trailCanvasRl.length];
     private static boolean trailCanvasError;
@@ -890,12 +910,25 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
 
     @Override
     public void beginTrailBatch() {
-        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
+        if (SkijaImages.usesRasterTextures()) VulkanLyricCanvas.beginBatch();
+        else com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
     }
 
     @Override
     public void endTrailBatch() {
-        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
+        boolean vk = SkijaImages.usesRasterTextures();
+        try {
+            if (vk) VulkanLyricCanvas.endBatch();
+            else com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
+        } catch (RuntimeException | LinkageError error) {
+            // A delayed conversion failed after cells were reserved. Retire those pages and
+            // invalidate picture/row hits before falling back on the next render.
+            if (vk) SkijaVulkanLayer.disableLyricCanvas(error);
+            else com.muoniumplayer.render.skija.SkijaTrailRenderer.disableBatch(error);
+            java.util.Arrays.fill(glowKey, null);
+            java.util.Arrays.fill(canvasReady, false);
+            LyricGlyphAtlas.invalidateAll();
+        }
     }
 
     @Override
@@ -907,7 +940,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         OrderedSubmitNodeCollector submitter = WorldLyricsBridgeAccess.submitter(mc);
         if (submitter == null) return false;
         Identifier rl = trailCanvasRl[slot];
-        TrailTexture tex = trailCanvasTex[slot];
+        AbstractTexture tex = trailCanvasTex[slot];
+        if (!canvasReady[slot]) return false;
+        if (tex instanceof VulkanLyricCanvas canvas && (!canvas.currentWindow() || !SkijaVulkanLayer.lyricsReady())) return false;
         if (rl == null || tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) return false;
         int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
         float uMax = (float) w / trailCanvasW[slot];
@@ -958,6 +993,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
      */
     @Override
     public boolean supportsGpuTrailCanvas() {
+        if (SkijaImages.usesRasterTextures()) return SkijaVulkanLayer.lyricsReady();
         return com.muoniumplayer.render.skija.SkijaTrailRenderer.available();
     }
 
@@ -980,33 +1016,51 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                                     float planeX, float planeY, float planeW, float planeH,
                                     float alpha, int slot) {
         boolean sonnet = slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT;
+        boolean vk = picture != null && SkijaImages.usesRasterTextures();
+        if (vk && !SkijaVulkanLayer.lyricsReady()) return false;
         if (poseStack == null || mc == null || (!sonnet && trailCanvasError)
                 || (px == null && picture == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
         OrderedSubmitNodeCollector submitter = WorldLyricsBridgeAccess.submitter(mc);
         if (submitter == null) return false;
         Identifier rl = trailCanvasRl[slot];
-        TrailTexture tex = trailCanvasTex[slot];
+        AbstractTexture tex = trailCanvasTex[slot];
         try {
-            int capW = nextPow2(w), capH = nextPow2(h);
-            if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) {
+            if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h
+                    || vk != (tex instanceof VulkanLyricCanvas)
+                    || (tex instanceof VulkanLyricCanvas existing && !existing.currentWindow())) {
                 if (rl != null) {
                     retiredTextures.add(rl);
                     trailCanvasRl[slot] = null;
                     trailCanvasTex[slot] = null;
                 }
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
-                tex = new TrailTexture(
-                        () -> "muoniumplayer_worldlyrics_trailcanvas", img);
+                int capW, capH;
+                if (vk) {
+                    // Two RGBA targets per slot. Grow each axis independently in 64-pixel blocks.
+                    boolean reuseSize = tex instanceof VulkanLyricCanvas old && old.currentWindow();
+                    capW = Math.max(reuseSize ? trailCanvasW[slot] : 0, (w + 63) & ~63);
+                    capH = Math.max(reuseSize ? trailCanvasH[slot] : 0, (h + 63) & ~63);
+                    tex = new VulkanLyricCanvas(capW, capH);
+                    vulkanCanvases = true;
+                } else {
+                    capW = nextPow2(w);
+                    capH = nextPow2(h);
+                    NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
+                    tex = new TrailTexture(
+                            () -> "muoniumplayer_worldlyrics_trailcanvas", img);
+                }
                 rl = Identifier.fromNamespaceAndPath("muoniumplayer",
                         "dynamic/worldlyrics_trailcanvas_" + (rlCounter++));
                 Minecraft.getInstance().getTextureManager().register(rl, tex);
+                canvasReady[slot] = false;
                 trailCanvasRl[slot] = rl;
                 trailCanvasTex[slot] = tex;
                 trailCanvasW[slot] = capW;
                 trailCanvasH[slot] = capH;
             }
-            if (picture != null) {
+            if (tex instanceof VulkanLyricCanvas canvas) {
+                if (!canvas.render(picture, w, h)) return false;
+            } else if (picture != null) {
                 int glId = ((com.mojang.blaze3d.opengl.GlTexture) tex.getTexture()).glId();
                 boolean rendered = sonnet
                         ? com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
@@ -1016,9 +1070,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 if (!rendered) return false;
             } else {
                 // Keep the capacity texture, but write/upload only the actual canvas rectangle.
-                tex.uploadSub(px, w, h);
+                ((TrailTexture) tex).uploadSub(px, w, h);
             }
+            canvasReady[slot] = true;
         } catch (Throwable t) {
+            if (vk) SkijaVulkanLayer.disableLyricCanvas(t);
             if (sonnet) throw t;
             if (picture != null) return false;
             trailCanvasError = true;
@@ -1113,13 +1169,15 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 + "|" + LyricGlyphAtlas.fontGeneration();
         int s = Math.abs(slot) % GLOW_SLOTS;
 
-        int[] px = com.muoniumplayer.core.lyrics3d.RowGlowSprite.bake(
-                text, glowColor, strength, spread);
-        if (px == null) return;
+        var gpuGlow = LyricGlyphAtlasBridge.INSTANCE.supportsGpuGlow()
+                ? com.muoniumplayer.core.lyrics3d.RowGlowSprite.prepareGpu(text, glowColor, strength, spread) : null;
+        int[] px = gpuGlow == null ? com.muoniumplayer.core.lyrics3d.RowGlowSprite.bake(
+                text, glowColor, strength, spread) : null;
+        if (gpuGlow == null && px == null) return;
         float pad = com.muoniumplayer.core.lyrics3d.RowGlowSprite.padPx(strength, spread);
         int w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
         int h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
-        if (w <= 0 || h <= 0 || px.length < w * h) return;
+        if (w <= 0 || h <= 0 || (px != null && px.length < w * h)) return;
         try {
             // 纹理按容量（2 的幂）分配：卡拉OK逐字点亮中行宽逐帧增长，逐帧
             // release+重建会让已提交 quad 读死纹理（黑紫方块闪帧）—— 行变长
@@ -1145,7 +1203,12 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 glowKey[s] = null;
             }
             if (!key.equals(glowKey[s])) {
-                tex.uploadSub(px, w, h);
+                if (gpuGlow == null || !LyricGlyphAtlasBridge.renderGlow(tex, 0, 0, gpuGlow)) {
+                    if (px == null) px = com.muoniumplayer.core.lyrics3d.RowGlowSprite.bake(
+                            text, glowColor, strength, spread);
+                    if (px == null || px.length != w * h) return;
+                    tex.uploadSub(px, w, h);
+                }
                 glowKey[s] = key;
             }
         } catch (Throwable t) {

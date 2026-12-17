@@ -60,6 +60,24 @@
 保留 `Port263StaticTest`、布局、输入、渲染与打包守卫。按影响实测启动/切歌/切屏、SDL 输入、resize/失焦、世界歌词/光影及资源释放；性能结论记录场景、基线和测量数据。
 
 
+### Vulkan 渲染与互操作探针（2026-12-18）
+
+本树分别核对 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta，均解析到 LWJGL Vulkan 3.4.3 和 Skija 0.143.17。两侧的 `muonium.mixins.json` 都注册本树的 `VulkanSurfaceMixin` 和 `GlSurfaceMixin`。由实际窗口类型选择路径，OpenGL 沿用原有 present 入口。Vulkan 首次挂接前跳过界面提取，缺原生库走原有重评，提交失败停用当前窗口图层。
+
+升级时逐加载器复核 `Minecraft.renderFrame` → `GpuSurface.blitFromTexture` → `CommandEncoder.submit` → `GpuSurface.present`。本树目标为 `com.mojang.renderpearl.backend.vulkan.VulkanGpuSurface`，参数类型在 `renderpearl.backend.api` 和 `renderpearl.api.textures` 下。合成由 `RenderSystem.getCompiledPipeline`、`RenderPass.setPipeline` 和 `RenderPass.setUniform` 绑定窗口管线和采样器。
+
+在渲染线程的 `VulkanGpuSurface.blitFromTexture(CommandEncoderBackend, GpuTextureView)` 入口，窗口首次用 `DirectContext.makeVulkan` 借用游戏设备和图形队列。播放器和 HUD 在 Skia 离屏绘制。MC 将专用单采样 RGBA8 纹理从 GENERAL 转到 COLOR_ATTACHMENT_OPTIMAL 并提交。Skija 依次画 HUD 和界面快照，按窗口 blit 的纵向翻转补偿 Y 轴并提交。MC 转回 GENERAL 后按预乘透明度采样合成，交换链和 present 信号量仍归游戏。仅释放图层时等待队列空闲。重建尺寸时先关借用的 Skia 对象再释放 MC 纹理，窗口 close 时释放缓存和上下文。
+
+玻璃模式在 Skia 提交后、MC 合成前用 GPU blit 采集游戏底图，下一次绘制读取。传输前后对源图 GENERAL 和采集图 SHADER_READ_ONLY_OPTIMAL 做布局及读写屏障。封面等已解码素材使用 Skia 光栅图像按需上传，更新、删除和退出时关闭旧图像。Vulkan 下灵动岛将底图与当前 HUD 和主界面快照合成后用于折射。
+
+世界歌词的绘光拖尾与商籁整幕使用 `VulkanLyricCanvas`。Skia 在同一图形队列回放 Picture，MC 用 `lyric_straight` 转为直通 alpha，按帧槽复用。常规模式照旧提交世界几何，光影采集模式在 `blitFromTexture` 内、Skija HUD 合成前用 `LyricPresentRenderer.drawVulkan` 绘制，通过 RenderPearl 的编译管线和 `setUniform` 绑定纹理。即使本帧没有 HUD 也必须消费已采集的歌词。窗口失效回退世界绘制，GPU 画布不可用时沿用 CPU 拖尾和逐字商籁。变更渲染顺序需复核同一槽重复写入、窗口退出、切换长短句、普通与加色混合及镜头投影。验收应分别检查真实界面方向、背景、缩放与 HUD、探针读回和 OpenGL 回归。
+
+整行辉光和 Ultra 逐字辉光在图集未命中时由 `GpuTextGlow` 生成。OpenGL 用偏移视口写入图集，Vulkan 按窗口复用临时纹理，通过 `CommandEncoder.copyTextureToTexture` 将直通 alpha 的结果写到图集指定区域。关闭窗口时释放临时纹理和运行时着色器。`-Dmuonium.lyrics3d.gpuGlow=false` 可单独回退原始 CPU 辉光。验证时检查非零偏移、相邻格以及长短行交替。Vulkan 动画封面复用暂存位图和 GPU 表面，灵动岛与电影转场在主界面之后按序绘制，无 HUD 时也要消费回调。
+
+恢复播放会话时，封面可能早于首次窗口合成到达。分配纹理时由本树 GLStateManagerImpl.generateTexture() 读取实际设备的 backendName()，Vulkan 直接分配应用句柄。SkijaImages 暂存像素，首次有上下文并采样时创建光栅图像，更新、删除和关闭时清理旧数据。回归应保留已有会话并检查开机封面上传。
+
+在 Minecraft 视频设置选 Vulkan 并重启。启动目标客户端时给游戏 JVM 传 `-Dmuonium.vulkan.probe=true`，可加 `-Dmuonium.vulkan.probe.resize=true` 在第 60 帧切换窗口尺寸，`-Dmuonium.vulkan.probe.exit=true` 在回读完成后退出。默认均关闭。核对日志显示实际使用 Vulkan 和 `[Muonium/VulkanProbe] PASS checked=120 mismatches=0 presented=120`，要求缩放时还需 `resized=true`。检查的是最终 blit 之前主颜色纹理的局部 RGB 和 present 返回次数。普通 JUnit、构建及 OpenGL 启动均不能代替这项验证。
+
 ### 商籁文字平面验证（2026-11-23）
 
 商籁主体位于共享 `core/lyrics3d/Sonnet*`；正常渲染为透明 Skija Picture，经专用 `drawSonnetCanvas` 送进 3D 平面，与绘光拖尾使用不同的纹理槽。GPU 画布不可用或提交失败时走逐字商籁，不在渲染线程回放整幅 CPU 位图。不新增背景或 MC 挂点。字体、Picture、画笔、滤镜在渲染线程拥有/释放，`WorldLyricsBridge` 关闭/无世界/无歌词及 `SkijaHost.shutdown` 均接入共享清理。

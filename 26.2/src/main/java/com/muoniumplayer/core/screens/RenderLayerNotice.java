@@ -156,8 +156,8 @@ public final class RenderLayerNotice {
             if (status.nativeFound()) {
                 return "MuoniumPlayer：渲染层原生库加载被系统拒绝";
             }
-            // 停用发生在「还没碰原生库」之前（例如 26.x 的 Vulkan 后端检查）：
-            // status 还是初始值，这时喊「缺原生库」会把 Vulkan 用户指去下伴生包。
+            // 停用发生在「还没碰原生库」之前：
+            // status 还是初始值，这时喊「缺原生库」会误导用户去下载伴生包。
             if (status.attempted().isEmpty() && SkijaHost.suspendReason() != null) {
                 return "MuoniumPlayer：渲染层启动失败（原生库未及尝试）";
             }

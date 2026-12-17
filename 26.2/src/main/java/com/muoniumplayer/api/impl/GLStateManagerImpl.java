@@ -275,12 +275,26 @@ public class GLStateManagerImpl implements GLStateManager {
      */
     @Override
     public void deleteTexture(int texture) {
+        if (SkijaImages.usesRasterTextures()) {
+            SkijaImages.deleteRaster(texture);
+            return;
+        }
         SkijaImages.invalidate(texture);
         com.mojang.blaze3d.opengl.GlStateManager._deleteTexture(texture);
     }
 
     @Override
     public int generateTexture() {
+        if (SkijaImages.usesRasterTextures()) return SkijaImages.newRasterHandle();
+        // A restored cover can arrive before the first surface blit, even in probe mode.
+        var device = com.mojang.blaze3d.systems.RenderSystem.tryGetDevice();
+        if (device == null) throw new IllegalStateException("Texture allocation before GPU initialization");
+        String backend = device.getDeviceInfo().backendName();
+        if ("Vulkan".equalsIgnoreCase(backend)) {
+            SkijaImages.useRasterTextures(true);
+            return SkijaImages.newRasterHandle();
+        }
+        if (!"OpenGL".equalsIgnoreCase(backend)) throw new IllegalStateException("Unknown GPU backend " + backend);
         return com.mojang.blaze3d.opengl.GlStateManager._genTexture();
     }
 }

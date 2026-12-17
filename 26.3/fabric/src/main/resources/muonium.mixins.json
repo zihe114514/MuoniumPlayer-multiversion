@@ -8,6 +8,7 @@
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "GlSurfaceMixin",
+    "VulkanSurfaceMixin",
     "GameRendererRenderLevelMixin",
     "GameRendererAccessor",
     "RenderTypeAccessors",

@@ -1,5 +1,6 @@
 package com.muoniumplayer.render.skija;
 
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import io.github.humbleui.skija.BackendRenderTarget;
 import io.github.humbleui.skija.ColorType;
 import io.github.humbleui.skija.DirectContext;
@@ -24,7 +25,7 @@ public final class SkijaTrailRenderer {
             System.getProperty("muonium.lyrics3d.gpuTrails", "true"));
     private static final Target TARGET = new Target();
     private static DirectContext owner;
-    private static int program, vao, outputFbo, sourceUniform, heightUniform;
+    private static int program, vao, outputFbo, sourceUniform, heightUniform, offsetUniform;
     private static int lastCheckedOutputTexture;
     private static boolean unavailable;
     private static boolean logged;
@@ -45,10 +46,12 @@ public final class SkijaTrailRenderer {
             #version 150
             uniform sampler2D uSource;
             uniform int uHeight;
+            uniform ivec2 uOffset;
             out vec4 fragColor;
             void main() {
                 // Skia FBO: bottom-left. NativeImage/world UV: first row is the top.
-                ivec2 p = ivec2(int(gl_FragCoord.x), uHeight - 1 - int(gl_FragCoord.y));
+                ivec2 p = ivec2(gl_FragCoord.xy) - uOffset;
+                p.y = uHeight - 1 - p.y;
                 ivec4 q = ivec4(floor(texelFetch(uSource, p, 0) * 255.0 + 0.5));
                 ivec3 rgb = q.rgb;
                 // Match readPixelsAbgr's integer rounding before LINEAR world sampling.
@@ -59,6 +62,7 @@ public final class SkijaTrailRenderer {
 
     private static final class Target {
         int texture, fbo, width, height;
+        int output, x, y, w, h;
         BackendRenderTarget backend;
         Surface surface;
 
@@ -80,8 +84,25 @@ public final class SkijaTrailRenderer {
         // 实验放行移动端：真机验证 Skia GL 互操作（MobileGL/MobileGlues 翻译层之上）。
         // 失败路径不变：renderOn 抛错（含 GL 3.2 缺失）→ unavailable 熔断 → 同帧 CPU 回放；
         // 逃生开关 -Dmuonium.lyrics3d.gpuTrails=false 恒可强制 CPU。
-        return ENABLED && !unavailable
-                && SkijaHost.context() != null && !SkijaHost.isDisabled() && !SkijaHost.inFrame();
+        return !unavailable && !SkijaImages.usesRasterTextures() && canReplayPicture();
+    }
+
+    /** Both backends honor the user switch. Only the GL path touches the GL circuit breaker. */
+    public static boolean canReplayPicture() {
+        return ENABLED && SkijaHost.context() != null && !SkijaHost.isDisabled() && !SkijaHost.inFrame();
+    }
+
+    /** Replay synchronously. The caller owns the Picture and may close it immediately. */
+    public static void replay(Surface surface, Picture picture, int width, int height) {
+        var canvas = surface.getCanvas();
+        int save = canvas.save();
+        try {
+            canvas.clipRect(Rect.makeWH(width, height));
+            canvas.clear(0);
+            canvas.drawPicture(picture);
+        } finally {
+            canvas.restoreToCount(save);
+        }
     }
 
     /** False means the caller must replay the Picture through the CPU fallback this frame. */
@@ -128,28 +149,50 @@ public final class SkijaTrailRenderer {
     /** Optional phase timings are supplied only by the native GPU test probe. */
     static void renderOn(DirectContext context, Picture picture, int width, int height,
                          int texture, int textureWidth, int textureHeight, int slot, long[] phaseNanos) {
-        if (context == null || picture == null || texture <= 0 || slot < 0 || slot > SONNET_SLOT
-                || width <= 0 || height <= 0 || width > 1600 || height > 1600
-                || textureWidth < width || textureHeight < height
+        renderRegion(context, picture, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos);
+    }
+
+    /** Render to an existing MC dynamic texture, including a subrectangle of a glyph page. */
+    public static boolean renderGlow(GpuTextGlow glow, int texture, int x, int y, int capacityW, int capacityH) {
+        if (!available() || !GpuTextGlow.enabled()) return false;
+        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow,
+                glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null));
+    }
+
+    private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, int width, int height,
+                                     int texture, int textureWidth, int textureHeight, int slot,
+                                     int x, int y, long[] phaseNanos) {
+        if (context == null || (picture == null && glow == null) || texture <= 0 || slot < 0 || slot > SONNET_SLOT
+                || width <= 0 || height <= 0 || width > (glow == null ? 1600 : 2048) || height > 1600
+                || x < 0 || y < 0 || textureWidth < width + x || textureHeight < height + y
                 || phaseNanos != null && phaseNanos.length < 3) {
             throw new IllegalArgumentException("Invalid GPU trail target");
         }
         if (!GL.getCapabilities().OpenGL32) throw new IllegalStateException("GPU trails require OpenGL 3.2");
         if (owner != context) {
+            boolean active = batching;
             release();
+            batching = active;
             owner = context;
         }
         ensureProgram();
-        Target target = TARGET;
+        if (queued > 0 && (queued == group.length || width > 1024 || height > 512 || phaseNanos != null)) {
+            submitGroup();
+            context.resetAll();
+        }
+        Target target = group[queued];
         ensureTarget(context, target, width, height);
-        int save = target.surface.getCanvas().save();
         long phaseStart = phaseNanos == null ? 0 : System.nanoTime();
-        try {
-            target.surface.getCanvas().clipRect(Rect.makeWH(width, height));
-            target.surface.getCanvas().clear(0);
-            target.surface.getCanvas().drawPicture(picture);
-        } finally {
-            target.surface.getCanvas().restoreToCount(save);
+        if (glow != null) glow.draw(context, target.surface);
+        else replay(target.surface, picture, width, height);
+        if (batching && phaseNanos == null) {
+            target.output = texture;
+            target.x = x;
+            target.y = y;
+            target.w = width;
+            target.h = height;
+            queued++;
+            return;
         }
         if (phaseNanos != null) phaseNanos[0] = System.nanoTime() - phaseStart;
         phaseStart = phaseNanos == null ? 0 : System.nanoTime();
@@ -159,7 +202,32 @@ public final class SkijaTrailRenderer {
             phaseStart = System.nanoTime();
         }
 
+        prepareConversion();
+        convert(target, texture, x, y, width, height);
+        if (phaseNanos != null) phaseNanos[2] = System.nanoTime() - phaseStart;
+    }
+
+    private static void prepareConversion() {
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, outputFbo);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_STENCIL_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_DITHER);
+        GL11.glDisable(GL11.GL_COLOR_LOGIC_OP);
+        GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+        GL11.glColorMask(true, true, true, true);
+        GL20.glUseProgram(program);
+        GL30.glBindVertexArray(vao);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        if (GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects) {
+            org.lwjgl.opengl.GL33.glBindSampler(0, 0);
+        }
+        GL20.glUniform1i(sourceUniform, 0);
+    }
+
+    private static void convert(Target target, int texture, int x, int y, int width, int height) {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, texture, 0);
         try {
@@ -169,32 +237,72 @@ public final class SkijaTrailRenderer {
                 }
                 lastCheckedOutputTexture = texture;
             }
-            GL11.glViewport(0, 0, width, height);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDisable(GL11.GL_STENCIL_TEST);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glDisable(GL11.GL_DITHER);
-            GL11.glDisable(GL11.GL_COLOR_LOGIC_OP);
-            GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
-            GL11.glColorMask(true, true, true, true);
-            GL20.glUseProgram(program);
-            GL30.glBindVertexArray(vao);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            if (GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects) {
-                org.lwjgl.opengl.GL33.glBindSampler(0, 0);
-            }
+            GL11.glViewport(x, y, width, height);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.texture);
-            GL20.glUniform1i(sourceUniform, 0);
             GL20.glUniform1i(heightUniform, target.height);
+            GL20.glUniform2i(offsetUniform, x, y);
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         } finally {
             // Do not hold a framebuffer attachment to a texture whose lifetime belongs to MC.
             GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                     GL11.GL_TEXTURE_2D, 0, 0);
         }
-        if (phaseNanos != null) phaseNanos[2] = System.nanoTime() - phaseStart;
+    }
+
+    // Only deferred 26.2/26.3 world renderers opt in. Small jobs share one submission,
+    // larger jobs use the original grow-only target. At most 3 extra 1024x512 RGBA8 textures.
+    private static final Target[] group = {TARGET, new Target(), new Target(), new Target()};
+    private static boolean batching;
+    private static int queued;
+
+    static void beginBatch() {
+        batchFailure = null;
+        batching = true;
+    }
+
+    static void endBatch() {
+        batching = false;
+        if (batchFailure != null) {
+            queued = 0;
+            throw new IllegalStateException("Earlier GL conversion failed", batchFailure);
+        }
+        if (queued > 0) {
+            owner.resetAll();
+            submitGroup();
+        }
+    }
+
+    public static void disableBatch(Throwable error) {
+        unavailable = true;
+        sonnetPicture = null;
+        sonnetTexture = null;
+        if (!logged) {
+            logged = true;
+            System.err.println("[MuoniumPlayer/GpuTrails] GL batch failed, using CPU fallback: " + error);
+        }
+    }
+
+    private static void submitGroup() {
+        int count = queued;
+        queued = 0;
+        try {
+            convertGroup(count);
+        } catch (RuntimeException | LinkageError failure) {
+            batchFailure = failure;
+            throw failure;
+        }
+    }
+
+    private static Throwable batchFailure;
+
+    private static void convertGroup(int count) {
+        owner.flush();
+        if (!owner.submit(false)) throw new IllegalStateException("GL lyric submit failed");
+        prepareConversion();
+        for (int i = 0; i < count; i++) {
+            Target target = group[i];
+            convert(target, target.output, target.x, target.y, target.w, target.h);
+        }
     }
 
     private static void ensureTarget(DirectContext context, Target target, int width, int height) {
@@ -248,6 +356,7 @@ public final class SkijaTrailRenderer {
             }
             sourceUniform = GL20.glGetUniformLocation(program, "uSource");
             heightUniform = GL20.glGetUniformLocation(program, "uHeight");
+            offsetUniform = GL20.glGetUniformLocation(program, "uOffset");
             vao = GL30.glGenVertexArrays();
             outputFbo = GL30.glGenFramebuffers();
         } finally {
@@ -270,7 +379,9 @@ public final class SkijaTrailRenderer {
 
     /** Called while GL is current, before the shared DirectContext is destroyed. */
     public static void release() {
-        TARGET.close();
+        queued = 0;
+        batching = false;
+        for (Target target : group) target.close();
         if (outputFbo != 0) GL30.glDeleteFramebuffers(outputFbo);
         if (vao != 0) GL30.glDeleteVertexArrays(vao);
         if (program != 0) GL20.glDeleteProgram(program);

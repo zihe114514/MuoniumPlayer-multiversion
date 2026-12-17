@@ -3,6 +3,7 @@ package com.muoniumplayer.core.lyrics3d;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.render.skija.SkijaNatives;
 
 import io.github.humbleui.skija.Bitmap;
@@ -110,6 +111,11 @@ public final class LyricGlyphAtlas {
         /** 把一格像素上传到页的 (x,y)；pixelsAbgr 是「可直传 GL_BGRA/
          *  UNSIGNED_INT_8_8_8_8_REV」的 ARGB int（与项目 DynamicTexture 同口径）。 */
         void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb);
+
+        /** Only hosts with a current GPU context and a writable page may opt in. */
+        default boolean supportsGpuGlow() { return false; }
+
+        default boolean drawGpuGlow(Object page, int x, int y, GpuTextGlow glow) { return false; }
 
         /** 删页并释放显存。 */
         void deletePage(Object page);
@@ -888,7 +894,9 @@ public final class LyricGlyphAtlas {
 
     /** Prepare one color-independent Ultra convolution on an idle frame; no atlas page upload. */
     public static void prewarmBloomFields(String text, float glowSpread) {
-        if (text == null || text.isEmpty() || host == null) return;
+        Host current = host;
+        // GPU hosts warm the actual cell in prewarmUpcomingCells, without a duplicate CPU field.
+        if (text == null || text.isEmpty() || current == null || current.supportsGpuGlow()) return;
         synchronized (LOCK) {
             if (!canPrewarmLocked()) return;
             Upcoming plan = upcomingLocked(text);
@@ -941,6 +949,11 @@ public final class LyricGlyphAtlas {
     private static GlyphCell bakeBloomLocked(Host h, char ch,
                                              float glowStrength, float glowSpread, int glowColorRgb) {
         if ((glowColorRgb & 0xFFFFFF) == 0) return null;
+        if (h.supportsGpuGlow() && glowStrength > .004f) {
+            GlyphCell cell = bakeGpuBloomLocked(h, ch, glowStrength, glowSpread, glowColorRgb);
+            if (cell != null) return cell;
+            if (h.supportsGpuGlow()) return null; // No space or font. Preserve this frame's bake budget.
+        }
         String key = bloomFieldKey(ch, glowSpread);
         BloomGlyph glyph = BLOOM_FIELDS.get(key);
         if (glyph == null) {
@@ -970,8 +983,28 @@ public final class LyricGlyphAtlas {
                 glyph.pad, glyph.pad, glyph.advance, glyph.inkHeight, TextGlow.GLOW_BAKE_SCALE);
     }
 
+    private record BloomLayout(CFontRenderer font, int w, int h, int pad, int inkHeight, float advance) {}
+
+    private static GlyphCell bakeGpuBloomLocked(Host host, char ch, float strength, float spread, int rgb) {
+        BloomLayout layout = bloomLayout(ch, spread);
+        if (layout == null) return null;
+        int[] at = probeOrMakePageLocked(host, layout.w, layout.h);
+        if (at == null) return null;
+        Page page = PAGES.get(at[2]);
+        GpuTextGlow glow = new GpuTextGlow(layout.font, String.valueOf(ch), layout.w, layout.h,
+                layout.pad, spread, strength, rgb, false);
+        if (!host.drawGpuGlow(page.handle, at[0], at[1], glow)) {
+            if (host.supportsGpuGlow()) GpuTextGlow.disable(new IllegalStateException("Glyph page rejected GPU draw"));
+            return null;
+        }
+        page.commit(at[0], at[1], layout.w, layout.h);
+        page.touch();
+        return new GlyphCell(page, at[0], at[1], layout.w, layout.h,
+                layout.pad, layout.pad, layout.advance, layout.inkHeight, TextGlow.GLOW_BAKE_SCALE);
+    }
+
     /** Glyph mask and convolution stay at the original 4× domain and padding. */
-    private static BloomGlyph prepareBloomGlyphLocked(char ch, float glowSpread) {
+    private static BloomLayout bloomLayout(char ch, float glowSpread) {
         if (!SkijaNatives.ensureLoaded()) return null;
         ensureGlowFontLocked();
         CFontRenderer font = glowFont;
@@ -984,6 +1017,14 @@ public final class LyricGlyphAtlas {
         int cellW = (int) Math.ceil(advanceBake) + pad * 2;
         int cellH = inkH + pad * 2;
         if (cellW > PAGE_SIZE || cellH > PAGE_SIZE) return null;
+        return new BloomLayout(font, cellW, cellH, pad, inkH, advanceBake);
+    }
+
+    private static BloomGlyph prepareBloomGlyphLocked(char ch, float glowSpread) {
+        BloomLayout layout = bloomLayout(ch, glowSpread);
+        if (layout == null) return null;
+        CFontRenderer font = layout.font;
+        int cellW = layout.w, cellH = layout.h, pad = layout.pad;
         float[] mask;
         try (Bitmap bitmap = new Bitmap()) {
             if (!bitmap.allocPixels(ImageInfo.makeN32Premul(cellW, cellH))) return null;
@@ -1002,7 +1043,7 @@ public final class LyricGlyphAtlas {
             return null;
         }
         TextGlow.BloomGlowField field = TextGlow.prepareBloomGlowField(mask, cellW, cellH, font.sizePx, glowSpread);
-        return field == null ? null : new BloomGlyph(field, pad, inkH, advanceBake);
+        return field == null ? null : new BloomGlyph(field, pad, layout.inkHeight, layout.advance);
     }
 
     /**

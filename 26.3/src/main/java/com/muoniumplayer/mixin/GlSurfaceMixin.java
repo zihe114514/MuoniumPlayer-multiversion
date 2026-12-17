@@ -45,18 +45,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * 挂入口而不是出口很关键——出口时 {@code SDL_GL_SwapWindow} 已经执行完，
  * 这时候贴上去的内容会留在后台缓冲里，要么完全看不见，要么下一帧闪一下。
  *
- * <h2>为什么挂 GlSurface 而不是 GpuSurface</h2>
- * {@code GpuSurface} 是后端无关的外壳，OpenGL 和 Vulkan 两条路都会走到它。
- * 本渲染层用的 Skija 走的是 GL 互操作（{@code DirectContext.makeGL()}，
- * 直接把 GL FBO 包成 Skia surface），在 Vulkan 后端下根本无法工作。
- * 挂在 {@code GlSurface} 上可以让「后端不对时钩子干脆不触发」，
- * 而不是在 Vulkan 下往一个不存在的 GL 上下文里乱写。
- *
- * <p>26.2 新增了 Vulkan 后端（{@code net.minecraft.client.PreferredGraphicsApi}
- * 有 {@code DEFAULT / OPENGL / VULKAN} 三档，26.3 里这个开关还在，只是后端实现
- * 挪到了 {@code renderpearl.backend.vulkan}）。用户切到 Vulkan 时本 mod 不会渲染，
- * 这属于已知限制；为了不出现「无报错、界面就是不出现」这种最难排查的症状，
- * {@link SkijaHost#requireOpenGlBackend()} 会在初始化阶段主动探测并明确报错。
+ * OpenGL 在默认帧缓冲交换之前合成。Vulkan 由 VulkanSurfaceMixin 在窗口 blit 前合成。
+ * 两个入口分别绑定到实际后端的窗口类，避免交叉使用设备。
  *
  * <h2>为什么不需要判等实例</h2>
  * 旧版挂 {@code Framebuffer#blitToScreen()} 时必须判等主帧缓冲，

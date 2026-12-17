@@ -8,6 +8,7 @@ import org.lwjgl.opengl.GL12;
 import com.muoniumplayer.compat.gl.GL14;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.rendering.TextureUtil;
+import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -103,6 +104,7 @@ public class DynamicTexture extends AbstractTexture {
         // 真实纹理尺寸登记给 Skia，理由见 TextureUtil.allocateTextureImpl。
         // 必须在 bindTexture 之后：getGlTextureId() 会在需要时先生成纹理名。
         com.muoniumplayer.render.skija.SkijaImages.rememberSize(this.getGlTextureId(), width, height);
+        if (SkijaImages.usesRasterTextures()) return;
 
         if (levels >= 0) {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, levels);
@@ -134,6 +136,11 @@ public class DynamicTexture extends AbstractTexture {
             return;
         }
 
+        if (SkijaImages.usesRasterTextures()) {
+            SkijaImages.uploadArgb(getGlTextureId(), width, height, dynamicTextureData);
+            if (clearable) dynamicTextureData = null;
+            return;
+        }
         this.bindTexture();
 
         TextureUtil.setTextureBlurMipmap(isLinear(), false);

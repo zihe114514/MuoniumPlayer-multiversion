@@ -5,6 +5,8 @@ import com.muoniumplayer.compat.gl.GL11;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.rendering.TextureUtil;
+import com.muoniumplayer.render.skija.SkijaImages;
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -30,6 +32,10 @@ public abstract class AbstractTexture implements ITextureObject, SharedConstants
         }
 
         this.bindTexture();
+        if (SkijaImages.usesRasterTextures()) {
+            SkijaGfx.setLinearFiltering(blur);
+            return;
+        }
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, magFilter);
     }
@@ -92,7 +98,8 @@ public abstract class AbstractTexture implements ITextureObject, SharedConstants
             return;
         }
 
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, this.getGlTextureId());
+        if (SkijaImages.usesRasterTextures()) SkijaGfx.setBoundTexture(this.getGlTextureId());
+        else GL11.glBindTexture(GL11.GL_TEXTURE_2D, this.getGlTextureId());
 
     }
 
@@ -123,7 +130,8 @@ public abstract class AbstractTexture implements ITextureObject, SharedConstants
             api.getGLStateManager().deleteTexture(textureId);
         } else {
             MultiThreadingUtil.runOnMainThreadBlocking(() -> {
-                GL11.glDeleteTextures(textureId);
+                if (SkijaImages.usesRasterTextures()) SkijaImages.deleteRaster(textureId);
+                else GL11.glDeleteTextures(textureId);
                 return null;
             });
         }

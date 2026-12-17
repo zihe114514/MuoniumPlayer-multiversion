@@ -133,7 +133,7 @@ public final class GlassBackdrop {
     private static BlurCache blurCache(Image raw) {
         BlurCache cache = activeTarget().blur;
         if (cache.source != raw) {
-            releaseBlurCache(cache);
+            if (cache != topmostTarget.blur || !SkijaImages.usesRasterTextures()) releaseBlurCache(cache);
             cache.source = raw;
         }
         return cache;
@@ -477,13 +477,106 @@ public final class GlassBackdrop {
      * <p>返回的对象由本类持有，<b>调用方不要 close</b>。
      */
     public static Image image() {
+        if (SkijaImages.usesRasterTextures()) return activeTarget().image;
         return broken ? null : wrapIntoSkia(activeTarget());
+    }
+
+    /** The next UI pass samples this capture. The host owns the texture, this class owns the view. */
+    public static int externalCaptureScale(int width, int height, boolean screenVisible) {
+        if (!wanted() || SkijaHost.isDisabled()) return 0;
+        int scale = downscale();
+        long interval = realtime() ? PER_FRAME_CAPTURE_INTERVAL_NANOS : CAPTURE_INTERVAL_NANOS;
+        if (baseTarget.image != null && baseTarget.width == Math.max(1, width / scale)
+                && baseTarget.height == Math.max(1, height / scale) && screenVisible == lastCaptureIncludedScreen
+                && System.nanoTime() - lastCaptureStart < interval) return 0;
+        return scale;
+    }
+
+    public static void publishExternalCapture(Image image, int width, int height, boolean screenVisible) {
+        if (image != baseTarget.image) {
+            releaseTarget(baseTarget);
+            baseTarget.image = image;
+            baseTarget.width = width;
+            baseTarget.height = height;
+        }
+        if (lastCaptureIncludedScreen != screenVisible) {
+            baseTarget.blur.levels.reset();
+            baseTarget.blur.bloomBuiltAtCapture = -1L;
+        }
+        lastCaptureIncludedScreen = screenVisible;
+        lastCaptureStart = System.nanoTime();
+        baseTarget.captures++;
+        captures++;
+    }
+
+    private static Surface externalTop;
+    private static boolean externalTopFailed;
+
+    // Compose the previous clean game capture with this frame's completed HUD and player.
+    // Never sample the surface currently receiving the island or the movie transition.
+    static void prepareExternalTopmost(Surface hud, Surface screen) {
+        topmostAvailable = false;
+        if (externalTopFailed || baseTarget.image == null || !wanted() || (hud == null && screen == null)) return;
+        int w = baseTarget.width, h = baseTarget.height;
+        try {
+            if (externalTop == null || externalTop.getWidth() != w || externalTop.getHeight() != h) {
+                releaseExternalTop();
+                externalTop = Surface.makeRenderTarget(SkijaHost.context(), false,
+                        io.github.humbleui.skija.ImageInfo.makeN32Premul(w, h));
+            }
+            Canvas target = externalTop.getCanvas();
+            target.drawImage(baseTarget.image, 0, 0);
+            if (hud != null) drawDownscaled(target, hud, w, h);
+            if (screen != null) drawDownscaled(target, screen, w, h);
+            topmostTarget.image = externalTop.makeImageSnapshot();
+            topmostTarget.width = w;
+            topmostTarget.height = h;
+            topmostTarget.captures++;
+            topmostAvailable = true;
+        } catch (RuntimeException | LinkageError error) {
+            externalTopFailed = true;
+            releaseExternalTop();
+            System.err.println(TAG + "Vulkan 顶层玻璃回退游戏底图: " + error);
+        }
+    }
+
+    private static void drawDownscaled(Canvas target, Surface source, int w, int h) {
+        try (Image snapshot = source.makeImageSnapshot()) {
+            target.drawImageRect(snapshot, io.github.humbleui.types.Rect.makeWH(source.getWidth(), source.getHeight()),
+                    io.github.humbleui.types.Rect.makeWH(w, h), io.github.humbleui.skija.SamplingMode.LINEAR, null, true);
+        }
+    }
+
+    static void endExternalTopmost() {
+        topmostAvailable = false;
+        if (topmostTarget.image != null) topmostTarget.image.close();
+        topmostTarget.image = null;
+        // Keep allocated filter surfaces, never retain a shader bound to an expired snapshot.
+        BlurCache cache = topmostTarget.blur;
+        if (cache.bloomChild != null) cache.bloomChild.close();
+        cache.bloomChild = null;
+        cache.bloomChildImage = null;
+        cache.source = null;
+        cache.levels.reset();
+        cache.bloomBuiltAtCapture = -1L;
+    }
+
+    private static void releaseExternalTop() {
+        if (externalTop != null) externalTop.close();
+        externalTop = null;
+        releaseTarget(topmostTarget);
+        topmostAvailable = false;
+    }
+
+    public static void releaseExternalCapture() {
+        releaseExternalTop();
+        releaseTarget(baseTarget);
     }
 
     /** Select the isolated completed-Screen capture while painting the Dynamic Island. */
     public static boolean pushTopmost() {
         boolean previous = topmostRequested;
-        topmostRequested = topmostAvailable && topmostTarget.textureId != 0;
+        topmostRequested = topmostAvailable && (topmostTarget.textureId != 0 || topmostTarget.image != null);
         return previous;
     }
 
@@ -492,7 +585,7 @@ public final class GlassBackdrop {
     }
 
     private static CaptureTarget activeTarget() {
-        return topmostRequested && topmostTarget.textureId != 0
+        return topmostRequested && (topmostTarget.textureId != 0 || topmostTarget.image != null)
                 ? topmostTarget : baseTarget;
     }
 
@@ -653,7 +746,7 @@ public final class GlassBackdrop {
                 // CLAMP 的糊是在图内做的，整张图铺满画一次就是完整结果，不需要先 clear。
                 canvas.drawImage(raw, 0f, 0f, paint);
             }
-            context.flush(blurSlots[slot].surface);
+            finishFilter(context, blurSlots[slot]);
             blurLevels.markBuilt(slot, key, captures);
             return borrowBlur(context, blurSlots[slot]);
         } catch (Throwable failure) {
@@ -675,6 +768,13 @@ public final class GlassBackdrop {
             return true;
         }
         releaseBlurTarget(target);
+        if (SkijaImages.usesRasterTextures()) {
+            target.width = backdropWidth();
+            target.height = backdropHeight();
+            target.surface = Surface.makeRenderTarget(SkijaHost.context(), false,
+                    io.github.humbleui.skija.ImageInfo.makeN32Premul(target.width, target.height));
+            return target.surface != null;
+        }
         target.textureId = GL11.glGenTextures();
         target.framebufferId = GL30.glGenFramebuffers();
         if (target.textureId == 0 || target.framebufferId == 0) {
@@ -728,6 +828,9 @@ public final class GlassBackdrop {
 
     /** 预糊纹理借给 Skia 的视图：只在尺寸变化后重建，理由同 {@link #wrapIntoSkia()}。 */
     private static Image borrowBlur(DirectContext context, BlurSlot target) {
+        if (SkijaImages.usesRasterTextures() && target.image == null && target.surface != null) {
+            target.image = target.surface.makeImageSnapshot();
+        }
         if (target.image != null || target.textureId == 0 || context == null) {
             return target.image;
         }
@@ -914,7 +1017,7 @@ public final class GlassBackdrop {
                 canvas.drawRect(io.github.humbleui.types.Rect.makeXYWH(0f, 0f,
                         (float) backdropWidth(), (float) backdropHeight()), paint);
             }
-            context.flush(bloomSlot.surface);
+            finishFilter(context, bloomSlot);
             cache.bloomBuiltAtCapture = activeTarget().captures;
             return borrowBlur(context, bloomSlot);
         } catch (Throwable failure) {
@@ -922,6 +1025,15 @@ public final class GlassBackdrop {
             releaseBlurTarget(bloomSlot);
             System.out.println(TAG + "亮部溢出那层建不出来，玻璃少一圈亮晕（功能不受影响）: " + failure);
             return null;
+        }
+    }
+
+    private static void finishFilter(DirectContext context, BlurSlot slot) {
+        if (!SkijaImages.usesRasterTextures()) {
+            context.flush(slot.surface);
+        } else if (slot.image != null) {
+            slot.image.close();
+            slot.image = null;
         }
     }
 
@@ -1132,6 +1244,8 @@ public final class GlassBackdrop {
      * 那时删纹理不是「失败」而是崩在原生层——丢掉引用即可，反正上下文都没了。</p>
      */
     public static void invalidate() {
+        externalTopFailed = false;
+        if (externalTop != null) releaseExternalTop();
         GlassLiquidSurface.release();
         try {
             releaseAllBlurTargets();

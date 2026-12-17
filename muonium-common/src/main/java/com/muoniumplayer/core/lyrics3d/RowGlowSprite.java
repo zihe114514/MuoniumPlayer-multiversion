@@ -2,6 +2,7 @@ package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.core.management.FontManager;
 
 import io.github.humbleui.skija.Bitmap;
@@ -78,6 +79,22 @@ public final class RowGlowSprite {
      * 宿主上传入口：返回 width() × height() 个连续、直通 alpha 的 ABGR 像素。
      * 金字塔仍在 2× 网格上计算；上传时必须解析完整网格，不能用半宽步长取数组前 1/4。
      */
+    public static GpuTextGlow prepareGpu(String text, int glowColor, float strength, float spread) {
+        if (text == null || text.isEmpty() || strength <= .02f || (glowColor & 0xffffff) == 0) return null;
+        CFontRenderer font = ensureBakeFont();
+        if (font == null) return null;
+        lastUseNanos = System.nanoTime();
+        float textWidth = (float) font.getStringWidthD(text);
+        int pad = maxPad(spread);
+        int w = Math.max(8, ((int) Math.ceil(textWidth / SS) + pad * 2) * SS);
+        int h = Math.max(8, ((int) Math.ceil(font.lineBox() / (float) SS) + pad * 2) * SS);
+        if (w > 4096 || h > 256) return null;
+        width = w;
+        height = h;
+        designTextWidth = textWidth / FONT_SCALE;
+        return new GpuTextGlow(font, text, width(), height(), pad * SS, spread, strength, glowColor, true);
+    }
+
     public static int[] bake(String text, int glowColor, float strength, float spread) {
         if (text == null || text.isEmpty() || strength <= 0.02f) return null;
         CFontRenderer font = ensureBakeFont();
