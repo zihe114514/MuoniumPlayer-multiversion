@@ -42,8 +42,7 @@ import java.util.Map;
  * 晕格（{@link #getGlowCell}）只烘高斯光形（{@link TextGlow#drawGlowOn}），渲染层
  * 把晕格 quad 画在墨格之下、以<b>加色</b>混合 —— 光晕真正「照亮」背景而不是像
  * alpha 混合那样把背景压成灰雾。两格以同一 (x,y) 锚点对齐，pad 差就是光晕外圈。
- * 强度只应用一次。颜色烘进像素
- * （ink 用 inkRgb、glow 用 glowColorRgb），进出场 alpha 由世界侧顶点色承担。</p>
+ * 强度只应用一次。宿主可选择白色墨格配顶点着色，晕格仍烘入光色。</p>
  *
  * <h2>页与淘汰</h2>
  * <p>格子 shelf-packing 进 1024² 的页，最多 {@link #MAX_PAGES}
@@ -111,6 +110,9 @@ public final class LyricGlyphAtlas {
         /** 把一格像素上传到页的 (x,y)；pixelsAbgr 是「可直传 GL_BGRA/
          *  UNSIGNED_INT_8_8_8_8_REV」的 ARGB int（与项目 DynamicTexture 同口径）。 */
         void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb);
+
+        /** Only hosts applying inkVertexRgb at both submission sites may opt in. */
+        default boolean supportsInkTint() { return false; }
 
         /** Only hosts with a current GPU context and a writable page may opt in. */
         default boolean supportsGpuGlow() { return false; }
@@ -361,7 +363,7 @@ public final class LyricGlyphAtlas {
      * 的独立晕格承担 —— 晕/墨分离后墨格不再烘光，字保持锐利。
      *
      * @param ch           字符
-     * @param inkRgb       本体颜色（低 24 位，烘死进像素）
+     * @param inkRgb       本体颜色（低 24 位）
      * @param glowStrength 发光强度 0..1（0 = 不发光；仍进键，切开关即刻生效）
      * @param glowSpread   发光扩散倍率
      * @param glowColorRgb 发光颜色（低 24 位）
@@ -375,7 +377,7 @@ public final class LyricGlyphAtlas {
     }
 
     /**
-     * 取墨格（只含字本体，无光晕）。颜色烘死进像素，进出场 alpha 由世界侧
+     * 取墨格（只含字本体，无光晕）。支持染色的宿主复用普通文字的白色墨格，进出场 alpha 由世界侧
      * 顶点色承担。发光一律走 {@link #getGlowCell}。
      */
     public static GlyphCell getInkCell(char ch, int inkRgb) {
@@ -386,6 +388,7 @@ public final class LyricGlyphAtlas {
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
 
+            inkRgb = bakedInkRgb(h, ch, inkRgb);
             CellKey key = inkKey(ch, inkRgb);
             GlyphCell cell = CELLS.get(key);
             if (cell != null) {
@@ -667,6 +670,18 @@ public final class LyricGlyphAtlas {
     private record Glow(char ch, int strength, int spread, int glowRgb, int inkRgb,
                         int tier, int pipeline, int generation) implements CellKey {}
 
+    private static int bakedInkRgb(Host host, char ch, int rgb) {
+        return host.supportsInkTint() && Character.isLetterOrDigit(ch) ? 0xFFFFFF : rgb;
+    }
+
+    /** The old shader multiplied colored ink by the same vertex color. Keep that transfer
+     * function when replacing ordinary ink with white coverage. Leave symbols untouched. */
+    public static int inkVertexRgb(char ch, int rgb) {
+        if (!Character.isLetterOrDigit(ch)) return rgb & 0xffffff;
+        int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+        return ((r * r + 127) / 255 << 16) | ((g * g + 127) / 255 << 8) | (b * b + 127) / 255;
+    }
+
     static CellKey inkKey(char ch, int inkRgb) {
         return new Ink(ch, inkRgb & 0xFFFFFF, fontGeneration);
     }
@@ -935,7 +950,7 @@ public final class LyricGlyphAtlas {
                 plan.glowPending = plan.glowOn && !glow;
                 if (!plan.glowPending) plan.cellIndex++;
                 CellKey key = glow ? glowKey(ch, glowStrength, glowSpread, plan.glow, plan.ink, tier)
-                        : inkKey(ch, plan.ink);
+                        : inkKey(ch, bakedInkRgb(host, ch, plan.ink));
                 if (CELLS.containsKey(key)) continue;
                 prewarmedThisFrame = true;
                 // Use the normal bake path, including its budgets, error handling and page ownership.
@@ -1068,6 +1083,18 @@ public final class LyricGlyphAtlas {
         if (at == null) return null;
         Page page = PAGES.get(at[2]);
         int cellX = at[0], cellY = at[1];
+
+        if ((tier == TextGlow.GLOW_TIER_STANDARD || tier == TextGlow.GLOW_TIER_HIGH) && h.supportsGpuGlow()) {
+            GpuTextGlow glow = new GpuTextGlow(font, String.valueOf(ch), cellW, cellH, pad,
+                    glowSpread, glowStrength, glowColorRgb, false, inkRgb, tier);
+            if (h.drawGpuGlow(page.handle, cellX, cellY, glow)) {
+                page.commit(cellX, cellY, cellW, cellH);
+                page.touch();
+                return new GlyphCell(page, cellX, cellY, cellW, cellH,
+                        pad, pad, advanceBake, inkH, bakeScale);
+            }
+            // No reservation was committed. Fill this exact slot using the raster path.
+        }
 
         // ---- 离屏栅格化：只画光形 ----
         int[] pixelsArgb;

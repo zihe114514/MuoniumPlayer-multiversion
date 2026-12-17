@@ -188,9 +188,15 @@ final class SonnetTextFonts implements AutoCloseable {
     }
 
     boolean prewarm(SonnetTypography.Role role, TextBlob blob, WorldLyricsSettings settings) {
-        float sigma = TextGlow.glowLayerSigma(font(role).sizePx, settings.glowSpread, settings.glowTier, 0);
-        glowMasks.blob(blob, sigma, settings.glowSpread);
-        return !glowMasks.canPrewarm();
+        int tier = settings.glowTier;
+        float size = font(role).sizePx;
+        for (int layer = 0; layer < TextGlow.glowLayerCount(tier); layer++) {
+            if (TextGlow.glowLayerArgb(0, 0, settings.glowStrength, tier, layer) == 0) continue;
+            float sigma = TextGlow.glowLayerSigma(size, settings.glowSpread, tier, layer);
+            glowMasks.blob(blob, sigma, settings.glowSpread);
+            if (!glowMasks.canPrewarm()) return true;
+        }
+        return false;
     }
 
     void glowBatch(Canvas canvas, TextBlob blob, SonnetTypography.Role role,

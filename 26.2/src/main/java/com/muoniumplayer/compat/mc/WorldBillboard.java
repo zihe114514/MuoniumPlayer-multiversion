@@ -342,7 +342,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         float sin = transformed ? (float) Math.sin(Math.toRadians(rot)) : 0f;
         float s = transformed ? sc : 1f;
 
-        int argb = (((int) (alpha * 255f) & 0xFF) << 24) | (rgb & 0xFFFFFF);
+        int argb = (((int) (alpha * 255f) & 0xFF) << 24) | LyricGlyphAtlas.inkVertexRgb(c, rgb);
 
         // 一点点立体感：墨格同格重画一遍、右下偏移、顶点色压暗（原版阴影 ×0.25 口径）。
         // 不新烘格 —— 同一张墨格页纹理，UV 相同；只多一个 quad 的开销。
@@ -368,7 +368,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             gu1 = (glowCell.x + glowCell.w) / pageF - halfTexel;
             gv1 = (glowCell.y + glowCell.h) / pageF - halfTexel;
             // 晕的顶点 alpha 用墨格同一进出场 alpha —— 晕格能量已按 strength 烘进像素
-            glowArgb = argb & 0x00FFFFFF | (((int) (alpha * 255f) & 0xFF) << 24);
+            glowArgb = rgb & 0x00FFFFFF | (((int) (alpha * 255f) & 0xFF) << 24);
         } else {
             gLeft = gTop = gRight = gBottom = 0f;
             gu0 = gv0 = gu1 = gv1 = 0f;

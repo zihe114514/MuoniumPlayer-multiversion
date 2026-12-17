@@ -129,6 +129,8 @@ SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来�
 - 两树各自的 CineHudMixin 在 extractRenderState 尾部登记回调。Vulkan 由 SkijaHost.drawVulkanFrame 依次消费 HUD、主界面、灵动岛与电影转场／黑边。没有前两层也能仅凭覆盖层启动合成。电影帧不复用静止 HUD 的顶层快照，关闭、提交失败和每次帧末都清掉待执行任务。OpenGL 保持已有帧末消费路径。
 - Vulkan 顶层折射由 GlassBackdrop.prepareExternalTopmost 混合最近的游戏底图与当前帧 HUD、播放器快照。底图的游戏部分仍有采集间隔。顶层独立缓存，只在岛绘制期间可见，不能采样岛自身。GPU 离屏使用正向 GUI 矩阵，纵向翻转在对接 MC 主图的最后一层完成。窗口或尺寸变化时旧目标须释放。
 - 动画封面持有帧像素，切换时更换数组引用。OpenGL 沿用分块上传，Vulkan 使用渲染线程上的可复用 BGRA 暂存 Bitmap 和逐句柄 GPU Surface，写前释放旧快照，删除纹理和关闭上下文时释放资源。上传失败恢复原有按需光栅图像路径。静态资源、首次解码和主题颜色提取仍可使用 CPU。
+- 2026-12-18 起，AnimatedCoverTexture 在渲染线程按整段动画的 RGBA 字节数预留预算，单段最多 24 帧及 24 MiB，全局 48 MiB。该预算不含驱动额外开销。帧零保留原句柄，后续帧首次出现时分配独立纹理，往返播放时切换句柄。超限或额外上传失败时回到单纹理更新。使用方绘制时须重新取当前句柄。
+- TextureManager 淘汰动画时从对象释放所有帧，直接删除和 SkijaImages.clear 也会回收缓存。上下文重建后首次使用缓存过的动画时重新分配基底。检查往返播放时同一帧句柄复用和删除路径。
 
 ### 26.2 / 26.3 Vulkan 最终 HUD 图层复用（2026-12-18）
 

@@ -74,6 +74,15 @@ public class DynamicTexture extends AbstractTexture {
         this.allocateTexture(textureWidth, textureHeight);
     }
 
+    /** Render-thread only. The animation owns the immutable pixels, this texture owns just a handle. */
+    DynamicTexture(int width, int height, int[] pixels) {
+        this.width = width;
+        this.height = height;
+        this.dynamicTextureData = pixels;
+        this.linear = true;
+        this.allocateTexture(width, height);
+    }
+
     private void extractAlphaData(BufferedImage img) {
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {

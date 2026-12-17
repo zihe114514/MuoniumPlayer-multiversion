@@ -301,11 +301,12 @@ class SkijaTrailGpuTest {
             var awt = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(data));
             SkijaText.register(awt, data);
             try (var font = new com.muoniumplayer.core.rendering.font.CFontRenderer(awt, 24f)) {
-                for (boolean row : new boolean[]{false, true}) {
+                for (int variant = 0; variant < 4; variant++) {
+                    boolean row = variant == 3;
                     int w = row ? 128 : 96, h = row ? 48 : 96;
                     int x = row ? 0 : 143, y = row ? 0 : 13;
                     var glow = new com.muoniumplayer.core.rendering.font.GpuTextGlow(font, row ? "Glow" : "A",
-                            w, h, 24, 1, .8f, 0xff6020, row);
+                            w, h, 24, 1, .8f, 0xff6020, row, 0xff8040, Math.min(2, variant));
                     assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, x, y, gpu.capacityWidth, gpu.capacityHeight));
                     ByteBuffer pixels = gpu.read(256, 128);
                     int coverage = 0, warm = 0;
@@ -316,7 +317,7 @@ class SkijaTrailGpuTest {
                         if (a > 2 && Byte.toUnsignedInt(pixels.get(p)) > Byte.toUnsignedInt(pixels.get(p + 2))) warm++;
                     }
                     assertTrue(coverage > 500 && warm > 8, "empty or untinted GPU glow, row=" + row);
-                    System.out.println("[GpuGlow] row=" + row + " alpha=" + coverage + " warm=" + warm);
+                    System.out.println("[GpuGlow] variant=" + variant + " row=" + row + " alpha=" + coverage + " warm=" + warm);
                 }
             } finally {
                 com.muoniumplayer.core.rendering.font.GpuTextGlow.release();

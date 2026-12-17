@@ -390,7 +390,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         return transition.alpha == 1.0 && !SonnetTextTransitions.filtered(transition);
     }
 
-    /** 只错开稳定批次首次显示时最贵的一层，避免每个活动字形都占用过渡帧。 */
+    /** 稳定批次从外圈到内圈预热，每个空闲帧至多新烘一层。 */
     private void prewarmGlow(SonnetTextScene scene, double timeMs, WorldLyricsSettings settings) {
         if (!stableGlyphBatching || !settings.glowEnabled || settings.glowStrength <= 0.004f
                 || !fonts.canPrewarm()) return;

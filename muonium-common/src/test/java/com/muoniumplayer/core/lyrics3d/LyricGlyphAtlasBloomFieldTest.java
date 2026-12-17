@@ -35,6 +35,18 @@ class LyricGlyphAtlasBloomFieldTest {
         final List<int[]> pixels = new ArrayList<>();
         final List<Object> deleted = new ArrayList<>();
         boolean reject;
+        boolean tint;
+        boolean gpu;
+        boolean rejectGpu;
+        com.muoniumplayer.core.rendering.font.GpuTextGlow job;
+
+        @Override public boolean supportsInkTint() { return tint; }
+        @Override public boolean supportsGpuGlow() { return gpu; }
+        @Override public boolean drawGpuGlow(Object page, int x, int y,
+                                              com.muoniumplayer.core.rendering.font.GpuTextGlow glow) {
+            job = glow;
+            return !rejectGpu;
+        }
 
         @Override
         public Object createPage(int width, int height) {
@@ -51,6 +63,35 @@ class LyricGlyphAtlasBloomFieldTest {
         @Override
         public void deletePage(Object page) {
             deleted.add(page);
+        }
+    }
+
+    @Test
+    void prewarmedWhiteInkSurvivesTintChangesAndKeepsOriginalModulation() {
+        host.tint = true;
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells("A", 0x123456, false, 0, .5f, 0, 0);
+        assertEquals(1, host.pixels.size());
+        var cell = LyricGlyphAtlas.getInkCell('A', 0x008080);
+        assertNotNull(cell);
+        assertSame(cell, LyricGlyphAtlas.getInkCell('A', 0xfe0099));
+        assertEquals(1, host.pixels.size());
+        assertEquals(0xff4010, LyricGlyphAtlas.inkVertexRgb('字', 0xff8040));
+        assertEquals(0xff8040, LyricGlyphAtlas.inkVertexRgb('★', 0xff8040));
+    }
+
+    @Test
+    void lowerTiersUseGpuAndRejectedDrawFillsSameCellOnCpu() {
+        host.gpu = true;
+        for (int tier : new int[]{TextGlow.GLOW_TIER_STANDARD, TextGlow.GLOW_TIER_HIGH}) {
+            LyricGlyphAtlas.beginFrame();
+            host.rejectGpu = tier == TextGlow.GLOW_TIER_HIGH;
+            var cell = LyricGlyphAtlas.getGlowCell('A', .8f, 1, 0xff6020, 0x804020, tier);
+            assertNotNull(cell);
+            assertEquals(tier, host.job.tier());
+            assertEquals(0x804020, host.job.inkRgb());
+            assertEquals(host.rejectGpu ? 1 : 0, host.pixels.size());
+            assertSame(cell, LyricGlyphAtlas.getGlowCell('A', .8f, 1, 0xff6020, 0x804020, tier));
         }
     }
 

@@ -83,6 +83,9 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     }
 
     @Override
+    public boolean supportsInkTint() { return true; }
+
+    @Override
     public boolean supportsGpuGlow() {
         return GpuTextGlow.enabled() && RenderSystem.isOnRenderThread()
                 && (SkijaImages.usesRasterTextures() ? SkijaVulkanLayer.lyricsReady() : SkijaTrailRenderer.available());

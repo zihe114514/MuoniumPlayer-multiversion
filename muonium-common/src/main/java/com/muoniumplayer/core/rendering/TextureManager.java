@@ -2,6 +2,7 @@ package com.muoniumplayer.core.rendering;
 
 import com.google.common.collect.Maps;
 import lombok.Getter;
+import com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture;
 import com.muoniumplayer.core.rendering.texture.DynamicTexture;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.utils.Location;
@@ -39,10 +40,10 @@ public class TextureManager {
     }
 
     public void deleteTexture(Location textureLocation) {
-        ITextureObject itextureobject = this.getTexture(textureLocation);
-
-        if (itextureobject != null) {
-            this.mapTextureObjects.remove(textureLocation);
+        ITextureObject itextureobject = this.mapTextureObjects.remove(textureLocation);
+        if (itextureobject instanceof AnimatedCoverTexture animation) {
+            animation.deleteTexture();
+        } else if (itextureobject != null) {
             TextureUtil.deleteTexture(itextureobject.getGlTextureId());
         }
     }
