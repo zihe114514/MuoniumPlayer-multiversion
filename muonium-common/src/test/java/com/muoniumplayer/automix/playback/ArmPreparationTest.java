@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.automix.playback;
 
 import org.junit.jupiter.api.Test;
 

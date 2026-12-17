@@ -6,7 +6,9 @@ import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.automix.inference.AutomixWork;
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.preload.AudioPrefetch;
 import com.muoniumplayer.core.settings.MediaStorage;
+import com.muoniumplayer.core.utils.Tuple;
 
 import java.io.File;
 import java.util.Set;
@@ -19,9 +21,30 @@ import static com.muoniumplayer.core.ncm.music.PlaybackFiles.cachedAudioFile;
 import static com.muoniumplayer.core.ncm.music.PlaybackFiles.resolvePlayableAudioFile;
 import static com.muoniumplayer.core.ncm.music.PlaybackFiles.trackDisplayName;
 
-/** 房间预取和 AUTOMIX 预热。去重和静默标记仅覆盖后台准备期间。 */
+/** 下一首音频预取、房间预取和 AUTOMIX 预热。去重和静默标记仅覆盖后台准备期间。 */
 final class PlaybackWarmup {
     private PlaybackWarmup() {}
+
+    /** 只有缓存未命中才解析地址，失败留给实播端的换源与提示处理。 */
+    static void prefetchTrackAudio(Music song, AudioPrefetch.Attempt attempt) {
+        beginQuietDownload();
+        try {
+            if (!attempt.current()) return;
+            if (cachedAudioFileFor(song) != null) return;
+            if (!attempt.claimMiss()) return;
+            Tuple<String, String> playUrl = song.getPlayUrl();
+            if (playUrl == null || !attempt.current()) return;
+            File file = PlaybackDeckFactory.getMusicFile(playUrl, song);
+            if (file != null && file.isFile()) {
+                System.out.println("[Music/Prefetch] 已提前取满 " + song.getName()
+                        + "：" + PlaybackMemoryLimits.megabytes(file.length()) + "MB");
+            }
+        } catch (Throwable failure) {
+            System.out.println("[Music/Prefetch] 提前取流未命中 " + song.getName() + "：" + failure);
+        } finally {
+            endQuietDownload();
+        }
+    }
 
     // ─────────────────── 房间队列的提前下载与 automix profile 预热 ───────────────────
     //
@@ -50,7 +73,7 @@ final class PlaybackWarmup {
      * {@code musicInfo.downloading} 一律不许因此打到<b>正在播放的那一首</b>上。
      *
      * <p>刻意按线程记：预热线程与播放线程会同时在下载不同的歌，共用一位就会把真人那一次的
-     * 进度条一起吞掉，那比多弹一张卡更糟。只在这两条链的入口置位，出口必清除。
+     * 进度条一起吞掉，那比多弹一张卡更糟。每条后台取流路径在入口置位，出口必清除。
      */
     private static final ThreadLocal<Boolean> QUIET_DOWNLOAD = new ThreadLocal<>();
 

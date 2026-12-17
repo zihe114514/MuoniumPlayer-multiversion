@@ -1,5 +1,6 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.queue;
 
+import com.muoniumplayer.core.ncm.music.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -30,36 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 同步什么：队列怎么动，读数自己就跟着变。不启动 Minecraft、不联网，纯数据结构层面的事。</p>
  */
 class PlayNextLedgerTest {
-
-    @Test
-    void repeatedRoomBroadcastDoesNotInvalidatePreparedDeck() {
-        synchronized (CloudMusic.playNextLedger) {
-            List<Music> original = CloudMusic.playList;
-            int previousIndex = CloudMusic.curIdx;
-            long revision = CloudMusic.queueRevision;
-            try {
-                List<Music> queue = songs(3);
-                Music current = queue.get(0);
-                Music next = song(22);
-                CloudMusic.playList = queue;
-                CloudMusic.curIdx = 0;
-                assertFalse(CloudMusic.setRoomNextTrack(current));
-                assertTrue(CloudMusic.setRoomNextTrack(next));
-                assertEquals(List.of(current, next), queue);
-                assertFalse(CloudMusic.setRoomNextTrack(next));
-                assertEquals(revision + 1, CloudMusic.queueRevision);
-                assertTrue(CloudMusic.setRoomNextTrack(null));
-                assertFalse(CloudMusic.setRoomNextTrack(null));
-                assertEquals(List.of(current), queue);
-                assertEquals(revision + 2, CloudMusic.queueRevision);
-            } finally {
-                CloudMusic.playList = original;
-                CloudMusic.curIdx = previousIndex;
-                CloudMusic.queueRevision = revision;
-            }
-        }
-    }
-
 
     @Test
     @DisplayName("待播数只数紧跟当前曲目的连续段，点击顺序就是将要播放的顺序")

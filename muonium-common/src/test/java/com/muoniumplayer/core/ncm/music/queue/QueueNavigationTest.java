@@ -1,5 +1,6 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.queue;
 
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.CloudMusic.PlayMode;
 import org.junit.jupiter.api.Test;
 

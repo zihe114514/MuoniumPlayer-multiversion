@@ -9,6 +9,7 @@ import com.muoniumplayer.automix.planning.AutomixPlanCache;
 import com.muoniumplayer.automix.planning.AutomixPlanner;
 import com.muoniumplayer.automix.planning.FoliaAutomixPlanner;
 import com.muoniumplayer.automix.planning.FoliaTransitionStyle;
+import com.muoniumplayer.automix.playback.ArmPreparation;
 import com.muoniumplayer.automix.playback.AutomixAudioTasks;
 import com.muoniumplayer.automix.playback.AutomixTransitionEngine;
 import com.muoniumplayer.automix.playback.FoliaVocalStem;
@@ -24,6 +25,11 @@ import com.muoniumplayer.core.ncm.music.lyrics.LyricRequests;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricSearchHit;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricSelection;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricTimelineSupport;
+import com.muoniumplayer.core.ncm.music.preload.AudioPrefetch;
+import com.muoniumplayer.core.ncm.music.preload.PreparationSchedule;
+import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
+import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
+import com.muoniumplayer.core.ncm.music.queue.QueueNavigation;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import repackage.com.jsyn.exceptions.ChannelMismatchException;
@@ -347,47 +353,20 @@ public class CloudMusic implements SharedConstants {
 
     /** 先看原位置，再找移动过的同一个对象。等值的另一首不能接管这次点播。 */
     static int findQueueEntry(List<Music> queue, int preferred, Music selected) {
-        if (selected == null) return -1;
-        if (preferred >= 0 && preferred < queue.size() && queue.get(preferred) == selected) return preferred;
-        for (int i = 0; i < queue.size(); i++) {
-            if (queue.get(i) == selected) return i;
-        }
-        return -1;
+        return QueueNavigation.findEntry(queue, preferred, selected);
     }
 
     /** 切入随机模式保留当前对象，沿用同一列表实例供播放线程识别。 */
     private static void prepareRandomQueue() {
         synchronized (playNextLedger) {
-            if (playList == null || playList.size() < 2) return;
-            int current = findQueueEntry(playList, curIdx, currentlyPlaying);
-            if (current < 0) current = Math.max(0, Math.min(curIdx, playList.size() - 1));
-            List<Music> shuffled = new ArrayList<>(playList);
-            Music anchor = shuffled.remove(current);
-            Collections.shuffle(shuffled);
-            shuffled.add(0, anchor);
-            Collections.copy(playList, shuffled);
+            if (!QueueNavigation.shuffleAroundCurrent(playList, curIdx, currentlyPlaying)) return;
             curIdx = 0;
             clearQueuedNext();
         }
     }
 
     private static void reshuffleRandomQueueForNextCycle(List<Music> songs) {
-        if (songs.size() < 2) {
-            return;
-        }
-
-        Music justFinished = currentlyPlaying;
-        Collections.shuffle(songs);
-
-        // 避免一个随机轮次结束后立刻又播放刚刚结束的那首。
-        if (justFinished != null && songs.get(0).equals(justFinished)) {
-            for (int i = 1; i < songs.size(); i++) {
-                if (!songs.get(i).equals(justFinished)) {
-                    Collections.swap(songs, 0, i);
-                    break;
-                }
-            }
-        }
+        QueueNavigation.shuffleNextCycle(songs, currentlyPlaying);
     }
 
     public static volatile boolean dontAdd = false;
@@ -1510,8 +1489,7 @@ public class CloudMusic implements SharedConstants {
         private volatile AudioPlayer incomingForHandover;
         private volatile ManualSelection manualSelection;
         private volatile ManualSelection naturalSelection;
-        private volatile long nextCrossfadePrepareAt;
-        private volatile int naturalPrepareAttempts;
+        private final PreparationSchedule schedule = new PreparationSchedule();
         private volatile boolean preparingSong;
         private long preparingRequestNanos;
         private volatile long islandRequestNanos;
@@ -1521,10 +1499,6 @@ public class CloudMusic implements SharedConstants {
         /** 当前预备的所有权令牌；队列修订时取消其独占分析任务。 */
         private volatile ArmPreparation armPreparation;
 
-        /** 当前曲目已进行的预备尝试次数：瞬时失败会重试，而彻底损坏则停止。 */
-        private volatile int armAttempts;
-        /** 下一次预备尝试可以开始的最早墙钟时间，即重试冷却时间。 */
-        private volatile long nextArmAt;
         /** 本线程最后响应过的队列修订号；用户改动队列会使预备失效。 */
         private volatile long seenQueueRevision = -1L;
         /** 当预备好的播放牌接管时由等待循环设置，使 {@code run()} 跳过重新开始。 */
@@ -1541,24 +1515,7 @@ public class CloudMusic implements SharedConstants {
          * 播放线程上，即使请求来自网络线程。</p>
          */
         private volatile boolean roomHandoverRequested;
-        /** 当前曲目已进行的预取尝试次数：不稳定的 FM 响应会重试，但最终停止。 */
-        private volatile int fmPrefetchAttempts;
-        /** 下一次私人 FM 预取尝试可以开始的最早墙钟时间。 */
-        private volatile long nextFmPrefetchAt;
-        /**
-         * 下一首「只下载不解播放牌」的预取是否在跑，见 {@link #maybePrefetchNextTrackAudio}。
-         *
-         * <p>与 {@link #arming} 分开记：这一条是挂在逐首预备没做成的那些场合后面的（用户关了
-         * 无缝切换、或它这一首三份预算都用完了），两者不该共用一个开关。</p>
-         */
-        private volatile boolean prefetchingAudio;
-        // 与播放牌共用状态锁。旧任务的 finally 只能释放自己申请的槽位。
-        private long prefetchTicket;
-        private CompletableFuture<Void> audioPrefetchJob;
-        /** 当前曲目已进行的音频预取尝试次数（与 {@link #armAttempts} 同一本账，各自一首一份）。 */
-        private volatile int audioPrefetchAttempts;
-        /** 下一次音频预取可以开始的最早墙钟时间。 */
-        private volatile long nextAudioPrefetchAt;
+        private final AudioPrefetch audioPrefetch = new AudioPrefetch(PLAYER_STATE_LOCK);
         /** 仅托管宿主播放牌；曲线、暂停时钟和音频任务归独立执行器。 */
         private final AutomixTransitionEngine<AudioPlayer> automixPlayback =
                 new AutomixTransitionEngine<>(AUTOMIX_DECKS, AutomixAudioTasks.INSTANCE,
@@ -1676,7 +1633,7 @@ public class CloudMusic implements SharedConstants {
                 }
                 if (playThread == this && !isPlaybackCancelled()) playing.set(false);
             } finally {
-                cancelAudioPrefetch();
+                audioPrefetch.cancel();
                 cancelNaturalSelection();
                 // 正在混音中途的播放牌不是活动播放器，所以其他任何路径都不会释放它。
                 cancelManualSelection();
@@ -1763,7 +1720,7 @@ public class CloudMusic implements SharedConstants {
             PlaybackSession activeSession = session;
             if (activeSession != null) activeSession.invalidate();
             interrupt();
-            cancelAudioPrefetch();
+            audioPrefetch.cancel();
             AudioPlayer activePlayer;
             ArmedTrack prepared;
             AutomixTransitionEngine.Transition<AudioPlayer> fade;
@@ -2378,7 +2335,7 @@ public class CloudMusic implements SharedConstants {
             if (natural != null && natural.failure != null && MediaStorage.memoryOnly()) {
                 // Optional preloading can lose a memory reservation to a manual selection.
                 cancelNaturalSelection();
-                nextCrossfadePrepareAt = System.currentTimeMillis() + NATURAL_PREPARE_RETRY_MILLIS;
+                schedule.deferNatural(System.currentTimeMillis());
                 natural = null;
             }
             if (natural != null && natural.failure != null) {
@@ -2395,13 +2352,13 @@ public class CloudMusic implements SharedConstants {
                     return NaturalStep.STOP;
                 }
                 // 可重试的预备失败不打断当前歌曲。最后一次失败留到真正需要交接时再提示。
-                if (naturalPrepareAttempts < MAX_NATURAL_PREPARE_ATTEMPTS) {
+                if (!schedule.naturalExhausted()) {
                     cancelNaturalSelection();
-                    nextCrossfadePrepareAt = System.currentTimeMillis() + NATURAL_PREPARE_RETRY_MILLIS;
+                    schedule.deferNatural(System.currentTimeMillis());
                 }
                 natural = null;
             }
-            if (!MediaStorage.memoryOnly() && naturalSelection == null && naturalPrepareAttempts >= MAX_NATURAL_PREPARE_ATTEMPTS
+            if (!MediaStorage.memoryOnly() && naturalSelection == null && schedule.naturalExhausted()
                     && (activePlayer.isFinished() || !playing.get())) {
                 awaitingPlaybackAction = true;
                 playing.set(false);
@@ -2610,48 +2567,10 @@ public class CloudMusic implements SharedConstants {
         // 并静默保持在第二副播放牌上，到计划时刻两副播放牌交叉淡化。
         // 关闭 AutomixSettings 后这一切都不运行，原流程原样使用。
 
-        /** 下一首曲目可以开始预备的播放位置之后。 */
-        private static final long EARLY_ARM_MILLIS = 10_000L;
-        /**
-         * 私人 FM 开始预备下一首的播放位置。比 {@link #EARLY_ARM_MILLIS} 更早：预备本身要走一次网络
-         * 请求，拿回来之后 automix 还要解析、下载、可能转码、再解码，越早接上队列越有机会真的无缝。
-         * 又不是 0：用户连点跳过时每首都立刻打一次接口纯属浪费，还会把推荐白白塞进去重表。
-         */
-        private static final long FM_PREFETCH_AFTER_MILLIS = 5_000L;
-        /** 每首歌允许的预备次数；连续失败就让位给"播完再请求下一批"的旧兜底路径。 */
-        private static final int MAX_FM_PREFETCH_ATTEMPTS = 3;
-        /** 预备失败后的冷却，避免接口异常时被 10ms 的监督 tick 反复敲。 */
-        private static final long FM_PREFETCH_RETRY_MILLIS = 15_000L;
-        /** automix 放弃并让普通切换运行之前，每首歌允许的尝试次数。 */
-        private static final int MAX_ARM_ATTEMPTS = 3;
-        /** 预备尝试之间的冷却时间，避免每个 tick 都敲打一个失败的源。 */
-        private static final long ARM_RETRY_MILLIS = 20_000L;
-        /**
-         * 音频预取最早开始的位置。设得很早，但它真正的开始时间不由这里决定：automix 开着时，
-         * 它要等逐首预备把自己那三份预算用完（一份冷却 20 秒）才让过来，那道闸才是实际下限。
-         * 这里只管「别在开播第一秒就去抢」。
-         *
-         * <p>为什么值得提前：YouTube 那一份配额是一台出口 IP 的字节余额，约「一秒攒一秒播放量」，
-         * 一首四分钟的歌最坏要等将近曲长才取得完。这段等待消不掉，但能挪到上一首还在响的时候花掉。
-         * 汽水更极端：它落盘之后还有一次整曲 AAC→WAV 转码（见
-         * {@link CloudMusic#worthAudioPrefetch}），那一趟以前是几十秒量级，现在换成 ffmpeg
-         * 快路径也要一两秒。同样是消不掉的，同样只能挪到前面花。</p>
-         */
-        private static final long AUDIO_PREFETCH_AFTER_MILLIS = 3_000L;
-        /** 每首歌允许的音频预取次数；失败几次就认了，真轮到它时实播那条链会自己重走。 */
-        private static final int MAX_AUDIO_PREFETCH_ATTEMPTS = 2;
-        /** 音频预取失败后的冷却（预取本身可能跑几分钟，冷却给得比 arm 宽）。 */
-        private static final long AUDIO_PREFETCH_RETRY_MILLIS = 60_000L;
         /** 手动切换的短交叠时长。 */
         private static final long MANUAL_SKIP_FADE_MILLIS = 1_200L;
         /** 自然队列推进的无分析重叠时长。 */
         private static final long NATURAL_QUICK_MIX_MILLIS = 1_200L;
-        /** 播放稳定后尽早预备，让网络音源有整首歌的下载跑道。 */
-        private static final long NATURAL_PREPARE_AFTER_MILLIS = 10_000L;
-        /** 短曲仍需在尾部窗口触发预备。 */
-        private static final long NATURAL_PREPARE_LEAD_MILLIS = 30_000L;
-        private static final long NATURAL_PREPARE_RETRY_MILLIS = 5_000L;
-        private static final int MAX_NATURAL_PREPARE_ATTEMPTS = 4;
         /**
  * 在计划的交接前多久，静默启动已预备的播放牌。
  *
@@ -2771,22 +2690,17 @@ public class CloudMusic implements SharedConstants {
         private void maybePrepareNextForCrossfade(AudioPlayer activePlayer) {
             if (arming || (activePlayer != null && activePlayer.streamPending())) return;
             if (manualSelection != null || naturalSelection != null || armed != null || automixPlayback.isActive()) return;
-            if (AutomixSettings.isEnabled() && armAttempts < MAX_ARM_ATTEMPTS) return;
-            if (naturalPrepareAttempts >= MAX_NATURAL_PREPARE_ATTEMPTS) return;
+            if (schedule.yieldToAutomix(AutomixSettings.isEnabled())) return;
             if (awaitingPlaybackAction || dontAdd || personalFmActive || activePlayer == null
                     || !activePlayer.isUsable() || !isSessionUsable(session)) return;
             if (MpPartyClient.inRoom() || NeteaseListenTogetherService.isActive()
                     || KuGouListenTogetherService.isActive()) return;
 
             long now = System.currentTimeMillis();
-            if (now < nextCrossfadePrepareAt) return;
+            if (!schedule.naturalReady(now)) return;
             long duration = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
-            if (duration <= 0L || (position < NATURAL_PREPARE_AFTER_MILLIS
-                    && duration - position > NATURAL_PREPARE_LEAD_MILLIS)) return;
-
-            // 留给同一首在途预取先完成，临近曲尾时优先保证播放牌能及时就绪。
-            if (prefetchingAudio && duration - position > NATURAL_PREPARE_LEAD_MILLIS) return;
+            if (!schedule.naturalDue(position, duration, audioPrefetch.running())) return;
             ManualSelection selection;
             synchronized (playNextLedger) {
                 int nextIndex = peekNextIndex();
@@ -2800,8 +2714,7 @@ public class CloudMusic implements SharedConstants {
             synchronized (PLAYER_STATE_LOCK) {
                 if (manualSelection != null || naturalSelection != null || !isSessionUsable(selection.session)
                         || selection.songs != playList || selection.queueRevision != queueRevision) return;
-                nextCrossfadePrepareAt = now + NATURAL_PREPARE_RETRY_MILLIS;
-                naturalPrepareAttempts++;
+                schedule.naturalStarted(now);
                 naturalSelection = selection;
                 try {
                     selection.preparation = BackgroundWork.submitCancellable(
@@ -2813,24 +2726,15 @@ public class CloudMusic implements SharedConstants {
         }
 
         private void resetArmState() {
-            cancelAudioPrefetch();
-            armAttempts = 0;
-            nextArmAt = 0L;
+            audioPrefetch.reset();
+            schedule.trackChanged();
             if (naturalSelection != null) cancelNaturalSelection();
-            nextCrossfadePrepareAt = 0L;
-            naturalPrepareAttempts = 0;
             // 一个从未被服务的请求（其 session 先已消亡）不得作用于接下来启动的曲目，
             // 因为用户要求退出的是另一首歌。
             manualSkipRequested = false;
-            // 预备下一首同样按"每首歌一份预算"计：交接到新的一首之后要能重新预备。
             roomHandoverRequested = false;
-            fmPrefetchAttempts = 0;
-            nextFmPrefetchAt = 0L;
             // 试听救援的乒乓预算同样一首一份：交接落到新的一首之后要能再救。
             armTrialSwitches = 0;
-            // 音频预取的预算也按「一首一份」重开：交接落到新的一首，就要能再替它的下一首选一次。
-            audioPrefetchAttempts = 0;
-            nextAudioPrefetchAt = 0L;
         }
 
         /**
@@ -2847,7 +2751,6 @@ public class CloudMusic implements SharedConstants {
          */
         private void maybePrefetchPersonalFm(AudioPlayer activePlayer) {
             if (!personalFmActive || dontAdd || awaitingPlaybackAction) return;
-            if (fmPrefetchAttempts >= MAX_FM_PREFETCH_ATTEMPTS) return;
             if (activePlayer == null || !isSessionUsable(session)) return;
 
             List<Music> queue = playList;
@@ -2855,54 +2758,31 @@ public class CloudMusic implements SharedConstants {
             if (queue == null || curIdx < 0 || curIdx + 1 != queue.size()) return;
 
             long now = System.currentTimeMillis();
-            if (now < nextFmPrefetchAt) return;
+            if (!schedule.fmReady(now)) return;
 
             long total = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
-            if (total <= 0L) return;
-
-            // 播够一段时间，或者已经逼近尾声、再不预备就赶不上了。以先到者为准，和 arm 的判定同构。
             long lead = AutomixSettings.getOverlapMillis() + AutomixSettings.ARM_LEAD_MILLIS;
-            if (position < FM_PREFETCH_AFTER_MILLIS && total - position > lead) return;
+            if (!schedule.fmDue(position, total, lead)) return;
 
-            fmPrefetchAttempts++;
-            nextFmPrefetchAt = now + FM_PREFETCH_RETRY_MILLIS;
+            schedule.fmStarted(now);
             PersonalFmManager.prefetchNextAsync(queue);
         }
 
-        /**
-         * 当前这首还在放的时候，把下一首的音频按实播那套缓存键提前落到磁盘。
-         *
-         * <p><b>逐首预备</b>那条链（{@link #maybeArmNextTrack} → {@code armTrack}）本来就在做这件事，
-         * 而且做得更多：它还顺手解码并持有第二张播放牌。所以这一条只补它没做成的那些场合 ——
-         * 用户关掉了无缝切换、它这一首三次尝试都没成、或它下一首根本猜不出来。判定就用它自己的
-         * 那几个状态位，不加第二套协商：</p>
-         *
-         * <ul>
-         *   <li>{@code arming}／{@code armed} 有一个活着 → 让路，那张牌已经在下了；</li>
-         *   <li>automix 开着而 {@code armAttempts} 还没用完 → 也让路，先让 arm 把它那三份预算
-         *       试完（它一次冷却 20 秒，最晚约在开播一分钟后交棒给这里）。</li>
-         * </ul>
-         *
-         * <p>只做「落到磁盘」这一步，不建播放牌、不碰 {@code curIdx} 与队列，也绝不改动正在播的
-         * 这一首的任何状态：解析下一首时写入的是它自己那个 {@code Music} 对象上的播放侧字段，
-         * 与逐首预备那条链做的是同一件事。</p>
-         */
+        /** 仅在预备播放牌让路后安排下一首的静默下载，磁盘探测留在后台。 */
         private void maybePrefetchNextTrackAudio(AudioPlayer activePlayer) {
             if (MediaStorage.memoryOnly()) return;
-            if (prefetchingAudio || arming || armed != null || naturalSelection != null || manualSelection != null) return;
-            if (AutomixSettings.isEnabled() && armAttempts < MAX_ARM_ATTEMPTS) return;
-            if (audioPrefetchAttempts >= MAX_AUDIO_PREFETCH_ATTEMPTS) return;
+            if (audioPrefetch.running() || arming || armed != null || naturalSelection != null || manualSelection != null) return;
+            if (schedule.yieldToAutomix(AutomixSettings.isEnabled())) return;
             if (dontAdd || awaitingPlaybackAction || manualSkipRequested) return;
             if (activePlayer == null || !isSessionUsable(session)) return;
 
             long now = System.currentTimeMillis();
-            if (now < nextAudioPrefetchAt) return;
+            if (!audioPrefetch.ready(now)) return;
 
             long total = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
-            if (total <= 0L) return;
-            if (position < AUDIO_PREFETCH_AFTER_MILLIS) return;
+            if (!audioPrefetch.due(position, total)) return;
 
             final Music song;
             final long armRevision;
@@ -2915,59 +2795,9 @@ public class CloudMusic implements SharedConstants {
             if (!worthAudioPrefetch(song)) return;
             synchronized (PLAYER_STATE_LOCK) {
                 final long armGeneration = generation.get();
-                if (!prefetchStillValid(armGeneration, armRevision) || !isSessionUsable(session)) return;
-                nextAudioPrefetchAt = now + AUDIO_PREFETCH_RETRY_MILLIS;
-                prefetchingAudio = true;
-                long ticket = ++prefetchTicket;
-                audioPrefetchJob = BackgroundWork.submit(() ->
-                        prefetchTrackAudio(song, armGeneration, armRevision, ticket));
-                if (audioPrefetchJob.isCompletedExceptionally()) prefetchingAudio = false;
-            }
-        }
-
-        private void cancelAudioPrefetch() {
-            synchronized (PLAYER_STATE_LOCK) {
-                ++prefetchTicket;
-                if (audioPrefetchJob != null) audioPrefetchJob.cancel(false);
-                audioPrefetchJob = null;
-                prefetchingAudio = false;
-            }
-        }
-
-        /**
-         * 后台跑一次「解析 → 下载 → 解码」，把结果留在磁盘上就走。
-         *
-         * <p>失败只留一行日志：提前取没取到，正确的处理是「等真轮到它时按实播再走一遍完整链路」
-         * （包括超 4 分钟放弃、跨源换轨那些），预取没有资格替这首歌判定能不能播。</p>
-         */
-        private void prefetchTrackAudio(Music song, long expectedGeneration, long expectedRevision, long ticket) {
-            PlaybackWarmup.beginQuietDownload();
-            try {
-                if (!prefetchStillValid(expectedGeneration, expectedRevision)) return;
-                // 探测也会遍历缓存目录，只在后台做，命中不扣取流次数。
-                if (cachedAudioFileFor(song) != null) return;
-                synchronized (PLAYER_STATE_LOCK) {
-                    if (ticket != prefetchTicket || !prefetchStillValid(expectedGeneration, expectedRevision)) return;
-                    audioPrefetchAttempts++;
-                }
-                Tuple<String, String> playUrl = song.getPlayUrl();
-                if (playUrl == null) return;      // 解析不出直链：留给实播那条链去换源
-                if (!prefetchStillValid(expectedGeneration, expectedRevision)) return;
-                File file = PlaybackDeckFactory.getMusicFile(playUrl, song);
-                if (file != null && file.isFile()) {
-                    System.out.println("[Music/Prefetch] 已提前取满 " + song.getName()
-                            + "：" + PlaybackMemoryLimits.megabytes(file.length()) + "MB");
-                }
-            } catch (Throwable failure) {
-                System.out.println("[Music/Prefetch] 提前取流未命中 " + song.getName() + "：" + failure);
-            } finally {
-                PlaybackWarmup.endQuietDownload();
-                synchronized (PLAYER_STATE_LOCK) {
-                    if (ticket == prefetchTicket) {
-                        prefetchingAudio = false;
-                        audioPrefetchJob = null;
-                    }
-                }
+                if (!isSessionUsable(session)) return;
+                audioPrefetch.start(now, () -> prefetchStillValid(armGeneration, armRevision),
+                        attempt -> PlaybackWarmup.prefetchTrackAudio(song, attempt));
             }
         }
 
@@ -2995,32 +2825,22 @@ public class CloudMusic implements SharedConstants {
                 // 用户改变了接下来要播放的内容。之前预备的东西解码的是错误的曲目，而且
                 // 尝试预算属于旧的预测，因此两者都被重置。
                 seenQueueRevision = revision;
-                cancelAudioPrefetch();
-                audioPrefetchAttempts = 0;
-                nextAudioPrefetchAt = 0L;
-                naturalPrepareAttempts = 0;
-                nextCrossfadePrepareAt = 0L;
-                armAttempts = 0;
-                nextArmAt = 0L;
+                audioPrefetch.reset();
+                schedule.queueChanged();
                 cancelArmedTrack();
             }
             if (armed != null || arming || naturalSelection != null || manualSelection != null) return;
             if (activePlayer != null && activePlayer.streamPending()) return;
-            if (armAttempts >= MAX_ARM_ATTEMPTS) return;
             if (!AutomixSettings.isEnabled() || awaitingPlaybackAction) return;
             if (activePlayer == null || !isSessionUsable(session)) return;
 
             long now = System.currentTimeMillis();
-            if (now < nextArmAt) return;
+            if (!schedule.armReady(now)) return;
 
             long total = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
-            if (total <= 0L) return;
-
             long lead = AutomixSettings.getOverlapMillis() + AutomixSettings.ARM_LEAD_MILLIS;
-            // 曲目要么已稳定进入播放，要么已接近尾声，预备不能再等待。
-            // 两者中先发生者为准。
-            if (position < EARLY_ARM_MILLIS && total - position > lead) return;
+            if (!schedule.armDue(position, total, lead)) return;
 
             final int nextIndex;
             final Music nextSong;
@@ -3028,13 +2848,13 @@ public class CloudMusic implements SharedConstants {
                 if (revision != queueRevision) return;
                 nextIndex = peekNextIndex();
                 if (nextIndex < 0 || nextIndex >= playList.size()) {
-                    armAttempts = MAX_ARM_ATTEMPTS;
+                    schedule.noArmTarget();
                     return;
                 }
                 nextSong = playList.get(nextIndex);
             }
             if (nextSong == null) {
-                armAttempts = MAX_ARM_ATTEMPTS;
+                schedule.noArmTarget();
                 return;
             }
 
@@ -3044,8 +2864,7 @@ public class CloudMusic implements SharedConstants {
             if (RoomAutomix.awaitingPlan(nextSong)) return;
             if (!canPreload(nextSong)) return;
 
-            armAttempts++;
-            nextArmAt = now + ARM_RETRY_MILLIS;
+            schedule.armStarted(now);
             final ArmPreparation preparation = new ArmPreparation();
             synchronized (PLAYER_STATE_LOCK) {
                 if (!isSessionUsable(session) || manualSelection != null || naturalSelection != null
@@ -3958,7 +3777,7 @@ public class CloudMusic implements SharedConstants {
                 if (outgoing == null || outgoing != player || !outgoing.isUsable()
                         || (outgoing.isPausing() && (playing.get() || !outgoing.isFinished()))) return false;
 
-                cancelAudioPrefetch();
+                audioPrefetch.cancel();
                 cancelArmPreparation();
                 ManualSelection natural = naturalSelection;
                 if (natural != null && natural.session == session && natural.songs == selection.songs
@@ -4495,7 +4314,7 @@ public class CloudMusic implements SharedConstants {
             if (selection != null) {
                 if (selection.naturalAdvance) {
                     naturalSelection = null;
-                    naturalPrepareAttempts = 0;
+                    schedule.naturalAccepted();
                 } else {
                     manualSelection = null;
                 }
@@ -4610,7 +4429,7 @@ public class CloudMusic implements SharedConstants {
                     DownloadDynamicIsland.showPlaybackFailure(selection.selectedSong.getName(), "新歌启动失败，保留原曲");
                 } else if (selection != null && selection == naturalSelection) {
                     naturalSelection = null;
-                    nextCrossfadePrepareAt = System.currentTimeMillis() + NATURAL_PREPARE_RETRY_MILLIS;
+                    schedule.deferNatural(System.currentTimeMillis());
                 }
                 if (track.deck != ownedPlayer && track.deck != player) PlaybackDeckFactory.closeQuietly(track.deck);
             }
@@ -4814,7 +4633,7 @@ public class CloudMusic implements SharedConstants {
         return AutomixWork.isBusy() || active instanceof PlayThread && ((PlayThread) active).arming;
     }
 
-    static File existingPlayableAudioFile(Music song) {
+    public static File existingPlayableAudioFile(Music song) {
         return PlaybackWarmup.existingPlayableAudioFile(song);
     }
 

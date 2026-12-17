@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
 import com.muoniumplayer.core.ncm.music.CloudMusic.QueuedRemoval;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;

@@ -414,7 +414,7 @@ class RoomPrefetchStaticTest {
                 "静默位必须按线程记：预热线程与播放线程会同时在下载不同的歌，共用一个全局布尔"
                         + "就会把真人那一次的进度条一起吞掉，那比多弹一张卡更糟");
         // 三处：房间队列的提前下载、automix profile 预热、以及下一首的音频预取
-        // （CloudMusic#prefetchTrackAudio，YouTube 秒开靠它）。这个数字是会涨的哨兵，
+        // （PlaybackWarmup#prefetchTrackAudio，YouTube 秒开靠它）。这个数字是会涨的哨兵，
         // 每加一条后台取流都要同时保证下面那个 remove() 一起涨。
         assertEquals(3, count(cloud, "QUIET_DOWNLOAD.set(Boolean.TRUE);"),
                 "提前下载、profile 预热、下一首音频预取各自置位（前两者会触发 AAC→WAV 转码卡片）");

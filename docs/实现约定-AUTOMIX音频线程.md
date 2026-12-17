@@ -184,3 +184,20 @@ CloudMusic 保留普通起播、手动交接和监督入口。PairEnvelopeWarmup
 共享 `CloudMusic.PlayThread` 在 `waitForPlaybackCompletion` 校验会话和设备后，经 `observePlayback` 更新歌词、检查输出恢复、报告收听及记录续播心跳。消费跳转后的淡化取消标记仍早于 `automixPlayback.tick`。手动选择、手动下一首、预备与接缝判断先于自然交接。
 
 `advanceNaturalSelection` 在监督线程返回 `NaturalStep`。WAIT 走原有 10 ms 等待，中断后恢复中断标志并退出。RETRY 用于持锁复核时发现选择已被替换，直接重读。STOP 交回原有完成处理。HANDED_OVER 由监督循环设置交接标志并返回。无缝关闭时保留下一首预备，禁止提前 1,200 ms 截断当前曲目。静态顺序与行为复查见 ManualAutomixSelectionStaticTest、AutomixAudioThreadExecutionStaticTest、AutomixHandoverTest。
+
+## 2026-12-17 播放预备与交接的职责
+
+共享播放线程按现有次序安排私人 FM、AUTOMIX、自然切换和音频预取。核对入口为 CloudMusic.PlayThread、music.preload.PreparationSchedule、music.preload.AudioPrefetch 和 automix.playback.ArmPreparation。播放位置决定何时有资格启动，墙钟控制重试。未知或无效时长不触发预备。
+
+| 任务 | 首次可用窗口 | 重试与让路 |
+| --- | --- | --- |
+| 私人 FM | 播放满 5 秒或进入交叠加预备提前量 | 每曲最多 3 次，间隔 15 秒，队列修订不补充次数 |
+| AUTOMIX | 播放满 10 秒或进入交叠加预备提前量 | 最多 3 次，间隔 20 秒，没有候选时停止尝试，队列修订后重算 |
+| 自然切换 | 满 10 秒，或距曲尾不超过 30 秒 | 最多 4 次，间隔 5 秒。预取尚未结束时等待尾部窗口 |
+| 只下载音频 | 播放满 3 秒，磁盘缓存模式下符合预取条件的曲目 | 60 秒内不重复探测，缓存未命中后才计入最多 2 次的解析预算 |
+
+启用 AUTOMIX 且仍有尝试次数时，自然切换与只下载音频都让路。换曲重置全部窗口。队列修订重置受下一首影响的窗口，原队列锁和播放状态锁的先后关系保持不变。
+
+音频预取使用共享后台池，撤回时不强制中断正在进行的下载。任务开始、缓存未命中记账和地址解析后均检查有效性。AUTOMIX 预备任务沿用独占取消和分析结果释放路径。JSyn 音频回调不参与以上调度。
+
+回归运行 PreparationScheduleTest、AudioPrefetchTest、YouTubePrefetchStaticTest、ArmPreparationTest、QueueReorderIdentityTest 与 ManualAutomixSelectionTest。真实房间同步、音源限速和设备输出需另行实测。

@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.queue;
 
 import com.muoniumplayer.testsupport.AutomixSources;
 
@@ -60,7 +60,7 @@ class QueueFlowSorterStaticTest {
     @Test
     @DisplayName("扫描分片、可取消、且只读不扫")
     void theScanIsChunkedCancellableAndReadOnly() throws Exception {
-        String sorter = read(music("QueueFlowSorter.java"));
+        String sorter = read(music("queue/QueueFlowSorter.java"));
         assertTrue(sorter.contains("BackgroundWork.submit(batch)") && sorter.contains("BackgroundWork.submit(this)"),
                 "第一批入队 + 每片结束重新入队：缺一半就退化成「一口气占住后台池」");
         assertTrue(sorter.contains("CHUNK_SONGS"), "一片多少首要写成常量，不能靠手感");
@@ -90,7 +90,7 @@ class QueueFlowSorterStaticTest {
     @Test
     @DisplayName("落排带着它的依据：快照对不上就整个不改")
     void applyCarriesTheSnapshotThatJustifiesIt() throws Exception {
-        String sorter = read(music("QueueFlowSorter.java"));
+        String sorter = read(music("queue/QueueFlowSorter.java"));
         assertTrue(sorter.contains("reorderQueuedNext(order, songs)"),
                 "落排要交回扫描时那份快照，光交排布等于没交有效期");
 
@@ -100,7 +100,7 @@ class QueueFlowSorterStaticTest {
                 "从用户队列里移除第");
         assertTrue(commit.contains("playNextLedger.reorder(playList, curIdx, order, expected)"));
         assertTrue(commit.contains("if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++"));
-        String apply = between(read(music("PlayNextLedger.java")), "synchronized ReorderResult reorder(",
+        String apply = between(read(music("queue/PlayNextLedger.java")), "synchronized ReorderResult reorder(",
                 "synchronized boolean remove(");
         assertTrue(apply.contains("expected.size() != order.length"), "快照与排布必须一样长");
         assertTrue(apply.contains("queue.get(slot) != expected.get(i)"),
@@ -116,7 +116,7 @@ class QueueFlowSorterStaticTest {
     @Test
     @DisplayName("进阶模式关掉时，这一条等于不存在")
     void nothingHappensWhileAdvancedModeIsOff() throws Exception {
-        String sorter = read(music("QueueFlowSorter.java"));
+        String sorter = read(music("queue/QueueFlowSorter.java"));
         String request = between(sorter, "public static synchronized String request()", "private static String startBatch");
         assertTrue(request.indexOf("isAdvancedModeEnabled()") < request.indexOf("getQueuedNextSongs"),
                 "第一道闸就是总开关：关掉它连队列快照都不该读");

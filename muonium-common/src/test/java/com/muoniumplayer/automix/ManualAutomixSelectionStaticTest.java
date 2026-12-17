@@ -197,7 +197,7 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(request.indexOf("prepareManualSelection(selection)") < request.indexOf("return true;"));
 
         String prepare = region(cloud, "private void maybePrepareNextForCrossfade(", "private void resetArmState()");
-        assertTrue(prepare.contains("NATURAL_PREPARE_LEAD_MILLIS"));
+        assertTrue(prepare.contains("schedule.naturalDue(position, duration, audioPrefetch.running())"));
         assertTrue(prepare.contains("naturalSelection = selection"));
         assertTrue(prepare.contains("prepareNaturalSelection(selection), BackgroundWork.Priority.PREPARE)"));
         assertFalse(prepare.contains("AutomixPlanner.plan("));

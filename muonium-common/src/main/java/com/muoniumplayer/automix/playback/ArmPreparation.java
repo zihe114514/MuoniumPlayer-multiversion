@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.automix.playback;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -7,19 +7,19 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** 一次预备的两个后台任务。分析线程领取前，取消和拒绝都只能归还本次尚未移交的对象。 */
-final class ArmPreparation {
+public final class ArmPreparation {
     private volatile boolean cancelled;
     private volatile FutureTask<Void> transfer;
     private volatile CompletableFuture<Void> analysis;
 
-    boolean cancelled() { return cancelled; }
+    public boolean cancelled() { return cancelled; }
 
-    void attach(FutureTask<Void> task) {
+    public void attach(FutureTask<Void> task) {
         transfer = task;
         if (cancelled) task.cancel(true);
     }
 
-    void cancel() {
+    public void cancel() {
         cancelled = true;
         FutureTask<Void> download = transfer;
         if (download != null) download.cancel(true);
@@ -27,7 +27,7 @@ final class ArmPreparation {
         if (work != null) work.cancel(true);
     }
 
-    <T> void submit(T deck, Function<Runnable, CompletableFuture<Void>> executor,
+    public <T> void submit(T deck, Function<Runnable, CompletableFuture<Void>> executor,
                     Consumer<T> analyse, Consumer<T> release, Runnable finished) {
         var pending = new AtomicReference<>(deck);
         Runnable complete = () -> {

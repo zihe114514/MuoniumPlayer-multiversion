@@ -11,7 +11,7 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.GlassLook;
-import com.muoniumplayer.core.ncm.music.QueueFlowSorter;
+import com.muoniumplayer.core.ncm.music.queue.QueueFlowSorter;
 import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.ScissorClipManager;
 import com.muoniumplayer.core.rendering.StencilClipManager;

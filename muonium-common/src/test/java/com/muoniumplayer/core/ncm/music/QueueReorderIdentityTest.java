@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
+import com.muoniumplayer.core.ncm.music.queue.QueueNavigation;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -31,6 +33,48 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class QueueReorderIdentityTest {
 
     private long originalRevision;
+
+    @Test
+    void shuffleKeepsTheSelectedOccurrenceAndAvoidsAnImmediateRepeat() {
+        List<Music> songs = queue(4);
+        Music playing = songs.get(2);
+        songs.set(0, song(playing.getId()));
+        assertTrue(QueueNavigation.shuffleAroundCurrent(songs, 2, playing));
+        assertSame(playing, songs.get(0));
+        QueueNavigation.shuffleNextCycle(songs, playing);
+        assertFalse(playing.equals(songs.get(0)));
+        assertEquals(4, songs.size());
+        assertFalse(QueueNavigation.shuffleAroundCurrent(List.of(playing), 0, playing));
+    }
+
+    @Test
+    void repeatedRoomBroadcastDoesNotInvalidatePreparedDeck() {
+        synchronized (CloudMusic.playNextLedger) {
+            List<Music> original = CloudMusic.playList;
+            int previousIndex = CloudMusic.curIdx;
+            long revision = CloudMusic.queueRevision;
+            try {
+                List<Music> queue = queue(3);
+                Music current = queue.get(0);
+                Music next = song(22);
+                CloudMusic.playList = queue;
+                CloudMusic.curIdx = 0;
+                assertFalse(CloudMusic.setRoomNextTrack(current));
+                assertTrue(CloudMusic.setRoomNextTrack(next));
+                assertEquals(List.of(current, next), queue);
+                assertFalse(CloudMusic.setRoomNextTrack(next));
+                assertEquals(revision + 1, CloudMusic.queueRevision);
+                assertTrue(CloudMusic.setRoomNextTrack(null));
+                assertFalse(CloudMusic.setRoomNextTrack(null));
+                assertEquals(List.of(current), queue);
+                assertEquals(revision + 2, CloudMusic.queueRevision);
+            } finally {
+                CloudMusic.playList = original;
+                CloudMusic.curIdx = previousIndex;
+                CloudMusic.queueRevision = revision;
+            }
+        }
+    }
 
     @Test
     void delayedClearCannotEraseAReplacementOrANewerSessionOfTheSameSong() {

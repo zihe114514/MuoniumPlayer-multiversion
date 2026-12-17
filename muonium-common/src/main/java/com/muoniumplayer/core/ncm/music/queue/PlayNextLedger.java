@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.queue;
 
 import com.muoniumplayer.core.ncm.music.dto.Music;
 
@@ -16,7 +16,7 @@ import java.util.Set;
  * <p>所有操作共用此对象的监视器。CloudMusic 在同一把锁内读取活队列和指针、
  * 提交编辑、更新修订号。这里不调用播放器、界面或外部服务。</p>
  */
-final class PlayNextLedger {
+public final class PlayNextLedger {
     private final Set<Music> queued = Collections.newSetFromMap(new IdentityHashMap<>());
 
     // 只为能追踪所有槽位写入的自有队列缓存。外部 List 继续逐格按身份核对。
@@ -57,7 +57,7 @@ final class PlayNextLedger {
     }
 
     /** 将新副本插在已有待播段末尾，返回其从 1 开始的排位。 */
-    synchronized int enqueue(List<Music> queue, int current, Music song) {
+    public synchronized int enqueue(List<Music> queue, int current, Music song) {
         int index = insertIndex(queue, current);
         Music entry = song.queueIdentityCopy();
         queue.add(index, entry);
@@ -65,21 +65,21 @@ final class PlayNextLedger {
         return Math.max(1, index - Math.max(0, current));
     }
 
-    synchronized void remember(Music entry) {
+    public synchronized void remember(Music entry) {
         if (entry != null && queued.add(entry)) snapshot = null;
     }
 
-    synchronized void forget(Music entry) {
+    public synchronized void forget(Music entry) {
         if (queued.remove(entry)) snapshot = null;
     }
 
-    synchronized void clear() {
+    public synchronized void clear() {
         snapshot = null;
         queued.clear();
     }
 
     /** 登记数可包含因乱序等原因落在连续段之外的曲目。 */
-    synchronized int tracked() {
+    public synchronized int tracked() {
         return queued.size();
     }
 
@@ -87,18 +87,18 @@ final class PlayNextLedger {
         return queued.contains(entry);
     }
 
-    synchronized void replacePendingIdentity(Music replaced, Music replacement) {
+    public synchronized void replacePendingIdentity(Music replaced, Music replacement) {
         if (replacement != null && replaced != replacement && queued.remove(replaced)) {
             snapshot = null;
             queued.add(replacement);
         }
     }
 
-    synchronized boolean hasPending(List<Music> queue, int current) {
+    public synchronized boolean hasPending(List<Music> queue, int current) {
         return !queued.isEmpty() && queued.contains(at(queue, current + 1));
     }
 
-    synchronized int pendingRun(List<Music> queue, int current) {
+    public synchronized int pendingRun(List<Music> queue, int current) {
         if (queued.isEmpty()) return 0;
         if (snapshot != null && snapshot.queue == queue && snapshot.current == current
                 && snapshot.version == snapshot.queue.version()) return snapshot.entries.size();
@@ -116,7 +116,7 @@ final class PlayNextLedger {
     }
 
     /** 返回独立的列表快照，保留每个队列项的引用供异步排序校验。 */
-    synchronized List<Music> pending(List<Music> queue, int current) {
+    public synchronized List<Music> pending(List<Music> queue, int current) {
         if (queued.isEmpty()) return Collections.emptyList();
         List<Music> result = null;
         for (int i = current + 1; ; i++) {
@@ -128,7 +128,7 @@ final class PlayNextLedger {
     }
 
     /** 活队列仍允许原地编辑，逐格按对象校验。稳定帧复用上次的只读列表。 */
-    synchronized List<Music> view(List<Music> queue, int current, List<Music> previous) {
+    public synchronized List<Music> view(List<Music> queue, int current, List<Music> previous) {
         if (queued.isEmpty()) return List.of();
         if (queue instanceof PlaybackQueue owned) return snapshot(owned, current).entries;
         if (previous != null) {
@@ -148,7 +148,7 @@ final class PlayNextLedger {
     }
 
     /** 歌单行可以绑定原件或换源前的曲目。只有显示角标时才按内容或换源配对匹配。 */
-    synchronized boolean isPending(List<Music> queue, int current, Music song) {
+    public synchronized boolean isPending(List<Music> queue, int current, Music song) {
         if (song == null || queued.isEmpty()) return false;
         if (queue instanceof PlaybackQueue owned) return snapshot(owned, current).hasBadge(song);
         for (int i = current + 1; ; i++) {
@@ -158,11 +158,11 @@ final class PlayNextLedger {
         }
     }
 
-    synchronized boolean matches(List<Music> queue, int current, int offset, Music expected) {
+    public synchronized boolean matches(List<Music> queue, int current, int offset, Music expected) {
         return offset >= 0 && expected != null && at(queue, current + 1 + offset) == expected;
     }
 
-    synchronized boolean move(List<Music> queue, int current, int from, int to) {
+    public synchronized boolean move(List<Music> queue, int current, int from, int to) {
         if (from == to || from < 0 || to < 0 || Math.max(from, to) >= pendingRun(queue, current)) return false;
         int first = current + 1 + Math.min(from, to);
         int end = current + 2 + Math.max(from, to);
@@ -170,10 +170,10 @@ final class PlayNextLedger {
         return true;
     }
 
-    enum ReorderResult { REJECTED, UNCHANGED, CHANGED }
+    public enum ReorderResult { REJECTED, UNCHANGED, CHANGED }
 
     /** 只改扫描过的前缀。快照失效、排布非法或顺序未变时不触碰活队列。 */
-    synchronized ReorderResult reorder(List<Music> queue, int current, int[] order, List<Music> expected) {
+    public synchronized ReorderResult reorder(List<Music> queue, int current, int[] order, List<Music> expected) {
         if (order == null || order.length < 2) return ReorderResult.REJECTED;
         if (expected == null || expected.size() != order.length) return ReorderResult.REJECTED;
         int size = pendingRun(queue, current);
@@ -197,14 +197,14 @@ final class PlayNextLedger {
         return ReorderResult.CHANGED;
     }
 
-    synchronized boolean remove(List<Music> queue, int current, int offset) {
+    public synchronized boolean remove(List<Music> queue, int current, int offset) {
         if (offset < 0 || offset >= pendingRun(queue, current)) return false;
         forget(queue.remove(current + 1 + offset));
         return true;
     }
 
     /** 一次移除连续段，ArrayList 只搬一次后面的歌单。 */
-    synchronized int dropPending(List<Music> queue, int current) {
+    public synchronized int dropPending(List<Music> queue, int current) {
         int run = pendingRun(queue, current);
         if (run == 0) return 0;
         snapshot = null;

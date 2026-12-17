@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.queue;
 
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import java.util.AbstractList;
@@ -10,13 +10,13 @@ import java.util.RandomAccess;
 /**
  * 播放器拥有的浅拷贝。只追踪列表结构和槽位身份，曲目的播放侧元数据仍然共享。
  * AbstractList 的迭代器、子区间和排序最终都经过这里的写入口，包括不改变长度的 set。
- * 写入与待播快照读取沿用 CloudMusic.playNextLedger 的锁。
+ * 写入与待播快照读取共用播放器持有的 PlayNextLedger 监视器。
  */
-final class PlaybackQueue extends AbstractList<Music> implements RandomAccess {
+public final class PlaybackQueue extends AbstractList<Music> implements RandomAccess {
     private final ArrayList<Music> tracks;
     private long version;
 
-    PlaybackQueue(List<Music> songs) {
+    public PlaybackQueue(List<Music> songs) {
         tracks = new ArrayList<>(songs);
     }
 
