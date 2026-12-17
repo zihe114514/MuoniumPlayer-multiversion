@@ -317,12 +317,7 @@ public final class ConfigPaths {
     public static final File BIN_DIR = new File(CONFIG_DIRECTORY, "bin");
 
     /**
-     * 系统媒体（SMTC）助手的编译与存放目录。
-     *
-     * <p>仓库里只带 {@code muonium/external/SmtcWatcher.cs} 这份 C# 源码，第一次需要它时用
-     * Windows 自带的 {@code csc.exe} 现场编成 exe 放在这里。二进制不进仓库：既省掉「每个版本
-     * 手工重编一次」这道必然被忘记的工序，也让用户机上不存在一个来路不明的可执行文件。</p>
-     */
+     * 系统媒体 DLL 与发布资源目录。 */
     public static final File SMTC_DIR = new File(CONFIG_DIRECTORY, "smtc");
 
     /**
