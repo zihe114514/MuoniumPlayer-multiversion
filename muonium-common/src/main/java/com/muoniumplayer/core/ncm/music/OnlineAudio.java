@@ -4,6 +4,8 @@ import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.ncm.apple.AppleNativeEngine;
 import com.muoniumplayer.core.ncm.apple.ApplePlaybackResolver;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.qishui.QishuiAudioDecryptor;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.utils.network.HttpUtils;
 
 import java.io.IOException;

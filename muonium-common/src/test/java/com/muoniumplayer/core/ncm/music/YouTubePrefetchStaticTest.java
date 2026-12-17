@@ -36,8 +36,9 @@ class YouTubePrefetchStaticTest {
     @Test
     @DisplayName("预取只挑 YouTube，其余源的直链是普通 CDN")
     void onlyYouTubeIsWorthPrefetching() {
-        Music youtube = Music.fromYouTubeMusicTrack(new YouTubeMusicService.Track(
-                "bx1Bh8ZvH84", "Oasis - Wonderwall", "Oasis", 259_000L, "http://x/hq.jpg"));
+        Music youtube = neteaseSong();
+        youtube.setSource(MusicPlatform.YOUTUBE);
+        youtube.setSourceId("bx1Bh8ZvH84");
         assertTrue(CloudMusic.worthAudioPrefetch(youtube),
                 "YouTube 恰恰是那个「现取要等接近曲长」的源，不预取它这条链就没有存在意义");
         assertFalse(CloudMusic.worthAudioPrefetch(neteaseSong()),

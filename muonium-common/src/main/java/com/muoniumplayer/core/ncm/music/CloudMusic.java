@@ -17,6 +17,10 @@ import com.muoniumplayer.automix.playback.RoomAutomix;
 import com.muoniumplayer.automix.ui.AutomixCueMarker;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.automix.ui.AutomixTransitionCurve;
+import com.muoniumplayer.core.ncm.kugou.KuGouLikedCache;
+import com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouPlaybackReporter;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricChorusMarker;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricDisplay;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricManualMemory;
@@ -31,6 +35,15 @@ import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
 import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
 import com.muoniumplayer.core.ncm.music.queue.QueueNavigation;
 import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountRepository;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountSession;
+import com.muoniumplayer.core.ncm.netease.NeteaseListenTogetherService;
+import com.muoniumplayer.core.ncm.netease.NeteasePlaybackHistoryReporter;
+import com.muoniumplayer.core.ncm.netease.NeteaseRecentPlaysService;
+import com.muoniumplayer.core.ncm.qishui.QishuiBackend;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiPlaybackReporter;
+import com.muoniumplayer.core.ncm.youtube.YouTubeProxySettings;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import repackage.com.jsyn.exceptions.ChannelMismatchException;
@@ -196,7 +209,7 @@ public class CloudMusic implements SharedConstants {
     @SneakyThrows
     public static void initNCM() {
         String cookie = NeteaseAccountSession.getCookieFromFileOrOptions();
-        NeteaseMusicService.initialize(cookie);
+        MusicServices.initialize(cookie);
         // 内置音源层的凭证存储可能持有从新版账号管理中保存的网易云 Cookie。
         // 初始化后重新读取 Options，保证旧资料/歌单加载链路仍可复用。
         if (cookie.isEmpty()) {
@@ -264,6 +277,14 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
+    public static void notifyLibraryChanged() {
+        postView(PlaybackView::libraryChanged);
+    }
+
+    public static void publishLoginPreview(Thread owner, String name, String avatar) {
+        postView(view -> view.loginPreview(owner, name, avatar));
+    }
+
     public static void loadNCM(String cookie) {
         NeteaseAccountSession.loadNCM(cookie);
     }
@@ -301,11 +322,11 @@ public class CloudMusic implements SharedConstants {
             this.message = message;
         }
 
-        static NeteaseRefreshResult success(long elapsedMillis, int playlistCount, int likeCount) {
+        public static NeteaseRefreshResult success(long elapsedMillis, int playlistCount, int likeCount) {
             return new NeteaseRefreshResult(true, elapsedMillis, playlistCount, likeCount, "刷新成功");
         }
 
-        static NeteaseRefreshResult failure(long elapsedMillis, String message) {
+        public static NeteaseRefreshResult failure(long elapsedMillis, String message) {
             return new NeteaseRefreshResult(false, elapsedMillis, 0, 0,
                     message == null || message.trim().isEmpty() ? "刷新失败" : message.trim());
         }
@@ -1141,7 +1162,7 @@ public class CloudMusic implements SharedConstants {
     /**
      * 这次起播有没有「用户自己的续播上下文」可接。
      *
-     * <p>判据用<b>曲目自己的来源</b>，不用 {@code NeteaseMusicService.getCurrentPlatform()}：当前音源
+     * <p>判据用<b>曲目自己的来源</b>，不用 {@code MusicServices.getCurrentPlatform()}：当前音源
      * 是个全局设置，而用户完全可能挂着网易云音源去点一张汽水收藏的列表（那个列表就复用了
      * {@code searchResultList} 标记），那时候该接的是那份列表自己的后面，不是网易云的历史。</p>
      *
@@ -1150,7 +1171,7 @@ public class CloudMusic implements SharedConstants {
      * 的后面 —— 与不接的效果一致。</p>
      */
     private static boolean hasRecentPlayContext(Music selected) {
-        return selected.isNetease() && NeteaseMusicService.isLoggedIn(MusicPlatform.NETEASE);
+        return selected.isNetease() && MusicServices.isLoggedIn(MusicPlatform.NETEASE);
     }
 
     /**
@@ -5021,8 +5042,8 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static List<Music> search(String keyWord) {
-        List<Music> muResults = NeteaseMusicService.search(keyWord, 50);
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        List<Music> muResults = MusicServices.search(keyWord, 50);
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         // 只有网易云才有"原 API 兜底"这条退路。这里按"不是网易云就直接返回"来判定，而不是把非网易云的
         // 平台一个个列出来 —— 漏掉一个（酷狗就差点漏掉）就会让该平台的空搜索结果偷偷落到网易云搜索上。
         if (!muResults.isEmpty() || platform != MusicPlatform.NETEASE) {

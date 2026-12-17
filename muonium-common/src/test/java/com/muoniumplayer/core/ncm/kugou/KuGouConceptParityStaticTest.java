@@ -180,7 +180,7 @@ class KuGouConceptParityStaticTest {
     @Test
     @DisplayName("收藏冷启动索引：按账号存、放在 cache 目录、稳定键用统一的小写 hash")
     void likedIndexContract() throws Exception {
-        String cache = read(MUSIC, "KuGouLikedCache.java");
+        String cache = read(KUGOU, "KuGouLikedCache.java");
         assertTrue(cache.contains("root.addProperty(\"account\""), "索引要带账号，换账号不能沿用");
         assertTrue(cache.contains("ConfigPaths.KUGOU_LIKED"), "读写同一个文件");
         assertFalse(cache.contains("LIKED.clear();\n        if (LIKED.size()"), "满了不许整体清空");
@@ -214,7 +214,7 @@ class KuGouConceptParityStaticTest {
     @Test
     @DisplayName("宿主八档音质到酷狗档位的折叠方向：宁可高也不低")
     void qualityMappingKeepsParity() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("case SKY:") && service.contains("KuGouQuality.ATMOS"),
                 "沉浸环绕声对应全景声");
         assertTrue(service.contains("case JYMASTER:") && service.contains("KuGouQuality.TAPE"),

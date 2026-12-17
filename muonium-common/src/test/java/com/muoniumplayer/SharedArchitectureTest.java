@@ -42,7 +42,7 @@ class SharedArchitectureTest {
     // 即使误将测量报告整份覆盖基线，也不能重新允许播放代码操作屏幕或 HUD。
     private static void checkRetiredDependencies(String row) {
         assertFalse(row.startsWith("edge com.muoniumplayer.core.rendering.ui.ScrollInput -> "), row);
-        if (!row.startsWith(MUSIC)) return;
+        if (!row.startsWith("edge ") || !ArchitectureScan.isPlayback(row.substring(5, row.indexOf(" -> ")))) return;
         String target = row.substring(row.indexOf(" -> ") + 4, row.indexOf('\t'));
         assertTrue(LEGACY_TYPES.contains(target), row);
         assertFalse(row.startsWith(MUSIC + "CloudMusic -> " + SCREEN + "LyricParser\t"), row);
@@ -60,6 +60,20 @@ class SharedArchitectureTest {
                 """);
         assertEquals(List.of("edge com.muoniumplayer.core.ncm.music.Seek -> "
                 + "com.muoniumplayer.core.widget.impl.MusicLyricsWidget\t1"), ArchitectureScan.scan(root).baseline());
+    }
+
+    @Test
+    void movingServicesIntoPlatformPackagesCannotHidePageDependencies(@TempDir Path root) throws IOException {
+        Path source = Files.createDirectories(root.resolve("muonium-common/src/main/java"));
+        Path party = Files.createDirectories(root.resolve("mpparty-common/src/main/java"));
+        Files.writeString(party.resolve("Room.java"), "class Room {}");
+        Files.writeString(source.resolve("Login.java"), """
+                package com.muoniumplayer.core.ncm.qq;
+                import com.muoniumplayer.core.screens.ncm.AccountManagerOverlay;
+                class Login {}
+                """);
+        assertEquals(List.of("edge com.muoniumplayer.core.ncm.qq.Login -> "
+                + SCREEN + "AccountManagerOverlay\t1"), ArchitectureScan.scan(root).baseline());
     }
 
     @Test

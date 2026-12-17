@@ -3,9 +3,10 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 
 import java.util.ArrayList;
@@ -100,7 +101,7 @@ public final class ArtistCatalogService {
         int count = Math.max(1, Math.min(50, limit));
         if (platform == MusicPlatform.NETEASE) return searchNeteasePage(keyword.trim(), start, count);
         if (platform == MusicPlatform.QQ) {
-            List<ArtistRef> items = NeteaseMusicService.searchQQArtists(keyword.trim(), start, count);
+            List<ArtistRef> items = MusicServices.QQ.searchQQArtists(keyword.trim(), start, count);
             return new SearchPage(items, start + items.size());
         }
         if (platform == MusicPlatform.KUGOU) return searchKugouPage(keyword.trim(), start, count);
@@ -112,7 +113,7 @@ public final class ArtistCatalogService {
     }
 
     private static SearchPage searchNeteasePage(String keyword, int offset, int limit) {
-        NeteaseMusicService.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
+        MusicServices.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
         JsonObject root = CloudMusicApi.searchArtists(keyword, offset, limit).toJsonObject();
         JsonObject result = object(root, "result");
         JsonArray artists = array(result, "artists");
@@ -153,13 +154,13 @@ public final class ArtistCatalogService {
     public static ArtistPage load(ArtistRef ref, int songOffset, int songLimit) {
         if (ref == null || ref.id.isEmpty()) return null;
         if (ref.platform == MusicPlatform.NETEASE) return loadNetease(ref, songOffset, songLimit);
-        if (ref.platform == MusicPlatform.QQ) return NeteaseMusicService.loadQQArtist(ref, songOffset, songLimit);
+        if (ref.platform == MusicPlatform.QQ) return MusicServices.QQ.loadQQArtist(ref, songOffset, songLimit);
         if (ref.platform == MusicPlatform.KUGOU) return loadKugou(ref, songOffset, songLimit);
         return null;
     }
 
     private static ArtistPage loadNetease(ArtistRef requested, int songOffset, int songLimit) {
-        NeteaseMusicService.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
+        MusicServices.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
         JsonObject detail = CloudMusicApi.artistInfo(requested.id).toJsonObject();
         JsonObject artistObject = object(detail, "artist");
         if (artistObject == null) return null;
@@ -224,9 +225,9 @@ public final class ArtistCatalogService {
 
     public static List<Music> loadAlbumSongs(MusicPlatform platform, String albumId, int limit) {
         if (platform == MusicPlatform.KUGOU) return KuGouMusicService.albumSongs(albumId, limit);
-        if (platform == MusicPlatform.QQ) return NeteaseMusicService.loadQQAlbum(albumId, limit);
+        if (platform == MusicPlatform.QQ) return MusicServices.QQ.loadQQAlbum(albumId, limit);
         if (platform != MusicPlatform.NETEASE) return Collections.emptyList();
-        NeteaseMusicService.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
+        MusicServices.initialize(com.muoniumplayer.core.ncm.OptionsUtil.getCookie());
         JsonObject root = CloudMusicApi.album(Long.parseLong(albumId)).toJsonObject();
         return parseNeteaseSongs(array(root, "songs"));
     }

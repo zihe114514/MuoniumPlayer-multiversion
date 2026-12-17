@@ -4,12 +4,12 @@ import com.muoniumplayer.core.ncm.kugou.KuGouDevice;
 import com.muoniumplayer.core.ncm.lxsource.LxRuntime;
 import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
-import com.muoniumplayer.core.ncm.music.KuGouListenTogetherService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseListenTogetherService;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.netease.NeteaseListenTogetherService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -668,7 +668,7 @@ public final class CrossSourceSwitcher {
      */
     private static Tuple<String, String> tryPlayable(Music candidate, Quality quality) {
         try {
-            Tuple<String, String> stream = NeteaseMusicService.getSongUrl(candidate, quality);
+            Tuple<String, String> stream = MusicServices.getSongUrl(candidate, quality);
             if (stream != null && stream.getA() != null && !stream.getA().trim().isEmpty()) return stream;
             if (!lxCovers(candidate.getSource())) return null;
             return candidate.resolveLxPlayUrl();
@@ -854,7 +854,7 @@ public final class CrossSourceSwitcher {
             return KuGouDevice.isLoggedIn() && KuGouDevice.vipType() > 0;
         }
         if (platform == MusicPlatform.QQ) {
-            return NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+            return MusicServices.isLoggedIn(MusicPlatform.QQ);
         }
         if (platform == MusicPlatform.QISHUI) {
             return QishuiMusicService.isLoggedIn() && QishuiMusicService.isVipAccount();

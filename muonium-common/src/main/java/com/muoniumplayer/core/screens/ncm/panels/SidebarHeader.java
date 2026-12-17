@@ -5,7 +5,7 @@ import com.muoniumplayer.core.download.DownloadCatalog;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.MusicBrandIcons;
@@ -217,7 +217,7 @@ class SidebarHeader extends Panel {
     private double sourcePillWidth() {
         CFontRenderer font = SPlayerStyle.textSm(false);
         return SPlayerStyle.px(12) + SPlayerStyle.px(16) + SPlayerStyle.px(6)
-                + font.getStringWidthD(NeteaseMusicService.getCurrentPlatform().getDisplayName())
+                + font.getStringWidthD(MusicServices.getCurrentPlatform().getDisplayName())
                 + SPlayerStyle.px(6) + SPlayerStyle.px(12) + SPlayerStyle.px(12);
     }
 
@@ -403,7 +403,7 @@ class SidebarHeader extends Panel {
             this.addChild(bar.search.searchField);
             bar.search.searchField.setBeforeRenderCallback(() -> {
                 bar.search.searchField.drawUnderline(false);
-                MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+                MusicPlatform platform = MusicServices.getCurrentPlatform();
                 bar.search.searchField.setEnabled(false);
                 bar.search.searchField.setClickable(false);
                 double left = SPlayerStyle.px(16) + SPlayerStyle.px(16) + SPlayerStyle.px(8);
@@ -456,7 +456,7 @@ class SidebarHeader extends Panel {
         private SourcePill() {
             this.setShouldOverrideMouseCursor(true);
             this.setTooltip(() -> sources.isOpen() ? "" : "切换音源 · 右键管理账号与音源");
-            MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+            MusicPlatform platform = MusicServices.getCurrentPlatform();
             ThemedTextureIconWidget appIcon = PlatformAppIcons.widget(platform,
                     sourceGlyph(platform), sourceFont(platform), 0, 0, SOURCE_ICON_BOX);
             this.brand = appIcon != null ? appIcon : BrandVectorIcons.has(platform)
@@ -481,7 +481,7 @@ class SidebarHeader extends Panel {
         private void manage() {
             NCMScreen.getInstance().openMusicSourceManager(SheetHeroRelay.from(this.getX(), this.getY(),
                     this.getWidth(), this.getHeight(), this.getHeight() * .5,
-                    () -> NeteaseMusicService.getCurrentPlatform().getBrandColor()));
+                    () -> MusicServices.getCurrentPlatform().getBrandColor()));
         }
 
         private void gd() {
@@ -497,13 +497,13 @@ class SidebarHeader extends Panel {
             double y = this.getY();
             double height = this.getHeight();
             int onSurface = SPlayerStyle.onSurface();
-            int accent = NeteaseMusicService.getCurrentPlatform().getBrandColor();
+            int accent = MusicServices.getCurrentPlatform().getBrandColor();
             SPlayerStyle.fill(x, y, this.getWidth(), height, height * .5,
                     SPlayerStyle.a(SPlayerStyle.mix(onSurface, accent, .45), .065 + .065 * this.hover, alpha));
             if (layout.iconSource) return;
             CFontRenderer font = SPlayerStyle.textSm(false);
             double textX = x + SPlayerStyle.px(12) + SPlayerStyle.px(16) + SPlayerStyle.px(6);
-            String name = NeteaseMusicService.getCurrentPlatform().getDisplayName();
+            String name = MusicServices.getCurrentPlatform().getDisplayName();
             SPlayerStyle.text(font, name, textX, y + height * .5, 0, SPlayerStyle.a(onSurface, 1.0, alpha));
             SPlayerIcons.draw(sources.isOpen() ? SPlayerIcons.CHEVRON_UP : SPlayerIcons.CHEVRON_DOWN,
                     textX + font.getStringWidthD(name) + SPlayerStyle.px(6) + SPlayerStyle.px(6), y + height * .5,

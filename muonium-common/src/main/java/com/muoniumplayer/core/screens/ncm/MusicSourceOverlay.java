@@ -6,18 +6,18 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.lxsource.LxRuntime;
 import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.ncm.lxsource.LxSourceStore;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiBackend;
-import com.muoniumplayer.core.ncm.music.QishuiCompanionDownload;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiBackend;
+import com.muoniumplayer.core.ncm.qishui.QishuiCompanionDownload;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
 import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeProxySettings;
-import com.muoniumplayer.core.ncm.music.YouTubeBrowserLogin;
-import com.muoniumplayer.core.ncm.music.YouTubeSessionStore;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeProxySettings;
+import com.muoniumplayer.core.ncm.youtube.YouTubeBrowserLogin;
+import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConfigStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyOAuthFlow;
@@ -170,7 +170,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     public final void openCenter(boolean music) {
-        MusicPlatform current = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform current = MusicServices.getCurrentPlatform();
         accounts.selected = OFFICIAL.contains(current) ? current : MusicPlatform.NETEASE;
         sources.selected = isGdActive() ? MusicPlatform.GD : accounts.selected;
         section = music ? sources : accounts;
@@ -351,7 +351,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         boolean official = !lx && !gd;
         BooleanSupplier selected = () -> lx ? owner.lx : !owner.lx && owner.selected == platform;
         BooleanSupplier active = () -> lx ? LxSourceService.isEnabled()
-                : NeteaseMusicService.getCurrentPlatform() == platform;
+                : MusicServices.getCurrentPlatform() == platform;
         ExponentialFollow amount = new ExponentialFollow(selected.getAsBoolean() ? 1 : 0);
         Card card = new Card();
         row.addChild(card);
@@ -412,8 +412,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
 
     private String identity(MusicPlatform platform) {
         if (needsLogin(platform)) return "登录已过期";
-        if (!NeteaseMusicService.isLoggedIn(platform)) return "未登录";
-        return "已登录 · " + NeteaseMusicService.getAccountName(platform);
+        if (!MusicServices.isLoggedIn(platform)) return "未登录";
+        return "已登录 · " + MusicServices.getAccountName(platform);
     }
 
     private String gdLabel() {
@@ -428,8 +428,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     static void selectOfficial(MusicPlatform platform) {
-        if (!OFFICIAL.contains(platform) || NeteaseMusicService.getCurrentPlatform() == platform) return;
-        NeteaseMusicService.setCurrentPlatform(platform);
+        if (!OFFICIAL.contains(platform) || MusicServices.getCurrentPlatform() == platform) return;
+        MusicServices.setCurrentPlatform(platform);
         NCMScreen.getInstance().handleSourceChanged();
     }
 
@@ -486,8 +486,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         line(plate, () -> identity(platform), FontManager.pf16, 56, 29, 94, this::primary);
         line(plate, () -> hasMembership(platform) ? "会员 · " + loginMethod(platform) : loginMethod(platform),
                 FontManager.pf16, 56, 44, 94, this::secondary);
-        checkBadge(plate, () -> music ? NeteaseMusicService.getCurrentPlatform() == platform
-                : NeteaseMusicService.isLoggedIn(platform) && !needsLogin(platform),
+        checkBadge(plate, () -> music ? MusicServices.getCurrentPlatform() == platform
+                : MusicServices.isLoggedIn(platform) && !needsLogin(platform),
                 this::accent, () -> plate.getWidth() - 24);
         Panel note = strip(list, 23);
         if (platform == MusicPlatform.QISHUI) {
@@ -499,7 +499,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             });
         }
         line(note, () -> needsLogin(platform) ? "登录已过期，请重新验证账号"
-                : NeteaseMusicService.isLoggedIn(platform) && platform != MusicPlatform.QISHUI
+                : MusicServices.isLoggedIn(platform) && platform != MusicPlatform.QISHUI
                 ? (music ? "切换来源会保留当前搜索关键词" : "账号独立保存，切换账号不会更改内容来源")
                 : accountLine(platform), FontManager.pf16,
                 platform == MusicPlatform.QISHUI ? 36 : 24, 12, 60, this::secondary);
@@ -507,11 +507,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                 || platform == MusicPlatform.QISHUI);
         Panel actions = strip(list, () -> (music || saved) && list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
         if (music) {
-            option(actions, 0, 1, PartyIcons.NOTE, () -> NeteaseMusicService.getCurrentPlatform() == platform
+            option(actions, 0, 1, PartyIcons.NOTE, () -> MusicServices.getCurrentPlatform() == platform
                     ? "返回播放器" : "使用 " + platform.getDisplayName(), () -> useSource(platform), true);
         }
         option(actions, music ? 1 : saved ? 0 : -1, 2, PartyIcons.PERSON, () -> needsLogin(platform) ? "重新登录"
-                : NeteaseMusicService.isLoggedIn(platform) ? "管理账号" : "登录 " + platform.getDisplayName(),
+                : MusicServices.isLoggedIn(platform) ? "管理账号" : "登录 " + platform.getDisplayName(),
                 () -> openPlatform(platform), !music);
         if (saved) {
             option(actions, 1, 3, PartyIcons.GROUP, () -> "添加或切换账号", () -> {
@@ -533,7 +533,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             }, false);
             lxOption(tools, 1);
         } else {
-            option(list, 5, PartyIcons.NOTE, () -> "当前使用 · " + NeteaseMusicService.getCurrentPlatform().getDisplayName(),
+            option(list, 5, PartyIcons.NOTE, () -> "当前使用 · " + MusicServices.getCurrentPlatform().getDisplayName(),
                     () -> changeSection(sources), false);
         }
         playbackSettings(list);
@@ -838,7 +838,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                         return;
                     }
                     // 走账号分派那一层，别在这里直接清文件：账号名与头像的缓存要一起失效。
-                    NeteaseMusicService.logout(MusicPlatform.YOUTUBE);
+                    MusicServices.logout(MusicPlatform.YOUTUBE);
                     statusText = YouTubeSessionStore.describe();
                     statusTone = 0;
                     input.setText("");
@@ -1038,7 +1038,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                         return;
                     }
                     // 走账号分派那一层：与 YouTube 相同，登出只清 Spotify 自己的凭据文件。
-                    NeteaseMusicService.logout(MusicPlatform.SPOTIFY);
+                    MusicServices.logout(MusicPlatform.SPOTIFY);
                     SpotifyOAuthFlow.cancel();
                     statusText = SpotifyMusicService.describeStatus();
                     statusTone = 0;
@@ -1442,12 +1442,12 @@ public abstract class MusicSourceOverlay extends NcmSheet {
 
         returnPlatform = null;
         if (enable) {
-            NeteaseMusicService.setCurrentPlatform(MusicPlatform.GD);
+            MusicServices.setCurrentPlatform(MusicPlatform.GD);
             statusText = "已切换到「" + platform.displayName + "」内容源";
             statusTone = 1;
         } else {
-            if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.GD) {
-                NeteaseMusicService.setCurrentPlatform(MusicPlatform.NETEASE);
+            if (MusicServices.getCurrentPlatform() == MusicPlatform.GD) {
+                MusicServices.setCurrentPlatform(MusicPlatform.NETEASE);
             }
             statusText = "已关闭 GD音乐台 内容源";
             statusTone = 0;
@@ -2112,16 +2112,16 @@ public abstract class MusicSourceOverlay extends NcmSheet {
 
     private String accountLine(final MusicPlatform platform) {
         if (platform == MusicPlatform.BODIAN) {
-            return NeteaseMusicService.isLoggedIn(platform)
-                    ? "已登录 · " + NeteaseMusicService.getAccountName(platform)
+            return MusicServices.isLoggedIn(platform)
+                    ? "已登录 · " + MusicServices.getAccountName(platform)
                     : "未登录 · 搜索、播放与推荐可用，登录后管理歌单";
         }
         if (platform == MusicPlatform.YOUTUBE) {
             return YouTubeSessionStore.isLoggedIn() ? "已登录 · 可访问私人歌单" : "无需登录 · 搜索并播放 YouTube 音频";
         }
         if (platform == MusicPlatform.BILIBILI) {
-            if (NeteaseMusicService.isLoggedIn(platform)) {
-                return "已登录 · " + NeteaseMusicService.getAccountName(platform);
+            if (MusicServices.isLoggedIn(platform)) {
+                return "已登录 · " + MusicServices.getAccountName(platform);
             }
             // 匿名就能搜与播，这一点不能写成「未登录不可用」；扫码换来的则是字幕歌词和收藏夹。
             return "未登录 · 可搜索播放，扫码后解锁歌词与收藏夹";
@@ -2139,8 +2139,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             }
             // 完整版的 Cookie 实际由后端持有(签名代理必须带它转发)。登录工具导入的凭据
             // 只落在本机后端时,模组会话库是空的——这时绝不能显示「未登录」误导用户重登。
-            if (NeteaseMusicService.isLoggedIn(platform)) {
-                return "已登录 · " + NeteaseMusicService.getAccountName(platform);
+            if (MusicServices.isLoggedIn(platform)) {
+                return "已登录 · " + MusicServices.getAccountName(platform);
             }
             if (QishuiBackend.peekHasCookie()) {
                 return "已登录 · 凭据在本机签名后端";
@@ -2148,8 +2148,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             return "未登录 · 可试听；导入 Cookie 后播放完整版";
         }
         if (platform == MusicPlatform.SPOTIFY) {
-            if (NeteaseMusicService.isLoggedIn(platform)) {
-                return "已登录 · " + NeteaseMusicService.getAccountName(platform);
+            if (MusicServices.isLoggedIn(platform)) {
+                return "已登录 · " + MusicServices.getAccountName(platform);
             }
             // 与 B 站同理：不能把「未登录」写成不可用——搜索本来就不需要登录。
             return SpotifyMusicService.isConfigured()
@@ -2159,21 +2159,21 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         if (platform == MusicPlatform.APPLE) {
             // 与 Spotify 同理：目录搜索公开，登录只是账号能力；gamdl 是完整版的另一条腿，
             // 完整版能力由本机引擎承担，这里只说账号与能力边界。
-            if (NeteaseMusicService.isLoggedIn(platform)) {
+            if (MusicServices.isLoggedIn(platform)) {
                 return "已登录 · 本人歌单与逐词歌词已解锁";
             }
             return com.muoniumplayer.core.ncm.apple.AppleMusicService.isConfigured()
                     ? "cookies 已导入 · 待验证或已过期，重新导入即可"
                     : "未登录 · 搜索无需登录，cookies 换来本人歌单与逐词歌词";
         }
-        if (NeteaseMusicService.isLoggedIn(platform)) {
-            return "已登录 · " + NeteaseMusicService.getAccountName(platform);
+        if (MusicServices.isLoggedIn(platform)) {
+            return "已登录 · " + MusicServices.getAccountName(platform);
         }
         return "未登录 · 可搜索与播放，会员曲目需登录";
     }
 
     private boolean isGdActive() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.GD && GdStudioSourceSettings.isEnabled();
+        return MusicServices.getCurrentPlatform() == MusicPlatform.GD && GdStudioSourceSettings.isEnabled();
     }
 
     private String buildGdSummary() {
@@ -2181,7 +2181,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         if (key.isEmpty()) return "未选用 · 选一个平台后作为独立内容源";
         String label = GdStudioMusicService.displayName(key) + "（" + key + "）";
         // 上游的额度是 5 分钟 50 次；把剩余额度摊开来写，节流就不会看着像一次随机失败。
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.GD
+        return MusicServices.getCurrentPlatform() == MusicPlatform.GD
                 ? "当前平台：" + label + " · 额度剩余 " + GdStudioMusicService.remainingRequestBudget() + "/50"
                 : "已选平台：" + label + " · 点击切回";
     }

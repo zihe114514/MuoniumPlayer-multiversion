@@ -3,8 +3,10 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -17,7 +19,7 @@ import java.util.List;
  * 主页「每日推荐」大卡的数据：按当前音源取今天的推荐曲目，一天一份、按音源与账号缓存。
  *
  * <p>只用各家已有的每日推荐入口：网易云 {@code /api/v3/discovery/recommend/songs}（需登录）、
- * 酷狗 {@link KuGouMusicService#dailyRecommend()}、QQ {@link NeteaseMusicService#getQQDailySongs()}、
+ * 酷狗 {@link KuGouMusicService#dailyRecommend()}、QQ {@link MusicServices#getQQDailySongs()}、
  * 汽水 {@link QishuiMusicService#feedDailyTracks(int)}。其余音源没有对应接口，{@link #peek} 恒为
  * {@code null}，主页就不出这张卡 —— 不拿别的东西冒充「每日推荐」。</p>
  *
@@ -80,7 +82,7 @@ public final class DailyRecommendService {
      * 同一个键同时只有一次请求在路上。
      */
     public static void ensureLoaded(MusicPlatform platform, Runnable onReady) {
-        if (!supports(platform) || !NeteaseMusicService.isLoggedIn(platform)) return;
+        if (!supports(platform) || !MusicServices.isLoggedIn(platform)) return;
         final String key = keyFor(platform);
         if (peek(platform) != null || key.equals(loadingKey)) return;
         loadingKey = key;
@@ -100,7 +102,7 @@ public final class DailyRecommendService {
     }
 
     private static String keyFor(MusicPlatform platform) {
-        String account = NeteaseMusicService.getAccountName(platform);
+        String account = MusicServices.getAccountName(platform);
         return platform.name() + '|' + (account == null ? "" : account) + '|' + LocalDate.now();
     }
 
@@ -108,7 +110,7 @@ public final class DailyRecommendService {
         switch (platform) {
             case NETEASE: return fetchNetease();
             case KUGOU: return KuGouMusicService.dailyRecommend();
-            case QQ: return NeteaseMusicService.getQQDailySongs();
+            case QQ: return MusicServices.QQ.getQQDailySongs();
             case QISHUI: return QishuiMusicService.feedDailyTracks(QISHUI_LIMIT);
             default: return Collections.emptyList();
         }

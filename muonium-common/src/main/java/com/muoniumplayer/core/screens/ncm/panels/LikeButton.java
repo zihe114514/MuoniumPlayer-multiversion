@@ -1,17 +1,17 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouLikedCache;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouLikedCache;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeSessionStore;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyAuthStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
@@ -218,7 +218,7 @@ public final class LikeButton {
             music.setLike(liked);
             return true;
         }
-        if (music.isQQ()) return NeteaseMusicService.setQQLike(music, liked);
+        if (music.isQQ()) return MusicServices.QQ.setQQLike(music, liked);
         if (music.isQishui()) return QishuiMusicService.setTrackLiked(music.getSourceId(), liked);
         if (music.isBodian()) return BodianMusicService.setTrackLiked(music.getSourceId(), liked);
         if (music.isBilibili()) return BilibiliFavoriteService.setFavourite(music, liked);
@@ -359,7 +359,7 @@ public final class LikeButton {
         if (music.isBodian()) {
             return BodianMusicService.isLoggedIn();
         }
-        if (music.isQQ()) return NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+        if (music.isQQ()) return MusicServices.isLoggedIn(MusicPlatform.QQ);
         if (music.isSpotify()) {
             return SpotifyMusicService.isLoggedIn()
                     && SpotifyAuthStore.snapshot().hasLibraryModifyScope();

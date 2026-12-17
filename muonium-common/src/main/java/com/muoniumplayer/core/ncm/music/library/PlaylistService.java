@@ -2,16 +2,16 @@ package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
 import com.muoniumplayer.core.ncm.apple.chart.AppleChartsService;
-import com.muoniumplayer.core.ncm.music.BilibiliPlaylistService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliPlaylistService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
@@ -35,7 +35,7 @@ public final class PlaylistService {
         int count = playlist.getCount();
         int limit = Math.max(100, count);
         List<Music> tracks = switch (playlist.getPlatform()) {
-            case QQ -> NeteaseMusicService.getQQPlaylistTracks(id, limit);
+            case QQ -> MusicServices.QQ.getQQPlaylistTracks(id, limit);
             case KUGOU -> KuGouMusicService.playlistTracks(id, count > 0 ? count : 300);
             case QISHUI -> id.startsWith("radio:")
                     ? QishuiMusicService.radioTracks(id, limit) : QishuiMusicService.playlistTracks(id, limit);

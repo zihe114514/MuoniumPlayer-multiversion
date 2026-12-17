@@ -171,7 +171,7 @@ public final class TrackMenu {
             return;
         }
         MultiThreadingUtil.runAsync(() -> {
-            boolean removed = com.muoniumplayer.core.ncm.music.BodianMusicService.removeTrackFromPlaylist(
+            boolean removed = com.muoniumplayer.core.ncm.bodian.BodianMusicService.removeTrackFromPlaylist(
                     playlist.getPlatformPlaylistId(), music.getSourceId());
             MultiThreadingUtil.runOnMainThread(() -> {
                 DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",

@@ -12,10 +12,10 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.automix.model.FoliaModelNotice;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
@@ -1295,7 +1295,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /**
      * 音源切换后的视觉交接：内容区「清底淡入」，侧栏整列<b>整块交接</b>。
      *
-     * <p>调用方（音源浮层）已经先改好 {@code NeteaseMusicService} 的当前平台。这里把两件事收成
+     * <p>调用方（音源浮层）已经先改好 {@code MusicServices} 的当前平台。这里把两件事收成
      * 一个动作：</p>
      * <ul>
      *   <li>旧页直接收掉（不交叉淡入）—— 另一个平台的内容不该在本平台的新页淡入时还留在屏幕上；</li>

@@ -86,7 +86,7 @@ class ConfigPathLayoutStaticTest {
     @DisplayName("调用方不直接拼游戏根目录路径")
     void callersUseCentralRegistry() throws IOException {
         String cloud = stripComments(read(cloudSource()) + read(cloudSource().resolveSibling("PlaybackDeckFactory.java"))
-                + read(cloudSource().resolveSibling("NeteaseAccountSession.java")));
+                + read(cloudSource().getParent().resolveSibling("netease").resolve("NeteaseAccountSession.java")));
         assertTrue(cloud.contains("ConfigPaths.NETEASE_COOKIE"));
         assertTrue(cloud.contains("MusicAudioCache.directory()"));
         assertFalse(cloud.contains("new File(\"NCMCookie.txt\")"));

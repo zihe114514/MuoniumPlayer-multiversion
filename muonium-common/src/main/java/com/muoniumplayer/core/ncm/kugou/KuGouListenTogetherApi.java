@@ -13,7 +13,7 @@ import java.util.Map;
  *
  * <p>端点全部对照 {@code MakcRe/KuGouMusicApi} 的 {@code module/listen_together_*.js}
  * 本类只认识酷狗的 JSON，不认识播放器。宿主侧的转换在
- * {@code core.ncm.music.KuGouListenTogetherService}。</p>
+ * {@code core.ncm.kugou.KuGouListenTogetherService}。</p>
  *
  * <h3>网关分工</h3>
  * <ul>

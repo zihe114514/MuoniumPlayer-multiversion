@@ -1,10 +1,10 @@
 package com.muoniumplayer.core.ncm.music.switching;
 
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -251,7 +251,7 @@ public final class NeteaseGreyUnblocker {
 
         Tuple<String, String> stream = platform == MusicPlatform.KUGOU
                 ? KuGouMusicService.getSongUrl(match, quality)
-                : NeteaseMusicService.getSongUrl(match, quality);
+                : MusicServices.getSongUrl(match, quality);
         if (stream == null || stream.getA() == null || stream.getA().trim().isEmpty()) return null;
         return new Result(stream.getA().trim(), safe(stream.getB()), candidate.key, candidate.label,
                 match.getName(), match.getArtistsName());
@@ -267,7 +267,7 @@ public final class NeteaseGreyUnblocker {
 
     private static List<Music> safeOfficialSearch(MusicPlatform platform, String keyword) {
         try {
-            List<Music> found = NeteaseMusicService.search(platform, keyword, SEARCH_LIMIT);
+            List<Music> found = MusicServices.search(platform, keyword, SEARCH_LIMIT);
             return found == null ? new ArrayList<Music>() : found;
         } catch (Throwable ignored) {
             return new ArrayList<Music>();

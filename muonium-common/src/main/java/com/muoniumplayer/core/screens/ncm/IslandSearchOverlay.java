@@ -3,10 +3,10 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseSearchSuggestService;
+import com.muoniumplayer.core.ncm.music.SearchSuggestService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
@@ -85,7 +85,7 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
     /** 搜索输入框（裸 TextField，CoverflowOverlay 同款；自带 IME 与焦点管理）。 */
     private final TextField searchField = new TextField(0, 0, 0, 0, 0);
     /** 联想词防抖/缓存：与 NavigateBar 同一服务。 */
-    private List<NeteaseSearchSuggestService.Suggestion> suggestions = List.of();
+    private List<SearchSuggestService.Suggestion> suggestions = List.of();
     private long suggestQueryChangedAt;
     private static final long SUGGEST_DEBOUNCE_MILLIS = 180L;
     private int suggestHighlight = -1;
@@ -379,15 +379,15 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
                 && !text.equals(IslandSearchModel.searchedKeyword())
                 && supportsSuggestions();
         if (eligible && System.currentTimeMillis() - this.suggestQueryChangedAt >= SUGGEST_DEBOUNCE_MILLIS) {
-            NeteaseSearchSuggestService.prefetch(text);
+            SearchSuggestService.prefetch(text);
         }
-        this.suggestions = eligible ? NeteaseSearchSuggestService.peek(text) : List.of();
+        this.suggestions = eligible ? SearchSuggestService.peek(text) : List.of();
         this.suggestionsVisible = !this.suggestions.isEmpty();
         if (!this.suggestionsVisible) this.suggestHighlight = -1;
     }
 
     private static boolean supportsSuggestions() {
-        MusicPlatform current = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform current = MusicServices.getCurrentPlatform();
         return current == MusicPlatform.NETEASE || current == MusicPlatform.KUGOU
                 || current == MusicPlatform.QISHUI;
     }
@@ -397,7 +397,7 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         if (!this.suggestionsVisible) return;
         double y = capsuleY + Math.min(capsuleHeight, CAPSULE_HEIGHT) + 4.0;
         for (int i = 0; i < this.suggestions.size() && i < 6; i++) {
-            NeteaseSearchSuggestService.Suggestion suggestion = this.suggestions.get(i);
+            SearchSuggestService.Suggestion suggestion = this.suggestions.get(i);
             boolean hovered = mouseY >= y && mouseY < y + 24.0 && mouseX >= capsuleX
                     && mouseX < capsuleX + capsuleWidth;
             boolean highlighted = hovered || i == this.suggestHighlight;

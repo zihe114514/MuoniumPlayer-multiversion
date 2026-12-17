@@ -3,7 +3,7 @@ package com.muoniumplayer.core.screens.ncm.together;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.ListenTogetherService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -232,7 +232,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
      * 合成一句「不是网易云就去换源」的话，酷狗登录着的时候点这颗按钮会被踢去换源。</p>
      */
     private boolean needsSourceSwitch() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         return platform != MusicPlatform.NETEASE && platform != MusicPlatform.KUGOU;
     }
 

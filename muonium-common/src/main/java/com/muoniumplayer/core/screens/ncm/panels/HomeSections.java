@@ -4,7 +4,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.DailyRecommendService;
 import com.muoniumplayer.core.ncm.music.ListeningStats;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -159,7 +159,7 @@ final class HomeSections {
     static String greeting(MusicPlatform platform) {
         int hour = LocalTime.now().getHour();
         String period = hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 13 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
-        String name = NeteaseMusicService.isLoggedIn(platform) ? NeteaseMusicService.getAccountName(platform) : null;
+        String name = MusicServices.isLoggedIn(platform) ? MusicServices.getAccountName(platform) : null;
         return name == null || name.trim().isEmpty() ? period : period + "，" + name;
     }
 
@@ -440,7 +440,7 @@ final class HomeSections {
                 NeteaseDiscoveryPanel.openSongs("每日推荐", new ArrayList<>(mix.getTracks()));
                 return;
             }
-            if (!NeteaseMusicService.isLoggedIn(platform)) {
+            if (!MusicServices.isLoggedIn(platform)) {
                 DownloadDynamicIsland.showModelOperationResult("每日推荐", "登录后才有每日推荐", false);
                 NCMScreen.getInstance().openAccountManager();
                 return;

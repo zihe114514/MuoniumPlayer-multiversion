@@ -220,7 +220,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("概念版身份下不论目标档位都要探一次权益：免费听的 hash 只在探测里带回来")
     void conceptProfileAlwaysProbesQualities() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains(
                         "boolean probeFirst = target.rank() > KuGouQuality.FLAC.rank() || concept;"),
                 "非会员恰恰听的是标准档；只在高档位才探的话免费听永远拿不到它的 hash");
@@ -275,9 +275,9 @@ class KuGouMembershipTest {
                 "账号胶囊：酷狗要有自己的徽标分支");
         String overlay = read(SCREENS, "AccountManagerOverlay.java");
         assertTrue(overlay.contains(
-                        "return NeteaseMusicService.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;"),
+                        "return MusicServices.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;"),
                 "账号面板：酷狗会员不许再掉进 isNeteaseVip 的默认档（对非网易云恒 false）");
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("if (membership.superVip) return \"SVIP\";"),
                 "徽标优先级：超级 → 豪华 → 概念 → 畅听，只亮最高那一级");
         assertTrue(service.contains("return KuGouDevice.isVip() ? \"VIP\" : null;"),
@@ -311,7 +311,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("权益快照只在后台线程回填，登出与换账号都清")
     void membershipLifecycle() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         // 写：refreshVipStatus 跑在扫码轮询的后台线程里。
         assertTrue(service.contains("com.muoniumplayer.core.ncm.kugou.KuGouMembership.refresh();"));
         // refreshVipStatus() 是 logout() 之后的第一个方法：终点锚点必须是logout() 之后真实存在的东西。
@@ -331,7 +331,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("听歌账本挂在采样路径上，且采样路径不同步发网络")
     void listenLedgerIsFedBySampling() throws Exception {
-        String reporter = read(MUSIC, "KuGouPlaybackReporter.java");
+        String reporter = read(KUGOU, "KuGouPlaybackReporter.java");
         assertTrue(reporter.contains("com.muoniumplayer.core.ncm.kugou.KuGouListenLedger.accrue(step / 1_000_000L);"),
                 "实听时长要喂给等级账本");
         String sample = slice(reporter, "private static void sampleLocked(", "private static boolean isEligible(");

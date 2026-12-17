@@ -3,11 +3,11 @@ package com.muoniumplayer.core.screens.ncm.panels;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.DjRadioService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -372,7 +372,7 @@ public final class RadioDetailPanel extends NCMPanel {
     }
 
     private void toggleSubscribe() {
-        if (!NeteaseMusicService.isLoggedIn(MusicPlatform.NETEASE)) {
+        if (!MusicServices.isLoggedIn(MusicPlatform.NETEASE)) {
             DownloadDynamicIsland.showModelOperationResult("订阅电台", "请先登录网易云账号", false);
             return;
         }

@@ -169,7 +169,7 @@ class MusicSearchOverlayRenderProbeTest {
         FontManager.loadFonts();
         Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
         Files.createDirectories(output);
-        var current = com.muoniumplayer.core.ncm.music.NeteaseMusicService.getCurrentPlatform();
+        var current = com.muoniumplayer.core.ncm.music.MusicServices.getCurrentPlatform();
         AccountManagerOverlay center = new AccountManagerOverlay();
         center.onInit();
         try (Surface surface = Surface.makeRasterN32Premul(900, 620)) {
@@ -207,7 +207,7 @@ class MusicSearchOverlayRenderProbeTest {
             renderCenter(surface, center, -1, -1);
             assertTrue(hasVisibleLabel(center, "音源与解析"));
             assertFalse(center.isDismissing());
-            assertEquals(current, com.muoniumplayer.core.ncm.music.NeteaseMusicService.getCurrentPlatform());
+            assertEquals(current, com.muoniumplayer.core.ncm.music.MusicServices.getCurrentPlatform());
         } finally {
             center.dispose();
         }

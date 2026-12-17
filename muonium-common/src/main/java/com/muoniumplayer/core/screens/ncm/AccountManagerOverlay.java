@@ -5,19 +5,19 @@ import com.muoniumplayer.core.music.source.QrLoginState;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.OptionsUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.BodianSessionStore;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianSessionStore;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.kugou.KuGouAuth;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseAccountProfiles;
-import com.muoniumplayer.core.ncm.music.QishuiLoginBridge;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiAccountProfiles;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountProfiles;
+import com.muoniumplayer.core.ncm.qishui.QishuiLoginBridge;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiAccountProfiles;
 import com.muoniumplayer.core.ncm.music.QRCodeGenerator;
 import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
@@ -263,18 +263,18 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         mark.setClickable(false);
         mark.setRadius(dot * .5);
         mark.setBeforeRenderCallback(() -> {
-            boolean online = NeteaseMusicService.isLoggedIn(platform) && !needsLogin(platform);
+            boolean online = MusicServices.isLoggedIn(platform) && !needsLogin(platform);
             mark.setBounds(dot, dot);
             mark.setPosition(rightX.getAsDouble() - textWidth - gap - dot,
                     centerY.getAsDouble() - dot * .5);
             mark.setColor(needsLogin(platform) ? WARN_COLOR : online ? OK_COLOR : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
         });
 
-        final LabelWidget caption = label(host, () -> needsLogin(platform) ? "已过期" : NeteaseMusicService.isLoggedIn(platform)
+        final LabelWidget caption = label(host, () -> needsLogin(platform) ? "已过期" : MusicServices.isLoggedIn(platform)
                 ? "已登录" : "未登录", FontManager.pf12);
         caption.setBeforeRenderCallback(() -> {
             // 未登录用次文色：这一栏在没登录时不该比账号名更抢眼。
-            caption.setColor(NeteaseMusicService.isLoggedIn(platform)
+            caption.setColor(MusicServices.isLoggedIn(platform)
                     ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
                     : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             caption.setPosition(rightX.getAsDouble() - textWidth, inkTop(caption, centerY.getAsDouble()));
@@ -352,15 +352,15 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
             disc.setBounds(size, size);
             disc.setPosition(left.getAsDouble(), centerY.getAsDouble() - size * .5);
             disc.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    platform.getBrandColor(), NeteaseMusicService.isLoggedIn(platform) ? .32 : .16));
+                    platform.getBrandColor(), MusicServices.isLoggedIn(platform) ? .32 : .16));
         });
 
-        final Panel brandLayer = veil(disc, () -> NeteaseMusicService.isLoggedIn(platform) ? 0.0 : 1.0);
+        final Panel brandLayer = veil(disc, () -> MusicServices.isLoggedIn(platform) ? 0.0 : 1.0);
         brandMark(brandLayer, platform, size * BrandVectorIcons.MARK_RATIO,
                 brandGlyph(platform), brandFont(platform),
                 () -> size * .5, () -> size * .5, platform::getBrandColor);
 
-        final Panel letterLayer = veil(disc, () -> NeteaseMusicService.isLoggedIn(platform) ? 1.0 : 0.0);
+        final Panel letterLayer = veil(disc, () -> MusicServices.isLoggedIn(platform) ? 1.0 : 0.0);
         final CFontRenderer letterFont = size >= 48 ? FontManager.pf20bold : FontManager.pf16bold;
         // 首字与它的宽度只在「昵称真的变了」时重算：原来每帧 initial()（会 new String）再量一次宽度，
         // 既是红线禁止的每帧分配/测量，也让首帧只能读到上一帧的尺寸。页打开期间昵称基本不变，
@@ -369,7 +369,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final String[] letterCache = {null};
         final double[] letterWidth = {0.0};
         final Supplier<String> letterText = () -> {
-            String name = NeteaseMusicService.getAccountName(platform);
+            String name = MusicServices.getAccountName(platform);
             if (name == null ? seed[0] != null : !name.equals(seed[0])) {
                 seed[0] = name;
                 letterCache[0] = initial(name);
@@ -386,9 +386,9 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         });
 
         final RoundedImageWidget photo = new RoundedImageWidget(
-                () -> AccountAvatar.textureOrNull(NeteaseMusicService.getAccountAvatarUrl(platform),
-                        NeteaseMusicService.getAccountAvatarLocation(platform)) == null
-                        ? null : NeteaseMusicService.getAccountAvatarLocation(platform),
+                () -> AccountAvatar.textureOrNull(MusicServices.getAccountAvatarUrl(platform),
+                        MusicServices.getAccountAvatarLocation(platform)) == null
+                        ? null : MusicServices.getAccountAvatarLocation(platform),
                 0, 0, size, size);
         disc.addChild(photo);
         photo.setClickable(false);
@@ -423,7 +423,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 成功动画的旗标也要跟着清：不清的话翻回来重看这张码时，盘上还压着一面对勾。
         loginSucceeded = false;
 
-        final boolean loggedIn = NeteaseMusicService.isLoggedIn(platform);
+        final boolean loggedIn = MusicServices.isLoggedIn(platform);
         if (platform == MusicPlatform.QISHUI && loggedIn) {
             // 第一次启用存号器时，把当前活动账号补进列表；失败不会影响当前登录。
             MultiThreadingUtil.runAsync(QishuiAccountProfiles::saveCurrent);
@@ -787,7 +787,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final RoundedRectWidget vip = pill(vipLayer, () -> PartyIcons.VIP, () -> "会员", () -> VIP_COLOR,
                 () -> vipLayer.getWidth() - 14, () -> vipLayer.getHeight() * .5);
 
-        final LabelWidget name = label(card, () -> NeteaseMusicService.getAccountName(platform),
+        final LabelWidget name = label(card, () -> MusicServices.getAccountName(platform),
                 FontManager.pf14bold);
         name.setBeforeRenderCallback(() -> {
             name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
@@ -1228,7 +1228,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                         }
                     } else if (appleCookie) {
                         showAppleCookieLogin();
-                    } else if (NeteaseMusicService.isLoggedIn(platform)) {
+                    } else if (MusicServices.isLoggedIn(platform)) {
                         if (signOut) logout(platform);
                     } else if (qishuiCookie) {
                         showQishuiCookieLogin();
@@ -2540,7 +2540,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                             }
                             NeteaseAccountProfiles.saveCurrent();
                         } else if (platform == MusicPlatform.QQ) {
-                            NeteaseMusicService.refreshQQAccountData();
+                            MusicServices.QQ.refreshQQAccountData();
                         }
                         // 酷狗的资料与歌单已经在 checkQrCodeSession 确认那一刻异步拉起，这里不再重复。
                         if (!isCurrent(platform, token)) return;
@@ -2651,7 +2651,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         statusTone = 3;
         MultiThreadingUtil.runAsync(() -> {
             try {
-                NeteaseMusicService.logout(platform);
+                MusicServices.logout(platform);
             } catch (Throwable throwable) {
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!isCurrent(platform, token)) return;
@@ -2723,7 +2723,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
             // <b>没登录时问的是「这一次要扫哪个身份」，已登录时问的是「这张凭证是哪个客户端签的」</b>：
             // 两者不是一回事——选了概念版还没扫，提示就该让人用概念版 App；已经登上了，
             // 再按选择器说就成了假话（凭证可能是上次登的标准版）。
-            return (NeteaseMusicService.isLoggedIn(platform)
+            return (MusicServices.isLoggedIn(platform)
                     ? KuGouMusicService.isConceptProfile() : kuGouConceptLogin)
                     ? "酷狗概念版客户端" : "酷狗音乐客户端";
         }
@@ -2783,13 +2783,13 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     private boolean isAccountVip(MusicPlatform platform) {
         if (platform == MusicPlatform.YOUTUBE || platform == MusicPlatform.SPOTIFY) return false;
         if (platform == MusicPlatform.BODIAN) {
-            return NeteaseMusicService.isLoggedIn(platform) && BodianMusicService.isVipAccount();
+            return MusicServices.isLoggedIn(platform) && BodianMusicService.isVipAccount();
         }
         if (platform == MusicPlatform.QISHUI) {
-            return NeteaseMusicService.isLoggedIn(platform) && QishuiMusicService.isVipAccount();
+            return MusicServices.isLoggedIn(platform) && QishuiMusicService.isVipAccount();
         }
         if (platform == MusicPlatform.BILIBILI) {
-            return NeteaseMusicService.isLoggedIn(platform) && BilibiliMusicService.isVipAccount();
+            return MusicServices.isLoggedIn(platform) && BilibiliMusicService.isVipAccount();
         }
         if (platform == MusicPlatform.APPLE) {
             // cookies 里没有可查的订阅档位；不写这条会掉进 isNeteaseVip 的默认档 ——
@@ -2799,7 +2799,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         if (platform == MusicPlatform.KUGOU) {
             // 与侧栏账号胶囊的徽标同源（KuGouMusicService.membershipBadgeText）：四条产品线里
             // 任一生效即亮。不写这条的话酷狗会员也会掉进 isNeteaseVip 的默认档恒 false。
-            return NeteaseMusicService.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;
+            return MusicServices.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;
         }
         return isNeteaseVip(platform);
     }
@@ -2811,7 +2811,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 卡上也挂一枚网易云会员标。</p>
      */
     private boolean isNeteaseVip(MusicPlatform platform) {
-        if (platform != MusicPlatform.NETEASE || !NeteaseMusicService.isLoggedIn(platform)) return false;
+        if (platform != MusicPlatform.NETEASE || !MusicServices.isLoggedIn(platform)) return false;
         User profile = CloudMusic.profile;
         return profile != null && profile.isVipMember();
     }

@@ -3,11 +3,15 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.music.source.MuQQApi;
+import com.muoniumplayer.core.ncm.qq.MuQQApi;
 import com.muoniumplayer.core.ncm.OptionsUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliPlaylistService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -117,7 +121,7 @@ public final class UnifiedMusicSearchService {
         if (platform == MusicPlatform.QISHUI) return QishuiMusicService.searchPlaylists(query, 50);
         if (platform == MusicPlatform.KUGOU) return KuGouMusicService.searchPlaylists(query, 50);
         if (platform == MusicPlatform.QQ) {
-            MuQQApi.SearchCatalogPage page = NeteaseMusicService.searchQQPlaylists(query, 1, 50);
+            MuQQApi.SearchCatalogPage page = MusicServices.QQ.searchQQPlaylists(query, 1, 50);
             List<PlayList> list = new ArrayList<>(page.items.size());
             for (MuQQApi.SearchCatalogItem item : page.items) {
                 PlayList playlist = new PlayList(numericId(item.id), item.name, item.coverUrl,
@@ -166,7 +170,7 @@ public final class UnifiedMusicSearchService {
     private static List<PlayList> searchNeteasePlaylistsPublic(String keyword) {
         List<PlayList> results = new ArrayList<>();
         try {
-            NeteaseMusicService.initialize(OptionsUtil.getCookie());
+            MusicServices.initialize(OptionsUtil.getCookie());
             JsonObject response = CloudMusicApi.cloudSearch(keyword, CloudMusicApi.SearchType.Playlist).toJsonObject();
             JsonObject result = SearchResultJson.object(response, "result");
             JsonArray playlists = SearchResultJson.array(result, "playlists");
@@ -393,7 +397,7 @@ public final class UnifiedMusicSearchService {
         if (platform == MusicPlatform.QQ) {
             // 用带总数的版本：总数来自上游 meta.sum，不再是「已取到的条数」这种估算值——
             // 估算值会让末尾多出一个永远点不出内容的「加载更多」。
-            MuQQApi.SearchPage<Music> found = NeteaseMusicService.searchQQTracksPage(query, page, limit);
+            MuQQApi.SearchPage<Music> found = MusicServices.QQ.searchQQTracksPage(query, page, limit);
             return new Page(songItems(found.items), found.total, offset + found.items.size() < found.total);
         }
         if (platform == MusicPlatform.KUGOU) {
@@ -425,7 +429,7 @@ public final class UnifiedMusicSearchService {
         List<Item> items = new ArrayList<>();
         int total = 0;
         if (platform == MusicPlatform.QQ) {
-            MuQQApi.SearchCatalogPage result = NeteaseMusicService.searchQQAlbums(query, page, limit);
+            MuQQApi.SearchCatalogPage result = MusicServices.QQ.searchQQAlbums(query, page, limit);
             total = result.total;
             for (MuQQApi.SearchCatalogItem album : result.items) {
                 items.add(catalogItem(platform, Category.ALBUM, album.id, album.name, album.artist,
@@ -461,7 +465,7 @@ public final class UnifiedMusicSearchService {
         List<Item> items = new ArrayList<>();
         int total = 0;
         if (platform == MusicPlatform.QQ) {
-            MuQQApi.SearchCatalogPage result = NeteaseMusicService.searchQQPlaylists(query, page, limit);
+            MuQQApi.SearchCatalogPage result = MusicServices.QQ.searchQQPlaylists(query, page, limit);
             total = result.total;
             for (MuQQApi.SearchCatalogItem playlist : result.items) {
                 items.add(catalogItem(platform, Category.PLAYLIST, playlist.id, playlist.name,
@@ -541,7 +545,7 @@ public final class UnifiedMusicSearchService {
 
     private static JsonObject cloudSearch(String keyword, CloudMusicApi.SearchType type, int offset, int limit) {
         try {
-            NeteaseMusicService.initialize(OptionsUtil.getCookie());
+            MusicServices.initialize(OptionsUtil.getCookie());
             JsonObject root = CloudMusicApi.cloudSearch(keyword, type, offset, limit).toJsonObject();
             return SearchResultJson.object(root, "result");
         } catch (Throwable failure) {

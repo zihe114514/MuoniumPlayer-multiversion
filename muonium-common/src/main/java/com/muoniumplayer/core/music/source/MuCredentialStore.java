@@ -50,7 +50,7 @@ public final class MuCredentialStore {
         return qqMusicKey;
     }
 
-    public void load() {
+    public synchronized void load() {
         if (!Files.exists(file) || !Files.isRegularFile(file)) {
             MuLog.debug("No music auth file at " + file);
             return;
@@ -73,23 +73,23 @@ public final class MuCredentialStore {
         }
     }
 
-    public void setNetease(String cookie) {
+    public synchronized void setNetease(String cookie) {
         this.neteaseCookie = cookie;
         save();
     }
 
-    public void clearNetease() {
+    public synchronized void clearNetease() {
         this.neteaseCookie = "";
         save();
     }
 
-    public void setQq(String musicId, String musicKey) {
+    public synchronized void setQq(String musicId, String musicKey) {
         this.qqMusicId = musicId;
         this.qqMusicKey = musicKey;
         save();
     }
 
-    public void clearQq() {
+    public synchronized void clearQq() {
         this.qqMusicId = "";
         this.qqMusicKey = "";
         this.qqRefreshKey = "";
@@ -102,7 +102,7 @@ public final class MuCredentialStore {
     }
 
     /** 续期材料整体落盘（QQ 扫码成功或刷新成功时调用）。 */
-    public void setQqRefreshMaterial(String refreshKey, String refreshToken, String openid,
+    public synchronized void setQqRefreshMaterial(String refreshKey, String refreshToken, String openid,
                                      String unionid, int loginType, long expiredAt) {
         this.qqRefreshKey = refreshKey == null ? "" : refreshKey;
         this.qqRefreshToken = refreshToken == null ? "" : refreshToken;

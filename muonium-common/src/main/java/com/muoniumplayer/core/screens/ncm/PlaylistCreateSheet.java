@@ -1,12 +1,13 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -58,13 +59,13 @@ public final class PlaylistCreateSheet extends NcmSheet {
     private boolean folderImportInFlight;
 
     private boolean isQQCloudMode() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+        return MusicServices.getCurrentPlatform() == MusicPlatform.QQ
+                && MusicServices.isLoggedIn(MusicPlatform.QQ);
     }
 
     private boolean isBodianCloudMode() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.BODIAN
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
+        return MusicServices.getCurrentPlatform() == MusicPlatform.BODIAN
+                && MusicServices.isLoggedIn(MusicPlatform.BODIAN);
     }
 
     private boolean isCloudPlaylistMode() {
@@ -416,7 +417,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
         statusText = "正在保存…";
         failed = false;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseMusicService.updateNeteasePlaylistDescription(playlistId, description);
+            final String error = NeteaseLibrary.updateNeteasePlaylistDescription(playlistId, description);
             com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
                 neteaseRenameInFlight = false;
                 if (!error.isEmpty()) {
@@ -437,8 +438,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
 
     private void createQQ(String name) {
         try {
-            long tid = NeteaseMusicService.createQQPlaylist(name);
-            NeteaseMusicService.forceRefreshQQAccountAsync(null);
+            long tid = MusicServices.QQ.createQQPlaylist(name);
+            MusicServices.QQ.forceRefreshQQAccountAsync(null);
             PlayList created = new PlayList(tid, name, "", 0, 0L, null,
                     "QQ 音乐歌单", 0L);
             created.setPlatform(MusicPlatform.QQ);
@@ -454,9 +455,9 @@ public final class PlaylistCreateSheet extends NcmSheet {
 
     private void renameQQ(String name) {
         try {
-            boolean ok = NeteaseMusicService.renameQQPlaylist(renaming.getPlatformPlaylistId(), name);
+            boolean ok = MusicServices.QQ.renameQQPlaylist(renaming.getPlatformPlaylistId(), name);
             if (!ok) throw new IllegalStateException("写后核对未通过");
-            NeteaseMusicService.forceRefreshQQAccountAsync(null);
+            MusicServices.QQ.forceRefreshQQAccountAsync(null);
             PlayList renamed = new PlayList(renaming.getId(), name, renaming.getCoverUrl(),
                     renaming.getCount(), renaming.getPlayCount(), renaming.getCreator(),
                     renaming.getDescription(), renaming.getCreateTime());
@@ -520,7 +521,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
         statusText = "正在保存…";
         failed = false;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseMusicService.renameNeteasePlaylist(playlistId, name);
+            final String error = NeteaseLibrary.renameNeteasePlaylist(playlistId, name);
             com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
                 neteaseRenameInFlight = false;
                 if (!error.isEmpty()) {

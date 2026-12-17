@@ -3,6 +3,7 @@ package com.muoniumplayer.core.ncm.music;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;

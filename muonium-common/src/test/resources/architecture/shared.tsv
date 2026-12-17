@@ -1,18 +1,18 @@
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.CloudMusic -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.ExternalPlayback -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
+edge com.muoniumplayer.core.ncm.kugou.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.kugou.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
+edge com.muoniumplayer.core.ncm.kugou.KuGouMusicService -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.LrclibLyricsSource -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.LrclibLyricsSource -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.MusicAudioCache -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
-edge com.muoniumplayer.core.ncm.music.NeteaseMusicService -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
-edge com.muoniumplayer.core.ncm.music.NeteasePlaybackHistoryReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
+edge com.muoniumplayer.core.ncm.music.MusicServices -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
+edge com.muoniumplayer.core.ncm.netease.NeteasePlaybackHistoryReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.PlaybackSession -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.QishuiMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
-edge com.muoniumplayer.core.ncm.music.QishuiMusicService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
-edge com.muoniumplayer.core.ncm.music.QishuiPlaybackReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
+edge com.muoniumplayer.core.ncm.qishui.QishuiMusicService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
+edge com.muoniumplayer.core.ncm.qishui.QishuiMusicService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
+edge com.muoniumplayer.core.ncm.qishui.QishuiPlaybackReporter -> com.muoniumplayer.core.screens.ncm.NCMPlayerConfig	1
 edge com.muoniumplayer.core.ncm.music.lyrics.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricLine	1
 edge com.muoniumplayer.core.ncm.music.lyrics.AmllTtmlLyricService -> com.muoniumplayer.core.screens.ncm.LyricParser	1
 edge com.muoniumplayer.core.ncm.music.lyrics.LyricCacheStore -> com.muoniumplayer.core.screens.ncm.LyricLine	1
@@ -53,33 +53,34 @@ file com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer	1511
 file com.muoniumplayer.core.lyrics3d.WorldLyricsState	3354
 file com.muoniumplayer.core.management.FontManager	653
 file com.muoniumplayer.core.management.UiFontLibrary	980
-file com.muoniumplayer.core.music.source.MuQQApi	1728
-file com.muoniumplayer.core.ncm.api.CloudMusicApi	1583
+file com.muoniumplayer.core.ncm.qq.MuQQApi	1742
+file com.muoniumplayer.core.ncm.netease.CloudMusicApi	1583
 file com.muoniumplayer.core.ncm.apple.AppleMusicService	920
 file com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherApi	1670
 file com.muoniumplayer.core.ncm.kugou.KuGouMusicApi	3845
 file com.muoniumplayer.core.ncm.lxsource.LxRuntime	831
 file com.muoniumplayer.core.ncm.lxsource.LxSourceService	972
 file com.muoniumplayer.core.ncm.music.AudioPlayer	1369
-file com.muoniumplayer.core.ncm.music.BilibiliMusicService	910
-file com.muoniumplayer.core.ncm.music.BodianMusicService	1088
+file com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService	912
+file com.muoniumplayer.core.ncm.bodian.BodianMusicService	1091
 file com.muoniumplayer.core.ncm.music.CloudMusic	5043
 file com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher	974
 file com.muoniumplayer.core.ncm.music.ExternalMediaService	735
 file com.muoniumplayer.core.ncm.music.ExternalPlayback	666
-file com.muoniumplayer.core.ncm.music.GdStudioMusicService	1118
-file com.muoniumplayer.core.ncm.music.KuGouListenTogetherService	1019
-file com.muoniumplayer.core.ncm.music.KuGouMusicService	1803
+file com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService	1119
+file com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService	1019
+file com.muoniumplayer.core.ncm.kugou.KuGouMusicService	1713
 file com.muoniumplayer.core.ncm.music.cover.MusicCoverService	937
 file com.muoniumplayer.core.ncm.music.MusicSpin	965
-file com.muoniumplayer.core.ncm.music.NeteaseClientLogUploader	605
-file com.muoniumplayer.core.ncm.music.NeteaseListenTogetherService	949
-file com.muoniumplayer.core.ncm.music.NeteaseMusicService	1833
+file com.muoniumplayer.core.ncm.netease.NeteaseClientLogUploader	607
+file com.muoniumplayer.core.ncm.netease.NeteaseListenTogetherService	954
+file com.muoniumplayer.core.ncm.music.MusicServices	823
 file com.muoniumplayer.core.ncm.music.PersonalFmManager	821
 file com.muoniumplayer.core.ncm.music.library.PlaylistImportService	677
-file com.muoniumplayer.core.ncm.music.QishuiCompanionDownload	1070
-file com.muoniumplayer.core.ncm.music.QishuiMusicService	3405
-file com.muoniumplayer.core.ncm.music.YouTubeMusicService	1700
+file com.muoniumplayer.core.ncm.qq.QQMusicService	820
+file com.muoniumplayer.core.ncm.qishui.QishuiCompanionDownload	1070
+file com.muoniumplayer.core.ncm.qishui.QishuiMusicService	3328
+file com.muoniumplayer.core.ncm.youtube.YouTubeMusicService	1703
 file com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics	1055
 file com.muoniumplayer.core.ncm.music.audio.OpenAlReverbBus	869
 file com.muoniumplayer.core.ncm.music.dto.Music	2108
@@ -183,9 +184,9 @@ method com.muoniumplayer.core.lyrics3d.WorldLyricsState/WorldLyricsState#buildGl
 method com.muoniumplayer.core.lyrics3d.WorldLyricsState/WorldLyricsState#spawn(LyricLine,List<LyricLine>,int,CameraView,Params,Random,double)	107
 method com.muoniumplayer.core.lyrics3d.WorldLyricsState/WorldLyricsState#springTowardView(SpawnedLine,WorldLyricsState.CameraView,double,double,double,double,double,double,double,boolean)	102
 method com.muoniumplayer.core.lyrics3d.WorldLyricsState/WorldLyricsState#update(CameraView,Params,long,boolean,long)	146
-method com.muoniumplayer.core.music.source.MuQQApi/MuQQApi#getSongUrl(Track,AudioQuality)	154
+method com.muoniumplayer.core.ncm.qq.MuQQApi/MuQQApi#getSongUrl(Track,AudioQuality)	154
 method com.muoniumplayer.core.ncm.RequestUtil/RequestUtil#createRequest(String,Object,RequestOptions)	260
-method com.muoniumplayer.core.ncm.api.CloudMusicApi/CloudMusicApi#playlistTrackAll(long,int)	99
+method com.muoniumplayer.core.ncm.netease.CloudMusicApi/CloudMusicApi#playlistTrackAll(long,int)	99
 method com.muoniumplayer.core.ncm.apple.AppleNativeEngine/AppleNativeEngine#fetchEncryptedFmp4AndAssemble(HttpClient,String,String,String,byte[],int)	102
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#buildClassicMoov(byte[],int,int,List<Integer>,List<Integer>,int,long)	84
 method com.muoniumplayer.core.ncm.apple.media.AppleSongAssembler/AppleSongAssembler#decryptFragmentCollect(byte[],byte[],AppleCencDecryptor.BoxView,AppleCencDecryptor.BoxView,ByteArrayOutputStream,List<Integer>,List<Integer>)	93
@@ -193,7 +194,7 @@ method com.muoniumplayer.core.ncm.music.cover.CoverRepresentativeColors/CoverRep
 method com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher/CrossSourceSwitcher#findReplacement(Music,Quality)	93
 method com.muoniumplayer.core.ncm.music.MusicAudioCache/MusicAudioCache#sweep(File,long,long,Map<String, Long>,int,long)	85
 method com.muoniumplayer.core.ncm.music.MusicDownloadService/MusicDownloadService#downloadMusic(String,File,Proxy,Music)	106
-method com.muoniumplayer.core.ncm.music.NeteaseMusicService/NeteaseMusicService#getSongUrl(Music,Quality)	87
+method com.muoniumplayer.core.ncm.music.MusicServices/MusicServices#getSongUrl(Music,Quality)	87
 method com.muoniumplayer.core.ncm.music.acoustics.AcousticRayField/AcousticRayField#cast(Tracer,double,double,double,double,double,double,int,int)	210
 method com.muoniumplayer.core.ncm.music.acoustics.FdnTail/FdnTail#process(float,float,float[])	92
 method com.muoniumplayer.core.ncm.music.acoustics.SceneAcoustics/SceneAcoustics#renderBlock(double[],int,int,int,RoomPlan,ListenerPose,OpenAlReverbBus,int,int)	146

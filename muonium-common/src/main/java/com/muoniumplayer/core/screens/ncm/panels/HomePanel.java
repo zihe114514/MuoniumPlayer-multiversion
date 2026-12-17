@@ -1,10 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.HomeRecommendations;
 import com.muoniumplayer.core.ncm.music.HomeRequests;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -76,7 +76,7 @@ public class HomePanel extends NCMPanel {
     private HomePanel(List<PlayList> playlists, String recommendationTitle, Map<Long, Runnable> cardActions,
                       Supplier<AsyncCardsResult> asyncCardsLoader, String asyncEmptyIcon, String asyncEmptyMessage) {
         super();
-        this.platform = NeteaseMusicService.getCurrentPlatform();
+        this.platform = MusicServices.getCurrentPlatform();
         this.platformAccountId = this.platform == MusicPlatform.BODIAN
                 ? BodianMusicService.getAccountId() : "";
         this.fixedPlaylists = playlists == null ? null : new ArrayList<>(playlists);
@@ -126,7 +126,7 @@ public class HomePanel extends NCMPanel {
     public void reloadPlaylistSearchForCurrentSource() {
         if (!this.isPlaylistSearchPage()) return;
         final String query = this.searchPlaylistQuery;
-        final MusicPlatform targetPlatform = NeteaseMusicService.getCurrentPlatform();
+        final MusicPlatform targetPlatform = MusicServices.getCurrentPlatform();
         final String targetAccountId = targetPlatform == MusicPlatform.BODIAN ? BodianMusicService.getAccountId() : "";
         this.platform = targetPlatform;
         this.platformAccountId = targetAccountId;
@@ -243,7 +243,7 @@ public class HomePanel extends NCMPanel {
         MultiThreadingUtil.runOnMainThread(() -> {
             if (this.hostClosed || !this.pendingUi.isCurrent(ticket,
                     NCMScreen.getInstance().getContentHostGeneration())) return;
-            if (NeteaseMusicService.getCurrentPlatform() != this.platform) return;
+            if (MusicServices.getCurrentPlatform() != this.platform) return;
             if (this.platform == MusicPlatform.BODIAN
                     && !this.platformAccountId.equals(BodianMusicService.getAccountId())) return;
             // Publishing data while navigated away is safe. Only the active page pump builds UI.

@@ -5,8 +5,8 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.NeteaseSearchSuggestService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.music.SearchSuggestService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -77,7 +77,7 @@ final class SidebarSearch {
     private final Panel suggestionDismissLayer = new Panel();
     private final List<SidebarSuggestionRow> suggestionRows = new ArrayList<>();
     /** 当前展示的联想结果。只在渲染线程里换引用，异步结果统一经由服务的缓存读回来。 */
-    private List<NeteaseSearchSuggestService.Suggestion> suggestions = Collections.emptyList();
+    private List<SearchSuggestService.Suggestion> suggestions = Collections.emptyList();
     private final SuggestionSelection selection = new SuggestionSelection();
     /** 0 → 1 的展开进度，只用于淡入与轻微下滑。 */
     private float suggestReveal;
@@ -99,7 +99,7 @@ final class SidebarSearch {
     }
 
     void selectMode(int mode) {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         if (mode == 1 && !supportsPlaylistSearch(platform)
                 || mode == 2 && !supportsArtistSearch(platform)) return;
         playlistSearchMode = mode == 1;
@@ -112,7 +112,7 @@ final class SidebarSearch {
         this.searchField = previous == null ? new TextFieldWidget(FontManager.pf16) : previous.searchField;
         this.playlistSearchMode = previous != null && previous.playlistSearchMode;
         this.artistSearchMode = previous != null && previous.artistSearchMode
-                && supportsArtistSearch(NeteaseMusicService.getCurrentPlatform());
+                && supportsArtistSearch(MusicServices.getCurrentPlatform());
         if (previous != null) this.selection.restoreDismissal(previous.selection);
     }
 
@@ -156,7 +156,7 @@ final class SidebarSearch {
             inner.setAlpha(this.suggestReveal);
         });
 
-        for (int index = 0; index < NeteaseSearchSuggestService.MAX_SUGGESTIONS; index++) {
+        for (int index = 0; index < SearchSuggestService.MAX_SUGGESTIONS; index++) {
             SidebarSuggestionRow row = new SidebarSuggestionRow(this, index);
             this.suggestionRows.add(row);
             this.suggestionPanel.addChild(row);
@@ -167,8 +167,8 @@ final class SidebarSearch {
      * 每帧驱动搜索联想：取词 → 防抖后异步请求 → 从缓存读回结果 → 摆放面板与行。
      *
      * <p>整个方法只做布局与状态推进，<b>不阻塞</b>：请求由
-     * {@link NeteaseSearchSuggestService#prefetch(String)} 异步发出，读取走
-     * {@link NeteaseSearchSuggestService#peek(String)} 的纯缓存查询。</p>
+     * {@link SearchSuggestService#prefetch(String)} 异步发出，读取走
+     * {@link SearchSuggestService#peek(String)} 的纯缓存查询。</p>
      *
      * <p>联想只对<b>官方网易云</b>生效：上游只有网易云有这个端点，QQ / 酷狗 / GD 聚合源都没有对应接口，
      * 所以在那些来源下这个面板永远不出现，它们的搜索行为一字未改。</p>
@@ -176,14 +176,14 @@ final class SidebarSearch {
     void layoutSuggestions() {
         String text = this.searchField.getText() == null ? "" : this.searchField.getText().trim();
         long now = System.currentTimeMillis();
-        boolean eligible = this.selection.update(NeteaseMusicService.getCurrentPlatform(), text,
+        boolean eligible = this.selection.update(MusicServices.getCurrentPlatform(), text,
                 this.searchField.isFocused(), now);
         if (eligible && this.selection.ready(now)) {
-            NeteaseSearchSuggestService.prefetch(text);
+            SearchSuggestService.prefetch(text);
         }
         this.suggestions = eligible
-                ? NeteaseSearchSuggestService.peek(text)
-                : Collections.<NeteaseSearchSuggestService.Suggestion>emptyList();
+                ? SearchSuggestService.peek(text)
+                : Collections.<SearchSuggestService.Suggestion>emptyList();
 
         int count = Math.min(this.suggestions.size(), this.suggestionRows.size());
         this.selection.clamp(count);
@@ -347,12 +347,12 @@ final class SidebarSearch {
 
     /** 选中第 {@code index} 条联想词：填进搜索框，然后走与回车完全同一条搜索路径。 */
     void selectSuggestion(int index) {
-        List<NeteaseSearchSuggestService.Suggestion> current = this.suggestions;
+        List<SearchSuggestService.Suggestion> current = this.suggestions;
         if (current == null || index < 0 || index >= current.size()) return;
-        NeteaseSearchSuggestService.Suggestion suggestion = current.get(index);
+        SearchSuggestService.Suggestion suggestion = current.get(index);
         String keyword = suggestion == null || suggestion.text == null ? "" : suggestion.text.trim();
         if (keyword.isEmpty()) return;
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         if ("歌手".equals(suggestion.kind) && supportsArtistSearch(platform)) {
             this.headerLayer.selectSearchMode(2);
         } else if ("歌单".equals(suggestion.kind) && supportsPlaylistSearch(platform)) {
@@ -417,7 +417,7 @@ final class SidebarSearch {
         if (keyword == null || keyword.trim().isEmpty()) return;
         final String query = keyword.trim();
         final NCMScreen screen = NCMScreen.getInstance();
-        final MusicPlatform searchPlatform = NeteaseMusicService.getCurrentPlatform();
+        final MusicPlatform searchPlatform = MusicServices.getCurrentPlatform();
         final boolean searchPlaylistMode = this.playlistSearchMode;
         final boolean searchArtistMode = this.artistSearchMode;
         this.dismissSuggestions();
@@ -457,7 +457,7 @@ final class SidebarSearch {
                 String title = UnifiedMusicSearchService.playlistSearchTitle(searchPlatform, query, results.size());
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!screen.isContentRequestCurrent(ticket)
-                            || NeteaseMusicService.getCurrentPlatform() != searchPlatform) return;
+                            || MusicServices.getCurrentPlatform() != searchPlatform) return;
                     NCMScreen.getInstance().setCurrentPanel(HomePanel.playlistSearch(results, title, query));
                 });
             });
@@ -475,7 +475,7 @@ final class SidebarSearch {
                 List<Music> search = CloudMusic.search(query);
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!screen.isContentRequestCurrent(ticket)
-                            || NeteaseMusicService.getCurrentPlatform() != searchPlatform) return;
+                            || MusicServices.getCurrentPlatform() != searchPlatform) return;
                     playList.musics.clear();
                     playList.musics.addAll(search);
                     panel.onInit();
@@ -492,8 +492,8 @@ final class SidebarSearch {
         return selection.index();
     }
 
-    NeteaseSearchSuggestService.Suggestion suggestionAt(int index) {
-        List<NeteaseSearchSuggestService.Suggestion> current = suggestions;
+    SearchSuggestService.Suggestion suggestionAt(int index) {
+        List<SearchSuggestService.Suggestion> current = suggestions;
         return current == null || index < 0 || index >= current.size() ? null : current.get(index);
     }
 

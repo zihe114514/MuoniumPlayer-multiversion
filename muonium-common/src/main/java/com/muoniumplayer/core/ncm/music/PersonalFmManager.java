@@ -5,9 +5,12 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.RequestUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.qishui.QishuiBackend;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
@@ -336,18 +339,18 @@ public final class PersonalFmManager {
         // 酷狗也有私人 FM，但它的接口是「猜你喜欢」流，没有网易云那套模式/场景参数。
         // 分支放在这里而不是让调用方分叉：两个源共用同一套批处理、预取与播放衔接逻辑，
         // 差别只在「怎么拿到一批歌」。
-        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU) {
+        if (MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU) {
             requestKuGouBatch(startPlaybackAfterLoad);
             return;
         }
         // 汽水发现流与私人 FM 同构（上报已听 → 无限续个性化流，2026-10-11 三波实测零重叠），
         // 所以直接接进同一套 FM 机件。模式选择器在汽水下不生效（同酷狗的待遇），文案里说明。
-        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QISHUI) {
+        if (MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI) {
             requestQishuiBatch(startPlaybackAfterLoad);
             return;
         }
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-        if (platform == MusicPlatform.QQ && !NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
+        if (platform == MusicPlatform.QQ && !MusicServices.isLoggedIn(MusicPlatform.QQ)) {
             status = "QQ 私人 FM 需要先登录 QQ 音乐";
             LOADING.set(false);
             notifyUi();
@@ -489,23 +492,23 @@ public final class PersonalFmManager {
      * 解析行为日后慢慢分叉。
      */
     private static List<Music> fetchRecommendations() throws Exception {
-        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ) {
-            if (!NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
+        if (MusicServices.getCurrentPlatform() == MusicPlatform.QQ) {
+            if (!MusicServices.isLoggedIn(MusicPlatform.QQ)) {
                 throw new IllegalStateException("QQ 私人 FM 需要先登录 QQ 音乐");
             }
             int page = qqRadarPage;
-            List<Music> loaded = NeteaseMusicService.getQQPersonalFm(page);
+            List<Music> loaded = MusicServices.QQ.getQQPersonalFm(page);
             if (loaded.isEmpty()) throw new IllegalStateException("QQ 雷达没有返回可播放曲目");
             qqRadarPage = page >= 100 ? 1 : page + 1;
             return loaded.subList(0, Math.min(BATCH_SIZE, loaded.size()));
         }
-        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QISHUI) {
+        if (MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI) {
             List<Music> loaded = QishuiMusicService.discoverFeedTracks(BATCH_SIZE, playedFeedback(),
                     getSelectedQishuiMode());
             if (loaded.isEmpty()) throw new IllegalStateException("发现流没有返回可播放曲目");
             return loaded;
         }
-        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU) {
+        if (MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU) {
             if (!KuGouMusicService.isLoggedIn()) throw new IllegalStateException("酷狗私人 FM 需要登录");
             List<Music> loaded = KuGouMusicService.personalFm(kuGouMode(), BATCH_SIZE, "");
             if (loaded.isEmpty()) throw new IllegalStateException("未返回可播放的酷狗推荐");
@@ -562,8 +565,8 @@ public final class PersonalFmManager {
     public static void prefetchNextAsync(List<Music> expectedQueue) {
         if (expectedQueue == null || !CloudMusic.isPersonalFmActive()) return;
         if (prefetchedNext != null || LOADING.get()) return;
-        boolean kuGou = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU;
-        boolean qishui = NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QISHUI;
+        boolean kuGou = MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU;
+        boolean qishui = MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI;
         if (qishui && (!QishuiMusicService.isLoggedIn() || !QishuiBackend.isAvailable())) return;
         if (!kuGou && !qishui && (CloudMusic.profile == null || CloudMusic.profile.getId() <= 0L)) return;
         if (kuGou && !KuGouMusicService.isLoggedIn()) return;
@@ -614,7 +617,7 @@ public final class PersonalFmManager {
         }
         retireToHistory();
         currentBatch = Collections.singletonList(song);
-        if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QISHUI) {
+        if (MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI) {
             QishuiMusicService.FeedMode mode = getSelectedQishuiMode();
             status = (mode.isDefaultMode() ? "汽水发现流" : "汽水发现流 · " + mode.text)
                     + " · 正在播放推荐";

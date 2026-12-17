@@ -7,10 +7,10 @@ import com.google.gson.JsonParser;
 import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.RequestUtil;
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
-import com.muoniumplayer.core.ncm.music.BilibiliPlaylistService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliPlaylistService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 
 import java.net.URI;

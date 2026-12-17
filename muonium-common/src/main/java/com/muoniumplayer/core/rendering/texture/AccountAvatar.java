@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.rendering.texture;
 
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.utils.Location;
 
@@ -46,13 +46,13 @@ public final class AccountAvatar {
      *         调用方一律走自己的兜底（群唱样式退回歌曲封面）
      */
     public static ITextureObject textureOrNull() {
-        Location location = NeteaseMusicService.getAccountAvatarLocation();
+        Location location = MusicServices.getAccountAvatarLocation();
         if (location == null) return null;
 
         ITextureObject texture = TextureManager.getInstance().getTexture(location);
         if (texture != null) return texture;
 
-        String url = NeteaseMusicService.getAccountAvatarUrl();
+        String url = MusicServices.getAccountAvatarUrl();
         if (url == null || url.trim().isEmpty()) return null;
 
         long now = System.nanoTime();

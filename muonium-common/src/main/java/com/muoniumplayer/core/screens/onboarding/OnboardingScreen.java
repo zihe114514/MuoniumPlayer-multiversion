@@ -9,9 +9,9 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.management.UiFont;
 import com.muoniumplayer.core.management.UiFontLibrary;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.RGBA;
 import com.muoniumplayer.core.rendering.Rect;
@@ -94,7 +94,7 @@ public final class OnboardingScreen extends ExtensionScreen
 
     public OnboardingScreen() {
         UiFontLibrary.ensureScanned();
-        selectedPlatform = NeteaseMusicService.getCurrentPlatform();
+        selectedPlatform = MusicServices.getCurrentPlatform();
         selectedTheme = NCMTheme.getCurrent();
         fonts = UiFontLibrary.getCatalog();
         selectedFontIndex = 0;
@@ -938,7 +938,7 @@ public final class OnboardingScreen extends ExtensionScreen
                 GdStudioSourceSettings.setPlatform(options.get(0).key);
             }
         }
-        NeteaseMusicService.setCurrentPlatform(selectedPlatform);
+        MusicServices.setCurrentPlatform(selectedPlatform);
     }
 
     @Override
@@ -1007,7 +1007,7 @@ public final class OnboardingScreen extends ExtensionScreen
     }
 
     private void saveConfiguration() {
-        NeteaseMusicService.setCurrentPlatform(selectedPlatform);
+        MusicServices.setCurrentPlatform(selectedPlatform);
         NCMTheme.setCurrent(selectedTheme);
         if (fonts.isEmpty()) {
             UiFontLibrary.restoreBuiltin();

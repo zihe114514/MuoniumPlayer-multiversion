@@ -3,10 +3,10 @@ package com.muoniumplayer.core.screens.ncm.panels;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.DjRadioService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
@@ -334,7 +334,7 @@ public final class RadioHubPanel extends NCMPanel {
             try {
                 List<DjRadio> loaded;
                 String statusText;
-                if (NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ) {
+                if (MusicServices.getCurrentPlatform() == MusicPlatform.QQ) {
                     if (tab == Tab.MINE) {
                         loaded = qqAccountRadios();
                         statusText = "QQ 账号电台 · " + loaded.size();
@@ -368,7 +368,7 @@ public final class RadioHubPanel extends NCMPanel {
                         break;
                     }
                     case MINE: {
-                        if (!NeteaseMusicService.isLoggedIn(MusicPlatform.NETEASE)) {
+                        if (!MusicServices.isLoggedIn(MusicPlatform.NETEASE)) {
                             publish(generation, Collections.emptyList(), "登录网易云账号后可查看订阅与最近收听");
                             return;
                         }
@@ -555,8 +555,8 @@ public final class RadioHubPanel extends NCMPanel {
 
     private static List<DjRadio> qqRecommendedRadios() {
         List<DjRadio> result = new ArrayList<>();
-        for (com.muoniumplayer.core.music.source.QQRadioGroup.Radio item
-                : NeteaseMusicService.getQQRecommendedRadioModes()) {
+        for (com.muoniumplayer.core.ncm.qq.QQRadioGroup.Radio item
+                : MusicServices.QQ.getQQRecommendedRadioModes()) {
             DjRadio radio = new DjRadio();
             radio.setId(item.getId());
             radio.setPlatformId("qq-radio:" + item.getId());
@@ -571,8 +571,8 @@ public final class RadioHubPanel extends NCMPanel {
 
     private static List<DjRadio> qqAccountRadios() {
         List<DjRadio> result = new ArrayList<>();
-        for (com.muoniumplayer.core.music.source.QQRadioGroup group : NeteaseMusicService.getQQRadioGroups()) {
-            for (com.muoniumplayer.core.music.source.QQRadioGroup.Radio item : group.getRadios()) {
+        for (com.muoniumplayer.core.ncm.qq.QQRadioGroup group : MusicServices.QQ.getQQRadioGroups()) {
+            for (com.muoniumplayer.core.ncm.qq.QQRadioGroup.Radio item : group.getRadios()) {
                 DjRadio radio = new DjRadio();
                 radio.setId(item.getId());
                 radio.setPlatformId("qq-account-radio:" + item.getId());

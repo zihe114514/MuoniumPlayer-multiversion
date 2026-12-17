@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.netease.NeteaseRecentPlaysService;
 import com.muoniumplayer.testsupport.AutomixSources;
 
 import com.muoniumplayer.core.ncm.music.dto.Album;
@@ -78,7 +79,7 @@ class SearchQueueContinuationTest {
         assertTrue(selection.indexOf("play(results,", gateCheck) < fetch,
                 "退回的那条路就是普通 play，不能偷偷再挂一个异步追加");
         assertTrue(gate.contains("selected.isNetease()"), "判据用曲目自己的来源");
-        assertTrue(gate.contains("NeteaseMusicService.isLoggedIn(MusicPlatform.NETEASE)"),
+        assertTrue(gate.contains("MusicServices.isLoggedIn(MusicPlatform.NETEASE)"),
                 "未登录时接口只回空历史，必须当场判掉");
         assertFalse(gate.contains("getCurrentPlatform()"),
                 "当前音源是全局设置，挂着网易云音源点一张汽水列表时会判错");

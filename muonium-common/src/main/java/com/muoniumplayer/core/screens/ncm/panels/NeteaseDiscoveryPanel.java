@@ -5,13 +5,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseRecentPlaysService;
+import com.muoniumplayer.core.ncm.netease.NeteaseRecentPlaysService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
@@ -265,7 +265,7 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
 
         // 走到这里说明是被历史记录/外部调用重新实例化的旧入口：导航栏现在直达卡片墙
         // （loadQQTopListsPanel），这条按歌曲行展示的兜底保留着，取的是默认热歌榜。
-        final List<Music> tracks = NeteaseMusicService.getQQTopTracks(100);
+        final List<Music> tracks = MusicServices.QQ.getQQTopTracks(100);
         List<Entry> loaded = new ArrayList<>();
         for (int index = 0; index < tracks.size(); index++) {
             final int playIndex = index;

@@ -1,9 +1,9 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -141,7 +141,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     public void reloadForCurrentSource() {
         saved.clear();
         restoreOffset = 0;
-        this.platform = NeteaseMusicService.getCurrentPlatform();
+        this.platform = MusicServices.getCurrentPlatform();
         this.sourceIdentity = MusicSourceIdentity.capture(this.platform);
         if (!SearchQuery.supportsCategory(this.platform, this.category)) {
             this.category = UnifiedMusicSearchService.Category.SONG;

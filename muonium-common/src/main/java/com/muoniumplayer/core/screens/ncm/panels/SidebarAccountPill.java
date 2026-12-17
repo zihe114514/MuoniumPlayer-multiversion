@@ -1,12 +1,12 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.texture.AccountAvatar;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -30,7 +30,7 @@ final class SidebarAccountPill extends Panel {
         setTooltip(() -> platform == MusicPlatform.GD ? "GD 音乐台 · " + name + " · 账号管理"
                 : platform.getDisplayName() + " · " + name + " · 右键管理账号");
         avatar = new RoundedImageWidget(() -> online && AccountAvatar.textureOrNull() != null
-                ? NeteaseMusicService.getAccountAvatarLocation(platform) : null, 0, 0, 0, 0);
+                ? MusicServices.getAccountAvatarLocation(platform) : null, 0, 0, 0, 0);
         avatar.fadeIn();
         avatar.setClickable(false);
         avatar.setLinearFilter(true);
@@ -125,7 +125,7 @@ final class SidebarAccountPill extends Panel {
      * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 来源下也挂着一枚网易云会员标。</p>
      */
     private static boolean isNeteaseVip() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.NETEASE
+        return MusicServices.getCurrentPlatform() == MusicPlatform.NETEASE
                 && CloudMusic.profile != null && CloudMusic.profile.isVipMember();
     }
 
@@ -139,7 +139,7 @@ final class SidebarAccountPill extends Panel {
      * 每帧调用安全、不发请求。</p>
      */
     private static String membershipBadgeText() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         if (platform == MusicPlatform.NETEASE) return isNeteaseVip() ? "VIP" : null;
         if (platform == MusicPlatform.QISHUI) {
             return QishuiMusicService.membershipBadgeText();

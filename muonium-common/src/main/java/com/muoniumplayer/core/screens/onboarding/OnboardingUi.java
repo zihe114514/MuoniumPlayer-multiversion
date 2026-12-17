@@ -107,7 +107,7 @@ public final class OnboardingUi {
     /** 这几家里有没有任一已登录。账号页那条状态条与完成页摘要共用，免得两处各写一份清单。 */
     public static boolean anyAccountLoggedIn() {
         for (MusicPlatform platform : ACCOUNT_PLATFORMS) {
-            if (com.muoniumplayer.core.ncm.music.NeteaseMusicService.isLoggedIn(platform)) {
+            if (com.muoniumplayer.core.ncm.music.MusicServices.isLoggedIn(platform)) {
                 return true;
             }
         }

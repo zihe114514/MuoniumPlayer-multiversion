@@ -80,7 +80,7 @@ class SidebarEntranceStaticTest {
     void rowKeysCarryThePlatform() throws IOException {
         String body = read(NAVIGATE);
         String key = between(body, "static String playlistRowKey", "private void layout()");
-        assertTrue(key.contains("currentSourceIdentity()") || key.contains("NeteaseMusicService.getCurrentPlatform()"),
+        assertTrue(key.contains("currentSourceIdentity()") || key.contains("MusicServices.getCurrentPlatform()"),
                 "签名里没有当前音源：网易云和酷狗撞同一个数字 id 时换音源就演不出来");
         assertFalse(key.contains("playlist.getPlatform()") && !key.contains("local"),
                 "用的是 playlist 自己那个 transient 平台字段，各家服务填得不一定齐");

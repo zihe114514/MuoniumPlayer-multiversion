@@ -2,9 +2,9 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -78,7 +78,7 @@ public class NavigateBar extends NCMPanel {
     }
 
     private static String currentSourceIdentity() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         return platform.name() + (platform == MusicPlatform.GD ? ":" + GdStudioSourceSettings.getPlatform() : "");
     }
 

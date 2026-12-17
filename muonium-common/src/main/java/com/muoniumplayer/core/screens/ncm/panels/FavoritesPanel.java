@@ -2,7 +2,7 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.music.ArtistCatalogService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -287,10 +287,10 @@ public class FavoritesPanel extends NCMPanel {
             if (this.selectedTab == 0) {
                 this.state.empty(SPlayerIcons.STAR, this.playlistsHint());
             } else if (this.selectedTab == 1) {
-                this.state.empty(SPlayerIcons.DISC, NeteaseMusicService.getCurrentPlatform() == MusicPlatform.NETEASE
+                this.state.empty(SPlayerIcons.DISC, MusicServices.getCurrentPlatform() == MusicPlatform.NETEASE
                         ? "还没有收藏的专辑" : "当前音源暂不支持收藏的专辑");
             } else {
-                this.state.empty(SPlayerIcons.USER, NeteaseMusicService.getCurrentPlatform() == MusicPlatform.NETEASE
+                this.state.empty(SPlayerIcons.USER, MusicServices.getCurrentPlatform() == MusicPlatform.NETEASE
                         ? "还没有收藏的歌手" : "当前音源暂不支持收藏的歌手");
             }
             return;
@@ -300,7 +300,7 @@ public class FavoritesPanel extends NCMPanel {
 
     /** 歌单栏的空态文案：按平台有没有「收藏歌单」这个概念分两种说法。 */
     private String playlistsHint() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         if (platform == MusicPlatform.KUWO || platform == MusicPlatform.MIGU
                 || platform == MusicPlatform.GD) {
             return "当前音源没有可读取的收藏歌单";

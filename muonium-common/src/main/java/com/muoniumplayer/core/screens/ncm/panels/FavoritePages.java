@@ -1,16 +1,17 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.ArtistCatalogService;
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 
 import java.util.ArrayList;
@@ -84,7 +85,7 @@ public final class FavoritePages {
      * 有界等待，只喂给 DeferredPanel 的加载态展示，不阻塞主线程。
      */
     private static void awaitQishuiAccountData() {
-        if (!NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)) return;
+        if (!MusicServices.isLoggedIn(MusicPlatform.QISHUI)) return;
         QishuiMusicService.ensureUserPlaylistsAsync(null);
         long deadline = System.currentTimeMillis() + QISHUI_ACCOUNT_WAIT_MILLIS;
         while (System.currentTimeMillis() < deadline) {
@@ -109,12 +110,12 @@ public final class FavoritePages {
 
     /** Resolved playlist for the current source's liked songs, or {@code null} when unavailable. */
     public static PlayList likedMusicPlaylist() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
         else if (platform == MusicPlatform.QISHUI) awaitQishuiAccountData();
         switch (platform) {
             case NETEASE:
-                return NeteaseMusicService.likedNeteasePlaylist();
+                return NeteaseLibrary.likedNeteasePlaylist();
             case KUGOU:
                 return KuGouMusicService.likedKugouPlaylist();
             case BODIAN:
@@ -169,7 +170,7 @@ public final class FavoritePages {
     }
 
     public static FavoritesData loadFavoritesData() {
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
         return new FavoritesData(favoritePlaylists(platform), favoriteAlbums(platform), favoriteArtists(platform));
     }
@@ -198,7 +199,7 @@ public final class FavoritePages {
                     return subscribed;
                 }
                 case QQ: {
-                    List<PlayList> all = NeteaseMusicService.getQQUserPlaylistsSnapshot();
+                    List<PlayList> all = MusicServices.QQ.getQQUserPlaylistsSnapshot();
                     List<PlayList> subscribed = new ArrayList<>();
                     if (all != null) {
                         for (PlayList playlist : all) {
@@ -244,7 +245,7 @@ public final class FavoritePages {
     private static List<ArtistCatalogService.ArtistAlbum> favoriteAlbums(MusicPlatform platform) {
         if (platform != MusicPlatform.NETEASE) return new ArrayList<>();
         try {
-            return NeteaseMusicService.subscribedNeteaseAlbums();
+            return NeteaseLibrary.subscribedNeteaseAlbums();
         } catch (Throwable failure) {
             System.err.println("[Music/Favorites] album collection failed: " + failure);
             return new ArrayList<>();
@@ -255,7 +256,7 @@ public final class FavoritePages {
     private static List<ArtistCatalogService.ArtistRef> favoriteArtists(MusicPlatform platform) {
         if (platform != MusicPlatform.NETEASE) return new ArrayList<>();
         try {
-            return NeteaseMusicService.subscribedNeteaseArtists();
+            return NeteaseLibrary.subscribedNeteaseArtists();
         } catch (Throwable failure) {
             System.err.println("[Music/Favorites] artist collection failed: " + failure);
             return new ArrayList<>();

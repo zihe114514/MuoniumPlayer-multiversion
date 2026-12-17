@@ -1,9 +1,9 @@
 package com.muoniumplayer.core.screens.ncm;
 
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
@@ -44,7 +44,7 @@ public final class SourceDropdown {
 
     public void move(int direction) {
         if (focus < 0) {
-            int current = MusicSourceOverlay.OFFICIAL.indexOf(NeteaseMusicService.getCurrentPlatform());
+            int current = MusicSourceOverlay.OFFICIAL.indexOf(MusicServices.getCurrentPlatform());
             focus = current < 0 ? GD : current;
         }
         focus = Math.floorMod(focus + direction, MANAGE + 1);
@@ -120,7 +120,7 @@ public final class SourceDropdown {
         }
         fill(left, top, width, height, RADIUS_XL, a(bright(), 1, alpha));
         stroke(left, top, width, height, RADIUS_XL, px(1), a(onSurface(), .10, alpha));
-        MusicPlatform current = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform current = MusicServices.getCurrentPlatform();
         String name = current == MusicPlatform.GD
                 ? "GD · " + GdStudioMusicService.displayName(GdStudioSourceSettings.getPlatform())
                 : current.getDisplayName();

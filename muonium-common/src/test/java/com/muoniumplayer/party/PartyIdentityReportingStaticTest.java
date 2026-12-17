@@ -75,7 +75,7 @@ class PartyIdentityReportingStaticTest {
         // QQ 与 YouTube Music 的上游压根没有可只读查询的会员字段：必须报 null（说不准）。
         String tier = region(access, "public static Boolean memberTier(MusicPlatform platform) {",
                 "/**\n     * 这个平台是否「不开会员也拿得到完整版」");
-        assertTrue(tier.contains("case QQ:") && tier.contains("return NeteaseMusicService.isLoggedIn(MusicPlatform.QQ) ? null : Boolean.FALSE;"),
+        assertTrue(tier.contains("case QQ:") && tier.contains("return MusicServices.isLoggedIn(MusicPlatform.QQ) ? null : Boolean.FALSE;"),
                 "QQ 登录了不等于绿钻，这里必须给 null 而不是猜一个");
         assertTrue(tier.contains("YOUTUBE) ? null : Boolean.FALSE"), "YouTube Music 同理");
         assertTrue(access.contains("public static Boolean memberTier"),

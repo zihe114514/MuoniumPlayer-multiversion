@@ -2,15 +2,15 @@ package com.muoniumplayer.core.ncm.music.lyrics;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.NativeAudioPreparation;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeSessionStore;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.screens.ncm.LyricParser;
@@ -436,7 +436,7 @@ final class LyricLoadService {
 
     private static PlatformLyrics unifiedNative(Music music) {
         return tryNative(music.getStableKey(), "same-platform track ID", () -> {
-            com.muoniumplayer.core.music.source.Lyric source = NeteaseMusicService.getLyric(music);
+            com.muoniumplayer.core.music.source.Lyric source = MusicServices.getLyric(music);
             return source == null ? null : platform(new JsonObject(),
                     LyricParser.fromMuSource(source, music.getDuration(), false));
         });

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
+
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /** 页面缓存和异步任务的来源。只记录失效次数，不保存账号信息。 */
@@ -14,7 +16,7 @@ public record MusicSourceIdentity(MusicPlatform platform, String subSource, long
     }
 
     public static MusicSourceIdentity current() {
-        return capture(NeteaseMusicService.getCurrentPlatform());
+        return capture(MusicServices.getCurrentPlatform());
     }
 
     public boolean invalidated() {

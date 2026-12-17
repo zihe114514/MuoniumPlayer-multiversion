@@ -32,7 +32,7 @@ class StatisticsArtistUiStaticTest {
     void artistSearchIsLimitedToPlatformsWithVerifiedServiceAdapters() throws Exception {
         String navigate = read("screens", "ncm", "panels", "SidebarSearch.java");
         String catalog = read("ncm", "music", "ArtistCatalogService.java");
-        String qq = read("music", "source", "MuQQApi.java");
+        String qq = read("ncm", "qq", "MuQQApi.java");
         assertTrue(navigate.contains("mode == 2 && !supportsArtistSearch(platform)"));
         assertTrue(navigate.contains("searchArtistMode && supportsArtistSearch(searchPlatform)"));
         assertTrue(catalog.contains("platform == MusicPlatform.NETEASE"));
@@ -50,7 +50,7 @@ class StatisticsArtistUiStaticTest {
         assertTrue(arguments != null, "searchArtists 没有经过 searchParam 组请求参数");
         assertTrue(arguments.trim().endsWith(", 1"),
                 "searchArtists 必须把 search_type=1 传给搜索 RPC，实际实参：" + arguments);
-        assertTrue(read("ncm", "music", "NeteaseMusicService.java").contains("searchQQArtists"));
+        assertTrue(read("ncm", "qq", "QQMusicService.java").contains("searchQQArtists"));
     }
 
     /**
@@ -73,8 +73,8 @@ class StatisticsArtistUiStaticTest {
 
     @Test
     void artistRequestModulesMatchTheVerifiedProviderContracts() throws Exception {
-        String ncm = read("ncm", "api", "CloudMusicApi.java");
-        String qq = read("music", "source", "MuQQApi.java");
+        String ncm = read("ncm", "netease", "CloudMusicApi.java");
+        String qq = read("ncm", "qq", "MuQQApi.java");
         String kugou = read("ncm", "kugou", "KuGouMusicApi.java");
         assertTrue(ncm.contains("/api/v1/artist/") && ncm.contains("/api/artist/albums/")
                 && ncm.contains("/api/v1/artist/songs"));

@@ -10,10 +10,10 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.music.PlaybackSpeed;
 import com.muoniumplayer.core.ncm.music.PlaybackSpeedMath;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.ListenTogetherService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.automix.ui.AutomixCuePainter;
@@ -427,7 +427,7 @@ public class ControlsBar extends NCMPanel {
      * （依赖服务端 mod），面板里再分流。都用不上时按钮置灰、不响应。
      */
     private static boolean listenTogetherUsable() {
-        MusicPlatform currentPlatform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform currentPlatform = MusicServices.getCurrentPlatform();
         boolean netease = currentPlatform == MusicPlatform.NETEASE;
         // 酷狗也有官方房间实现，入口条件与网易云同形。注意这里<b>只看音源、不看登录态</b>：
         // 没登录时这颗按钮照样要能点，人才看得到面板里那句「去登录」。

@@ -1,10 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -162,7 +162,7 @@ public final class TrackBatch {
             if (music.isNetease() && music.getId() > 0L) ids.add(music.getId());
         }
         MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseMusicService.manipulateNeteasePlaylistTracks(playlistId, ids, false);
+            final String error = NeteaseLibrary.manipulateNeteasePlaylistTracks(playlistId, ids, false);
             MultiThreadingUtil.runOnMainThread(() -> {
                 boolean ok = error.isEmpty();
                 if (ok) {

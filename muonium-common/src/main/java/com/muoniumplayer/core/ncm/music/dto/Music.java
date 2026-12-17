@@ -9,20 +9,20 @@ import lombok.Setter;
 import lombok.ToString;
 import com.muoniumplayer.core.music.source.Track;
 import com.muoniumplayer.core.ncm.RequestUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.Quality;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseGreyUnblocker;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
@@ -1870,7 +1870,7 @@ public class Music {
     private Tuple<String, String> resolveWithMuSource(Quality requestedQuality) {
         // 每次请求前复位：上一档音质可能是试听、这一档不是，不能把旧结论带过来。
         this.ownTrialOnly = false;
-        Tuple<String, String> resolved = normalizePlayUrl(NeteaseMusicService.getSongUrl(this, requestedQuality));
+        Tuple<String, String> resolved = normalizePlayUrl(MusicServices.getSongUrl(this, requestedQuality));
         if (resolved != null) {
             // getSongUrl 对所有平台都把取流层的 SongUrl#isTrial 写进了 qqTrialResolve（字段名带 QQ，
             // 但写回是无条件的）。这里说的是「最终交回去的这一条」是不是试听：音质降级时
@@ -2052,18 +2052,18 @@ public class Music {
     public void setLike(boolean like) {
         if (isNetease()) CloudMusicApi.like(this.id, like);
         else if (isQQ()) {
-            if (!com.muoniumplayer.core.ncm.music.NeteaseMusicService.setQQLike(this, like)) {
+            if (!com.muoniumplayer.core.ncm.music.MusicServices.QQ.setQQLike(this, like)) {
                 throw new IllegalStateException("QQ 音乐未确认收藏状态变更");
             }
         }
         else if (isKuGou()) {
-            com.muoniumplayer.core.ncm.music.KuGouMusicService.setLike(this, like);
+            com.muoniumplayer.core.ncm.kugou.KuGouMusicService.setLike(this, like);
         }
         else if (isQishui()) {
-            com.muoniumplayer.core.ncm.music.QishuiMusicService.setTrackLiked(getSourceId(), like);
+            com.muoniumplayer.core.ncm.qishui.QishuiMusicService.setTrackLiked(getSourceId(), like);
         }
         else if (isBodian()) {
-            com.muoniumplayer.core.ncm.music.BodianMusicService.setTrackLiked(getSourceId(), like);
+            com.muoniumplayer.core.ncm.bodian.BodianMusicService.setTrackLiked(getSourceId(), like);
         }
     }
 

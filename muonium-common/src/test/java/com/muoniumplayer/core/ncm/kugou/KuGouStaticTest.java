@@ -121,7 +121,7 @@ class KuGouStaticTest {
         assertFalse(outsidePrivUrl.contains("\"/v6/priv_url\""),
                 "/v6 只许出现在 privUrl 一个方法里：主路径 /v5/url 与老 cdn 都不许改走它");
 
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("isKuGouPrivUrlFallbackEnabled()"),
                 "备选取流必须受开关保护，默认关");
         int normal = service.indexOf("KuGouMusicApi.resolvePlayback(track, target,");
@@ -239,7 +239,7 @@ class KuGouStaticTest {
                         + "页内逐首去重会把歌单里合法的重复曲目吞掉");
         assertTrue(api.contains("COLLECTION_TRACK_MAX_PAGES"),
                 "翻页要有绝对页数上限，防上游异常回包把循环拖死");
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("KuGouMusicApi.collectionTracks(collectionIdOf(id), target)"),
                 "云端歌单的载入上限要跟着期望值走，不能钉死在 300");
         assertTrue(service.contains("分页加载中断"),
@@ -267,7 +267,7 @@ class KuGouStaticTest {
                 "升级畅听依赖已领到的时长，必须第二条调用");
         assertTrue(api.contains("application/x-www-form-urlencoded"),
                 "两条领取接口都是 form 表单 POST，参数走查询串参与签名");
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("KuGouProfile.CONCEPT") && service.contains("dailyVipClaimMark"),
                 "只在概念版身份下发起，且每账号每天最多试一次（进程内去重）");
         assertTrue(service.contains("runAsync"),

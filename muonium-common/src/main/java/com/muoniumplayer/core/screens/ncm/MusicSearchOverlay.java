@@ -4,8 +4,8 @@ import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSearchHistoryStore;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.NeteaseSearchSuggestService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.music.SearchSuggestService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -103,7 +103,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     private boolean hotLoading = true;
     private long historyStarted, hotStarted, suggestionsStarted;
     private float dialogAlpha;
-    private List<NeteaseSearchSuggestService.Suggestion> visibleSuggestions = Collections.emptyList();
+    private List<SearchSuggestService.Suggestion> visibleSuggestions = Collections.emptyList();
     /** 可被方向键选中的条目，顺序与界面从上到下一致；默认视图里搜索历史排最前。 */
     private final List<Entry> keyboardEntries = new ArrayList<>();
     /** 标签文案宽度缓存。键是关键词；字号或窗口比例变化时随 {@link #rebuildEntries} 整体清空。 */
@@ -139,7 +139,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     private double dialogScale = DIALOG_START_SCALE;
 
     public MusicSearchOverlay() {
-        MusicPlatform selected = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform selected = MusicServices.getCurrentPlatform();
         this.platform = selected == null ? MusicPlatform.NETEASE : selected;
     }
 
@@ -218,7 +218,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         this.entries.scrollToOffsetImmediately(0);
         this.queryChangedAt = SPlayerSettingsMotion.now();
         this.prefetchedQuery = "";
-        this.visibleSuggestions = next.isEmpty() ? Collections.emptyList() : NeteaseSearchSuggestService.peek(next);
+        this.visibleSuggestions = next.isEmpty() ? Collections.emptyList() : SearchSuggestService.peek(next);
         this.suggestionsStarted = this.queryChangedAt;
         if (next.isEmpty()) this.historyStarted = this.hotStarted = this.queryChangedAt;
         this.rebuildEntries();
@@ -229,9 +229,9 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         if (!this.query.equals(this.prefetchedQuery)
                 && now - this.queryChangedAt >= 300_000_000L) {
             this.prefetchedQuery = this.query;
-            NeteaseSearchSuggestService.prefetch(this.query);
+            SearchSuggestService.prefetch(this.query);
         }
-        List<NeteaseSearchSuggestService.Suggestion> found = NeteaseSearchSuggestService.peek(this.query);
+        List<SearchSuggestService.Suggestion> found = SearchSuggestService.peek(this.query);
         if (found != this.visibleSuggestions) {
             this.visibleSuggestions = found;
             this.suggestionsStarted = now;
@@ -267,7 +267,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
                     word, directCategory);
             this.entries.addChild(this.register(quick, quick.term, quick.kind));
             int index = 0;
-            for (NeteaseSearchSuggestService.Suggestion suggestion : this.visibleSuggestions) {
+            for (SearchSuggestService.Suggestion suggestion : this.visibleSuggestions) {
                 if (suggestion == null || suggestion.text == null || suggestion.text.trim().isEmpty()) continue;
                 String text = suggestion.text.trim();
                 UnifiedMusicSearchService.Category kind = category(suggestion.kind);

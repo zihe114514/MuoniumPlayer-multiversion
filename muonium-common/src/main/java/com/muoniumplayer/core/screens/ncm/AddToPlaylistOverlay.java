@@ -1,12 +1,12 @@
 package com.muoniumplayer.core.screens.ncm;
 
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -184,8 +184,8 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 observePlaylistState(loading, loaded, loading ? "正在加载波点歌单" : "本地 · 波点音乐");
             }
             if (!closing && music != null && music.isQQ()) {
-                boolean loading = NeteaseMusicService.areQQUserPlaylistsLoading();
-                boolean loaded = NeteaseMusicService.areQQUserPlaylistsLoaded();
+                boolean loading = MusicServices.QQ.areQQUserPlaylistsLoading();
+                boolean loaded = MusicServices.QQ.areQQUserPlaylistsLoaded();
                 observePlaylistState(loading, loaded, loading ? "正在加载 QQ 音乐歌单" : "本地 · QQ 音乐");
             }
             if (!closing && music != null && music.isSpotify()) {
@@ -234,10 +234,10 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 if (!closing && canPresentResult()) rebuildPlaylistList();
             }));
         }
-        if (music != null && music.isQQ() && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)
-                && !NeteaseMusicService.areQQUserPlaylistsLoaded() && !qqCallbackPending) {
+        if (music != null && music.isQQ() && MusicServices.isLoggedIn(MusicPlatform.QQ)
+                && !MusicServices.QQ.areQQUserPlaylistsLoaded() && !qqCallbackPending) {
             qqCallbackPending = true;
-            NeteaseMusicService.ensureQQUserPlaylistsAsync(() -> MultiThreadingUtil.runOnMainThread(() -> {
+            MusicServices.QQ.ensureQQUserPlaylistsAsync(() -> MultiThreadingUtil.runOnMainThread(() -> {
                 if (!closing && canPresentResult()) rebuildPlaylistList();
             }));
         }
@@ -368,7 +368,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
     private boolean isAccountPlaylistLoading() {
         return music != null && ((music.isKuGou() && KuGouMusicService.areUserPlaylistsLoading())
                 || (music.isBodian() && BodianMusicService.areUserPlaylistsLoading())
-                || (music.isQQ() && NeteaseMusicService.areQQUserPlaylistsLoading())
+                || (music.isQQ() && MusicServices.QQ.areQQUserPlaylistsLoading())
                 || (music.isSpotify() && SpotifyMusicService.areUserPlaylistsLoading()));
     }
 
@@ -438,9 +438,9 @@ public class AddToPlaylistOverlay extends NCMPanel {
                     ? "正在加载波点歌单" : "本地 · 波点音乐";
             combined.addAll(BodianMusicService.getUserPlaylistsSnapshot());
         } else if (music != null && music.isQQ()) {
-            accountSourceLabel = NeteaseMusicService.areQQUserPlaylistsLoading()
+            accountSourceLabel = MusicServices.QQ.areQQUserPlaylistsLoading()
                     ? "正在加载 QQ 音乐歌单" : "本地 · QQ 音乐";
-            combined.addAll(NeteaseMusicService.getQQWritableUserPlaylistsSnapshot());
+            combined.addAll(MusicServices.QQ.getQQWritableUserPlaylistsSnapshot());
         } else if (music != null && music.isSpotify()) {
             accountSourceLabel = SpotifyMusicService.areUserPlaylistsLoading()
                     ? "正在加载 Spotify 歌单" : "本地 · Spotify";
@@ -577,7 +577,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         MultiThreadingUtil.runAsync(() -> {
             boolean accepted;
             try {
-                accepted = NeteaseMusicService.updateQQPlaylistTrack(
+                accepted = MusicServices.QQ.updateQQPlaylistTrack(
                         playlist.getPlatformPlaylistId(), target, true);
             } catch (Throwable throwable) {
                 accepted = false;

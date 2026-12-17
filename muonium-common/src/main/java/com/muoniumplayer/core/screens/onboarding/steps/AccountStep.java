@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.screens.onboarding.steps;
 
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.screens.onboarding.OnboardingController;
@@ -58,7 +58,7 @@ public final class AccountStep implements OnboardingStepView {
         for (int i = 0; i < PLATFORMS.length; i++) {
             MusicPlatform platform = PLATFORMS[i];
             double rowY = rowY(y, i);
-            boolean logged = NeteaseMusicService.isLoggedIn(platform);
+            boolean logged = MusicServices.isLoggedIn(platform);
             boolean hover = OnboardingUi.inside(mouseX, mouseY, x, rowY, width, rowHeight());
             int brand = platform.getBrandColor();
             OnboardingUi.CardState state = logged ? OnboardingUi.CardState.SELECTED
@@ -74,7 +74,7 @@ public final class AccountStep implements OnboardingStepView {
 
             double textX = content[0] + box + 12;
             OnboardingUi.cardText(content, textX, platform.getDisplayName(),
-                    logged ? NeteaseMusicService.getAccountName(platform) : "未登录 · 点击连接",
+                    logged ? MusicServices.getAccountName(platform) : "未登录 · 点击连接",
                     ROW_CHEVRON_RESERVE, state);
             // 右侧那枚状态图标：登陆过是勾、没登录是箭头。它是「点进去」的方向指示，
             // 所以即使在选中态也画，位置固定在内容区右端。

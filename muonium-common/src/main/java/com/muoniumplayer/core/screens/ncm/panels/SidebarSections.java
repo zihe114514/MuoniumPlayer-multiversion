@@ -2,11 +2,11 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.library.ImportedPlaylistStore;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -31,7 +31,7 @@ final class SidebarSections {
 
     void populate() {
         addHomeAndStats();
-        MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
         addDiscovery(platform);
         addLibraryLinks(SidebarLibrary.usesNeteaseLibrary(platform));
         addLocalPlaylists();
@@ -103,7 +103,7 @@ final class SidebarSections {
                 } else if (appleMode) {
                     NCMScreen.getInstance().setCurrentPanel(HomePanel.asyncCards(
                             "排行榜", SPlayerIcons.MUSIC, "暂无排行榜数据", () -> {
-                                List<PlayList> cards = com.muoniumplayer.core.ncm.apple.chart.AppleChartsPanels.chartCards();
+                                List<PlayList> cards = com.muoniumplayer.core.ncm.apple.chart.AppleChartCards.chartCards();
                                 return cards == null || cards.isEmpty() ? null
                                         : new HomePanel.AsyncCardsResult(cards, "Apple Music 排行榜 · " + cards.size());
                             }));
@@ -290,7 +290,7 @@ final class SidebarSections {
 
     private void addAccountActions(MusicPlatform platform) {
         if (platform == MusicPlatform.QISHUI) {
-            if (NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)) {
+            if (MusicServices.isLoggedIn(MusicPlatform.QISHUI)) {
                 // 账号歌单不再独占一行跳到二级页：走快照异步加载，
                 // 直接摊在下面「我的账号歌单」栏里（与 QQ / 酷狗一致）。
                 // 「我收藏的歌曲」那一行由上面的固定栏目「我喜欢的音乐」接管（同一份数据），不再重复出。
@@ -309,7 +309,7 @@ final class SidebarSections {
             }
         }
 
-        if (platform == MusicPlatform.QQ && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
+        if (platform == MusicPlatform.QQ && MusicServices.isLoggedIn(MusicPlatform.QQ)) {
             PlaylistItem qqCreate = new PlaylistItem("+",
                     () -> "新建 QQ 音乐歌单",
                     () -> NCMScreen.getInstance().openPlaylistCreate());
@@ -317,7 +317,7 @@ final class SidebarSections {
             bar.transitions.addSidebarRow("nav:qq-playlist-create", qqCreate);
         }
 
-        if (platform == MusicPlatform.BODIAN && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)) {
+        if (platform == MusicPlatform.BODIAN && MusicServices.isLoggedIn(MusicPlatform.BODIAN)) {
             PlaylistItem bodianCreate = new PlaylistItem("+",
                     () -> "新建波点云歌单",
                     () -> NCMScreen.getInstance().openPlaylistCreate());

@@ -1,14 +1,14 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.library.PlaylistRefreshResult;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -26,7 +26,7 @@ final class SidebarRefresh {
 
     boolean spinning() {
         if (pending.isEmpty()) return false;
-        Request request = pending.get(NeteaseMusicService.getCurrentPlatform());
+        Request request = pending.get(MusicServices.getCurrentPlatform());
         return request != null && !request.source().invalidated()
                 && request.host() == NCMScreen.getInstance().getContentHostGeneration();
     }
@@ -42,8 +42,8 @@ final class SidebarRefresh {
         DownloadDynamicIsland.showPlaylistRefreshInProgress();
         if (spinning()) return;
         switch (source.platform()) {
-            case QQ -> start(request, NeteaseMusicService.areQQUserPlaylistsLoading(),
-                    NeteaseMusicService::forceRefreshQQAccountAsync);
+            case QQ -> start(request, MusicServices.QQ.areQQUserPlaylistsLoading(),
+                    MusicServices.QQ::forceRefreshQQAccountAsync);
             case KUGOU -> start(request, KuGouMusicService.areUserPlaylistsLoading(),
                     KuGouMusicService::forceRefreshUserPlaylistsAsync);
             case BILIBILI -> start(request, BilibiliFavoriteService.areUserPlaylistsLoading(),

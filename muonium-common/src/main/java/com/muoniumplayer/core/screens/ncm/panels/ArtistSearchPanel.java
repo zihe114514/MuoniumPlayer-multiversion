@@ -2,7 +2,7 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.music.ArtistCatalogService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -37,7 +37,7 @@ public final class ArtistSearchPanel extends NCMPanel {
 
     /** 切换音源后停留在歌手搜索页并按当前音源自动重新搜索（不支持的平台明确提示空态）。 */
     public void reloadForCurrentSource() {
-        this.platform = NeteaseMusicService.getCurrentPlatform();
+        this.platform = MusicServices.getCurrentPlatform();
         if (!UnifiedMusicSearchService.supports(this.platform)) {
             ++this.requestTicket;
             this.artists = new ArrayList<>();

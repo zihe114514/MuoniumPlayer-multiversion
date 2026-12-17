@@ -59,7 +59,7 @@ class SidebarSourceSwitchStaticTest {
         String deferred = read(DEFERRED);
         assertTrue(deferred.contains("if (ticket != this.attempt || this.released) return;"),
                 "换页加载的过期结果没有先作废就去动界面");
-        assertTrue(nav.contains("NeteaseMusicService.getCurrentPlatform() != searchPlatform"));
+        assertTrue(nav.contains("MusicServices.getCurrentPlatform() != searchPlatform"));
         assertTrue(screen.contains("new NavigateBar(this.playlistsPanel)"));
     }
 

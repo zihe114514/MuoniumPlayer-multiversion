@@ -1,8 +1,10 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.automix.planning.AutomixPlan;
+import com.muoniumplayer.core.ncm.kugou.KuGouPlaybackReporter;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.netease.NeteasePlaybackHistoryReporter;
 
 /** 单次交接的不可变策略。播放线程独占准备，调用方在状态锁内校验所有权并启动。 */
 record AutomixHandover(AutomixPlan plan, long overlapMillis, boolean manual, boolean processing,

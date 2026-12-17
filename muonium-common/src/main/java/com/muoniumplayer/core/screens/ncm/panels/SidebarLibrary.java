@@ -1,13 +1,13 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 
@@ -24,7 +24,7 @@ record SidebarLibrary(List<PlayList> account, List<PlayList> subscribed, String 
 
     static SidebarLibrary load(MusicPlatform platform, Runnable refresh) {
         List<PlayList> rows = switch (platform) {
-            case QQ -> NeteaseMusicService.getQQUserPlaylistsSnapshot();
+            case QQ -> MusicServices.QQ.getQQUserPlaylistsSnapshot();
             case KUGOU -> KuGouMusicService.getUserPlaylistsSnapshot();
             case BILIBILI -> BilibiliFavoriteService.getUserPlaylistsSnapshot();
             case QISHUI -> QishuiMusicService.getUserPlaylistsSnapshot();
@@ -35,7 +35,7 @@ record SidebarLibrary(List<PlayList> account, List<PlayList> subscribed, String 
             default -> CloudMusic.playLists;
         };
         if (!usesNeteaseLibrary(platform) && platform != MusicPlatform.YOUTUBE) {
-            if (NeteaseMusicService.isLoggedIn(platform)) requestMissing(platform, refresh);
+            if (MusicServices.isLoggedIn(platform)) requestMissing(platform, refresh);
             if (rows == null || rows.isEmpty()) return new SidebarLibrary(List.of(), List.of(), emptyStatus(platform));
         }
         return group(platform, rows);
@@ -52,7 +52,7 @@ record SidebarLibrary(List<PlayList> account, List<PlayList> subscribed, String 
     private static void requestMissing(MusicPlatform platform, Runnable refresh) {
         switch (platform) {
             case QQ -> {
-                if (!NeteaseMusicService.areQQUserPlaylistsLoaded()) NeteaseMusicService.ensureQQUserPlaylistsAsync(refresh);
+                if (!MusicServices.QQ.areQQUserPlaylistsLoaded()) MusicServices.QQ.ensureQQUserPlaylistsAsync(refresh);
             }
             case KUGOU -> {
                 if (!KuGouMusicService.areUserPlaylistsLoaded()) KuGouMusicService.ensureUserPlaylistsAsync(refresh);
@@ -79,39 +79,39 @@ record SidebarLibrary(List<PlayList> account, List<PlayList> subscribed, String 
     private static String emptyStatus(MusicPlatform platform) {
         String status;
         if (platform == MusicPlatform.BILIBILI) {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.BILIBILI)
+            status = !MusicServices.isLoggedIn(MusicPlatform.BILIBILI)
                     ? "登录哔哩哔哩后加载收藏夹"
                     : (BilibiliFavoriteService.areUserPlaylistsLoading()
                     ? "正在加载 B 站收藏夹…" : "暂无可用收藏夹");
         } else if (platform == MusicPlatform.KUGOU) {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.KUGOU)
+            status = !MusicServices.isLoggedIn(MusicPlatform.KUGOU)
                     ? "登录酷狗音乐后加载歌单"
                     : (KuGouMusicService.areUserPlaylistsLoading()
                     ? "正在加载酷狗歌单…" : "暂无可用酷狗歌单");
         } else if (platform == MusicPlatform.QISHUI) {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.QISHUI)
+            status = !MusicServices.isLoggedIn(MusicPlatform.QISHUI)
                     ? "登录汽水音乐后加载歌单"
                     : (QishuiMusicService.areUserPlaylistsLoading()
                     ? "正在加载汽水歌单…" : "暂无可用汽水歌单");
         } else if (platform == MusicPlatform.BODIAN) {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)
+            status = !MusicServices.isLoggedIn(MusicPlatform.BODIAN)
                     ? "登录波点音乐后加载歌单"
                     : (BodianMusicService.areUserPlaylistsLoading()
                     ? "正在加载波点歌单…" : "暂无可用波点歌单");
         } else if (platform == MusicPlatform.SPOTIFY) {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.SPOTIFY)
+            status = !MusicServices.isLoggedIn(MusicPlatform.SPOTIFY)
                     ? "完成 Spotify 授权后加载歌单（音源浮层里登录）"
                     : (SpotifyMusicService.areUserPlaylistsLoading()
                     ? "正在加载 Spotify 歌单…" : "暂无可用 Spotify 歌单");
         } else if (platform == MusicPlatform.APPLE) {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.APPLE)
+            status = !MusicServices.isLoggedIn(MusicPlatform.APPLE)
                     ? "导入 Apple cookies 后加载歌单（音源浮层里登录）"
                     : (AppleMusicService.areUserPlaylistsLoading()
                     ? "正在加载 Apple 歌单…" : "暂无可用 Apple 歌单");
         } else {
-            status = !NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)
+            status = !MusicServices.isLoggedIn(MusicPlatform.QQ)
                     ? "登录 QQ 音乐后加载歌单"
-                    : (NeteaseMusicService.areQQUserPlaylistsLoading()
+                    : (MusicServices.QQ.areQQUserPlaylistsLoading()
                     ? "正在加载 QQ 歌单…" : "暂无可用 QQ 歌单");
         }
         return status;

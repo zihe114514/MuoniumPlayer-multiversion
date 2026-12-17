@@ -1,9 +1,9 @@
 package com.muoniumplayer.core.ncm.music.switching;
 
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 
@@ -98,7 +98,7 @@ public final class TrackMatching {
     private static List<Music> safeSearch(MusicPlatform platform, String keyword) {
         try {
             if (platform == MusicPlatform.GD) return searchGd(keyword);
-            List<Music> found = NeteaseMusicService.search(platform, keyword, SEARCH_LIMIT);
+            List<Music> found = MusicServices.search(platform, keyword, SEARCH_LIMIT);
             return found == null ? new ArrayList<Music>() : found;
         } catch (Throwable failure) {
             System.err.println("[Music/Switch] " + platform + " 搜索失败: " + failure);

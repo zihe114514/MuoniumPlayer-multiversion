@@ -4,12 +4,12 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -628,7 +628,7 @@ public class MusicWidget extends RoundedRectWidget {
                 && playlist.getPlatformPlaylistId() != null
                 && playlist.getPlatformPlaylistId().startsWith("pl-5-")
                 && !BodianMusicService.isVirtualPlaylistId(playlist.getPlatformPlaylistId())
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
+                && MusicServices.isLoggedIn(MusicPlatform.BODIAN);
     }
 
     /**

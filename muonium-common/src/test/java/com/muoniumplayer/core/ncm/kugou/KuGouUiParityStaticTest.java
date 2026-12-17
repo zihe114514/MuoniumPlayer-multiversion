@@ -92,8 +92,8 @@ class KuGouUiParityStaticTest {
         String session = read(SCREENS, "AccountQrSession.java");
         assertTrue(sheet.contains("new AccountQrSession(platform, wechat, kuGouConcept)"));
         assertTrue(sheet.contains("QrLoginState state = session.poll()"));
-        assertTrue(session.contains("NeteaseMusicService.checkQrCodeSession(platform, qr)"));
-        assertTrue(session.contains("NeteaseMusicService.createQrCode(platform, kuGouConcept)"),
+        assertTrue(session.contains("MusicServices.checkQrCodeSession(platform, qr)"));
+        assertTrue(session.contains("MusicServices.createQrCode(platform, kuGouConcept)"),
                 "取码必须带上这一次选的身份");
         assertTrue(sheet.contains("final boolean kuGouConcept = platform == MusicPlatform.KUGOU && kuGouConceptLogin;"),
                 "身份在发请求之前定一次即可，轮询期间不重读选择器");
@@ -109,7 +109,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("概念版优先用上游回的二维码图，标准版仍是本地生成")
     void conceptUsesUpstreamQrImage() throws Exception {
-        String serviceSource = read(MUSIC, "NeteaseMusicService.java");
+        String serviceSource = read(MUSIC, "MusicServices.java");
         String branch = slice(serviceSource, "if (platform == MusicPlatform.KUGOU) {",
                 "initialize(OptionsUtil.getCookie());", "酷狗取码分支");
         assertTrue(branch.contains("KuGouMusicService.createQrSession("),
@@ -149,7 +149,7 @@ class KuGouUiParityStaticTest {
                 "提交时要把这一页选的身份传下去");
         assertTrue(sheet.contains("校验失败：不是 App 侧 token、已失效，或签发客户端选错"),
                 "文案要写出「身份选错」这一种可能，否则用户会拿对的东西反复试");
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("public static boolean loginWithToken(String token, String userId, boolean concept)"),
                 "宿主层的 token 登录入口按身份分流");
     }
@@ -323,7 +323,7 @@ class KuGouUiParityStaticTest {
         assertTrue(bar.contains("MultiThreadingUtil.runAsync"), "探测在后台线程");
         assertTrue(bar.contains("CloudMusic.currentlyPlaying != playing) return;"),
                 "回来时已经换歌就把这次结果丢掉");
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("if (tiers.contains(of(quality))) result.add(quality);"),
                 "宿主档 → 酷狗档的正向判定：没有 192k 这一档，higher 与 exhigh 同进同退是对的");
     }
@@ -331,7 +331,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("宿主音质折叠表保持既有映射")
     void hostQualityFoldingUnchanged() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         String mapping = slice(service, "public static KuGouQuality of(Quality quality) {",
                 "public static boolean needsVip(Music music)", "音质折叠");
         assertTrue(mapping.contains("case LOSSLESS:") && mapping.contains("KuGouQuality.FLAC"),

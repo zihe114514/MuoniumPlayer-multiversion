@@ -2,7 +2,7 @@ package com.muoniumplayer.core.ncm.music.dto;
 
 import com.google.gson.annotations.SerializedName;
 import lombok.Data;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.library.PlaylistService;
 import com.muoniumplayer.core.utils.Location;
@@ -60,7 +60,7 @@ public class PlayList {
     private transient boolean searchCollection = false;
     /**
      * 歌单来源。旧网易云对象没有该字段时保持 NETEASE，QQ 歌单则由
-     * NeteaseMusicService 在适配时显式写入。
+     * MusicServices 在适配时显式写入。
      */
     private transient MusicPlatform platform = MusicPlatform.NETEASE;
     /** QQ 的 dissid/tid 原始字符串，避免把跨平台标识强行压缩成网易云 long id。 */

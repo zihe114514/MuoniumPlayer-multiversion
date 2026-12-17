@@ -2,11 +2,11 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.PersonalFmManager;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.FontelloIcons;
@@ -805,11 +805,11 @@ public final class PersonalFmPanel extends NCMPanel {
      */
     /** 当前这页是不是汽水发现流——模式区整个换成汽水自己的听歌模式。 */
     private static boolean qishuiFm() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QISHUI;
+        return MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI;
     }
 
     private static boolean qqFm() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ;
+        return MusicServices.getCurrentPlatform() == MusicPlatform.QQ;
     }
 
     /**

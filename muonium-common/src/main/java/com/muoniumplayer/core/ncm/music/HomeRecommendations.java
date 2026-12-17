@@ -3,13 +3,21 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.apple.chart.AppleChartsService;
 import com.muoniumplayer.core.ncm.apple.AppleConfigStore;
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
+import com.muoniumplayer.core.ncm.apple.chart.AppleChartsService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.qishui.QishuiBackend;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -147,8 +155,8 @@ public final class HomeRecommendations {
     private static void appendQQTrackShelf(List<PlayList> destination, long id, String name,
                                           String platformId, String description) {
         List<Music> tracks = "qq-daily".equals(platformId)
-                ? NeteaseMusicService.getQQDailySongs()
-                : NeteaseMusicService.getQQGuessYouLike();
+                ? MusicServices.QQ.getQQDailySongs()
+                : MusicServices.QQ.getQQGuessYouLike();
         if (tracks == null || tracks.isEmpty()) return;
         Music first = tracks.get(0);
         PlayList shelf = new PlayList(id, name, first.getCoverUrl(256), tracks.size(), 0L,
@@ -239,9 +247,9 @@ public final class HomeRecommendations {
     }
 
     private static Page qq() {
-        List<PlayList> result = new ArrayList<>(NeteaseMusicService.getQQRecommendPlaylists(240));
+        List<PlayList> result = new ArrayList<>(MusicServices.QQ.getQQRecommendPlaylists(240));
         if (result.isEmpty()) {
-            List<Music> tracks = NeteaseMusicService.getQQTopTracks(50);
+            List<Music> tracks = MusicServices.QQ.getQQTopTracks(50);
             String cover = tracks.isEmpty() ? "" : tracks.get(0).getCoverUrl(256);
             PlayList top = new PlayList(-260026L,
                     tracks.isEmpty() ? "巅峰热歌榜（暂时无可用曲目）" : "巅峰榜 · 热歌",
@@ -254,7 +262,7 @@ public final class HomeRecommendations {
             top.setMusicsLoaded(true);
             result.add(top);
         }
-        if (NeteaseMusicService.isLoggedIn(MusicPlatform.QQ)) {
+        if (MusicServices.isLoggedIn(MusicPlatform.QQ)) {
             try {
                 appendQQTrackShelf(result, -260027L, "每日歌曲", "qq-daily", "QQ 音乐每日推荐");
             } catch (RuntimeException unavailable) {
@@ -315,7 +323,7 @@ public final class HomeRecommendations {
     }
 
     private static Page qishui(Consumer<Page> progress) {
-        QishuiSessionStore.awaitLoaded();
+        QishuiMusicService.awaitSessionLoaded();
         PlayList daily = QishuiMusicService.isLoggedIn() && QishuiBackend.isAvailable()
                 ? QishuiMusicService.dailyFeedCard() : null;
         List<PlayList> sampled = QishuiMusicService.recommendPlaylists(160,

@@ -2,16 +2,17 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
@@ -25,12 +26,12 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.*;
 import com.muoniumplayer.core.screens.ncm.CoverflowOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
-import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
-import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.KeyboardUtils;
+import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
 
@@ -76,7 +77,7 @@ public class PlaylistPanel extends NCMPanel {
         if (!this.isSearchResultsPage()) return;
         final String query = this.searchQuery;
         final NCMScreen screen = NCMScreen.getInstance();
-        final MusicPlatform targetPlatform = NeteaseMusicService.getCurrentPlatform();
+        final MusicPlatform targetPlatform = MusicServices.getCurrentPlatform();
         if (this.playList.musics == null) {
             this.playList.musics = new CopyOnWriteArrayList<>();
         } else {
@@ -105,7 +106,7 @@ public class PlaylistPanel extends NCMPanel {
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)
                         || !screen.isContentRequestCurrent(ticket)
-                        || NeteaseMusicService.getCurrentPlatform() != targetPlatform) {
+                        || MusicServices.getCurrentPlatform() != targetPlatform) {
                     if (generation == this.asyncLoadGeneration && !screen.isContentPanelActive(this)) {
                         resumeLoadOnReturn(() -> {
                             if (generation == this.asyncLoadGeneration) reloadSearchForCurrentSource();
@@ -690,11 +691,11 @@ public class PlaylistPanel extends NCMPanel {
                                 boolean qq = this.ownQQPlaylist();
                                 boolean bodian = this.ownBodianCloudPlaylist();
                                 boolean ok = netease
-                                        ? NeteaseMusicService.deleteNeteasePlaylist(this.playList.getId()).isEmpty()
+                                        ? NeteaseLibrary.deleteNeteasePlaylist(this.playList.getId()).isEmpty()
                                         : bodian
-                                        ? com.muoniumplayer.core.ncm.music.BodianMusicService.deletePlaylist(
+                                        ? com.muoniumplayer.core.ncm.bodian.BodianMusicService.deletePlaylist(
                                         this.playList.getPlatformPlaylistId())
-                                        : qq ? NeteaseMusicService.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
+                                        : qq ? MusicServices.QQ.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
                                         : QishuiMusicService.deleteCloudPlaylist(this.playList.getPlatformPlaylistId());
                                 MultiThreadingUtil.runOnMainThread(() -> {
                                     DownloadDynamicIsland.showModelOperationResult(netease ? "网易云歌单"
@@ -975,7 +976,7 @@ public class PlaylistPanel extends NCMPanel {
                     && KuGouMusicService.listIdOf(playList.getPlatformPlaylistId()).isEmpty();
         }
         if (playList.getPlatform() == MusicPlatform.BODIAN) {
-            return NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)
+            return MusicServices.isLoggedIn(MusicPlatform.BODIAN)
                     && !ownBodianCloudPlaylist();
         }
         if (playList.getPlatform() != MusicPlatform.NETEASE) {
@@ -1003,7 +1004,7 @@ public class PlaylistPanel extends NCMPanel {
                 && playList.getPlatform() == MusicPlatform.QQ
                 && playList.getPlatformPlaylistId() != null
                 && playList.getPlatformPlaylistId().matches("[1-9][0-9]{0,18}")
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+                && MusicServices.isLoggedIn(MusicPlatform.QQ);
     }
 
     private boolean ownBodianCloudPlaylist() {
@@ -1012,7 +1013,7 @@ public class PlaylistPanel extends NCMPanel {
                 && playList.getPlatformPlaylistId() != null
                 && playList.getPlatformPlaylistId().startsWith("pl-5-")
                 && !BodianMusicService.isVirtualPlaylistId(playList.getPlatformPlaylistId())
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
+                && MusicServices.isLoggedIn(MusicPlatform.BODIAN);
     }
 
     /**
@@ -1031,8 +1032,8 @@ public class PlaylistPanel extends NCMPanel {
                 || list.getCreator().getId() != CloudMusic.profile.getId()) {
             return false;
         }
-        // 红心单的识别口径只有一份，在 NeteaseMusicService 里（侧栏固定栏目、心动模式用的也是它）。
-        return list.getId() != NeteaseMusicService.likedNeteasePlaylistId();
+        // 红心单的识别口径只有一份，在 MusicServices 里（侧栏固定栏目、心动模式用的也是它）。
+        return list.getId() != NeteaseLibrary.likedNeteasePlaylistId();
     }
 
     private void loadCover() {

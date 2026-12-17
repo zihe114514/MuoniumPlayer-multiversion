@@ -113,14 +113,18 @@ public final class ArchitectureScan {
         }
     }
 
+    /** 音源和账号迁到各自平台后仍受播放层约束。 */
+    public static boolean isPlayback(String type) {
+        return type.startsWith(ROOT + "core.ncm.") || type.startsWith(ROOT + "playback.");
+    }
+
     private static boolean forbidden(String owner, String target) {
         boolean base = owner.startsWith(ROOT + "core.rendering.ui.") || owner.startsWith(ROOT + "ui.");
-        boolean playback = owner.startsWith(ROOT + "core.ncm.music.") || owner.startsWith(ROOT + "playback.");
+        boolean playback = isPlayback(owner);
         boolean page = target.startsWith(ROOT + "core.screens.") || target.startsWith(ROOT + "features.")
                 || target.startsWith(ROOT + "party.ui.");
         return playback && target.startsWith(ROOT + "core.widget.")
-                || (base || playback) && page || base && (target.startsWith(ROOT + "core.ncm.music.")
-                || target.startsWith(ROOT + "playback."));
+                || (base || playback) && page || base && isPlayback(target);
     }
 
     private static String group(String type) {

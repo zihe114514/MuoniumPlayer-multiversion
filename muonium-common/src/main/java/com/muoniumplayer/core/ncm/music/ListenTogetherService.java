@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.netease.NeteaseListenTogetherService;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.ArrayList;
@@ -96,7 +98,7 @@ public final class ListenTogetherService {
         if (KuGouListenTogetherService.isActive()) return true;
         if (NeteaseListenTogetherService.isActive()) return false;
         try {
-            return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU;
+            return MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU;
         } catch (Throwable throwable) {
             // 读音源这件事本身不该抛，抛了就退回网易云：那是一直在跑的那条链路。
             return false;

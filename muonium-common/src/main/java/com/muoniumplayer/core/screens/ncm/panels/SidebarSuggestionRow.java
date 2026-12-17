@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.NeteaseSearchSuggestService;
+import com.muoniumplayer.core.ncm.music.SearchSuggestService;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
@@ -75,17 +75,17 @@ final class SidebarSuggestionRow extends Panel {
         return this.isHovering() || search.highlightedIndex() == this.index;
     }
 
-    private NeteaseSearchSuggestService.Suggestion current() {
+    private SearchSuggestService.Suggestion current() {
         return search.suggestionAt(index);
     }
 
     private String nameText() {
-        NeteaseSearchSuggestService.Suggestion suggestion = this.current();
+        SearchSuggestService.Suggestion suggestion = this.current();
         return suggestion == null || suggestion.text == null ? "" : suggestion.text;
     }
 
     private String kindText() {
-        NeteaseSearchSuggestService.Suggestion suggestion = this.current();
+        SearchSuggestService.Suggestion suggestion = this.current();
         return suggestion == null || suggestion.kind == null ? "" : suggestion.kind;
     }
 }

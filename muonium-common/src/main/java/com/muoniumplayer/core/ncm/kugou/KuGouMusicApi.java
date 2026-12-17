@@ -1551,8 +1551,8 @@ public final class KuGouMusicApi {
 
     // ── 取流 ────────────────────────────────────────────────────────────────
 
-    public static PlaybackResult resolvePlayback(Track track, KuGouQuality requested, Runnable probeAfterMiss) {
-        boolean authEnabled = com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isKuGouAuthStreamEnabled();
+    static PlaybackResult resolvePlayback(Track track, KuGouQuality requested, Runnable probeAfterMiss,
+                                          boolean authEnabled) {
         boolean authFirst = authEnabled && KuGouProfile.active() == KuGouProfile.CONCEPT;
         return resolvePlayback(track, requested, probeAfterMiss, authFirst, authEnabled && KuGouDevice.isLoggedIn(),
                 quality -> isVipLockedForCurrentAccount(track, quality)
