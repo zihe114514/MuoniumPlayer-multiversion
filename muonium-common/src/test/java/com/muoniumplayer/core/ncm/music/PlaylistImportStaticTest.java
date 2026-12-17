@@ -191,7 +191,7 @@ class PlaylistImportStaticTest {
     void sidebarSectionsAreOrdered() throws IOException {
         String source = read(ProjectPaths.sharedJava()
                 .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")),
-                "NavigateBar.java");
+                "SidebarSections.java");
         // 这一栏后来扩成了「Mu本地歌单」：上面几张是用户自建的（曲目存本机），下面几张才是粘贴链接
         // 带进来的引用。分区顺序没变，所以这一条仍然归在这里测（建单/移除那条链见 LocalPlaylistStaticTest）。
         int importLabel = source.indexOf("\"Mu本地歌单\"");
@@ -214,13 +214,15 @@ class PlaylistImportStaticTest {
         assertTrue(source.contains(".withAction(SPlayerIcons.PLUS, () -> NCMScreen.getInstance().openPlaylistCreate())"),
                 "「＋」又退回成一个文字字符（那不是图标），或没有接上建单入口");
         // 「＋」挂在「Mu本地歌单」标题行，且不再按平台分支：所有渠道都有入口。
-        int plusRow = source.indexOf("new SectionHeader(\"Mu本地歌单\", true)");
+        int plusRow = source.indexOf("new NavigateBar.SectionHeader(\"Mu本地歌单\", true)");
         assertTrue(plusRow > 0, "「＋」没有并进「Mu本地歌单」标题行");
         assertFalse(source.contains("\"加\""), "旧的整行「加」导入条目还留在侧栏里");
         // 栏名与「＋」共用同一条行中线：栏名按墨迹居中画在 rowTop + 20，按钮在 40 高的行里垂直居中。
-        assertTrue(source.contains("rowTop + SPlayerStyle.px(20)"), "分组标题没有按行中线居中");
-        assertTrue(source.contains("rowTop + (SPlayerStyle.px(40) - size) * .5"), "「＋」没有居中到栏名那条中心线上");
-        assertFalse(source.contains("PartyIcons.ADD"), "「＋」又换回了 15 像素的实心圆盘");
+        String header = read(ProjectPaths.sharedJava()
+                .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")), "NavigateBar.java");
+        assertTrue(header.contains("rowTop + SPlayerStyle.px(20)"), "分组标题没有按行中线居中");
+        assertTrue(header.contains("rowTop + (SPlayerStyle.px(40) - size) * .5"), "「＋」没有居中到栏名那条中心线上");
+        assertFalse((source + header).contains("PartyIcons.ADD"), "「＋」又换回了 15 像素的实心圆盘");
     }
 
     @Test

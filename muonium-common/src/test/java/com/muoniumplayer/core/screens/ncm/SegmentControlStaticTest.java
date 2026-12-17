@@ -27,6 +27,11 @@ class SegmentControlStaticTest {
 
     private static final String CONTROL = "SegmentControl.java";
     private static final String ACCOUNT = "AccountManagerOverlay.java";
+    private static String navigation() throws IOException {
+        return read(NAVIGATE) + read(NAVIGATE.resolveSibling("SidebarHeader.java"))
+                + read(NAVIGATE.resolveSibling("SidebarSearch.java"));
+    }
+
     private static final Path NAVIGATE = NCM.resolve("panels").resolve("NavigateBar.java");
 
     @Test
@@ -73,14 +78,14 @@ class SegmentControlStaticTest {
                 "账号页的二选一（QQ 链路 / 酷狗身份）应当都用共享控件");
         assertTrue(account.contains("profilePicker(dialog, profileTop"),
                 "Token 登录页也要走同一个酷狗身份选择器，不能自己再抄一份");
-        assertFalse(read(NAVIGATE).contains("SegmentControl.attach("),
+        assertFalse(navigation().contains("SegmentControl.attach("),
                 "搜索弹层接管输入后，顶栏不能有隐藏的分类按钮抢点击");
     }
 
     @Test
     @DisplayName("支持歌单搜索的来源只有一份名单，可见、可点、让宽都从它推")
     void onePlatformListDecidesTheModeControl() throws IOException {
-        String nav = read(NAVIGATE);
+        String nav = navigation();
         assertTrue(count(nav, "supportsPlaylistSearch(") >= 2,
                 "应当有一份共用的判定，并且至少被可见性与让宽两处读到");
         assertFalse(nav.contains("togglePlatform != MusicPlatform"),
@@ -97,7 +102,7 @@ class SegmentControlStaticTest {
                 "共享控件不许 setHidden：一隐藏回调就停，进度会永远淡不完");
         assertTrue(control.contains("public double presence()"),
                 "没有把淡出程度报给宿主，宿主就没法把宽度还回去");
-        String nav = read(NAVIGATE);
+        String nav = navigation();
         assertFalse(nav.contains("searchMode.presence()"));
         assertTrue(nav.contains("searchField.setHidden(layout.iconSearch)"));
         assertTrue(nav.contains("searchField.setClickable(false)") && nav.contains("openMusicSearch()"));
@@ -106,8 +111,8 @@ class SegmentControlStaticTest {
     @Test
     @DisplayName("顶栏保留联想分类，滑动指示条由搜索结果页承载")
     void searchResultsOwnCategoryMotion() throws IOException {
-        String nav = read(NAVIGATE);
-        assertTrue(nav.contains("int placeholderMode = this.selectedSearchMode();"));
+        String nav = navigation();
+        assertTrue(nav.contains("int placeholderMode = bar.search.selectedMode();"));
         String results = read(NCM.resolve("panels/MusicSearchResultsPanel.java"));
         assertTrue(results.contains("class TabIndicator") && results.contains("from = center;")
                 && results.contains("TransitionCurveCache.MOTION_LAGGING.at("));

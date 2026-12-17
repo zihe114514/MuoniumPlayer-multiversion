@@ -227,7 +227,7 @@ class TouchScrollWiringStaticTest {
                 "配置文件的 enabled 只允许在触屏会话里覆盖");
 
         String screen = read(Paths.get("core", "screens", "ncm", "NCMScreen.java").toString());
-        String bar = read(Paths.get("core", "screens", "ncm", "panels", "NavigateBar.java").toString());
+        String bar = read(Paths.get("core", "screens", "ncm", "panels", "SidebarSearch.java").toString());
         // 快照两件套：可见性防穿透、悬停行防「点了没反应」（面板换茬后几何命中落空）。
         assertTrue(screen.contains("pendingClickSuggestionVisible")
                         && screen.contains("pendingClickSuggestionRow"),

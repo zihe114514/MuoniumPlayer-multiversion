@@ -16,7 +16,7 @@ class StatisticsArtistUiStaticTest {
     @Test
     void statisticsPageAndGlobalSidebarKeyAreWiredOnlyToSplayerBranch() throws Exception {
         String screen = read("screens", "ncm", "NCMScreen.java");
-        String navigate = read("screens", "ncm", "panels", "NavigateBar.java");
+        String navigate = read("screens", "ncm", "panels", "SidebarSections.java");
         String motion = read("screens", "ncm", "panels", "SidebarLayoutMotion.java");
         String panel = read("screens", "ncm", "panels", "StatisticsPanel.java");
         assertTrue(navigate.contains("addSidebarRow(\"nav:stats\""));
@@ -30,7 +30,7 @@ class StatisticsArtistUiStaticTest {
 
     @Test
     void artistSearchIsLimitedToPlatformsWithVerifiedServiceAdapters() throws Exception {
-        String navigate = read("screens", "ncm", "panels", "NavigateBar.java");
+        String navigate = read("screens", "ncm", "panels", "SidebarSearch.java");
         String catalog = read("ncm", "music", "ArtistCatalogService.java");
         String qq = read("music", "source", "MuQQApi.java");
         assertTrue(navigate.contains("mode == 2 && !supportsArtistSearch(platform)"));

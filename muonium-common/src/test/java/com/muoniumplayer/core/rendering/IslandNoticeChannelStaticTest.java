@@ -96,7 +96,7 @@ class IslandNoticeChannelStaticTest {
 
         // 主题与播放器大小的按钮在导航栏上，改到别处去发就没人再报当前值了。
         String navigate = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens",
-                "ncm", "panels", "NavigateBar.java")));
+                "ncm", "panels", "SidebarHeader.java")));
         assertTrue(navigate.contains("new HeaderMenu(this.settingsButton)"));
         String menu = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens",
                 "ncm", "panels", "HeaderMenu.java")));

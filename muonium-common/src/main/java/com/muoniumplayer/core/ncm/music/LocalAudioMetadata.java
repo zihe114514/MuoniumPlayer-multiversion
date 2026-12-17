@@ -3,10 +3,7 @@ package com.muoniumplayer.core.ncm.music;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 /**
@@ -55,13 +52,13 @@ final class LocalAudioMetadata {
         try (RandomAccessFile input = new RandomAccessFile(audioFile, "r")) {
             byte[] header = new byte[12];
             input.readFully(header, 0, (int) Math.min(header.length, input.length()));
-            if (matches(header, 0, "ID3")) {
+            if (AudioTagBytes.matches(header, 0, "ID3")) {
                 return readId3(input);
             }
-            if (matches(header, 0, "fLaC")) {
+            if (AudioTagBytes.matches(header, 0, "fLaC")) {
                 return readFlac(input);
             }
-            if (matches(header, 4, "ftyp")) {
+            if (AudioTagBytes.matches(header, 4, "ftyp")) {
                 return readM4a(input);
             }
         } catch (IOException | RuntimeException ignored) {
@@ -80,24 +77,24 @@ final class LocalAudioMetadata {
         if (version < 3 || version > 4) {
             return null;
         }
-        int tagSize = synchsafeInt(header, 6);
+        int tagSize = AudioTagBytes.synchsafeInt(header, 6);
         if (tagSize <= 0 || tagSize > MAX_TAG_BYTES || tagSize > input.length() - 10L) {
             return null;
         }
         byte[] tag = new byte[tagSize];
         input.readFully(tag);
         if ((header[5] & 0x80) != 0) {
-            tag = removeUnsynchronisation(tag);
+            tag = AudioTagBytes.removeUnsynchronisation(tag);
         }
 
         Result result = new Result();
         int offset = skipId3ExtendedHeader(tag, version, header[5] & 0xFF);
         while (offset + 10 <= tag.length) {
-            String id = ascii(tag, offset, 4);
+            String id = AudioTagBytes.ascii(tag, offset, 4);
             if (id.trim().isEmpty()) {
                 break;
             }
-            int size = version == 4 ? synchsafeInt(tag, offset + 4) : bigEndianInt(tag, offset + 4);
+            int size = version == 4 ? AudioTagBytes.synchsafeInt(tag, offset + 4) : AudioTagBytes.bigEndianInt(tag, offset + 4);
             int frameStart = offset + 10;
             if (size <= 0 || frameStart + size > tag.length) {
                 break;
@@ -116,16 +113,16 @@ final class LocalAudioMetadata {
                                       int frameStart, int size, int version) {
         switch (id) {
             case "TIT2":
-                result.title = firstTextLine(decodeId3Text(tag, frameStart, size));
+                result.title = AudioTagBytes.firstTextLine(decodeId3Text(tag, frameStart, size));
                 break;
             case "TPE1":
-                result.artist = firstTextLine(decodeId3Text(tag, frameStart, size));
+                result.artist = AudioTagBytes.firstTextLine(decodeId3Text(tag, frameStart, size));
                 break;
             case "TALB":
-                result.album = firstTextLine(decodeId3Text(tag, frameStart, size));
+                result.album = AudioTagBytes.firstTextLine(decodeId3Text(tag, frameStart, size));
                 break;
             case "TLEN": {
-                long millis = parseLongSafe(firstTextLine(decodeId3Text(tag, frameStart, size)));
+                long millis = AudioTagBytes.parseLongSafe(AudioTagBytes.firstTextLine(decodeId3Text(tag, frameStart, size)));
                 if (millis > 0L) result.durationMillis = millis;
                 break;
             }
@@ -146,23 +143,23 @@ final class LocalAudioMetadata {
     /** ID3 文本帧：首字节是编码，其余是文本；多值以 \0 分隔时只取第一个。 */
     private static String decodeId3Text(byte[] data, int offset, int length) {
         if (length < 1) return "";
-        return decodeText(data, offset + 1, length - 1, data[offset] & 0xFF);
+        return AudioTagBytes.decodeText(data, offset + 1, length - 1, data[offset] & 0xFF);
     }
 
     /** APIC（附图）：编码 + MIME(以 \0 结尾) + 图片类型(1B) + 描述(编码终止符) + 图像字节。 */
     private static byte[] decodeApic(byte[] data, int offset, int length, int version) {
         if (length < 4) return null;
         int encoding = data[offset] & 0xFF;
-        int mimeEnd = indexOfZero(data, offset + 1, offset + length);
+        int mimeEnd = AudioTagBytes.indexOfZero(data, offset + 1, offset + length);
         if (mimeEnd < 0) return null;
         int mimeLength = mimeEnd - (offset + 1);
-        String mime = ascii(data, offset + 1, Math.min(mimeLength, 24)).toLowerCase(Locale.ROOT);
+        String mime = AudioTagBytes.ascii(data, offset + 1, Math.min(mimeLength, 24)).toLowerCase(Locale.ROOT);
         int pictureTypeAt = mimeEnd + 1;
         if (pictureTypeAt >= offset + length) return null;
         int descriptionStart = pictureTypeAt + 1;
         int textStart = encoding == 1 || encoding == 2
-                ? skipDoubleZeroTerminator(data, descriptionStart, offset + length)
-                : skipSingleZeroTerminator(data, descriptionStart, offset + length);
+                ? AudioTagBytes.skipDoubleZeroTerminator(data, descriptionStart, offset + length)
+                : AudioTagBytes.skipSingleZeroTerminator(data, descriptionStart, offset + length);
         if (textStart >= offset + length) return null;
         if (!mime.contains("png") && !mime.contains("jpeg") && !mime.contains("jpg")
                 && !mime.contains("image")) {
@@ -180,17 +177,17 @@ final class LocalAudioMetadata {
         int encoding = data[offset] & 0xFF;
         int descriptionStart = offset + 4; // 编码 + ISO-639 语言代码
         int textStart = encoding == 1 || encoding == 2
-                ? skipDoubleZeroTerminator(data, descriptionStart, offset + length)
-                : skipSingleZeroTerminator(data, descriptionStart, offset + length);
+                ? AudioTagBytes.skipDoubleZeroTerminator(data, descriptionStart, offset + length)
+                : AudioTagBytes.skipSingleZeroTerminator(data, descriptionStart, offset + length);
         return textStart < offset + length
-                ? decodeText(data, textStart, offset + length - textStart, encoding) : "";
+                ? AudioTagBytes.decodeText(data, textStart, offset + length - textStart, encoding) : "";
     }
 
     private static int skipId3ExtendedHeader(byte[] tag, int version, int flags) {
         if ((flags & 0x40) == 0 || tag.length < 4) {
             return 0;
         }
-        int size = version == 4 ? synchsafeInt(tag, 0) : bigEndianInt(tag, 0);
+        int size = version == 4 ? AudioTagBytes.synchsafeInt(tag, 0) : AudioTagBytes.bigEndianInt(tag, 0);
         if (size <= 0) {
             return 0;
         }
@@ -255,16 +252,16 @@ final class LocalAudioMetadata {
         if (block.length < 8) {
             return;
         }
-        int vendorLength = littleEndianInt(block, offset);
+        int vendorLength = AudioTagBytes.littleEndianInt(block, offset);
         offset += 4;
         if (vendorLength < 0 || offset + vendorLength + 4 > block.length) {
             return;
         }
         offset += vendorLength;
-        int count = littleEndianInt(block, offset);
+        int count = AudioTagBytes.littleEndianInt(block, offset);
         offset += 4;
         for (int index = 0; index < count && offset + 4 <= block.length; index++) {
-            int length = littleEndianInt(block, offset);
+            int length = AudioTagBytes.littleEndianInt(block, offset);
             offset += 4;
             if (length < 0 || offset + length > block.length) {
                 return;
@@ -276,7 +273,7 @@ final class LocalAudioMetadata {
                 continue;
             }
             String key = comment.substring(0, separator).trim().toUpperCase(Locale.ROOT);
-            String value = clean(comment.substring(separator + 1));
+            String value = AudioTagBytes.clean(comment.substring(separator + 1));
             if (value.isEmpty()) {
                 continue;
             }
@@ -307,23 +304,23 @@ final class LocalAudioMetadata {
     /** METADATA_BLOCK_PICTURE：类型(4B) + MIME 长度(4B) + MIME + 描述长度(4B) + 描述 + 宽高等 + 图像数据。 */
     private static byte[] decodeFlacPicture(byte[] block) {
         int offset = 0;
-        int mimeLength = bigEndianInt(block, offset + 4);
+        int mimeLength = AudioTagBytes.bigEndianInt(block, offset + 4);
         if (mimeLength <= 0 || offset + 8 + mimeLength > block.length) {
             return null;
         }
-        String mime = ascii(block, offset + 8, Math.min(mimeLength, 24)).toLowerCase(Locale.ROOT);
+        String mime = AudioTagBytes.ascii(block, offset + 8, Math.min(mimeLength, 24)).toLowerCase(Locale.ROOT);
         if (!mime.contains("png") && !mime.contains("jpeg") && !mime.contains("jpg")
                 && !mime.contains("image")) {
             return null;
         }
         int afterMime = offset + 8 + mimeLength;
-        int descriptionLength = bigEndianInt(block, afterMime);
+        int descriptionLength = AudioTagBytes.bigEndianInt(block, afterMime);
         if (descriptionLength < 0) return null;
         int afterDescription = afterMime + 4 + descriptionLength;
         // 之后还有 16 字节固定字段（宽/高/色深/色数）。
         int dataLengthStart = afterDescription + 16;
         if (dataLengthStart + 4 > block.length) return null;
-        int dataLength = bigEndianInt(block, dataLengthStart);
+        int dataLength = AudioTagBytes.bigEndianInt(block, dataLengthStart);
         if (dataLength <= 0 || dataLengthStart + 4 + dataLength > block.length) return null;
         byte[] image = new byte[dataLength];
         System.arraycopy(block, dataLengthStart + 4, image, 0, dataLength);
@@ -352,7 +349,7 @@ final class LocalAudioMetadata {
         while (position + 8L <= end) {
             input.seek(position);
             long size = input.readInt() & 0xFFFFFFFFL;
-            String type = readAtomType(input);
+            String type = AudioTagBytes.readAtomType(input);
             long headerSize = 8L;
             if (size == 1L) {
                 if (position + 16L > end) {
@@ -436,7 +433,7 @@ final class LocalAudioMetadata {
         while (position + 8L <= end) {
             input.seek(position);
             long size = input.readInt() & 0xFFFFFFFFL;
-            String type = readAtomType(input);
+            String type = AudioTagBytes.readAtomType(input);
             if (size < 8L || position + size > end) {
                 return null;
             }
@@ -474,135 +471,9 @@ final class LocalAudioMetadata {
         }
         if (text.length >= 2 && ((text[0] & 0xFF) == 0xFE && (text[1] & 0xFF) == 0xFF
                 || (text[0] & 0xFF) == 0xFF && (text[1] & 0xFF) == 0xFE)) {
-            return clean(new String(text, StandardCharsets.UTF_16));
+            return AudioTagBytes.clean(new String(text, StandardCharsets.UTF_16));
         }
-        return clean(new String(text, StandardCharsets.UTF_8));
+        return AudioTagBytes.clean(new String(text, StandardCharsets.UTF_8));
     }
 
-    // ════════════════════════════ 共用小件 ════════════════════════════
-
-    private static String firstTextLine(String text) {
-        String cleaned = clean(text);
-        int newline = cleaned.indexOf('\n');
-        return newline >= 0 ? cleaned.substring(0, newline).trim() : cleaned;
-    }
-
-    private static long parseLongSafe(String text) {
-        try {
-            return Long.parseLong(text.trim());
-        } catch (NumberFormatException malformed) {
-            return 0L;
-        }
-    }
-
-    private static int indexOfZero(byte[] data, int start, int end) {
-        for (int index = start; index < end && index < data.length; index++) {
-            if (data[index] == 0) return index;
-        }
-        return -1;
-    }
-
-    private static int skipSingleZeroTerminator(byte[] data, int start, int end) {
-        int at = indexOfZero(data, start, end);
-        return at < 0 ? end : at + 1;
-    }
-
-    private static int skipDoubleZeroTerminator(byte[] data, int start, int end) {
-        for (int index = start; index + 1 < end; index += 2) {
-            if (data[index] == 0 && data[index + 1] == 0) {
-                return index + 2;
-            }
-        }
-        return end;
-    }
-
-    private static String decodeText(byte[] data, int offset, int length, int encoding) {
-        if (length <= 0 || offset < 0 || offset + length > data.length) {
-            return "";
-        }
-        Charset charset;
-        switch (encoding) {
-            case 1:
-                charset = StandardCharsets.UTF_16;
-                break;
-            case 2:
-                charset = StandardCharsets.UTF_16BE;
-                break;
-            case 3:
-                charset = StandardCharsets.UTF_8;
-                break;
-            default:
-                charset = StandardCharsets.ISO_8859_1;
-                break;
-        }
-        return clean(new String(data, offset, length, charset));
-    }
-
-    private static byte[] removeUnsynchronisation(byte[] source) {
-        List<Byte> cleaned = new ArrayList<>(source.length);
-        for (int read = 0; read < source.length; read++) {
-            cleaned.add(source[read]);
-            if ((source[read] & 0xFF) == 0xFF && read + 1 < source.length && source[read + 1] == 0) {
-                read++;
-            }
-        }
-        byte[] result = new byte[cleaned.size()];
-        for (int index = 0; index < cleaned.size(); index++) {
-            result[index] = cleaned.get(index);
-        }
-        return result;
-    }
-
-    private static int synchsafeInt(byte[] bytes, int offset) {
-        if (offset < 0 || offset + 4 > bytes.length) {
-            return -1;
-        }
-        return (bytes[offset] & 0x7F) << 21 | (bytes[offset + 1] & 0x7F) << 14
-                | (bytes[offset + 2] & 0x7F) << 7 | bytes[offset + 3] & 0x7F;
-    }
-
-    private static int bigEndianInt(byte[] bytes, int offset) {
-        if (offset < 0 || offset + 4 > bytes.length) {
-            return -1;
-        }
-        return (bytes[offset] & 0xFF) << 24 | (bytes[offset + 1] & 0xFF) << 16
-                | (bytes[offset + 2] & 0xFF) << 8 | bytes[offset + 3] & 0xFF;
-    }
-
-    private static int littleEndianInt(byte[] bytes, int offset) {
-        if (offset < 0 || offset + 4 > bytes.length) {
-            return -1;
-        }
-        return bytes[offset] & 0xFF | (bytes[offset + 1] & 0xFF) << 8
-                | (bytes[offset + 2] & 0xFF) << 16 | (bytes[offset + 3] & 0xFF) << 24;
-    }
-
-    private static String ascii(byte[] bytes, int offset, int length) {
-        if (offset < 0 || length < 0 || offset + length > bytes.length) {
-            return "";
-        }
-        return new String(bytes, offset, length, StandardCharsets.ISO_8859_1);
-    }
-
-    private static String readAtomType(RandomAccessFile input) throws IOException {
-        byte[] type = new byte[4];
-        input.readFully(type);
-        return new String(type, StandardCharsets.ISO_8859_1);
-    }
-
-    private static boolean matches(byte[] bytes, int offset, String value) {
-        if (offset < 0 || offset + value.length() > bytes.length) {
-            return false;
-        }
-        for (int index = 0; index < value.length(); index++) {
-            if ((bytes[offset + index] & 0xFF) != value.charAt(index)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String clean(String value) {
-        return value == null ? "" : value.replace('\u0000', ' ').replace("\r\n", "\n").trim();
-    }
 }

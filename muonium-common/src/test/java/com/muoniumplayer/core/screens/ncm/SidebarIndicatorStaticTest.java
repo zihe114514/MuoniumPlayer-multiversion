@@ -52,18 +52,19 @@ class SidebarIndicatorStaticTest {
     void indicatorRetargetsInsideNativeClip() throws IOException {
         String source = read(NAVIGATE);
         String layout = slice(source, "private void layoutSelectionIndicator()");
-        assertTrue(layout.contains("this.indicatorTop - y") && layout.contains("target.highlightOffset")
+        assertTrue(layout.contains("this.indicatorTop - y") && layout.contains("target.setHighlightOffset(offset)")
                 && layout.contains("this.playlistPanel.isScrollActive()"));
         assertTrue(layout.contains("MOTION_LAGGING.at(t)") && !layout.contains("SPRING_LAND"));
         assertFalse(source.contains("addChild(selectionIndicator)"));
 
-        String item = slice(source, "private float advanceActiveProgress()");
+        String row = read(NAVIGATE.resolveSibling("PlaylistItem.java"));
+        String item = slice(row, "private float advanceActiveProgress()");
         assertTrue(item.contains("SPlayerStyle.frameNanos()") && item.contains("220.0"),
                 "PlaylistItem 选中状态缺少基于真实时钟的 220ms 平滑淡切换");
         assertFalse(item.contains("Interpolations.interpolate"),
                 "PlaylistItem 不许使用帧耦合指数逼近");
 
-        String render = slice(source.substring(source.indexOf("private float advanceActiveProgress()")),
+        String render = slice(row.substring(row.indexOf("private float advanceActiveProgress()")),
                 "public void onRender(double mouseX, double mouseY)");
         assertTrue(render.contains("y + this.highlightOffset") && render.contains(".10, alpha") && render.contains("SPlayerStyle.px(3)"),
                 "PlaylistItem 选中态缺少 primary/10 背景填充与 3px 左侧竖条淡显");
@@ -74,7 +75,7 @@ class SidebarIndicatorStaticTest {
     @Test
     @DisplayName("颜色插值在两端精确还原底色与强调色")
     void blendArgbProducesSmoothEndpoints() throws IOException {
-        String source = read(NAVIGATE);
+        String source = read(NAVIGATE.resolveSibling("PlaylistItem.java"));
         String ink = slice(source, "private int inkColor(float activeT)");
         assertTrue(ink.contains("blendArgb(base, active, activeT)"),
                 "PlaylistItem 缺少 RGB/Alpha 线性混合逻辑");

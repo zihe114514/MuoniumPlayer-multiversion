@@ -35,7 +35,7 @@ class PlayerUiStyleStaticTest {
     void playerUsesOneLayout() throws IOException {
         Path dir = JAVA.resolve("com/muoniumplayer/core/screens/ncm");
         String screen = Files.readString(dir.resolve("NCMScreen.java"));
-        String navigation = Files.readString(dir.resolve("panels/NavigateBar.java"));
+        String navigation = Files.readString(dir.resolve("panels/SidebarHeader.java"));
         for (String name : new String[]{"NavigateBar", "ControlsBar", "HomePanel"}) {
             assertFalse(Files.exists(dir.resolve("panels/Classic" + name + ".java")));
             assertFalse(Files.readString(dir.resolve("panels/" + name + ".java")).contains("classicDelegate"));

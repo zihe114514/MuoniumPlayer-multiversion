@@ -107,9 +107,9 @@ class YouTubePrefetchStaticTest {
         String body = region(cloudMusic(),
                 "private void prefetchTrackAudio(Music song", "private boolean prefetchStillValid(");
 
-        assertTrue(body.contains("QUIET_DOWNLOAD.set(Boolean.TRUE);"),
+        assertTrue(body.contains("PlaybackWarmup.beginQuietDownload();"),
                 "后台取流不许把下载卡片和 downloading 打到正在播的那一首上");
-        assertTrue(body.contains("QUIET_DOWNLOAD.remove();"), "置了位就要在 finally 里清掉");
+        assertTrue(body.contains("PlaybackWarmup.endQuietDownload();"), "置了位就要在 finally 里清掉");
         assertTrue(body.contains("getMusicFile(playUrl, song)"),
                 "缓存键只有曲目加音质这一份实现：绕开 getMusicFile 自己拼文件名，实播就永远命中不上");
         assertTrue(body.contains("prefetchStillValid(expectedGeneration, expectedRevision)"),

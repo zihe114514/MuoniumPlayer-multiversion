@@ -95,7 +95,8 @@ class QueueFlowSorterStaticTest {
                 "落排要交回扫描时那份快照，光交排布等于没交有效期");
 
         String cloud = read(music("CloudMusic.java"));
-        String commit = between(cloud, "public static boolean reorderQueuedNext(int[] order, List<Music> expected)",
+        assertTrue(cloud.contains("return PlaybackQueueEdits.reorderQueuedNext(order, expected);"));
+        String commit = between(read(music("PlaybackQueueEdits.java")), "static boolean reorderQueuedNext(int[] order, List<Music> expected)",
                 "从用户队列里移除第");
         assertTrue(commit.contains("playNextLedger.reorder(playList, curIdx, order, expected)"));
         assertTrue(commit.contains("if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++"));

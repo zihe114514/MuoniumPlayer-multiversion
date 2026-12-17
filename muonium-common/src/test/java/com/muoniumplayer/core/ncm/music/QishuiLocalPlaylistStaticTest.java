@@ -93,7 +93,7 @@ class QishuiLocalPlaylistStaticTest {
     void qishuiUserPlaylistsRenderInlineInSidebar() throws IOException {
         String sidebar = read(ProjectPaths.sharedJava()
                 .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")),
-                "NavigateBar.java");
+                "SidebarSections.java");
         assertTrue(sidebar.contains("SidebarLibrary.load(platform,"));
         String library = read(ProjectPaths.sharedJava()
                 .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")),

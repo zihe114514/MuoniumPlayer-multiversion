@@ -86,7 +86,8 @@ class NativeAudioCacheFilesTest {
 
     @Test void cloudAlternateUrlExplicitlyBypassesCacheAndPreviewDeletesTheWholeIdentity() throws Exception {
         String cloud = Files.readString(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/CloudMusic.java"));
-        assertTrue(cloud.contains("normalizeReportedContainer(standardPlayUrl.getB()), song, true)"));
+        String deck = Files.readString(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/PlaybackDeckFactory.java"));
+        assertTrue(deck.contains("normalizeReportedContainer(standardPlayUrl.getB()), song, true)"));
         String files = Files.readString(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/PlaybackFiles.java"));
         assertTrue(files.contains("File cachedMusic = forceReload ? null"));
         assertTrue(files.contains("invalidateCacheKey(musicCacheDir, cacheKey, temporaryMusic)"));

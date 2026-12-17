@@ -54,7 +54,7 @@ class AutomixAdvancedModeStaticTest {
                 "额外出场人声曲线仍受进阶开关保护");
 
         String cloud = read(music("CloudMusic.java"));
-        assertTrue(cloud.contains("PairEnvelopeWarmup.register(deck);"));
+        assertTrue(read(music("PlaybackWarmup.java")).contains("PairEnvelopeWarmup.register(deck);"));
         String warm = read(music("PairEnvelopeWarmup.java"));
         assertTrue(warm.contains("isFoliaEngine()") && warm.contains("PAIR_ENVELOPE_IN_FLIGHT"));
         assertFalse(warm.contains("isAdvancedModeEnabled()"));
@@ -79,7 +79,7 @@ class AutomixAdvancedModeStaticTest {
         assertTrue(envelope.contains("static boolean ensure(File source, long durationMillis)"));
 
         String cloud = read(music("CloudMusic.java"));
-        assertTrue(cloud.contains("AutomixEnvelope.ensure(playable, (long) deck.getTotalTimeMillis())"));
+        assertTrue(read(music("PlaybackWarmup.java")).contains("AutomixEnvelope.ensure(playable, (long) deck.getTotalTimeMillis())"));
         assertTrue(cloud.contains("static boolean warmPairSearchEnvelopeNow(File source, long durationMillis)"));
         assertTrue(cloud.contains("static void warmPairSearchEnvelope(AudioPlayer deck)"));
     }
@@ -181,11 +181,12 @@ class AutomixAdvancedModeStaticTest {
                 && compute.contains("AutomixEnvelope.load(track.file) == null"),
                 "后台重算负责校验两侧包络内容");
 
-        String syncWarm = between(cloud, "static boolean warmPairSearchEnvelopeNow", "static void warmPairSearchEnvelope");
+        String warmup = read(music("PlaybackWarmup.java"));
+        String syncWarm = between(warmup, "static boolean warmPairSearchEnvelopeNow", "static void warmPairSearchEnvelope");
         assertTrue(syncWarm.contains("AutomixEnvelope.load(source) != null")
                 && syncWarm.contains("AutomixEnvelope.ensure(source, durationMillis)"),
                 "权威同步预备应复用有效边车并重扫损坏边车");
-        assertTrue(cloud.contains("PairEnvelopeWarmup.flush(activePlayer);"));
+        assertTrue(warmup.contains("PairEnvelopeWarmup.flush(activePlayer);"));
         String async = read(music("PairEnvelopeWarmup.java"));
         String flush = between(async, "static void flush(AudioPlayer deck)", "static boolean due(");
         int due = flush.indexOf("!due(deck.getCurrentTimeMillis())");

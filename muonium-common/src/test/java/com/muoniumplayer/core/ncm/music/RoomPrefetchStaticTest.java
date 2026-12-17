@@ -60,12 +60,13 @@ class RoomPrefetchStaticTest {
         String sequence = region(files,
                 "static File cachedAudioFile(String playUrl",
                 "static File resolvePlayableAudioFile(");
-        String delegate = region(source,
-                "private File getCachedOrTempFile(",
-                "private AudioPlayer tryProgressivePlayer(");
+        String deck = read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/PlaybackDeckFactory.java"));
+        String delegate = region(deck,
+                "private static File getCachedOrTempFile(",
+                "static AudioPlayer tryProgressivePlayer(");
 
         // 「audioCacheKey(」= 一处声明 + 一处调用，那一处调用必须就在共用的那条序列里。
-        assertEquals(2, count(source + files, "audioCacheKey("),
+        assertEquals(2, count(source + files + deck + warmup(), "audioCacheKey("),
                 "缓存键的声明与调用合计只能两处；出现第三处就是有人又拼了一遍键，预下载将永远命中不上");
         assertEquals(1, count(sequence, "audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "唯一的调用点必须在共用的落盘序列里");
@@ -106,10 +107,10 @@ class RoomPrefetchStaticTest {
                 "共用序列不做转码：那是「能不能出声」的一步，提前下载没有资格顺手解码");
 
         // 两个公开入口都调这一条序列，只是 downloadIfMissing 那一张脸不同。
-        String prefetch = region(source, "public static boolean prefetchRoomTrackAudio(",
-                "public static File cachedAudioFileFor(");
-        String probe = region(source, "public static File cachedAudioFileFor(",
-                "public static long audioCacheUsedBytes(");
+        String prefetch = region(warmup(), "static boolean prefetchRoomTrackAudio(",
+                "static File cachedAudioFileFor(");
+        String probe = region(warmup(), "static File cachedAudioFileFor(",
+                "static long audioCacheUsedBytes(");
         assertTrue(prefetch.contains("song, selected, true)"), "提前下载走 downloadIfMissing = true 那一张脸");
         assertTrue(probe.contains("PlaybackFiles.cachedAudioFile(null, null, song, quality, false)"),
                 "探测走 downloadIfMissing = false：只问磁盘，且复用同一个键实现，不另拼一份");
@@ -201,13 +202,13 @@ class RoomPrefetchStaticTest {
         assertTrue(prefetch.contains("CloudMusic.audioCacheFreeSpaceBytes()"), "磁盘余量闸");
         assertTrue(prefetch.contains("System.out.println(\"[MpPrefetch] \" + stop)"),
                 "停下来必须打一行日志说明为什么：静默不预热只会让人去猜为什么又硬切了");
-        assertTrue(source.contains("MusicAudioCache.totalBytes()"));
+        assertTrue(warmup().contains("MusicAudioCache.totalBytes()"));
         assertTrue(source.contains("NCMPlayerConfig.getMusicCacheLimitBytes()"));
-        assertTrue(source.contains("getUsableSpace()"));
+        assertTrue(warmup().contains("getUsableSpace()"));
 
         // in-flight 去重两层：CloudMusic 一层保证同一首同时只跑一份，MpRoomPrefetch 一层保证刷新幂等。
-        assertTrue(source.contains("PREFETCH_IN_FLIGHT.add(slot)"), "同一首并发去重的 in-flight 集合");
-        assertTrue(source.contains("PREFETCH_IN_FLIGHT.remove(slot)"), "跑完要放位，否则失败的那首永远排不回来");
+        assertTrue(warmup().contains("PREFETCH_IN_FLIGHT.add(slot)"), "同一首并发去重的 in-flight 集合");
+        assertTrue(warmup().contains("PREFETCH_IN_FLIGHT.remove(slot)"), "跑完要放位，否则失败的那首永远排不回来");
         assertTrue(prefetch.contains("attempted.add(slotOf(track))"),
                 "队列每刷新一次不能把整份清单重排一遍：已下过/正在下的直接跳过");
         assertTrue(prefetch.contains("invalidate()"), "换房/退房/队列清空要能作废在排的任务");
@@ -227,8 +228,8 @@ class RoomPrefetchStaticTest {
     void profileWarmupNeedsTheModelEngineAndNeverBurnsAPairPlan() throws IOException {
         String source = cloudMusic();
 
-        String ready = region(source, "public static boolean automixProfileWarmupReady(",
-                "public static boolean automixAnalysisBusy(");
+        String ready = region(warmup(), "static boolean automixProfileWarmupReady(",
+                "static File existingPlayableAudioFile(");
         assertTrue(ready.contains("AutomixSettings.isEnabled()"), "用户关了无缝切换就没有任何东西会用这份 profile");
         assertTrue(ready.contains("AutomixSettings.isFoliaEngine()"), "引擎必须是模型那一档");
         assertTrue(ready.contains("FoliaModelManager.Kind.BEAT_THIS"), "节拍栅格权重缺一不可");
@@ -237,8 +238,7 @@ class RoomPrefetchStaticTest {
                 "运行组件（Python 或 ONNX，二选一）缺一不可");
         assertFalse(ready.contains("downloadAsync"), "预热没有资格顺手下载模型");
 
-        String warm = region(source, "public static boolean warmAutomixProfile(",
-                "public static void writeTo(InputStream");
+        String warm = warmup().substring(warmup().indexOf("static boolean warmAutomixProfile("));
         assertTrue(warm.contains("if (!automixProfileWarmupReady()) return false;"),
                 "前提不满足直接不跑，一行日志都不该留");
         assertTrue(warm.contains("cachedAudioFileFor(song)"), "只预热已经下载好的：查不到文件就返回");
@@ -406,7 +406,7 @@ class RoomPrefetchStaticTest {
     @Test
     @DisplayName("提前下载与预热不许污染「正在播的那一首」的下载/转码界面")
     void backgroundPrefetchStaysOffThePlayingTrackUi() throws IOException {
-        String cloud = cloudMusic();
+        String cloud = warmup();
         String downloader = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm",
                 "music", "MusicDownloadService.java")));
 
@@ -440,6 +440,10 @@ class RoomPrefetchStaticTest {
 
     private static String playbackFiles() throws IOException {
         return read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music", "PlaybackFiles.java")));
+    }
+
+    private static String warmup() throws IOException {
+        return read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/PlaybackWarmup.java"));
     }
 
     private static String cloudMusic() throws IOException {

@@ -270,7 +270,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("侧栏账号胶囊与账号面板的会员标都对酷狗亮了，且与权益快照同源")
     void membershipBadgeIsWiredForKuGou() throws Exception {
-        String bar = read(SCREENS.resolve("panels"), "NavigateBar.java");
+        String bar = read(SCREENS.resolve("panels"), "SidebarAccountPill.java");
         assertTrue(bar.contains("if (platform == MusicPlatform.KUGOU) {\n            return KuGouMusicService.membershipBadgeText();"),
                 "账号胶囊：酷狗要有自己的徽标分支");
         String overlay = read(SCREENS, "AccountManagerOverlay.java");

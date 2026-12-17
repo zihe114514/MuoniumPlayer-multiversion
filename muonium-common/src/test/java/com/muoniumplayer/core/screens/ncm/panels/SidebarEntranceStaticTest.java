@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>侧栏不是就地更新的：账号歌单异步落地、换音源，走的都是 {@code NCMScreen#markDirty} →
  * {@code NCMScreen#layout} → {@code new NavigateBar()}，整棵控件树重建。所以「没有入场动画」
  * 其实不是漏了动画，而是<b>新行天生第一帧就画满</b>。修法是把「哪些行是新的」记下来，
- * 只给新行装 {@link PanelItemEntrance}。这条链上任何一环被「顺手简化」都会退化成两种老毛病：
+ * 只给新行装 {@link SidebarLayoutMotion}。这条链上任何一环被「顺手简化」都会退化成两种老毛病：
  * 整列重亮（看着像闪），或者干脆又不演了。</p>
  *
  * <p>全部读源码：侧栏一装配就要建 GL 上下文，跑不起来。</p>
@@ -33,21 +33,23 @@ class SidebarEntranceStaticTest {
     @Test
     @DisplayName("每一行都从 addSidebarRow 进侧栏，没有第二道后门")
     void everyRowGoesThroughTheSigningHelper() throws IOException {
-        String body = read(NAVIGATE);
+        String body = read(NAVIGATE) + read(NAVIGATE.resolveSibling("SidebarSections.java"))
+                + read(NAVIGATE.resolveSibling("SidebarTransitions.java"))
+                + read(NAVIGATE.resolveSibling("PlaylistItem.java"));
         assertFalse(body.contains("playlistPanel.addChild(new PlaylistItem"),
                 "还有一行是直接 addChild 的：它没被记签名，也就永远不会演进场");
         // 行和栏目标题都经过统一的装配 helper；列表容器只在 helper 内接收控件。
-        assertEquals(2, count(body, "this.playlistPanel.addChild("),
+        assertEquals(2, count(body, "playlistPanel.addChild("),
                 "侧栏里出现了新的直接 addChild：新增一行必须走统一装配 helper");
-        assertTrue(body.contains("this.playlistPanel.addChild(item)"), "行装配 helper 本身不见了");
-        assertTrue(body.contains("this.playlistPanel.addChild(widget)"), "栏目装配 helper 本身不见了");
+        assertTrue(body.contains("playlistPanel.addChild(item)"), "行装配 helper 本身不见了");
+        assertTrue(body.contains("playlistPanel.addChild(widget)"), "栏目装配 helper 本身不见了");
     }
 
     @Test
     @DisplayName("SPlayer 侧栏按分布式差量重排：不变项静止、缺位上滑、新增多种入场并清理退场")
     void rowsUseDistributedMotionAndCleanlyRetireLeavingItems() throws IOException {
-        String body = read(NAVIGATE);
-        String helper = between(body, "private PlaylistItem addSidebarRow", "private void retireRows");
+        String body = read(NAVIGATE.resolveSibling("SidebarTransitions.java"));
+        String helper = between(body, "PlaylistItem addSidebarRow", "private void retireRows");
         assertTrue(helper.contains("this.sidebarRows.put(key, item)"),
                 "这一行没被记下来，选中状态与布局映射会失去键名");
         assertTrue(helper.contains("item.rowHeight()"),
@@ -55,19 +57,21 @@ class SidebarEntranceStaticTest {
         assertTrue(helper.contains("this.armRelocation(key, item, true)"),
                 "新增行应接入 SidebarLayoutMotion 分布式入场与 FLIP 重排");
 
-        String ctor = between(body, "public NavigateBar(NavigateBar previous)", "private static String currentSourceIdentity");
+        String ctor = between(read(NAVIGATE), "public NavigateBar(NavigateBar previous)", "private static String currentSourceIdentity");
         assertFalse(ctor.contains("this.handoffWholeColumn("),
                 "音源切换不应整列强刷重绘，应保留不变栏目并做逐项差量重排");
 
-        String arm = between(body, "private void armRelocation", "private void addSidebarSection");
+        String arm = between(body, "private void armRelocation", "void addSidebarSection");
         assertTrue(arm.contains("SidebarLayoutMotion.REFLOW_MAX_TRAVEL")
                         && arm.contains("SidebarLayoutMotion.entranceStyleFor"),
                 "重排需启用大跨度补位行程与多态分布式入场样式");
 
-        String retire = between(body, "private void retireRows", "private void advanceRetiringRows");
+        String retire = between(body, "private void retireRows", "void advanceRetiringRows");
         assertTrue(retire.contains("this.retiringRows.add(row)")
                         && retire.contains("this.retirementLayer.addChild(row)")
-                        && retire.contains("row.setClickable(false)"),
+                        && retire.contains("row.beginRetirement()")
+                && between(read(NAVIGATE.resolveSibling("PlaylistItem.java")), "void beginRetirement()", "void retireAt(")
+                        .contains("this.setClickable(false)"),
                 "退场行必须挂入裁剪退场层并禁用点击");
     }
 
@@ -75,14 +79,14 @@ class SidebarEntranceStaticTest {
     @DisplayName("歌单签名带上当前音源，换音源才认得出是换了一台")
     void rowKeysCarryThePlatform() throws IOException {
         String body = read(NAVIGATE);
-        String key = between(body, "private static String playlistRowKey", "private void layout()");
+        String key = between(body, "static String playlistRowKey", "private void layout()");
         assertTrue(key.contains("currentSourceIdentity()") || key.contains("NeteaseMusicService.getCurrentPlatform()"),
                 "签名里没有当前音源：网易云和酷狗撞同一个数字 id 时换音源就演不出来");
         assertFalse(key.contains("playlist.getPlatform()") && !key.contains("local"),
                 "用的是 playlist 自己那个 transient 平台字段，各家服务填得不一定齐");
         // 账号歌单、本地单、导入引用、收藏四类都要各归各的 kind，撞名才会互相顶掉签名。
         for (String kind : new String[]{"\"local\"", "\"imported\"", "\"account\"", "\"subscribed\""}) {
-            assertTrue(body.contains("playlistRowKey(" + kind), "少了一类歌单的签名：" + kind);
+            assertTrue(read(NAVIGATE.resolveSibling("SidebarSections.java")).contains("playlistRowKey(" + kind), "少了一类歌单的签名：" + kind);
         }
     }
 
@@ -90,11 +94,19 @@ class SidebarEntranceStaticTest {
     @DisplayName("签名在全部装配做完之后才交还")
     void keysArePublishedAfterTheWholeBuild() throws IOException {
         String body = read(NAVIGATE);
-        int published = body.indexOf("announcedRows.publish(this.sidebarRows, this.silentBuild)");
-        assertTrue(published > body.indexOf("playlistRowKey(\"subscribed\""),
-                "签名交还得太早：收藏歌单那批还没记上，下一次重建会把它们当新行重亮");
-        assertTrue(published < body.indexOf("this.buildSuggestionPanel();"),
-                "签名交还得太晚：联想面板也在同一次装配里，顺序倒了容易漏");
+        String layout = between(body, "private void layout()", "private void buildSidebarFrame()");
+        int populated = layout.indexOf("new SidebarSections(this).populate();");
+        assertTrue(populated >= 0 && layout.indexOf("finishSidebar();") > populated);
+        String sections = read(NAVIGATE.resolveSibling("SidebarSections.java"));
+        assertTrue(between(sections, "void populate()", "private void addHomeAndStats()")
+                .contains("addAccountPlaylists(platform);"));
+        assertTrue(between(sections, "private void addAccountPlaylists(", "private void addAccountActions(")
+                .contains("playlistRowKey(\"subscribed\""));
+        String finish = between(body, "private void finishSidebar()", "public boolean onMouseClicked");
+        int published = finish.indexOf("this.transitions.publish();");
+        assertTrue(published >= 0 && finish.indexOf("this.search.buildSuggestionPanel();") > published);
+        assertTrue(read(NAVIGATE.resolveSibling("SidebarTransitions.java"))
+                .contains("announcedRows.publish(this.sidebarRows, this.silentBuild)"));
     }
 
     private static int count(final String source, final String needle) {

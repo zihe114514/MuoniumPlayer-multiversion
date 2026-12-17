@@ -423,14 +423,16 @@ class RoomAutomixStaticTest {
 
         assertTrue(cloud.contains("public static boolean setRoomNextTrack(Music next) {"),
                 "缺少把房间下一首接进队列的入口");
-        assertTrue(cloud.contains("while (queue.size() > curIdx + 1) {"),
+        assertTrue(cloud.contains("return PlaybackQueueEdits.setRoomNextTrack(next);"));
+        String edits = read(CORE.resolve("PlaybackQueueEdits.java"));
+        assertTrue(edits.contains("while (queue.size() > curIdx + 1) {"),
                 "多出来的格子必须先收回：房间的下一首会随着服务端广播变化");
-        assertTrue(cloud.contains("if (next != null && next == queue.get(curIdx)) return false;"),
+        assertTrue(edits.contains("if (next != null && next == queue.get(curIdx)) return false;"),
                 "「下一首」就是正在播的这一首时不该动队列");
-        assertTrue(cloud.contains("if (queue.size() == curIdx + 2 && queue.get(curIdx + 1) == next) return false;"),
+        assertTrue(edits.contains("if (queue.size() == curIdx + 2 && queue.get(curIdx + 1) == next) return false;"),
                 "队列已经正好是这一首时必须原样返回：补装是每秒一次的，递增修订号会把"
                         + "刚预备好的播放牌一次次作废");
-        assertTrue(cloud.contains("if (changed) queueRevision++;"),
+        assertTrue(edits.contains("if (changed) queueRevision++;"),
                 "接上/撤下都必须递增修订号，否则 automix 一直按旧预测预备");
     }
 

@@ -296,7 +296,7 @@ class SheetMotionStaticTest {
                 "接力板画在子组件之前，会被弹窗底板整块盖住");
 
         // 起点在按下那一刻量，落点由卡片自己认领。
-        String nav = read(NCM.resolve("panels").resolve("NavigateBar.java"));
+        String nav = read(NCM.resolve("panels").resolve("SidebarHeader.java"));
         assertTrue(nav.contains("private final class SourcePill") && nav.contains("openMusicSourceManager(SheetHeroRelay.from(this.getX(), this.getY(),"),
                 "来源按钮不再交出起点：接力整趟放弃");
         assertTrue(read(ProjectPaths.sourceFile(Paths.get("com/muoniumplayer/core/screens/ncm", "MusicSourceOverlay.java"))).contains("hero(card)"),

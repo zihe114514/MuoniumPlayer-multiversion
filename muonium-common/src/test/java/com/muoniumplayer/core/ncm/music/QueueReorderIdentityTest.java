@@ -122,7 +122,7 @@ class QueueReorderIdentityTest {
         assertTrue(CloudMusic.removeQueuedNext(1));
         assertEquals(2, CloudMusic.getQueuedNextCount());
         CloudMusic.curIdx = 1;
-        CloudMusic.noteQueuedTrackStarted(songs.get(1));
+        PlaybackQueueEdits.noteQueuedTrackStarted(songs.get(1));
         assertEquals(1, CloudMusic.getQueuedNextCount());
         assertSame(songs.get(2), CloudMusic.getQueuedNextSongs().get(0));
         assertTrue(CloudMusic.isQueuedNext(original));
@@ -145,7 +145,7 @@ class QueueReorderIdentityTest {
         assertTrue(CloudMusic.isQueuedNext(current));
         assertEquals(replacement, songs.get(1));
         assertEquals("lx/酷我", songs.get(1).getUnblockedSourceLabel());
-        CloudMusic.noteQueuedTrackStarted(replacement);
+        PlaybackQueueEdits.noteQueuedTrackStarted(replacement);
         assertEquals(1, CloudMusic.clearQueuedNextSongs());
         assertSame(replacement, songs.get(0));
         assertEquals(3, songs.size());

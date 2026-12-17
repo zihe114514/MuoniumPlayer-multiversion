@@ -8,9 +8,7 @@ import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
-import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.utils.json.JsonUtils;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -170,8 +168,8 @@ public final class UnifiedMusicSearchService {
         try {
             NeteaseMusicService.initialize(OptionsUtil.getCookie());
             JsonObject response = CloudMusicApi.cloudSearch(keyword, CloudMusicApi.SearchType.Playlist).toJsonObject();
-            JsonObject result = object(response, "result");
-            JsonArray playlists = array(result, "playlists");
+            JsonObject result = SearchResultJson.object(response, "result");
+            JsonArray playlists = SearchResultJson.array(result, "playlists");
             if (playlists == null) return results;
             for (JsonElement element : playlists) {
                 if (element == null || !element.isJsonObject()) continue;
@@ -312,13 +310,13 @@ public final class UnifiedMusicSearchService {
         int max = Math.max(1, Math.min(30, limit));
         try {
             JsonObject root = CloudMusicApi.searchHotDetail().toJsonObject();
-            JsonArray data = array(root, "data");
+            JsonArray data = SearchResultJson.array(root, "data");
             if (data == null) return result;
             for (JsonElement element : data) {
                 if (result.size() >= max) break;
                 if (element == null || !element.isJsonObject()) continue;
                 JsonObject item = element.getAsJsonObject();
-                String word = firstText(item, "searchWord", "first", "keyword");
+                String word = SearchResultJson.firstText(item, "searchWord", "first", "keyword");
                 if (word.isEmpty()) continue;
                 boolean duplicate = false;
                 for (HotWord existing : result) {
@@ -354,13 +352,13 @@ public final class UnifiedMusicSearchService {
         if (platform != MusicPlatform.NETEASE) return Collections.emptyList();
         try {
             JsonObject root = CloudMusicApi.searchHotDetail().toJsonObject();
-            JsonArray data = array(root, "data");
+            JsonArray data = SearchResultJson.array(root, "data");
             List<String> words = new ArrayList<>();
             if (data == null) return words;
             for (JsonElement element : data) {
                 if (words.size() >= max) break;
                 if (element == null || !element.isJsonObject()) continue;
-                String word = firstText(element.getAsJsonObject(), "searchWord", "first", "keyword");
+                String word = SearchResultJson.firstText(element.getAsJsonObject(), "searchWord", "first", "keyword");
                 if (!word.isEmpty() && !words.contains(word)) words.add(word);
             }
             return words;
@@ -403,7 +401,7 @@ public final class UnifiedMusicSearchService {
             return songPage(songs, offset, limit);
         }
         JsonObject result = cloudSearch(query, CloudMusicApi.SearchType.Single, offset, limit);
-        JsonArray rows = array(result, "songs");
+        JsonArray rows = SearchResultJson.array(result, "songs");
         List<Item> items = new ArrayList<>();
         if (rows != null) {
             for (JsonElement element : rows) {
@@ -419,7 +417,7 @@ public final class UnifiedMusicSearchService {
                 }
             }
         }
-        int total = integer(result, "songCount", offset + items.size());
+        int total = SearchResultJson.integer(result, "songCount", offset + items.size());
         return new Page(items, total, offset + items.size() < total);
     }
 
@@ -439,21 +437,21 @@ public final class UnifiedMusicSearchService {
             total = result.total;
         } else {
             JsonObject result = cloudSearch(query, CloudMusicApi.SearchType.Album, offset, limit);
-            JsonArray rows = array(result, "albums");
+            JsonArray rows = SearchResultJson.array(result, "albums");
             if (rows != null) {
                 for (JsonElement element : rows) {
                     if (element == null || !element.isJsonObject()) continue;
                     JsonObject album = element.getAsJsonObject();
-                    String id = text(album, "id");
-                    String name = text(album, "name");
+                    String id = SearchResultJson.text(album, "id");
+                    String name = SearchResultJson.text(album, "name");
                     if (id.isEmpty() || name.isEmpty()) continue;
-                    JsonObject artist = object(album, "artist");
+                    JsonObject artist = SearchResultJson.object(album, "artist");
                     items.add(catalogItem(platform, Category.ALBUM, id, name,
-                            artistName(album, artist), firstText(album, "picUrl", "blurPicUrl"),
-                            integer(album, "size", 0), 0L));
+                            SearchResultJson.artistName(album, artist), SearchResultJson.firstText(album, "picUrl", "blurPicUrl"),
+                            SearchResultJson.integer(album, "size", 0), 0L));
                 }
             }
-            total = integer(result, "albumCount", offset + items.size());
+            total = SearchResultJson.integer(result, "albumCount", offset + items.size());
         }
         if (total < offset + items.size()) total = offset + items.size();
         return new Page(items, total, items.size() == limit || offset + items.size() < total);
@@ -475,21 +473,21 @@ public final class UnifiedMusicSearchService {
             total = result.total;
         } else {
             JsonObject result = cloudSearch(query, CloudMusicApi.SearchType.Playlist, offset, limit);
-            JsonArray rows = array(result, "playlists");
+            JsonArray rows = SearchResultJson.array(result, "playlists");
             if (rows != null) {
                 for (JsonElement element : rows) {
                     if (element == null || !element.isJsonObject()) continue;
                     JsonObject playlist = element.getAsJsonObject();
-                    String id = text(playlist, "id");
-                    String name = text(playlist, "name");
+                    String id = SearchResultJson.text(playlist, "id");
+                    String name = SearchResultJson.text(playlist, "name");
                     if (id.isEmpty() || name.isEmpty()) continue;
-                    JsonObject creator = object(playlist, "creator");
+                    JsonObject creator = SearchResultJson.object(playlist, "creator");
                     items.add(catalogItem(platform, Category.PLAYLIST, id, name,
-                            text(creator, "nickname"), firstText(playlist, "coverImgUrl", "picUrl"),
-                            integer(playlist, "trackCount", 0), longValue(playlist, "playCount", 0L)));
+                            SearchResultJson.text(creator, "nickname"), SearchResultJson.firstText(playlist, "coverImgUrl", "picUrl"),
+                            SearchResultJson.integer(playlist, "trackCount", 0), SearchResultJson.longValue(playlist, "playCount", 0L)));
                 }
             }
-            total = integer(result, "playlistCount", offset + items.size());
+            total = SearchResultJson.integer(result, "playlistCount", offset + items.size());
         }
         if (total < offset + items.size()) total = offset + items.size();
         return new Page(items, total, items.size() == limit || offset + items.size() < total);
@@ -545,7 +543,7 @@ public final class UnifiedMusicSearchService {
         try {
             NeteaseMusicService.initialize(OptionsUtil.getCookie());
             JsonObject root = CloudMusicApi.cloudSearch(keyword, type, offset, limit).toJsonObject();
-            return object(root, "result");
+            return SearchResultJson.object(root, "result");
         } catch (Throwable failure) {
             System.err.println("[Music/Search] NetEase " + type + " search failed: " + failure.getMessage());
             return null;
@@ -554,54 +552,6 @@ public final class UnifiedMusicSearchService {
 
     private static Page emptyPage() {
         return new Page(Collections.emptyList(), 0, false);
-    }
-
-    private static JsonObject object(JsonObject parent, String key) {
-        if (parent == null || !parent.has(key) || !parent.get(key).isJsonObject()) return null;
-        return parent.getAsJsonObject(key);
-    }
-
-    private static JsonArray array(JsonObject parent, String key) {
-        if (parent == null || !parent.has(key) || !parent.get(key).isJsonArray()) return null;
-        return parent.getAsJsonArray(key);
-    }
-
-    private static String text(JsonObject parent, String key) {
-        if (parent == null || !parent.has(key) || parent.get(key).isJsonNull()) return "";
-        try { return parent.get(key).getAsString(); } catch (RuntimeException ignored) { return ""; }
-    }
-
-    private static String artistName(JsonObject album, JsonObject artist) {
-        String value = text(artist, "name");
-        if (!value.isEmpty()) return value;
-        JsonArray artists = array(album, "artists");
-        if (artists != null) {
-            for (JsonElement element : artists) {
-                if (element != null && element.isJsonObject()) {
-                    value = text(element.getAsJsonObject(), "name");
-                    if (!value.isEmpty()) return value;
-                }
-            }
-        }
-        return "";
-    }
-
-    private static String firstText(JsonObject parent, String... keys) {
-        for (String key : keys) {
-            String value = text(parent, key).trim();
-            if (!value.isEmpty()) return value;
-        }
-        return "";
-    }
-
-    private static int integer(JsonObject parent, String key, int fallback) {
-        if (parent == null || !parent.has(key) || parent.get(key).isJsonNull()) return fallback;
-        try { return Math.max(0, parent.get(key).getAsInt()); } catch (RuntimeException ignored) { return fallback; }
-    }
-
-    private static long longValue(JsonObject parent, String key, long fallback) {
-        if (parent == null || !parent.has(key) || parent.get(key).isJsonNull()) return fallback;
-        try { return Math.max(0L, parent.get(key).getAsLong()); } catch (RuntimeException ignored) { return fallback; }
     }
 
     private static String value(String text) {

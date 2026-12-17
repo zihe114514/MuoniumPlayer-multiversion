@@ -43,4 +43,24 @@ final class ThemeColors {
         }
         return null;
     }
+
+    static void readThemes(JsonObject root, Map<String, EnumMap<NCMScreen.ColorType, Integer>> colors) {
+        colors.clear();
+        for (Map.Entry<String, com.google.gson.JsonElement> entry : root.entrySet()) {
+            if (!entry.getValue().isJsonObject()) continue;
+            EnumMap<NCMScreen.ColorType, Integer> map = read(entry.getValue().getAsJsonObject());
+            if (!map.isEmpty()) colors.put(entry.getKey(), map);
+        }
+    }
+
+    static JsonObject writeThemes(Map<String, EnumMap<NCMScreen.ColorType, Integer>> colors) {
+        JsonObject root = new JsonObject();
+        for (Map.Entry<String, EnumMap<NCMScreen.ColorType, Integer>> themeEntry : colors.entrySet()) {
+            if (themeEntry.getValue() == null || themeEntry.getValue().isEmpty()) {
+                continue;
+            }
+            root.add(themeEntry.getKey(), write(themeEntry.getValue()));
+        }
+        return root;
+    }
 }

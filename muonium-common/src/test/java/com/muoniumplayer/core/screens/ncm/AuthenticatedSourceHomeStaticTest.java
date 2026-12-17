@@ -44,7 +44,7 @@ class AuthenticatedSourceHomeStaticTest {
     @Test
     @DisplayName("三家海外音源都接入搜索或收藏入口")
     void sourceActionsAreWired() throws IOException {
-        String navigation = read("com/muoniumplayer/core/screens/ncm/panels/NavigateBar.java");
+        String navigation = read("com/muoniumplayer/core/screens/ncm/panels/SidebarSections.java");
         String heart = read("com/muoniumplayer/core/screens/ncm/panels/LikeButton.java");
         assertTrue(navigation.contains("MusicPlatform.SPOTIFY") && navigation.contains("MusicPlatform.APPLE"));
         assertTrue(heart.contains("SpotifyMusicService.setTrackLiked"));

@@ -145,9 +145,11 @@ class SearchQueueContinuationTest {
     @DisplayName("待播队列不持有绝对下标，指针回队的两处都要作废账本")
     void ledgerHasNoAbsoluteIndex() throws IOException {
         String cloud = cloudMusic();
-        assertFalse(cloud.contains("playNextTail"),
+        String edits = read(music("PlaybackQueueEdits.java"));
+        assertFalse((cloud + edits).contains("playNextTail"),
                 "绝对尾下标一回来，列表循环和随机重洗就会把它读成上百首待播");
-        String count = region(cloud, "public static int getQueuedNextCount()", "该曲目是否是当前用户队列");
+        assertTrue(cloud.contains("return PlaybackQueueEdits.getQueuedNextCount();"));
+        String count = region(edits, "static int getQueuedNextCount()", "该曲目是否是当前用户队列");
         assertTrue(count.contains("pendingRun"), "读数必须来自现算的连续段");
         assertFalse(count.contains("- current"), "旧病根就是这一句减法");
 
@@ -157,7 +159,7 @@ class SearchQueueContinuationTest {
         assertTrue(advance.contains("if (step.newCycle()) clearQueuedNext()"), "回到队首必须清空账本");
 
         // 两处独立起播路径要销账：普通起播与无缝交接（另外一处是这个方法本身）。
-        assertEquals(3, occurrences(cloud, "noteQueuedTrackStarted("),
+        assertEquals(2, occurrences(cloud, "PlaybackQueueEdits.noteQueuedTrackStarted("),
                 "少一处，播过的歌就会一直挂在账上");
         assertFalse(region(cloud, "private boolean adoptCrossSourceReplacement",
                         "publishCoverColors(replacement.music)")

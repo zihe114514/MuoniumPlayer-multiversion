@@ -33,7 +33,7 @@ class LocalPlaylistStaticTest {
     private static final Path OVERLAY = ProjectPaths.sourceFile(Paths.get("com/muoniumplayer/core/screens/ncm", "AddToPlaylistOverlay.java"));
     private static final Path CREATE_SHEET = ProjectPaths.sourceFile(Paths.get("com/muoniumplayer/core/screens/ncm", "PlaylistCreateSheet.java"));
     private static final Path PANELS = NCM.resolve("panels");
-    private static final Path NAVIGATE = PANELS.resolve("NavigateBar.java");
+    private static final Path NAVIGATE = PANELS.resolve("SidebarSections.java");
     private static final Path PLAYLIST_PANEL = PANELS.resolve("PlaylistPanel.java");
     private static final Path MUSIC_WIDGET = PANELS.resolve("MusicWidget.java");
 

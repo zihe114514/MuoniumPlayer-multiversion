@@ -118,7 +118,7 @@ class DeferredNavigationStaticTest {
 
     @Test
     void sidebarOwnsItsAsyncPagesAndTheirEmptyStates() throws IOException {
-        String nav = read("panels/NavigateBar.java");
+        String nav = read("panels/SidebarSections.java");
         assertFalse(nav.contains(".navigateAsync("));
         for (String label : new String[]{"最近播放", "音乐云盘", "每日推荐", "排行榜", "已购专辑",
                 "汽水电台", "酷狗免费听"}) {

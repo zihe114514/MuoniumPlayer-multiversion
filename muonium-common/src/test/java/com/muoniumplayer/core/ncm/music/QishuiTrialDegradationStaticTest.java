@@ -97,7 +97,8 @@ class QishuiTrialDegradationStaticTest {
     @DisplayName("试听播放分叉：换源关闭且汽水时播完片段，换源开着维持停下换源")
     void trialPlaysThroughWhenAutoSwitchOff() throws Exception {
         String cloud = read(MUSIC + "CloudMusic.java");
-        String init = methodBody(cloud, "private boolean initializeAndPlaySong(");
+        assertTrue(methodBody(cloud, "private boolean initializeAndPlaySong(").contains("acceptDecodedStream(song, musicFile)"));
+        String init = methodBody(cloud, "private boolean acceptDecodedStream(");
         // playSong 实播路径：分叉条件必须是「换源不可用 + 汽水」，其余维持 close+删文件+return false
         assertTrue(init.contains("!autoSwitchable && song.isQishui()"),
                 "分叉条件：自动换源关闭且是汽水");
@@ -111,7 +112,7 @@ class QishuiTrialDegradationStaticTest {
         String arm = methodBody(cloud, "private void armTrack(");
         assertTrue(arm.contains("!CrossSourceSwitcher.canAutoSwitch(song) && song.isQishui()"),
                 "automix 预备路径同一分叉，下一曲不能预备了半首还悄悄丢弃");
-        String manual = methodBody(cloud, "private void prepareManualSelection(");
+        String manual = methodBody(cloud, "private void prepareSelectionDeck(");
         if (manual.contains("isIncompleteStream")) {
             assertTrue(manual.contains("!CrossSourceSwitcher.canAutoSwitch(song) && song.isQishui()"),
                     "手动切歌预备路径同一分叉（换源关且汽水 → 试听照常预备）");
@@ -190,7 +191,7 @@ class QishuiTrialDegradationStaticTest {
     @Test
     @DisplayName("账号行会员徽标：网易云 VIP、汽水 SVIP/VIP 两档、普通用户不亮")
     void membershipBadgeCoversBothPlatforms() throws Exception {
-        String nav = read(SCREENS + "panels/NavigateBar.java");
+        String nav = read(SCREENS + "panels/SidebarAccountPill.java");
         String badge = methodBody(nav, "private static String membershipBadgeText()");
         assertTrue(badge.contains("isNeteaseVip()"), "网易云沿用既有判定");
         assertTrue(badge.contains("QishuiMusicService.membershipBadgeText()"),

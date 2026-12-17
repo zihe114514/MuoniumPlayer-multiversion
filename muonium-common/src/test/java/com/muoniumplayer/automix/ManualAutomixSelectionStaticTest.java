@@ -173,10 +173,12 @@ class ManualAutomixSelectionStaticTest {
         String stop = region(cloud, "private static void stopExistingPlayThread()", "static void stopExistingPlayThreadForLiveStream()");
         assertFalse(stop.contains(".join("));
         String init = region(cloud, "private boolean initializeAndPlaySong(", "private void waitForPlaybackCompletion()");
-        assertTrue(init.indexOf("preparedPlayer = initializePlayer(") < init.indexOf("synchronized (PLAYER_STATE_LOCK)"));
+        assertTrue(init.indexOf("preparedPlayer = PlaybackDeckFactory.initializePlayer(") < init.indexOf("synchronized (PLAYER_STATE_LOCK)"));
         assertTrue(init.contains("accepted = isSessionUsable(targetSession)"));
-        assertTrue(init.contains("AudioPlayer.releaseLater(() -> closeQuietly(preparedPlayer))"));
-        String decoder = region(cloud, "private AudioPlayer initializePlayer(", "private void notifyWaitLock()");
+        assertTrue(init.contains("AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(preparedPlayer))"));
+        String factory = Files.readString(ProjectPaths.sharedJava().resolve(
+                "com/muoniumplayer/core/ncm/music/PlaybackDeckFactory.java"));
+        String decoder = region(factory, "static AudioPlayer initializePlayer(", "static void closeQuietly(");
         assertTrue(decoder.contains("new AudioPlayer(musicFile)"));
         assertFalse(decoder.contains("CloudMusic.player ="));
         assertFalse(decoder.contains(".setAudio("));

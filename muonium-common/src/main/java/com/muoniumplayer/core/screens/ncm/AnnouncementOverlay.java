@@ -15,11 +15,9 @@ import com.muoniumplayer.core.utils.other.BrowserUtils;
 import com.muoniumplayer.party.ui.PartyIcons;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.types.Rect;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** 远端公告、赞助与交流群共用一个 Expressive 内容中心，宿主只负责尺寸与输入。 */
@@ -402,7 +400,7 @@ public final class AnnouncementOverlay extends NCMPanel {
                 () -> NcmExpressivePalette.live().primary());
         NcmExpressive.medallion(view.plate, PartyIcons.NOTE, () -> 39, () -> 35, () -> 34,
                 () -> NcmExpressivePalette.live().primaryContainer(), () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(view.plate, () -> cardMeta(view), NcmExpressive::captionFont,
+        NcmExpressive.label(view.plate, () -> AnnouncementCardContent.cardMeta(view.data, motion.visible()), NcmExpressive::captionFont,
                 () -> 65, () -> 35, () -> view.plate.getWidth() - 170,
                 () -> NcmExpressivePalette.live().primary());
         NcmExpressive.rightAligned(view.plate, () -> view.data == null ? "" : view.data.date(),
@@ -412,6 +410,33 @@ public final class AnnouncementOverlay extends NCMPanel {
                 NcmExpressive::dialogTitleFont, () -> CARD_PAD, () -> 77,
                 () -> view.textWidth, () -> NcmExpressivePalette.live().containerInk());
         view.title.setTooltip(() -> view.data == null ? "" : view.data.title());
+        buildCardArtwork(view);
+        for (int index = 0; index < 3; index++) {
+            final int action = index;
+            RoundedButtonWidget button = NcmExpressive.action(view.plate, PartyIcons.LINK,
+                    () -> action < view.actions.size() ? view.actions.get(action).text() : "",
+                    action == 0 ? NcmExpressive.ActionStyle.PRIMARY : NcmExpressive.ActionStyle.TONAL,
+                    () -> CARD_PAD + (view.stackActions ? 0 : action * (view.actionWidth + 8)),
+                    () -> view.actionsTop + (view.stackActions ? action * 52 : 0),
+                    () -> view.actionWidth, () -> 44,
+                    () -> { if (action < view.actions.size()) openLink(view.actions.get(action).url()); });
+            view.buttons.add(button);
+        }
+        view.fold = NcmExpressive.hitSurface(view.plate,
+                () -> view.stackActions ? CARD_PAD : view.plate.getWidth() - CARD_PAD - 118,
+                () -> view.actionsTop + (view.stackActions ? view.actions.size() * 52 : 0),
+                () -> view.stackActions ? view.textWidth : 118, () -> 44, 22,
+                () -> NcmExpressivePalette.live().input(), () -> {
+                    if (view.data != null) expanded.put(cardKey(view.data), !view.expanded);
+                });
+        NcmExpressive.centered(view.fold, () -> view.expanded ? "收起正文" : "展开全文",
+                NcmExpressive::captionFont, () -> view.stackActions ? view.textWidth * .5 : 59,
+                () -> 22, () -> view.stackActions ? view.textWidth - 24 : 102,
+                () -> NcmExpressivePalette.live().muted());
+        return view;
+    }
+
+    private void buildCardArtwork(CardView view) {
         view.art = new Panel() {
             @Override public void onRender(double x, double y) {
                 if (view.data == null || getWidth() <= 1) return;
@@ -447,35 +472,12 @@ public final class AnnouncementOverlay extends NCMPanel {
                         ? "图片暂不可用 · 文字和链接仍可使用" : "正在加载图片…",
                 NcmExpressive::captionFont, () -> view.art.getWidth() * .5, () -> view.art.getHeight() * .5 + 32,
                 () -> view.art.getWidth() - 32, () -> NcmExpressivePalette.live().muted());
-        for (int index = 0; index < 3; index++) {
-            final int action = index;
-            RoundedButtonWidget button = NcmExpressive.action(view.plate, PartyIcons.LINK,
-                    () -> action < view.actions.size() ? view.actions.get(action).text() : "",
-                    action == 0 ? NcmExpressive.ActionStyle.PRIMARY : NcmExpressive.ActionStyle.TONAL,
-                    () -> CARD_PAD + (view.stackActions ? 0 : action * (view.actionWidth + 8)),
-                    () -> view.actionsTop + (view.stackActions ? action * 52 : 0),
-                    () -> view.actionWidth, () -> 44,
-                    () -> { if (action < view.actions.size()) openLink(view.actions.get(action).url()); });
-            view.buttons.add(button);
-        }
-        view.fold = NcmExpressive.hitSurface(view.plate,
-                () -> view.stackActions ? CARD_PAD : view.plate.getWidth() - CARD_PAD - 118,
-                () -> view.actionsTop + (view.stackActions ? view.actions.size() * 52 : 0),
-                () -> view.stackActions ? view.textWidth : 118, () -> 44, 22,
-                () -> NcmExpressivePalette.live().input(), () -> {
-                    if (view.data != null) expanded.put(cardKey(view.data), !view.expanded);
-                });
-        NcmExpressive.centered(view.fold, () -> view.expanded ? "收起正文" : "展开全文",
-                NcmExpressive::captionFont, () -> view.stackActions ? view.textWidth * .5 : 59,
-                () -> 22, () -> view.stackActions ? view.textWidth - 24 : 102,
-                () -> NcmExpressivePalette.live().muted());
-        return view;
     }
 
     private void measureCard(CardView view, Announcement data, long now) {
         if (view.data != data) {
             view.data = data;
-            view.actions = actionsFor(data);
+            view.actions = AnnouncementCardContent.actionsFor(data);
             view.imageArrived = 0;
             view.imageState = AnnouncementImageCache.State.EMPTY;
         }
@@ -548,32 +550,6 @@ public final class AnnouncementOverlay extends NCMPanel {
     }
 
     private String cardKey(Announcement data) { return motion.visible() + ":" + data.id(); }
-
-    private String cardMeta(CardView view) {
-        if (view.data == null) return "";
-        if (!view.data.badge().isEmpty()) return view.data.badge();
-        if (motion.visible() == 1) return "赞助项目";
-        if (motion.visible() == 2) return "加入交流";
-        String kind = view.data.kind().toLowerCase(Locale.ROOT);
-        String label = "feature".equals(kind) ? "新功能" : "fix".equals(kind) ? "修复"
-                : "warning".equals(kind) ? "重要提醒" : "event".equals(kind) ? "活动" : "公告";
-        return label + (AnnouncementChecker.isRead(view.data.id()) ? "" : " · 未读");
-    }
-
-    private static List<Announcement.Action> actionsFor(Announcement data) {
-        List<Announcement.Action> actions = new ArrayList<>();
-        if (AnnouncementChecker.isLinkAllowed(data.link())) {
-            actions.add(new Announcement.Action(AnnouncementChecker.linkText(data), data.link()));
-        }
-        for (Announcement.Action action : data.actions()) {
-            if (actions.size() >= 3) break;
-            if (!AnnouncementChecker.isLinkAllowed(action.url())) continue;
-            boolean duplicate = false;
-            for (Announcement.Action prior : actions) if (prior.url().equals(action.url())) duplicate = true;
-            if (!duplicate) actions.add(action);
-        }
-        return actions;
-    }
 
     private void openLink(String link) {
         if (closing || !motion.acceptsInput() || !AnnouncementChecker.isLinkAllowed(link)) return;

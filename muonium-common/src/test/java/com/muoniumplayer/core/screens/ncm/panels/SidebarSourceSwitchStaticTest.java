@@ -26,7 +26,7 @@ class SidebarSourceSwitchStaticTest {
 
     @Test
     void rebuildingSidebarReusesSearchWidgetAndKeepsSourceContext() throws Exception {
-        String nav = read(NAV);
+        String nav = read(NAV) + read(NAV.resolveSibling("SidebarSearch.java"));
         assertTrue(nav.contains("this.searchField = previous == null ? new TextFieldWidget"
                 + "(FontManager.pf16) : previous.searchField"));
         assertTrue(nav.contains("this.playlistSearchMode = previous != null && previous.playlistSearchMode"));
@@ -39,7 +39,7 @@ class SidebarSourceSwitchStaticTest {
 
     @Test
     void sourceSwitchDoesNotClearDraftAndInvalidatesOldSearchResults() throws Exception {
-        String nav = read(NAV);
+        String nav = read(NAV.resolveSibling("SidebarSearch.java"));
         String source = read(SOURCE);
         String screen = read(SCREEN);
         // 换源保留当前搜索上下文（在搜索页则原位切换平台重搜），仅非搜索页才回到主页。
@@ -65,12 +65,12 @@ class SidebarSourceSwitchStaticTest {
 
     @Test
     void sourceChangeAnimatesRowsAndSectionsWithoutMovingClickGeometry() throws Exception {
-        String nav = read(NAV);
+        String nav = read(NAV.resolveSibling("SidebarTransitions.java"));
         assertTrue(nav.contains("SidebarLayoutMotion"));
         assertTrue(nav.contains("this.armRelocation(key, item, true)"));
         assertTrue(nav.contains("SidebarLayoutMotion.REFLOW_MAX_TRAVEL"));
         assertTrue(nav.contains("SidebarLayoutMotion.entranceStyleFor"));
-        assertTrue(nav.contains("this.addSidebarSection(\"section:discovery\""));
+        assertTrue(read(NAV.resolveSibling("SidebarSections.java")).contains("bar.transitions.addSidebarSection(\"section:discovery\""));
         assertTrue(nav.contains("this.retireSections()"));
         assertTrue(nav.contains("this.retireRows(leaving)"));
         assertTrue(nav.contains("motion.offsetX()"));
@@ -100,8 +100,8 @@ class SidebarSourceSwitchStaticTest {
                 "QQ 与波点的 App Store 品牌图标必须接入音源选择格");
         assertTrue(read(SHEET).contains("PlatformAppIcons.widget(platform"),
                 "账号与品牌底盘必须复用 App Store 图标组件");
-        assertTrue(read(NAV).contains("PlatformAppIcons.widget(this.platform")
-                        && read(NAV).contains("PlatformAppIcons.widget(platform"),
+        assertTrue(read(NAV.resolveSibling("SidebarHeader.java")).contains("PlatformAppIcons.widget(platform")
+                        && !read(NAV).contains("class SourceButton"),
                 "侧栏来源按钮必须使用 App Store 图标");
         assertTrue(read(PLAYER_CARD).contains("AppStoreBrandIcons.drawCentered(source"),
                 "播放胶囊平台徽标必须使用 App Store 图标");

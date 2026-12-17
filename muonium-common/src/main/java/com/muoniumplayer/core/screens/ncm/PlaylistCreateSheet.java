@@ -32,10 +32,8 @@ import com.muoniumplayer.party.ui.PartyIcons;
  */
 public final class PlaylistCreateSheet extends NcmSheet {
 
-    private static final double INSET = 24.0;
+    private static final double INSET = PlaylistFormLayout.INSET;
     private static final double FIELD_H = 64.0;
-    private static final double FOOTER_H = 94.0;
-    private static final double BUTTON_GAP = 12.0;
     /** 歌单名上限。40 个汉字足够表达任何一张单子，再长侧栏那一行也放不下。 */
     private static final int NAME_LIMIT = 40;
     /** 网易云歌单简介的上限。 */
@@ -124,7 +122,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                         : renaming.getPlatform() == MusicPlatform.NETEASE ? "重命名网易云歌单" : "重命名本地歌单"),
                 this::dismiss);
         final Panel content = body(dialog, () -> NcmExpressive.headerHeight(dialog) + 14,
-                () -> footerHeight(dialog));
+                () -> PlaylistFormLayout.footerHeight(dialog));
         final ScrollPanel list = feed(content);
         nameForm = strip(list, () -> (renaming == null ? 438 : 224) + errorDetailsHeight());
         buildNameForm(nameForm);
@@ -133,18 +131,18 @@ public final class PlaylistCreateSheet extends NcmSheet {
         final Panel footer = new Panel();
         dialog.addChild(footer);
         footer.setBeforeRenderCallback(() -> {
-            footer.setBounds(dialog.getWidth(), footerHeight(dialog));
+            footer.setBounds(dialog.getWidth(), PlaylistFormLayout.footerHeight(dialog));
             footer.setPosition(0, Math.max(0, dialog.getHeight() - footer.getHeight()));
         });
         NcmExpressive.action(footer, "", () -> "取消", NcmExpressive.ActionStyle.TONAL,
                 () -> INSET, () -> 20,
-                () -> cancelWidth(footer),
+                () -> PlaylistFormLayout.cancelWidth(footer),
                 () -> NcmExpressive.BUTTON_HEIGHT, this::dismiss);
         NcmExpressive.action(footer, PartyIcons.CHECK, () -> renaming == null ? "新建" : "保存",
                 NcmExpressive.ActionStyle.PRIMARY,
-                () -> footer.getWidth() - INSET - confirmWidth(footer),
+                () -> footer.getWidth() - INSET - PlaylistFormLayout.confirmWidth(footer),
                 () -> footer.getWidth() < 360 ? 82 : 20,
-                () -> confirmWidth(footer), () -> NcmExpressive.BUTTON_HEIGHT, this::submit);
+                () -> PlaylistFormLayout.confirmWidth(footer), () -> NcmExpressive.BUTTON_HEIGHT, this::submit);
     }
 
     private void buildNameForm(Panel host) {
@@ -208,23 +206,27 @@ public final class PlaylistCreateSheet extends NcmSheet {
         NcmExpressive.status(host, () -> failed ? PartyIcons.CLOSE : PartyIcons.INFO, () -> statusText,
                 () -> INSET, () -> 176, () -> host.getWidth() - INSET * 2,
                 () -> failed ? NcmExpressivePalette.live().error() : NcmExpressivePalette.live().primary());
+        buildErrorDetails(host);
+    }
+
+    private void buildErrorDetails(Panel host) {
         final Panel details = new Panel();
         host.addChild(details);
         final long[] renderedRevision = {-1};
         details.setClickable(false).setBeforeRenderCallback(() -> {
             details.setBounds(host.getWidth(), errorDetailsHeight());
             details.setPosition(0, 224);
-            if (renderedRevision[0] == errorLayoutRevision) return;
-            renderedRevision[0] = errorLayoutRevision;
+            if (renderedRevision[0] == formLayout.revision()) return;
+            renderedRevision[0] = formLayout.revision();
             details.getChildren().clear();
             CFontRenderer caption = NcmExpressive.captionFont();
-            double centerY = errorLineHeight() * .5;
-            for (String line : errorLines) {
+            double centerY = PlaylistFormLayout.errorLineHeight() * .5;
+            for (String line : formLayout.lines()) {
                 final String text = line;
                 final double y = centerY;
                 NcmExpressive.label(details, () -> text, caption, () -> INSET, () -> y,
                         () -> host.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().error());
-                centerY += errorLineHeight();
+                centerY += PlaylistFormLayout.errorLineHeight();
             }
         });
     }
@@ -259,55 +261,10 @@ public final class PlaylistCreateSheet extends NcmSheet {
     }
 
     private Panel nameForm;
-    private String[] errorLines = new String[0];
-    private String wrappedError = "";
-    private double wrappedErrorWidth = -1;
-    private CFontRenderer wrappedErrorFont;
-    private long wrappedErrorMetrics = -1;
-    private long errorLayoutRevision;
+    private final PlaylistFormLayout formLayout = new PlaylistFormLayout();
 
     private double errorDetailsHeight() {
-        String reason = failed && statusText != null ? statusText : "";
-        double width = Math.max(1, nameForm.getWidth() - INSET * 2);
-        CFontRenderer caption = NcmExpressive.captionFont();
-        long metrics = caption == null ? -1 : caption.metricsRevision();
-        if (!reason.equals(wrappedError) || Math.abs(width - wrappedErrorWidth) >= .5
-                || caption != wrappedErrorFont || metrics != wrappedErrorMetrics) {
-            wrappedError = reason;
-            wrappedErrorWidth = width;
-            wrappedErrorFont = caption;
-            wrappedErrorMetrics = metrics;
-            java.util.List<String> lines = new java.util.ArrayList<>();
-            if (!reason.isEmpty() && caption != null
-                    && (reason.indexOf('\n') >= 0 || reason.indexOf('\r') >= 0
-                    || caption.getStringWidthD(reason) > width - 44)) {
-                for (String paragraph : reason.split("\\R", -1)) {
-                    java.util.Collections.addAll(lines, NcmExpressive.wrap(caption, paragraph, width));
-                }
-            }
-            errorLines = lines.toArray(new String[0]);
-            errorLayoutRevision++;
-        }
-        return errorLines.length == 0 ? 0 : errorLines.length * errorLineHeight() + 8;
-    }
-
-    private static double errorLineHeight() {
-        CFontRenderer caption = NcmExpressive.captionFont();
-        return (caption == null ? 12.5 : caption.getFontHeight()) + 8;
-    }
-
-    private static double footerHeight(Panel dialog) {
-        return dialog.getWidth() < 360 ? FOOTER_H + 62 : FOOTER_H;
-    }
-
-    private static double cancelWidth(Panel footer) {
-        if (footer.getWidth() < 360) return Math.max(1, footer.getWidth() - INSET * 2);
-        return Math.min(154, Math.max(1, (footer.getWidth() - INSET * 2 - BUTTON_GAP) * .38));
-    }
-
-    private static double confirmWidth(Panel footer) {
-        if (footer.getWidth() < 360) return Math.max(1, footer.getWidth() - INSET * 2);
-        return Math.min(214, Math.max(1, (footer.getWidth() - INSET * 2 - BUTTON_GAP) * .50));
+        return formLayout.errorDetailsHeight(failed && statusText != null ? statusText : "", nameForm.getWidth());
     }
 
     @Override

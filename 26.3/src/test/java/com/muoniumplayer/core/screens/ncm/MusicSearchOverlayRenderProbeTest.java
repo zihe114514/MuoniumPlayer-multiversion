@@ -120,7 +120,7 @@ class MusicSearchOverlayRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
         Files.createDirectories(output);
         SourceDropdown menu = new SourceDropdown();
-        var constructor = Class.forName("com.muoniumplayer.core.screens.ncm.panels.NavigateBar$AccountPill")
+        var constructor = Class.forName("com.muoniumplayer.core.screens.ncm.panels.SidebarAccountPill")
                 .getDeclaredConstructor();
         constructor.setAccessible(true);
         AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance();

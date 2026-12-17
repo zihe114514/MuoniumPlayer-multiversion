@@ -381,7 +381,7 @@ class BilibiliFeatureStaticTest {
         assertTrue(overlay.contains("MusicPlatform.BILIBILI"), "账号面板没有 B 站这一行");
         assertTrue(overlay.contains("哔哩哔哩 App"), "扫码提示没写用哪个 App");
 
-        String navigate = read(PANELS_DIR, "NavigateBar.java");
+        String navigate = read(PANELS_DIR, "SidebarSearch.java") + read(PANELS_DIR, "SidebarSections.java");
         String unifiedSearch = read(MUSIC_DIR, "UnifiedMusicSearchService.java");
         assertTrue(navigate.contains("UnifiedMusicSearchService.searchPlaylistsForPlatform"),
                 "侧栏未走统一歌单搜索分发");

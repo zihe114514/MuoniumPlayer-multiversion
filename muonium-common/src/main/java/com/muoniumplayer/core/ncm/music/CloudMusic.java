@@ -2,10 +2,8 @@ package com.muoniumplayer.core.ncm.music;
 
 import com.google.gson.JsonObject;
 import com.muoniumplayer.automix.analysis.AutomixEnvelope;
-import com.muoniumplayer.automix.analysis.FoliaTrackProfiler;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.automix.inference.AutomixWork;
-import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.automix.planning.AutomixPlan;
 import com.muoniumplayer.automix.planning.AutomixPlanCache;
 import com.muoniumplayer.automix.planning.AutomixPlanner;
@@ -25,7 +23,6 @@ import com.muoniumplayer.api.enums.EnumChatColor;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.ncm.OptionsUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -42,32 +39,23 @@ import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConnectMirror;
-
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-
-import static com.muoniumplayer.core.ncm.music.PlaybackFiles.KUGOU_RECOVERY_QUALITY;
-import static com.muoniumplayer.core.ncm.music.PlaybackFiles.audioFileExtension;
-import static com.muoniumplayer.core.ncm.music.PlaybackFiles.cachedAudioFile;
-import static com.muoniumplayer.core.ncm.music.PlaybackFiles.resolvePlayableAudioFile;
 import static com.muoniumplayer.core.ncm.music.PlaybackFiles.trackDisplayName;
 
 /** 本地播放入口。页面更新通过客户端绑定的 PlaybackView 交付。 */
@@ -120,15 +108,6 @@ public class CloudMusic implements SharedConstants {
     public static volatile User profile;
     public static volatile List<PlayList> playLists;
     public static volatile List<Long> likeList;
-    /**
- * 来自 /api/v1/cloud/get 的 ID，用于在列表中标记同一首歌。
- */
-    private static volatile Set<Long> userCloudSongIds = Collections.emptySet();
-
-    /**
- * 防止前一个刷新请求仍在运行时发起重复的账号刷新请求。
- */
-    private static final AtomicBoolean NETEASE_REFRESHING = new AtomicBoolean(false);
 
     public static volatile PlayMode playMode = PlayMode.Sequential;
     /**
@@ -192,7 +171,7 @@ public class CloudMusic implements SharedConstants {
 
     @SneakyThrows
     public static void initNCM() {
-        String cookie = getCookieFromFileOrOptions();
+        String cookie = NeteaseAccountSession.getCookieFromFileOrOptions();
         NeteaseMusicService.initialize(cookie);
         // 内置音源层的凭证存储可能持有从新版账号管理中保存的网易云 Cookie。
         // 初始化后重新读取 Options，保证旧资料/歌单加载链路仍可复用。
@@ -261,110 +240,24 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    @SneakyThrows
-    private static String loadCookie() {
-        if (!COOKIE_FILE.exists()) {
-            return "";
-        }
-
-        List<String> cookieLines = Files.readAllLines(COOKIE_FILE.toPath());
-        return cookieLines.isEmpty() ? "" : cookieLines.get(0);
-    }
-
-    private static String getCookieFromFileOrOptions() {
-        String optionCookie = OptionsUtil.getCookie();
-        return optionCookie == null || optionCookie.isEmpty() ? loadCookie() : optionCookie;
-    }
-
     public static void loadNCM(String cookie) {
-        OptionsUtil.setCookie(cookie);
-        // 获取用户信息
-        profile = NeteaseAccountRepository.getUserProfile();
-
-        if (profile == null) {
-            return;
-        }
-
-        System.out.printf("[NCM] Logged in as %s(%s)\n", profile.getName(), profile.getId());
-
-        // 听歌打卡组件（zstd-jni，2MB JNI 包，不进主包）在登录这一刻触发下载：
-        // 扫码 / Cookie / 启动自动恢复三条登录路都汇聚在 loadNCM，这里是唯一触发点。
-        // 打卡按天记账，组件就位前上报轮次安静跳过，就位后下一轮播放自然带上。
-        ZstdNativeDownload.ensureJar();
-
-        if (!OptionsUtil.getCookie().isEmpty()) {
-            onStop();
-        }
-
-        CloudMusic.playLists = NeteaseAccountRepository.loadUserPlaylists(profile);
-        System.out.printf("[NCM] Loaded %s playlists\n", playLists.size());
-
-        likeList = NeteaseAccountRepository.loadLikeList(profile);
-        Set<Long> loadedCloudSongIds = NeteaseAccountRepository.loadCloudSongIds();
-        if (loadedCloudSongIds != null) {
-            userCloudSongIds = loadedCloudSongIds;
-            System.out.printf("[NCM] Loaded %s cloud-drive song markers%n", userCloudSongIds.size());
-        }
-        postView(PlaybackView::libraryChanged);
+        NeteaseAccountSession.loadNCM(cookie);
     }
 
-    /**
-     * Attempts to claim the single网易云刷新 slot.
-     */
     public static boolean beginNeteaseRefresh() {
-        return NETEASE_REFRESHING.compareAndSet(false, true);
+        return NeteaseAccountSession.beginNeteaseRefresh();
     }
 
     public static void endNeteaseRefresh() {
-        NETEASE_REFRESHING.set(false);
+        NeteaseAccountSession.endNeteaseRefresh();
     }
 
-    /**
-     * 重新加载已登录网易云账号数据，且不触发初始登录的副作用。
-     * 网络工作在调用者的线程上执行。已发布的快照仅在
-     * 所有请求全部成功完成后才被替换，因此瞬时故障会保留旧数据。
-     */
     public static NeteaseRefreshResult refreshNeteaseAccountData() {
-        long startedAt = System.currentTimeMillis();
-        String cookie = getCookieFromFileOrOptions();
-        if (cookie == null || cookie.trim().isEmpty()) {
-            return NeteaseRefreshResult.failure(System.currentTimeMillis() - startedAt, "未登录网易云账号");
-        }
-
-        try {
-            OptionsUtil.setCookie(cookie);
-            User refreshedProfile = NeteaseAccountRepository.getUserProfile();
-            if (refreshedProfile == null) {
-                return NeteaseRefreshResult.failure(System.currentTimeMillis() - startedAt, "登录状态已失效");
-            }
-
-            List<PlayList> refreshedPlaylists = NeteaseAccountRepository.loadUserPlaylistsStrict(refreshedProfile);
-            List<Long> refreshedLikeList = NeteaseAccountRepository.loadLikeList(refreshedProfile);
-            Set<Long> refreshedCloudSongIds = NeteaseAccountRepository.loadCloudSongIds();
-
-            profile = refreshedProfile;
-            playLists = refreshedPlaylists;
-            likeList = refreshedLikeList;
-            if (refreshedCloudSongIds != null) {
-                userCloudSongIds = refreshedCloudSongIds;
-            }
-            return NeteaseRefreshResult.success(System.currentTimeMillis() - startedAt,
-                    refreshedPlaylists.size(), refreshedLikeList.size());
-        } catch (Throwable throwable) {
-            String detail = throwable.getMessage();
-            if (detail == null || detail.trim().isEmpty()) {
-                detail = "网络请求失败";
-            }
-            System.err.println("[NCM] Playlist refresh failed: " + detail);
-            return NeteaseRefreshResult.failure(System.currentTimeMillis() - startedAt, detail);
-        }
+        return NeteaseAccountSession.refreshNeteaseAccountData();
     }
 
-    /**
- * 返回已登录用户的网易云网盘中是否存在某首网易云歌曲。
- */
     public static boolean isUserCloudSong(long songId) {
-        return songId > 0L && userCloudSongIds.contains(songId);
+        return NeteaseAccountSession.isUserCloudSong(songId);
     }
 
     @lombok.Getter
@@ -384,11 +277,11 @@ public class CloudMusic implements SharedConstants {
             this.message = message;
         }
 
-        private static NeteaseRefreshResult success(long elapsedMillis, int playlistCount, int likeCount) {
+        static NeteaseRefreshResult success(long elapsedMillis, int playlistCount, int likeCount) {
             return new NeteaseRefreshResult(true, elapsedMillis, playlistCount, likeCount, "刷新成功");
         }
 
-        private static NeteaseRefreshResult failure(long elapsedMillis, String message) {
+        static NeteaseRefreshResult failure(long elapsedMillis, String message) {
             return new NeteaseRefreshResult(false, elapsedMillis, 0, 0,
                     message == null || message.trim().isEmpty() ? "刷新失败" : message.trim());
         }
@@ -558,30 +451,16 @@ public class CloudMusic implements SharedConstants {
     /** 队列变化使 AUTOMIX 按旧顺序准备的曲目失效。 */
     static volatile long queueRevision;
 
-    /** 用户加入队列的曲目是否仍在等待播放。 */
     static boolean hasQueuedNext() {
-        synchronized (playNextLedger) {
-            return playNextLedger.hasPending(playList, curIdx);
-        }
+        return PlaybackQueueEdits.hasQueuedNext();
     }
 
-    /** 仍在等待播放的用户队列曲目数量；用户队列为空时为 0。 */
     public static int getQueuedNextCount() {
-        synchronized (playNextLedger) {
-            return playNextLedger.pendingRun(playList, curIdx);
-        }
+        return PlaybackQueueEdits.getQueuedNextCount();
     }
 
-    /** 该曲目是否是当前用户队列中正在等待播放的曲目之一。 */
     public static boolean isQueuedNext(Music song) {
-        synchronized (playNextLedger) {
-            return playNextLedger.isPending(playList, curIdx, song);
-        }
-    }
-
-    /** 普通起播和无缝交接各消费自己的那一格。 */
-    static void noteQueuedTrackStarted(Music song) {
-        playNextLedger.forget(song);
+        return PlaybackQueueEdits.isQueuedNext(song);
     }
 
     /**
@@ -617,86 +496,32 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    /** 紧跟已有的待播段插入。没有活队列时直接起播。 */
     public static boolean playNext(Music song) {
-        if (song == null) return false;
-        if (MpPartyClient.interceptPlayNext(song)) return true;
-
-        int rank;
-        boolean startDirectly;
-        synchronized (playNextLedger) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            startDirectly = queue == null || queue.isEmpty() || currentlyPlaying == null || current < 0;
-            if (startDirectly) {
-                rank = 1;
-            } else {
-                rank = playNextLedger.enqueue(queue, current, song);
-                queueRevision++;
-            }
-        }
-
-        if (startDirectly) {
-            // 当前没有在播放，所以没有"下一首"可以插入。直接开始播放这首歌正是主流播放器
-            // 在这里的做法，比什么都不做更有用。
-            play(Collections.singletonList(song), 0);
-            DownloadDynamicIsland.showQueuedNextStarted(song.getName());
-            return true;
-        }
-        DownloadDynamicIsland.showQueuedNext(song.getName(), rank);
-        return true;
+        return PlaybackQueueEdits.playNext(song);
     }
 
-    /**
-     * 当前用户队列里还没播到的曲目，按播放顺序返回快照。给"下一首播放"列表用：界面每帧读一次，
-     * 不能拿到会被后台修改的活列表。
-     */
     public static List<Music> getQueuedNextSongs() {
-        synchronized (playNextLedger) {
-            return playNextLedger.pending(playList, curIdx);
-        }
+        return PlaybackQueueEdits.getQueuedNextSongs();
     }
 
-    /** 界面传回本入口给出的上一次只读快照，顺序未变时沿用同一对象。 */
     public static List<Music> queuedNextView(List<Music> previous) {
-        synchronized (playNextLedger) {
-            return playNextLedger.view(playList, curIdx, previous);
-        }
+        return PlaybackQueueEdits.queuedNextView(previous);
     }
 
-    /** 移动待播段内的一格，两个下标都相对下一首。 */
     public static boolean moveQueuedNext(int fromOffset, int toOffset) {
-        return moveQueuedNext(fromOffset, toOffset, null, null);
+        return PlaybackQueueEdits.moveQueuedNext(fromOffset, toOffset);
     }
 
-    /** 拖动时按用户实际看到的源、目标槽位校验，避免切歌或排序后搬错对象。 */
     public static boolean moveQueuedNext(int fromOffset, int toOffset, Music source, Music target) {
-        synchronized (playNextLedger) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            if (source != null && (!playNextLedger.matches(queue, current, fromOffset, source)
-                    || !playNextLedger.matches(queue, current, toOffset, target))) return false;
-            if (!playNextLedger.move(queue, current, fromOffset, toOffset)) return false;
-            queueRevision++;
-            return true;
-        }
+        return PlaybackQueueEdits.moveQueuedNext(fromOffset, toOffset, source, target);
     }
 
-    /**
-     * 按后台扫描的快照重排待播前缀。过期或非法的排布返回 false。
-     * 顺序未变也算成功，此时保留 AUTOMIX 已经准备好的下一首。
-     */
     public static boolean reorderQueuedNext(int[] order, List<Music> expected) {
-        synchronized (playNextLedger) {
-            PlayNextLedger.ReorderResult result = playNextLedger.reorder(playList, curIdx, order, expected);
-            if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++;
-            return result != PlayNextLedger.ReorderResult.REJECTED;
-        }
+        return PlaybackQueueEdits.reorderQueuedNext(order, expected);
     }
 
-    /** 从用户队列里移除第 {@code offset} 格，0 表示下一首。 */
     public static boolean removeQueuedNext(int offset) {
-        return removeQueuedNext(offset, null);
+        return PlaybackQueueEdits.removeQueuedNext(offset);
     }
 
     /** 只允许原队列、原播放位置上的最后一次删除原位撤销。令牌归发起操作的队列弹层持有。 */
@@ -708,7 +533,7 @@ public class CloudMusic implements SharedConstants {
         private final int offset;
         private final Music entry;
 
-        private QueuedRemoval(int offset, Music entry) {
+        QueuedRemoval(int offset, Music entry) {
             this.offset = offset;
             this.entry = entry;
         }
@@ -730,117 +555,27 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static QueuedRemoval removeQueuedNextForUndo(int offset, Music expected) {
-        synchronized (playNextLedger) {
-            if (expected == null || curIdx < 0 || !removeQueuedNext(offset, expected)) return null;
-            return new QueuedRemoval(offset, expected);
-        }
+        return PlaybackQueueEdits.removeQueuedNextForUndo(offset, expected);
     }
 
     public static boolean removeQueuedNext(int offset, Music expected) {
-        synchronized (playNextLedger) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            if (expected != null && !playNextLedger.matches(queue, current, offset, expected)) return false;
-            if (!playNextLedger.remove(queue, current, offset)) return false;
-            queueRevision++;
-            return true;
-        }
+        return PlaybackQueueEdits.removeQueuedNext(offset, expected);
     }
 
-    /**
-     * 清空用户队列：把所有待播曲目从 {@code playList} 里删掉，恢复到没用过"下一首播放"的顺序。
-     *
-     * @return 被移除的曲目数量
-     */
     public static int clearQueuedNextSongs() {
-        synchronized (playNextLedger) {
-            int removed = playNextLedger.dropPending(playList, curIdx);
-            if (removed > 0) queueRevision++;
-            return removed;
-        }
+        return PlaybackQueueEdits.clearQueuedNextSongs();
     }
 
-    /** 整队替换或进入新的循环时作废待播记录，保留列表里的曲目。 */
     static void clearQueuedNext() {
-        synchronized (playNextLedger) {
-            playNextLedger.clear();
-            queueRevision++;
-        }
+        PlaybackQueueEdits.clearQueuedNext();
     }
 
-    /**
-     * 把私人 FM 预备好的下一首接到活队列尾部。必须在主线程调用。
-     *
-     * <p>FM 会话原本每首歌都是一条独立的单曲队列，{@code peekNextIndex()} 因此永远看不到下一首，无缝
-     * 切换在私人 FM 下从来没有生效过。这里让队列真的长出下一格：automix 看到 {@code queueRevision}
-     * 变化后会重新预测并提前预解码，普通切歌路径也不再需要"播完再请求"。</p>
-     *
-     * <p>校验都是为了让一次迟到的预备安全作废：用户可能已经退出 FM、换成了别的歌单（{@code playList}
-     * 换成另一条实例）、或者这一格已经被填上了。任一条不成立就返回 false，调用方当作没预备过，旧的
-     * "播完再请求下一批"兜底路径照旧生效。</p>
-     *
-     * @param expectedQueue 发起预备时的活队列实例
-     * @param song          预备好的曲目
-     * @return 是否真的接上了
-     */
     public static boolean appendPrefetchedPersonalFmTrack(List<Music> expectedQueue, Music song) {
-        if (expectedQueue == null || song == null) return false;
-        synchronized (playNextLedger) {
-            if (!personalFmActive || playList != expectedQueue) return false;
-            int size = expectedQueue.size();
-            // 只在"队尾就是正在播的这一首"时接：已经有下一首，或者下标已经越界，都不该再动队列。
-            if (curIdx < 0 || curIdx + 1 != size) return false;
-
-            Music tail = expectedQueue.get(size - 1);
-            // 接口偶尔会把刚推过的那一首再推一遍，连着播同一首不是无缝切换该有的效果。
-            if (tail != null && tail.getId() == song.getId()) return false;
-
-            expectedQueue.add(song);
-            queueRevision++;
-        }
-        return true;
+        return PlaybackQueueEdits.appendPrefetchedPersonalFmTrack(expectedQueue, song);
     }
 
-    /**
-     * 一起听房间：把房间预告的「下一首」接进本机队列当前曲目之后（传 null 则撤下来）。
-     *
-     * <p>房间的换歌是服务端一首一首下发的，{@code MpPlayback} 起播时队列只有一首，于是
-     * {@code peekNextIndex()} 恒为 -1，{@code maybeArmNextTrack} 直接把尝试次数打满 ——
-     * 无缝切换在房间里从来没有生效过。这里让队列真的长出下一格：automix 看到
-     * {@code queueRevision} 变化后会重新预测并提前预解码，换歌时才有东西可交叠。</p>
-     *
-     * <p>校验与 {@link #appendPrefetchedPersonalFmTrack} 同款：只在「当前曲目确实在播」
-     * 且队列还是那一条时才动它。一次迟到的调用因此绝不会去改用户自己的歌单 —— 房间之外
-     * 这个入口从来没有被调用过。</p>
-     *
-     * <p>多出来的格子一律先收回再放，保证队列永远是「当前 + 至多一首下一首」：房间的下一首
-     * 会随服务端广播变化，留着旧的那一首会让交接落到错误的曲目上。</p>
-     *
-     * @param next 房间的下一首；{@code null} 表示这一刻没有下一首
-     * @return 队列是否真的变了
-     */
     public static boolean setRoomNextTrack(Music next) {
-        synchronized (playNextLedger) {
-            List<Music> queue = playList;
-            if (queue == null || curIdx < 0 || curIdx >= queue.size()) return false;
-            // 房间的「下一首」就是正在播的这一首：没有任何东西可预置。
-            if (next != null && next == queue.get(curIdx)) return false;
-
-            boolean changed = false;
-            // 已经正好是「当前 + 这一首」时什么都不做：重复调用会白白递增修订号，把刚预备好的
-            // 播放牌一次次作废（调用方每秒都会补装一次），结果每次换歌都来不及交叠。
-            if (queue.size() == curIdx + 2 && queue.get(curIdx + 1) == next) return false;
-            while (queue.size() > curIdx + 1) {
-                queue.remove(queue.size() - 1);
-                changed = true;
-            }
-            if (next != null) {
-                queue.add(next);
-                changed = true;
-            }
-            if (changed) queueRevision++;
-            return changed;
-        }
+        return PlaybackQueueEdits.setRoomNextTrack(next);
     }
 
     /**
@@ -1919,63 +1654,7 @@ public class CloudMusic implements SharedConstants {
             if (isPlaybackCancelled() || playThread != this || playListChanged()) return;
 
             try {
-                while (shouldContinuePlayback()) {
-                    if (playListChanged()) {
-                        break;
-                    }
-
-                    if (automixHandover) {
-                        // 已预备的播放牌已经在出声，并拥有 curIdx/session/lyrics。无需
-                        // 再启动什么；只需恢复监督当前正在播放的曲目。
-                        automixHandover = false;
-                        resetArmState();
-                    } else {
-                        Music currentSong;
-                        synchronized (playNextLedger) {
-                            if (playListChanged() || curIdx < 0 || curIdx >= songs.size()) break;
-                            currentSong = songs.get(curIdx);
-                        }
-                        if (NeteaseListenTogetherService.shouldHostSkip(currentSong)) {
-                            if (!skipRoomTrack(currentSong)) break;
-                            continue;
-                        }
-                        consecutiveRoomSkips = 0;
-                        prepareForPlayback(currentSong);
-
-                        if (!playSong(currentSong)) {
-                            // 绝不自动跳过播放失败的曲目。保持失败歌曲处于选中状态，并
-                            // 等待用户重试、选择上一首/下一首，或另选一首歌。
-                            if (playThread == this && !isPlaybackCancelled()) {
-                                awaitingPlaybackAction = !playListChanged() && !doBreak;
-                                playing.set(false);
-                            }
-                            break;
-                        }
-
-                        awaitingPlaybackAction = false;
-                        resetArmState();
-                        preloadNextCover();
-                    }
-
-                    waitForPlaybackCompletion();
-                    if (automixHandover) {
-                        // curIdx、session 和活动播放器已由交接本身推进。
-                        continue;
-                    }
-
-                    cancelArmedTrack();
-                    finishAutomixFade();
-                    if (isPlaybackCancelled() || playListChanged() || awaitingPlaybackAction
-                            || session == null || !session.isActive()) {
-                        break;
-                    }
-                    handlePlaybackCompletion();
-                    updateCurrentIndex();
-                    if (personalFmActive && curIdx >= playList.size()) {
-                        PersonalFmManager.requestNextBatchAsync();
-                        break;
-                    }
-                }
+                runPlaybackLoop();
             } catch (Throwable failure) {
                 // 最后一道防线。播放链路里任何漏网的 Throwable（解码器 LinkageError、内存不足、
                 // 第三方源解析里意外的 Error）如果直接逃出 run()，Play Thread 会静默死亡：
@@ -1995,6 +1674,66 @@ public class CloudMusic implements SharedConstants {
                 cancelManualSelection();
                 cancelArmedTrack();
                 finishAutomixFade();
+            }
+        }
+
+        private void runPlaybackLoop() throws InterruptedException {
+            while (shouldContinuePlayback()) {
+                if (playListChanged()) {
+                    break;
+                }
+
+                if (automixHandover) {
+                    // 已预备的播放牌已经在出声，并拥有 curIdx/session/lyrics。无需
+                    // 再启动什么；只需恢复监督当前正在播放的曲目。
+                    automixHandover = false;
+                    resetArmState();
+                } else {
+                    Music currentSong;
+                    synchronized (playNextLedger) {
+                        if (playListChanged() || curIdx < 0 || curIdx >= songs.size()) break;
+                        currentSong = songs.get(curIdx);
+                    }
+                    if (NeteaseListenTogetherService.shouldHostSkip(currentSong)) {
+                        if (!skipRoomTrack(currentSong)) break;
+                        continue;
+                    }
+                    consecutiveRoomSkips = 0;
+                    prepareForPlayback(currentSong);
+
+                    if (!playSong(currentSong)) {
+                        // 绝不自动跳过播放失败的曲目。保持失败歌曲处于选中状态，并
+                        // 等待用户重试、选择上一首/下一首，或另选一首歌。
+                        if (playThread == this && !isPlaybackCancelled()) {
+                            awaitingPlaybackAction = !playListChanged() && !doBreak;
+                            playing.set(false);
+                        }
+                        break;
+                    }
+
+                    awaitingPlaybackAction = false;
+                    resetArmState();
+                    preloadNextCover();
+                }
+
+                waitForPlaybackCompletion();
+                if (automixHandover) {
+                    // curIdx、session 和活动播放器已由交接本身推进。
+                    continue;
+                }
+
+                cancelArmedTrack();
+                finishAutomixFade();
+                if (isPlaybackCancelled() || playListChanged() || awaitingPlaybackAction
+                        || session == null || !session.isActive()) {
+                    break;
+                }
+                handlePlaybackCompletion();
+                updateCurrentIndex();
+                if (personalFmActive && curIdx >= playList.size()) {
+                    PersonalFmManager.requestNextBatchAsync();
+                    break;
+                }
             }
         }
 
@@ -2051,11 +1790,11 @@ public class CloudMusic implements SharedConstants {
                         ListeningStats.finish(activePlayer);
                     }
                 } finally {
-                    closeQuietly(activePlayer);
-                    if (prepared != null) closeQuietly(prepared.deck);
+                    PlaybackDeckFactory.closeQuietly(activePlayer);
+                    if (prepared != null) PlaybackDeckFactory.closeQuietly(prepared.deck);
                     if (fade != null) {
-                        closeQuietly(fade.outgoing());
-                        closeQuietly(fade.incoming());
+                        PlaybackDeckFactory.closeQuietly(fade.outgoing());
+                        PlaybackDeckFactory.closeQuietly(fade.incoming());
                     }
                 }
             });
@@ -2151,7 +1890,7 @@ public class CloudMusic implements SharedConstants {
                 currentlyPlaying = song;
             }
             // 起播即销账：这一首已经轮到它播了，用户为它点的那次"下一首播放"到此兑现。
-            noteQueuedTrackStarted(song);
+            PlaybackQueueEdits.noteQueuedTrackStarted(song);
             // 封面可能已经由上一轮预加载完成；切歌这一刻才把它提升为活动主题色与歌词渐变
             // 端点。代表色同款提升：否则渐变歌词要等新封面下载完才换色（预加载过的歌切过去
             // 一直是上一首的渐变）。发布口只有 publishCoverColors 一个，五条起播路径全走它。
@@ -2172,44 +1911,8 @@ public class CloudMusic implements SharedConstants {
                 // 脚本还在起（转译器下载/init）时先让路：此刻靠脚本解 VIP 的候选必然解不出，
                 // 跑一遍就是把这首歌的换源机会烧在「脚本没起完」上 —— 与 automix 预备
                 // （armNoStreamRescue）的防线同一件事。让路不记账，10 分钟账过期前重播照旧。
-                CrossSourceSwitcher.Match replacement = null;
                 boolean lxStillLoading = com.muoniumplayer.core.ncm.lxsource.LxSourceService.isLoading();
-                if (!lxStillLoading && CrossSourceSwitcher.canAutoSwitch(song)) {
-                    DownloadDynamicIsland.showCrossSourceSearching(song.getName());
-                    try {
-                        replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
-                    } catch (Throwable failure) {
-                        System.err.println("[Music/Switch] 自动换源流水线异常 "
-                                + song.getStableKey() + ": " + failure);
-                    }
-                } else if (!lxStillLoading) {
-                    // 账本拦住了重搜（10 分钟内这首已经自动换过一次源），但成功账里可能
-                    // 躺着上次验证过的替身：用户从歌单重播这首歌时点到的还是原曲对象，
-                    // 「明明换过源的重播却报无音频源」说的就是这一步。直链不缓存，重新
-                    // 解析一次（几秒）；替身这次要是也取不到流，还有第二级触发兜底。
-                    replacement = CrossSourceSwitcher.knownReplacementFor(song);
-                    if (replacement != null) {
-                        replacement.url = null;
-                        DownloadDynamicIsland.showCrossSourceSearching(song.getName());
-                    }
-                }
-                if (replacement != null && replacement.url == null) {
-                    // 成功账路径：Match 不带直链，对替身重新取流；取不到按没找到处理。
-                    try {
-                        Tuple<String, String> standInUrl = replacement.music.getPlayUrl();
-                        if (standInUrl != null && !isPlaybackCancelled() && !playListChanged()) {
-                            replacement.url = standInUrl;
-                        }
-                    } catch (Throwable failure) {
-                        System.err.println("[Music/Switch] 已知替身重新取流失败 "
-                                + replacement.music.getStableKey() + ": " + failure);
-                    }
-                    if (replacement.url == null) {
-                        // 已知替身也取不到流了（脚本关了/候选下架）：成功账过期，下次重搜。
-                        CrossSourceSwitcher.expireKnownReplacement(replacement.music);
-                        replacement = null;
-                    }
-                }
+                CrossSourceSwitcher.Match replacement = resolveMissingStream(song, lxStillLoading);
                 if (replacement == null || isPlaybackCancelled() || playListChanged()) {
                     // 用户在流水线跑的十几秒里切了歌：这张失败通报不属于眼前这首，
                     // 在新歌起播的一瞬弹出只会像「新歌坏了」。静默收场。
@@ -2245,6 +1948,51 @@ public class CloudMusic implements SharedConstants {
                 playUrl = replacement.url;
             }
 
+            return playResolvedStream(song, playUrl);
+        }
+
+        private CrossSourceSwitcher.Match resolveMissingStream(Music song, boolean lxStillLoading) {
+            CrossSourceSwitcher.Match replacement = null;
+            if (!lxStillLoading && CrossSourceSwitcher.canAutoSwitch(song)) {
+                DownloadDynamicIsland.showCrossSourceSearching(song.getName());
+                try {
+                    replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
+                } catch (Throwable failure) {
+                    System.err.println("[Music/Switch] 自动换源流水线异常 "
+                            + song.getStableKey() + ": " + failure);
+                }
+            } else if (!lxStillLoading) {
+                // 账本拦住了重搜（10 分钟内这首已经自动换过一次源），但成功账里可能
+                // 躺着上次验证过的替身：用户从歌单重播这首歌时点到的还是原曲对象，
+                // 「明明换过源的重播却报无音频源」说的就是这一步。直链不缓存，重新
+                // 解析一次（几秒）；替身这次要是也取不到流，还有第二级触发兜底。
+                replacement = CrossSourceSwitcher.knownReplacementFor(song);
+                if (replacement != null) {
+                    replacement.url = null;
+                    DownloadDynamicIsland.showCrossSourceSearching(song.getName());
+                }
+            }
+            if (replacement != null && replacement.url == null) {
+                // 成功账路径：Match 不带直链，对替身重新取流；取不到按没找到处理。
+                try {
+                    Tuple<String, String> standInUrl = replacement.music.getPlayUrl();
+                    if (standInUrl != null && !isPlaybackCancelled() && !playListChanged()) {
+                        replacement.url = standInUrl;
+                    }
+                } catch (Throwable failure) {
+                    System.err.println("[Music/Switch] 已知替身重新取流失败 "
+                            + replacement.music.getStableKey() + ": " + failure);
+                }
+                if (replacement.url == null) {
+                    // 已知替身也取不到流了（脚本关了/候选下架）：成功账过期，下次重搜。
+                    CrossSourceSwitcher.expireKnownReplacement(replacement.music);
+                    replacement = null;
+                }
+            }
+            return replacement;
+        }
+
+        private boolean playResolvedStream(Music song, Tuple<String, String> playUrl) {
             boolean started = initializeAndPlaySong(song, playUrl, session);
             if (!started && isSessionUsable(session) && !isPlaybackCancelled() && !playListChanged()) {
                 // 直链拿到了却放不出来 —— 两种成因共用这一条换源救援：
@@ -2388,13 +2136,13 @@ public class CloudMusic implements SharedConstants {
             try {
                 // Saved resumes and synchronized rooms still use the established seekable path.
                 AudioPlayer progressivePlayer = startOffsetMillis > 0L && !MediaStorage.memoryOnly()
-                        ? null : tryProgressivePlayer(playUrl, song);
+                        ? null : PlaybackDeckFactory.tryProgressivePlayer(playUrl, song, false, startOffsetMillis);
                 if (progressivePlayer != null) {
                     preparedPlayer = progressivePlayer;
                 } else {
-                    selectedFile = getMusicFile(playUrl, song);
+                    selectedFile = PlaybackDeckFactory.getMusicFile(playUrl, song);
                     if (!isSessionUsable(targetSession)) return false;
-                    preparedPlayer = initializePlayer(selectedFile, song);
+                    preparedPlayer = PlaybackDeckFactory.initializePlayer(selectedFile, song);
                 }
             } catch (Throwable e) {
                 if (!isPlaybackCancelled() && isSessionUsable(targetSession)) {
@@ -2403,7 +2151,7 @@ public class CloudMusic implements SharedConstants {
                 return false;
             }
             final File musicFile = selectedFile;
-            String recoveryFormat = kuGouRecoveryFormat(musicFile);
+            String recoveryFormat = PlaybackDeckFactory.kuGouRecoveryFormat(musicFile);
             boolean accepted;
             synchronized (PLAYER_STATE_LOCK) {
                 accepted = isSessionUsable(targetSession);
@@ -2415,12 +2163,27 @@ public class CloudMusic implements SharedConstants {
             }
             if (!accepted) {
                 preparedPlayer.stopForReplacement();
-                AudioPlayer.releaseLater(() -> closeQuietly(preparedPlayer));
+                AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(preparedPlayer));
                 return false;
             }
 
             if (!isSessionUsable(targetSession)) return false;
 
+            if (!acceptDecodedStream(song, musicFile)) return false;
+
+            // 歌词异步加载绑定本 Session（两阶段提交），歌词可先到或后到。
+            // 网盘歌曲额外携带本地缓存文件，用于优先读取音频标签中的内嵌 LRC/YRC。
+            loadLyric(song, targetSession, musicFile);
+            if (!startPlayback(song, playUrl, musicFile, targetSession)) return false;
+            if (recoveryFormat != null && isSessionUsable(targetSession)) {
+                song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
+                lastKuGouRecoveryFormat = recoveryFormat;
+            }
+            targetSession.audioActive = true;
+            return true;
+        }
+
+        private boolean acceptDecodedStream(Music song, File musicFile) {
             // 第三方搜索响应（GD Studio）不带时长。解码器现在知道了真实
             // 长度，所以在歌词/进度消费者读取它之前记录下来。
             AudioPlayer startedPlayer = ownedPlayer;
@@ -2469,7 +2232,7 @@ public class CloudMusic implements SharedConstants {
                             }
                         }
                         startedPlayer.stopForReplacement();
-                        AudioPlayer.releaseLater(() -> closeQuietly(startedPlayer));
+                        AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(startedPlayer));
                     }
                     // Windows 上先释放解码器句柄再删除试听缓存；只在后台队列等待，避免占用状态锁。
                     AudioPlayer.releaseLater(() -> {
@@ -2481,16 +2244,6 @@ public class CloudMusic implements SharedConstants {
                     return false;
                 }
             }
-
-            // 歌词异步加载绑定本 Session（两阶段提交），歌词可先到或后到。
-            // 网盘歌曲额外携带本地缓存文件，用于优先读取音频标签中的内嵌 LRC/YRC。
-            loadLyric(song, targetSession, musicFile);
-            if (!startPlayback(song, playUrl, musicFile, targetSession)) return false;
-            if (recoveryFormat != null && isSessionUsable(targetSession)) {
-                song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
-                lastKuGouRecoveryFormat = recoveryFormat;
-            }
-            targetSession.audioActive = true;
             return true;
         }
 
@@ -2545,7 +2298,7 @@ public class CloudMusic implements SharedConstants {
                 maybePrepareNextForCrossfade(activePlayer);
                 maybePrefetchNextTrackAudio(activePlayer);
                 // 包络预热排在所有预备之后：它只服务于下一次交接，不该抢在真正要出声的那一张牌前面。
-                flushPairSearchEnvelopeWarmup(activePlayer);
+                PlaybackWarmup.flushPairSearchEnvelopeWarmup(activePlayer);
                 // 复查接缝必须排在预卷之前：它可能在这一个 tick 里换掉入点，而预卷是按
                 // plan.fireMillis − preRollMillis 判的。顺序反了就会先按旧入点出声、再被换掉。
                 maybeReplanArmedTrack(activePlayer);
@@ -2682,7 +2435,7 @@ public class CloudMusic implements SharedConstants {
             }
             if (close) {
                 completedPlayer.stopForReplacement();
-                AudioPlayer.releaseLater(() -> closeQuietly(completedPlayer));
+                AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(completedPlayer));
             }
         }
 
@@ -2693,7 +2446,7 @@ public class CloudMusic implements SharedConstants {
                 previousPlayer = CloudMusic.player;
                 if (previousPlayer != null) previousPlayer.stopForReplacement();
             }
-            if (previousPlayer != null) AudioPlayer.releaseLater(() -> closeQuietly(previousPlayer));
+            if (previousPlayer != null) AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(previousPlayer));
         }
 
         private void handleUnplayableSong(Music song) {
@@ -2835,185 +2588,6 @@ public class CloudMusic implements SharedConstants {
 
         private void updateCurrentIndex() {
             updateCurIdx();
-        }
-
-        private File getMusicFile(Tuple<String, String> playUrl, Music song) {
-            if (MediaStorage.memoryOnly() && !song.isLocal()) {
-                throw new IllegalStateException("当前来源无法纯内存播放，请关闭「仅内存播放」后重试");
-            }
-            String url = playUrl.getA();
-            String reportedType = AudioContainerSupport.normalizeReportedContainer(playUrl.getB());
-            if (url == null || url.trim().isEmpty()) {
-                throw new IllegalArgumentException("Music URL is empty");
-            }
-
-            // CDN 扩展名和 API 上报的类型仅供参考。缓存以
-            // 下面下载到的字节来命名，这也让 M4A/AAC 在 API
-            // 上报通用或不正确的 MIME 类型时能安全回退。
-            try {
-                return getCachedOrTempFile(url, reportedType, song);
-            } catch (RuntimeException primaryFailure) {
-                for (Tuple<String, String> backup : Music.kuGouBackupUrls(playUrl)) {
-                    if (Thread.currentThread().isInterrupted()) throw primaryFailure;
-                    try {
-                        return getCachedOrTempFile(backup.getA(),
-                                AudioContainerSupport.normalizeReportedContainer(backup.getB()), song, true);
-                    } catch (RuntimeException backupFailure) {
-                        primaryFailure.addSuppressed(backupFailure);
-                    }
-                }
-                Tuple<String, String> recovery = song.kuGouStandardRecoveryUrl(playUrl);
-                if (recovery != null) {
-                    try {
-                        return prepareKuGouRecoveryFile(song, recovery);
-                    } catch (RuntimeException recoveryFailure) {
-                        primaryFailure.addSuppressed(recoveryFailure);
-                    }
-                }
-                return getValidationFallbackFile(song, url, primaryFailure);
-            }
-        }
-
-        private static File prepareKuGouRecoveryFile(Music song, Tuple<String, String> recovery) {
-            try {
-                return prepareKuGouRecoveryAddress(song, recovery, false);
-            } catch (RuntimeException primaryFailure) {
-                for (Tuple<String, String> backup : Music.kuGouBackupUrls(recovery)) {
-                    if (Thread.currentThread().isInterrupted()) break;
-                    try {
-                        return prepareKuGouRecoveryAddress(song, backup, true);
-                    } catch (RuntimeException backupFailure) {
-                        primaryFailure.addSuppressed(backupFailure);
-                    }
-                }
-                throw primaryFailure;
-            }
-        }
-
-        private static File prepareKuGouRecoveryAddress(Music song, Tuple<String, String> address, boolean forceReload) {
-            String type = AudioContainerSupport.normalizeReportedContainer(address.getB());
-            return resolvePlayableAudioFile(cachedAudioFile(address.getA(), type, song, Quality.STANDARD,
-                    true, forceReload, KUGOU_RECOVERY_QUALITY), song);
-        }
-
-        private static boolean isKuGouRecoveryFile(File prepared) {
-            return prepared != null && prepared.getName().contains("_" + KUGOU_RECOVERY_QUALITY + ".");
-        }
-
-        private static String kuGouRecoveryFormat(File prepared) {
-            if (!isKuGouRecoveryFile(prepared)) return null;
-            File raw = NativeAudioPreparation.originalSource(prepared);
-            return raw == null ? "audio" : audioFileExtension(raw.getName());
-        }
-
-        /**
- * 一个 URL 在语法上可能有效，但实际返回的是 DASH 视频或其他非音频 MP4
- * 载荷。一旦字节级校验拒绝了这样的主响应，在把歌曲判定为不可播放之前，
- * 先重试一条符合来源的流：网易云回退到其标准 MP3 端点，
- * GD Studio 曲目回退到另一个健康的 GD 源。
- */
-        private File getValidationFallbackFile(Music song, String failedUrl, RuntimeException primaryFailure) {
-            if (Thread.currentThread().isInterrupted()
-                    || song == null || !(song.isNetease() || song.isGd())) {
-                throw primaryFailure;
-            }
-
-            Tuple<String, String> standardPlayUrl = song.isGd()
-                    ? song.getGdCrossSourceFallbackPlayUrl()
-                    : song.getStandardMp3PlayUrl();
-            if (standardPlayUrl == null || standardPlayUrl.getA() == null
-                    || standardPlayUrl.getA().trim().isEmpty()
-                    || standardPlayUrl.getA().equals(failedUrl)) {
-                throw primaryFailure;
-            }
-
-            try {
-                System.err.println("[NCM] Primary response failed byte-level audio validation for "
-                        + song.getStableKey() + "; retrying "
-                        + (song.isGd() ? "another GD source." : "standard MP3."));
-                return getCachedOrTempFile(standardPlayUrl.getA(),
-                        AudioContainerSupport.normalizeReportedContainer(standardPlayUrl.getB()), song, true);
-            } catch (RuntimeException standardFailure) {
-                primaryFailure.addSuppressed(standardFailure);
-                throw primaryFailure;
-            }
-        }
-
-        /** 实播在共享落盘序列之后准备 PCM，预取只需要原文件。 */
-        private File getCachedOrTempFile(String playUrl, String type, Music song) {
-            return resolvePlayableAudioFile(cachedAudioFile(playUrl, type, song, quality, true), song);
-        }
-
-        private File getCachedOrTempFile(String playUrl, String type, Music song, boolean forceReload) {
-            return resolvePlayableAudioFile(
-                    cachedAudioFile(playUrl, type, song, quality, true, forceReload), song);
-        }
-        private AudioPlayer tryProgressivePlayer(Tuple<String, String> address, Music song)
-                throws InterruptedException {
-            return tryProgressivePlayer(address, song, false);
-        }
-
-        private AudioPlayer tryProgressivePlayer(Tuple<String, String> address, Music song, boolean preload)
-                throws InterruptedException {
-            if (address == null || song == null || song.isLocal()) return null;
-            String url = address.getA();
-            if (url == null || url.isBlank()) return null;
-            String type = AudioContainerSupport.normalizeReportedContainer(address.getB());
-            boolean memory = MediaStorage.memoryOnly();
-            OnlineAudio source = OnlineAudio.resolve(url, type, song);
-            boolean preview = song.isApplePreviewOnly() || song.isQqTrialResolve() || song.isQishuiTrialResolve();
-            long duration = song.getDuration();
-            if (memory) {
-                if (!source.apple() && !url.startsWith("http://") && !url.startsWith("https://")) return null;
-                if (preview && !song.isApplePreviewOnly() && CrossSourceSwitcher.canAutoSwitch(song)) return null;
-                duration = Math.max(0, duration);
-            } else {
-                if (preload || MpPartyClient.inRoom() || NeteaseListenTogetherService.isActive()
-                        || !(song.isNetease() || song.isQQ() || song.isGd() || song.isKuwo())
-                        || song.isCloudSong() || preview
-                        || !Boolean.parseBoolean(System.getProperty("muonium.progressivePlayback", "true"))
-                        || !ProgressiveMusic.supports(url, type, duration)
-                        || PlaybackFiles.progressiveCacheProbe(song, quality) != null) return null;
-            }
-
-            ProgressiveMusic stream = null;
-            try {
-                ProgressiveMusic.Publish publish = memory ? null : PlaybackFiles.progressivePublisher(song, quality)::publish;
-                stream = ProgressiveMusic.open(source, duration,
-                        memory ? null : MusicAudioCache.directory().toPath(), publish);
-                if (memory && (preload || preview || duration == 0 || startOffsetMillis > 0 || MpPartyClient.inRoom())) {
-                    stream.awaitDecoded();
-                }
-                AudioPlayer deck = new AudioPlayer(stream);
-                stream = null; // deck owns cancellation and spool retirement now
-                try {
-                    deck.setVolume(CloudMusic.getVolume());
-                    applyPlaybackSpeedTo(deck);
-                    if (duration == 0) song.applyDecodedDuration((long) deck.getTotalTimeMillis());
-                    deck.setTrackName(trackDisplayName(song, null));
-                    return deck;
-                } catch (RuntimeException | LinkageError setupFailure) {
-                    closeQuietly(deck);
-                    throw setupFailure;
-                }
-            } catch (IOException | RuntimeException | LinkageError failure) {
-                if (memory) throw new IllegalStateException("内存播放不可用，请关闭「仅内存播放」后重试", failure);
-                System.out.println("[MuoniumPlayer/Stream] Falling back to complete download: "
-                        + failure.getClass().getSimpleName());
-                return null;
-            } finally {
-                if (stream != null) stream.close();
-            }
-        }
-
-        private AudioPlayer initializePlayer(File musicFile, Music song) {
-            // 每次普通切歌都创建独立 deck；提交阶段才替换 CloudMusic.player。
-            // 这样解码、声卡初始化和上一首的 close 都不在全局状态锁内发生。
-            AudioPlayer next = new AudioPlayer(musicFile);
-            next.setVolume(CloudMusic.getVolume());
-            applyPlaybackSpeedTo(next);
-            next.setTrackName(trackDisplayName(song, musicFile));
-            return next;
         }
 
         private void notifyWaitLock() {
@@ -3359,7 +2933,7 @@ public class CloudMusic implements SharedConstants {
          * （包括超 4 分钟放弃、跨源换轨那些），预取没有资格替这首歌判定能不能播。</p>
          */
         private void prefetchTrackAudio(Music song, long expectedGeneration, long expectedRevision, long ticket) {
-            QUIET_DOWNLOAD.set(Boolean.TRUE);
+            PlaybackWarmup.beginQuietDownload();
             try {
                 if (!prefetchStillValid(expectedGeneration, expectedRevision)) return;
                 // 探测也会遍历缓存目录，只在后台做，命中不扣取流次数。
@@ -3371,7 +2945,7 @@ public class CloudMusic implements SharedConstants {
                 Tuple<String, String> playUrl = song.getPlayUrl();
                 if (playUrl == null) return;      // 解析不出直链：留给实播那条链去换源
                 if (!prefetchStillValid(expectedGeneration, expectedRevision)) return;
-                File file = getMusicFile(playUrl, song);
+                File file = PlaybackDeckFactory.getMusicFile(playUrl, song);
                 if (file != null && file.isFile()) {
                     System.out.println("[Music/Prefetch] 已提前取满 " + song.getName()
                             + "：" + PlaybackMemoryLimits.megabytes(file.length()) + "MB");
@@ -3379,7 +2953,7 @@ public class CloudMusic implements SharedConstants {
             } catch (Throwable failure) {
                 System.out.println("[Music/Prefetch] 提前取流未命中 " + song.getName() + "：" + failure);
             } finally {
-                QUIET_DOWNLOAD.remove();
+                PlaybackWarmup.endQuietDownload();
                 synchronized (PLAYER_STATE_LOCK) {
                     if (ticket == prefetchTicket) {
                         prefetchingAudio = false;
@@ -3493,50 +3067,22 @@ public class CloudMusic implements SharedConstants {
             try {
                 if (!preparationStillValid(preparation, armGeneration, armRevision)) return;
 
-                // 自定义源还在起的时候，先在这条允许阻塞的后台线程上把它等就绪，再去解析。
-                // getPlayUrl() 里的那一跳只敢等 8 秒（链的另一头可能是游戏主线程），而脚本发
-                // inited 的上限是 30 秒 —— 野花这类要先跑一次「检查更新」的源经常刚好差一点。
-                // 预备期弃权不等于「下一首再说」：交接点直接把这张牌提上去、不会重新解析，
-                // 于是这一首就这么按非 LX 的结果定死了。
-                long readyWaitMs = lxArmReadyWaitMillis();
-                if (readyWaitMs > 0L && !com.muoniumplayer.core.ncm.lxsource.LxSourceService
-                        .awaitReady(readyWaitMs)) {
-                    System.out.println("[Automix] arming " + song.getName() + ": custom source still"
-                            + " not ready after " + (readyWaitMs / 1000L) + "s, resolving without it");
-                }
-
-                Tuple<String, String> playUrl = song.getPlayUrl();
-                if (playUrl == null) {
-                    // 预备路径也认「整条链路取不到流」这一路。只 return 的话，换源的搜索匹配就要
-                    // 等队列真轮到这一首才由 playSong 现搜现验 —— 那一下就是可听的卡顿加硬切，
-                    // automix 这一轮等于白预备。
-                    armNoStreamRescue(song, index, armGeneration, armRevision);
-                    return;
-                }
+                Tuple<String, String> playUrl = resolveArmStream(song, index, armGeneration, armRevision);
+                if (playUrl == null) return;
                 if (!preparationStillValid(preparation, armGeneration, armRevision)) return;
 
                 File file = null;
                 if (MediaStorage.memoryOnly() && !song.isLocal()) {
-                    deck = tryProgressivePlayer(playUrl, song, true);
+                    deck = PlaybackDeckFactory.tryProgressivePlayer(playUrl, song, true, startOffsetMillis);
                     if (deck == null) return;
                 } else {
-                    file = getMusicFile(playUrl, song);
+                    file = PlaybackDeckFactory.getMusicFile(playUrl, song);
                     if (file == null || !file.isFile() || !preparationStillValid(preparation, armGeneration, armRevision)) return;
                     if (file.length() > AutomixSettings.maxDeckBytes()) return;
                     deck = new AudioPlayer(file);
                 }
                 if (!preparationStillValid(preparation, armGeneration, armRevision)) return;
-                deck.setTrackName(trackDisplayName(song, file));
-                deck.setVolume(CloudMusic.getVolume());
-                applyPlaybackSpeedTo(deck);
-                deck.setFadeGain(0.0f);
-                // 这张牌要一直静默等到交接点。把它所在的组在淘汰账本上置顶：同期另一次
-                // 下载触发的容量淘汰不该把它挤出去——deck 持有句柄时整组改不了名固然删不掉，
-                // 但它一旦在交接前被取消释放，那份刚解码好的缓存就该还留在盘上供下一次预备复用。
-                MusicAudioCache.touch(file);
-                // 第三方搜索结果不带时长；解码器现在知道真实时长了。
-                long decodedMillis = (long) deck.getTotalTimeMillis();
-                song.applyDecodedDuration(decodedMillis);
+                long decodedMillis = configureArmedDeck(song, file, deck);
                 if (!preparationStillValid(preparation, armGeneration, armRevision)) return;
 
                 // 试听片段判定的第四条路径：开着 automix 时「下一曲」根本走不到 playSong ——
@@ -3560,7 +3106,7 @@ public class CloudMusic implements SharedConstants {
                         // 先放句柄再删文件：解码器正用 RandomAccessFile 读着这份缓存，Windows 上
                         // 打开中的文件删不掉。删缓存与 playSong 路径同一本账 —— 缓存键只有
                         // 「曲目 + 音质」不认直链，不删的话以后开了会员仍会预备命中这份试听坏缓存。
-                        closeQuietly(deck);
+                        PlaybackDeckFactory.closeQuietly(deck);
                         deck = null;
                         try {
                             AudioCacheFiles.invalidatePlayableAudio(file);
@@ -3578,16 +3124,56 @@ public class CloudMusic implements SharedConstants {
                 preparation.submit(preparedDeck, AutomixWork::submit,
                         claimed -> analyseArmedTrack(preparation, song, index, armGeneration,
                                 armRevision, preparedFile, claimed, decodedMillis),
-                        abandoned -> AudioPlayer.releaseLater(() -> closeQuietly(abandoned)),
+                        abandoned -> AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(abandoned)),
                         () -> finishArmPreparation(preparation));
             } catch (Throwable failure) {
                 if (!(failure instanceof CancellationException)) {
                     System.err.println("[Automix] 无法预备 " + song.getName() + "：" + failure.getMessage());
                 }
             } finally {
-                closeQuietly(deck);
+                PlaybackDeckFactory.closeQuietly(deck);
                 if (!analysisSubmitted) finishArmPreparation(preparation);
             }
+        }
+
+        private Tuple<String, String> resolveArmStream(Music song, int index, long armGeneration, long armRevision)
+                throws InterruptedException {
+            // 自定义源还在起的时候，先在这条允许阻塞的后台线程上把它等就绪，再去解析。
+            // getPlayUrl() 里的那一跳只敢等 8 秒（链的另一头可能是游戏主线程），而脚本发
+            // inited 的上限是 30 秒 —— 野花这类要先跑一次「检查更新」的源经常刚好差一点。
+            // 预备期弃权不等于「下一首再说」：交接点直接把这张牌提上去、不会重新解析，
+            // 于是这一首就这么按非 LX 的结果定死了。
+            long readyWaitMs = lxArmReadyWaitMillis();
+            if (readyWaitMs > 0L && !com.muoniumplayer.core.ncm.lxsource.LxSourceService
+                    .awaitReady(readyWaitMs)) {
+                System.out.println("[Automix] arming " + song.getName() + ": custom source still"
+                        + " not ready after " + (readyWaitMs / 1000L) + "s, resolving without it");
+            }
+
+            Tuple<String, String> playUrl = song.getPlayUrl();
+            if (playUrl == null) {
+                // 预备路径也认「整条链路取不到流」这一路。只 return 的话，换源的搜索匹配就要
+                // 等队列真轮到这一首才由 playSong 现搜现验 —— 那一下就是可听的卡顿加硬切，
+                // automix 这一轮等于白预备。
+                armNoStreamRescue(song, index, armGeneration, armRevision);
+                return null;
+            }
+            return playUrl;
+        }
+
+        private long configureArmedDeck(Music song, File file, AudioPlayer deck) {
+            deck.setTrackName(trackDisplayName(song, file));
+            deck.setVolume(CloudMusic.getVolume());
+            applyPlaybackSpeedTo(deck);
+            deck.setFadeGain(0.0f);
+            // 这张牌要一直静默等到交接点。把它所在的组在淘汰账本上置顶：同期另一次
+            // 下载触发的容量淘汰不该把它挤出去——deck 持有句柄时整组改不了名固然删不掉，
+            // 但它一旦在交接前被取消释放，那份刚解码好的缓存就该还留在盘上供下一次预备复用。
+            MusicAudioCache.touch(file);
+            // 第三方搜索结果不带时长；解码器现在知道真实时长了。
+            long decodedMillis = (long) deck.getTotalTimeMillis();
+            song.applyDecodedDuration(decodedMillis);
+            return decodedMillis;
         }
 
         private boolean preparationStillValid(ArmPreparation preparation, long expectedGeneration,
@@ -3647,31 +3233,7 @@ public class CloudMusic implements SharedConstants {
                 track.roomMode = roomOwns && track.plan != null;
 
                 if (track.plan == null && !roomOwns) {
-                    // 本机自己的交接：先看之前算过的同一对曲目。列表循环、以及「同一首歌反复
-                    // 播放」这两种最常见的场景下，这一下直接省掉整轮分析（装了模型就是一次
-                    // Python 的 stem 分离）。键里带着两首歌的音频与全部相关设置，所以命中的
-                    // 计划与现在重算一遍得到的必然是同一条。
-                    track.plan = AutomixPlanCache.load(ownedPlayer, deck, lastVocalEnd);
-                    // 缓存那一份是按<b>上一次</b>预备时的播放头成立的，重放时它不再自证。预备晚几秒
-                    // （前几次尝试失败、自定义源脚本起得慢）就会拿到一个已经过去的退场点，
-                    // 「位置已过点火点」当场为假 → 混音在歌的中段立刻开始，听起来就是一次硬切。
-                    // 计算路径上这条复查在规划器里（FoliaAutomixPlanner 的 5 秒余量），复用路径补在这里。
-                    if (track.plan != null && ownedPlayer != null) {
-                        long playhead = (long) ownedPlayer.getCurrentTimeMillis();
-                        if (track.plan.fireMillis < playhead + REUSED_PLAN_FIRE_LEAD_MILLIS) {
-                            System.out.println("[Automix] 复用计划已过期：fire " + track.plan.fireMillis
-                                    + " < 播放头 " + playhead + " + " + REUSED_PLAN_FIRE_LEAD_MILLIS
-                                    + "，改为重算");
-                            track.plan = null;
-                        }
-                    }
-                }
-                if (track.plan == null && !roomOwns) {
-                    track.plan = AutomixPlanner.plan(ownedPlayer, deck, lastVocalEnd);
-                    // 缺少任一包络时，本次只用 Folia 启发式结果，不将它作为 AutoCue 命中缓存。
-                    if (track.pairSearchEvidence) {
-                        AutomixPlanCache.store(ownedPlayer, deck, lastVocalEnd, track.plan);
-                    }
+                    planLocalTransition(track, deck, lastVocalEnd);
                 }
                 if (track.plan == null || !preparationStillValid(preparation, armGeneration, armRevision)) return;
 
@@ -3711,12 +3273,42 @@ public class CloudMusic implements SharedConstants {
                 }
             } finally {
                 if (!transferred) {
-                    closeQuietly(deck);
+                    PlaybackDeckFactory.closeQuietly(deck);
                 }
                 // 只有交给 armed 的播放牌才由播放线程收尾；被取消或失败的分析由本任务释放。
             }
         }
 
+
+        private void planLocalTransition(ArmedTrack track, AudioPlayer deck, long lastVocalEnd) {
+            if (track.plan == null) {
+                // 本机自己的交接：先看之前算过的同一对曲目。列表循环、以及「同一首歌反复
+                // 播放」这两种最常见的场景下，这一下直接省掉整轮分析（装了模型就是一次
+                // Python 的 stem 分离）。键里带着两首歌的音频与全部相关设置，所以命中的
+                // 计划与现在重算一遍得到的必然是同一条。
+                track.plan = AutomixPlanCache.load(ownedPlayer, deck, lastVocalEnd);
+                // 缓存那一份是按<b>上一次</b>预备时的播放头成立的，重放时它不再自证。预备晚几秒
+                // （前几次尝试失败、自定义源脚本起得慢）就会拿到一个已经过去的退场点，
+                // 「位置已过点火点」当场为假 → 混音在歌的中段立刻开始，听起来就是一次硬切。
+                // 计算路径上这条复查在规划器里（FoliaAutomixPlanner 的 5 秒余量），复用路径补在这里。
+                if (track.plan != null && ownedPlayer != null) {
+                    long playhead = (long) ownedPlayer.getCurrentTimeMillis();
+                    if (track.plan.fireMillis < playhead + REUSED_PLAN_FIRE_LEAD_MILLIS) {
+                        System.out.println("[Automix] 复用计划已过期：fire " + track.plan.fireMillis
+                                + " < 播放头 " + playhead + " + " + REUSED_PLAN_FIRE_LEAD_MILLIS
+                                + "，改为重算");
+                        track.plan = null;
+                    }
+                }
+            }
+            if (track.plan == null) {
+                track.plan = AutomixPlanner.plan(ownedPlayer, deck, lastVocalEnd);
+                // 缺少任一包络时，本次只用 Folia 启发式结果，不将它作为 AutoCue 命中缓存。
+                if (track.pairSearchEvidence) {
+                    AutomixPlanCache.store(ownedPlayer, deck, lastVocalEnd, track.plan);
+                }
+            }
+        }
         /** 预备阶段每次交接给「新一首」都重新计数：换源救援的乒乓上限。 */
         private int armTrialSwitches;
 
@@ -4387,7 +3979,7 @@ public class CloudMusic implements SharedConstants {
                         cancelTrackAnalysis(ready);
                         if (ready.deck != null && ready.deck != outgoing) {
                             ready.deck.stopForReplacement();
-                            AudioPlayer.releaseLater(() -> closeQuietly(ready.deck));
+                            AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(ready.deck));
                         }
                     }
                 }
@@ -4440,9 +4032,9 @@ public class CloudMusic implements SharedConstants {
                     if (url != null) {
                         try {
                             File file = null;
-                            if (!natural || MediaStorage.memoryOnly()) deck = tryProgressivePlayer(url, song, natural);
+                            if (!natural || MediaStorage.memoryOnly()) deck = PlaybackDeckFactory.tryProgressivePlayer(url, song, natural, startOffsetMillis);
                             if (deck == null) {
-                                file = getMusicFile(url, song);
+                                file = PlaybackDeckFactory.getMusicFile(url, song);
                                 if (!selectionCurrent(selection, natural)) return;
                                 deck = new AudioPlayer(file);
                             }
@@ -4459,23 +4051,13 @@ public class CloudMusic implements SharedConstants {
                                 if (!CrossSourceSwitcher.canAutoSwitch(song) && song.isQishui()) {
                                     song.setQishuiTrialResolve(true);
                                 } else {
-                                    closeQuietly(deck);
+                                    PlaybackDeckFactory.closeQuietly(deck);
                                     deck = null;
                                     AudioCacheFiles.invalidatePlayableAudio(file);
                                     throw new IllegalStateException(trialFailureReason(song));
                                 }
                             }
-                            if (!natural && AutomixSettings.isEnabled()) {
-                                deck.enableManualTransitionProcessing();
-                            }
-                            deck.prepareStart(0f);
-                            if (!deck.isUsable() || !deck.isPrepared()) {
-                                throw new IllegalStateException("音频解码或播放预备失败");
-                            }
-                            ArmedTrack ready = new ArmedTrack(song, file, deck, selection.index,
-                                    generation.get(), selection.queueRevision);
-                            ready.plan = natural ? AutomixPlan.naturalQuickMix(NATURAL_QUICK_MIX_MILLIS)
-                                    : manualSelectionPlan();
+                            ArmedTrack ready = prepareSelectionStart(selection, natural, song, file, deck);
                             synchronized (PLAYER_STATE_LOCK) {
                                 if (!selectionCurrent(selection, natural)) return;
                                 selection.ready = ready;
@@ -4484,7 +4066,7 @@ public class CloudMusic implements SharedConstants {
                             }
                             return;
                         } catch (Throwable failure) {
-                            closeQuietly(deck);
+                            PlaybackDeckFactory.closeQuietly(deck);
                             deck = null;
                             streamFailure = failure;
                         }
@@ -4511,8 +4093,24 @@ public class CloudMusic implements SharedConstants {
                     if (selectionCurrent(selection, natural)) selection.failure = failure;
                 }
             } finally {
-                closeQuietly(deck);
+                PlaybackDeckFactory.closeQuietly(deck);
             }
+        }
+
+        private ArmedTrack prepareSelectionStart(ManualSelection selection, boolean natural,
+                                                 Music song, File file, AudioPlayer deck) {
+            if (!natural && AutomixSettings.isEnabled()) {
+                deck.enableManualTransitionProcessing();
+            }
+            deck.prepareStart(0f);
+            if (!deck.isUsable() || !deck.isPrepared()) {
+                throw new IllegalStateException("音频解码或播放预备失败");
+            }
+            ArmedTrack ready = new ArmedTrack(song, file, deck, selection.index,
+                    generation.get(), selection.queueRevision);
+            ready.plan = natural ? AutomixPlan.naturalQuickMix(NATURAL_QUICK_MIX_MILLIS)
+                    : manualSelectionPlan();
+            return ready;
         }
 
         private boolean selectionCurrent(ManualSelection selection, boolean natural) {
@@ -4564,7 +4162,7 @@ public class CloudMusic implements SharedConstants {
                 selection.ready = null;
                 if (ready != null && ready.deck != ownedPlayer && ready.deck != player) {
                     ready.deck.stopForReplacement();
-                    AudioPlayer.releaseLater(() -> closeQuietly(ready.deck));
+                    AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(ready.deck));
                 }
             }
         }
@@ -4593,7 +4191,7 @@ public class CloudMusic implements SharedConstants {
                 selection.ready = null;
                 if (ready != null) {
                     ready.deck.stopForReplacement();
-                    AudioPlayer.releaseLater(() -> closeQuietly(ready.deck));
+                    AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(ready.deck));
                 }
             }
         }
@@ -4804,18 +4402,7 @@ public class CloudMusic implements SharedConstants {
                                          long overlapOverrideMillis, ManualSelection selection) {
             AudioPlayer incoming = track.deck;
             if (incoming == null) return false;
-            // 从已预备槽取走所有权。即使准备期间用户切换目标，取消方也不能同时关闭同一播放牌。
-            synchronized (PLAYER_STATE_LOCK) {
-                if (selection == null) {
-                    if (armed != track) return false;
-                    armed = null;
-                } else {
-                    if (selection.ready != track || (selection.naturalAdvance
-                            ? naturalSelection != selection : manualSelection != selection)) return false;
-                    selection.ready = null;
-                }
-                seamHoldUntil = 0L;
-            }
+            if (!claimHandover(track, selection)) return false;
             cancelTrackAnalysis(track);
             boolean natural = selection != null && selection.naturalAdvance;
             AutomixHandover handover;
@@ -4866,45 +4453,9 @@ public class CloudMusic implements SharedConstants {
                     if (selection != null && handover.processing()) outgoing.enableManualTransitionProcessing();
                     previousPlaylist = dontAdd ? null : playedFrom;
                     previousSong = curIdx >= 0 && curIdx < playList.size() ? playList.get(curIdx) : null;
-                    if (selection != null) {
-                        if (selection.naturalAdvance) {
-                            naturalSelection = null;
-                            naturalPrepareAttempts = 0;
-                        } else {
-                            manualSelection = null;
-                        }
-                        if (selection.replaceQueue) {
-                            songs = selection.songs;
-                            installQueue(songs, target);
-                        } else {
-                            playNextLedger.replacePendingIdentity(selection.selectedSong, track.song);
-                        }
-                        songs.set(target, track.song);
-                        dontAdd = false;
-                    }
-                    curIdx = target;
-                    currentlyPlaying = track.song;
-                    noteQueuedTrackStarted(track.song);
+                    commitQueuePosition(track, selection, target);
                 }
-                // 无缝交接是独立起播路径，色板必须在这里自己发布一次：它不经过
-                // prepareAndPlaySong，而下一首的封面通常已经被 preloadNextCover 提过
-                // （纹理在、色板也在），loadMusicCover 会整条跳过 —— 不发布就整首沿用
-                // 上一首的封面取色。这就是「主动切歌后第一首跟着上一首变色」的病根。
-                publishCoverColors(track.song);
-                if (track.song.isKuGou() && isKuGouRecoveryFile(track.file)) {
-                    track.song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
-                }
-                nextSession = CloudMusic.beginNewSession(track.song);
-                islandRequestNanos = selection == null ? System.nanoTime() : selection.requestNanos;
-                islandRequestSession = nextSession.sessionId;
-                session = nextSession;
-                nextSession.player = incoming;
-                nextSession.audioActive = true;
-                player = incoming;
-                ownedPlayer = incoming;
-                fadingOutPlayer = outgoing;
-                automixPlayback.start(outgoing, incoming, plan, effectiveOverlap);
-                playing.set(true);
+                nextSession = publishActiveDeck(outgoing, incoming, track, selection, plan, effectiveOverlap);
             }
 
             // 统计可能首次读取文件，不能占用播放控制锁或待播账本。
@@ -4913,6 +4464,70 @@ public class CloudMusic implements SharedConstants {
                 publishHandover(track, nextSession, selection, handover);
             }
             return true;
+        }
+
+        private boolean claimHandover(ArmedTrack track, ManualSelection selection) {
+            // 从已预备槽取走所有权。即使准备期间用户切换目标，取消方也不能同时关闭同一播放牌。
+            synchronized (PLAYER_STATE_LOCK) {
+                if (selection == null) {
+                    if (armed != track) return false;
+                    armed = null;
+                } else {
+                    if (selection.ready != track || (selection.naturalAdvance
+                            ? naturalSelection != selection : manualSelection != selection)) return false;
+                    selection.ready = null;
+                }
+                seamHoldUntil = 0L;
+            }
+            return true;
+        }
+
+        /** 调用方持有播放状态锁和待播账本锁。 */
+        private void commitQueuePosition(ArmedTrack track, ManualSelection selection, int target) {
+            if (selection != null) {
+                if (selection.naturalAdvance) {
+                    naturalSelection = null;
+                    naturalPrepareAttempts = 0;
+                } else {
+                    manualSelection = null;
+                }
+                if (selection.replaceQueue) {
+                    songs = selection.songs;
+                    installQueue(songs, target);
+                } else {
+                    playNextLedger.replacePendingIdentity(selection.selectedSong, track.song);
+                }
+                songs.set(target, track.song);
+                dontAdd = false;
+            }
+            curIdx = target;
+            currentlyPlaying = track.song;
+            PlaybackQueueEdits.noteQueuedTrackStarted(track.song);
+        }
+
+        /** 在播放状态锁内一次发布交接后的会话和两路播放牌。 */
+        private PlaybackSession publishActiveDeck(AudioPlayer outgoing, AudioPlayer incoming, ArmedTrack track,
+                                                  ManualSelection selection, AutomixPlan plan, long effectiveOverlap) {
+            // 无缝交接是独立起播路径，色板必须在这里自己发布一次：它不经过
+            // prepareAndPlaySong，而下一首的封面通常已经被 preloadNextCover 提过
+            // （纹理在、色板也在），loadMusicCover 会整条跳过 —— 不发布就整首沿用
+            // 上一首的封面取色。这就是「主动切歌后第一首跟着上一首变色」的病根。
+            publishCoverColors(track.song);
+            if (track.song.isKuGou() && PlaybackDeckFactory.isKuGouRecoveryFile(track.file)) {
+                track.song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
+            }
+            PlaybackSession nextSession = CloudMusic.beginNewSession(track.song);
+            islandRequestNanos = selection == null ? System.nanoTime() : selection.requestNanos;
+            islandRequestSession = nextSession.sessionId;
+            session = nextSession;
+            nextSession.player = incoming;
+            nextSession.audioActive = true;
+            player = incoming;
+            ownedPlayer = incoming;
+            fadingOutPlayer = outgoing;
+            automixPlayback.start(outgoing, incoming, plan, effectiveOverlap);
+            playing.set(true);
+            return nextSession;
         }
 
         private void publishHandover(ArmedTrack track, PlaybackSession nextSession,
@@ -4989,7 +4604,7 @@ public class CloudMusic implements SharedConstants {
                     naturalSelection = null;
                     nextCrossfadePrepareAt = System.currentTimeMillis() + NATURAL_PREPARE_RETRY_MILLIS;
                 }
-                if (track.deck != ownedPlayer && track.deck != player) closeQuietly(track.deck);
+                if (track.deck != ownedPlayer && track.deck != player) PlaybackDeckFactory.closeQuietly(track.deck);
             }
             if (failure != null) System.err.println("[Automix] handover failed: " + failure);
             return false;
@@ -5013,7 +4628,7 @@ public class CloudMusic implements SharedConstants {
                     return;
                 }
             }
-            closeQuietly(deck);
+            PlaybackDeckFactory.closeQuietly(deck);
         }
 
         /** 丢弃一个从未触发的 arm（预备），释放其已解码的采样。 */
@@ -5031,22 +4646,9 @@ public class CloudMusic implements SharedConstants {
             seamHoldUntil = 0L;
             if (track == null || track.deck == null) return;
             if (track.deck == ownedPlayer || track.deck == CloudMusic.player) return;
-            closeQuietly(track.deck);
+            PlaybackDeckFactory.closeQuietly(track.deck);
         }
 
-        private void closeQuietly(AudioPlayer deck) {
-            if (deck == null) return;
-            if (Thread.holdsLock(PLAYER_STATE_LOCK)) {
-                deck.stopForReplacement();
-                AudioPlayer.releaseLater(() -> closeQuietly(deck));
-                return;
-            }
-            try {
-                deck.close();
-            } catch (Throwable ignored) {
-                // 一个从未完成初始化的播放牌绝不能阻塞切换。
-            }
-        }
 
         private void loadMusicCover(Music song) {
             CloudMusic.loadMusicCover(song);
@@ -5116,129 +4718,20 @@ public class CloudMusic implements SharedConstants {
                 song != null && song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null, song);
     }
 
-    // ─────────────────── 房间队列的提前下载与 automix profile 预热 ───────────────────
-    //
-    // 给 mpparty-common 的 MpRoomPrefetch 用：收到房间歌单后，把「当前这首之后」的若干首按实播
-    // 那套缓存键提前落到磁盘，再把已经下好的那几首的交接 profile 先算出来。
-    //
-    // 三条约束，都是这套东西能成立的前提：
-    //   1. 缓存键只有一份实现（PlaybackFiles#cachedAudioFile）。提前下载算出另一个键，实播就永远
-    //      命中不上那份预下载，功能整体退化成「同一首歌下两遍」。
-    //   2. 直链由调用方给。房间队列条目本身就带着点歌人解析好的 url，这里绝不再去解析一次
-    //      —— 解析是「代解析」那套链路的活，而且 Music#getPlayUrl() 会真发网络请求、会动
-    //      playbackQuality 这类播放侧状态。
-    //   3. 不建常驻播放牌、不碰队列与 curIdx。这两个方法跑在调用方自己的低优先级线程上，
-    //      和播放线程唯一的交集就是磁盘。
-
-    /**
-     * 提前下载的去重集：{@code 稳定键 + 音质}，与缓存键同构（不含直链 —— 同一条曲目的直链
-     * 每次解析都不一样，拿它去重等于没去）。一次队列刷新会排下几份同样的下载，CDN 连接与
-     * 上行带宽一起被打爆，所以同一个键同时只允许一个在跑。
-     */
-    private static final Set<String> PREFETCH_IN_FLIGHT =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /**
-     * 本线程正在做「提前下载 / profile 预热」这一类后台取流，下载卡片与
-     * {@code musicInfo.downloading} 一律不许因此打到<b>正在播放的那一首</b>上。
-     *
-     * <p>刻意按线程记：预热线程与播放线程会同时在下载不同的歌，共用一位就会把真人那一次的
-     * 进度条一起吞掉，那比多弹一张卡更糟。只在这两条链的入口置位，出口必清除。
-     */
-    private static final ThreadLocal<Boolean> QUIET_DOWNLOAD = new ThreadLocal<>();
-
-    /** 后台预取链路自己问一句：这一趟的下载/转码要不要免扰界面。 */
     static boolean quietDownload() {
-        return Boolean.TRUE.equals(QUIET_DOWNLOAD.get());
+        return PlaybackWarmup.quietDownload();
     }
 
-    /**
-     * 这一首值不值得在后台先替它把音频取满。
-     *
-     * <p>两类源值得：</p>
-     *
-     * <ul>
-     *   <li><b>YouTube</b>：它的字节由那台出口 IP 的余额配给（约一秒攒一秒播放量），
-     *       现取最坏要等接近曲长。把这段时间挪到「上一首还在响」的时候花掉，点下去就是本地秒开。</li>
-     *   <li><b>汽水</b>：它的直链也是普通 CDN，一两秒就落盘 —— 贵的不是网络，是<b>落盘之后</b>。
-     *       汽水交付的是 AAC/M4A，模组必须先做一次 AES-CTR 逐样本解密、再做一次整曲 AAC→WAV
-     *       转码（引擎只按扩展名认 wav/flac/mp3，没有 AAC 解码器，见
-     *       {@code SampleLoader#loadStreamedFloatSample}），这两步都与曲长成正比、单线程、跑在
-     *       取流线程上。现取就是「点下去等好几秒的黑屏」。其余源没有这两步，所以不在此列：
-     *       它们提前取只是白占用户的带宽与缓存。</li>
-     * </ul>
-     *
-     * <p>只判「是不是这类源」，不判「此刻值不值得」——后者由调用点的位置闸与磁盘命中检查管。</p>
-     */
     static boolean worthAudioPrefetch(Music song) {
-        // Apple 与 YouTube/汽水同款：完整版兑换要跑授权+下载+解封装（秒级起步），
-        // 现取就是「点下去干等」的黑屏；替身链上的解码边车对 Apple 行同样成立。
-        return song != null && (song.isYouTube() || song.isQishui() || song.isApple());
+        return PlaybackWarmup.worthAudioPrefetch(song);
     }
 
-    /**
-     * 把房间队列里的一首按<b>与实播完全相同</b>的缓存键落到磁盘。
-     *
-     * <p>语义就是「等它真轮到时，播放线程直接命中磁盘」：命中已有缓存时立刻返回，不发任何网络
-     * 请求；没命中才走 {@link PlaybackFiles#cachedAudioFile} 那条序列（容器探测命名、touch、
-     * 删同曲其余音质、容量兜底、汽水 DRM）。不建播放牌、不碰播放状态、不改队列。</p>
-     *
-     * <p>与实播的两处有意差异：① 不做 AAC→WAV 转码（那是「能不能出声」的一步，实播与 profile
-     * 预热各自按需做，见 {@link #warmAutomixProfile}）；② 失败只回 {@code false} 并留一行日志，
-     * 绝不抛给调用方 —— 提前下载失败的正确处理是「等真轮到时按实播再下一遍」。</p>
-     *
-     * <p>调用方必须在<b>非渲染帧</b>的线程上（这里会真的下载）。失败/进行中的同一首由调用方自己
-     * 记账，本方法只保证不会同时跑两份。</p>
-     *
-     * @param playUrl       点歌人给好的直链；为空即拒绝，本方法不解析、不调 {@code Music#getPlayUrl}
-     * @param reportedType  协议里报的容器类型，可空。按 {@code getMusicFile} 同样的方式归一化，
-     *                      只影响「先试哪个扩展名」的顺序，落盘文件名恒由真实字节决定
-     * @return 结束时磁盘上有没有这份缓存
-     */
     public static boolean prefetchRoomTrackAudio(String playUrl, String reportedType, Music song) {
-        if (MediaStorage.memoryOnly()) return false;
-        if (song == null || playUrl == null || playUrl.trim().isEmpty()) {
-            return false;   // 没有可用直链：跳过，绝不为它去解析
-        }
-        // 取一次当前音质，去重槽与落盘用同一档：中途换音质不会让两份下载错开键。
-        final Quality selected = quality;
-        String slot = song.getStableKey() + '|' + selected.getQuality();
-        if (!PREFETCH_IN_FLIGHT.add(slot)) {
-            return false;   // 同一首已经有一份在下了
-        }
-        QUIET_DOWNLOAD.set(Boolean.TRUE);
-        try {
-            return PlaybackFiles.cachedAudioFile(playUrl,
-                    AudioContainerSupport.normalizeReportedContainer(reportedType),
-                    song, selected, true) != null;
-        } catch (Throwable failure) {
-            // 坏链接、CDN 抽风、容器校验拒绝都走这里：留一行日志，队列真轮到它时实播会重走一遍
-            // 完整链路（包括按字节的换源兜底），提前下载没有资格替它判定「这首歌不能播」。
-            System.out.println("[MpPrefetch] 提前下载未命中 " + song.getName() + "：" + failure);
-            return false;
-        } finally {
-            QUIET_DOWNLOAD.remove();
-            PREFETCH_IN_FLIGHT.remove(slot);
-        }
+        return PlaybackWarmup.prefetchRoomTrackAudio(playUrl, reportedType, song);
     }
 
-    /**
-     * 这一首在实播会用的那个缓存键上是不是已经有文件了。
-     *
-     * <p>只问磁盘，绝不联网、绝不下载。命中时顺手 {@code touch} 一笔（那是共用序列的一部分），
-     * 所以房间反复问同一份歌单就等于把这几首在容量淘汰的最近使用账本上<b>置顶</b>：淘汰按
-     * 「最冷的组」下手，房间即将播到的那些因此排在别人后面被删。</p>
-     *
-     * <p>缓存目录还不存在／权限异常等一律当作「没有缓存」：这是一个探测，不是播放步骤，
-     * 没有资格抛异常把预热整条链路带崩。</p>
-     */
     public static File cachedAudioFileFor(Music song) {
-        if (song == null) return null;
-        try {
-            return PlaybackFiles.cachedAudioFile(null, null, song, quality, false);
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return PlaybackWarmup.cachedAudioFileFor(song);
     }
 
     /** 后台清理时保护正在出声、淡出、预备中的歌曲与关联的解码文件。 */
@@ -5288,13 +4781,8 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static long audioCacheUsedBytes() {
-        try {
-            return MusicAudioCache.totalBytes();
-        } catch (Throwable ignored) {
-            return Long.MAX_VALUE;      // 问不出来就别下新东西
-        }
+        return PlaybackWarmup.audioCacheUsedBytes();
     }
-
     /** 用户设置的音频缓存上限（字节）；{@code 0} = 不限制。 */
     public static long audioCacheLimitBytes() {
         try {
@@ -5304,33 +4792,12 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    /** 缓存所在分区的剩余空间（字节）；问不出来时按 0 处理（宁可不预热）。 */
     public static long audioCacheFreeSpaceBytes() {
-        try {
-            return MusicAudioCache.directory().getUsableSpace();
-        } catch (Throwable ignored) {
-            return 0L;
-        }
+        return PlaybackWarmup.audioCacheFreeSpaceBytes();
     }
 
-    /**
-     * 本机此刻能不能做 profile 预热。
-     *
-     * <p>判据与 {@code MpPlayback.capabilityEngine()} 报 {@code "model"} 的那一条一致：
-     * 引擎选了智能混音 <b>且</b>运行时与两套权重（Beat This! 出节拍栅格、HTDemucs 出
-     * 人声素材）都在盘上。模型缺失时不启动推测性预热，避免重复扫描。多加一条「用户开着无缝切换」：
-     * 关了 automix 就没有任何东西会用这份 profile。</p>
-     */
     public static boolean automixProfileWarmupReady() {
-        try {
-            if (!AutomixSettings.isEnabled()) return false;
-            if (!AutomixSettings.isFoliaEngine()) return false;
-            return FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS)
-                    && FoliaModelManager.hasStemModel()
-                    && FoliaModelManager.runtimeReady();
-        } catch (Throwable ignored) {
-            return false;   // 问不出来就按「不能跑」处理，绝不为预热去惊动模型下载
-        }
+        return PlaybackWarmup.automixProfileWarmupReady();
     }
 
     /** 交接预备或独占分析队列忙碌时，房间的推测性预热让路。 */
@@ -5339,113 +4806,20 @@ public class CloudMusic implements SharedConstants {
         return AutomixWork.isBusy() || active instanceof PlayThread && ((PlayThread) active).arming;
     }
 
-    /**
-     * 只找<b>已经存在</b>的可播文件，绝不转码、绝不删文件。
-     *
-     * <p>所有文件都使用 native 准备出的 float32 PCM 缓存。本方法仅校验已存在的产物，
-     * 不解码、不删除源文件或旧成品；缺失或身份/完整性校验失败时返回 {@code null}。
-     * 文件哈希属于后台准备工作，不能在渲染或音频线程调用。</p>
-     */
     static File existingPlayableAudioFile(Music song) {
-        File cached = cachedAudioFileFor(song);
-        if (cached == null || !cached.isFile()) return null;
-        try {
-            File decoded = AudioCacheFiles.getDecodedWavFile(cached);
-            return AudioCacheFiles.isReusableDecodedWavFast(cached, decoded) ? decoded : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return PlaybackWarmup.existingPlayableAudioFile(song);
     }
 
-    /** 在后台预备线程确保配对搜索包络可读；规划器自身仍只调用 AutomixEnvelope.load。 */
     static boolean warmPairSearchEnvelopeNow(File source, long durationMillis) {
-        if (source == null || !source.isFile() || durationMillis <= 0L) return false;
-        if (AutomixEnvelope.load(source) != null) return true;
-        try {
-            AutomixEnvelope.ensure(source, durationMillis);
-        } catch (Throwable failure) {
-            System.out.println("[Automix/Envelope] 配对搜索预备扫描失败 " + source.getName() + "：" + failure);
-        }
-        return AutomixEnvelope.load(source) != null;
+        return PlaybackWarmup.warmPairSearchEnvelopeNow(source, durationMillis);
     }
 
     static void warmPairSearchEnvelope(AudioPlayer deck) {
-        PairEnvelopeWarmup.register(deck);
+        PlaybackWarmup.warmPairSearchEnvelope(deck);
     }
 
-    private static void flushPairSearchEnvelopeWarmup(AudioPlayer activePlayer) {
-        PairEnvelopeWarmup.flush(activePlayer);
-    }
-
-    /**
-     * 为已缓存歌曲预热单曲特征，不计算与当前出场歌曲绑定的配对计划。
-     *
-     * <p>调用方必须是允许等待的后台线程。下载与解码仍在原后台调用链，模型分析提交到
-     * AUTOMIX 独占有界队列；等待线程被中断时取消所属 future。播放牌由分析任务自己创建和
-     * 释放，取消等待不会抢先关闭仍被原生推理读取的资源。</p>
-     *
-     * @return 本次单曲分析是否成功完成
-     */
     public static boolean warmAutomixProfile(Music song) {
-        if (!automixProfileWarmupReady()) return false;
-        File cached = cachedAudioFileFor(song);
-        if (cached == null) return false;
-        CompletableFuture<Void> analysis = null;
-        QUIET_DOWNLOAD.set(Boolean.TRUE);
-        try {
-            AutomixWork.checkCancelled();
-            final File playable = PlaybackFiles.resolvePlayableAudioFile(cached, song);
-            long limit = AutomixSettings.maxDeckBytes();
-            if (playable.length() > limit) {
-                System.out.println("[MpPrefetch] 跳过 profile 预热 " + song.getName() + "："
-                        + PlaybackMemoryLimits.megabytes(playable.length()) + "MB 超出 "
-                        + PlaybackMemoryLimits.megabytes(limit) + "MB 的播放牌预算");
-                return false;
-            }
-            analysis = AutomixWork.submit(() -> warmProfileOnAnalysisThread(song, playable));
-            analysis.get();
-            return true;
-        } catch (InterruptedException cancelled) {
-            if (analysis != null) analysis.cancel(true);
-            Thread.currentThread().interrupt();
-            return false;
-        } catch (CancellationException cancelled) {
-            return false;
-        } catch (Throwable failure) {
-            Throwable cause = failure instanceof ExecutionException ? failure.getCause() : failure;
-            System.out.println("[MpPrefetch] profile 预热失败 " + song.getName() + "：" + cause);
-            return false;
-        } finally {
-            QUIET_DOWNLOAD.remove();
-        }
-    }
-
-    /** 播放牌的整个分析生命周期都留在独占任务中，外部取消只发中断信号。 */
-    private static void warmProfileOnAnalysisThread(Music song, File playable) {
-        AudioPlayer deck = null;
-        try {
-            AutomixWork.checkCancelled();
-            deck = new AudioPlayer(playable);
-            deck.setTrackName(PlaybackFiles.trackDisplayName(song, playable));
-            FoliaTrackProfiler.loadOrAnalyse(deck, false);
-            AutomixWork.checkCancelled();
-            if (AutomixSettings.isFoliaEngine()) {
-                AutomixEnvelope.ensure(playable, (long) deck.getTotalTimeMillis());
-            }
-            AutomixWork.checkCancelled();
-        } catch (CancellationException cancelled) {
-            throw cancelled;
-        } catch (Exception failure) {
-            throw new IllegalStateException("AUTOMIX 单曲预热失败：" + song.getName(), failure);
-        } finally {
-            if (deck != null) {
-                try {
-                    deck.close();
-                } catch (Throwable ignored) {
-                    // 初始化未完成的播放牌也必须尝试释放，不能覆盖原始分析错误。
-                }
-            }
-        }
+        return PlaybackWarmup.warmAutomixProfile(song);
     }
 
     public static void writeTo(InputStream src, OutputStream dest) {
@@ -5549,7 +4923,7 @@ public class CloudMusic implements SharedConstants {
         return islandPresentationSnapshot(actual, playbackPresentation());
     }
 
-    private static PlaybackSnapshot islandPresentationSnapshot(PlaybackSnapshot actual, PlaybackPresentation presentation) {
+    static PlaybackSnapshot islandPresentationSnapshot(PlaybackSnapshot actual, PlaybackPresentation presentation) {
         PlaybackSession session = currentSession;
         if (presentation.preparing && presentation.displayTrack != null && session != null && session.isActive()
                 && session.sessionId == actual.sessionId && actual.music != null
@@ -5581,19 +4955,7 @@ public class CloudMusic implements SharedConstants {
 
     /** True only after the new session has started producing audio, not when play is merely requested. */
     public static boolean isAudibleSnapshot(PlaybackSnapshot snapshot) {
-        if (snapshot == null || snapshot.music == null) return false;
-        if (snapshot.player == null) {
-            return snapshot.playing && (LiveStreamSession.isActive() || ExternalPlayback.isMirroring()
-                    || SpotifyConnectMirror.isMirroring());
-        }
-        if (!snapshot.player.isUsable() || !snapshot.player.isPlaying() || snapshot.player.getFadeGain() <= .002f) {
-            return false;
-        }
-        PlaybackSession session = currentSession;
-        Music current = currentlyPlaying;
-        return session != null && session.sessionId == snapshot.sessionId && session.audioActive
-                && session.player == snapshot.player && session.trackKey.equals(snapshot.music.getStableKey())
-                && current != null && current.getStableKey().equals(snapshot.music.getStableKey());
+        return PlaybackSnapshots.isAudibleSnapshot(snapshot);
     }
 
     public static PlaybackSnapshot getSnapshot() {
@@ -5602,19 +4964,7 @@ public class CloudMusic implements SharedConstants {
 
     /** 音乐卡的渲染采样可在准备期间跳过旧播放器时钟查询。 */
     public static PlaybackSnapshot getIslandSnapshot() {
-        Music music = currentlyPlaying;
-        PlaybackSession session = currentSession;
-        PlaybackSnapshot identity = new PlaybackSnapshot(session == null ? -1L : session.sessionId,
-                music == null ? -1L : music.getId(), 0L, music == null ? 0L : Math.max(0L, music.getDuration()),
-                false, null, music);
-        PlaybackPresentation presentation = playbackPresentation();
-        PlaybackSnapshot view = islandPresentationSnapshot(identity, presentation);
-        if (view.preparing) return view;
-        PlaybackSnapshot actual = getSnapshot();
-        if (session != null && music != null && currentSession == session && session.isActive()
-                && actual.sessionId == session.sessionId && session.trackKey.equals(music.getStableKey())
-                && actual.player != null && actual.player != session.player) return identity;
-        return islandPresentationSnapshot(actual, presentation);
+        return PlaybackSnapshots.getIslandSnapshot();
     }
 
     /**
@@ -5624,10 +4974,7 @@ public class CloudMusic implements SharedConstants {
      * 外部播放器在响，只是不经过我们的音频引擎。这个判断就是给那几处用的。</p>
      */
     public static boolean hasPlaybackClock() {
-        // 直播也有"时钟"（已收听墙钟）：不加这一支，冷启动直接开电台时底栏时间标会
-        // 恒显 00:00（player==null 且未镜像时被当成"没有时钟"）。
-        return ExternalPlayback.isMirroring() || SpotifyConnectMirror.isMirroring()
-                || LiveStreamSession.isActive() || player != null;
+        return PlaybackSnapshots.hasPlaybackClock();
     }
 
     /**
@@ -5662,11 +5009,7 @@ public class CloudMusic implements SharedConstants {
      * 的逐字段语义（播完一首但引擎还在也算「在响」，跟旧行为一致），只额外接上镜像。</p>
      */
     public static boolean isAudibleNow() {
-        if (SpotifyConnectMirror.isMirroring()) return SpotifyConnectMirror.isPlaying();
-        if (ExternalPlayback.isMirroring()) return ExternalPlayback.rawSnapshot().isPlaying();
-        if (LiveStreamSession.isActive()) return LiveStreamSession.isPlaying();
-        AudioPlayer active = player;
-        return active != null && !active.isPausing();
+        return PlaybackSnapshots.isAudibleNow();
     }
 
     /**
@@ -5677,14 +5020,7 @@ public class CloudMusic implements SharedConstants {
      * 什么都没多出来」。内部播放的语义这里一个字都不改：还是「引擎在且这首没放完」。</p>
      */
     public static boolean hasLiveTrack() {
-        if (SpotifyConnectMirror.isMirroring()) return SpotifyConnectMirror.hasSession();
-        if (ExternalPlayback.isMirroring()) {
-            ExternalSnapshot external = ExternalPlayback.rawSnapshot();
-            return external.hasSession() && !external.isStopped();
-        }
-        if (LiveStreamSession.isActive()) return true;
-        AudioPlayer active = player;
-        return active != null && !active.isFinished();
+        return PlaybackSnapshots.hasLiveTrack();
     }
 
     /**
@@ -5694,22 +5030,12 @@ public class CloudMusic implements SharedConstants {
      * 播放器，只能取快照里那份（外报位置已经过同一套墙钟外推，逐帧仍然连续）。</p>
      */
     public static long positionMsNow() {
-        // 直播：进度条画的是已收听时长（墙钟），不是媒体位置。
-        if (LiveStreamSession.isActive()) return LiveStreamSession.elapsedMillis();
-        AudioPlayer active = player;
-        if (ExternalPlayback.isMirroring() || SpotifyConnectMirror.isMirroring()
-                || active == null) return getSnapshot().positionMs;
-        return Math.round(active.getCurrentTimeMillis());
+        return PlaybackSnapshots.positionMsNow();
     }
 
     /** 这一帧该显示的总时长，毫秒。口径与 {@link #positionMsNow()} 一致。 */
     public static long durationMsNow() {
-        // 直播：总时长为 0，界面据此切换到「直播态」绘制（不画进度条、画 LIVE 标）。
-        if (LiveStreamSession.isActive()) return 0L;
-        AudioPlayer active = player;
-        if (ExternalPlayback.isMirroring() || SpotifyConnectMirror.isMirroring()
-                || active == null) return getSnapshot().durationMs;
-        return Math.round(active.getTotalTimeMillis());
+        return PlaybackSnapshots.durationMsNow();
     }
 
     /**
@@ -6118,72 +5444,8 @@ public class CloudMusic implements SharedConstants {
         LyricRequests.request(music, session, playbackFile);
     }
 
-    /**
-     * 轮询扫码结果，直到确认（803）、被中断，或超过轮询上限。
-     *
-     * <p>上限是有意的防线：以前是纯 {@code while(true)}，唯一出口是 interrupt——一旦调用方
-     * （LoginRenderer）不再持有这条线程的引用，它就会以 3 秒一次的频率永久打接口。虽然当前
-     * 代码树里登录流程走的是账号浮层，这里仍是公开 API，所以按<b>总轮询次数</b>计上限
-     * （200 轮 × 3 秒 ≈ 10 分钟；key 过期换新也照常计入），超时返回空串，由调用方按「未登录」处理。</p>
-     */
     public static String qrCodeLogin() {
-        String key = CloudMusic.qrKey();
-
-        QRCodeGenerator.generateAndLoadTexture("https://music.163.com/login?codekey=" + key);
-
-        int totalPolls = 0;
-        final int maxTotalPolls = 200;
-
-        while (true) {
-
-            if (Thread.currentThread().isInterrupted()) {
-                return "";
-            }
-
-            if (++totalPolls > maxTotalPolls) {
-                System.out.println("[MuoniumPlayer] 扫码登录轮询超时，放弃本次登录");
-                return "";
-            }
-
-            JsonObject json = CloudMusicApi.loginQrCheck(key).toJsonObject();
-
-            int code = json.get("code").getAsInt();
-            if (code == 800) {
-                key = CloudMusic.qrKey();
-
-                QRCodeGenerator.generateAndLoadTexture("https://music.163.com/login?codekey=" + key);
-            }
-
-            if (code == 802) {
-                Thread owner = Thread.currentThread();
-                String name = json.has("nickname") ? json.get("nickname").getAsString() : null;
-                String avatar = json.has("avatarUrl") ? json.get("avatarUrl").getAsString() : null;
-                postView(view -> view.loginPreview(owner, name, avatar));
-            }
-
-            if (code == 803) {
-
-                String cookie = json.get("cookie").getAsString();
-
-                String[] split = cookie.split(";");
-                StringBuilder sb = new StringBuilder();
-                for (String s : split) {
-                    if (s.contains("MUSIC_U") || s.contains("__csrf")) {
-                        sb.append(s).append("; ");
-                    }
-                }
-
-                return sb.substring(0, sb.length() - 2);
-            }
-
-            try {
-                Thread.sleep(3000);
-            } catch (InterruptedException e) {
-                // 中断即退出：恢复中断位让调用方感知，返回空串按「未登录」收尾。
-                Thread.currentThread().interrupt();
-                return "";
-            }
-        }
+        return NeteaseAccountSession.qrCodeLogin();
     }
 
     public static User getUserProfile() {

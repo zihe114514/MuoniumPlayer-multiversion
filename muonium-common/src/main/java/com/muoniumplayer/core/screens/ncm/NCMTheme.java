@@ -5,7 +5,6 @@ import com.google.gson.JsonParseException;
 import com.muoniumplayer.core.utils.logging.Logger;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-
 import java.awt.Color;
 import java.io.File;
 import java.util.EnumMap;
@@ -65,7 +64,7 @@ public final class NCMTheme {
             // 刻意不回写文件——这台手机不该改写（未来可能共享/备份的）配置本体。
             current = usableTheme(current);
             if (object != null && object.has("custom") && object.get("custom").isJsonObject()) {
-                readCustomColors(object.getAsJsonObject("custom"));
+                ThemeColors.readThemes(object.getAsJsonObject("custom"), CUSTOM_BY_THEME);
             }
         } catch (java.io.IOException | JsonParseException | IllegalStateException
                  | UnsupportedOperationException | SecurityException failure) {
@@ -288,26 +287,6 @@ public final class NCMTheme {
         return preset.getColor(colorType);
     }
 
-    private static void readCustomColors(JsonObject root) {
-        CUSTOM_BY_THEME.clear();
-        for (Map.Entry<String, com.google.gson.JsonElement> entry : root.entrySet()) {
-            if (!entry.getValue().isJsonObject()) continue;
-            EnumMap<NCMScreen.ColorType, Integer> map = ThemeColors.read(entry.getValue().getAsJsonObject());
-            if (!map.isEmpty()) CUSTOM_BY_THEME.put(entry.getKey(), map);
-        }
-    }
-
-    private static JsonObject writeCustomColors() {
-        JsonObject root = new JsonObject();
-        for (Map.Entry<String, EnumMap<NCMScreen.ColorType, Integer>> themeEntry : CUSTOM_BY_THEME.entrySet()) {
-            if (themeEntry.getValue() == null || themeEntry.getValue().isEmpty()) {
-                continue;
-            }
-            root.add(themeEntry.getKey(), ThemeColors.write(themeEntry.getValue()));
-        }
-        return root;
-    }
-
     public static ThemePreset defaultTheme() { return ThemePreset.VELVET_ROSE; }
 
     public static ThemePreset byIdOrNull(String id) {
@@ -383,7 +362,7 @@ public final class NCMTheme {
     private static void persistPresetTheme() {
         JsonObject root = new JsonObject();
         root.addProperty("theme", current.getId());
-        root.add("custom", writeCustomColors());
+        root.add("custom", ThemeColors.writeThemes(CUSTOM_BY_THEME));
         try { JsonConfigStorage.writeObject(FILE, GSON, root); }
         catch (java.io.IOException failure) { throw new IllegalStateException("主题配置落盘失败", failure); }
     }
@@ -392,7 +371,7 @@ public final class NCMTheme {
     public static synchronized JsonObject capturePresetState() {
         load();
         JsonObject state = presetView();
-        state.add("custom", writeCustomColors());
+        state.add("custom", ThemeColors.writeThemes(CUSTOM_BY_THEME));
         if (transitionFromColors != null) state.add("transitionFromColors", GSON.toJsonTree(transitionFromColors));
         if (dynamicThemeColors != null) state.add("dynamicThemeColors", GSON.toJsonTree(dynamicThemeColors));
         state.addProperty("transitionFromGlass", transitionFromGlass);
@@ -407,7 +386,7 @@ public final class NCMTheme {
         ThemePreset target = state.has("theme") && state.get("theme").isJsonObject()
                 ? byIdOrNull(state.getAsJsonObject("theme").get("id").getAsString()) : current;
         if (target != null && selectableLocked(target)) current = target;
-        if (state.has("custom") && state.get("custom").isJsonObject()) readCustomColors(state.getAsJsonObject("custom"));
+        if (state.has("custom") && state.get("custom").isJsonObject()) ThemeColors.readThemes(state.getAsJsonObject("custom"), CUSTOM_BY_THEME);
         if (state.has("colorSource")) HudConfig.themeColorSource = state.get("colorSource").getAsInt();
         transitionFromColors = state.has("transitionFromColors") ? GSON.fromJson(state.get("transitionFromColors"), int[].class) : null;
         dynamicThemeColors = state.has("dynamicThemeColors") ? GSON.fromJson(state.get("dynamicThemeColors"), int[].class) : null;
@@ -507,7 +486,7 @@ public final class NCMTheme {
         try {
             JsonObject object = new JsonObject();
             object.addProperty("theme", current.getId());
-            JsonObject custom = writeCustomColors();
+            JsonObject custom = ThemeColors.writeThemes(CUSTOM_BY_THEME);
             if (custom.entrySet().size() > 0) {
                 object.add("custom", custom);
             }

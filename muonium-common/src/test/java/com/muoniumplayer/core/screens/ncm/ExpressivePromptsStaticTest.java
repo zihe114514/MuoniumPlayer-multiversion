@@ -109,7 +109,17 @@ class ExpressivePromptsStaticTest {
         for (String name : new String[]{"ConfirmationOverlay", "UpdateNoticeOverlay",
                 "ModelInstallNoticeOverlay", "PlaylistImportOverlay", "PlaylistCreateSheet"}) {
             Source source = screen(name);
-            assertTrue(calls(source.type).stream().anyMatch(call -> call.getMethodSelect().toString().equals("NcmExpressive.wrap")),
+            Source wrapping = switch (name) {
+                case "UpdateNoticeOverlay" -> screen("UpdateNoticeText");
+                case "PlaylistCreateSheet" -> screen("PlaylistFormLayout");
+                default -> source;
+            };
+            if (wrapping != source) {
+                String entry = name.equals("UpdateNoticeOverlay") ? "wrap" : "errorDetailsHeight";
+                assertTrue(calls(source.type).stream().anyMatch(call -> callName(call).equals(entry)));
+                assertFalse(calls(wrapping.type).stream().anyMatch(call -> callName(call).equals("fitWidth")));
+            }
+            assertTrue(calls(wrapping.type).stream().anyMatch(call -> call.getMethodSelect().toString().equals("NcmExpressive.wrap")),
                     name + " must route body/error wrapping through the measured no-drop seam");
             assertFalse(calls(source.type).stream().anyMatch(call -> callName(call).equals("fitWidth")),
                     name + " must not bypass the punctuation-width correction");

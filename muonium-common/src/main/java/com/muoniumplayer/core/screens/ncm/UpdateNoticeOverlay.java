@@ -12,7 +12,6 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.party.ui.PartyIcons;
-
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
@@ -204,6 +203,30 @@ public final class UpdateNoticeOverlay extends NCMPanel {
                 bodyViewport::getWidth, () -> bodyBlockHeight() + BODY_PAD * 2,
                 NcmExpressive.CARD_RADIUS, () -> NcmExpressivePalette.live().container());
 
+        buildFeedbackPanels();
+
+        if (!forcedUpdate) {
+            NcmExpressive.action(dialog, "", () -> networkFailure ? OK : LATER,
+                    NcmExpressive.ActionStyle.TONAL, () -> SIDE_INSET, this::buttonsTop,
+                    this::secondaryActionWidth, () -> NcmExpressive.BUTTON_HEIGHT, this::dismissForNow);
+        }
+        NcmExpressive.action(dialog, networkFailure ? PartyIcons.SYNC : PartyIcons.LINK,
+                () -> networkFailure ? (retryPending ? "正在检查…" : RETRY) : DOWNLOAD,
+                NcmExpressive.ActionStyle.PRIMARY,
+                () -> dialog.getWidth() - SIDE_INSET - primaryActionWidth(), this::primaryActionTop,
+                this::primaryActionWidth, () -> NcmExpressive.BUTTON_HEIGHT,
+                () -> { if (networkFailure) beginRetry(); else openDownloadPage(); });
+
+        if (networkFailure) {
+            addLink(COPY_PAGE_LINK, () -> true, () -> copyToClipboard(
+                    UpdateChecker.DOWNLOAD_PAGE, "更新页地址已复制到剪贴板："));
+        } else {
+            addLink(COPY_LINK, () -> true, () -> copyToClipboard(
+                    UpdateChecker.downloadPage(), "地址已复制到剪贴板："));
+        }
+    }
+
+    private void buildFeedbackPanels() {
         // 页脚不随正文滚动。两行反馈恒预留，不因复制/重试结果到达而移动按钮。
         policyPanel = new Panel();
         dialog.addChild(policyPanel);
@@ -229,26 +252,6 @@ public final class UpdateNoticeOverlay extends NCMPanel {
                     () -> line < statusLines.length ? statusLines[line] : "", NcmExpressive::captionFont,
                     () -> 32, () -> 10 + line * 17, () -> Math.max(1, statusPanel.getWidth() - 44),
                     this::statusInk);
-        }
-
-        if (!forcedUpdate) {
-            NcmExpressive.action(dialog, "", () -> networkFailure ? OK : LATER,
-                    NcmExpressive.ActionStyle.TONAL, () -> SIDE_INSET, this::buttonsTop,
-                    this::secondaryActionWidth, () -> NcmExpressive.BUTTON_HEIGHT, this::dismissForNow);
-        }
-        NcmExpressive.action(dialog, networkFailure ? PartyIcons.SYNC : PartyIcons.LINK,
-                () -> networkFailure ? (retryPending ? "正在检查…" : RETRY) : DOWNLOAD,
-                NcmExpressive.ActionStyle.PRIMARY,
-                () -> dialog.getWidth() - SIDE_INSET - primaryActionWidth(), this::primaryActionTop,
-                this::primaryActionWidth, () -> NcmExpressive.BUTTON_HEIGHT,
-                () -> { if (networkFailure) beginRetry(); else openDownloadPage(); });
-
-        if (networkFailure) {
-            addLink(COPY_PAGE_LINK, () -> true, () -> copyToClipboard(
-                    UpdateChecker.DOWNLOAD_PAGE, "更新页地址已复制到剪贴板："));
-        } else {
-            addLink(COPY_LINK, () -> true, () -> copyToClipboard(
-                    UpdateChecker.downloadPage(), "地址已复制到剪贴板："));
         }
     }
 
@@ -483,7 +486,7 @@ public final class UpdateNoticeOverlay extends NCMPanel {
             wrappedWithLoadedGlyphs = glyphsReady;
             wrappedFont = font;
             wrappedFontRevision = revision;
-            bodyLines = wrapParagraphs(source, contentWidth);
+            bodyLines = wrapParagraphs(source, contentWidth, NcmExpressive.bodyFont());
             while (bodyLabels.size() < bodyLines.length) {
                 final int line = bodyLabels.size();
                 LabelWidget label = NcmExpressive.label(bodyContent,
@@ -519,24 +522,11 @@ public final class UpdateNoticeOverlay extends NCMPanel {
 
     private static String[] captionLines(String source, double width, CFontRenderer font) {
         String[] lines = wrapParagraphs(source, width, font);
-        if (lines.length <= 2) return lines;
-        return new String[]{lines[0], font == null ? lines[1] : font.trim(lines[1] + "…", width)};
-    }
-
-    private static String[] wrapParagraphs(String source, double contentWidth) {
-        return wrapParagraphs(source, contentWidth, NcmExpressive.bodyFont());
+        return UpdateNoticeText.caption(lines, width, font);
     }
 
     private static String[] wrapParagraphs(String source, double contentWidth, CFontRenderer font) {
-        List<String> lines = new ArrayList<>();
-        for (String paragraph : source.split(PARAGRAPH_BREAK, -1)) {
-            String text = paragraph.trim();
-            if (text.isEmpty()) continue;
-            String[] wrapped = NcmExpressive.wrap(font, text, Math.max(1, contentWidth));
-            if (wrapped.length == 0) lines.add(text);
-            else for (String line : wrapped) lines.add(line);
-        }
-        return lines.toArray(new String[0]);
+        return UpdateNoticeText.wrap(source.split(PARAGRAPH_BREAK, -1), contentWidth, font);
     }
 
     private void copyToClipboard(String text, String message) {

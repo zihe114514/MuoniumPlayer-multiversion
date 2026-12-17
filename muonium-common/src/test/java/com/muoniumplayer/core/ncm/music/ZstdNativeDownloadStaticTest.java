@@ -133,7 +133,7 @@ class ZstdNativeDownloadStaticTest {
     void wiringIsInPlace() throws IOException {
         // 唯一触发点：loadNCM 是扫码/Cookie/启动自动恢复三条登录路的汇聚处
         String cloud = read(ProjectPaths.sourceFile(
-                Paths.get("com", "muoniumplayer", "core", "ncm", "music", "CloudMusic.java")));
+                Paths.get("com", "muoniumplayer", "core", "ncm", "music", "NeteaseAccountSession.java")));
         int login = cloud.indexOf("Logged in as %s(%s)");
         int ensure = cloud.indexOf("ZstdNativeDownload.ensureJar();");
         assertTrue(login >= 0 && ensure > login,

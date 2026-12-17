@@ -30,7 +30,7 @@ class QQActionWiringStaticTest {
     @Test
     @DisplayName("QQ 侧栏 exposes both private FM and radio hub")
     void qqDiscoveryHasFmAndRadioEntries() throws IOException {
-        String source = read("com/muoniumplayer/core/screens/ncm/panels/NavigateBar.java");
+        String source = read("com/muoniumplayer/core/screens/ncm/panels/SidebarSections.java");
         String qq = method(source, "if (qqMode) {", "if (qishuiMode) {");
         assertTrue(qq.contains("nav:fm") && qq.contains("new PersonalFmPanel()"));
         assertTrue(qq.contains("nav:radio") && qq.contains("new RadioHubPanel()"));

@@ -32,6 +32,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PlayNextLedgerTest {
 
     @Test
+    void repeatedRoomBroadcastDoesNotInvalidatePreparedDeck() {
+        synchronized (CloudMusic.playNextLedger) {
+            List<Music> original = CloudMusic.playList;
+            int previousIndex = CloudMusic.curIdx;
+            long revision = CloudMusic.queueRevision;
+            try {
+                List<Music> queue = songs(3);
+                Music current = queue.get(0);
+                Music next = song(22);
+                CloudMusic.playList = queue;
+                CloudMusic.curIdx = 0;
+                assertFalse(CloudMusic.setRoomNextTrack(current));
+                assertTrue(CloudMusic.setRoomNextTrack(next));
+                assertEquals(List.of(current, next), queue);
+                assertFalse(CloudMusic.setRoomNextTrack(next));
+                assertEquals(revision + 1, CloudMusic.queueRevision);
+                assertTrue(CloudMusic.setRoomNextTrack(null));
+                assertFalse(CloudMusic.setRoomNextTrack(null));
+                assertEquals(List.of(current), queue);
+                assertEquals(revision + 2, CloudMusic.queueRevision);
+            } finally {
+                CloudMusic.playList = original;
+                CloudMusic.curIdx = previousIndex;
+                CloudMusic.queueRevision = revision;
+            }
+        }
+    }
+
+
+    @Test
     @DisplayName("待播数只数紧跟当前曲目的连续段，点击顺序就是将要播放的顺序")
     void countsTheContiguousRunAfterCurrentTrack() {
         List<Music> queue = songs(10);
