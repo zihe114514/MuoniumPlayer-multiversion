@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -6,6 +6,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.RequestUtil;
+import com.muoniumplayer.core.ncm.apple.AppleMusicService;
+import com.muoniumplayer.core.ncm.music.BilibiliPlaylistService;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 
 import java.net.URI;
@@ -27,7 +32,7 @@ import java.util.regex.Pattern;
  *
  * 「链接 → 歌单元数据」解析，不需要登录、不选来源渠道。这里只在两处比上游收紧：
  * 识别出的平台必须落在本项目已接线的渠道里（YouTube 没有歌单对象，直接拒），
- * 以及抓到的元数据只落成引用——曲目点开时才由 {@link PlayList#queryMusics()}
+ * 以及抓到的元数据只落成引用——曲目点开时才由 {@link PlaylistService#loadTracks(PlayList)}
  * 按平台懒加载，导入这一步永远不碰曲库。</p>
  *
  * <p>元数据抓取失败不阻断导入：标题兜底成「平台名 + ID」，曲目照样能点开拉取。
@@ -111,34 +116,23 @@ public final class PlaylistImportService {
     }
 
     private static PlayList resolve(MusicPlatform platform, String cleaned) {
-        switch (platform) {
-            case NETEASE:
-                return importNetease(cleaned);
-            case QQ:
-                return importQQ(cleaned);
-            case KUGOU:
-                return importKugou(cleaned);
-            case BILIBILI:
-                return importBilibili(cleaned);
-            case YOUTUBE:
-                return importYouTube(cleaned);
-            case APPLE: {
-                // cleaned 已是 platformPlaylistId（pl.… 或 album:<id>）：拉一次卡片元数据
-                // 落成 PlayList 引用返回（持久化由 PlaylistImportOverlay 的
-                // ImportedPlaylistStore.add 负责，与其他平台同一条路）。
-                com.muoniumplayer.core.ncm.apple.AppleMusicService.Playlist card =
-                        cleaned.startsWith(com.muoniumplayer.core.ncm.apple.AppleMusicService.ALBUM_PREFIX)
-                                ? com.muoniumplayer.core.ncm.apple.AppleMusicService.albumCard(
-                                        cleaned.substring(com.muoniumplayer.core.ncm.apple.AppleMusicService.ALBUM_PREFIX.length()))
-                                : com.muoniumplayer.core.ncm.apple.AppleMusicService.playlistCard(cleaned);
+        return switch (platform) {
+            case NETEASE -> importNetease(cleaned);
+            case QQ -> importQQ(cleaned);
+            case KUGOU -> importKugou(cleaned);
+            case BILIBILI -> importBilibili(cleaned);
+            case YOUTUBE -> importYouTube(cleaned);
+            case APPLE -> {
+                AppleMusicService.Playlist card = cleaned.startsWith(AppleMusicService.ALBUM_PREFIX)
+                        ? AppleMusicService.albumCard(cleaned.substring(AppleMusicService.ALBUM_PREFIX.length()))
+                        : AppleMusicService.playlistCard(cleaned);
                 if (card == null) {
                     throw new IllegalArgumentException("Apple Music 歌单/专辑拉取失败：链接可能已失效");
                 }
-                return com.muoniumplayer.core.ncm.apple.AppleMusicService.toPlayListCard(card);
+                yield AppleMusicService.toPlayListCard(card);
             }
-            default:
-                throw new IllegalArgumentException("该平台暂不支持导入歌单");
-        }
+            default -> throw new IllegalArgumentException("该平台暂不支持导入歌单");
+        };
     }
 
     private static String message(Throwable error) {
@@ -203,7 +197,7 @@ public final class PlaylistImportService {
                     .extractAlbumId(link.isEmpty() ? text : link);
             if (!albumId.isEmpty()) {
                 return new Detection(MusicPlatform.APPLE,
-                        com.muoniumplayer.core.ncm.apple.AppleMusicService.ALBUM_PREFIX + albumId);
+                        AppleMusicService.ALBUM_PREFIX + albumId);
             }
             String songId = com.muoniumplayer.core.ncm.apple.AppleMusicService
                     .extractSongId(link.isEmpty() ? text : link);

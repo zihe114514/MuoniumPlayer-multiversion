@@ -1,12 +1,12 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.core.ncm.music.LocalMusicLibrary;
-import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
+import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -14,6 +14,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel;
+import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.ui.PartyIcons;
 
 /**
@@ -293,9 +294,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
     /**
      * 「导入本地文件夹」：系统目录选择器挑一个磁盘目录，扫描其中的音频文件灌成一张新歌单。
      *
-     * <p>选择器仍沿用既有主线程模态调用，有效选择后关闭浮层，再在后台线程上扫描。
-     * 目录逐个读标签可能耗时数秒，完成后回主线程建单、灌曲、进详情页；
-     * {@code LocalPlaylistStore} 的落盘保持现有主线程写入约定。</p>
+     * <p>目录选择器在主线程打开。选定后由曲库后台扫描并建单，页面只负责显示结果。
+     * 用户已经切走时，已导入的歌单仍保留在侧栏。</p>
      *
      * <p>防重入：选择器开着时按钮还能被点到（系统对话框吞不到我们的鼠标事件），加一扇闸。</p>
      */
@@ -308,8 +308,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
         if (folderImportInFlight) return;
         folderImportInFlight = true;
         try {
-            String initial = LocalMusicLibrary.directories().isEmpty()
-                    ? new java.io.File("").getAbsolutePath() : LocalMusicLibrary.directories().get(0);
+            var directories = LocalMusicLibrary.directories();
+            String initial = directories.isEmpty() ? new java.io.File("").getAbsolutePath() : directories.get(0);
             javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(initial);
             chooser.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
             chooser.setDialogTitle("选择音乐文件夹");
@@ -328,53 +328,33 @@ public final class PlaylistCreateSheet extends NcmSheet {
                 return;
             }
             final String directory = picked.getAbsolutePath();
+            NCMScreen screen = NCMScreen.getInstance();
+            NCMPanel origin = screen.getCurrentPanel();
+            long ticket = screen.beginContentRequest();
             onAccepted.run();
-            com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
+            MultiThreadingUtil.runAsync(() -> {
+                final PlayList created;
                 try {
-                    LocalMusicLibrary.addDirectory(directory);
-                    java.util.List<com.muoniumplayer.core.ncm.music.dto.Music> tracks =
-                            LocalMusicLibrary.scanDirectory(directory);
-                    com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil
-                            .runOnMainThread(() -> finishLocalFolderImport(directory, tracks));
-                } catch (Throwable failure) {
-                    com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil
-                            .runOnMainThread(() -> DownloadDynamicIsland.showModelOperationResult(
-                                    "本地音乐", "导入失败：" + failure.getMessage(), false));
+                    created = LocalMusicLibrary.importDirectory(directory);
+                } catch (RuntimeException failure) {
+                    MultiThreadingUtil.runOnMainThread(() -> {
+                        if (screen.isContentRequestCurrent(ticket) && screen.isContentPanelActive(origin)) {
+                            DownloadDynamicIsland.showModelOperationResult("本地音乐", "导入失败：" + failure.getMessage(), false);
+                        }
+                    });
+                    return;
                 }
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    screen.markDirty();
+                    if (!screen.isContentRequestCurrent(ticket) || !screen.isContentPanelActive(origin)) return;
+                    DownloadDynamicIsland.showModelOperationResult("本地音乐",
+                            "已导入 " + created.getMusics().size() + " 首 → 「" + created.getName() + "」", true);
+                    screen.setCurrentPanel(new PlaylistPanel(created));
+                });
             });
         } finally {
             folderImportInFlight = false;
         }
-    }
-
-    /** 扫描完成后的主线程收尾：建单、灌曲、进详情页。空目录也要说话，不能静默吞掉。 */
-    private void finishLocalFolderImport(String directory,
-                                         java.util.List<com.muoniumplayer.core.ncm.music.dto.Music> tracks) {
-        final java.io.File dirFile = new java.io.File(directory);
-        final String name = dirFile.getName() == null || dirFile.getName().trim().isEmpty()
-                ? "本地音乐" : dirFile.getName();
-        if (tracks == null || tracks.isEmpty()) {
-            DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                    "「" + name + "」里没有支持的音频文件（mp3 / flac / wav / m4a / aac）", false);
-            return;
-        }
-        final PlayList created;
-        try {
-            created = LocalPlaylistStore.create(name);
-        } catch (Throwable failure) {
-            DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                    "建单失败：" + failure.getMessage(), false);
-            return;
-        }
-        int added = 0;
-        for (com.muoniumplayer.core.ncm.music.dto.Music track : tracks) {
-            if (LocalPlaylistStore.addTrack(created, track)) added++;
-        }
-        // 目录列表变了，侧栏下一次展开要重读；与建单路径同一句 markDirty。
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                "已导入 " + added + " 首 → 「" + created.getName() + "」", true);
-        NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
     }
 
     private void submit() {

@@ -1,5 +1,6 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,15 @@ class LocalMusicLibraryTest {
     Path temp;
 
     // ────────────────────────── 身份 ╱ stableKey ──────────────────────────
+
+    @Test
+    void missingOrEmptyFolderCannotCreateAnEmptyPlaylist() throws IOException {
+        Path empty = java.nio.file.Files.createDirectory(temp.resolve("empty"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> LocalMusicLibrary.importDirectory(empty.toString()));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> LocalMusicLibrary.importDirectory(temp.resolve("missing").toString()));
+    }
 
     @Test
     @DisplayName("同一文件两次构造的 stableKey 一致；不同文件绝不撞键")
@@ -153,12 +163,12 @@ class LocalMusicLibraryTest {
         writeFlacHeader(file);
         Music music = LocalMusicLibrary.fromLocalFile(file);
         assertNotNull(music);
-        File resolved = CloudMusicTestAccess.resolveLocalPseudoUrl(music);
+        File resolved = LocalMusicLibrary.fileOf(music);
         assertNotNull(resolved);
         assertEquals(file.getAbsoluteFile(), resolved);
 
         assertTrue(file.delete());
-        assertNull(CloudMusicTestAccess.resolveLocalPseudoUrl(music),
+        assertNull(LocalMusicLibrary.fileOf(music),
                 "文件已移动或删除时兑换必须失败（上层如实报错，绝不换在线替身）");
     }
 
@@ -187,16 +197,6 @@ class LocalMusicLibraryTest {
         header[7] = 0x22;
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(header);
-        }
-    }
-
-    /** CloudMusic 的本地分派点在私有个内部类里；测试经由这个包内访问器兑换伪 URL。 */
-    static final class CloudMusicTestAccess {
-        private CloudMusicTestAccess() {
-        }
-
-        static File resolveLocalPseudoUrl(Music music) {
-            return CloudMusic.resolveLocalPseudoUrl(music);
         }
     }
 }

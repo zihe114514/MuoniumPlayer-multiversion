@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.music.library.PlaylistRefreshResult;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.ArrayList;

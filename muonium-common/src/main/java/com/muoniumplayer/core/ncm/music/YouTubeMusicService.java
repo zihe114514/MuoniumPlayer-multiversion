@@ -687,7 +687,7 @@ public final class YouTubeMusicService {
         }
     }
 
-    static String normalizePlaylistId(String rawInput) {
+    public static String normalizePlaylistId(String rawInput) {
         String text = rawInput == null ? "" : rawInput.trim();
         if (text.isEmpty()) return "";
         if ("LM".equalsIgnoreCase(text)) return "LM";
@@ -792,7 +792,7 @@ public final class YouTubeMusicService {
     }
 
     /** 从一个视频/歌单链接里挑出视频 id；挑不出返回空串。 */
-    static String normalizeVideoId(String rawInput) {
+    public static String normalizeVideoId(String rawInput) {
         String text = rawInput == null ? "" : rawInput.trim();
         if (text.isEmpty()) return "";
         java.util.regex.Matcher query = java.util.regex.Pattern

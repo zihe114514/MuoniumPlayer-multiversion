@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -148,10 +149,7 @@ public final class TrackBatch {
         final List<Music> chosen = this.selectedIn(all);
         if (chosen.isEmpty() || this.playlist == null) return;
         if (this.playlist.isLocalPlaylist()) {
-            int removed = 0;
-            for (Music music : chosen) {
-                if (com.muoniumplayer.core.ncm.music.LocalPlaylistStore.removeTrack(this.playlist, music)) removed++;
-            }
+            int removed = LocalPlaylistStore.removeTracks(this.playlist, chosen);
             this.exit();
             NCMScreen.getInstance().markDirty();
             NCMScreen.getInstance().reloadCurrentPanel();

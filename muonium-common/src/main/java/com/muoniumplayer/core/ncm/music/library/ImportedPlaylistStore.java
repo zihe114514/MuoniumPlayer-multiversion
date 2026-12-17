@@ -1,9 +1,10 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
@@ -18,7 +19,7 @@ import java.util.Locale;
  * 用户用「粘贴分享链接」跨平台导入的歌单引用，持久化在 {@link ConfigPaths#IMPORTED_PLAYLISTS}。
  *
  * <p>只存引用（平台 + 歌单 ID + 标题 + 封面 + 曲目数），不存曲目：点开时由
- * {@link PlayList#queryMusics()} 按平台匿名向上游拉取，所以导入天然跟随上游变化，落盘体积极小，
+ * {@link PlaylistService#loadTracks(PlayList)} 按平台匿名向上游拉取，所以导入天然跟随上游变化，落盘体积极小，
  * 也和任何账号凭据文件解耦——未登录也能导入，退出登录不会丢导入的歌单。</p>
  *
  * <p>键是 {@code 平台名:平台歌单ID} 而不是裸歌单 ID：网易云、QQ、汽水的 ID 都是十几个数字，
@@ -79,10 +80,15 @@ public final class ImportedPlaylistStore {
         }
         load();
         synchronized (LOCK) {
-            boolean isNew = !PLAYLISTS.containsKey(key);
-            PLAYLISTS.put(key, playlist);
-            save();
-            return isNew;
+            PlayList previous = PLAYLISTS.put(key, playlist);
+            try {
+                writeReferences();
+                return previous == null;
+            } catch (java.io.IOException | RuntimeException failure) {
+                if (previous == null) PLAYLISTS.remove(key);
+                else PLAYLISTS.put(key, previous);
+                throw new IllegalStateException("导入的歌单未能写入磁盘", failure);
+            }
         }
     }
 
@@ -149,22 +155,23 @@ public final class ImportedPlaylistStore {
 
     private static void save() {
         try {
-            File file = ConfigPaths.IMPORTED_PLAYLISTS;
-            File parent = file.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) return;
-            JsonArray items = new JsonArray();
-            for (PlayList playlist : PLAYLISTS.values()) {
-                items.add(serialize(playlist));
-            }
-            JsonObject root = new JsonObject();
-            root.add("playlists", items);
-            JsonConfigStorage.writeObject(file, GSON, root);
-        } catch (Throwable ignored) {
-            // 写失败只影响下次启动能不能记住，不该把当前操作也一起失败掉。
+            writeReferences();
+        } catch (java.io.IOException | RuntimeException failure) {
+            System.err.println("[Music/Library] 歌单引用未写入磁盘: " + failure);
         }
     }
 
-    private static JsonObject serialize(PlayList playlist) {
+    private static void writeReferences() throws java.io.IOException {
+        JsonArray items = new JsonArray();
+        for (PlayList playlist : PLAYLISTS.values()) {
+            items.add(serialize(playlist));
+        }
+        JsonObject root = new JsonObject();
+        root.add("playlists", items);
+        JsonConfigStorage.writeObject(ConfigPaths.IMPORTED_PLAYLISTS, GSON, root);
+    }
+
+    static JsonObject serialize(PlayList playlist) {
         JsonObject item = new JsonObject();
         // 连同派生的 long id 一起存：还原时直接用，避免把 stableLong 逻辑复制一份到此处而失去一致。
         item.addProperty("id", playlist.getId());
@@ -176,7 +183,7 @@ public final class ImportedPlaylistStore {
         return item;
     }
 
-    private static PlayList deserialize(JsonObject item) {
+    static PlayList deserialize(JsonObject item) {
         String id = string(item, "playlistId");
         if (id.isEmpty()) return null;
         MusicPlatform platform = resolvePlatform(string(item, "platform"));

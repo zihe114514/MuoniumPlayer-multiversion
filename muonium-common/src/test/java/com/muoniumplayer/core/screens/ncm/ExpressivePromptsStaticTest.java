@@ -257,7 +257,13 @@ class ExpressivePromptsStaticTest {
         MethodInvocationTree worker = oneCall(submit, "runAsync");
         assertTrue(calls(worker).stream().anyMatch(call -> call.getMethodSelect().toString().equals("PlaylistImportService.importPlaylist")));
         MethodInvocationTree publish = oneCall(worker, "runOnMainThread");
-        assertTrue(compact(publish).contains("ImportedPlaylistStore.add(imported)") && compact(publish).contains("markDirty()"));
+        assertTrue(compact(worker).contains("ImportedPlaylistStore.add(imported)"));
+        assertFalse(compact(publish).contains("ImportedPlaylistStore.add("), "Persist imports on the worker");
+        assertTrue(compact(publish).contains("markDirty()") && compact(publish).contains("screen.playlistImportOverlay!=this"));
+        String folder = compact(created.type);
+        assertTrue(folder.contains("LocalMusicLibrary.importDirectory(directory)"));
+        assertFalse(folder.contains("LocalPlaylistStore.addTrack("), "Import the whole folder in one write");
+        assertTrue(folder.contains("!screen.isContentRequestCurrent(ticket)||!screen.isContentPanelActive(origin)"));
         assertTrue(compact(imported.method("openFolder")).contains("folderImporter.openLocalFolderImport"),
                 "Link/folder mode must reuse the actual local folder importer");
         assertTrue(compact(created.method("submit")).contains("LocalPlaylistStore.create(name)"));

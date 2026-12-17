@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;

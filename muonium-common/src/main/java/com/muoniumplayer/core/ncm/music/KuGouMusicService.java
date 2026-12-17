@@ -9,6 +9,7 @@ import com.muoniumplayer.core.ncm.kugou.KuGouProfile;
 import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.music.library.PlaylistRefreshResult;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricMatchScore;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.screens.ncm.LyricParser;

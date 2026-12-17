@@ -1,9 +1,9 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.ImportedPlaylistStore;
+import com.muoniumplayer.core.ncm.music.library.ImportedPlaylistStore;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
-import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;

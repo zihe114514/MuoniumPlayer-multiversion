@@ -12,20 +12,21 @@ import com.muoniumplayer.core.ncm.RequestUtil;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
+import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.music.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.Quality;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
 import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseGreyUnblocker;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
+import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
 
@@ -734,7 +735,7 @@ public class Music {
      * 具体实现类的读取点。
      */
     public java.io.File localFile() {
-        return com.muoniumplayer.core.ncm.music.LocalMusicLibrary.fileOf(this);
+        return LocalMusicLibrary.fileOf(this);
     }
 
     /**

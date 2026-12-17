@@ -1,9 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -37,7 +38,7 @@ public final class TrackMenu {
     /** 这首歌能否写进歌单：与歌曲行上那颗「加入歌单」同一口径（云歌单按平台，任何源的歌都能进本地单）。 */
     public static boolean canAddToPlaylist(Music music) {
         return music != null && (music.isNetease() || music.isQQ() || music.isKuGou()
-                || music.isBodian() || com.muoniumplayer.core.ncm.music.LocalPlaylistStore.hasAny());
+                || music.isBodian() || LocalPlaylistStore.hasAny());
     }
 
     /** 列表里的这一行能否从它所在的歌单移除（本地单、波点自建单）。 */
@@ -162,7 +163,7 @@ public final class TrackMenu {
     private static void removeFromPlaylist(Music music, PlayList playlist) {
         NCMScreen screen = NCMScreen.getInstance();
         if (playlist.isLocalPlaylist()) {
-            if (!com.muoniumplayer.core.ncm.music.LocalPlaylistStore.removeTrack(playlist, music)) return;
+            if (!LocalPlaylistStore.removeTrack(playlist, music)) return;
             screen.markDirty();
             DownloadDynamicIsland.showModelOperationResult("本地歌单",
                     "已从「" + playlist.getName() + "」移除《" + music.getName() + "》", true);

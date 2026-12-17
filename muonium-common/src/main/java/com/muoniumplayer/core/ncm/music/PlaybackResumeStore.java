@@ -7,9 +7,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
-import com.muoniumplayer.party.MpPartyClient;
+import com.muoniumplayer.core.ncm.music.library.LibraryTrackJson;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
+import com.muoniumplayer.party.MpPartyClient;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -243,7 +244,7 @@ public final class PlaybackResumeStore {
             root.addProperty("playMode", playMode.name());
             JsonArray tracks = new JsonArray();
             for (Music music : state.queue) {
-                JsonObject track = LocalPlaylistStore.serializeTrack(music);
+                JsonObject track = LibraryTrackJson.serializeTrack(music);
                 // 会话展示元数据与歌单存档分开：解码时长仍保留其来源，不能伪装成上游 dt。
                 JsonObject metadata = new JsonObject();
                 metadata.addProperty("durationMillis", Math.max(0L, music.getDuration()));
@@ -307,7 +308,7 @@ public final class PlaybackResumeStore {
             if (root.has("queue") && root.get("queue").isJsonArray()) {
                 for (JsonElement element : root.getAsJsonArray("queue")) {
                     if (queue.size() >= MAX_QUEUE) break;
-                    Music music = LocalPlaylistStore.deserializeTrack(element);
+                    Music music = LibraryTrackJson.deserializeTrack(element);
                     if (music != null) {
                         if (element.isJsonObject()) {
                             JsonElement extra = element.getAsJsonObject().get("_resume");

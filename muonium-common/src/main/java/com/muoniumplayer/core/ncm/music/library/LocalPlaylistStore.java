@@ -1,10 +1,11 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.settings.ConfigPaths;
@@ -42,29 +43,45 @@ public final class LocalPlaylistStore {
     private LocalPlaylistStore() {
     }
 
-    /** 建一张空的本地歌单并立刻落盘。重名不拦：用户想要两张都叫「跑步」的单子是合理需求。 */
     public static PlayList create(String name) {
+        return create(name, List.of());
+    }
+
+    /** 文件夹导入在后台调用。先按曲目身份去重并保留扫描顺序，再一次性建单、落盘。 */
+    static PlayList create(String name, List<Music> tracks) {
         String title = name == null ? "" : name.trim();
-        if (title.isEmpty()) {
-            throw new IllegalArgumentException("歌单名不能为空");
-        }
+        if (title.isEmpty()) throw new IllegalArgumentException("歌单名不能为空");
+        List<Music> unique = distinctTracks(tracks);
         load();
-        long id = nextId();
-        // 8 个参数是 PlayList 的 @RequiredArgsConstructor：id、名字、封面、曲目数、播放数、
-        // 创建者、描述、创建时间。本地单没有封面（用第一首歌的专辑封面顶上），也没有创建者。
-        PlayList playlist = new PlayList(id, title, "", 0, 0L, null, "", System.currentTimeMillis());
+        synchronized (LOCK) {
+            PlayList playlist = localPlaylist(nextId(), title, System.currentTimeMillis(), unique);
+            PLAYLISTS.put(playlist.getId(), playlist);
+            try {
+                writePlaylists();
+            } catch (java.io.IOException | RuntimeException failure) {
+                PLAYLISTS.remove(playlist.getId());
+                throw new IllegalStateException("本地歌单保存失败", failure);
+            }
+            return playlist;
+        }
+    }
+
+    static List<Music> distinctTracks(List<Music> tracks) {
+        LinkedHashMap<String, Music> unique = new LinkedHashMap<>();
+        for (Music music : tracks) {
+            if (music != null) unique.putIfAbsent(identityOf(music), music);
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    private static PlayList localPlaylist(long id, String name, long created, List<Music> tracks) {
+        PlayList playlist = new PlayList(id, name, "", tracks.size(), 0L, null, "", created);
         playlist.setPlatform(MusicPlatform.NETEASE);
         playlist.setPlatformPlaylistId("local:" + id);
         playlist.setLocalPlaylist(true);
-        playlist.musics = new CopyOnWriteArrayList<>();
-        // 这两个标志位是仓库里现成的「曲目已经在手上，别再回上游拉」的写法（见 searchMode 那条路径）：
-        // getMusics / loadMusicsWithCallback 会在它们面前早返回，queryMusics 整条链根本不会被调到。
+        playlist.musics = new CopyOnWriteArrayList<>(tracks);
         playlist.musicsQueried = true;
         playlist.musicsLoaded = true;
-        synchronized (LOCK) {
-            PLAYLISTS.put(id, playlist);
-            save();
-        }
         return playlist;
     }
 
@@ -137,30 +154,42 @@ public final class LocalPlaylistStore {
      * @return 真的加进去了返回 true；这一首本来就在、或目标不是本地单，返回 false
      */
     public static boolean addTrack(PlayList playlist, Music music) {
-        if (playlist == null || music == null || !playlist.isLocalPlaylist()) return false;
+        if (!isLocal(playlist) || music == null) return false;
         load();
-        boolean added;
         synchronized (LOCK) {
-            if (!PLAYLISTS.containsKey(playlist.getId())) return false;
-            if (indexOf(playlist.getMusics(), music) >= 0) return false;
-            playlist.getMusics().add(music);
-            added = true;
-            save();
-        }
-        return added;
-    }
-
-    /** 从本地歌单里移除一首。只动本机，不碰任何上游。 */
-    public static boolean removeTrack(PlayList playlist, Music music) {
-        if (playlist == null || music == null || !playlist.isLocalPlaylist()) return false;
-        synchronized (LOCK) {
-            if (!PLAYLISTS.containsKey(playlist.getId())) return false;
-            int at = indexOf(playlist.getMusics(), music);
-            if (at < 0) return false;
-            playlist.getMusics().remove(at);
+            PlayList stored = PLAYLISTS.get(playlist.getId());
+            if (stored == null || indexOf(stored.musics, music) >= 0) return false;
+            stored.musics.add(music);
             save();
             return true;
         }
+    }
+
+    public static boolean removeTrack(PlayList playlist, Music music) {
+        return music != null && removeTracks(playlist, List.of(music)) > 0;
+    }
+
+    /** 批量删除沿用单曲身份判定。一次操作只复制一次列表并保存一次。 */
+    public static int removeTracks(PlayList playlist, List<Music> selected) {
+        if (!isLocal(playlist) || selected == null || selected.isEmpty()) return 0;
+        load();
+        synchronized (LOCK) {
+            PlayList stored = PLAYLISTS.get(playlist.getId());
+            if (stored == null) return 0;
+            int removed = removeSelected(stored.musics, selected);
+            if (removed > 0) save();
+            return removed;
+        }
+    }
+
+    static int removeSelected(List<Music> tracks, List<Music> selected) {
+        var keys = new java.util.HashSet<String>();
+        for (Music music : selected) {
+            if (music != null) keys.add(identityOf(music));
+        }
+        int before = tracks.size();
+        tracks.removeIf(track -> track != null && keys.remove(identityOf(track)));
+        return before - tracks.size();
     }
 
     /**
@@ -233,19 +262,23 @@ public final class LocalPlaylistStore {
 
     private static void save() {
         try {
-            JsonArray items = new JsonArray();
-            for (PlayList playlist : PLAYLISTS.values()) {
-                items.add(serializePlaylist(playlist));
-            }
-            JsonObject root = new JsonObject();
-            root.add("playlists", items);
-            JsonConfigStorage.writeObject(ConfigPaths.LOCAL_PLAYLISTS, GSON, root);
-        } catch (Throwable ignored) {
-            // 写失败只影响下次启动还记不记得，不该让「加这首歌」这件事当场失败。
+            writePlaylists();
+        } catch (java.io.IOException | RuntimeException failure) {
+            System.err.println("[Music/Library] 本地歌单变更未写入磁盘: " + failure);
         }
     }
 
-    private static JsonObject serializePlaylist(PlayList playlist) {
+    private static void writePlaylists() throws java.io.IOException {
+        JsonArray items = new JsonArray();
+        for (PlayList playlist : PLAYLISTS.values()) {
+            items.add(serializePlaylist(playlist));
+        }
+        JsonObject root = new JsonObject();
+        root.add("playlists", items);
+        JsonConfigStorage.writeObject(ConfigPaths.LOCAL_PLAYLISTS, GSON, root);
+    }
+
+    static JsonObject serializePlaylist(PlayList playlist) {
         JsonObject item = new JsonObject();
         item.addProperty("id", playlist.getId());
         item.addProperty("name", playlist.getName());
@@ -254,88 +287,14 @@ public final class LocalPlaylistStore {
         List<Music> musics = playlist.getMusics();
         if (musics != null) {
             for (Music music : musics) {
-                if (music != null) tracks.add(serializeTrack(music));
+                if (music != null) tracks.add(LibraryTrackJson.serializeTrack(music));
             }
         }
         item.add("tracks", tracks);
         return item;
     }
 
-    /**
-     * 一首歌 = Gson 眼里的普通字段 + 一小包 {@code _x}。
-     *
-     * <p>必须分开写：{@code source}/{@code sourceId}/{@code sourceMid} 以及各源那些私有键
-     * （酷狗三个 hash、GD 三个 id）在 {@link Music} 上全是 {@code transient}，而 Gson 默认
-     * <b>跳过 transient 字段</b>。直接 {@code toJsonTree(music)} 会得到一份看着完整、实际没有任何
-     * 平台信息的 JSON，重启之后这些歌全都退化成「按网易云去取」。</p>
-     *
-     * <p>反过来，那些<b>不该</b>落盘的运行时状态也一律不写：一起听下发的临时链接、封面代表色、
-     * 解灰结果、本次点播解析到的实际音质、一次性 play_auth。它们描述的是「上一次点播发生了什么」。</p>
-     */
-    /** 包内可见是为了让 {@code LocalPlaylistStoreTest} 能直接喂一首歌进去测往返；不给 public。 */
-    static JsonObject serializeTrack(Music music) {
-        JsonObject track = GSON.toJsonTree(music).getAsJsonObject();
-        JsonObject x = new JsonObject();
-        MusicPlatform source = music.getSource();
-        x.addProperty("source", source == null ? "" : source.name().toLowerCase(Locale.ROOT));
-        // getSourceId() 在源没给 sourceId 时会退化成 String.valueOf(id)。那不是一个真键：
-        // 把它当 sourceId 存下来，读回来就成了「这首歌有 sourceId」的假事实，而下游那些
-        // 「先按 sourceId 问」的链路（歌词、封面）会拿着网易云的编号去问别的平台。
-        String sourceId = music.getSourceId();
-        if (sourceId != null && !sourceId.equals(String.valueOf(music.getId()))) {
-            addIfPresent(x, "sourceId", sourceId);
-        }
-        addIfPresent(x, "sourceMid", music.getSourceMid());
-        addIfPresent(x, "cover", music.getExternalCoverUrl());
-        addIfPresent(x, "gdPlatform", music.getGdPlatform());
-        addIfPresent(x, "gdPicId", music.getGdPicId());
-        addIfPresent(x, "gdLyricId", music.getGdLyricId());
-        addIfPresent(x, "kugouHash", music.getKugouHash());
-        addIfPresent(x, "kugouHash320", music.getKugouHash320());
-        addIfPresent(x, "kugouHashLossless", music.getKugouHashLossless());
-        addIfPresent(x, "kugouAlbumId", music.getKugouAlbumId());
-        addIfPresent(x, "kugouAlbumAudioId", music.getKugouAlbumAudioId());
-        addIfPresent(x, "kugouCoverTemplate", music.getKugouCoverTemplate());
-        if (music.isCloudSong()) x.addProperty("cloudSong", true);
-        // 电台节目标记：transient 被 Gson 跳过，不落盘的话重载后 djProgram=false，
-        // 该行播放失败时自动换源闸失效，节目名会被拿去全平台搜同名歌。
-        if (music.isDjProgram()) x.addProperty("djProgram", true);
-        track.add("_x", x);
-        return track;
-    }
-
-    static Music deserializeTrack(JsonElement element) {
-        if (element == null || !element.isJsonObject()) return null;
-        JsonObject track = element.getAsJsonObject();
-        JsonObject x = track.has("_x") && track.get("_x").isJsonObject()
-                ? track.getAsJsonObject("_x") : new JsonObject();
-        track.remove("_x");
-        Music music;
-        try {
-            music = GSON.fromJson(track, Music.class);
-        } catch (Throwable malformed) {
-            return null;
-        }
-        if (music == null) return null;
-        music.setSource(resolvePlatform(string(x, "source")));
-        music.setSourceId(string(x, "sourceId"));
-        music.setSourceMid(string(x, "sourceMid"));
-        music.setExternalCoverUrl(string(x, "cover"));
-        music.setGdPlatform(string(x, "gdPlatform"));
-        music.setGdPicId(string(x, "gdPicId"));
-        music.setGdLyricId(string(x, "gdLyricId"));
-        music.setKugouHash(string(x, "kugouHash"));
-        music.setKugouHash320(string(x, "kugouHash320"));
-        music.setKugouHashLossless(string(x, "kugouHashLossless"));
-        music.setKugouAlbumId(string(x, "kugouAlbumId"));
-        music.setKugouAlbumAudioId(string(x, "kugouAlbumAudioId"));
-        music.setKugouCoverTemplate(string(x, "kugouCoverTemplate"));
-        music.setCloudSong(x.has("cloudSong") && truthy(x, "cloudSong"));
-        music.setDjProgram(x.has("djProgram") && truthy(x, "djProgram"));
-        return music;
-    }
-
-    private static PlayList deserializePlaylist(JsonObject item) {
+    static PlayList deserializePlaylist(JsonObject item) {
         if (!item.has("id") || item.get("id").isJsonNull()) return null;
         long id = item.get("id").getAsLong();
         // 只认负数：正数 id 属于上游歌单，混进来的话说明这份存档被别的文件污染了，跳过比猜安全。
@@ -345,47 +304,20 @@ public final class LocalPlaylistStore {
         long createTime = item.has("createTime") && !item.get("createTime").isJsonNull()
                 ? item.get("createTime").getAsLong() : 0L;
 
-        List<Music> musics = new CopyOnWriteArrayList<>();
+        List<Music> musics = new ArrayList<>();
         JsonArray tracks = item.getAsJsonArray("tracks");
         if (tracks != null) {
             for (JsonElement element : tracks) {
-                Music music = deserializeTrack(element);
+                Music music = LibraryTrackJson.deserializeTrack(element);
                 if (music != null) musics.add(music);
             }
         }
 
-        PlayList playlist = new PlayList(id, name, "", musics.size(), 0L, null, "", createTime);
-        playlist.setPlatform(MusicPlatform.NETEASE);
-        playlist.setPlatformPlaylistId("local:" + id);
-        playlist.setLocalPlaylist(true);
-        playlist.musics = musics;
-        playlist.musicsQueried = true;
-        playlist.musicsLoaded = true;
-        return playlist;
-    }
-
-    private static void addIfPresent(JsonObject target, String key, String value) {
-        if (value != null && !value.isEmpty()) target.addProperty(key, value);
-    }
-
-    private static MusicPlatform resolvePlatform(String raw) {
-        String key = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-        if (key.isEmpty()) return MusicPlatform.NETEASE;
-        for (MusicPlatform platform : MusicPlatform.values()) {
-            if (platform.name().toLowerCase(Locale.ROOT).equals(key)) return platform;
-        }
-        return MusicPlatform.NETEASE;
+        return localPlaylist(id, name, createTime, musics);
     }
 
     private static String string(JsonObject object, String key) {
         return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
     }
 
-    private static boolean truthy(JsonObject object, String key) {
-        try {
-            return !object.get(key).isJsonNull() && object.get(key).getAsBoolean();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
 }

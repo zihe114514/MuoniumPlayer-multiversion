@@ -1,12 +1,15 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,12 +57,62 @@ class LocalPlaylistStoreTest {
     }
 
     private static Music roundTrip(Music music) {
-        JsonObject stored = LocalPlaylistStore.serializeTrack(music);
+        JsonObject stored = LibraryTrackJson.serializeTrack(music);
         // 那一小包 _x 就是 transient 字段唯一的去处；它不在，下面读回来就是一首「网易云的歌」。
         assertTrue(stored.has("_x"), "平台取流键全在 _x 里，没写进去等于什么都没存");
-        Music back = LocalPlaylistStore.deserializeTrack(stored);
+        Music back = LibraryTrackJson.deserializeTrack(stored);
         assertNotNull(back);
         return back;
+    }
+
+    @Test
+    void batchKeepsScanOrderAndDistinguishesEqualTitlesAcrossSources() {
+        Music first = track("同名", 23L, 120000L);
+        Music duplicate = track("改过标题", 23L, 120000L);
+        Music other = track("同名", 23L, 120000L);
+        first.setSource(MusicPlatform.LOCAL);
+        duplicate.setSource(MusicPlatform.LOCAL);
+        other.setSource(MusicPlatform.QQ);
+        Music next = track("同名", 24L, 120000L);
+        next.setSource(MusicPlatform.LOCAL);
+        List<Music> tracks = LocalPlaylistStore.distinctTracks(List.of(first, other, duplicate, next));
+        assertEquals(List.of(first, other, next), tracks);
+        assertEquals("同名", tracks.get(0).getName());
+        assertEquals(2, LocalPlaylistStore.removeSelected(tracks, List.of(duplicate, duplicate, next)));
+        assertEquals(List.of(other), tracks);
+        assertEquals(0, LocalPlaylistStore.removeSelected(tracks, List.of(first)));
+    }
+
+    @Test
+    void localPlaylistRoundTripKeepsItsSourceIdsAndNeverRequestsCloudTracks() {
+        JsonObject legacy = JsonParser.parseString("""
+                {"id":-42,"name":"旧歌单","createTime":77,"tracks":[
+                  {"id":10,"name":"本地","_x":{"source":"local","sourceId":"c:/songs/a.flac"}},
+                  {"id":11,"name":"云端","_x":{"source":"qq","sourceMid":"mid11"}}
+                ]}
+                """).getAsJsonObject();
+        String untouched = legacy.toString();
+        PlayList stored = LocalPlaylistStore.deserializePlaylist(legacy);
+        assertEquals(untouched, legacy.toString());
+        PlayList restored = LocalPlaylistStore.deserializePlaylist(LocalPlaylistStore.serializePlaylist(stored));
+        assertTrue(restored.isLocalPlaylist());
+        assertEquals("local:-42", restored.getPlatformPlaylistId());
+        assertEquals(77L, restored.getCreateTime());
+        assertEquals(2, restored.getMusics().size());
+        assertEquals("c:/songs/a.flac", restored.getMusics().get(0).getSourceId());
+        assertEquals("mid11", restored.getMusics().get(1).getSourceMid());
+        assertTrue(restored.getMusics().get(0).isLocal());
+        restored.musicsQueried = false;
+        restored.musicsLoaded = false;
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        restored.loadMusicsWithCallback(songs -> calls.incrementAndGet());
+        assertEquals(1, calls.get());
+        assertFalse(restored.musicsQueried);
+        assertFalse(restored.addToListWithResult(10L).isSuccess());
+        assertFalse(restored.addToListWithResult("mid11").isSuccess());
+        List<Music> snapshot = PlaylistService.loadTracks(restored);
+        snapshot.clear();
+        assertEquals(2, restored.getMusics().size());
     }
 
     @Test
@@ -83,7 +136,7 @@ class LocalPlaylistStoreTest {
         // 否则读回来变成「它有 sourceId」，歌词/封面那些先按 sourceId 问的链路会拿着这个数字去问别家。
         Music netease = track("旧网易云的一首", 185811L, 0L);
         netease.setSource(MusicPlatform.NETEASE);
-        assertFalse(LocalPlaylistStore.serializeTrack(netease).getAsJsonObject("_x")
+        assertFalse(LibraryTrackJson.serializeTrack(netease).getAsJsonObject("_x")
                 .has("sourceId"), "兜底出来的数字不是 sourceId");
     }
 
@@ -120,7 +173,7 @@ class LocalPlaylistStoreTest {
         music.setLxCoverUrl("http://lx/cover.jpg");
         music.setDecodedDurationMillis(1234L);
 
-        String json = LocalPlaylistStore.serializeTrack(music).toString();
+        String json = LibraryTrackJson.serializeTrack(music).toString();
         for (String runtimeKey : new String[]{"playbackQuality", "greyDetected", "partyStreamUrl",
                 "qishuiPlayAuth", "lxCoverUrl", "decodedDurationMillis", "coverPalette"}) {
             assertFalse(json.contains('"' + runtimeKey + '"'),
@@ -170,14 +223,14 @@ class LocalPlaylistStoreTest {
     @Test
     @DisplayName("坏掉的一条曲目返回 null，而不是把整份存档带崩")
     void malformedTrackIsSkipped() {
-        assertNull(LocalPlaylistStore.deserializeTrack(JsonParser.parseString("3")));
-        assertNull(LocalPlaylistStore.deserializeTrack(JsonParser.parseString("\"一首歌\"")));
+        assertNull(LibraryTrackJson.deserializeTrack(JsonParser.parseString("3")));
+        assertNull(LibraryTrackJson.deserializeTrack(JsonParser.parseString("\"一首歌\"")));
 
         // 一份无 _x 的历史遗留 JSON：普通字段仍要读得出来，来源退回默认那档而不是抛异常。
         JsonObject legacy = new JsonObject();
         legacy.addProperty("id", 185811L);
         legacy.addProperty("name", "旧版存的一首");
-        Music back = LocalPlaylistStore.deserializeTrack(legacy);
+        Music back = LibraryTrackJson.deserializeTrack(legacy);
         assertNotNull(back);
         assertEquals(185811L, back.getId());
         assertEquals(MusicPlatform.NETEASE, back.getSource());

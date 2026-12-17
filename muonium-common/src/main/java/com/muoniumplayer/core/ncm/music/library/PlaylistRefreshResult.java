@@ -1,4 +1,6 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
+
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 
 /**
  * 侧栏刷新按钮那一次「按当前平台强制重拉账号歌单」的结果。

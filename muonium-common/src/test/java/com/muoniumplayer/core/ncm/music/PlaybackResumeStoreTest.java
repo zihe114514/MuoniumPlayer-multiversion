@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.library.LibraryTrackJson;
 import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -119,7 +120,7 @@ class PlaybackResumeStoreTest {
         assertEquals(track.getCoverUrl(256), restored.getCoverUrl(256));
         assertTrue(restored.isForeignCover());
         assertNull(restored.getPartyStreamUrl(), "临时音频链接不属于恢复元数据");
-        Music playlistCopy = LocalPlaylistStore.deserializeTrack(LocalPlaylistStore.serializeTrack(track));
+        Music playlistCopy = LibraryTrackJson.deserializeTrack(LibraryTrackJson.serializeTrack(track));
         assertEquals(0L, playlistCopy.getDuration(), "会话元数据不能改变普通歌单存档的契约");
     }
 
@@ -132,7 +133,7 @@ class PlaybackResumeStoreTest {
         root.addProperty("index", 0);
         root.addProperty("positionMillis", 12_000L);
         com.google.gson.JsonArray tracks = new com.google.gson.JsonArray();
-        JsonObject track = LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 7L, "legacy"));
+        JsonObject track = LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 7L, "legacy"));
         tracks.add(track);
         root.add("queue", tracks);
         JsonConfigStorage.writeObject(file, GSON, root);
@@ -202,8 +203,8 @@ class PlaybackResumeStoreTest {
         JsonObject root = new JsonObject();
         root.addProperty("version", 1);
         com.google.gson.JsonArray tracks = new com.google.gson.JsonArray();
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 7L, "唯一的歌")));
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 8L, "第二首")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 7L, "唯一的歌")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 8L, "第二首")));
         root.add("queue", tracks);
         root.addProperty("index", 99);
         root.addProperty("positionMillis", -50);
@@ -224,9 +225,9 @@ class PlaybackResumeStoreTest {
         JsonObject root = new JsonObject();
         root.addProperty("version", 1);
         com.google.gson.JsonArray tracks = new com.google.gson.JsonArray();
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 1L, "好歌")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 1L, "好歌")));
         tracks.add(GSON.toJsonTree("一个字符串，不是歌"));
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 2L, "另一首好歌")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 2L, "另一首好歌")));
         root.add("queue", tracks);
         root.addProperty("index", 1);
         JsonConfigStorage.writeObject(file, GSON, root);
@@ -250,7 +251,7 @@ class PlaybackResumeStoreTest {
         for (long id = 1; id <= PlaybackResumeStore.MAX_QUEUE + 50; id++) {
             Music music = makeMusic("NETEASE", id, "歌" + id);
             big.add(music);
-            tracks.add(LocalPlaylistStore.serializeTrack(music));
+            tracks.add(LibraryTrackJson.serializeTrack(music));
         }
         root.add("queue", tracks);
         root.addProperty("index", 0);

@@ -1,13 +1,13 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.JsonObject;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,7 +35,7 @@ class PlaylistImportStaticTest {
     }
 
     private static Path musicDir() {
-        return ProjectPaths.sharedJava().resolve(Path.of("com", "muoniumplayer", "core", "ncm", "music"));
+        return ProjectPaths.sharedJava().resolve(Path.of("com", "muoniumplayer", "core", "ncm", "music", "library"));
     }
 
     // ──────────────────────────── 平台识别（纯逻辑） ────────────────────────────
@@ -173,15 +173,11 @@ class PlaylistImportStaticTest {
     }
 
     private static JsonObject serialize(PlayList playlist) throws Exception {
-        Method method = ImportedPlaylistStore.class.getDeclaredMethod("serialize", PlayList.class);
-        method.setAccessible(true);
-        return (JsonObject) method.invoke(null, playlist);
+        return ImportedPlaylistStore.serialize(playlist);
     }
 
     private static PlayList deserialize(JsonObject item) throws Exception {
-        Method method = ImportedPlaylistStore.class.getDeclaredMethod("deserialize", JsonObject.class);
-        method.setAccessible(true);
-        return (PlayList) method.invoke(null, item);
+        return ImportedPlaylistStore.deserialize(item);
     }
 
     // ──────────────────────────── 侧栏分区与面板接线 ────────────────────────────

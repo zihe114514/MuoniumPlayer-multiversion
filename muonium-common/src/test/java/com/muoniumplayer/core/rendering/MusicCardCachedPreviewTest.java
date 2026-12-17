@@ -5,7 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.cover.CoverPalette;
-import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.music.library.LibraryTrackJson;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
@@ -53,8 +53,6 @@ class MusicCardCachedPreviewTest extends MusicCardRenderFixture {
         Field snapshotField = field(MusicCapsuleCard.class, "frameSnapshot");
         Object oldCanvas = canvasField.get(null), oldFrame = frameField.get(null), oldSnapshot = snapshotField.get(null);
         MusicCapsuleCard card = MusicCapsuleCard.INSTANCE;
-        java.lang.reflect.Method deserialize = LocalPlaylistStore.class.getDeclaredMethod("deserializeTrack", JsonElement.class);
-        deserialize.setAccessible(true);
         List<Image> contactImages = new ArrayList<>();
         try {
             for (JsonElement element : manifest.getAsJsonArray("tracks")) {
@@ -63,7 +61,7 @@ class MusicCardCachedPreviewTest extends MusicCardRenderFixture {
                         StandardCharsets.UTF_8)).getAsJsonObject();
                 Music music = null;
                 for (JsonElement track : resume.getAsJsonArray("queue")) {
-                    Music candidate = (Music) deserialize.invoke(null, track);
+                    Music candidate = LibraryTrackJson.deserializeTrack(track);
                     if (candidate != null && candidate.getStableKey().equals(entry.get("key").getAsString())) {
                         music = candidate;
                         break;

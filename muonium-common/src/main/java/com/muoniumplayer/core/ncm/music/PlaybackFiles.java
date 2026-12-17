@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -12,7 +13,6 @@ import java.util.Arrays;
 
 import static com.muoniumplayer.core.ncm.music.CloudMusic.downloadMusic;
 import static com.muoniumplayer.core.ncm.music.CloudMusic.quietDownload;
-import static com.muoniumplayer.core.ncm.music.CloudMusic.resolveLocalPseudoUrl;
 
 /** 实播、预备与房间预取共享原始音频落盘序列。仅实际需要 PCM 的调用方再要求解码。 */
 final class PlaybackFiles {
@@ -213,7 +213,7 @@ final class PlaybackFiles {
     }
 
     private static File prepareLocal(Music song, String cacheKey) {
-        final File localFile = resolveLocalPseudoUrl(song);
+        final File localFile = LocalMusicLibrary.fileOf(song);
         if (localFile == null) {
             throw new IllegalStateException("本地文件已移动或删除: "
                     + (song == null ? cacheKey : song.getName()));

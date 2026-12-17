@@ -245,7 +245,10 @@ class KuGouStaticTest {
         assertTrue(service.contains("分页加载中断"),
                 "null（中途失败）要转成异常，让 PlayList 保持未加载以便重试");
         String playList = readService("dto/PlayList.java");
-        assertTrue(playList.contains(".playlistTracks(getPlatformPlaylistId(), count > 0 ? count : 300)"),
+        assertTrue(playList.contains("PlaylistService.loadTracks(this)"));
+        String dispatch = readService("library/PlaylistService.java");
+        assertTrue(dispatch.contains("case KUGOU -> KuGouMusicService.playlistTracks(id, count > 0 ? count : 300)")
+                        && dispatch.contains("int count = playlist.getCount()"),
                 "歌单曲目数要传给服务层，否则分页循环不知道该取多少");
     }
 

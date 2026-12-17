@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.library.LibraryTrackJson;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -440,7 +441,7 @@ public final class ListeningStats {
                 for (JsonElement element : root.getAsJsonArray("tracks")) {
                     if (!element.isJsonObject()) continue;
                     JsonObject item = element.getAsJsonObject();
-                    Music music = LocalPlaylistStore.deserializeTrack(item.get("music"));
+                    Music music = LibraryTrackJson.deserializeTrack(item.get("music"));
                     if (music == null || music.getStableKey() == null || music.getStableKey().isEmpty()) continue;
                     int count = item.has("count") ? item.get("count").getAsInt() : 0;
                     long last = item.has("last") ? item.get("last").getAsLong() : 0L;
@@ -516,7 +517,7 @@ public final class ListeningStats {
         JsonArray tracks = new JsonArray();
         for (TrackRecord record : TRACKS.values()) {
             JsonObject item = new JsonObject();
-            item.add("music", LocalPlaylistStore.serializeTrack(record.music));
+            item.add("music", LibraryTrackJson.serializeTrack(record.music));
             item.addProperty("count", record.count);
             item.addProperty("last", record.lastPlayed);
             tracks.add(item);

@@ -347,13 +347,13 @@ class BilibiliFeatureStaticTest {
     @DisplayName("B 站歌单不再静默走网易云解析")
     void playlistRoutesToBilibili() throws IOException {
         String source = read(MUSIC_DIR.resolve("dto"), "PlayList.java");
-        // 结束标记不能写 "playlistTrackAll"：这一支的注释里正好在讲它，会把片段切短。
-        String branch = between(source, "} else if (getPlatform() == MusicPlatform.BILIBILI)",
-                "playlist song detail response does not contain songs");
-        assertTrue(branch.contains("BilibiliPlaylistService.tracks(getPlatformPlaylistId())"),
-                "缺这一支时 B 站歌单会掉进网易云分支，拿字符串 id 去要号段 → 静默空列表");
-        assertTrue(branch.contains("loadedMusics == null"),
-                "取失败要抛出来，不能和「这个歌单本来就是空的」混在一起");
+        assertTrue(source.contains("PlaylistService.loadTracks(this)"));
+        String service = read(MUSIC_DIR.resolve("library"), "PlaylistService.java");
+        assertTrue(service.contains("case BILIBILI -> BilibiliPlaylistService.tracks(id)"),
+                "B 站歌单不能进入网易云分支");
+        assertTrue(service.contains("String id = playlist.getPlatformPlaylistId()"));
+        assertTrue(service.contains("if (tracks == null)") && service.contains("playlist track response is null"),
+                "空响应必须保留重试资格，不能和空歌单混淆");
     }
 
     @Test

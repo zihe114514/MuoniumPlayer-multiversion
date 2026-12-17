@@ -8,7 +8,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ExternalArtwork;
 import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.KuwoMusicService;
-import com.muoniumplayer.core.ncm.music.LocalMusicLibrary;
+import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.SmtcPublisher;
 import com.muoniumplayer.core.ncm.music.YouTubeProxySettings;

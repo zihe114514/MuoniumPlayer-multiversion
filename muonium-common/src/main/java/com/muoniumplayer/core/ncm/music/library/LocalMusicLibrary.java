@@ -1,10 +1,11 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -30,11 +31,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * 本地音乐库：用户注册进来的磁盘目录，以及「把目录里的音频文件变成可播放的 {@link Music} 行」。
  *
- * <p>链路是：「导入本地文件夹」把一个绝对路径登记进来（{@link #addDirectory}）→ 扫描目录下
- * 支持的音频文件（{@link #scanDirectory}，只读一层，不递归——递归会把整个音乐库的子目录
- * 一次性灌进歌单，用户没法控制粒度）→ 逐个读标签（{@link LocalAudioMetadata}）→
- * 标签缺什么就用文件名兜底 → 构造 {@code MusicPlatform.LOCAL} 的行交给
- * {@code LocalPlaylistStore} 落进歌单。</p>
+ * <p>{@link #importDirectory} 在工作线程扫描用户选定的目录，只读当前层。
+ * {@link LocalAudioMetadata} 提供标签，缺标题时用文件名。曲目交给
+ * {@link LocalPlaylistStore} 一次性保存，成功后再登记目录历史。</p>
  *
  * <p><b>身份与缓存键的稳定性</b>：{@code Music.id} 取「绝对路径的规范化小写」的稳定哈希
  * （与酷狗 hash 同一套 {@code stableLong} 语义）——同一个文件重命名前后是两首不同的歌
@@ -188,6 +187,21 @@ public final class LocalMusicLibrary {
         music.setSourceMid("");
         music.setForeignCover(true); // 封面走本地提取，绝不该按 URL 下载。
         return music;
+    }
+
+    /** 仅在工作线程调用。每次显式导入生成一张新单，登记目录只用于下次选择。 */
+    public static PlayList importDirectory(String path) {
+        String directory = normalizeDirectory(path);
+        if (directory == null || !new File(directory).isDirectory()) {
+            throw new IllegalArgumentException("音乐文件夹不存在或无法访问");
+        }
+        String name = new File(directory).getName().trim();
+        if (name.isEmpty()) name = "本地音乐";
+        List<Music> tracks = scanDirectory(directory);
+        if (tracks.isEmpty()) throw new IllegalArgumentException("「" + name + "」里没有可导入的音频文件");
+        PlayList created = LocalPlaylistStore.create(name, tracks);
+        addDirectory(directory);
+        return created;
     }
 
     /** 由一行 LOCAL Music 反查它在磁盘上的文件；缺失/不存在返回 null。 */

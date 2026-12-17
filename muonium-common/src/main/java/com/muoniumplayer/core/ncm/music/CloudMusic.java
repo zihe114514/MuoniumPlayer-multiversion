@@ -5004,17 +5004,6 @@ public class CloudMusic implements SharedConstants {
         return hasAvailableLyrics && showTranslationEnabled;
     }
 
-    /**
-     * muonium-local:// 伪 URL 的兑换：磁盘原文件在就返回它，缺失返回 null。
-     *
-     * <p>收成独立方法是为了让「文件在不在」这一步可测（缓存分派点在私有内部类里）。
-     * 容器合法性不在这里拦——{@code PlaybackFiles.cachedAudioFileLocked} 的本地分支紧接着做
-     * {@code detectContainer} 检查，坏容器按「不是受支持的音频」抛归因异常。</p>
-     */
-    static File resolveLocalPseudoUrl(Music song) {
-        return song == null ? null : song.localFile();
-    }
-
     public static void loadLyric(Music music, PlaybackSession session) {
         loadLyric(music, session, null);
     }
