@@ -257,6 +257,7 @@ public final class ConfigPaths {
      * 打开时才有意义，分开存会让「总开关关了、分项还是旧值」成为常态。</p>
      */
     public static final File SCENE_ACOUSTICS = new File(CONFIG_DIRECTORY, "scene_acoustics.json");
+    public static final File PORTABLE_TRACKS = new File(CONFIG_DIRECTORY, "portable_tracks.json");
 
     /**
      * 世界声源的锚点记忆(「虚拟音箱」放哪了)。

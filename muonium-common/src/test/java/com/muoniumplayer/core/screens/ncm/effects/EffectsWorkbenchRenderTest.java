@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.screens.ncm.effects;
 
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
 import com.muoniumplayer.core.screens.ncm.NcmSheet;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
@@ -280,24 +282,31 @@ class EffectsWorkbenchRenderTest {
     void portableTrackPanelHasIndependentSwitchAndDraggableMuteTargets() throws Exception {
         var tracks = com.muoniumplayer.core.ncm.music.acoustics.PortableTracks.INSTANCE;
         var state = field(tracks.getClass(), "field");
+        var configured = field(tracks.getClass(), "configured");
+        var preferred = field(tracks.getClass(), "preferred");
+        boolean wasConfigured = tracks.configured();
+        Object originalProfile = preferred.get(tracks);
         Object previous = state.get(tracks);
         try {
+            // 离屏测试没有客户端 tick。直接布置加载完成的状态，避免改写本机偏好。
+            configured.setBoolean(tracks, PortablePlatform.SUPPORTED);
             for (int width : new int[]{360, 928}) {
                 EffectsWorkbench sheet = fixture(width, 600, "TRACKS");
                 try {
-                    if (!com.muoniumplayer.automix.inference.PortablePlatform.SUPPORTED) {
+                    if (!PortablePlatform.SUPPORTED) {
                         render(sheet, width, 600, null).geometry.assertContained();
                         assertFalse(tracks.available());
                         assertFalse(tracks.canSelect());
                         continue;
                     }
+                    preferred.set(tracks, Profile.FOUR);
                     state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(2));
                     render(sheet, width, 600, output("portable-stereo-" + width)).geometry.assertContained();
                     state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(4));
                     render(sheet, width, 600, output("portable-" + width)).geometry.assertContained();
                     var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
                     for (String id : new String[]{"nav.TRACKS", "page.master", "tracks.prepare", "tracks.preset.VOCAL",
-                            "tracks.mute.1", "tracks.solo.2", "tracks.level.3"}) assertNotNull(findHit(hits, id));
+                            "tracks.auto", "tracks.next", "tracks.mute.1", "tracks.solo.2", "tracks.level.3"}) assertNotNull(findHit(hits, id));
                     Object node = findHit(hits, "tracks.node.2");
                     Box box = hitBox(node);
                     field(EffectsWorkbench.class, "mouseX").setDouble(sheet, box.centerX());
@@ -317,7 +326,7 @@ class EffectsWorkbenchRenderTest {
                     start.invoke(sheet, findHit(hits, "tracks.node.2"));
                     end.invoke(sheet, true);
                     assertTrue(tracks.field().muted(2));
-                    tracks.select(true);
+                    preferred.set(tracks, Profile.SIX);
                     state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(6));
                     render(sheet, width, 600, null);
                     settle(sheet);
@@ -329,10 +338,13 @@ class EffectsWorkbenchRenderTest {
                     settle(sheet);
                     render(sheet, width, 600, output("portable-rotate-" + width)).geometry.assertContained();
                     assertNotNull(findHit(hits, "tracks.speed.2"));
-                    tracks.select(false);
                 } finally { sheet.onHostClosed(); }
             }
-        } finally { tracks.select(false); state.set(tracks, previous); }
+        } finally {
+            preferred.set(tracks, originalProfile);
+            configured.setBoolean(tracks, wasConfigured);
+            state.set(tracks, previous);
+        }
     }
 
     @Test

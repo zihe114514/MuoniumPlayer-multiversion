@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 
 import com.muoniumplayer.automix.inference.FoliaMusicSeparator;
 import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
+import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.ncm.music.MusicAudioCache;
 
@@ -17,6 +18,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
@@ -65,7 +67,7 @@ public final class PortableStemCache {
                 if (!candidates.iterator().hasNext()) return null;
             }
             CancellationToken cancel = new CancellationToken();
-            String prefix = profile.prefix + digest(source, cancel) + "-";
+            String prefix = identify(dir, source, profile, 0, cancel).prefix;
             try (var entries = Files.newDirectoryStream(dir, prefix + "*.wav")) {
                 for (Path file : entries) {
                     if (!owned(file) || !file.getFileName().toString().equals(prefix + digest(file, cancel) + ".wav"))
@@ -111,8 +113,40 @@ public final class PortableStemCache {
         return out;
     }
 
+    private record Identity(SourceStamp original, String prefix) {}
+
+    // 渐进首播使用压缩源，重播使用带 mnat 的 WAV。只在已有对应结果时复用原输入，
+    // 复核实际内容和时间轴；未命中仍沿用旧 WAV 键，不混合两个解码输入的断点。
+    private static Identity identify(Path dir, Path source, Profile profile, int frames, CancellationToken cancel)
+            throws Exception {
+        cancel.throwIfCancelled();
+        var origin = MusicAudioCache.stemOrigin(source.toFile());
+        if (origin != null) {
+            String prefix = profile.prefix + origin.sha256() + "-";
+            try (var files = Files.newDirectoryStream(dir, prefix + "*")) {
+                for (Path file : files) {
+                    String name = file.getFileName().toString();
+                    boolean cached = owned(file) && (frames == 0
+                            || Files.size(file) == 68L + Math.round(frames * 147.0 / 160) * profile.channels * 2);
+                    if (!cached && !(frames > 0 && name.startsWith(prefix + frames + "-")
+                            && BLOCK.matcher(name).matches() && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)))
+                        continue;
+                    Path raw = origin.file().toPath();
+                    var stamp = SourceStamp.capture(raw);
+                    if (origin.sha256().equals(digest(raw, cancel)) && stamp.equals(SourceStamp.capture(raw)))
+                        return new Identity(stamp, prefix);
+                    break;
+                }
+            } catch (java.nio.file.NoSuchFileException removed) {
+                // 缓存回收与命中检测并行，仍可用播放器持有的 WAV。
+            }
+        }
+        var stamp = SourceStamp.capture(source);
+        return new Identity(stamp, profile.prefix + digest(source, cancel) + "-");
+    }
+
     static StageMaterial prepare(Profile profile, Path source, int frames, CancellationToken cancel, Consumer<String> status,
-                                 IntSupplier cursor, Consumer<StageMaterial> publish)
+                                 IntSupplier cursor, BooleanSupplier playing, Consumer<StageMaterial> publish)
             throws Exception {
         while (!RUNNING.tryAcquire(100, TimeUnit.MILLISECONDS)) {
             cancel.throwIfCancelled();
@@ -120,23 +154,43 @@ public final class PortableStemCache {
         }
         try {
             cancel.throwIfCancelled();
-            checkBudget(frames, profile);
+            // 限制页表规模。长曲命中只需容纳前后页与正在解码的一组，未命中仍按整曲检查。
+            if ((long) frames * profile.channels * 2 > (256L << 20))
+                throw new IOException("本曲超过分轨内存预算，请选择较短歌曲");
+            checkBudget(Math.min(frames, 4 * StemPageCache.GROUP), profile);
             Path dir = MusicAudioCache.directory().toPath().resolveSibling("portable-stems");
-            Files.createDirectories(dir);
-            expireInterruptedWrites(dir);
-            status.accept("检查本曲分轨缓存");
-            var original = SourceStamp.capture(source);
-            String prefix = profile.prefix + digest(source, cancel) + "-";
-            try (var files = Files.newDirectoryStream(dir, prefix + "*.wav")) {
-                for (Path file : files) {
-                    if (!owned(file) || !file.getFileName().toString().equals(prefix + digest(file, cancel) + ".wav"))
-                        continue;
-                    StageMaterial hit = StageMaterial.ai(file, frames, cancel, profile);
-                    try { Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis())); }
-                    catch (IOException ignored) { /* 只读缓存仍可播放 */ }
-                    return hit;
+            // 未装模型且没有缓存时，不为每首歌读完整源文件、打开解码器或创建临时 WAV。
+            boolean missing = !FoliaModelManager.isInstalled(profile.kind) || !FoliaModelManager.runtimeReady();
+            if (missing) {
+                if (!Files.isDirectory(dir)) throw new FoliaMusicSeparator.Missing();
+                try (var candidates = Files.newDirectoryStream(dir, profile.prefix + "*")) {
+                    if (!candidates.iterator().hasNext()) throw new FoliaMusicSeparator.Missing();
                 }
             }
+            Files.createDirectories(dir);
+            status.accept("检查本曲分轨缓存");
+            var identity = identify(dir, source, profile, frames, cancel);
+            var original = identity.original;
+            source = original.path;
+            String prefix = identity.prefix;
+            try (var files = Files.newDirectoryStream(dir, prefix + "*.wav")) {
+                for (Path file : files) {
+                    if (!owned(file)) continue;
+                    var stamp = SourceStamp.capture(file);
+                    if (!file.getFileName().toString().equals(prefix + digest(file, cancel) + ".wav")
+                            || !stamp.equals(SourceStamp.capture(file)))
+                        continue;
+                    cancel.throwIfCancelled();
+                    try { Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis())); }
+                    catch (IOException ignored) { /* 只读缓存仍可播放 */ }
+                    return StageMaterial.cached(file, frames, cancel, profile, cursor.getAsInt());
+                }
+            }
+            // 整曲缓存和完整断点可在卸载模型后继续使用。缺第 0 块则一定需要推理。
+            if (missing && !Files.isRegularFile(dir.resolve(prefix + frames + "-0.stem"), LinkOption.NOFOLLOW_LINKS))
+                throw new FoliaMusicSeparator.Missing();
+            checkBudget(frames, profile);
+            expireInterruptedWrites(dir);
             long reserve = frames * 5L * profile.channels + (64L << 20);
             if (Files.getFileStore(dir).getUsableSpace() < reserve)
                 throw new IOException("磁盘空间不足，无法暂存分轨");
@@ -147,7 +201,8 @@ public final class PortableStemCache {
                 status.accept("正在准备分轨 · 原曲继续播放");
                 FoliaMusicSeparator.separate(profile, source, part, frames, cancel,
                         p -> status.accept("分离" + profile.label + " · " + p + "%" +
-                                (blocks.reused == 0 ? "" : " · 复用 " + blocks.reused + " 块")), cursor, blocks);
+                                (blocks.reused == 0 ? "" : " · 复用 " + blocks.reused + " 块")),
+                        () -> (int) (cursor.getAsInt() * 147L / 160) + (playing.getAsBoolean() ? profile.hop / 2 : 0), blocks);
                 cancel.throwIfCancelled();
                 status.accept("保存整曲分轨");
                 String checksum = digest(part, cancel);
@@ -158,6 +213,7 @@ public final class PortableStemCache {
                 cancel.throwIfCancelled();
                 Path target = dir.resolve(prefix + checksum + ".wav");
                 Files.move(part, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                material.finish(target, cursor.getAsInt(), cancel);
                 blocks.discard();
                 prune(dir, target);
                 return material;
@@ -177,8 +233,10 @@ public final class PortableStemCache {
             checkBudget(frames, profile);
             Path dir = MusicAudioCache.directory().toPath().resolveSibling("portable-stems");
             Files.createDirectories(dir);
-            SourceStamp original = SourceStamp.capture(source);
-            String prefix = profile.prefix + digest(source, cancel) + "-";
+            var identity = identify(dir, source, profile, frames, cancel);
+            SourceStamp original = identity.original;
+            source = original.path;
+            String prefix = identity.prefix;
             try (var files = Files.newDirectoryStream(dir, prefix + "*.wav")) {
                 for (Path file : files) {
                     if (owned(file) && file.getFileName().toString().equals(prefix + digest(file, cancel) + ".wav"))

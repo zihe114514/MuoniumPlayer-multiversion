@@ -147,9 +147,7 @@ final class NativeAudioPreparation {
             requireWorker();
             CancellationToken token = new CancellationToken();
             Properties metadata = inspect(decoded, token, false);
-            return source.getCanonicalPath().equals(metadata.getProperty("source.path"))
-                    && Long.toString(source.length()).equals(metadata.getProperty("source.size"))
-                    && Long.toString(source.lastModified()).equals(metadata.getProperty("source.modified"));
+            return matchesSource(source, metadata);
         } catch (IOException | IllegalArgumentException failure) {
             return false;
         }
@@ -176,6 +174,20 @@ final class NativeAudioPreparation {
         File sibling = new File(playable.getParentFile(), name.substring(0, name.length() - suffix.length()));
         return AudioCacheFiles.isManagedCacheFile(sibling) && isReusableFast(sibling, playable)
                 ? probe(sibling).sourceSampleRate() : 0;
+    }
+
+    private static boolean matchesSource(File source, Properties metadata) throws IOException {
+        return source.getCanonicalPath().equals(metadata.getProperty("source.path"))
+                && Long.toString(source.length()).equals(metadata.getProperty("source.size"))
+                && Long.toString(source.lastModified()).equals(metadata.getProperty("source.modified"));
+    }
+
+    /** 只返回内部 WAV 的源摘要，不使用清单路径打开外部文件。 */
+    static String stemOriginHash(File source, File decoded) throws IOException {
+        requireWorker();
+        Properties metadata = inspect(decoded, new CancellationToken(), false);
+        String sha = metadata.getProperty("source.sha256", "");
+        return matchesSource(source, metadata) && sha.matches("[a-f0-9]{64}") ? sha : null;
     }
 
     /** Read origin identity without trusting a filename; used only after managed-directory checks. */

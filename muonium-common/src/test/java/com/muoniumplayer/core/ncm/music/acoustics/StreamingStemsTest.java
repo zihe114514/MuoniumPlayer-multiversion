@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music.acoustics;
 
+import com.muoniumplayer.automix.inference.FoliaMusicSeparator;
 import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,27 @@ import static org.junit.jupiter.api.Assertions.*;
 class StreamingStemsTest {
     @TempDir Path dir;
 
+    @Test void portablePreferencesRememberLastToggleAndExplicitModelAcrossRestarts() throws Exception {
+        var file = dir.resolve("portable_tracks.json").toFile();
+        var defaults = PortableTrackSettings.read(file, Profile.FOUR);
+        assertFalse(defaults.enabled());
+        assertTrue(defaults.automatic());
+        assertFalse(defaults.prefetch());
+        assertEquals(Profile.FOUR, defaults.profile());
+        var settings = new PortableTrackSettings();
+        var active = new PortableTrackSettings.Options(true, true, true, Profile.SIX);
+        settings.save(file, active);
+        settings.save(file, defaults);
+        settings.save(file, active).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertNull(settings.error());
+        assertEquals(active, PortableTrackSettings.read(file, Profile.FOUR));
+        var manual = new PortableTrackSettings.Options(true, false, false, Profile.FOUR);
+        settings.save(file, manual).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(manual, PortableTrackSettings.read(file, Profile.SIX));
+        Files.writeString(file.toPath(), "{\"enabled\":\"true\",\"six\":null}");
+        assertEquals(defaults, PortableTrackSettings.read(file, Profile.FOUR));
+    }
+
     @Test void lookaheadIsOptInAndRequiresEnoughPlaybackAndLeadTime() {
         assertFalse(new StemLookahead().enabled);
         assertFalse(StemLookahead.inRange(7999, 17000));
@@ -27,6 +49,80 @@ class StreamingStemsTest {
     }
 
     private static int at(int frame) { return (int) Math.round(frame * 160.0 / 147); }
+
+    private Path wave(Profile profile, int frames) throws Exception {
+        Path file = dir.resolve(profile.name() + ".wav");
+        int length = (int) Math.round(frames * 147.0 / 160);
+        var random = new java.util.Random(682);
+        byte[] data = new byte[65536];
+        try (var out = Files.newOutputStream(file)) {
+            out.write(FoliaMusicSeparator.header(profile, length));
+            for (int left = length * 2 * profile.channels; left > 0; left -= data.length) {
+                random.nextBytes(data);
+                for (int i = 1; i < data.length; i += 2) data[i] >>= 3;
+                out.write(data, 0, Math.min(left, data.length));
+            }
+        }
+        return file;
+    }
+
+    private static void awaitPages(StageMaterial m, int start, int frames) throws Exception {
+        long limit = System.nanoTime() + 10_000_000_000L;
+        while (!m.playable(start, frames, false)) {
+            assertNull(m.maintain());
+            if (System.nanoTime() > limit) fail("no audio at " + start);
+            Thread.sleep(5);
+        }
+    }
+
+    @Test void pagedCacheMatchesFullDecodeAcrossSeamsAndSeeks() throws Exception {
+        int step = StemPageCache.GROUP, frames = step * 6 + 125;
+        for (Profile p : Profile.values()) {
+            Path file = wave(p, frames);
+            var token = new CancellationToken();
+            StageMaterial full = StageMaterial.ai(file, frames, token, p);
+            StageMaterial m = StageMaterial.cached(file, frames, token, p, 0);
+            assertEquals(2 * step, m.availableEnd(0));
+            double[] expected = new double[6], actual = new double[6];
+            try {
+                for (int start : new int[]{0, step, 2 * step, 5 * step, step, 3 * step, 0}) {
+                    awaitPages(m, start, step + 96);
+                    int from = Math.max(start, m.availableEnd(start) - 2 * step);
+                    for (int i = from; i < m.availableEnd(start); i++) {
+                        full.points(i, expected);
+                        m.points(i, actual);
+                        if (!Arrays.equals(expected, actual)) fail(p + " mismatch at " + i);
+                    }
+                }
+                assertFalse(m.playable(frames - 64, 64, false));
+                awaitPages(m, frames - 64, 64);
+                assertEquals(frames, m.availableEnd(frames - 64));
+            } finally {
+                m.stopPaging();
+            }
+        }
+    }
+
+    @Test void pagedCacheRejectsReplacedSourceAndHonorsCancellation() throws Exception {
+        int frames = StemPageCache.GROUP * 5;
+        var file = wave(Profile.FOUR, frames);
+        var token = new CancellationToken();
+        StageMaterial m = StageMaterial.cached(file, frames, token, Profile.FOUR, 0);
+        token.cancel();
+        assertThrows(java.io.IOException.class, () -> StageMaterial.cached(file, frames, token, Profile.FOUR, 0));
+        Files.write(file, new byte[80]);
+        assertFalse(m.playable(frames - 64, 64, false));
+        long limit = System.nanoTime() + 10_000_000_000L;
+        try {
+            while (m.maintain() == null) {
+                if (System.nanoTime() > limit) fail("source change undetected");
+                Thread.sleep(5);
+            }
+            assertFalse(m.playable(frames - 64, 64, false));
+        } finally {
+            m.stopPaging();
+        }
+    }
 
     private static byte[] signal(Profile p, int value) {
         ByteBuffer pcm = ByteBuffer.allocate(p.size * p.channels * 2).order(ByteOrder.LITTLE_ENDIAN);

@@ -78,7 +78,7 @@ final class PlaybackFiles {
      */
     @FunctionalInterface
     interface ProgressivePublisher {
-        void publish(java.nio.file.Path raw, String container);
+        File publish(java.nio.file.Path raw, String container);
     }
 
     /** 边下边播：只问磁盘，命中与否都交给唯一那条序列算键。 */
@@ -89,15 +89,20 @@ final class PlaybackFiles {
     /** 边下边播：把完整实体落到共用序列的键位上（不触发下载，只做收尾记账）。 */
     static ProgressivePublisher progressivePublisher(Music song, Quality quality) {
         return (raw, container) -> {
-            if (raw == null) return;
+            if (raw == null) return null;
             File file = raw.toFile();
-            if (!file.isFile()) return;
+            if (!file.isFile()) return null;
             try {
-                cachedAudioFile(null, container, song, quality, false, false, null, file);
-            } catch (RuntimeException cacheFailure) {
+                File cached = cachedAudioFile(null, container, song, quality, false, false, null, file);
+                // 其他下载先占了同一个键时，只接受与本次流完全一致的内容。
+                if (cached == null || !cached.isFile()
+                        || file.exists() && java.nio.file.Files.mismatch(raw, cached.toPath()) != -1) return null;
+                return cached;
+            } catch (IOException | RuntimeException cacheFailure) {
                 // 落盘失败不影响这次播放：边下边播的 PCM 已经在内存映射里，缓存只是下次加速。
                 System.err.println("[MuoniumPlayer/Stream] Cache publication failed: "
                         + cacheFailure.getClass().getSimpleName());
+                return null;
             }
         };
     }

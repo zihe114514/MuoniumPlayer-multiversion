@@ -46,7 +46,7 @@ public final class FoliaMusicSeparator {
     private FoliaMusicSeparator() {}
 
     public static final class Missing extends IOException {
-        Missing() { super("缺少分轨组件 · 点击下载仅安装缺少的模型或运行包"); }
+        public Missing() { super("缺少分轨组件 · 点击下载仅安装缺少的模型或运行包"); }
     }
 
     interface Model extends AutoCloseable {

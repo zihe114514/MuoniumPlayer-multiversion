@@ -6,6 +6,10 @@
 
 ## 边界与线程
 
+2026-12-17 · 七树渐进播放的磁盘发布回调返回实际落盘文件。ProgressiveMusic 仅在完整解码与传输校验成功后发布给 AudioPlayer.stemSource()，不改变 getSourceFile() 和主播放时钟。已有同键文件时比对本次完整临时实体，内容不同则不给分轨使用。纯内存、关闭、发布失败均不提供文件。客户端只检查就绪状态，禁止在 tick 上等待下载、读取文件或解码。OnlinePlaybackTest 覆盖本机 HTTP 单次请求、阻塞发布、无文件回退和纯内存路径。
+
+2026-12-17 · 七树共用的 FfmpegBridge 在后台用一份 128 KiB 缓冲依次计算内嵌运行包与本地副本的 SHA-256。若缓存缺失或损坏，重新打开资源流写入临时文件，第二次摘要与首次一致才替换。保留原来的私有类加载器、目录及原子移动回退。FfmpegRuntimeClassLoaderTest 覆盖跨缓冲区、命中不改写、等长损坏与截断修复。26.3 Windows x64 本机对照中，运行包命中时仅 FfmpegBridge.service() 所在线程的 Java 分配量从约 34.55 MB 降至 0.99 MB，未计首次原生解码器打开、推理与后续读页。
+
 `core/audio/ffmpeg` 只有 Java17/JDK 和匹配 JavaCPP API，未新增 Minecraft/loader 调用。打开、探测、read、seek 由单一后台 owner 操作；跨线程取消只发信号，释放与活动 native 操作串行。AVIO interrupt callback 保持强引用至释放。bounded PCM blocks 为交错 float32，携带有效帧、采样率、声道布局；libswresample 管必要的格式、采样率和布局转换。
 
 `NativeAudioPreparation` 是现有文件播放向 JSyn 的适配层：主音乐 PCM 统一输出 **48 kHz 双声道 float32 WAV**，由 libswresample 在后台完成一次带限转换；同文件仍携带 mnat 来源/内容校验信息，播放命中路径先走轻量化 `isReusableFast`（RIFF/WAVE/mnat 头 + `CACHE_VERSION` + 源路径/大小/mtime）并避免重复探测与二次整盘读取以缩短启播等待。这样 JSyn 主读头按 1:1 相位读取，不再在音频线程对 44.1/96 kHz 曲目做线性插值，同时原生对齐 ViPERDDC/VHE/OpenAL 48 kHz 硬件域。文件只在完整解码/校验后原子替换；用户源文件只读，下载来源的专用请求、解密、权利/预取逻辑保留。seek/read 分析使用独立 native 句柄，继续保留源采样率，不移动 live deck 的采样窗口。旧 JLayer、JAAD、jFLAC、jorbis/jogg 的 vendored codec 源码由统一实现替代。

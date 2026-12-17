@@ -94,6 +94,52 @@ class OnlinePlaybackTest {
         assertEquals(127, MediaCache.scan(temp, MediaCache.Kind.AUDIO, "netease_441", p -> false, 0).freed());
     }
 
+    @Test void progressiveStemsWaitForPublicationAndNeverExposePartialDownloads() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(repackage.com.jsyn.data.ProgressivePcmSample.supported());
+        byte[] wav = NativeAudioPreparationTest.wave(48000, 2, new float[48000 * 6 * 2]);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var requests = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/song", exchange -> {
+            requests.incrementAndGet();
+            exchange.sendResponseHeaders(200, wav.length);
+            try (var output = exchange.getResponseBody()) { output.write(wav); }
+            finally { exchange.close(); }
+        });
+        server.start();
+        String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/song";
+        var hold = new java.util.concurrent.CountDownLatch(1);
+        try {
+            Path dest = temp.resolve("published.wav");
+            try (var stream = ProgressiveMusic.open(url, Map.of(), 6000, temp, (raw, type) -> {
+                try {
+                    if (!hold.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new java.io.IOException("timeout");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException();
+                }
+                return Files.move(raw, dest).toFile();
+            })) {
+                assertNull(stream.stemSource());
+                assertTrue(stream.awaitingStemSource());
+                hold.countDown();
+                stream.awaitDecoded();
+                assertEquals(dest.toFile(), stream.stemSource());
+                assertFalse(stream.awaitingStemSource());
+                assertArrayEquals(wav, Files.readAllBytes(dest));
+                assertEquals(1, requests.get());
+            }
+            try (var failed = ProgressiveMusic.open(url, Map.of(), 6000, temp, (raw, type) -> null)) {
+                failed.awaitDecoded();
+                assertFalse(failed.awaitingStemSource());
+                assertNull(failed.stemSource());
+                assertNull(failed.failure());
+            }
+        } finally {
+            hold.countDown();
+            server.stop(0);
+        }
+    }
+
     @Test void finishedStreamHasIndependentAnalysisWindowsAndNoDiskPath() throws Exception {
         float[] samples = new float[48000 * 6 * 2];
         java.util.Arrays.fill(samples, .25f);
@@ -114,6 +160,8 @@ class OnlinePlaybackTest {
                 try (var stream = ProgressiveMusic.open(source, 6000, null, null)) {
                     stream.awaitDecoded();
                     assertFalse(stream.pending());
+                    assertFalse(stream.awaitingStemSource());
+                    assertNull(stream.stemSource());
                     assertNull(stream.failure());
                     try (var analysis = stream.analysis()) {
                         assertNotNull(analysis);

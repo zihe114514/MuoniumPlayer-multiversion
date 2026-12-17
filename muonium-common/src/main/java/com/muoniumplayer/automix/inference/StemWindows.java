@@ -146,14 +146,19 @@ final class StemWindows {
 
     private final class Input implements AutoCloseable {
         private final Path source;
-        private final float[] batch = new float[profile.size * 2];
-        private final PcmBlock block = new PcmBlock(8192, 2);
+        private float[] batch;
+        private PcmBlock block;
         private FfmpegAudioDecoder decoder;
         private int pos, count, position, previous = -2;
 
         Input(Path source) { this.source = source; }
 
         void open() throws IOException {
+            // 全部窗口命中断点时无需为推理输入分配整块立体声缓冲。
+            if (batch == null) {
+                batch = new float[profile.size * 2];
+                block = new PcmBlock(8192, 2);
+            }
             decoder = FfmpegAudioDecoder.open(AudioInput.file(source), OutputSpec.stereo(44100), cancel);
         }
 

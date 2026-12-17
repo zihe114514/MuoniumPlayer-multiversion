@@ -6,10 +6,13 @@ import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
 import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.automix.model.FoliaModelManager.Kind;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
+import com.muoniumplayer.core.audio.ffmpeg.FfmpegRuntime;
 import com.muoniumplayer.core.ncm.music.AudioPlayer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
+import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 import repackage.com.jsyn.unitgen.VariableRateStereoReader;
 import repackage.processing.sound.SoundFile;
 
@@ -18,6 +21,7 @@ import java.nio.file.Path;
 /** 随身听。窗口只改控制快照，客户端 tick 交接读头，关闭窗口后本曲继续播放。 */
 public final class PortableTracks {
     public static final PortableTracks INSTANCE = new PortableTracks();
+    private static final LatestWork PREPARATION = new LatestWork("Muonium-Portable-Tracks", 1);
     private PortableTracks() {}
 
     private static final class Playback {
@@ -29,6 +33,7 @@ public final class PortableTracks {
         final PortableMix mix = new PortableMix();
         final StageMaterial material;
         volatile boolean retiring, failed;
+        boolean waitingForCache;
 
         Playback(AudioPlayer deck, SoundFile sound, VariableRateStereoReader reader, StageMaterial material) {
             this.deck = deck;
@@ -45,7 +50,11 @@ public final class PortableTracks {
 
     private static final class Request {
         final Profile profile;
-        Request(Profile profile) { this.profile = profile; }
+        final boolean automatic;
+        Request(Profile profile, boolean automatic) {
+            this.profile = profile;
+            this.automatic = automatic;
+        }
         final CancellationToken cancel = new CancellationToken();
         volatile String text = "等待本地处理";
         volatile StageMaterial preview, result;
@@ -63,12 +72,68 @@ public final class PortableTracks {
     private volatile TrackField field = TrackField.initial(2);
     private Request pending;
     private final StemLookahead lookahead = new StemLookahead();
+    private final PortableTrackSettings settings = new PortableTrackSettings();
+    private boolean configured;
+    private boolean decoderRequested;
+    private boolean automatic = true;
+    // 与当前播放牌绑定，换混音器、暂停、取消、缺模型都不重复发起。
+    private boolean attempted;
+    private Profile portableProfile = Profile.SIX;
+    private TrackField previousField;
+
+    public boolean configured() { return configured; }
+    public boolean automatic() { return enabled && automatic; }
+
+    private void saveSettings() {
+        settings.save(ConfigPaths.PORTABLE_TRACKS,
+                new PortableTrackSettings.Options(enabled, automatic, lookahead.enabled, portableProfile));
+    }
+
+    public void toggleAutomatic() {
+        if (!configured) return;
+        automatic = !automatic();
+        if (automatic) {
+            attempted = false;
+            if (!enabled) {
+                toggle();
+                return;
+            }
+        } else {
+            stopAutomatic();
+        }
+        saveSettings();
+    }
+
+    private void stopAutomatic() {
+        previousField = null;
+        if (bound != null && bound.waitingForCache) {
+            bound.waitingForCache = false;
+            notice = "";
+            lookahead.stop();
+        } else lookahead.cancelNext();
+        if (!world && pending != null && pending.automatic) cancel();
+    }
+
+    // 仅自动分轨已启用的 Windows x64 客户端提前加载内置 FFmpeg，不在此处启动模型。
+    private void warmDecoder() {
+        decoderRequested = true;
+        if (FfmpegRuntime.isLoaded() || MediaStorage.memoryOnly()) return;
+        BackgroundWork.submit(() -> {
+            if (!enabled || FfmpegRuntime.isLoaded()) return;
+            try {
+                if ("windows-x86_64".equals(FfmpegRuntime.platform())) FfmpegRuntime.ensureLoaded();
+            } catch (java.io.IOException | RuntimeException | LinkageError failure) {
+                System.err.println("[Muonium/Tracks] 解码器预热失败 " + failure.getMessage());
+            }
+        });
+    }
 
     public boolean prefetchNext() { return lookahead.enabled; }
     public void togglePrefetch() {
-        if (!PortablePlatform.SUPPORTED) return;
+        if (!configured) return;
         lookahead.enabled = !lookahead.enabled;
         if (!lookahead.enabled) lookahead.cancelNext();
+        saveSettings();
     }
 
     private Profile preferred = Profile.SIX;
@@ -93,11 +158,11 @@ public final class PortableTracks {
     }
 
     void prepareConcert() {
-        if (!PortablePlatform.SUPPORTED || preparing()) return;
+        if (!configured || preparing()) return;
         bind();
         if (concertMaterial() != null) return;
         preferred = Profile.SIX;
-        begin();
+        begin(false);
     }
 
     void cancelConcert() {
@@ -108,13 +173,17 @@ public final class PortableTracks {
     }
 
     public boolean six() { return preferred == Profile.SIX; }
-    public boolean canSelect() { return PortablePlatform.SUPPORTED && !world && pending == null && retireTicks == 0; }
+    public boolean canSelect() { return configured && !world && pending == null && retireTicks == 0; }
     public void select(boolean six) {
         Profile next = six ? Profile.SIX : Profile.FOUR;
         if (!canSelect() || next == preferred) return;
         lookahead.stop();
-        preferred = next;
-        if (enabled && (bound == null || bound.material == null)) lookahead.warm(next);
+        portableProfile = preferred = next;
+        attempted = false;
+        if (bound != null) bound.waitingForCache = false;
+        saveSettings();
+        if (enabled && (bound == null || bound.material == null)
+                && (!automatic || CloudMusic.player == null)) lookahead.warm(next);
         missing = false;
         notice = "";
         if (bound != null && bound.material != null && bound.material.channels == 6) transition(bound.material);
@@ -122,12 +191,16 @@ public final class PortableTracks {
 
     public boolean enabled() { return enabled; }
     public void toggle() {
-        if (!PortablePlatform.SUPPORTED) return;
+        if (!configured) return;
         enabled = !enabled;
+        saveSettings();
         if (enabled) {
+            attempted = false;
             if (bound != null) bound.failed = false;
-            if (pending == null && (bound == null || bound.material == null)) lookahead.warm(preferred);
+            if (pending == null && (bound == null || bound.material == null)
+                    && (!automatic || CloudMusic.player == null)) lookahead.warm(preferred);
         } else {
+            stopAutomatic();
             lookahead.stop();
             if (pending == null && !world) FoliaMusicSeparator.releaseIdle();
         }
@@ -164,6 +237,9 @@ public final class PortableTracks {
     public boolean available() { return PortablePlatform.SUPPORTED && (pending == null ? canSelect() : pending.downloading == null); }
 
     public String detail() {
+        if (!configured) return "正在读取多音轨设置";
+        String error = settings.error();
+        if (error != null) return error;
         Request request = pending;
         if (request != null) {
             Kind kind = request.downloading;
@@ -194,6 +270,7 @@ public final class PortableTracks {
 
     private void replace() {
         detach();
+        if (bound.material != null && bound.material != replacement) bound.material.stopPaging();
         bound = new Playback(bound.deck, bound.sound, bound.reader, replacement);
         int channels = replacement == null ? 2 : preferred.channels;
         field = continuingField != null && continuingField.count() == channels
@@ -223,7 +300,7 @@ public final class PortableTracks {
         int frame = Math.round(bound.deck.getCurrentTimeMillis() * 48);
         // 给正在播放的曲目留半个步长的推理提前量。暂停预制则优先当前位置。
         request.playing = bound.deck.isPlaying();
-        request.cursor = (int) (frame * 147L / 160);
+        request.cursor = frame;
     }
 
     public void act() {
@@ -235,6 +312,8 @@ public final class PortableTracks {
         }
         bind();
         if (field.count() == preferred.channels) {
+            attempted = true;
+            previousField = null;
             lookahead.cancelNext();
             transition(null);
             notice = "";
@@ -244,26 +323,30 @@ public final class PortableTracks {
             transition(bound.material);
             return;
         }
-        begin();
+        begin(false);
     }
 
-    private void begin() {
+    private void begin(boolean auto) {
         lookahead.cancelNext();
         if (MediaStorage.memoryOnly()) {
             notice = "内存播放中 · 生成分轨需先开启本地缓存";
             return;
         }
-        var file = bound == null ? null : bound.deck.getSourceFile();
-        if (file == null || !bound.current() || bound.frames <= 0) {
+        var file = bound == null ? null : bound.deck.stemSource();
+        if (file == null || !bound.current() || bound.sound.frames() <= 0) {
             notice = "请先播放已完整缓存或本地解码的歌曲";
             return;
         }
         Path source = file.toPath();
-        int frames = bound.frames;
-        Request request = new Request(preferred);
+        // 初次绑定渐进歌曲时只有估计时长，发布后以解码完成的帧数为准。
+        int frames = bound.sound.frames();
+        bound.waitingForCache = false;
+        notice = "";
+        attempted = true;
+        Request request = new Request(preferred, auto);
         follow(request);
         pending = request;
-        if (missing && missingKind == preferred) BackgroundWork.submit(() -> install(request, source, frames));
+        if (!auto && missing && missingKind == preferred) BackgroundWork.submit(() -> install(request, source, frames));
         else prepare(request, source, frames);
         missing = false;
     }
@@ -298,14 +381,15 @@ public final class PortableTracks {
         });
     }
 
-    private static void prepare(Request request, Path source, int frames) {
-        // 长任务不占用歌曲预解码池，单曲并发闸由缓存负责。
-        Thread worker = new Thread(() -> {
+    private static synchronized void prepare(Request request, Path source, int frames) {
+        // 安装回调可能晚于切歌。过期回调不能挤掉新曲，快速连切也只保留最后一项。
+        if (request.cancel.isCancelled()) return;
+        PREPARATION.submit(ticket -> {
             try {
                 request.cancel.throwIfCancelled();
                 Profile actual = StemLookahead.actual(request.profile);
                 request.result = PortableStemCache.prepare(actual, source, frames, request.cancel,
-                        text -> request.text = text, () -> request.cursor + (request.playing ? actual.hop / 2 : 0), material -> request.preview = material);
+                        text -> request.text = text, () -> request.cursor, () -> request.playing, material -> request.preview = material);
                 if (actual == Profile.SIX) INSTANCE.legacyPresent = FoliaModelManager.isInstalled(Kind.HTDEMUCS)
                         && FoliaModelManager.isInstalled(Kind.HTDEMUCS_6S);
             } catch (Exception | LinkageError failure) {
@@ -314,21 +398,21 @@ public final class PortableTracks {
             } finally {
                 request.done = true;
             }
-        }, "Muonium-Portable-Tracks");
-        worker.setDaemon(true);
-        worker.setPriority(Thread.MIN_PRIORITY);
-        worker.start();
+        });
     }
 
     private void bind() {
         boolean changed = bound != null && !bound.current();
         AudioPlayer deck = CloudMusic.player;
-        TrackField previous = null;
         if (changed) {
-            if (lookahead.consume(deck, preferred) && enabled && !world) previous = field;
+            lookahead.cancelNext();
+            if (automatic() && !world && field.ai()) previousField = field;
             detach();
+            if (bound.material != null) bound.material.stopPaging();
             cancel();
             bound = null;
+            attempted = false;
+            preferred = portableProfile;
             replacement = null;
             retireTicks = 0;
             if (field.ai()) field = TrackField.initial(2);
@@ -340,18 +424,48 @@ public final class PortableTracks {
                 && deck.sampleRate() == StageMaterial.RATE) {
             bound = new Playback(deck, sound, reader, null);
             notice = "";
-            if (previous != null) {
-                begin();
-                if (pending != null) continuingField = previous;
-            }
         }
+    }
+
+    private void startOnPlayback() {
+        if (!automatic() || world || attempted || bound == null || bound.failed || preparing()
+                || !bound.current() || !bound.deck.isPlayRequested()) return;
+        if (bound.material != null && bound.material.channels >= preferred.channels) return;
+        if (bound.deck.awaitingStemSource() && !MediaStorage.memoryOnly()) {
+            if (!bound.waitingForCache) {
+                bound.waitingForCache = true;
+                notice = "正在缓存本曲 · 完成后自动分轨";
+                lookahead.warm(preferred);
+            }
+            return;
+        }
+        bound.waitingForCache = false;
+        if (MediaStorage.memoryOnly() || bound.deck.stemSource() == null || bound.sound.frames() <= 0) {
+            notice = "自动分轨需要本地歌曲或磁盘缓存";
+            attempted = true;
+            return;
+        }
+        begin(true);
+        if (pending != null) continuingField = previousField;
+        previousField = null;
     }
 
     void tick(boolean world) {
         if (!PortablePlatform.SUPPORTED) return;
+        if (!configured) {
+            var saved = settings.poll();
+            if (saved == null) return;
+            enabled = saved.enabled();
+            automatic = saved.automatic();
+            lookahead.enabled = saved.prefetch();
+            preferred = portableProfile = saved.profile();
+            configured = true;
+        }
         this.world = world;
+        if (!decoderRequested && automatic() && !world) warmDecoder();
         if (bound == null && !enabled && pending == null) return;
         bind();
+        startOnPlayback();
         if (pending != null) follow(pending);
         if (pending != null && pending.done) {
             StageMaterial ready = pending.result;
@@ -368,7 +482,15 @@ public final class PortableTracks {
             transition(pending.preview);
         }
         if (retireTicks > 0 && (output == null || !output.mix.synced || --retireTicks == 0)) replace();
-        if (lookahead.enabled && bound != null && !preparing() && (enabled || world)
+        if (bound != null && bound.material != null && !bound.retiring) {
+            String error = bound.material.maintain();
+            if (error != null) {
+                bound.material.withdrawn = true;
+                notice = error;
+                transition(null);
+            }
+        }
+        if (lookahead.enabled && bound != null && !preparing() && (automatic() || world)
                 && bound.material != null && bound.material.ai && !bound.failed) {
             lookahead.tick(bound.deck, preferred);
         } else if (lookahead.enabled) {

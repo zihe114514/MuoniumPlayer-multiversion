@@ -12,7 +12,7 @@ import repackage.processing.sound.SoundFile;
 
 import java.io.File;
 
-/** 客户端持有唯一候选。后台只写磁盘断点，切歌只认预备过的同一个解码对象。 */
+/** 客户端持有唯一候选。后台只写磁盘断点，实际起播后由当前歌曲按内容校验并复用。 */
 final class StemLookahead {
     boolean enabled;
     private Job next;
@@ -99,12 +99,6 @@ final class StemLookahead {
         if (next != null) return next.status;
         if (warming != null && !warming.done) return warming.status;
         return null;
-    }
-
-    boolean consume(AudioPlayer deck, Profile profile) {
-        boolean match = enabled && next != null && next.matches(deck) && next.profile == profile;
-        cancelNext();
-        return match;
     }
 
     static boolean inRange(float position, float duration) {

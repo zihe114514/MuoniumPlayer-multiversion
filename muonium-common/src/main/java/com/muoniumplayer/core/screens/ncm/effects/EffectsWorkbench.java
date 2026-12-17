@@ -458,7 +458,7 @@ public class EffectsWorkbench extends NcmSheet {
         painter.text(canvas, EffectsTypography.body(), subtitle, bar.x(), bar.y() + 45, bar.width(), MUTED);
         if (independent) toggle(canvas, "page.master", new Box(bar.right() - 52, bar.y() + 7, 48, 30),
                 current == Page.TRACKS ? tracks.enabled() : current == Page.ACOUSTICS ? acoustics : current == Page.AMBIENT ? ambient : loudnessEnabled,
-                () -> flipEnvironment(current), !loading && !busy && (current != Page.TRACKS || PortablePlatform.SUPPORTED), bar);
+                () -> flipEnvironment(current), !loading && !busy && (current != Page.TRACKS || tracks.configured()), bar);
         else {
             iconButton(canvas, "undo", new Box(bar.right() - 130, bar.y() + 6, 30, 30), Icon.UNDO, this::undo,
                     editor != null && edits.canUndo() && !busy, false, bar);
@@ -1590,11 +1590,19 @@ public class EffectsWorkbench extends NcmSheet {
             top += painter.lines(EffectsTypography.body(), tip, column).length * painter.lineHeight(EffectsTypography.body());
         }
         top = Math.max(orbit.bottom(), top) + 15;
+        painter.text(canvas, EffectsTypography.label(), "播放时自动分轨", x, top + 15, w - 64, TEXT);
+        toggle(canvas, "tracks.auto", new Box(x + w - 50, top, 48, 30),
+                tracks.automatic(), tracks::toggleAutomatic, tracks.configured() && live && !busy, pageClip);
+        top += 36;
+        String autoHint = "开启后随身听从当前歌曲开始自动分轨，切歌和重启后继续生效。取消分轨只跳过本曲。";
+        painter.paragraph(canvas, EffectsTypography.caption(), autoHint, x, top, w, MUTED);
+        top += painter.lines(EffectsTypography.caption(), autoHint, w).length
+                * painter.lineHeight(EffectsTypography.caption()) + 12;
         painter.text(canvas, EffectsTypography.label(), "智能预分下一首", x, top + 15, w - 64, TEXT);
         toggle(canvas, "tracks.next", new Box(x + w - 50, top, 48, 30),
-                tracks.prefetchNext(), tracks::togglePrefetch, live && !busy, pageClip);
+                tracks.prefetchNext(), tracks::togglePrefetch, tracks.configured() && live && !busy, pageClip);
         top += 36;
-        String advance = "本次运行有效。分完本曲后，在曲尾提前处理下一首开头，随身听切歌后自动续分。";
+        String advance = "自动分轨或世界舞台使用中，在曲尾提前处理下一首开头，缩短切歌等待。";
         painter.paragraph(canvas, EffectsTypography.caption(), advance, x, top, w, MUTED);
         top += painter.lines(EffectsTypography.caption(), advance, w).length
                 * painter.lineHeight(EffectsTypography.caption()) + 12;

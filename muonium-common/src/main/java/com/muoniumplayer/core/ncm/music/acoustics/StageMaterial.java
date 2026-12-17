@@ -14,10 +14,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 
-/** 本曲的可随机访问素材。后台只解码一次，按页保留原声道，音频线程无需读文件或等待预取。 */
+/** 本曲的可随机访问素材。后台准备 PCM 页，音频线程无需读文件或等待预取。 */
 final class StageMaterial {
     static final int RATE = 48_000;
-    private static final int SHIFT = 14, PAGE = 1 << SHIFT;
+    static final int SHIFT = 14, PAGE = 1 << SHIFT;
     private static final String[] STEM_FILES = {"bass", "other", "vocals", "drums"};
     private static final long MAX_BYTES = 256L << 20;
     final boolean stems;
@@ -27,11 +27,18 @@ final class StageMaterial {
     final String description;
     private final Track[] tracks;
     private final Live live;
+    private volatile StemPageCache cache;
+    private StemPageCache.Window rendering;
     volatile boolean withdrawn;
 
     // 每个音频块只读一次就绪区间。提前留足 20 ms 淡出，恢复时等到至少半秒连续样本。
     boolean playable(int start, int count, boolean playing) {
         if (withdrawn) return false;
+        StemPageCache current = cache;
+        if (current != null) {
+            rendering = current.acquire(start);
+            tracks[0].pcm = rendering.pcm();
+        }
         int end = availableEnd(start);
         return end == frames || end - start >= count + (playing ? 960 : RATE / 2);
     }
@@ -65,6 +72,7 @@ final class StageMaterial {
     private static final class Live {
         final Profile profile;
         final boolean[] loaded;
+        PcmBlock scratch;
         volatile int[] ranges = new int[0];
 
         Live(Profile profile, int frames) {
@@ -90,6 +98,7 @@ final class StageMaterial {
     private static int at(int frame) { return (int) Math.round(frame * 160.0 / 147); }
 
     int availableEnd(int frame) {
+        if (rendering != null) return rendering.available(frame);
         if (live == null) return frames;
         int[] ranges = live.ranges;
         for (int i = 0; i < ranges.length; i += 2) {
@@ -118,7 +127,8 @@ final class StageMaterial {
                      new OutputSpec(RATE, null), cancel)) {
             if (decoder.info().outputChannels() != channels || decoder.outputChannelMask() != p.mask)
                 throw new IOException("分轨块声道不匹配");
-            PcmBlock block = new PcmBlock(PAGE, channels);
+            if (live.scratch == null) live.scratch = new PcmBlock(PAGE, channels);
+            PcmBlock block = live.scratch;
             int pos = base;
             for (int n; (n = decoder.read(block)) >= 0;) {
                 cancel.throwIfCancelled();
@@ -197,9 +207,43 @@ final class StageMaterial {
         }
     }
 
+    static boolean paged(int frames) { return frames > 4 * StemPageCache.GROUP; }
+
+    static StageMaterial cached(Path file, int frames, CancellationToken cancel, Profile profile, int cursor)
+            throws IOException {
+        if (!paged(frames)) return ai(file, frames, cancel, profile);
+        var cache = new StemPageCache(file, profile, frames, cursor, null, cancel);
+        Track track = new Track(profile.channels, frames, true);
+        StageMaterial material = new StageMaterial(new Track[]{track}, frames, profile.channels, true);
+        material.cache = cache;
+        material.rendering = cache.acquire(cursor);
+        track.pcm = material.rendering.pcm();
+        return material;
+    }
+
+    // 整曲原子发布后不再写入 live。复用当前播放区的页，下一次音频块交接时释放其余历史。
+    void finish(Path file, int cursor, CancellationToken cancel) throws IOException {
+        live.scratch = null;
+        if (paged(frames)) cache = new StemPageCache(file, live.profile, frames, cursor, tracks[0].pcm, cancel);
+    }
+
+    String maintain() {
+        var current = cache;
+        if (current == null) return null;
+        current.tick();
+        return current.failure();
+    }
+
+    void stopPaging() {
+        var current = cache;
+        if (current != null) current.stop();
+    }
+
     /** AI 缓存内部顺序是贝斯、其他、人声、鼓，六轨再加吉他和钢琴，每轨为一个单独的点声源。 */
     void points(int frame, double[] values) {
-        for (int i = 0; i < channels; i++) values[i] = tracks[0].sample(frame, i);
+        short[] page = tracks[0].pcm[frame >> SHIFT];
+        int base = (frame & (PAGE - 1)) * channels;
+        for (int i = 0; i < channels; i++) values[i] = page[base + i] * (1f / 16383);
     }
 
     void portablePoints(int frame, double[] values, int count) {
@@ -242,7 +286,7 @@ final class StageMaterial {
     }
 
     private static final class Track {
-        final short[][] pcm;
+        short[][] pcm;
         final int channels;
         Track(int channels, int frames) { this(channels, frames, false); }
         Track(int channels, int frames, boolean lazy) {

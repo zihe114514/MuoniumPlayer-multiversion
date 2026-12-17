@@ -771,6 +771,17 @@ public class AudioPlayer {
         return this.sourceFile;
     }
 
+    /** 渐进播放不改变主读头，只向分轨提供本次传输完整发布后的源文件。 */
+    public File stemSource() {
+        ProgressiveMusic stream = progressive;
+        return stream == null ? sourceFile : stream.stemSource();
+    }
+
+    public boolean awaitingStemSource() {
+        ProgressiveMusic stream = progressive;
+        return stream != null && stream.awaitingStemSource();
+    }
+
     /** Diagnostic lookup on a background worker. The UI checks deck and file identity before display. */
     public int diagnosticSourceRate() throws java.io.IOException {
         File playable = sourceFile;

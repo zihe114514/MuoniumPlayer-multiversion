@@ -28,9 +28,14 @@ final class ProgressiveMusic implements AutoCloseable {
 
     int sourceRate() { return sourceRate; }
     private volatile boolean closed;
+    private volatile File published;
+    private volatile boolean transferDone;
+
+    File stemSource() { return closed ? null : published; }
+    boolean awaitingStemSource() { return !closed && !memory && !transferDone; }
 
     @FunctionalInterface interface Publish {
-        void publish(Path completeFile, String container) throws IOException;
+        File publish(Path completeFile, String container) throws IOException;
     }
 
     static boolean supports(String url, String container, long durationMillis) {
@@ -192,7 +197,7 @@ final class ProgressiveMusic implements AutoCloseable {
             pcm.finish();
             ready.complete(this);
             if (!closed && publish != null) {
-                try { publish.publish(raw, detected); }
+                try { published = publish.publish(raw, detected); }
                 catch (IOException | RuntimeException cacheFailure) {
                     System.err.println("[MuoniumPlayer/Stream] Cache publication failed: "
                             + cacheFailure.getClass().getSimpleName());
@@ -203,6 +208,7 @@ final class ProgressiveMusic implements AutoCloseable {
             failure = new IOException("Progressive audio interrupted: " + error.getClass().getSimpleName());
             ready.completeExceptionally(failure);
         } finally {
+            transferDone = true;
             pcm.finish();
             if (raw != null) {
                 try { Files.deleteIfExists(raw); } catch (IOException ignored) {}

@@ -97,6 +97,23 @@ public final class MusicAudioCache {
         return DIRECTORY;
     }
 
+    public record StemOrigin(File file, String sha256) {}
+
+    /** 仅在受管目录查找首播时已落盘的压缩源。摘要只用于查找候选，命中后再核对源内容。 */
+    public static StemOrigin stemOrigin(File decoded) {
+        String suffix = ".native-f32.decoded.wav";
+        String name = decoded.getName();
+        if (!name.endsWith(suffix) || !AudioCacheFiles.isManagedCacheFile(decoded)) return null;
+        File raw = new File(decoded.getParentFile(), name.substring(0, name.length() - suffix.length()));
+        if (!raw.isFile() || !AudioCacheFiles.isManagedCacheFile(raw)) return null;
+        try {
+            String hash = NativeAudioPreparation.stemOriginHash(raw, decoded);
+            return hash == null ? null : new StemOrigin(raw, hash);
+        } catch (java.io.IOException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
     /** 当前缓存目录占用。目录不存在时返回 0。 */
     public static long totalBytes() {
         return totalBytes(DIRECTORY);
