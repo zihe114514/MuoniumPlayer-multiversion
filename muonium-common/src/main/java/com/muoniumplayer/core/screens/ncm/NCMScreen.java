@@ -34,7 +34,7 @@ import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.update.SponsorNotice;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.ScreenInput;
-import com.muoniumplayer.core.screens.ncm.PlayerWheel.Target;
+import com.muoniumplayer.core.screens.ncm.PlayerPointer.Target;
 import com.muoniumplayer.core.screens.ncm.panels.ControlsBar;
 import com.muoniumplayer.core.screens.ncm.panels.DeferredPanel;
 import com.muoniumplayer.core.screens.ncm.panels.FavoritePages;
@@ -426,7 +426,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         cancelPointer();
         this.hostOpen = false;
         this.navigationRequests.invalidate();
-        this.pendingPanelNavigationKey = null;
         layers.closeHost();
         ++this.contentHostGeneration;
         if (this.currentPanel instanceof HomePanel) {
@@ -1187,13 +1186,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     // 历史页包含已分页的结果与控件树，限制长时间连续浏览时的常驻数量。
     private final PanelHistory<NCMPanel> history = new PanelHistory<>(24);
 
-    /**
-     * 搜索联想那类「新请求作废旧请求」的闸门。<b>不是</b>换页加载用的 —— 换页加载见
-     * {@link DeferredPanel}，它自己校验宿主代际。这里只服务 {@link #beginContentRequest}。
-     */
+    /** 管理侧栏入口与异步导航票据。已挂载页面的数据加载由页面按宿主代次校验。 */
     private final NavigationRequestGate navigationRequests = new NavigationRequestGate();
-    /** 侧栏点击到异步结果落地之间暂存的语义键；由目标面板接管后进入历史。 */
-    private String pendingPanelNavigationKey;
 
     /** 新搜索使旧请求失效；仅重建控件树不算离开当前内容页。 */
     public long beginContentRequest() {
@@ -1201,14 +1195,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     public boolean isContentRequestCurrent(long ticket) {
-        return this.navigationRequests.isCurrent(ticket);
+        return this.hostOpen && !this.closing && this.navigationRequests.isCurrent(ticket);
     }
 
-    /**
-     * 侧栏在启动同步/异步导航前声明目标语义，避免多个入口复用同一面板类型时选中条丢失。
-     */
-    public void setPendingPanelNavigationKey(String key) {
-        this.pendingPanelNavigationKey = key == null || key.trim().isEmpty() ? null : key;
+    public void runSidebarAction(String key, Runnable action) {
+        navigationRequests.runSidebarAction(key, action);
     }
 
     public void setCurrentPanel(NCMPanel panel) {
@@ -1254,7 +1245,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     public void navigateAsync(String label, Supplier<NCMPanel> loader) {
         if (loader == null) return;
-        this.navigateDeferred(new DeferredPanel(label, loader));
+        this.setCurrentPanel(new DeferredPanel(label, loader));
     }
 
     /**
@@ -1263,20 +1254,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      */
     public void navigateAsync(String label, String emptyIcon, String emptyMessage, Supplier<NCMPanel> loader) {
         if (loader == null) return;
-        this.navigateDeferred(new DeferredPanel(label, emptyIcon, emptyMessage, loader));
-    }
-
-    /**
-     * 把一张 {@link DeferredPanel} 立刻设为当前页，并把侧栏刚声明的语义键转交给它。
-     *
-     * <p>语义键要在这里转交：{@link #innerSetCurrentPanel} 会把 {@code pendingPanelNavigationKey}
-     * 取走赋给<b>传进来的这一页</b>并清空。如果不先存下来交给加载页，等数据回来换成真页面时
-     * 键已经没了 —— 侧栏高亮就找不到对应的那一行。</p>
-     */
-    private void navigateDeferred(DeferredPanel page) {
-        final String navigationKey = this.pendingPanelNavigationKey;
-        if (navigationKey != null) page.setPendingNavigationKey(navigationKey);
-        this.setCurrentPanel(page);
+        this.setCurrentPanel(new DeferredPanel(label, emptyIcon, emptyMessage, loader));
     }
 
     /** 当前内容页。侧栏用它判断「点的就是当前栏目」，避免把同一页重建一遍、多闪一次转场。 */
@@ -1319,7 +1297,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void handleSourceChanged() {
         NCMPanel current = this.currentPanel;
         this.navigationRequests.invalidate();
-        this.pendingPanelNavigationKey = null;
         history.reset(current);
         if (current instanceof com.muoniumplayer.core.screens.ncm.panels.MusicSearchResultsPanel) {
             this.clearKeepAliveCache();
@@ -1359,7 +1336,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private void innerSetCurrentPanel(NCMPanel panel, boolean shouldCallInit) {
         this.transitionContent.clear();
         invalidateTransitionContent();
-        this.navigationRequests.invalidate();
+        String navigationKey = this.navigationRequests.beginMount();
 
         boolean quietReplace = this.splayerQuietReplaceRequested;
         this.splayerQuietReplaceRequested = false;
@@ -1367,7 +1344,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // Do not turn the same page into both current and previous during a repeated click.
         if (panel == this.currentPanel) {
             this.pendingNavigationBackward = false;
-            this.pendingPanelNavigationKey = null;
             // 同页重复点击不该把「音源切换专场」的口子留给下一次真正的换页。
             this.panelSoloFadeRequested = false;
             return;
@@ -1430,10 +1406,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             }
         }
         if (panel != null) {
-            if (this.pendingPanelNavigationKey != null) {
-                panel.setNavigationKey(this.pendingPanelNavigationKey);
-            }
-            this.pendingPanelNavigationKey = null;
+            if (navigationKey != null) panel.setNavigationKey(navigationKey);
             if (shouldCallInit) {
                 this.currentPanel.onInit();
             } else {
@@ -2178,29 +2151,29 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     return;
                 }
             }
-            // 搜索联想下拉遮住了侧栏的歌单条目与音乐来源卡片，同样必须前置消费。
-            // 光靠组件树内部「命中即 return」管不住：下面这三行是连续调用、没有早退，
-            // 而 onMouseClickReceived 返回的是 void，谁也拿不到「已经被吃掉」这个信息。
-            // 可见性用按下时拍的快照（dispatchClick 的入参），防「按下面板在、松手面板
-            // 没了」的时间窗里点击从联想层漏下去。
+            // 联想下拉跨出顶栏。按下时可见便先交给它，避免松手时穿透新页面。
             if (this.playlistsPanel != null
                     && this.playlistsPanel.consumeSuggestionClick(mouseX, mouseY, mouseButton,
                     suggestionVisible, suggestionRow)) {
                 return;
             }
-            // 顶栏与内容区、侧栏互不重叠，先交给它。菜单的模态消费已在上面先跑过，
-            // 这里只负责按钮、搜索框与音源胶囊的组件树命中。
-            if (this.playlistsPanel != null) {
-                this.playlistsPanel.getHeaderLayer().onMouseClickReceived(mouseX, mouseY, mouseButton);
-                if (isModalOverlayActive()) return;
+            // 与滚轮共用实际布局。先选唯一根节点，回调即使同步换页也不会再点到新页面。
+            if (!basePanel.isHovered(mouseX, mouseY, basePanel.getX(), basePanel.getY(),
+                    basePanel.getWidth(), basePanel.getHeight())) return;
+            switch (PlayerPointer.baseTarget(mouseX, mouseY, currentPanelBg.getX(), currentPanelBg.getY(),
+                    currentPanelBg.getWidth(), currentPanelBg.getHeight())) {
+                case HEADER -> {
+                    if (this.playlistsPanel != null)
+                        this.playlistsPanel.getHeaderLayer().onMouseClickReceived(mouseX, mouseY, mouseButton);
+                }
+                case SIDEBAR -> this.basePanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
+                case PAGE -> {
+                    if (this.currentPanel != null && !this.contentHitStateStale)
+                        this.currentPanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
+                }
+                case CONTROLS -> this.controlsBar.onMouseClickReceived(mouseX, mouseY, mouseButton);
+                default -> { }
             }
-            this.basePanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
-            if (isModalOverlayActive()) return;
-
-            if (this.currentPanel != null && !this.contentHitStateStale)
-                this.currentPanel.onMouseClickReceived(mouseX, mouseY, mouseButton);
-
-            if (!isModalOverlayActive()) this.controlsBar.onMouseClickReceived(mouseX, mouseY, mouseButton);
         } else {
             this.musicLyricsPanel.mouseClicked(mouseX, mouseY, mouseButton);
         }

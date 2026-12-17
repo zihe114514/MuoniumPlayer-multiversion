@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.screens.ncm.panels.CssTransition;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 共用的那条曲线与缩放插值——正是「播放/暂停图标交换」「涟漪」看起来像不像 SPlayer 的全部。
  */
 class SPlayerButtonMotionTest {
+
+    @Test
+    void menuCanReverseAcrossZeroWithoutRestartingOrJumping() {
+        CssTransition reveal = new CssTransition(200, TransitionCurveCache.MOTION);
+        reveal.setTarget(1, -100_000_000L);
+        double shown = reveal.advance(0);
+        assertTrue(shown > 0 && shown < 1);
+        reveal.setTarget(0, 0);
+        assertEquals(shown, reveal.advance(0));
+        assertEquals(0, reveal.advance(200_000_000L));
+        assertTrue(reveal.isSettled());
+    }
 
     @Test
     void reversingPlaybackKeepsTheLastDrawnFrame() {

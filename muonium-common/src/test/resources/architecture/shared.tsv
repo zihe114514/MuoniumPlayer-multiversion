@@ -110,14 +110,14 @@ file com.muoniumplayer.core.screens.ncm.LyricStyleQuickPanel	1936
 file com.muoniumplayer.core.screens.ncm.MusicLyricsPanel	1938
 file com.muoniumplayer.core.screens.ncm.MusicSearchOverlay	935
 file com.muoniumplayer.core.screens.ncm.MusicSourceOverlay	2236
-file com.muoniumplayer.core.screens.ncm.NCMScreen	2911
+file com.muoniumplayer.core.screens.ncm.NCMScreen	2256
 file com.muoniumplayer.core.screens.ncm.NcmSheet	1003
 file com.muoniumplayer.core.screens.ncm.SPlayerSettingsSheet	2321
 file com.muoniumplayer.core.screens.ncm.effects.EffectsWorkbench	2908
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundHost	631
 file com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions	801
 file com.muoniumplayer.core.screens.ncm.panels.ArtistPanel	765
-file com.muoniumplayer.core.screens.ncm.panels.ControlsBar	1490
+file com.muoniumplayer.core.screens.ncm.panels.ControlsBar	1462
 file com.muoniumplayer.core.screens.ncm.panels.DropdownMenu	736
 file com.muoniumplayer.core.screens.ncm.panels.HomePanel	1814
 file com.muoniumplayer.core.screens.ncm.panels.HomeSections	730
@@ -248,10 +248,7 @@ method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#rend
 method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#renderQplayerColumn(LyricLine,int,double,float,float,double,double,double,double,double)	189
 method com.muoniumplayer.core.screens.ncm.MusicLyricsPanel/MusicLyricsPanel#updateLyricPositions(double,double,double,LyricLine,double,boolean)	115
 method com.muoniumplayer.core.screens.ncm.MusicSourceOverlay/MusicSourceOverlay#buildLxUrlDialog()	140
-method com.muoniumplayer.core.screens.ncm.NCMScreen/NCMScreen#dispatchClick(double,double,int,boolean,int)	173
-method com.muoniumplayer.core.screens.ncm.NCMScreen/NCMScreen#drawPlayerContents(int,int,float,float,long,AbstractWidget<?>)	584
-method com.muoniumplayer.core.screens.ncm.NCMScreen/NCMScreen#innerSetCurrentPanel(NCMPanel,boolean)	90
-method com.muoniumplayer.core.screens.ncm.NCMScreen/NCMScreen#keyTyped(char,int)	242
+method com.muoniumplayer.core.screens.ncm.NCMScreen/NCMScreen#innerSetCurrentPanel(NCMPanel,boolean)	86
 method com.muoniumplayer.core.screens.ncm.PartitaLyricRenderer/PartitaLyricRenderer#layout(List<FullscreenLyricStage.Token>,LyricLine,double,double)	83
 method com.muoniumplayer.core.screens.ncm.PendoloLyricRenderer/PendoloLyricRenderer#draw(double,double,double,double,float,double,LyricLine,double)	110
 method com.muoniumplayer.core.screens.ncm.QPlayerFluidLyricBackground/QPlayerFluidLyricBackground#render(double,double,double,double,float,Music)	119
@@ -287,7 +284,7 @@ method com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel/PlaylistPanel#mor
 method com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel/PlaylistPanel#onInit()	111
 method com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel/PlaylistPanel/BatchBar#<init>(TrackBatch)	82
 method com.muoniumplayer.core.screens.ncm.panels.QueuePopover/QueuePopover#onInit()	102
-method com.muoniumplayer.core.screens.ncm.panels.QueuePopover/QueuePopover#onRender(double,double)	116
+method com.muoniumplayer.core.screens.ncm.panels.QueuePopover/QueuePopover#onRender(double,double)	108
 method com.muoniumplayer.core.screens.ncm.panels.RadioDetailPanel/RadioDetailPanel#buildShell()	115
 method com.muoniumplayer.core.screens.ncm.panels.RadioHubPanel/RadioHubPanel#loadTab(Tab)	82
 method com.muoniumplayer.core.screens.onboarding.OnboardingScreen/OnboardingScreen#mouseClickedInner(int,int,int)	97

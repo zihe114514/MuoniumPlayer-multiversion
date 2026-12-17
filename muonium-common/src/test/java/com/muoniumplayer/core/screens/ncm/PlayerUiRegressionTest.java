@@ -3,6 +3,7 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.screens.ncm.panels.ControlsBar;
+import com.muoniumplayer.core.screens.ncm.panels.DeferredPanel;
 import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,44 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises production widget containment without starting Minecraft or native rendering. */
 class PlayerUiRegressionTest {
+    @Test
+    void loadingPageCarriesItsOwnSelectionThroughHistoryReplacement() {
+        var loading = new DeferredPanel("榜单", () -> null);
+        NCMPanel result = new NCMPanel() { @Override public void onInit() {} };
+        var gate = new NavigationRequestGate();
+        var history = new PanelHistory<NCMPanel>(3);
+        gate.runSidebarAction("nav:charts", () -> {
+            loading.setNavigationKey(gate.beginMount());
+            history.push(loading);
+        });
+        assertEquals("nav:charts", loading.getNavigationKey());
+        loading.transferNavigationKey(result);
+        history.replace(result);
+        assertFalse(history.canBack());
+        assertEquals("nav:charts", result.getNavigationKey());
+        assertNull(gate.beginMount());
+        new DeferredPanel("直达", () -> null).transferNavigationKey(result);
+        assertEquals("nav:charts", result.getNavigationKey());
+    }
+
+    @Test
+    void primaryActionChecksButtonAndAvailabilityAtClickTime() {
+        AtomicInteger clicks = new AtomicInteger();
+        boolean[] busy = {false}, disabled = {false};
+        SPlayerButton button = SPlayerButton.icon("action", SPlayerButton.Variant.GHOST)
+                .disabled(() -> disabled[0]).loading(() -> busy[0])
+                .onPrimaryClick(clicks::incrementAndGet);
+        assertFalse(button.onMouseClicked(1, 1, 1));
+        busy[0] = true;
+        assertFalse(button.onMouseClicked(1, 1, 0));
+        busy[0] = false;
+        disabled[0] = true;
+        assertFalse(button.onMouseClicked(1, 1, 0));
+        disabled[0] = false;
+        assertTrue(button.onMouseClicked(1, 1, 0));
+        assertEquals(1, clicks.get());
+    }
+
     @Test
     void controlsStayAScreenSpaceRoot() {
         ControlsBar root = new ControlsBar();

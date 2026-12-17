@@ -358,6 +358,12 @@ public final class SPlayerStyle {
         return frameActive ? FRAME.lastNanos() : System.nanoTime();
     }
 
+    /** 与 frameNanos 同一采样的单调毫秒时间戳，供按毫秒错峰的侧栏使用。 */
+    public static long frameTimeMillis() {
+        return frameNanos() / 1_000_000L;
+    }
+
+    /** 本帧与上一帧的间隔。 */
     public static double frameMillis() {
         return elapsedMillis;
     }

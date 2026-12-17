@@ -2,10 +2,22 @@ package com.muoniumplayer.core.screens.ncm;
 
 import org.junit.jupiter.api.Test;
 
-import static com.muoniumplayer.core.screens.ncm.PlayerWheel.Target.*;
+import static com.muoniumplayer.core.screens.ncm.PlayerPointer.Target.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlayerWheelTest {
+    @Test
+    void clicksAndWheelShareTheRenderedDividerAfterScalingAndResize() {
+        var point = PlayerCoordinates.at(600, 180, 1.5, .75);
+        double x = point.mouseX(), y = point.mouseY();
+        assertEquals(PAGE, PlayerPointer.baseTarget(x, y, 400, 240, 360, 200));
+        assertEquals(HEADER, PlayerPointer.baseTarget(x, y, 400, 241, 360, 200));
+        assertEquals(SIDEBAR, PlayerPointer.baseTarget(x, y, 401, 240, 360, 200));
+        assertEquals(CONTROLS, PlayerPointer.baseTarget(x, y, 200, 80, 360, 160));
+        assertEquals(CONTROLS, PlayerPointer.baseTarget(199, y, 200, 80, 360, 160));
+        assertEquals(NONE, PlayerPointer.baseTarget(560, y, 200, 80, 360, 160));
+    }
+
     @Test
     void overlappingSurfacesHaveExactlyOneWheelOwner() {
         for (int delta : new int[]{-120, 120}) {
@@ -18,7 +30,7 @@ class PlayerWheelTest {
                 PlayerWheel input = PlayerWheel.route(delta, modal, lyrics, menu, controls, queue)
                         .resolveBase(20, 20, 10, 10, 150, 100);
                 int delivered = 0;
-                for (PlayerWheel.Target target : PlayerWheel.Target.values()) {
+                for (PlayerPointer.Target target : PlayerPointer.Target.values()) {
                     delivered += input.forTarget(target);
                 }
                 assertEquals(!modal && !lyrics && menu ? 0 : delta, delivered);

@@ -35,15 +35,15 @@ class DeferredNavigationStaticTest {
         // navigateAsync 的第一件事就是切页：把一张 DeferredPanel 设为当前页。
         String navigate = body(screen, "public void navigateAsync(String label, Supplier<NCMPanel> loader)");
         assertTrue(navigate.contains("new DeferredPanel("));
-        assertTrue(navigate.contains("navigateDeferred("));
+        assertTrue(navigate.contains("this.setCurrentPanel(new DeferredPanel("));
         // 里面不该再有「先发请求、回来再换页」的那套。
         assertFalse(navigate.contains("runAsync"), "navigateAsync 不该自己发请求，加载归 DeferredPanel");
         assertFalse(navigate.contains("runOnMainThread"), "navigateAsync 不该自己收结果，加载归 DeferredPanel");
         // 点完就切页，没有「同一入口加载中就忽略这次点击」那种按 label 的去重。
         assertFalse(screen.contains("pendingNavigationLabel"), "不该再按 label 记「正在加载哪个入口」");
 
-        String deferred = body(screen, "private void navigateDeferred(DeferredPanel page)");
-        assertTrue(deferred.contains("this.setCurrentPanel(page)"));
+        String custom = body(screen, "public void navigateAsync(String label, String emptyIcon");
+        assertTrue(custom.contains("this.setCurrentPanel(new DeferredPanel("));
     }
 
     @Test
@@ -51,16 +51,14 @@ class DeferredNavigationStaticTest {
         String screen = Files.readString(NCM.resolve("NCMScreen.java"));
         String page = read("panels/DeferredPanel.java");
 
-        // 切进来之前把语义键转交给加载页 —— 否则 innerSetCurrentPanel 会把它取走清空。
-        String navigate = body(screen, "private void navigateDeferred(DeferredPanel page)");
-        assertTrue(navigate.contains("page.setPendingNavigationKey("));
+        String mount = body(screen, "private void innerSetCurrentPanel(");
+        int key = mount.indexOf("panel.setNavigationKey(navigationKey)");
+        assertTrue(mount.contains("navigationRequests.beginMount()"));
+        assertTrue(key >= 0 && key < mount.indexOf("this.currentPanel.onInit()"));
 
-        // 等待期间这一页就「是」那个栏目，侧栏高亮的是用户点的那一行。
-        assertTrue(body(page, "public String getNavigationKey()").contains("this.pendingNavigationKey"));
-
-        // 数据回来换成真页面时再转交一次。
         String deliver = body(page, "private void deliver(long ticket, long hostGeneration, NCMPanel panel, Throwable error)");
-        assertTrue(deliver.contains("panel.setNavigationKey(this.pendingNavigationKey)"));
+        int transfer = deliver.indexOf("transferNavigationKey(panel)");
+        assertTrue(transfer >= 0 && transfer < deliver.indexOf("screen.replaceCurrentPanel(panel)"));
     }
 
     @Test

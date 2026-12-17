@@ -558,9 +558,14 @@ class SPlayerSettingsRenderProbeTest {
             double trackX = (Double) invoke(slider, "getX") + (Double) invoke(slider, "getWidth") * .25;
             double midY = (Double) invoke(slider, "getY") + (Double) invoke(slider, "getHeight") * .5;
             sheet.renderWidget(trackX, midY, 0);
-            sheet.onMouseClickReceived(trackX, midY, 0);
-            assertFalse((Boolean) field(slider, "editing"), "点轨道不应进入编辑态");
-            assertTrue((Boolean) field(slider, "dragging"), "点轨道应开始拖动滑条");
+            try {
+                sheet.onMouseClickReceived(trackX, midY, 0);
+                assertFalse((Boolean) field(slider, "editing"), "点轨道不应进入编辑态");
+                assertTrue((Boolean) field(slider, "dragging"), "点轨道应开始拖动滑条");
+            } finally {
+                // 轨道按下立即写入全局设置，同一 JVM 中的后续用例必须看到原值。
+                setting.setValue(before);
+            }
         } finally {
             SPlayerSettingsMotion.clock(null);
         }

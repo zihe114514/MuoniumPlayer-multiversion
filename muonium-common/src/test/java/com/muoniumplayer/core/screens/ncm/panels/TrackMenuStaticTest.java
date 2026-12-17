@@ -167,7 +167,7 @@ class TrackMenuStaticTest {
         assertTrue(child.contains("if (action != null) action.run();"), "点了子项没执行");
         String parent = click.substring(parentBranch, click.indexOf("this.close();", parentBranch));
         assertFalse(parent.contains("this.close();"), "点父项把菜单关掉了：子菜单根本来不及点");
-        assertTrue(parent.contains("this.setSubmenu(index, System.nanoTime());"), "点父项没有展开子菜单");
+        assertTrue(parent.contains("this.setSubmenu(index, SPlayerStyle.frameNanos());"), "点父项没有展开子菜单");
         // 父项分支自己就 return 了，不会落到下面那句「关菜单再执行」上。
         assertTrue(parent.contains("return true;"), "点父项的这一下落到了下层控件上");
 

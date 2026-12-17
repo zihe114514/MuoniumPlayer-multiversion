@@ -175,7 +175,7 @@ final class SidebarSearch {
      */
     void layoutSuggestions() {
         String text = this.searchField.getText() == null ? "" : this.searchField.getText().trim();
-        long now = System.currentTimeMillis();
+        long now = SPlayerStyle.frameTimeMillis();
         boolean eligible = this.selection.update(MusicServices.getCurrentPlatform(), text,
                 this.searchField.isFocused(), now);
         if (eligible && this.selection.ready(now)) {
@@ -237,11 +237,7 @@ final class SidebarSearch {
     /**
      * 联想面板范围内的点击由它自己处理，并且不再往下传。
      *
-     * <p>为什么不能只靠组件树的短路（{@code iterateChildrenMouseClick} 一命中就 return）：
-     * {@link NCMScreen#mouseClicked} 会把同一次点击「依次」交给 basePanel、currentPanel、
-     * controlsBar，中间没有早退；而 {@code onMouseClickReceived} 返回的是 void，上层根本拿不到
-     * 「这一下已经被吃掉了」这个信息。项目里音质弹窗（{@code ControlsBar#consumeQualityMenuClick}）
-     * 与队列抽屉（{@code PlayQueuePanel#consumeClick}）就是为同一个问题加的前置消费口，这里照办。</p>
+     * <p>联想面板从顶栏伸到内容区，必须先于普通分区命中，否则点击会落入下方的歌曲行。</p>
      *
      * <p>命中判定走「面板与行自己的矩形」，不看 {@code isHovering()}：悬停状态是渲染时算出来的，
      * 依赖它就等于依赖「这一帧确实渲染过、而且没有被别的组件抢走悬停」，而这个前置口是在渲染之外

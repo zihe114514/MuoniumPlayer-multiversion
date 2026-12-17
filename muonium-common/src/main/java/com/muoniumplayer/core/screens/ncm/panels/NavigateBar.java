@@ -358,11 +358,7 @@ public class NavigateBar extends NCMPanel {
                 this.setBounds(NavigateBar.this.getWidth(), sidebarListTop());
                 this.setPosition(0, 0);
             });
-            this.setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                goHome();
-                return true;
-            });
+            this.onPrimaryClick(() -> goHome());
         }
 
         @Override
@@ -426,11 +422,7 @@ public class NavigateBar extends NCMPanel {
         SectionHeader withAction(String icon, Runnable run) {
             this.setClickable(true);
             this.action = SPlayerButton.icon(icon, SPlayerButton.Variant.TERTIARY).iconSize(SPlayerStyle.px(14));
-            this.action.setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                run.run();
-                return true;
-            });
+            this.action.onPrimaryClick(run);
             this.action.setBeforeRenderCallback(() -> {
                 double size = SPlayerStyle.px(26);
                 double rowTop = this.divider ? SPlayerStyle.px(9) : 0;

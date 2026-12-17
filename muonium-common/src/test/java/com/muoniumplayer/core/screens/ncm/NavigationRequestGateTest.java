@@ -4,6 +4,31 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationRequestGateTest {
+    @Test void openingASheetOrAbortingAnActionCannotSelectTheNextPage() {
+        var gate = new NavigationRequestGate();
+        long search = gate.begin();
+        gate.runSidebarAction("nav:spotify-devices", () -> {});
+        assertTrue(gate.isCurrent(search));
+        assertNull(gate.beginMount());
+        assertFalse(gate.isCurrent(search));
+        assertThrows(IllegalStateException.class, () -> gate.runSidebarAction("nav:login", () -> {
+            throw new IllegalStateException();
+        }));
+        assertNull(gate.beginMount());
+    }
+
+    @Test void onlyTheFirstMountOwnsTheSidebarKeyAndSourceChangesCancelIt() {
+        var gate = new NavigationRequestGate();
+        gate.runSidebarAction("nav:radio", () -> {
+            assertEquals("nav:radio", gate.beginMount());
+            assertNull(gate.beginMount());
+        });
+        gate.runSidebarAction("nav:liked", () -> {
+            gate.invalidate();
+            assertNull(gate.beginMount());
+        });
+    }
+
     @Test void latestSearchWinsEvenWhenOldResultsArriveLast() {
         NavigationRequestGate gate = new NavigationRequestGate();
         long oldSearch = gate.begin();

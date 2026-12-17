@@ -88,22 +88,14 @@ class SidebarHeader extends Panel {
         SPlayerButton back = SPlayerButton.icon(SPlayerIcons.CHEVRON_LEFT, SPlayerButton.Variant.TERTIARY);
         back.disabled(() -> !NCMScreen.getInstance().canNavigateBack());
         back.setTooltip("返回");
-        back.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            NCMScreen.getInstance().navigateBack();
-            return true;
-        });
+        back.onPrimaryClick(() -> NCMScreen.getInstance().navigateBack());
         back.setBeforeRenderCallback(() -> back.setBounds(layout.gap, this.rowTop(), this.buttonSize(), this.buttonSize()));
         this.addChild(back);
 
         SPlayerButton forward = SPlayerButton.icon(SPlayerIcons.CHEVRON_RIGHT, SPlayerButton.Variant.TERTIARY);
         forward.disabled(() -> !NCMScreen.getInstance().canNavigateForward());
         forward.setTooltip("前进");
-        forward.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            NCMScreen.getInstance().navigateForward();
-            return true;
-        });
+        forward.onPrimaryClick(() -> NCMScreen.getInstance().navigateForward());
         forward.setBeforeRenderCallback(() -> forward.setBounds(
                 back.getRelativeX() + back.getWidth() + layout.backGap, this.rowTop(),
                 this.buttonSize(), this.buttonSize()));
@@ -130,7 +122,7 @@ class SidebarHeader extends Panel {
             SidebarLayoutMotion sourceMotion = new SidebarLayoutMotion(null);
             source.setAlpha(0f);
             source.setTransformations(() -> {
-                sourceMotion.tick(System.currentTimeMillis(), 0.0, 600.0 / SheetClock.speed());
+                sourceMotion.tick(SPlayerStyle.frameTimeMillis(), 0.0, 600.0 / SheetClock.speed());
                 source.setAlpha(sourceMotion.alpha());
                 SharedConstants.api.getGLStateManager().translate(0.0, sourceMotion.offset() * .5, 0.0);
                 if (sourceMotion.isFinished()) source.setTransformations(null);
@@ -145,11 +137,7 @@ class SidebarHeader extends Panel {
         SPlayerButton refresh = SPlayerButton.icon(SPlayerIcons.REFRESH, SPlayerButton.Variant.TERTIARY)
                 .loading(() -> REFRESH.spinning());
         refresh.setTooltip(() -> REFRESH.spinning() ? "正在刷新歌单…" : "刷新账号歌单");
-        refresh.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            REFRESH.refresh();
-            return true;
-        });
+        refresh.onPrimaryClick(() -> REFRESH.refresh());
         refresh.setBeforeRenderCallback(() -> refresh.setBounds(
                 source.getRelativeX() + source.getWidth() + layout.gap, this.rowTop(),
                 this.buttonSize(), this.buttonSize()));
@@ -159,11 +147,7 @@ class SidebarHeader extends Panel {
         SPlayerButton announcement = SPlayerButton.icon(SPlayerIcons.MEGAPHONE, SPlayerButton.Variant.TERTIARY)
                 .badge(AnnouncementChecker::hasUnread);
         announcement.setTooltip("公告");
-        announcement.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            NCMScreen.getInstance().openAnnouncements();
-            return true;
-        });
+        announcement.onPrimaryClick(() -> NCMScreen.getInstance().openAnnouncements());
         announcement.setBeforeRenderCallback(() -> announcement.setBounds(
                 refresh.getRelativeX() + refresh.getWidth() + layout.gap, this.rowTop(),
                 this.buttonSize(), this.buttonSize()));
@@ -173,11 +157,7 @@ class SidebarHeader extends Panel {
                 .active(() -> this.menuOpen)
                 .badge(AnnouncementChecker::hasUnread);
         this.settingsButton.setTooltip("设置");
-        this.settingsButton.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            this.menuOpen = !this.menuOpen;
-            return true;
-        });
+        this.settingsButton.onPrimaryClick(() -> this.menuOpen = !this.menuOpen);
         this.settingsButton.setBeforeRenderCallback(() -> this.settingsButton.setBounds(
                 this.getWidth() - layout.gap - this.buttonSize(), this.rowTop(), this.buttonSize(), this.buttonSize()));
         this.addChild(this.settingsButton);
@@ -191,11 +171,7 @@ class SidebarHeader extends Panel {
         SPlayerButton downloads = SPlayerButton.icon(SPlayerIcons.DOWNLOAD, SPlayerButton.Variant.TERTIARY)
                 .badge(() -> DownloadCatalog.activeTasks() > 0 || DownloadCatalog.waitingTasks() > 0);
         downloads.setTooltip("下载管理");
-        downloads.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            NCMScreen.getInstance().openDownloadManager();
-            return true;
-        });
+        downloads.onPrimaryClick(() -> NCMScreen.getInstance().openDownloadManager());
         downloads.setBeforeRenderCallback(() -> downloads.setBounds(
                 account.getRelativeX() - layout.gap - this.buttonSize(), this.rowTop(),
                 this.buttonSize(), this.buttonSize()));

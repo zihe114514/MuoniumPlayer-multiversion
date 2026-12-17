@@ -18,6 +18,7 @@ import com.muoniumplayer.core.utils.cursor.CursorUtils;
 import java.awt.*;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -979,6 +980,23 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         }
         // 行与按钮一屏就是几十个，这里用单色描边（一次成型的实线），不走四角渐变那个 shader。
         roundedOutline(x, y, width, height, radius, .5, new Color(255, 255, 255, alpha));
+    }
+
+    /** 只有主键执行业务动作。需要右键或相对坐标时使用 setOnClickCallback。 */
+    public SELF onPrimaryClick(Runnable action) {
+        return setOnClickCallback((x, y, button) -> {
+            if (button != 0) return false;
+            action.run();
+            return true;
+        });
+    }
+
+    /** 点击时复核权限。已失效的动作仍消费主键，不能穿透到下层。 */
+    public void onPrimaryClick(BooleanSupplier enabled, Runnable action) {
+        if (enabled == null) onPrimaryClick(action);
+        else onPrimaryClick(() -> {
+            if (enabled.getAsBoolean()) action.run();
+        });
     }
 
     public SELF setOnClickCallback(OnClickCallback callback) {

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.management.FontManager;
@@ -47,10 +48,8 @@ import io.github.humbleui.types.RRect;
 import java.util.List;
 
 
-/**
- */
+/** 播放器底栏。装配传输、曲目和工具控件，统一布局并协调浮层输入。 */
 public class ControlsBar extends NCMPanel {
-
 
     private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
     private PlaybackBarFrame playback = PlaybackBarFrame.EMPTY;
@@ -60,13 +59,6 @@ public class ControlsBar extends NCMPanel {
     private String lyricPrewarmTrackKey;
 
     private boolean qualityMenuOpen;
-    /**
-     * 展开/收起的动画进度，0 为完全收起、1 为完全展开。由音质按钮的每帧回调推进：按钮常驻可见，
-     * 而弹出层收起后会被隐藏、回调不再执行，进度放在弹出层里就没有帧可以播完收起动画。
-     */
-    private double qualityMenuAnimation;
-    /** 上一帧的时刻。音质菜单和待播抽屉一样按实时毫秒推进，不再用帧耦合的指数逼近。 */
-    private long qualityMenuLastFrameNanos;
     private RoundedRectWidget qualityMenuBackground;
     private RoundedRectWidget[] qualityOptions;
     private SPlayerButton qualityPage;
@@ -146,6 +138,9 @@ public class ControlsBar extends NCMPanel {
             + QUALITY_HEADER_HINT + QUALITY_HEADER_PAD_BOTTOM + QUALITY_HEADER_LINE;
     /** 一帧最多折算这么多毫秒：只挡切后台回来这类断档，正常卡顿照常按实时走。 */
     private static final double QUALITY_MAX_FRAME_MS = 40.0;
+    /** 由常驻播放栏推进。标签隐藏时菜单仍能完成退场。 */
+    private final ReversibleProgress qualityMenuAnimation = new ReversibleProgress(
+            QUALITY_OPEN_MS, QUALITY_CLOSE_MS, QUALITY_MAX_FRAME_MS);
 
     /**
      * 一行选项需要的宽度：{@code px-2.5} 左右内边距 + 文字 + 对勾位。对勾位无论选没选中都留
@@ -192,7 +187,7 @@ public class ControlsBar extends NCMPanel {
 
     /** 弹出层在动画彻底结束前必须继续渲染，否则收起会变成瞬间消失。 */
     private boolean isQualityMenuVisible() {
-        return qualityMenuOpen || qualityMenuAnimation > .004;
+        return qualityMenuOpen || qualityMenuAnimation.value() > .004;
     }
 
     /** 音质菜单当前是否打开（NCMScreen.layout() 重建控件时用来迁移状态）。 */
@@ -211,7 +206,7 @@ public class ControlsBar extends NCMPanel {
         if (this.qualityMenuOpen) return;
         prepareQualityMenu();
         this.qualityMenuOpen = true;
-        this.qualityMenuAnimation = 1;
+        this.qualityMenuAnimation.jump(true);
     }
 
     /**
@@ -696,11 +691,7 @@ public class ControlsBar extends NCMPanel {
                 ? "私人FM（播放顺序不可用）"
                 : CloudMusic.isHeartModeActive() ? "心动模式（点击退出）"
                 : "播放顺序：" + CloudMusic.playMode.getDisplayName() + "（右键无缝交接）");
-        listenTogether.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-            if (mouseButton != 0) return false;
-            NCMScreen.getInstance().openListenTogether();
-            return true;
-        });
+        listenTogether.onPrimaryClick(() -> NCMScreen.getInstance().openListenTogether());
         // 房间开着时与点亮状态同步加个「进行中」，静态时只报功能名。
         listenTogether.setTooltip(() -> ListenTogetherService.isActive() || MpPartyClient.inRoom()
                 ? "一起听（进行中）"
@@ -781,11 +772,7 @@ public class ControlsBar extends NCMPanel {
                         || com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.isEnabled())
                 .primaryTint(false)
                 .iconSize(SPlayerStyle.px(20));
-        viperToggle.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-            if (mouseButton != 0) return false;
-            NCMScreen.getInstance().openViperEffects();
-            return true;
-        });
+        viperToggle.onPrimaryClick(() -> NCMScreen.getInstance().openViperEffects());
         // ViPER 或场景声学任一开启时点亮；环境选曲不是输出音效，不参与这个指示。
         viperToggle.setTooltip(() -> ViperRuntime.isEnabled()
                 || com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.isEnabled()
@@ -797,11 +784,7 @@ public class ControlsBar extends NCMPanel {
                 .disabled(() -> !hasPlayableTrack())
                 .iconSize(SPlayerStyle.px(20));
         lyrics.setTooltip("歌词");
-        lyrics.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            openLyricsFrom(playingCover);
-            return true;
-        });
+        lyrics.onPrimaryClick(() -> openLyricsFrom(playingCover));
         this.addChild(lyrics);
         SPlayerButton queueToggle = buildQueueToggle();
         SPlayerButton[] tools = {trackMore, queueToggle, lyrics, volume, viperToggle};
@@ -1069,11 +1052,7 @@ public class ControlsBar extends NCMPanel {
 
         private SpeedChip() {
             this.setShouldOverrideMouseCursor(true);
-            this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                if (mouseButton != 0) return false;
-                NCMScreen.getInstance().openPlaybackSpeed();
-                return true;
-            });
+            this.onPrimaryClick(() -> NCMScreen.getInstance().openPlaybackSpeed());
         }
 
         @Override
@@ -1270,14 +1249,7 @@ public class ControlsBar extends NCMPanel {
      * 被隐藏的控件不再执行回调，动画挂在它身上就会停在半路。
      */
     private void advanceQualityMenu() {
-        long clockNow = System.nanoTime();
-        double frameMs = qualityMenuLastFrameNanos == 0L ? 0.0
-                : Math.min(QUALITY_MAX_FRAME_MS, (clockNow - qualityMenuLastFrameNanos) / 1_000_000.0);
-        qualityMenuLastFrameNanos = clockNow;
-        double animationDuration = Math.max(1.0,
-                (qualityMenuOpen ? QUALITY_OPEN_MS : QUALITY_CLOSE_MS) / SheetClock.speed());
-        qualityMenuAnimation = Math.max(0.0, Math.min(1.0, qualityMenuAnimation
-                + (qualityMenuOpen ? frameMs : -frameMs) / animationDuration));
+        qualityMenuAnimation.update(qualityMenuOpen, SPlayerStyle.frameNanos(), SheetClock.speed());
         // 隐藏状态只在这里统一维护：被隐藏的组件不再执行自己的回调，没法自己复活。
         boolean menuVisible = isQualityMenuVisible();
         if (qualityMenuBackground != null) qualityMenuBackground.setHidden(!menuVisible);
@@ -1335,7 +1307,7 @@ public class ControlsBar extends NCMPanel {
                 .setGlassPlate(GlassLook.Surface.PLAYER)
                 .setBeforeRenderCallback(() -> {
                     // 底边固定贴在标签上方，只有上边沿随进度向上展开，看起来是从标签里长出来的。
-                    double progress = smoothProgress(qualityMenuAnimation);
+                    double progress = smoothProgress(qualityMenuAnimation.value());
                     double bottom = qualitySelector.getRelativeY() - SPlayerStyle.px(8);
                     double visibleHeight = Math.max(.01, menuHeight * progress);
                     qualityHeaderReveal = (float) smoothProgress(1.0 - (menuHeight - visibleHeight) / QUALITY_MENU_PADDING);

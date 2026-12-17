@@ -106,15 +106,12 @@ class QueuePopoverStaticTest {
         String popover = read(POPOVER);
         String ticking = between(popover, "public void onRender(double mouseX, double mouseY)",
                 "boolean visible = this.isVisible();");
-        assertTrue(ticking.contains("long clockNow = SPlayerStyle.frameNanos();"), "队列与歌曲行必须共享单调帧时钟");
-        assertTrue(ticking.contains("MAX_FRAME_MS"),
-                "没有单帧上限：切后台回来一帧跨过整条曲线，展开过程直接被跳过");
+        assertTrue(ticking.contains("this.animation.update(this.open, SPlayerStyle.frameNanos(), SheetClock.speed())"));
+        assertTrue(popover.contains("new ReversibleProgress(OPEN_MS, CLOSE_MS, MAX_FRAME_MS)"));
         assertTrue(ticking.contains("SheetClock.speed()"), "时长没有过「界面切换动画速度」倍率");
         assertFalse(ticking.contains("Interpolations.interpolate"),
                 "开关动画又回到帧耦合指数：没有时长也没有终点");
-        // 线性推进到端点再套曲线：中途反悔（连点按钮）才能从当前位置原路折回。
-        assertTrue(ticking.contains("this.open ? frameMs : -frameMs"),
-                "退场不是从当前位置往回走：进场没播完就关，会先跳回全开再重来");
+        // 反向、同帧与长帧的行为由 ReversibleProgressTest 覆盖。
         // SPlayer：popover-in 200ms / popover-out 150ms，退场比进场短。
         assertTrue(constant(popover, "OPEN_MS") > constant(popover, "CLOSE_MS"),
                 "退场比进场还磨蹭：关闭应当比打开果断");

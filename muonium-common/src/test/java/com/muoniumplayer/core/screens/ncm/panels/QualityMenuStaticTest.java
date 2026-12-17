@@ -109,16 +109,13 @@ class QualityMenuStaticTest {
         String ticking = between(body, "private void advanceQualityMenu()", "private void buildQualityMenu(");
         assertFalse(ticking.contains("Interpolations.interpolate"),
                 "展开动画又回到帧耦合指数：没有时长也没有终点，读起来是「先窜一下再慢慢糊住」");
-        assertTrue(ticking.contains("System.nanoTime"), "没有自己的真实时间来源");
-        assertTrue(ticking.contains("QUALITY_MAX_FRAME_MS"),
-                "没有单帧上限：切后台回来一帧跨过整条曲线，展开过程直接被跳过");
+        assertTrue(ticking.contains("qualityMenuAnimation.update(qualityMenuOpen, SPlayerStyle.frameNanos(), SheetClock.speed())"));
+        assertTrue(body.contains("QUALITY_OPEN_MS, QUALITY_CLOSE_MS, QUALITY_MAX_FRAME_MS"));
         // 倍率只该有一份，第二份迟早和 HUD 编辑器里那一档对不上。
         assertTrue(ticking.contains("SheetClock.speed()"), "时长没有过「界面切换动画速度」倍率");
         assertFalse(ticking.contains("playerUiSwitchSpeed"),
                 "播放条自己写了一份 playerUiSwitchSpeed：该复用 SheetClock.speed()");
-        // 线性推进到端点再套曲线：中途反悔（连点按钮）才能从当前位置原路折回。
-        assertTrue(ticking.contains("qualityMenuOpen ? frameMs : -frameMs"),
-                "退场不是从当前位置往回走：进场没播完就关，会先跳回全开再重来");
+        // 反向、同帧与长帧的行为由 ReversibleProgressTest 覆盖。
         String constants = between(body, "QUALITY_OPEN_MS", "QUALITY_MAX_FRAME_MS");
         assertTrue(constants.contains("QUALITY_OPEN_MS = ") && constants.contains("QUALITY_CLOSE_MS = "),
                 "进退场时长常量被拆走了");

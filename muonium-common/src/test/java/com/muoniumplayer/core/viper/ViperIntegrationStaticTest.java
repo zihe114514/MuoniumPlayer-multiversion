@@ -100,7 +100,7 @@ class ViperIntegrationStaticTest {
         assertTrue(screen.contains("this.viperOverlay.onHostClosed();"), "重复打开先结算旧会话");
 
         String bar = shared("com/muoniumplayer/core/screens/ncm/panels/ControlsBar.java");
-        assertTrue(bar.contains("NCMScreen.getInstance().openViperEffects();"), "播放条入口指向面板");
+        assertTrue(bar.contains("viperToggle.onPrimaryClick(() -> NCMScreen.getInstance().openViperEffects());"), "播放条入口指向面板");
 
         String entry = shared("com/muoniumplayer/core/screens/ncm/ViperOverlay.java");
         assertTrue(entry.contains("extends EffectsWorkbench"), "原播放条入口只保留薄壳");

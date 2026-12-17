@@ -59,6 +59,7 @@ final class SidebarTransitions {
     private final List<PlaylistItem> retiringRows = new ArrayList<>();
     /** 退场起算时刻；{@code <= 0} 表示这一批还没开始（第一次推进回调时记，避免装配到渲染之间的空档算进时长）。 */
     private long retiringStartedAt;
+    private boolean retiringStarted;
     /** 逐行退场时长，单位为毫秒。 */
     private static final long RETIRE_MILLIS = 150L;
     /** 逐行错开的间隔，与退场时长同量级：十二行也就多拖 132ms，不会变成排队等消失。 */
@@ -125,7 +126,7 @@ final class SidebarTransitions {
 
     static void applyRelocationTransform(AbstractWidget<?> widget, SidebarLayoutMotion motion, double durationMillis) {
         widget.setTransformations(() -> {
-            motion.tick(System.currentTimeMillis(), widget.getRelativeY(), durationMillis);
+            motion.tick(SPlayerStyle.frameTimeMillis(), widget.getRelativeY(), durationMillis);
             widget.setAlpha(motion.alpha());
             if (motion.isFinished()) {
                 widget.setTransformations(null);
@@ -196,10 +197,7 @@ final class SidebarTransitions {
         // 和已购专辑也都可能落到 NeteaseDiscoveryPanel。点击时把语义键交给目标页，异步加载完成后仍能
         // 精确恢复这一个高亮条，而不是按 instanceof 猜成“主页”。
         final Runnable originalAction = item.onClick;
-        item.onClick = () -> {
-            NCMScreen.getInstance().setPendingPanelNavigationKey(navigationKey);
-            originalAction.run();
-        };
+        item.onClick = () -> NCMScreen.getInstance().runSidebarAction(navigationKey, originalAction);
         this.sidebarRows.put(key, item);
         this.sidebarEntries.put(key, item);
         item.setBounds(Math.max(1, bar.getWidth() - SPlayerStyle.px(24)), item.rowHeight());
@@ -215,7 +213,7 @@ final class SidebarTransitions {
     private void retireRows(Collection<PlaylistItem> leaving) {
         for (PlaylistItem stale : new ArrayList<>(this.retiringRows)) this.retirementLayer.getChildren().remove(stale);
         this.retiringRows.clear();
-        this.retiringStartedAt = 0L;
+        this.retiringStarted = false;
         if (leaving == null || leaving.isEmpty()) return;
 
         double leftInset = SPlayerStyle.px(12);
@@ -233,8 +231,11 @@ final class SidebarTransitions {
     /** 每帧推进退场：旧行向左淡出，旧标题淡出；演完就从裁剪层摘掉。 */
     void advanceRetiringRows() {
         if (this.retiringRows.isEmpty() && this.retiringSections.isEmpty()) return;
-        long now = System.currentTimeMillis();
-        if (this.retiringStartedAt <= 0L) this.retiringStartedAt = now;
+        long now = SPlayerStyle.frameTimeMillis();
+        if (!retiringStarted) {
+            retiringStarted = true;
+            retiringStartedAt = now;
+        }
         long elapsed = now - this.retiringStartedAt;
 
         double leftInset = SPlayerStyle.px(12);

@@ -63,11 +63,7 @@ final class SidebarSuggestionRow extends Panel {
 
         // 正常路径是 SidebarSearch#consumeSuggestionClick（在 NCMScreen 里前置消费、早退），
         // 这里留着组件树这一条只是兜底：两条路走同一个 selectSuggestion，行为一致。
-        this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-            if (mouseButton != 0) return false;
-            search.selectSuggestion(this.index);
-            return true;
-        });
+        this.onPrimaryClick(() -> search.selectSuggestion(this.index));
     }
 
     /** 键盘高亮与鼠标悬停用同一套视觉：两者都表示"回车/点击会选这一条"。 */

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -249,7 +250,7 @@ final class PlaylistItem extends Panel {
     }
 
     private int inkColor() {
-        float t = this.activeProgress < 0f ? (this.selected ? 1f : 0f) : this.activeProgress;
+        float t = activeProgress == null ? (selected ? 1f : 0f) : (float) activeProgress.value();
         return this.inkColor(t);
     }
 
@@ -271,31 +272,15 @@ final class PlaylistItem extends Panel {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    private float activeProgress = -1f;
-    private long activeLastNanos;
+    private ReversibleProgress activeProgress;
     private double highlightOffset;
 
     private float advanceActiveProgress() {
-        float target = this.selected ? 1f : 0f;
-        long now = SPlayerStyle.frameNanos();
-        long prev = this.activeLastNanos;
-        this.activeLastNanos = now;
-        if (this.activeProgress < 0f) {
-            this.activeProgress = target;
-            return target;
+        if (activeProgress == null) {
+            activeProgress = new ReversibleProgress(220.0, 220.0, 64.0);
+            activeProgress.jump(selected);
         }
-        if (prev == 0L || Math.abs(target - this.activeProgress) <= .001f) {
-            this.activeProgress = target;
-            return target;
-        }
-        double dt = Math.min(64.0, Math.max(0.0, (now - prev) / 1_000_000.0));
-        float step = (float) (dt / 220.0);
-        if (this.activeProgress < target) {
-            this.activeProgress = Math.min(target, this.activeProgress + step);
-        } else {
-            this.activeProgress = Math.max(target, this.activeProgress - step);
-        }
-        return this.activeProgress;
+        return (float) activeProgress.update(selected, SPlayerStyle.frameNanos(), 1);
     }
 
     /**

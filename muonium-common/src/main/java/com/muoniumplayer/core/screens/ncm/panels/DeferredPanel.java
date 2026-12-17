@@ -63,13 +63,6 @@ public final class DeferredPanel extends NCMPanel {
      * 的真实状态，与控件正在演哪一段淡入淡出无关。</p>
      */
     private boolean loading;
-    /**
-     * 侧栏这一行的语义键，由 {@link NCMScreen#navigateAsync} 在切进来之前转交。
-     *
-     * <p>加载页自己就是当前页，所以 {@code getNavigationKey()} 直接返回它 —— 等待期间侧栏
-     * 高亮的是用户点的那一行，而不是停在原来的位置。数据回来换成真页面时再转交给它。</p>
-     */
-    private String pendingNavigationKey;
     /** 每次发起加载加一；回调靠它认出自己是不是最新那一次。 */
     private long attempt;
     /** 关闭播放器后为真：这一页不再属于任何宿主，迟到的一律作废。 */
@@ -86,19 +79,9 @@ public final class DeferredPanel extends NCMPanel {
         this.loader = loader == null ? () -> null : loader;
     }
 
-
-    /** 切进来之前由 {@link NCMScreen#navigateAsync} 转交，见 {@link #pendingNavigationKey}。 */
-    public void setPendingNavigationKey(String key) {
-        this.pendingNavigationKey = key == null || key.trim().isEmpty() ? null : key;
-    }
-
-    /**
-     * 加载期间这一页就「是」那个栏目：侧栏靠它高亮用户点的那一行。
-     * 原来的实现要等数据回来才高亮，等待期间高亮条停在原地，像是没点上。
-     */
-    @Override
-    public String getNavigationKey() {
-        return this.pendingNavigationKey != null ? this.pendingNavigationKey : super.getNavigationKey();
+    /** 只覆盖由侧栏指定的目标，保留直达页面自带的默认栏目。 */
+    public void transferNavigationKey(NCMPanel target) {
+        if (getNavigationKey() != null) target.setNavigationKey(getNavigationKey());
     }
 
     @Override
@@ -181,9 +164,7 @@ public final class DeferredPanel extends NCMPanel {
         }
 
         if (error == null && panel != null) {
-            // 语义键转交给真页面：replaceCurrentPanel 走 innerSetCurrentPanel 时，屏幕上的
-            // pendingPanelNavigationKey 已经被这一页取走清空了，不转交的话侧栏高亮会掉。
-            if (this.pendingNavigationKey != null) panel.setNavigationKey(this.pendingNavigationKey);
+            transferNavigationKey(panel);
             screen.replaceCurrentPanel(panel);
             return;
         }

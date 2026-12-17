@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -114,8 +115,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
 
     private boolean open;
     /** 0 为完全收起、1 为完全展开。线性推进，曲线在读的时候才套。 */
-    private double animation;
-    private long lastFrameNanos;
+    private final ReversibleProgress animation = new ReversibleProgress(OPEN_MS, CLOSE_MS, MAX_FRAME_MS);
     private double anchorRight = Double.NaN;
     /** 表头实际高度：两行字 + 上下内边距。 */
     private double headerHeight;
@@ -246,7 +246,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
 
     /** 收起动画播完之前仍然要渲染，否则关闭会变成瞬间消失。 */
     public boolean isVisible() {
-        return this.open || this.animation > .004;
+        return this.open || this.animation.value() > .004;
     }
 
     public void toggle() {
@@ -272,15 +272,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        long clockNow = SPlayerStyle.frameNanos();
-        double frameMs = this.lastFrameNanos == 0L ? 0.0
-                : Math.min(MAX_FRAME_MS, (clockNow - this.lastFrameNanos) / 1_000_000.0);
-        this.lastFrameNanos = clockNow;
-        // 线性推进到 0 或 1：中途反悔（连点开关）从当前位置往回走，不先跳回端点重来。
-        double duration = Math.max(1.0, (this.open ? OPEN_MS : CLOSE_MS) / SheetClock.speed());
-        this.animation = Math.max(0.0, Math.min(1.0,
-                this.animation + (this.open ? frameMs : -frameMs) / duration));
-
+        this.animation.update(this.open, SPlayerStyle.frameNanos(), SheetClock.speed());
         boolean visible = this.isVisible();
         // 子组件的显隐只在父级定一次：beforeRender 回调要等子组件自己的 renderWidget 跑起来
         // 才执行，那一帧它已经被画出来了。content 的可见性交给它自己（它要播收起动画）。
@@ -294,7 +286,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         if (!visible) return;
 
         // SPlayer 的 popover-in：opacity 0→1 与 translateY(6px)→0 同一条 ease-out。
-        double eased = TransitionCurveCache.EXPO.at(this.animation);
+        double eased = TransitionCurveCache.EXPO.at(this.animation.value());
         float alpha = (float) eased;
         // 整块弹层一起淡入淡出：底板、表头、按钮、空状态与列表是同一张纸，不能只有底板在淡、
         // 字浮在半透明板上。宿主（NCMScreen）给的透明度走父子相乘，这里只叠这一层动画的 reveal。

@@ -4,6 +4,17 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SidebarLayoutMotionTest {
+    @Test void frameClockMayCrossZeroDuringDelayedEntrance() {
+        SidebarLayoutMotion motion = new SidebarLayoutMotion(null, 50, 48, SidebarLayoutMotion.EntranceStyle.DEFAULT);
+        motion.tick(-200, 100, 300);
+        motion.tick(-170, 100, 300);
+        assertEquals(0f, motion.alpha());
+        motion.tick(0, 100, 300);
+        assertEquals(.875f, motion.alpha());
+        motion.tick(150, 100, 300);
+        assertTrue(motion.isFinished());
+    }
+
     @Test void everyHeaderActionFitsIncludingUnreadAndDownloading() {
         var layout = new NavigateBar.HeaderLayout();
         for (int width = 148; width <= 960; width += 3) {

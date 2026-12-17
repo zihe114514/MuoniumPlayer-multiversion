@@ -295,7 +295,7 @@ public final class DropdownMenu extends Panel {
         this.closing = false;
         this.armed = false;
         this.setHidden(false);
-        this.reveal.setTarget(1.0, System.nanoTime());
+        this.reveal.setTarget(1.0, SPlayerStyle.frameNanos());
         return true;
     }
 
@@ -304,7 +304,7 @@ public final class DropdownMenu extends Panel {
         if (!this.open) return;
         this.open = false;
         this.closing = true;
-        this.reveal.setTarget(0.0, System.nanoTime(), EXIT_MS, TransitionCurveCache.EASE_IN);
+        this.reveal.setTarget(0.0, SPlayerStyle.frameNanos(), EXIT_MS, TransitionCurveCache.EASE_IN);
     }
 
     @Override
@@ -702,7 +702,7 @@ public final class DropdownMenu extends Panel {
                 this.hovered = index;
                 this.lastLocalX = relativeX;
                 this.lastLocalY = relativeY;
-                this.setSubmenu(index, System.nanoTime());
+                this.setSubmenu(index, SPlayerStyle.frameNanos());
                 return true;
             }
             this.close();
