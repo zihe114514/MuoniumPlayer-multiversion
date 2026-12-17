@@ -1,9 +1,17 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.cover;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.ExternalArtwork;
+import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.music.KuwoMusicService;
+import com.muoniumplayer.core.ncm.music.LocalMusicLibrary;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.SmtcPublisher;
+import com.muoniumplayer.core.ncm.music.YouTubeProxySettings;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.switching.TrackMatching;
 import com.muoniumplayer.core.rendering.GaussianKernel;
@@ -13,12 +21,11 @@ import com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture;
 import com.muoniumplayer.core.rendering.texture.DynamicTexture;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.texture.Textures;
+import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.network.HttpUtils;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
-
-import com.muoniumplayer.core.settings.HudConfig;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -36,7 +43,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.ByteArrayOutputStream;
-import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HashMap;
@@ -52,7 +58,7 @@ import org.w3c.dom.Node;
  *
  * <p>本服务刻意保留既有的异步任务边界：主封面纹理一下载完成就立即上传，而模糊歌词纹理则在另一个独立任务上生成。</p>
  */
-final class MusicCoverService {
+public final class MusicCoverService {
 
     private static final Kernel GAUSSIAN_KERNEL = new Kernel(41, 41, GaussianKernel.generate(41));
     private static final CoverRequests REQUESTS = new CoverRequests();
@@ -93,7 +99,7 @@ final class MusicCoverService {
     private MusicCoverService() {
     }
 
-    static void loadMusicCover(Music music, boolean forceReload) {
+    public static void loadMusicCover(Music music, boolean forceReload) {
         Location musicCover = music.getCoverLocation();
         Location musicCoverSmall = music.getSmallCoverLocation();
         Location musicCoverBlur = music.getBlurredCoverLocation();
@@ -157,7 +163,7 @@ final class MusicCoverService {
      * <p>任何一步失败(未登录、这首歌没有动态封面、ffmpeg 不存在、视频损坏、超时)都只是保持静态封面,
      * 不影响播放,也不会重试到打爆接口。</p>
      */
-    static void loadDynamicMusicCover(final Music music) {
+    public static void loadDynamicMusicCover(final Music music) {
         if (!supportsDynamicCover(music)) {
             return;
         }
@@ -420,16 +426,11 @@ final class MusicCoverService {
     }
 
     /** 动态封面已经就绪时返回它,否则返回给定的静态封面。渲染层用这个决定绑哪张纹理。 */
-    static Location preferredCoverLocation(Music music, Location fallback) {
-        if (music == null) {
-            return fallback;
-        }
-        // 镜像中且外部播放器自己给了封面：它排第一。那台播放器正在播的就是这首歌，它自己
-        // 报的图比我们去曲库猜一张更可信；它没给图时这里返回 null，下面的曲库链原样接管。
+    public static Location preferredCoverLocation(Music music, Location fallback) {
+        if (music == null) return fallback;
+        // 优先使用外部播放器提供的原图，其次是已就绪的动态封面，最后用调用方的静态图。
         Location external = ExternalArtwork.coverLocation(music);
-        if (external != null) {
-            return external;
-        }
+        if (external != null) return external;
         Location dynamic = music.getDynamicCoverLocation();
         return TextureManager.getInstance().getTexture(dynamic) != null ? dynamic : fallback;
     }
@@ -441,7 +442,7 @@ final class MusicCoverService {
      * 这条只需要「一张静止的专辑图」，而它跑在后台线程上，越简单越好推理。解不出来
      * （文件损坏、格式不认识、超大）一律返回 null，调用方退回曲库封面。</p>
      */
-    static BufferedImage decodeStillCover(byte[] imageBytes) {
+    public static BufferedImage decodeStillCover(byte[] imageBytes) {
         if (imageBytes == null || imageBytes.length == 0) {
             return null;
         }
@@ -615,7 +616,7 @@ final class MusicCoverService {
         return total;
     }
 
-    static BufferedImage gaussianBlur(BufferedImage image, int blur) {
+    public static BufferedImage gaussianBlur(BufferedImage image, int blur) {
         return gaussianBlur(image, blur, false);
     }
 
@@ -720,15 +721,10 @@ final class MusicCoverService {
     private static void loadCoverTextures(Music owner, CoverCache.Cover data, CoverRequests.Ticket ticket,
                                           Location musicCover, Location musicCoverBlur) {
         BufferedImage coverImage = data.image;
-        CoverCache.Colors colors = data.colors();
+        CoverColors colors = data.colors();
         ticket.publish(music -> {
-            music.setCoverPalette(colors.palette().clone());
-            music.setRepresentativeColors(colors.representatives().clone());
-            if (music == CloudMusic.currentlyPlaying) {
-                CloudMusic.publishCoverColors(music);
-                // A late subscriber can be on the client thread. SMTC writes belong on a worker.
-                if (data.encoded != null) MultiThreadingUtil.runAsync(() -> SmtcPublisher.offerCoverArt(music, data.encoded));
-            }
+            colors.applyTo(music);
+            SmtcPublisher.offerCoverArt(music, data.encoded);
         });
         CoverRequests.Ticket blur = ticket.replaceIfCurrent(musicCoverBlur);
         if (blur == null) return;
@@ -742,7 +738,7 @@ final class MusicCoverService {
             reportCoverFailure(failure);
             return null;
         });
-        com.muoniumplayer.core.screens.ncm.CoverBackdropArtwork.publish(owner.getStableKey(), coverImage);
+        CoverBackdropArtwork.publish(owner.getStableKey(), coverImage);
     }
 
     /**
@@ -753,7 +749,7 @@ final class MusicCoverService {
      * 测试都假定 ARGB；二是把「输出与输入互相独立」变成显式保证，不依赖 filter 不改源图
      * 这一实现细节。相比旧版（预拷贝 + 卷积产出）少了一次整图分配。</p>
      */
-    static BufferedImage blurCover(BufferedImage coverImage) {
+    public static BufferedImage blurCover(BufferedImage coverImage) {
         if (coverImage == null) {
             return null;
         }

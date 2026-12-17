@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.cover;
 
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;

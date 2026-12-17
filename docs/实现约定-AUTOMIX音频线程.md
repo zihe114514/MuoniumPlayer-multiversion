@@ -74,8 +74,8 @@ session / player`，不经过 `prepareAndPlaySong`。凡是「这一首开始播
   播完自动切下一首才被普通起播纠正。**为什么不会自己恢复**：下一首的封面通常已经被
   `preloadNextCover` 提过，纹理在、色板也在，交接尾部的 `loadMusicCover` 见纹理已在就整条
   跳过，而两个快照的 `set` 对空数组是静默忽略 —— 没有任何一处会把色板推上去。发布口统一在
-  `CloudMusic#publishCoverColors(Music)`（五条起播迁移：普通起播、无缝交接、自动换源、
-  外部镜像、直播接管），封面提取完成时由 `MusicCoverService` 补一次；色板缺失时渐变端点
+  `music.cover.CoverColors#publishCoverColors(Music)`，覆盖普通起播、无缝交接、自动换源、
+  外部镜像、直播接管和播放恢复。异步取色完成时由 `CoverColors.applyTo` 复查当前对象并补发。色板缺失时渐变端点
   走 `CoverGradientColors.clear()` 回到底色，绝不继承上一首。
 - **销账**：`noteQueuedTrackStarted(track.song)` 同样只在这里，漏了用户排过的歌会一直挂在
   「下一首播放」账上。

@@ -14,7 +14,7 @@ import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 import com.muoniumplayer.core.settings.HudConfig;
-import com.muoniumplayer.core.ncm.music.CoverThemePalette;
+import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 
 /** 播放器主题：读取主题色时实时生效，切换时使用平滑颜色过渡。 */
 public final class NCMTheme {

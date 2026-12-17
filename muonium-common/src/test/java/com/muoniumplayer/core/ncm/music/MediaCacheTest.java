@@ -52,8 +52,8 @@ class MediaCacheTest {
         for (Path path : new Path[]{playing, fresh, busy}) assertTrue(Files.exists(path));
     }
 
-    @Test void independentCategoriesAndCoverBudget() throws IOException {
-        Path art = file("covers/" + CoverCache.key("fixture") + ".img", 16);
+    @Test void clearingLyricsPreservesBothSourcesOfArtwork() throws IOException {
+        Path art = file("covers/" + "a".repeat(64) + ".img", 16);
         Path local = file("local_art/local_12/cover.png", 30);
         Path lyrics = file("lyrics/1234abcd.json", 32);
         Path profile = file("automix-profiles/abcd.voc.f32", 42);
@@ -62,9 +62,9 @@ class MediaCacheTest {
         assertEquals(46, result.usage().get(MediaCache.Kind.ART).bytes());
         assertEquals(42, result.usage().get(MediaCache.Kind.ANALYSIS).bytes());
         assertFalse(Files.exists(lyrics));
-        CoverCache.trim(temp.resolve("covers"), 1);
+        assertTrue(Files.exists(art));
+        assertEquals(46, MediaCache.scan(temp, MediaCache.Kind.ART, null, p -> false, 0).freed());
         assertFalse(Files.exists(art));
-        assertEquals(30, MediaCache.scan(temp, MediaCache.Kind.ART, null, p -> false, 0).freed());
         assertFalse(Files.exists(local));
         assertTrue(Files.exists(profile));
         assertTrue(Files.exists(notes));

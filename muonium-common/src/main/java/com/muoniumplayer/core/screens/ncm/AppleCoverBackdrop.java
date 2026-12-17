@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.ncm.music.cover.CoverBackdropArtwork;
+
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.PlaybackPulse;
 import com.muoniumplayer.core.ncm.music.dto.Music;

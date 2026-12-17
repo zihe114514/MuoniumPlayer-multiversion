@@ -19,7 +19,7 @@ class SharedArchitectureTest {
     private static final String MUSIC = "edge com.muoniumplayer.core.ncm.music.";
     private static final String SCREEN = "com.muoniumplayer.core.screens.ncm.";
     private static final Set<String> LEGACY_TYPES = Set.of(SCREEN + "LyricLine", SCREEN + "LyricParser",
-            SCREEN + "LyricDuetGroups", SCREEN + "NCMPlayerConfig", SCREEN + "CoverBackdropArtwork");
+            SCREEN + "LyricDuetGroups", SCREEN + "NCMPlayerConfig");
 
     @Test
     void sharedLayersDoNotAcquireMorePageDependencies() throws IOException {

@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.screens.ncm;
+package com.muoniumplayer.core.ncm.music.cover;
 
 import java.awt.Color;
 import java.awt.Graphics2D;

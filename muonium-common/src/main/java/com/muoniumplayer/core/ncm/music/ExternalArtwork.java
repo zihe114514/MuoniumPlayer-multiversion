@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.cover.CoverColors;
+import com.muoniumplayer.core.ncm.music.cover.MusicCoverService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.Textures;
@@ -119,16 +121,9 @@ public final class ExternalArtwork {
         BackgroundWork.submit(() -> {
             try {
                 if (!file.equals(loadedFile)) return;
-                int[] palette = CoverPalette.extract(snapshot, 6);
-                int[] representatives = CoverRepresentativeColors.extract(snapshot, 4);
-                if (target != null) {
-                    target.setCoverPalette(palette);
-                    target.setRepresentativeColors(representatives);
-                }
-                if (target == CloudMusic.currentlyPlaying) {
-                    CloudMusic.publishCoverColors(target);
-                }
+                CoverColors colors = CoverColors.extract(snapshot);
                 if (!file.equals(loadedFile)) return;
+                colors.applyTo(target);
                 Textures.loadTexture(blurred, MusicCoverService.blurCover(snapshot));
             } catch (Throwable failure) {
                 System.err.println("[Music/SMTC] 外部封面取色/模糊失败: " + failure);

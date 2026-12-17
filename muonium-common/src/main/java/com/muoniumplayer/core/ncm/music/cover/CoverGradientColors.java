@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.cover;
 
 /**
  * 当前播放封面代表色的活动快照（歌词渐变消费）。
@@ -8,7 +8,7 @@ package com.muoniumplayer.core.ncm.music;
  *
  * <p><b>换歌必须发布</b>：色板本体挂在曲目对象上（{@code Music#getRepresentativeColors()}），
  * 这份快照才是渲染层真正读的东西。任何一次「这一首开始播」的迁移都要经
- * {@code CloudMusic#publishCoverColors(Music)} 发布一次 —— 漏一次，整首歌的歌词渐变
+ * {@code CoverColors#publishCoverColors(Music)} 发布一次 —— 漏一次，整首歌的歌词渐变
  * 会停在上一首的颜色上（{@link #set} 对空数组静默忽略，不发布会把旧值一直留着）。
  * 新曲目还没有代表色时发布 {@link #clear()}：消费方回到底色，而不是继承上一首。</p>
  */

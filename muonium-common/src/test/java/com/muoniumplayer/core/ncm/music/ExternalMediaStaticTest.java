@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.cover.MusicCoverService;
+
 import com.muoniumplayer.core.settings.HudConfig;
 import org.junit.jupiter.api.Test;
 

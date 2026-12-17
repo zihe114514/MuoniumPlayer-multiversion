@@ -39,6 +39,7 @@ import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
+import com.muoniumplayer.core.ncm.music.cover.MusicCoverService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
@@ -72,6 +73,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import static com.muoniumplayer.core.ncm.music.PlaybackFiles.trackDisplayName;
+import static com.muoniumplayer.core.ncm.music.cover.CoverColors.publishCoverColors;
 
 /** 本地播放入口。页面更新通过客户端绑定的 PlaybackView 交付。 */
 public class CloudMusic implements SharedConstants {
@@ -456,39 +458,6 @@ public class CloudMusic implements SharedConstants {
 
     public static boolean isQueuedNext(Music song) {
         return PlaybackQueueEdits.isQueuedNext(song);
-    }
-
-    /**
-     * 把一首曲目的封面色板发布成「当前播放」的活动色板。
-     *
-     * <p>色板本体挂在曲目对象上（{@link Music#getCoverPalette()} /
-     * {@link Music#getRepresentativeColors()}），由封面线程异步提取；渲染层读的却是
-     * {@link CoverThemePalette} 与 {@link CoverGradientColors} 这两份全局快照。所以
-     * <b>每一次「这一首开始播」的迁移都必须发布一次</b>，而且没有第二个口子能把色板
-     * 推上去：漏掉一处，那一首就会整首沿用上一首的封面取色（{@code set} 对空数组是
-     * 静默忽略，不发布等于旧值永远留着）。此前普通起播（{@code prepareAndPlaySong}）
-     * 有发布、无缝交接（{@code performAutomixHandover}）没有，于是「主动切歌」后
-     * 的第一首歌一直跟着上一首变色，直到自动切下一首才被普通起播纠正。</p>
-     *
-     * <p>五处调用点就是「正在播放」的五次迁移：普通起播、无缝交接、自动换源、
-     * 外部镜像接管、直播接管（后两者只清渐变端点，不给主题伪造一张封面）。</p>
-     *
-     * <p>色板还没提出来时：歌词渐变<b>清空</b>（回到底色，绝不继承上一首）；主题色
-     * <b>保持</b>上一次的值（整窗 UI 不为一张还没到的封面来回跳），等当前这首的封面
-     * 提取完成时由 {@code MusicCoverService} 再补一次发布。</p>
-     */
-    static void publishCoverColors(Music song) {
-        int[] themePalette = song == null ? null : song.getCoverPalette();
-        if (themePalette != null && themePalette.length > 0) {
-            CoverThemePalette.set(themePalette);
-        }
-        int[] gradient = song == null ? null : song.getRepresentativeColors();
-        if (gradient != null && gradient.length > 0) {
-            CoverGradientColors.set(gradient);
-        } else {
-            // 空快照会让 effectiveCoverPalette 返回 null，消费方落回设置里的底色。
-            CoverGradientColors.clear();
-        }
     }
 
     public static boolean playNext(Music song) {

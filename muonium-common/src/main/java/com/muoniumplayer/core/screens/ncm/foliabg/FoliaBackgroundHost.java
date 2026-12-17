@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.foliabg;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.CoverPalette;
+import com.muoniumplayer.core.ncm.music.cover.CoverPalette;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;

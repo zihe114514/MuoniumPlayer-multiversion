@@ -16,7 +16,7 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.reflection.Reflection;
 import com.muoniumplayer.core.rendering.RGBA;
-import com.muoniumplayer.core.ncm.music.CoverThemePalette;
+import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 import com.muoniumplayer.core.rendering.ScissorClipManager;
 import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.StencilClipManager;

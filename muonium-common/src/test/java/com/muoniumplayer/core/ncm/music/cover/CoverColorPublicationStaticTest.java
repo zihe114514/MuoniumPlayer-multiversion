@@ -1,4 +1,4 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.cover;
 
 import com.muoniumplayer.testsupport.AutomixSources;
 import com.muoniumplayer.testsupport.ProjectPaths;
@@ -11,12 +11,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 「这一首开始播」必须发布封面色板：五条起播路径全部经
- * {@code CloudMusic#publishCoverColors(Music)}，一处漏发 = 整首沿用上一首的取色。
+ * {@code CoverColors#publishCoverColors(Music)}，一处漏发 = 整首沿用上一首的取色。
  *
  * <p>钉住 2.7.1 的那个缺陷：普通起播有发布、无缝交接（主动切歌/点歌走的那条）没有，
  * 而下一首的封面多半已被 {@code preloadNextCover} 提过（纹理在、色板也在），
@@ -29,11 +28,11 @@ class CoverColorPublicationStaticTest {
     void everyNowPlayingTransitionPublishesThePalette() throws IOException {
         String cloud = read(AutomixSources.music("CloudMusic.java"));
 
-        assertEquals(1, occurrences(cloud, "static void publishCoverColors(Music song)"),
-                "发布口只能有一个，多一个就会有两套语义");
-
-        String publish = region(cloud, "static void publishCoverColors(Music song)",
-                "public static boolean playNext(Music song)");
+        String publish = read(AutomixSources.music("cover/CoverColors.java"));
+        assertEquals(1, occurrences(publish, "void publishCoverColors(Music song)"));
+        assertTrue(cloud.contains("import static com.muoniumplayer.core.ncm.music.cover.CoverColors.publishCoverColors;"));
+        assertTrue(cloud.contains("publishCoverColors(queue.get(index))"), "恢复上次播放也要发布");
+        assertTrue(publish.contains("if (song != CloudMusic.currentlyPlaying) return;"));
         assertTrue(publish.contains("CoverThemePalette.set(themePalette)"),
                 "有主题色板就要发布主题");
         assertTrue(publish.contains("CoverGradientColors.set(gradient)"),
@@ -70,28 +69,32 @@ class CoverColorPublicationStaticTest {
 
     @Test
     void paletteWritesLiveOnlyInTheSinglePublicationPoint() throws IOException {
-        String cloud = read(AutomixSources.music("CloudMusic.java"));
-        assertEquals(1, occurrences(cloud, "CoverThemePalette.set("),
+        String colors = read(AutomixSources.music("cover/CoverColors.java"));
+        String external = read(AutomixSources.music("ExternalArtwork.java"));
+        String publishers = colors + external + read(AutomixSources.music("CloudMusic.java"))
+                + read(AutomixSources.music("cover/MusicCoverService.java"));
+        assertEquals(1, occurrences(publishers, "CoverThemePalette.set("),
                 "主题色板只允许发布口写：散在各起播点就会漏");
-        assertEquals(1, occurrences(cloud, "CoverGradientColors.set("),
+        assertEquals(1, occurrences(publishers, "CoverGradientColors.set("),
                 "歌词渐变端点同理");
-        assertEquals(1, occurrences(cloud, "CoverGradientColors.clear()"),
+        assertEquals(1, occurrences(publishers, "CoverGradientColors.clear()"),
                 "清空也是发布口的一部分");
 
         String cover = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "ncm", "music", "MusicCoverService.java")));
+                "com", "muoniumplayer", "core", "ncm", "music", "cover", "MusicCoverService.java")));
         assertTrue(region(cover, "private static void loadCoverTextures(",
                         "Textures.loadTexture(musicCover, coverImage);")
-                        .contains("CloudMusic.publishCoverColors(music)"),
-                "封面刚提取完的那一次也要走同一个发布口");
-        assertFalse(cover.contains("CoverThemePalette.set(") || cover.contains("CoverGradientColors.set("),
-                "封面服务不许自己写快照，否则换歌与提取完成会各有一套时序");
+                        .contains("colors.applyTo(music)"),
+                "内部取色必须经过共用发布口");
+        assertTrue(external.contains("colors.applyTo(target)"), "外部播放器必须经过共用发布口");
+        assertTrue(region(colors, "public void applyTo(", "public static synchronized void publishCoverColors(")
+                .contains("publishCoverColors(music)"));
     }
 
     @Test
     void coverRequestsCannotInstallThePlayingTextureWithoutAPalette() throws IOException {
         String cover = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "ncm", "music", "MusicCoverService.java")));
+                "com", "muoniumplayer", "core", "ncm", "music", "cover", "MusicCoverService.java")));
         assertTrue(region(cover, "static void loadMusicCover(Music music, boolean forceReload)",
                         "if (shouldLoadCover(textureManager, musicCoverSmall, forceReload))")
                         .contains("needsPaletteExtraction(music)"),

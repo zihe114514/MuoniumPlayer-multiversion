@@ -318,13 +318,14 @@ public final class SmtcPublisher {
     private static final java.util.concurrent.ConcurrentHashMap<String, String> ART_PATHS =
             new java.util.concurrent.ConcurrentHashMap<String, String>();
 
-    /**
-     * 封面字节就位（后台线程）。只处理当前正在播的那首：队列里的歌把字节留在内存就好，
-     * 全 tee 下来是无谓的磁盘 IO。
-     */
-    static void offerCoverArt(Music track, byte[] bytes) {
+    /** 封面订阅者可能在客户端线程回调。只为当前曲目安排后台写入，执行时再核对一次。 */
+    public static void offerCoverArt(Music track, byte[] bytes) {
+        if (track == null || track != CloudMusic.currentlyPlaying || bytes == null || bytes.length == 0) return;
+        MultiThreadingUtil.runAsync(() -> saveCoverArt(track, bytes));
+    }
+
+    private static void saveCoverArt(Music track, byte[] bytes) {
         try {
-            if (track == null || bytes == null || bytes.length == 0L) return;
             if (track != CloudMusic.currentlyPlaying) return;
             if (!enabled()) return;
             String key = track.getStableKey();

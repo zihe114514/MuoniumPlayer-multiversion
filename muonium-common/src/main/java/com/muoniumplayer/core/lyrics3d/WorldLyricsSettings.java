@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.lyrics3d;
 
-import com.muoniumplayer.core.ncm.music.CoverGradientColors;
+import com.muoniumplayer.core.ncm.music.cover.CoverGradientColors;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.settings.HudConfig;
 

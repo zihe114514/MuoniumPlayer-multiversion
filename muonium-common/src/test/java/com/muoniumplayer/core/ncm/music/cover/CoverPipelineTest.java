@@ -1,15 +1,20 @@
-package com.muoniumplayer.core.ncm.music;
+package com.muoniumplayer.core.ncm.music.cover;
 
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.texture.DynamicTexture;
 import com.muoniumplayer.core.utils.Location;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -21,6 +26,54 @@ import static org.junit.jupiter.api.Assertions.*;
 class CoverPipelineTest {
     private static Music copy() {
         return new Music("A", "A", "", 42L, List.of(), List.of(), null, 1000L, 0L, 0L, List.of());
+    }
+
+    @Test
+    void automaticBudgetOnlyRemovesNetworkArtwork(@TempDir Path temp) throws IOException {
+        Path network = Files.write(temp.resolve(CoverCache.key("fixture") + ".img"), new byte[16]);
+        Path local = Files.write(temp.resolve("cover.png"), new byte[30]);
+        Path notes = Files.write(temp.resolve("notes.txt"), new byte[88]);
+        CoverCache.trim(temp, 1);
+        assertFalse(Files.exists(network));
+        assertTrue(Files.exists(local));
+        assertTrue(Files.exists(notes));
+    }
+
+    @Test
+    void preloadedAndLateCopiesCannotTakeOverTheActiveColors() {
+        Music previous = CloudMusic.currentlyPlaying;
+        Music audible = copy();
+        Music otherSlot = copy();
+        assertEquals(audible, otherSlot);
+        try {
+            CloudMusic.currentlyPlaying = audible;
+            CoverColors.extract(CoverPerformanceProbe.fixture(80, 60, 1)).applyTo(audible);
+            int[] theme = CoverThemePalette.snapshot();
+            int[] gradient = CoverGradientColors.snapshot();
+            assertTrue(theme.length > 0 && gradient.length > 0);
+            int themeVersion = CoverThemePalette.version();
+            int gradientVersion = CoverGradientColors.version();
+
+            CoverColors.extract(CoverPerformanceProbe.fixture(64, 80, 2)).applyTo(otherSlot);
+            CoverColors.publishCoverColors(otherSlot);
+            assertEquals(themeVersion, CoverThemePalette.version());
+            assertEquals(gradientVersion, CoverGradientColors.version());
+            assertArrayEquals(theme, CoverThemePalette.snapshot());
+            assertArrayEquals(gradient, CoverGradientColors.snapshot());
+
+            CloudMusic.currentlyPlaying = otherSlot;
+            CoverColors.publishCoverColors(otherSlot);
+            assertArrayEquals(otherSlot.getCoverPalette(), CoverThemePalette.snapshot());
+            assertArrayEquals(otherSlot.getRepresentativeColors(), CoverGradientColors.snapshot());
+            int[] nextTheme = CoverThemePalette.snapshot();
+            CloudMusic.currentlyPlaying = null;
+            CoverColors.publishCoverColors(null);
+            assertArrayEquals(nextTheme, CoverThemePalette.snapshot());
+            assertEquals(0, CoverGradientColors.snapshot().length);
+        } finally {
+            CloudMusic.currentlyPlaying = previous;
+            CoverColors.publishCoverColors(previous);
+        }
     }
 
     @Test
@@ -130,8 +183,14 @@ class CoverPipelineTest {
         var image = CoverPerformanceProbe.fixture(127, 69, 1);
         var shared = new CoverCache.Cover(null, image);
         assertSame(shared.colors(), shared.colors());
-        assertArrayEquals(CoverPalette.extract(image, 6), shared.colors().palette());
-        assertArrayEquals(CoverRepresentativeColors.extract(image, 4), shared.colors().representatives());
+        Music firstCopy = copy();
+        Music secondCopy = copy();
+        shared.colors().applyTo(firstCopy);
+        shared.colors().applyTo(secondCopy);
+        assertArrayEquals(CoverPalette.extract(image, 6), firstCopy.getCoverPalette());
+        assertArrayEquals(CoverRepresentativeColors.extract(image, 4), firstCopy.getRepresentativeColors());
+        assertNotSame(firstCopy.getCoverPalette(), secondCopy.getCoverPalette());
+        assertNotSame(firstCopy.getRepresentativeColors(), secondCopy.getRepresentativeColors());
         var first = shared.background();
         assertSame(first, shared.background());
         assertNotNull(first.get(10, TimeUnit.SECONDS));

@@ -440,7 +440,7 @@ public class LxSourceProtocolStaticTest {
                 "统一提供方仍在链路里（现在位于 nativeLyrics 的统一原生分支）");
 
         String covers = readJava(Path.of("com", "muoniumplayer", "core", "ncm",
-                "music", "MusicCoverService.java").toString());
+                "music", "cover", "MusicCoverService.java").toString());
         assertTrue(covers.contains("music.resolveLxCoverUrl()"), "封面链路没有接自定义源");
         int coverInsert = covers.indexOf("music.resolveLxCoverUrl()");
         assertTrue(covers.indexOf("if (!base.isEmpty()) return base;") < coverInsert,

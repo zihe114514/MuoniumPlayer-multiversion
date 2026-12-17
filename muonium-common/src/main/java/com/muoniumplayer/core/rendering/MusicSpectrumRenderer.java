@@ -3,7 +3,7 @@ package com.muoniumplayer.core.rendering;
 import java.util.Arrays;
 import com.muoniumplayer.core.ncm.music.AudioSpectrumAnalyzer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.CoverThemePalette;
+import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
