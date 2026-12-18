@@ -110,8 +110,10 @@ class ModelInstallNoticeStaticTest {
                 "每帧都要问一次「现在该不该弹」，时机由条件自己收敛");
 
         String mount = body(screen, "private void maybeShowModelNotice()");
-        assertTrue(mount.contains("if (!FoliaModelNotice.shouldShow()) return;"),
-                "挂载前必须先过闸门");
+        assertTrue(mount.contains("this.modelCheck.poll(FoliaModelNotice::shouldShow"),
+                "模型文件检查必须通过后台票据完成，不能阻塞渲染线程");
+        assertTrue(mount.contains("if (this.modelInstallNoticeOverlay != null || this.modelCheck.complete()) return;"),
+                "同一宿主代次只能完成一次模型检查");
         assertTrue(mount.contains("FoliaModelNotice.markShownThisSession();"),
                 "挂上之后必须立刻关门");
         // 展开动画期间播放器表面还在动，这时弹居中卡片会跟着漂；全屏歌词与其它模态同理。

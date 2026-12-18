@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
 import com.muoniumplayer.render.skija.DxSession;
@@ -81,6 +82,7 @@ public final class PlayerTransitionContentCache {
 
     /** Shutdown hook; call before the host releases its Surface/DirectContext. */
     public static void clearAll() {
+        SPlayerIcons.clearPlayerMasks();
         INSTANCE.clear();
         if (INSTANCE.effect != null) INSTANCE.effect.close();
         INSTANCE.effect = null;

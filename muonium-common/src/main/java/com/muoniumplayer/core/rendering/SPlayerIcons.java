@@ -2,11 +2,16 @@ package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Image;
+import io.github.humbleui.skija.ImageInfo;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.PaintStrokeCap;
 import io.github.humbleui.skija.PaintStrokeJoin;
 import io.github.humbleui.skija.Path;
 import io.github.humbleui.skija.PathBuilder;
+import io.github.humbleui.skija.SamplingMode;
+import io.github.humbleui.skija.Surface;
+import io.github.humbleui.types.Rect;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,9 +21,7 @@ import java.util.Set;
 /**
  * SPlayer 风格主界面的矢量图标入口。
  *
- * <p>几何数据在 {@link SPlayerIconData}（lucide 生成表）；这里只负责解析一次、缓存 Skija
- * {@link Path}，每帧直接在 GPU 画布上描边/填充。与 {@link FoliaLucideIcons} 同一套绘制口径：
- * 按目标边长等比缩放整张 24 网格，描边宽度也随之缩放，观感等同网页上的 {@code stroke-width:2}。</p>
+ * <p>路径来自 {@link SPlayerIconData}。播放器的小图标复用单通道覆盖率，颜色和透明度由当前帧给出。</p>
  */
 public final class SPlayerIcons {
 
@@ -140,6 +143,48 @@ public final class SPlayerIcons {
     private static final Map<String, Path> FILL_CACHE = new HashMap<>();
     private static final Set<String> FAILED = new HashSet<>();
 
+    // Only the player render pass borrows these masks. No GL texture or host snapshot is retained.
+    private static final Map<String, Mask> MASKS = new HashMap<>();
+    private static double playerScale;
+    private static boolean masksUnavailable;
+
+    public static void beginPlayer(double pixelsPerUnit) {
+        playerScale = pixelsPerUnit;
+    }
+
+    public static void endPlayer() {
+        playerScale = 0;
+    }
+
+    public static void clearPlayerMasks() {
+        for (Mask mask : MASKS.values()) mask.image.close();
+        MASKS.clear();
+        masksUnavailable = false;
+    }
+
+    private record Mask(Image image, Rect source) {
+        static Mask create(Path path, double grid, int pixels) {
+            int pad = (pixels + 5) / 6;
+            int side = pixels + pad * 2;
+            try (Surface surface = Surface.makeRaster(ImageInfo.makeA8(side, side));
+                 Paint paint = new Paint()) {
+                Canvas canvas = surface.getCanvas();
+                float scale = (float) (pixels / grid);
+                canvas.clear(0).translate(pad, pad).scale(scale, scale);
+                canvas.drawPath(path, paint.setAntiAlias(true).setColor(-1).setStroke(true)
+                        .setStrokeWidth((float) (STROKE_WIDTH * grid / GRID))
+                        .setStrokeCap(PaintStrokeCap.ROUND).setStrokeJoin(PaintStrokeJoin.ROUND));
+                return new Mask(surface.makeImageSnapshot(), Rect.makeXYWH(0, 0, side, side));
+            }
+        }
+
+        void draw(Canvas canvas, double x, double y, double size, int argb) {
+            float side = (float) (size * 4 / 3);
+            Rect dst = Rect.makeXYWH((float) x - side * .5f, (float) y - side * .5f, side, side);
+            canvas.drawImageRect(image, source, dst, SamplingMode.LINEAR, SkijaGfx.fill(argb), true);
+        }
+    }
+
     private SPlayerIcons() {
     }
 
@@ -189,6 +234,24 @@ public final class SPlayerIcons {
         }
         Double customGrid = SPlayerIconData.GRID.get(name);
         double grid = customGrid == null ? GRID : customGrid.doubleValue();
+        // Keep multiple paint operations separate for translucent filled / solid icons.
+        if (playerScale > 0 && !masksUnavailable && !solid && filled == null && size * playerScale <= 48) {
+            Mask mask = MASKS.get(name);
+            if (mask == null) {
+                try {
+                    int pixels = Math.max(18, (int) Math.ceil(size * playerScale / 6) * 6);
+                    mask = Mask.create(stroked, grid, pixels);
+                    MASKS.put(name, mask);
+                } catch (RuntimeException failure) {
+                    masksUnavailable = true;
+                    System.err.println("[MuoniumPlayer] Icon masks unavailable: " + failure);
+                }
+            }
+            if (mask != null) {
+                mask.draw(canvas, centerX, centerY, size, argb);
+                return true;
+            }
+        }
         SkijaGfx.pushMatrix();
         try {
             SkijaGfx.translate(centerX - size * .5, centerY - size * .5);

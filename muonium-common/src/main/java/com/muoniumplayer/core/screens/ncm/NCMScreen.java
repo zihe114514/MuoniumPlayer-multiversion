@@ -12,6 +12,7 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.automix.model.FoliaModelNotice;
+import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
@@ -217,6 +218,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public DownloadManagerOverlay downloadManagerOverlay = null;
     /** 模型提示占用了本次打开时，赞助提示延到下一次打开，不连续催促。 */
     private boolean sponsorDeferredForHost;
+    private final ModelNoticeCheck modelCheck = new ModelNoticeCheck();
 
     /**
      * 表示是否需要重新布局, 当用户信息和用户歌单加载完设置为 true,
@@ -234,7 +236,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private final PlayerTransitionMetrics transitionMetrics = new PlayerTransitionMetrics();
     private final PlayerTransitionContentCache transitionContent = PlayerTransitionContentCache.get();
     private boolean transitionWasRunning;
-    private int cachedMotionFrames;
     private boolean contentHitStateStale;
     private double lastContentMouseX = Double.NaN, lastContentMouseY = Double.NaN;
 
@@ -426,6 +427,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void onGuiClosed() {
         cancelPointer();
         this.hostOpen = false;
+        this.modelCheck.reset();
+        SPlayerIcons.clearPlayerMasks();
         this.navigationRequests.invalidate();
         layers.closeHost();
         ++this.contentHostGeneration;
@@ -779,7 +782,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.contentHitStateStale = false;
         } else if (cached) {
             this.contentHitStateStale = true;
-            ++this.cachedMotionFrames;
             this.transitionMetrics.cachedFrame();
         }
         this.transitionMetrics.finish(cached || reused ? PlayerTransitionMetrics.COMPOSITE
@@ -873,7 +875,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         boolean motionRunning = PlayerIslandTransition.isRunning();
         if (motionRunning && !this.transitionWasRunning) {
             this.transitionContent.arm(this.currentPanel, this.transitionContentGeneration);
-            this.cachedMotionFrames = 0;
         }
         this.transitionWasRunning = motionRunning;
         if (wheel != 0 || Mouse.isButtonDown(0) || isModalOverlayActive()
@@ -886,7 +887,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.basePanel.setBounds(this.getPanelWidth(), this.getPanelHeight());
         this.basePanel.setPosition(this.getPanelX(), this.getPanelY());
         final double cornerRadius = this.getPlayerCornerRadius();
-        drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
+        SPlayerIcons.beginPlayer(SkijaGfx.guiScale() * coordinates.xScale());
+        try {
+            drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
+        } finally {
+            SPlayerIcons.endPlayer();
+        }
         drawLyricsAndTheme(mouseX, mouseY, input.forTarget(Target.LYRICS), cornerRadius);
         layers.draw(input.forTarget(Target.MODAL),
                 (panel, unit, delta) -> drawModal(panel, unit, mouseX, mouseY, delta, cornerRadius));
@@ -1646,9 +1652,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.setCurrentPanel(favorites);
     }
 
-    /** 打开主题调色板；重复打开时先回收上一次的实例，避免两层叠在一起。 */
     private void maybeShowModelNotice() {
-        if (this.modelInstallNoticeOverlay != null) return;
+        if (this.modelInstallNoticeOverlay != null || this.modelCheck.complete()) return;
         // 展开动画期间播放器表面还在动，这时弹一张居中卡片会跟着一起漂。
         if (PlayerIslandTransition.isRunning()) return;
         // 落定后的静默期同理：卡片 onInit（构造 + 类加载）不与材质交接的淡入同帧。
@@ -1658,7 +1663,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 全屏歌词页上不打断；与其它模态浮层同理，一次只让一层独占输入。
         if (this.musicLyricsPanel != null) return;
         if (isModalOverlayActive()) return;
-        if (!FoliaModelNotice.shouldShow()) return;
+        if (!this.modelCheck.poll(FoliaModelNotice::shouldShow, MultiThreadingUtil::runAsync)) return;
         this.sponsorDeferredForHost = true;
         this.modelInstallNoticeOverlay = new ModelInstallNoticeOverlay();
         this.modelInstallNoticeOverlay.onInit();
@@ -1678,7 +1683,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     private void maybeShowSponsorNotice() {
-        if (this.sponsorDeferredForHost || this.sponsorNoticeOverlay != null) return;
+        if (!this.modelCheck.complete() || this.sponsorDeferredForHost || this.sponsorNoticeOverlay != null) return;
         if (!isContentLayoutReady() || this.dirty || this.closing) return;
         if (this.musicLyricsPanel != null || isModalOverlayActive()) return;
         if (this.prevAnimatingPanel != null || this.panelSoloFadeActive
@@ -1993,7 +1998,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 this.transitionMetrics.begin(false);
                 this.transitionContent.arm(this.currentPanel, this.transitionContentGeneration);
                 this.transitionWasRunning = true;
-                this.cachedMotionFrames = 0;
                 PlayerIslandTransition.close();
             }
 
