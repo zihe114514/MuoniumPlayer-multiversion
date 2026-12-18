@@ -15,12 +15,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dx12:
+    name: Build DX12 bridge (Win64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure Win64 JNI bridge
+        run: cmake -S native/d3d12 -B native/d3d12/build -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_CXX_FLAGS=/utf-8
+      - name: Compile DX12 bridge
+        run: cmake --build native/d3d12/build --config Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dx12-win64
+          path: native/d3d12/build/Release/muonium_d3d12.dll
+          if-no-files-found: error
+          retention-days: 7
+
   # ---------------------------------------------------------------
   # 七棵版本树各自独立 Gradle 构建（JDK / 映射 / 插件各不同，禁止合并）。
   # gradle.properties 钉了本机 JDK 绝对路径与本机代理（127.0.0.1:7890），
   # CI 上两者都不存在 —— 由 Sanitize 步骤在工作副本里摘除。
   # ---------------------------------------------------------------
   build-and-test:
+    needs: dx12
     name: ${{ matrix.tree }} - ${{ matrix.loader }}
     runs-on: ubuntu-latest
     strategy:
@@ -75,6 +96,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dx12-win64
+          path: native/d3d12/build
 
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
@@ -135,12 +161,33 @@ jobs:
           ./gradlew ":${{ matrix.loader }}:test" ":${{ matrix.loader }}:build" \
             --console=plain --stacktrace
 
+      - name: Verify bundled DX12 bridge
+        shell: bash
+        working-directory: ${{ matrix.tree }}/${{ matrix.loader }}/build/libs
+        env:
+          BRIDGE: ${{ github.workspace }}/native/d3d12/build/muonium_d3d12.dll
+        run: |
+          set -euo pipefail
+          test -s "$BRIDGE"
+          shopt -s nullglob
+          count=0
+          for jar in MuoniumPlayer-*.jar; do
+            case "$jar" in *-sources.jar|*-dev.jar|*-javadoc.jar) continue ;; esac
+            unzip -p "$jar" muonium/native/windows-x86_64/muonium_d3d12.dll | cmp - "$BRIDGE"
+            count=$((count + 1))
+          done
+          test "$count" -eq 1
+
       - name: Upload jars
         uses: actions/upload-artifact@v4
         with:
           name: jars-${{ matrix.tree }}-${{ matrix.loader }}
           # 只归档主 jar：build/libs 里混着 *-sources.jar（约 9 MB），那是给
           # 开发者看源码用的，CI 归档不需要
-          path: ${{ matrix.tree }}/*/build/libs/MuoniumPlayer-*.jar
+          path: |
+            ${{ matrix.tree }}/${{ matrix.loader }}/build/libs/MuoniumPlayer-*.jar
+            !**/*-sources.jar
+            !**/*-dev.jar
+            !**/*-javadoc.jar
           if-no-files-found: error
           retention-days: 7

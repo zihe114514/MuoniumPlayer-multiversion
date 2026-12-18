@@ -26,10 +26,10 @@
 cmake -S native/d3d12 -B native/d3d12/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build native/d3d12/build
 Set-Location 26.3
-.\gradlew.bat -PmuoniumDx12=true :fabric:build :neoforge:build
+.\gradlew.bat :fabric:build :neoforge:build
 ```
 
-1.20.1 的第二个任务用 `:forge:build`。不带打包属性的常规构建不会嵌入 DLL。开发时可用 `-Dmuonium.dx12.native=<可信 DLL 绝对路径>` 明确覆盖内置库。修改 JNI 接口后需同步 ABI 并重建两端。没有本机偏好时，`-Dmuonium.dx12.enabled=true` 与 `-Dmuonium.dx12.fps=60` 可提供启动默认值。
+1.20.1 的第二个任务用 `:forge:build`。七树全部加载器默认嵌入 DLL，文件缺失或为空时打包失败。仅在明确需要无 DX12 的开发包时使用 `-PmuoniumDx12=false`。开发时可用 `-Dmuonium.dx12.native=<可信 DLL 绝对路径>` 明确覆盖内置库。修改 JNI 接口后需同步 ABI 并重建两端。没有本机偏好时，`-Dmuonium.dx12.enabled=true` 与 `-Dmuonium.dx12.fps=60` 可提供启动默认值。
 
 ## 诊断
 
