@@ -555,6 +555,15 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
                 && System.nanoTime() - this.lastScrollInputNanos < 140_000_000L;
     }
 
+    /** A quiet wheel alone does not imply a stationary viewport or scrollbar. */
+    public boolean isViewportSettled() {
+        return this.layoutSignature != Long.MIN_VALUE && this.actualScrollOffset == this.targetScrollOffset
+                && !this.bar.highlighted() && this.bar.width() == 2.5
+                && (this.indicatorAlpha == 0f || this.indicatorAlpha == 1f)
+                && (this.lastScrollInputNanos == 0L
+                    || System.nanoTime() - this.lastScrollInputNanos >= INDICATOR_HOLD_NANOS);
+    }
+
     private void performScroll(int dWheel) {
 
         if (dWheel != 0) {

@@ -152,6 +152,12 @@ public final class NCMTheme {
         transitionStartedAt = System.nanoTime();
     }
 
+    static synchronized boolean hasStableOpaqueBackground() {
+        load();
+        syncDynamicThemeLocked(true);
+        return transitionFromColors == null && !current.isLiquidGlass() && !current.isTrueGlass();
+    }
+
     public static synchronized int getColor(NCMScreen.ColorType colorType) {
         load();
         long now = System.nanoTime();

@@ -68,6 +68,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
 
     @Override
     public Object createPage(int width, int height) {
+        com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
         PageTexture texture = new PageTexture(width, height);
         // 注册键在创建时分配；TextureManager 只当查找表，内容我们自管。
         // register(String, DynamicTexture) 的自增前缀路径不收外部 Identifier，用 (Identifier, AbstractTexture) 重载。
@@ -80,6 +81,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     @Override
     public void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb) {
         if (page instanceof PageHandle) {
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             ((PageHandle) page).texture.uploadSub(x, y, w, h, pixelsArgb);
         }
     }
@@ -127,6 +129,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         if (page instanceof PageHandle) {
             // release 内部 safeClose → DynamicTexture.close()（关 NativeImage + 释放
             // GpuTexture/View），这里不要再 close 一次——NativeImage 的释放不是幂等的。
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             Minecraft.getInstance().getTextureManager().release(((PageHandle) page).rl);
         }
     }

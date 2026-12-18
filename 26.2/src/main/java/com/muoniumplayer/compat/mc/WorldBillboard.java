@@ -171,6 +171,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private static void releaseRetiredTextures() {
         if (retiredTextures.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
+        com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
         for (Identifier rl : retiredTextures) {
             mc.getTextureManager().release(rl);
             SONNET_TYPES.remove(rl);
@@ -817,9 +818,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         /** 拖尾画布用：label 传自己的名字，GL 调试/截帧里一眼认出这块纹理。 */
         TrailTexture(java.util.function.Supplier<String> label, NativeImage img) {
             super(label, img);
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
         }
 
         void uploadSub(int[] pixels, int w, int h) {
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
             NativeImage image = this.getPixels();
             writeCanvasPixels(image, pixels, w, h);
@@ -1066,7 +1069,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         ? com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
                                 tex.getTexture(), glId, trailCanvasW[slot], trailCanvasH[slot])
                         : com.muoniumplayer.render.skija.SkijaTrailRenderer.render(picture, w, h,
-                                glId, trailCanvasW[slot], trailCanvasH[slot], slot);
+                                glId, trailCanvasW[slot], trailCanvasH[slot], slot, tex.getTexture());
                 if (!rendered) return false;
             } else {
                 // Keep the capacity texture, but write/upload only the actual canvas rectangle.

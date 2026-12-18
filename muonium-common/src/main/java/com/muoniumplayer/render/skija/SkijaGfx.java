@@ -6,8 +6,6 @@ import io.github.humbleui.skija.FilterBlurMode;
 import io.github.humbleui.skija.MaskFilter;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.PaintMode;
-import io.github.humbleui.skija.PaintStrokeCap;
-import io.github.humbleui.skija.PaintStrokeJoin;
 import io.github.humbleui.skija.Shader;
 
 import java.util.HashMap;
@@ -144,37 +142,17 @@ public final class SkijaGfx {
     // Paint 取用
     // ------------------------------------------------------------------
 
-    private static Paint fillPaint() {
-        if (fillPaint == null) {
-            fillPaint = new Paint().setAntiAlias(true);
-        }
-        return fillPaint;
+    // reset 一次清掉 shader、滤镜、模式、端点、拐角与混合模式。
+    // SkPaint 默认 FILL / SRC_OVER / BUTT / MITER，抗锯齿要显式恢复。
+    private static Paint prepare(Paint paint, int argb) {
+        paint.reset().setAntiAlias(true).setColor(argb);
+        if (currentBlend != DEFAULT_BLEND) paint.setBlendMode(currentBlend);
+        return paint;
     }
 
-    private static Paint strokePaint() {
-        if (strokePaint == null) {
-            strokePaint = new Paint().setAntiAlias(true).setMode(PaintMode.STROKE);
-        }
-        return strokePaint;
-    }
-
-    /**
-     * 纯色填充用的 Paint。
-     *
-     * <p>每次都显式清掉 shader / colorFilter / maskFilter / imageFilter。渐变与模糊用完
-     * 如果不清，会污染下一次本该是纯色的绘制——而且症状是随机的（取决于绘制顺序），
-     * 极难定位。清空的代价是四次 JNI 调用，可以忽略。
-     */
     public static Paint fill(int argb) {
-        Paint p = fillPaint();
-        p.setShader(null);
-        p.setColorFilter(null);
-        p.setMaskFilter(null);
-        p.setImageFilter(null);
-        p.setMode(PaintMode.FILL);
-        p.setColor(argb);
-        p.setBlendMode(currentBlend);
-        return p;
+        if (fillPaint == null) fillPaint = new Paint();
+        return prepare(fillPaint, argb);
     }
 
     public static Paint fill(float r, float g, float b, float a) {
@@ -183,15 +161,7 @@ public final class SkijaGfx {
 
     /** 渐变 / 贴图填充用的 Paint。颜色置成不透明白，避免额外调制。 */
     public static Paint fillShader(Shader shader) {
-        Paint p = fillPaint();
-        p.setColorFilter(null);
-        p.setMaskFilter(null);
-        p.setImageFilter(null);
-        p.setMode(PaintMode.FILL);
-        p.setColor(0xFFFFFFFF);
-        p.setShader(shader);
-        p.setBlendMode(currentBlend);
-        return p;
+        return fill(0xFFFFFFFF).setShader(shader);
     }
 
     /**
@@ -207,15 +177,7 @@ public final class SkijaGfx {
         if (sigma <= 0.01f) {
             return fill(argb);
         }
-        Paint p = fillPaint();
-        p.setShader(null);
-        p.setColorFilter(null);
-        p.setImageFilter(null);
-        p.setMode(PaintMode.FILL);
-        p.setColor(argb);
-        p.setBlendMode(currentBlend);
-        p.setMaskFilter(blurMask(sigma));
-        return p;
+        return fill(argb).setMaskFilter(blurMask(sigma));
     }
 
     private static MaskFilter blurMask(float sigma) {
@@ -229,35 +191,13 @@ public final class SkijaGfx {
     }
 
     public static Paint stroke(int argb, double width) {
-        Paint p = strokePaint();
-        p.setShader(null);
-        p.setColorFilter(null);
-        p.setMaskFilter(null);
-        p.setImageFilter(null);
-        p.setMode(PaintMode.STROKE);
-        p.setStrokeWidth((float) Math.max(width, 0.0));
-        // 端点与拐角也显式复位：描边画具是共享的那一支，矢量图标设过 ROUND 之后如果不清，
-        // 同一帧里后面的矩形描边就会带上圆角 —— 和 shader 一样是「随绘制顺序出现」的怪症状。
-        p.setStrokeCap(PaintStrokeCap.BUTT);
-        p.setStrokeJoin(PaintStrokeJoin.MITER);
-        p.setColor(argb);
-        p.setBlendMode(currentBlend);
-        return p;
+        if (strokePaint == null) strokePaint = new Paint();
+        return prepare(strokePaint, argb).setMode(PaintMode.STROKE)
+                .setStrokeWidth((float) Math.max(width, 0.0));
     }
 
     public static Paint strokeShader(Shader shader, double width) {
-        Paint p = strokePaint();
-        p.setColorFilter(null);
-        p.setMaskFilter(null);
-        p.setImageFilter(null);
-        p.setMode(PaintMode.STROKE);
-        p.setStrokeWidth((float) Math.max(width, 0.0));
-        p.setStrokeCap(PaintStrokeCap.BUTT);
-        p.setStrokeJoin(PaintStrokeJoin.MITER);
-        p.setColor(0xFFFFFFFF);
-        p.setShader(shader);
-        p.setBlendMode(currentBlend);
-        return p;
+        return stroke(0xFFFFFFFF, width).setShader(shader);
     }
 
     // ------------------------------------------------------------------

@@ -77,6 +77,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
     // before endTrailBatch). Delay only submission, conversion and the optional atlas copy.
     static final class Batch {
         private final VulkanLyricCanvas[] pending = new VulkanLyricCanvas[8];
+        private final GpuTexture[] sources = new GpuTexture[pending.length];
         private int count;
         private boolean active;
         private Throwable failure;
@@ -89,7 +90,16 @@ public final class VulkanLyricCanvas extends AbstractTexture {
                 var context = pending[0].owner.context();
                 context.flush();
                 if (!context.submit(false)) throw new IllegalStateException("Vulkan lyric submit failed");
-                for (int i = 0; i < size; i++) pending[i].resolve();
+                // render() drains before queuing the same canvas twice. All sources are
+                // distinct, so their two layout transitions can bracket the whole group.
+                var encoder = pending[0].owner.encoder();
+                for (int i = 0; i < size; i++) sources[i] = pending[i].source;
+                SkijaVulkanLayer.transitionCanvases(encoder, sources, size, false);
+                try {
+                    for (int i = 0; i < size; i++) pending[i].resolve();
+                } finally {
+                    SkijaVulkanLayer.transitionCanvases(encoder, sources, size, true);
+                }
             } catch (RuntimeException | LinkageError error) {
                 if (active) failure = error;
                 throw error;
@@ -98,6 +108,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
                     pending[i].queued = false;
                     pending[i].pendingPicture = null;
                     pending[i].destination = null;
+                    sources[i] = null;
                     pending[i] = null;
                 }
             }
@@ -145,7 +156,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         // Same-frame reuse needs the preceding MC read and copy submitted before overwriting.
         if (lastFrame < 0 || lastFrame == owner.frame()) {
             var encoder = owner.encoder();
-            if (lastFrame < 0) SkijaVulkanLayer.transition(encoder, source, true);
+            if (lastFrame < 0) SkijaVulkanLayer.initializeCanvas(encoder, source);
             encoder.submit();
         }
         lastFrame = owner.frame();
@@ -165,21 +176,15 @@ public final class VulkanLyricCanvas extends AbstractTexture {
 
     private void resolve() {
         int width = pendingWidth, height = pendingHeight;
-        var encoder = owner.encoder();
-        SkijaVulkanLayer.transition(encoder, source, false);
-        try {
-            var commands = RenderSystem.getDevice().createCommandEncoder();
-            // Linear filtering can read a texel beyond the active rectangle.
-            boolean clearEdges = lastWidth == 0 || width < lastWidth || height < lastHeight;
-            try (var pass = commands.createRenderPass(() -> "Muonium lyric straight alpha", textureView,
-                    clearEdges ? CLEAR : Optional.empty())) {
-                pass.setPipeline(STRAIGHT);
-                pass.enableScissor(0, 0, width, height);
-                pass.bindTexture("InSampler", input, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-                pass.draw(3, 1, 0, 0);
-            }
-        } finally {
-            SkijaVulkanLayer.transition(encoder, source, true);
+        var commands = RenderSystem.getDevice().createCommandEncoder();
+        // Linear filtering can read a texel beyond the active rectangle.
+        boolean clearEdges = lastWidth == 0 || width < lastWidth || height < lastHeight;
+        try (var pass = commands.createRenderPass(() -> "Muonium lyric straight alpha", textureView,
+                clearEdges ? CLEAR : Optional.empty())) {
+            pass.setPipeline(STRAIGHT);
+            pass.enableScissor(0, 0, width, height);
+            pass.bindTexture("InSampler", input, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            pass.draw(3, 1, 0, 0);
         }
         if (destination != null) {
             RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(

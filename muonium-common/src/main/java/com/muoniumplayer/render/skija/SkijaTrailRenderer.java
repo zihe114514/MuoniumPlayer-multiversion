@@ -26,7 +26,7 @@ public final class SkijaTrailRenderer {
     private static final Target TARGET = new Target();
     private static DirectContext owner;
     private static int program, vao, outputFbo, sourceUniform, heightUniform, offsetUniform;
-    private static int lastCheckedOutputTexture;
+    private static long[] batchTimings;
     private static boolean unavailable;
     private static boolean logged;
     public static final int SONNET_SLOT = 4;
@@ -63,6 +63,9 @@ public final class SkijaTrailRenderer {
     private static final class Target {
         int texture, fbo, width, height;
         int output, x, y, w, h;
+        Object pendingOwner;
+        java.lang.ref.WeakReference<Object> checkedOwner;
+        int checkedTexture;
         BackendRenderTarget backend;
         Surface surface;
 
@@ -74,6 +77,8 @@ public final class SkijaTrailRenderer {
             surface = null;
             backend = null;
             texture = fbo = width = height = 0;
+            checkedOwner = null;
+            pendingOwner = null;
         }
     }
 
@@ -108,11 +113,17 @@ public final class SkijaTrailRenderer {
     /** False means the caller must replay the Picture through the CPU fallback this frame. */
     public static boolean render(Picture picture, int width, int height,
                                  int texture, int textureWidth, int textureHeight, int slot) {
+        return render(picture, width, height, texture, textureWidth, textureHeight, slot, null);
+    }
+
+    /** Supply the actual immutable-storage texture for validation across batches. */
+    public static boolean render(Picture picture, int width, int height,
+                                 int texture, int textureWidth, int textureHeight, int slot, Object textureOwner) {
         if (!available()) return false;
         DirectContext context = SkijaHost.context();
         try {
-            return SkijaHost.renderOffscreen(() -> renderOn(context, picture,
-                    width, height, texture, textureWidth, textureHeight, slot));
+            return SkijaHost.renderOffscreen(() -> renderRegion(context, picture, null,
+                    width, height, texture, textureWidth, textureHeight, slot, 0, 0, null, textureOwner));
         } catch (Throwable failure) {
             unavailable = true;
             if (!logged) {
@@ -131,7 +142,7 @@ public final class SkijaTrailRenderer {
                 && sonnetGlId == texture && sonnetWidth == width && sonnetHeight == height) return true;
         sonnetPicture = null;
         sonnetTexture = null;
-        if (!render(picture, width, height, texture, textureWidth, textureHeight, SONNET_SLOT)) return false;
+        if (!render(picture, width, height, texture, textureWidth, textureHeight, SONNET_SLOT, textureOwner)) return false;
         sonnetPicture = picture;
         sonnetTexture = textureOwner;
         sonnetGlId = texture;
@@ -149,19 +160,19 @@ public final class SkijaTrailRenderer {
     /** Optional phase timings are supplied only by the native GPU test probe. */
     static void renderOn(DirectContext context, Picture picture, int width, int height,
                          int texture, int textureWidth, int textureHeight, int slot, long[] phaseNanos) {
-        renderRegion(context, picture, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos);
+        renderRegion(context, picture, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos, null);
     }
 
     /** Render to an existing MC dynamic texture, including a subrectangle of a glyph page. */
     public static boolean renderGlow(GpuTextGlow glow, int texture, int x, int y, int capacityW, int capacityH) {
         if (!available() || !GpuTextGlow.enabled()) return false;
         return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow,
-                glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null));
+                glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null, null));
     }
 
     private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, int width, int height,
                                      int texture, int textureWidth, int textureHeight, int slot,
-                                     int x, int y, long[] phaseNanos) {
+                                     int x, int y, long[] phaseNanos, Object textureOwner) {
         if (context == null || (picture == null && glow == null) || texture <= 0 || slot < 0 || slot > SONNET_SLOT
                 || width <= 0 || height <= 0 || width > (glow == null ? 1600 : 2048) || height > 1600
                 || x < 0 || y < 0 || textureWidth < width + x || textureHeight < height + y
@@ -171,8 +182,10 @@ public final class SkijaTrailRenderer {
         if (!GL.getCapabilities().OpenGL32) throw new IllegalStateException("GPU trails require OpenGL 3.2");
         if (owner != context) {
             boolean active = batching;
+            long[] timings = batchTimings;
             release();
             batching = active;
+            batchTimings = timings;
             owner = context;
         }
         ensureProgram();
@@ -186,6 +199,7 @@ public final class SkijaTrailRenderer {
         if (glow != null) glow.draw(context, target.surface);
         else replay(target.surface, picture, width, height);
         if (batching && phaseNanos == null) {
+            target.pendingOwner = textureOwner;
             target.output = texture;
             target.x = x;
             target.y = y;
@@ -203,7 +217,15 @@ public final class SkijaTrailRenderer {
         }
 
         prepareConversion();
-        convert(target, texture, x, y, width, height);
+        try {
+            attachOutput(target, texture, textureOwner);
+            convert(target, x, y, width, height);
+        } finally {
+            detachOutput();
+            // A measured immediate draw inside a group bypasses the deferred return above.
+            // Conversion just bound raw GL objects, so the next replay cannot trust Ganesh state.
+            if (batching) context.resetAll();
+        }
         if (phaseNanos != null) phaseNanos[2] = System.nanoTime() - phaseStart;
     }
 
@@ -227,26 +249,32 @@ public final class SkijaTrailRenderer {
         GL20.glUniform1i(sourceUniform, 0);
     }
 
-    private static void convert(Target target, int texture, int x, int y, int width, int height) {
+    private static void attachOutput(Target target, int texture, Object textureOwner) {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, texture, 0);
-        try {
-            if (lastCheckedOutputTexture != texture) {
-                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                    throw new IllegalStateException("GPU trail destination FBO is incomplete");
-                }
-                lastCheckedOutputTexture = texture;
-            }
-            GL11.glViewport(x, y, width, height);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.texture);
-            GL20.glUniform1i(heightUniform, target.height);
-            GL20.glUniform2i(offsetUniform, x, y);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
-        } finally {
-            // Do not hold a framebuffer attachment to a texture whose lifetime belongs to MC.
-            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, 0, 0);
+        // GL names may be recycled on resize. Only a matching MC storage object can hit.
+        if (textureOwner != null && target.checkedTexture == texture && target.checkedOwner != null
+                && target.checkedOwner.get() == textureOwner) return;
+        if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+            throw new IllegalStateException("GPU trail destination FBO is incomplete");
         }
+        if (textureOwner != null) {
+            target.checkedTexture = texture;
+            target.checkedOwner = new java.lang.ref.WeakReference<>(textureOwner);
+        }
+    }
+
+    private static void detachOutput() {
+        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                GL11.GL_TEXTURE_2D, 0, 0);
+    }
+
+    private static void convert(Target target, int x, int y, int width, int height) {
+        GL11.glViewport(x, y, width, height);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.texture);
+        GL20.glUniform1i(heightUniform, target.height);
+        GL20.glUniform2i(offsetUniform, x, y);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
     }
 
     // Only deferred 26.2/26.3 world renderers opt in. Small jobs share one submission,
@@ -254,6 +282,12 @@ public final class SkijaTrailRenderer {
     private static final Target[] group = {TARGET, new Target(), new Target(), new Target()};
     private static boolean batching;
     private static int queued;
+
+    /** Optional render-thread probe. Accumulates flush, submit and conversion nanoseconds. */
+    public static void setBatchTimings(long[] nanos) {
+        if (nanos != null && nanos.length < 3) throw new IllegalArgumentException("Three counters required");
+        batchTimings = nanos;
+    }
 
     static void beginBatch() {
         batchFailure = null;
@@ -290,18 +324,39 @@ public final class SkijaTrailRenderer {
         } catch (RuntimeException | LinkageError failure) {
             batchFailure = failure;
             throw failure;
+        } finally {
+            for (int i = 0; i < count; i++) group[i].pendingOwner = null;
         }
     }
 
     private static Throwable batchFailure;
 
     private static void convertGroup(int count) {
+        long[] times = batchTimings;
+        long start = times == null ? 0 : System.nanoTime();
         owner.flush();
+        long flushed = times == null ? 0 : System.nanoTime();
         if (!owner.submit(false)) throw new IllegalStateException("GL lyric submit failed");
+        long submitted = times == null ? 0 : System.nanoTime();
         prepareConversion();
-        for (int i = 0; i < count; i++) {
-            Target target = group[i];
-            convert(target, target.output, target.x, target.y, target.w, target.h);
+        int attached = 0;
+        try {
+            for (int i = 0; i < count; i++) {
+                Target target = group[i];
+                if (attached != target.output) {
+                    attachOutput(target, target.output, target.pendingOwner);
+                    attached = target.output;
+                }
+                convert(target, target.x, target.y, target.w, target.h);
+            }
+        } finally {
+            // Replacing the attachment detaches its predecessor. Leave no MC image attached.
+            detachOutput();
+        }
+        if (times != null) {
+            times[0] += flushed - start;
+            times[1] += submitted - flushed;
+            times[2] += System.nanoTime() - submitted;
         }
     }
 
@@ -388,7 +443,8 @@ public final class SkijaTrailRenderer {
         owner = null;
         sonnetPicture = null;
         sonnetTexture = null;
-        program = vao = outputFbo = lastCheckedOutputTexture = 0;
+        program = vao = outputFbo = 0;
+        batchTimings = null;
         unavailable = logged = false;
     }
 }

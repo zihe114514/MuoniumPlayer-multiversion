@@ -223,13 +223,14 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
             init();
         }
-        if (surface == null || surface.getWidth() != w || surface.getHeight() != h) resize(w, h);
+        boolean fresh = surface == null || surface.getWidth() != w || surface.getHeight() != h;
+        if (fresh) resize(w, h);
 
         // MC's initialization and previous sampling must precede Ganesh on the same graphics queue.
-        transition(encoder, layer, true);
+        transition(encoder, layer, null, 1, true, fresh);
         encoder.submit();
         SkijaVulkanFrames.submit(context, surface, draw);
-        transition(encoder, layer, false);
+        transition(encoder, layer, null, 1, false, false);
     }
 
     void composite(GpuTextureView color) {
@@ -244,19 +245,37 @@ public final class SkijaVulkanLayer implements AutoCloseable {
     }
 
     // Ganesh sees only COLOR_ATTACHMENT_OPTIMAL. MC keeps its images in GENERAL between passes.
-    static void transition(VulkanCommandEncoder encoder, GpuTexture layer, boolean toSkia) {
+    static void initializeCanvas(VulkanCommandEncoder encoder, GpuTexture source) {
+        transition(encoder, source, null, 1, true, true);
+    }
+
+    static void transitionCanvases(VulkanCommandEncoder encoder, GpuTexture[] sources, int count, boolean toSkia) {
+        transition(encoder, null, sources, count, toSkia, false);
+    }
+
+    private static void transition(VulkanCommandEncoder encoder, GpuTexture single, GpuTexture[] sources,
+                                   int count, boolean toSkia, boolean fresh) {
+        // Only our two fullscreen fragment shaders sample these private images in MC.
+        // Initialization and Ganesh may use transfer or other stages. Keep their full scope.
+        int mcStage = fresh ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        int allAccess = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
+        int mcAccess = fresh ? allAccess : VK_ACCESS_SHADER_READ_BIT;
         try (var stack = MemoryStack.stackPush()) {
             var commands = encoder.allocateAndBeginTransientCommandBuffer();
-            var barriers = VkImageMemoryBarrier.calloc(1, stack);
-            var barrier = barriers.get(0).sType$Default()
-                    .oldLayout(toSkia ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                    .newLayout(toSkia ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL)
-                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT)
-                    .dstAccessMask(VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT)
-                    .image(((VulkanGpuTexture) layer).vkImage());
-            barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-            vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            var barriers = VkImageMemoryBarrier.calloc(count, stack);
+            for (int i = 0; i < count; i++) {
+                var texture = sources == null ? single : sources[i];
+                var barrier = barriers.get(i).sType$Default()
+                        .oldLayout(toSkia ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        .newLayout(toSkia ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL)
+                        .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                        .srcAccessMask(toSkia ? mcAccess : allAccess)
+                        .dstAccessMask(toSkia ? allAccess : mcAccess)
+                        .image(((VulkanGpuTexture) texture).vkImage());
+                barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+            }
+            vkCmdPipelineBarrier(commands, toSkia ? mcStage : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    toSkia ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : mcStage,
                     0, null, null, barriers);
             if (vkEndCommandBuffer(commands) != VK_SUCCESS) throw new IllegalStateException("Barrier recording failed");
             encoder.execute(commands);

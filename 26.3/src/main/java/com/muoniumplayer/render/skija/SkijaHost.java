@@ -1266,6 +1266,7 @@ public final class SkijaHost {
 
         /** {@code glBindSampler} / {@code GL_SAMPLER_BINDING} 不可用时置位，避免每帧抛异常。 */
         private boolean samplersUnavailable;
+        private Object glCapabilities;
         private boolean valid;
 
         private int program;
@@ -1348,12 +1349,15 @@ public final class SkijaHost {
 
             // RenderPearl caches these states per draw-buffer index. Skia can change all
             // indices at once, so restoring only index 0 would leave that cache stale.
-            int targets = GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
-            if (blendEnabled.length != targets) {
+            // Limits are context properties. Bindings and per-target masks still need a fresh snapshot.
+            Object caps = org.lwjgl.opengl.GL.getCapabilities();
+            if (caps != glCapabilities) {
+                int targets = GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
                 blendEnabled = new boolean[targets];
                 colorMasks = new int[targets];
+                glCapabilities = caps;
             }
-            for (int i = 0; i < targets; i++) {
+            for (int i = 0; i < blendEnabled.length; i++) {
                 blendEnabled[i] = GL30.glIsEnabledi(GL11.GL_BLEND, i);
                 GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, i, colorMask);
                 colorMasks[i] = colorMask[0] | colorMask[1] << 1 | colorMask[2] << 2 | colorMask[3] << 3;
@@ -1639,10 +1643,19 @@ public final class SkijaHost {
                 SNAPSHOT.capture();
                 offscreenBatchCaptured = true;
                 SkijaTrailRenderer.beginBatch();
+                offscreenDirty = true;
             }
-            context.resetAll();
-            resetPixelUnpackLayout();
-            draw.run();
+            if (offscreenDirty) {
+                context.resetAll();
+                resetPixelUnpackLayout();
+                offscreenDirty = false;
+            }
+            try {
+                draw.run();
+            } catch (RuntimeException | Error failure) {
+                offscreenDirty = true;
+                throw failure;
+            }
             return true;
         }
         int renderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
@@ -1670,6 +1683,13 @@ public final class SkijaHost {
 
     private static boolean inOffscreenBatch;
     private static boolean offscreenBatchCaptured;
+    private static boolean offscreenDirty;
+
+    /** MC texture creation, upload or retirement may interrupt consecutive Ganesh draws. */
+    public static void markOffscreenStateDirty() {
+        if (inOffscreenBatch) offscreenDirty = true;
+    }
+
     private static int batchRenderbuffer;
     private static final float[] batchClearColor = new float[4];
     private static boolean batchDither;
@@ -1748,6 +1768,8 @@ public final class SkijaHost {
         // 上下文没了之后那些 id 就是别人的了，必须在这里一起丢掉（GL 还是 current 的，
         // 所以现在删才删得掉）。丢掉之后 broken 也复位，重载完成的那一帧会重新建。
         com.muoniumplayer.core.rendering.font.GpuTextGlow.release();
+        SNAPSHOT.glCapabilities = null;
+        SNAPSHOT.samplersUnavailable = false;
         SkijaTrailRenderer.release();
         SkijaGlBlit.release();
         GlassLiquidSurface.release();

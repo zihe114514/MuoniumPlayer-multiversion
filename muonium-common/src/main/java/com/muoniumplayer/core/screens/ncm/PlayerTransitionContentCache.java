@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.texture.Textures;
+import com.muoniumplayer.core.utils.cursor.CursorUtils;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
 import io.github.humbleui.skija.BlendMode;
@@ -64,6 +65,7 @@ public final class PlayerTransitionContentCache {
     private int left, top, themeColor, accentColor;
     private double guiScale;
     private long generation, uploadGeneration;
+    private long idleCursor;
     private boolean armed, shaderUnavailable, cacheUnavailable;
 
     private PlayerTransitionContentCache() {
@@ -121,11 +123,41 @@ public final class PlayerTransitionContentCache {
                 && this.accentColor == NCMTheme.getColor(NCMScreen.ColorType.ACCENT);
     }
 
+    boolean settled(long generation, boolean eligible) {
+        return policy.settled(SPlayerStyle.frameNanos(), generation, Textures.perfUploads, eligible);
+    }
+
+    /** The base and controls stay live. Replay opaque pixels at the exact device origin, without motion sampling. */
+    boolean drawIdle(Object page, long generation, double x, double y, double width, double height) {
+        if (!policy.canReuseIdle(System.nanoTime()) || this.generation != generation
+                || !matches(page, x, y, width, height) || !SkijaGfx.active()) return false;
+        try {
+            Canvas canvas = SkijaGfx.canvas();
+            float[] matrix = canvas.getLocalToDeviceAsMatrix33().getMat();
+            if (!axisAligned(matrix) || matrix[0] != captureScaleX || matrix[4] != captureScaleY
+                    || matrix[2] != captureTranslateX || matrix[5] != captureTranslateY) return false;
+            canvas.save();
+            try {
+                canvas.resetMatrix();
+                canvas.drawImage(image, left, top);
+            } finally {
+                canvas.restore();
+            }
+            CursorUtils.setOverride(idleCursor);
+            return true;
+        } catch (RuntimeException failure) {
+            cacheUnavailable = true;
+            clear();
+            System.err.println("[MuoniumPlayer/PlayerTransition] Idle draw unavailable: " + failure);
+            return false;
+        }
+    }
+
     /** Called after the live page has drawn, before controls, queue and other overlays. */
-    void capture(Object page, long contentGeneration, double px, double py, double pw, double ph) {
+    void capture(Object page, long contentGeneration, double px, double py, double pw, double ph, boolean idle) {
         if (this.cacheUnavailable) return;
         try {
-            captureReadyContent(page, contentGeneration, px, py, pw, ph);
+            captureReadyContent(page, contentGeneration, px, py, pw, ph, idle);
         } catch (RuntimeException failure) {
             this.cacheUnavailable = true;
             clear();
@@ -133,12 +165,12 @@ public final class PlayerTransitionContentCache {
         }
     }
 
-    private void captureReadyContent(Object page, long contentGeneration, double px, double py, double pw, double ph) {
+    private void captureReadyContent(Object page, long contentGeneration, double px, double py, double pw, double ph, boolean idle) {
         if (!SkijaGfx.active() || SkijaGfx.context() == null || page == null || pw <= 1.0 || ph <= 1.0) return;
         long now = System.nanoTime();
         if (!this.policy.canCapture(now, 1, 1)) return;
         if (matches(page, px, py, pw, ph) && this.generation == contentGeneration
-                && this.policy.isFresh(now)) return;
+                && this.policy.isFresh(now) && (!idle || policy.canReuseIdle(now))) return;
         Canvas canvas = SkijaGfx.canvas();
         float[] matrix = canvas.getLocalToDeviceAsMatrix33().getMat();
         if (!axisAligned(matrix)) return;
@@ -191,7 +223,8 @@ public final class PlayerTransitionContentCache {
         this.top = t;
         this.themeColor = NCMTheme.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND);
         this.accentColor = NCMTheme.getColor(NCMScreen.ColorType.ACCENT);
-        this.policy.captured(now);
+        this.idleCursor = CursorUtils.currentOverride();
+        this.policy.captured(now, idle);
     }
 
     boolean canDraw(Object page, long contentGeneration, double px, double py, double pw, double ph) {

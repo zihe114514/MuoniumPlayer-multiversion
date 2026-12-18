@@ -252,6 +252,45 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void multipleGroupsPreserveOutputAcrossTextureAndStateChanges() throws Exception {
+        try (Gpu gpu = new Gpu();
+             Picture first = recording(113f, 57f, XS, YS, 0xF08030, .75f, false);
+             Picture last = recording(113f, 57f, XS, YS, 0x20C0E0, .65f, false)) {
+            gpu.render(last, 114, 58, 0);
+            ByteBuffer expected = gpu.read(114, 58);
+            long[] phases = new long[3];
+            SkijaTrailRenderer.setBatchTimings(phases);
+            try {
+                for (int round = 0; round < 2; round++) {
+                    GL11.glViewport(7, 9, 117, 58);
+                    SkijaHost.beginOffscreenBatch();
+                    try {
+                        for (int i = 0; i < 6; i++) {
+                            if (i == 2) {
+                                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+                                GL11.glViewport(0, 0, 1, 1);
+                                SkijaHost.markOffscreenStateDirty();
+                            }
+                            assertTrue(SkijaTrailRenderer.render(i == 5 ? last : first, 114, 58,
+                                    gpu.texture, gpu.capacityWidth, gpu.capacityHeight, i % 4, gpu));
+                        }
+                    } finally {
+                        SkijaHost.endOffscreenBatch();
+                    }
+                    assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING));
+                    int[] viewport = new int[4];
+                    GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+                    assertArrayEquals(new int[]{7, 9, 117, 58}, viewport);
+                    assertEquals(expected, gpu.read(114, 58));
+                }
+                assertTrue(phases[0] + phases[1] + phases[2] > 0);
+            } finally {
+                SkijaTrailRenderer.setBatchTimings(null);
+            }
+        }
+    }
+
+    @Test
     void groupedEffectsMatchImmediatePixelsAndRestoreViewport() throws Exception {
         try (Gpu gpu = new Gpu();
              var file = getClass().getResourceAsStream("/muonium/fonts/sfbold.otf");

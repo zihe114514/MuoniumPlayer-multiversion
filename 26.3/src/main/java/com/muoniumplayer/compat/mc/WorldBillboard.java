@@ -231,6 +231,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private static void releaseRetiredTextures() {
         if (retiredTextures.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
+        com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
         for (Identifier rl : retiredTextures) {
             mc.getTextureManager().release(rl);
             SONNET_CANVAS_TYPES.remove(rl);
@@ -1134,7 +1135,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                     cache.invalidate();
                     int glId = ((com.mojang.renderpearl.backend.opengl.GlTexture) gpuTexture).glId();
                     if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.render(picture, w, h,
-                            glId, trailCanvasW[slot], trailCanvasH[slot], slot)) return false;
+                            glId, trailCanvasW[slot], trailCanvasH[slot], slot, gpuTexture)) return false;
                     cache.store(picture, gpuTexture, w, h);
                 }
             } else {
@@ -1272,9 +1273,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
 
         TrailTexture(NativeImage img) {
             super((java.util.function.Supplier<String>) () -> "muoniumplayer_worldlyrics_trail", img);
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
         }
 
         void uploadSub(int[] pixels, int w, int h) {
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
             NativeImage image = this.getPixels();
             writeCanvasPixels(image, pixels, w, h);

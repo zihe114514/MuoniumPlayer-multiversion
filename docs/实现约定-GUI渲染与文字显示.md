@@ -135,3 +135,11 @@ SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来�
 ### 26.2 / 26.3 Vulkan 最终 HUD 图层复用（2026-12-18）
 
 每次 renderCachedHud 实际重画成功后增加代数。SkijaVulkanLayer 仅在当前窗口、相同像素尺寸、纯 HUD、相同代数和相同 HUD 顶层有无状态时复用已合成图层。无 UI 帧、非 HUD 顶层、主界面、电影覆盖和重建目标都会中断复用。命中时保留 GENERAL 布局，跳过中间层清屏、两次布局转换与 Skia 重新提交，游戏底图采集、世界歌词和最终混合仍逐帧按需执行。顶层内容变动沿用 HUD 脏标记和刷新节奏。调试玻璃模式首次命中记录 Reusing composed HUD layer。
+
+### 26.2 / 26.3 的批量状态交接（2026-12-18 第三阶段）
+
+- 两树各自的 Fabric、NeoForge 沿用现有宿主。OpenGL 仍对实际纹理、采样器、FBO、视口、颜色掩码等逐批拍快照。仅按 GL.getCapabilities() 对象缓存最大绘制缓冲数，关闭时清除。连续的 Skia 离屏绘制共享一次 resetAll 和解包布局重置。两树的 WorldBillboard、LyricGlyphAtlasBridge 在批内创建、上传、释放 GL 纹理时标记状态已变。以后增加会触碰 GL 状态的宿主调用时也要标记。组内转换后仍重置 Skia，最终交还 MC 时恢复完整快照。
+- 同一组转换只在目标变化时挂载 FBO，结束或异常时解绑。固定存储的拖尾和商籁纹理按宿主纹理对象弱引用及 GL 名称校验，换对象、换名、源表面扩容和上下文关闭都使旧校验失效。只有名称时每次挂载仍要检查完整性。SkijaTrailRenderer.setBatchTimings 仅供渲染线程的诊断程序传入计数数组，默认不采样。
+- VulkanLyricCanvas.Batch 先提交 Skia 绘制，再把各个不同源图的布局转换分别合并到采样前后两条 vkCmdPipelineBarrier 调用。每张图仍有独立 VkImageMemoryBarrier。命令按原序进入同一设备的 VulkanCommandEncoder，逐个完成直通 alpha 转换与图集复制。重复使用同一源图先排空，失败时在 finally 恢复布局并丢弃待处理引用。
+- SkijaVulkanLayer 的私有画布源图及 UI 图层，在 MC 端仅由片段着色器采样，因此该端使用 FRAGMENT_SHADER 和 SHADER_READ。首次初始化、Skia 端及游戏背景采集保留原来的宽同步范围。首次使用、同帧覆盖和销毁的提交或等待规则不变。
+- 依据为两树 Fabric 与 NeoForge 实际依赖中的 VulkanDevice.createCommandEncoder()、VulkanCommandEncoder.execute(VkCommandBuffer)、LWJGL VK10.vkCmdPipelineBarrier 及 GL.getCapabilities()。26.2 使用 Blaze3D 与 LWJGL 3.4.1，26.3 使用 RenderPearl 与 LWJGL 3.4.3。验证查看 SkijaTrailGpuTest、两版的 Port 静态守卫与客户端采样，不能从构建结果推断驱动行为。

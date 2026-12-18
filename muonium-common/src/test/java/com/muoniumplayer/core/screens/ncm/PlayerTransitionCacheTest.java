@@ -12,6 +12,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlayerTransitionCacheTest {
     @Test
+    void stationaryReuseNeedsANewLiveCaptureAfterSettling() {
+        PlayerTransitionCachePolicy policy = new PlayerTransitionCachePolicy();
+        assertFalse(policy.settled(0, 1, 1, true));
+        policy.captured(100);
+        assertFalse(policy.settled(449_999_999L, 1, 1, true));
+        assertTrue(policy.settled(450_000_000L, 1, 1, true));
+        assertFalse(policy.canReuseIdle(450_000_000L));
+        policy.captured(450_000_000L, true);
+        assertTrue(policy.canReuseIdle(450_000_001L));
+        assertFalse(policy.canReuseIdle(1_200_000_001L));
+        assertFalse(policy.settled(460_000_000L, 1, 2, true));
+        assertFalse(policy.canReuseIdle(460_000_000L));
+        assertTrue(policy.settled(910_000_000L, 1, 2, true));
+        policy.captured(910_000_000L, true);
+        assertFalse(policy.settled(920_000_000L, 2, 2, true));
+        assertFalse(policy.canReuseIdle(920_000_000L));
+        assertFalse(policy.settled(1_500_000_000L, 2, 2, false));
+        assertFalse(policy.settled(1_500_000_001L, 2, 2, true));
+        policy.reset();
+        assertFalse(policy.settled(2_000_000_000L, 2, 2, true));
+    }
+
+    @Test
     void captureHasPixelAndTimeBounds() {
         PlayerTransitionCachePolicy policy = new PlayerTransitionCachePolicy();
         assertTrue(policy.canCapture(1_000_000_000L, 1920, 1080));

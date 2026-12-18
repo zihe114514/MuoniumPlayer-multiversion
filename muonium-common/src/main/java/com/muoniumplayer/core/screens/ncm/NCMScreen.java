@@ -27,6 +27,7 @@ import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
@@ -746,28 +747,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
 
-        // 正常界面始终实时；运动期才复用最近的稳定内容区，控制栏不进缓存。
+        // 运动期沿用转场采样。静止期仅复用完全不透明、命中状态与像素均稳定的歌单网格。
         boolean cacheFrame = motionRunning && this.transitionContent.isArmed();
         long contentStarted = this.transitionMetrics.start();
         boolean cached = cacheFrame && this.transitionContent.draw(this.currentPanel,
                 this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), alpha);
-        if (!cached) {
-            if (cachedViewport) {
-                this.basePanel.renderWidget(mouseX, mouseY, 0);
-                StencilClipManager.restoreActiveClip();
-            }
-            this.currentPanel.renderWidget(mouseX, mouseY, baseDWheel);
-            this.contentHitStateStale = false;
-        } else {
-            this.contentHitStateStale = true;
-            ++this.cachedMotionFrames;
-            this.transitionMetrics.cachedFrame();
-        }
-        this.transitionMetrics.finish(cached ? PlayerTransitionMetrics.COMPOSITE
-                : PlayerTransitionMetrics.CONTENT, contentStarted);
-
-        if (!motionRunning && this.isContentLayoutReady() && alpha >= .999f
+        NCMPanel drawnPage = this.currentPanel;
+        long drawnGeneration = this.transitionContentGeneration;
+        boolean canCapture = !motionRunning && this.isContentLayoutReady() && alpha >= .999f
                 && this.currentPanel instanceof HomePanel
                 && ((HomePanel) this.currentPanel).isTransitionSnapshotReady()
                 && !this.dirty && !isModalOverlayActive() && this.musicLyricsPanel == null
@@ -775,14 +763,51 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && !this.splayerRouteTransition.isRunning()
                 && !this.themeTransitionRenderer.isActive()
                 && (this.playQueuePanel == null || !this.playQueuePanel.isVisible())
-                && !Mouse.isButtonDown(0) && dWheel == 0) {
+                && !Mouse.isButtonDown(0) && dWheel == 0;
+        boolean idle = this.transitionContent.settled(this.transitionContentGeneration,
+                canCapture && canReuseHome(currentAlpha));
+        boolean reused = idle && this.transitionContent.drawIdle(this.currentPanel,
+                this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
+                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+        long animatedBefore = RoundedImageWidget.animatedDraws();
+        if (!cached && !reused) {
+            if (cachedViewport) {
+                this.basePanel.renderWidget(mouseX, mouseY, 0);
+                StencilClipManager.restoreActiveClip();
+            }
+            this.currentPanel.renderWidget(mouseX, mouseY, baseDWheel);
+            this.contentHitStateStale = false;
+        } else if (cached) {
+            this.contentHitStateStale = true;
+            ++this.cachedMotionFrames;
+            this.transitionMetrics.cachedFrame();
+        }
+        this.transitionMetrics.finish(cached || reused ? PlayerTransitionMetrics.COMPOSITE
+                : PlayerTransitionMetrics.CONTENT, contentStarted);
+
+        if (canCapture && !reused && drawnPage == this.currentPanel && drawnGeneration == this.transitionContentGeneration
+                && ((HomePanel) this.currentPanel).isTransitionSnapshotReady()) {
+            if (animatedBefore != RoundedImageWidget.animatedDraws()) {
+                this.transitionContent.settled(this.transitionContentGeneration, false);
+                idle = false;
+            }
             long captureStarted = this.transitionMetrics.start();
             this.transitionContent.capture(this.currentPanel, this.transitionContentGeneration,
                     this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                    this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+                    this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), idle);
             this.transitionMetrics.finish(PlayerTransitionMetrics.CAPTURE, captureStarted);
         }
         StencilClipManager.endClip();
+    }
+
+    private boolean canReuseHome(float currentAlpha) {
+        return currentAlpha == 1f && this.currentPanelBg.getAlpha() == 1f
+                && !this.contentHitStateStale && !this.scrollCapture.active()
+                && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
+                && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive()
+                && this.currentPanel.openContentMenu() == null
+                && ((HomePanel) this.currentPanel).isIdleGrid()
+                && NCMTheme.hasStableOpaqueBackground() && GlassLook.amount(GlassLook.Surface.PLAYER) == 0f;
     }
 
     private void drawPlayerContents(PlayerCoordinates coordinates, float pageReveal, float controlsReveal,

@@ -1,6 +1,11 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import io.github.humbleui.skija.BlendMode;
+import io.github.humbleui.skija.PaintMode;
+import io.github.humbleui.skija.PaintStrokeCap;
+import io.github.humbleui.skija.PaintStrokeJoin;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Bitmap;
 import io.github.humbleui.skija.Data;
@@ -27,6 +32,24 @@ class PlayerTransitionShaderTest {
     @BeforeAll
     static void loadNative() {
         assertTrue(SkijaNatives.ensureLoaded());
+    }
+
+    @Test
+    void sharedPaintResetsFiltersCapsJoinsAndBlending() {
+        SkijaGfx.fillBlurred(0xff00ff00, 2).setAntiAlias(false);
+        Paint fill = SkijaGfx.fill(0xff112233);
+        assertTrue(fill.isAntiAlias());
+        assertNull(fill.getMaskFilter());
+        assertEquals(PaintMode.FILL, fill.getMode());
+        assertEquals(0xff112233, fill.getColor());
+        SkijaGfx.stroke(-1, 4).setStrokeCap(PaintStrokeCap.ROUND)
+                .setStrokeJoin(PaintStrokeJoin.ROUND).setBlendMode(BlendMode.SRC);
+        Paint stroke = SkijaGfx.stroke(-1, 2);
+        assertEquals(PaintStrokeCap.BUTT, stroke.getStrokeCap());
+        assertEquals(PaintStrokeJoin.MITER, stroke.getStrokeJoin());
+        assertEquals(BlendMode.SRC_OVER, stroke.getBlendMode());
+        assertEquals(PaintMode.STROKE, stroke.getMode());
+        assertEquals(2f, stroke.getStrokeWidth());
     }
 
     @Test

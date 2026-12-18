@@ -183,7 +183,13 @@ public final class SPlayerStyle {
         UiShapes.circle(centerX, centerY, radius, argb);
     }
 
-    /** 竖直/水平细线（分隔线、侧栏右边框）。 */
+    /** 每四个坐标为一条独立的线段。 */
+    public static void drawSegments(float[] segments, double thickness, int argb) {
+        if (segments.length == 0 || (argb >>> 24) == 0 || SkijaClip.recording()) return;
+        Canvas canvas = SkijaGfx.canvas();
+        if (canvas != null) canvas.drawLines(segments, SkijaGfx.stroke(argb, thickness));
+    }
+
     public static void line(double x1, double y1, double x2, double y2, double thickness, int argb) {
         if ((argb >>> 24) == 0 || SkijaClip.recording()) return;
         Canvas canvas = SkijaGfx.canvas();

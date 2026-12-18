@@ -172,6 +172,13 @@ public class HomePanel extends NCMPanel {
                 && !this.scrollPanel.isScrollActive();
     }
 
+    /** Only the regular card grid can be static. Track rows and async shells own live effects. */
+    public boolean isIdleGrid() {
+        return this.directFeedHeader == null && this.asyncContentSlot == null
+                && !this.asyncCardsLoading && this.restoreScroll == 0 && isTransitionSnapshotReady()
+                && this.scrollPanel.isViewportSettled();
+    }
+
     private HomeRequests.Subscription recommendations;
 
     // ─────────────────────────── W2 主页网格几何 ───────────────────────────

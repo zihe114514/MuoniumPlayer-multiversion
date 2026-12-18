@@ -4,6 +4,7 @@ import lombok.Getter;
 import lombok.Setter;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
+import com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.utils.Location;
@@ -25,6 +26,13 @@ public class RoundedImageWidget extends AbstractWidget<RoundedImageWidget> {
     boolean fadeIn = false;
     private DoubleUnaryOperator arrivalStep;
     private boolean waitingForImage;
+
+    // Render-thread stamp. A page containing a moving or fading cover needs a live traversal.
+    private static long animatedDraws;
+
+    public static long animatedDraws() {
+        return animatedDraws;
+    }
 
     @Getter
     boolean linearFilter = false;
@@ -69,6 +77,9 @@ public class RoundedImageWidget extends AbstractWidget<RoundedImageWidget> {
             return;
         }
 
+        if (textureObject instanceof AnimatedCoverTexture || (fadeIn && this.getWidgetAlpha() < 1.0f)) {
+            animatedDraws++;
+        }
         if (fadeIn && this.getWidgetAlpha() < 1.0f) {
             // 渐显只在自己还没满亮时推进：到位之后每帧一次 setAlpha（内部 new Color）
             // 是纯白花的分配。用 0.25f 的步长，纹理就绪后约 6 帧淡满，与同批封面几乎同时到齐。
