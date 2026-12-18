@@ -145,8 +145,10 @@ public class DynamicTexture extends AbstractTexture {
             return;
         }
 
-        if (SkijaImages.usesRasterTextures()) {
+        if (SkijaImages.usesRasterTextures() || SkijaImages.mirrorsUploads()) {
             SkijaImages.uploadArgb(getGlTextureId(), width, height, dynamicTextureData);
+        }
+        if (SkijaImages.usesRasterTextures()) {
             if (clearable) dynamicTextureData = null;
             return;
         }

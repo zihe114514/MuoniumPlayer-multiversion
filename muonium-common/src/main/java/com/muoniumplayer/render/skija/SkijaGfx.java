@@ -132,7 +132,8 @@ public final class SkijaGfx {
     // ------------------------------------------------------------------
     /** Current GPU context for offscreen shared-renderer targets. */
     public static io.github.humbleui.skija.DirectContext context() {
-        return SkijaHost.context();
+        // Never embed a snapshot from the GL-only transition cache in a portable Picture.
+        return SkijaImages.recordingPortable() ? null : SkijaHost.context();
     }
 
     /** Current framebuffer-pixel to GUI-unit scale. */

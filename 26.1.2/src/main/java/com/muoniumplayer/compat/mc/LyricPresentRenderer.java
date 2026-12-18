@@ -1,5 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.compat.d3d12.DxGpu;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -222,6 +224,25 @@ final class LyricPresentRenderer {
     // CameraRenderState 快照（官方通路已验证能出画面），不再读任何显存。
 
     private static final org.joml.Matrix4f TMP_MVP = new org.joml.Matrix4f();
+
+    private static final float[] clipMatrix = new float[16];
+
+    static boolean drawDx(DxGpu gpu, org.joml.Matrix4f projection, org.joml.Matrix4f view,
+                          org.joml.Matrix4f bob) {
+        Batch batch = batches[front];
+        if (FAILED.get() || batch.quadCount == 0 || segCount == 0) return true;
+        var mvp = TMP_MVP.set(projection).mul(view);
+        if (bob != null) mvp.mul(bob);
+        mvp.get(clipMatrix);
+        TextureManager textures = Minecraft.getInstance().getTextureManager();
+        if (!gpu.drawLyrics(batch.floats, clipMatrix, segCount, segQuadStart, segQuadCount, segAdditive, i -> {
+            var texture = textures.getTexture((net.minecraft.resources.Identifier) segTextures[i]);
+            if (texture == null || !(texture.getTexture() instanceof com.mojang.blaze3d.opengl.GlTexture gl)) return null;
+            return gpu.texture(gl.glId(), gl.getWidth(0), gl.getHeight(0));
+        })) return false;
+        noteConsumed(batch.quadCount);
+        return true;
+    }
 
     static void drawToFbo0(org.joml.Matrix4f projection, org.joml.Matrix4f viewRotation,
                            org.joml.Matrix4f bobConjugate,

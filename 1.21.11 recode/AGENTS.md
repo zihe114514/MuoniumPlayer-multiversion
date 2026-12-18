@@ -50,3 +50,7 @@
 ```
 
 保留 `Port121StaticTest`、按键与渲染层守卫。Mixin/渲染改动检查运行时命中和合成阶段，不能以“与旧树同文”替代验证。共享改动按根规范第 8.2 节选择验证组合。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 与 NeoForge 在主 `RenderTarget.blitToScreen()V` TAIL 调用 `SkijaHost.compositeFrame()`，窗口交换前合成。在 `Window.close()V` HEAD 释放。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

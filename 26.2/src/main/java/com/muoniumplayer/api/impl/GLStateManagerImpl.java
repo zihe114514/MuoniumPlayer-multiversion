@@ -295,6 +295,7 @@ public class GLStateManagerImpl implements GLStateManager {
             return SkijaImages.newRasterHandle();
         }
         if (!"OpenGL".equalsIgnoreCase(backend)) throw new IllegalStateException("Unknown GPU backend " + backend);
+        com.muoniumplayer.compat.d3d12.DxOverlay.prepareImages();
         return com.mojang.blaze3d.opengl.GlStateManager._genTexture();
     }
 }

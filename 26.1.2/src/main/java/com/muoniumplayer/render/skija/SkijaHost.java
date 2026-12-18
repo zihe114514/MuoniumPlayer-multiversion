@@ -284,6 +284,7 @@ public final class SkijaHost {
             if (context == null) {
                 try {
                     context = DirectContext.makeGL();
+                    DxSession.opened();
                 } catch (Throwable makeGlThrew) {
                     // Skija 在这里不是返回 null，而是拿 nullptr 造对象时抛「Can't wrap nullptr」
                     // ——真机第一条就是这个形状。单独兜一句，日志里就有明确的「上下文装不出来」字样，
@@ -409,6 +410,11 @@ public final class SkijaHost {
             offscreenHeight = pixelHeight;
         }
         Canvas c = offscreen.getCanvas();
+        Canvas selected = DxSession.begin(c, pixelWidth, pixelHeight, false, !frameCleared);
+        if (selected != c) {
+            frameCleared = true;
+            return selected;
+        }
         // 必须清成全透明。清成不透明黑会把整个屏幕糊掉。
         //
         // 一帧里 beginFrame/endFrame 会成对出现<b>多次</b>（HUD 覆盖层、GuiScreen 渲染、
@@ -585,7 +591,9 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
-            if (DEBUG_DRAW_DIRECT) {
+            if (DxSession.finish()) {
+                pendingComposite = true;
+            } else if (DEBUG_DRAW_DIRECT) {
                 // 直连模式没有离屏图，本来就是即时画到 MC 的 FBO 上，只需要提交。
                 context.flushAndSubmit(directSurface);
             } else {
@@ -643,6 +651,20 @@ public final class SkijaHost {
      * 否则下一帧会在旧内容上继续画。
      */
     public static void compositeFrame() {
+        if (!DxSession.active() || DEBUG_DRAW_DIRECT) {
+            composeLayers();
+            return;
+        }
+        Window w = Minecraft.getInstance().getWindow();
+        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null);
+        try {
+            composeLayers();
+        } finally {
+            DxSession.end(0);
+        }
+    }
+
+    private static void composeLayers() {
         Runnable topOverlay = postCompositeOverlay;
         boolean topFromHud = postCompositeFromHud;
         postCompositeOverlay = null;
@@ -654,7 +676,7 @@ public final class SkijaHost {
         frameCleared = false;
         // 渲染层停用时没有 Skija 界面也没有玻璃采集，歌词直画照旧独立执行
         //（保持停用前的行为）；渲染层活着时它插在玻璃采集之后、合成之前。
-        if (disabled || DEBUG_DRAW_DIRECT || (offscreen == null && hudOffscreen == null) || context == null) {
+        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.ready() && ((offscreen == null && hudOffscreen == null) || context == null))) {
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentComposite();
             return;
         }
@@ -671,6 +693,15 @@ public final class SkijaHost {
         if (window == null) {
             return;
         }
+        if (DxSession.ready()) {
+            topHudCacheValid = false;
+            frameGuiWidth = window.getGuiScaledWidth();
+            frameGuiHeight = window.getGuiScaledHeight();
+            frameGuiScale = (double) window.getWidth() / Math.max(1, frameGuiWidth);
+            DxSession.present(client.screen != null, hadHudContent, hadContent,
+                    hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
+            return;
+        }
         GlassBackdrop.captureNow(0, window.getWidth(), window.getHeight(),
                 client != null && client.gui != null && client.screen != null);
 
@@ -681,7 +712,10 @@ public final class SkijaHost {
 
         boolean drawHud = hadHudContent && hudOffscreen != null;
         boolean drawMain = hadContent && offscreen != null;
-        if (drawHud && !drawMain && hudOffscreenOwned && hudOwnedTexture != 0
+        if (DxSession.composite(window.getWidth(), window.getHeight(), drawHud, drawMain,
+                hudOffscreen, offscreen, context)) {
+            if (drawMain) topHudCacheValid = false;
+        } else if (drawHud && !drawMain && hudOffscreenOwned && hudOwnedTexture != 0
                 && SkijaGlBlit.blitPremul(hudOwnedTexture, WINDOW_FRAMEBUFFER,
                         hudOffscreenWidth, hudOffscreenHeight)) {
             if (firstCompositeUnlogged) {
@@ -820,6 +854,7 @@ public final class SkijaHost {
         hudRedrewThisFrame = true;
 
         boolean deltaOverridden = false;
+        Throwable hudFailure = null;
         try {
             SNAPSHOT.capture();
             context.resetAll();
@@ -844,14 +879,12 @@ public final class SkijaHost {
                 hudOffscreenWidth = pixelWidth;
                 hudOffscreenHeight = pixelHeight;
             }
-            if (hudOffscreenOwned) {
-                clearHudOwnedRaw();
-            }
             Canvas c = hudOffscreen.getCanvas();
-            if (!hudOffscreenOwned) {
-                c.clear(0x00000000);
+            canvas = DxSession.begin(c, pixelWidth, pixelHeight, true, true);
+            if (canvas == c) {
+                if (hudOffscreenOwned) clearHudOwnedRaw();
+                else c.clear(0);
             }
-            canvas = c;
             canvas.save();
             float scale = (float) pixelWidth / (float) guiWidth;
             canvas.scale(scale, scale);
@@ -871,7 +904,7 @@ public final class SkijaHost {
             return true;
         } catch (Throwable t) {
             SkijaHudCache.invalidate();
-            fail("renderCachedHud 失败", t);
+            hudFailure = t;
             return false;
         } finally {
             if (deltaOverridden) {
@@ -887,7 +920,7 @@ public final class SkijaHost {
                     if (canvas != null) {
                         canvas.restore();
                     }
-                    if (hudOffscreen != null) {
+                    if (!DxSession.finish() && hudOffscreen != null) {
                         context.flushAndSubmit(hudOffscreen);
                     }
                 } catch (Throwable t) {
@@ -897,6 +930,7 @@ public final class SkijaHost {
                     restoreMinecraftState();
                 }
             }
+            if (hudFailure != null) fail("renderCachedHud 失败", hudFailure);
         }
     }
 
@@ -1532,7 +1566,7 @@ public final class SkijaHost {
     }
 
     static DirectContext context() {
-        return context;
+        return DxSession.context(context);
     }
 
     private static boolean inOffscreenBatch;
@@ -1603,6 +1637,7 @@ public final class SkijaHost {
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
+        DxSession.close();
         com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
         // 过渡内容快照必须在离屏目标与 DirectContext 释放前关闭；调用方仍须接线退出/重载。
         com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
@@ -1638,6 +1673,7 @@ public final class SkijaHost {
     }
 
     private static void closeHudOffscreen() {
+        DxSession.clearHud();
         SkijaHudCache.invalidate();
         pendingHudComposite = false;
         if (hudOffscreen != null) {
@@ -1724,6 +1760,7 @@ public final class SkijaHost {
     }
 
     private static void fail(String message, Throwable t) {
+        DxSession.fail(t);
         disabled = true;
         SkijaHudCache.invalidate();
         resumeAtNanos = System.nanoTime() + RESUME_INTERVAL_NANOS;

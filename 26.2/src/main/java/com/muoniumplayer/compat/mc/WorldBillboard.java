@@ -191,6 +191,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 「更激进的适配」采集模式：光影激活 + 开关开 → 本帧不 submit，
         // 平滑字形/特效改记进 present 兜底缓冲（WorldLyricsHudDraw 类注释）。
         // 像素字路径不进采集（原版名牌同路径，光影下本就正常）。
+        if (com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled
+                && com.muoniumplayer.core.settings.HudConfig.worldLyricsHudDraw)
+            com.muoniumplayer.render.skija.DxSession.requestWorld();
         this.captureMode = WorldLyricsHudDraw.captureModeThisFrame();
         if (captureMode) {
             LyricPresentRenderer.beginFrame();

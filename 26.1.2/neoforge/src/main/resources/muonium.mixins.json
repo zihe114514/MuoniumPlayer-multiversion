@@ -8,6 +8,7 @@
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "RenderTargetPresentMixin",
+    "DxWindowMixin",
     "GameRendererRenderLevelMixin",
     "GameRendererAccessor",
     "RenderTypeAccessors",

@@ -50,3 +50,7 @@
 ```
 
 保留 `Port2612StaticTest`、双加载器/依赖、按键与渲染层守卫。世界歌词、屏幕提示、GUI 合成等变化须运行实测。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 与 NeoForge 在主 `RenderTarget.blitToScreen()V` TAIL 调用 `SkijaHost.compositeFrame()`，窗口交换前合成。在 `Window.close()V` HEAD 释放。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

@@ -133,7 +133,7 @@ public final class GlassBackdrop {
     private static BlurCache blurCache(Image raw) {
         BlurCache cache = activeTarget().blur;
         if (cache.source != raw) {
-            if (cache != topmostTarget.blur || !SkijaImages.usesRasterTextures()) releaseBlurCache(cache);
+            if (cache != topmostTarget.blur || !SkijaImages.externalSurfaces()) releaseBlurCache(cache);
             cache.source = raw;
         }
         return cache;
@@ -477,7 +477,7 @@ public final class GlassBackdrop {
      * <p>返回的对象由本类持有，<b>调用方不要 close</b>。
      */
     public static Image image() {
-        if (SkijaImages.usesRasterTextures()) return activeTarget().image;
+        if (SkijaImages.externalSurfaces()) return activeTarget().image;
         return broken ? null : wrapIntoSkia(activeTarget());
     }
 
@@ -494,7 +494,17 @@ public final class GlassBackdrop {
 
     public static void publishExternalCapture(Image image, int width, int height, boolean screenVisible) {
         if (image != baseTarget.image) {
-            releaseTarget(baseTarget);
+            if (!SkijaImages.usesRasterTextures() && baseTarget.image != null && baseTarget.textureId == 0
+                    && baseTarget.width == width && baseTarget.height == height) {
+                // A fresh snapshot of the same input should not allocate a fresh filter pool.
+                BlurCache cache = baseTarget.blur;
+                if (cache.bloomChild != null) cache.bloomChild.close();
+                cache.bloomChild = null;
+                cache.bloomChildImage = null;
+                cache.source = image;
+                cache.bloomBuiltAtCapture = -1;
+                baseTarget.image.close();
+            } else releaseTarget(baseTarget);
             baseTarget.image = image;
             baseTarget.width = width;
             baseTarget.height = height;
@@ -536,7 +546,7 @@ public final class GlassBackdrop {
         } catch (RuntimeException | LinkageError error) {
             externalTopFailed = true;
             releaseExternalTop();
-            System.err.println(TAG + "Vulkan 顶层玻璃回退游戏底图: " + error);
+            System.err.println(TAG + "顶层玻璃回退游戏底图: " + error);
         }
     }
 
@@ -768,7 +778,7 @@ public final class GlassBackdrop {
             return true;
         }
         releaseBlurTarget(target);
-        if (SkijaImages.usesRasterTextures()) {
+        if (SkijaImages.externalSurfaces()) {
             target.width = backdropWidth();
             target.height = backdropHeight();
             target.surface = Surface.makeRenderTarget(SkijaHost.context(), false,
@@ -828,7 +838,7 @@ public final class GlassBackdrop {
 
     /** 预糊纹理借给 Skia 的视图：只在尺寸变化后重建，理由同 {@link #wrapIntoSkia()}。 */
     private static Image borrowBlur(DirectContext context, BlurSlot target) {
-        if (SkijaImages.usesRasterTextures() && target.image == null && target.surface != null) {
+        if (SkijaImages.externalSurfaces() && target.image == null && target.surface != null) {
             target.image = target.surface.makeImageSnapshot();
         }
         if (target.image != null || target.textureId == 0 || context == null) {
@@ -1029,7 +1039,7 @@ public final class GlassBackdrop {
     }
 
     private static void finishFilter(DirectContext context, BlurSlot slot) {
-        if (!SkijaImages.usesRasterTextures()) {
+        if (!SkijaImages.externalSurfaces()) {
             context.flush(slot.surface);
         } else if (slot.image != null) {
             slot.image.close();

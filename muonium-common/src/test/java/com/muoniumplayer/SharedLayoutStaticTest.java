@@ -98,6 +98,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/mixin/MusicKeybindMixin.java",
             "com/muoniumplayer/compat/mc/MusicKeyPolling.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
+            "com/muoniumplayer/mixin/DxWindowMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
             // 26.2 Blaze3D / 26.3 RenderPearl window, command encoder and texture APIs.
             "com/muoniumplayer/mixin/VulkanSurfaceMixin.java",
@@ -174,6 +175,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/render/skija/Port263StaticTest.java",
             // 26.x present/NativeImage 接口不同于旧树，仅主开发树运行真实版本探针。
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
+            "com/muoniumplayer/compat/d3d12/DxInteropTest.java",
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPixelsTest.java",
             // 26.3 树内字形图集页的像素/上传守卫：直接构造原版 NativeImage，并钉住 26.x
             // writeToTexture 子矩形重载的调用形态；NativeImage 接口与各树的 Bridge 实现都不同，

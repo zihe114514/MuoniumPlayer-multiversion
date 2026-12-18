@@ -3,6 +3,12 @@
 // packaged as a mod resource and extracted next to the scripts on other runtimes.
 tasks.named('processResources', ProcessResources).configure {
     exclude '**/__pycache__/**', '**/*.pyc', '**/*.pyo'
+    // Opt in to a Win64 distribution with a matching locally built JNI bridge.
+    if (providers.gradleProperty('muoniumDx12').getOrElse('false').toBoolean()) {
+        def bridge = rootProject.file('../native/d3d12/build/muonium_d3d12.dll')
+        if (!bridge.isFile()) throw new GradleException('Build native/d3d12 before enabling -PmuoniumDx12=true')
+        from(bridge) { into 'muonium/native/windows-x86_64' }
+    }
 }
 
 // Tests must never read or change the desktop user's shared login storage.

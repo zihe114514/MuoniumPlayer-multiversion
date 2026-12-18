@@ -120,6 +120,7 @@ public final class SkijaTrailRenderer {
     public static boolean render(Picture picture, int width, int height,
                                  int texture, int textureWidth, int textureHeight, int slot, Object textureOwner) {
         if (!available()) return false;
+        if (DxSession.page(picture, null, texture, 0, 0, width, height)) return true;
         DirectContext context = SkijaHost.context();
         try {
             return SkijaHost.renderOffscreen(() -> renderRegion(context, picture, null,
@@ -134,7 +135,13 @@ public final class SkijaTrailRenderer {
         }
     }
 
-    /** Only this path writes the dedicated texture. Reuse a frozen scene without replaying it. */
+    /** A different backend is about to write the dedicated texture. */
+    public static void invalidateSonnet() {
+        sonnetPicture = null;
+        sonnetTexture = null;
+    }
+
+    /** Reuse a frozen scene without replaying it. */
     public static boolean renderSonnet(Picture picture, int width, int height, Object textureOwner,
                                        int texture, int textureWidth, int textureHeight) {
         if (!available()) return false;
@@ -166,6 +173,7 @@ public final class SkijaTrailRenderer {
     /** Render to an existing MC dynamic texture, including a subrectangle of a glyph page. */
     public static boolean renderGlow(GpuTextGlow glow, int texture, int x, int y, int capacityW, int capacityH) {
         if (!available() || !GpuTextGlow.enabled()) return false;
+        if (DxSession.page(null, glow, texture, x, y, glow.width(), glow.height())) return true;
         return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow,
                 glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null, null));
     }

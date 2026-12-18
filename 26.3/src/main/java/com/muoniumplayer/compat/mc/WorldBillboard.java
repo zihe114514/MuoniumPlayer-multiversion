@@ -251,6 +251,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 「更激进的适配」采集模式：光影激活 + 开关开 → 本帧不 submit，
         // 平滑字形/特效改记进 present 兜底缓冲（WorldLyricsHudDraw 类注释）。
         // 像素字路径不进采集（原版名牌同路径，光影下本就正常）。
+        if (com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled
+                && com.muoniumplayer.core.settings.HudConfig.worldLyricsHudDraw)
+            com.muoniumplayer.render.skija.DxSession.requestWorld();
         this.captureMode = WorldLyricsHudDraw.captureModeThisFrame();
         if (captureMode) {
             LyricPresentRenderer.beginFrame();
@@ -1123,7 +1126,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             }
             if (tex instanceof VulkanLyricCanvas canvas) {
                 if (!canvas.render(picture, w, h)) return false;
-            } else if (sonnet) {
+            } else if (sonnet && !com.muoniumplayer.render.skija.DxSession.ready()) {
+                trailCanvasPictureCache[slot].invalidate();
                 var gpuTexture = tex.getTexture();
                 int glId = ((com.mojang.renderpearl.backend.opengl.GlTexture) gpuTexture).glId();
                 if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
@@ -1133,9 +1137,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 CanvasPictureCache cache = trailCanvasPictureCache[slot];
                 if (!cache.matches(picture, gpuTexture, w, h)) {
                     cache.invalidate();
+                    if (sonnet) com.muoniumplayer.render.skija.SkijaTrailRenderer.invalidateSonnet();
                     int glId = ((com.mojang.renderpearl.backend.opengl.GlTexture) gpuTexture).glId();
                     if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.render(picture, w, h,
-                            glId, trailCanvasW[slot], trailCanvasH[slot], slot, gpuTexture)) return false;
+                                    glId, trailCanvasW[slot], trailCanvasH[slot], slot, gpuTexture)) return false;
                     cache.store(picture, gpuTexture, w, h);
                 }
             } else {

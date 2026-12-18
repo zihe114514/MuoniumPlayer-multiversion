@@ -9,6 +9,7 @@
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "FramebufferMixin",
+    "DxWindowMixin",
     "WorldLyricsRenderTailMixin",
     "TransparentEntityMixin",
     "TransparentCameraMixin",

@@ -1,0 +1,318 @@
+package com.muoniumplayer.compat.d3d12;
+
+import com.muoniumplayer.render.d3d12.D3DDevice;
+import com.muoniumplayer.render.d3d12.FrameRing;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
+import io.github.humbleui.skija.*;
+import io.github.humbleui.types.Rect;
+import java.nio.file.Path;
+import java.util.function.Consumer;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Window-owned D3D context for passes sampling the live framebuffer or MC texture pages.
+ * A GPU-backed Image must never cross into the asynchronous Picture consumer.
+ */
+public final class DxGpu implements AutoCloseable {
+    private final FrameRing frames = new FrameRing();
+    private final DxWorker.Targets targets = new DxWorker.Targets();
+    private final Input[] inputs = new Input[16];
+    private final D3DDevice device;
+    private DirectContext context;
+    private GlExchange gl;
+    public final int width, height;
+    private long bytes, revision, serial;
+    private static final long INPUT_LIMIT = 128L << 20;
+    private Surface scratch;
+    private RuntimeEffect straight;
+    private boolean pagesDisabled;
+    private boolean closed;
+    private final Map<Integer, Image> sampled = new HashMap<>();
+    private Surface main, hud, top;
+    private Surface lyrics;
+    private DxLyrics renderer;
+    private boolean hasLyrics;
+
+    public DxGpu(Path dll, int width, int height) {
+        this.width = width;
+        this.height = height;
+        device = new D3DDevice(dll, GlExchange.adapter(), width, height);
+        try {
+            context = DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
+            targets.create(device, context, width, height);
+            gl = new GlExchange(frames, width, height, device.exports());
+        } catch (RuntimeException | Error error) {
+            close();
+            throw error;
+        }
+    }
+
+    public DirectContext context() { return context; }
+
+    private Surface layer() {
+        return Surface.makeRenderTarget(context, false, ImageInfo.makeN32Premul(width, height));
+    }
+
+    public Surface hud() { return hud; }
+    public Surface main() { return main; }
+    public Surface world() { return hasLyrics ? lyrics : null; }
+
+    public Canvas beginLyrics(boolean additive) {
+        if (lyrics == null) lyrics = layer();
+        if (renderer == null) renderer = new DxLyrics();
+        Canvas canvas = lyrics.getCanvas();
+        if (additive) {
+            // PLUS must preserve destination RGB. An isolated transparent layer would dim the scene.
+            try (Image scene = sample(0, width, height)) {
+                if (scene == null) return null;
+                canvas.drawImage(scene, 0, 0);
+            }
+        } else canvas.clear(0);
+        return canvas;
+    }
+
+    /** Resolve only the pages used by this frame. A failed pass leaves the batch for the GL clipper. */
+    public boolean drawLyrics(float[] vertices, float[] matrix, int count, int[] starts, int[] sizes,
+                              boolean[] additive, java.util.function.IntFunction<Image> resolve) {
+        boolean glow = false;
+        for (int i = 0; i < count; i++) glow |= additive[i];
+        Canvas canvas = beginLyrics(glow);
+        if (canvas == null) return false;
+        for (int i = 0; i < count; i++) {
+            Image page = resolve.apply(i);
+            if (page == null || !renderer.segment(canvas, page, matrix, width, height,
+                    vertices, starts[i], sizes[i], additive[i])) return false;
+        }
+        commitLyrics();
+        return true;
+    }
+
+    public DxLyrics lyrics() { return renderer; }
+    public void commitLyrics() { hasLyrics = true; }
+
+    public Canvas begin(boolean isHud, boolean clear) {
+        if (isHud && hud == null) hud = layer();
+        if (!isHud && main == null) main = layer();
+        Canvas canvas = (isHud ? hud : main).getCanvas();
+        if (clear) canvas.clear(0);
+        return canvas;
+    }
+
+    public Surface top() {
+        if (top == null) top = layer();
+        return top;
+    }
+
+    public boolean hasSamples() { return !sampled.isEmpty(); }
+
+    public Image texture(int id, int w, int h) {
+        Image image = sampled.get(id);
+        if (image == null) {
+            image = sample(id, w, h);
+            if (image != null) sampled.put(id, image);
+        }
+        return image;
+    }
+
+    public void endFrame() {
+        hasLyrics = false;
+        for (Image image : sampled.values()) image.close();
+        sampled.clear();
+    }
+
+    private final class Input implements AutoCloseable {
+        final D3DDevice.Input input;
+        final int w, h;
+        BackendRenderTarget target;
+        Surface surface;
+        long busyUntil, glUntil, age;
+
+        Input(int index, int w, int h) {
+            this.w = w;
+            this.h = h;
+            input = device.createInput(index, w, h);
+            try {
+                gl.importTexture(input.slot(), input.shared(), w, h);
+                target = BackendRenderTarget.makeDirect3D(w, h, input.resource(), device.format(), 1, 1);
+                surface = Surface.wrapBackendRenderTarget(context, target, SurfaceOrigin.TOP_LEFT,
+                        ColorType.RGBA_8888, ColorSpace.getSRGB());
+                if (surface == null) throw new IllegalStateException("Cannot wrap D3D input");
+            } catch (RuntimeException | Error error) {
+                if (target != null) target.close();
+                gl.forget(input.slot());
+                throw error;
+            }
+        }
+
+        Image sample(int texture) {
+            device.acquire(input, gl.copy(input.slot(), busyUntil, texture, w, h));
+            Image image = surface.makeImageSnapshot();
+            if (image == null) throw new IllegalStateException("Cannot snapshot D3D input");
+            try {
+                // Force a private copy before GL reuses the source and leave Ganesh in RENDER_TARGET.
+                surface.getCanvas().clear(0);
+                submit(surface);
+                busyUntil = device.signal(input);
+                return image;
+            } catch (RuntimeException | Error error) {
+                image.close();
+                throw error;
+            }
+        }
+
+        @Override public void close() {
+            surface.close();
+            target.close();
+        }
+    }
+
+    private Input borrow(int w, int h) {
+        if (w <= 0 || h <= 0 || w > 16384 || h > 16384) throw new IllegalArgumentException("Input size");
+        long done = device.written(), returned = device.returned();
+        long cost = 4L * w * h;
+        if (cost > INPUT_LIMIT) return null;
+        int free = -1;
+        for (int i = 0; i < inputs.length; i++) {
+            Input in = inputs[i];
+            if (in == null) free = i;
+            else if (in.w == w && in.h == h && in.busyUntil <= done && in.glUntil <= returned) {
+                in.age = ++serial;
+                return in;
+            }
+        }
+        while (free < 0 || bytes + cost > INPUT_LIMIT) {
+            int oldest = -1;
+            for (int i = 0; i < inputs.length; i++) {
+                Input in = inputs[i];
+                if (in != null && in.busyUntil <= done && in.glUntil <= returned
+                        && (oldest < 0 || in.age < inputs[oldest].age)) oldest = i;
+            }
+            if (oldest < 0) return null;
+            Input old = inputs[oldest];
+            inputs[oldest] = null;
+            bytes -= 4L * old.w * old.h;
+            old.close();
+            gl.forget(old.input.slot());
+            device.releaseInput(old.input);
+            free = oldest;
+        }
+        Input in = new Input(free, w, h);
+        inputs[free] = in;
+        bytes += cost;
+        in.age = ++serial;
+        return in;
+    }
+
+    /** Caller owns the immutable copy. Never recycle an in-flight transition command list. */
+    public Image sample(int texture, int w, int h) {
+        Input in = borrow(w, h);
+        return in == null ? null : in.sample(texture);
+    }
+
+    /** Publish straight RGBA to the MC-owned atlas, also usable by world geometry and the GL clipper. */
+    public boolean renderPage(Picture picture, GpuTextGlow glow, int texture, int x, int y, int w, int h) {
+        if (pagesDisabled || texture <= 0 || w <= 0 || h <= 0 || (picture == null) == (glow == null)) return false;
+        try {
+            int bw = (w + 63) & ~63, bh = (h + 63) & ~63;
+            Input out = borrow(bw, bh);
+            if (out == null) return false;
+            if (scratch == null || scratch.getWidth() < bw || scratch.getHeight() < bh) {
+                if (scratch != null) scratch.close();
+                scratch = null;
+                scratch = Surface.makeRenderTarget(context, false, ImageInfo.makeN32Premul(bw, bh));
+            }
+            if (picture != null) SkijaTrailRenderer.replay(scratch, picture, w, h);
+            else glow.draw(context, scratch);
+            if (straight == null) straight = RuntimeEffect.makeForShader("""
+                    uniform shader src;
+                    half4 main(float2 p) {
+                        float4 q = floor(src.eval(p) * 255.0 + 0.5);
+                        if (q.a == 0.0) return half4(0);
+                        float3 c = floor((q.rgb * 255.0 + floor(q.a * 0.5)) / q.a);
+                        return half4(min(c, float3(255.0)), q.a) / 255.0;
+                    }
+                    """);
+            try (Image image = scratch.makeImageSnapshot();
+                 Shader src = image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.DEFAULT, null);
+                 Data empty = Data.makeEmpty();
+                 Shader shader = straight.makeShader(empty, new Shader[]{src});
+                 Paint paint = new Paint().setShader(shader).setBlendMode(BlendMode.SRC)) {
+                device.acquire(out.input, out.glUntil);
+                // A failed submission leaves ownership uncertain. Quarantine this slot until close.
+                out.busyUntil = Long.MAX_VALUE;
+                out.surface.getCanvas().drawRect(Rect.makeWH(w, h), paint);
+                submit(out.surface);
+                out.busyUntil = device.signal(out.input);
+                out.glUntil = Long.MAX_VALUE;
+                out.glUntil = gl.store(out.input.slot(), out.busyUntil, texture, x, y, w, h);
+            }
+            Image stale = sampled.remove(texture);
+            if (stale != null) stale.close();
+            return true;
+        } catch (RuntimeException | LinkageError error) {
+            pagesDisabled = true;
+            System.err.println("[Muonium/DX12] Lyric page fallback: " + error);
+            return false;
+        }
+    }
+
+    private void submit(Surface target) {
+        context.flush(target);
+        if (!context.submit(false)) throw new IllegalStateException("D3D12 scene submit failed");
+    }
+
+    /** Queue a GPU-side dependency. The CPU does not wait for either API in present. */
+    public boolean draw(Consumer<Canvas> pass) {
+        long done = device.written();
+        FrameRing.Slot slot = frames.acquire(device.returned(), done);
+        if (slot == null) return false;
+        device.acquire(slot);
+        Surface output = targets.surface(slot.index());
+        Canvas canvas = output.getCanvas();
+        canvas.clear(0);
+        int save = canvas.save();
+        try {
+            canvas.translate(0, height);
+            canvas.scale(1, -1);
+            pass.accept(canvas);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+        submit(output);
+        long written = device.signal(slot);
+        frames.submit(slot, written, ++revision);
+        frames.publish(written);
+        return gl.present(revision, gl.sceneFbo) == revision;
+    }
+
+    public void destination(int fbo) { gl.sceneFbo = fbo; }
+    public boolean repeat() { return gl.present(revision, gl.sceneFbo) != 0; }
+    public void hide() { gl.release(); }
+
+    @Override public void close() {
+        if (closed) return;
+        closed = true;
+        try {
+            if (gl != null) gl.close();
+        } finally {
+            try {
+                device.retire(gl == null ? 0 : gl.lastReturn());
+            } finally {
+                endFrame();
+                if (renderer != null) renderer.close();
+                if (straight != null) straight.close();
+                if (scratch != null) scratch.close();
+                if (lyrics != null) lyrics.close();
+                if (top != null) top.close();
+                if (main != null) main.close();
+                if (hud != null) hud.close();
+                for (Input in : inputs) if (in != null) in.close();
+                targets.close();
+                if (context != null) context.close();
+                device.close();
+            }
+        }
+    }
+}

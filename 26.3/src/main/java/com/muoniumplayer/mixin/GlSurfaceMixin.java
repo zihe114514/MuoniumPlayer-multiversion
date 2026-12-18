@@ -2,6 +2,7 @@ package com.muoniumplayer.mixin;
 
 import com.mojang.renderpearl.backend.opengl.GlSurface;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.DxSession;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -59,9 +60,16 @@ public class GlSurfaceMixin {
 
     @Inject(method = "present()V", at = @At("HEAD"))
     private void muonium$compositeSkijaFrame(CallbackInfo ci) {
-        // 无论本帧有没有内容都要调用：compositeFrame 同时负责复位「本帧已清屏」标志。
-        // 3D 歌词直画也在 compositeFrame 内部（玻璃采集后、Skija 合成前的插槽），
-        // 保证歌词落在模组界面之下；这里不再单独调 presentComposite 防双画。
         SkijaHost.compositeFrame();
+    }
+
+    @Inject(method = "present()V", at = @At("RETURN"))
+    private void muonium$afterSwap(CallbackInfo ci) {
+        DxSession.afterSwap();
+    }
+
+    @Inject(method = "close()V", at = @At("HEAD"))
+    private void muonium$closeDx(CallbackInfo ci) {
+        DxSession.close();
     }
 }

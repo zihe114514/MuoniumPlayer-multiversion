@@ -57,3 +57,7 @@
 - `WorldBillboard` 的现代字形和特效经 `putVertex` 在树侧完成仿射变换，再调用 `addVertex(float,float,float)`；相机旋转仍只存在于 `basePose`，不能再叠加全局相机矩阵。
 - 依据为本树实际解析的 Fabric MC 1.21.1 Mojmap JAR 与 NeoForge 21.1.249 JAR 中 `VertexConsumer.addVertex(Matrix4f,float,float,float)`、`MultiBufferSource.immediate(ByteBufferBuilder)`、`ByteBufferBuilder.close()`；两侧已分别核实声明。`Port1211StaticTest` 覆盖提交坐标与 HUD 收批边界，不证明 Iris/Sodium 运行兼容。
 - 本次兼容性隔离不改共享回屏保持算法、不关闭光晕或现代化风格，也不直接移植到其他车道。指定光影组合实测前不能将它称为已证实的唯一根因修复；具体证据与复测清单见内部实现约定。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 与 NeoForge 在 `RenderTarget.blitToScreen(II)V` TAIL 处理主目标帧末，在 `Window.close()V` HEAD 释放。播放器和 HUD 在原绘制点按保存的 FBO 即时合成。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

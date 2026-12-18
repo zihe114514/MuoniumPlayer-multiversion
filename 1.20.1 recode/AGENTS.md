@@ -63,3 +63,7 @@ Forge 47 的 fmlloader 不读 `META-INF/mods.toml` 的 `[[mixins]]` 段（NeoFor
 ```
 
 共享改动按根规范第 8.2 节选择验证组合。本树 Mixin、输入、GUI/GL、网络或打包变更补相应双加载器运行验证，不能只看编译成功。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 在 `RenderTarget.blitToScreen(II)V` TAIL 处理主目标帧末，在 `Window.close()V` HEAD 释放。Forge 47.4.0 走游戏事件总线的 `TickEvent.RenderTickEvent` END，在主目标解绑与 blit 前使用 `getMainRenderTarget().frameBufferId`，从 `GameShuttingDownEvent` 释放。不要给 Forge 加载 Fabric 的 Mixin。两端的播放器和 HUD 在原绘制点按保存的 FBO 即时合成。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

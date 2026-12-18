@@ -50,3 +50,7 @@
 ```
 
 保留 `Port12110StaticTest`、按键与渲染层守卫。GUI/输入变化实测字符输入、组合键、鼠标按住/释放、滚轮和 resize；世界渲染变化检查正确绘制阶段及光影兼容。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 与 NeoForge 在主 `RenderTarget.blitToScreen()V` TAIL 调用 `SkijaHost.compositeFrame()`，窗口交换前合成。在 `Window.close()V` HEAD 释放。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

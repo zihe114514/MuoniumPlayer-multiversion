@@ -65,3 +65,7 @@
 ```
 
 保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证。共享改动按根规范第 8.2 节选择验证组合。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 与 NeoForge 的 `com.mojang.blaze3d.opengl.GlSurface` 使用 `present()V` HEAD 合成、RETURN 统计探针和 `close()V` HEAD 释放。Vulkan 窗口沿用游戏渲染。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

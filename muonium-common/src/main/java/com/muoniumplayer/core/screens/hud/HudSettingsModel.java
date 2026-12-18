@@ -53,7 +53,9 @@ public final class HudSettingsModel {
         /** 主题色卡网格，占一整行且高度由预设数量决定。 */
         THEME_GRID,
         /** 一次性动作按钮。 */
-        ACTION
+        ACTION,
+        /** 运行时信息。只读，内容可随设备状态变化。 */
+        INFO
     }
 
     /** 颜色条目的身份。取色器要知道自己在编辑哪一个，才能把 HSB 写回正确的字段。 */
@@ -429,6 +431,10 @@ public final class HudSettingsModel {
     }
 
     // ==================== 构造工具 ====================
+
+    static Entry info(String label, String description, Supplier<String> value) {
+        return new Entry(Kind.INFO, () -> label, description, null, null, null, value, ColorTarget.NONE);
+    }
 
     static Entry slider(HudSetting setting, String description) {
         final HudSetting target = setting;
@@ -874,6 +880,7 @@ public final class HudSettingsModel {
                 SongCardHudSection.create(),
                 SpectrumHudSection.create(),
                 AppearanceHudSection.create(),
+                RenderingHudSection.create(),
                 EntertainmentHudSection.create(),
                 EnvironmentHudSection.create(),
                 PresetsHudSection.create(),
@@ -964,6 +971,7 @@ public final class HudSettingsModel {
             "歌曲信息卡",
             "音乐频谱",
             "外观设置",
+            "渲染方式",
             "娱乐",          // 整活特效集中页
             "场景声学",
             "模板与缓存",

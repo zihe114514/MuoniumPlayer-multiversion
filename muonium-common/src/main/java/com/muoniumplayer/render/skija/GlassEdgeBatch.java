@@ -539,6 +539,13 @@ public final class GlassEdgeBatch {
         }
     }
 
+    static void releaseBackdrop() {
+        if (backdropShader != null) backdropShader.close();
+        backdropShader = null;
+        backdropShaderImage = null;
+        backdropShaderScaleX = backdropShaderScaleY = 0f;
+    }
+
     private static Shader backdropShader(Image backdrop, GlassBackdrop.Mapping map) {
         // 与 GlassRefraction 同一套「认对象 + 认缩放」的缓存；融合这一路整组共用一份平移，
         // 所以矩阵里只留缩放，平移进 uSample。
@@ -547,13 +554,7 @@ public final class GlassEdgeBatch {
                 && Math.abs(backdropShaderScaleY - map.scaleY) < 0.0001f) {
             return backdropShader;
         }
-        if (backdropShader != null) {
-            backdropShader.close();
-            backdropShader = null;
-            backdropShaderImage = null;
-            backdropShaderScaleX = 0f;
-            backdropShaderScaleY = 0f;
-        }
+        releaseBackdrop();
         try {
             backdropShader = backdrop.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP,
                     SamplingMode.LINEAR, Matrix33.makeScale(1f / map.scaleX, 1f / map.scaleY));

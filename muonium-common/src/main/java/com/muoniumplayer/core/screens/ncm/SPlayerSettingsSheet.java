@@ -1403,9 +1403,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double controlHeight = control.preferredHeight();
             double controlWidth = control instanceof ToggleControl
                     ? control.preferredWidth() : u(SPlayerSettingsGeometry.CONTROL_WIDTH);
+            if (entry.kind == HudSettingsModel.Kind.INFO) controlWidth = 0;
             double textWidth = Math.max(1, width - u(SettingsMetrics.ROW_PAD_X) * 2
                     - controlWidth - u(16));
             String desc = entry.description == null ? "" : entry.description;
+            if (entry.kind == HudSettingsModel.Kind.INFO) desc = entry.getValueText();
             CFontRenderer descFont = font(u(SettingsMetrics.SMALL), false);
             List<String> lines = wrap(descFont, desc, textWidth);
             // 行高按 CSS 行盒算，不按墨迹：Tailwind 的 text-base 是 16/24，text-sm 是 14/20。
@@ -1926,6 +1928,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
+            if (entry.kind == HudSettingsModel.Kind.INFO) return; // wrapped by SettingRow
             String value = entry.getValueText();
             if (value.isEmpty()) return;
             SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), value, getX(), getY() + getHeight() * .5, getWidth(),

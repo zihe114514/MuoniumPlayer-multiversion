@@ -60,8 +60,10 @@
 1 × CHOICE | 标签语言 | setting=- | 音源、音质、歌词类型那排小标签用中文还是英文。中文更直观，英文在小标签里更清楚。
 1 × CHOICE | 桌面歌词对齐 | setting=- | 每行歌词在歌词框里靠哪边。经典与 Blossom 卡片都适用；对唱行仍按左右分列。
 1 × CHOICE | 桌面歌词样式 | setting=- | 经典是描边文字，Blossom 是毛玻璃卡片。
+1 × CHOICE | 渲染后端 | setting=- | 只影响本模组。切换在帧与帧之间生效，初始化失败时自动回退。
 1 × CHOICE | 渲染画质 | setting=- | 越高字越清晰，也越吃性能。拿不准就用「自动」。
 1 × CHOICE | 灵动岛样式 | setting=- | 胶囊长什么样，多种风格可选。
+1 × CHOICE | 独立渲染帧率 | setting=- | 只限制独立线程提交。实时玻璃与世界歌词跟随游戏，游戏帧率不变。
 1 × CHOICE | 环境镜头比例 | setting=- | 有多少镜头拍风景（而不是拍玩家和生物）。不合适的镜头会自动跳过。默认 50%。
 1 × CHOICE | 缓存上限 | setting=- | 缓存最多占多少硬盘空间。超了就从最久没听的歌开始删。
 1 × CHOICE | 背景采集分辨率 | setting=- | 玻璃后面的画面用多清晰的图像。调小更省性能，但画面会略糊。电脑卡的话，调小这里比调低「玻璃模糊」更有效。
@@ -80,6 +82,9 @@
 1 × COLOR | 色板 2 | setting=- | color=WORLD_LYRICS_PALETTE_1 | 渐变第二色。
 1 × COLOR | 色板 3 | setting=- | color=WORLD_LYRICS_PALETTE_2 | 渐变第三色。
 1 × COLOR | 色板 4 | setting=- | color=WORLD_LYRICS_PALETTE_3 | 渐变终点色。
+1 × INFO | 当前后端 | setting=- | 实际运行状态
+1 × INFO | 提交方式 | setting=- | 线程、缓冲与兼容性
+1 × INFO | 窗口与显卡 | setting=- | 游戏图形设备
 1 × SLIDER | 3D歌词 发光强度 | setting=WORLD_LYRICS_GLOW_STRENGTH | 发光强度。
 1 × SLIDER | 3D歌词 发光扩散 | setting=WORLD_LYRICS_GLOW_SPREAD | 光散开多远。
 1 × SLIDER | 3D歌词 散开角 | setting=WORLD_LYRICS_SPREAD | 多行歌词铺成扇形的角度。

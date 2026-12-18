@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland.DynamicIslandStyle;
+import com.muoniumplayer.render.d3d12.RenderMode;
 
 import java.io.File;
 
@@ -936,6 +937,7 @@ public final class HudConfig {
         }
         try {
             JsonObject o = JsonConfigStorage.readObject(FILE, GSON);
+            RenderMode.load(getString(o, "renderBackend", ""), getInt(o, "dx12Fps", 0));
             // 默认值迁移只作用于本机读档，不进 applyJson：applyJson 同时是预设/分享码的应用缝，
             // 外来预设里的值必须原样生效，不能被本机的「旧出厂值」判断改写。
             boolean migrated = migrateHudDefaults(o);
@@ -1218,17 +1220,25 @@ public final class HudConfig {
         }
     }
 
+    /** Machine-local graphics preferences must never travel in a preset or share code. */
+    static JsonObject localSnapshot() {
+        JsonObject json = toJson();
+        json.addProperty("renderBackend", RenderMode.key());
+        json.addProperty("dx12Fps", RenderMode.fps());
+        return json;
+    }
+
     /** 编辑器交互后持久化设置。 */
     public static void save() {
         try {
-            WRITES.writeNow(toJson());
+            WRITES.writeNow(localSnapshot());
         } catch (Throwable ignored) {
         }
     }
 
     /** 调用线程生成独立快照，文件序列化和替换交给专用写入线程。 */
     public static void saveVolumeAsync() {
-        WRITES.enqueue(toJson());
+        WRITES.enqueue(localSnapshot());
     }
 
     public static void flushVolumeSave() {
@@ -1237,7 +1247,7 @@ public final class HudConfig {
 
     /** Checked transaction variant; legacy save remains best-effort. */
     public static void savePresetState() {
-        try { WRITES.writeNow(toJson()); }
+        try { WRITES.writeNow(localSnapshot()); }
         catch (java.io.IOException failure) { throw new IllegalStateException("HUD 配置落盘失败", failure); }
     }
 

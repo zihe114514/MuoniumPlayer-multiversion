@@ -60,6 +60,16 @@
 保留 `Port263StaticTest`、布局、输入、渲染与打包守卫。按影响实测启动/切歌/切屏、SDL 输入、resize/失焦、世界歌词/光影及资源释放；性能结论记录场景、基线和测量数据。
 
 
+### Windows DX12 独立界面层（2026-12-18）
+
+本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对。游戏窗口仍使用 RenderPearl OpenGL。两端 LWJGL OpenGL 3.4.3 与 Skija 0.143.17。启动参数、DLL 编译和探针见 [原生模块说明](../native/d3d12/README.md)。默认关闭，Vulkan 入口不加载该 DLL。
+
+两个加载器现有的 `GlSurfaceMixin` 都针对 `com.mojang.renderpearl.backend.opengl.GlSurface`。升级逐端核实 `present()V`、`close()V` 和 Window.getWidth/getHeight 的像素尺寸，确认 `present` 中的 SDL 窗口交换时序。HEAD 在 FBO 0 合成，RETURN 只用于探针计数，close HEAD 在 GL 仍可用时释放导入。
+
+共享根 `compat/d3d12/` 和 `render/skija/DxSession` 负责七树设备与合成，版本差异留在本树。普通 UI 由 DxCapture 在游戏线程录制，DxWorker 在独立线程回放。DxOverlay 负责异步后端生命周期，DxProbe 为可选探针。玻璃、外部纹理、置顶歌词和顶层叠加由窗口线程自有的 DxGpu 接管，GlExchange 负责双向传输，DxLyrics 使用本树 LyricPresentRenderer 的矩阵和页段。禁止把 GL 借用图、直接上下文或可变界面对象交给工作线程。窗口尺寸变化或关闭前先撤掉外部图像源并清理材质、HUD、图集借用和共享句柄。升级时独立核对窗口、类路径、Skija ABI 和驱动扩展。
+
+ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
+
 ### Vulkan 渲染与互操作探针（2026-12-18）
 
 本树分别核对 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta，均解析到 LWJGL Vulkan 3.4.3 和 Skija 0.143.17。两侧的 `muonium.mixins.json` 都注册本树的 `VulkanSurfaceMixin` 和 `GlSurfaceMixin`。由实际窗口类型选择路径，OpenGL 沿用原有 present 入口。Vulkan 首次挂接前跳过界面提取，缺原生库走原有重评，提交失败停用当前窗口图层。

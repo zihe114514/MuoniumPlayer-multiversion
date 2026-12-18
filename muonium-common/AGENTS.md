@@ -130,3 +130,9 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 ```
 
 `test` 不能覆盖另一 loader 编译，`build` 不能证明游戏内渲染、音频或 Mixin 成功。按根规范补运行验证，并逐项列明通过、失败和未运行范围。纯 Markdown 改动只需文档一致性校验。
+
+## DX12 独立界面（2026-12-18）
+
+七树共用 `render/d3d12`（设备协议、原生库与本机偏好）、`compat/d3d12`（Skija 绘制、GL 互通、探针）和 `render/skija/DxSession`（窗口线程帧生命周期）。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。工作线程只接收已封口的 Picture，GL 借用图、窗口底图和可变 UI 不交给工作线程。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
+
+「渲染方式」由 RenderingHudSection 加入 HudSettingsModel。INFO 是只读动态说明。后端与帧率只通过 HudConfig.localSnapshot 保存及本机读档恢复，不写入预设或分享码。库打包和探针见[原生模块说明](../native/d3d12/README.md)。
