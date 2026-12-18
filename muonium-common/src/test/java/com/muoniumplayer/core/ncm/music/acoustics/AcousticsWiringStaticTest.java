@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AcousticsWiringStaticTest {
 
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3",
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4",
     };
 
     private static Path repoRoot() {
@@ -144,8 +144,21 @@ class AcousticsWiringStaticTest {
                         && geometry.contains("shape.clip(from, to, pos) == null ? null : Boolean.FALSE"),
                 "绕射段必须拒绝未加载区段和实际碰撞");
         assertTrue(geometry.contains("shape.forAllBoxes(measurement::box)")
-                        && geometry.contains("measurement.cell(pos.getX(), pos.getY(), pos.getZ(), material(state.getSoundType()))"),
+                        && geometry.contains("measurement.cell(pos.getX(), pos.getY(), pos.getZ(), world.sounds().material(state))"),
                 "直达透射必须逐盒测量实际厚度并区分材质");
+        for (String tree : TREES) {
+            String probe = read(repoRoot().resolve(tree)
+                    .resolve("src/main/java/com/muoniumplayer/compat/mc/ListenerProbe.java"));
+            boolean keyed = tree.equals("26.4");
+            assertTrue(probe.contains(keyed ? "state -> state.getSounds().orElse(null)" : "BlockState::getSoundType"), tree);
+            String prefix = keyed ? "BlockSoundSets." : "SoundType.";
+            String table = probe.substring(probe.indexOf("new Sounds<>("), probe.indexOf(";", probe.indexOf("new Sounds<>(")));
+            int offset = 0;
+            for (String name : "WOOD STEM GLASS METAL COPPER WOOL SNOW MOSS GRASS".split(" ")) {
+                offset = table.indexOf(prefix + name, offset);
+                assertTrue(offset >= 0, tree + " 缺少材质映射 " + name);
+            }
+        }
     }
 
     // ---- 世界声源(主开发树渲染桥的额外守卫) ----

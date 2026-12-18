@@ -100,10 +100,14 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/mixin/FramebufferMixin.java",
             "com/muoniumplayer/mixin/DxWindowMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
+            "com/muoniumplayer/mixin/FrontendDeviceAccessor.java",
+            "com/muoniumplayer/mixin/GlDeviceAccessor.java",
+            "com/muoniumplayer/mixin/GlTextureAccessor.java",
             // 26.2 Blaze3D / 26.3 RenderPearl window, command encoder and texture APIs.
             "com/muoniumplayer/mixin/VulkanSurfaceMixin.java",
             "com/muoniumplayer/compat/vulkan/SkijaVulkanLayer.java",
             "com/muoniumplayer/compat/vulkan/VulkanLyricCanvas.java",
+            "com/muoniumplayer/compat/mc/LyricTexture.java",
             "com/muoniumplayer/compat/vulkan/VulkanProbe.java",
             "com/muoniumplayer/mixin/RenderTargetPresentMixin.java",
             "com/muoniumplayer/mixin/MouseScrollMixin.java",
@@ -173,6 +177,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/render/skija/Port121StaticTest.java",
             "com/muoniumplayer/render/skija/Port262StaticTest.java",
             "com/muoniumplayer/render/skija/Port263StaticTest.java",
+            "com/muoniumplayer/render/skija/Port264StaticTest.java",
             // 26.x present/NativeImage 接口不同于旧树，仅主开发树运行真实版本探针。
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
             "com/muoniumplayer/compat/d3d12/DxInteropTest.java",

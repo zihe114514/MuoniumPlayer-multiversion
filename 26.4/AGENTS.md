@@ -1,0 +1,25 @@
+# 26.4 客户端移植
+
+继承仓库根规范。2026-12-18 核对。此树单独维护 Minecraft 26.4，暂不将 26.4.1 纳入元数据。26.3 仍是共享业务的日常验证树。
+
+- Java 25，Gradle 9.8.0。Fabric Loom 1.19.7 使用官方未混淆名称。开发 Loader 0.20.1，Fabric API 0.169.4+26.4 的元数据要求 Loader 至少 0.20.0。下限不等于实测组合。
+- NeoForge 26.4.0.34-beta，发布下限暂取同版。ModDevGradle 2.0.147。分别核对实际解析的依赖、补丁和 Mixin 目标。不要将原版 JAR 的检查算作两个加载器的运行验收。
+- 版本、依赖和插件以本树 gradle.properties、两个 build.gradle 和 wrapper 配置为准。客户端 version.json 的 resource_major 为 104。
+
+## 适配边界
+
+原版 Screen、AbstractWidget 和 Hud 通过 GuiGraphicsExtractor 提取状态。鼠标坐标和部分刻从提取器读取。MouseHandler 的缩放坐标按 GUI 尺寸折算到 framebuffer 像素。Fabric HudElement、ScreenEvents.AfterExtract 和 NeoForge RenderHudEvent.Post、ScreenEvent.Render.Post 分端核对。世界歌词继续在 Fabric LevelRenderEvents.COLLECT_SUBMITS 和 NeoForge SubmitCustomGeometryEvent 收集。NeoForge 的 LevelRenderer 补丁已处理置顶节点，Fabric 仍须校验两处 frameHasAlwaysOnTopGizmos 调用。
+
+GlBackend.createDevice 创建 FrontendGpuDevice。通过 FrontendDeviceAccessor 读取 backend，再用 GlDeviceAccessor 读取实例 stateManager。GlTextureAccessor 调用非公开类的 glId()。仅在 OpenGL 使用，不能在 Vulkan 上触发。GlSurface.present 入口在 SDL 交换前合成，close 时清理。Vulkan 在 VulkanGpuSurface.blitFromTexture 合成，窗口交换链归 MC。按颜色格式缓存单颜色附件 RenderPassLayout，按 activeSubpass 编译管线。全屏三角形用 core/screentriangle。GPU 回读在复制之后排入栅栏任务。
+
+外部歌词纹理由 LyricTexture 管理。ExternalTextureProvider 在资源重载时借用句柄，releaseTexture 不释放显存。页淘汰、延迟回收和窗口关闭均由渲染线程显式释放。关闭时清掉 WorldBillboard 的槽位和管线引用，再释放纹理视图、纹理及 CPU 镜像。窗口重建不得复用旧设备的对象。
+
+## 验收
+
+在本目录执行 .\gradlew.bat :fabric:test :fabric:build :neoforge:build。再分端运行 :fabric:runClient 和 :neoforge:runClient，核对 Mixin 命中、播放器与 HUD、输入缩放、世界歌词、资源重载、一起听、关闭和重进。OpenGL 与 Vulkan 分开验收，另测 Windows DX12 可选路径。Vulkan 探针参数见 VulkanProbe 和 VulkanSurfaceMixin。构建或静态测试通过不代表探针已运行。
+
+### 2026-12-18 验证记录
+
+- Java 25.0.3，Windows 11 x64，按上面的开发依赖运行。Fabric 的 :fabric:test 和 :fabric:build、NeoForge 的 :neoforge:build 分别通过。构建使用本机临时 Gradle init 脚本提供已缓存的同坐标依赖，未验证纯在线冷启动。两份主包通过 ZIP 校验并核对了版本范围与 Mixin 配置。
+- 分别执行 :fabric:runClient、:neoforge:runClient，设置 JVM 属性 muonium.vulkan.probe、muonium.vulkan.probe.resize、muonium.vulkan.probe.exit 为 true。GTX 1650 上两个开发客户端均从 854×480 切至 960×540，各自回读 120 帧，零差异，呈现 120 帧后正常退出。
+- 探针与正常 UI 互斥，仅验证 Vulkan 窗口合成、回读、缩放和退出。未验证正式包安装、Loader 下限、OpenGL、DX12、播放器交互、进入世界后的歌词和一起听。启动日志出现在线服务握手或认证失败，不能据此判断联网能力。

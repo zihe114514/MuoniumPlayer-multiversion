@@ -3,7 +3,7 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.level.block.SoundType;
+import java.util.function.Function;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -118,20 +118,28 @@ public abstract class AcousticGeometry implements BlockGetter {
             if (measurement == null) {
                 return shape.clip(from, to, pos) == null ? null : Boolean.FALSE;
             }
-            measurement.cell(pos.getX(), pos.getY(), pos.getZ(), material(state.getSoundType()));
+            measurement.cell(pos.getX(), pos.getY(), pos.getZ(), world.sounds().material(state));
             shape.forAllBoxes(measurement::box);
             return null;
         }, world -> Boolean.TRUE);
     }
 
-    private static AcousticPassage.Material material(SoundType sound) {
-        if (sound == SoundType.WOOD || sound == SoundType.STEM) return AcousticPassage.Material.WOOD;
-        if (sound == SoundType.GLASS) return AcousticPassage.Material.GLASS;
-        if (sound == SoundType.METAL || sound == SoundType.COPPER) return AcousticPassage.Material.METAL;
-        if (sound == SoundType.WOOL || sound == SoundType.SNOW || sound == SoundType.MOSS)
-            return AcousticPassage.Material.FIBER;
-        if (sound == SoundType.GRASS) return AcousticPassage.Material.FOLIAGE;
-        return AcousticPassage.Material.MASONRY;
+    /** A snapshot reads only block state, never the active level or its registries. */
+    protected abstract Sounds<?> sounds();
+
+    protected record Sounds<T>(Function<BlockState, T> key, T wood, T stem, T glass, T metal,
+                               T copper, T wool, T snow, T moss, T grass) {
+        public Sounds {}
+
+        AcousticPassage.Material material(BlockState state) {
+            T sound = key.apply(state);
+            if (sound == wood || sound == stem) return AcousticPassage.Material.WOOD;
+            if (sound == glass) return AcousticPassage.Material.GLASS;
+            if (sound == metal || sound == copper) return AcousticPassage.Material.METAL;
+            if (sound == wool || sound == snow || sound == moss) return AcousticPassage.Material.FIBER;
+            if (sound == grass) return AcousticPassage.Material.FOLIAGE;
+            return AcousticPassage.Material.MASONRY;
+        }
     }
 
     public final boolean known(BlockPos pos) {

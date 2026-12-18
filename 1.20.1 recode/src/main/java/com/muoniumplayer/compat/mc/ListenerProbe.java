@@ -92,6 +92,13 @@ public final class ListenerProbe implements AcousticsRuntime.ListenerSampler {
 
 
     private static final class Snapshot extends AcousticGeometry {
+        private static final Sounds<?> SOUNDS = new Sounds<>(BlockState::getSoundType,
+                SoundType.WOOD, SoundType.STEM, SoundType.GLASS,
+                SoundType.METAL, SoundType.COPPER, SoundType.WOOL,
+                SoundType.SNOW, SoundType.MOSS, SoundType.GRASS);
+
+        @Override protected Sounds<?> sounds() { return SOUNDS; }
+
         Snapshot(Level level, BlockPos eye, SpeakerState speaker, boolean reflections, Snapshot sibling) {
             super(level, level.getMinBuildHeight(), eye, speaker, reflections, sibling);
         }

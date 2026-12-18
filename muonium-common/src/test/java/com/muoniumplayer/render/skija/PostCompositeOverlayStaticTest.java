@@ -53,7 +53,7 @@ class PostCompositeOverlayStaticTest {
     @Test
     void morphingPlayerRejectsTheEmptyTopmostPassBeforeOpeningAFrame() throws Exception {
         for (String port : List.of("1.20.1 recode", "1.21.1", "1.21.10",
-                "1.21.11 recode", "26.1.2", "26.2", "26.3")) {
+                "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4")) {
             Path client = ProjectPaths.repoRoot().resolve(port).resolve(Path.of("src", "main", "java",
                     "com", "muoniumplayer", "MuoniumPlayerClient.java"));
             String source = Files.readString(client, StandardCharsets.UTF_8).replace("\r\n", "\n");
@@ -77,7 +77,7 @@ class PostCompositeOverlayStaticTest {
     }
 
     private static final List<String> DELAYED_PORTS = List.of(
-            "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+            "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     @Test
     void baseScreenIsCompositedThenSampledBeforeIslandOverlay() throws Exception {

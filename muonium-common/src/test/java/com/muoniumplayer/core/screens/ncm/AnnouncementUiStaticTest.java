@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 公告中心离线结构契约；不初始化界面、HTTP、原生图片或游戏宿主。 */
 class AnnouncementUiStaticTest {
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3"};
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"};
     private static final String SCREENS = "com/muoniumplayer/core/screens/";
     private static final Path NCM = ProjectPaths.sharedJava().resolve(SCREENS + "ncm");
 
@@ -150,7 +150,7 @@ class AnnouncementUiStaticTest {
             Path versionJava = ProjectPaths.repoRoot().resolve(tree).resolve("src/main/java");
             String compatScreen = read(versionJava.resolve("com/muoniumplayer/compat/mc/GuiScreen.java"));
             String scroll = body(compatScreen, "public boolean mouseScrolled(");
-            if (tree.equals("26.3")) {
+            if ((tree.equals("26.3") || tree.equals("26.4"))) {
                 assertFalse(scroll.contains("Mouse.pushScreenScrollNotches"), tree + " uses SDL MouseHandler mixin instead");
                 String mouseMixins = Files.readString(ProjectPaths.repoRoot().resolve(tree)
                         .resolve("fabric/src/main/resources/muonium.mixins.json"), StandardCharsets.UTF_8);
@@ -180,7 +180,7 @@ class AnnouncementUiStaticTest {
             assertFalse(host.contains("Mouse.getX()") || host.contains("Mouse.getY()"), tree + " 不猜裸 framebuffer 鼠标轴");
             assertFalse(host.contains("doesGuiPauseGame()") || host.contains("isPauseScreen()"), tree + " 保留基类暂停语义");
             assertFalse(host.contains("fontRendererObj") || host.contains("drawRect(") || host.contains("new GuiButton("), tree + " 宿主必须保持薄壳");
-            String setScreen = tree.equals("26.2") || tree.equals("26.3") ? "this.mc.gui.setScreen(this.parent)" : "this.mc.setScreen(this.parent)";
+            String setScreen = tree.equals("26.2") || (tree.equals("26.3") || tree.equals("26.4")) ? "this.mc.gui.setScreen(this.parent)" : "this.mc.setScreen(this.parent)";
             assertTrue(body(host, "private void dismiss()").contains(setScreen), tree + " 不改已独立适配的 MC 调用");
         }
     }
@@ -217,7 +217,7 @@ class AnnouncementUiStaticTest {
                     : "public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount)";
             assertTrue(compat.contains(scrollSignature), tree + " Screen scroll signature must match this lane");
             String scroll = body(compat, scrollSignature);
-            if (tree.equals("26.3")) {
+            if ((tree.equals("26.3") || tree.equals("26.4"))) {
                 assertFalse(scroll.contains("Mouse.pushScreenScrollNotches"), "26.3 SDL 不走 GLFW Screen 回退");
                 Path mixin = versionJava.resolve("com/muoniumplayer/mixin/MouseScrollMixin.java");
                 String source = read(mixin);

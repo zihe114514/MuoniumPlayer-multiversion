@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** FFmpeg is an in-process native library; production sources must not restore the external tool chain. */
 class ExternalFfmpegForbiddenStaticTest {
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3"
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"
     };
     private static final Pattern LEGACY = Pattern.compile(
             "\\b(?:FfmpegSupport|FfmpegInstaller|FfmpegNotice|FfmpegNoticeOverlay|FfmpegPackageDownload|GuiFfmpegNotice|FFMPEG_NOTICE)\\b");

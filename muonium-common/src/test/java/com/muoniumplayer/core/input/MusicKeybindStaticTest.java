@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MusicKeybindStaticTest {
 
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3"
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"
     };
 
     /** 1.20.1 是唯一不用 mixin 的树（Forge 侧 mixin 不加载），其余六树走 keyPress 注入。 */
@@ -150,7 +150,7 @@ class MusicKeybindStaticTest {
                 assertTrue(mixin.contains("mc.getWindow().handle()"),
                         tree + " 的窗口句柄从 1.21.10 起是 handle()");
             }
-            if (tree.equals("26.3")) {
+            if ((tree.equals("26.3") || tree.equals("26.4"))) {
                 assertTrue(mixin.contains("isInputCaptured()"),
                         "26.3 有 Screen#isInputCaptured，直接复用原版判断");
             } else if (tree.equals("26.2")) {

@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TouchScrollWiringStaticTest {
 
     private static final List<String> CHAT_ISLAND_PORTS = List.of(
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     private static String read(String relative) throws Exception {
         Path path = ProjectPaths.sharedJava().resolve(
@@ -51,7 +51,7 @@ class TouchScrollWiringStaticTest {
                     port + ": 只按共享命中/配对抬起结果消费，未命中仍交给聊天");
             assertFalse(source.contains("needsChatOverlay()") || source.contains("instanceof ChatScreen"),
                     port + ": 宿主不能在共享配对抬起之前再拦一道聊天/音乐门禁");
-            if (port.equals("26.3")) {
+            if ((port.equals("26.3") || port.equals("26.4"))) {
                 int normalize = source.indexOf("int button = Mouse.fromSdlButton(info.button());");
                 int update = source.indexOf("Mouse.setButtonPressed(button, action == 1);");
                 int consume = source.indexOf("DownloadDynamicIsland.handleMusicCardMouseButton(button, action)");
@@ -82,7 +82,7 @@ class TouchScrollWiringStaticTest {
             int end = source.indexOf("static Scene capture()", start);
             assertTrue(start >= 0 && end > start, port + ": 缺少聊天门禁");
             String gate = source.substring(start, end);
-            boolean guiOwner = port.equals("26.2") || port.equals("26.3");
+            boolean guiOwner = port.equals("26.2") || (port.equals("26.3") || port.equals("26.4"));
             assertTrue(gate.contains("mc != null && mc.isWindowActive()"),
                     port + ": 失焦不能继续悬停展开或接收卡片输入");
             assertTrue(gate.contains(guiOwner ? "mc.gui.overlay() == null" : "mc.getOverlay() == null"),

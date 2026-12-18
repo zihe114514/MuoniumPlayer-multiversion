@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PresetUiWiringStaticTest {
     private static final String HUD = "com/muoniumplayer/core/screens/hud/";
-    private static final List<String> VERSIONS = Arrays.asList("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+    private static final List<String> VERSIONS = Arrays.asList("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     private String source(String file) throws IOException {
         return Files.readString(ProjectPaths.sourceFile(HUD + file));
@@ -62,7 +62,7 @@ class PresetUiWiringStaticTest {
             // 只看代码，不看注释：这段 compat 的类注释本来就在解释「client.screen 改名为 client.gui.screen()」，
             // 对全文做 contains 会把这句说明也当成用错了写法。
             String text = codeOnly(Files.readString(file));
-            boolean modern = version.equals("26.2") || version.equals("26.3");
+            boolean modern = version.equals("26.2") || (version.equals("26.3") || version.equals("26.4"));
             if (modern) {
                 assertTrue(text.contains("Screen parent = client.gui.screen();"), version);
                 assertTrue(text.contains("client.gui.setScreen(new GuiPresetSettings(() -> client.gui.setScreen(parent), mode));"), version);

@@ -45,7 +45,7 @@ class RoomTransitionStaticTest {
 
     /** 七棵版本树 —— 任何「树内独占文件」的功能都必须在这七处齐全。 */
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3",
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4",
     };
 
     /** 读某棵树的 ListenerProbe 源码。 */

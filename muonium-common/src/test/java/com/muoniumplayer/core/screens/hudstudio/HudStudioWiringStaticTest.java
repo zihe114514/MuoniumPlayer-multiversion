@@ -22,9 +22,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class HudStudioWiringStaticTest {
 
     private static final List<String> VERSIONS = Arrays.asList(
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
     /** 26.2 起界面访问换成 client.gui.screen() / client.gui.setScreen()。 */
-    private static final List<String> NEW_API = Arrays.asList("26.2", "26.3");
+    private static final List<String> NEW_API = Arrays.asList("26.2", "26.3", "26.4");
 
     private static String codeOnly(String text) {
         StringBuilder kept = new StringBuilder(text.length());
