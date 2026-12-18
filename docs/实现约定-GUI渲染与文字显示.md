@@ -6,6 +6,12 @@
 
 播放器灵动岛转场另遵守 [播放器灵动岛转场约定](实现约定-播放器灵动岛转场.md)，其中规定首开分阶段装配、速度连续和缓存资源拥有者。
 
+### 播放器文字和主页复用（2026-12-18）
+
+七树共享的 `GlyphInkMetrics.of` 按字体渲染器、`metricsRevision()` 与字符复用墨迹度量，单个渲染器最多留 256 个字符。字体或回退链变动沿用 `CFontRenderer.buildSkiaFonts()` 推进版本，重载仍可用 `clearCache()` 清空度量。`SPlayerStyle.truncate` 只缓存超宽且不超过 256 个 UTF-16 单位的标题，每个渲染器最多 128 条，命中要求原文、可用宽度和字体版本一致。两个表都以渲染器为弱键，只保存 Java 数据。
+
+主页内容缓存归 `PlayerTransitionContentCache` 所有。鼠标在内容区外移动时保留稳定网格，内容区及外围 8 个布局单位内移动、进出边界时重新计算悬停。外部鼠标样式由当前帧的侧栏和控制栏决定。OpenGL、Vulkan 从宿主取内容区，DX12 只允许当前主画布从同设备的主表面取图，切换和设备释放前清理缓存。后台 Picture 录制仍走实时控件。验证见 `CFontRendererCacheTest`、`PlayerTransitionCacheTest`、`PlayerIslandMotionTest`，另需在游戏内检查控件交互和实际帧时间。
+
 ## 1. 只用一条渲染栈：Skija 模组自己的界面一律走 Skija（`CFontRenderer` / `SkijaShapes` / `core/rendering/ui/` 的组件）。
 **别再混用两套栈** —— 历史上 `GuiFfmpegNotice` 就是「原版 `GuiScreen` 画底板 + `GuiGraphics.drawString`
 画字」的混合实现，症状是「只有两个按钮的文字可见」，排查时很容易怀疑错方向。 **现在两个主菜单提示都已整屏改 Skija，混合实现已经绝迹**： | 界面 | 本体（`core/screens/ncm/`） | 宿主（`core/screens/`） |

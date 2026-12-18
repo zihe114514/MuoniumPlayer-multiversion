@@ -9,6 +9,7 @@ import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Surface;
+import io.github.humbleui.types.IRect;
 import java.util.function.Consumer;
 
 /** One GL window, owned by its render thread. Only sealed Pictures go to the worker. */
@@ -22,6 +23,20 @@ public final class DxSession {
     private static int width, height, displayed, immediateLayers;
 
     public static boolean ready() { return live != null; }
+
+    /** Only the live main canvas can replay device-local player pixels. Never the portable recorder. */
+    public static DirectContext playerContext() {
+        if (!drawing || live == null || live.main() == null
+                || live.main().getCanvas() != SkijaGfx.canvas()) return null;
+        return live.context();
+    }
+
+    public static Image snapshotPlayer(IRect bounds) {
+        if (playerContext() == null || bounds.getLeft() < 0 || bounds.getTop() < 0
+                || bounds.getRight() > live.width || bounds.getBottom() > live.height
+                || bounds.getRight() <= bounds.getLeft() || bounds.getBottom() <= bounds.getTop()) return null;
+        return live.main().makeImageSnapshot(bounds);
+    }
     public static boolean active() { return dx != null || RenderMode.eligible() || DxOverlay.PROBE; }
     public static void requestWorld() { if (RenderMode.eligible()) world = true; }
 
@@ -81,6 +96,7 @@ public final class DxSession {
     public static void afterSwap() { if (dx != null && DxOverlay.PROBE) dx.afterSwap(); }
 
     private static void reset() {
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
         GlassEdgeBatch.clear();
         GlassRefraction.release();
         GlassBackdrop.invalidate();

@@ -12,6 +12,30 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlayerTransitionCacheTest {
     @Test
+    void sidebarMotionCanReuseGridButViewportEdgesAndUnknownGeometryCannot() {
+        assertFalse(PlayerTransitionCachePolicy.nearViewport(60, 160, 140, 80, 480, 300));
+        assertFalse(PlayerTransitionCachePolicy.nearViewport(300, 415, 140, 80, 480, 300));
+        assertTrue(PlayerTransitionCachePolicy.nearViewport(142, 90, 140, 80, 480, 300));
+        assertTrue(PlayerTransitionCachePolicy.nearViewport(624, 230, 140, 80, 480, 300));
+        assertTrue(PlayerTransitionCachePolicy.nearViewport(Double.NaN, 0, 140, 80, 480, 300));
+        assertTrue(PlayerTransitionCachePolicy.nearViewport(60, 160, 140, 80, 0, 0));
+    }
+
+    @Test
+    void portableRecordingCannotBorrowGlPixelsOrReplayDeviceImages() throws Exception {
+        String cache = read("core/screens/ncm/PlayerTransitionContentCache.java");
+        String session = read("render/skija/DxSession.java");
+        assertTrue(cache.contains("SkijaImages.recordingPortable() ? DxSession.playerContext() : SkijaGfx.context()"));
+        assertTrue(cache.contains("this.context == playerContext()"));
+        assertTrue(cache.contains("try (Image dxImage = DxSession.snapshotPlayer(bounds))"));
+        assertTrue(session.contains("live.main().getCanvas() != SkijaGfx.canvas()"));
+        assertTrue(region(session, "private static void reset()", "private static void openLive()")
+                .contains("PlayerTransitionContentCache.clearAll()"));
+        String close = region(session, "private static void closeLive()", "public static void close()");
+        assertTrue(close.indexOf("reset();") >= 0 && close.indexOf("reset();") < close.indexOf("old.close()"));
+    }
+
+    @Test
     void stationaryReuseNeedsANewLiveCaptureAfterSettling() {
         PlayerTransitionCachePolicy policy = new PlayerTransitionCachePolicy();
         assertFalse(policy.settled(0, 1, 1, true));

@@ -419,7 +419,7 @@ public final class SkijaImages {
         if (image == null) {
             return;
         }
-        Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+        Source src = source(image, u0, v0, u1, v1);
         Rect dst = normalize(x, y, width, height);
         Paint paint = tintPaint(tintArgb);
         drawSource(canvas, image, src, dst, linear, paint);
@@ -456,7 +456,7 @@ public final class SkijaImages {
             return;
         }
         RRect rrect = SkijaShapes.rrect(x, y, width, height, radius);
-        Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+        Source src = source(image, u0, v0, u1, v1);
         Rect dst = Rect.makeXYWH((float) rrect.getLeft(), (float) rrect.getTop(),
                 (float) rrect.getWidth(), (float) rrect.getHeight());
         canvas.save();
@@ -500,7 +500,7 @@ public final class SkijaImages {
         try {
             canvas.translate((float) (x + width * 0.5), (float) (y + height * 0.5));
             canvas.rotate(degrees);
-            Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+            Source src = source(image, u0, v0, u1, v1);
             Rect dst = normalize(-height * 0.5, -width * 0.5, height, width);
             Paint paint = tintPaint(tintArgb);
             drawSource(canvas, image, src, dst, linear, paint);
@@ -536,7 +536,7 @@ public final class SkijaImages {
         Rect bounds = normalize(x, y, width, height);
         int saveCount = canvas.saveLayer(bounds, null);
         try {
-            Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+            Source src = source(image, u0, v0, u1, v1);
             Paint paint = SkijaGfx.fill(0xFFFFFFFF);
             drawSource(canvas, image, src, bounds, linear, paint);
 
@@ -593,6 +593,11 @@ public final class SkijaImages {
             this.flipX = flipX;
             this.flipY = flipY;
         }
+    }
+
+    // Vulkan 保留上传原图，调用方给出的纹理尺寸可能只是图标的显示尺寸。
+    static Source source(Image image, double u0, double v0, double u1, double v1) {
+        return source(u0, v0, u1, v1, image.getWidth(), image.getHeight());
     }
 
     /**

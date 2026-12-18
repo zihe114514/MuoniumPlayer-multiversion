@@ -3,11 +3,14 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
+import com.muoniumplayer.render.skija.DxSession;
+import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.Data;
+import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.FilterTileMode;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.ImageInfo;
@@ -60,6 +63,7 @@ public final class PlayerTransitionContentCache {
     private RuntimeEffect effect;
     private Object owner;
     private Object regularFont, boldFont;
+    private long regularRevision, boldRevision;
     private Object context;
     private double x, y, width, height, captureScaleX, captureScaleY, captureTranslateX, captureTranslateY;
     private int left, top, themeColor, accentColor;
@@ -113,10 +117,16 @@ public final class PlayerTransitionContentCache {
         return this.armed;
     }
 
+    private static DirectContext playerContext() {
+        return SkijaImages.recordingPortable() ? DxSession.playerContext() : SkijaGfx.context();
+    }
+
     private boolean matches(Object page, double px, double py, double pw, double ph) {
-        return this.image != null && this.owner == page && this.context == SkijaGfx.context()
+        return this.image != null && this.owner == page && this.context == playerContext()
                 && this.guiScale == SkijaGfx.guiScale() && this.uploadGeneration == Textures.perfUploads
                 && this.regularFont == FontManager.pf14 && this.boldFont == FontManager.pf14bold
+                && (regularFont == null || regularRevision == FontManager.pf14.metricsRevision())
+                && (boldFont == null || boldRevision == FontManager.pf14bold.metricsRevision())
                 && Math.abs(this.x - px) < .01 && Math.abs(this.y - py) < .01
                 && Math.abs(this.width - pw) < .01 && Math.abs(this.height - ph) < .01
                 && this.themeColor == NCMTheme.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND)
@@ -128,7 +138,8 @@ public final class PlayerTransitionContentCache {
     }
 
     /** The base and controls stay live. Replay opaque pixels at the exact device origin, without motion sampling. */
-    boolean drawIdle(Object page, long generation, double x, double y, double width, double height) {
+    boolean drawIdle(Object page, long generation, double x, double y, double width, double height,
+                     boolean restoreCursor) {
         if (!policy.canReuseIdle(System.nanoTime()) || this.generation != generation
                 || !matches(page, x, y, width, height) || !SkijaGfx.active()) return false;
         try {
@@ -143,7 +154,7 @@ public final class PlayerTransitionContentCache {
             } finally {
                 canvas.restore();
             }
-            CursorUtils.setOverride(idleCursor);
+            if (restoreCursor) CursorUtils.setOverride(idleCursor);
             return true;
         } catch (RuntimeException failure) {
             cacheUnavailable = true;
@@ -166,9 +177,11 @@ public final class PlayerTransitionContentCache {
     }
 
     private void captureReadyContent(Object page, long contentGeneration, double px, double py, double pw, double ph, boolean idle) {
-        if (!SkijaGfx.active() || SkijaGfx.context() == null || page == null || pw <= 1.0 || ph <= 1.0) return;
+        if (!SkijaGfx.active() || page == null || pw <= 1.0 || ph <= 1.0) return;
         long now = System.nanoTime();
         if (!this.policy.canCapture(now, 1, 1)) return;
+        DirectContext device = playerContext();
+        if (device == null) return;
         if (matches(page, px, py, pw, ph) && this.generation == contentGeneration
                 && this.policy.isFresh(now) && (!idle || policy.canReuseIdle(now))) return;
         Canvas canvas = SkijaGfx.canvas();
@@ -184,21 +197,17 @@ public final class PlayerTransitionContentCache {
         // host snapshot. Skia's queued native references and actual COW costs still need profiling.
         this.releaseImage();
         if (this.snapshotSurface == null || this.snapshotWidth != pixelWidth
-                || this.snapshotHeight != pixelHeight || this.context != SkijaGfx.context()) {
+                || this.snapshotHeight != pixelHeight || this.context != device) {
             if (this.snapshotSurface != null) this.snapshotSurface.close();
-            this.snapshotSurface = Surface.makeRenderTarget(SkijaGfx.context(), true,
+            this.snapshotSurface = null;
+            this.snapshotSurface = Surface.makeRenderTarget(device, true,
                     ImageInfo.makeN32Premul(pixelWidth, pixelHeight));
+            this.context = device;
             this.snapshotWidth = pixelWidth;
             this.snapshotHeight = pixelHeight;
         }
         if (this.snapshotSurface == null) return;
-        try (Image hostImage = SkijaHost.snapshotContent(IRect.makeLTRB(l, t, r, b));
-             Paint copy = new Paint().setBlendMode(BlendMode.SRC)) {
-            if (hostImage == null) return;
-            this.snapshotSurface.getCanvas().clear(0);
-            this.snapshotSurface.getCanvas().drawImageRect(hostImage,
-                    Rect.makeXYWH(0, 0, pixelWidth, pixelHeight), copy);
-        }
+        if (!copyViewport(IRect.makeLTRB(l, t, r, b))) return;
         Image next = this.snapshotSurface.makeImageSnapshot();
         if (next == null) return;
         this.image = next;
@@ -207,7 +216,8 @@ public final class PlayerTransitionContentCache {
         this.owner = page;
         this.regularFont = FontManager.pf14;
         this.boldFont = FontManager.pf14bold;
-        this.context = SkijaGfx.context();
+        regularRevision = regularFont == null ? 0 : FontManager.pf14.metricsRevision();
+        boldRevision = boldFont == null ? 0 : FontManager.pf14bold.metricsRevision();
         this.guiScale = SkijaGfx.guiScale();
         this.generation = contentGeneration;
         this.uploadGeneration = Textures.perfUploads;
@@ -225,6 +235,27 @@ public final class PlayerTransitionContentCache {
         this.accentColor = NCMTheme.getColor(NCMScreen.ColorType.ACCENT);
         this.idleCursor = CursorUtils.currentOverride();
         this.policy.captured(now, idle);
+    }
+
+    private boolean copyViewport(IRect bounds) {
+        if (SkijaImages.recordingPortable()) {
+            try (Image dxImage = DxSession.snapshotPlayer(bounds)) {
+                return copyPixels(dxImage);
+            }
+        }
+        try (Image hostImage = SkijaHost.snapshotContent(bounds)) {
+            return copyPixels(hostImage);
+        }
+    }
+
+    private boolean copyPixels(Image pixels) {
+        if (pixels == null) return false;
+        try (Paint copy = new Paint().setBlendMode(BlendMode.SRC)) {
+            // SRC covers the complete target, including transparent pixels.
+            this.snapshotSurface.getCanvas().drawImageRect(pixels,
+                    Rect.makeXYWH(0, 0, snapshotWidth, snapshotHeight), copy);
+        }
+        return true;
     }
 
     boolean canDraw(Object page, long contentGeneration, double px, double py, double pw, double ph) {
@@ -314,7 +345,7 @@ public final class PlayerTransitionContentCache {
 
     /** One-time preparation after content has settled, never in init or a motion frame. */
     void prepareEffect() {
-        if (this.effect != null || this.shaderUnavailable || !SkijaGfx.active()) return;
+        if (this.effect != null || this.shaderUnavailable || !SkijaGfx.active() || playerContext() == null) return;
         try {
             RuntimeEffect compiled = RuntimeEffect.makeForShader(MOTION_SHADER);
             if (compiled.getUniformSize() != this.uniforms.capacity()) {

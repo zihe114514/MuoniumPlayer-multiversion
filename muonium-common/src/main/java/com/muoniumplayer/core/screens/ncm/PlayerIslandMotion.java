@@ -67,6 +67,7 @@ public final class PlayerIslandMotion {
     private double elapsedMillis, durationMillis = 1.0, lastFrameMillis;
     private long segment;
     private boolean running, opening;
+    private double previousIntervalMillis;
 
     public PlayerIslandMotion() {
         snap(0.0, 0.0, 1.0, 1.0, .5, 0.0);
@@ -98,6 +99,7 @@ public final class PlayerIslandMotion {
 
     public void resetClock() {
         clock.reset();
+        previousIntervalMillis = 0;
         lastFrameMillis = 0.0;
     }
 
@@ -144,9 +146,12 @@ public final class PlayerIslandMotion {
     public double tick(long now) {
         lastFrameMillis = clock.step(now, running ? durationMillis : Double.POSITIVE_INFINITY);
         if (!running || lastFrameMillis == 0.0) return lastFrameMillis;
-        // 首开装配或着色器编译偶尔会占掉 40–80ms。丢掉超出一帧 30Hz 的部分，
-        // 不让一次停顿跨过整个加速段，内容接入与材质交接也共用实际消费的时间。
-        if (opening && lastFrameMillis > NEIGHBOR_MILLIS + .000001) lastFrameMillis = NEIGHBOR_MILLIS;
+        // 展开保留原有 30Hz 上限。收起允许稳定低帧率按实时间推进，只削去突增的部分。
+        // 记录限幅前的间隔，使持续降帧能在下一帧适应，不累积需要追赶的时间。
+        double limit = opening ? NEIGHBOR_MILLIS : previousIntervalMillis > 0
+                ? Math.max(NEIGHBOR_MILLIS, previousIntervalMillis * 2) : Double.POSITIVE_INFINITY;
+        previousIntervalMillis = lastFrameMillis;
+        if (lastFrameMillis > limit + .000001) lastFrameMillis = limit;
         elapsedMillis = Math.min(durationMillis, elapsedMillis + lastFrameMillis);
         // nanoTime is integer nanoseconds, while configured durations may be fractional.
         if (durationMillis - elapsedMillis <= .000001) elapsedMillis = durationMillis;

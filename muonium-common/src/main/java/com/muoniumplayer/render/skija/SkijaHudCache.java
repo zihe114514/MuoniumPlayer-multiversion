@@ -24,6 +24,7 @@ public final class SkijaHudCache {
 
     private static long lastDrawNanos;
     private static long idleSinceNanos;
+    private static boolean playerListVisible;
     private static int cachedWidth;
     private static int cachedHeight;
     private static boolean valid;
@@ -56,6 +57,14 @@ public final class SkijaHudCache {
     /** Requests a redraw on the next HUD frame without dropping the existing cache. */
     public static void markDirty() {
         dirty = true;
+    }
+
+    /** Wake on both edges. Holding the key should still allow the HUD to idle. */
+    public static void observePlayerList(boolean visible) {
+        if (visible == playerListVisible) return;
+        playerListVisible = visible;
+        idleSinceNanos = 0L;
+        markDirty();
     }
 
     /**
@@ -134,6 +143,7 @@ public final class SkijaHudCache {
     }
 
     static void resetForTest() {
+        playerListVisible = false;
         lastDrawNanos = 0L;
         idleSinceNanos = 0L;
         cachedWidth = 0;

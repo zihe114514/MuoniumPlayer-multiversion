@@ -301,6 +301,11 @@ public final class SPlayerStyle {
         }
     }
 
+    // Only overflowing, short UI labels are retained. A font can be retargeted in place.
+    private record FittedLabel(long revision, double width, String shown) {}
+    private static final java.util.Map<CFontRenderer, java.util.Map<String, FittedLabel>> FITTED =
+            new java.util.WeakHashMap<>();
+
     /** 文字超宽时按宽度截断并加省略号（truncate）。 */
     public static String truncate(CFontRenderer font, String text, double maxWidth) {
         if (text == null) return "";
@@ -309,7 +314,20 @@ public final class SPlayerStyle {
         String ellipsis = "…";
         double budget = maxWidth - font.getStringWidthD(ellipsis);
         if (budget <= 0) return "";
-        return font.trim(text, budget) + ellipsis;
+        if (text.length() > 256) return font.trim(text, budget) + ellipsis;
+        synchronized (FITTED) {
+            var labels = FITTED.computeIfAbsent(font, ignored -> new java.util.LinkedHashMap<>(32, .75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, FittedLabel> eldest) {
+                    return size() > 128;
+                }
+            });
+            FittedLabel cached = labels.get(text);
+            long revision = font.metricsRevision();
+            if (cached != null && cached.revision == revision && cached.width == maxWidth) return cached.shown;
+            String shown = font.trim(text, budget) + ellipsis;
+            labels.put(text, new FittedLabel(revision, maxWidth, shown));
+            return shown;
+        }
     }
 
     private static final java.util.regex.Pattern GRAPHEME = java.util.regex.Pattern.compile("\\X");

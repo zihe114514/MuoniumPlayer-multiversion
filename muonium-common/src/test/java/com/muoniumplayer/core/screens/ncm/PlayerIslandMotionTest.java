@@ -84,6 +84,30 @@ class PlayerIslandMotionTest {
     }
 
     @Test
+    void closingCapsMidLengthStallsWithoutCarryingDebt() {
+        for (double gap : new double[]{40, 55, 70, 80}) {
+            PlayerIslandMotion motion = closing(1.0);
+            motion.tick(0);
+            for (int i = 1; i <= 4; i++) motion.tick(nanos(i * 16));
+            double previous = sample(motion).width;
+            assertEquals(PlayerIslandMotion.NEIGHBOR_MILLIS, motion.tick(nanos(64 + gap)), EPS);
+            assertTrue(sample(motion).width < previous);
+            assertEquals(8, motion.tick(nanos(72 + gap)), EPS);
+            assertEquals(72 + PlayerIslandMotion.NEIGHBOR_MILLIS, sample(motion).timeMillis, EPS);
+        }
+    }
+
+    @Test
+    void sustainedSlowCloseAdaptsAfterOneFrame() {
+        PlayerIslandMotion motion = closing(1.0);
+        motion.tick(0);
+        motion.tick(nanos(16));
+        assertEquals(PlayerIslandMotion.NEIGHBOR_MILLIS, motion.tick(nanos(76)), EPS);
+        assertEquals(60, motion.tick(nanos(136)), EPS);
+        assertEquals(60, motion.tick(nanos(196)), EPS);
+    }
+
+    @Test
     void repeatedStallsStillFinishInBoundedVisibleSteps() {
         PlayerIslandMotion motion = closing(3.0);
         motion.tick(0L);

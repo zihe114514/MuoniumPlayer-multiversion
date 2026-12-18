@@ -12,6 +12,13 @@ final class PlayerTransitionCachePolicy {
     private boolean captured;
     private double compositeNanos;
 
+    // Include the scrollbar and a small margin around clipped hit targets. Unknown
+    // coordinates on the first frame must always invalidate the previous hover.
+    static boolean nearViewport(double mouseX, double mouseY, double x, double y, double w, double h) {
+        return !(w > 0 && h > 0 && Double.isFinite(mouseX) && Double.isFinite(mouseY))
+                || (mouseX >= x - 8 && mouseX <= x + w + 8 && mouseY >= y - 8 && mouseY <= y + h + 8);
+    }
+
     boolean canCapture(long now, int width, int height) {
         return width > 0 && height > 0 && (long) width * height <= MAX_PIXELS
                 && (!this.captured || now - this.lastCaptureNanos >= CAPTURE_INTERVAL_NANOS);

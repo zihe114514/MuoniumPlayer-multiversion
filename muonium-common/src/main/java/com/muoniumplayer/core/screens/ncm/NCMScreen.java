@@ -768,7 +768,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 canCapture && canReuseHome(currentAlpha));
         boolean reused = idle && this.transitionContent.drawIdle(this.currentPanel,
                 this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), nearContent(mouseX, mouseY));
         long animatedBefore = RoundedImageWidget.animatedDraws();
         if (!cached && !reused) {
             if (cachedViewport) {
@@ -836,12 +836,19 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         CursorUtils.setOverride();
     }
 
+    private boolean nearContent(double x, double y) {
+        return PlayerTransitionCachePolicy.nearViewport(x, y, currentPanelBg.getX(), currentPanelBg.getY(),
+                currentPanelBg.getWidth(), currentPanelBg.getHeight());
+    }
+
     private void paintPlayer(PlayerCoordinates coordinates, float pageReveal, float controlsReveal,
                              AbstractWidget<?> modal, int wheel) {
         double mouseX = coordinates.mouseX();
         double mouseY = coordinates.mouseY();
         if (!PlayerIslandTransition.isRunning()
-                && (mouseX != this.lastContentMouseX || mouseY != this.lastContentMouseY)) {
+                && (mouseX != this.lastContentMouseX || mouseY != this.lastContentMouseY)
+                && (!(currentPanel instanceof HomePanel) || nearContent(mouseX, mouseY)
+                    || nearContent(lastContentMouseX, lastContentMouseY))) {
             invalidateTransitionContent();
         }
         this.lastContentMouseX = mouseX;
@@ -911,9 +918,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         try {
             api.getGLStateManager().pushMatrix();
             try {
-                api.getGLStateManager().translate(surfaceCenterX, surfaceCenterY, 0);
-                api.getGLStateManager().scale(contentScale, contentScale, 1);
-                api.getGLStateManager().translate(-targetCenterX, -targetCenterY, 0);
+                if (contentScale != 1.0 || surfaceCenterX != targetCenterX || surfaceCenterY != targetCenterY) {
+                    api.getGLStateManager().translate(surfaceCenterX, surfaceCenterY, 0);
+                    api.getGLStateManager().scale(contentScale, contentScale, 1);
+                    api.getGLStateManager().translate(-targetCenterX, -targetCenterY, 0);
+                }
                 if (this.musicLyricsPanel == null || CoverHeroTransition.scrimAlpha() < .999) {
                     drawPageStack(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
                 }

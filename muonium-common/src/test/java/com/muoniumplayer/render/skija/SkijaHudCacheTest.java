@@ -15,6 +15,28 @@ class SkijaHudCacheTest {
     }
 
     @Test
+    void playerListEdgesWakeIdleHudAndHoldingStillAllowsIdle() {
+        long now = 1_000_000_000L;
+        for (boolean pressed : new boolean[]{true, false}) {
+            SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, now);
+            now += 2_000_000_000L;
+            SkijaHudCache.beginDrawAt(1920, 1080, 1, now);
+            SkijaHudCache.markValid();
+            SkijaHudCache.observePlayerList(!pressed);
+            assertFalse(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, now + 50_000_000L));
+            SkijaHudCache.observePlayerList(pressed);
+            now += 51_000_000L;
+            assertTrue(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, now));
+            SkijaHudCache.beginDrawAt(1920, 1080, 1, now);
+            SkijaHudCache.markValid();
+            SkijaHudCache.observePlayerList(pressed);
+            assertFalse(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, now + 1_000_000L));
+            now += 17_000_000L;
+            assertTrue(SkijaHudCache.shouldRedrawAt(false, true, 1920, 1080, true, now));
+        }
+    }
+
+    @Test
     void skipsIntermediateFramesWithinIntervalAndCompensatesDelta() {
         long t0 = 1_000_000_000L;
         assertTrue(SkijaHudCache.shouldRedrawAt(false, 1920, 1080, false, t0));

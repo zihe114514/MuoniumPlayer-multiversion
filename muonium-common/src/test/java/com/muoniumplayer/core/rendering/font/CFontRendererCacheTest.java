@@ -4,6 +4,7 @@ import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaText;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import io.github.humbleui.skija.*;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -201,6 +202,29 @@ class CFontRendererCacheTest {
             String longText = "a".repeat(1025);
             render(font, longText, 10, 10, 0xFFFFFFFF, 0, null);
             assertNull(cache(font).get(longText));
+        }
+    }
+
+    @Test void playerLabelsFollowWidthAndInPlaceFontChanges() {
+        try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk)) {
+            String text = "我的收藏歌单 Live Sessions with Friends 2026";
+            GlyphInkMetrics first = GlyphInkMetrics.of(font, '国');
+            assertNotNull(first);
+            assertSame(first, GlyphInkMetrics.of(font, '国'));
+            for (int pass = 0; pass < 2; pass++) {
+                for (double width : new double[]{110, 52, 110}) {
+                    String result = SPlayerStyle.truncate(font, text, width);
+                    assertEquals(font.trim(text, width - font.getStringWidthD("…")) + "…", result);
+                    assertSame(result, SPlayerStyle.truncate(font, text, width));
+                }
+                if (pass == 0) {
+                    font.retarget(cjk, new java.awt.Font[]{latin}, font.lineBox(), false, null);
+                    assertNotSame(first, GlyphInkMetrics.of(font, '国'));
+                }
+            }
+            GlyphInkMetrics previous = GlyphInkMetrics.of(font, '国');
+            GlyphInkMetrics.clearCache();
+            assertNotSame(previous, GlyphInkMetrics.of(font, '国'));
         }
     }
 

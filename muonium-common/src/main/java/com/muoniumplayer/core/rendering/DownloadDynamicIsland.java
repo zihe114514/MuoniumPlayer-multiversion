@@ -30,6 +30,7 @@ import java.awt.Color;
 import java.util.List;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.SkijaHudCache;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.types.RRect;
 
@@ -268,12 +269,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private double expansionDurationMillis;
     private long expansionLastNanos;
     private boolean expansionClockInitialized;
-    private float visibilityStart;
-    private double visibilityElapsedMillis;
-    private double visibilityDurationMillis;
-    private long visibilityLastNanos;
-    private boolean visibilityClockInitialized;
-    private boolean visibilityClockTarget;
+    private final VisibilityClock visibilityClock = new VisibilityClock();
     private double previousMotionX = Double.NaN;
     private double previousMotionY = Double.NaN;
     private double previousMotionWidth = Double.NaN;
@@ -393,6 +389,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean replaced = screen != INSTANCE.musicCardChatScreen;
         INSTANCE.musicCardChatScreen = screen;
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
+        // HUD 判定空闲时已在缓存命中前调用这里，不能等到绘制岛时才唤醒。
+        SkijaHudCache.observePlayerList(scene.playerListVisible);
         boolean valid = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand
                 && !playerSurfaceTransition && IslandVisibilityGate.allowTrackNoticeOverlay(scene,
                 IslandVisibilityGate.isChatOpen(), playerSurfaceTransition)
@@ -1623,31 +1621,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // 合成回调可能晚于调度，也可能由独立混音圆环开启；实际绘制时仍使用相同场合门禁。
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
         if (!allowLiveSurface(scene)) {
-            // 直接把动画状态归零而不是原地冻结：下次允许显示时照常播一次入场，
-            // 不会从上次被打断的半展开姿态突然跳出来。
-            visibility = 0f;
-            expansion = 0.0;
-            contentAlpha = 0f;
-            ambientBlend = 0f;
-            animatedExpandedWidth = -1.0;
-            animatedExpandedHeight = -1.0;
-            resetMotionBlur();
-            resetExpansionClock();
-            previousAlwaysOn = false;
-            ambientSnapshot = IslandAmbientStatus.EMPTY;
-            ambientSampledAt = 0L;
-            cardOpen = 0.0;
-            cardOpenTarget = false;
-            musicCardInteraction.reset();
-            MUSIC_CARD_BOUNDS = null;
-            musicCardDrawnSnapshot = null;
-            MUSIC_CARD_ANCHOR_BOUNDS = null;
-            musicCardOwnsSurface = false;
-            previousMusicCardOwnsSurface = false;
-            musicCardMotionBlur.reset();
-            pauseNoticeClock();
-            completionVisibleClock.pause();
-            return;
+            // 玩家列表只允许已显示的岛播完退场，不能开启新的覆盖层。
+            if (!VisibilityClock.canExit(scene, visibility)) {
+                resetBlockedSurface();
+                return;
+            }
         }
 
         boolean enabled = HudConfig.dynamicIslandEnabled;
@@ -1858,27 +1836,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // 动画节奏来自配置：每个逼近系数乘以对应的速度倍率，再钳到 (0,.95] 以免越过目标值抖动。
         float successRate = animationRate(HudConfig.dynamicIslandContentSpeed, .28f);
 
-        long clockNow = System.nanoTime();
-        double speedFactor = DynamicIslandMath.clamp(shown
-                ? HudConfig.dynamicIslandExpandSpeed : HudConfig.dynamicIslandCollapseSpeed, .40, 2.50);
-        double durationMillis = (shown ? 165.0 : 180.0) / speedFactor;
-        if (!visibilityClockInitialized || shown != visibilityClockTarget) {
-            visibilityClockInitialized = true;
-            visibilityClockTarget = shown;
-            visibilityStart = visibility;
-            visibilityElapsedMillis = 0.0;
-            visibilityDurationMillis = durationMillis;
-            visibilityLastNanos = clockNow;
-        }
-        double elapsedMillis = visibilityLastNanos <= 0L ? 0.0
-                : Math.max(0.0, Math.min(40.0, (clockNow - visibilityLastNanos) / 1_000_000.0));
-        visibilityLastNanos = clockNow;
-        visibilityElapsedMillis = Math.min(visibilityDurationMillis, visibilityElapsedMillis + elapsedMillis);
-        double progress = visibilityDurationMillis <= 0.0 ? 1.0
-                : visibilityElapsedMillis / visibilityDurationMillis;
-        double visibilityEased = com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
-        visibility = (float) DynamicIslandMath.lerp(visibilityStart, shown ? 1.0 : 0.0, visibilityEased);
-        if (progress >= 1.0) visibility = shown ? 1f : 0f;
+        // 保持内容布局不变，让整个岛滑出，松键时从当前可见度反向播放。
+        boolean visibleTarget = shown && !scene.playerListVisible;
+        visibility = visibilityClock.tick(visibility, visibleTarget, System.nanoTime(),
+                visibleTarget ? HudConfig.dynamicIslandExpandSpeed : HudConfig.dynamicIslandCollapseSpeed);
         expansion = tickIslandExpansion(shown, expansionGoal, frameDelta);
         contentAlpha = (float) DynamicIslandMath.clamp01(expansion);
         contentTransition = (float) DynamicIslandMath.clamp01(expansion);
@@ -1897,7 +1858,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         previousDownloading = activeDownload;
         lastObservedProgress = rawProgress;
 
-        if (visibility <= .012f && !shown) {
+        if (visibility <= VisibilityClock.HIDDEN && !visibleTarget) {
             successMorph = 0f;
             pauseNoticeClock();
             completionVisibleClock.pause();
@@ -1945,6 +1906,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
                         renderedCompletionBubbleText, renderedCompletionBubbleStart,
                         renderedCompletionCapsuleRow, allowCapsuleRow);
+                if (scene.playerListVisible) {
+                    pauseNoticeClock();
+                    completionVisibleClock.pause();
+                    musicCardInteraction.pausePresentation();
+                    return;
+                }
                 boolean cardPresented = cardOwnsFrame && musicCardOwnsSurface && MUSIC_CARD_BOUNDS != null
                         && visibility > .90f && musicCardInteraction.openness() >= .995
                         && SkijaGfx.active() && SkijaGfx.canvas() != null
@@ -1981,6 +1948,73 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 } else if (holdingCompletion) completionVisibleClock.pause();
             }
         }, true);
+    }
+
+    private void resetBlockedSurface() {
+        visibility = 0f;
+        expansion = 0.0;
+        contentAlpha = 0f;
+        ambientBlend = 0f;
+        animatedExpandedWidth = -1.0;
+        animatedExpandedHeight = -1.0;
+        resetMotionBlur();
+        resetExpansionClock();
+        previousAlwaysOn = false;
+        ambientSnapshot = IslandAmbientStatus.EMPTY;
+        ambientSampledAt = 0L;
+        cardOpen = 0.0;
+        cardOpenTarget = false;
+        musicCardInteraction.reset();
+        MUSIC_CARD_BOUNDS = null;
+        musicCardDrawnSnapshot = null;
+        MUSIC_CARD_ANCHOR_BOUNDS = null;
+        musicCardOwnsSurface = false;
+        previousMusicCardOwnsSurface = false;
+        musicCardMotionBlur.reset();
+        pauseNoticeClock();
+        completionVisibleClock.pause();
+    }
+
+    static final class VisibilityClock {
+        static final float HIDDEN = .012f;
+        private float visibilityStart;
+        private double visibilityElapsedMillis;
+        private double visibilityDurationMillis;
+        private long visibilityLastNanos;
+        private boolean visibilityClockInitialized;
+        private boolean visibilityClockTarget;
+
+        static boolean canExit(IslandVisibilityGate.Scene scene, float current) {
+            return scene.inWorld && scene.playerListVisible && !scene.anyScreenOpen
+                    && !scene.playerUiOpen && current > HIDDEN;
+        }
+
+        void reset() {
+            visibilityClockInitialized = false;
+        }
+
+        float tick(float visibility, boolean shown, long clockNow, double speed) {
+            double speedFactor = DynamicIslandMath.clamp(speed, .40, 2.50);
+            double durationMillis = (shown ? 165.0 : 180.0) / speedFactor;
+            if (!visibilityClockInitialized || shown != visibilityClockTarget) {
+                visibilityClockInitialized = true;
+                visibilityClockTarget = shown;
+                visibilityStart = visibility;
+                visibilityElapsedMillis = 0.0;
+                visibilityDurationMillis = durationMillis;
+                visibilityLastNanos = clockNow;
+            }
+            double elapsedMillis = visibilityLastNanos <= 0L ? 0.0
+                    : Math.max(0.0, Math.min(40.0, (clockNow - visibilityLastNanos) / 1_000_000.0));
+            visibilityLastNanos = clockNow;
+            visibilityElapsedMillis = Math.min(visibilityDurationMillis, visibilityElapsedMillis + elapsedMillis);
+            double progress = visibilityDurationMillis <= 0.0 ? 1.0
+                    : visibilityElapsedMillis / visibilityDurationMillis;
+            double visibilityEased = com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
+            visibility = (float) DynamicIslandMath.lerp(visibilityStart, shown ? 1.0 : 0.0, visibilityEased);
+            if (progress >= 1.0) visibility = shown ? 1f : 0f;
+            return visibility;
+        }
     }
 
     private static boolean allowsAutomixCurves(IslandNoticeType type) {
@@ -2787,12 +2821,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         MUSIC_CARD_ANCHOR_BOUNDS = null;
         liveAnchorLocalWidth = -1.0;
         liveAnchorLocalHeight = -1.0;
-        visibilityClockInitialized = false;
-        visibilityClockTarget = false;
-        visibilityStart = 0f;
-        visibilityElapsedMillis = 0.0;
-        visibilityDurationMillis = 0.0;
-        visibilityLastNanos = 0L;
+        visibilityClock.reset();
         expansionClockInitialized = false;
         expansionFrom = 0.0;
         expansionClockTarget = 0.0;

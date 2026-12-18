@@ -8,8 +8,8 @@ import java.awt.font.GlyphVector;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * 单个字形「墨迹盒」的度量：真正被画出像素的那一块矩形，而不是字体的行盒。
@@ -64,7 +64,21 @@ public final class GlyphInkMetrics {
     private static final Graphics2D PROBE_GRAPHICS = (Graphics2D) PROBE_IMAGE.getGraphics();
     private static final FontRenderContext PROBE_CONTEXT =
             new FontRenderContext(new AffineTransform(), true, true);
-    private static final Map<String, GlyphInkMetrics> CACHE = new HashMap<String, GlyphInkMetrics>();
+    // 字体重建（含回退链变化）推进 metricsRevision。热点路径不再遍历回退字体拼接名称。
+    private static final Map<CFontRenderer, InkTable> CACHE = new WeakHashMap<>();
+
+    private static final class InkTable {
+        final long revision;
+        final Map<Character, GlyphInkMetrics> glyphs = new java.util.LinkedHashMap<>(16, .75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<Character, GlyphInkMetrics> eldest) {
+                return size() > 256;
+            }
+        };
+
+        InkTable(CFontRenderer renderer) {
+            revision = renderer.metricsRevision();
+        }
+    }
 
     /** 渲染层热启用后清空：无库窗口期量出的墨迹可能基于坏度量，重建后按需重测。 */
     public static void clearCache() {
@@ -78,10 +92,16 @@ public final class GlyphInkMetrics {
         if (renderer == null || renderer.font == null) {
             return null;
         }
-        String key = cacheKey(renderer, glyph);
+        InkTable table;
+        Character key = glyph;
         synchronized (CACHE) {
-            if (CACHE.containsKey(key)) {
-                return CACHE.get(key);
+            table = CACHE.get(renderer);
+            if (table == null || table.revision != renderer.metricsRevision()) {
+                table = new InkTable(renderer);
+                CACHE.put(renderer, table);
+            } else {
+                GlyphInkMetrics cached = table.glyphs.get(key);
+                if (cached != null || table.glyphs.containsKey(key)) return cached;
             }
         }
         GlyphInkMetrics measured;
@@ -92,20 +112,9 @@ public final class GlyphInkMetrics {
             measured = null;
         }
         synchronized (CACHE) {
-            CACHE.put(key, measured);
+            table.glyphs.put(key, measured);
         }
         return measured;
-    }
-
-    private static String cacheKey(CFontRenderer renderer, char glyph) {
-        StringBuilder key = new StringBuilder();
-        key.append(renderer.font.getFontName()).append('#').append(renderer.font.getSize2D());
-        if (renderer.fallBackFonts != null) {
-            for (Font candidate : renderer.fallBackFonts) {
-                key.append('|').append(candidate == null ? "-" : candidate.getFontName());
-            }
-        }
-        return key.append('#').append((int) glyph).toString();
     }
 
     private static GlyphInkMetrics measure(CFontRenderer renderer, char glyph) {
