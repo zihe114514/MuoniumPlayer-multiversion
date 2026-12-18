@@ -923,7 +923,7 @@ public final class TextGlow {
         return glowPadding(font, spread, GLOW_TIER_DEFAULT);
     }
 
-    /** 指定档的晕格留白。Ultra 走 HDR bloom 管线：3×宽晕等效 σ（折算到晕格 3× 烘焙域）。 */
+    /** 指定档的晕格留白。Ultra 将三倍宽晕等效 σ 折算到晕格烘焙域。 */
     public static int glowPadding(CFontRenderer font, double spread, int tier) {
         if (font == null) {
             return 0;

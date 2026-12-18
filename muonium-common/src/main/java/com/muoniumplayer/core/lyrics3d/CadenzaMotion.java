@@ -151,7 +151,7 @@ final class CadenzaMotion {
         if (inToken) {
             raw.add(makeToken(text.toString(), startMs, endMs, offset, count, timed));
         }
-        List<Token> merged = merge(raw);
+        List<Token> merged = merge(raw, timed);
         return decorate(merged, lineText);
     }
 
@@ -180,7 +180,7 @@ final class CadenzaMotion {
      * 会产出 12 字的巨块。所以合并循环里对超长块按 {@link #MAX_TOKEN_CHARS} 硬切，
      * 时轴按字符均分。</p>
      */
-    private static List<Token> merge(List<Token> raw) {
+    private static List<Token> merge(List<Token> raw, boolean timed) {
         List<Token> split = new ArrayList<>();
         for (Token t : raw) {
             if (t.text.length() <= MAX_TOKEN_CHARS) {
@@ -189,14 +189,15 @@ final class CadenzaMotion {
             }
             // 超长块硬切：每片 MAX_TOKEN_CHARS 字，时轴在块内均分。
             int pieces = (int) Math.ceil(t.text.length() / (double) MAX_TOKEN_CHARS);
-            long span = Math.max(1L, t.endMs - t.startMs);
+            // 无时轴的块必须保持零时长。人为补 1 ms 会在切句的第一帧点亮整行。
+            long span = timed ? Math.max(1L, t.endMs - t.startMs) : 0L;
             int consumed = 0;
             for (int p = 0; p < pieces; p++) {
                 int take = Math.min(MAX_TOKEN_CHARS, t.text.length() - consumed);
                 String piece = t.text.substring(consumed, consumed + take);
                 long s0 = t.startMs + span * consumed / t.text.length();
                 long s1 = t.startMs + span * (consumed + take) / t.text.length();
-                split.add(new Token(piece, s0, Math.max(s1, s0 + 1L), false,
+                split.add(new Token(piece, s0, timed ? Math.max(s1, s0 + 1L) : s0, false,
                         Anim.FADE, Anim.FADE, 1.0, 0.0,
                         t.charOffset + consumed, take));
                 consumed += take;
@@ -229,7 +230,7 @@ final class CadenzaMotion {
             }
             Token last = split.get(Math.min(index + count - 1, split.size() - 1));
             int charCount = last.charOffset + last.charCount - head.charOffset;
-            merged.add(new Token(builder.toString(), head.startMs, Math.max(endMs, head.startMs + 1L),
+            merged.add(new Token(builder.toString(), head.startMs, timed ? Math.max(endMs, head.startMs + 1L) : head.startMs,
                     false, Anim.FADE, Anim.FADE, 1.0, 0.0, head.charOffset, charCount));
             index += count;
         }
@@ -469,6 +470,12 @@ final class CadenzaMotion {
         }
         double own = clamp01((positionMs - token.startMs) / (double) (token.endMs - token.startMs));
         return Math.max(0.0, 1.0 - Math.abs(own - .35) * 1.6);
+    }
+
+    // 脉冲在块结束前约 2.5% 已回到零。烘焙强度与字色同时换档，避免这几毫秒
+    // 单独烘焙一套“亮字 + 暗晕”，也避免扫光末尾先闪暗一次。
+    static float glowMultiplier(boolean active) {
+        return active ? 1f : .35f;
     }
 
     // ==================== ease 族（心象一比一，double 口径） ====================

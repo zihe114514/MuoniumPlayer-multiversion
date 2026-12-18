@@ -1,9 +1,11 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import com.muoniumplayer.core.screens.ncm.LyricLine;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -162,6 +164,24 @@ class WorldLyricsMathTest {
         List<String> lines = WorldLyricsState.wrap("短句", 200f);
         assertEquals(1, lines.size());
         assertEquals("短句", lines.get(0));
+    }
+
+    @Test
+    void wrapCarriesTheWidthAfterTheLastSpaceAndKeepsExactFits() {
+        assertEquals(List.of("ab", "天地", "x"), WorldLyricsState.wrap("ab 天地x", 18f));
+        assertEquals(List.of("a字", "b字"), WorldLyricsState.wrap("a字 b字", 14f));
+        assertEquals(List.of("你", "好"), WorldLyricsState.wrap(" 你   好  ", 4f));
+        assertEquals(List.of(), WorldLyricsState.wrap("    ", 5f));
+    }
+
+    @Test
+    void timingUsesOnlyNonWhitespaceWordCharactersEvenWhenTheTextDiffers() {
+        LyricLine line = new LyricLine(1000L, "a");
+        line.words.add(new LyricLine.Word("a 字 b", 900L, 100L));
+        line.words.add(new LyricLine.Word(" \t", 1200L, 400L));
+        line.words.add(new LyricLine.Word("尾", 1600L, 100L));
+        assertArrayEquals(new long[]{0, 120, 240, 600}, WorldLyricsState.charTimesOf(line, 3000L));
+        assertArrayEquals(new long[0], WorldLyricsState.charTimesOf(new LyricLine(0, " \t "), 3000L));
     }
 
     // ==================== 逐字出现时间轴（charTimes） ====================

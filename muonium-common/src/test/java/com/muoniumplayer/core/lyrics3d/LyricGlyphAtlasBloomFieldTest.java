@@ -3,6 +3,8 @@ package com.muoniumplayer.core.lyrics3d;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
+import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaText;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
@@ -17,9 +19,13 @@ import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,11 +39,13 @@ class LyricGlyphAtlasBloomFieldTest {
 
     private static final class CaptureHost implements LyricGlyphAtlas.Host {
         final List<int[]> pixels = new ArrayList<>();
+        final List<Thread> uploads = new ArrayList<>();
         final List<Object> deleted = new ArrayList<>();
         boolean reject;
         boolean tint;
         boolean gpu;
         boolean rejectGpu;
+        int gpuJobs;
         com.muoniumplayer.core.rendering.font.GpuTextGlow job;
 
         @Override public boolean supportsInkTint() { return tint; }
@@ -45,6 +53,7 @@ class LyricGlyphAtlasBloomFieldTest {
         @Override public boolean drawGpuGlow(Object page, int x, int y,
                                               com.muoniumplayer.core.rendering.font.GpuTextGlow glow) {
             job = glow;
+            gpuJobs++;
             return !rejectGpu;
         }
 
@@ -55,6 +64,7 @@ class LyricGlyphAtlasBloomFieldTest {
 
         @Override
         public void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb) {
+            uploads.add(Thread.currentThread());
             if (reject) throw new IllegalStateException("Rejected upload");
             assertEquals(w * h, pixelsArgb.length);
             pixels.add(pixelsArgb.clone());
@@ -63,6 +73,123 @@ class LyricGlyphAtlasBloomFieldTest {
         @Override
         public void deletePage(Object page) {
             deleted.add(page);
+        }
+    }
+
+    @Test
+    void upcomingRepeatedLettersWarmEachGradientPositionAndInvalidateOnPaletteChange() {
+        host.gpu = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.glowColorMode = 0;
+        settings.glowStrength = .5f;
+        int[] first = {0x116688, 0x660011, 0x880055, 0x009911};
+        int[] second = {0x336622, 0x990055, 0x000000, 0x440066};
+        for (int[] lut : new int[][] {first, second}) {
+            for (int frame = 0; frame < 16; frame++) {
+                LyricGlyphAtlas.beginFrame();
+                int before = host.pixels.size() + host.gpuJobs;
+                LyricGlyphAtlas.prewarmUpcomingCells("AAAA", 0xFFFFFF, true, .5f, 1f, 0xffffff,
+                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, false);
+                assertTrue(host.pixels.size() + host.gpuJobs - before <= 1);
+            }
+            int inks = host.pixels.size(), glows = host.gpuJobs;
+            assertTrue(inks >= 3);
+            assertTrue(glows >= 3);
+            var row = WorldLyricsState.gradientLine("AAAA", lut, false, s -> s.length() * 5f);
+            for (int rgb : row.colors()) {
+                LyricGlyphAtlas.beginFrame();
+                assertNotNull(LyricGlyphAtlas.getInkCell('A', rgb));
+                int light = WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, rgb);
+                assertNotNull(LyricGlyphAtlas.getGlowCell('A', .5f, 1f, light, rgb, TextGlow.GLOW_TIER_ULTRA));
+            }
+            assertEquals(inks, host.pixels.size());
+            assertEquals(glows, host.gpuJobs);
+        }
+    }
+
+    @Test
+    void changingPaletteOrSwitchingToRowGlowDiscardsPendingGradientJobs() throws Exception {
+        var settings = WorldLyricsSettings.defaults();
+        settings.glowColorMode = 0;
+        int[] red = {0xFF0000}, blue = {0x0000FF};
+        for (int[] lut : new int[][] {red, blue}) {
+            for (int frame = 0; frame < 2; frame++) {
+                LyricGlyphAtlas.beginFrame();
+                LyricGlyphAtlas.prewarmUpcomingCells("A", 0xFFFFFF, true, .5f, 1f, 0xFFFFFF,
+                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, false);
+            }
+            assertNotNull(awaitGlow());
+            int light = WorldLyricsRenderer.resolveGlowColor(settings, lut[0], 0, lut[0]);
+            assertNotNull(worker().poll('A', .5f, 1f, light));
+        }
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells("A", 0xFFFFFF, false, .5f, 1f, 0,
+                TextGlow.GLOW_TIER_ULTRA, blue, settings, 1f, false);
+        assertFalse(worker().pending());
+        assertEquals(2, host.pixels.size(), "仅上传两种墨格，之前排队的晕格都必须作废");
+    }
+
+    @Test
+    void repeatedCadenzaTextCanAcquireTimingWithoutReusingTheUntimedPlan() {
+        host.gpu = true;
+        host.tint = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.cadenza = true;
+        int[] lut = {0x006688};
+        for (boolean timed : new boolean[] {false, true}) {
+            for (int frame = 0; frame < 5; frame++) {
+                LyricGlyphAtlas.beginFrame();
+                LyricGlyphAtlas.prewarmUpcomingCells("A", 0xFFFFFF, true, .5f, 1f, settings.glowColorRgb,
+                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, timed);
+            }
+            assertEquals(1, host.pixels.size());
+            assertEquals(timed ? 2 : 1, host.gpuJobs);
+            assertEquals(timed ? .5f : .175f, host.job.strength());
+            assertEquals(settings.glowColorRgb, host.job.rgb());
+        }
+    }
+
+    @Test
+    void unbatchedGpuWarmsOneTintAtATimeEvenWithALongLead() {
+        host.gpu = true;
+        host.tint = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.cadenza = true;
+        int[] lut = {0x116688, 0x883311};
+        for (int frame = 0; frame < 12; frame++) {
+            LyricGlyphAtlas.beginFrame();
+            int before = host.gpuJobs;
+            LyricGlyphAtlas.prewarmUpcomingCells("AB", 0xFFFFFF, true, .5f, 1f, settings.glowColorRgb,
+                    TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, true, 900);
+            assertTrue(host.gpuJobs - before <= 1, "未开启 GL 分组时只允许烧录一格");
+        }
+        assertEquals(2, host.pixels.size());
+        assertEquals(4, host.gpuJobs, "心象每个字的普通和高亮两档都应准备完成");
+    }
+
+    @Test
+    void rowGpuJobsRestoreDimensionsAndExpireWithTheFontAndIdleRelease() {
+        try {
+            var first = RowGlowSprite.prepareGpu("ABC", 0x123456, .6f, 1f);
+            assertNotNull(first);
+            float textWidth = RowGlowSprite.textWidth();
+            assertNotNull(RowGlowSprite.prepareGpu("ABCDEF", 0xFFFFFF, .6f, .5f));
+            assertNotEquals(textWidth, RowGlowSprite.textWidth());
+            assertSame(first, RowGlowSprite.prepareGpu(new String("ABC"), 0x123456, .6f, 1f));
+            assertEquals(first.width(), RowGlowSprite.width());
+            assertEquals(first.height(), RowGlowSprite.height());
+            assertEquals(textWidth, RowGlowSprite.textWidth());
+            assertNotSame(first, RowGlowSprite.prepareGpu("ABC", 0x123457, .6f, 1f));
+            assertNotSame(first, RowGlowSprite.prepareGpu("ABC", 0x123456, .601f, 1f));
+            assertNotSame(first, RowGlowSprite.prepareGpu("ABC", 0x123456, .6f, 1.001f));
+            LyricGlyphAtlas.onFontChanged();
+            var next = RowGlowSprite.prepareGpu("ABC", 0x123456, .6f, 1f);
+            assertNotNull(next);
+            assertNotSame(first.font(), next.font());
+            RowGlowSprite.releaseIfIdle(System.nanoTime() + 4_000_000_000L);
+            assertNotSame(next, RowGlowSprite.prepareGpu("ABC", 0x123456, .6f, 1f));
+        } finally {
+            RowGlowSprite.close();
         }
     }
 
@@ -290,15 +417,18 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
-    void prewarmResumesBetweenInkAndGlowAndRestartsOnColorOrFontChange() {
+    void prewarmResumesBetweenInkAndGlowAndRestartsOnColorOrFontChange() throws Exception {
         String line = "A A\uD83C\uDFB5B";
-        for (int i = 0; i < 6; i++) {
+        // 两个有效字各占墨格、提交卷积、领取晕格三帧，其余帧不得再上传。
+        int[] uploads = {1, 1, 2, 3, 3, 4, 4, 4};
+        for (int i = 0; i < uploads.length; i++) {
             LyricGlyphAtlas.beginFrame();
             for (int j = 0; j < 2; j++) {
                 LyricGlyphAtlas.prewarmUpcomingCells(line, 0x804020, true, .45f, .5f, 0xFF8040,
                         TextGlow.GLOW_TIER_ULTRA);
             }
-            assertEquals(Math.min(i + 1, 4), host.pixels.size());
+            assertEquals(uploads[i], host.pixels.size());
+            if (i == 1 || i == 4) assertNotNull(awaitGlow());
         }
         assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xFF804020));
         assertNotNull(glow('B', .45f, .5f, 0xFF8040));
@@ -366,6 +496,185 @@ class LyricGlyphAtlasBloomFieldTest {
         long budget = longField("BLOOM_FIELD_FLOAT_BUDGET");
         assertTrue(longField("bloomFieldFloats") <= budget);
         assertEquals(larger.floatCount() * fields().size(), longField("bloomFieldFloats"));
+    }
+
+    @Test
+    void screenWidthRetriesMissingFontsAndRescansOnlyAfterFontChange() {
+        class Rows extends AbstractList<String> {
+            int reads;
+            @Override public String get(int i) { reads++; return i == 0 ? "A" : "WWW"; }
+            @Override public int size() { return 2; }
+        }
+        Rows rows = new Rows();
+        var line = new WorldLyricsState.SpawnedLine(rows, 0, 500, 0, 0, 0, 0, 0, null);
+        FontManager.pf25bold = null;
+        assertEquals(15f, line.widestMainLine());
+        FontManager.pf25bold = base;
+        float expected = 3 * LyricGlyphAtlas.designAdvance('W');
+        assertEquals(expected, line.widestMainLine(), .0001f);
+        int reads = rows.reads;
+        for (int i = 0; i < 100; i++) assertEquals(expected, line.widestMainLine(), .0001f);
+        assertEquals(reads, rows.reads);
+        LyricGlyphAtlas.onFontChanged();
+        assertEquals(expected, line.widestMainLine(), .0001f);
+        assertEquals(reads + rows.size(), rows.reads);
+    }
+
+    @Test
+    void ambientPrewarmMatchesTheLiveCpuBakeAndDoesNotUploadFromTheWorker() throws Exception {
+        WorldLyricsSettings settings = WorldLyricsSettings.defaults();
+        settings.glowColorRgb = 0x4080FF;
+        for (float night : new float[]{0f, .25f, .5f, .75f, 1f}) {
+            float strength = settings.glowStrength * (.45f + .55f * night);
+            LyricGlyphAtlas.invalidateAll();
+            glow('A', strength, settings.glowSpread, settings.glowColorRgb);
+            int[] expected = host.pixels.get(host.pixels.size() - 1);
+            LyricGlyphAtlas.invalidateAll();
+            int before = host.pixels.size();
+            warm("A", settings, night);
+            warm("A", settings, night);
+            var ready = awaitGlow();
+            assertNotNull(ready);
+            assertArrayEquals(expected, ready.pixels());
+            assertTrue(fields().isEmpty(), "worker must not publish into the atlas");
+            assertEquals(before + 1, host.pixels.size());
+            warm("A", settings, night);
+            assertSame(ready.glyph(), fields().get(LyricGlyphAtlas.bloomFieldKey('A', settings.glowSpread)));
+            assertArrayEquals(expected, host.pixels.get(before + 1));
+            glow('A', strength, settings.glowSpread, settings.glowColorRgb);
+            assertEquals(before + 2, host.pixels.size(), "live glow must hit the prewarmed cell");
+            assertFalse(worker().pending());
+        }
+        assertTrue(host.uploads.stream().allMatch(thread -> thread == Thread.currentThread()));
+    }
+
+    @Test
+    void gpuAndRowGlowNeverQueueCpuConvolution() throws Exception {
+        WorldLyricsSettings settings = WorldLyricsSettings.defaults();
+        host.gpu = true;
+        warm("A", settings, 0);
+        warm("A", settings, 0);
+        assertNotNull(host.job);
+        assertEquals(settings.glowStrength * .45f, host.job.strength());
+        assertFalse(worker().pending());
+        assertTrue(fields().isEmpty());
+        host.gpu = false;
+        settings.glowMode = WorldLyricsState.GLOW_BLOOM;
+        warm("B", settings, 0);
+        warm("B", settings, 0);
+        assertFalse(worker().pending());
+        assertEquals(2, host.pixels.size());
+    }
+
+    @Test
+    void busyWorkerDoesNotBlockFramesAndOnlyTheLatestJobCanPublish() throws Exception {
+        Field pool = BloomPrewarm.class.getDeclaredField("work");
+        pool.setAccessible(true);
+        LatestWork work = (LatestWork) pool.get(worker());
+        CountDownLatch started = new CountDownLatch(1), resume = new CountDownLatch(1);
+        work.submit(ticket -> {
+            started.countDown();
+            try {
+                resume.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        WorldLyricsSettings settings = WorldLyricsSettings.defaults();
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            warm("AC", settings, 1);
+            warm("AC", settings, 1);
+            warm("AC", settings, 1);
+            assertTrue(worker().pending());
+            assertFalse(worker().done());
+            assertEquals(2, host.pixels.size(), "the next ink must not wait for A's glow");
+            assertNotNull(LyricGlyphAtlas.getInkCell('C', 0x804020));
+            assertEquals(2, host.pixels.size());
+            assertTrue(fields().isEmpty());
+            warm("B", settings, 1);
+            assertFalse(worker().pending());
+            warm("B", settings, 1);
+            assertTrue(worker().pending());
+            settings.glowColorRgb = 0xFF8040;
+            warm("B", settings, 1);
+            assertTrue(worker().pending());
+            assertFalse(worker().done());
+        } finally {
+            resume.countDown();
+        }
+        assertNotNull(awaitGlow());
+        assertNull(worker().poll('B', settings.glowStrength, settings.glowSpread, 0xFFFFFF));
+        assertNull(worker().poll('B', settings.glowStrength, settings.glowSpread + .001f, settings.glowColorRgb));
+        warm("B", settings, 1);
+        assertEquals(4, host.pixels.size());
+        assertEquals(1, fields().size());
+        assertTrue(fields().containsKey(LyricGlyphAtlas.bloomFieldKey('B', settings.glowSpread)));
+        glow('B', settings.glowStrength, settings.glowSpread, settings.glowColorRgb);
+        assertEquals(4, host.pixels.size());
+    }
+
+    @Test
+    void pendingPixelsExpireOnFontChangeOrWorldExitAndLiveDrawsCanUseThemEarly() throws Exception {
+        WorldLyricsSettings settings = WorldLyricsSettings.defaults();
+        warm("A", settings, 1);
+        warm("A", settings, 1);
+        assertNotNull(awaitGlow());
+        LyricGlyphAtlas.onFontChanged();
+        assertFalse(worker().pending());
+        warm("A", settings, 1);
+        warm("A", settings, 1);
+        var prepared = awaitGlow();
+        assertNotNull(prepared);
+        glow('A', settings.glowStrength, settings.glowSpread, settings.glowColorRgb);
+        assertSame(prepared.glyph(), fields().values().iterator().next());
+        warm("A", settings, 1);
+        assertFalse(worker().pending());
+        warm("B", settings, 1);
+        warm("B", settings, 1);
+        assertTrue(worker().pending());
+        WorldLyricsRenderer.releaseResources();
+        assertFalse(worker().pending());
+        assertEquals(4, host.pixels.size());
+    }
+
+    @Test
+    void firstLineWarmsBeforeAnyBillboardWithoutDrawingEarlyOrBakingWhilePaused() throws Exception {
+        try (var run = new SonnetLivePipelineTest.Harness("[00:03.000]ABC")) {
+            run.settings.sonnet = run.settings.huiguang = run.settings.cadenza = false;
+            run.settings.glowEnabled = false;
+            LyricGlyphAtlas.beginFrame();
+            run.frame(100, true);
+            LyricGlyphAtlas.beginFrame();
+            run.frame(1700, false);
+            assertTrue(host.pixels.isEmpty());
+            for (int i = 1; i <= 4; i++) {
+                LyricGlyphAtlas.beginFrame();
+                run.frame(1800 + i * 20, true);
+                assertEquals(Math.min(i, 3), host.pixels.size());
+                assertEquals(0, run.glyphs);
+                assertEquals(0, run.pushes);
+            }
+        }
+    }
+
+    private static void warm(String text, WorldLyricsSettings settings, float night) {
+        LyricGlyphAtlas.beginFrame();
+        WorldLyricsRenderer.prewarmNextLine(new LyricLine(0, text), settings, 0x804020, night, 0);
+    }
+
+    private static BloomPrewarm worker() throws Exception {
+        return (BloomPrewarm) field("BLOOM_PREWARM").get(null);
+    }
+
+    private static BloomPrewarm.Result awaitGlow() throws Exception {
+        Field job = BloomPrewarm.class.getDeclaredField("pending");
+        job.setAccessible(true);
+        Object pending = job.get(worker());
+        assertNotNull(pending);
+        Field result = pending.getClass().getDeclaredField("result");
+        result.setAccessible(true);
+        return (BloomPrewarm.Result) ((CompletableFuture<?>) result.get(pending)).get(5, TimeUnit.SECONDS);
     }
 
     private static Map<?, ?> fields() throws Exception {

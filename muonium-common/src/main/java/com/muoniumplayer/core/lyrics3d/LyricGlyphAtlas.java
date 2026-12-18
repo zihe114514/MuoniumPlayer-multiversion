@@ -5,6 +5,7 @@ import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 
 import io.github.humbleui.skija.Bitmap;
 import io.github.humbleui.skija.Canvas;
@@ -135,6 +136,7 @@ public final class LyricGlyphAtlas {
     /** 缓存键 → 格子。 */
     private static final Map<CellKey, GlyphCell> CELLS = new HashMap<>(256);
     private static long useSequence;
+    private static long frameStartUse;
     // 只保留上一代。正常命中不走旧键查找，连续一整帧没有借用就回收。
     private static final int FONT_TRANSITION_FRAMES = 32;
     private static int transitionFrames;
@@ -155,7 +157,7 @@ public final class LyricGlyphAtlas {
     private static final long BLOOM_FIELD_FLOAT_BUDGET = 4L * 1024 * 1024;
     private static long bloomFieldFloats;
 
-    private static final class BloomGlyph {
+    static final class BloomGlyph {
         final TextGlow.BloomGlowField field;
         final int pad, inkHeight;
         final float advance;
@@ -166,10 +168,17 @@ public final class LyricGlyphAtlas {
             this.inkHeight = inkHeight;
             this.advance = advance;
         }
+
+        int[] shade(float strength, int rgb) {
+            int[] pixels = TextGlow.shadeBloomGlowPixels(field, strength, rgb & 0xFFFFFF);
+            if (pixels != null) dilateTransparentRgb(pixels, field.width, field.height);
+            return pixels;
+        }
     }
 
     /** 字体世代：invalidateAll 自增，进缓存键防跨世代复用。 */
     private static volatile int fontGeneration;
+    private static int glFieldGeneration;
 
     /** 行级光晕、画布等派生缓存也用这个代数判定失效。 */
     public static int fontGeneration() {
@@ -207,8 +216,10 @@ public final class LyricGlyphAtlas {
     private static long decorBakeNanosThisFrame;
     private static int bakesThisFrame;
     private static long bakeNanosThisFrame;
-    /** 上次页逐出的时刻（防抖：刚逐出过就不再建新页）。 */
-    private static long lastEvictNanos;
+    // 每帧只读一次时钟，命中格子只需复制帧时间。冷页可分帧回收，热页继续防抖。
+    private static final long PAGE_GRACE_NANOS = 1_000_000_000L;
+    private static long frameNanos = System.nanoTime();
+    private static long lastEvictNanos = frameNanos - PAGE_GRACE_NANOS;
 
     private LyricGlyphAtlas() {
     }
@@ -218,7 +229,8 @@ public final class LyricGlyphAtlas {
         synchronized (LOCK) {
             if (host == h) return;
             // 页句柄属于创建它的宿主，不能在切换后交给新宿主绘制或释放。
-            if (!PAGES.isEmpty()) invalidateAll();
+            // 首张页分配前也可能已有 CPU 遮罩或正在计算的预热任务。
+            if (!PAGES.isEmpty() || upcoming != null || !BLOOM_FIELDS.isEmpty()) invalidateAll();
             host = h;
         }
     }
@@ -230,7 +242,14 @@ public final class LyricGlyphAtlas {
      */
     public static void beginFrame() {
         List<RetiredPage> retired = null;
+        // 字体失效通知可以来自别的线程，原生图像由渲染线程在下一帧清理。
+        int generation = fontGeneration;
+        if (glFieldGeneration != generation) {
+            GpuTextGlow.releaseGlFields();
+            glFieldGeneration = generation;
+        }
         synchronized (LOCK) {
+            frameNanos = System.nanoTime();
             idleSince = Long.MIN_VALUE;
             bakesThisFrame = 0;
             bakeNanosThisFrame = 0;
@@ -239,6 +258,7 @@ public final class LyricGlyphAtlas {
             decorBakesThisFrame = 0;
             decorBakeNanosThisFrame = 0;
             prewarmedThisFrame = false;
+            frameStartUse = useSequence;
             if (transitionFrames > 0) {
                 if (!borrowedPrevious || --transitionFrames == 0) retirePreviousLocked();
                 borrowedPrevious = false;
@@ -279,7 +299,7 @@ public final class LyricGlyphAtlas {
         public final float advance;
         /** 字位框高（烘焙像素，= 烘焙字体 lineBox），诊断用。 */
         public final int inkHeight;
-        /** 本格烘焙域倍率：墨格 = bakeScale（5× 超采样）；晕格 = 3×（HDR bloom 低频域）。
+        /** 本格烘焙域倍率：墨格 = bakeScale（5× 超采样）；Ultra 晕格 = 4×（HDR bloom 低频域）。
          * 世界侧 quad 尺寸按各自 scale 折算 —— 晕/墨两格域不同，绝不能共用一个除数。 */
         public final int scale;
 
@@ -311,10 +331,12 @@ public final class LyricGlyphAtlas {
         int shelfH;
         // 只比较先后顺序。格子持有归属页，命中不再读时钟和遍历所有页。
         long lastUse;
+        long lastUseNanos = frameNanos;
         boolean previousFont;
 
         void touch() {
             lastUse = ++useSequence;
+            lastUseNanos = frameNanos;
         }
 
         Page(Object handle, int width, int height) {
@@ -355,25 +377,6 @@ public final class LyricGlyphAtlas {
                 if (shelfH < h + CELL_GAP) shelfH = h + CELL_GAP;
             }
         }
-    }
-
-    /**
-     * 取一个字形格子（墨格：只含字本体 + 抗锯齿边，无光晕），没有就烘焙。
-     * 任何失败返回 null（渲染层回退像素字）。发光由 {@link #getGlowCell}
-     * 的独立晕格承担 —— 晕/墨分离后墨格不再烘光，字保持锐利。
-     *
-     * @param ch           字符
-     * @param inkRgb       本体颜色（低 24 位）
-     * @param glowStrength 发光强度 0..1（0 = 不发光；仍进键，切开关即刻生效）
-     * @param glowSpread   发光扩散倍率
-     * @param glowColorRgb 发光颜色（低 24 位）
-     * @deprecated 晕/墨分离后墨格不再携带发光参数；保留旧签名兼容像素回退路径，
-     *              新调用请传 0 强度或改用 {@link #getInkCell}。
-     */
-    @Deprecated
-    public static GlyphCell getGlyph(char ch, int inkRgb,
-                                     float glowStrength, float glowSpread, int glowColorRgb) {
-        return getInkCell(ch, inkRgb);
     }
 
     /**
@@ -579,7 +582,7 @@ public final class LyricGlyphAtlas {
     }
 
     private static void resetFontLocked() {
-        upcoming = null;
+        cancelPrewarm();
         BLOOM_FIELDS.clear();
         bloomFieldFloats = 0;
         ADVANCE_CACHE.clear();
@@ -597,6 +600,8 @@ public final class LyricGlyphAtlas {
             PAGES.clear();
             CELLS.clear();
             useSequence = 0;
+            frameStartUse = 0;
+            lastEvictNanos = frameNanos - PAGE_GRACE_NANOS;
             transitionFrames = 0;
             resetFontLocked();
         }
@@ -648,7 +653,7 @@ public final class LyricGlyphAtlas {
         }
     }
 
-    /** HDR bloom 晕格的独立烘焙字体（{@code DESIGN_SIZE × GLOW_BAKE_SCALE} 3× 低频域）。 */
+    /** HDR bloom 晕格的独立烘焙字体（{@code DESIGN_SIZE × GLOW_BAKE_SCALE} 4× 低频域）。 */
     private static volatile CFontRenderer glowFont;
 
     private static void ensureGlowFontLocked() {
@@ -802,7 +807,7 @@ public final class LyricGlyphAtlas {
     }
 
     /**
-     * 烘焙一个<b>晕格</b>。Ultra 档走 HDR bloom 管线（独立 3× 低频域，见
+     * 烘焙一个<b>晕格</b>。Ultra 档走 HDR bloom 管线（独立 4× 低频域，见
      * {@link #bakeBloomLocked}）；其余档走 Skija 分层高斯（5× 域）。两条路径
      * 失败互相兜底 —— 新管线在任何环境下炸掉都只降级回旧观感，不丢晕。
      *
@@ -849,6 +854,7 @@ public final class LyricGlyphAtlas {
     }
 
     private static boolean prewarmedThisFrame;
+    private static final BloomPrewarm BLOOM_PREWARM = new BloomPrewarm();
     private static Upcoming upcoming;
     private static final BitSet SEEN_CHARACTERS = new BitSet();
 
@@ -861,10 +867,15 @@ public final class LyricGlyphAtlas {
     private static final class Upcoming {
         final String text;
         final String characters;
+        int measured;
+        int[] lut;
+        boolean huiguang, cadenza, followInk, hasWords;
+        float night;
+        WarmCell[] gradientCells;
+        int variantStride;
         int fieldIndex;
         int fieldSpreadBits;
-        int cellIndex;
-        boolean glowPending;
+        int inkIndex, glowIndex;
         int ink, glow, tier;
         float strength, spread;
         boolean glowOn;
@@ -883,31 +894,100 @@ public final class LyricGlyphAtlas {
             characters = chars.toString();
         }
 
-        void configureCells(int ink, boolean glowOn, float strength, float spread, int glow, int tier) {
+        void configureCells(int ink, boolean glowOn, float strength, float spread, int glow, int tier,
+                            int[] lut, WorldLyricsSettings settings, float night, boolean hasWords) {
+            boolean huiguang = lut != null && settings.huiguang && !settings.sonnet;
+            boolean cadenza = lut != null && settings.cadenza && !huiguang && !settings.sonnet;
+            boolean followInk = lut != null && settings.glowColorMode == 0;
             if (this.ink == ink && this.glowOn == glowOn && (!glowOn || (this.glow == glow
                     && this.tier == tier && Float.compare(this.strength, strength) == 0
-                    && Float.compare(this.spread, spread) == 0))) return;
+                    && Float.compare(this.spread, spread) == 0))
+                    && this.lut == lut && this.huiguang == huiguang && this.cadenza == cadenza
+                    && this.followInk == followInk && (!huiguang || this.night == night)
+                    && (!cadenza || this.hasWords == hasWords)) return;
+            BLOOM_PREWARM.cancel();
+            this.lut = lut;
+            this.huiguang = huiguang;
+            this.cadenza = cadenza;
+            this.followInk = followInk;
+            this.hasWords = hasWords;
+            this.night = night;
+            gradientCells = null;
             this.ink = ink;
             this.glowOn = glowOn;
             this.strength = strength;
             this.spread = spread;
             this.glow = glow;
             this.tier = tier;
-            cellIndex = 0;
-            glowPending = false;
+            inkIndex = glowIndex = 0;
+        }
+
+        boolean prepareGradient(WorldLyricsSettings settings) {
+            if (lut == null || gradientCells != null) return true;
+            // 分帧填充字体宽度缓存，避免换句后在同一帧为整段新字做原生字体排版。
+            int end = Math.min(characters.length(), measured + 4);
+            while (measured < end) designAdvance(characters.charAt(measured++));
+            if (measured < characters.length()) {
+                prewarmedThisFrame = true;
+                return false;
+            }
+            var line = WorldLyricsState.gradientLine(text, lut, huiguang, PREWARM_METRICS);
+            int n = line.characters().length();
+            // 无词轴的单词行在 charTimesOf 中只有时刻 0，不会进入心象高亮档。
+            boolean activeBlocks = cadenza && (hasWords || WorldLyricsState.splitWords(text).size() > 1);
+            int variants = huiguang ? (glowOn ? 3 : 2) : activeBlocks ? 2 : 1;
+            gradientCells = new WarmCell[n * variants];
+            variantStride = variants > 1 ? n : 0;
+            for (int i = 0; i < n; i++) {
+                char ch = line.characters().charAt(i);
+                int rgb = line.colors()[i];
+                int light = WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, rgb);
+                gradientCells[i] = new WarmCell(ch, rgb, light,
+                        cadenza ? strength * CadenzaMotion.glowMultiplier(false) : strength);
+                if (huiguang) {
+                    int dim = WorldLyricsRenderer.huiguangUnlitInk(rgb, night);
+                    gradientCells[n + i] = new WarmCell(ch, dim, light, settings.glowStrength * (.06f * night));
+                    if (glowOn) gradientCells[2 * n + i] = new WarmCell(ch, rgb, light, strength * 1.25f);
+                } else if (activeBlocks) {
+                    int active = CadenzaMotion.brighten(rgb, CadenzaMotion.ACTIVE_BRIGHTEN);
+                    gradientCells[n + i] = new WarmCell(ch, active,
+                            WorldLyricsRenderer.resolveGlowColor(settings, active, 0, rgb), strength);
+                }
+            }
+            return true;
         }
     }
 
+    private record WarmCell(char ch, int ink, int glow, float strength) {}
+    private static final WorldLyricsState.PixelWidthOf PREWARM_METRICS = new WorldLyricsState.PixelWidthOf() {
+        @Override public float charWidth(char c) { return Math.max(0f, designAdvance(c)); }
+        @Override public float widthOf(String s) {
+            float width = 0;
+            for (int i = 0; i < s.length(); i++) width += charWidth(s.charAt(i));
+            return width;
+        }
+    };
+
     private static Upcoming upcomingLocked(String text) {
-        if (upcoming == null || !text.equals(upcoming.text)) upcoming = new Upcoming(text);
+        if (upcoming == null || !text.equals(upcoming.text)) {
+            BLOOM_PREWARM.cancel();
+            upcoming = new Upcoming(text);
+        }
         return upcoming;
+    }
+
+    static void cancelPrewarm() {
+        synchronized (LOCK) {
+            BLOOM_PREWARM.cancel();
+            upcoming = null;
+        }
     }
 
     private static boolean canPrewarmLocked() {
         return !prewarmedThisFrame && bakesThisFrame == 0 && inkBakesThisFrame == 0 && decorBakesThisFrame == 0;
     }
 
-    /** Prepare one color-independent Ultra convolution on an idle frame; no atlas page upload. */
+    /** 显式只预热无色场的同步入口，不分配图集页。世界绘制改用逐格异步预热。 */
     public static void prewarmBloomFields(String text, float glowSpread) {
         Host current = host;
         // GPU hosts warm the actual cell in prewarmUpcomingCells, without a duplicate CPU field.
@@ -925,39 +1005,127 @@ public final class LyricGlyphAtlas {
                 String key = bloomFieldKey(ch, glowSpread);
                 if (BLOOM_FIELDS.containsKey(key)) continue;
                 prewarmedThisFrame = true;
-                BloomGlyph glyph = prepareBloomGlyphLocked(ch, glowSpread);
+                BloomPrewarm.Mask mask = rasterBloomLocked(ch, glowSpread);
+                BloomGlyph glyph = mask == null ? null : mask.convolve();
                 if (glyph != null) rememberBloomFieldLocked(key, glyph);
                 return;
             }
         }
     }
 
-    /** Share the idle-frame slot with field preparation. Resume at the next ink or glow cell. */
+    /** 每个空闲帧最多推进一个字。GL 分组可顺带合成同字另一档，CPU 卷积不等待。 */
     public static void prewarmUpcomingCells(String text, int inkRgb,
                                             boolean glowOn, float glowStrength, float glowSpread,
                                             int glowColorRgb, int tier) {
+        prewarmUpcomingCells(text, inkRgb, glowOn, glowStrength, glowSpread, glowColorRgb, tier,
+                null, null, 0, false);
+    }
+
+    static void prewarmUpcomingCells(String text, int inkRgb,
+                                     boolean glowOn, float glowStrength, float glowSpread,
+                                     int glowColorRgb, int tier, int[] lut, WorldLyricsSettings settings, float night,
+                                     boolean hasWords) {
+        prewarmUpcomingCells(text, inkRgb, glowOn, glowStrength, glowSpread, glowColorRgb, tier,
+                lut, settings, night, hasWords, 0);
+    }
+
+    static void prewarmUpcomingCells(String text, int inkRgb,
+                                     boolean glowOn, float glowStrength, float glowSpread,
+                                     int glowColorRgb, int tier, int[] lut, WorldLyricsSettings settings, float night,
+                                     boolean hasWords, long leadMs) {
         if (text == null || text.isEmpty() || host == null) return;
         synchronized (LOCK) {
+            // 仅限制推测性布局的工作量，超长字幕仍完整走正式绘制。
+            if (lut != null && text.length() > 512) {
+                cancelPrewarm();
+                return;
+            }
+            Upcoming plan = upcomingLocked(text);
+            plan.configureCells(inkRgb & 0xFFFFFF, glowOn && glowStrength > 0.004f,
+                    glowStrength, glowSpread, glowColorRgb & 0xFFFFFF, tier, lut, settings, night, hasWords);
             if (!canPrewarmLocked()) return;
             ensureBakeFontLocked();
             if (bakeFont == null || bakeFont.fontHeight <= 0) return;
-            Upcoming plan = upcomingLocked(text);
-            plan.configureCells(inkRgb & 0xFFFFFF, glowOn && glowStrength > 0.004f,
-                    glowStrength, glowSpread, glowColorRgb & 0xFFFFFF, tier);
-            while (plan.cellIndex < plan.characters.length()) {
-                char ch = plan.characters.charAt(plan.cellIndex);
-                boolean glow = plan.glowPending;
-                plan.glowPending = plan.glowOn && !glow;
-                if (!plan.glowPending) plan.cellIndex++;
-                CellKey key = glow ? glowKey(ch, glowStrength, glowSpread, plan.glow, plan.ink, tier)
-                        : inkKey(ch, bakedInkRgb(host, ch, plan.ink));
-                if (CELLS.containsKey(key)) continue;
+            if (!plan.prepareGradient(settings)) return;
+            WarmCell[] cells = plan.gradientCells;
+            int count = cells == null ? plan.characters.length() : cells.length;
+            // 通常交替预热墨格和晕格。后台尚忙时继续预热后面的正文，不能让光晕挡住字。
+            // 渐变先让所有正文就绪。每帧限制连续命中检查次数，长串重复字也不会独占渲染线程。
+            for (int checks = 0; checks < 32; checks++) {
+                if (plan.glowOn && plan.glowIndex < plan.inkIndex && (cells == null || plan.inkIndex == count)) {
+                    int i = plan.glowIndex;
+                    char ch = cells == null ? plan.characters.charAt(i) : cells[i].ch;
+                    int ink = cells == null ? plan.ink : cells[i].ink;
+                    int glow = cells == null ? plan.glow : cells[i].glow;
+                    float strength = cells == null ? plan.strength : cells[i].strength;
+                    if (strength <= .004f || CELLS.containsKey(glowKey(ch, strength, glowSpread, glow, ink, tier))) {
+                        BLOOM_PREWARM.cancel();
+                        plan.glowIndex++;
+                        continue;
+                    }
+                    if (!BLOOM_PREWARM.pending() || BLOOM_PREWARM.done() || host.supportsGpuGlow()) {
+                        // 冷启动最多六步，给 30 FPS 留出 200 ms。绘光的亮暗变体共享同一无色场，
+                        // 不能拿总格数估计首字耗时。预热中途开唱时由正式绘制接着完成。
+                        if (leadMs > 200 && tier == TextGlow.GLOW_TIER_ULTRA
+                                && glow != 0 && host.supportsGpuGlow() && SkijaTrailRenderer.needsGlyphWarmup()) {
+                            BloomLayout layout = bloomLayout(ch, plan.spread);
+                            if (layout != null && SkijaTrailRenderer.prepareFirstGlyph(new GpuTextGlow(layout.font,
+                                    String.valueOf(ch), layout.w, layout.h, layout.pad, plan.spread, strength, glow, false))) {
+                                prewarmedThisFrame = true;
+                                return;
+                            }
+                        }
+                        prewarmGlowLocked(plan, ch, ink, glow, strength);
+                        // 同一字的第二种颜色只需重新合成。已有分组时复用刚生成的无色场，
+                        // 仍受原有两格和总耗时预算限制。没有余量时留给后续游标按原顺序处理。
+                        if (leadMs > 0 && cells != null && i < plan.variantStride && bakesThisFrame == 1
+                                && tier == TextGlow.GLOW_TIER_ULTRA && SkijaTrailRenderer.canPairGlyph()
+                                && totalBakeNanosThisFrameLocked() < TOTAL_BAKE_NANOS_BUDGET) {
+                            // 末组是心象高亮或绘光飞行档。中间的绘光暗档继续走普通游标。
+                            WarmCell other = cells[cells.length - plan.variantStride + i];
+                            if (other.strength > .004f && other.glow != 0) {
+                                getGlowCell(ch, other.strength, plan.spread, other.glow, other.ink, tier);
+                            }
+                        }
+                        return;
+                    }
+                }
+                if (plan.inkIndex == count) return;
+                int i = plan.inkIndex++;
+                char ch = cells == null ? plan.characters.charAt(i) : cells[i].ch;
+                int ink = cells == null ? plan.ink : cells[i].ink;
+                if (CELLS.containsKey(inkKey(ch, bakedInkRgb(host, ch, ink)))) continue;
                 prewarmedThisFrame = true;
-                // Use the normal bake path, including its budgets, error handling and page ownership.
-                if (glow) getGlowCell(ch, glowStrength, glowSpread, plan.glow, plan.ink, tier);
-                else getInkCell(ch, plan.ink);
+                getInkCell(ch, ink);
                 return;
             }
+        }
+    }
+
+    private static void prewarmGlowLocked(Upcoming plan, char ch, int ink, int glow, float strength) {
+        prewarmedThisFrame = true;
+        if (plan.tier == TextGlow.GLOW_TIER_ULTRA && glow != 0 && !host.supportsGpuGlow()) {
+            if (!BLOOM_PREWARM.pending()) {
+                BloomGlyph field = BLOOM_FIELDS.get(bloomFieldKey(ch, plan.spread));
+                BloomPrewarm.Mask mask = field == null ? rasterBloomLocked(ch, plan.spread) : null;
+                if (mask == null && field == null) {
+                    plan.glowIndex++;
+                    return;
+                }
+                BLOOM_PREWARM.start(ch, strength, plan.spread, glow, mask, field);
+                return;
+            }
+            if (BLOOM_PREWARM.poll(ch, strength, plan.spread, glow) == null) {
+                BLOOM_PREWARM.cancel();
+                plan.glowIndex++;
+                return;
+            }
+        }
+        plan.glowIndex++;
+        try {
+            getGlowCell(ch, strength, plan.spread, glow, ink, plan.tier);
+        } finally {
+            BLOOM_PREWARM.cancel();
         }
     }
 
@@ -970,9 +1138,15 @@ public final class LyricGlyphAtlas {
             if (h.supportsGpuGlow()) return null; // No space or font. Preserve this frame's bake budget.
         }
         String key = bloomFieldKey(ch, glowSpread);
+        BloomPrewarm.Result ready = BLOOM_PREWARM.poll(ch, glowStrength, glowSpread, glowColorRgb);
         BloomGlyph glyph = BLOOM_FIELDS.get(key);
         if (glyph == null) {
-            glyph = prepareBloomGlyphLocked(ch, glowSpread);
+            if (ready != null) {
+                glyph = ready.glyph();
+            } else {
+                BloomPrewarm.Mask mask = rasterBloomLocked(ch, glowSpread);
+                glyph = mask == null ? null : mask.convolve();
+            }
             if (glyph == null) return null;
             rememberBloomFieldLocked(key, glyph);
         }
@@ -983,9 +1157,8 @@ public final class LyricGlyphAtlas {
         // leaves nothing reserved — same order as the legacy path.
         int[] at = probeOrMakePageLocked(h, cellW, cellH);
         if (at == null) return null;
-        int[] pixelsArgb = TextGlow.shadeBloomGlowPixels(glyph.field, glowStrength, glowColorRgb & 0xFFFFFF);
+        int[] pixelsArgb = ready != null ? ready.pixels() : glyph.shade(glowStrength, glowColorRgb);
         if (pixelsArgb == null) return null;
-        dilateTransparentRgb(pixelsArgb, cellW, cellH);
         Page page = PAGES.get(at[2]);
         try {
             h.uploadCell(page.handle, at[0], at[1], cellW, cellH, pixelsArgb);
@@ -1035,7 +1208,7 @@ public final class LyricGlyphAtlas {
         return new BloomLayout(font, cellW, cellH, pad, inkH, advanceBake);
     }
 
-    private static BloomGlyph prepareBloomGlyphLocked(char ch, float glowSpread) {
+    private static BloomPrewarm.Mask rasterBloomLocked(char ch, float glowSpread) {
         BloomLayout layout = bloomLayout(ch, glowSpread);
         if (layout == null) return null;
         CFontRenderer font = layout.font;
@@ -1057,8 +1230,7 @@ public final class LyricGlyphAtlas {
         } catch (Throwable failure) {
             return null;
         }
-        TextGlow.BloomGlowField field = TextGlow.prepareBloomGlowField(mask, cellW, cellH, font.sizePx, glowSpread);
-        return field == null ? null : new BloomGlyph(field, pad, layout.inkHeight, layout.advance);
+        return new BloomPrewarm.Mask(mask, cellW, cellH, font.sizePx, glowSpread, pad, layout.inkHeight, layout.advance);
     }
 
     /**
@@ -1163,10 +1335,12 @@ public final class LyricGlyphAtlas {
         return new int[] {at[0], at[1], PAGES.size() - 1};
     }
 
-    /** 优先腾出旧字体页。当前字体的页仍按最近使用顺序淘汰，且每秒最多一次。 */
+    /** 优先腾出旧字体页。当前字体按 LRU 逐出，预热可分帧腾出连续闲置一秒以上的页。 */
     private static boolean evictLocked() {
         Page oldest = null;
         for (Page p : PAGES) {
+            // 下一句在本帧绘制收尾阶段预热。不要用推测性上传挤掉仍在显示的字和晕。
+            if (prewarmedThisFrame && !p.previousFont && p.lastUse > frameStartUse) continue;
             if (oldest == null || (p.previousFont && !oldest.previousFont)
                     || (p.previousFont == oldest.previousFont && p.lastUse < oldest.lastUse)) {
                 oldest = p;
@@ -1174,9 +1348,11 @@ public final class LyricGlyphAtlas {
         }
         if (oldest == null) return false;
         if (!oldest.previousFont) {
-            long now = System.nanoTime();
-            if (now - lastEvictNanos < 1_000_000_000L) return false;
-            lastEvictNanos = now;
+            // 连续换色时，一句的两套晕格可能需要多页。全局一秒只腾一页会让后半句缺光。
+            if (frameNanos == lastEvictNanos) return false;
+            if (frameNanos - lastEvictNanos < PAGE_GRACE_NANOS
+                    && (!prewarmedThisFrame || frameNanos - oldest.lastUseNanos < PAGE_GRACE_NANOS)) return false;
+            lastEvictNanos = frameNanos;
         }
         PAGES.remove(oldest);
         Iterator<GlyphCell> it = CELLS.values().iterator();

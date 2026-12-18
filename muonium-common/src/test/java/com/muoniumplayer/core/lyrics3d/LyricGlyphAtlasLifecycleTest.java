@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class LyricGlyphAtlasLifecycleTest {
 
@@ -88,6 +90,86 @@ class LyricGlyphAtlasLifecycleTest {
             LyricGlyphAtlas.beginFrame();
             assertEquals(List.of(a, b), original.deleted);
             assertEquals(0, replacement.deleted.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    void speculativeUploadsCannotEvictThisFramesVisiblePages() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 256, 256);
+                page.touch();
+                pages.add(page);
+            }
+            var warm = LyricGlyphAtlas.class.getDeclaredField("prewarmedThisFrame");
+            warm.setAccessible(true);
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            warm.setBoolean(null, true);
+            assertNull(probe.invoke(null, host, 800, 800));
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(0, host.deleted.size());
+            for (int i = 1; i < pages.size(); i++) pages.get(i).touch();
+            warm.setBoolean(null, true);
+            assertNotNull(probe.invoke(null, host, 800, 800));
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(List.of(0), host.deleted);
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    @DisplayName("连续换色可跨帧腾出多张冷页，仍保护热页和延迟提交")
+    void prewarmCanReclaimColdPagesAcrossFrames() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 256, 256);
+                page.touch();
+                if (i < 2) page.lastUseNanos -= 2_000_000_000L;
+                pages.add(page);
+            }
+            var warm = LyricGlyphAtlas.class.getDeclaredField("prewarmedThisFrame");
+            warm.setAccessible(true);
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            for (int i = 0; i < 2; i++) {
+                LyricGlyphAtlas.beginFrame();
+                if (i == 1) assertNull(probe.invoke(null, host, 800, 800), "正式绘制仍受防抖保护");
+                warm.setBoolean(null, true);
+                int[] at = (int[]) probe.invoke(null, host, 800, 800);
+                assertNotNull(at);
+                var added = pages.get(at[2]);
+                added.commit(at[0], at[1], 800, 800);
+                added.touch();
+                assertNull(probe.invoke(null, host, 800, 800), "同一帧不能再淘汰当前字体页");
+                assertEquals(i, host.deleted.size());
+                assertEquals(LyricGlyphAtlas.MAX_PAGES, pages.size());
+            }
+            LyricGlyphAtlas.beginFrame();
+            warm.setBoolean(null, true);
+            assertNull(probe.invoke(null, host, 800, 800), "尚未闲置一秒的页不可连续淘汰");
+            assertEquals(List.of(0, 1), host.deleted);
         } finally {
             LyricGlyphAtlas.invalidateAll();
             LyricGlyphAtlas.beginFrame();

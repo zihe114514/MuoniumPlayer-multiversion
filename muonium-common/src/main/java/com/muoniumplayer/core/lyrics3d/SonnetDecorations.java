@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * Text-attached Sonnet artwork adapted from Project Folia (chthollyphile), AGPL-3.0.
- * Ports its guide, frame and fixed-geometry modules.
+ * Draws entrance guides and particles.
  * Coordinates and stroke sizes are upstream design pixels; the caller supplies the design-to-world
  * canvas transform. Draw calls and {@link #close()} belong to the render thread, without reentrancy.
  * Paints and the path builder are lazy so pure selection/timing needs no native library. All native
@@ -114,144 +114,6 @@ public final class SonnetDecorations {
         }
     }
 
-    /** Exact upstream FNV-1a over UTF-16 text:startOffset:endOffset:frame-decor (40% subset). */
-    public static boolean hasFrame(String text, int startOffset, int endOffset) {
-        return (frameHash(text, startOffset, endOffset) & 1023) / 1024.0 < 0.4;
-    }
-
-    public static int frameVariant(String text, int startOffset, int endOffset) {
-        return (frameHash(text, startOffset, endOffset) >>> 10) % 4;
-    }
-
-    static int frameHash(String text, int startOffset, int endOffset) {
-        String key = text + ":" + startOffset + ":" + endOffset + ":frame-decor";
-        int hash = 0x811C9DC5;
-        for (int i = 0; i < key.length(); i++) hash = (hash ^ key.charAt(i)) * 16777619;
-        return hash;
-    }
-
-    /** Local dimensions are BEFORE rotation. rawProgress is linear; expo and elastic are applied here once. */
-    public static void drawFrame(Canvas canvas, float centerX, float centerY, float rotationRad,
-                                 float localWidth, float localHeight, float fontSize, int rgb,
-                                 int variant, float rawProgress) {
-        drawFrame(canvas, centerX, centerY, rotationRad, localWidth, localHeight, fontSize, rgb,
-                variant, rawProgress, 0);
-    }
-
-    /** Retraction reverses each side and its corner ornament before the owning scene is cleared. */
-    public static void drawFrame(Canvas canvas, float centerX, float centerY, float rotationRad,
-                                 float localWidth, float localHeight, float fontSize, int rgb,
-                                 int variant, float rawProgress, float exitProgress) {
-        if (!Float.isFinite(exitProgress) || exitProgress >= 1) return;
-        float retract = (float) SonnetTextMotion.inOut(exitProgress);
-        if (!valid(centerX, centerY, fontSize) || !Float.isFinite(rotationRad)
-                || !Float.isFinite(localWidth) || !Float.isFinite(localHeight)
-                || localWidth < 0f || localHeight < 0f || !Float.isFinite(rawProgress)
-                || rawProgress <= 0f) return;
-        float eased = expoOut(clamp01(rawProgress));
-        float pad = clamp(fontSize * 0.22f, 8f, 20f);
-        float halfW = localWidth * 0.5f + pad;
-        float halfH = localHeight * 0.5f + pad;
-        int kind = Math.floorMod(variant, 4);
-        float gap = clamp(Math.min(halfW, halfH) * (kind == 1 ? 0.42f : 0.3f), 6f, 30f);
-        float width = clamp(fontSize * 0.03f, 1.2f, 2.2f);
-        int color = dim(rgb, 0.55f);
-        ensureResources();
-        int save = canvas.save();
-        try {
-            canvas.translate(centerX, centerY);
-            canvas.rotate((float) Math.toDegrees(rotationRad));
-            for (int side = 0; side < 4; side++) {
-                float sideProgress = frameSideProgress(eased, side) * (1 - frameSideProgress(retract, 3 - side));
-                if (sideProgress <= 0f) continue;
-                float x0 = side == 0 ? -halfW + gap : side == 2 ? halfW - gap : side == 1 ? halfW : -halfW;
-                float y0 = side == 1 ? -halfH + gap : side == 3 ? halfH - gap : side == 0 ? -halfH : halfH;
-                float x1 = side == 0 ? halfW - gap : side == 2 ? -halfW + gap : x0;
-                float y1 = side == 1 ? halfH - gap : side == 3 ? -halfH + gap : y0;
-                if (kind != 3) {
-                    line(canvas, x0, y0, x0 + (x1 - x0) * sideProgress, y0 + (y1 - y0) * sideProgress,
-                            color, 0.85f, width);
-                } else {
-                    float length = (float) Math.hypot(x1 - x0, y1 - y0);
-                    if (length < 1f) continue;
-                    float ux = (x1 - x0) / length;
-                    float uy = (y1 - y0) / length;
-                    float dash = clamp(fontSize * 0.14f, 5f, 8f);
-                    float traced = length * sideProgress;
-                    for (float offset = 0f; offset + dash <= traced + 0.001f; offset += dash * 1.7f) {
-                        line(canvas, x0 + ux * offset, y0 + uy * offset,
-                                x0 + ux * (offset + dash), y0 + uy * (offset + dash), color, 0.85f, width);
-                    }
-                }
-            }
-            for (int corner = 0; corner < 4; corner++) {
-                float op = frameOrnamentProgress(eased, corner) * (1 - frameSideProgress(retract, 3 - corner));
-                if (op <= 0.02f) continue;
-                float sx = corner == 0 || corner == 3 ? -1f : 1f;
-                float sy = corner < 2 ? -1f : 1f;
-                float x = sx * halfW;
-                float y = sy * halfH;
-                if (kind == 0) {
-                    float arm = clamp(pad * 0.8f, 5f, 12f) * op;
-                    cornerBracket(canvas, x + sx * 3f, y + sy * 3f, sx, sy, arm,
-                            color, 0.9f * Math.min(1f, op), width);
-                } else if (kind == 1) {
-                    float radius = clamp(pad * 0.55f, 4f, 9f);
-                    float petal = radius * 0.44f * op;
-                    circle(canvas, x - radius, y, petal, color, 0.8f);
-                    circle(canvas, x + radius, y, petal, color, 0.8f);
-                    circle(canvas, x, y - radius, petal, color, 0.8f);
-                    circle(canvas, x, y + radius, petal, color, 0.8f);
-                    circle(canvas, x, y, radius * 0.3f * op, 0xFFFFFF, 0.5f);
-                } else if (kind == 2) {
-                    float arm = clamp(pad, 6f, 14f) * op;
-                    float ix = x + sx * 2.5f;
-                    float iy = y + sy * 2.5f;
-                    cornerBracket(canvas, ix, iy, sx, sy, arm, color, 0.9f, width * 1.4f);
-                    cornerBracket(canvas, ix + sx * 4f, iy + sy * 4f, sx, sy,
-                            arm, color, 0.5f, width * 0.8f);
-                    // Each side's midpoint shares its corner's independently staggered envelope.
-                    float mx = corner == 0 || corner == 2 ? 0f : sx * halfW;
-                    float my = corner == 1 || corner == 3 ? 0f : sy * halfH;
-                    float size = clamp(pad * 0.45f, 3.5f, 7f) * op;
-                    polygon(canvas, fill(color, 0.85f), mx, my - size, mx + size, my, mx, my + size, mx - size, my);
-                } else {
-                    float diagX = sx * (float) (1 / Math.sqrt(2));
-                    float diagY = sy * (float) (1 / Math.sqrt(2));
-                    float perpX = sy * (float) (1 / Math.sqrt(2));
-                    float perpY = -sx * (float) (1 / Math.sqrt(2));
-                    float size = clamp(pad * 0.6f, 4f, 9f) * op;
-                    float bx = x + diagX * 2f;
-                    float by = y + diagY * 2f;
-                    polygon(canvas, fill(color, 0.85f), x + diagX * (2f + size), y + diagY * (2f + size),
-                            bx + perpX * size * 0.7f, by + perpY * size * 0.7f,
-                            bx - perpX * size * 0.7f, by - perpY * size * 0.7f);
-                    circle(canvas, x, y, width, color, 0.9f);
-                }
-            }
-        } finally {
-            canvas.restoreToCount(save);
-        }
-    }
-
-    /** All seven text-attached fixed designs; alpha multiplies their upstream artwork opacities. */
-    public static void drawFixedGeometry(Canvas canvas, float centerX, float centerY, float rotationRad,
-                                         float fontSize, float stageWidth, int primaryRgb, int accentRgb,
-                                         int secondaryRgb, int seed, boolean chorus, float alpha) {
-        if (!valid(centerX, centerY, fontSize) || !Float.isFinite(rotationRad)
-                || !Float.isFinite(stageWidth) || stageWidth < 0f || !Float.isFinite(alpha) || alpha <= 0f) return;
-        ensureResources();
-        int save = canvas.save();
-        try {
-            canvas.translate(centerX, centerY);
-            canvas.rotate((float) Math.toDegrees(rotationRad));
-            SonnetFixedGeometry.draw(canvas, fontSize, stageWidth, primaryRgb, accentRgb, secondaryRgb,
-                    seed, chorus, clamp01(alpha));
-        } finally {
-            canvas.restoreToCount(save);
-        }
-    }
-
     private static void drawThread(Canvas canvas, Curve curve, float progress, float size, int rgb,
                                    boolean emphasis, float strokeAlpha, float fade, float alpha) {
         if (curve == null) return;
@@ -307,14 +169,6 @@ public final class SonnetDecorations {
     static float guideDrawProgress(float progress) { return clamp01(progress / 0.35f); }
     static float guideFade(float progress) { return 1f - clamp01((progress - 0.4f) / 0.3f); }
     static float guideBurstProgress(float progress) { return clamp01((progress - 0.3f) / 0.7f); }
-    static float frameSideProgress(float eased, int side) { return clamp01((eased - side * 0.2f) / 0.4f); }
-    static float frameOrnamentProgress(float eased, int corner) {
-        return elasticOut(clamp01((eased - 0.35f - corner * 0.14f) / 0.3f));
-    }
-    static float expoOut(float t) { return t == 1f ? 1f : (float) (1 - Math.pow(2, -10 * t)); }
-    static float elasticOut(float t) {
-        return (float) (Math.pow(2, -10 * t) * Math.sin((t - 0.3 / 4) * (2 * Math.PI) / 0.3) + 1);
-    }
     static float bezier(float p0, float p1, float p2, float p3, float t) {
         float u = 1f - t;
         return u * u * u * p0 + 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t * p3;
@@ -323,10 +177,6 @@ public final class SonnetDecorations {
     static float clamp(float value, float low, float high) { return Math.min(high, Math.max(low, value)); }
     private static boolean valid(float x, float y, float size) {
         return Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(size) && size > 0f;
-    }
-    private static int dim(int rgb, float amount) {
-        return Math.round(((rgb >>> 16) & 255) * amount) << 16
-                | Math.round(((rgb >>> 8) & 255) * amount) << 8 | Math.round((rgb & 255) * amount);
     }
 
     private static void ensureResources() {
@@ -372,21 +222,12 @@ public final class SonnetDecorations {
         if (readabilityStroke > 0 && radius <= 16 && alpha > 0.2f) canvas.drawCircle(x, y, radius, contrasting(paint));
         canvas.drawCircle(x, y, radius, paint);
     }
-    static void strokedCircle(Canvas canvas, float x, float y, float radius, Paint paint) {
-        if (readabilityStroke > 0) canvas.drawCircle(x, y, radius, contrasting(paint));
-        canvas.drawCircle(x, y, radius, paint);
-    }
     static void polygon(Canvas canvas, Paint paint, float... xy) {
         PathBuilder builder = path().moveTo(xy[0], xy[1]);
         for (int i = 2; i < xy.length; i += 2) builder.lineTo(xy[i], xy[i + 1]);
         builder.closePath();
         drawPath(canvas, builder, paint);
     }
-    private static void cornerBracket(Canvas canvas, float x, float y, float sx, float sy, float arm,
-                                      int rgb, float alpha, float width) {
-        drawPath(canvas, path().moveTo(x + sx * arm, y).lineTo(x, y).lineTo(x, y + sy * arm), stroke(rgb, alpha, width));
-    }
-
     static GuidePlan guidePlan(int seed, boolean emphasis) {
         long key = Integer.toUnsignedLong(seed) * 2L + (emphasis ? 1 : 0);
         GuidePlan cached = GUIDE_PLANS.get(key);

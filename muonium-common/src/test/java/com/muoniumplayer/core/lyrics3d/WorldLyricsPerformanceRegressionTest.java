@@ -77,6 +77,9 @@ class WorldLyricsPerformanceRegressionTest {
             CoverGradientColors.set(colors);
             var frame = WorldLyricsSettings.snapshot();
             assertSame(frame.coverPalette(), WorldLyricsSettings.snapshot().coverPalette());
+            CoverGradientColors.set(colors.clone());
+            assertSame(frame.coverPalette(), WorldLyricsSettings.snapshot().coverPalette(),
+                    "同色封面重复发布不应让下一句渐变预热从头开始");
             colors[0] = 0x765432;
             CoverGradientColors.set(colors);
             assertEquals(0x102030, frame.coverPalette()[0]);
@@ -87,6 +90,103 @@ class WorldLyricsPerformanceRegressionTest {
             HudConfig.worldLyricsCoverColorMode = previous;
             if (original.length == 0) CoverGradientColors.clear();
             else CoverGradientColors.set(original);
+        }
+    }
+
+    @Test
+    void replayPreservesAnimatedGlyphsAndInvalidatesOnEditsAndSeeks() {
+        var line = new WorldLyricsState.SpawnedLine(List.of("A B", "CD"), List.of("字 句"),
+                new long[]{0, 2200}, true, 0, 900, -1, 0, 0, 0, 0, 0, new long[]{0, 1300, 300, 900});
+        WorldLyricsState.PixelWidthOf source = WorldLyricsPerformanceRegressionTest::rawWidth;
+        var metrics = WorldLyricsState.cachedTextMetrics(line, source, this, 3);
+        int[] gradient = {0, 0xFF2010, 0x33C4FF};
+        int[] keyword = {0xFF8045, 0, 0, 0};
+        var expected = new java.util.ArrayList<float[]>();
+        for (var width : List.of(source, metrics)) {
+            int frame = 0;
+            for (int mode = 0; mode < 4; mode++) {
+                long[] positions = {350, 350, 1600, 2250, 2900, 3050, 3050, 3050, 3050, 450};
+                for (int i = 0; i < positions.length; i++) {
+                    long time = positions[i];
+                    int edit = i == 6 ? 2 : i == 7 ? 3 : 0;
+                    int[] colors = edit < 2 ? gradient : null;
+                    int[] marks = edit == 2 ? keyword : null;
+                    float alpha = edit == 3 ? .6f : 1;
+                    var result = WorldLyricsState.buildGlyphsForRender(line, time, alpha, true, edit == 3,
+                            width, mode == 1, mode == 2, mode == 3, marks, colors);
+                    assertEquals(time, result.huiguangElapsedMs);
+                    float[] values = pose(result);
+                    if (width == source) expected.add(values);
+                    else assertArrayEquals(expected.get(frame++), values, "模式 " + mode + " 时刻 " + time);
+                }
+            }
+        }
+    }
+
+    private static float[] pose(WorldLyricsState.LyricGlyphs result) {
+        float[] values = new float[result.glyphs.size() * 12];
+        int i = 0;
+        for (var g : result.glyphs) {
+            values[i++] = g.c;
+            values[i++] = g.x;
+            values[i++] = g.y;
+            values[i++] = g.dx;
+            values[i++] = g.dy;
+            values[i++] = g.alpha;
+            values[i++] = g.rot;
+            values[i++] = g.pop;
+            values[i++] = g.huiguangLit;
+            values[i++] = g.huiguangFlash;
+            values[i++] = g.keywordRgb;
+            values[i++] = g.ink(0xAABBCC);
+        }
+        return values;
+    }
+
+    @Test
+    void gradientLayoutMatchesLivePositionsIncludingRepeatedLettersAndLineBreaks() {
+        String text = "AA 字 AAB 一行歌词里重复的字符 让这一行超过宽度 自动换行后再来一次 AA";
+        var rows = WorldLyricsState.wrap(text, WorldLyricsState.WRAP_WIDTH);
+        assertTrue(rows.size() > 1);
+        int[] lut = new int[256];
+        for (int i = 0; i < lut.length; i++) lut[i] = i * 0x010101;
+        WorldLyricsState.PixelWidthOf width = WorldLyricsPerformanceRegressionTest::rawWidth;
+        for (boolean drawingLight : new boolean[] {false, true}) {
+            var plan = WorldLyricsState.gradientLine(text, lut, drawingLight, width);
+            assertEquals(nonWhitespace(text), plan.characters());
+            for (long[] timing : new long[][] {null, timesFor(text)}) {
+                var line = new WorldLyricsState.SpawnedLine(rows, 0, 800, 0, 0, 0, 0, 0, timing);
+                var glyphs = WorldLyricsState.buildGlyphsForRender(line, 5000, 1f, true, false,
+                        width, false, drawingLight, null, lut);
+                assertEquals(plan.characters().length(), glyphs.glyphs.size());
+                for (int i = 0; i < glyphs.glyphs.size(); i++) {
+                    assertEquals(plan.colors()[i], glyphs.glyphs.get(i).ink(0xFF0000), "位置 " + i);
+                }
+            }
+        }
+    }
+
+    @Test
+    void blackGradientSurvivesKeywordTranslationAndAnimationSwitches() {
+        var line = new WorldLyricsState.SpawnedLine(List.of("ABA"), List.of("BA"), timesFor("BA"),
+                true, 0, 800, -1, 0, 0, 0, 0, 0, timesFor("ABA"));
+        int[] keyword = {0xFF0000, 0x00FF00, 0x0000FF};
+        WorldLyricsState.PixelWidthOf width = WorldLyricsPerformanceRegressionTest::rawWidth;
+        for (int mode = 0; mode < 4; mode++) {
+            for (boolean pop : new boolean[] {true, false}) {
+                for (int[] lut : new int[][] {{0x102030}, {0}, null, {0}}) {
+                    var result = WorldLyricsState.buildGlyphsForRender(line, 1800, 1f, pop, false, width,
+                            mode == 1, mode == 2, mode == 3, keyword, lut);
+                    // 简洁与绘光有翻译副行，心象与商籁只生成主行。
+                    assertEquals(mode == 0 || mode == 2 ? 5 : 3, result.glyphs.size(), "模式 " + mode);
+                    for (var glyph : result.glyphs) {
+                        assertEquals(lut != null, glyph.gradient);
+                        assertEquals(lut == null ? 0xABCDEF : lut[0], glyph.ink(0xABCDEF));
+                        if (lut != null) assertEquals(0, glyph.keywordRgb);
+                    }
+                    if (mode == 2 && lut == null) assertEquals(keyword[0], result.glyphs.get(0).keywordRgb);
+                }
+            }
         }
     }
 

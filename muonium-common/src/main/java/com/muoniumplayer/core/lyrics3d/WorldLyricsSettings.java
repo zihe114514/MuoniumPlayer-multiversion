@@ -73,7 +73,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean huiguang;
     /** 商籁文字 PV：海报构图、词块动入场、字面回声与 hero 闪点；不绘制背景。 */
     public boolean sonnet;
-    /** 商籁文字装饰：词块引导线/粒子与矩形包边；可关闭以减少额外几何提交。 */
+    /** 商籁文字装饰：词块引导线、丝带和粒子。 */
     public boolean sonnetDecorations = true;
     /** 商籁字形特效：描边装饰字、空心回声与色散边缘。 */
     public boolean sonnetGlyphEffects = true;
@@ -109,7 +109,8 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
             int version = CoverGradientColors.version();
             if (automaticVersion != version) {
                 int[] colors = CoverGradientColors.snapshot();
-                automaticPalette = colors.length == 0 ? null : colors;
+                if (colors.length == 0) automaticPalette = null;
+                else if (!java.util.Arrays.equals(automaticPalette, colors)) automaticPalette = colors;
                 automaticVersion = version;
             }
             return automaticPalette;

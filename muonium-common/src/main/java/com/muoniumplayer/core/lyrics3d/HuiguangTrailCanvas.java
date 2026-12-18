@@ -14,6 +14,8 @@ import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.Rect;
 
+import java.lang.ref.WeakReference;
+
 /**
  * 绘光拖尾画布：同一套四层描边、圆头圆接、沿程渐变和 2× 超采样。
  * CPU 路径直接光栅化；GPU 路径只录制命令，宿主执行或失败后原样回放到位图。
@@ -35,6 +37,26 @@ public final class HuiguangTrailCanvas {
     private static float planeW, planeH;
     private static float offX, offY;
     private static final float SS = 2f;
+    private static final float OUTER_STROKE = 0.62f;
+    private static float left, top, right, bottom;
+    private static WeakReference<Picture> lastPicture;
+    private static final int MIN_SAVED_PIXELS = 128 * 1024;
+
+    /** 录制坐标中的保守像素范围。批量提交只保留整数边界，不持有 Picture。 */
+    public record InkBounds(int x, int y, int width, int height) {}
+
+    public static InkBounds inkBounds(Picture picture, int w, int h) {
+        if (picture == null || lastPicture == null || picture != lastPicture.get() || w != width || h != height
+                || !(left < right && top < bottom)) return null;
+        int x = Math.max(0, (int) Math.floor(left));
+        int y = Math.max(0, (int) Math.floor(top));
+        int r = Math.min(w, (int) Math.ceil(right));
+        int b = Math.min(h, (int) Math.ceil(bottom));
+        // 小图或密集笔画不值得为局部转换多做一次清屏。
+        int area = (r - x) * (b - y);
+        if (r <= x || b <= y || area > w * h / 2 || w * h - area < MIN_SAVED_PIXELS) return null;
+        return new InkBounds(x, y, r - x, b - y);
+    }
 
     /** CPU 光栅化入口；位图尺寸和本次命令录制尺寸独立记账。 */
     public static boolean begin(float w, float h, float x, float y) {
@@ -56,7 +78,9 @@ public final class HuiguangTrailCanvas {
             canvas = recorder.beginRecording(Rect.makeWH(width, height));
             recording = true;
             rasterReady = false;
-            canvas.clear(0x00000000);
+            // GPU replay 和 CPU rasterize 都在回放前清空目标，命令中无需再清一次。
+            left = top = Float.POSITIVE_INFINITY;
+            right = bottom = Float.NEGATIVE_INFINITY;
             return true;
         } catch (Throwable failure) {
             abandonRecording();
@@ -67,7 +91,9 @@ public final class HuiguangTrailCanvas {
     public static Picture finishRecording() {
         if (!recording || recorder == null) return null;
         try {
-            return recorder.finishRecordingAsPicture();
+            Picture picture = recorder.finishRecordingAsPicture();
+            if (width * height >= MIN_SAVED_PIXELS) lastPicture = new WeakReference<>(picture);
+            return picture;
         } finally {
             recording = false;
             canvas = null;
@@ -118,6 +144,7 @@ public final class HuiguangTrailCanvas {
     }
 
     private static void abandonRecording() {
+        lastPicture = null;
         if (recording && recorder != null) {
             recorder.close();
             recorder = null;
@@ -172,9 +199,18 @@ public final class HuiguangTrailCanvas {
         int argbGlow = ((int) (ai * 0.30f) << 24) | (r << 16) | (g << 8) | b;
         int argbCore = ((int) (ai * 0.95f) << 24) | 0xFFFFFF;
         try (PathBuilder builder = new PathBuilder()) {
+            boolean measure = recording && width * height >= MIN_SAVED_PIXELS;
+            float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
+            float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
             for (int i = 0; i < count; i++) {
                 float cx = (xs[i] - offX) * SS;
                 float cy = (ys[i] - offY) * SS;
+                if (measure) {
+                    minX = Math.min(minX, cx);
+                    minY = Math.min(minY, cy);
+                    maxX = Math.max(maxX, cx);
+                    maxY = Math.max(maxY, cy);
+                }
                 if (i == 0) {
                     builder.moveTo(cx, cy);
                     tailX = cx;
@@ -185,6 +221,14 @@ public final class HuiguangTrailCanvas {
                 headX = cx;
                 headY = cy;
             }
+            if (measure) {
+                // 折线的圆接、圆头最多伸出半个外描边宽度，再留 2 个物理像素给 AA。
+                float pad = fontPx * OUTER_STROKE * SS * .5f + 2f;
+                left = Math.min(left, minX - pad);
+                top = Math.min(top, minY - pad);
+                right = Math.max(right, maxX + pad);
+                bottom = Math.max(bottom, maxY + pad);
+            }
             boolean flat = Math.abs(headX - tailX) < 0.01f
                     && Math.abs(headY - tailY) < 0.01f;
             try (Shader grad = flat ? null : Shader.makeLinearGradient(
@@ -192,11 +236,10 @@ public final class HuiguangTrailCanvas {
                     new int[] {0x00000000, argbFull}, new float[] {0f, 1f});
                  Path path = builder.snapshot()) {
                 GLOW_PAINT.setColor(argbGlow);
-                GLOW_PAINT.setStrokeWidth(fontPx * 0.62f * SS);
+                GLOW_PAINT.setStrokeWidth(fontPx * OUTER_STROKE * SS);
                 GLOW_PAINT.setShader(grad);
                 GLOW_PAINT.setMaskFilter(null);
                 canvas.drawPath(path, GLOW_PAINT);
-                GLOW_PAINT.setColor(argbGlow);
                 GLOW_PAINT.setStrokeWidth(fontPx * 0.40f * SS);
                 canvas.drawPath(path, GLOW_PAINT);
                 MID_PAINT.setColor(argbMid);

@@ -78,6 +78,18 @@ public final class HuiguangMotion {
         /** 出场飞行用 easeIn（加速离场）；入场用 easeInOutCubic（上游口径）。 */
         public boolean exitEase;
         public boolean valid;
+
+        float decayDelayMs, decaySpeed, decayX, decayY, decaySpin;
+
+        /** 飞行按可见字编号，落位后崩解的种子沿用含空白的原文下标。 */
+        void prepareDecay(int index, int seed) {
+            decayDelayMs = WorldLyricsState.seededJitter(index, 0L, 65, seed) * DECAY_DELAY_MAX_S * 1000f;
+            decaySpeed = 0.6f + (WorldLyricsState.seededJitter(index, 0L, 69, seed) * 0.5f + 0.5f) * 0.9f;
+            float angle = -(float) Math.PI / 2f + WorldLyricsState.seededJitter(index, 0L, 63, seed) * 1.1f;
+            decayX = (float) Math.cos(angle);
+            decayY = (float) Math.sin(angle);
+            decaySpin = WorldLyricsState.seededJitter(index, 0L, 67, seed);
+        }
     }
 
     /**

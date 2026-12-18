@@ -1,7 +1,9 @@
 package com.muoniumplayer.render.skija;
 
+import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import io.github.humbleui.skija.BackendRenderTarget;
+import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.ColorType;
 import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.FramebufferFormat;
@@ -15,6 +17,8 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
+import java.util.function.Consumer;
+
 /**
  * GPU 拖尾：Skia 重放同一 Picture，然后在 GPU 内转成原管线的直通 RGBA8。
  * 不读回像素、不上传 CPU 位图。目标纹理归宿主；源表面只作串行转换暂存，
@@ -25,6 +29,7 @@ public final class SkijaTrailRenderer {
             System.getProperty("muonium.lyrics3d.gpuTrails", "true"));
     private static final Target TARGET = new Target();
     private static DirectContext owner;
+    private static boolean glyphPipelineStarted;
     private static int program, vao, outputFbo, sourceUniform, heightUniform, offsetUniform;
     private static long[] batchTimings;
     private static boolean unavailable;
@@ -63,6 +68,8 @@ public final class SkijaTrailRenderer {
     private static final class Target {
         int texture, fbo, width, height;
         int output, x, y, w, h;
+        boolean glyph;
+        HuiguangTrailCanvas.InkBounds ink;
         Object pendingOwner;
         java.lang.ref.WeakReference<Object> checkedOwner;
         int checkedTexture;
@@ -178,6 +185,73 @@ public final class SkijaTrailRenderer {
                 glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null, null));
     }
 
+    private static void bindContext(DirectContext context) {
+        if (owner == context) return;
+        boolean active = batching;
+        long[] timings = batchTimings;
+        release();
+        batching = active;
+        batchTimings = timings;
+        owner = context;
+    }
+
+    public static boolean needsGlyphWarmup() {
+        return !glyphPipelineStarted && GpuTextGlow.enabled() && available() && !DxSession.ready();
+    }
+
+    /** Only a deferred GL glyph already in this batch can share a submission with a second tint. */
+    public static boolean canPairGlyph() {
+        return batching && queued == 1 && group[0].glyph && group[0].w <= 1024 && group[0].h <= 512;
+    }
+
+    public static boolean prepareFirstGlyph(GpuTextGlow glow) {
+        try {
+            if (!needsGlyphWarmup() || !canPrepare(glow.width(), glow.height())) return false;
+            if (prepareTarget(glow.width(), glow.height())) return true;
+            boolean[] prepared = {false};
+            SkijaHost.renderOffscreen(() -> prepared[0] = glow.prepareFirstGlyph(owner));
+            return prepared[0];
+        } catch (RuntimeException | LinkageError failure) {
+            glyphPipelineStarted = true;
+            System.err.println("[MuoniumPlayer] GPU 字形预热失败，改用按需烘焙 " + failure);
+            return false;
+        }
+    }
+
+    private static boolean canPrepare(int width, int height) {
+        return queued == 0 && width > 0 && width <= 1600 && height > 0 && height <= 1600
+                && available() && !DxSession.ready() && GL.getCapabilities().OpenGL32;
+    }
+
+    /** One offscreen step per call. Never attach a world texture or consume a queued draw. */
+    private static boolean prepareTarget(int width, int height) {
+        DirectContext context = SkijaHost.context();
+        if (context == owner && program != 0 && TARGET.surface != null
+                && TARGET.width >= width && TARGET.height >= height) return false;
+        return SkijaHost.renderOffscreen(() -> {
+            if (owner != context) bindContext(context);
+            else if (program == 0) ensureProgram();
+            else ensureTarget(context, TARGET, width, height);
+        });
+    }
+
+    public static void prepareSonnet(int width, int height, Consumer<Canvas> pass) {
+        if (!canPrepare(width, height) || prepareTarget(width, height) || pass == null) return;
+        SkijaHost.renderOffscreen(() -> {
+            var canvas = TARGET.surface.getCanvas();
+            int save = canvas.save();
+            try {
+                canvas.clipRect(Rect.makeWH(Math.min(width, 256), Math.min(height, 256)));
+                canvas.clear(0);
+                canvas.translate(128f, 128f);
+                pass.accept(canvas);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+            owner.flushAndSubmit(TARGET.surface);
+        });
+    }
+
     private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, int width, int height,
                                      int texture, int textureWidth, int textureHeight, int slot,
                                      int x, int y, long[] phaseNanos, Object textureOwner) {
@@ -188,14 +262,7 @@ public final class SkijaTrailRenderer {
             throw new IllegalArgumentException("Invalid GPU trail target");
         }
         if (!GL.getCapabilities().OpenGL32) throw new IllegalStateException("GPU trails require OpenGL 3.2");
-        if (owner != context) {
-            boolean active = batching;
-            long[] timings = batchTimings;
-            release();
-            batching = active;
-            batchTimings = timings;
-            owner = context;
-        }
+        bindContext(context);
         ensureProgram();
         if (queued > 0 && (queued == group.length || width > 1024 || height > 512 || phaseNanos != null)) {
             submitGroup();
@@ -203,10 +270,17 @@ public final class SkijaTrailRenderer {
         }
         Target target = group[queued];
         ensureTarget(context, target, width, height);
+        target.ink = picture != null && slot < SONNET_SLOT
+                ? HuiguangTrailCanvas.inkBounds(picture, width, height) : null;
         long phaseStart = phaseNanos == null ? 0 : System.nanoTime();
-        if (glow != null) glow.draw(context, target.surface);
+        if (glow != null) {
+            glow.drawGl(context, target.surface);
+            if (!glow.row()) glyphPipelineStarted = true;
+        }
+        // Keep the original Skia clip. Changing it can change path AA even inside the bounds.
         else replay(target.surface, picture, width, height);
         if (batching && phaseNanos == null) {
+            target.glyph = glow != null && !glow.row();
             target.pendingOwner = textureOwner;
             target.output = texture;
             target.x = x;
@@ -278,7 +352,19 @@ public final class SkijaTrailRenderer {
     }
 
     private static void convert(Target target, int x, int y, int width, int height) {
-        GL11.glViewport(x, y, width, height);
+        var ink = target.ink;
+        if (ink != null) {
+            // Clear last frame's strokes, without touching pixels outside the requested rectangle.
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(x, y, width, height);
+            GL11.glClearColor(0f, 0f, 0f, 0f);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            // Keep the original fragment coordinates and UVs, including the Y flip.
+            GL11.glViewport(x + ink.x(), y + ink.y(), ink.width(), ink.height());
+        } else {
+            GL11.glViewport(x, y, width, height);
+        }
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.texture);
         GL20.glUniform1i(heightUniform, target.height);
         GL20.glUniform2i(offsetUniform, x, y);
@@ -422,6 +508,9 @@ public final class SkijaTrailRenderer {
             offsetUniform = GL20.glGetUniformLocation(program, "uOffset");
             vao = GL30.glGenVertexArrays();
             outputFbo = GL30.glGenFramebuffers();
+        } catch (RuntimeException | Error failure) {
+            releaseProgram();
+            throw failure;
         } finally {
             GL20.glDeleteShader(vertex);
             if (fragment != 0) GL20.glDeleteShader(fragment);
@@ -440,18 +529,24 @@ public final class SkijaTrailRenderer {
         return shader;
     }
 
+    private static void releaseProgram() {
+        if (outputFbo != 0) GL30.glDeleteFramebuffers(outputFbo);
+        if (vao != 0) GL30.glDeleteVertexArrays(vao);
+        if (program != 0) GL20.glDeleteProgram(program);
+        program = vao = outputFbo = 0;
+    }
+
     /** Called while GL is current, before the shared DirectContext is destroyed. */
     public static void release() {
         queued = 0;
         batching = false;
+        GpuTextGlow.releaseGlFields();
         for (Target target : group) target.close();
-        if (outputFbo != 0) GL30.glDeleteFramebuffers(outputFbo);
-        if (vao != 0) GL30.glDeleteVertexArrays(vao);
-        if (program != 0) GL20.glDeleteProgram(program);
+        releaseProgram();
         owner = null;
+        glyphPipelineStarted = false;
         sonnetPicture = null;
         sonnetTexture = null;
-        program = vao = outputFbo = 0;
         batchTimings = null;
         unavailable = logged = false;
     }

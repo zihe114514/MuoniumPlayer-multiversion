@@ -37,6 +37,10 @@ public final class RowGlowSprite {
     // 文字本身按设计字号的 5 倍光栅化。SS 只负责光栅 → 上传，不能拿它换算世界坐标。
     private static final int FONT_SCALE = 5;
     private static final int CACHE_ENTRIES = 8;
+    // 宿主查询纹理缓存之前就需要行尺寸。活跃行和淡出行轮流命中时复用同一份不可变任务。
+    private record GpuRow(GpuTextGlow job, float designWidth) {}
+    private static final GpuRow[] GPU_ROWS = new GpuRow[CACHE_ENTRIES];
+    private static int nextGpuRow;
     /** int 像素和可选 float 掩码合计最多 16 MiB，不含唯一的光栅暂存位图。 */
     private static final int CACHE_PIXEL_BUDGET = 4 * 1024 * 1024;
     private static final Map<SpriteKey, CachedSprite> CACHE = new LinkedHashMap<>(16, .75f, true);
@@ -84,6 +88,17 @@ public final class RowGlowSprite {
         CFontRenderer font = ensureBakeFont();
         if (font == null) return null;
         lastUseNanos = System.nanoTime();
+        for (GpuRow row : GPU_ROWS) {
+            if (row == null) break;
+            GpuTextGlow job = row.job;
+            if (job.font() == font && job.rgb() == glowColor && job.strength() == strength
+                    && job.spread() == spread && job.text().equals(text)) {
+                width = job.width() * SS;
+                height = job.height() * SS;
+                designTextWidth = row.designWidth;
+                return job;
+            }
+        }
         float textWidth = (float) font.getStringWidthD(text);
         int pad = maxPad(spread);
         int w = Math.max(8, ((int) Math.ceil(textWidth / SS) + pad * 2) * SS);
@@ -92,7 +107,10 @@ public final class RowGlowSprite {
         width = w;
         height = h;
         designTextWidth = textWidth / FONT_SCALE;
-        return new GpuTextGlow(font, text, width(), height(), pad * SS, spread, strength, glowColor, true);
+        GpuTextGlow job = new GpuTextGlow(font, text, width(), height(), pad * SS, spread, strength, glowColor, true);
+        GPU_ROWS[nextGpuRow] = new GpuRow(job, designTextWidth);
+        nextGpuRow = (nextGpuRow + 1) % GPU_ROWS.length;
+        return job;
     }
 
     public static int[] bake(String text, int glowColor, float strength, float spread) {
@@ -309,6 +327,8 @@ public final class RowGlowSprite {
         if (bakeFont != null) bakeFont.close();
         bakeFont = null;
         bakeFontBase = null;
+        Arrays.fill(GPU_ROWS, null);
+        nextGpuRow = 0;
         CACHE.clear();
         cachedPixelCount = 0;
         atlasFontGeneration = -1;

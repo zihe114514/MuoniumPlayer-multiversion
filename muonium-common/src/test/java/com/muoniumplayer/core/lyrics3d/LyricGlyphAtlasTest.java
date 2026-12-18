@@ -97,7 +97,7 @@ class LyricGlyphAtlasTest {
         try {
             // Skija 缺位时 bake 走不到 upload —— 两种情况下都不应有格子落账
             LyricGlyphAtlas.GlyphCell cell =
-                    LyricGlyphAtlas.getGlyph('测', 0xFFFFFF, 0.35f, 1.3f, 0xFFFFFF);
+                    LyricGlyphAtlas.getInkCell('测', 0xFFFFFF);
             // cell 为 null（环境无 Skija / 失败）或非 null（有 Skija 且成功）；关键是
             // 一旦失败不能留下「已提交但取不到」的格子。这里只断言失败路径的一致性。
             if (cell == null) {
@@ -243,7 +243,7 @@ class LyricGlyphAtlasTest {
     @DisplayName("宿主未装配时 getGlyph 直接返回 null（渲染层回退像素字）")
     void nullHostReturnsNull() {
         LyricGlyphAtlas.setHost(null);
-        assertNull(LyricGlyphAtlas.getGlyph('字', 0xFFFFFF, 0.35f, 1.3f, 0xFFFFFF));
+        assertNull(LyricGlyphAtlas.getInkCell('字', 0xFFFFFF));
         assertEquals(-1f, LyricGlyphAtlas.designAdvance('字'), 1e-6f);
     }
 }

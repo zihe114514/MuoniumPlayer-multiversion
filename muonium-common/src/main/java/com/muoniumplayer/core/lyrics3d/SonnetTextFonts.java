@@ -12,6 +12,8 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.ImageInfo;
 import io.github.humbleui.skija.MaskFilter;
 import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.Picture;
+import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.skija.SamplingMode;
 import io.github.humbleui.skija.TextBlob;
 import io.github.humbleui.types.Rect;
@@ -19,6 +21,11 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /** Two owned font faces at one vector size; scene/glyph caches never own native font objects. */
 final class SonnetTextFonts implements AutoCloseable {
@@ -82,46 +89,45 @@ final class SonnetTextFonts implements AutoCloseable {
         return result;
     }
 
-    void draw(Canvas canvas, String text, SonnetTypography.Role role, Geometry glyph,
-              float fontSize, Paint paint) {
+    /** 调用方已保存画布，字形的晕、墨边和填充共用同一个局部变换。 */
+    static void toVectorSpace(Canvas canvas, float fontSize) {
         float scale = fontSize / VECTOR_SIZE;
-        canvas.save();
-        try {
-            canvas.scale(scale, scale);
-            font(role).drawPlainTextWithPaintOn(canvas, text, glyph.originX, glyph.originY, paint);
-        } finally {
-            canvas.restore();
-        }
+        canvas.scale(scale, scale);
     }
 
-    void glow(Canvas canvas, String text, SonnetTypography.Role role, Geometry glyph,
-              float fontSize, int glowRgb, int inkRgb, double strength, float spread, int tier) {
+    void drawVector(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role, Paint paint) {
+        font(role).drawPlainTextWithPaintOn(canvas, glyph.text, glyph.geometry.originX, glyph.geometry.originY, paint);
+    }
+
+    void glowVector(Canvas canvas, SonnetTextScene.Segment segment, SonnetTextScene.Glyph glyph,
+                    TextBlob blob, WorldLyricsSettings settings) {
+        double strength = glyph == null ? settings.glowStrength : settings.glowStrength * glyph.alpha;
         if (strength <= 0.004) return;
-        float scale = fontSize / VECTOR_SIZE;
-        canvas.save();
-        try {
-            canvas.scale(scale, scale);
-            if (!cachedGlow) {
-                TextGlow.drawGlowOn(canvas, font(role), text, glyph.originX, glyph.originY,
-                        glowRgb, inkRgb, strength, spread, tier);
-                return;
+        float spread = settings.glowSpread;
+        int tier = settings.glowTier;
+        CFontRenderer font = font(segment.box.role);
+        float x = glyph == null ? 0 : glyph.geometry.originX;
+        float y = glyph == null ? 0 : glyph.geometry.originY;
+        if (!cachedGlow) {
+            if (blob == null) {
+                TextGlow.drawGlowOn(canvas, font, glyph.text, x, y,
+                        segment.glowRgb, segment.bodyRgb, strength, spread, tier);
+            } else {
+                TextGlow.drawGlowBlobOn(canvas, blob, font.sizePx, x, y,
+                        segment.glowRgb, segment.bodyRgb, strength, spread, tier);
             }
-            CFontRenderer font = font(role);
-            int layers = TextGlow.glowLayerCount(tier);
-            for (int layer = 0; layer < layers; layer++) {
-                int argb = TextGlow.glowLayerArgb(glowRgb, inkRgb, strength, tier, layer);
-                if (argb == 0) continue;
-                float sigma = TextGlow.glowLayerSigma(font.sizePx, spread, tier, layer);
-                GlowMasks.Mask mask = glowMasks.glyph(font, role == SonnetTypography.Role.DECORATION,
-                        text, sigma, spread);
-                if (mask != null) {
-                    glowMasks.draw(canvas, mask, glyph.originX, glyph.originY, argb);
-                } else {
-                    drawLiveGlowLayer(canvas, font, text, glyph.originX, glyph.originY, argb, sigma);
-                }
-            }
-        } finally {
-            canvas.restore();
+            return;
+        }
+        int layers = TextGlow.glowLayerCount(tier);
+        for (int layer = 0; layer < layers; layer++) {
+            int argb = TextGlow.glowLayerArgb(segment.glowRgb, segment.bodyRgb, strength, tier, layer);
+            if (argb == 0) continue;
+            float sigma = TextGlow.glowLayerSigma(font.sizePx, spread, tier, layer);
+            GlowMasks.Mask mask = blob != null ? glowMasks.blob(blob, sigma, spread)
+                    : glowMasks.glyph(font, false, glyph.text, sigma, spread);
+            if (mask != null) glowMasks.draw(canvas, mask, x, y, argb);
+            else if (blob != null) canvas.drawTextBlob(blob, x, y, glowPaint(argb, sigma));
+            else drawLiveGlowLayer(canvas, font, glyph.text, x, y, argb, sigma);
         }
     }
 
@@ -152,6 +158,15 @@ final class SonnetTextFonts implements AutoCloseable {
         glowMasks.beginFrame();
     }
 
+    void cancelPrewarm() {
+        glowMasks.cancelPrewarm();
+    }
+
+    void closeBatch(TextBlob blob) {
+        blob.close();
+        glowMasks.retiredBlob = true;
+    }
+
     TextBlob stablePrefix(List<SonnetTextScene.Glyph> glyphs, int count,
                           SonnetTypography.Role role, float fontSize, boolean settledPose) {
         if (glyphs == null || count < 2 || count > glyphs.size() || fontSize <= 0) return null;
@@ -171,61 +186,44 @@ final class SonnetTextFonts implements AutoCloseable {
         return font(role).buildTransformedPlainTextBlob(text, x, y, rotation, anchorX, anchorY);
     }
 
-    void drawBatch(Canvas canvas, TextBlob blob, float fontSize, Paint paint) {
-        if (canvas == null || blob == null || paint == null) return;
-        canvas.save();
-        try {
-            canvas.scale(fontSize / VECTOR_SIZE, fontSize / VECTOR_SIZE);
-            canvas.drawTextBlob(blob, 0, 0, paint);
-        } finally {
-            canvas.restore();
-        }
-    }
-
-    /** 空闲录制帧只补一层，不挤掉显示中的遮罩。显示时仍同步补齐尚未准备的层。 */
+    /** 每个空闲帧只交接一个字或一个稳定前缀。显示时仍同步补齐尚未准备的层。 */
     boolean canPrewarm() {
         return cachedGlow && glowMasks.canPrewarm();
     }
 
     boolean prewarm(SonnetTypography.Role role, TextBlob blob, WorldLyricsSettings settings) {
-        int tier = settings.glowTier;
-        float size = font(role).sizePx;
-        for (int layer = 0; layer < TextGlow.glowLayerCount(tier); layer++) {
-            if (TextGlow.glowLayerArgb(0, 0, settings.glowStrength, tier, layer) == 0) continue;
-            float sigma = TextGlow.glowLayerSigma(size, settings.glowSpread, tier, layer);
-            glowMasks.blob(blob, sigma, settings.glowSpread);
-            if (!glowMasks.canPrewarm()) return true;
-        }
-        return false;
+        return prewarmLayer(font(role), blob, null, settings);
     }
 
-    void glowBatch(Canvas canvas, TextBlob blob, SonnetTypography.Role role,
-                   float fontSize, int glowRgb, int inkRgb,
-                   double strength, float spread, int tier) {
-        if (canvas == null || blob == null || strength <= 0.004) return;
-        canvas.save();
+    boolean prewarmGlyph(String text, WorldLyricsSettings settings) {
+        return prewarmLayer(bold, null, text, settings);
+    }
+
+    /** 仅使用后台已交付的 A8 图像。提前绘制文字本体会改变 Skia 子像素字形缓存。 */
+    void uploadPreparedGlow(Canvas canvas, String text, WorldLyricsSettings settings) {
+        for (int i = 0; i < TextGlow.glowLayerCount(settings.glowTier); i++) {
+            float sigma = TextGlow.glowLayerSigma(bold.sizePx, settings.glowSpread, settings.glowTier, i);
+            GlowMasks.Mask mask = glowMasks.findGlyph(false, text, sigma);
+            if (mask != null) glowMasks.draw(canvas, mask, 0, 0, 0x80ffffff);
+        }
+    }
+
+    private boolean prewarmLayer(CFontRenderer font, TextBlob blob, String text, WorldLyricsSettings settings) {
+        if (!glowMasks.canPrewarm()) return false;
+        int tier = settings.glowTier;
+        float size = font.sizePx;
+        glowMasks.preparing = true;
         try {
-            canvas.scale(fontSize / VECTOR_SIZE, fontSize / VECTOR_SIZE);
-            if (!cachedGlow) {
-                TextGlow.drawGlowBlobOn(canvas, blob, font(role).sizePx, 0, 0,
-                        glowRgb, inkRgb, strength, spread, tier);
-                return;
+            for (int layer = 0; layer < TextGlow.glowLayerCount(tier); layer++) {
+                if (TextGlow.glowLayerArgb(0, 0, settings.glowStrength, tier, layer) == 0) continue;
+                float sigma = TextGlow.glowLayerSigma(size, settings.glowSpread, tier, layer);
+                if (blob == null) glowMasks.glyph(font, false, text, sigma, settings.glowSpread);
+                else glowMasks.blob(blob, sigma, settings.glowSpread);
             }
-            float sizePx = font(role).sizePx;
-            int layers = TextGlow.glowLayerCount(tier);
-            for (int layer = 0; layer < layers; layer++) {
-                int argb = TextGlow.glowLayerArgb(glowRgb, inkRgb, strength, tier, layer);
-                if (argb == 0) continue;
-                float sigma = TextGlow.glowLayerSigma(sizePx, spread, tier, layer);
-                GlowMasks.Mask mask = glowMasks.blob(blob, sigma, spread);
-                if (mask != null) {
-                    glowMasks.draw(canvas, mask, 0, 0, argb);
-                } else {
-                    canvas.drawTextBlob(blob, 0, 0, glowPaint(argb, sigma));
-                }
-            }
+            return glowMasks.submit();
         } finally {
-            canvas.restore();
+            glowMasks.preparing = false;
+            glowMasks.clearDraft();
         }
     }
 
@@ -248,10 +246,9 @@ final class SonnetTextFonts implements AutoCloseable {
      * At small spreads the sharp core needs live rendering. At normal and larger spreads
      * cache the inner layers too, using the same sigma quantization as SkijaGfx.</p>
      *
-     * <p>Lifetime: render thread only. Recorded Pictures hold their own native ref to each
-     * Image, so evicting/closing here never invalidates a picture already handed to the host.
-     * Bakes are not budgeted per frame on purpose: a frame must not depend on cache warmth (a direct
-     * seek reproduces the same pixels), and a cold frame costs about what every frame used to.</p>
+     * <p>The render thread owns this cache. Recorded Pictures retain the referenced Images.
+     * Speculation uses an isolated raster job and publishes bytes only. A live miss always uses
+     * the same full-resolution blur without waiting for that job.</p>
      */
     static final class GlowMasks implements AutoCloseable {
         // 小扩散时保留实时内环，避免对窄笔画重复插值。默认扩散起允许复用 64px 字体的白芯。
@@ -262,6 +259,153 @@ final class SonnetTextFonts implements AutoCloseable {
         private static final int MAX_SIDE = 2048;
         private static final long BYTE_BUDGET = 24L << 20;
         private static final int MAX_ENTRIES = 512;
+        private static final int KEEP_RECENT_FRAMES = 24;
+        private static final int MAX_PREWARM_EVICTIONS = 8;
+
+        // 工作线程独占 CPU 位图与画布。只回放已经封口的文字指令，没有宿主、字体缓存或 GPU。
+        // 不替换排队任务，确保每个被接收的 Picture 都有唯一的关闭者。
+        private static final ThreadPoolExecutor RASTER = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(1), task -> {
+                    Thread thread = new Thread(task, "Muonium-SonnetMask");
+                    thread.setDaemon(true);
+                    thread.setPriority(Thread.MIN_PRIORITY);
+                    return thread;
+                });
+        static { RASTER.allowCoreThreadTimeOut(true); }
+
+        private record Layer(Object key, Picture picture, int left, int top, int w, int h) {
+            Mask raster() {
+                return rasterMask(left, top, w, h, canvas -> {
+                    canvas.drawPicture(picture);
+                    return true;
+                });
+            }
+        }
+
+        private static final class Batch implements Runnable {
+            final Layer[] layers = new Layer[4];
+            final CompletableFuture<Mask[]> result = new CompletableFuture<>();
+            int count, bytes;
+
+            @Override public void run() {
+                Mask[] ready = new Mask[count];
+                try {
+                    for (int i = 0; i < count && !result.isCancelled(); i++) {
+                        ready[i] = layers[i].raster();
+                    }
+                    // complete 与 cancel 只有一方成功。交接后工作线程不再读写这些原生对象。
+                    if (result.complete(ready)) ready = null;
+                } catch (RuntimeException | LinkageError failure) {
+                    result.completeExceptionally(failure);
+                } finally {
+                    if (ready != null) closeRemaining(ready);
+                    closePictures();
+                }
+            }
+
+            static void closeRemaining(Mask[] ready) {
+                for (Mask mask : ready) if (mask != null) mask.close();
+            }
+
+            void closePictures() {
+                for (int i = 0; i < count; i++) layers[i].picture.close();
+            }
+        }
+
+        private boolean preparing, workerFailed;
+        private Batch draft, pending;
+
+        private void plan(Object key, int left, int top, int width, int height, float sigma, Painter painter) {
+            if (draft == null) draft = new Batch();
+            if (draft.count == draft.layers.length || draft.bytes + width * height > MAX_SIDE * MAX_SIDE) return;
+            for (int i = 0; i < draft.count; i++) if (draft.layers[i].key.equals(key)) return;
+            try (PictureRecorder recorder = new PictureRecorder();
+                 MaskFilter blur = MaskFilter.makeBlur(FilterBlurMode.NORMAL, sigma);
+                 Paint p = new Paint().setAntiAlias(true).setColor(0xFFFFFFFF).setMaskFilter(blur)) {
+                Canvas canvas = recorder.beginRecording(Rect.makeWH(width, height));
+                canvas.translate(-left, -top);
+                if (!painter.paint(canvas, p)) return;
+                Picture picture = recorder.finishRecordingAsPicture();
+                draft.layers[draft.count++] = new Layer(key, picture, left, top, width, height);
+                draft.bytes += width * height;
+            }
+        }
+
+        private boolean submit() {
+            if (draft == null || draft.count == 0) return false;
+            if (!canFit(draft)) {
+                retryFrame = frame + 8;
+                return false;
+            }
+            try {
+                RASTER.execute(draft);
+                pending = draft;
+                draft = null;
+            } catch (RejectedExecutionException busy) {
+                // 上一个字体/世界尚在退出。本帧不再录制其他预热工作。
+                baked = true;
+            }
+            return true;
+        }
+
+        private void clearDraft() {
+            if (draft != null) draft.closePictures();
+            draft = null;
+        }
+
+        void cancelPrewarm() {
+            if (pending == null) return;
+            var result = pending.result;
+            pending = null;
+            if (!result.cancel(false) && !result.isCompletedExceptionally()) {
+                Batch.closeRemaining(result.getNow(null));
+            }
+        }
+
+        // 长歌会填满缓存。按访问顺序预估本批最多会挤掉哪些条目，不提前移除，
+        // 不驱逐最近用过的字。工作期间可能有正式未命中，接收时再检查一次。
+        private boolean canFit(Batch batch) {
+            long excess = bytes + batch.bytes - BYTE_BUDGET;
+            int slots = masks.size() + batch.count - MAX_ENTRIES;
+            if (excess <= 0 && slots <= 0) return true;
+            int remaining = MAX_PREWARM_EVICTIONS;
+            for (Mask mask : masks.values()) {
+                if (frame - mask.lastUse < KEEP_RECENT_FRAMES) return false;
+                excess -= (long) mask.width * mask.height;
+                if (--slots <= 0 && excess <= 0) return true;
+                if (--remaining == 0) break;
+            }
+            return false;
+        }
+
+        private void collect() {
+            if (pending == null || !pending.result.isDone()) return;
+            Batch batch = pending;
+            pending = null;
+            Mask[] ready;
+            try {
+                ready = batch.result.getNow(null);
+            } catch (java.util.concurrent.CompletionException failure) {
+                workerFailed = true;
+                System.err.println("[MuoniumPlayer] 商籁遮罩预热失败，保留按需烘焙 " + failure.getCause());
+                return;
+            }
+            try {
+                if (!canFit(batch)) {
+                    retryFrame = frame + 8;
+                    return;
+                }
+                for (int i = 0; i < batch.count; i++) {
+                    Object key = batch.layers[i].key;
+                    if (ready[i] == null || key instanceof BlobKey prefix && prefix.blob.isClosed()
+                            || masks.containsKey(key)) continue;
+                    remember(key, ready[i]);
+                    ready[i] = null;
+                }
+            } finally {
+                Batch.closeRemaining(ready);
+            }
+        }
 
         static final class Mask {
             final Bitmap bitmap;
@@ -269,6 +413,7 @@ final class SonnetTextFonts implements AutoCloseable {
             final float left, top;
             final int width, height;
             final Rect source;
+            private long lastUse;
             private Rect destination;
             private float originX, originY;
 
@@ -297,18 +442,22 @@ final class SonnetTextFonts implements AutoCloseable {
         private final Map<Object, Mask> masks = new LinkedHashMap<>(64, 0.75f, true);
         private final Paint paint = new Paint().setAntiAlias(true)
                 .setBlendMode(BlendMode.PLUS);
-        private long bytes;
-        private boolean baked;
+        private long bytes, frame, retryFrame;
+        private boolean baked, retiredBlob;
         // 仅渲染线程使用。探测键不会插入 map，真正缓存的键只在未命中时创建。
         private final GlyphKey glyphLookup = new GlyphKey(false, "", 0);
         private final BlobKey blobLookup = new BlobKey(null, 0);
 
         boolean canPrewarm() {
-            return !baked && masks.size() < MAX_ENTRIES && bytes <= BYTE_BUDGET - (long) MAX_SIDE * MAX_SIDE;
+            return !baked && !workerFailed && pending == null && frame >= retryFrame;
         }
 
         void beginFrame() {
+            frame++;
             baked = false;
+            collect();
+            if (!retiredBlob) return;
+            retiredBlob = false;
             if (blobMasks == 0) return;
             // A stable prefix blob is closed when it grows or the segment resets; its mask can
             // never hit again (the key holds the Java object, so identity is never reused).
@@ -330,15 +479,19 @@ final class SonnetTextFonts implements AutoCloseable {
             mask.close();
         }
 
+        private Mask findGlyph(boolean thin, String text, float sigma) {
+            glyphLookup.thin = thin;
+            glyphLookup.text = text;
+            glyphLookup.sigma = quantize(sigma);
+            return lookup(glyphLookup);
+        }
+
         /** Mask of a single plain glyph string drawn at the font's (originX, originY)口径. */
         Mask glyph(CFontRenderer font, boolean thin, String text, float sigma, float spread) {
             if (sigma < minimumSigma(spread) || text == null || text.isEmpty()) return null;
-            int q = quantize(sigma);
-            glyphLookup.thin = thin;
-            glyphLookup.text = text;
-            glyphLookup.sigma = q;
-            Mask cached = masks.get(glyphLookup);
+            Mask cached = findGlyph(thin, text, sigma);
             if (cached != null) return cached;
+            int q = glyphLookup.sigma;
             float sigmaQ = q / 16f;
             // getGlyphBounds uses the same baseline (baselineOffset - 2) the plain draw lands on.
             float pad = (float) Math.ceil(3f * sigmaQ) + 2f + Math.max(2f, font.lineBox() * 0.25f);
@@ -349,9 +502,10 @@ final class SonnetTextFonts implements AutoCloseable {
             } else {
                 l = 0; t = -2f; r = (float) font.getStringWidthD(text); b = font.lineBox();
             }
-            Mask made = bake(l - pad, t - pad, r + pad, b + pad, sigmaQ,
+            GlyphKey key = new GlyphKey(thin, text, q);
+            Mask made = bake(key, l - pad, t - pad, r + pad, b + pad, sigmaQ,
                     (canvas, blurPaint) -> font.drawPlainTextWithPaintOn(canvas, text, 0, 0, blurPaint));
-            if (made != null) remember(new GlyphKey(thin, text, q), made);
+            if (made != null) remember(key, made);
             return made;
         }
 
@@ -361,17 +515,18 @@ final class SonnetTextFonts implements AutoCloseable {
             int q = quantize(sigma);
             blobLookup.blob = blob;
             blobLookup.sigma = q;
-            Mask cached = masks.get(blobLookup);
+            Mask cached = lookup(blobLookup);
             blobLookup.blob = null;
             if (cached != null) return cached;
             float sigmaQ = q / 16f;
             float pad = (float) Math.ceil(3f * sigmaQ) + 2f;
             Rect bounds = blob.getBounds();   // conservative, already in blob space
             if (bounds == null) return null;
-            Mask made = bake(bounds.getLeft() - pad, bounds.getTop() - pad,
+            BlobKey key = new BlobKey(blob, q);
+            Mask made = bake(key, bounds.getLeft() - pad, bounds.getTop() - pad,
                     bounds.getRight() + pad, bounds.getBottom() + pad, sigmaQ,
                     (canvas, blurPaint) -> { canvas.drawTextBlob(blob, 0, 0, blurPaint); return true; });
-            if (made != null) remember(new BlobKey(blob, q), made);
+            if (made != null) remember(key, made);
             return made;
         }
 
@@ -387,25 +542,35 @@ final class SonnetTextFonts implements AutoCloseable {
             boolean paint(Canvas canvas, Paint blurPaint);
         }
 
-        private Mask bake(float l, float t, float r, float b, float sigma, Painter painter) {
+        private Mask bake(Object key, float l, float t, float r, float b, float sigma, Painter painter) {
             int left = (int) Math.floor(l), top = (int) Math.floor(t);
             int width = (int) Math.ceil(r) - left, height = (int) Math.ceil(b) - top;
             if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) return null;
+            if (preparing) {
+                plan(key, left, top, width, height, sigma, painter);
+                return null;
+            }
             baked = true;
+            return rasterMask(left, top, width, height, canvas -> {
+                try (MaskFilter blur = MaskFilter.makeBlur(FilterBlurMode.NORMAL, sigma);
+                     Paint blurPaint = new Paint().setAntiAlias(true).setColor(0xFFFFFFFF).setMaskFilter(blur)) {
+                    canvas.translate(-left, -top);
+                    return painter.paint(canvas, blurPaint);
+                }
+            });
+        }
+
+        // 两条路径都从不可变 CPU 位图构造图像。无需把每层 A8 读回 Java 数组再拷回 Skia。
+        private static Mask rasterMask(int left, int top, int width, int height,
+                                       java.util.function.Predicate<Canvas> draw) {
             Bitmap bitmap = new Bitmap();
             boolean keep = false;
             try {
                 if (!bitmap.allocPixels(ImageInfo.makeA8(width, height))) return null;
-                boolean drawn;
-                try (Canvas canvas = new Canvas(bitmap);
-                     MaskFilter blur = MaskFilter.makeBlur(
-                             FilterBlurMode.NORMAL, sigma);
-                     Paint blurPaint = new Paint().setAntiAlias(true).setColor(0xFFFFFFFF).setMaskFilter(blur)) {
+                try (Canvas canvas = new Canvas(bitmap)) {
                     canvas.clear(0);
-                    canvas.translate(-left, -top);
-                    drawn = painter.paint(canvas, blurPaint);
+                    if (!draw.test(canvas)) return null;
                 }
-                if (!drawn) return null;
                 bitmap.setImmutable();
                 Image image = Image.makeRasterFromBitmap(bitmap);
                 if (image == null) return null;
@@ -416,11 +581,19 @@ final class SonnetTextFonts implements AutoCloseable {
             }
         }
 
+        private Mask lookup(Object key) {
+            Mask mask = masks.get(key);
+            if (mask != null) mask.lastUse = frame;
+            return mask;
+        }
+
         private void remember(Object key, Mask mask) {
+            mask.lastUse = frame;
             Mask old = masks.put(key, mask);
             if (old != null) forget(key, old);
             bytes += (long) mask.width * mask.height;
             if (key instanceof BlobKey) blobMasks++;
+            if (bytes <= BYTE_BUDGET && masks.size() <= MAX_ENTRIES) return;
             Iterator<Map.Entry<Object, Mask>> it = masks.entrySet().iterator();
             while ((bytes > BYTE_BUDGET || masks.size() > MAX_ENTRIES) && it.hasNext()) {
                 Map.Entry<Object, Mask> eldest = it.next();
@@ -436,6 +609,8 @@ final class SonnetTextFonts implements AutoCloseable {
         }
 
         @Override public void close() {
+            cancelPrewarm();
+            clearDraft();
             for (Mask mask : masks.values()) mask.close();
             masks.clear();
             bytes = 0;

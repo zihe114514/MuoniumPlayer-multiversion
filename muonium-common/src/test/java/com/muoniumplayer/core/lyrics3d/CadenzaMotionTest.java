@@ -281,6 +281,33 @@ class CadenzaMotionTest {
     }
 
     @Test
+    void splittingAndMergingUntimedBlocksCannotFlashAtTheFirstMillisecond() {
+        for (String text : List.of("A", "A B C D E F G H I J", "ABCDEFGHIJKLMNOPQR")) {
+            var line = new WorldLyricsState.SpawnedLine(List.of(text), 0, 800, 0, 0, 0, 0, 0,
+                    new long[text.replace(" ", "").length()]);
+            for (long ms : new long[] {0, 1, 10}) {
+                var result = WorldLyricsState.buildGlyphsForRender(line, ms, 1f, false, false,
+                        s -> 5f * s.length(), true, false, null, new int[] {0x112233});
+                assertFalse(result.glyphs.isEmpty());
+                for (var glyph : result.glyphs) {
+                    assertFalse(glyph.tokenActive);
+                    assertEquals(0f, glyph.cadenzaGlow);
+                }
+            }
+        }
+        var timed = new WorldLyricsState.SpawnedLine(List.of("AB"), 0, 800, 0, 0, 0, 0, 0,
+                new long[] {0, 300});
+        var result = WorldLyricsState.buildGlyphs(timed, 100, 1f, false, false, s -> s.length() * 5f, true);
+        assertTrue(result.glyphs.get(0).tokenActive);
+        assertTrue(result.glyphs.get(0).cadenzaGlow > 0);
+        var tail = WorldLyricsState.buildGlyphs(timed, 399, 1f, false, false, s -> s.length() * 5f, true);
+        assertEquals(0f, tail.glyphs.get(0).cadenzaGlow);
+        assertEquals(1f, CadenzaMotion.glowMultiplier(tail.glyphs.get(0).tokenActive));
+        var after = WorldLyricsState.buildGlyphs(timed, 401, 1f, false, false, s -> s.length() * 5f, true);
+        assertEquals(.35f, CadenzaMotion.glowMultiplier(after.glyphs.get(0).tokenActive));
+    }
+
+    @Test
     void untimedBlocksAdvancePastSpacesAndStartAtTheirOwnLeftEdge() {
         var line = new WorldLyricsState.SpawnedLine(List.of("AB CD"), 0, 4000, 0, 0, 0, 0, 0, null);
         var glyphs = WorldLyricsState.buildGlyphs(line, 1000, 1f, false, false, s -> s.length() * 6f, true);

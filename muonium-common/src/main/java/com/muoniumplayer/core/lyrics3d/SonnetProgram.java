@@ -62,6 +62,8 @@ final class SonnetProgram {
         final double renderEndMs;
         final int paragraphIndex;
         final List<List<Segment>> lines;
+        // 编译时排好候选字顺序。长轨由 SonnetCompiler 的独立线程执行，不持有字体和场景。
+        final Glyph[] glowOrder;
         final int[] sourceLineIndices;
         final boolean chorus;
         /** 0: fast blur, 1: monochrome glitch, 2: fade. */
@@ -79,9 +81,29 @@ final class SonnetProgram {
             List<List<Segment>> snapshot = new ArrayList<>(lines.size());
             for (List<Segment> line : lines) snapshot.add(List.copyOf(line));
             this.lines = List.copyOf(snapshot);
+            List<Glyph> candidates = new ArrayList<>();
+            for (List<Segment> row : this.lines) {
+                for (Segment segment : row) {
+                    if (!segment.text.isBlank() && !segment.text.trim().equals("♪")) {
+                        candidates.addAll(segment.glyphs);
+                    }
+                }
+            }
+            candidates.sort(java.util.Comparator.comparingDouble(glyph -> glyph.startMs));
+            glowOrder = candidates.toArray(Glyph[]::new);
             this.sourceLineIndices = sourceLineIndices.clone();
             this.chorus = chorus;
             this.transitionKind = transitionKind;
+        }
+
+        int firstFutureGlyph(double timeMs) {
+            int low = 0, high = glowOrder.length;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (glowOrder[mid].startMs <= timeMs) low = mid + 1;
+                else high = mid;
+            }
+            return low;
         }
     }
 

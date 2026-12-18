@@ -20,6 +20,40 @@ import com.muoniumplayer.testsupport.RequiresSkijaNative;
 class HuiguangTrailCanvasTest {
 
     @Test
+    void sparseBoundsCoverAllStrokePixelsAndExpireWithTheRecording() {
+        int w = 768, h = 384;
+        assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, -64, -48));
+        HuiguangTrailCanvas.strokeTrail(new float[]{-12, 38, 5}, new float[]{1, -17, 12},
+                3, 0xff8120, .95f, 10);
+        HuiguangTrailCanvas.strokeTrail(new float[]{91, 92}, new float[]{32, 39},
+                2, 0x4180ff, .8f, 17);
+        try (var picture = HuiguangTrailCanvas.finishRecording()) {
+            var bounds = HuiguangTrailCanvas.inkBounds(picture, w, h);
+            assertNotNull(bounds);
+            assertTrue(bounds.x() > 0 && bounds.y() > 0 && bounds.width() * bounds.height() < w * h / 2);
+            assertNull(HuiguangTrailCanvas.inkBounds(picture, w - 1, h));
+            assertTrue(HuiguangTrailCanvas.rasterize(picture));
+            int[] pixels = HuiguangTrailCanvas.readPixelsArgb();
+            int covered = 0;
+            for (int i = 0; i < pixels.length; i++) {
+                if (pixels[i] == 0) continue;
+                int x = i % w, y = i / w;
+                assertTrue(x >= bounds.x() && x < bounds.x() + bounds.width());
+                assertTrue(y >= bounds.y() && y < bounds.y() + bounds.height());
+                covered++;
+            }
+            assertTrue(covered > 0);
+            assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, 0, 0));
+            assertNull(HuiguangTrailCanvas.inkBounds(picture, w, h));
+            HuiguangTrailCanvas.strokeTrail(new float[]{0, w / 2f}, new float[]{0, h / 2f},
+                    2, 0xffffff, 1, 10);
+            try (var dense = HuiguangTrailCanvas.finishRecording()) {
+                assertNull(HuiguangTrailCanvas.inkBounds(dense, w, h));
+            }
+        }
+    }
+
+    @Test
     void unchangedTrailsReuseTheOriginalRectangleAndMovingTrailsFollowTheDisplay() {
         var line = new WorldLyricsState.SpawnedLine(java.util.List.of("光"), 0, 700, 0, 0, 0, 0, 0, null);
         var row = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1f, 1f, 0, true);

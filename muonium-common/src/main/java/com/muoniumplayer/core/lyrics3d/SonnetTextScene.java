@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import io.github.humbleui.skija.TextBlob;
 
-/** A measured shot and reusable playback poses. No native resources or frame-history state. */
+/** A measured shot and reusable playback poses. Segments own their stable text batches. */
 final class SonnetTextScene {
     static final class Glyph {
         final String text;
@@ -28,40 +28,48 @@ final class SonnetTextScene {
     static final class Segment {
         final SonnetTypography.Box box;
         final List<Glyph> glyphs = new ArrayList<>();
-        final int seed, normalSeed, textSeed, frameVariant;
-        final boolean frame, fixed, chorusEffect, staff;
-        final double firstMs, lastMs, guideStartMs, guideEndMs, frameEndMs;
+        final int seed, normalSeed;
+        final boolean staff;
+        final double firstMs, lastMs, guideStartMs, guideEndMs;
         final float x, y;
+        private final SonnetTextFonts owner;
         private TextBlob stableBlob;
         private int stableBlobCount;
         int settledPrefix;
         /** One upcoming stable prefix built during the lead-in, before it becomes visible. */
         private TextBlob prewarmedStableBlob;
         private int prewarmedStableBlobCount;
-        int bodyRgb, glowRgb, accentRgb;
+        private final int[] lastStartIndex;
+        final float outlineWidth;
+        int bodyRgb, glowRgb, accentRgb, edgeRgb;
         Segment(SonnetTypography.Box box, SonnetTextFonts fonts, SonnetProgram.Shot shot,
                 float width, double duration) {
+            owner = fonts;
+            outlineWidth = Math.max(1, Math.min(8, box.fontSize * 0.006f)) * 64 / box.fontSize;
             this.box = box;
             SonnetTypography.Segment text = box.segment;
             staff = text.text.trim().equals("♪");
             normalSeed = SonnetTypography.hash(text.text + ":" + text.startOffset + ":"
                     + text.endOffset + ":" + box.segmentIndex + ":normal-offset");
             seed = SonnetTypography.hash(shot.id + ":" + text.text + ":" + text.startOffset);
-            boolean decor = box.role == SonnetTypography.Role.DECORATION;
             double normal = (Integer.toUnsignedLong(normalSeed) / 4294967295.0 * 2 - 1) * box.fontSize * 0.3;
             double angle = box.rotationRad + (box.flowVertical ? 0 : Math.PI / 2);
             x = box.x + (box.role == SonnetTypography.Role.SUPPORT ? (float) (Math.cos(angle) * normal) : 0);
             y = box.y + (box.role == SonnetTypography.Role.SUPPORT ? (float) (Math.sin(angle) * normal) : 0);
             List<SonnetTypography.Glyph> times = text.glyphs;
             float total = 0;
-            for (SonnetTypography.Glyph glyph : times) total += box.vertical ? box.fontSize * 0.9f
-                    : SonnetTypography.advance(glyph, box.fontSize, box.role, fonts::width);
+            float[] advances = new float[times.size()];
+            SonnetTypography.Measure measure = fonts::width;
+            for (int i = 0; i < times.size(); i++) {
+                advances[i] = box.vertical ? box.fontSize * 0.9f
+                        : SonnetTypography.advance(times.get(i), box.fontSize, box.role, measure);
+                total += advances[i];
+            }
             float cursor = -total / 2;
             float cos = (float) Math.cos(box.rotationRad), sin = (float) Math.sin(box.rotationRad);
             for (int i = 0; i < times.size(); i++) {
                 SonnetTypography.Glyph timed = times.get(i);
-                float advance = box.vertical ? box.fontSize * 0.9f
-                        : SonnetTypography.advance(timed, box.fontSize, box.role, fonts::width);
+                float advance = advances[i];
                 float localX = box.vertical ? 0 : cursor + advance / 2;
                 float localY = box.vertical ? cursor + advance / 2 : 0;
                 cursor += advance;
@@ -83,21 +91,19 @@ final class SonnetTextScene {
             lastMs = glyphs.isEmpty() ? text.endMs : glyphs.get(glyphs.size() - 1).startMs;
             guideStartMs = firstMs - SonnetTextMotion.guideLead(text.startMs, text.endMs);
             guideEndMs = firstMs + 650;
-            frameEndMs = firstMs + duration * 1.25;
-            frame = !staff && !decor && SonnetDecorations.hasFrame(text.text, text.startOffset, text.endOffset);
-            frameVariant = SonnetDecorations.frameVariant(text.text, text.startOffset, text.endOffset);
-            int sum = box.segmentIndex * 13;
-            for (int i = 0; i < text.text.length(); i++) sum += text.text.charAt(i);
-            textSeed = sum;
-            chorusEffect = shot.chorus || Math.floorMod(sum, 100) < 35;
-            fixed = !staff && !decor && text.wordLike && !frame && Math.floorMod(sum, 100) < (chorusEffect ? 26 : 15);
+            lastStartIndex = new int[glyphs.size()];
+            int last = 0;
+            for (int i = 0; i < glyphs.size(); i++) {
+                if (glyphs.get(i).startMs > glyphs.get(last).startMs) last = i;
+                lastStartIndex[i] = last;
+            }
         }
 
         TextBlob stableBlob(SonnetTextFonts fonts, int count) {
             if (count < 2 || count > glyphs.size()) return null;
             if (stableBlob != null && stableBlobCount == count) return stableBlob;
             if (prewarmedStableBlob != null && prewarmedStableBlobCount <= count) {
-                if (stableBlob != null) stableBlob.close();
+                if (stableBlob != null) owner.closeBatch(stableBlob);
                 stableBlob = prewarmedStableBlob;
                 stableBlobCount = prewarmedStableBlobCount;
                 prewarmedStableBlob = null;
@@ -106,7 +112,7 @@ final class SonnetTextScene {
             }
             TextBlob next = fonts.stablePrefix(glyphs, count, box.role, box.fontSize, false);
             if (next != null) {
-                if (stableBlob != null) stableBlob.close();
+                if (stableBlob != null) owner.closeBatch(stableBlob);
                 stableBlob = next;
                 stableBlobCount = count;
             }
@@ -120,7 +126,7 @@ final class SonnetTextScene {
             if (prewarmedStableBlob != null && prewarmedStableBlobCount < count) return null;
             TextBlob next = fonts.stablePrefix(glyphs, count, box.role, box.fontSize, true);
             if (next == null) return null;
-            if (prewarmedStableBlob != null) prewarmedStableBlob.close();
+            if (prewarmedStableBlob != null) owner.closeBatch(prewarmedStableBlob);
             prewarmedStableBlob = next;
             prewarmedStableBlobCount = count;
             return next;
@@ -134,22 +140,17 @@ final class SonnetTextScene {
 
         double stableReadyMs(int count, double ghostDurationMs) {
             if (count < 2 || count > glyphs.size()) return Double.POSITIVE_INFINITY;
-            double ready = Double.NEGATIVE_INFINITY;
-            for (int i = 0; i < count; i++) {
-                Glyph glyph = glyphs.get(i);
-                ready = Math.max(ready, glyph.settleMs);
-                if (box.role == SonnetTypography.Role.SEMI_HERO) {
-                    ready = Math.max(ready, glyph.startMs + ghostDurationMs);
-                }
-            }
-            return ready;
+            Glyph last = glyphs.get(lastStartIndex[count - 1]);
+            // 同一段内所有字使用相同的入场时长，最晚落位的字也最晚结束残影。
+            return box.role == SonnetTypography.Role.SEMI_HERO
+                    ? Math.max(last.settleMs, last.startMs + ghostDurationMs) : last.settleMs;
         }
 
         int stableBlobCount() { return stableBlobCount; }
 
         void close() {
-            if (stableBlob != null) stableBlob.close();
-            if (prewarmedStableBlob != null) prewarmedStableBlob.close();
+            if (stableBlob != null) owner.closeBatch(stableBlob);
+            if (prewarmedStableBlob != null) owner.closeBatch(prewarmedStableBlob);
             stableBlob = null;
             stableBlobCount = 0;
             prewarmedStableBlob = null;
@@ -252,6 +253,29 @@ final class SonnetTextScene {
                 }
             }
         }
+    }
+
+    /** 只复用已经画过的静止区间。显隐和引导线边界是开区间，转场另由调用方检查。 */
+    double stillUntil(double timeMs, WorldLyricsSettings settings, boolean batching) {
+        double next = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < segments.size(); i++) {
+            Segment segment = segments.get(i);
+            boolean decor = segment.box.role == SonnetTypography.Role.DECORATION;
+            if (decor && !settings.sonnetGlyphEffects) continue;
+            if (segment.staff) return timeMs;
+            if (!decor && settings.sonnetDecorations) {
+                if (timeMs < segment.guideStartMs) next = Math.min(next, segment.guideStartMs);
+                else if (timeMs <= segment.guideEndMs) return timeMs;
+            }
+            int settled = segment.settledPrefix;
+            if (batching && segment.stableBlobCount > 0 && segment.stableBlobCount < settled) return timeMs;
+            for (int j = settled; j < segment.glyphs.size(); j++) {
+                Glyph glyph = segment.glyphs.get(j);
+                if (timeMs >= glyph.startMs) return timeMs;
+                next = Math.min(next, glyph.startMs);
+            }
+        }
+        return next;
     }
 
     void close() {

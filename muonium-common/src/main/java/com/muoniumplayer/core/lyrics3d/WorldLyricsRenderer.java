@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import com.muoniumplayer.core.utils.logging.Logger;
@@ -292,6 +293,8 @@ public final class WorldLyricsRenderer {
         trailCanvasDisabled = false;
         trailCanvasFailStreak = 0;
         cachedPalette = cachedCoverLut = null;
+        LyricGlyphAtlas.cancelPrewarm();
+        GpuTextGlow.releaseGlFields();
         RowGlowSprite.close();
         SonnetCanvasRenderer.release();
     }
@@ -364,12 +367,14 @@ public final class WorldLyricsRenderer {
         long now = System.nanoTime();
         LyricGlyphAtlas.releaseIfIdle(now);
         RowGlowSprite.releaseIfIdle(now);
+        GpuTextGlow.releaseIdleGlFields(now);
         SonnetCanvasRenderer.releaseIfIdle(now);
     }
 
     private static void renderGuarded(WorldLyricsState state, WorldLyricsState.CameraView camera,
                                       WorldLyricsSettings settings, Host host, long nowNanos) {
         if (broken || !settings.enabled || !WorldLyricsState.hasLyrics() || camera == null || host == null) {
+            LyricGlyphAtlas.cancelPrewarm();
             SonnetCanvasRenderer.release();
             return;
         }
@@ -390,10 +395,18 @@ public final class WorldLyricsRenderer {
         try {
             // 商籁有独立的前导和收尾，即使没有活动行也必须先处理完整场景。
             if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
+                LyricGlyphAtlas.cancelPrewarm();
                 releaseTrails();
                 return;
             }
+            LyricLine upcoming = settings.styleModern ? state.upcomingLyric() : null;
+            // 前奏或间奏没有可见行时，照常分帧准备即将显示的字。暂停和远期歌词不占用预算。
+            boolean early = snap.playing && !settings.sonnet && upcoming != null
+                    && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
             if (frame == null || frame.rows.isEmpty()) {
+                if (early) prewarmNextLine(upcoming, settings, inkColor(settings), nightLevel(host),
+                        upcoming.timestamp - snap.positionMs);
+                else LyricGlyphAtlas.cancelPrewarm();
                 releaseTrails();
                 if (TRACE && !traceThrottled()) {
                     System.out.println("[WorldLyrics/trace] hasLyrics=true 但本帧无行可画"
@@ -403,36 +416,20 @@ public final class WorldLyricsRenderer {
             }
 
             // 亮度来自相机而非公告牌。各行及预热用同一套环境和配色，避免换行时重复查世界。
-            int[] palette = settings.coverPalette();
-            int inkRgb = palette != null ? palette[0] & 0xFFFFFF
-                    : settings.colorCustom ? settings.colorRgb : WorldLyricsState.TEXT_RGB;
-            int[] coverLut = settings.coverColorGradient ? coverGradientLut(palette) : null;
+            int inkRgb = inkColor(settings);
+            int[] coverLut = settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null;
             float night = 0f;
             int canvasSlot = 0;
             for (int i = 0; i < frame.rows.size(); i++) {
                 WorldLyricsState.Row row = frame.rows.get(i);
                 if (row.alpha <= 0.01f) continue;
-                if (canvasSlot == 0) {
-                    float light = Math.max(0f, Math.min(1f, host.worldLightLevel()));
-                    night = Math.round((1f - light) * 4f) / 4f;
-                }
+                if (canvasSlot == 0) night = nightLevel(host);
                 drawRow(row, settings, host, snap.positionMs, nowNanos, canvasSlot++, inkRgb, coverLut, night);
             }
             boolean anyDrawn = canvasSlot != 0;
-            // 行级辉光不使用逐字晕格，预热也要跳过对应卷积。
-            if (anyDrawn && settings.styleModern) {
-                String upcoming = state.upcomingLyricText();
-                if (upcoming != null && !upcoming.isEmpty()) {
-                    boolean glowOn = settings.glowEnabled && settings.glowStrength > 0.02f
-                            && settings.glowMode() != WorldLyricsState.GLOW_BLOOM;
-                    if (glowOn && settings.glowTier == com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA) {
-                        LyricGlyphAtlas.prewarmBloomFields(upcoming, settings.glowSpread);
-                    }
-                    int prewarmGlowRgb = glowOn ? resolveGlowColor(settings, inkRgb, 0, 0) : 0;
-                    LyricGlyphAtlas.prewarmUpcomingCells(upcoming, inkRgb, glowOn,
-                            settings.glowStrength, settings.glowSpread, prewarmGlowRgb, settings.glowTier);
-                }
-            }
+            prewarmNextLine(anyDrawn || early ? upcoming : null,
+                    settings, inkRgb, !anyDrawn && early ? nightLevel(host) : night,
+                    early && !anyDrawn ? upcoming.timestamp - snap.positionMs : 0);
             if (!anyDrawn || !settings.styleModern || !settings.huiguang || settings.sonnet) {
                 releaseTrails();
             } else {
@@ -441,6 +438,37 @@ public final class WorldLyricsRenderer {
         } finally {
             host.endTrailBatch();
         }
+    }
+
+    private static int inkColor(WorldLyricsSettings settings) {
+        int[] palette = settings.coverPalette();
+        return palette != null ? palette[0] & 0xFFFFFF
+                : settings.colorCustom ? settings.colorRgb : WorldLyricsState.TEXT_RGB;
+    }
+
+    private static float nightLevel(Host host) {
+        float light = Math.max(0f, Math.min(1f, host.worldLightLevel()));
+        return Math.round((1f - light) * 4f) / 4f;
+    }
+
+    private static float ambientGlow(float night) {
+        return 0.45f + 0.55f * night;
+    }
+
+    static void prewarmNextLine(LyricLine next, WorldLyricsSettings settings, int inkRgb, float night, long leadMs) {
+        String text = next == null ? null : next.lyric;
+        if (text == null || text.isEmpty()) {
+            LyricGlyphAtlas.cancelPrewarm();
+            return;
+        }
+        // 与正式绘制的亮档使用同一环境系数。行级辉光只预热墨格。
+        boolean glowOn = settings.glowEnabled && settings.glowStrength > 0.02f
+                && settings.glowMode() != WorldLyricsState.GLOW_BLOOM;
+        int rgb = glowOn ? resolveGlowColor(settings, inkRgb, 0, 0) : 0;
+        LyricGlyphAtlas.prewarmUpcomingCells(text, inkRgb, glowOn,
+                settings.glowStrength * ambientGlow(night), settings.glowSpread, rgb, settings.glowTier,
+                settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null,
+                settings, night, !next.words.isEmpty(), leadMs);
     }
 
     private static boolean renderSonnetCanvas(WorldLyricsState.Frame frame, WorldLyricsState.CameraView camera,
@@ -503,7 +531,7 @@ public final class WorldLyricsRenderer {
             boolean sonnet = settings.sonnet && smooth;
             boolean huiguang = settings.huiguang && smooth && !sonnet;
             boolean cadenza = settings.cadenza && smooth && !huiguang && !sonnet;
-            int[] keywordMatch = huiguang ? matchKeywords(f, settings.keywordColors) : null;
+            int[] keywordMatch = huiguang && coverLut == null ? matchKeywords(f, settings.keywordColors) : null;
             WorldLyricsState.LyricGlyphs glyphs = WorldLyricsState.buildGlyphsForRender(
                     f, songNowMs, row.alpha, settings.wordPop, !row.active, widthOf,
                     cadenza, huiguang, sonnet, keywordMatch, coverLut);
@@ -577,8 +605,7 @@ public final class WorldLyricsRenderer {
                         float spotA = row.alpha * (0.10f + 0.5f * burstBoost) * fadeIn * fadeOut;
                         if (spotA > 0.008f) {
                             // 光斑跟随发光颜色模式（跟随字色档：光斑跟着当前字走）
-                            int aInk = a.rgbOverride != 0 ? a.rgbOverride
-                                    : (a.tokenRgb != 0 ? a.tokenRgb & 0xFFFFFF : (inkRgb & 0xFFFFFF));
+                            int aInk = a.ink(inkRgb);
                             int glowColor = settings.glowEnabled
                                     ? resolveGlowColor(settings, aInk, a.keywordRgb, a.rgbOverride)
                                     : aInk;
@@ -613,8 +640,7 @@ public final class WorldLyricsRenderer {
                         HuiguangMotion.burstPose(ageS, length, BURST_POSE);
                         float env = BURST_POSE[0];
                         if (env < 0.01f) continue;
-                        int anchorInk = anchor.rgbOverride != 0 ? anchor.rgbOverride
-                                : (anchor.tokenRgb != 0 ? anchor.tokenRgb & 0xFFFFFF : (inkRgb & 0xFFFFFF));
+                        int anchorInk = anchor.ink(inkRgb);
                         int glowColor = settings.glowEnabled
                                 ? resolveGlowColor(settings, anchorInk, anchor.keywordRgb, anchor.rgbOverride)
                                 : anchorInk;
@@ -672,8 +698,7 @@ public final class WorldLyricsRenderer {
                         float w = widthOf.charWidth(g.c);
                         float haloSize = WorldLyricsState.LYRIC_SIZE
                                 * (1.7f + 0.5f * g.huiguangLit + 0.4f * g.huiguangFlash);
-                        int gInk = g.rgbOverride != 0 ? g.rgbOverride
-                                : (g.tokenRgb != 0 ? g.tokenRgb & 0xFFFFFF : (inkRgb & 0xFFFFFF));
+                        int gInk = g.ink(inkRgb);
                         int glowColor = settings.glowEnabled
                                 ? resolveGlowColor(settings, gInk, g.keywordRgb, g.rgbOverride)
                                 : gInk;
@@ -699,13 +724,12 @@ public final class WorldLyricsRenderer {
                     // （无关键字/渐变的像素档够用）。
                     // 行级垫底同样吃白天过曝抑制（白天 0.45 倍、夜晚全量）——
                     // 它是辉光形态下唯一的晕层，不吃调制白天整团白得更狠。
-                    int backdropInk = glyphs.glyphs.get(0).rgbOverride != 0
-                            ? glyphs.glyphs.get(0).rgbOverride : (inkRgb & 0xFFFFFF);
+                    int backdropInk = glyphs.glyphs.get(0).ink(inkRgb);
                     host.drawGlowBackdrop(f.backdropText, right,
                             resolveGlowColor(settings, backdropInk,
                                     glyphs.glyphs.get(0).keywordRgb,
                                     glyphs.glyphs.get(0).rgbOverride) & 0xFFFFFF,
-                            row.alpha * (0.45f + 0.55f * huiguangNight), canvasSlot);
+                            row.alpha * ambientGlow(huiguangNight), canvasSlot);
                 }
             }
             for (int gi = 0; gi < glyphs.glyphs.size(); gi++) {
@@ -713,14 +737,12 @@ public final class WorldLyricsRenderer {
                 // g.pop 恒生效的弹性缩放（入场飞入回弹 / word pop 回弹 / 出场收拢），
                 // 宿主绕字中心应用 —— withWiggle 的 pop 通路。
                 if (smooth) {
-                    // 先用渐变或整行墨色，心象块有独立配色时再覆盖。
-                    int rgb = g.rgbOverride != 0 ? g.rgbOverride : inkRgb;
-                    float glowMul = 1f;
+                    // 心象保留唱到时提亮，开启渐变时不再用固定块色覆盖封面。
+                    int rgb = g.ink(inkRgb);
+                    float glowMul = cadenza && g.tokenRgb != 0 ? CadenzaMotion.glowMultiplier(g.tokenActive) : 1f;
                     if (g.tokenRgb != 0) {
-                        // 心象：块墨色 + 正在唱的块提亮（心象 ACTIVE_BRIGHTEN 一比一）。
-                        rgb = g.tokenActive
-                                ? CadenzaMotion.brighten(g.tokenRgb & 0xFFFFFF, CadenzaMotion.ACTIVE_BRIGHTEN)
-                                : g.tokenRgb & 0xFFFFFF;
+                        if (!g.gradient) rgb = g.tokenRgb & 0xFFFFFF;
+                        if (g.tokenActive) rgb = CadenzaMotion.brighten(rgb, CadenzaMotion.ACTIVE_BRIGHTEN);
                     }
                     // 本字晕层颜色：跟随字色档 = 字墨色提亮（晕比墨亮一档，光从字里
                     // 长出来）；自定义色板档 = 设置色原样。晕开关 = 发光总开关 && 强度>0
@@ -733,19 +755,11 @@ public final class WorldLyricsRenderer {
                     int glowColor = glowOn
                             ? resolveGlowColor(settings, rgb, g.keywordRgb, g.rgbOverride)
                             : 0;
-                    if (g.cadenzaGlow > 0f) {
-                        // 心象：唱到的块用满档发光（块脉冲走 alpha 顶点色通道，
-                        // 发光烘焙按两档强度分格 —— 见 drawSmoothGlyph 宿主侧）。
-                        glowMul = 1f;
-                    } else if (cadenza && g.tokenRgb != 0) {
-                        // 心象下不在唱的块压低发光（与简洁模式「整行恒定发光」区分）。
-                        glowMul = 0.35f;
-                    }
                     // 白天过曝抑制：加色晕在亮天空上把亮度加到饱和（整团白）。
                     // 夜色系数从 0 到 1 按 0.25 量化，调制晕能量 ——
                     // 白天 0.45 倍收敛、夜晚全量，黄昏/黎明随档平滑。
                     // 放在心象分档之后：任何分支定下的基础能量统一吃环境调制。
-                    glowMul *= 0.45f + 0.55f * huiguangNight;
+                    glowMul *= ambientGlow(huiguangNight);
                     if (huiguang) {
                         // ---- 卡拉OK双色：冷暗档 / 暖亮档两张烘焙格，顶点 alpha 交叉淡化
                         //      （folia tint 混色的 alpha 通道等价物）。每字恰好两格 ——
@@ -764,19 +778,19 @@ public final class WorldLyricsRenderer {
                         // 关键字着色（folia keywordLight）：点亮后字身按 0.6 混入
                         // 关键字色相（先拉满亮度只取色相，再归一回光色亮度），保证
                         // 「仍是发光体」
-                        int full = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
+                        int full = rgb;
                         // 渐变时色相已由封面决定，关键字不再叠加染色。
-                        if (g.keywordRgb != 0 && g.rgbOverride == 0) {
+                        if (g.keywordRgb != 0 && !g.gradient) {
                             full = keywordLight(full, g.keywordRgb, 0.6f);
                         }
                         // folia「未点亮的字保持冷色」：暗档从未混色 inkRgb 派生，
                         // 只有亮档走关键字混色 —— 未唱关键字字不带淡色相
-                        int dim = huiguangUnlitInk(inkRgb & 0xFFFFFF, huiguangNight);
+                        int dim = huiguangUnlitInk(rgb, huiguangNight);
                         // 翻译副行特效关时豁免「未唱压暗」（UNLIT_DIM 0.45 会把
                         // 副行压成看不清，用户实测）：只取夜色冰蓝成分保色调对比。
                         // 特效开时走正常暗档 —— 扫光经过前是未唱冷色，语义完整。
                         if (g.k < 0 && !f.transEffects) {
-                            dim = mixRgb(inkRgb & 0xFFFFFF, HUIGUANG_ICE_RGB, huiguangNight * 0.55f);
+                            dim = mixRgb(rgb, HUIGUANG_ICE_RGB, huiguangNight * 0.55f);
                         }
                         if (lit < 0.999f) {
                             float da = Math.min(1f, g.alpha * (1f + 0.45f * huiguangNight)) * (1f - lit);
@@ -797,14 +811,14 @@ public final class WorldLyricsRenderer {
                                 // 跟随字色档的晕要跟着它走。
                                 // 同样吃白天过曝抑制（与暗档同一环境调制口径）。
                                 float glow = (1f + (g.flyingWhite ? 0.25f : 0f))
-                                        * (0.45f + 0.55f * huiguangNight);
+                                        * ambientGlow(huiguangNight);
                                 boolean on = glowOn && glowMul > 0.02f;
                                 int litGlow = on
                                         ? resolveGlowColor(settings, full, g.keywordRgb, g.rgbOverride)
                                         : 0;
                                 host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                                         full, fa, g.rot, g.dx, g.dy, g.pop, glow, on, litGlow,
-                                        g.rgbOverride != 0 ? g.rgbOverride : full);
+                                        full);
                             }
                         }
                         // ---- 四芒闪点（folia stars 一比一校准）：逐字大小差
@@ -824,7 +838,7 @@ public final class WorldLyricsRenderer {
                             float u2 = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed + 1) * 0.5f + 0.5f;
                             float cy = g.y + WorldLyricsState.LYRIC_SIZE * 0.5f
                                     + (-0.62f + (float) Math.pow(u2, 1.4f) * 0.9f) * WorldLyricsState.LYRIC_SIZE;
-                            int starInk = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
+                            int starInk = g.ink(inkRgb);
                             int starGlow = settings.glowEnabled
                                     ? resolveGlowColor(settings, starInk, g.keywordRgb, g.rgbOverride)
                                     : starInk;
@@ -835,7 +849,7 @@ public final class WorldLyricsRenderer {
                         continue;
                     }
                     if (sonnet) {
-                        if (g.rgbOverride == 0 && g.sonnetHero && g.sonnetActive) {
+                        if (!g.gradient && g.sonnetHero && g.sonnetActive) {
                             rgb = CadenzaMotion.brighten(rgb, 0.18);
                         }
                         float sonnetGlowMul = glowMul * g.sonnetGlow;
@@ -856,8 +870,7 @@ public final class WorldLyricsRenderer {
                         }
 
                         if (settings.sonnetDecorations && g.sonnetDecorationOwner
-                                && ((g.sonnetGuideAlpha > 0.02f && g.sonnetGuideProgress > 0.01f)
-                                || (g.sonnetFrameAlpha > 0.02f && g.sonnetFrameProgress > 0.01f))) {
+                                && g.sonnetGuideAlpha > 0.02f && g.sonnetGuideProgress > 0.01f) {
                             drawSonnetDecorations(host, g, sonnetAccent);
                         }
 
@@ -896,15 +909,15 @@ public final class WorldLyricsRenderer {
                         host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                                 rgb, g.alpha, g.rot, g.dx, g.dy, g.pop, sonnetGlowMul,
                                 sonnetGlowOn, sonnetGlowColor,
-                                g.rgbOverride != 0 ? g.rgbOverride : (rgb & 0xFFFFFF));
+                                rgb & 0xFFFFFF);
                         continue;
                     }
                     host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                             rgb, g.alpha, g.rot, g.dx, g.dy, g.pop, glowMul,
                             glowOn && glowMul > 0.02f, glowColor,
-                            g.rgbOverride != 0 ? g.rgbOverride : (rgb & 0xFFFFFF));
+                            rgb & 0xFFFFFF);
                 } else {
-                    int pxRgb = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
+                    int pxRgb = g.ink(inkRgb);
                     int argb = ((int) (g.alpha * 255f) << 24) | pxRgb;
                     // 阴影由宿主按原版规则拆开画（原版 pixelText 的做法）
                     host.drawPixelText(String.valueOf(g.c), g.x, g.y, argb, true);
@@ -983,7 +996,7 @@ public final class WorldLyricsRenderer {
                 TRAIL_YS[i] += dy;
             }
             WorldLyricsState.LyricGlyph glyph = glyphs.glyphs.get(gi);
-            int ink = glyph.rgbOverride != 0 ? glyph.rgbOverride : inkRgb & 0xFFFFFF;
+            int ink = glyph.ink(inkRgb);
             int base = settings.glowEnabled ? resolveGlowColor(settings, ink, glyph.keywordRgb, glyph.rgbOverride) : ink;
             int rgb = HuiguangMotion.dimRgb(base, 1.3f);
             if (canvas) {
@@ -1107,7 +1120,7 @@ public final class WorldLyricsRenderer {
      * 被光场照亮的等价物）。night 已 4 档量化 —— 图集缓存键含颜色，量化保证
      * 黄昏/黎明平滑过渡时缓存键不抖动（每字 ≤5 档冷暗格 + 1 档暖亮格）。
      */
-    private static int huiguangUnlitInk(int ink, float night) {
+    static int huiguangUnlitInk(int ink, float night) {
         int dim = HuiguangMotion.dimRgb(ink, HuiguangMotion.UNLIT_DIM);
         if (night <= 0.01f) return dim;
         // 夜色冰蓝：冷色为主、混入少量墨色保色调（亮度 ≈0.76，暗夜里清晰可读）
@@ -1142,10 +1155,6 @@ public final class WorldLyricsRenderer {
         if (glyph.sonnetGuideAlpha > 0.02f && glyph.sonnetGuideProgress > 0.01f) {
             drawSonnetGuide(host, glyph, accentRgb, centerX, centerY, cos, sin,
                     halfWidth, halfHeight, pad);
-        }
-        if (glyph.sonnetFrameAlpha > 0.02f && glyph.sonnetFrameProgress > 0.01f) {
-            drawSonnetFrame(host, glyph, accentRgb, centerX, centerY, cos, sin,
-                    halfWidth + pad, halfHeight + pad);
         }
     }
 
@@ -1222,37 +1231,6 @@ public final class WorldLyricsRenderer {
                 withAlpha(0xFFFFFF, particleAlpha * 0.82f));
     }
 
-    private static void drawSonnetFrame(Host host, WorldLyricsState.LyricGlyph glyph,
-                                        int accentRgb, float centerX, float centerY,
-                                        float cos, float sin, float halfWidth, float halfHeight) {
-        int count = writeSonnetFrame(centerX, centerY, cos, sin, halfWidth, halfHeight,
-                glyph.sonnetFrameProgress);
-        host.drawTrail(SONNET_DECOR_XS, SONNET_DECOR_YS, count,
-                withAlpha(accentRgb, glyph.sonnetFrameAlpha),
-                WorldLyricsState.LYRIC_SIZE * 0.065f);
-        int variant = Math.floorMod(glyph.k, 4);
-        float ornamentSize = WorldLyricsState.LYRIC_SIZE * (variant == 1 ? 0.22f : 0.16f);
-        float cornerAlpha = glyph.sonnetFrameAlpha * 0.9f;
-        for (int i = 0; i < 4; i++) {
-            float cornerX = i == 0 || i == 3 ? -halfWidth : halfWidth;
-            float cornerY = i < 2 ? -halfHeight : halfHeight;
-            drawSonnetParticle(host, centerX, centerY, cos, sin, cornerX, cornerY,
-                    ornamentSize, glyph.rot + (variant == 3 ? 45f : i * 90f),
-                    withAlpha(accentRgb, cornerAlpha));
-        }
-        if (variant == 2) {
-            float sideSize = WorldLyricsState.LYRIC_SIZE * 0.12f;
-            for (int i = 0; i < 4; i++) {
-                float angle = (float) (Math.PI * 0.5 * i);
-                drawSonnetParticle(host, centerX, centerY, cos, sin,
-                        (float) Math.cos(angle) * halfWidth,
-                        (float) Math.sin(angle) * halfHeight,
-                        sideSize, glyph.rot + 45f,
-                        withAlpha(0xFFFFFF, cornerAlpha * 0.8f));
-            }
-        }
-    }
-
     private static int writeSonnetCurve(float centerX, float centerY, float cos, float sin,
                                         float x0, float y0, float x1, float y1,
                                         float x2, float y2, float x3, float y3,
@@ -1274,46 +1252,6 @@ public final class WorldLyricsRenderer {
         float u = 1f - t;
         return u * u * u * a + 3f * u * u * t * b + 3f * u * t * t * c + t * t * t * d;
     }
-
-    private static int writeSonnetFrame(float centerX, float centerY, float cos, float sin,
-                                        float halfWidth, float halfHeight, float progress) {
-        float distance = Math.max(0f, Math.min(1f, progress)) * 4f;
-        int completedSides = Math.min(4, (int) distance);
-        int count = 0;
-        setSonnetFrameCorner(count++, 0, centerX, centerY, cos, sin, halfWidth, halfHeight);
-        for (int i = 1; i <= completedSides; i++) {
-            setSonnetFrameCorner(count++, i, centerX, centerY, cos, sin, halfWidth, halfHeight);
-        }
-        if (completedSides < 4) {
-            float partial = distance - completedSides;
-            if (partial > 0.001f) {
-                float x0 = sonnetFrameX(completedSides, halfWidth);
-                float y0 = sonnetFrameY(completedSides, halfHeight);
-                float x1 = sonnetFrameX(completedSides + 1, halfWidth);
-                float y1 = sonnetFrameY(completedSides + 1, halfHeight);
-                float x = x0 + (x1 - x0) * partial;
-                float y = y0 + (y1 - y0) * partial;
-                setSonnetPoint(count++, centerX, centerY, cos, sin, x, y);
-            }
-        }
-        return count;
-    }
-
-    private static void setSonnetFrameCorner(int index, int corner,
-                                             float centerX, float centerY, float cos, float sin,
-                                             float halfWidth, float halfHeight) {
-        setSonnetPoint(index, centerX, centerY, cos, sin,
-                sonnetFrameX(corner, halfWidth), sonnetFrameY(corner, halfHeight));
-    }
-
-    private static float sonnetFrameX(int corner, float halfWidth) {
-        return corner == 0 || corner == 3 || corner == 4 ? -halfWidth : halfWidth;
-    }
-
-    private static float sonnetFrameY(int corner, float halfHeight) {
-        return corner <= 1 || corner == 4 ? -halfHeight : halfHeight;
-    }
-
     private static void drawSonnetParticle(Host host, float centerX, float centerY,
                                            float cos, float sin, float x, float y,
                                            float size, float rotation, int argb) {

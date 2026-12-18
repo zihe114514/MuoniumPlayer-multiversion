@@ -25,6 +25,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SonnetProgramTest {
     @Test
+    void prewarmOrderKeepsEqualStartsAndDoesNotChangeTheDrawingOrder() {
+        Glyph late = new Glyph("A", 300, 400);
+        Glyph early = new Glyph("B", 100, 200);
+        Glyph other = new Glyph("C", 100, 300);
+        Segment main = new Segment("ABC", 0, 3, 100, 400, true, List.of(late, early, other));
+        Segment music = new Segment("♪", 3, 4, 400, 500, false, List.of(new Glyph("♪", 400, 500)));
+        var shot = new SonnetProgram.Shot("test", Kind.TYPE_IMPACT, 0, 600,
+                List.of(List.of(main, music)), new int[] {0}, false, 0, 600, 0);
+        assertArrayEquals(new Glyph[] {early, other, late}, shot.glowOrder);
+        assertEquals(0, shot.firstFutureGlyph(99));
+        assertEquals(2, shot.firstFutureGlyph(100));
+        assertEquals(3, shot.firstFutureGlyph(300));
+        assertEquals(0, shot.firstFutureGlyph(0));
+        assertSame(late, shot.lines.get(0).get(0).glyphs.get(0));
+    }
+
+    @Test
     void realGraphemeStringsAndNonuniformSyllableTimingSurviveSegmentation() {
         LyricLine line = line(1000, 2000, "  A\u0301lpha, 世界 🎵!");
         line.words.add(new LyricLine.Word("A\u0301lpha", 1100, 500));

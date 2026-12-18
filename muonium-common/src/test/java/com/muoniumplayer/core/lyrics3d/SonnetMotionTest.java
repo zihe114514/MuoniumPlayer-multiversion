@@ -40,7 +40,6 @@ class SonnetMotionTest {
                 assertEquals(a.y, b.y, 1e-6f);
                 assertEquals(a.fontScale, b.fontScale, 1e-6f);
                 assertEquals(a.guideDecoration, b.guideDecoration);
-                assertEquals(a.frameDecoration, b.frameDecoration);
                 assertEquals(i, a.index);
                 assertTrue(a.fontScale > 0f);
                 for (int j = i + 1; j < first.slots.size(); j++) {
@@ -110,7 +109,6 @@ class SonnetMotionTest {
         SonnetMotion.Pose pose = new SonnetMotion.Pose();
 
         assertTrue(hero.guideDecoration);
-        assertTrue(hero.frameDecoration);
         SonnetMotion.pose(hero, hero.token.charCount / 2, 0.0, 500.0, 1f, false, pose);
         assertFalse(pose.decorationOwner);
 
@@ -118,13 +116,9 @@ class SonnetMotionTest {
         assertTrue(pose.decorationOwner);
         assertTrue(pose.guideAlpha > 0f);
         assertTrue(pose.guideProgress > 0f && pose.guideProgress < 1f);
-        assertTrue(pose.frameOwner);
-        assertTrue(pose.frameAlpha > 0f);
-        assertTrue(pose.frameProgress > 0f);
 
         SonnetMotion.pose(hero, hero.token.charCount / 2, 3000.0, 500.0, 1f, false, pose);
         assertEquals(0f, pose.guideAlpha, 1e-6f);
-        assertEquals(1f, pose.frameProgress, 1e-6f);
     }
 
     @Test

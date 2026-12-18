@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // 探针本体只用 AWT，但第 39 行触碰 WorldLyricsRenderer.Host 会连带初始化带 Skija 静态块的类型；
@@ -29,7 +30,7 @@ class SonnetDecorationProbeTest {
     private static final int BACKGROUND = 0xFF101720;
 
     @Test
-    void entryGuidesAndWordFramesRenderVisibleGeometry() throws Exception {
+    void entryGuidesRenderWithoutWordFrames() throws Exception {
         BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
         graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -72,12 +73,15 @@ class SonnetDecorationProbeTest {
                     false, false, true, null, null);
             for (WorldLyricsState.LyricGlyph glyph : glyphs.glyphs) {
                 if (!glyph.sonnetDecorationOwner || glyph.sonnetGuideAlpha < 0.1f
-                        || glyph.sonnetFrameAlpha < 0.1f) continue;
+                        || glyph.sonnetGuideProgress <= 0.01f) continue;
+                int visibleGuides = 0;
                 for (WorldLyricsState.LyricGlyph item : glyphs.glyphs) {
                     if (item.sonnetDecorationOwner) {
+                        if (item.sonnetGuideAlpha > 0.02f && item.sonnetGuideProgress > 0.01f) visibleGuides++;
                         WorldLyricsRenderer.drawSonnetDecorations(host, item, 0x76E7FF);
                     }
                 }
+                assertEquals(visibleGuides, trailCalls.get(), "每组仅提交一条引导曲线，不再提交矩形");
                 graphics.setFont(new Font("Dialog", Font.BOLD, 9));
                 graphics.setColor(Color.WHITE);
                 for (WorldLyricsState.LyricGlyph item : glyphs.glyphs) {
@@ -90,8 +94,8 @@ class SonnetDecorationProbeTest {
         }
         graphics.dispose();
 
-        assertTrue(rendered, "探针歌词应找到同步出现的引导线与矩形包边");
-        assertTrue(trailCalls.get() >= 2, "应分别提交曲线和矩形边线");
+        assertTrue(rendered, "探针歌词应找到入场引导线");
+        assertTrue(trailCalls.get() >= 1, "应提交引导曲线");
         assertTrue(starCalls.get() >= 3, "引导头和粒子应可见");
         assertTrue(hasDrawnPixels(image), "探针渲染不能是空白图");
 
