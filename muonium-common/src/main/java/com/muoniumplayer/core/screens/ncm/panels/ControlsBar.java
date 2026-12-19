@@ -24,6 +24,7 @@ import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.rendering.ui.widgets.*;
@@ -35,6 +36,7 @@ import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.PlayerIslandTransition;
+import com.muoniumplayer.core.screens.ncm.PlayerBarCache;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.TrackSelectionMotion;
 import com.muoniumplayer.core.screens.ncm.VolumeControl;
@@ -54,6 +56,7 @@ public class ControlsBar extends NCMPanel {
     private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
     private PlaybackBarFrame playback = PlaybackBarFrame.EMPTY;
     private final TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
+    private final ControlsFace face = new ControlsFace();
     /** 主界面稳定后分帧预热全屏歌词页，避免点击瞬间同步量整首歌词。 */
     private int lyricPrewarmStableFrames;
     private String lyricPrewarmTrackKey;
@@ -464,11 +467,14 @@ public class ControlsBar extends NCMPanel {
         RectWidget background = buildBackground();
         RoundedImageWidget playingCover = buildCover();
         bindCover(background, playingCover);
+        this.addChild(face);
         Transport transport = buildTransport();
         ProgressStrip progress = new ProgressStrip();
         this.progressStrip = progress;
         TrackActions track = buildTrackActions(playingCover);
         Toolbar toolbar = buildToolbar(playingCover);
+        face.like = track.like;
+        face.quality = toolbar.quality;
         VolumePopover volumePopover = new VolumePopover(toolbar.volume, this::getWidth,
                 () -> inputBlocked || menuOpen() || NCMScreen.getInstance().isModalOverlayActive()
                         || progressStrip.pressed);
@@ -603,6 +609,53 @@ public class ControlsBar extends NCMPanel {
                 });
     }
 
+    /** Progress, clock, volume popover, cover and spectrum stay in the live parent. */
+    private final class ControlsFace extends Panel {
+        private SPlayerButton like;
+        private QualityChip quality;
+        private Quality lastQuality;
+        private int lastQueued;
+        private boolean likeHidden;
+        private PlaybackPresentation last;
+
+        @Override
+        public void renderWidget(double mouseX, double mouseY, int wheel) {
+            setMargin(0);
+            PlayerBarCache part = PlayerBarCache.CONTROLS;
+            if (!part.beginPart(this, mouseX, mouseY, wheel) || !settled(part)) {
+                part.reset();
+            } else if (part.draw(this, getRenderChildren(), () -> super.renderWidget(mouseX, mouseY, 0))) {
+                return;
+            }
+            super.renderWidget(mouseX, mouseY, wheel);
+        }
+
+        @Override
+        protected boolean shouldRenderChildren(AbstractWidget<?> child, double x, double y) {
+            return PlayerBarCache.CONTROLS.needsPaint(child);
+        }
+
+        private boolean settled(PlayerBarCache part) {
+            int queued = PlayQueueRoomBridge.displayQueuedCount();
+            boolean same = last != null && last.displayTrack == presentation.displayTrack
+                    && java.util.Objects.equals(last.title, presentation.title)
+                    && java.util.Objects.equals(last.artists, presentation.artists)
+                    && last.album.equals(presentation.album)
+                    && lastQuality == CloudMusic.quality && lastQueued == queued && likeHidden == like.isHidden();
+            last = presentation;
+            lastQuality = CloudMusic.quality;
+            lastQueued = queued;
+            likeHidden = like.isHidden();
+            if (!same || presentation.preparing || selectionMotion.reveal() < 1 || isQualityMenuVisible()
+                    || menuOpen()) return false;
+            if (!quality.isHidden()) part.watch(quality, quality.hover > 0);
+            for (AbstractWidget<?> child : getChildren()) {
+                if (!child.isHidden() && child instanceof SPlayerButton button && !button.stableIcon(part)) return false;
+            }
+            return true;
+        }
+    }
+
     private record Transport(SPlayerButton[] buttons, SPlayerButton playPause) {}
 
     private Transport buildTransport() {
@@ -632,7 +685,7 @@ public class ControlsBar extends NCMPanel {
                 .active(() -> ListenTogetherService.isActive() || MpPartyClient.inRoom())
                 .disabled(() -> !listenTogetherUsable())
                 .iconSize(SPlayerStyle.px(20));
-        this.addChild(playMode, prev, playPause, next, listenTogether);
+        face.addChild(playMode, prev, playPause, next, listenTogether);
 
         playPause.setOnClickCallback((x, y, i) -> {
             // 走 CloudMusic.togglePlayPause() 而不是直接动 player：一起听房间里传输控制权
@@ -703,7 +756,7 @@ public class ControlsBar extends NCMPanel {
     private TrackActions buildTrackActions(RoundedImageWidget playingCover) {
         // ── 曲目信息（歌名 + 喜欢 / 歌手） ───────────────────────────────────────
         TrackText trackText = new TrackText(playingCover);
-        this.addChild(trackText);
+        face.addChild(trackText);
 
         SPlayerButton like = SPlayerButton.icon(SPlayerIcons.HEART, SPlayerButton.Variant.GHOST)
                 .primaryTint(true)
@@ -718,7 +771,7 @@ public class ControlsBar extends NCMPanel {
         });
         like.setTooltip(() -> presentation.displayTrack != null && LikeButton.isLiked(presentation.displayTrack)
                 ? "取消喜欢" : "喜欢");
-        this.addChild(like);
+        face.addChild(like);
 
         // 播放栏最右侧的「⋮」：与歌曲行右键是同一份菜单（SPlayer 的 useTrackMenu），只是不在列表里，
         // 所以没有「播放 / 从歌单移除 / 换源」。位置与 SPlayer 的 Toolbar 一致——工具条最右一颗竖三点，
@@ -737,7 +790,7 @@ public class ControlsBar extends NCMPanel {
             return true;
         });
         trackMore.setTooltip("更多操作");
-        this.addChild(trackMore);
+        face.addChild(trackMore);
         this.trackMenu = new DropdownMenu();
         this.addChild(this.trackMenu);
         return new TrackActions(trackText, like);
@@ -755,7 +808,7 @@ public class ControlsBar extends NCMPanel {
         this.addChild(speedChip);
 
         QualityChip qualitySelector = new QualityChip();
-        this.addChild(qualitySelector);
+        face.addChild(qualitySelector);
         qualitySelector.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton == 0) {
                 // 打开的那一次顺手去问一次「这一首有哪些档」。这个请求只能挂在用户动作上
@@ -778,14 +831,14 @@ public class ControlsBar extends NCMPanel {
                 || com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.isEnabled()
                 ? "音效工作台（ViPER · 图形 EQ · 场景声学 · 音效开启中）"
                 : "音效工作台（ViPER · 图形 EQ · 场景声学）");
-        this.addChild(viperToggle);
+        face.addChild(viperToggle);
         SPlayerButton volume = buildVolume();
         SPlayerButton lyrics = SPlayerButton.icon(SPlayerIcons.CAPTIONS, SPlayerButton.Variant.GHOST)
                 .disabled(() -> !hasPlayableTrack())
                 .iconSize(SPlayerStyle.px(20));
         lyrics.setTooltip("歌词");
         lyrics.onPrimaryClick(() -> openLyricsFrom(playingCover));
-        this.addChild(lyrics);
+        face.addChild(lyrics);
         SPlayerButton queueToggle = buildQueueToggle();
         SPlayerButton[] tools = {trackMore, queueToggle, lyrics, volume, viperToggle};
         return new Toolbar(timeChip, speedChip, qualitySelector, viperToggle, volume, queueToggle, tools);
@@ -813,7 +866,7 @@ public class ControlsBar extends NCMPanel {
         });
         volume.setTooltip(() -> "音量（右键滑条切换播放时压掉游戏音乐 · "
                 + (com.muoniumplayer.core.ncm.music.VanillaMusicDucker.isEnabled() ? "开" : "关") + "）");
-        this.addChild(volume);
+        face.addChild(volume);
         return volume;
     }
 
@@ -837,7 +890,7 @@ public class ControlsBar extends NCMPanel {
             int queued = PlayQueueRoomBridge.displayQueuedCount();
             return queued > 0 ? "播放列表 · 待播 " + queued + " 首" : "播放列表";
         });
-        this.addChild(queueToggle);
+        face.addChild(queueToggle);
 
         // 待播数量贴在图标右上角：作为图标的子组件，继承它的透明度与显隐。
         // 房间模式下数的是一起听歌单，与弹层一致。
@@ -1440,23 +1493,4 @@ public class ControlsBar extends NCMPanel {
         return Quality.displayNameOf(quality);
     }
 
-    /** 「音质 · xx」标签与它的量宽，只在 {@link CloudMusic#quality} 变化时重建（每帧热路径）。 */
-    private Quality cachedQuality;
-    private String cachedQualityLabel = "";
-    private double cachedQualityLabelWidth;
-
-    private String qualityLabelCache() {
-        Quality current = CloudMusic.quality;
-        if (cachedQuality != current) {
-            cachedQuality = current;
-            cachedQualityLabel = "音质 · " + formatQuality(current);
-            cachedQualityLabelWidth = FontManager.pf12bold.getStringWidthD(cachedQualityLabel);
-        }
-        return cachedQualityLabel;
-    }
-
-    private double qualityLabelWidthCache(String label) {
-        return cachedQualityLabel == label ? cachedQualityLabelWidth
-                : FontManager.pf12bold.getStringWidthD(label);
-    }
 }

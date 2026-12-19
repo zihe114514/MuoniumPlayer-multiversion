@@ -12,7 +12,11 @@
 
 灵动岛开合时，`NCMScreen` 在绘制表面期间限定文字复用的目标画布。短纯色标签按落定像素比例栅格化，`MotionTextMasks` 以 TextBlob 身份和前景 RGB 复用 A8 覆盖率。Skia 根据前景亮度调整字形边缘，变色需要重建，位置和透明度可随帧变化。仅在运动期间采样，静止时直接画字。格式码、光晕、着色器和超预算标签保留原路径。最多 128 项、共 2,097,152 像素。布局淘汰或字体重建由 `TextBlobCache` 一并释放对应 Image。像素比例变化、关屏或宿主清理时释放全部文字遮罩。
 
-主页内容缓存归 `PlayerTransitionContentCache` 所有。鼠标在内容区外或仍在已悬停的同一歌单封面内移动时可保留稳定网格，卡片边缘、标题、跨卡和滚动时重新计算悬停。首页数据泵与侧栏、控制栏保持实时。转场快照已含底色，绘制底板时从外层圆角裁剪中扣掉内容矩形，绘制快照前恢复裁剪。OpenGL、Vulkan 从宿主取内容区，DX12 只允许当前主画布从同设备的主表面取图，切换和设备释放前清理缓存。后台 Picture 录制仍走实时控件。验证见 `CFontRendererCacheTest`、`PlayerTransitionCacheTest`、`PlayerIslandMotionTest` 和 26.3 `PlaylistBatchRenderProbeTest`，另需在游戏内检查控件交互和实际帧时间。
+主页内容缓存归 `PlayerTransitionContentCache` 所有。鼠标在内容区外或仍在已悬停的同一歌单封面内移动时可保留稳定网格。跨卡后沿用同一张不透明快照中的静态区域，按可见行合并相邻卡片。只复用身份、位置、大小、字体和纹理仍匹配的静态项。先回放已含裁剪覆盖率的像素，再裁剪和绘制悬停、退场与动画中的控件。部分复用帧不作为下一次快照来源。推荐数据仍在渲染前推进，刷新时取消旧分块。滚动、重排、玻璃背景、菜单与模态层走实时页。转场快照已含底色，绘制底板时从外层圆角裁剪中扣掉内容矩形，绘制快照前恢复裁剪。
+
+`PlayerBarCache` 在渲染线程分别持有侧栏列表、顶栏和底栏按钮文字的透明图像。每区最多 1,048,576 像素，几何稳定 150ms 后每帧最多建立一块，直接按设备像素放回原处。鼠标命中的控件和仍在退场的悬停区域实时画，分界会切到邻居时重画整组。控件按下、涟漪、图标或菜单状态变化走实时路径。进度条、时钟、音量浮层、封面、频谱和玻璃背景始终在外层绘制。侧栏用纵向索引，行高在入列前确定，歌单增删时重建列表。控件保留横向留白，移出视口时清理悬停。
+
+缩放、设备、主题、字体和控件重建使对应图像失效。`TextureManager.revision()` 还覆盖直接安装、替换与删除贴图。关屏、切换和设备释放前清理图像。OpenGL、Vulkan 从宿主取内容区，DX12 只允许当前主画布从同设备的主表面取图。后台 Picture 录制仍走实时控件。回归见 `PlayerTransitionCacheTest`、`PlayerTransitionShaderTest`、`ScrollPanelTraversalTest` 与 26.3 的 `PlaylistBatchRenderProbeTest`、`ControlsBarRenderProbeTest`。帧间隔用对应后端的客户端另测。
 
 ## 1. 只用一条渲染栈：Skija 模组自己的界面一律走 Skija（`CFontRenderer` / `SkijaShapes` / `core/rendering/ui/` 的组件）。
 **别再混用两套栈** —— 历史上 `GuiFfmpegNotice` 就是「原版 `GuiScreen` 画底板 + `GuiGraphics.drawString`

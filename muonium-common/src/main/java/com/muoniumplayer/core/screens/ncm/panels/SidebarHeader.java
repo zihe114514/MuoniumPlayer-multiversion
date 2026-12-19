@@ -20,6 +20,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.PlatformAppIcons;
+import com.muoniumplayer.core.screens.ncm.PlayerBarCache;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
@@ -55,6 +56,9 @@ class SidebarHeader extends Panel {
     private double lastMouseY = -1e6;
     private SPlayerButton settingsButton;
     private SearchBox searchBox;
+    private SidebarAccountPill account;
+    private boolean unread, download;
+    private int searchMode;
 
     SidebarHeader(NavigateBar bar, SidebarHeader previous) {
         this.bar = bar;
@@ -162,7 +166,7 @@ class SidebarHeader extends Panel {
                 this.getWidth() - layout.gap - this.buttonSize(), this.rowTop(), this.buttonSize(), this.buttonSize()));
         this.addChild(this.settingsButton);
 
-        SidebarAccountPill account = new SidebarAccountPill();
+        account = new SidebarAccountPill();
         account.setBeforeRenderCallback(() -> account.setBounds(
                 this.settingsButton.getRelativeX() - layout.gap - layout.account, this.rowTop(),
                 layout.account, this.buttonSize()));
@@ -179,15 +183,49 @@ class SidebarHeader extends Panel {
 
         // 显隐由父组件驱动：被 setHidden 的控件整帧跳过自己的回调，没法把自己再显示回来。
         this.setBeforeRenderCallback(() -> {
-            boolean unread = AnnouncementChecker.hasUnread();
-            boolean download = DownloadCatalog.shouldShowEntry();
             announcement.setHidden(!unread);
             downloads.setHidden(!download);
             double size = Math.max(SPlayerStyle.px(24), Math.min(SPlayerStyle.px(40), getHeight() - SPlayerStyle.px(16)));
-            account.refresh();
             layout.measure(getWidth(), size, unread, download, sourcePillWidth(), account.preferredWidthFor(size));
             bar.search.layoutSuggestions();
         });
+    }
+
+    @Override
+    public void renderWidget(double mouseX, double mouseY, int wheel) {
+        boolean nextUnread = AnnouncementChecker.hasUnread();
+        boolean nextDownload = DownloadCatalog.shouldShowEntry();
+        int nextMode = bar.search.selectedMode();
+        boolean unchanged = account.refresh() && unread == nextUnread && download == nextDownload && searchMode == nextMode;
+        unread = nextUnread;
+        download = nextDownload;
+        searchMode = nextMode;
+        PlayerBarCache part = PlayerBarCache.HEADER;
+        if (!unchanged || !part.beginPart(this, mouseX, mouseY, wheel) || !settled(part)) {
+            part.reset();
+        } else if (part.draw(this, getRenderChildren(), () -> super.renderWidget(mouseX, mouseY, 0))) {
+            return;
+        }
+        super.renderWidget(mouseX, mouseY, wheel);
+    }
+
+    @Override
+    protected boolean shouldRenderChildren(AbstractWidget<?> child, double x, double y) {
+        return PlayerBarCache.HEADER.needsPaint(child);
+    }
+
+    private boolean settled(PlayerBarCache part) {
+        if (menuOpen || menuReveal > 0 || sources.isVisible() || source.hasTransformations()
+                || searchBox.focus > 0
+                || bar.search.searchField.isFocused() || !bar.search.searchField.getText().isEmpty()
+                || bar.suggestionLayerVisibleNow()) return false;
+        part.watch(source, source.hover > 0);
+        part.watch(account, account.hoverActive());
+        part.watch(searchBox, searchBox.hover > 0);
+        for (AbstractWidget<?> child : getChildren()) {
+            if (!child.isHidden() && child instanceof SPlayerButton button && !button.stableIcon(part)) return false;
+        }
+        return true;
     }
 
     private double sourcePillWidth() {

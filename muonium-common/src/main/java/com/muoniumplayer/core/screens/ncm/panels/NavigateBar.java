@@ -16,6 +16,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
+import com.muoniumplayer.core.screens.ncm.PlayerBarCache;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
@@ -32,7 +33,7 @@ public class NavigateBar extends NCMPanel {
     private final String sourceIdentity;
     final boolean sourceChanged;
     final SidebarTransitions transitions;
-    final ScrollPanel playlistPanel = new ScrollPanel();
+    final ScrollPanel playlistPanel = new SidebarList();
 
     private double indicatorTop, residualTop;
     private long indicatorStart;
@@ -176,7 +177,48 @@ public class NavigateBar extends NCMPanel {
                     Math.max(0, this.getHeight() - top - sidebarListBottomInset()));
         });
 
-        this.playlistPanel.setSpacing(SPlayerStyle.NAV_GAP);
+        // Every row has its final height before insertion. Changes to the library rebuild the sidebar.
+        this.playlistPanel.setSpacing(SPlayerStyle.NAV_GAP).setIndexedVerticalLayout();
+    }
+
+    private final class SidebarList extends ScrollPanel {
+        private double previousOffset;
+
+        @Override
+        protected boolean shouldRenderChildren(AbstractWidget<?> row, double x, double y) {
+            return super.shouldRenderChildren(row, x, y) && PlayerBarCache.SIDEBAR.needsPaint(row);
+        }
+
+        @Override
+        public void renderWidget(double mouseX, double mouseY, int wheel) {
+            PlayerBarCache part = PlayerBarCache.SIDEBAR;
+            boolean moved = previousOffset != actualScrollOffset;
+            previousOffset = actualScrollOffset;
+            if (moved || !part.beginPart(this, mouseX, mouseY, wheel) || !settled(part)) {
+                part.reset();
+            } else if (part.draw(this, getRenderChildren(), () -> super.renderWidget(mouseX, mouseY, 0))) {
+                return;
+            }
+            super.renderWidget(mouseX, mouseY, wheel);
+        }
+
+        private boolean settled(PlayerBarCache part) {
+            if (getWidth() != getParentWidth() || getRelativeY() != sidebarListTop()
+                    || getHeight() != Math.max(0, getParentHeight() - sidebarListTop() - sidebarListBottomInset())
+                    || !isLayoutSettled() || isScrollActive() || !transitions.retirementLayer.getChildren().isEmpty()) return false;
+            if (indicatorVisible()) part.keepLive();
+            for (AbstractWidget<?> row : getRenderChildren()) {
+                if (row.hasTransformations() || row.getWidgetAlpha() != 1f) return false;
+                if (row instanceof PlaylistItem item) {
+                    if (!item.idleRow()) return false;
+                    part.watch(row, item.hoverActive());
+                } else if (row instanceof SectionHeader section && section.action != null) {
+                    if (!section.action.stableIcon(part)) return false;
+                    part.watch(row, false);
+                }
+            }
+            return true;
+        }
     }
 
     void registerHome(PlaylistItem item) {

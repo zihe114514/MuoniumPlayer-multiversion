@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.PaintMode;
@@ -32,6 +33,30 @@ class PlayerTransitionShaderTest {
     @BeforeAll
     static void loadNative() {
         assertTrue(SkijaNatives.ensureLoaded());
+    }
+
+    @Test
+    void fractionalHoverDoesNotDoublePaintTheCachedButtonOrClipItsNeighbour() {
+        try (Surface surface = Surface.makeRasterN32Premul(96, 40);
+             Paint neutral = new Paint().setColor(0x800000ff);
+             Paint hover = new Paint().setColor(0x80ff0000);
+             Bitmap bitmap = new Bitmap()) {
+            var canvas = surface.getCanvas();
+            canvas.clear(0).scale(2, 2);
+            PlayerBarCache.Band band = new PlayerBarCache.Band(false);
+            band.include(new Panel().setBounds(4.25, 2, 16, 16));
+            canvas.save();
+            band.exclude(canvas, 0, 0, 48, 20);
+            canvas.drawRect(Rect.makeXYWH(4, 2, 16.5f, 16), neutral);
+            canvas.drawRect(Rect.makeXYWH(22, 2, 16, 16), neutral);
+            canvas.restore();
+            canvas.drawRect(Rect.makeXYWH(4, 2, 16.5f, 16), hover);
+            assertTrue(bitmap.allocN32Pixels(96, 40));
+            assertTrue(surface.readPixels(bitmap, 0, 0));
+            assertEquals(0x80ff0000, bitmap.getColor(8, 15));
+            assertEquals(0x80ff0000, bitmap.getColor(40, 15));
+            assertEquals(0x800000ff, bitmap.getColor(44, 15));
+        }
     }
 
     @Test

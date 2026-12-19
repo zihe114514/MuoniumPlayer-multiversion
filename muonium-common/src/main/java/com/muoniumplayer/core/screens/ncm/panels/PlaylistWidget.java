@@ -147,6 +147,11 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
     }
 
 
+    boolean neutral() {
+        return entrance.isFinished() && emphasizeAnim == 0 && !coverWidget.isHovering()
+                && appliedMetrics == titleFont.metricsRevision() && appliedGridRevision == grid.revision;
+    }
+
     boolean keepsCoverHover(double x, double y) {
         // The enlarged cover can overhang the clickable card. Stay inside both original hit regions.
         return !isHidden() && emphasizeAnim == 1.0 && coverWidget.isHovering() && testHovered(x, y, -2)
@@ -458,8 +463,16 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
 
     }
 
+    private Location coverLocation;
+    private MusicPlatform coverSource;
+
     private Location getCoverLocation() {
-        return this.playList.getCoverLocation();
+        MusicPlatform source = playList.getPlatform();
+        if (source != coverSource) {
+            coverLocation = playList.getCoverLocation();
+            coverSource = source;
+        }
+        return coverLocation;
     }
 
 }

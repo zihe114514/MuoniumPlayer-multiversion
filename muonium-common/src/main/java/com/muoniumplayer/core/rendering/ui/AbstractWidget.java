@@ -728,6 +728,10 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         return RGBA.color(red, green, blue, (int) (this.getAlpha() * this.fillAlpha * 255));
     }
 
+    public final boolean hasTransformations() {
+        return transformations != null;
+    }
+
     public SELF setTransformations(Runnable transformations) {
         this.transformations = transformations;
         return (SELF) this;

@@ -1,16 +1,49 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.testsupport.ProjectPaths;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlayerTransitionCacheTest {
+    @Test
+    void partialRepaintIncludesThePreviousHoverAndRejectsOverlappingNeighbours() {
+        PlayerBarCache.Band band = new PlayerBarCache.Band(false);
+        Panel previous = new Panel().setBounds(15, 0, 12, 24);
+        Panel skipped = new Panel().setBounds(30, 0, 12, 24);
+        Panel hovered = new Panel().setBounds(45, 0, 12, 24);
+        Panel neighbour = new Panel().setBounds(60, 0, 12, 24);
+        band.include(hovered);
+        band.include(previous);
+        assertTrue(band.intersects(skipped));
+        assertFalse(band.intersects(neighbour));
+        assertTrue(band.fits(List.of(neighbour, previous, hovered, skipped)));
+        neighbour.setPosition(56, 0);
+        assertFalse(band.fits(List.of(neighbour, hovered)));
+        neighbour.setHidden(true);
+        assertTrue(band.fits(List.of(neighbour, hovered)));
+        band.clear();
+        assertFalse(band.intersects(previous));
+    }
+
+    @Test
+    void verticalRepaintUsesAbsolutePositionsInTheScrolledList() {
+        PlayerBarCache.Band band = new PlayerBarCache.Band(true);
+        Panel parent = new Panel().setBounds(5, 30, 120, 60);
+        Panel row = new Panel().setBounds(7, -10, 100, 26);
+        parent.addChild(row);
+        band.include(row);
+        assertTrue(band.intersects(new Panel().setBounds(15, 35, 7, 5)));
+        assertFalse(band.intersects(new Panel().setBounds(15, 8, 7, 5)));
+    }
+
     @Test
     void sidebarMotionCanReuseGridButViewportEdgesAndUnknownGeometryCannot() {
         assertFalse(PlayerTransitionCachePolicy.nearViewport(60, 160, 140, 80, 480, 300));

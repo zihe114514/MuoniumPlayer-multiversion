@@ -9,6 +9,7 @@ import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.texture.AccountAvatar;
+import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -24,12 +25,13 @@ final class SidebarAccountPill extends Panel {
     private double nameWidth, badgeWidth;
     private float hover, reveal;
     private final RoundedImageWidget avatar;
+    private ITextureObject avatarTexture;
 
     SidebarAccountPill() {
         setShouldOverrideMouseCursor(true);
         setTooltip(() -> platform == MusicPlatform.GD ? "GD 音乐台 · " + name + " · 账号管理"
                 : platform.getDisplayName() + " · " + name + " · 右键管理账号");
-        avatar = new RoundedImageWidget(() -> online && AccountAvatar.textureOrNull() != null
+        avatar = new RoundedImageWidget(() -> online && avatarTexture != null
                 ? MusicServices.getAccountAvatarLocation(platform) : null, 0, 0, 0, 0);
         avatar.fadeIn();
         avatar.setClickable(false);
@@ -41,7 +43,6 @@ final class SidebarAccountPill extends Panel {
             avatar.setAlpha(.6f + .4f * reveal);
         });
         addChild(avatar);
-        refresh();
         setOnClickCallback((x, y, button) -> {
             if (button != 0 && button != 1) return false;
             NCMScreen screen = NCMScreen.getInstance();
@@ -54,13 +55,14 @@ final class SidebarAccountPill extends Panel {
         });
     }
 
-    void refresh() {
+    boolean refresh() {
         HeaderAccount account = HeaderAccount.current();
         MusicPlatform current = account.platform();
         boolean loggedIn = account.online();
         boolean stale = account.expired();
         String next = account.name();
-        if (platform != current || online != loggedIn || expired != stale || !next.equals(name)) {
+        boolean changed = platform != current || online != loggedIn || expired != stale || !next.equals(name);
+        if (changed) {
             platform = current;
             online = loggedIn;
             expired = stale;
@@ -68,10 +70,19 @@ final class SidebarAccountPill extends Panel {
             letter = online ? NcmSheet.initial(name) : "";
             reveal = 0;
         }
+        ITextureObject texture = online ? AccountAvatar.textureOrNull() : null;
         String badge = membershipBadgeText();
-        this.badge = online ? badge : null;
+        if (!online) badge = null;
+        changed |= avatarTexture != texture || !java.util.Objects.equals(this.badge, badge);
+        avatarTexture = texture;
+        this.badge = badge;
         nameWidth = Math.min(SPlayerStyle.px(112), SPlayerStyle.textSm(false).getStringWidthD(name));
         badgeWidth = this.badge == null ? 0 : FontManager.pf12bold.getStringWidthD(this.badge) + SPlayerStyle.px(12);
+        return !changed && reveal == 1;
+    }
+
+    boolean hoverActive() {
+        return hover > 0;
     }
 
     double preferredWidthFor(double height) {

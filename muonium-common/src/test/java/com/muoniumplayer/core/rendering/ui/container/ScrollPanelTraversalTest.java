@@ -229,6 +229,23 @@ class ScrollPanelTraversalTest {
     }
 
     @Test
+    void indexedVerticalRowsKeepTheirInsetWhenOnlyTheViewportMoves() {
+        ProbePanel panel = new ProbePanel();
+        panel.setBounds(120, 90);
+        ProbeRow row = new ProbeRow(0, new ArrayList<>());
+        panel.addChild(row);
+        panel.setIndexedVerticalLayout();
+        panel.alignChildren();
+        row.setPosition(7.2, row.getRelativeY());
+        panel.actualScrollOffset = panel.targetScrollOffset = 5;
+        panel.alignChildren();
+        assertEquals(7.2, row.getX());
+        assertEquals(-5, row.getY());
+        panel.renderWidget(106, 12, 0);
+        assertTrue(row.isHovering(), "the right edge of the painted row must remain clickable");
+    }
+
+    @Test
     void indexedMixedHeightRowsKeepTheirTallSiblingsVisibleAndRefreshAfterInvalidation() {
         List<Integer> rendered = new ArrayList<>();
         ProbePanel panel = new ProbePanel();

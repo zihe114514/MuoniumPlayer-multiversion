@@ -14,6 +14,7 @@ import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.ncm.music.DailyRecommendService;
@@ -185,7 +186,68 @@ public class HomePanel extends NCMPanel {
                 && grid.keepsHover(previousX, previousY, x, y);
     }
 
+    public void rememberTiles(PlayerTransitionContentCache cache) {
+        if (scrollPanel instanceof CardGrid grid) grid.remember(cache);
+    }
+
+    public void renderWithTiles(PlayerTransitionContentCache cache, double x, double y) {
+        if (!(scrollPanel instanceof CardGrid grid)) {
+            renderWidget(x, y, 0);
+            return;
+        }
+        grid.tiles = cache;
+        try {
+            renderWidget(x, y, 0);
+        } finally {
+            grid.tiles = null;
+            grid.replayed.clear();
+        }
+    }
+
     private static final class CardGrid extends ScrollPanel {
+        private PlayerTransitionContentCache tiles;
+        private final java.util.Set<AbstractWidget<?>> replayed =
+                Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+        private static boolean neutral(AbstractWidget<?> child) {
+            if (child.isHidden() || child.hasTransformations()) return false;
+            if (child instanceof PlaylistWidget card) return !card.isHovering() && card.neutral();
+            return child instanceof HomeSections.Section section && section.neutral();
+        }
+
+        private static boolean needsPointer(AbstractWidget<?> child, double x, double y) {
+            return child instanceof HomeSections.Section section ? section.needsPointer(x, y)
+                    : child.isHovered(x, y, child.getX(), child.getY(), child.getWidth(), child.getHeight());
+        }
+
+        void remember(PlayerTransitionContentCache cache) {
+            for (AbstractWidget<?> child : getRenderChildren()) {
+                if (neutral(child)) cache.rememberTile(child);
+            }
+        }
+
+        @Override
+        protected void beforeRenderChildren(double x, double y) {
+            // Captured pixels already include the scroll clip's edge coverage. Replay them once,
+            // before clipping the live cards, or a fractional edge becomes fainter on every hit.
+            if (tiles != null) {
+                for (AbstractWidget<?> child : getRenderChildren()) {
+                    if (neutral(child) && !needsPointer(child, x, y) && tiles.queueTile(child)) {
+                        replayed.add(child);
+                    } else {
+                        tiles.flushTiles();
+                    }
+                }
+                tiles.flushTiles();
+            }
+            super.beforeRenderChildren(x, y);
+        }
+
+        @Override
+        protected boolean shouldRenderChildren(AbstractWidget<?> child, double x, double y) {
+            return (tiles == null || !replayed.contains(child)) && super.shouldRenderChildren(child, x, y);
+        }
+
         boolean keepsHover(double previousX, double previousY, double x, double y) {
             // A partially clipped card can report hover even under the header or controls.
             if (getWidth() <= 16 || getHeight() <= 16
@@ -788,7 +850,8 @@ public class HomePanel extends NCMPanel {
             // 每日推荐没到（或这个音源没有）时整块隐藏：隐藏的子项不进网格排版，也就不留一行空白。
             // 显隐由这里驱动 —— 被隐藏的控件自己的回调不再执行，没法把自己显示回来。
             if (this.dailyHero != null) {
-                boolean hidden = DailyRecommendService.peek(platform) == null;
+                if (dailyHero.refresh()) NCMScreen.getInstance().invalidateTransitionContent();
+                boolean hidden = !dailyHero.available();
                 if (this.dailyHero.isHidden() != hidden) {
                     this.dailyHero.setHidden(hidden);
                     this.scrollPanel.invalidateLayout();

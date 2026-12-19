@@ -109,13 +109,22 @@ public final class SkijaGfx {
 
     /** Runs the production Skija drawing path against a caller-owned raster canvas. */
     public static boolean renderTo(Canvas target, Runnable draw) {
-        if (target == null || draw == null || SkijaHost.inFrame() || CANVAS_OVERRIDE.get() != null) {
-            return false;
-        }
+        return !SkijaHost.inFrame() && drawTo(target, draw);
+    }
+
+    /** Render a self-contained layer on the current render thread, without borrowing the host's clip. */
+    public static boolean renderLayer(Canvas target, Runnable draw) {
+        return SkijaHost.inFrame() && target != SkijaHost.canvas() && drawTo(target, draw);
+    }
+
+    private static boolean drawTo(Canvas target, Runnable draw) {
+        if (target == null || draw == null || CANVAS_OVERRIDE.get() != null) return false;
         int matrixBase = matrixDepth;
         int attribBase = attribDepth;
         int colorBase = currentColor;
         BlendMode blendBase = currentBlend;
+        int textureBase = boundTexture;
+        boolean filteringBase = linearFiltering;
         CANVAS_OVERRIDE.set(target);
         try {
             draw.run();
@@ -125,6 +134,8 @@ public final class SkijaGfx {
             attribDepth = attribBase;
             currentColor = colorBase;
             currentBlend = blendBase;
+            boundTexture = textureBase;
+            linearFiltering = filteringBase;
             CANVAS_OVERRIDE.remove();
         }
     }

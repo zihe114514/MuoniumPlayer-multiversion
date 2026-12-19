@@ -335,6 +335,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     public void invalidateTransitionContent() {
         ++this.transitionContentGeneration;
+        this.transitionContent.invalidateTiles();
     }
 
     /** HUD 每次只预热一段；成功后才推进，冷开可以复用已经完成的基础树。 */
@@ -430,6 +431,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.hostOpen = false;
         this.modelCheck.reset();
         SPlayerIcons.clearPlayerMasks();
+        PlayerBarCache.clearAll();
         MotionTextMasks.clear();
         this.navigationRequests.invalidate();
         layers.closeHost();
@@ -769,18 +771,25 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && !this.themeTransitionRenderer.isActive()
                 && (this.playQueuePanel == null || !this.playQueuePanel.isVisible())
                 && !Mouse.isButtonDown(0) && dWheel == 0;
-        boolean idle = this.transitionContent.settled(this.transitionContentGeneration,
-                canCapture && canReuseHome(currentAlpha));
+        boolean staticGrid = canCapture && canReuseHome(currentAlpha);
+        boolean idle = this.transitionContent.settled(this.transitionContentGeneration, staticGrid);
         boolean reused = idle && this.transitionContent.drawIdle(this.currentPanel,
                 this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), nearContent(mouseX, mouseY));
         long animatedBefore = RoundedImageWidget.animatedDraws();
+        boolean partial = false;
         if (!cached && !reused) {
             if (cachedViewport) {
                 this.basePanel.renderWidget(mouseX, mouseY, 0);
                 StencilClipManager.restoreActiveClip();
             }
-            this.currentPanel.renderWidget(mouseX, mouseY, baseDWheel);
+            if (staticGrid && this.currentPanel instanceof HomePanel home
+                    && this.transitionContent.canReplayTiles(home, drawnGeneration, idle)) {
+                home.renderWithTiles(this.transitionContent, mouseX, mouseY);
+                partial = true;
+            } else {
+                this.currentPanel.renderWidget(mouseX, mouseY, baseDWheel);
+            }
             this.contentHitStateStale = false;
         } else if (cached) {
             this.contentHitStateStale = true;
@@ -789,16 +798,17 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.transitionMetrics.finish(cached || reused ? PlayerTransitionMetrics.COMPOSITE
                 : PlayerTransitionMetrics.CONTENT, contentStarted);
 
-        if (canCapture && !reused && drawnPage == this.currentPanel && drawnGeneration == this.transitionContentGeneration
+        if (canCapture && !reused && !partial && drawnPage == this.currentPanel && drawnGeneration == this.transitionContentGeneration
                 && ((HomePanel) this.currentPanel).isTransitionSnapshotReady()) {
             if (animatedBefore != RoundedImageWidget.animatedDraws()) {
                 this.transitionContent.settled(this.transitionContentGeneration, false);
                 idle = false;
+                staticGrid = false;
             }
             long captureStarted = this.transitionMetrics.start();
             this.transitionContent.capture(this.currentPanel, this.transitionContentGeneration,
                     this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                    this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), idle);
+                    this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), idle, staticGrid);
             this.transitionMetrics.finish(PlayerTransitionMetrics.CAPTURE, captureStarted);
         }
         StencilClipManager.endClip();
@@ -857,7 +867,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         double mouseX = coordinates.mouseX();
         double mouseY = coordinates.mouseY();
         if (!PlayerIslandTransition.isRunning() && contentHoverChanged(mouseX, mouseY)) {
-            invalidateTransitionContent();
+            // Hover changes invalidate the composite, but untouched cards still have valid pixels.
+            ++this.transitionContentGeneration;
         }
         this.lastContentMouseX = mouseX;
         this.lastContentMouseY = mouseY;
@@ -897,8 +908,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         SPlayerIcons.beginPlayer(pixelsPerUnit);
         if (motionRunning) MotionTextMasks.begin(SkijaGfx.canvas(), pixelsPerUnit);
         try {
+            PlayerBarCache.begin(!motionRunning && isContentLayoutReady() && !dirty && modal == null
+                    && musicLyricsPanel == null && !scrollCapture.active() && wheel == 0
+                    && !Mouse.isButtonDown(0) && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
+                    && !themeTransitionRenderer.isActive() && !splayerRouteTransition.isRunning()
+                    && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive());
             drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
         } finally {
+            PlayerBarCache.end();
             if (motionRunning) MotionTextMasks.end();
             SPlayerIcons.endPlayer();
         }

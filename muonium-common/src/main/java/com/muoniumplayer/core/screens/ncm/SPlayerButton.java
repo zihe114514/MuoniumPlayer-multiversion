@@ -71,6 +71,23 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private float disabledLevel = -1f;
     private float badgeLevel = -1f;
     private float solidLevel = -1f;
+    private String paintedIcon;
+
+    public boolean hasPointerFeedback() {
+        return isHovering() || hover != 0f || press != 0f || rippleVisible;
+    }
+
+    /** Validate the neutral icon. A moving hover is redrawn with its original hit/tooltip callbacks. */
+    public boolean stableIcon(PlayerBarCache part) {
+        part.watch(this, hover != 0f);
+        return !hasTransformations() && !rippleVisible && press == 0f
+                && !loading.getAsBoolean() && activeLevel == (active.getAsBoolean() ? 1f : 0f)
+                && disabledLevel == (disabled.getAsBoolean() ? 1f : 0f)
+                && badgeLevel == (badge.getAsBoolean() ? 1f : 0f)
+                && solidLevel == (Boolean.TRUE.equals(solidIcon.get()) ? 1f : 0f)
+                && (iconOn == null ? java.util.Objects.equals(paintedIcon, icon.get())
+                        : swap == (iconSwapActive.getAsBoolean() ? 1.0 : 0.0));
+    }
 
     // 首次显示直接采用当前状态。反向时从最后绘制的位置接续。
     private static float stateLevel(float previous, boolean enabled) {
@@ -279,6 +296,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                 this.drawIconSwap(centerX, centerY, inkColor, solid);
             } else {
                 String glyph = this.icon.get();
+                paintedIcon = glyph;
                 if (glyph != null) {
                     if (solidLevel == 0f || solidLevel == 1f) {
                         SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize, inkColor, solid);

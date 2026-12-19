@@ -63,6 +63,19 @@ final class HomeSections {
         /** 这一帧的高度（含板块下方的留白）。 */
         abstract double measure(double width);
 
+        boolean neutral() {
+            return false;
+        }
+
+        boolean needsPointer(double x, double y) {
+            return isClickable() && testHovered(x, y);
+        }
+
+        static boolean resting(float[] levels) {
+            for (float level : levels) if (level > 0) return false;
+            return true;
+        }
+
         /** 首帧前就给出尺寸，网格第一次排版就不错位。 */
         Section primeSize() {
             double width = Math.max(1.0, this.container.getWidth());
@@ -82,6 +95,10 @@ final class HomeSections {
      * {@code text-sm} 单位 + {@code text-xs /50} 说明，右对齐。
      */
     static final class Greeting extends Section {
+        @Override boolean neutral() {
+            return !stats || SPlayerStyle.frameNanos() < refreshStatsAt;
+        }
+
         private final Supplier<String> title;
         private final Supplier<String> subtitle;
         private final boolean stats;
@@ -178,18 +195,28 @@ final class HomeSections {
      */
     static final class DailyHero extends Section {
         private final MusicPlatform platform;
+        private DailyRecommendService.Mix current;
         private final SPlayerButton play;
         private final SPlayerButton queue;
         private static final String[] PREVIEW_NUMBERS = {"01", "02", "03", "04"};
         private final RoundedImageWidget cover;
-        private boolean requested;
+
+        @Override boolean neutral() {
+            return current != null
+                    && !play.hasPointerFeedback() && !queue.hasPointerFeedback();
+        }
+
+        @Override boolean needsPointer(double x, double y) {
+            return isHovered(x, y, play.getX(), play.getY(), play.getWidth(), play.getHeight())
+                    || isHovered(x, y, queue.getX(), queue.getY(), queue.getWidth(), queue.getHeight());
+        }
 
         DailyHero(ScrollPanel container, MusicPlatform platform) {
             super(container);
             this.platform = platform;
+            current = DailyRecommendService.peek(platform);
             this.cover = new RoundedImageWidget(() -> {
-                DailyRecommendService.Mix mix = DailyRecommendService.peek(this.platform);
-                Music first = mix == null ? null : mix.coverTrack();
+                Music first = current == null ? null : current.coverTrack();
                 return first == null ? null : first.getCoverLocation();
             }, 0, 0, 0, 0);
             this.cover.fadeIn();
@@ -217,12 +244,16 @@ final class HomeSections {
             this.addChild(this.play, this.queue);
         }
 
-        private DailyRecommendService.Mix mix() {
-            if (!this.requested) {
-                this.requested = true;
-                DailyRecommendService.ensureLoaded(this.platform, () -> NCMScreen.getInstance().invalidateTransitionContent());
-            }
-            return DailyRecommendService.peek(this.platform);
+        /** The host samples once before layout, even when the page will reuse pixels. */
+        boolean refresh() {
+            DailyRecommendService.Mix next = DailyRecommendService.peek(platform);
+            if (next == current) return false;
+            current = next;
+            return true;
+        }
+
+        boolean available() {
+            return current != null;
         }
 
         private double cardHeight() {
@@ -231,12 +262,12 @@ final class HomeSections {
 
         @Override
         double measure(double width) {
-            return this.mix() == null ? 0.0 : this.cardHeight() + SECTION_GAP;
+            return current == null ? 0.0 : this.cardHeight() + SECTION_GAP;
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            DailyRecommendService.Mix mix = this.mix();
+            DailyRecommendService.Mix mix = current;
             boolean visible = mix != null;
             this.cover.setHidden(!visible);
             this.play.setHidden(!visible);
@@ -345,6 +376,10 @@ final class HomeSections {
      * 「试试手气」始终在。SPlayer 的「心动模式」本播放器没有对应功能，这一格换成「最近播放」。</p>
      */
     static final class QuickActions extends Section {
+        @Override boolean neutral() {
+            return !isHovering() && hovered == -1 && resting(hover);
+        }
+
         private final List<QuickAction> actions = new ArrayList<>();
         private final float[] hover;
         private int hovered = -1;
@@ -489,6 +524,10 @@ final class HomeSections {
      * 一首都没有时是一块虚线框空状态。点哪张就从那一首开始播这六首。
      */
     static final class RepeatListening extends Section {
+        @Override boolean neutral() {
+            return !isHovering() && hovered == -1 && resting(hover) && System.currentTimeMillis() - refreshedAt <= 5_000L;
+        }
+
         private static final int LIMIT = 6;
         private final DashedBorder emptyBorder = new DashedBorder();
         private final RoundedImageWidget[] covers = new RoundedImageWidget[LIMIT];
@@ -652,6 +691,8 @@ final class HomeSections {
 
     /** 歌单网格上方的标题行（{@code text-lg font-semibold} + {@code text-xs /50} 副标题）。 */
     static final class GridTitle extends Section {
+        @Override boolean neutral() { return true; }
+
         private final Supplier<String> title;
         private final Supplier<String> subtitle;
 

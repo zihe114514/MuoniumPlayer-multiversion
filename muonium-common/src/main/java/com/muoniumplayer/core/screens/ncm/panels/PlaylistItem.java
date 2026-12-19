@@ -65,6 +65,7 @@ final class PlaylistItem extends Panel {
     /** 行尾带一颗心动模式按钮（只给「我喜欢的音乐」那一行）；点亮 = 心动模式进行中。 */
     private boolean heartModeTrailing;
     private float heartHover;
+    private boolean paintedHeart;
 
     /** 这一行用的 lucide 图标；null = 没有对应的矢量图标，退回原来的字形/贴图图标。 */
     private String splayerIcon;
@@ -249,6 +250,17 @@ final class PlaylistItem extends Panel {
         return this.showsCover() ? SPlayerStyle.NAV_COVER_ROW_HEIGHT : SPlayerStyle.NAV_ROW_HEIGHT;
     }
 
+    boolean hoverActive() {
+        return hover != 0f || heartHover != 0f;
+    }
+
+    boolean idleRow() {
+        return activeProgress != null
+                && activeProgress.value() == (selected ? 1.0 : 0.0)
+                && (!selected || highlightOffset == 0)
+                && (!heartModeTrailing || paintedHeart == CloudMusic.isHeartModeActive());
+    }
+
     private int inkColor() {
         float t = activeProgress == null ? (selected ? 1f : 0f) : (float) activeProgress.value();
         return this.inkColor(t);
@@ -355,6 +367,7 @@ final class PlaylistItem extends Panel {
         if (this.heartModeTrailing) {
             double[] button = this.heartButton();
             boolean active = CloudMusic.isHeartModeActive();
+            paintedHeart = active;
             boolean over = this.isHovering() && this.inHeartButton(mouseX - x, mouseY - y);
             this.heartHover = SPlayerStyle.approach(this.heartHover, over ? 1f : 0f);
             float inkAlpha = active || over ? 1f : .55f + .45f * this.heartHover;

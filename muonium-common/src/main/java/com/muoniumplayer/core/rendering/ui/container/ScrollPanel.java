@@ -557,11 +557,19 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
 
     /** A quiet wheel alone does not imply a stationary viewport or scrollbar. */
     public boolean isViewportSettled() {
-        return this.layoutSignature != Long.MIN_VALUE && this.actualScrollOffset == this.targetScrollOffset
-                && !this.bar.highlighted() && this.bar.width() == 2.5
+        return isLayoutSettled() && !this.bar.highlighted() && this.bar.width() == 2.5
                 && (this.indicatorAlpha == 0f || this.indicatorAlpha == 1f)
                 && (this.lastScrollInputNanos == 0L
                     || System.nanoTime() - this.lastScrollInputNanos >= INDICATOR_HOLD_NANOS);
+    }
+
+    protected boolean isLayoutSettled() {
+        return this.layoutSignature != Long.MIN_VALUE && this.actualScrollOffset == this.targetScrollOffset
+                && !bar.active();
+    }
+
+    protected boolean indicatorVisible() {
+        return indicatorAlpha > 0f || bar.highlighted() || bar.width() != INDICATOR_WIDTH;
     }
 
     private void performScroll(int dWheel) {
@@ -820,7 +828,8 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
                 for (int j = 0; j < i - first; j++) next.add(previous.get(j));
             }
             if (next != null) next.add(child);
-            double x = slot == null ? child.getRelativeX() : slot.x;
+            // Vertical rows own their horizontal inset, even on frames that reuse their paint.
+            double x = slot == null || alignment == Alignment.VERTICAL ? child.getRelativeX() : slot.x;
             double y = slot == null ? i * stride : slot.y;
             child.setPosition(x, y - actualScrollOffset);
         }
