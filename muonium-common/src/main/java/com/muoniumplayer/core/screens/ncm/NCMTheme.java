@@ -18,6 +18,11 @@ import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 
 /** 播放器主题：读取主题色时实时生效，切换时使用平滑颜色过渡。 */
 public final class NCMTheme {
+    private static final int FRAME_COLOR_COUNT = NCMScreen.ColorType.values().length;
+    private static final int[] FRAME_COLORS = new int[FRAME_COLOR_COUNT];
+    private static boolean frameSnapshotActive;
+    private static float frameLiquidGlass;
+    private static float frameTrueGlass;
 
     private static final Logger LOGGER = new Logger("NCMTheme");
     private static boolean saveFailureReported;
@@ -159,6 +164,7 @@ public final class NCMTheme {
     }
 
     public static synchronized int getColor(NCMScreen.ColorType colorType) {
+        if (frameSnapshotActive && colorType != null) return FRAME_COLORS[colorType.ordinal()];
         load();
         long now = System.nanoTime();
         syncDynamicThemeLocked(true);
@@ -167,6 +173,7 @@ public final class NCMTheme {
 
     /** 液态玻璃材质权重；切入和切出主题时同样平滑变化。 */
     public static synchronized float getLiquidGlassAmount() {
+        if (frameSnapshotActive) return frameLiquidGlass;
         load();
         return getLiquidGlassAmountLocked(System.nanoTime());
     }
@@ -195,8 +202,26 @@ public final class NCMTheme {
      * 读这个数就能让「淡出」和「继续采」同时成立。</p>
      */
     public static synchronized float getTrueGlassAmount() {
+        if (frameSnapshotActive) return frameTrueGlass;
         load();
         return getTrueGlassAmountLocked(System.nanoTime());
+    }
+
+    /** Samples animated theme values once for the whole player frame. */
+    static synchronized void beginFrame(long now) {
+        load();
+        syncDynamicThemeLocked(true);
+        frameSnapshotActive = false;
+        for (NCMScreen.ColorType type : NCMScreen.ColorType.values()) {
+            FRAME_COLORS[type.ordinal()] = getAnimatedColorLocked(type, now);
+        }
+        frameLiquidGlass = getLiquidGlassAmountLocked(now);
+        frameTrueGlass = getTrueGlassAmountLocked(now);
+        frameSnapshotActive = true;
+    }
+
+    static synchronized void endFrame() {
+        frameSnapshotActive = false;
     }
 
     /** 当前预设在忽略用户调色覆盖时的原始颜色。 */

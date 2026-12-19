@@ -365,12 +365,14 @@ public final class SPlayerStyle {
     static void beginFrame(long nowNanos) {
         double delta = FRAME.sample(nowNanos, DEFAULT_FRAME_MILLIS);
         elapsedMillis = delta > 100 ? DEFAULT_FRAME_MILLIS : delta;
+        NCMTheme.beginFrame(nowNanos);
         WidgetFeedback.beginFrame(elapsedMillis);
         frameActive = true;
     }
 
     static void endFrame() {
         WidgetFeedback.endFrame();
+        NCMTheme.endFrame();
         frameActive = false;
     }
 
