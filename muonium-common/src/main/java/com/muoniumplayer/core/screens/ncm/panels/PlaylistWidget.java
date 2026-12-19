@@ -147,6 +147,13 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
     }
 
 
+    boolean keepsCoverHover(double x, double y) {
+        // The enlarged cover can overhang the clickable card. Stay inside both original hit regions.
+        return !isHidden() && emphasizeAnim == 1.0 && coverWidget.isHovering() && testHovered(x, y, -2)
+                && isHovered(x, y, coverWidget.getX(), coverWidget.getY(),
+                        coverWidget.getWidth(), coverWidget.getHeight());
+    }
+
     private RoundedImageWidget createCover() {
         // 封面先用 1×1 建出来；真实几何在构建末尾落一次，之后只在网格列宽变化时重挂。
         RoundedImageWidget cover = new RoundedImageWidget(this::getCoverLocation, 0, 0, 1.0, 1.0);

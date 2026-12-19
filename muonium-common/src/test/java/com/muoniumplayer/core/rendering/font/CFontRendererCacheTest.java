@@ -100,6 +100,51 @@ class CFontRendererCacheTest {
         }
     }
 
+    @Test void movingLabelsTrackPositionTintAndFontAndDoNotAffectOtherCanvases() throws Exception {
+        try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk);
+             Surface moving = Surface.makeRasterN32Premul(360, 110);
+             Surface live = Surface.makeRasterN32Premul(360, 110);
+             Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(360, 110));
+            String label = "音乐 Live 123";
+            for (int pass = 0; pass < 3; pass++) {
+                int scale = pass == 0 ? 1 : 2;
+                int tint = pass == 0 ? 0xFFFF2000 : 0x9000FF00;
+                int x = pass == 0 ? 8 : 16;
+                if (pass == 2) font.retarget(cjk, new java.awt.Font[]{latin}, font.lineBox(), false, null);
+                Canvas output = moving.getCanvas();
+                Canvas reference = live.getCanvas();
+                output.clear(0).resetMatrix().scale(scale, scale);
+                reference.clear(0).resetMatrix().scale(scale, scale);
+                MotionTextMasks.begin(output, scale);
+                try {
+                    font.drawGlyphsOn(output, label, 0, 0, -1, 255, 0, null);
+                    assertTrue(MotionTextMasks.draw(output, cache(font).get(label), label, x, 7, tint));
+                    output.clear(0);
+                    font.drawGlyphsOn(output, label, x, 7, tint, tint >>> 24, 0, null);
+                    font.drawGlyphsOn(reference, label, x, 7, tint, tint >>> 24, 0, null);
+                    assertFalse(MotionTextMasks.draw(reference, cache(font).get(label), label, x, 7, tint));
+                } finally {
+                    MotionTextMasks.end();
+                }
+                assertFalse(MotionTextMasks.draw(output, cache(font).get(label), label, x, 7, tint));
+                assertTrue(live.readPixels(pixels, 0, 0));
+                byte[] expected = pixels.readPixels();
+                assertTrue(moving.readPixels(pixels, 0, 0));
+                byte[] actual = pixels.readPixels();
+                long difference = 0, coverage = 0;
+                for (int i = 0; i < expected.length; i++) {
+                    difference += Math.abs((expected[i] & 255) - (actual[i] & 255));
+                    coverage += expected[i] & 255;
+                }
+                assertTrue(coverage > 0 && difference <= coverage * .03,
+                        "moving label coverage differed by " + difference + " / " + coverage);
+            }
+        } finally {
+            MotionTextMasks.clear();
+        }
+    }
+
     @Test void composedGraphemeUsesOneShapedBlobAndTheSameMeasurementAsDrawing() throws Exception {
         try (CFontRenderer font = new CFontRenderer(latin, 28f, cjk);
              Surface surface = Surface.makeRasterN32Premul(140, 70);

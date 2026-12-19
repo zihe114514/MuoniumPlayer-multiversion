@@ -24,6 +24,7 @@ import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.StencilClipManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
+import com.muoniumplayer.core.rendering.font.MotionTextMasks;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -429,6 +430,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.hostOpen = false;
         this.modelCheck.reset();
         SPlayerIcons.clearPlayerMasks();
+        MotionTextMasks.clear();
         this.navigationRequests.invalidate();
         layers.closeHost();
         ++this.contentHostGeneration;
@@ -843,14 +845,18 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 currentPanelBg.getWidth(), currentPanelBg.getHeight());
     }
 
+    private boolean contentHoverChanged(double x, double y) {
+        if (x == lastContentMouseX && y == lastContentMouseY) return false;
+        if (!(currentPanel instanceof HomePanel home)) return true;
+        if (!nearContent(x, y) && !nearContent(lastContentMouseX, lastContentMouseY)) return false;
+        return !home.keepsCoverHover(lastContentMouseX, lastContentMouseY, x, y);
+    }
+
     private void paintPlayer(PlayerCoordinates coordinates, float pageReveal, float controlsReveal,
                              AbstractWidget<?> modal, int wheel) {
         double mouseX = coordinates.mouseX();
         double mouseY = coordinates.mouseY();
-        if (!PlayerIslandTransition.isRunning()
-                && (mouseX != this.lastContentMouseX || mouseY != this.lastContentMouseY)
-                && (!(currentPanel instanceof HomePanel) || nearContent(mouseX, mouseY)
-                    || nearContent(lastContentMouseX, lastContentMouseY))) {
+        if (!PlayerIslandTransition.isRunning() && contentHoverChanged(mouseX, mouseY)) {
             invalidateTransitionContent();
         }
         this.lastContentMouseX = mouseX;
@@ -887,10 +893,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.basePanel.setBounds(this.getPanelWidth(), this.getPanelHeight());
         this.basePanel.setPosition(this.getPanelX(), this.getPanelY());
         final double cornerRadius = this.getPlayerCornerRadius();
-        SPlayerIcons.beginPlayer(SkijaGfx.guiScale() * coordinates.xScale());
+        double pixelsPerUnit = SkijaGfx.guiScale() * coordinates.xScale();
+        SPlayerIcons.beginPlayer(pixelsPerUnit);
+        if (motionRunning) MotionTextMasks.begin(SkijaGfx.canvas(), pixelsPerUnit);
         try {
             drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
         } finally {
+            if (motionRunning) MotionTextMasks.end();
             SPlayerIcons.endPlayer();
         }
         drawLyricsAndTheme(mouseX, mouseY, input.forTarget(Target.LYRICS), cornerRadius);
@@ -947,23 +956,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
         this.basePanel.setAlpha(alpha);
-        if (cachedViewport) {
-            // 快照已包含内容区底色；这里只画内容区以外的部分，避免半透明背景被叠两次。
-            StencilClipManager.beginClip(() -> {
-                Rect.draw(this.basePanel.getX(), this.basePanel.getY(),
-                        Math.max(0.0, this.currentPanelBg.getX() - this.basePanel.getX()),
-                        this.basePanel.getHeight(), -1);
-                Rect.draw(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
-                        Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()), -1);
-                double contentBottom = this.currentPanelBg.getY() + this.currentPanelBg.getHeight();
-                Rect.draw(this.currentPanelBg.getX(), contentBottom, this.currentPanelBg.getWidth(),
-                        Math.max(0.0, this.basePanel.getY() + this.basePanel.getHeight() - contentBottom), -1);
-            });
-        }
+        int baseDepth = SkijaGfx.saveDepth();
         try {
+            if (cachedViewport) {
+                SkijaGfx.pushMatrix();
+                this.transitionContent.excludeViewport();
+            }
             this.basePanel.renderWidget(mouseX, mouseY, 0);
         } finally {
-            if (cachedViewport) StencilClipManager.endClip();
+            if (cachedViewport) SkijaGfx.restoreDepthTo(baseDepth);
         }
         StencilClipManager.restoreActiveClip();
         PlayerWheel resolved = input.resolveBase(mouseX, mouseY, currentPanelBg.getX(), currentPanelBg.getY(),

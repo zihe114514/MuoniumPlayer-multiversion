@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.font.MotionTextMasks;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
 import com.muoniumplayer.render.skija.DxSession;
@@ -10,6 +11,7 @@ import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.ClipMode;
 import io.github.humbleui.skija.Data;
 import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.FilterTileMode;
@@ -83,6 +85,7 @@ public final class PlayerTransitionContentCache {
     /** Shutdown hook; call before the host releases its Surface/DirectContext. */
     public static void clearAll() {
         SPlayerIcons.clearPlayerMasks();
+        MotionTextMasks.clear();
         INSTANCE.clear();
         if (INSTANCE.effect != null) INSTANCE.effect.close();
         INSTANCE.effect = null;
@@ -261,7 +264,13 @@ public final class PlayerTransitionContentCache {
     }
 
     boolean canDraw(Object page, long contentGeneration, double px, double py, double pw, double ph) {
-        return this.armed && this.generation == contentGeneration && matches(page, px, py, pw, ph);
+        return this.armed && this.generation == contentGeneration && SkijaGfx.active() && matches(page, px, py, pw, ph);
+    }
+
+    /** The outer rounded surface is already clipped and covered by the scaled base. */
+    void excludeViewport() {
+        SkijaGfx.canvas().clipRect(Rect.makeLTRB((float) x, (float) y, (float) (x + width),
+                (float) (y + height)), ClipMode.DIFFERENCE, true);
     }
 
     boolean draw(Object page, long contentGeneration, double px, double py, double pw, double ph, float opacity) {
@@ -277,7 +286,7 @@ public final class PlayerTransitionContentCache {
 
     private boolean drawReadyContent(Object page, long contentGeneration, double px, double py,
                                      double pw, double ph, float opacity) {
-        if (!SkijaGfx.active() || !canDraw(page, contentGeneration, px, py, pw, ph)) {
+        if (!canDraw(page, contentGeneration, px, py, pw, ph)) {
             this.armed = false;
             return false;
         }

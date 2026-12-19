@@ -663,7 +663,11 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 }
             }
             if (blob != null) {
-                drawBlob(canvas, blob, x, y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0), baseArgb, glowSigma, shader);
+                double baseline = y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0);
+                if (shader == null && glowSigma == 0f && MotionTextMasks.draw(canvas, blob, s, x, baseline, baseArgb)) {
+                    return true;
+                }
+                drawBlob(canvas, blob, x, baseline, baseArgb, glowSigma, shader);
             }
             return true;
         }

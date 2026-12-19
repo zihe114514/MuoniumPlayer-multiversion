@@ -153,6 +153,51 @@ class PlaylistBatchRenderProbeTest {
     }
 
     @Test
+    void onlyMotionInsideTheHoveredCoverKeepsTheGridSnapshot() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        PlayList first = new PlayList(70L, "上一张", "", 0, 0L, null, "简介", 0L);
+        PlayList second = new PlayList(71L, "下一张", "", 0, 0L, null, "简介", 0L);
+        HomePanel home = new HomePanel(List.of(first, second), "推荐");
+        home.setBounds(0, 0, WIDTH, HEIGHT);
+        new NCMScreen().setCurrentPanel(home);
+        Method apply = findMethod(HomePanel.class, "applyPendingLayout");
+        Method build = findMethod(HomePanel.class, "buildPendingCards");
+        apply.setAccessible(true);
+        build.setAccessible(true);
+        apply.invoke(home);
+        build.invoke(home);
+        build.invoke(home);
+        ScrollPanel grid = home.scrollPanel;
+        grid.setBounds(0, 0, WIDTH, HEIGHT);
+        grid.finishTransientAnimations();
+        List<PlaylistWidget> cards = grid.getChildren().stream().filter(PlaylistWidget.class::isInstance)
+                .map(PlaylistWidget.class::cast).toList();
+        assertEquals(2, cards.size());
+        PlaylistWidget card = cards.get(0);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
+                // The greeting first takes the grid width, then the cards wrap onto their own row.
+                for (int frame = 0; frame < 3; frame++) grid.renderWidget(-1, -1, 0);
+                double x = card.getX() + card.getWidth() * .5;
+                double y = card.getY() + card.getWidth() * .5;
+                assertFalse(home.keepsCoverHover(x, y, x + 1, y));
+                grid.renderWidget(x, y, 0);
+                assertFalse(home.keepsCoverHover(x, y, x + 1, y));
+                for (int frame = 0; frame < SETTLE_FRAMES; frame++) grid.renderWidget(x, y, 0);
+                assertTrue(home.keepsCoverHover(x, y, x + 1, y - 1));
+                assertFalse(home.keepsCoverHover(x, grid.getY() - 1, x, y));
+                assertFalse(home.keepsCoverHover(x, y, card.getX() + 1, y));
+                assertFalse(home.keepsCoverHover(x, y, x, card.getY() + card.getHeight() - 1));
+                assertFalse(home.keepsCoverHover(x, y, cards.get(1).getX() + 10, y));
+                grid.targetScrollOffset = 10;
+                assertFalse(home.keepsCoverHover(x, y, x + 1, y));
+            }));
+        }
+    }
+
+    @Test
     void batchModeBarAppearsAndSelectionWorks() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
         seedApi();

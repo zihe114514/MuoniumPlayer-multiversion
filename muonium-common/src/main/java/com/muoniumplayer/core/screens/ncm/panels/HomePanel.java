@@ -179,6 +179,26 @@ public class HomePanel extends NCMPanel {
                 && this.scrollPanel.isViewportSettled();
     }
 
+    /** A cover has one action and a fixed hover effect, independent of the pointer's local position. */
+    public boolean keepsCoverHover(double previousX, double previousY, double x, double y) {
+        return scrollPanel instanceof CardGrid grid && isIdleGrid()
+                && grid.keepsHover(previousX, previousY, x, y);
+    }
+
+    private static final class CardGrid extends ScrollPanel {
+        boolean keepsHover(double previousX, double previousY, double x, double y) {
+            // A partially clipped card can report hover even under the header or controls.
+            if (getWidth() <= 16 || getHeight() <= 16
+                    || !testHovered(previousX, previousY, -8) || !testHovered(x, y, -8)) return false;
+            for (AbstractWidget<?> child : getRenderChildren()) {
+                if (child instanceof PlaylistWidget card && card.isHovering()) {
+                    return card.keepsCoverHover(x, y);
+                }
+            }
+            return false;
+        }
+    }
+
     private HomeRequests.Subscription recommendations;
 
     // ─────────────────────────── W2 主页网格几何 ───────────────────────────
@@ -634,7 +654,7 @@ public class HomePanel extends NCMPanel {
         // 页头几何改成固定 token：欢迎语 (12,12)、副标题 (12,39)、内容从 60 起。
         // 以前副标题的 y 是由字体量出来的，字体图集没就绪时的负高度会让它上下跳；
         // 固定值之后占位布局与正式布局共用同一个 contentTop，数据到达时网格不再整体跳一下。
-        scrollPanel = new ScrollPanel();
+        scrollPanel = directTrackFeed ? new ScrollPanel() : new CardGrid();
         this.addChild(scrollPanel);
 
         scrollPanel.setScrollStrength(44);
