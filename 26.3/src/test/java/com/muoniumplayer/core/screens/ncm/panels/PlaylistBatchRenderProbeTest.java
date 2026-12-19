@@ -16,6 +16,7 @@ import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
@@ -150,6 +151,45 @@ class PlaylistBatchRenderProbeTest {
         assertTrue((boolean) get(screen, "closing"));
         assertTrue(screen.getCurrentPanel() == result);
         assertTrue(screen.canNavigateBack());
+    }
+
+    @Test
+    void openingTextUsesSkiaBoundsAndThePlaceholderDoesNotAccumulateScreenAlpha() {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        var ink = FontManager.pf16.getGlyphBounds("国");
+        assertNotNull(ink);
+        double y = SPlayerStyle.centeredTextY(FontManager.pf16, 15);
+        assertEquals(15, y + ink.getTop() + ink.getHeight() * .5, 1e-5);
+        Panel header = new Panel().setBounds(0, 0, 180, 32);
+        var hint = new TextFieldWidget(FontManager.pf16).drawUnderline(false)
+                .setPlaceholder("搜索歌曲").setEnabled(false).setBounds(0, 0, 180, 32);
+        hint.setColor(0xffffff);
+        header.addChild(hint);
+        try (Surface surface = Surface.makeRasterN32Premul(180, 32); Bitmap image = new Bitmap()) {
+            assertTrue(image.allocN32Pixels(180, 32));
+            int[] peaks = new int[4];
+            assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
+                for (int i = 0; i < peaks.length; i++) {
+                    surface.getCanvas().clear(0);
+                    header.setAlpha(i == 0 ? 1 : .2f);
+                    if (i == 3) header.paintLayer(() -> hint.onRender(-1, -1));
+                    else hint.onRender(-1, -1);
+                    assertTrue(surface.readPixels(image, 0, 0));
+                    for (int row = 0; row < 32; row++) {
+                        for (int x = 0; x < 180; x++) {
+                            peaks[i] = Math.max(peaks[i], image.getColor(x, row) >>> 24);
+                        }
+                    }
+                }
+            }));
+            assertTrue(peaks[0] > 15);
+            assertEquals(peaks[0] * .2, peaks[1], 2);
+            assertEquals(peaks[1], peaks[2]);
+            assertEquals(peaks[0], peaks[3]);
+            assertEquals(.2f, header.getAlpha());
+        }
     }
 
     @Test

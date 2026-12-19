@@ -129,6 +129,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
      * 组件的半透明度
      */
     private float alpha = 1.0f;
+    private boolean layerRoot;
 
     /**
      * 只有本控件<em>自己那一层填充</em>的不透明度，默认 1（即完全不参与）。
@@ -777,11 +778,23 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
      * 获取用于渲染的 alpha.
      */
     public float getAlpha() {
+        if (layerRoot) return 1f;
         // 与父组件的 alpha 相乘
         if (this.getParent() != null)
             return this.getParent().getAlpha() * this.alpha;
 
         return this.alpha;
+    }
+
+    /** 将整组透明度留给最终合成。子控件本身的透明度和父子几何仍然有效。 */
+    public final void paintLayer(Runnable draw) {
+        boolean old = layerRoot;
+        layerRoot = true;
+        try {
+            draw.run();
+        } finally {
+            layerRoot = old;
+        }
     }
 
     /**

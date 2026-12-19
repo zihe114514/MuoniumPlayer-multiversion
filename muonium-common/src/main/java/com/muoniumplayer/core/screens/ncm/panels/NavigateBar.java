@@ -30,6 +30,7 @@ import java.util.List;
 public class NavigateBar extends NCMPanel {
 
     final SidebarSearch search;
+    MusicPlatform deferredLibrary;
     private final String sourceIdentity;
     final boolean sourceChanged;
     final SidebarTransitions transitions;
@@ -126,6 +127,13 @@ public class NavigateBar extends NCMPanel {
 
         this.setBeforeRenderCallback(() -> {
             NCMScreen screen = NCMScreen.getInstance();
+            if (deferredLibrary != null && screen.isContentLayoutReady()) {
+                MusicPlatform platform = deferredLibrary;
+                deferredLibrary = null;
+                if (platform == MusicServices.getCurrentPlatform()) {
+                    SidebarLibrary.requestIfMissing(platform, SidebarSections::refreshLibrary);
+                }
+            }
             double panelWidth = screen.getPanelWidth();
             // SPlayer w-60；面板很窄时按比例收，但不窄过能放下图标 + 两个字的宽度。
             double width = Math.max(Math.min(SPlayerStyle.SIDEBAR_WIDTH, panelWidth * .2), Math.min(92.0, panelWidth * .30));
@@ -218,6 +226,17 @@ public class NavigateBar extends NCMPanel {
                 }
             }
             return true;
+        }
+    }
+
+    public void prepareArtwork() {
+        int count = 0;
+        for (AbstractWidget<?> row : playlistPanel.getChildren()) {
+            if (++count > 16) break;
+            if (row instanceof PlaylistItem item) item.prepareArtwork();
+        }
+        for (AbstractWidget<?> child : headerLayer.getChildren()) {
+            if (child instanceof SPlayerButton button) button.prepareIcon();
         }
     }
 

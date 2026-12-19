@@ -20,7 +20,6 @@ import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
 import com.muoniumplayer.core.rendering.svg.SmilSvg;
 import com.muoniumplayer.core.rendering.svg.SvgPlayback;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
 import com.muoniumplayer.core.settings.HudConfig;
@@ -45,35 +44,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     private static final DownloadDynamicIsland INSTANCE = new DownloadDynamicIsland();
 
-    /**
-     * 关闭播放器后的单次轻量落地脉冲。
-     *
-     * <p>只保留一次正向压缩/回弹，不再做多周期摆动。这样从播放器表面交给胶囊时
-     * 轮廓是连续的，且只需很短的反馈窗口，不会把收尾阶段拖成第二段重动画。</p>
-     */
-    private static double absorbWave(double phase) {
-        double clamped = DynamicIslandMath.clamp01(phase);
-        return Math.sin(Math.PI * clamped) * (1.0 - clamped);
-    }
-
-    private static final int PLAYER_LAYOUT_PREWARM_DELAY_FRAMES = 45;
-    private static int hudFramesBeforePlayerPrewarm;
-    private static boolean playerLayoutPrewarmed;
-
-    /**
-     * 上一帧 HUD 中岛屿在屏幕上的实际轮廓，已包含配置缩放、入场缩放、
-     * 可见性偏移以及吸收回弹。
-     */
+    private static final PlayerIslandLanding LANDING = new PlayerIslandLanding();
     private static boolean playerSurfaceTransition;
-    /** 播放器已抵达岛屿锚点；现在施加撞击形变。 */
+    /** 真实岛上一帧的轮廓，已包含用户缩放、入场偏移与回弹。 */
     private static final double[] LIVE_ANCHOR_BOUNDS = {-1.0, -1.0, -1.0, -1.0, -1.0};
-    /** 交接岛屿不得重播正常的从上方滑入的入场动画。 */
-    private static boolean playerAbsorbImpact;
-    private static long playerAbsorbStartedAt;
-    /** 现代岛屿轮廓，灵感来自药丸、玻璃、紧凑状态和卡片表面。 */
-    private static boolean suppressPlayerEntryAnimation;
-    /** 关闭交接的轻量反馈；结束后立即交给常驻岛的正常可见性动画。 */
-    private static final long PLAYER_ABSORB_FEEDBACK_MS = 260L;
     private static final double COMPACT_WIDTH = 40.0;
     private static final double COMPACT_HEIGHT = 16.0;
     private static final double TOP_MARGIN = 6.0;
@@ -269,6 +243,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private double expansionDurationMillis;
     private long expansionLastNanos;
     private boolean expansionClockInitialized;
+    private boolean expansionFromPlayer;
     private final VisibilityClock visibilityClock = new VisibilityClock();
     private double previousMotionX = Double.NaN;
     private double previousMotionY = Double.NaN;
@@ -383,6 +358,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 不依赖绘制的失效维护：跳过覆盖层、换屏、失焦和资源重载也必须取消旧交互。 */
     public static void maintainMusicCardContext() {
+        if (LANDING.active()) LANDING.expire(System.nanoTime());
         MusicCapsuleCard.observePlayback();
         startTrackNoticeIfNeeded();
         Object screen = IslandVisibilityGate.chatScreenIdentity();
@@ -446,7 +422,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
         boolean chat = IslandVisibilityGate.isChatOpen();
         boolean enabled = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand
-                && !playerSurfaceTransition && !playerAbsorbImpact
+                && !playerSurfaceTransition && !LANDING.active()
                 && IslandVisibilityGate.allowTrackNoticeOverlay(scene, chat, playerSurfaceTransition);
         return INSTANCE.musicCardInteraction.claimsSurface(enabled, chat, MusicCapsuleCard.frameHasMusic(),
                 HudConfig.islandExpandTrigger);
@@ -543,33 +519,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (!com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()) {
             com.muoniumplayer.core.management.FontAssetDownload.pollFromRenderThread();
         }
-        prewarmPlayerLayoutOnce();
         boolean ownedLayout = !RenderSystem.FIXED_SCALE;
         if (ownedLayout) WindowAdaptiveScale.beginForced();
         try {
             INSTANCE.renderInternal();
         } finally {
             if (ownedLayout) WindowAdaptiveScale.end();
-        }
-    }
-
-    private static void prewarmPlayerLayoutOnce() {
-        if (playerLayoutPrewarmed) return;
-        if (++hudFramesBeforePlayerPrewarm < PLAYER_LAYOUT_PREWARM_DELAY_FRAMES) return;
-        // 播放器转场/收尾正在播时整树预热（控件树重建 + 主页构造）会把几十毫秒的重活砸进
-        // 形变帧 —— 典型场景：进世界后立刻开播放器，第 45 帧正好落在展开动画中段。
-        // 顺延到转场不再忙的 HUD 空闲帧再执行（isBusy 含完全展开态：播放器已经真开过的
-        // 话，预热本就失去了服务对象，本次会话不再执行是无害的正确行为）；闸门未置位，
-        // 下一帧到期直接重试。
-        if (com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.isBusy()) {
-            return;
-        }
-        try {
-            NCMScreen.prewarmLayout();
-            playerLayoutPrewarmed = NCMScreen.isLayoutPrewarmComplete();
-        } catch (Throwable t) {
-            // 预热永远不允许影响 HUD；真正打开播放器时 initGui 仍会走完整布局。
-            System.err.println("[MuoniumPlayer] 播放器布局预热失败: " + t);
         }
     }
 
@@ -585,7 +540,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             INSTANCE.completionVisibleClock.pause();
             return false;
         }
-        return INSTANCE.visibility > .001f || playerAbsorbImpact
+        return INSTANCE.visibility > .001f || LANDING.active()
                 || noticeType != IslandNoticeType.NONE || AutomixTransitionAnimation.islandFrame() != null
                 || needsTrackNoticeOverlay();
     }
@@ -594,21 +549,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return !scene.playerUiOpen && IslandVisibilityGate.allowSurface(scene);
     }
 
-    /** 紧凑岛屿的基础颜色，在 t=0 时被播放器形变使用。 */
+    /** 全屏转场或搜索接手表面，上一段回弹到此结束。 */
     public static void beginPlayerSurfaceTransition() {
         playerSurfaceTransition = true;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = true;
+        LANDING.cancel();
+        SkijaHudCache.markDirty();
     }
 
     /** 播放器展开结束后清理形变状态；全局岛仍须等玩家离开播放器界面才可绘制。 */
     public static void finishPlayerSurfaceTransition() {
         if (!playerSurfaceTransition) return;
         playerSurfaceTransition = false;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = false;
+        LANDING.cancel();
         INSTANCE.visibility = 0f;
         INSTANCE.expansion = 0.0;
         INSTANCE.contentAlpha = 0f;
@@ -628,12 +580,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         musicCardOwnsSurface = false;
     }
 
-    /** 即使没有正在进行的下载，HUD 编辑器也使用此实时尺寸预览。 */
+    /** 反向收起时，前一段展开可能还没有跑到重置岛时钟的那一帧。 */
     public static void preparePlayerAbsorb() {
-        playerSurfaceTransition = true;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = true;
+        beginPlayerSurfaceTransition();
+        INSTANCE.resetExpansionClock();
+        INSTANCE.resetMotionBlur();
         INSTANCE.visibility = HudConfig.dynamicIslandEnabled ? 1f : 0f;
         INSTANCE.expansion = 0.0;
         INSTANCE.contentAlpha = 0f;
@@ -649,21 +600,23 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         musicCardOwnsSurface = false;
     }
 
-    /** 在使用紧凑图标后，于全局岛屿中显示当前主题。 */
+    /** 换屏与第一次 HUD 绘制之间也可能立即重开，先发布紧凑落点。 */
     public static void beginPlayerAbsorbImpact() {
         playerSurfaceTransition = false;
-        playerAbsorbImpact = true;
-        playerAbsorbStartedAt = System.currentTimeMillis();
-        suppressPlayerEntryAnimation = true;
         INSTANCE.visibility = HudConfig.dynamicIslandEnabled ? 1f : 0f;
+        if (HudConfig.dynamicIslandEnabled) {
+            double[] bounds = getAnchorBounds();
+            System.arraycopy(bounds, 0, LIVE_ANCHOR_BOUNDS, 0, bounds.length);
+            double scale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
+            LANDING.start(System.nanoTime(), bounds[2] / scale, bounds[3] / scale);
+        }
+        SkijaHudCache.markDirty();
     }
 
-    /** 在全局岛屿中显示实际生效的全屏播放器缩放。 */
     public static void cancelPlayerSurfaceTransition() {
         playerSurfaceTransition = false;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = false;
+        LANDING.cancel();
+        SkijaHudCache.markDirty();
     }
 
     /**
@@ -687,22 +640,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 ? (MusicCapsuleCard.rowContentActive() ? MusicCapsuleCard.ROW_HEIGHT : COMPACT_HEIGHT)
                 : COMPACT_HEIGHT));
 
-        /** 显示持久化的音乐音量及配套的进度指示。 */
-        /** 显示稳定的转码卡片；进度更新只移动进度条，不会重启入场动画。 */
-        if (playerAbsorbImpact && playerAbsorbStartedAt > 0L) {
-            double phase = DynamicIslandMath.clamp01((System.currentTimeMillis() - playerAbsorbStartedAt)
-                    / (double) PLAYER_ABSORB_FEEDBACK_MS);
-            double wave = absorbWave(phase);
-            localWidth *= 1.0 + .28 * wave;
-            localHeight *= 1.0 - .36 * wave;
-        }
 
         double configuredScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
         double width = localWidth * configuredScale;
         double height = localHeight * configuredScale;
         double localRadius = compactRadius(style, localHeight);
-        /** 更新转码进度，但不发布新的通知版本。 */
-        // 停滞的解码器会停止移动进度条；下方的看门狗正是对此作出响应。
         // 锚点恒按布局轴上报（与岛渲染同一轴），不随 FIXED_SCALE 状态翻转；
         // 消费方（播放器转场、岛内搜索）用 WindowAdaptiveScale.islandToCurrent* 折算。
         double centerX = RenderSystem.getLayoutWidth() * .5;
@@ -713,7 +655,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return new double[]{x, y, width, height, localRadius * configuredScale};
     }
 
-    /** 在配置的完成保持时长内显示已校验的转换结果。 */
+    /** 正在显示的岛按上一帧取样，收起目标始终用未变形的紧凑轮廓。 */
     public static double[] getLiveAnchorBounds() {
         if (INSTANCE.visibility > .72
                 && LIVE_ANCHOR_BOUNDS[2] > 1.0 && LIVE_ANCHOR_BOUNDS[3] > 1.0) {
@@ -1587,11 +1529,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     private void renderInternal() {
         long now = System.currentTimeMillis();
-        if (playerAbsorbImpact && now - playerAbsorbStartedAt >= PLAYER_ABSORB_FEEDBACK_MS) {
-            playerAbsorbImpact = false;
-            playerAbsorbStartedAt = 0L;
-            suppressPlayerEntryAnimation = false;
-        }
         advanceQueuedNotice(now);
         if (playerSurfaceTransition) {
             pauseNoticeClock();
@@ -1629,6 +1566,14 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
 
         boolean enabled = HudConfig.dynamicIslandEnabled;
+        long animationNanos = System.nanoTime();
+        if (LANDING.active()) {
+            if (enabled && !scene.playerListVisible) LANDING.advance(animationNanos);
+            else LANDING.cancel();
+            // 空闲 HUD 可降到 10Hz。只在交接期间要求下一显示帧重画。
+            SkijaHudCache.markDirty();
+        }
+        boolean playerAbsorbImpact = LANDING.active();
         // Playback is sampled once by maintainMusicCardContext before any HUD/Screen gate.
         CloudMusic.PlaybackSnapshot playback = MusicCapsuleCard.currentSnapshot();
         MusicCapsuleCard.updateTrackNoticePlayback(playback);
@@ -1838,9 +1783,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
         // 保持内容布局不变，让整个岛滑出，松键时从当前可见度反向播放。
         boolean visibleTarget = shown && !scene.playerListVisible;
-        visibility = visibilityClock.tick(visibility, visibleTarget, System.nanoTime(),
+        visibility = visibilityClock.tick(visibility, visibleTarget, animationNanos,
                 visibleTarget ? HudConfig.dynamicIslandExpandSpeed : HudConfig.dynamicIslandCollapseSpeed);
-        expansion = tickIslandExpansion(shown, expansionGoal, frameDelta);
+        expansion = tickIslandExpansion(shown, expansionGoal, animationNanos);
         contentAlpha = (float) DynamicIslandMath.clamp01(expansion);
         contentTransition = (float) DynamicIslandMath.clamp01(expansion);
         double contentSpeed = DynamicIslandMath.clamp(HudConfig.dynamicIslandContentSpeed, .4, 2.5);
@@ -1951,6 +1896,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     private void resetBlockedSurface() {
+        LANDING.cancel();
         visibility = 0f;
         expansion = 0.0;
         contentAlpha = 0f;
@@ -2260,6 +2206,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             animatedExpandedHeight = expandedHeight;
         }
 
+        if (!preview && LANDING.active()) {
+            // 有曲目时播放器落在整条音乐行，不能再从 40×16 的空胶囊起跳。
+            compactWidth = LANDING.width(compactWidth);
+            compactHeight = LANDING.height(compactHeight);
+        }
         double width = DynamicIslandMath.lerp(compactWidth, expandedWidth, expansionValue);
         double height = DynamicIslandMath.lerp(compactHeight, expandedHeight, expansionValue);
         if (returningIsland) {
@@ -2301,18 +2252,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
         if (!preview) previousCardTransitionActive = cardTransitionActive;
 
-        // Apple 风格的撞击：进入的表面以紧凑胶囊形态落下，先被挤压成
-        // 水平宽、垂直扁的形状，然后回弹得更高/更窄，最后稳定下来。
-        double absorbGlow = 0.0;
-        if (playerAbsorbImpact && playerAbsorbStartedAt > 0L) {
-            double phase = DynamicIslandMath.clamp01((now - playerAbsorbStartedAt)
-                    / (double) PLAYER_ABSORB_FEEDBACK_MS);
-            double wave = absorbWave(phase);
-            width *= 1.0 + .28 * wave;
-            height *= 1.0 - .36 * wave;
-            absorbGlow = (1.0 - phase)
-                    * (.28 + .72 * Math.min(1.0, Math.abs(wave) * 1.8));
-        }
+        double wave = preview ? 0 : LANDING.wave();
+        width *= 1.0 + .28 * wave;
+        height *= 1.0 - .36 * wave;
+        double absorbGlow = wave;
 
         double visibilityEase = DynamicIslandMath.smoothStep(alpha);
         // 回弹胶囊的静息位置比其他样式低 1px；入场滑动的起点跟着一起挪，否则收起高度会出现两套。
@@ -2325,7 +2268,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (anchorFrame != null) y += anchorFrame.anchorY();
 
         double entryScale = 1.0;
-        if (!preview && animationStart > 0L && !suppressPlayerEntryAnimation) {
+        if (!preview && animationStart > 0L && !LANDING.active() && !playerSurfaceTransition) {
             double entranceDuration = DynamicIslandMath.clamp(HudConfig.dynamicIslandEntranceDuration,
                     150.0, 260.0);
             double entryProgress = DynamicIslandMath.clamp01((now - animationStart) / entranceDuration);
@@ -2764,9 +2707,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         SkijaGfx.setColor(1f, 1f, 1f, 1f);
     }
 
-    private double tickIslandExpansion(boolean visibleTarget, double target, double frameDelta) {
+    private double tickIslandExpansion(boolean visibleTarget, double target, long nowNanos) {
         double safeTarget = DynamicIslandMath.clamp01(target);
-        long nowNanos = System.nanoTime();
         if (!expansionClockInitialized) {
             expansionClockInitialized = true;
             expansionFrom = expansion;
@@ -2778,6 +2720,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (Math.abs(safeTarget - expansionClockTarget) > .001) {
             expansionFrom = expansion;
             expansionClockTarget = safeTarget;
+            expansionFromPlayer = LANDING.active() && expansionFrom == 0 && safeTarget > 0;
             expansionElapsedMillis = 0.0;
             expansionLastNanos = nowNanos;
             double configured = visibleTarget ? HudConfig.dynamicIslandExpandSpeed
@@ -2789,12 +2732,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 return expansion;
             }
         }
-        double dt = expansionLastNanos <= 0L ? 0.0
-                : Math.max(0.0, Math.min(40.0, (nowNanos - expansionLastNanos) / 1_000_000.0));
+        double dt = Math.max(0.0, Math.min(expansionFromPlayer ? 1000.0 / 30.0 : 40.0,
+                (nowNanos - expansionLastNanos) / 1_000_000.0));
         expansionLastNanos = nowNanos;
         expansionElapsedMillis = Math.min(expansionDurationMillis, expansionElapsedMillis + dt);
         double progress = expansionDurationMillis <= 0.0 ? 1.0 : expansionElapsedMillis / expansionDurationMillis;
-        double eased = com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
+        // 播放器落下时速度为零。外层已经对几何做了 smoothStep，再套快速起步曲线会突然拉长。
+        // 整段保留同一曲线，慢速档即使晚于回弹结束也不跳回原过渡。
+        double eased = expansionFromPlayer ? progress
+                : com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
         expansion = DynamicIslandMath.lerp(expansionFrom, expansionClockTarget, eased);
         if (expansionElapsedMillis >= expansionDurationMillis) expansion = expansionClockTarget;
         return expansion;
@@ -2823,6 +2769,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         liveAnchorLocalHeight = -1.0;
         visibilityClock.reset();
         expansionClockInitialized = false;
+        expansionFromPlayer = false;
         expansionFrom = 0.0;
         expansionClockTarget = 0.0;
         expansionElapsedMillis = 0.0;
@@ -3703,7 +3650,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 输入与绘制共用场景门禁；通知、下载和曲线不再阻塞音乐卡。 */
     private static boolean musicCardSurfaceBlockedNow() {
-        return playerSurfaceTransition || playerAbsorbImpact
+        return playerSurfaceTransition || LANDING.active()
                 || !IslandVisibilityGate.allowTrackNoticeOverlay(IslandVisibilityGate.capture(),
                 IslandVisibilityGate.isChatOpen(), playerSurfaceTransition);
     }

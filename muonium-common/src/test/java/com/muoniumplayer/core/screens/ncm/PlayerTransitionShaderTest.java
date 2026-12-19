@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.PaintMode;
@@ -33,6 +34,49 @@ class PlayerTransitionShaderTest {
     @BeforeAll
     static void loadNative() {
         assertTrue(SkijaNatives.ensureLoaded());
+    }
+
+    @Test
+    void fastReopenReusesIconMasksUntilScaleChangeOrTimeout() throws Exception {
+        var field = SPlayerIcons.class.getDeclaredField("MASKS");
+        field.setAccessible(true);
+        var icons = (java.util.Map<?, ?>) field.get(null);
+        try (Surface scratch = Surface.makeRasterN32Premul(80, 80)) {
+            assertTrue(SkijaGfx.renderTo(scratch.getCanvas(), () -> {
+                PlayerMotionPaint.begin(2, true);
+                try {
+                    assertTrue(SPlayerIcons.draw(SPlayerIcons.HOME, 18, 20, 12, -1));
+                } finally {
+                    PlayerMotionPaint.end(true);
+                }
+                Object first = icons.get(SPlayerIcons.HOME);
+                assertNotNull(first);
+                long closed = System.nanoTime();
+                PlayerMotionPaint.park(closed);
+                PlayerMotionPaint.expire(closed + 1_000_000_000L);
+                PlayerMotionPaint.begin(2, true);
+                try {
+                    PlayerMotionPaint.expire(closed + 5_000_000_000L);
+                    assertSame(first, icons.get(SPlayerIcons.HOME));
+                } finally {
+                    PlayerMotionPaint.end(true);
+                }
+                PlayerMotionPaint.begin(3, true);
+                try {
+                    assertFalse(icons.containsKey(SPlayerIcons.HOME));
+                    assertTrue(SPlayerIcons.draw(SPlayerIcons.HOME, 18, 20, 12, -1));
+                } finally {
+                    PlayerMotionPaint.end(true);
+                }
+                PlayerMotionPaint.park(0);
+                PlayerMotionPaint.expire(3_999_999_999L);
+                assertNotNull(icons.get(SPlayerIcons.HOME));
+                PlayerMotionPaint.expire(4_000_000_000L);
+                assertTrue(icons.isEmpty());
+            }));
+        } finally {
+            PlayerMotionPaint.clear();
+        }
     }
 
     @Test

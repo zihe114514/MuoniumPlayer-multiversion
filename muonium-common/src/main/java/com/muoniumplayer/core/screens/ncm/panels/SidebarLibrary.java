@@ -35,7 +35,7 @@ record SidebarLibrary(List<PlayList> account, List<PlayList> subscribed, String 
             default -> CloudMusic.playLists;
         };
         if (!usesNeteaseLibrary(platform) && platform != MusicPlatform.YOUTUBE) {
-            if (MusicServices.isLoggedIn(platform)) requestMissing(platform, refresh);
+            if (refresh != null) requestIfMissing(platform, refresh);
             if (rows == null || rows.isEmpty()) return new SidebarLibrary(List.of(), List.of(), emptyStatus(platform));
         }
         return group(platform, rows);
@@ -49,7 +49,8 @@ record SidebarLibrary(List<PlayList> account, List<PlayList> subscribed, String 
                 rows.stream().filter(PlayList::isSubscribed).toList(), null);
     }
 
-    private static void requestMissing(MusicPlatform platform, Runnable refresh) {
+    static void requestIfMissing(MusicPlatform platform, Runnable refresh) {
+        if (usesNeteaseLibrary(platform) || platform == MusicPlatform.YOUTUBE || !MusicServices.isLoggedIn(platform)) return;
         switch (platform) {
             case QQ -> {
                 if (!MusicServices.QQ.areQQUserPlaylistsLoaded()) MusicServices.QQ.ensureQQUserPlaylistsAsync(refresh);

@@ -12,6 +12,7 @@ import io.github.humbleui.skija.ClipMode;
 import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.SamplingMode;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.Rect;
 
@@ -32,9 +33,10 @@ public enum PlayerBarCache {
     private static long uploads;
     private static CFontRenderer regular, bold;
     private static long regularRevision, boldRevision;
-    private static boolean prepared, disabled;
+    private static boolean prepared, disabled, moving;
 
     private Image image;
+    private Rect source, destination;
     private AbstractWidget<?> owner;
     private double x, y, width, height;
     private int left, top;
@@ -47,7 +49,8 @@ public enum PlayerBarCache {
         band = new Band(vertical);
     }
 
-    static void begin(boolean ready) {
+    static void begin(boolean ready, boolean inMotion) {
+        moving = inMotion;
         if (!ready || disabled || ClientSettings.SHOW_WIDGET_BOUNDARY || !SkijaGfx.active()) {
             invalidate();
             return;
@@ -113,11 +116,13 @@ public enum PlayerBarCache {
     public void reset() {
         if (image != null) image.close();
         image = null;
+        source = destination = null;
         owner = null;
     }
 
     public boolean beginPart(AbstractWidget<?> view, double mouseX, double mouseY, int wheel) {
-        if (host == null || wheel != 0 || view.isHidden() || view.getAlpha() != 1f
+        if (host == null || wheel != 0 || view.isHidden()
+                || (moving ? view.getAlpha() <= 0 : view.getAlpha() != 1f)
                 || view.getWidth() <= 0 || view.getHeight() <= 0) return false;
         this.mouseX = mouseX;
         this.mouseY = mouseY;
@@ -156,7 +161,10 @@ public enum PlayerBarCache {
             stableSince = now;
             return false;
         }
-        if (image == null && (live || prepared || now - stableSince < SETTLE_NANOS)) return false;
+        // 收起只消费已就绪的图。展开先让控件走完真实布局，再按最终分辨率每帧最多建一块。
+        if (moving && live) return false;
+        if (image == null && (live || prepared || PlayerIslandTransition.isClosing()
+                || now - stableSince < (moving ? 24_000_000L : SETTLE_NANOS))) return false;
         boolean drawing = false;
         long animated = RoundedImageWidget.animatedDraws();
         try {
@@ -172,10 +180,21 @@ public enum PlayerBarCache {
                     Canvas target = layer.getCanvas();
                     target.clear(0).translate(tx - left, ty - top).scale(sx, sy);
                     drawing = true;
-                    if (!SkijaGfx.renderLayer(target, render)) return false;
+                    if (!SkijaGfx.renderLayer(target, () -> view.paintLayer(render))) return false;
                     drawing = false;
                     image = layer.makeImageSnapshot();
+                    if (image == null) return false;
+                    source = Rect.makeXYWH(0, 0, w, h);
+                    destination = Rect.makeXYWH((left - tx) / sx, (top - ty) / sy, w / sx, h / sy);
                 }
+            }
+            if (moving) {
+                // 继承正在形变的外层矩阵和圆角裁剪，不能沿用静止回放的 resetMatrix。
+                int alpha = Math.max(0, Math.min(255, Math.round(view.getAlpha() * 255f)));
+                host.drawImageRect(image, source, destination, SamplingMode.LINEAR,
+                        SkijaGfx.fill((alpha << 24) | 0xFFFFFF), true);
+                if (animated != RoundedImageWidget.animatedDraws()) reset();
+                return true;
             }
             if (live && !band.fits(children)) return false;
             host.save();

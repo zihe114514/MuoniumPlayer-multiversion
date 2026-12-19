@@ -6,7 +6,6 @@ import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -215,13 +214,17 @@ public final class SPlayerStyle {
     /**
      * 一行文字垂直居中时传给 {@code drawString} 的 y。
      *
-     * <p>按中日韩字身（「国」）的墨迹带居中，与 {@code NcmSheet#inkTop} 同一口径：同一行里
+     * <p>按中日韩字身（「国」）的墨迹带居中，用当前 Skia 字体与回退链的实际字形。同行
      * 中文、数字、拉丁混排时基线一致，不会因为某一行全是小写字母就往上飘。</p>
      */
     public static double centeredTextY(CFontRenderer font, double centerY) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
-        if (ink == null) return centerY - font.getStringHeight("国") * .5;
-        return ink.alignCenterY(centerY);
+        return centerY - textCenterOffset(font);
+    }
+
+    private static double textCenterOffset(CFontRenderer font) {
+        // getGlyphBounds 与实际绘制共用基线，切换字体时也会失效。避免首帧再初始化一套 AWT 字体。
+        var ink = font.getGlyphBounds("国");
+        return ink == null ? font.getStringHeight("国") * .5 : ink.getTop() + ink.getHeight() * .5;
     }
 
     /** 在 {@code (x, centerY)} 左对齐、垂直居中地画一行文字，超宽截断。 */
@@ -261,10 +264,7 @@ public final class SPlayerStyle {
         if ((argb >>> 24) == 0 || text == null || text.isEmpty() || scale <= 0) return 0;
         String shown = maxWidth > 0 ? truncate(font, text, maxWidth / scale) : text;
         double textWidth = font.getStringWidthD(shown) * scale;
-        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
-        double baseline = ink == null
-                ? centerY - font.getStringHeight("国") * .5 * scale
-                : centerY - (ink.offsetY + ink.height * .5) * scale;
+        double baseline = centerY - textCenterOffset(font) * scale;
         font.drawString(shown, x, baseline, (float) scale, argb);
         return textWidth;
     }

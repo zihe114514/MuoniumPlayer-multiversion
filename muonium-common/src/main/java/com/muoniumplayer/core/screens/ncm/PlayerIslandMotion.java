@@ -146,10 +146,9 @@ public final class PlayerIslandMotion {
     public double tick(long now) {
         lastFrameMillis = clock.step(now, running ? durationMillis : Double.POSITIVE_INFINITY);
         if (!running || lastFrameMillis == 0.0) return lastFrameMillis;
-        // 展开保留原有 30Hz 上限。收起允许稳定低帧率按实时间推进，只削去突增的部分。
-        // 记录限幅前的间隔，使持续降帧能在下一帧适应，不累积需要追赶的时间。
-        double limit = opening ? NEIGHBOR_MILLIS : previousIntervalMillis > 0
-                ? Math.max(NEIGHBOR_MILLIS, previousIntervalMillis * 2) : Double.POSITIVE_INFINITY;
+        // 收起的首个间隔也可能包含切换图层的长帧，不能在尚无历史时跨过大半段行程。
+        // 保留限幅前的间隔，持续低帧率的收起从下一帧起按实际节奏推进，不追帧。
+        double limit = opening ? NEIGHBOR_MILLIS : Math.max(NEIGHBOR_MILLIS, previousIntervalMillis * 2);
         previousIntervalMillis = lastFrameMillis;
         if (lastFrameMillis > limit + .000001) lastFrameMillis = limit;
         elapsedMillis = Math.min(durationMillis, elapsedMillis + lastFrameMillis);

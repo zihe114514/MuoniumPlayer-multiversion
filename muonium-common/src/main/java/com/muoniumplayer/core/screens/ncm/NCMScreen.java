@@ -24,7 +24,6 @@ import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.StencilClipManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
-import com.muoniumplayer.core.rendering.font.MotionTextMasks;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -66,10 +65,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 统一的播放器外框线宽；内容裁剪使用同一尺寸，避免模糊污染外框。 */
     public static final double PLAYER_BORDER_THICKNESS = .8;
 
-    /** 侧栏/控制栏等基础控件树是否已经在后台 HUD 帧预热过。 */
+    /** 空闲预热与真实打开使用同一进度。前四段依次为底板、侧栏、控制栏、队列。 */
     private static boolean layoutPrewarmed;
-    /** 预热后的第一次 initGui 可以复用这棵基础控件树；后续 markDirty 仍要完整重建。 */
-    private static boolean skipNextLayoutAfterPrewarm;
 
     private AbstractWidget<?> captureLayer;
     private final ScrollInput.Capture scrollCapture = ScreenInput.scrollCapture();
@@ -250,8 +247,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         boolean reopening = !this.hostOpen;
         if (reopening) {
             this.sponsorDeferredForHost = false;
-            this.initialLayoutStage = this.currentPanel == null
-                    ? (skipNextLayoutAfterPrewarm ? 5 : 1) : 0;
+            this.initialLayoutStage = PlayerOpeningReveal.nextStage(prewarmStage, this.currentPanel != null);
+        }
+        // resize 也会再次进入 initGui。收起方向由下一帧按新尺寸重定向，不重启展开。
+        if (!reopening && this.closing && PlayerIslandTransition.isClosing()) {
+            this.transitionContent.clear();
+            PlayerBarCache.clearAll();
+            return;
         }
         this.hostOpen = true;
         alpha = 0f;
@@ -267,10 +269,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             ((HomePanel) this.currentPanel).onHostOpened();
         }
         if (reopening && this.currentPanel != null) this.currentPanel.resumeContent();
-        if (this.currentPanel == null && this.initialLayoutStage != 0) {
-            skipNextLayoutAfterPrewarm = false;
-            if (reopening) this.dirty = false;
-        }
+        if (reopening && this.initialLayoutStage != 0) this.dirty = false;
 
         if (this.musicLyricsPanel != null)
             this.musicLyricsPanel.onInit();
@@ -306,7 +305,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     public void markDirty() {
         this.dirty = true;
-        skipNextLayoutAfterPrewarm = false;
+        if (!this.hostOpen) discardPreparedLayout();
         this.keepAliveFavorites = null;
         invalidateTransitionContent();
     }
@@ -338,7 +337,13 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.transitionContent.invalidateTiles();
     }
 
-    /** HUD 每次只预热一段；成功后才推进，冷开可以复用已经完成的基础树。 */
+    private void discardPreparedLayout() {
+        if (this.currentPanel != null) return;
+        prewarmStage = 0;
+        layoutPrewarmed = false;
+    }
+
+    /** 空闲客户端每次只准备一段，不阻挡用户随时打开。 */
     public static boolean isLayoutPrewarmComplete() {
         return layoutPrewarmed;
     }
@@ -346,21 +351,21 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public static void prewarmLayout() {
         if (layoutPrewarmed) return;
         NCMScreen screen = getInstance();
-        if (screen.hostOpen) return;
+        if (screen.hostOpen || screen.currentPanel != null) return;
         switch (prewarmStage) {
             case 0: screen.layoutSurface(); break;
             case 1: screen.layoutNavigation(); break;
             case 2: screen.layoutControls(); break;
-            case 3:
-                screen.layoutQueue();
-                skipNextLayoutAfterPrewarm = true;
-                break;
+            case 3: screen.layoutQueue(); break;
             case 4: HomePanel.prewarm(); break;
             case 5: PlayerIconAssets.prewarm(); break;
+            case 6: PlayerMotionPaint.prepare(PlayerMotionPaint::prepareSurface); break;
+            case 7: PlayerMotionPaint.prepare(screen.playlistsPanel::prepareArtwork); break;
+            case 8: PlayerMotionPaint.prepare(screen.controlsBar::prepareArtwork); break;
             default: return;
         }
         ++prewarmStage;
-        layoutPrewarmed = prewarmStage >= 6;
+        layoutPrewarmed = prewarmStage >= 9;
     }
 
     public void checkDirty() {
@@ -386,11 +391,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
              * 歌单详情、搜索结果等页面点击刷新后被强制送回主页。
              */
             NCMPanel panelBeforeLayout = this.currentPanel;
-            if (skipNextLayoutAfterPrewarm) {
-                skipNextLayoutAfterPrewarm = false;
-            } else {
-                this.layout();
-            }
+            this.layout();
 
             if (panelBeforeLayout == null) {
                 // 首次打开播放器仍默认进入主页。
@@ -429,10 +430,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void onGuiClosed() {
         cancelPointer();
         this.hostOpen = false;
+        if (this.dirty) discardPreparedLayout();
         this.modelCheck.reset();
-        SPlayerIcons.clearPlayerMasks();
         PlayerBarCache.clearAll();
-        MotionTextMasks.clear();
+        PlayerMotionPaint.park(System.nanoTime());
         this.navigationRequests.invalidate();
         layers.closeHost();
         ++this.contentHostGeneration;
@@ -555,10 +556,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             case 1: this.layoutSurface(); break;
             case 2: this.layoutNavigation(); break;
             case 3: this.layoutControls(); break;
-            case 4:
-                this.layoutQueue();
-                prewarmStage = Math.max(prewarmStage, 4);
-                break;
+            case 4: this.layoutQueue(); break;
             case 5:
                 this.setCurrentPanel(new HomePanel());
                 this.initialLayoutStage = 0;
@@ -567,6 +565,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 return;
             default: return;
         }
+        // ESC 可中断装配；再打开从下一段继续，绝不重复追加同一批子控件。
+        prewarmStage = Math.max(prewarmStage, this.initialLayoutStage);
         ++this.initialLayoutStage;
         this.transitionMetrics.finish(PlayerTransitionMetrics.PREPARE, started);
     }
@@ -877,11 +877,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 弹窗为模态：滚轮只应作用于弹窗自己的列表，不能穿透到下层的 basePanel/controlsBar/歌词页。
         // 弹窗是居中绘制在歌单之上的，鼠标停在弹窗列表上时同样落在下层列表里，不拦截就会两层一起滚。
         // 队列抽屉同理：它盖在内容页上，滚它的时候下面的歌单必须停住。
-        boolean queueCapturesWheel = this.playQueuePanel != null
+        boolean queueCapturesWheel = wheel != 0 && this.playQueuePanel != null
                 && this.playQueuePanel.capturesWheel(mouseX, mouseY);
         boolean headerMenu = playlistsPanel != null
                 && playlistsPanel.getHeaderLayer() != null && playlistsPanel.getHeaderLayer().isMenuOpen();
-        boolean controlsCapture = controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY);
+        boolean controlsCapture = wheel != 0 && controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY);
         boolean menu = headerMenu || (currentPanel != null && currentPanel.openContentMenu() != null);
         if (controlsBar != null) {
             controlsBar.prepareInput(modal != null || musicLyricsPanel != null || menu || closing
@@ -905,19 +905,18 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.basePanel.setPosition(this.getPanelX(), this.getPanelY());
         final double cornerRadius = this.getPlayerCornerRadius();
         double pixelsPerUnit = SkijaGfx.guiScale() * coordinates.xScale();
-        SPlayerIcons.beginPlayer(pixelsPerUnit);
-        if (motionRunning) MotionTextMasks.begin(SkijaGfx.canvas(), pixelsPerUnit);
+        PlayerMotionPaint.begin(pixelsPerUnit, motionRunning);
         try {
-            PlayerBarCache.begin(!motionRunning && isContentLayoutReady() && !dirty && modal == null
+            PlayerBarCache.begin(initialLayoutStage == 0 && shouldDrawPlayerContent()
+                    && (motionRunning || openingReveal.isComplete()) && !dirty && modal == null
                     && musicLyricsPanel == null && !scrollCapture.active() && wheel == 0
                     && !Mouse.isButtonDown(0) && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
                     && !themeTransitionRenderer.isActive() && !splayerRouteTransition.isRunning()
-                    && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive());
+                    && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive(), motionRunning);
             drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
         } finally {
             PlayerBarCache.end();
-            if (motionRunning) MotionTextMasks.end();
-            SPlayerIcons.endPlayer();
+            PlayerMotionPaint.end(motionRunning);
         }
         drawLyricsAndTheme(mouseX, mouseY, input.forTarget(Target.LYRICS), cornerRadius);
         layers.draw(input.forTarget(Target.MODAL),
@@ -1063,7 +1062,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
         // 顶栏（后退/前进、搜索、音源、账号、设置）画在内容页与队列抽屉之上：
         // 搜索联想下拉要压住内容区，而不是被内容区盖住。
-        if (this.playlistsPanel != null) {
+        if (this.playlistsPanel != null && alpha * pageReveal > 0f) {
             NavigateBar.HeaderLayer header = this.playlistsPanel.getHeaderLayer();
             header.setAlpha(alpha * pageReveal);
             header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),

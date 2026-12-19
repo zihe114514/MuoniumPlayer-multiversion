@@ -1,6 +1,7 @@
 package com.muoniumplayer.core;
 
 import com.muoniumplayer.core.rendering.texture.Textures;
+import com.muoniumplayer.core.screens.ncm.PlayerWarmup;
 
 import com.google.common.collect.Queues;
 import com.google.common.util.concurrent.Futures;
@@ -52,6 +53,7 @@ public class MuoniumPlayerEventHandler implements EventHandler {
             if (System.nanoTime() - startedAt >= MAIN_TASK_BUDGET_NANOS) break;
         }
         Textures.processPendingUploads();
+        PlayerWarmup.tick(startedAt + MAIN_TASK_BUDGET_NANOS);
     }
 
     private <V> V runTask(FutureTask<V> task, Logger logger) {
@@ -98,6 +100,7 @@ public class MuoniumPlayerEventHandler implements EventHandler {
     @Override
     public void onRender2D(EventRender2D event) {
         Interpolations.calcFrameDelta();
+        PlayerWarmup.prepareHud();
 
         MusicSpectrumRenderer.renderHud();
         Runnable islandOverlay = () -> {

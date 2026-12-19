@@ -487,6 +487,21 @@ public class ControlsBar extends NCMPanel {
         this.buildQualityMenu(toolbar.quality);
     }
 
+    /** 离屏只准备图标和常驻标签，不渲染进度、封面、浮层或歌词。 */
+    public void prepareArtwork() {
+        for (AbstractWidget<?> control : face.getChildren()) {
+            if (control instanceof SPlayerButton button) button.prepareIcon();
+        }
+        String zero = PlaybackBarFrame.formatSeconds(0);
+        SPlayerStyle.textXs(false).prepareText(zero + " / " + zero);
+        SPlayerStyle.textXs(false).prepareText(face.quality.text());
+        SPlayerStyle.textBase(true).prepareText(EMPTY_TITLE);
+        SPlayerStyle.textSm(false).prepareText(EMPTY_SUBTITLE);
+    }
+
+    private static final String EMPTY_TITLE = "未在播放";
+    private static final String EMPTY_SUBTITLE = "选一首歌开始吧";
+
     private RectWidget buildBackground() {
         // 底：surfacePanel + 顶边一条 border-primary/10（SPlayer footer 的 border-t），频谱仍画在底上。
         RectWidget bg = new RectWidget() {
@@ -1032,9 +1047,9 @@ public class ControlsBar extends NCMPanel {
             CFontRenderer titleFont = SPlayerStyle.textBase(true);
             CFontRenderer subFont = SPlayerStyle.textSm(false);
             boolean empty = presentation.displayTrack == null;
-            String title = empty ? "未在播放" : presentation.title;
+            String title = empty ? EMPTY_TITLE : presentation.title;
             String sub;
-            if (empty) sub = "选一首歌开始吧";
+            if (empty) sub = EMPTY_SUBTITLE;
             else if (presentation.preparing) sub = "准备播放 · " + presentation.artists + " · 原曲继续播放";
             else sub = presentation.album.isEmpty() ? presentation.artists
                     : presentation.artists + " - " + presentation.album;

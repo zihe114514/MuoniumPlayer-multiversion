@@ -72,8 +72,7 @@ public class TextField implements SharedConstants {
     private float lineOffset;
     @Setter
     private float wholeAlpha = 1;
-    private float opacity;
-    private float hoverAlpha;
+    private float hoverAlpha = .3f;
     private Color lineColor;
 
     @Setter
@@ -444,7 +443,6 @@ public class TextField implements SharedConstants {
         }
 
         wholeAlpha = Math.min(Math.max(0, wholeAlpha), 1);
-        opacity = Interpolations.interpolate(opacity, 1.0f, 0.05f) * wholeAlpha;
 
         double textScrollOffset = calculateTextScrollOffset();
 
@@ -507,12 +505,15 @@ public class TextField implements SharedConstants {
             setFocused(false);
         }
 
-        Color targetColor = (isHovered || isFocused) ?
-                new Color(255, 133, 155) : new Color(180, 180, 180);
-        lineColor = Interpolations.getColorAnimationState(lineColor, targetColor, 100f);
+        if (drawLineUnder) {
+            Color targetColor = (isHovered || isFocused) ?
+                    new Color(255, 133, 155) : new Color(180, 180, 180);
+            lineColor = Interpolations.getColorAnimationState(lineColor, targetColor, 100f);
+        }
 
-        float targetAlpha = (isHovered || isFocused) ? 0.4f : 0.3f;
-        hoverAlpha = Interpolations.interpolateLinear(hoverAlpha, targetAlpha, 0.1f) * wholeAlpha;
+        // 仅推进控件自己的悬停状态。把整屏淡入乘回状态会使顶栏提示反复变暗。
+        float targetAlpha = (isHovered || isFocused) ? .4f : .3f;
+        hoverAlpha = Interpolations.interpolateLinear(hoverAlpha, targetAlpha, .1f);
     }
 
     private void setupClipping() {
@@ -531,7 +532,7 @@ public class TextField implements SharedConstants {
         
         if (text.isEmpty() && !placeholder.isEmpty() && !isFocused) {
             getFontRenderer().drawString(placeholder, posX, getRenderOffsetY(),
-                    applyAlpha(enabledColor, hoverAlpha));
+                    applyAlpha(enabledColor, hoverAlpha * wholeAlpha));
             return;
         }
 
@@ -617,15 +618,8 @@ public class TextField implements SharedConstants {
         }
     }
 
-    private int applyAlpha(int color, float alpha) {
-        float originalAlpha = ((color >> 24) & 0xFF) / 255f;
-        Color c = new Color(color, true);
-        return new Color(
-                c.getRed() / 255f,
-                c.getGreen() / 255f,
-                c.getBlue() / 255f,
-                originalAlpha * alpha
-        ).getRGB();
+    private static int applyAlpha(int color, float alpha) {
+        return (color & 0xFFFFFF) | (Math.round((color >>> 24) * alpha) << 24);
     }
 
     public void setMaxStringLength(int length) {

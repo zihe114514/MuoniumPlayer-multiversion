@@ -16,6 +16,7 @@ import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.PlayerWarmup;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.List;
@@ -232,6 +233,7 @@ final class SidebarSections {
 
         // 自建单排在前、导入引用排在后：前者是「我造的容器」，后者是「别人家的单子借个座」。
         // 两者点开都是 PlaylistPanel，右键都只动本机 —— 差别只在曲目是存下来的还是要回上游拉的。
+        if (!PlayerWarmup.localRowsReady()) return;
         List<PlayList> localPlaylists = LocalPlaylistStore.list();
         List<PlayList> importedPlaylists = ImportedPlaylistStore.list();
         if (localPlaylists.isEmpty() && importedPlaylists.isEmpty()) {
@@ -263,12 +265,18 @@ final class SidebarSections {
         return item;
     }
 
+    static void refreshLibrary() {
+        MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty());
+    }
+
     private void addAccountPlaylists(MusicPlatform platform) {
         NavigateBar.SectionHeader playlistsHeader = new NavigateBar.SectionHeader("我的账号歌单", true);
         bar.transitions.addSidebarSection("section:account", playlistsHeader);
         addAccountActions(platform);
-        SidebarLibrary library = SidebarLibrary.load(platform, () ->
-                MultiThreadingUtil.runOnMainThread(() -> NCMScreen.getInstance().markDirty()));
+        // 空闲预热只读现有快照，真正显示后再补缺失的账号歌单。
+        boolean visible = NCMScreen.getInstance().isHostOpen();
+        if (!visible) bar.deferredLibrary = platform;
+        SidebarLibrary library = SidebarLibrary.load(platform, visible ? SidebarSections::refreshLibrary : null);
         for (PlayList playList : library.account()) {
             bar.transitions.addSidebarRow(NavigateBar.playlistRowKey("account", playList), playlistItem(playList));
         }

@@ -14,7 +14,9 @@ class TrackSelectionFeedbackStaticTest {
     @Test void barUsesOneVisualSnapshotAndDoesNotSeekTheOutgoingSongWhilePreparing() throws Exception {
         String bar = read("core/screens/ncm/panels/ControlsBar.java");
         assertTrue(bar.contains("presentation = CloudMusic.playbackPresentation()"));
-        assertTrue(bar.contains("empty ? \"未在播放\" : presentation.title"));
+        assertTrue(bar.contains("private static final String EMPTY_TITLE = \"未在播放\";"));
+        assertTrue(bar.contains("SPlayerStyle.textBase(true).prepareText(EMPTY_TITLE)"));
+        assertTrue(bar.contains("empty ? EMPTY_TITLE : presentation.title"));
         assertTrue(bar.contains("Music displayed = presentation.displayTrack"));
         assertTrue(bar.contains("boolean empty = presentation.displayTrack == null"));
         int seek = bar.indexOf("CloudMusic.seekToMillis(");

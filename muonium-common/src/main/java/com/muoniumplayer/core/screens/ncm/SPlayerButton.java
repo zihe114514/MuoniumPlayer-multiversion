@@ -73,6 +73,15 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private float solidLevel = -1f;
     private String paintedIcon;
 
+    /** 只给播放器首开的离屏准备使用。不推进悬停、涟漪和图标交换。 */
+    public void prepareIcon() {
+        int tint = SPlayerStyle.a(active.getAsBoolean() ? SPlayerStyle.primary() : SPlayerStyle.onSurface(), 1);
+        String name = icon.get();
+        if (name != null) SPlayerIcons.drawWithFallback(name, 16, 16, iconSize, tint, false);
+        String alternate = iconOn == null ? null : iconOn.get();
+        if (alternate != null) SPlayerIcons.drawWithFallback(alternate, 16, 16, iconSize, tint, false);
+    }
+
     public boolean hasPointerFeedback() {
         return isHovering() || feedback.hover() != 0f || feedback.press() != 0f || rippleVisible;
     }

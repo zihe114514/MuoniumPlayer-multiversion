@@ -1,8 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.rendering.SPlayerIcons;
-import com.muoniumplayer.core.rendering.font.MotionTextMasks;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
@@ -90,8 +88,7 @@ public final class PlayerTransitionContentCache {
     /** Shutdown hook; call before the host releases its Surface/DirectContext. */
     public static void clearAll() {
         PlayerBarCache.clearAll();
-        SPlayerIcons.clearPlayerMasks();
-        MotionTextMasks.clear();
+        PlayerMotionPaint.clear();
         INSTANCE.clear();
         if (INSTANCE.effect != null) INSTANCE.effect.close();
         INSTANCE.effect = null;

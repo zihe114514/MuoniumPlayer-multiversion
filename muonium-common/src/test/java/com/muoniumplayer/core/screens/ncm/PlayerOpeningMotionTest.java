@@ -92,6 +92,40 @@ class PlayerOpeningMotionTest {
     }
 
     @Test
+    void openingResumesAfterEachCompletedSectionWithoutSkippingThePage() {
+        for (int prepared = 0; prepared <= 9; ++prepared) {
+            int stage = PlayerOpeningReveal.nextStage(prepared, false);
+            assertEquals(Math.min(5, prepared + 1), stage);
+            PlayerOpeningReveal reveal = new PlayerOpeningReveal();
+            reveal.reset(stage);
+            assertEquals(prepared >= 2 ? 1f : 0f, reveal.baseAlpha());
+            assertEquals(prepared >= 3 ? 1f : 0f, reveal.controlsAlpha());
+            assertEquals(0f, reveal.pageAlpha());
+            assertFalse(reveal.isComplete());
+            assertEquals(0, PlayerOpeningReveal.nextStage(prepared, true));
+        }
+    }
+
+    @Test
+    void openingDoesNotWaitForLocalRowsOrRebuildMoreThanOnce() {
+        PlayerWarmup.LocalRows rows = new PlayerWarmup.LocalRows();
+        var load = new java.util.concurrent.CompletableFuture<Void>();
+        rows.loading = load;
+        assertFalse(rows.pollRefresh());
+        assertFalse(rows.available());
+        assertFalse(rows.available());
+        assertFalse(load.isDone());
+        load.complete(null);
+        assertTrue(rows.available());
+        assertTrue(rows.pollRefresh());
+        assertFalse(rows.pollRefresh());
+        assertTrue(rows.available());
+        rows.loading = java.util.concurrent.CompletableFuture.completedFuture(null);
+        assertTrue(rows.available());
+        assertFalse(rows.pollRefresh());
+    }
+
+    @Test
     void prewarmedAndRetainedSectionsFollowTheMainMotionWithoutAnotherDelay() {
         PlayerOpeningReveal reveal = new PlayerOpeningReveal();
         reveal.reset(5);

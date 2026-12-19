@@ -261,6 +261,13 @@ final class PlaylistItem extends Panel {
                 && (!heartModeTrailing || paintedHeart == CloudMusic.isHeartModeActive());
     }
 
+    /** 固定入口没有封面加载。账号和歌单的动态行留给首次可见时处理。 */
+    void prepareArtwork() {
+        if (playlist != null || hint || splayerIcon == null) return;
+        SPlayerIcons.draw(splayerIcon, 16, 16, SPlayerStyle.px(20), -1);
+        SPlayerStyle.text(SPlayerStyle.textSm(false), label.get(), 0, 16, 0, inkColor());
+    }
+
     private int inkColor() {
         float t = activeProgress == null ? (selected ? 1f : 0f) : (float) activeProgress.value();
         return this.inkColor(t);

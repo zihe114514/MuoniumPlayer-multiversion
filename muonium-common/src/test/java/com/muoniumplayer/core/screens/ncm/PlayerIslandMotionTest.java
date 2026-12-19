@@ -84,6 +84,23 @@ class PlayerIslandMotionTest {
     }
 
     @Test
+    void firstSlowCloseFrameCannotSkipTheFastestPartOfTheReturn() {
+        for (double gap : new double[]{34, 50, 79, 80, 180}) {
+            PlayerIslandMotion motion = closing(3.0);
+            motion.tick(0);
+            assertEquals(PlayerIslandMotion.NEIGHBOR_MILLIS, motion.tick(nanos(gap)), EPS);
+            double travel = (PANEL_W - sample(motion).width) / (PANEL_W - PILL_W);
+            assertTrue(travel > 0 && travel < .36);
+            assertEquals(8, motion.tick(nanos(gap + 8)), EPS);
+            assertEquals(8 + PlayerIslandMotion.NEIGHBOR_MILLIS, sample(motion).timeMillis, EPS);
+        }
+        PlayerIslandMotion slow = closing(3.0);
+        slow.tick(0);
+        slow.tick(nanos(50));
+        assertEquals(50, slow.tick(nanos(100)), EPS);
+    }
+
+    @Test
     void closingCapsMidLengthStallsWithoutCarryingDebt() {
         for (double gap : new double[]{40, 55, 70, 80}) {
             PlayerIslandMotion motion = closing(1.0);

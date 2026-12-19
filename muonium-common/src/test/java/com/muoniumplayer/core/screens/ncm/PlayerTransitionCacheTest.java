@@ -14,6 +14,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlayerTransitionCacheTest {
     @Test
+    void layerDrawLeavesLocalOpacityAndRestoresTheOuterFadeAfterFailure() {
+        var outer = new Panel().setAlpha(.5f);
+        var group = new Panel().setAlpha(.6f);
+        var child = new Panel().setAlpha(.8f);
+        outer.addChild(group);
+        group.addChild(child);
+        assertEquals(.24f, child.getAlpha(), .0001f);
+        assertThrows(IllegalStateException.class, () -> group.paintLayer(() -> {
+            assertEquals(1f, group.getAlpha());
+            assertEquals(.6f, group.getWidgetAlpha());
+            assertEquals(.8f, child.getAlpha());
+            throw new IllegalStateException("cancel layer");
+        }));
+        assertEquals(.3f, group.getAlpha(), .0001f);
+        assertEquals(.24f, child.getAlpha(), .0001f);
+    }
+
+    @Test
     void partialRepaintIncludesThePreviousHoverAndRejectsOverlappingNeighbours() {
         PlayerBarCache.Band band = new PlayerBarCache.Band(false);
         Panel previous = new Panel().setBounds(15, 0, 12, 24);
@@ -154,7 +172,10 @@ class PlayerTransitionCacheTest {
         assertTrue(screen.contains("this.currentPanel instanceof HomePanel")
                 && screen.contains("isTransitionSnapshotReady()"));
         assertTrue(screen.contains("if (reopening) this.initialSurfaceFrames = 0;"));
-        assertTrue(screen.contains("prewarmStage = Math.max(prewarmStage, 4)"));
+        String prepare = region(screen, "private void advanceInitialLayout()", "private float initialContentReveal()");
+        int queue = prepare.indexOf("case 4: this.layoutQueue();");
+        int publish = prepare.indexOf("prewarmStage = Math.max(prewarmStage, this.initialLayoutStage)");
+        assertTrue(queue >= 0 && queue < publish && publish < prepare.indexOf("++this.initialLayoutStage;"));
         assertTrue(screen.contains("this.currentPanel != null && !this.contentHitStateStale"));
     }
 
