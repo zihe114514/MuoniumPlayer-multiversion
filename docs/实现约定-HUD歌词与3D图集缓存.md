@@ -22,6 +22,18 @@
 - 字体切换或回退链热接入调用 `onFontChanged()`。立即清空度量、卷积字段、预热计划和派生字体，推进字体代数。旧格保留原键。正常命中和预热只看当前代。预算耗尽时，墨、晕、描边和色散遮罩才按完整参数查上一代。借来的格子不写回新代，下一帧仍可重新烘焙。首次出现且无旧格的字、上传失败和超大格不在此保证内。
 - 新旧页合计最多 8 个可查找页。旧页只读，满页先腾出最久未用的旧页，新代页仍受 1 秒逐出防抖。整帧未借用则下一帧回收，持续借用也在换代后的第 32 次 `beginFrame()` 回收。再次换代不保留更早的页。切换宿主或画质档触发整批失效，`invalidateAll()` 不允许借用，删除仍遵守帧边界。这里计的是 3D 渲染帧，不保证停绘时按墙钟释放。
 
+### 2026-12-20 逐字预热、CPU 辉光和最终提交
+
+- 心象预热按与上屏相同的下一行起点、逐字时刻和物理行分块取色。绘光使用同一个关键字匹配器，区分原色、未唱暗色和飞行亮色。渐变优先，黑色有效。点亮时刻不早于入场窗口结束时，跳过不可能显示的飞行亮晕。渐变保持原有光强运算顺序。仅预热主行，超过 512 个 UTF-16 单元的动效行仍由正式绘制处理。切换行对象、词数、行末时刻、颜色配置或档位时重建相应计划。预热永远只是提示，未命中按实际显示参数查图集。
+- 图集锁内用 512 个墨格和 1024 个晕格引用做直接索引。比较同一代的完整量化条件，冲突查原表。页逐出、换字体和整体失效时清空索引。引用不拥有纹理，命中仍更新页的使用顺序。已开启 GL 分组并且队列仅含一个小字形时可在同一预算内合成第二种色调。
+- 逐字和整行 CPU 光晕、墨格和拖尾共用 LyricBitmap。渲染线程只在 Bitmap 和 Pixmap 有效期间读取 N32，无法借用内存时回到复制路径。只传独占 float 数组给原有 Muonium-LyricGlow 工作线程。TextGlow 的双线性采样按调用缓存相邻两行，模糊只跳过半径之外的全零列，灰色光晕复用单通道强度。局部坐标抖动表按需发布，只含数字，最多 576 KiB，随类释放。
+- HuiguangTrailCanvas 每笔一次提交开放折线，保留 21 个采样点、四层圆头圆接、渐变与 2× 超采样。渲染线程复用 PathBuilder 和 Paint，关闭时一并释放。CPU 稀疏读回只转换保守笔迹范围，画布外保持透明。外部或过期 Picture 回放读整图。
+- 在调用 LyricSegmentBatch 的最终采集路径，按原始完整段划分最多 64 个四边形的窗口，单独的超长段直接保序。按实际 MVP 投影并逐个检查能否合并同页同混合的四边形。不得跨越重叠区域或投影异常的四边形，保留两像素安全距离。临时数组由该渲染器复用，不持有纹理。普通世界几何的提交方式不变。
+- 回归见 LyricGlyphAtlasBloomFieldTest、LyricSegmentBatchTest、HuiguangTrailCanvasTest、HuiguangMotionTest、TextGlowBloomGoldenTest 和 26.3 的 SkijaTrailGpuTest。GPU 测试使用真实 OpenGL 设备。离屏基准与 Minecraft 游戏帧率分开记录。
+
+- 心象和绘光的逐字 Ultra 光晕在支持共享、直接纹理访问和区域复制的 Windows OpenGL 宿主上可用独立线程。窗口线程录制封口的字形 Picture，Muonium-LyricGL 持有私有 WGL 绘制表面、上下文和 Skija 资源，一次处理一个字的最多三种色调。工作线程确认栅栏完成后，窗口线程仅复制已就绪的直通 RGBA8 图像。正式纹理始终归宿主，校验结果随图集页、上下文代数和纹理名失效。取消时未取走的图像归工作线程释放，已取走的由窗口线程释放。复制计入耗时预算，只有真正成功的复制才退还同步烘焙名额。
+- 切词、换色、字体失效和切歌取消旧请求。关闭特效或更换上下文停止后台工作，快速重开不等待旧线程。后台不可用或设置 `-Dmuonium.lyrics3d.asyncGlow=false` 时沿用原有路径。控制项不影响常规 GL、Vulkan 或 DX12 的宿主选择。26.3 的专测需同时开启 `muonium.test.gpuTrails` 和 `muonium.test.gpuGlyphWorker`。
+
 ## 验证口径
 
 - 共享回归：`BlossomLayoutTest`、`SpringAnimationPerformanceTest`、`DesktopLyricAlignTest`、`DesktopLyricsViewportStaticTest`、`LyricGlyphAtlasTest`、`LyricGlyphAtlasLifecycleTest`、`LyricGlyphAtlasBloomFieldTest`。`@RequiresSkijaNative` 要在测试 JVM 显式设置 `muonium.ci.skipSkijaNative=false`；普通测试报告里跳过不算通过。

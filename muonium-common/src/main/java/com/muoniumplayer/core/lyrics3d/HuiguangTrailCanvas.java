@@ -79,8 +79,6 @@ public final class HuiguangTrailCanvas {
             recording = true;
             rasterReady = false;
             // GPU replay 和 CPU rasterize 都在回放前清空目标，命令中无需再清一次。
-            left = top = Float.POSITIVE_INFINITY;
-            right = bottom = Float.NEGATIVE_INFINITY;
             return true;
         } catch (Throwable failure) {
             abandonRecording();
@@ -105,6 +103,11 @@ public final class HuiguangTrailCanvas {
         if (picture == null || recording || !ensureBitmap()) return false;
         bitmapCanvas.clear(0x00000000);
         bitmapCanvas.drawPicture(picture);
+        if (lastPicture == null || picture != lastPicture.get()) {
+            left = top = 0;
+            right = width;
+            bottom = height;
+        }
         rasterReady = true;
         return true;
     }
@@ -118,6 +121,8 @@ public final class HuiguangTrailCanvas {
         planeH = h;
         offX = x;
         offY = y;
+        left = top = Float.POSITIVE_INFINITY;
+        right = bottom = Float.NEGATIVE_INFINITY;
         return true;
     }
 
@@ -173,17 +178,24 @@ public final class HuiguangTrailCanvas {
         return SS;
     }
 
-    private static final Paint GLOW_PAINT = new Paint();
-    private static final Paint MID_PAINT = new Paint();
-    private static final Paint CORE_PAINT = new Paint();
+    private static Paint stroke;
+    private static PathBuilder builder;
+    private static final float[] TRACK = new float[(HuiguangMotion.TRACK_SAMPLES + 1) * 2];
+    private static final int[] COLORS = {0, 0};
+    private static final float[] STOPS = {0f, 1f};
 
-    static {
-        for (Paint paint : new Paint[] {GLOW_PAINT, MID_PAINT, CORE_PAINT}) {
-            paint.setAntiAlias(true);
-            paint.setMode(PaintMode.STROKE);
-            paint.setStroke(true);
-            paint.setStrokeCap(PaintStrokeCap.ROUND);
-            paint.setStrokeJoin(PaintStrokeJoin.ROUND);
+    private static Paint strokePaint() {
+        return new Paint().setAntiAlias(true).setMode(PaintMode.STROKE)
+                .setStrokeCap(PaintStrokeCap.ROUND).setStrokeJoin(PaintStrokeJoin.ROUND);
+    }
+
+    /** Isolated recording for the first gradient and stroke programs. Do not disturb a live slot. */
+    public static Picture prepareStroke() {
+        try (var recording = new PictureRecorder(); var paint = strokePaint(); var path = new PathBuilder()) {
+            Canvas target = recording.beginRecording(Rect.makeWH(64, 64));
+            drawStroke(target, paint, path, new float[]{8, 36, 17, 14, 36, 27, 55, 48},
+                    0x80C0FF, .6f, 10f, new int[2]);
+            return recording.finishRecordingAsPicture();
         }
     }
 
@@ -191,70 +203,62 @@ public final class HuiguangTrailCanvas {
     public static void strokeTrail(float[] xs, float[] ys, int count,
                                    int rgb, float alpha, float fontPx) {
         if (canvas == null || count < 2 || alpha <= 0.01f) return;
-        float headX = 0f, headY = 0f, tailX = 0f, tailY = 0f;
-        int ai = Math.min(255, (int) (Math.min(1f, alpha) * 255f));
-        int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
-        int argbFull = (ai << 24) | (r << 16) | (g << 8) | b;
-        int argbMid = ((int) (ai * 0.85f) << 24) | (r << 16) | (g << 8) | b;
-        int argbGlow = ((int) (ai * 0.30f) << 24) | (r << 16) | (g << 8) | b;
-        int argbCore = ((int) (ai * 0.95f) << 24) | 0xFFFFFF;
-        try (PathBuilder builder = new PathBuilder()) {
-            boolean measure = recording && width * height >= MIN_SAVED_PIXELS;
-            float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
-            float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
-            for (int i = 0; i < count; i++) {
-                float cx = (xs[i] - offX) * SS;
-                float cy = (ys[i] - offY) * SS;
-                if (measure) {
-                    minX = Math.min(minX, cx);
-                    minY = Math.min(minY, cy);
-                    maxX = Math.max(maxX, cx);
-                    maxY = Math.max(maxY, cy);
-                }
-                if (i == 0) {
-                    builder.moveTo(cx, cy);
-                    tailX = cx;
-                    tailY = cy;
-                } else {
-                    builder.lineTo(cx, cy);
-                }
-                headX = cx;
-                headY = cy;
-            }
+        if (stroke == null) stroke = strokePaint();
+        if (builder == null) builder = new PathBuilder();
+        else builder.reset();
+
+        // addPolygon(..., false) 一次提交开放折线，保留每个采样点和原始连接顺序。
+        float[] points = count * 2 == TRACK.length ? TRACK : new float[count * 2];
+        boolean measure = width * height >= MIN_SAVED_PIXELS;
+        float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
+        float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < count; i++) {
+            float cx = (xs[i] - offX) * SS;
+            float cy = (ys[i] - offY) * SS;
+            points[2 * i] = cx;
+            points[2 * i + 1] = cy;
             if (measure) {
-                // 折线的圆接、圆头最多伸出半个外描边宽度，再留 2 个物理像素给 AA。
-                float pad = fontPx * OUTER_STROKE * SS * .5f + 2f;
-                left = Math.min(left, minX - pad);
-                top = Math.min(top, minY - pad);
-                right = Math.max(right, maxX + pad);
-                bottom = Math.max(bottom, maxY + pad);
+                minX = Math.min(minX, cx);
+                minY = Math.min(minY, cy);
+                maxX = Math.max(maxX, cx);
+                maxY = Math.max(maxY, cy);
             }
-            boolean flat = Math.abs(headX - tailX) < 0.01f
-                    && Math.abs(headY - tailY) < 0.01f;
-            try (Shader grad = flat ? null : Shader.makeLinearGradient(
-                    tailX, tailY, headX, headY,
-                    new int[] {0x00000000, argbFull}, new float[] {0f, 1f});
-                 Path path = builder.snapshot()) {
-                GLOW_PAINT.setColor(argbGlow);
-                GLOW_PAINT.setStrokeWidth(fontPx * OUTER_STROKE * SS);
-                GLOW_PAINT.setShader(grad);
-                GLOW_PAINT.setMaskFilter(null);
-                canvas.drawPath(path, GLOW_PAINT);
-                GLOW_PAINT.setStrokeWidth(fontPx * 0.40f * SS);
-                canvas.drawPath(path, GLOW_PAINT);
-                MID_PAINT.setColor(argbMid);
-                MID_PAINT.setStrokeWidth(fontPx * 0.26f * SS);
-                MID_PAINT.setShader(grad);
-                canvas.drawPath(path, MID_PAINT);
-                CORE_PAINT.setColor(argbCore);
-                CORE_PAINT.setStrokeWidth(fontPx * 0.09f * SS);
-                CORE_PAINT.setShader(grad);
-                canvas.drawPath(path, CORE_PAINT);
-            } finally {
-                GLOW_PAINT.setShader(null);
-                MID_PAINT.setShader(null);
-                CORE_PAINT.setShader(null);
-            }
+        }
+        if (measure) {
+            // 折线的圆接、圆头最多伸出半个外描边宽度，再留 2 个物理像素给 AA。
+            float pad = fontPx * OUTER_STROKE * SS * .5f + 2f;
+            left = Math.min(left, minX - pad);
+            top = Math.min(top, minY - pad);
+            right = Math.max(right, maxX + pad);
+            bottom = Math.max(bottom, maxY + pad);
+        }
+        drawStroke(canvas, stroke, builder, points, rgb, alpha, fontPx, COLORS);
+    }
+
+    private static void drawStroke(Canvas canvas, Paint stroke, PathBuilder builder, float[] points,
+                                   int rgb, float alpha, float fontPx, int[] colors) {
+        float tailX = points[0], tailY = points[1];
+        float headX = points[points.length - 2], headY = points[points.length - 1];
+        boolean flat = Math.abs(headX - tailX) < 0.01f && Math.abs(headY - tailY) < 0.01f;
+        int ai = (int) (Math.min(1f, alpha) * 255f);
+        rgb &= 0xFFFFFF;
+        colors[1] = (ai << 24) | rgb;
+        try (Shader grad = flat ? null : Shader.makeLinearGradient(tailX, tailY, headX, headY, colors, STOPS);
+             Path path = builder.addPolygon(points, false).snapshot()) {
+            stroke.setShader(grad);
+            stroke.setColor(((int) (ai * 0.30f) << 24) | rgb);
+            stroke.setStrokeWidth(fontPx * OUTER_STROKE * SS);
+            canvas.drawPath(path, stroke);
+            stroke.setStrokeWidth(fontPx * 0.40f * SS);
+            canvas.drawPath(path, stroke);
+            stroke.setColor(((int) (ai * 0.85f) << 24) | rgb);
+            stroke.setStrokeWidth(fontPx * 0.26f * SS);
+            canvas.drawPath(path, stroke);
+            stroke.setColor(((int) (ai * 0.95f) << 24) | 0xFFFFFF);
+            stroke.setStrokeWidth(fontPx * 0.09f * SS);
+            canvas.drawPath(path, stroke);
+        } finally {
+            stroke.setShader(null);
         }
     }
 
@@ -271,21 +275,12 @@ public final class HuiguangTrailCanvas {
     private static int[] readPixels(boolean abgr) {
         if (!rasterReady || bitmap == null || recording || bitmapWidth != width || bitmapHeight != height) return null;
         try {
-            byte[] bytes = bitmap.readPixels();
-            if (bytes == null || bytes.length < width * height * 4) return null;
-            int[] out = new int[width * height];
-            for (int i = 0, o = 0; i < out.length; i++, o += 4) {
-                int b = bytes[o] & 0xFF, g = bytes[o + 1] & 0xFF;
-                int r = bytes[o + 2] & 0xFF, a = bytes[o + 3] & 0xFF;
-                if (a != 0 && a != 255) {
-                    b = Math.min(255, (b * 255 + a / 2) / a);
-                    g = Math.min(255, (g * 255 + a / 2) / a);
-                    r = Math.min(255, (r * 255 + a / 2) / a);
-                }
-                out[i] = abgr ? (a << 24) | (b << 16) | (g << 8) | r
-                        : (a << 24) | (r << 16) | (g << 8) | b;
+            if (width * height >= MIN_SAVED_PIXELS && left < right && top < bottom) {
+                return LyricBitmap.straight(bitmap, width, height, abgr,
+                        Math.max(0, (int) Math.floor(left)), Math.max(0, (int) Math.floor(top)),
+                        Math.min(width, (int) Math.ceil(right)), Math.min(height, (int) Math.ceil(bottom)));
             }
-            return out;
+            return LyricBitmap.straight(bitmap, width, height, abgr, 0, 0, width, height);
         } catch (Throwable failure) {
             return null;
         }
@@ -312,6 +307,10 @@ public final class HuiguangTrailCanvas {
         abandonRecording();
         if (recorder != null) recorder.close();
         recorder = null;
+        if (builder != null) builder.close();
+        builder = null;
+        if (stroke != null) stroke.close();
+        stroke = null;
         closeBitmap();
         width = height = 0;
     }

@@ -137,6 +137,24 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         return buildFromConfig();
     }
 
+    /** Only inspect the switches during an idle heartbeat. No palette or playback snapshot is needed. */
+    static boolean prepareEffects() {
+        return HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle && !HudConfig.worldLyricsSonnet
+                && (HudConfig.worldLyricsCadenza || HudConfig.worldLyricsHuiguang)
+                && HudConfig.worldLyricsGlowEnabled && HudConfig.worldLyricsGlowStrength > .02f
+                && HudConfig.worldLyricsGlowTier == TextGlow.GLOW_TIER_ULTRA
+                && HudConfig.worldLyricsGlowMode == WorldLyricsState.GLOW_CLASSIC;
+    }
+
+    static boolean prepareTrails() {
+        return HudConfig.worldLyricsHuiguang;
+    }
+
+    static float prepareSpread() {
+        return (float) clamp(HudConfig.worldLyricsGlowSpread, 0.0, 3.0);
+    }
+
+
     private static WorldLyricsSettings buildFromConfig() {
         WorldLyricsSettings s = new WorldLyricsSettings();
         s.enabled = HudConfig.worldLyricsEnabled;

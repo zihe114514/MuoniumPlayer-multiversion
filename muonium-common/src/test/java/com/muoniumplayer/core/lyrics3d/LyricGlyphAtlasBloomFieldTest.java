@@ -89,7 +89,7 @@ class LyricGlyphAtlasBloomFieldTest {
                 LyricGlyphAtlas.beginFrame();
                 int before = host.pixels.size() + host.gpuJobs;
                 LyricGlyphAtlas.prewarmUpcomingCells("AAAA", 0xFFFFFF, true, .5f, 1f, 0xffffff,
-                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, false);
+                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, null, 0, 0);
                 assertTrue(host.pixels.size() + host.gpuJobs - before <= 1);
             }
             int inks = host.pixels.size(), glows = host.gpuJobs;
@@ -116,7 +116,7 @@ class LyricGlyphAtlasBloomFieldTest {
             for (int frame = 0; frame < 2; frame++) {
                 LyricGlyphAtlas.beginFrame();
                 LyricGlyphAtlas.prewarmUpcomingCells("A", 0xFFFFFF, true, .5f, 1f, 0xFFFFFF,
-                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, false);
+                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, null, 0, 0);
             }
             assertNotNull(awaitGlow());
             int light = WorldLyricsRenderer.resolveGlowColor(settings, lut[0], 0, lut[0]);
@@ -124,7 +124,7 @@ class LyricGlyphAtlasBloomFieldTest {
         }
         LyricGlyphAtlas.beginFrame();
         LyricGlyphAtlas.prewarmUpcomingCells("A", 0xFFFFFF, false, .5f, 1f, 0,
-                TextGlow.GLOW_TIER_ULTRA, blue, settings, 1f, false);
+                TextGlow.GLOW_TIER_ULTRA, blue, settings, 1f, null, 0, 0);
         assertFalse(worker().pending());
         assertEquals(2, host.pixels.size(), "仅上传两种墨格，之前排队的晕格都必须作废");
     }
@@ -136,11 +136,13 @@ class LyricGlyphAtlasBloomFieldTest {
         var settings = WorldLyricsSettings.defaults();
         settings.cadenza = true;
         int[] lut = {0x006688};
+        var line = new LyricLine(0, "A");
         for (boolean timed : new boolean[] {false, true}) {
+            if (timed) line.words.add(new LyricLine.Word("A", 200, 100));
             for (int frame = 0; frame < 5; frame++) {
                 LyricGlyphAtlas.beginFrame();
                 LyricGlyphAtlas.prewarmUpcomingCells("A", 0xFFFFFF, true, .5f, 1f, settings.glowColorRgb,
-                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, timed);
+                        TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, line, 2000, 0);
             }
             assertEquals(1, host.pixels.size());
             assertEquals(timed ? 2 : 1, host.gpuJobs);
@@ -156,15 +158,96 @@ class LyricGlyphAtlasBloomFieldTest {
         var settings = WorldLyricsSettings.defaults();
         settings.cadenza = true;
         int[] lut = {0x116688, 0x883311};
+        var line = new LyricLine(0, "AB");
+        line.words.add(new LyricLine.Word("AB", 0, 400));
         for (int frame = 0; frame < 12; frame++) {
             LyricGlyphAtlas.beginFrame();
             int before = host.gpuJobs;
             LyricGlyphAtlas.prewarmUpcomingCells("AB", 0xFFFFFF, true, .5f, 1f, settings.glowColorRgb,
-                    TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, true, 900);
+                    TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, line, 2000, 900);
             assertTrue(host.gpuJobs - before <= 1, "未开启 GL 分组时只允许烧录一格");
         }
         assertEquals(2, host.pixels.size());
         assertEquals(4, host.gpuJobs, "心象每个字的普通和高亮两档都应准备完成");
+    }
+
+    @Test
+    void solidCadenzaPrewarmsActualBlockColorsAndBothStrengths() {
+        host.gpu = host.tint = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.cadenza = true;
+        settings.glowColorMode = 0;
+        var source = new LyricLine(1000, "AB CD");
+        source.words.add(new LyricLine.Word("AB", 1000, 400));
+        source.words.add(new LyricLine.Word("CD", 1700, 400));
+        for (int i = 0; i < 20; i++) {
+            LyricGlyphAtlas.beginFrame();
+            WorldLyricsRenderer.prewarmNextLine(source, settings, 0x112233, 1f, 0, 3000);
+        }
+        assertEquals(8, host.gpuJobs);
+        var line = new WorldLyricsState.SpawnedLine(List.of(source.lyric), 1000, 800, 0,
+                0, 0, 0, 0, WorldLyricsState.charTimesOf(source, 3000));
+        for (long time = 1200; time < 2800; time += 100) {
+            var glyphs = WorldLyricsState.buildGlyphsForRender(line, time, 1f, true, false,
+                    text -> text.length() * 5f, true, false, null, null);
+            for (var g : glyphs.glyphs) {
+                int rgb = g.tokenRgb & 0xffffff;
+                if (g.tokenActive) rgb = CadenzaMotion.brighten(rgb, CadenzaMotion.ACTIVE_BRIGHTEN);
+                int light = WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, 0);
+                assertNotNull(LyricGlyphAtlas.getGlowCell(g.c, settings.glowStrength * CadenzaMotion.glowMultiplier(g.tokenActive),
+                        settings.glowSpread, light, rgb, settings.glowTier));
+            }
+        }
+        assertEquals(8, host.gpuJobs, "普通色与唱到时的提亮色都应命中");
+    }
+
+    @Test
+    void huiguangWarmsOnlyPossibleFlightAccentsAndInvalidatesKeywordTints() {
+        host.gpu = host.tint = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.huiguang = true;
+        settings.glowColorMode = 0;
+        var line = new LyricLine(1000, "A B");
+        line.words.add(new LyricLine.Word("A", 1000, 300));
+        line.words.add(new LyricLine.Word("B", 1900, 100));
+        int base = 0x87bcee;
+        for (int color : new int[]{0xff0033, 0x11ffaa}) {
+            settings.keywordColors = "A:" + Integer.toHexString(color);
+            for (int i = 0; i < 16; i++) {
+                LyricGlyphAtlas.beginFrame();
+                WorldLyricsRenderer.prewarmNextLine(line, settings, base, 1f, 0, 3000);
+            }
+            int count = host.gpuJobs;
+            assertEquals(color == 0xff0033 ? 5 : 8, count, "B 飞行结束后才点亮，换色只重烘 A");
+            int lit = WorldLyricsRenderer.keywordLight(base, color, .6f);
+            int glow = WorldLyricsRenderer.resolveGlowColor(settings, lit, color, 0);
+            assertNotNull(LyricGlyphAtlas.getGlowCell('A', settings.glowStrength * 1.25f, settings.glowSpread,
+                    glow, lit, settings.glowTier));
+            assertEquals(count, host.gpuJobs);
+        }
+    }
+
+    @Test
+    void collidingSlotsCheckAllColorsTiersAndTheOwningPage() throws Exception {
+        host.gpu = true;
+        LyricGlyphAtlas.beginFrame();
+        var ink = LyricGlyphAtlas.getInkCell('A', 0x123456);
+        assertNotNull(ink);
+        LyricGlyphAtlas.beginFrame();
+        var other = LyricGlyphAtlas.getInkCell('A', 0x123656);
+        assertNotNull(other);
+        assertNotSame(ink, other);
+        assertSame(ink, LyricGlyphAtlas.getInkCell('A', 0x123456));
+        var a = glow('A', .5f, 1f, 0xff4080);
+        assertNotSame(a, glow('A', .5f, 1f, 0xff4480));
+        assertNotSame(a, glow('A', .5f, 2f, 0xff4080));
+        assertSame(a, glow('A', .5f, 1f, 0xff4080));
+        LyricGlyphAtlas.beginFrame();
+        var evict = LyricGlyphAtlas.class.getDeclaredMethod("evictLocked");
+        evict.setAccessible(true);
+        assertTrue((boolean) evict.invoke(null));
+        assertNotSame(ink.page, LyricGlyphAtlas.getInkCell('A', 0x123456).page);
+        assertNotSame(a.page, glow('A', .5f, 1f, 0xff4080).page);
     }
 
     @Test
@@ -660,7 +743,7 @@ class LyricGlyphAtlasBloomFieldTest {
 
     private static void warm(String text, WorldLyricsSettings settings, float night) {
         LyricGlyphAtlas.beginFrame();
-        WorldLyricsRenderer.prewarmNextLine(new LyricLine(0, text), settings, 0x804020, night, 0);
+        WorldLyricsRenderer.prewarmNextLine(new LyricLine(0, text), settings, 0x804020, night, 0, 5000);
     }
 
     private static BloomPrewarm worker() throws Exception {

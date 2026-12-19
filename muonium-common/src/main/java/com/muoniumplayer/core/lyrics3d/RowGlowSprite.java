@@ -150,8 +150,7 @@ public final class RowGlowSprite {
             // 左右留白与尺寸公式同域；CFontRenderer 对传入的 y 有 -2 的行顶偏移。
             int inset = pad * SS;
             font.drawGlyphsOn(canvas, text, inset, inset + 2, 0xFFFFFFFF, 255, 0f, null);
-            float[] mask = readCoverage(pw, ph);
-            if (mask == null) return null;
+            float[] mask = LyricBitmap.coverage(bitmap, pw, ph);
             int[] px = TextGlow.bakeRowGlowPixels(mask, pw, ph,
                     font.sizePx, spread, strength, glowColor & 0xFFFFFF);
             if (px == null) return null;
@@ -285,21 +284,6 @@ public final class RowGlowSprite {
             }
         }
         return bakeFont;
-    }
-
-    private static float[] readCoverage(int w, int h) {
-        if (bitmap == null) return null;
-        try {
-            byte[] src = bitmap.readPixels();
-            if (src == null || src.length < w * h * 4) return null;
-            float[] mask = new float[w * h];
-            for (int i = 0, o = 3; i < mask.length; i++, o += 4) {
-                mask[i] = (src[o] & 0xFF) / 255f;
-            }
-            return mask;
-        } catch (Throwable t) {
-            return null;
-        }
     }
 
     private static void closeBitmap() {

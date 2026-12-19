@@ -18,6 +18,30 @@ class HuiguangMotionTest {
     private static final float EPS = 1e-4f;
 
     @Test
+    void flightWarmupNeverSkipsAVisibleAccentEvenWithUnevenTiming() {
+        float[] pose = new float[4];
+        int saved = 0;
+        for (int seed = -4; seed <= 4; seed++) {
+            for (int i = 0; i < 25; i++) {
+                var flight = HuiguangMotion.flight(i, seed, -12f, 1f, 15f, 20f, 10f, false);
+                long[] times = new long[i % 7 + 1];
+                for (int at = 0; at <= 700; at += 35) {
+                    times[Math.min(i, times.length - 1)] = at;
+                    if (HuiguangMotion.mayUseFlyingGlow(i, seed, times)) continue;
+                    if (at < 700) saved++;
+                    for (int t = 0; t <= 700; t++) {
+                        HuiguangMotion.poseAt(flight, t, HuiguangMotion.ENTRY_WINDOW_MS, pose);
+                        float lit = HuiguangMotion.litAt(times, i, true, t, 0);
+                        assertTrue(lit <= .001f || pose[3] * .45f <= .15f);
+                    }
+                }
+            }
+        }
+        assertTrue(saved > 0, "必须能跳过在 700 ms 之前就已落地的字");
+        assertTrue(HuiguangMotion.mayUseFlyingGlow(0, 42, new long[0]));
+    }
+
+    @Test
     void flightStartsAtFromAndEndsAtTo() {
         HuiguangMotion.Flight f = HuiguangMotion.flight(3, 42,
                 -80f, -20f, 0f, 0f, WorldLyricsState.LYRIC_SIZE, false);
@@ -153,6 +177,15 @@ class HuiguangMotionTest {
             }
         }
         assertTrue(skipped > 0 && moving > 0);
+    }
+
+    @Test
+    void cubicMatchesTheOriginalPowerRounding() {
+        for (int i = 0; i <= 65536; i++) {
+            float t = .5f + i * 0x1p-17f;
+            assertEquals(1f - (float) Math.pow(-2f * t + 2f, 3f) / 2f,
+                    HuiguangMotion.easeInOutCubic(t));
+        }
     }
 
     @Test

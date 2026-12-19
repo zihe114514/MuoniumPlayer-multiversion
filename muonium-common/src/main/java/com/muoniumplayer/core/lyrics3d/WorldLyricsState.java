@@ -81,6 +81,19 @@ public final class WorldLyricsState {
     private int lastIndex = -1;
     /** Timeline the last {@code update} indexed (render thread); only read for cache prewarming. */
     private List<LyricLine> lastTimelineLines;
+    private long upcomingEndMs;
+
+    long upcomingEndMs() { return upcomingEndMs; }
+
+    /** Only offer the actual active timeline entry during its first second. */
+    LyricLine justStarted(long positionMs) {
+        if (active == null || lastIndex < 0 || lastIndex != lastSpawnedIdx || lastTimelineLines == null
+                || lastIndex >= lastTimelineLines.size()) return null;
+        long elapsed = positionMs - active.startMs;
+        return elapsed >= 0 && elapsed < 1000 ? lastTimelineLines.get(lastIndex) : null;
+    }
+
+    long activeEndMs() { return nextLineStartMs(lastTimelineLines, lastIndex); }
 
     /**
      * Next sung line after the current timeline index, or null. Render thread only;
@@ -93,6 +106,7 @@ public final class WorldLyricsState {
         for (int i = Math.max(0, lastIndex + 1); i < end; i++) {
             LyricLine line = lines.get(i);
             if (line != null && !line.isBreakLine && line.lyric != null && !line.lyric.isEmpty()) {
+                upcomingEndMs = nextLineStartMs(lines, i);
                 return line;
             }
         }
@@ -1962,31 +1976,49 @@ public final class WorldLyricsState {
     }
 
     /** 预热与上屏共用折行、绘光落点和采样公式。重复字在不同位置可能需要不同的格子。 */
-    record GradientLine(String characters, int[] colors) {}
+    record GradientLine(String characters, int[] colors, boolean[] highlights, int seed) {}
 
     static GradientLine gradientLine(String text, int[] lut, boolean huiguang, PixelWidthOf metrics) {
+        return planLine(text, lut, huiguang, metrics, 0, null);
+    }
+
+    /** 有心象时间轴时用正式分块计算颜色和高亮资格，无需预跑布局或动画。 */
+    static GradientLine planLine(String text, int[] lut, boolean huiguang, PixelWidthOf metrics,
+                                 int ink, long[] cadenzaTimes) {
         List<String> rows = wrap(text, WRAP_WIDTH);
-        float[] layout = huiguang ? huiguangLayoutChars(rows, metrics, rows.hashCode()) : null;
+        List<CadenzaMotion.Token> tokens = cadenzaTimes == null ? null : buildLineTokens(rows, cadenzaTimes);
+        boolean[] highlights = tokens == null ? null : new boolean[text.length()];
+        int hero = tokens == null ? 0 : heroIndexOf(tokens);
+        int block = 0;
+        int seed = huiguang ? rows.hashCode() : 0;
+        float[] layout = huiguang && lut != null ? huiguangLayoutChars(rows, metrics, seed) : null;
         StringBuilder chars = new StringBuilder(text.length());
         int[] colors = new int[text.length()];
         int visible = 0;
         for (String row : rows) {
-            float w = metrics.widthOf(row);
+            float w = lut == null ? 0f : metrics.widthOf(row);
             float x = -w / 2f;
             for (int i = 0; i < row.length(); i++) {
                 char ch = row.charAt(i);
                 if (!Character.isWhitespace(ch)) {
-                    float left = layout == null ? x : layout[visible * 4];
-                    if (!Character.isSurrogate(ch)) {
-                        colors[chars.length()] = lutSample(lut, layoutPosition(left, w));
-                        chars.append(ch);
+                    int rgb = ink;
+                    if (tokens != null) {
+                        CadenzaMotion.Token token = tokens.get(block);
+                        if (lut == null) rgb = CadenzaMotion.tokenColor(token, hero, row.hashCode(), TEXT_RGB);
+                        highlights[visible] = token.endMs > token.startMs;
+                        if (visible + 1 == token.charOffset + token.charCount) block++;
                     }
-                    visible++;
+                    if (lut != null) {
+                        float left = layout == null ? x : layout[visible * 4];
+                        rgb = lutSample(lut, layoutPosition(left, w));
+                    }
+                    colors[visible++] = rgb & 0xFFFFFF;
+                    chars.append(ch);
                 }
-                x += metrics.charWidth(ch);
+                if (lut != null) x += metrics.charWidth(ch);
             }
         }
-        return new GradientLine(chars.toString(), colors);
+        return new GradientLine(chars.toString(), colors, highlights, seed);
     }
 
     /** 中西文标点集（词字号压小档用）。 */
@@ -2842,7 +2874,7 @@ public final class WorldLyricsState {
             g.setColorPosition(layoutX, w, gradientLut);
             g.huiguangLit = lit;
             g.huiguangFlash = flash;
-            g.flyingWhite = flying && flyingGlow > 0.15f;
+            g.flyingWhite = flying && HuiguangMotion.flyingWhite(flyingGlow);
             g.keywordRgb = gradientLut == null && keywordMatch != null && charIndex < keywordMatch.length
                     ? keywordMatch[charIndex] : 0;
             out.addAppearAt(appearAt);

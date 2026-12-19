@@ -331,6 +331,24 @@ class TextGlowBloomGoldenTest {
     }
 
     @Test
+    void sparseColumnsAndGrayLightKeepPixelsAcrossDitherCacheBoundaries() {
+        for (int[] size : new int[][]{{65, 53}, {381, 53}, {385, 53}, {49, 387}}) {
+            int w = size[0], h = size[1];
+            float[] mask = new float[w * h];
+            for (int x : new int[]{0, w / 2, w - 1}) {
+                java.util.Arrays.fill(mask, 0f);
+                for (int y = 5; y < 29; y++) mask[y * w + x] = y / 29f;
+                TextGlow.BloomGlowField field = TextGlow.prepareBloomGlowField(mask, w, h, 40f, 1.3);
+                for (int rgb : new int[]{0x010101, 0x898989, 0x89A9FF}) {
+                    int[] expected = oldBakeBloomGlowPixels(mask, w, h, 40f, 1.3, .85, rgb);
+                    assertNotNull(expected);
+                    assertArrayEquals(expected, TextGlow.shadeBloomGlowPixels(field, .85, rgb));
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("可复用光场：不同颜色/强度变体与旧算法逐像素一致，光场不被着色改写")
     void reusableFieldKeepsTheOriginalPixelsForEveryVariant() {
         int[][] sizes = {{61, 84}, {96, 112}, {154, 189}};

@@ -30,6 +30,9 @@ public final class SkijaTrailRenderer {
     private static final Target TARGET = new Target();
     private static DirectContext owner;
     private static boolean glyphPipelineStarted;
+    private static boolean trailStarted, primingFailed, conversionPending;
+    private static GpuTextGlow.Primer primer;
+    private static long primerRevision;
     private static int program, vao, outputFbo, sourceUniform, heightUniform, offsetUniform;
     private static long[] batchTimings;
     private static boolean unavailable;
@@ -65,7 +68,7 @@ public final class SkijaTrailRenderer {
             }
             """;
 
-    private static final class Target {
+    static final class Target {
         int texture, fbo, width, height;
         int output, x, y, w, h;
         boolean glyph;
@@ -181,12 +184,17 @@ public final class SkijaTrailRenderer {
     public static boolean renderGlow(GpuTextGlow glow, int texture, int x, int y, int capacityW, int capacityH) {
         if (!available() || !GpuTextGlow.enabled()) return false;
         if (DxSession.page(null, glow, texture, x, y, glow.width(), glow.height())) return true;
+        if (GlGlyphWorker.copy(glow, texture, x, y, capacityW, capacityH)) return true;
         return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow,
                 glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null, null));
     }
 
     private static void bindContext(DirectContext context) {
         if (owner == context) return;
+        if (owner == null) {
+            owner = context;
+            return;
+        }
         boolean active = batching;
         long[] timings = batchTimings;
         release();
@@ -199,6 +207,62 @@ public final class SkijaTrailRenderer {
         return !glyphPipelineStarted && GpuTextGlow.enabled() && available() && !DxSession.ready();
     }
 
+    public static boolean needsWindowPreparation(boolean trails) {
+        return !primingFailed && (!glyphPipelineStarted || conversionPending || trails && !trailStarted);
+    }
+
+    static void cancelWindowPreparation() {
+        conversionPending = false;
+        GpuTextGlow.Primer retired = primer;
+        primer = null;
+        if (retired != null) retired.close();
+    }
+
+    public static void prepareWindow(GpuTextGlow glow, boolean trails) {
+        if (batching || !needsWindowPreparation(trails)) return;
+        try {
+            if (!canPrepare(glow.width(), glow.height()) || prepareTarget(glow.width(), glow.height())) return;
+            SkijaHost.renderOffscreen(() -> {
+                if (!glyphPipelineStarted) {
+                    long revision = com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.fontGeneration();
+                    if (primerRevision != revision) cancelWindowPreparation();
+                    if (primer == null) {
+                        primer = glow.new Primer(owner);
+                        primerRevision = revision;
+                    }
+                    if (primer.step(TARGET.surface)) {
+                        cancelWindowPreparation();
+                        glyphPipelineStarted = true;
+                        conversionPending = true;
+                    }
+                } else if (conversionPending) {
+                    Target scratch = group[1];
+                    ensureTarget(owner, scratch, glow.width(), glow.height());
+                    prepareConversion();
+                    try {
+                        attachOutput(scratch, scratch.texture, null);
+                        TARGET.ink = null;
+                        convert(TARGET, 0, 0, glow.width(), glow.height());
+                    } finally {
+                        detachOutput();
+                        conversionPending = false;
+                    }
+                } else if (trails && !trailStarted) {
+                    try (Picture picture = HuiguangTrailCanvas.prepareStroke()) {
+                        replay(TARGET.surface, picture, 64, 64);
+                        owner.flushAndSubmit(TARGET.surface);
+                        trailStarted = true;
+                    }
+                }
+            });
+        } catch (RuntimeException | LinkageError failure) {
+            cancelWindowPreparation();
+            primingFailed = true;
+            System.err.println("[MuoniumPlayer] 窗口预热失败，继续按需绘制 " + failure);
+        }
+    }
+
+
     /** Only a deferred GL glyph already in this batch can share a submission with a second tint. */
     public static boolean canPairGlyph() {
         return batching && queued == 1 && group[0].glyph && group[0].w <= 1024 && group[0].h <= 512;
@@ -206,6 +270,7 @@ public final class SkijaTrailRenderer {
 
     public static boolean prepareFirstGlyph(GpuTextGlow glow) {
         try {
+            cancelWindowPreparation();
             if (!needsGlyphWarmup() || !canPrepare(glow.width(), glow.height())) return false;
             if (prepareTarget(glow.width(), glow.height())) return true;
             boolean[] prepared = {false};
@@ -263,6 +328,7 @@ public final class SkijaTrailRenderer {
         }
         if (!GL.getCapabilities().OpenGL32) throw new IllegalStateException("GPU trails require OpenGL 3.2");
         bindContext(context);
+        cancelWindowPreparation();
         ensureProgram();
         if (queued > 0 && (queued == group.length || width > 1024 || height > 512 || phaseNanos != null)) {
             submitGroup();
@@ -278,7 +344,10 @@ public final class SkijaTrailRenderer {
             if (!glow.row()) glyphPipelineStarted = true;
         }
         // Keep the original Skia clip. Changing it can change path AA even inside the bounds.
-        else replay(target.surface, picture, width, height);
+        else {
+            replay(target.surface, picture, width, height);
+            if (slot < SONNET_SLOT) trailStarted = true;
+        }
         if (batching && phaseNanos == null) {
             target.glyph = glow != null && !glow.row();
             target.pendingOwner = textureOwner;
@@ -312,6 +381,10 @@ public final class SkijaTrailRenderer {
     }
 
     private static void prepareConversion() {
+        prepareConversion(outputFbo, program, vao, sourceUniform);
+    }
+
+    private static void prepareConversion(int outputFbo, int program, int vao, int sourceUniform) {
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, outputFbo);
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glDisable(GL11.GL_DEPTH_TEST);
@@ -352,6 +425,11 @@ public final class SkijaTrailRenderer {
     }
 
     private static void convert(Target target, int x, int y, int width, int height) {
+        convert(target, x, y, width, height, heightUniform, offsetUniform);
+    }
+
+    private static void convert(Target target, int x, int y, int width, int height,
+                                int heightUniform, int offsetUniform) {
         var ink = target.ink;
         if (ink != null) {
             // Clear last frame's strokes, without touching pixels outside the requested rectangle.
@@ -454,7 +532,7 @@ public final class SkijaTrailRenderer {
         }
     }
 
-    private static void ensureTarget(DirectContext context, Target target, int width, int height) {
+    static void ensureTarget(DirectContext context, Target target, int width, int height) {
         if (target.surface != null && target.width >= width && target.height >= height) return;
         // 拖尾与商籁共用这张源表面。只增长不足的轴，否则宽行/高行交替会反复重建 FBO。
         int capacityWidth = Math.max(target.width, nextPow2(width));
@@ -492,8 +570,83 @@ public final class SkijaTrailRenderer {
 
     private static void ensureProgram() {
         if (program != 0) return;
+        program = GlGlyphWorker.takeProgram();
+        if (program == 0) program = linkConversion();
+        try {
+            sourceUniform = GL20.glGetUniformLocation(program, "uSource");
+            heightUniform = GL20.glGetUniformLocation(program, "uHeight");
+            offsetUniform = GL20.glGetUniformLocation(program, "uOffset");
+            vao = GL30.glGenVertexArrays();
+            outputFbo = GL30.glGenFramebuffers();
+        } catch (RuntimeException | Error failure) {
+            releaseProgram();
+            throw failure;
+        }
+    }
+
+    /** Resolve driver first-use work on the worker's 1x1 pbuffer. VAOs and FBOs are context local. */
+    static int primeConversion(Target source) {
+        int linked = linkConversion();
+        int vertexArray = GL30.glGenVertexArrays();
+        try {
+            prepareConversion(0, linked, vertexArray, GL20.glGetUniformLocation(linked, "uSource"));
+            GL11.glViewport(0, 0, 1, 1);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, source.texture);
+            GL20.glUniform1i(GL20.glGetUniformLocation(linked, "uHeight"), source.height);
+            GL20.glUniform2i(GL20.glGetUniformLocation(linked, "uOffset"), 0, 0);
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            return linked;
+        } catch (RuntimeException | Error failure) {
+            GL20.glDeleteProgram(linked);
+            throw failure;
+        } finally {
+            GL20.glUseProgram(0);
+            GL30.glDeleteVertexArrays(vertexArray);
+        }
+    }
+
+    /** The private context reuses scratch surfaces and its own program. The returned texture
+     * changes owners once, after the fence. Nothing in this pass binds a game texture. */
+    static final class WorkerPass implements AutoCloseable {
+        final Target[] targets = {new Target(), new Target(), new Target()};
+        private final int program = linkConversion();
+        private final int vao = GL30.glGenVertexArrays();
+        private final int fbo = GL30.glGenFramebuffers();
+        private final int source = GL20.glGetUniformLocation(program, "uSource");
+        private final int height = GL20.glGetUniformLocation(program, "uHeight");
+        private final int offset = GL20.glGetUniformLocation(program, "uOffset");
+
+        int resolve(int i, int w, int h) {
+            int texture = GL11.glGenTextures();
+            try {
+                prepareConversion(fbo, program, vao, source);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, w, h, 0, GL11.GL_RGBA,
+                        GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);
+                attachOutput(targets[i], texture, null);
+                convert(targets[i], 0, 0, w, h, height, offset);
+                return texture;
+            } catch (RuntimeException | Error failure) {
+                GL11.glDeleteTextures(texture);
+                throw failure;
+            } finally {
+                detachOutput();
+            }
+        }
+
+        @Override public void close() {
+            for (Target target : targets) target.close();
+            GL30.glDeleteFramebuffers(fbo);
+            GL30.glDeleteVertexArrays(vao);
+            GL20.glDeleteProgram(program);
+        }
+    }
+
+    private static int linkConversion() {
         int vertex = shader(GL20.GL_VERTEX_SHADER, VERTEX);
-        int fragment = 0;
+        int fragment = 0, program = 0;
         try {
             fragment = shader(GL20.GL_FRAGMENT_SHADER, FRAGMENT);
             program = GL20.glCreateProgram();
@@ -503,13 +656,9 @@ public final class SkijaTrailRenderer {
             if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
                 throw new IllegalStateException(GL20.glGetProgramInfoLog(program));
             }
-            sourceUniform = GL20.glGetUniformLocation(program, "uSource");
-            heightUniform = GL20.glGetUniformLocation(program, "uHeight");
-            offsetUniform = GL20.glGetUniformLocation(program, "uOffset");
-            vao = GL30.glGenVertexArrays();
-            outputFbo = GL30.glGenFramebuffers();
+            return program;
         } catch (RuntimeException | Error failure) {
-            releaseProgram();
+            if (program != 0) GL20.glDeleteProgram(program);
             throw failure;
         } finally {
             GL20.glDeleteShader(vertex);
@@ -538,6 +687,9 @@ public final class SkijaTrailRenderer {
 
     /** Called while GL is current, before the shared DirectContext is destroyed. */
     public static void release() {
+        GlGlyphWorker.release();
+        cancelWindowPreparation();
+        trailStarted = primingFailed = false;
         queued = 0;
         batching = false;
         GpuTextGlow.releaseGlFields();

@@ -118,16 +118,18 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
     // coverage image on the device instead of asking the font scaler for each blurred glyph.
     private static final LinkedHashMap<Float, ImageFilter> BLURS = new LinkedHashMap<>(16, .75f, true);
 
-    private static ImageFilter blur(float sigma) {
-        ImageFilter filter = BLURS.get(sigma);
+    private static ImageFilter blur(float sigma, FilterTileMode mode) {
+        // Both callers pass positive sigmas. CLAMP and DECAL have different edge pixels.
+        Float key = mode == FilterTileMode.CLAMP ? -sigma : sigma;
+        ImageFilter filter = BLURS.get(key);
         if (filter != null) return filter;
         if (BLURS.size() >= 16) {
             var it = BLURS.values().iterator();
             it.next().close();
             it.remove();
         }
-        filter = ImageFilter.makeBlur(sigma, sigma, FilterTileMode.DECAL);
-        BLURS.put(sigma, filter);
+        filter = ImageFilter.makeBlur(sigma, sigma, mode);
+        BLURS.put(key, filter);
         return filter;
     }
 
@@ -142,7 +144,7 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
                 float sigma = glowLayerSigma(font.sizePx, spread, tier, layer);
                 try (ColorFilter tint = ColorFilter.makeBlend(color, BlendMode.SRC_IN);
                      ImageFilter local = cache ? null : ImageFilter.makeBlur(sigma, sigma, FilterTileMode.DECAL);
-                     Paint p = new Paint().setColorFilter(tint).setImageFilter(cache ? blur(sigma) : local)
+                     Paint p = new Paint().setColorFilter(tint).setImageFilter(cache ? blur(sigma, FilterTileMode.DECAL) : local)
                              .setBlendMode(BlendMode.PLUS)) {
                     canvas.drawImage(mask, 0, 0, p);
                 }
@@ -155,7 +157,19 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
     // SkijaTrailRenderer owns the GL context lifetime. The independent D3D context uses draw()
     // without retaining any GL images. The final tint, strength and dithering are always live.
     private record FieldKey(CFontRenderer font, long revision, String text, int w, int h,
-                            int inset, float spread, boolean row, boolean bloom) {}
+                            int inset, float spread, boolean row, boolean bloom) {
+        // 首格查找和换色命中都在渲染线程，避免在第一次烘焙时引导 record 的动态方法。
+        @Override public int hashCode() {
+            int key = (System.identityHashCode(font) * 31 + Long.hashCode(revision)) * 31 + text.hashCode();
+            key = ((key * 31 + w) * 31 + h) * 31 + inset;
+            return (key * 31 + Float.floatToIntBits(spread)) * 4 + (row ? 2 : 0) + (bloom ? 1 : 0);
+        }
+        @Override public boolean equals(Object other) {
+            return other instanceof FieldKey k && font == k.font && revision == k.revision
+                    && w == k.w && h == k.h && inset == k.inset && row == k.row && bloom == k.bloom
+                    && Float.compare(spread, k.spread) == 0 && text.equals(k.text);
+        }
+    }
     private static final LinkedHashMap<FieldKey, Layer[]> GL_FIELDS = new LinkedHashMap<>(32, .75f, true);
     private static final long FIELD_BYTES = 24L << 20;
     private static long retainedBytes, lastFieldNanos;
@@ -171,7 +185,7 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
 
         FirstGlyph(FieldKey key, DirectContext context) {
             this.key = key;
-            frame = new Frame(context);
+            frame = new Frame(context, true);
         }
     }
 
@@ -188,6 +202,49 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         return new FieldKey(font, font.metricsRevision(), text, w, h, inset, bloom ? spread : 0, row, bloom);
     }
 
+    public record Tint(float strength, int rgb) {}
+
+    /** Only a sealed picture and scalars leave the font's owner. */
+    public record Recording(Picture picture, int width, int height, float scale) implements AutoCloseable {
+        @Override public void close() { picture.close(); }
+    }
+
+    public Recording recordMask() {
+        try (PictureRecorder recorder = new PictureRecorder()) {
+            Canvas canvas = recorder.beginRecording(Rect.makeWH(width, height));
+            drawMask(canvas);
+            return new Recording(recorder.finishRecordingAsPicture(), width, height, blurScale());
+        }
+    }
+
+    /** All resources in this object belong exclusively to the private GL context. */
+    public static final class Baker implements AutoCloseable {
+        private final RuntimeEffect[] effects = new RuntimeEffect[Pass.values().length];
+
+        public void draw(DirectContext context, Recording recording, Tint[] tints, Surface[] outputs) {
+            int w = recording.width, h = recording.height;
+            try (Frame frame = new Frame(context, false, effects)) {
+                Layer mask;
+                try (Surface input = Surface.makeRenderTarget(context, true, ImageInfo.makeN32Premul(w, h))) {
+                    Canvas canvas = input.getCanvas();
+                    canvas.clear(0);
+                    canvas.drawPicture(recording.picture);
+                    mask = frame.snapshot(input, w, h);
+                }
+                Layer[] levels = downsample(frame, bright(frame, mask, false), recording.scale, false);
+                Layer[] layers = upsample(frame, mask, levels, recording.scale, false, 0);
+                for (int i = 0; i < tints.length; i++) {
+                    Tint color = tints[i];
+                    tint(frame, outputs[i].getCanvas(), w, h, layers, false, color.strength, color.rgb);
+                }
+            }
+        }
+
+        @Override public void close() {
+            for (RuntimeEffect effect : effects) if (effect != null) effect.close();
+        }
+    }
+
     /** Called only from the GL owner, with a current isolated context. */
     public boolean prepareFirstGlyph(DirectContext context) {
         if (row || tier != GLOW_TIER_ULTRA || width > 384 || height > 384) return false;
@@ -196,16 +253,7 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         if (GL_FIELDS.containsKey(key)) return false;
         if (first == null) first = new FirstGlyph(key, context);
         try {
-            Frame frame = first.frame;
-            if (first.mask == null) {
-                first.mask = mask(frame, width, height);
-            } else if (first.bright == null) {
-                first.bright = bright(frame, first.mask);
-            } else if (first.levels == null) {
-                first.levels = downsample(frame, first.bright);
-            } else {
-                return false;
-            }
+            if (!prepareLayer(first)) return false;
             context.flush();
             if (!context.submit(false)) throw new IllegalStateException("GL glyph warmup submission failed");
             return true;
@@ -215,9 +263,40 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         }
     }
 
+    private boolean prepareLayer(FirstGlyph glyph) {
+        Frame frame = glyph.frame;
+        if (glyph.mask == null) glyph.mask = mask(frame, width, height);
+        else if (glyph.bright == null) glyph.bright = bright(frame, glyph.mask, false);
+        else if (glyph.levels == null) glyph.levels = downsample(frame, glyph.bright, blurScale(), false);
+        else return false;
+        return true;
+    }
+
+    /** Window-local programs also cover immediate playback when there is no future line to queue. */
+    public final class Primer implements AutoCloseable {
+        private final FirstGlyph partial;
+        private Layer[] fields;
+
+        public Primer(DirectContext context) {
+            partial = new FirstGlyph(fieldKey(width, height, true), context);
+        }
+
+        public boolean step(Surface target) {
+            Frame frame = partial.frame;
+            boolean last = fields != null;
+            if (last) tint(frame, target.getCanvas(), width, height, fields, false, strength, rgb);
+            else if (!prepareLayer(partial)) fields = coverage(frame, width, height, partial);
+            frame.context.flush();
+            if (!frame.context.submit(false)) throw new IllegalStateException("Cannot prepare window glow");
+            return last;
+        }
+
+        @Override public void close() { partial.frame.close(); }
+    }
+
     public static void releaseGlFields() {
         clearFirst();
-        for (Layer[] layers : GL_FIELDS.values()) for (Layer layer : layers) layer.image.close();
+        for (Layer[] layers : GL_FIELDS.values()) for (Layer layer : layers) layer.close();
         GL_FIELDS.clear();
         for (ImageFilter blur : BLURS.values()) blur.close();
         BLURS.clear();
@@ -247,11 +326,11 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
             prepared = first;
             first = null;
         }
-        try (Frame frame = prepared == null ? new Frame(context) : prepared.frame) {
+        try (Frame frame = prepared == null ? new Frame(context, cache) : prepared.frame) {
             Layer[] layers = cache ? GL_FIELDS.get(key) : null;
             boolean missing = layers == null;
             if (missing) layers = coverage(frame, w, h, prepared);
-            if (bloom) tint(frame, output.getCanvas(), w, h, layers);
+            if (bloom) tint(frame, output.getCanvas(), w, h, layers, row, strength, rgb);
             else drawLayers(output.getCanvas(), layers[0].image, cache);
             if (cache) {
                 lastFieldNanos = System.nanoTime();
@@ -273,29 +352,38 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         while ((retainedBytes + bytes > FIELD_BYTES || GL_FIELDS.size() >= 64) && it.hasNext()) {
             var eldest = it.next();
             retainedBytes -= sizeOf(eldest.getValue(), eldest.getKey().bloom);
-            for (Layer layer : eldest.getValue()) layer.image.close();
+            for (Layer layer : eldest.getValue()) layer.close();
             it.remove();
         }
         GL_FIELDS.put(key, layers);
-        for (Layer layer : layers) frame.images.remove(layer.image);
+        for (Layer layer : layers) frame.layers.remove(layer);
         retainedBytes += bytes;
     }
 
     private Layer mask(Frame frame, int w, int h) {
-        return frame.create(w, h, ImageInfo.makeN32Premul(w, h), c -> {
+        try (Surface surface = Surface.makeRenderTarget(frame.context, true, ImageInfo.makeN32Premul(w, h))) {
+            Canvas c = surface.getCanvas();
             c.clear(0);
-            font.drawGlyphsOn(c, text, inset, inset + 2f, 0xffffffff, 255, 0f, null);
-        });
+            drawMask(c);
+            return frame.snapshot(surface, w, h);
+        }
     }
 
-    private Layer bright(Frame frame, Layer mask) {
+    private void drawMask(Canvas canvas) {
+        font.drawGlyphsOn(canvas, text, inset, inset + 2f, 0xffffffff, 255, 0f, null);
+    }
+
+    private float blurScale() {
+        return font.sizePx / 50f * Math.max(.05f, spread);
+    }
+
+    private static Layer bright(Frame frame, Layer mask, boolean row) {
         Layer bright = frame.run(mask.w, mask.h, Pass.BRIGHT, new float[]{BLOOM_THRESH, BLOOM_KNEE}, mask);
         if (row) frame.drop(mask);
         return bright;
     }
 
-    private Layer[] downsample(Frame frame, Layer bright) {
-        float k = font.sizePx / 50f * Math.max(.05f, spread);
+    private static Layer[] downsample(Frame frame, Layer bright, float k, boolean row) {
         Layer current = frame.blurAndDrop(bright, BLOOM_SIGMA_PRE * k);
         int count = row ? ROW_GLOW_LEVELS : 3;
         while (row && count > 1 && (Math.min(bright.w, bright.h) >> count) < 2) count--;
@@ -314,13 +402,17 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         Layer mask = prepared == null ? mask(frame, w, h) : prepared.mask;
         if (!row && tier != GLOW_TIER_ULTRA) return new Layer[]{mask};
         Layer[] levels = prepared == null ? null : prepared.levels;
+        float k = blurScale();
         if (levels == null) {
-            Layer bright = prepared != null && prepared.bright != null ? prepared.bright : bright(frame, mask);
-            levels = downsample(frame, bright);
+            Layer bright = prepared != null && prepared.bright != null ? prepared.bright : bright(frame, mask, row);
+            levels = downsample(frame, bright, k, row);
         }
+        return upsample(frame, mask, levels, k, row, spread);
+    }
+
+    private static Layer[] upsample(Frame frame, Layer mask, Layer[] levels, float k, boolean row, float spread) {
         int count = levels.length;
         Layer current = levels[count - 1];
-        float k = font.sizePx / 50f * Math.max(.05f, spread);
         float gain = row ? ROW_GLOW_GAIN_BASE + Math.min(1f, Math.max(0f, spread)) * ROW_GLOW_GAIN_SPREAD : 1f;
         for (int i = count - 2; i >= 0; i--) {
             Layer fine = levels[i], coarse = current;
@@ -336,14 +428,15 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         return new Layer[]{current, levels[2], levels[0], core};
     }
 
-    private void tint(Frame frame, Canvas canvas, int w, int h, Layer[] layers) {
+    private static void tint(Frame frame, Canvas canvas, int w, int h, Layer[] layers,
+                             boolean row, float strength, int rgb) {
         Layer current = layers[0];
         float r = (rgb >> 16 & 255) / 255f, g = (rgb >> 8 & 255) / 255f, b = (rgb & 255) / 255f;
         float power = Math.min(1f, Math.max(0f, strength));
         if (row) {
             Layer resolved = frame.run(w, h, Pass.ROW, new float[]{
                     r, g, b, power * ROW_GLOW_EXPOSURE, ROW_GLOW_WHITEN}, current);
-            frame.blit(canvas, resolved, width, height);
+            frame.blit(canvas, resolved, w / 2, h / 2);
         } else {
             float[][] tints = bloomTints(r, g, b);
             float[] gains = {BLOOM_GAIN_WIDE, BLOOM_GAIN_OUTER, BLOOM_GAIN_INNER, BLOOM_GAIN_CORE};
@@ -358,91 +451,131 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
         }
     }
 
-    private record Layer(Image image, int w, int h) {}
+    /** The cached sampler uses the same immutable image for every tint of this layer. */
+    private static final class Layer implements AutoCloseable {
+        final Image image;
+        final int w, h;
+        private Shader sampler;
+
+        Layer(Image image, int w, int h) {
+            this.image = image;
+            this.w = w;
+            this.h = h;
+        }
+
+        Shader sampler() {
+            if (sampler == null) {
+                sampler = image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null);
+            }
+            return sampler;
+        }
+
+        @Override public void close() {
+            if (sampler != null) sampler.close();
+            image.close();
+        }
+    }
 
     // Snapshots retain the backend resources until their dependent draws have been recorded.
     // Skia's resource cache can recycle these budgeted textures on subsequent misses.
     private static final class Frame implements AutoCloseable {
         final DirectContext context;
-        final List<Image> images = new ArrayList<>();
-        Frame(DirectContext context) { this.context = context; }
+        final List<Layer> layers = new ArrayList<>();
+        final boolean gl;
+        final RuntimeEffect[] effects;
+        private Paint paint;
 
-        Layer create(int w, int h, java.util.function.Consumer<Canvas> draw) {
-            return create(w, h, new ImageInfo(w, h, ColorType.RGBA_F16, ColorAlphaType.PREMUL), draw);
+        Frame(DirectContext context, boolean gl) {
+            this(context, gl, null);
         }
 
-        Layer create(int w, int h, ImageInfo info, java.util.function.Consumer<Canvas> draw) {
-            try (Surface surface = Surface.makeRenderTarget(context, true, info)) {
-                // Full-size SRC draws (downsample and shader passes) overwrite every pixel.
-                // Only partial coverage draws need a transparent starting surface.
-                draw.accept(surface.getCanvas());
-                Image image = surface.makeImageSnapshot();
-                if (image == null) throw new IllegalStateException("No GPU glow snapshot");
-                images.add(image);
-                return new Layer(image, w, h);
-            }
+        Frame(DirectContext context, boolean gl, RuntimeEffect[] effects) {
+            this.context = context;
+            this.gl = gl;
+            this.effects = effects;
+        }
+
+        Paint paint() {
+            if (paint == null) paint = new Paint().setBlendMode(BlendMode.SRC);
+            return paint;
+        }
+
+        Surface surface(int w, int h) {
+            return Surface.makeRenderTarget(context, true,
+                    new ImageInfo(w, h, ColorType.RGBA_F16, ColorAlphaType.PREMUL));
+        }
+
+        Layer snapshot(Surface surface, int w, int h) {
+            Image image = surface.makeImageSnapshot();
+            if (image == null) throw new IllegalStateException("No GPU glow snapshot");
+            Layer layer = new Layer(image, w, h);
+            layers.add(layer);
+            return layer;
         }
 
         void drop(Layer layer) {
-            if (images.remove(layer.image)) layer.image.close();
+            if (layers.remove(layer)) layer.close();
         }
 
         Layer blurAndDrop(Layer src, float sigma) {
             if (sigma <= .01f) return src;
-            Layer blurred = create(src.w, src.h, canvas -> {
+            try (Surface output = surface(src.w, src.h);
+                 ImageFilter local = gl ? null : ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP)) {
+                Canvas canvas = output.getCanvas();
                 canvas.clear(0);
-                try (ImageFilter filter = ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP);
-                     Paint p = new Paint().setImageFilter(filter).setBlendMode(BlendMode.SRC)) {
-                    canvas.drawImage(src.image, 0, 0, p);
-                }
-            });
-            drop(src);
-            return blurred;
+                Paint p = paint().setImageFilter(gl ? blur(sigma, FilterTileMode.CLAMP) : local);
+                canvas.drawImage(src.image, 0, 0, p);
+                p.setImageFilter(null);
+                Layer result = snapshot(output, src.w, src.h);
+                drop(src);
+                return result;
+            }
         }
 
         Layer down(Layer src) {
             int w = src.w / 2, h = src.h / 2;
-            return create(w, h, canvas -> {
-                try (Paint p = new Paint().setBlendMode(BlendMode.SRC)) {
-                    canvas.drawImageRect(src.image, Rect.makeWH(w * 2, h * 2), Rect.makeWH(w, h),
-                            SamplingMode.LINEAR, p, true);
-                }
-            });
-        }
-
-        void blit(Canvas canvas, Layer src, int w, int h) {
-            try (Paint p = new Paint().setBlendMode(BlendMode.SRC)) {
-                canvas.drawImageRect(src.image, Rect.makeWH(src.w, src.h), Rect.makeWH(w, h),
-                        SamplingMode.LINEAR, p, true);
+            try (Surface output = surface(w, h)) {
+                output.getCanvas().drawImageRect(src.image, Rect.makeWH(w * 2, h * 2), Rect.makeWH(w, h),
+                        SamplingMode.LINEAR, paint(), true);
+                return snapshot(output, w, h);
             }
         }
 
+        void blit(Canvas canvas, Layer src, int w, int h) {
+            canvas.drawImageRect(src.image, Rect.makeWH(src.w, src.h), Rect.makeWH(w, h),
+                    SamplingMode.LINEAR, paint(), true);
+        }
+
         Layer run(int w, int h, Pass pass, float[] values, Layer... inputs) {
-            return create(w, h, c -> shade(c, w, h, pass, values, inputs));
+            try (Surface output = surface(w, h)) {
+                shade(output.getCanvas(), w, h, pass, values, inputs);
+                return snapshot(output, w, h);
+            }
         }
 
         void shade(Canvas canvas, int w, int h, Pass pass, float[] values, Layer... inputs) {
-            RuntimeEffect effect = pass.effect();
+            RuntimeEffect effect;
+            if (effects == null) effect = pass.effect();
+            else {
+                int i = pass.ordinal();
+                if (effects[i] == null) effects[i] = RuntimeEffect.makeForShader(pass.source);
+                effect = effects[i];
+            }
             ByteBuffer bytes = ByteBuffer.allocate(effect.getUniformSize()).order(ByteOrder.nativeOrder());
             for (float value : values) bytes.putFloat(value);
             Shader[] children = new Shader[inputs.length];
-            try {
-                for (int i = 0; i < inputs.length; i++) {
-                    children[i] = inputs[i].image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP,
-                            SamplingMode.LINEAR, null);
-                }
-                try (Data data = Data.makeFromBytes(bytes.array());
-                     Shader shader = effect.makeShader(data, children);
-                     Paint paint = new Paint().setShader(shader).setBlendMode(BlendMode.SRC)) {
-                    canvas.drawRect(Rect.makeWH(w, h), paint);
-                }
-            } finally {
-                for (Shader child : children) if (child != null) child.close();
+            for (int i = 0; i < inputs.length; i++) children[i] = inputs[i].sampler();
+            try (Data data = Data.makeFromBytes(bytes.array());
+                 Shader shader = effect.makeShader(data, children)) {
+                Paint p = paint().setShader(shader);
+                canvas.drawRect(Rect.makeWH(w, h), p);
+                p.setShader(null);
             }
         }
 
         @Override public void close() {
-            for (Image image : images) image.close();
+            if (paint != null) paint.close();
+            for (Layer layer : layers) layer.close();
         }
     }
 }

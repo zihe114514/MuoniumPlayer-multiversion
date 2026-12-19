@@ -35,6 +35,14 @@ public final class HuiguangMotion {
     public static final float TRACK_TIME_S = 0.45f;
     /** 径迹采样数（上游 TRACK_SAMPLES=20 → 21 个点）。 */
     public static final int TRACK_SAMPLES = 20;
+    private static final float[] TRACK_OFFSETS = new float[TRACK_SAMPLES + 1];
+
+    static {
+        // 采样间距恒定，保留原乘除次序，不能改为从前一点的时刻递推。
+        for (int j = 0; j <= TRACK_SAMPLES; j++) {
+            TRACK_OFFSETS[j] = TRACK_TIME_S * 1000f * (1f - (float) j / TRACK_SAMPLES);
+        }
+    }
     /** 卡拉OK点亮的最短渐变（上游 LIGHT_UP=0.3s）：字再短也不跳变。 */
     public static final float LIGHT_UP_MS = 300f;
     /** 点亮逐字渐变兜底窗口：无下一字时刻可取时的点亮时长。 */
@@ -127,16 +135,37 @@ public final class HuiguangMotion {
         f.c2x = toX + (float) Math.cos(a2) * m2;
         f.c2y = toY + (float) Math.sin(a2) * m2;
         // 时序：duration 0.45~0.85（归一化），delay 吃掉剩余量 —— 窗口结束前全部到位。
-        float d = 0.45f + (WorldLyricsState.seededJitter(k, 0L, 29, seed) * 0.5f + 0.5f) * 0.4f;
-        f.duration = d;
+        f.duration = duration(k, seed);
         // delay 分布偏前（×0.6）：本仓库换句从行起点起飞（无上游的 −1.2s 预摆），
         // 让大部分字在首个点亮时刻前落位，削弱「边飞边亮」的持续闹感（差距分析 D7）
-        f.delay = (WorldLyricsState.seededJitter(k, 0L, 31, seed) * 0.5f + 0.5f) * (1f - d) * 0.6f;
+        f.delay = delay(k, seed, f.duration);
         f.spin = WorldLyricsState.seededJitter(k, 0L, 37, seed) * SPIN_MAX_RAD;
         f.wobblePhase = WorldLyricsState.seededJitter(k, 0L, 41, seed) * (float) Math.PI;
         f.exitEase = exitEase;
         f.valid = true;
         return f;
+    }
+
+    private static float duration(int index, int seed) {
+        return 0.45f + (WorldLyricsState.seededJitter(index, 0L, 29, seed) * 0.5f + 0.5f) * 0.4f;
+    }
+
+    private static float delay(int index, int seed, float duration) {
+        return (WorldLyricsState.seededJitter(index, 0L, 31, seed) * 0.5f + 0.5f) * (1f - duration) * 0.6f;
+    }
+
+    static boolean flyingWhite(float flyingGlow) {
+        return flyingGlow > 0.15f;
+    }
+
+    /** 点亮前不画亮格。点亮时若已过峰值且低于阈值，之后正弦包络只会更暗。 */
+    static boolean mayUseFlyingGlow(int index, int seed, long[] times) {
+        if (times == null || times.length == 0) return true;
+        float start = times[Math.min(index, times.length - 1)];
+        if (start >= ENTRY_WINDOW_MS) return false;
+        float d = duration(index, seed);
+        float phase = progress(start, ENTRY_WINDOW_MS, delay(index, seed, d), d);
+        return phase <= .5f || flyingWhite((float) Math.sin(Math.PI * phase) * .45f);
     }
 
     /**
@@ -152,8 +181,12 @@ public final class HuiguangMotion {
     }
 
     private static float progress(Flight f, float elapsedMs, float windowMs) {
+        return progress(elapsedMs, windowMs, f.delay, f.duration);
+    }
+
+    private static float progress(float elapsedMs, float windowMs, float delay, float duration) {
         float phase = clamp01(elapsedMs / Math.max(1f, windowMs));
-        return clamp01((phase - f.delay) / Math.max(1e-4f, f.duration));
+        return clamp01((phase - delay) / Math.max(1e-4f, duration));
     }
 
     /** 轨迹只需要坐标，不计算字形自旋和飞行亮度的正弦包络。 */
@@ -233,7 +266,7 @@ public final class HuiguangMotion {
         float len = 0f;
         float px = 0f, py = 0f;
         for (int j = 0; j <= n; j++) {
-            float te = elapsedMs - TRACK_TIME_S * 1000f * (1f - (float) j / n);
+            float te = elapsedMs - TRACK_OFFSETS[j];
             if (te < 0f) te = 0f;
             positionAt(f, progress(f, te, windowMs), POSE);
             float poseX = POSE[0];
@@ -505,7 +538,10 @@ public final class HuiguangMotion {
 
     /** easeInOutCubic（上游 flightProgress 同款）。 */
     public static float easeInOutCubic(float t) {
-        return t < 0.5f ? 4f * t * t * t : 1f - (float) Math.pow(-2f * t + 2f, 3f) / 2f;
+        if (t < 0.5f) return 4f * t * t * t;
+        // 底数先按 float 舍入，再以 double 求立方。用 float 连乘会让部分轨迹偏移一个 ULP。
+        double u = -2f * t + 2f;
+        return 1f - (float) (u * u * u) / 2f;
     }
 
     /** smoothstep 0..1（上游 smooth 同款）。 */

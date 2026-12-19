@@ -50,6 +50,40 @@ class HuiguangTrailCanvasTest {
             try (var dense = HuiguangTrailCanvas.finishRecording()) {
                 assertNull(HuiguangTrailCanvas.inkBounds(dense, w, h));
             }
+            // 回放非当前 Picture 时只能读全图，用它验证局部读取没有截断 AA 外沿。
+            assertTrue(HuiguangTrailCanvas.rasterize(picture));
+            assertArrayEquals(pixels, HuiguangTrailCanvas.readPixelsArgb());
+        }
+    }
+
+    @Test
+    void recordedPathsAndGradientsSurviveReusingBuffersAndClosingTheCanvas() {
+        float[] xs = new float[HuiguangMotion.TRACK_SAMPLES + 1];
+        float[] ys = new float[xs.length];
+        assertTrue(HuiguangTrailCanvas.beginRecording(400, 220, 0, 0));
+        for (int i = 0; i < xs.length; i++) {
+            xs[i] = 90 + i;
+            ys[i] = 70 + i % 3;
+        }
+        HuiguangTrailCanvas.strokeTrail(xs, ys, xs.length, 0xff3012, .93f, 15);
+        try (var first = HuiguangTrailCanvas.finishRecording()) {
+            assertTrue(HuiguangTrailCanvas.rasterize(first));
+            int[] original = HuiguangTrailCanvas.readPixelsAbgr();
+            assertNotNull(original);
+            assertTrue(java.util.Arrays.stream(original).anyMatch(p -> p != 0));
+            assertTrue(HuiguangTrailCanvas.begin(400, 220, 0, 0));
+            for (int i = 0; i < xs.length; i++) xs[i] += 200;
+            HuiguangTrailCanvas.strokeTrail(xs, ys, xs.length, 0x1266ff, .7f, 9);
+            int[] next = HuiguangTrailCanvas.readPixelsAbgr();
+            assertNotNull(next);
+            assertTrue(java.util.Arrays.stream(next).anyMatch(p -> p != 0));
+            for (int i = 0; i < original.length; i++) {
+                if (original[i] != 0) assertEquals(0, next[i]);
+            }
+            HuiguangTrailCanvas.close();
+            assertTrue(HuiguangTrailCanvas.begin(400, 220, 0, 0));
+            assertTrue(HuiguangTrailCanvas.rasterize(first));
+            assertArrayEquals(original, HuiguangTrailCanvas.readPixelsAbgr());
         }
     }
 

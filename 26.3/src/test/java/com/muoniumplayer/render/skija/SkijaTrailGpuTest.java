@@ -1,6 +1,7 @@
 package com.muoniumplayer.render.skija;
 
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.BackendRenderTarget;
@@ -688,6 +689,78 @@ class SkijaTrailGpuTest {
                     "[GpuTrails/bench] 1024x640 12 trails | completed median CPU=%.3fms GPU=%.3fms | Java allocation CPU=%d GPU=%d bytes/frame%n",
                     cpuMs[rounds / 2], gpuMs[rounds / 2], allocations[0] / rounds, allocations[1] / rounds);
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "muonium.test.gpuGlyphWorker", matches = "true")
+    void sharedGlyphsAreSingleUseAndMatchWindowPixelsAcrossRestarts() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        try (Gpu gpu = new Gpu(); var input = getClass().getResourceAsStream("/muonium/fonts/sfregular.otf")) {
+            assertNotNull(input);
+            byte[] bytes = input.readAllBytes();
+            var awt = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(bytes));
+            SkijaText.register(awt, bytes);
+            try (var font = new com.muoniumplayer.core.rendering.font.CFontRenderer(awt, 40f)) {
+                var variants = new GpuTextGlow.Tint[]{new GpuTextGlow.Tint(.021f, 0x805DDA),
+                        new GpuTextGlow.Tint(.35f, 0x0A74E8), new GpuTextGlow.Tint(.4375f, 0xFFEA90)};
+                int w = 161, h = 183, pad = 65;
+                var requests = new GpuTextGlow[variants.length];
+                for (int i = 0; i < variants.length; i++) {
+                    var tint = variants[i];
+                    requests[i] = new GpuTextGlow(font, "A", w, h, pad, 1.3f, tint.strength(), tint.rgb(), false);
+                    assertTrue(SkijaTrailRenderer.renderGlow(requests[i], gpu.texture, i * w, 0,
+                            gpu.capacityWidth, gpu.capacityHeight));
+                }
+                ByteBuffer reference = gpu.read(w * variants.length, h);
+                var page = new GlGlyphWorker.Destination();
+                for (int round = 0; round < 2; round++) {
+                    awaitGpu(() -> {
+                        GlGlyphWorker.tick();
+                        return GlGlyphWorker.available();
+                    });
+                    var cancelled = GlGlyphWorker.submit(requests[0], variants);
+                    assertNotNull(cancelled);
+                    cancelled.close();
+                    assertTrue(cancelled.cancelled());
+                    assertFalse(GlGlyphWorker.copy(requests[0], gpu.texture, 0, 0, gpu.capacityWidth, gpu.capacityHeight));
+                    GlGlyphWorker.Ticket[] next = new GlGlyphWorker.Ticket[1];
+                    awaitGpu(() -> (next[0] = GlGlyphWorker.submit(requests[0], variants)) != null);
+                    try (var ticket = next[0]) {
+                        ticket.target(page);
+                        awaitGpu(ticket::ready);
+                        GL11.glClearColor(0f, 0f, 0f, 0f);
+                        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                        GL11.glViewport(8, 9, 33, 71);
+                        var other = new GpuTextGlow(font, "B", w, h, pad, 1.3f, variants[0].strength(),
+                                variants[0].rgb(), false);
+                        assertFalse(GlGlyphWorker.copy(other, gpu.texture, 0, 0, gpu.capacityWidth, gpu.capacityHeight));
+                        for (int i = requests.length - 1; i >= 0; i--) {
+                            assertTrue(GlGlyphWorker.copy(requests[i], gpu.texture, i * w, 0, gpu.capacityWidth, gpu.capacityHeight));
+                            assertFalse(GlGlyphWorker.copy(requests[i], gpu.texture, i * w, 0, gpu.capacityWidth, gpu.capacityHeight));
+                        }
+                        assertEquals(3, ticket.copies());
+                        int[] viewport = new int[4];
+                        GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+                        assertArrayEquals(new int[]{8, 9, 33, 71}, viewport);
+                        assertEquals(reference, gpu.read(w * variants.length, h));
+                        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                    }
+                    GlGlyphWorker.stop();
+                    assertFalse(GlGlyphWorker.available());
+                }
+            } finally {
+                GlGlyphWorker.stop();
+                GpuTextGlow.release();
+            }
+        }
+    }
+
+    private static void awaitGpu(java.util.function.BooleanSupplier complete) throws InterruptedException {
+        long start = System.nanoTime();
+        while (!complete.getAsBoolean()) {
+            assertTrue(System.nanoTime() - start < 10_000_000_000L, "GPU worker did not complete");
+            Thread.sleep(1);
         }
     }
 }
