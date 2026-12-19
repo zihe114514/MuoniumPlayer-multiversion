@@ -368,7 +368,7 @@ final class PlaylistItem extends Panel {
             double[] button = this.heartButton();
             boolean active = CloudMusic.isHeartModeActive();
             paintedHeart = active;
-            boolean over = this.isHovering() && this.inHeartButton(mouseX - x, mouseY - y);
+            boolean over = testHovered(mouseX, mouseY) && this.inHeartButton(mouseX - x, mouseY - y);
             this.heartHover = SPlayerStyle.approach(this.heartHover, over ? 1f : 0f);
             float inkAlpha = active || over ? 1f : .55f + .45f * this.heartHover;
             if (active || this.heartHover > .01f) {

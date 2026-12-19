@@ -22,6 +22,7 @@ final class SidebarTransitions {
     private final boolean sourceChanged;
     private final Map<String, SidebarLayoutMotion.Snapshot> previousGeometry;
     private final Map<String, AbstractWidget<?>> sidebarEntries = new LinkedHashMap<>();
+    private final List<AbstractWidget<?>> pendingRows = new ArrayList<>();
     private final Map<String, SidebarLayoutMotion> relocations = new LinkedHashMap<>();
     private final Map<String, AbstractWidget<?>> previousSections;
     private final Map<String, AbstractWidget<?>> sidebarSections = new LinkedHashMap<>();
@@ -84,6 +85,9 @@ final class SidebarTransitions {
     }
 
     void publish() {
+        // The widget tree uses CopyOnWriteArrayList. Publish one ordered snapshot, including duplicate keys.
+        bar.playlistPanel.addChild(pendingRows);
+        pendingRows.clear();
         // 上一次有、这一次没有的那些行交给退场。签名要在装配<b>全部</b>做完之后才交还：只记到一半
         // 会让没记上的那批无辜重亮一次，或者反过来把该退的那批漏掉。
         // 静默换代（音源切换）时这一整段跳过：旧行直接随旧树一起丢掉，不再演退场。
@@ -153,7 +157,7 @@ final class SidebarTransitions {
         this.sidebarSections.put(key, widget);
         this.sidebarEntries.put(key, widget);
         this.armRelocation(key, widget, true);
-        bar.playlistPanel.addChild(widget);
+        pendingRows.add(widget);
     }
 
     private static final class RetiringSection {
@@ -202,7 +206,7 @@ final class SidebarTransitions {
         this.sidebarEntries.put(key, item);
         item.setBounds(Math.max(1, bar.getWidth() - SPlayerStyle.px(24)), item.rowHeight());
         this.armRelocation(key, item, true);
-        bar.playlistPanel.addChild(item);
+        pendingRows.add(item);
         return item;
     }
 

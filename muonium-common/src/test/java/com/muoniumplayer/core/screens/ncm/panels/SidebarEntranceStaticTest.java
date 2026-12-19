@@ -38,11 +38,15 @@ class SidebarEntranceStaticTest {
                 + read(NAVIGATE.resolveSibling("PlaylistItem.java"));
         assertFalse(body.contains("playlistPanel.addChild(new PlaylistItem"),
                 "还有一行是直接 addChild 的：它没被记签名，也就永远不会演进场");
-        // 行和栏目标题都经过统一的装配 helper；列表容器只在 helper 内接收控件。
-        assertEquals(2, count(body, "playlistPanel.addChild("),
-                "侧栏里出现了新的直接 addChild：新增一行必须走统一装配 helper");
-        assertTrue(body.contains("playlistPanel.addChild(item)"), "行装配 helper 本身不见了");
-        assertTrue(body.contains("playlistPanel.addChild(widget)"), "栏目装配 helper 本身不见了");
+        assertEquals(1, count(body, "playlistPanel.addChild("), "只能在发布时批量挂载");
+        assertEquals(2, count(body, "pendingRows.add("), "行与栏目必须分别走登记入口");
+        String transitions = read(NAVIGATE.resolveSibling("SidebarTransitions.java"));
+        assertTrue(between(transitions, "void publish()", "private Map<String")
+                .contains("playlistPanel.addChild(pendingRows)"));
+        assertTrue(between(transitions, "PlaylistItem addSidebarRow", "private void retireRows")
+                .contains("pendingRows.add(item)"));
+        assertTrue(between(transitions, "void addSidebarSection", "private static final class RetiringSection")
+                .contains("pendingRows.add(widget)"));
     }
 
     @Test

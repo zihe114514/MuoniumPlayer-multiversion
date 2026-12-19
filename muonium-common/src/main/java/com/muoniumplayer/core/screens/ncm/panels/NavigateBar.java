@@ -23,8 +23,8 @@ import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.render.skija.SkijaGfx;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /** 侧栏装配入口，保留跨重建状态、页面选中与指示条。 */
 public class NavigateBar extends NCMPanel {
@@ -48,7 +48,7 @@ public class NavigateBar extends NCMPanel {
     private boolean selectionCacheDirty = true;
     /** SPlayer 顶栏：搜索、音源、账号与设置都挂在这里，见 {@link HeaderLayer}。 */
     private final HeaderLayer headerLayer;
-    private final List<PlaylistItem> playlistItems = new CopyOnWriteArrayList<>();
+    private final List<PlaylistItem> playlistItems = new ArrayList<>();
 
     /** 下一次整树重建跳过逐行进退场。 */
     private static boolean silentNextBuild;

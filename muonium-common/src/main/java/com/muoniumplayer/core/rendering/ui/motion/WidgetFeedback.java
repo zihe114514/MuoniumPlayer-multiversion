@@ -9,7 +9,9 @@ public final class WidgetFeedback {
 
     public static void beginFrame(double elapsedMillis) {
         // 悬停与按下约 140 ms 后进入 .004 的落值区间。
-        step = (float) -Math.expm1(-5.53 * elapsedMillis / 140.0);
+        // A delayed frame predating a new pointer event must not consume the whole animation.
+        double visible = Math.max(0, Math.min(1000.0 / 30.0, elapsedMillis));
+        step = (float) -Math.expm1(-5.53 * visible / 140.0);
     }
 
     public static void endFrame() {
@@ -33,8 +35,12 @@ public final class WidgetFeedback {
         }
 
         public void update(boolean hovered) {
+            update(hovered, false);
+        }
+
+        public void update(boolean hovered, boolean held) {
             hover = approach(hover, hovered ? 1 : 0);
-            press = approach(press, rising ? 1 : 0);
+            press = approach(press, held || rising ? 1 : 0);
             if (press >= .7f) rising = false;
         }
 

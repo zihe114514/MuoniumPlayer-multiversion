@@ -187,10 +187,6 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
                         coverLoaded = this.loadCover();
                     }
 
-                    // SPlayer CoverCard 的悬停：整卡 bg-primary/10、封面压暗、右下角浮出播放键。
-                    this.emphasizeAnim = SPlayerStyle.approach((float) this.emphasizeAnim,
-                            this.isHovering() || cover.isHovering() ? 1f : 0f);
-
                     final double size = this.coverSize * (.985 + .015 * this.entranceEased)
                             + Math.min(4, this.coverSize * .035) * emphasizeAnim;
                     final double inset = (this.cardWidth - size) * .5;
@@ -230,6 +226,11 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
         // 进场与重排共用同一个矩阵通道：任一条还在动就挂上合成变换，两条都停了才摘掉。
         // 摘掉之后停住的卡片每帧只付一次 null 判断，不再有 pushMatrix。
         this.syncTransformations();
+
+        // 悬停按本帧布局推进一次。底色、封面和播放键共享结果，放大的封面不扩大命中区域。
+        boolean over = testHovered(mouseX, mouseY) && isHovered(mouseX, mouseY, container.getX(),
+                container.getY(), container.getWidth(), container.getHeight());
+        emphasizeAnim = SPlayerStyle.approach((float) emphasizeAnim, over ? 1f : 0f);
 
         // 封面底板：图还没到时先给一块 ELEMENT_BACKGROUND 圆角占位，避免那个位置是个黑洞；
         // 图到了自然被封面完全盖住。直接画在子控件之前（=封面下面），不新增控件树，

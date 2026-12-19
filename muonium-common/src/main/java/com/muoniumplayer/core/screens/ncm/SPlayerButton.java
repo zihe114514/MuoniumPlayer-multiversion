@@ -5,6 +5,7 @@ import com.muoniumplayer.core.rendering.ui.control.NotificationBadge;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.screens.ncm.panels.PanelLoadingWidget;
@@ -60,8 +61,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private Supplier<String> iconOn;
     private BooleanSupplier iconSwapActive = () -> false;
     private BooleanSupplier loading = () -> false;
-    private float hover;
-    private float press;
+    private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
     /** 图标交换进度：0 = 完全 off，1 = 完全 on。 */
     private double swap;
     private double swapFrom;
@@ -74,13 +74,13 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private String paintedIcon;
 
     public boolean hasPointerFeedback() {
-        return isHovering() || hover != 0f || press != 0f || rippleVisible;
+        return isHovering() || feedback.hover() != 0f || feedback.press() != 0f || rippleVisible;
     }
 
     /** Validate the neutral icon. A moving hover is redrawn with its original hit/tooltip callbacks. */
     public boolean stableIcon(PlayerBarCache part) {
-        part.watch(this, hover != 0f);
-        return !hasTransformations() && !rippleVisible && press == 0f
+        part.watch(this, feedback.hover() != 0f);
+        return !hasTransformations() && !rippleVisible && feedback.press() == 0f
                 && !loading.getAsBoolean() && activeLevel == (active.getAsBoolean() ? 1f : 0f)
                 && disabledLevel == (disabled.getAsBoolean() ? 1f : 0f)
                 && badgeLevel == (badge.getAsBoolean() ? 1f : 0f)
@@ -203,7 +203,13 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     @Override
     public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
         if (disabled.getAsBoolean() || loading.getAsBoolean()) return false;
-        return super.onMouseClicked(relativeX, relativeY, mouseButton);
+        boolean handled = super.onMouseClicked(relativeX, relativeY, mouseButton);
+        if (handled && mouseButton == 0) {
+            // A complete click (or touch tap) may arrive between two polls.
+            feedback.click();
+            advanceRipple(true, getX() + relativeX, getY() + relativeY, SPlayerStyle.frameNanos());
+        }
+        return handled;
     }
 
     @Override
@@ -216,13 +222,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         boolean hovered = testHovered(mouseX, mouseY);
         boolean pressed = hovered && !disabledNow
                 && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0);
-        this.hover = SPlayerStyle.approach(this.hover, hovered && !disabledNow ? 1f : 0f);
-        this.press = SPlayerStyle.approach(this.press, pressed ? 1f : 0f);
+        feedback.update(hovered && !disabledNow, pressed);
         activeLevel = stateLevel(activeLevel, this.active.getAsBoolean());
         disabledLevel = stateLevel(disabledLevel, disabledNow);
         badgeLevel = stateLevel(badgeLevel, this.badge.getAsBoolean());
         solidLevel = stateLevel(solidLevel, Boolean.TRUE.equals(this.solidIcon.get()));
-        float pressScale = 1f - .08f * this.press;
+        float pressScale = 1f - .08f * feedback.press();
         this.advanceIconSwap(frameNow);
         this.advanceRipple(pressed, mouseX, mouseY, frameNow);
         float alpha = this.getAlpha() * (1f - .6f * disabledLevel);
@@ -254,16 +259,17 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         int onSurface = SPlayerStyle.onSurface();
         int primary = SPlayerStyle.primary();
         int ink = this.primaryTint ? primary : onSurface;
+        float hover = feedback.hover(), press = feedback.press();
         switch (this.variant) {
             case GHOST: {
                 double base = activeLevel * (this.primaryTint ? .10 : .08);
-                double level = base + .08 * this.hover + .06 * this.press;
+                double level = base + .08 * hover + .06 * press;
                 SPlayerStyle.fill(x, y, width, height, radius,
                         SPlayerStyle.a(this.primaryTint ? primary : onSurface, level, alpha));
                 break;
             }
             case TERTIARY: {
-                double level = .05 + .05 * this.hover + .06 * this.press + .07 * activeLevel;
+                double level = .05 + .05 * hover + .06 * press + .07 * activeLevel;
                 if (activeLevel > 0) ink = SPlayerStyle.mix(ink, primary, activeLevel);
                 SPlayerStyle.fill(x, y, width, height, radius,
                         SPlayerStyle.a(this.primaryTint ? primary : onSurface,
@@ -271,13 +277,13 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                 break;
             }
             case SECONDARY: {
-                double level = .16 + .06 * this.hover + .06 * this.press;
+                double level = .16 + .06 * hover + .06 * press;
                 SPlayerStyle.fill(x, y, width, height, radius, SPlayerStyle.a(primary, level, alpha));
                 ink = primary;
                 break;
             }
             case PRIMARY: {
-                int fill = SPlayerStyle.mix(primary, onSurface, .12 * this.hover);
+                int fill = SPlayerStyle.mix(primary, onSurface, .12 * hover);
                 SPlayerStyle.fill(x, y, width, height, radius, SPlayerStyle.a(fill, 1.0, alpha));
                 ink = SPlayerStyle.onPrimary();
                 break;

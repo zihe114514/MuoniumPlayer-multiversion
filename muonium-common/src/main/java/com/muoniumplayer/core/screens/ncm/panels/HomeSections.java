@@ -431,7 +431,7 @@ final class HomeSections {
                 QuickAction action = this.actions.get(index);
                 double x = this.getX() + index * (cardWidth + gap);
                 double y = this.getY();
-                boolean over = this.isHovering() && mouseX >= x && mouseX <= x + cardWidth
+                boolean over = mouseX >= x && mouseX <= x + cardWidth
                         && mouseY >= y && mouseY <= y + height;
                 if (over) this.hovered = index;
                 this.hover[index] = SPlayerStyle.approach(this.hover[index], over ? 1f : 0f);
@@ -623,7 +623,7 @@ final class HomeSections {
                 int row = index / 3;
                 double cx = x + column * (cardWidth + gap);
                 double cy = top + row * (cardHeight + gap);
-                boolean over = this.isHovering() && mouseX >= cx && mouseX <= cx + cardWidth
+                boolean over = mouseX >= cx && mouseX <= cx + cardWidth
                         && mouseY >= cy && mouseY <= cy + cardHeight;
                 if (over) this.hovered = index;
                 this.hover[index] = SPlayerStyle.approach(this.hover[index], over ? 1f : 0f);

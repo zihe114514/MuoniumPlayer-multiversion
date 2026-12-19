@@ -543,7 +543,7 @@ public class ControlsBar extends NCMPanel {
                 }
                 // SPlayer：悬停时封面压暗 40% 并浮出一枚向上的箭头 —— 点它展开全屏播放页。
                 this.hover = SPlayerStyle.approach(this.hover,
-                        this.isHovering() && presentation.displayTrack != null ? 1f : 0f);
+                        this.testHovered(mouseX, mouseY) && presentation.displayTrack != null ? 1f : 0f);
                 if (this.hover > 0f) {
                     roundedRect(getX(), getY(), getWidth(), getHeight(), getRadius(),
                             SPlayerStyle.a(0x000000, .40 * this.hover, getAlpha()));
@@ -1110,7 +1110,7 @@ public class ControlsBar extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
             float alpha = this.getAlpha();
             CFontRenderer font = SPlayerStyle.textXs(false);
             String text = PlaybackSpeedMath.formatTag(PlaybackSpeed.speed());
@@ -1142,7 +1142,7 @@ public class ControlsBar extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() || qualityMenuOpen ? 1f : 0f);
+            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) || qualityMenuOpen ? 1f : 0f);
             float alpha = this.getAlpha();
             int variant = SPlayerStyle.onSurfaceVariant();
             SPlayerStyle.stroke(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_MD, SPlayerStyle.px(1),

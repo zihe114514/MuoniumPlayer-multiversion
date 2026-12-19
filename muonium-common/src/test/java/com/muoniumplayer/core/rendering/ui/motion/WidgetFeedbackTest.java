@@ -3,8 +3,28 @@ package com.muoniumplayer.core.rendering.ui.motion;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WidgetFeedbackTest {
+    @Test
+    void hitchDoesNotSkipThePressAndHoldingDoesNotDecay() {
+        WidgetFeedback.Pulse pulse = new WidgetFeedback.Pulse();
+        try {
+            WidgetFeedback.beginFrame(450);
+            pulse.click();
+            pulse.update(true, true);
+            assertTrue(pulse.press() > 0 && pulse.press() < 1);
+            WidgetFeedback.beginFrame(16);
+            for (int i = 0; i < 20; i++) pulse.update(true, true);
+            assertEquals(1f, pulse.press());
+            pulse.update(true, false);
+            assertTrue(pulse.press() > 0 && pulse.press() < 1);
+            assertEquals(1f, pulse.hover());
+        } finally {
+            WidgetFeedback.endFrame();
+        }
+    }
+
     @Test
     void frameRateIndependentAndResetsOutsideFrame() {
         assertEquals(.28f, WidgetFeedback.approach(0, 1));

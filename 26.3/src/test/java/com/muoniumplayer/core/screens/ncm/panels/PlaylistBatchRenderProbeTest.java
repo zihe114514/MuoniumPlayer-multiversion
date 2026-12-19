@@ -153,6 +153,27 @@ class PlaylistBatchRenderProbeTest {
     }
 
     @Test
+    void sidebarPublishesRegisteredRowsInOrderEvenWhenKeysRepeat() {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar bar = new NavigateBar();
+        SidebarTransitions batch = new SidebarTransitions(bar, null, true, "test");
+        PlaylistItem first = new PlaylistItem("A", () -> "A", () -> {});
+        PlaylistItem second = new PlaylistItem("D", () -> "B", () -> {});
+        NavigateBar.SectionHeader header = new NavigateBar.SectionHeader("分组", false);
+        List<AbstractWidget<?>> rows = bar.playlistPanel.getChildren();
+        int before = rows.size();
+        batch.addSidebarRow("local:1", first);
+        batch.addSidebarSection("section:local", header);
+        batch.addSidebarRow("local:1", second);
+        assertEquals(before, rows.size());
+        batch.publish();
+        assertEquals(List.of(first, header, second), rows.subList(before, rows.size()));
+        assertTrue(first.getParent() == bar.playlistPanel && second.getParent() == bar.playlistPanel);
+    }
+
+    @Test
     void onlyMotionInsideTheHoveredCoverKeepsTheGridSnapshot() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded());
         seedApi();
@@ -184,6 +205,7 @@ class PlaylistBatchRenderProbeTest {
                 double y = card.getY() + card.getWidth() * .5;
                 assertFalse(home.keepsCoverHover(x, y, x + 1, y));
                 grid.renderWidget(x, y, 0);
+                assertTrue(card.emphasizeAnim > 0 && card.emphasizeAnim < 1, "entry begins on this frame");
                 assertFalse(home.keepsCoverHover(x, y, x + 1, y));
                 for (int frame = 0; frame < SETTLE_FRAMES; frame++) grid.renderWidget(x, y, 0);
                 assertTrue(home.keepsCoverHover(x, y, x + 1, y - 1));
@@ -191,6 +213,9 @@ class PlaylistBatchRenderProbeTest {
                 assertFalse(home.keepsCoverHover(x, y, card.getX() + 1, y));
                 assertFalse(home.keepsCoverHover(x, y, x, card.getY() + card.getHeight() - 1));
                 assertFalse(home.keepsCoverHover(x, y, cards.get(1).getX() + 10, y));
+                grid.renderWidget(cards.get(1).getX() + 10, y, 0);
+                assertTrue(card.emphasizeAnim < 1 && cards.get(1).emphasizeAnim > 0,
+                        "old and new cards hand off within the same frame");
                 grid.targetScrollOffset = 10;
                 assertFalse(home.keepsCoverHover(x, y, x + 1, y));
             }));
