@@ -7,6 +7,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class IslandPlayerListTest {
     @Test
+    void tenHzVisibilityUsesElapsedTimeEvenAcrossNanoTimeZero() {
+        VisibilityClock clock = new VisibilityClock();
+        float alpha = clock.tick(0, true, -100_000_000L, 1);
+        alpha = clock.tick(alpha, true, 0L, 1);
+        assertTrue(alpha > 0 && alpha < 1);
+        assertEquals(1f, clock.tick(alpha, true, 100_000_000L, 1));
+        clock.tick(1, false, 200_000_000L, 1);
+        alpha = clock.tick(1, false, 300_000_000L, 1);
+        assertEquals(0f, clock.tick(alpha, false, 400_000_000L, 1));
+    }
+
+    @Test
     void idleTimeDoesNotSkipExitAndReleaseReversesFromCurrentOpacity() {
         VisibilityClock clock = new VisibilityClock();
         long now = 1_000_000_000L;

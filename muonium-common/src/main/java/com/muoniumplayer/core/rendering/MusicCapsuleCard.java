@@ -266,7 +266,7 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
     }
 
     public static void tickTrackTransition(float deltaMillis) {
-        double dt = MusicCardEffects.frameDelta(deltaMillis);
+        double dt = IslandVisibleClock.animationMillis(deltaMillis);
         if (dt <= .001) return;
         MusicCapsuleCard card = INSTANCE;
         if (previousTrackKey.isEmpty()) return;

@@ -24,6 +24,8 @@ final class MusicCardInteraction {
     private double closingContentLimit = 1.0;
     private boolean trackReady = true;
     private final IslandVisibleClock eventVisibleClock = new IslandVisibleClock();
+    private static final long PREVIEW_TIMEOUT_MILLIS = 10_000L;
+    private final IslandVisibleClock previewClock = new IslandVisibleClock();
     private long eventRevision;
     private double eventHoldMillis = TRACK_NOTICE_HOLD_MILLIS;
     private boolean eventLocked;
@@ -46,7 +48,7 @@ final class MusicCardInteraction {
 
     void update(boolean enabled, boolean chatOpen, boolean hasMusic, boolean surfaceBlocked,
                 int trigger, double deltaMillis, boolean trackCoverReady) {
-        double dt = Double.isFinite(deltaMillis) ? Math.max(0.0, Math.min(40.0, deltaMillis)) : 0.0;
+        double dt = IslandVisibleClock.animationMillis(deltaMillis);
         if (chatOpen && !chatSession) {
             dismissed = false;
             clickedOpen = false;
@@ -75,11 +77,12 @@ final class MusicCardInteraction {
         if (eventLocked) trackNoticeActive = true;
         if (eventLocked && !chatOpen && chatCardDismissedByUser) dismissEvent();
         if (blocked) {
-            eventVisibleClock.pause();
+            pausePresentation();
             cancelSeek();
             return;
         }
-        if (eventLocked && trackReady && eventVisibleClock.elapsed() >= eventHoldMillis) {
+        if (eventLocked && (previewClock.elapsed() >= PREVIEW_TIMEOUT_MILLIS
+                || trackReady && eventVisibleClock.elapsed() >= eventHoldMillis)) {
             eventLocked = false;
             // 已经打开的聊天卡不应在每次切歌提示结束后被自动关掉。
             suppressChatAutoOpen = !chatOpen;
@@ -165,6 +168,7 @@ final class MusicCardInteraction {
         eventLocked = true;
         trackNoticeActive = true;
         eventVisibleClock.reset();
+        previewClock.reset();
         eventHoldMillis = Double.isFinite(holdMillis)
                 ? Math.max(0.0, Math.min(10_000.0, holdMillis)) : TRACK_NOTICE_HOLD_MILLIS;
         animationActive = true;
@@ -180,7 +184,7 @@ final class MusicCardInteraction {
 
     void pauseTrackNotice() {
         blocked = true;
-        eventVisibleClock.pause();
+        pausePresentation();
         cancelSeek();
     }
 
@@ -199,6 +203,7 @@ final class MusicCardInteraction {
         if (eventLocked) {
             eventRevision++;
             eventVisibleClock.reset();
+            previewClock.reset();
         }
         if (!chatOpen && trackNoticeActive()) startTrackNotice(eventHoldMillis);
     }
@@ -206,12 +211,28 @@ final class MusicCardInteraction {
     long eventRevision() { return eventRevision; }
 
     void recordPresentation(long revision, boolean presented, long now) {
-        if (revision != eventRevision) return;
-        if (!eventLocked || !presented || blocked || !trackReady || openness < .995) eventVisibleClock.pause();
-        else eventVisibleClock.record(now);
+        recordPresentation(revision, presented, now, presented);
     }
 
-    void pausePresentation() { eventVisibleClock.pause(); }
+    void recordPresentation(long revision, boolean presented, long now, boolean visible) {
+        if (revision != eventRevision) return;
+        if (!eventLocked || blocked || !visible) {
+            pausePresentation();
+        } else if (!presented || !trackReady || openness < .995) {
+            // 准备态或翻面迟迟未完成时，只限制已展开占位卡的展示，不扣正常停留时间。
+            eventVisibleClock.pause();
+            if (openness >= .995) previewClock.record(now);
+            else previewClock.pause();
+        } else {
+            previewClock.pause();
+            eventVisibleClock.record(now);
+        }
+    }
+
+    void pausePresentation() {
+        eventVisibleClock.pause();
+        previewClock.pause();
+    }
 
     long visibleHoldMillis() { return eventVisibleClock.elapsed(); }
 
@@ -260,6 +281,7 @@ final class MusicCardInteraction {
         eventLocked = false;
         trackNoticeActive = false;
         eventVisibleClock.reset();
+        previewClock.reset();
         suppressChatAutoOpen = !chatSession;
         chatCardDismissedByUser = chatSession;
         if (!chatSession) {
@@ -323,6 +345,7 @@ final class MusicCardInteraction {
         closingContentLimit = 1.0;
         trackReady = true;
         eventVisibleClock.reset();
+        previewClock.reset();
         eventHoldMillis = TRACK_NOTICE_HOLD_MILLIS;
         eventLocked = false;
         animationActive = false;
@@ -337,7 +360,7 @@ final class MusicCardInteraction {
 
     void suspend() {
         blocked = true;
-        eventVisibleClock.pause();
+        pausePresentation();
         capturedPress = false;
         pressedTarget = MusicCardLayout.Target.NONE;
         pressedSession = Long.MIN_VALUE;

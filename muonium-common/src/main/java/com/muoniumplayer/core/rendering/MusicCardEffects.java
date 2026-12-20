@@ -38,7 +38,7 @@ final class MusicCardEffects {
         private double elapsed = DEADLINE_MILLIS;
 
         void begin() { elapsed = 0.0; }
-        void tick(double dt) { elapsed = Math.min(DEADLINE_MILLIS, elapsed + frameDelta(dt)); }
+        void tick(double dt) { elapsed = Math.min(DEADLINE_MILLIS, elapsed + IslandVisibleClock.animationMillis(dt)); }
         boolean expired() { return elapsed >= DEADLINE_MILLIS; }
     }
 

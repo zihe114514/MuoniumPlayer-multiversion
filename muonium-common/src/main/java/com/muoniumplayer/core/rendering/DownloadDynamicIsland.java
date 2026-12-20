@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
+
 import com.muoniumplayer.core.rendering.BounceNoticeStack.BounceRow;
 import static com.muoniumplayer.core.rendering.IslandNoticeBacklog.*;
 
@@ -245,6 +247,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private boolean expansionClockInitialized;
     private boolean expansionFromPlayer;
     private final VisibilityClock visibilityClock = new VisibilityClock();
+    private final FrameDelta islandFrames = new FrameDelta();
     private double previousMotionX = Double.NaN;
     private double previousMotionY = Double.NaN;
     private double previousMotionWidth = Double.NaN;
@@ -1732,9 +1735,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 && sourceNoticeShownAt > 0L
                 && now >= sourceNoticeShownAt
                 && (sourceNoticeExpiresAt <= 0L || now < sourceNoticeExpiresAt);
-        double frameDelta = Math.min(4.0, Math.max(0.0, RenderSystem.getFrameDeltaTime()));
+        // HUD 与合成后回调都会刷新全局帧差，岛只采样自己的两次绘制。
+        double frameMillis = IslandVisibleClock.animationMillis(islandFrames.sampleForward(animationNanos));
         boolean surfaceBlocked = musicCardSurfaceBlockedNow();
-        tickMusicCardState(surfaceBlocked, frameDelta * 10.0);
+        tickMusicCardState(surfaceBlocked, frameMillis);
         final boolean cardOwnsFrame = musicCardClaimsSurface();
         /*
          * 下载生命周期（上方进度插值、完成判定与动画状态机）始终读真实状态，不随场合改写。
@@ -1791,13 +1795,13 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         double contentSpeed = DynamicIslandMath.clamp(HudConfig.dynamicIslandContentSpeed, .4, 2.5);
         // 外壳完全展开后，文案仍要独立换行。连续按键只替换正在进入的值。
         noticeCopyTransition = noticeMode ? (float) Math.min(1.0,
-                noticeCopyTransition + frameDelta * 10.0 * contentSpeed / 180.0) : 1f;
+                noticeCopyTransition + frameMillis * contentSpeed / 180.0) : 1f;
         ambientBlend = (float) DynamicIslandMath.follow(ambientBlend, ambientMode ? 1 : 0,
-                frameDelta * 10.0, 62.0 / contentSpeed);
+                frameMillis, 62.0 / contentSpeed);
         successMorph = Interpolations.interpolate(successMorph,
                 enabled && frameHoldingCompletion && !noticeMode && !completionBubble ? 1f : 0f, successRate);
 
-        spinnerRotation = (spinnerRotation + frameDelta * 7.2
+        spinnerRotation = (spinnerRotation + frameMillis * .72
                 * DynamicIslandMath.clamp(HudConfig.dynamicIslandSpinnerSpeed, .30, 3.0)) % 360.0;
 
         previousDownloading = activeDownload;
@@ -1850,19 +1854,20 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         frameActiveDownload, transcodeStatusActive,
                         completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
                         renderedCompletionBubbleText, renderedCompletionBubbleStart,
-                        renderedCompletionCapsuleRow, allowCapsuleRow);
+                        renderedCompletionCapsuleRow, allowCapsuleRow, frameMillis);
                 if (scene.playerListVisible) {
                     pauseNoticeClock();
                     completionVisibleClock.pause();
                     musicCardInteraction.pausePresentation();
                     return;
                 }
-                boolean cardPresented = cardOwnsFrame && musicCardOwnsSurface && MUSIC_CARD_BOUNDS != null
+                boolean cardVisible = cardOwnsFrame && musicCardOwnsSurface && MUSIC_CARD_BOUNDS != null
                         && visibility > .90f && musicCardInteraction.openness() >= .995
-                        && SkijaGfx.active() && SkijaGfx.canvas() != null
+                        && SkijaGfx.active() && SkijaGfx.canvas() != null;
+                boolean cardPresented = cardVisible
                         && MusicCapsuleCard.matchesFrame(MusicCapsuleCard.trackNoticeSnapshot())
                         && MusicCapsuleCard.presentationReady() && !MusicCapsuleCard.trackTransitionActive();
-                musicCardInteraction.recordPresentation(renderedCardRevision, cardPresented, System.currentTimeMillis());
+                musicCardInteraction.recordPresentation(renderedCardRevision, cardPresented, System.currentTimeMillis(), cardVisible);
                 if (cardOwnsFrame) {
                     pauseNoticeClock();
                     completionVisibleClock.pause();
@@ -1950,8 +1955,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 visibilityDurationMillis = durationMillis;
                 visibilityLastNanos = clockNow;
             }
-            double elapsedMillis = visibilityLastNanos <= 0L ? 0.0
-                    : Math.max(0.0, Math.min(40.0, (clockNow - visibilityLastNanos) / 1_000_000.0));
+            double elapsedMillis = IslandVisibleClock.animationMillis((clockNow - visibilityLastNanos) / 1_000_000.0);
             visibilityLastNanos = clockNow;
             visibilityElapsedMillis = Math.min(visibilityDurationMillis, visibilityElapsedMillis + elapsedMillis);
             double progress = visibilityDurationMillis <= 0.0 ? 1.0
@@ -1986,7 +1990,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         IslandNoticeType.NONE, "", "", "", "", 1f, 0.0, false,
                         ambient, ambient.isEmpty() ? 0f : 1f, null, true,
                         false, false, false,
-                        false, false, "", 0L, false, true);
+                        false, false, "", 0L, false, true, 0.0);
             }
         }, false);
     }
@@ -2031,7 +2035,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                             boolean transcodeStatusActive,
                             boolean completionBubble, boolean inferenceSuccessBubble,
                             String completionBubbleText, long completionBubbleStartedAt,
-                            boolean completionCapsuleRow, boolean allowCapsuleRow) {
+                            boolean completionCapsuleRow, boolean allowCapsuleRow, double frameMillis) {
         double configuredScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
         // 布局轴宽（真实渲染已进布局括号、编辑器预览也在编辑器的布局括号内），恒定、
         // 与 GUI Scale 无关；配合 renderIsolated 的 correction 层落在正确的物理尺寸上。
@@ -2187,9 +2191,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             expandedHeight = bounceHeight.value();
         } else {
             expandedWidth = preview ? targetExpandedWidth
-                    : animateExpandedDimension(animatedExpandedWidth, targetExpandedWidth);
+                    : animateExpandedDimension(animatedExpandedWidth, targetExpandedWidth, frameMillis);
             expandedHeight = preview ? targetExpandedHeight
-                    : animateExpandedDimension(animatedExpandedHeight, targetExpandedHeight);
+                    : animateExpandedDimension(animatedExpandedHeight, targetExpandedHeight, frameMillis);
         }
         if (!preview && cardReleased && returnContentAvailable && liveAnchorLocalWidth > 0.0
                 && liveAnchorLocalHeight > 0.0) {
@@ -2328,8 +2332,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal());
             cardMotion = musicCardMotionBlur.advance(cardFrame, System.nanoTime());
             if (cardFrame.contentReveal() > .08 && alpha > .75f) {
-                MusicCapsuleCard.tickTrackTransition((float) Math.min(40.0,
-                        Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0)));
+                MusicCapsuleCard.tickTrackTransition((float) frameMillis);
             }
             CloudMusic.PlaybackSnapshot cardSnapshot = trackNotice ? MusicCapsuleCard.trackNoticeSnapshot()
                     : MusicCapsuleCard.currentSnapshot();
@@ -2732,8 +2735,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 return expansion;
             }
         }
-        double dt = Math.max(0.0, Math.min(expansionFromPlayer ? 1000.0 / 30.0 : 40.0,
-                (nowNanos - expansionLastNanos) / 1_000_000.0));
+        double dt = IslandVisibleClock.animationMillis((nowNanos - expansionLastNanos) / 1_000_000.0);
+        if (expansionFromPlayer) dt = Math.min(dt, 1000.0 / 30.0);
         expansionLastNanos = nowNanos;
         expansionElapsedMillis = Math.min(expansionDurationMillis, expansionElapsedMillis + dt);
         double progress = expansionDurationMillis <= 0.0 ? 1.0 : expansionElapsedMillis / expansionDurationMillis;
@@ -2746,10 +2749,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return expansion;
     }
 
-    private double animateExpandedDimension(double current, double target) {
+    private double animateExpandedDimension(double current, double target, double frameMillis) {
         if (current <= 0.0) return target;
         if (Math.abs(target - current) < .15) return target;
-        return DynamicIslandMath.follow(current, target, RenderSystem.getFrameDeltaTime() * 10.0,
+        return DynamicIslandMath.follow(current, target, frameMillis,
                 target > current ? 48.0 : 56.0);
     }
 
@@ -2768,6 +2771,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         liveAnchorLocalWidth = -1.0;
         liveAnchorLocalHeight = -1.0;
         visibilityClock.reset();
+        islandFrames.reset();
         expansionClockInitialized = false;
         expansionFromPlayer = false;
         expansionFrom = 0.0;
@@ -3617,7 +3621,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean enabled = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand;
         boolean blocked = surfaceBlocked || musicCardSurfaceBlockedNow();
         double motionDelta = !blocked && SkijaGfx.active() && SkijaGfx.canvas() != null ? deltaMillis : 0.0;
-        if (motionDelta <= .001) musicCardInteraction.pausePresentation();
+        if (blocked || !SkijaGfx.active() || SkijaGfx.canvas() == null) musicCardInteraction.pausePresentation();
         MusicCapsuleCard.tick((float) motionDelta, (float) (blocked ? 0.0 : deltaMillis));
         CloudMusic.PlaybackSnapshot snapshot = MusicCapsuleCard.currentSnapshot();
         musicCardInteraction.update(enabled, chat, snapshot.music != null, blocked,

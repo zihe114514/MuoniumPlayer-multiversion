@@ -5,6 +5,50 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MusicCardInteractionTest {
+    @Test
+    void tenHzHudKeepsCardTimingAndRepeatedSamplesDoNotRestartTheHold() {
+        MusicCardInteraction state = new MusicCardInteraction();
+        state.startTrackNotice(3_000);
+        for (int i = 0; i < 8; i++) state.update(true, false, true, false, 0, 100);
+        assertEquals(1.0, state.openness());
+        for (int i = 0; i <= 30; i++) {
+            state.update(true, false, true, false, 0, 100);
+            state.recordPresentation(state.eventRevision(), true, i * 100L);
+            state.update(true, false, true, false, 0, 0);
+            state.recordPresentation(state.eventRevision(), true, i * 100L);
+        }
+        assertFalse(state.eventLocked());
+        for (int i = 0; i < 7; i++) state.update(true, false, true, false, 0, 100);
+        assertEquals(0.0, state.openness());
+        assertFalse(state.trackNoticeActive());
+    }
+
+    @Test
+    void stuckPreviewExpiresOnlyAfterVisibleTimeOnTheSameTrack() {
+        MusicCardInteraction state = new MusicCardInteraction();
+        state.startTrackNotice(3_000);
+        settle(state, false, false, 0);
+        long old = state.eventRevision();
+        for (int i = 0; i <= 90; i++) state.recordPresentation(old, false, i * 100L, true);
+        state.onTrackChanged(false);
+        for (int i = 0; i <= 50; i++) {
+            state.recordPresentation(old, true, 10_000 + i * 100L, true);
+            state.recordPresentation(state.eventRevision(), false, 10_000 + i * 100L, true);
+        }
+        state.pauseTrackNotice();
+        state.resumeTrackNotice();
+        for (int i = 0; i <= 50; i++) {
+            state.update(true, false, true, false, 0, 100, false);
+            assertTrue(state.eventLocked());
+            state.recordPresentation(state.eventRevision(), false, 90_000 + i * 100L, true);
+        }
+        assertEquals(0, state.visibleHoldMillis());
+        for (int i = 0; i < 7; i++) state.update(true, false, true, false, 0, 100, false);
+        assertFalse(state.eventLocked());
+        assertFalse(state.trackNoticeActive());
+        assertEquals(0.0, state.openness());
+    }
+
     private static void settle(MusicCardInteraction state, boolean chat, boolean blocked, int trigger) {
         for (int i = 0; i < 30; i++) state.update(true, chat, true, blocked, trigger, 40.0);
     }
