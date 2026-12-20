@@ -17,11 +17,11 @@ import io.github.humbleui.skija.SurfaceOrigin;
 import net.minecraft.client.Minecraft;
 
 /**
- * 1.7.10 GTNH (LWJGL 3 + Angelica OpenGL Core Profile) 的 Skia 渲染宿主层。
+ * 1.7.10（lwjgl3ify + LWJGL 3 OpenGL）的 Skia 渲染宿主层。
  *
  * <p>原理与 1.20.1 保持一致：在 Skija 自管离屏目标（带 stencil）上绘制完整 UI，
- * 帧末通过 Skia 合成到 Minecraft/Angelica 当前绑定的 FBO，并在前后完整拍摄/还原
- * OpenGL 全局状态快照，确保 Angelica 的 {@code GLStateManager} 缓存不被破坏。</p>
+ * 帧末通过 Skia 或原生 GL（{@link SkijaGlBlit}）合成到当前绑定的 FBO，并在前后完整拍摄/还原
+ * OpenGL 全局状态快照，同时兼容 Angelica 等现代渲染器的 GL 状态缓存。</p>
  */
 public final class SkijaHost {
 

@@ -19,5 +19,5 @@ plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
 }
 
-rootProject.name = 'MuoniumPlayer-1.7.10-gtnh'
+rootProject.name = 'MuoniumPlayer-1.7.10-lwjgl3ify'
 include 'client'

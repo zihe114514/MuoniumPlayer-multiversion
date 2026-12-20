@@ -25,7 +25,7 @@ import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
 /**
- * 1.7.10 GTNH Forge 客户端入口。
+ * 1.7.10 Forge（lwjgl3ify + Java 17+）客户端入口。
  */
 @Mod(
         modid = MuoniumPlayerClient.MOD_ID,
@@ -52,7 +52,7 @@ public final class MuoniumPlayerForge {
         for (KeyBinding key : MuoniumPlayerClient.createKeyBindings()) {
             ClientRegistry.registerKeyBinding(key);
         }
-        MuoniumPlayerClient.setLoaderId("forge-gtnh");
+        MuoniumPlayerClient.setLoaderId("forge-lwjgl3ify");
         MuoniumPlayerClient.getInstance().init();
 
         FMLCommonHandler.instance().bus().register(this);

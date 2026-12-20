@@ -47,7 +47,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * 1.7.10 GTNH 客户端主体（聚焦核心播放、B站/网易云/QQ音乐、Skija 播放器与歌词 HUD、一起听）。
+ * 1.7.10 Forge（lwjgl3ify + Java 17+）客户端主体。
  */
 public final class MuoniumPlayerClient {
 
@@ -56,7 +56,7 @@ public final class MuoniumPlayerClient {
     public static final String MOD_VERSION = "2.8.1";
     public static final String MC_VERSION = "1.7.10";
 
-    private static volatile String loaderId = "forge-gtnh";
+    private static volatile String loaderId = "forge-lwjgl3ify";
 
     public static void setLoaderId(String id) {
         if (id != null && !id.trim().isEmpty()) {
