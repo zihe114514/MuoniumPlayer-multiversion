@@ -340,14 +340,21 @@ public final class HuiguangMotion {
         double qz = wz - bz;
         double yaw = Math.toRadians(yawDeg);
         double cy = Math.cos(yaw), sy = Math.sin(yaw);
+        double p = Math.toRadians(pitchDeg);
+        float[] local = new float[2];
+        projectRelative(qx, qy, qz, cy, sy, Math.cos(p), Math.sin(p), scale, local);
+        return local;
+    }
+
+    static void projectRelative(double qx, double qy, double qz, double cy, double sy,
+                                double cp, double sp, float scale, float[] local) {
         // 逆 rotateY(−yaw) = rotateY(+yaw)：x' = x·cos + z·sin, z' = −x·sin + z·cos
         double x1 = qx * cy + qz * sy;
         double z1 = -qx * sy + qz * cy;
-        double p = Math.toRadians(pitchDeg);
-        double cp = Math.cos(p), sp = Math.sin(p);
         // 逆 rotateX(pitch) = rotateX(−pitch)：y' = y·cos + z·sin
         double y1 = qy * cp + z1 * sp;
-        return new float[] {(float) (-x1 / scale), (float) (-y1 / scale)};
+        local[0] = (float) (-x1 / scale);
+        local[1] = (float) (-y1 / scale);
     }
 
     /** 按通道缩放/提亮颜色（提亮 >1 时钳到 255，防通道溢出污染相邻字节）。 */

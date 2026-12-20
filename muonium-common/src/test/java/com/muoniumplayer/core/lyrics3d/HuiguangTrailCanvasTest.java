@@ -20,6 +20,39 @@ import com.muoniumplayer.testsupport.RequiresSkijaNative;
 class HuiguangTrailCanvasTest {
 
     @Test
+    void directStrokesRespectTheWholePictureAndNeverTrimOverflow() {
+        float[] x = new float[21], y = new float[21];
+        for (int i = 0; i < 21; i++) {
+            x[i] = 10 + i;
+            y[i] = 12 + i / 2f;
+        }
+        for (int lines : new int[]{64, 65, 1}) {
+            assertTrue(HuiguangTrailCanvas.beginRecording(80, 48, 0, 0));
+            for (int n = 0; n < lines; n++) HuiguangTrailCanvas.strokeTrail(x, y, 21, 0x70c0ff, .45f, 10);
+            try (var picture = HuiguangTrailCanvas.finishRecording()) {
+                var strokes = HuiguangTrailCanvas.strokes(picture, 160, 96);
+                if (lines == 65) {
+                    assertNull(strokes);
+                    assertTrue(HuiguangTrailCanvas.rasterize(picture));
+                    assertTrue(java.util.Arrays.stream(HuiguangTrailCanvas.readPixelsArgb()).anyMatch(p -> p != 0));
+                } else {
+                    assertNotNull(strokes);
+                    assertEquals(lines, strokes.count());
+                    assertEquals(20f, strokes.points(0)[0]);
+                    assertEquals(13, strokes.left(0));
+                    assertEquals(67, strokes.right(0));
+                }
+            }
+        }
+        assertTrue(HuiguangTrailCanvas.beginRecording(80, 48, 0, 0));
+        HuiguangTrailCanvas.strokeTrail(x, y, 21, 0xffffff, .45f, 10);
+        HuiguangTrailCanvas.strokeTrail(x, y, 21, 0xffffff, .45f, 12);
+        try (var picture = HuiguangTrailCanvas.finishRecording()) {
+            assertNull(HuiguangTrailCanvas.strokes(picture, 160, 96));
+        }
+    }
+
+    @Test
     void sparseBoundsCoverAllStrokePixelsAndExpireWithTheRecording() {
         int w = 768, h = 384;
         assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, -64, -48));

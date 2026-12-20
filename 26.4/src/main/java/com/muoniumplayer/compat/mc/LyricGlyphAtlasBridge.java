@@ -2,6 +2,7 @@ package com.muoniumplayer.compat.mc;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.muoniumplayer.core.lyrics3d.LyricBitmap;
 import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
@@ -89,30 +90,14 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         }
     }
 
-    /**
-     * 把一格 ARGB 像素写进一张 RGBA 页（整页 CPU 镜像，或格大小的暂存图）。
-     *
-     * <p>{@link NativeImage} 的内存序是每像素 R、G、B、A 四个字节，小端读成整型就是
-     * {@code (a&lt;&lt;24)|(b&lt;&lt;16)|(g&lt;&lt;8)|r}（{@code setPixelABGR} 吃的那个字）。
-     * 不能把 ARGB 整型原样写进它的内存 —— 那样红蓝互换。</p>
-     */
-    static void writePagePixels(NativeImage image, int x, int y, int w, int h, int[] pixelsArgb) {
-        long pixelCount = (long) w * h;
-        if (image == null || image.format() != NativeImage.Format.RGBA || pixelsArgb == null
-                || x < 0 || y < 0 || w <= 0 || h <= 0
-                || x > image.getWidth() - w || y > image.getHeight() - h
-                || pixelCount > pixelsArgb.length) {
-            throw new IllegalArgumentException("Invalid glyph atlas cell: " + w + "x" + h);
+    /** 只借用本次写入期间的像素视图，不能跨图片关闭或换页缓存。 */
+    static void writePagePixels(NativeImage image, NativeImage cell, int x, int y, int[] pixelsArgb) {
+        if (image == null || cell == null || pixelsArgb == null || image.isClosed() || cell.isClosed()
+                || image.format() != NativeImage.Format.RGBA || cell.format() != NativeImage.Format.RGBA) {
+            throw new IllegalArgumentException("Missing or invalid RGBA glyph image");
         }
-        for (int row = 0; row < h; row++) {
-            int src = row * w;
-            int pageY = y + row;
-            for (int col = 0; col < w; col++) {
-                int argb = pixelsArgb[src + col];
-                image.setPixelABGR(x + col, pageY,
-                        (argb & 0xFF00FF00) | ((argb & 0xFF) << 16) | ((argb >>> 16) & 0xFF));
-            }
-        }
+        LyricBitmap.writeCell(image.getPixelBytes(), image.getWidth(), x, y, cell.getWidth(), cell.getHeight(),
+                cell.getPixelBytes(), pixelsArgb);
     }
 
     /** 图集侧拿到的页句柄：TextureManager 寻址路径 + 纹理对象。 */
@@ -157,9 +142,8 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
             RenderSystem.assertOnRenderThread();
             NativeImage pageImage = this.getPixels();
             if (pageImage == null || this.getTexture() == null) return;
-            LyricGlyphAtlasBridge.writePagePixels(pageImage, x, y, w, h, pixelsArgb);
-            try (NativeImage cell = new NativeImage(w, h, true)) {
-                LyricGlyphAtlasBridge.writePagePixels(cell, 0, 0, w, h, pixelsArgb);
+            try (NativeImage cell = new NativeImage(w, h, false)) {
+                writePagePixels(pageImage, cell, x, y, pixelsArgb);
                 cell.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), this.getTexture(), 0, 0, x, y);
             }
         }

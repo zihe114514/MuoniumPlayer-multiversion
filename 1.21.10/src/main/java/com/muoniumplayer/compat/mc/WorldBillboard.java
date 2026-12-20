@@ -1007,19 +1007,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (haloError) return null;
         if (haloRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 128, false);
-                for (int y = 0; y < 128; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float dx = (x + 0.5f) / 64f - 1f;
-                        float dy = (y + 0.5f) / 64f - 1f;
-                        float r2 = dx * dx + dy * dy;
-                        int a = (int) (255 * ((float) Math.exp(-r2 * 9f) * 0.85f
-                                + (float) Math.exp(-r2 * 2.8f) * 0.15f));
-                        // NativeImage 内存序 ABGR：setPixelABGR 吃 (a<<24)|(b<<16)|(g<<8)|r
-                        // （直写无换位，白色低 24 位原样过；与径迹贴图同口径）。
-                        img.setPixelABGR(x, y, (a << 24) | 0xFFFFFF);
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.HALO;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelABGR);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.21.11 的 ResourceLocation 已更名 ResourceLocation，工厂方法是
                 // ResourceLocation.fromNamespaceAndPath（同径迹贴图的口径）。
@@ -1075,41 +1065,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (starError) return null;
         if (starRl == null) {
             try {
-                int size = 256;
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, size, size, false);
-                float half = size * 0.5f;
-                for (int y = 0; y < size; y++) {
-                    for (int x = 0; x < size; x++) {
-                        float nx = (x + 0.5f - half) / half;
-                        float ny = (y + 0.5f - half) / half;
-                        float r2 = nx * nx + ny * ny;
-                        // 热核：中心锐高斯亮点 + 柔和星体底光
-                        float v = (float) Math.exp(-r2 * 22f)
-                                + (float) Math.exp(-r2 * 4.5f) * 0.22f;
-                        // 4 条长轴射线：沿轴指数衰减，垂直高斯收腰且向尖端渐细
-                        float ax = Math.abs(nx);
-                        float ay = Math.abs(ny);
-                        float rayX = (float) Math.exp(-ax * 4.2f)
-                                * (float) Math.exp(-(ny * ny) * (90f + 260f * ax));
-                        float rayY = (float) Math.exp(-ay * 4.2f)
-                                * (float) Math.exp(-(nx * nx) * (90f + 260f * ay));
-                        v += (rayX + rayY) * 0.85f;
-                        // 4 条短对角芒（45°，更短更细更淡）
-                        float d45x = (nx + ny) * 0.7071f;
-                        float d45y = (ny - nx) * 0.7071f;
-                        float adx = Math.abs(d45x);
-                        float ady = Math.abs(d45y);
-                        float rayD = (float) Math.exp(-adx * 9f)
-                                * (float) Math.exp(-(d45y * d45y) * (160f + 380f * adx))
-                                + (float) Math.exp(-ady * 9f)
-                                * (float) Math.exp(-(d45x * d45x) * (160f + 380f * ady));
-                        v += rayD * 0.4f;
-                        int a = Math.min(255, (int) (255 * Math.min(1f, v)));
-                        // NativeImage 内存序 ABGR：setPixelABGR 吃 (a<<24)|(b<<16)|(g<<8)|r
-                        // （直写无换位，白色低 24 位原样过；与光晕贴图同口径）。
-                        img.setPixelABGR(x, y, (a << 24) | 0xFFFFFF);
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STAR;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelABGR);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.21.11 的 ResourceLocation 已更名 ResourceLocation，工厂方法是
                 // ResourceLocation.fromNamespaceAndPath（同光晕贴图的口径）。
@@ -1187,18 +1145,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (streakError) return null;
         if (streakRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 32, false);
-                for (int y = 0; y < 32; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float u = (x + 0.5f) / 128f * 2f - 1f;
-                        float v = (y + 0.5f) / 32f * 2f - 1f;
-                        float a = (float) Math.exp(-u * u * 3.2f)
-                                * (float) Math.exp(-v * v * 3.5f);
-                        // NativeImage 内存序 ABGR：setPixelABGR 吃 (a<<24)|(b<<16)|(g<<8)|r
-                        // （直写无换位，白色低 24 位原样过；与光晕贴图同口径）。
-                        img.setPixelABGR(x, y, ((int) (255 * a) << 24) | 0xFFFFFF);
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STREAK;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelABGR);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.21.11 的 ResourceLocation 已更名 ResourceLocation，工厂方法是
                 // ResourceLocation.fromNamespaceAndPath（同光晕贴图的口径）。

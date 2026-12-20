@@ -756,6 +756,47 @@ class SkijaTrailGpuTest {
         }
     }
 
+    @Test
+    void fourLayerStrokesTrackSkiaAcrossClippingOverlapAndStalePictures() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        try (Gpu gpu = new Gpu()) {
+            int w = 256, h = 128;
+            for (int frame = 0; frame < 5; frame++) {
+                assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, 0, 0));
+                for (int n = 0; n < 4; n++) {
+                    float[] x = new float[21], y = new float[21];
+                    for (int i = 0; i < x.length; i++) {
+                        x[i] = -5f + i * 6.8f;
+                        y[i] = 15f + 12 * n + (float) Math.sin(i * .51 + n + frame) * 12;
+                    }
+                    if (frame == 4) {
+                        x[20] = x[0];
+                        y[20] = y[0];
+                    }
+                    HuiguangTrailCanvas.strokeTrail(x, y, 21, 0x32a5ff + 0x271100 * n, .2f + .15f * n, 10f);
+                }
+                try (Picture recorded = HuiguangTrailCanvas.finishRecording()) {
+                    if (frame == 4) assertNull(HuiguangTrailCanvas.strokes(recorded, w, h), "closed path uses the solid brush");
+                    else assertNotNull(HuiguangTrailCanvas.strokes(recorded, w, h));
+                    assertNull(HuiguangTrailCanvas.strokes(recorded, w - 1, h));
+                    gpu.render(recorded, w, h, 0);
+                    ByteBuffer direct = gpu.read(w, h);
+                    // Starting a new recording retires the borrowed points, not the sealed Picture.
+                    try (Picture other = recording(128f, 64f, XS, YS, 0x102030, .4f, false)) {
+                        assertNull(HuiguangTrailCanvas.strokes(recorded, w, h));
+                        gpu.render(recorded, w, h, 0);
+                        int[] reference = new int[w * h];
+                        gpu.read(w, h).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(reference);
+                        compare(reference, direct, "direct=" + frame, w, h);
+                    }
+                }
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            HuiguangTrailCanvas.close();
+        }
+    }
+
     private static void awaitGpu(java.util.function.BooleanSupplier complete) throws InterruptedException {
         long start = System.nanoTime();
         while (!complete.getAsBoolean()) {

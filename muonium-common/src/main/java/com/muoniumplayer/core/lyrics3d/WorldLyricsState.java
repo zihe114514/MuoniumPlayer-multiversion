@@ -755,11 +755,17 @@ public final class WorldLyricsState {
         public final double x, y, z;
         public final double yawDeg, pitchDeg;
         public final float scale;
+        private final double cosYaw, sinYaw, cosPitch, sinPitch;
 
         BillboardSnapshot(double x, double y, double z, double yawDeg, double pitchDeg, float scale) {
             this.x = x; this.y = y; this.z = z;
             this.yawDeg = yawDeg; this.pitchDeg = pitchDeg;
             this.scale = scale;
+            double yaw = Math.toRadians(yawDeg), pitch = Math.toRadians(pitchDeg);
+            cosYaw = Math.cos(yaw);
+            sinYaw = Math.sin(yaw);
+            cosPitch = Math.cos(pitch);
+            sinPitch = Math.sin(pitch);
         }
 
         /** 定格一句的当前摆放（keep away 不推进 —— 快照只要当时的实际位置）。 */
@@ -787,14 +793,17 @@ public final class WorldLyricsState {
          * Y = b·y − s·(py·cosPitch)
          * Z = b·z − s·(px·sinYaw + py·sinPitch·cosYaw) */
         public double[] planePointToWorld(float px, float py) {
-            double p = Math.toRadians(pitchDeg);
-            double cp = Math.cos(p), sp = Math.sin(p);
-            double yaw = Math.toRadians(yawDeg);
-            double cy = Math.cos(yaw), sy = Math.sin(yaw);
-            double wx = -cy * px + (sy * sp) * py;
-            double wy = -cp * py;
-            double wz = -sy * px - (cy * sp) * py;
-            return new double[] {x + wx * scale, y + wy * scale, z + wz * scale};
+            return new double[] {worldX(px, py), worldY(py), worldZ(px, py)};
+        }
+
+        private double worldX(float px, float py) { return x + (-cosYaw * px + (sinYaw * sinPitch) * py) * scale; }
+        private double worldY(float py) { return y + (-cosPitch * py) * scale; }
+        private double worldZ(float px, float py) { return z + (-sinYaw * px - (cosYaw * sinPitch) * py) * scale; }
+
+        /** Keep the intermediate world coordinates in double precision, especially far from the origin. */
+        void projectFrom(BillboardSnapshot prev, float px, float py, float[] local) {
+            HuiguangMotion.projectRelative(prev.worldX(px, py) - x, prev.worldY(py) - y, prev.worldZ(px, py) - z,
+                    cosYaw, sinYaw, cosPitch, sinPitch, scale, local);
         }
     }
 
@@ -843,6 +852,7 @@ public final class WorldLyricsState {
         public float huiguangLit;
         /** 绘光模式：点亮瞬间四芒闪点的包络 0..1（渲染层据此画星芒；其他模式 0）。 */
         public float huiguangFlash;
+        float trailShiftX, trailShiftY;
         /** 绘光模式：字正在飞行（渲染层据此白化发光档）。 */
         public boolean flyingWhite;
         /** 绘光模式：关键字色（0xRRGGBB；0 = 无关键字，走全局墨色）。 */
@@ -2751,11 +2761,12 @@ public final class WorldLyricsState {
             HuiguangMotion.Flight[] flights = new HuiguangMotion.Flight[cap];
             int kk = 0, textIndex = 0;
             // 上一句只排一次，随后按非空白字符序投影起飞点。
-            float[] prevLayout = (f.huiguangPrev != null
-                    && f.huiguangOwnGeo != null && f.huiguangPrevGeo != null)
+            float[] prevLayout = (f.huiguangPrev != null && f.huiguangOwnGeo != null
+                    && Math.abs(f.huiguangOwnGeo.scale) >= 1e-5f && f.huiguangPrevGeo != null)
                     ? huiguangLayoutChars(f.huiguangPrev.lines, pixelWidthOf,
                             f.huiguangPrev.lines.hashCode()) : null;
             char[] prevChars = prevLayout == null ? null : nonWsChars(f.huiguangPrev.lines);
+            float[] point = prevLayout == null ? null : new float[2];
             for (String line : lines) {
                 for (int i = 0; i < line.length(); i++, textIndex++) {
                     char c = line.charAt(i);
@@ -2768,11 +2779,10 @@ public final class WorldLyricsState {
                                 + pixelWidthOf.charWidth(c) * cScale * 0.5f;
                         float ty = huiguangLayout[kk * 4 + 1] + LYRIC_SIZE * 0.5f;
                         float fx, fy;
-                        float[] fp = prevLayout == null ? null
-                                : projectFromPrev(f, kk, pixelWidthOf, prevLayout, prevChars);
-                        if (fp != null) {
-                            fx = fp[0];
-                            fy = fp[1];
+                        if (point != null) {
+                            projectFromPrev(f, kk, pixelWidthOf, prevLayout, prevChars, point);
+                            fx = point[0];
+                            fy = point[1];
                         } else {
                             // 首句或投影退化时，从落点周围的确定性散点飞入。
                             float ang = seededJitter(kk, 0L, 59, seed) * 2f * (float) Math.PI;
@@ -2874,6 +2884,8 @@ public final class WorldLyricsState {
             g.setColorPosition(layoutX, w, gradientLut);
             g.huiguangLit = lit;
             g.huiguangFlash = flash;
+            g.trailShiftX = out.huiguangDriftX + breath[0];
+            g.trailShiftY = out.huiguangDriftY + breath[1];
             g.flyingWhite = flying && HuiguangMotion.flyingWhite(flyingGlow);
             g.keywordRgb = gradientLut == null && keywordMatch != null && charIndex < keywordMatch.length
                     ? keywordMatch[charIndex] : 0;
@@ -2973,11 +2985,8 @@ public final class WorldLyricsState {
      * 任何一侧退化（scale 过小）返回 null，调用方退回落位入场。
      */
     /** 上一句排版（prevLayout）由调用方 hoist 出逐字循环 —— 本方法只做投影。 */
-    private static float[] projectFromPrev(SpawnedLine f, int n, PixelWidthOf widthOf,
-                                           float[] pl, char[] prevChars) {
-        WorldLyricsState.BillboardSnapshot prev = f.huiguangPrevGeo;
-        WorldLyricsState.BillboardSnapshot own = f.huiguangOwnGeo;
-        if (prev == null || own == null || f.huiguangPrev == null) return null;
+    private static void projectFromPrev(SpawnedLine f, int n, PixelWidthOf widthOf,
+                                        float[] pl, char[] prevChars, float[] local) {
         // 上一句的第 n 个非空白字符落位（与构建侧同轴；pl 已由调用方备好）
         int prevCount = pl.length / 4;
         float cx, cy;
@@ -2992,10 +3001,7 @@ public final class WorldLyricsState {
             cy = (seededJitter(n, 0L, 43, f.huiguangPrev.lines.hashCode()) * 0.5f)
                     * Math.max(2, f.huiguangPrev.lines.size()) * LINE_H;
         }
-        double[] world = prev.planePointToWorld(cx, cy);
-        float[] local = HuiguangMotion.projectToPlane(world[0], world[1], world[2],
-                own.x, own.y, own.z, own.yawDeg, own.pitchDeg, own.scale);
-        if (local == null) return null;
+        f.huiguangOwnGeo.projectFrom(f.huiguangPrevGeo, cx, cy, local);
         // 两牌相距很远时起飞点会落到本句平面极远处：按比例把偏移缩到半径 260px 内
         //（保持方向、等比缩距 —— clamp 逐轴夹取会改变方向让相邻字的起飞点挤在同一条
         // 边线上，等比缩放则整组起飞点形状不变，只是整体变近）。
@@ -3006,7 +3012,6 @@ public final class WorldLyricsState {
             local[0] *= k;
             local[1] *= k;
         }
-        return local;
     }
 
     /** Flatten once per handoff instead of scanning the previous line for every glyph. */

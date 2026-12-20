@@ -345,7 +345,12 @@ public final class SkijaTrailRenderer {
         }
         // Keep the original Skia clip. Changing it can change path AA even inside the bounds.
         else {
-            replay(target.surface, picture, width, height);
+            if (slot < SONNET_SLOT && GlTrailStrokes.draw(target, picture, width, height)) {
+                // The next Skia draw must not inherit bindings from the direct pass.
+                context.resetAll();
+            } else {
+                replay(target.surface, picture, width, height);
+            }
             if (slot < SONNET_SLOT) trailStarted = true;
         }
         if (batching && phaseNanos == null) {
@@ -401,7 +406,7 @@ public final class SkijaTrailRenderer {
         if (GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_sampler_objects) {
             org.lwjgl.opengl.GL33.glBindSampler(0, 0);
         }
-        GL20.glUniform1i(sourceUniform, 0);
+        if (sourceUniform >= 0) GL20.glUniform1i(sourceUniform, 0);
     }
 
     private static void attachOutput(Target target, int texture, Object textureOwner) {
@@ -644,11 +649,19 @@ public final class SkijaTrailRenderer {
         }
     }
 
+    static void bindStrokeTarget(Target target, int strokeProgram) {
+        prepareConversion(target.fbo, strokeProgram, vao, -1);
+    }
+
     private static int linkConversion() {
+        return linkProgram(FRAGMENT);
+    }
+
+    static int linkProgram(String source) {
         int vertex = shader(GL20.GL_VERTEX_SHADER, VERTEX);
         int fragment = 0, program = 0;
         try {
-            fragment = shader(GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+            fragment = shader(GL20.GL_FRAGMENT_SHADER, source);
             program = GL20.glCreateProgram();
             GL20.glAttachShader(program, vertex);
             GL20.glAttachShader(program, fragment);
@@ -694,6 +707,7 @@ public final class SkijaTrailRenderer {
         batching = false;
         GpuTextGlow.releaseGlFields();
         for (Target target : group) target.close();
+        GlTrailStrokes.release();
         releaseProgram();
         owner = null;
         glyphPipelineStarted = false;

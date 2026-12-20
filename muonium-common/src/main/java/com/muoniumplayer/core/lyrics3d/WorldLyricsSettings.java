@@ -147,7 +147,8 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     }
 
     static boolean prepareTrails() {
-        return HudConfig.worldLyricsHuiguang;
+        return HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle
+                && HudConfig.worldLyricsHuiguang && !HudConfig.worldLyricsSonnet;
     }
 
     static float prepareSpread() {

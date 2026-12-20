@@ -34,6 +34,21 @@
 - 心象和绘光的逐字 Ultra 光晕在支持共享、直接纹理访问和区域复制的 Windows OpenGL 宿主上可用独立线程。窗口线程录制封口的字形 Picture，Muonium-LyricGL 持有私有 WGL 绘制表面、上下文和 Skija 资源，一次处理一个字的最多三种色调。工作线程确认栅栏完成后，窗口线程仅复制已就绪的直通 RGBA8 图像。正式纹理始终归宿主，校验结果随图集页、上下文代数和纹理名失效。取消时未取走的图像归工作线程释放，已取走的由窗口线程释放。复制计入耗时预算，只有真正成功的复制才退还同步烘焙名额。
 - 切词、换色、字体失效和切歌取消旧请求。关闭特效或更换上下文停止后台工作，快速重开不等待旧线程。后台不可用或设置 `-Dmuonium.lyrics3d.asyncGlow=false` 时沿用原有路径。控制项不影响常规 GL、Vulkan 或 DX12 的宿主选择。26.3 的专测需同时开启 `muonium.test.gpuTrails` 和 `muonium.test.gpuGlyphWorker`。
 
+### 2026-12-20 心象排版与绘光落屏
+
+- 心象分行时记下每行的结束下标和宽度，按原来的间距、随机序列及舞台边界确定落点。旧版排序后的碰撞列表始终是空的，第一轮就接受所有锚点。新算法直接计算同一组结果，布局耗时随字数与块数线性增长。换行及第二行焦点块见 `CadenzaMotionTest`。
+- 绘光在两块公告牌的几何快照里各保存一组正弦、余弦。换句时先在双精度世界坐标中完成平移，再投影到新行，整句共用一份输出坐标。主字拖尾使用该字已经算出的呼吸和整行漂移，译文有自己的飞行相位。
+- `HuiguangMask` 保存白色光斑、星芒、光柱和冲击环的透明度，按原尺寸计算。方形图使用轴对称与对角对称，光柱分开计算横纵因子。八树各自保留已有贴图种类及注册、上传和释放方式。启用绘光且没有字形卷积在途时，原有 CPU 工作线程可提前生成这些只读数组，占用合计 100 KiB。没有提前完成时可同步计算同一份结果，不等后台锁，不缓存原生图像。
+- 普通世界与最终合成的 OpenGL 路径均可用 `GlTrailStrokes` 在当前帧绘制四层描边。仅使用最近一次封口且尺寸相同的绘光画布，仍保留完整 Picture。开放路径的抗锯齿覆盖率与 Skia 有细微差异。遇到闭合路径、尺寸变化、超预算、编译失败或显式关闭时，用原有 Skia 路径绘制整张画布。可用 `-Dmuonium.lyrics3d.directTrails=false` 关闭直绘。
+- 独立上下文就绪后，绘光的静态贴图与首次墨格光栅化在空闲世界帧分步准备，每次至少间隔 40 ms。26.2 沿用没有冲击环贴图的路径，26.4 在窗口关闭时清空预热进度。预热渐变布局时每帧最多检查 32 个不同字符，只给未命中的字宽分配最多四次实际测量。
+- 26.2、26.3、26.4 的 `WorldLyricsBridge` 在世界歌词启用但当前没有可显示歌词时调用 `preparePlaybackWorkers`，让隐藏或缓存 HUD 的客户端也能准备字形线程与特效遮罩。独立的 WGL 上下文可提前链接绘光程序，跨上下文只转移一次程序所有权。未取走的程序留在工作线程释放，已取走的随窗口销毁。无歌词的世界回调不执行窗口着色器预热，不创建正式图集页。
+
+### 2026-12-20 图格像素与透明边缘
+
+- `LyricBitmap.atlas` 仅在一整行都满足预乘白色的四通道相等条件时使用覆盖率捷径。非空白色行保留所有 alpha 并延拓白色，整行空白保持零。彩色行沿用原有反预乘舍入。透明像素优先继承左侧可见颜色，左侧无色或为黑色时仅用右侧可见颜色回填零值。拖尾仍按自己的保守边界转换。
+- 26.2、26.3、26.4 分别核对 Fabric 和 NeoForge 的 `NativeImage.getPixelBytes() → ByteBuffer`、`isClosed() → boolean` 和 RGBA 构造器。写入前检查两个图像的存活状态和格式，随后只在当前调用内借用缓冲。暂存图按实际格尺寸分配，ARGB 转 RGBA 一次并完全覆盖，再按行写入 CPU 页镜像。整页仍从透明黑开始。26.2 和 26.3 用原来的六参 `writeToTexture`，26.4 由 `NativeImage.writeToGpuTexture` 上传，目标仍是格自己的坐标。其余车道保留原有宿主写入口。
+- 复核 `LyricGlyphAtlasTest` 中的 256 级 alpha 与黑色分界测试，以及 26.3 和 26.4 各自的 `LyricGlyphAtlasBridgePixelsTest`。后者分别核对上传图、页镜像、邻格哨兵、非法矩形和真实通道顺序。
+
 ## 验证口径
 
 - 共享回归：`BlossomLayoutTest`、`SpringAnimationPerformanceTest`、`DesktopLyricAlignTest`、`DesktopLyricsViewportStaticTest`、`LyricGlyphAtlasTest`、`LyricGlyphAtlasLifecycleTest`、`LyricGlyphAtlasBloomFieldTest`。`@RequiresSkijaNative` 要在测试 JVM 显式设置 `muonium.ci.skipSkijaNative=false`；普通测试报告里跳过不算通过。

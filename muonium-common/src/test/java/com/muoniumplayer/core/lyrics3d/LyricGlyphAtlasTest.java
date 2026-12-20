@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -186,6 +187,35 @@ class LyricGlyphAtlasTest {
     }
 
     // ==================== 预乘 → 直通 ====================
+
+    @Test
+    void whiteCoverageRetainsEveryAlphaAndFillsOnlyNonemptyRows() {
+        try (var bitmap = new io.github.humbleui.skija.Bitmap()) {
+            assertTrue(bitmap.allocPixels(io.github.humbleui.skija.ImageInfo.makeN32Premul(258, 2)));
+            try (var canvas = new io.github.humbleui.skija.Canvas(bitmap);
+                 var paint = new io.github.humbleui.skija.Paint()) {
+                canvas.clear(0);
+                for (int a = 0; a < 256; a++) {
+                    paint.setColor((a << 24) | 0xffffff);
+                    canvas.drawRect(io.github.humbleui.types.Rect.makeXYWH(a + 1, 0, 1, 1), paint);
+                }
+            }
+            int[] actual = LyricGlyphAtlas.readPixelsArgb(bitmap, 258, 2);
+            assertNotNull(actual);
+            assertEquals(0xffffff, actual[0]);
+            assertEquals(0xffffff, actual[257]);
+            for (int a = 0; a < 256; a++) assertEquals((a << 24) | 0xffffff, actual[a + 1]);
+            for (int i = 258; i < actual.length; i++) assertEquals(0, actual[i]);
+        }
+    }
+
+    @Test
+    void transparentPaddingKeepsLeftColorUnlessItWasBlack() {
+        int[] samples = {0, 0xff102030, 0, 0xff000000, 0, 0x00112233, 0x80445566, 0, 0xffff0000, 0};
+        LyricBitmap.extendRow(samples, 0, samples.length);
+        assertArrayEquals(new int[]{0x102030, 0xff102030, 0x102030, 0xff000000, 0x445566,
+                0x112233, 0x80445566, 0x445566, 0xffff0000, 0xff0000}, samples);
+    }
 
     @Test
     @DisplayName("readPixelsArgb：预乘像素除回直通 alpha；透明 texel 的 RGB 被延拓（去暗边）")

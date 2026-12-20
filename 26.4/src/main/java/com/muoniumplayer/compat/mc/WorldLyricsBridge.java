@@ -194,6 +194,9 @@ public final class WorldLyricsBridge {
         // 下一次渲染自然跟上；手动档 setBakeScale 同值直接短路，零成本
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
         if (!WorldLyricsState.hasLyrics()) {
+            WorldLyricsRenderer.preparePlaybackWorkers();
+            if (settings.styleModern && settings.huiguang && !settings.sonnet
+                    && com.muoniumplayer.render.skija.GlGlyphWorker.available()) WorldBillboard.prepareEffects();
             WorldLyricsRenderer.releaseResources();
             if (TRACE && !tracedNoLyrics) {
                 tracedNoLyrics = true;

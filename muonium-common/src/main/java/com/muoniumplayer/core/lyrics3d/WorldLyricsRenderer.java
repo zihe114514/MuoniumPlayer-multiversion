@@ -369,10 +369,17 @@ public final class WorldLyricsRenderer {
         RowGlowSprite.releaseIfIdle(now);
         GpuTextGlow.releaseIdleGlFields(now);
         SonnetCanvasRenderer.releaseIfIdle(now);
+        preparePlaybackWorkers();
+        if (GlGlyphWorker.available()) LyricGlyphAtlas.prepareWindow(now);
+    }
+
+    /** The HUD can be cached or hidden for the entire intro. Advance worker startup from
+     * the empty world pass too, without allocating atlas pages or priming the window GL pipeline. */
+    public static void preparePlaybackWorkers() {
         var atlas = LyricGlyphAtlas.host();
+        if (atlas != null && WorldLyricsSettings.prepareTrails()) LyricGlyphAtlas.prepareEffectMasks();
         if (atlas != null && WorldLyricsSettings.prepareEffects() && atlas.supportsGpuGlow()) {
             GlGlyphWorker.tick();
-            if (GlGlyphWorker.available()) LyricGlyphAtlas.prepareWindow(now);
         } else GlGlyphWorker.stop();
     }
 
@@ -835,9 +842,8 @@ public final class WorldLyricsRenderer {
                                 float glow = (1f + (g.flyingWhite ? 0.25f : 0f))
                                         * ambientGlow(huiguangNight);
                                 boolean on = glowOn && glowMul > 0.02f;
-                                int litGlow = on
-                                        ? resolveGlowColor(settings, full, g.keywordRgb, g.rgbOverride)
-                                        : 0;
+                                int litGlow = !on ? 0 : full == rgb ? glowColor
+                                        : resolveGlowColor(settings, full, g.keywordRgb, g.rgbOverride);
                                 host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                                         full, fa, g.rot, g.dx, g.dy, g.pop, glow, on, litGlow,
                                         full);
@@ -847,7 +853,8 @@ public final class WorldLyricsRenderer {
                         //      0.65~1.35 字号 ×(0.8+0.5flash)、静态转角 ±0.25rad +
                         //      随包络旋转（熄得越快转得越多）、位置上偏（多在字上半）。
                         if (g.huiguangFlash > 0.02f) {
-                            float u = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed) * 0.5f + 0.5f;
+                            float jitter = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed);
+                            float u = jitter * 0.5f + 0.5f;
                             float starBase = 0.65f + u * 0.7f;
                             float starSize = WorldLyricsState.LYRIC_SIZE * starBase
                                     * (0.8f + 0.5f * g.huiguangFlash);
@@ -855,15 +862,12 @@ public final class WorldLyricsRenderer {
                                     WorldLyricsState.seededJitter(g.k, 0L, 85, glyphs.seed) * 0.25f)
                                     * (1f + (1f - g.huiguangFlash) * 0.6f);
                             float cx = g.x + WorldLyricsState.LYRIC_SIZE * 0.5f
-                                    + WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed)
-                                            * 0.22f * WorldLyricsState.LYRIC_SIZE;
+                                    + jitter * 0.22f * WorldLyricsState.LYRIC_SIZE;
                             float u2 = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed + 1) * 0.5f + 0.5f;
                             float cy = g.y + WorldLyricsState.LYRIC_SIZE * 0.5f
                                     + (-0.62f + (float) Math.pow(u2, 1.4f) * 0.9f) * WorldLyricsState.LYRIC_SIZE;
-                            int starInk = g.ink(inkRgb);
-                            int starGlow = settings.glowEnabled
-                                    ? resolveGlowColor(settings, starInk, g.keywordRgb, g.rgbOverride)
-                                    : starInk;
+                            int starGlow = glowOn ? glowColor : settings.glowEnabled
+                                    ? resolveGlowColor(settings, rgb, g.keywordRgb, g.rgbOverride) : rgb;
                             int argb = ((int) (Math.min(1f, row.alpha * g.huiguangFlash * 0.55f) * 255f) << 24)
                                     | (starGlow & 0xFFFFFF);
                             host.drawStar(cx, cy, starSize, rotDeg, argb);
@@ -1010,14 +1014,18 @@ public final class WorldLyricsRenderer {
                     canvas = gpu || HuiguangTrailCanvas.begin(slot.width, slot.height, slot.x, slot.y);
                 }
             }
-            HuiguangMotion.glyphBreathInto(elapsed / 1000f, fontPx, flight.wobblePhase, TRAIL_BREATH);
-            float dx = glyphs.huiguangDriftX + TRAIL_BREATH[0];
-            float dy = glyphs.huiguangDriftY + TRAIL_BREATH[1];
+            WorldLyricsState.LyricGlyph glyph = glyphs.glyphs.get(gi);
+            float dx = glyph.trailShiftX, dy = glyph.trailShiftY;
+            // The main line already evaluated this motion. Translation has a separate flight.
+            if (glyph.k < 0) {
+                HuiguangMotion.glyphBreathInto(elapsed / 1000f, fontPx, flight.wobblePhase, TRAIL_BREATH);
+                dx = glyphs.huiguangDriftX + TRAIL_BREATH[0];
+                dy = glyphs.huiguangDriftY + TRAIL_BREATH[1];
+            }
             for (int i = 0; i < count; i++) {
                 TRAIL_XS[i] += dx;
                 TRAIL_YS[i] += dy;
             }
-            WorldLyricsState.LyricGlyph glyph = glyphs.glyphs.get(gi);
             int ink = glyph.ink(inkRgb);
             int base = settings.glowEnabled ? resolveGlowColor(settings, ink, glyph.keywordRgb, glyph.rgbOverride) : ink;
             int rgb = HuiguangMotion.dimRgb(base, 1.3f);

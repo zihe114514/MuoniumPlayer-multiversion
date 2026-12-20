@@ -18,6 +18,28 @@ class HuiguangMotionTest {
     private static final float EPS = 1e-4f;
 
     @Test
+    void handoffMatchesTheTwoStepTransformAtLargeWorldCoordinates() {
+        var random = new java.util.Random(7119);
+        var local = new float[2];
+        for (int i = 0; i < 512; i++) {
+            double x = random.nextDouble() * 60_000_000 - 30_000_000;
+            double z = random.nextDouble() * 60_000_000 - 30_000_000;
+            var prev = new WorldLyricsState.BillboardSnapshot(x, -22, z, random.nextDouble() * 360,
+                    random.nextDouble() * 180 - 90, .01f + random.nextFloat());
+            var own = new WorldLyricsState.BillboardSnapshot(x + 3, 18, z - 7, random.nextDouble() * 360,
+                    random.nextDouble() * 180 - 90, .01f + random.nextFloat());
+            float px = random.nextFloat() * 400 - 200, py = random.nextFloat() * 150 - 75;
+            double yaw = Math.toRadians(prev.yawDeg), pitch = Math.toRadians(prev.pitchDeg);
+            double wx = x + (-Math.cos(yaw) * px + Math.sin(yaw) * Math.sin(pitch) * py) * prev.scale;
+            double wy = prev.y - Math.cos(pitch) * py * prev.scale;
+            double wz = z + (-Math.sin(yaw) * px - Math.cos(yaw) * Math.sin(pitch) * py) * prev.scale;
+            own.projectFrom(prev, px, py, local);
+            assertArrayEquals(HuiguangMotion.projectToPlane(wx, wy, wz, own.x, own.y, own.z,
+                    own.yawDeg, own.pitchDeg, own.scale), local);
+        }
+    }
+
+    @Test
     void flightWarmupNeverSkipsAVisibleAccentEvenWithUnevenTiming() {
         float[] pose = new float[4];
         int saved = 0;

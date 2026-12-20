@@ -11,6 +11,16 @@ final class BloomPrewarm {
     private final LatestWork work = new LatestWork("Muonium-LyricGlow", 1);
     private Job pending;
 
+    /** A new, time-sensitive glyph may supersede this optional pure-Java warmup. */
+    void prepareMasks() {
+        work.submit(ticket -> {
+            for (HuiguangMask mask : HuiguangMask.values()) {
+                if (!ticket.current()) return;
+                mask.prepare();
+            }
+        });
+    }
+
     record Mask(float[] coverage, int width, int height, float fontPx, float spread,
                 int pad, int inkHeight, float advance) {
         BloomGlyph convolve() {

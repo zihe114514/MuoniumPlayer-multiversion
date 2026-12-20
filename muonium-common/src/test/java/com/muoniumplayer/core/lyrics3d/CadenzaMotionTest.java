@@ -168,6 +168,24 @@ class CadenzaMotionTest {
     }
 
     @Test
+    void wrappedStageRetainsAnchorsAndScatterWhenTheHeroIsOnTheSecondRow() {
+        String line = "ABCDE FG HIJKLM NOP";
+        var tokens = CadenzaMotion.splitTokens(line, null, line);
+        var stage = CadenzaMotion.layout(tokens, c -> 3.5 + (c % 5) * 1.75, 11.0, 58);
+        assertEquals(81.576, stage.width, 1e-12);
+        assertEquals(42, stage.height);
+        assertEquals(5, tokens.size());
+        assertTrue(tokens.get(2).hero);
+        double[] x = {-10.5696775, 17.33314, -15.2955, 6.87100325, 23.584425};
+        double[] y = {-8.570332379431086, -9.9687, 6.3083004840044214, 9.9687, 9.9687};
+        for (int i = 0; i < tokens.size(); i++) {
+            assertEquals(x[i], tokens.get(i).homeX, 1e-12);
+            assertEquals(y[i], tokens.get(i).homeY, 1e-12);
+        }
+        assertEquals(21.0, CadenzaMotion.layout(List.of(), c -> 10, 11, 200).height);
+    }
+
+    @Test
     void stageLayoutSpreadsTokensWithoutOverlap() {
         List<CadenzaMotion.Token> tokens = CadenzaMotion.splitTokens(LINE, TIMES, LINE);
         // 等宽字符度量：每字 10 设计像素

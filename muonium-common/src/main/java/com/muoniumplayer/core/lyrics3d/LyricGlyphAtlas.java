@@ -184,7 +184,11 @@ public final class LyricGlyphAtlas {
 
         int[] shade(float strength, int rgb) {
             int[] pixels = TextGlow.shadeBloomGlowPixels(field, strength, rgb & 0xFFFFFF);
-            if (pixels != null) dilateTransparentRgb(pixels, field.width, field.height);
+            if (pixels != null) {
+                for (int row = 0; row < pixels.length; row += field.width) {
+                    LyricBitmap.extendRow(pixels, row, row + field.width);
+                }
+            }
             return pixels;
         }
     }
@@ -664,7 +668,27 @@ public final class LyricGlyphAtlas {
     private static final long IDLE_NANOS = 30_000_000_000L;
     private static long idleSince = Long.MIN_VALUE;
     private static boolean inkPrepared;
+    private static boolean masksRequested;
     private static long lastWindowStep;
+
+    static void prepareEffectMasks() {
+        if (masksRequested) return;
+        synchronized (LOCK) {
+            if (BLOOM_PREWARM.pending()) return;
+            BLOOM_PREWARM.prepareMasks();
+            masksRequested = true;
+        }
+    }
+
+    /** Exercise the font rasterizer without creating a page or publishing a fake glyph. */
+    static void prepareInk() {
+        synchronized (LOCK) {
+            if (inkPrepared || upcoming != null) return;
+            ensureBakeFontLocked();
+            if (bakeFont == null) return;
+            inkPrepared = rasterInk(bakeFont, 'A', 0xffffff, 8, 96, 96) != null;
+        }
+    }
 
     static void prepareWindow(long now) {
         if (now - frameNanos < 250_000_000L || now - lastWindowStep < 20_000_000L) return;
@@ -675,10 +699,7 @@ public final class LyricGlyphAtlas {
         synchronized (LOCK) {
             if (upcoming != null) return;
             if (!inkPrepared) {
-                ensureBakeFontLocked();
-                if (bakeFont == null) return;
-                rasterInk(bakeFont, 'A', 0xffffff, 8, 96, 96);
-                inkPrepared = true;
+                prepareInk();
                 return;
             }
             float spread = WorldLyricsSettings.prepareSpread();
@@ -1044,8 +1065,19 @@ public final class LyricGlyphAtlas {
         boolean prepareVariants(WorldLyricsSettings settings) {
             if (variants != null || lut == null && !huiguang && !cadenza) return true;
             if (lut != null) {
-                int end = Math.min(characters.length(), measured + 4);
-                while (measured < end) designAdvance(characters.charAt(measured++));
+                // A fully visible line was just measured during layout. Count only new
+                // measurements against the four-character allowance, with a bounded scan.
+                int end = Math.min(characters.length(), measured + 32);
+                int remaining = 4;
+                while (measured < end) {
+                    char ch = characters.charAt(measured);
+                    if (!ADVANCE_CACHE.containsKey(ch)) {
+                        if (remaining == 0) break;
+                        designAdvance(ch);
+                        remaining--;
+                    }
+                    measured++;
+                }
                 if (measured < characters.length()) {
                     prewarmedThisFrame = true;
                     return false;
@@ -1631,42 +1663,13 @@ public final class LyricGlyphAtlas {
      * 像素内与它插值 → 暗色晕。这里给 a==0 的 texel 从水平方向相邻非透明 texel
      * 延拓 RGB（alpha 保持 0）——插值结果从「颜色↔黑」变成「颜色↔同色零透明
      * 度」，边缘晕消失。发光格的 pad 全是光色渐隐，延拓色 = 光色，语义正确。
-     * 两遍扫描（左→右、右→左）保证两侧边缘都覆盖。</p>
+     * 有色像素优先向右延拓，行首和黑色后的空隙从右边补色。</p>
      */
     static int[] readPixelsArgb(Bitmap bitmap, int width, int height) {
         try {
-            int[] out = LyricBitmap.straight(bitmap, width, height, false, 0, 0, width, height);
-            dilateTransparentRgb(out, width, height);
-            return out;
+            return LyricBitmap.atlas(bitmap, width, height);
         } catch (Throwable t) {
             return null;
-        }
-    }
-
-    /** 透明 texel 的 RGB 从水平相邻非透明 texel 延拓（alpha 不变）。渲染线程单线程。 */
-    private static void dilateTransparentRgb(int[] px, int w, int h) {
-        for (int y = 0; y < h; y++) {
-            int row = y * w;
-            int lastRgb = 0;
-            // 左→右
-            for (int x = 0; x < w; x++) {
-                int i = row + x;
-                if ((px[i] >>> 24) > 0) {
-                    lastRgb = px[i] & 0xFFFFFF;
-                } else if (lastRgb != 0) {
-                    px[i] = lastRgb;
-                }
-            }
-            // 右→左（只填仍为 0 的，不动左向已填充的）
-            lastRgb = 0;
-            for (int x = w - 1; x >= 0; x--) {
-                int i = row + x;
-                if ((px[i] >>> 24) > 0) {
-                    lastRgb = px[i] & 0xFFFFFF;
-                } else if ((px[i] & 0xFFFFFF) == 0 && lastRgb != 0) {
-                    px[i] = lastRgb;
-                }
-            }
         }
     }
 

@@ -77,6 +77,22 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void gradientWarmupOnlyChargesNewMeasurements() {
+        String text = "ABCDEFGHIJKLM";
+        var settings = WorldLyricsSettings.defaults();
+        int[] lut = {0x123456, 0xfedcba};
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells(text, 0xffffff, false, 0, 1, 0,
+                TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, null, 0, 0);
+        assertTrue(host.pixels.isEmpty(), "uncached widths must stay within the measurement budget");
+        for (int i = 0; i < text.length(); i++) assertTrue(LyricGlyphAtlas.designAdvance(text.charAt(i)) > 0);
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells(text, 0xffffff, false, 0, 1, 0,
+                TextGlow.GLOW_TIER_ULTRA, lut, settings, 1f, null, 0, 0);
+        assertEquals(1, host.pixels.size(), "ready metrics should let the first cell start immediately");
+    }
+
+    @Test
     void upcomingRepeatedLettersWarmEachGradientPositionAndInvalidateOnPaletteChange() {
         host.gpu = true;
         var settings = WorldLyricsSettings.defaults();

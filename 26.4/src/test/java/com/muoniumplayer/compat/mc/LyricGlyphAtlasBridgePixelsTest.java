@@ -27,6 +27,7 @@ class LyricGlyphAtlasBridgePixelsTest {
     @Test
     void cellsKeepTheirOffsetAndTheNativeImageChannelOrder() {
         try (NativeImage actual = new NativeImage(8, 4, true);
+             NativeImage cell = new NativeImage(3, 2, false);
              NativeImage expected = new NativeImage(8, 4, true)) {
             int sentinel = 0xA0402010;
             for (int row = 0; row < 4; row++) {
@@ -36,7 +37,9 @@ class LyricGlyphAtlasBridgePixelsTest {
                 }
             }
             int[] pixels = {0x80402010, 0xFFFFFFFF, 0, 0xFF112233, 0x00010203, 0x400080FF};
-            LyricGlyphAtlasBridge.writePagePixels(actual, 2, 1, 3, 2, pixels);
+            LyricGlyphAtlasBridge.writePagePixels(actual, cell, 2, 1, pixels);
+            assertArrayEquals(Arrays.stream(pixels).map(LyricGlyphAtlasBridgePixelsTest::abgr).toArray(),
+                    cell.getPixelsABGR(), "the upload must match the mirrored rectangle");
             for (int row = 0; row < 2; row++) {
                 for (int col = 0; col < 3; col++) {
                     expected.setPixelABGR(2 + col, 1 + row, abgr(pixels[row * 3 + col]));
@@ -56,14 +59,18 @@ class LyricGlyphAtlasBridgePixelsTest {
 
     @Test
     void invalidRectanglesDoNotTouchThePage() {
-        try (NativeImage image = new NativeImage(8, 4, true)) {
+        try (NativeImage image = new NativeImage(8, 4, true);
+             NativeImage cell = new NativeImage(3, 2, true)) {
             int[] before = image.getPixelsABGR();
             int[] pixels = new int[64];
             Arrays.fill(pixels, 0xFFFFFFFF);
             assertThrows(IllegalArgumentException.class,
-                    () -> LyricGlyphAtlasBridge.writePagePixels(image, 6, 0, 3, 1, pixels));
+                    () -> LyricGlyphAtlasBridge.writePagePixels(image, cell, 6, 0, pixels));
             assertThrows(IllegalArgumentException.class,
-                    () -> LyricGlyphAtlasBridge.writePagePixels(image, 0, 0, 3, 2, new int[5]));
+                    () -> LyricGlyphAtlasBridge.writePagePixels(image, cell, 0, 0, new int[5]));
+            assertThrows(IllegalArgumentException.class,
+                    () -> LyricGlyphAtlasBridge.writePagePixels(image, cell, 0, 3, pixels));
+            assertArrayEquals(new int[6], cell.getPixelsABGR());
             assertArrayEquals(before, image.getPixelsABGR());
         }
     }
