@@ -32,7 +32,7 @@
 需要 JDK 25+ 运行 Gradle 9 + RetroFuturaGradle 2.0.6（模组字节码编译目标为 Java 17）：
 
 ```powershell
-cd 1.7.10
+cd 1.7.10-lwjgl3ify
 $env:JAVA_HOME = "<path-to-jdk-25>"
 .\gradlew.bat buildAll
 ```

@@ -36,7 +36,7 @@
 ## 构建与验证命令
 
 ```powershell
-cd 1.7.10
+cd 1.7.10-lwjgl3ify
 # 需要 JDK 25+ 启动 Gradle Daemon（RFG 2.0.6 要求），Java 17 编译通过 toolchain 指定或自动拉取
 $env:JAVA_HOME = "<path-to-jdk-25>"
 .\gradlew.bat :client:build buildAll --stacktrace
