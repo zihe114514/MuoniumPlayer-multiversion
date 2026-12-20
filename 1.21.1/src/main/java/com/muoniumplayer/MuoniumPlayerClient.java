@@ -639,6 +639,9 @@ public final class MuoniumPlayerClient {
             if (editorOrOtherUi && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsChatOverlay()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;
+            // Advance the player's clock even when there is no island to composite.
+            // Party dialogs use this delta before the next Screen post-render event.
+            Interpolations.calcFrameDelta();
             if (screen instanceof NCMScreen && !DownloadDynamicIsland.needsScreenOverlay()
                     && !AutomixTransitionAnimation.hasStandaloneOverlay()) return;
             inSkijaFrame(() -> onScreenRenderedUnguarded(screen));
@@ -650,7 +653,6 @@ public final class MuoniumPlayerClient {
 
     private void onScreenRenderedUnguarded(Screen screen) {
         RenderSystem.refreshResolution();
-        Interpolations.calcFrameDelta();
 
         // 即时合成的版本可在 Screen 画完后直接刷新底图；避免液态玻璃继续拿到 Screen
         // 出现前缓存的游戏世界。captureTopmostBackdrop 自己限频，失败不影响覆盖层。

@@ -594,9 +594,11 @@ public final class MpRelay {
         return client;
     }
 
-    /** 解析邀请串（见 {@link RelayProtocol#parseInvite}）。 */
+    /** 解析邀请串（见 {@link RelayProtocol#parseInvite}）。只有房间号时先看上次会话，再看 IRC 下发的固定中继。 */
     public static String[] parseInvite(String invite) {
-        return RelayProtocol.parseInvite(invite, lastServerUrl);
+        String fallback = lastServerUrl;
+        if (fallback.isEmpty()) fallback = RelayAccess.defaultServer();
+        return RelayProtocol.parseInvite(invite, fallback);
     }
 
     public static void rememberServer(String serverUrl) {

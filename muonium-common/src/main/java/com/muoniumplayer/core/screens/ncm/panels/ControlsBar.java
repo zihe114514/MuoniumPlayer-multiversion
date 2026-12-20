@@ -44,6 +44,7 @@ import com.muoniumplayer.core.viper.ViperRuntime;
 import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.party.MpPartyClient;
+import com.muoniumplayer.party.relay.RelayAccess;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.types.RRect;
 
@@ -431,7 +432,8 @@ public class ControlsBar extends NCMPanel {
         // 没登录时这颗按钮照样要能点，人才看得到面板里那句「去登录」。
         boolean kugou = currentPlatform == MusicPlatform.KUGOU;
         // 服务器装了一起听服务端时，即使当前音源没有官方房间也要让入口可点：房间面板本身要能进去看状态。
-        return netease || kugou || MpPartyClient.serverPresent();
+        // IRC 模组注册了中继地址时同样放行：好友房间入口由模组随包提供，不依赖服务端或音源。
+        return netease || kugou || MpPartyClient.serverPresent() || RelayAccess.available();
     }
 
     /** 打开全屏歌词页：封面与「歌词」按钮共用，起点取小封面的几何，转场才从封面飞出去。 */
@@ -763,7 +765,7 @@ public class ControlsBar extends NCMPanel {
         // 房间开着时与点亮状态同步加个「进行中」，静态时只报功能名。
         listenTogether.setTooltip(() -> ListenTogetherService.isActive() || MpPartyClient.inRoom()
                 ? "一起听（进行中）"
-                : "一起听");
+                : RelayAccess.available() ? "一起听" : "一起听（安装 Muonium IRC 模组后可使用好友房间）");
     }
 
     private record TrackActions(TrackText text, SPlayerButton like) {}

@@ -38,6 +38,9 @@ import static com.muoniumplayer.party.ui.PartyPresentation.has;
 import com.muoniumplayer.party.MpInvite;
 import com.muoniumplayer.party.MpMember;
 import com.muoniumplayer.party.MpPartyClient;
+import com.muoniumplayer.party.relay.MpRelay;
+import com.muoniumplayer.party.relay.RelayAccess;
+import com.muoniumplayer.party.relay.RelayProtocol;
 import com.muoniumplayer.party.MpPresence;
 import com.muoniumplayer.party.MpPublicRoom;
 import com.muoniumplayer.party.MpRoom;
@@ -286,6 +289,12 @@ public final class MpPartyOverlay extends NCMPanel {
     @Override
     public void onRender(double mouseX, double mouseY) {
         wheelConsumed = false;
+        // Change the control tree before traversal, including when a remote host disconnects.
+        if (!closing && page == Page.RELAY && relayPhase != relayPhase()) {
+            String error = relayInstance() == null ? "" : relayInstance().lastError();
+            showRelayPage();
+            if (relayPhase == RelayPhase.IDLE && !error.isBlank()) relayError(error);
+        }
         super.onRender(mouseX, mouseY);
     }
 
@@ -300,7 +309,12 @@ public final class MpPartyOverlay extends NCMPanel {
     public void handleEscape() {
         // 随机菜单开着时 ESC 只收菜单：它比页面浅一层，按一次只退一层。
         if (closeShuffleMenu()) return;
-        if (page == Page.OVERVIEW) {
+        if (page == Page.RELAY && confirmClose) {
+            confirmClose = false;
+            hint = "";
+        } else if (page == Page.RELAY && directCameFromMenu) {
+            returnToMenu();
+        } else if (page == Page.OVERVIEW) {
             dispose();
         } else {
             showOverview();
@@ -317,6 +331,11 @@ public final class MpPartyOverlay extends NCMPanel {
         // 深度遍历整棵控件树，isFocused 的输入框（TextField 点击聚焦）才收按键。
         TextFieldWidget target = focusedField(this);
         if (target != null) {
+            if (page == Page.RELAY && target == roomInput && joinAction != null
+                    && (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER)) {
+                joinAction.run();
+                return true;
+            }
             target.onKeyTyped(typedChar, keyCode);
             return true;
         }
@@ -2737,225 +2756,214 @@ public final class MpPartyOverlay extends NCMPanel {
 
     // ──────────────────────────── 中继房间页 ────────────────────────────
 
-    /**
-     * 中继房间：房主在自己 JVM 里跑引擎，成员经服务器 {@code /party} 转发进来。
-     *
-     * <p>与直连页的差别只有一处「谁开端口」：这里房主不开端口、不用内网穿透，
-     * 也不需要知道自己的 IP —— 所以托管态没有地址输入框，只有房间号与邀请串。
-     * 未托管态要填两样：服务器地址（{@code wss://…}）与邀请串（加入时）。</p>
-     *
-     * <p>页面按会话状态分三版（与直连页同构）：托管态 / 已加入态 / 未托管态。
-     * 会话被动终结时由一张透明子件触发重建，避免停在僵尸状态。</p>
-     */
+    private enum RelayPhase { IDLE, PENDING, HOST, MEMBER }
+    private RelayPhase relayPhase;
+    private RelayLayout relayLayout;
+    private boolean confirmClose;
+    private TextFieldWidget roomInput;
+    private Runnable joinAction;
+    private String draftInvite = "";
+    private String draftServer = "";
+    private String copiedItem = "";
+
+    private static RelayPhase relayPhase() {
+        MpRelay r = relayInstance();
+        if (r == null) return RelayPhase.IDLE;
+        if (r.isPending()) return RelayPhase.PENDING;
+        if (!r.isActive()) return RelayPhase.IDLE;
+        return r.isHosting() ? RelayPhase.HOST : RelayPhase.MEMBER;
+    }
+
+    /** Called only from the explicit create button on the listen-together sheet. */
+    public void createFriendRoom() {
+        if (page != Page.RELAY || relayPhase() != RelayPhase.IDLE) return;
+        String server = RelayAccess.defaultServer();
+        if (server.isEmpty()) { relayError("未连接好友房间服务，请检查 IRC 配置"); return; }
+        startRelay(server, null);
+    }
+
     private void showRelayPage() {
         page = Page.RELAY;
-        field = null;
+        field = roomInput = null;
+        joinAction = null;
+        confirmClose = false;
+        copiedItem = "";
         hint = "";
-        hintColor = 0xAEB5C4;
+        hintColor = secondary();
         getChildren().clear();
-
-        com.muoniumplayer.party.relay.MpRelay relay = relayInstance();
-        final boolean hosting = relay != null && relay.isHosting();
-        final boolean joined = relay != null && relay.isActive() && !relay.isHosting();
-
-        final Panel dialog = createDialog(468, () -> hosting ? 286.0 : 316.0, null);
-        if (relay != null && relay.isActive()) {
-            final RectWidget watcher = new RectWidget();
-            dialog.addChild(watcher);
-            watcher.setClickable(false).setBeforeRenderCallback(() -> {
-                watcher.setBounds(0, 0);
-                watcher.setAlpha(0f);
-                com.muoniumplayer.party.relay.MpRelay now = relayInstance();
-                if (now == null || !now.isActive()) showRelayPage();
-            });
-        }
+        relayPhase = relayPhase();
+        String managed = RelayAccess.defaultServer();
+        final double height = switch (relayPhase) {
+            case IDLE -> managed.isEmpty() ? 294 : 244;
+            case PENDING -> 198;
+            case HOST, MEMBER -> 286;
+        };
+        relayLayout = new RelayLayout(height);
+        Panel dialog = createDialog(466, () -> height, null);
         addBackButton(dialog, directCameFromMenu ? this::returnToMenu : this::showOverview);
-        addDetailTitle(dialog, "中继房间",
-                hosting ? "把邀请串发给好友，对方在「中继房间」页粘贴即可加入"
-                        : joined ? "已连到房主的中继房间，用「‹ 一起听」返回房间"
-                        : "服务器只需开一个端口：房主建房间、好友凭邀请串加入");
-
-        // ── 托管态 ──────────────────────────────────────────────────────────
-        if (hosting) {
-            LabelWidget status = label(dialog, () -> {
-                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
-                if (r == null) return "";
-                return "房间号 " + r.roomCode()
-                        + "  ·  " + Math.max(1, r.memberCount()) + " 人在听"
-                        + "  ·  引擎 " + (r.engineCode().isEmpty() ? "准备中" : r.engineCode());
-            }, FontManager.pf12bold);
-            status.setBeforeRenderCallback(() -> {
-                status.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                status.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
-                status.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                status.setPosition(20, 68);
-            });
-
-            LabelWidget inviteCaption = label(dialog, "邀请串（好友在「中继房间」页粘贴它）",
-                    FontManager.pf10bold);
-            inviteCaption.setBeforeRenderCallback(() -> inviteCaption
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                    .setPosition(20, 94));
-
-            // 邀请串只读展示：房间号是服务器分配的，输入没有意义。
-            final TextFieldWidget inviteInput = inputField(dialog,
-                    "wss://服务器/party#房间号", 200, 20, 112, -1);
-            inviteInput.setBeforeRenderCallback(() -> {
-                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
-                String text = r == null ? "" : r.inviteString(relayServerUrl());
-                if (!inviteInput.getText().equals(text)) inviteInput.setText(text);
-            });
-
-            dialogHint(dialog, 162);
-
-            btn(dialog, () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
-                            ? PartyIcons.CHECK : PartyIcons.KEY,
-                    () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
-                            ? "已复制邀请串" : "复制邀请串", null, () -> {
-                        String s = text(inviteInput);
-                        if (s.isEmpty()) return;
-                        KeyboardUtils.setClipboardString(s);
-                        copiedAt = System.currentTimeMillis();
-                    }, STYLE_PRIMARY, b -> {
-                        double w = (Math.max(1, dialog.getWidth() - 40) - 10) / 2.0;
-                        b.setBounds(w, 34);
-                        b.setPosition(20, dialog.getHeight() - 96);
-                    });
-
-            btn(dialog, () -> PartyIcons.CANCEL, () -> "关闭中继房间", null, () -> {
-                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
-                if (r != null) r.close();
-                showOverview();
-            }, STYLE_DANGER, b -> {
-                double w = (Math.max(1, dialog.getWidth() - 40) - 10) / 2.0;
-                b.setBounds(w, 34);
-                b.setPosition(20 + w + 10, dialog.getHeight() - 96);
-            });
-            return;
-        }
-
-        // ── 已加入态 ────────────────────────────────────────────────────────
-        if (joined) {
-            LabelWidget status = label(dialog, () -> {
-                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
-                return r == null ? "" : "已加入房间 " + r.roomCode();
-            }, FontManager.pf14bold);
-            status.setBeforeRenderCallback(() -> {
-                status.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                status.setPosition(20, 72);
-            });
-            LabelWidget sub = label(dialog,
-                    "回房间用左上角的「‹ 返回」或顶部标签栏；想换房间或重连，先断开。",
-                    FontManager.pf12);
-            sub.setBeforeRenderCallback(() -> {
-                sub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-                sub.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
-                sub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                sub.setPosition(20, 96);
-            });
-
-            dialogHint(dialog);
-
-            btn(dialog, () -> PartyIcons.CANCEL, () -> "断开连接", null, () -> {
-                com.muoniumplayer.party.relay.MpRelay r = relayInstance();
-                if (r != null) r.close();
-                showRelayPage();
-            }, STYLE_DANGER, b -> {
-                b.setBounds(Math.max(1, dialog.getWidth() - 40), 34);
-                b.setPosition(20, dialog.getHeight() - 54);
-            });
-            return;
-        }
-
-        // ── 未托管态 ────────────────────────────────────────────────────────
-        LabelWidget serverCaption = label(dialog, "服务器地址", FontManager.pf10bold);
-        serverCaption.setBeforeRenderCallback(() -> serverCaption
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                .setPosition(20, 66));
-
-        final TextFieldWidget serverInput = inputField(dialog,
-                "wss://你的服务器（自动补 /party）", 160, 20, 84, -1);
-        serverInput.setText(relaySettingsLastServer());
-
-        LabelWidget joinCaption = label(dialog, "邀请串 · 开房时留空，加入时粘贴好友发你的整串",
-                FontManager.pf10bold);
-        joinCaption.setBeforeRenderCallback(() -> joinCaption
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                .setPosition(20, 138));
-
-        final TextFieldWidget joinInput = inputField(dialog,
-                "wss://服务器/party#房间号（或只填房间号）", 200, 20, 156, -1);
-        // 上一次进过的房间号预填：断线重进不用再翻聊天记录。
-        String lastRoom = relaySettingsLastRoom();
-        if (!lastRoom.isEmpty()) joinInput.setText(lastRoom);
-
-        dialogHint(dialog, 206);
-
-        btn(dialog, () -> PartyIcons.ADD, () -> "开中继房间", null, () -> {
-            String server = text(serverInput);
-            if (server.isEmpty()) {
-                hint = "请先填服务器地址";
-                hintColor = ERROR_COLOR;
-                return;
-            }
-            String name = selfName();
-            java.util.UUID uuid = selfUuid();
-            String err = relay().hostRoom(server, name, uuid, null, relayConfigDir(), e -> {
-
-                if (e != null) {
-                    hint = e;
-                    hintColor = ERROR_COLOR;
-                } else {
-                    com.muoniumplayer.core.ncm.music.RelayRoomSettings.setLastServer(
-                            com.muoniumplayer.party.relay.MpRelay.partyUrl(server));
+        switch (relayPhase) {
+            case IDLE -> buildRelayJoin(dialog, managed);
+            case PENDING -> {
+                addDetailTitle(dialog, "正在连接好友房间", "连接成功后会自动进入房间");
+                relayBanner(dialog, PartyIcons.HOURGLASS, () -> "正在等待房间就绪", () -> "暂时离开此页不会取消连接");
+                relayButton(dialog, PartyIcons.CANCEL, () -> "取消连接", 0, 1, 54, STYLE_GHOST, () -> {
+                    MpRelay r = relayInstance();
+                    if (r != null && r.isPending()) r.close();
                     showRelayPage();
-                }
-            });
-            if (err != null) {
-                hint = err;
-                hintColor = ERROR_COLOR;
-                return;
+                });
             }
-            hint = "正在开房…";
-            hintColor = 0xAEB5C4;
-        }, STYLE_PRIMARY, b -> {
-            b.setBounds(120, 34);
-            b.setPosition(20, dialog.getHeight() - 54);
-        });
+            case HOST, MEMBER -> buildRelayInvite(dialog, relayPhase == RelayPhase.HOST);
+        }
+    }
 
-        btn(dialog, () -> PartyIcons.KEY, () -> "加入", null, () -> {
-            String value = text(joinInput);
-            if (value.isEmpty()) {
-                hint = "请先粘贴好友发的邀请串";
-                hintColor = ERROR_COLOR;
-                return;
-            }
-            // 只有房间号时用上一次的服务器地址（解析在 MpRelay 里）。
-            String server = text(serverInput);
-            if (!server.isEmpty()) com.muoniumplayer.party.relay.MpRelay.rememberServer(server);
-            hint = "正在连接中继房间…";
-            hintColor = 0xAEB5C4;
-            String err = relay().joinRoom(value, selfName(), selfUuid(), null, relayConfigDir(), e -> {
-                if (e != null) {
-                    hint = e;
-                    hintColor = ERROR_COLOR;
-                } else {
-                    com.muoniumplayer.party.relay.MpRelay r = relayInstance();
-                    if (r != null) {
-                        com.muoniumplayer.core.ncm.music.RelayRoomSettings.setLastRoom(r.roomCode());
-                    }
-                    showOverview();
-                }
-            });
-            if (err != null) {
-                hint = err;
-                hintColor = ERROR_COLOR;
-            }
-        }, STYLE_GHOST, b -> {
-            double w = Math.max(1, dialog.getWidth() - 40) - 120 - 10;
-            b.setBounds(w, 34);
-            b.setPosition(20 + 120 + 10, dialog.getHeight() - 54);
+    private void relayButton(Panel dialog, String glyph, Supplier<String> title, int column,
+                             int count, double bottom, int style, Runnable action) {
+        btn(dialog, () -> glyph, title, null, action, style, b -> {
+            double w = Math.max(1, (dialog.getWidth() - 40 - (count - 1) * 10) / count);
+            b.setBounds(w, relayLayout.length(dialog.getHeight(), 34));
+            b.setPosition(20 + column * (w + 10), relayLayout.buttonTop(dialog.getHeight(), bottom));
         });
+    }
+
+    private void relayBanner(Panel dialog, String glyph, Supplier<String> title, Supplier<String> detail) {
+        RoundedRectWidget plate = new RoundedRectWidget();
+        dialog.addChild(plate);
+        plate.setGlassRim(GlassLook.Surface.PLAYER);
+        plate.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
+            plate.setBounds(Math.max(1, dialog.getWidth() - 40), relayLayout.length(dialog.getHeight(), 64));
+            plate.setPosition(20, relayLayout.top(dialog.getHeight()));
+            plate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .12));
+            plate.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1f));
+        });
+        icon(plate, glyph, ICON_L, () -> 27, () -> plate.getHeight() / 2,
+                () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
+        relayLine(plate, title, 52, 22, true);
+        relayLine(plate, detail, 52, 45, false);
+    }
+
+    private void relayLine(AbstractWidget<?> host, Supplier<String> text, double left, double center, boolean title) {
+        LabelWidget line = label(host, text, title ? FontManager.pf18bold : FontManager.pf12);
+        line.setBeforeRenderCallback(() -> {
+            line.setColor(title ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT) : secondary());
+            line.setMaxWidth(Math.max(1, host.getWidth() - left - 18));
+            line.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            line.setPosition(left, inkTop(line, center * host.getHeight() / 64));
+        });
+    }
+
+    private void buildRelayInvite(Panel dialog, boolean host) {
+        MpRelay r = relayInstance();
+        addDetailTitle(dialog, "好友房间", host ? "你是房主，离开后所有成员将断开" : "你已加入，可以和好友一起点歌");
+        relayBanner(dialog, PartyIcons.HEADPHONES, () -> "房间号   " + r.roomCode(),
+                () -> Math.max(1, r.memberCount()) + " 人在听  ·  " + (MpPartyClient.currentTrack() == null
+                        ? "等待点歌" : MpPartyClient.currentTrack().name));
+        relayButton(dialog, PartyIcons.KEY, () -> copyLabel("code", "复制房间号"), 0, 2, 146,
+                STYLE_GHOST, () -> copyInvite("code", r.roomCode()));
+        relayButton(dialog, PartyIcons.LINK, () -> copyLabel("link", "复制完整邀请"), 1, 2, 146,
+                STYLE_GHOST, () -> copyInvite("link", r.inviteString(relayServerUrl())));
+        hint = "把房间号发给使用同一服务的好友即可加入";
+        dialogHint(dialog, 201);
+        relayButton(dialog, PartyIcons.QUEUE_MUSIC, () -> confirmClose ? "取消" : "进入房间", 0, 2, 54,
+                STYLE_PRIMARY, () -> {
+                    if (!confirmClose) { showOverview(); return; }
+                    confirmClose = false;
+                    hint = "把房间号发给使用同一服务的好友即可加入";
+                    hintColor = secondary();
+                });
+        relayButton(dialog, PartyIcons.LOGOUT, () -> host ? (confirmClose ? "确认解散" : "解散房间") : "退出房间",
+                1, 2, 54, STYLE_DANGER, () -> {
+                    if (host && !confirmClose) {
+                        confirmClose = true;
+                        hint = "解散后所有成员都会退出，房间号也将失效";
+                        hintColor = ERROR_COLOR;
+                        return;
+                    }
+                    r.close();
+                    returnToMenu();
+                });
+    }
+
+    private String copyLabel(String item, String label) {
+        return copiedItem.equals(item) && System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS ? "已复制" : label;
+    }
+
+    private void copyInvite(String item, String value) {
+        if (value.isBlank()) { relayError("房间还没准备好，请稍后再试"); return; }
+        KeyboardUtils.setClipboardString(value);
+        copiedAt = System.currentTimeMillis();
+        copiedItem = item;
+    }
+
+    private void buildRelayJoin(Panel dialog, String managed) {
+        boolean fixed = !managed.isEmpty();
+        addDetailTitle(dialog, "加入好友房间", fixed ? "已连接 Muonium IRC · 使用好友分享的房间号" : "输入服务地址后可创建或加入房间");
+        TextFieldWidget custom = fixed ? null : inputField(dialog, "服务器地址  wss://…", 160, 20, 68, -1);
+        if (custom != null) custom.setText(draftServer.isBlank() ? relaySettingsLastServer() : draftServer);
+        double y = fixed ? 70 : 120;
+        roomInput = inputField(dialog, "六位房间号或完整邀请链接", 240, 20, y, -1);
+        roomInput.setText(draftInvite);
+        if (fixed) roomInput.setFocused(true);
+        String last = relaySettingsLastRoom();
+        boolean recent = RelayProtocol.isRoomCode(last) && (!fixed || managed.equals(RelayAccess.normalize(relaySettingsLastServer())));
+        if (recent) {
+            btn(dialog, () -> PartyIcons.TIMER, () -> "上次加入  " + last, null, () -> {
+                roomInput.setText(last);
+                roomInput.setFocused(true);
+            }, STYLE_GHOST, b -> b.setBounds(20, relayLayout.y(dialog.getHeight(), y + 43),
+                    Math.max(1, (dialog.getWidth() - 48) / 2), relayLayout.length(dialog.getHeight(), 28)));
+        }
+        btn(dialog, () -> PartyIcons.LINK, () -> "粘贴邀请", null, () -> {
+            String clip = KeyboardUtils.getClipboardString();
+            if (!RelayInvite.valid(clip)) { relayError("剪贴板里没有有效的房间号或邀请链接"); return; }
+            roomInput.setText(clip.strip());
+            roomInput.setFocused(true);
+            hint = "请核对房间号，再点击加入";
+            hintColor = secondary();
+        }, STYLE_GHOST, b -> b.setBounds(recent ? dialog.getWidth() / 2 + 4 : 20,
+                relayLayout.y(dialog.getHeight(), y + 43), Math.max(1, recent ? (dialog.getWidth() - 48) / 2
+                        : dialog.getWidth() - 40), relayLayout.length(dialog.getHeight(), 28)));
+        hint = "输入六位房间号或完整邀请链接，按回车加入";
+        dialogHint(dialog, y + 94);
+        joinAction = () -> {
+            String server = fixed ? managed : text(custom);
+            String invite = text(roomInput);
+            String error = RelayInvite.problem(server, invite, fixed);
+            if (error != null) { relayError(error); return; }
+            startRelay(server, invite);
+        };
+        relayButton(dialog, PartyIcons.KEY, () -> "加入房间", 0, 2, 54, STYLE_PRIMARY, joinAction);
+        relayButton(dialog, PartyIcons.ADD, () -> "创建新房间", 1, 2, 54, STYLE_GHOST,
+                () -> startRelay(fixed ? managed : text(custom), null));
+    }
+
+    private void relayError(String message) {
+        hint = message;
+        hintColor = ERROR_COLOR;
+    }
+
+    private void startRelay(String server, String invite) {
+        if (MpRelay.engaged()) { showRelayPage(); return; }
+        if (invite == null && RelayAccess.normalize(server).isEmpty()) {
+            relayError("请填写有效的服务地址，例如 wss://服务器/party");
+            return;
+        }
+        draftServer = server;
+        draftInvite = text(roomInput);
+        java.util.function.Consumer<String> done = error -> {
+            if (error == null) {
+                com.muoniumplayer.core.ncm.music.RelayRoomSettings.setLastServer(MpRelay.serverUrl());
+                if (invite != null) com.muoniumplayer.core.ncm.music.RelayRoomSettings.setLastRoom(relay().roomCode());
+            }
+            if (closing || page != Page.RELAY) return;
+            if (error != null) { showRelayPage(); relayError(error); }
+            else if (invite == null) showRelayPage();
+            else showOverview();
+        };
+        String error = invite == null ? relay().hostRoom(server, selfName(), selfUuid(), null, relayConfigDir(), done)
+                : relay().joinRoom(RelayInvite.full(server, invite), selfName(), selfUuid(), null, relayConfigDir(), done);
+        if (error != null) relayError(error);
+        else showRelayPage();
     }
 
     /** 中继门面（没装就是 null —— 老树里这个包不存在时页面照常画，只是按钮会报错）。 */
@@ -3018,6 +3026,8 @@ public final class MpPartyOverlay extends NCMPanel {
     private static String relayServerUrl() {
         String live = com.muoniumplayer.party.relay.MpRelay.serverUrl();
         if (live != null && !live.isEmpty()) return live;
+        String managed = com.muoniumplayer.party.relay.RelayAccess.defaultServer();
+        if (!managed.isEmpty()) return managed;
         return relaySettingsLastServer();
     }
 
@@ -3379,15 +3389,16 @@ public final class MpPartyOverlay extends NCMPanel {
 
     /** 定位版提示行：直连页有两个输入区，提示行要落在各自下面。 */
     private void dialogHint(final Panel dialog, final double y) {
+        DoubleSupplier center = () -> page == Page.RELAY ? relayLayout.y(dialog.getHeight(), y) : y;
         icon(dialog, () -> hintColor == ERROR_COLOR ? PartyIcons.WARNING : PartyIcons.INFO,
-                ICON_S, () -> 20 + ICON_S * .5, () -> y, () -> hintColor);
+                ICON_S, () -> 20 + ICON_S * .5, center, () -> hintColor);
 
         LabelWidget hintLabel = label(dialog, () -> hint, FontManager.pf12);
         hintLabel.setBeforeRenderCallback(() -> {
             hintLabel.setColor(hintColor);
             hintLabel.setMaxWidth(Math.max(1, dialog.getWidth() - 40 - ICON_S - ICON_GAP));
             hintLabel.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            hintLabel.setPosition(20 + ICON_S + ICON_GAP, inkTop(hintLabel, y));
+            hintLabel.setPosition(20 + ICON_S + ICON_GAP, inkTop(hintLabel, center.getAsDouble()));
         });
     }
 
@@ -3411,8 +3422,10 @@ public final class MpPartyOverlay extends NCMPanel {
         final RoundedRectWidget surface = new RoundedRectWidget();
         dialog.addChild(surface);
         surface.setClickable(false).setRadius(8).setBeforeRenderCallback(() -> {
-            surface.setBounds(Math.max(1, width < 0 ? dialog.getWidth() - 40 : width), 36);
-            surface.setPosition(x, y);
+            boolean friend = page == Page.RELAY;
+            surface.setBounds(Math.max(1, width < 0 ? dialog.getWidth() - 40 : width),
+                    friend ? relayLayout.length(dialog.getHeight(), 36) : 36);
+            surface.setPosition(x, friend ? relayLayout.y(dialog.getHeight(), y) : y);
             surface.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
         });
         stroke(surface, 8, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
@@ -3509,15 +3522,20 @@ public final class MpPartyOverlay extends NCMPanel {
         LabelWidget title = label(dialog, titleText, FontManager.pf18bold);
         title.setBeforeRenderCallback(() -> title
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
-                .setPosition(60, 16));
+                .setPosition(60, compactRelay(dialog) ? inkTop(title, 21) : 16));
 
         LabelWidget subtitle = label(dialog, subtitleText, FontManager.pf12);
         subtitle.setBeforeRenderCallback(() -> {
+            subtitle.setAlpha(compactRelay(dialog) ? 0f : 1f);
             subtitle.setColor(secondary());
             subtitle.setMaxWidth(Math.max(1, dialog.getWidth() - 80));
             subtitle.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             subtitle.setPosition(60, 42);
         });
+    }
+
+    private boolean compactRelay(Panel dialog) {
+        return page == Page.RELAY && relayLayout.compact(dialog.getHeight());
     }
 
     private void addBackButton(final Panel dialog, final Runnable action) {
@@ -3532,7 +3550,7 @@ public final class MpPartyOverlay extends NCMPanel {
         back.setBeforeRenderCallback(() -> {
             hover[0] = Interpolations.interpolate(hover[0], back.isHovering() ? 1.0 : 0.0, .25f);
             back.setBounds(30, 26);
-            back.setPosition(20, 16);
+            back.setPosition(20, compactRelay(dialog) ? 8 : 16);
             back.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
                     NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), .55 + hover[0] * .45));
             back.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .44f + (float) hover[0] * .42f));

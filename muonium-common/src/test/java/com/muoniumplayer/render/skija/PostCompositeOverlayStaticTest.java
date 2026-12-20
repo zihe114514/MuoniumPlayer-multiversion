@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Guards delayed-GUI glass sampling and island compositing order on every deferred port. */
 class PostCompositeOverlayStaticTest {
@@ -47,6 +48,10 @@ class PostCompositeOverlayStaticTest {
             int guard = emptyGuardIndex(overlay);
             int frame = overlay.indexOf("inSkijaFrame(() -> onScreenRenderedUnguarded(screen));");
             assertTrue(guard >= 0 && frame > guard, port + ": reject no-op before snapshot/clear/composite");
+            int tick = overlay.indexOf("Interpolations.calcFrameDelta();");
+            int idlePlayer = overlay.indexOf("!DownloadDynamicIsland.needsScreenOverlay()");
+            assertTrue(tick >= 0 && tick < idlePlayer, port + ": the room must fade in even with no island");
+            assertEquals(tick, overlay.lastIndexOf("Interpolations.calcFrameDelta();"), port + ": one tick per pass");
         }
     }
 

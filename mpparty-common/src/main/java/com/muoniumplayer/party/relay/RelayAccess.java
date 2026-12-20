@@ -37,6 +37,14 @@ public final class RelayAccess {
         }
     }
 
+    /**
+     * True while the IRC mod has registered its bundled endpoint. Uninstalling the mod calls
+     * {@link #register} with nulls, so the relay entry disappears again without a restart.
+     */
+    public static boolean available() {
+        return !defaultServer().isEmpty();
+    }
+
     public static String defaultServer() {
         Provider current = provider;
         return current == null ? "" : normalize(current.endpoint.get());
