@@ -1,6 +1,9 @@
 package com.muoniumplayer.party.ui;
 
 import org.junit.jupiter.api.Test;
+import com.muoniumplayer.party.relay.RelayProtocol;
+import com.muoniumplayer.party.relay.RelayAccess;
+import com.muoniumplayer.party.relay.MpRelay;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -8,13 +11,32 @@ class FriendRoomUiTest {
     private static final String MANAGED = "wss://example.test/party";
 
     @Test
-    void shortCodeUsesTheVisibleServiceAndAUrlCannotSilentlySwitchHosts() {
+    void relayUsesOnlyIrcAndNeverExportsItsUrl() {
+        RelayAccess.register(() -> MANAGED, ignored -> java.util.concurrent.CompletableFuture.completedFuture(""));
+        try {
+            RelayAccess.registerLogin(() -> false);
+            assertFalse(RelayAccess.loggedIn());
+            RelayAccess.registerLogin(() -> true);
+            assertTrue(RelayAccess.loggedIn());
+            assertArrayEquals(new String[]{MANAGED, "ABC234"}, MpRelay.parseInvite(" abc234 "));
+            assertEquals("ABC234", RelayProtocol.inviteUrl(MANAGED, "ABC234"));
+            for (String invalid : new String[]{MANAGED + "#ABC234", "ws://127.0.0.1/party#ABC234", "ABC234.example", "127.0.0.1", "ABC2345", "https://abc234"})
+                assertNull(MpRelay.parseInvite(invalid));
+        } finally {
+            RelayAccess.register(null, null);
+        }
+        assertNull(MpRelay.parseInvite("ABC234"));
+    }
+
+    @Test
+    void onlySixCharacterInvitationsAreAccepted() {
         assertTrue(RelayInvite.valid("  abc234  "));
-        assertEquals(MANAGED + "#abc234", RelayInvite.full(MANAGED, " abc234 "));
-        assertNull(RelayInvite.problem(MANAGED, "wss://EXAMPLE.test:443#abc234", true));
-        assertNotNull(RelayInvite.problem(MANAGED, "wss://elsewhere.test/party#ABC234", true));
-        assertNotNull(RelayInvite.problem("", "ABC234", false));
-        assertNull(RelayInvite.problem("", MANAGED + "#ABC234", false));
+        assertEquals("ABC234", RelayInvite.code(" abc234 "));
+        assertFalse(RelayInvite.valid(MANAGED + "#ABC234"));
+        assertFalse(RelayInvite.partial("ABC2345"));
+        assertFalse(RelayInvite.valid("127.0.0.1"));
+        assertFalse(RelayInvite.valid("host.example"));
+        assertFalse(RelayInvite.valid("abc23ß"));
         for (String code : new String[]{"", "ABC", "ABC012", "ABCIO2", "ABC1234", "ABC 34", "http://example.test/#ABC234"}) {
             assertFalse(RelayInvite.valid(code), code);
         }

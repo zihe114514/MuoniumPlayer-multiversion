@@ -178,11 +178,11 @@ public final class ListenTogetherOverlay extends NcmSheet {
             } else {
                 homeButton(controls, 63, 0, 2, true, () -> "创建好友房间", () -> {
                     if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
-                    if (!RelayAccess.available()) { roomError = "未能获取好友房间地址，请检查 IRC 配置"; return; }
+                    if (!RelayAccess.loggedIn()) { roomError = "请先登录 IRC 账号，再创建好友房间"; return; }
                     openRelayRoom();
                     NCMScreen.getInstance().mpPartyOverlay.createFriendRoom();
                 });
-                homeButton(controls, 63, 1, 2, false, () -> "输入房间号", this::openRelayRoom);
+                homeButton(controls, 63, 1, 2, false, () -> "输入邀请码", this::openRelayRoom);
             }
         }
         sectionLabel(strip(list, 24), inSession ? "切换房间前请先退出当前房间" : "更多连接方式",
@@ -270,7 +270,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
             if (!roomError.isEmpty()) return roomError;
             if (ListenTogetherService.isEngaged() || ListenTogetherService.isStatusError()) return ListenTogetherService.getStatusText();
             if (MpRelay.engaged()) return "好友房间由房主维持，房主离开后房间关闭";
-            return builtWithRelay ? "好友房间使用 Muonium IRC 连接" : "安装匹配的 Muonium IRC 并配置服务地址后可使用跨服房间";
+            return builtWithRelay ? "登录 IRC 后，凭 6 位邀请码加入好友房间" : "安装匹配的 Muonium IRC 并登录后可使用跨服房间";
         }, FontManager.pf12);
         dialog.addChild(status);
         status.setClickable(false);
@@ -382,6 +382,10 @@ public final class ListenTogetherOverlay extends NcmSheet {
     }
 
     private void openRelayRoom() {
+        if (!MpRelay.engaged() && !RelayAccess.loggedIn()) {
+            roomError = "请先登录 IRC 账号，再使用好友房间";
+            return;
+        }
         dispose();
         NCMScreen.getInstance().openMpRelay();
     }

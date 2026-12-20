@@ -180,10 +180,10 @@ public final class RelayProtocol {
         }
     }
 
-    /** 邀请串：{@code wss://host/party#房间号}。 */
+    /** 保留旧接口签名，分享内容只有邀请码。 */
     public static String inviteUrl(String serverUrl, String roomCode) {
         if (roomCode == null || roomCode.isEmpty()) return "";
-        return partyUrl(serverUrl) + "#" + roomCode;
+        return isRoomCode(roomCode) ? roomCode : "";
     }
 
     /** 房间号字符集：6 位，去掉容易看错的 O / I。 */
@@ -197,33 +197,12 @@ public final class RelayProtocol {
         return true;
     }
 
-    /**
-     * 解析邀请串。支持三种写法：
-     * <ul>
-     *   <li>{@code wss://host/party#ABC234}</li>
-     *   <li>{@code wss://host#ABC234}（调用方再用 {@link #partyUrl} 补路径）</li>
-     *   <li>{@code ABC234}（只有房间号，用 {@code lastServer} 那次记住的服务器地址）</li>
-     * </ul>
-     *
-     * @param lastServer 上一次成功连接的服务器地址；只有房间号时用它
-     * @return {@code [服务器地址, 房间号]}；不合法返回 null
-     */
-    public static String[] parseInvite(String invite, String lastServer) {
-        if (invite == null) return null;
-        String s = invite.trim();
-        if (s.isEmpty()) return null;
-        int hash = s.lastIndexOf('#');
-        if (hash < 0) {
-            String code = s.toUpperCase(java.util.Locale.ROOT);
-            if (!isRoomCode(code)) return null;
-            if (lastServer == null || lastServer.isEmpty()) return null;
-            return new String[]{trimUrl(lastServer), code};
-        }
-        String base = s.substring(0, hash).trim();
-        String code = s.substring(hash + 1).trim().toUpperCase(java.util.Locale.ROOT);
-        if (base.isEmpty() || !isRoomCode(code)) return null;
-        if (!base.startsWith("ws://") && !base.startsWith("wss://")) return null;
-        return new String[]{trimUrl(base), code};
+    /** Only the trusted IRC integration supplies the endpoint. */
+    public static String[] parseInvite(String invite, String managedServer) {
+        if (invite == null || !invite.strip().matches("[A-HJ-NP-Za-hj-np-z2-9]{6}")) return null;
+        String server = RelayAccess.normalize(managedServer);
+        if (server.isEmpty()) return null;
+        return new String[]{server, invite.strip().toUpperCase(java.util.Locale.ROOT)};
     }
 
     // ── 解码 ────────────────────────────────────────────────────────────────

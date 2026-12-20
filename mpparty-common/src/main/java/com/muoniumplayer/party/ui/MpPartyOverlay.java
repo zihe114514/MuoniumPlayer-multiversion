@@ -2763,7 +2763,6 @@ public final class MpPartyOverlay extends NCMPanel {
     private TextFieldWidget roomInput;
     private Runnable joinAction;
     private String draftInvite = "";
-    private String draftServer = "";
     private String copiedItem = "";
 
     private static RelayPhase relayPhase() {
@@ -2794,7 +2793,7 @@ public final class MpPartyOverlay extends NCMPanel {
         relayPhase = relayPhase();
         String managed = RelayAccess.defaultServer();
         final double height = switch (relayPhase) {
-            case IDLE -> managed.isEmpty() ? 294 : 244;
+            case IDLE -> 244;
             case PENDING -> 198;
             case HOST, MEMBER -> 286;
         };
@@ -2855,27 +2854,25 @@ public final class MpPartyOverlay extends NCMPanel {
     private void buildRelayInvite(Panel dialog, boolean host) {
         MpRelay r = relayInstance();
         addDetailTitle(dialog, "好友房间", host ? "你是房主，离开后所有成员将断开" : "你已加入，可以和好友一起点歌");
-        relayBanner(dialog, PartyIcons.HEADPHONES, () -> "房间号   " + r.roomCode(),
+        relayBanner(dialog, PartyIcons.HEADPHONES, () -> "邀请码   " + r.roomCode(),
                 () -> Math.max(1, r.memberCount()) + " 人在听  ·  " + (MpPartyClient.currentTrack() == null
                         ? "等待点歌" : MpPartyClient.currentTrack().name));
-        relayButton(dialog, PartyIcons.KEY, () -> copyLabel("code", "复制房间号"), 0, 2, 146,
+        relayButton(dialog, PartyIcons.KEY, () -> copyLabel("code", "复制邀请码"), 0, 1, 146,
                 STYLE_GHOST, () -> copyInvite("code", r.roomCode()));
-        relayButton(dialog, PartyIcons.LINK, () -> copyLabel("link", "复制完整邀请"), 1, 2, 146,
-                STYLE_GHOST, () -> copyInvite("link", r.inviteString(relayServerUrl())));
-        hint = "把房间号发给使用同一服务的好友即可加入";
+        hint = "好友登录 IRC 后输入这 6 位邀请码即可加入";
         dialogHint(dialog, 201);
         relayButton(dialog, PartyIcons.QUEUE_MUSIC, () -> confirmClose ? "取消" : "进入房间", 0, 2, 54,
                 STYLE_PRIMARY, () -> {
                     if (!confirmClose) { showOverview(); return; }
                     confirmClose = false;
-                    hint = "把房间号发给使用同一服务的好友即可加入";
+                    hint = "好友登录 IRC 后输入这 6 位邀请码即可加入";
                     hintColor = secondary();
                 });
         relayButton(dialog, PartyIcons.LOGOUT, () -> host ? (confirmClose ? "确认解散" : "解散房间") : "退出房间",
                 1, 2, 54, STYLE_DANGER, () -> {
                     if (host && !confirmClose) {
                         confirmClose = true;
-                        hint = "解散后所有成员都会退出，房间号也将失效";
+                        hint = "解散后所有成员都会退出，邀请码也将失效";
                         hintColor = ERROR_COLOR;
                         return;
                     }
@@ -2896,16 +2893,24 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private void buildRelayJoin(Panel dialog, String managed) {
-        boolean fixed = !managed.isEmpty();
-        addDetailTitle(dialog, "加入好友房间", fixed ? "已连接 Muonium IRC · 使用好友分享的房间号" : "输入服务地址后可创建或加入房间");
-        TextFieldWidget custom = fixed ? null : inputField(dialog, "服务器地址  wss://…", 160, 20, 68, -1);
-        if (custom != null) custom.setText(draftServer.isBlank() ? relaySettingsLastServer() : draftServer);
-        double y = fixed ? 70 : 120;
-        roomInput = inputField(dialog, "六位房间号或完整邀请链接", 240, 20, y, -1);
-        roomInput.setText(draftInvite);
-        if (fixed) roomInput.setFocused(true);
+        if (!RelayAccess.loggedIn()) {
+            addDetailTitle(dialog, "加入好友房间", "请先登录 IRC 账号");
+            relayBanner(dialog, PartyIcons.KEY, () -> "需要登录", () -> "打开 IRC 完成登录后，再进入好友房间");
+            return;
+        }
+        addDetailTitle(dialog, "加入好友房间", "输入好友分享的 6 位邀请码");
+        double y = 70;
+        // Keep one extra character so overlength pasted strings fail the predicate.
+        roomInput = inputField(dialog, "6 位邀请码", 7, 20, y, -1);
+        roomInput.getTextField().setPredicate(value -> {
+            if (RelayInvite.partial(value)) return true;
+            relayError("仅支持 6 位邀请码，不接受网址、IP 或链接");
+            return false;
+        });
+        roomInput.setText(RelayInvite.code(draftInvite));
+        roomInput.setFocused(true);
         String last = relaySettingsLastRoom();
-        boolean recent = RelayProtocol.isRoomCode(last) && (!fixed || managed.equals(RelayAccess.normalize(relaySettingsLastServer())));
+        boolean recent = RelayProtocol.isRoomCode(last) && !managed.isEmpty() && managed.equals(RelayAccess.normalize(relaySettingsLastServer()));
         if (recent) {
             btn(dialog, () -> PartyIcons.TIMER, () -> "上次加入  " + last, null, () -> {
                 roomInput.setText(last);
@@ -2913,28 +2918,24 @@ public final class MpPartyOverlay extends NCMPanel {
             }, STYLE_GHOST, b -> b.setBounds(20, relayLayout.y(dialog.getHeight(), y + 43),
                     Math.max(1, (dialog.getWidth() - 48) / 2), relayLayout.length(dialog.getHeight(), 28)));
         }
-        btn(dialog, () -> PartyIcons.LINK, () -> "粘贴邀请", null, () -> {
+        btn(dialog, () -> PartyIcons.LINK, () -> "粘贴邀请码", null, () -> {
             String clip = KeyboardUtils.getClipboardString();
-            if (!RelayInvite.valid(clip)) { relayError("剪贴板里没有有效的房间号或邀请链接"); return; }
-            roomInput.setText(clip.strip());
+            if (!RelayInvite.valid(clip)) { relayError("剪贴板里没有有效的 6 位邀请码"); return; }
+            roomInput.setText(RelayInvite.code(clip));
             roomInput.setFocused(true);
-            hint = "请核对房间号，再点击加入";
+            hint = "请核对邀请码，再点击加入";
             hintColor = secondary();
         }, STYLE_GHOST, b -> b.setBounds(recent ? dialog.getWidth() / 2 + 4 : 20,
                 relayLayout.y(dialog.getHeight(), y + 43), Math.max(1, recent ? (dialog.getWidth() - 48) / 2
                         : dialog.getWidth() - 40), relayLayout.length(dialog.getHeight(), 28)));
-        hint = "输入六位房间号或完整邀请链接，按回车加入";
+        hint = RelayAccess.loggedIn() ? "输入 6 位邀请码，按回车加入" : "请先登录 IRC 账号";
         dialogHint(dialog, y + 94);
         joinAction = () -> {
-            String server = fixed ? managed : text(custom);
-            String invite = text(roomInput);
-            String error = RelayInvite.problem(server, invite, fixed);
-            if (error != null) { relayError(error); return; }
-            startRelay(server, invite);
+            String invite = RelayInvite.code(text(roomInput));
+            if (invite.isEmpty()) { relayError("请输入 6 位邀请码，不含 I、O、0 和 1"); return; }
+            startRelay(managed, invite);
         };
-        relayButton(dialog, PartyIcons.KEY, () -> "加入房间", 0, 2, 54, STYLE_PRIMARY, joinAction);
-        relayButton(dialog, PartyIcons.ADD, () -> "创建新房间", 1, 2, 54, STYLE_GHOST,
-                () -> startRelay(fixed ? managed : text(custom), null));
+        relayButton(dialog, PartyIcons.KEY, () -> "加入房间", 0, 1, 54, STYLE_PRIMARY, joinAction);
     }
 
     private void relayError(String message) {
@@ -2944,11 +2945,8 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private void startRelay(String server, String invite) {
         if (MpRelay.engaged()) { showRelayPage(); return; }
-        if (invite == null && RelayAccess.normalize(server).isEmpty()) {
-            relayError("请填写有效的服务地址，例如 wss://服务器/party");
-            return;
-        }
-        draftServer = server;
+        if (!RelayAccess.loggedIn()) { relayError("请先登录 IRC 账号，再使用好友房间"); return; }
+        if (!server.equals(RelayAccess.defaultServer())) { relayError("IRC 服务已切换，请重新进入好友房间"); return; }
         draftInvite = text(roomInput);
         java.util.function.Consumer<String> done = error -> {
             if (error == null) {
@@ -2961,7 +2959,7 @@ public final class MpPartyOverlay extends NCMPanel {
             else showOverview();
         };
         String error = invite == null ? relay().hostRoom(server, selfName(), selfUuid(), null, relayConfigDir(), done)
-                : relay().joinRoom(RelayInvite.full(server, invite), selfName(), selfUuid(), null, relayConfigDir(), done);
+                : relay().joinRoom(invite, selfName(), selfUuid(), null, relayConfigDir(), done);
         if (error != null) relayError(error);
         else showRelayPage();
     }
@@ -3016,19 +3014,6 @@ public final class MpPartyOverlay extends NCMPanel {
         } catch (Throwable ignored) {
             return "";
         }
-    }
-
-    /**
-     * 邀请串里的服务器地址：优先用会话里记住的那一个（{@code MpRelay} 在握手成功时
-     * 记下完整 URL），其次用本地设置。两边都空时邀请串是空的 —— 不会拼出一个
-     * 「#ABC123」这种念给谁都连不上的串。
-     */
-    private static String relayServerUrl() {
-        String live = com.muoniumplayer.party.relay.MpRelay.serverUrl();
-        if (live != null && !live.isEmpty()) return live;
-        String managed = com.muoniumplayer.party.relay.RelayAccess.defaultServer();
-        if (!managed.isEmpty()) return managed;
-        return relaySettingsLastServer();
     }
 
     /** 引擎配置目录（{@code config/muonium}）；拿不到返回 null，引擎会用默认值。 */

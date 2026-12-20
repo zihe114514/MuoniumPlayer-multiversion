@@ -179,7 +179,7 @@ public final class MpRelay {
         return c == null ? java.util.Collections.emptyList() : c.memberNames();
     }
 
-    /** 邀请串：{@code wss://host/party#房间号}。 */
+    /** 只分享六位邀请码。 */
     public String inviteString(String serverUrl) {
         return RelayProtocol.inviteUrl(serverUrl, roomCode);
     }
@@ -236,12 +236,13 @@ public final class MpRelay {
     /**
      * 加入一个中继房间。
      *
-     * @param invite 邀请串 {@code wss://host/party#房间号}，或只有房间号（用上一次的服务器地址）
+     * @param invite 好友分享的六位邀请码
      */
     public String joinRoom(String invite, String name, java.util.UUID uuid, String auth,
                            Path configDir, Consumer<String> onReady) {
+        if (!RelayAccess.loggedIn()) return "请先登录 IRC 账号，再加入好友房间";
         String[] parts = parseInvite(invite);
-        if (parts == null) return "邀请串格式不对，应为 wss://服务器/party#房间号";
+        if (parts == null) return "请只输入 6 位邀请码，不支持网址或 IP 地址";
         return start(RelayProtocol.ROLE_MEMBER, parts[0], parts[1], name, uuid, auth, configDir, onReady);
     }
 
@@ -251,7 +252,8 @@ public final class MpRelay {
         if (active) return "请先退出当前房间";
         if (uuid == null) return "请先进入游戏世界，再开始一起听";
         String url = RelayAccess.normalize(serverUrl);
-        if (url.isEmpty()) return "请填写有效的服务器地址，例如 wss://服务器/party";
+        if (!RelayAccess.loggedIn()) return "请先登录 IRC 账号，再使用好友房间";
+        if (url.isEmpty() || !url.equals(RelayAccess.defaultServer())) return "IRC 服务已切换，请重新进入好友房间";
         boolean host = RelayProtocol.ROLE_HOST.equals(role);
         ClientBridge target = bridge;
         if (target == null) return "播放器还未就绪，请稍后重试";
@@ -268,12 +270,20 @@ public final class MpRelay {
         Thread worker = new Thread(() -> {
             String token;
             try {
-                token = auth != null ? auth : RelayAccess.ticket(url).get(8, TimeUnit.SECONDS);
+                token = RelayAccess.ticket(url).get(8, TimeUnit.SECONDS);
+                if (token == null || token.isBlank()) {
+                    target.execute(() -> fail(id, "请先登录 IRC 账号，再使用好友房间"));
+                    return;
+                }
             } catch (Exception failure) {
                 target.execute(() -> fail(id, "无法验证聊天账号，请检查登录状态和服务端版本后重试"));
                 return;
             }
             if (id != generation.get()) return;
+            if (!RelayAccess.loggedIn() || !url.equals(RelayAccess.defaultServer())) {
+                target.execute(() -> fail(id, "IRC 登录状态已变化，请重新登录"));
+                return;
+            }
             try {
                 RelayClient c = new RelayClient(transportFactory.get());
                 c.setFrameSink(frame -> deliverToClient(c, frame));
@@ -594,11 +604,8 @@ public final class MpRelay {
         return client;
     }
 
-    /** 解析邀请串（见 {@link RelayProtocol#parseInvite}）。只有房间号时先看上次会话，再看 IRC 下发的固定中继。 */
     public static String[] parseInvite(String invite) {
-        String fallback = lastServerUrl;
-        if (fallback.isEmpty()) fallback = RelayAccess.defaultServer();
-        return RelayProtocol.parseInvite(invite, fallback);
+        return RelayProtocol.parseInvite(invite, RelayAccess.defaultServer());
     }
 
     public static void rememberServer(String serverUrl) {

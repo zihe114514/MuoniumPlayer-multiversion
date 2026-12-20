@@ -10,10 +10,22 @@ import java.util.function.Supplier;
 public final class RelayAccess {
     private record Provider(Supplier<String> endpoint, Function<String, CompletableFuture<String>> ticket) {}
     private static volatile Provider provider;
+    private static volatile java.util.function.BooleanSupplier login;
+
+    public static void registerLogin(java.util.function.BooleanSupplier signedIn) {
+        login = signedIn;
+    }
+
+    public static boolean loggedIn() {
+        var check = login;
+        // Older IRC bridges prove sign-in through their ticket instead.
+        return available() && (check == null || check.getAsBoolean());
+    }
 
     private RelayAccess() {}
 
     public static void register(Supplier<String> endpoint, Function<String, CompletableFuture<String>> ticket) {
+        login = null;
         provider = endpoint == null || ticket == null ? null : new Provider(endpoint, ticket);
     }
 
@@ -53,7 +65,7 @@ public final class RelayAccess {
     static CompletableFuture<String> ticket(String destination) {
         Provider current = provider;
         if (current == null || destination.isEmpty() || !destination.equals(normalize(current.endpoint.get()))) {
-            return CompletableFuture.completedFuture("");
+            return CompletableFuture.failedFuture(new IllegalStateException("请先登录 IRC 账号"));
         }
         return current.ticket.apply(destination);
     }

@@ -71,7 +71,7 @@ class SheetGlassCoverageStaticTest {
         assertTrue(src.contains("MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin()"));
         assertTrue(src.contains("homeButton(controls, 63, 0, 2, true, () -> \"创建好友房间\""));
         assertTrue(src.contains("true, () -> \"返回房间\", this::openCurrent"));
-        assertTrue(src.contains("false, () -> \"输入房间号\", this::openRelayRoom"));
+        assertTrue(src.contains("false, () -> \"输入邀请码\", this::openRelayRoom"));
         assertTrue(src.contains("if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }"));
         assertTrue(src.contains("boolean relayAvailable = RelayAccess.available();"),
                 "好友房间入口必须按 IRC 模组是否注册了中继地址来显隐");
