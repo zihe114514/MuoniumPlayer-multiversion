@@ -441,10 +441,6 @@ public final class SkijaHost {
             }
 
             if (!vulkan) {
-                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                        org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-                org.lwjgl.opengl.GL11.glGetIntegerv(
-                        org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
 
                 // Minecraft 刚刚做过大量 GL 调用，Skia 对 GL 状态的缓存已经失真。
                 // 不 reset 的话它会基于错误假设省略状态切换，画出来的东西随机出错。
@@ -865,10 +861,6 @@ public final class SkijaHost {
             }
             if ((drawHud && !hudBlitted) || drawMain) {
                 try {
-                    savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                            org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-                    org.lwjgl.opengl.GL11.glGetIntegerv(
-                            org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
                     SNAPSHOT.capture();
                     context.resetAll();
                     resetPixelUnpackLayout();
@@ -1196,10 +1188,6 @@ public final class SkijaHost {
             return;
         }
         try {
-            savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-            org.lwjgl.opengl.GL11.glGetIntegerv(
-                    org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
             SNAPSHOT.capture();
             context.resetAll();
             resetPixelUnpackLayout();
@@ -1371,6 +1359,9 @@ public final class SkijaHost {
 
         void capture() {
             valid = false;
+            // HUD 可独立重绘，每次快照都要保存调用方的绘制目标和视口。
+            savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+            org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
             readFramebuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
             program = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
             vertexArray = org.lwjgl.opengl.GL11.glGetInteger(
@@ -1684,8 +1675,6 @@ public final class SkijaHost {
         if (draw == null || inFrame || disabled || context == null) return false;
         if (inOffscreenBatch) {
             if (!offscreenBatchCaptured) {
-                savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-                org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
                 batchRenderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
                 org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, batchClearColor);
                 batchDither = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
@@ -1707,8 +1696,6 @@ public final class SkijaHost {
             }
             return true;
         }
-        savedFbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
-        org.lwjgl.opengl.GL11.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
         SNAPSHOT.capture();
         int renderbuffer = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
         float[] clearColor = new float[4];

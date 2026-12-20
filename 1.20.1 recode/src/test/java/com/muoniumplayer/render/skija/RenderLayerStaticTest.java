@@ -34,6 +34,17 @@ import com.muoniumplayer.testsupport.ProjectPaths;
  */
 class RenderLayerStaticTest {
 
+    @Test
+    @DisplayName("独立 HUD 绘制也必须随 GL 快照保存当前视口")
+    void viewportBelongsToEverySnapshot() throws IOException {
+        String host = Files.readString(ProjectPaths.versionJava()
+                .resolve("com/muoniumplayer/render/skija/SkijaHost.java"));
+        int capture = host.indexOf("void capture() {");
+        int valid = host.indexOf("valid = true;", capture);
+        assertTrue(capture >= 0 && valid > capture);
+        assertTrue(host.substring(capture, valid).contains("GL_VIEWPORT, SAVED_VIEWPORT"));
+    }
+
     private static final Path MAIN_JAVA = ProjectPaths.sharedJava();
     private static final Path MAIN_RESOURCES = ProjectPaths.sharedResources();
     private static final Path SKIJA_PACKAGE =
