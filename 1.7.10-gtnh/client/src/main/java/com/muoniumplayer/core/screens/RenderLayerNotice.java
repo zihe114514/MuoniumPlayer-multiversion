@@ -27,9 +27,8 @@ public final class RenderLayerNotice {
     }
 
     public static void draw(boolean onScreen) {
-        boolean downloadVisible = SkijaNatives.nativeDownloadVisible();
-        boolean restartPending = SkijaNatives.companionRestartPending();
-        if (!SkijaHost.isSuspended() && !downloadVisible && !restartPending) {
+        SkijaNatives.Rescue rescue = SkijaNatives.rescue();
+        if (!SkijaHost.isSuspended() && rescue == null) {
             return;
         }
         Minecraft mc = Minecraft.getMinecraft();
@@ -37,12 +36,15 @@ public final class RenderLayerNotice {
             return;
         }
         FontRenderer font = mc.fontRenderer;
-        int downloadPercent = SkijaNatives.nativeDownloadPercent();
+        boolean downloadVisible = rescue != null && rescue.showBar();
+        int downloadPercent = downloadVisible ? rescue.percent() : -1;
+
         List<String> lines = new ArrayList<>();
-        if (restartPending) {
-            lines.add("MuoniumPlayer: Skija 渲染库已下载完成，请重启游戏生效");
-        } else if (downloadVisible) {
-            lines.add("MuoniumPlayer: 正在下载 Skija 渲染库 (" + Math.max(0, Math.min(100, downloadPercent)) + "%)...");
+        if (rescue != null) {
+            lines.add(rescue.title());
+            if (onScreen || downloadVisible) {
+                lines.addAll(rescue.lines());
+            }
         } else {
             String reason = SkijaHost.suspendReason();
             lines.add("MuoniumPlayer: Skija 渲染层暂未就绪");
@@ -62,8 +64,9 @@ public final class RenderLayerNotice {
 
         Gui.drawRect(x, y, x + boxW, y + boxH, BACKDROP);
         int ty = y + MARGIN;
-        for (String line : lines) {
-            font.drawStringWithShadow(line, x + MARGIN, ty, TEXT_COLOR);
+        for (int i = 0; i < lines.size(); i++) {
+            int color = (i == 0 && rescue != null) ? rescue.color() : TEXT_COLOR;
+            font.drawStringWithShadow(lines.get(i), x + MARGIN, ty, color);
             ty += LINE_HEIGHT;
         }
         if (downloadVisible) {

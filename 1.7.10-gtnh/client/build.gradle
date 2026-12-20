@@ -61,6 +61,8 @@ tasks.named('compileJava', JavaCompile).configure {
         exclude 'com/muoniumplayer/core/utils/KeyboardUtils.java'
         exclude 'com/muoniumplayer/core/MuoniumPlayerExtension.java'
         exclude 'com/muoniumplayer/core/screens/onboarding/OnboardingOverlay.java'
+        exclude 'com/muoniumplayer/core/ncm/music/acoustics/AcousticGeometry.java'
+        exclude 'com/muoniumplayer/compat/d3d12/DxProbe.java'
     })
     source(fileTree(rootProject.file('../mpparty-common/src/main/java')) {
         include '**/*.java'
@@ -221,7 +223,8 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             def rel = classesDir.get().asFile.toPath().relativize(f.toPath()).toString().replace('\\', '/')
             if (!rel.startsWith('com/muoniumplayer/')) return
             boolean routeRawGl = rel.startsWith('com/muoniumplayer/render/skija/GlassBackdrop') ||
-                    rel.startsWith('com/muoniumplayer/render/skija/SkijaTrailRenderer')
+                    rel.startsWith('com/muoniumplayer/render/skija/SkijaTrailRenderer') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/SkijaGlBlit')
             byte[] bytes = f.bytes
             boolean alreadyTagged = false
             boolean touchedSlf4j = false

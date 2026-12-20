@@ -91,6 +91,9 @@ public final class RawGl {
     private static final MethodHandle MH_GL_DELETE_VERTEX_ARRAYS;
     private static final MethodHandle MH_GL_BLIT_FRAMEBUFFER;
     private static final MethodHandle MH_GL_COLOR_MASKI;
+    private static final MethodHandle MH_GL_IS_ENABLEDI;
+    private static final MethodHandle MH_GL_ENABLEI;
+    private static final MethodHandle MH_GL_DISABLEI;
     private static final MethodHandle MH_GL_GET_INTEGERI_V;
     private static final MethodHandle MH_GL_GEN_FRAMEBUFFERS;
     private static final MethodHandle MH_GL_DELETE_FRAMEBUFFERS;
@@ -204,6 +207,12 @@ public final class RawGl {
                             int.class, int.class, int.class, int.class, int.class, int.class));
             MH_GL_COLOR_MASKI = l.findStatic(gl30, "glColorMaski",
                     MethodType.methodType(void.class, int.class, boolean.class, boolean.class, boolean.class, boolean.class));
+            MH_GL_IS_ENABLEDI = l.findStatic(gl30, "glIsEnabledi",
+                    MethodType.methodType(boolean.class, int.class, int.class));
+            MH_GL_ENABLEI = l.findStatic(gl30, "glEnablei",
+                    MethodType.methodType(void.class, int.class, int.class));
+            MH_GL_DISABLEI = l.findStatic(gl30, "glDisablei",
+                    MethodType.methodType(void.class, int.class, int.class));
             MH_GL_GET_INTEGERI_V = l.findStatic(gl30, "glGetIntegeri_v",
                     MethodType.methodType(void.class, int.class, int.class, int[].class));
             MH_GL_GEN_FRAMEBUFFERS = l.findStatic(gl30, "glGenFramebuffers", MethodType.methodType(int.class));
@@ -586,6 +595,18 @@ public final class RawGl {
 
     public static void glColorMaski(int buf, boolean r, boolean g, boolean b, boolean a) {
         try { MH_GL_COLOR_MASKI.invokeExact(buf, r, g, b, a); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static boolean glIsEnabledi(int target, int index) {
+        try { return (boolean) MH_GL_IS_ENABLEDI.invokeExact(target, index); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glEnablei(int target, int index) {
+        try { MH_GL_ENABLEI.invokeExact(target, index); } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDisablei(int target, int index) {
+        try { MH_GL_DISABLEI.invokeExact(target, index); } catch (Throwable t) { throw rethrow(t); }
     }
 
     public static void glGetIntegeri_v(int target, int index, int[] data) {

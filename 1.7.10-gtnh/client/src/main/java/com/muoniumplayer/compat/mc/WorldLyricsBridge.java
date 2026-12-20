@@ -54,11 +54,10 @@ public final class WorldLyricsBridge {
 
     private static void warnShaderPackIfNeeded(boolean shaderActive) {
         if (!shaderActive || shaderChatWarned) return;
+        if (HudConfig.worldLyricsHudDraw) return;
         shaderChatWarned = true;
         try {
-            String hint = HudConfig.worldLyricsHudDraw
-                    ? "检测到光影包：3D 歌词已走「更激进的适配」（直画最终画面）。"
-                    : "检测到光影包：3D 歌词可能受光影后处理影响，如遇异常可在播放器设置 → 3D 歌词中开启「更激进的适配」。";
+            String hint = "检测到光影包：3D 歌词可能受光影后处理影响，如遇异常可在全局设置 → 3D 歌词中开启「更激进的适配」。";
             Minecraft mc = Minecraft.getMinecraft();
             if (mc != null && mc.ingameGUI != null && mc.ingameGUI.getChatGUI() != null) {
                 mc.ingameGUI.getChatGUI().printChatMessage(new ChatComponentText(hint));

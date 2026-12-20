@@ -1,25 +1,28 @@
 package com.muoniumplayer.compat.mc;
 
-import com.muoniumplayer.core.ncm.music.acoustics.SpeakerState;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerMarkers;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerSession;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.entity.RenderManager;
 import org.lwjgl.opengl.GL11;
 
 /**
- * 1.7.10 世界声源（虚拟音箱）线框标记绘制，挂在 {@code RenderWorldLastEvent}。
+ * 1.7.10 世界声源标记与声线路径调试绘制，挂在 {@code RenderWorldLastEvent}。
  */
 public final class SpeakerRenderBridge {
 
-    private static final float HALF = 0.35f;
-    private static final float BASE_R = 0.55f;
     private static boolean broken;
 
     private SpeakerRenderBridge() {
     }
 
     public static void render() {
-        if (broken || !SpeakerManager.hasSpeaker()) {
+        AcousticRayDebug.Paths rays = AcousticRayDebug.current();
+        SpeakerSession session = SpeakerManager.controls();
+        SpeakerMarkers markers = session == null ? null : session.markers();
+        if (broken || (rays == null && markers == null)) {
             return;
         }
         try {
@@ -27,19 +30,9 @@ public final class SpeakerRenderBridge {
             if (mc == null || mc.thePlayer == null || mc.theWorld == null) {
                 return;
             }
-            SpeakerState s = SpeakerState.get();
-            if (s == null) {
-                return;
-            }
-            int rgb = SpeakerManager.currentStatus() == SpeakerState.Status.ACTIVE
-                    ? 0x3CE86A : 0xF0C440;
-            float r = ((rgb >> 16) & 0xFF) / 255f;
-            float g = ((rgb >> 8) & 0xFF) / 255f;
-            float b = (rgb & 0xFF) / 255f;
-
-            double cx = s.x() - RenderManager.renderPosX;
-            double cy = s.y() - RenderManager.renderPosY;
-            double cz = s.z() - RenderManager.renderPosZ;
+            double camX = RenderManager.renderPosX;
+            double camY = RenderManager.renderPosY;
+            double camZ = RenderManager.renderPosZ;
 
             GL11.glPushMatrix();
             GL11.glDisable(GL11.GL_TEXTURE_2D);
@@ -51,10 +44,20 @@ public final class SpeakerRenderBridge {
             try {
                 Tessellator tess = Tessellator.instance;
                 tess.startDrawing(GL11.GL_LINES);
-                tess.setColorRGBA_F(r, g, b, 0.90f);
-                drawBox(tess, cx, cy, cz, HALF);
-                tess.setColorRGBA_F(r, g, b, 0.78f);
-                drawCross(tess, cx, cy - HALF - 0.05, cz, BASE_R);
+                AcousticRayDebug.LineSink sink = (ax, ay, az, bx, by, bz, rgb, alpha) -> {
+                    int r = (rgb >> 16) & 0xFF;
+                    int g = (rgb >> 8) & 0xFF;
+                    int b = rgb & 0xFF;
+                    tess.setColorRGBA(r, g, b, Math.max(0, Math.min(255, alpha)));
+                    tess.addVertex(ax, ay, az);
+                    tess.addVertex(bx, by, bz);
+                };
+                if (rays != null) {
+                    rays.draw(camX, camY, camZ, sink);
+                }
+                if (markers != null) {
+                    markers.draw(camX, camY, camZ, sink);
+                }
                 tess.draw();
             } finally {
                 GL11.glDepthMask(true);
@@ -65,34 +68,5 @@ public final class SpeakerRenderBridge {
         } catch (Throwable ignored) {
             broken = true;
         }
-    }
-
-    private static void drawBox(Tessellator t, double cx, double cy, double cz, double h) {
-        double x0 = cx - h, x1 = cx + h;
-        double y0 = cy - h, y1 = cy + h;
-        double z0 = cz - h, z1 = cz + h;
-        line(t, x0, y0, z0, x1, y0, z0);
-        line(t, x1, y0, z0, x1, y0, z1);
-        line(t, x1, y0, z1, x0, y0, z1);
-        line(t, x0, y0, z1, x0, y0, z0);
-        line(t, x0, y1, z0, x1, y1, z0);
-        line(t, x1, y1, z0, x1, y1, z1);
-        line(t, x1, y1, z1, x0, y1, z1);
-        line(t, x0, y1, z1, x0, y1, z0);
-        line(t, x0, y0, z0, x0, y1, z0);
-        line(t, x1, y0, z0, x1, y1, z0);
-        line(t, x1, y0, z1, x1, y1, z1);
-        line(t, x0, y0, z1, x0, y1, z1);
-    }
-
-    private static void drawCross(Tessellator t, double cx, double cy, double cz, double r) {
-        line(t, cx - r, cy, cz, cx + r, cy, cz);
-        line(t, cx, cy, cz - r, cx, cy, cz + r);
-    }
-
-    private static void line(Tessellator t, double ax, double ay, double az,
-                             double bx, double by, double bz) {
-        t.addVertex(ax, ay, az);
-        t.addVertex(bx, by, bz);
     }
 }

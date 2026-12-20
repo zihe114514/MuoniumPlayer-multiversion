@@ -43,6 +43,26 @@ public final class SkijaHost {
     private static int offscreenWidth;
     private static int offscreenHeight;
 
+    private static Surface hudOffscreen;
+    private static int hudOffscreenWidth;
+    private static int hudOffscreenHeight;
+    private static int hudOwnedFbo;
+    private static int hudOwnedTexture;
+    private static int hudOwnedDepthStencil;
+    private static boolean hudOffscreenOwned;
+
+    private static BackendRenderTarget compositeTarget;
+    private static Surface compositeSurface;
+    private static int compositeTargetFbo = -1;
+    private static int compositeTargetWidth;
+    private static int compositeTargetHeight;
+
+    private static boolean inOffscreenBatch;
+    private static boolean offscreenBatchCaptured;
+    private static int batchRenderbuffer;
+    private static final float[] batchClearColor = new float[4];
+    private static boolean batchDither;
+
     private static int ownedFbo;
     private static int ownedTexture;
     private static int ownedDepthStencil;
@@ -353,17 +373,319 @@ public final class SkijaHost {
 
     private static void composite() {
         context.flush(offscreen);
-        try (Image snapshot = offscreen.makeImageSnapshot();
-             BackendRenderTarget mcTarget = BackendRenderTarget.makeGL(
-                     offscreenWidth, offscreenHeight, 0, 0, savedFbo,
-                     FramebufferFormat.GR_GL_RGBA8);
-             Surface mcSurface = Surface.wrapBackendRenderTarget(context, mcTarget,
-                     SurfaceOrigin.BOTTOM_LEFT, ColorType.RGBA_8888, ColorSpace.getSRGB())) {
-            if (snapshot == null || mcSurface == null) {
+        compositeSurface(offscreen, offscreenWidth, offscreenHeight, savedFbo);
+    }
+
+    private static void compositeSurface(Surface source, int width, int height, int targetFbo) {
+        Surface targetSurface = ensureCompositeSurface(targetFbo, width, height);
+        if (source == null || targetSurface == null) {
+            return;
+        }
+        try (Image snapshot = source.makeImageSnapshot()) {
+            if (snapshot == null) {
                 return;
             }
-            mcSurface.getCanvas().drawImage(snapshot, 0f, 0f);
-            context.flushAndSubmit(mcSurface);
+            targetSurface.getCanvas().drawImage(snapshot, 0f, 0f);
+            context.flushAndSubmit(targetSurface);
+        }
+    }
+
+    private static Surface ensureCompositeSurface(int targetFbo, int width, int height) {
+        if (compositeSurface != null
+                && compositeTargetFbo == targetFbo
+                && compositeTargetWidth == width
+                && compositeTargetHeight == height) {
+            return compositeSurface;
+        }
+        closeCompositeSurface();
+        compositeTarget = BackendRenderTarget.makeGL(
+                width, height, 0, 0, targetFbo, FramebufferFormat.GR_GL_RGBA8);
+        if (compositeTarget == null) {
+            return null;
+        }
+        compositeSurface = Surface.wrapBackendRenderTarget(
+                context, compositeTarget, SurfaceOrigin.BOTTOM_LEFT,
+                ColorType.RGBA_8888, ColorSpace.getSRGB());
+        if (compositeSurface == null) {
+            compositeTarget.close();
+            compositeTarget = null;
+            return null;
+        }
+        compositeTargetFbo = targetFbo;
+        compositeTargetWidth = width;
+        compositeTargetHeight = height;
+        return compositeSurface;
+    }
+
+    public static boolean renderCachedHud(boolean bypassThrottle, Runnable draw,
+                                          double fallbackDelta,
+                                          java.util.function.DoubleConsumer applyDelta) {
+        return renderCachedHud(bypassThrottle, false, draw, fallbackDelta, applyDelta);
+    }
+
+    public static boolean renderCachedHud(boolean bypassThrottle, boolean idle, Runnable draw,
+                                          double fallbackDelta,
+                                          java.util.function.DoubleConsumer applyDelta) {
+        if (inFrame) {
+            return false;
+        }
+        if (disabled) {
+            maybeResume();
+            if (disabled) {
+                return false;
+            }
+        }
+        Minecraft client = Minecraft.getMinecraft();
+        if (client == null) {
+            return false;
+        }
+        int pixelWidth = Display.getWidth();
+        int pixelHeight = Display.getHeight();
+        ScaledResolution sr = new ScaledResolution(client);
+        int guiWidth = sr.getScaledWidth();
+        int guiHeight = sr.getScaledHeight();
+        if (guiWidth <= 0 || guiHeight <= 0 || pixelWidth <= 0 || pixelHeight <= 0) {
+            return false;
+        }
+        if (!SkijaNatives.ensureLoaded()) {
+            return false;
+        }
+        if (context == null) {
+            if (beginFrame() == null) {
+                return false;
+            }
+            endFrame();
+        }
+        if (DEBUG_DRAW_DIRECT || !SkijaHudCache.isEnabled()) {
+            if (beginFrame() == null) {
+                return false;
+            }
+            try {
+                draw.run();
+            } finally {
+                endFrame();
+            }
+            return true;
+        }
+        if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
+            int targetFbo = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            if (hudOffscreenOwned && hudOwnedTexture != 0
+                    && SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
+                            hudOffscreenWidth, hudOffscreenHeight)) {
+                AngelicaBridge.invalidateFfpProgram();
+                return true;
+            }
+            try {
+                savedFbo = targetFbo;
+                RawGl.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+                SNAPSHOT.capture();
+                context.resetAll();
+                resetPixelUnpackLayout();
+                compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, savedFbo);
+                return true;
+            } catch (Throwable t) {
+                SkijaHudCache.invalidate();
+                fail("renderCachedHud 合成失败", t);
+                return false;
+            } finally {
+                restoreMinecraftState();
+            }
+        }
+
+        boolean deltaOverridden = false;
+        Throwable hudFailure = null;
+        boolean drewOk = false;
+        try {
+            savedFbo = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            RawGl.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+            SNAPSHOT.capture();
+            long now = System.nanoTime();
+            if (now - lastBackdropCaptureNanos >= BACKDROP_GATE_NANOS) {
+                try {
+                    GlassBackdrop.captureNow(savedFbo, pixelWidth, pixelHeight, false);
+                } catch (Throwable ignored) {
+                }
+                lastBackdropCaptureNanos = now;
+            }
+            context.resetAll();
+            resetPixelUnpackLayout();
+
+            frameGuiWidth = guiWidth;
+            frameGuiHeight = guiHeight;
+            frameGuiScale = (double) pixelWidth / (double) guiWidth;
+
+            if (hudOffscreen == null || hudOffscreenWidth != pixelWidth || hudOffscreenHeight != pixelHeight) {
+                closeHudOffscreen();
+                hudOffscreen = wrapHudOwnedOffscreen(pixelWidth, pixelHeight);
+                if (hudOffscreen == null) {
+                    hudOffscreen = Surface.makeRenderTarget(context, false,
+                            ImageInfo.makeN32Premul(pixelWidth, pixelHeight));
+                    hudOffscreenOwned = false;
+                }
+                if (hudOffscreen == null) {
+                    restoreMinecraftState();
+                    return false;
+                }
+                hudOffscreenWidth = pixelWidth;
+                hudOffscreenHeight = pixelHeight;
+            }
+            Canvas c = hudOffscreen.getCanvas();
+            if (hudOffscreenOwned) {
+                clearHudOwnedRaw();
+            } else {
+                c.clear(0);
+            }
+            canvas = c;
+            canvas.save();
+            float scaleX = (float) pixelWidth / (float) guiWidth;
+            float scaleY = (float) pixelHeight / (float) guiHeight;
+            canvas.scale(scaleX, scaleY);
+
+            inFrame = true;
+            SkijaGfx.beginFrame();
+            SkijaClip.resetFrame();
+
+            double hudDelta = SkijaHudCache.beginDraw(pixelWidth, pixelHeight, fallbackDelta);
+            if (applyDelta != null) {
+                applyDelta.accept(hudDelta);
+                deltaOverridden = true;
+            }
+            draw.run();
+            SkijaHudCache.markValid();
+            drewOk = true;
+            return true;
+        } catch (Throwable t) {
+            SkijaHudCache.invalidate();
+            hudFailure = t;
+            return false;
+        } finally {
+            if (deltaOverridden) {
+                applyDelta.accept(fallbackDelta);
+            }
+            if (inFrame) {
+                inFrame = false;
+                boolean blittedBySkia = false;
+                try {
+                    GlassEdgeBatch.abandonIfOpen();
+                    SkijaGfx.restoreDepthTo(0);
+                    SkijaGfx.endFrame();
+                    SkijaClip.resetFrame();
+                    if (canvas != null) {
+                        canvas.restore();
+                    }
+                    if (hudOffscreen != null) {
+                        context.flushAndSubmit(hudOffscreen);
+                        if (!hudOffscreenOwned || hudOwnedTexture == 0 || !SkijaGlBlit.isAvailable()) {
+                            compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, savedFbo);
+                            blittedBySkia = true;
+                        }
+                    }
+                } catch (Throwable t) {
+                    fail("renderCachedHud 收尾失败", t);
+                } finally {
+                    canvas = null;
+                    restoreMinecraftState();
+                }
+                if (drewOk && !blittedBySkia && hudOffscreenOwned && hudOwnedTexture != 0) {
+                    if (SkijaGlBlit.blitPremul(hudOwnedTexture, savedFbo,
+                            hudOffscreenWidth, hudOffscreenHeight)) {
+                        AngelicaBridge.invalidateFfpProgram();
+                    } else {
+                        try {
+                            SNAPSHOT.capture();
+                            context.resetAll();
+                            resetPixelUnpackLayout();
+                            compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, savedFbo);
+                        } catch (Throwable t) {
+                            fail("renderCachedHud 回退合成失败", t);
+                        } finally {
+                            restoreMinecraftState();
+                        }
+                    }
+                }
+            }
+            if (hudFailure != null) fail("renderCachedHud 失败", hudFailure);
+        }
+    }
+
+    private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
+        try {
+            hudOwnedTexture = RawGl.glGenTextures();
+            RawGl.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
+            RawGl.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
+            RawGl.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
+            RawGl.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL12.GL_TEXTURE_WRAP_S, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
+            RawGl.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    org.lwjgl.opengl.GL12.GL_TEXTURE_WRAP_T, org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE);
+            RawGl.glTexImage2D(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA8, pixelWidth, pixelHeight, 0,
+                    org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE,
+                    (java.nio.ByteBuffer) null);
+
+            hudOwnedDepthStencil = RawGl.glGenRenderbuffers();
+            RawGl.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, hudOwnedDepthStencil);
+            RawGl.glRenderbufferStorage(org.lwjgl.opengl.GL30.GL_RENDERBUFFER,
+                    org.lwjgl.opengl.GL30.GL_DEPTH24_STENCIL8, pixelWidth, pixelHeight);
+
+            hudOwnedFbo = RawGl.glGenFramebuffers();
+            RawGl.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, hudOwnedFbo);
+            RawGl.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER,
+                    org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
+                    hudOwnedTexture, 0);
+            RawGl.glFramebufferRenderbuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER,
+                    org.lwjgl.opengl.GL30.GL_DEPTH_STENCIL_ATTACHMENT,
+                    org.lwjgl.opengl.GL30.GL_RENDERBUFFER, hudOwnedDepthStencil);
+            int status = RawGl.glCheckFramebufferStatus(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER);
+            RawGl.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, 0);
+            if (status != org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_COMPLETE) {
+                destroyHudOwnedGl();
+                return null;
+            }
+            BackendRenderTarget target = BackendRenderTarget.makeGL(pixelWidth, pixelHeight,
+                    0, 8, hudOwnedFbo, FramebufferFormat.GR_GL_RGBA8);
+            Surface s = Surface.wrapBackendRenderTarget(context, target, SurfaceOrigin.BOTTOM_LEFT,
+                    ColorType.RGBA_8888, ColorSpace.getSRGB());
+            if (s == null) {
+                target.close();
+                destroyHudOwnedGl();
+                return null;
+            }
+            hudOffscreenOwned = true;
+            return s;
+        } catch (Throwable t) {
+            destroyHudOwnedGl();
+            return null;
+        }
+    }
+
+    private static void clearHudOwnedRaw() {
+        float[] previousClearColor = new float[4];
+        RawGl.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, previousClearColor);
+        RawGl.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, hudOwnedFbo);
+        RawGl.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
+        RawGl.glColorMask(true, true, true, true);
+        RawGl.glClearColor(0f, 0f, 0f, 0f);
+        RawGl.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
+        RawGl.glClearColor(previousClearColor[0], previousClearColor[1],
+                previousClearColor[2], previousClearColor[3]);
+    }
+
+    private static void destroyHudOwnedGl() {
+        hudOffscreenOwned = false;
+        if (hudOwnedFbo != 0) {
+            RawGl.glDeleteFramebuffers(hudOwnedFbo);
+            hudOwnedFbo = 0;
+        }
+        if (hudOwnedDepthStencil != 0) {
+            RawGl.glDeleteRenderbuffers(hudOwnedDepthStencil);
+            hudOwnedDepthStencil = 0;
+        }
+        if (hudOwnedTexture != 0) {
+            RawGl.glDeleteTextures(hudOwnedTexture);
+            hudOwnedTexture = 0;
         }
     }
 
@@ -835,21 +1157,63 @@ public final class SkijaHost {
 
     static boolean renderOffscreen(Runnable draw) {
         if (draw == null || inFrame || disabled || context == null) return false;
+        if (inOffscreenBatch) {
+            if (!offscreenBatchCaptured) {
+                savedFbo = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+                RawGl.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
+                batchRenderbuffer = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
+                RawGl.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, batchClearColor);
+                batchDither = RawGl.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
+                SNAPSHOT.capture();
+                offscreenBatchCaptured = true;
+            }
+            context.resetAll();
+            resetPixelUnpackLayout();
+            draw.run();
+            return true;
+        }
         savedFbo = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         RawGl.glGetIntegerv(org.lwjgl.opengl.GL11.GL_VIEWPORT, SAVED_VIEWPORT);
         SNAPSHOT.capture();
+        int renderbuffer = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_RENDERBUFFER_BINDING);
+        float[] clearColor = new float[4];
+        RawGl.glGetFloatv(org.lwjgl.opengl.GL11.GL_COLOR_CLEAR_VALUE, clearColor);
+        boolean dither = RawGl.glIsEnabled(org.lwjgl.opengl.GL11.GL_DITHER);
         try {
             context.resetAll();
             resetPixelUnpackLayout();
             draw.run();
             return true;
         } finally {
+            if (dither) RawGl.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
+            else RawGl.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
+            RawGl.glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
             restoreMinecraftState();
+            RawGl.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, renderbuffer);
         }
     }
 
     static DirectContext context() {
         return context;
+    }
+
+    public static void beginOffscreenBatch() {
+        inOffscreenBatch = true;
+        offscreenBatchCaptured = false;
+    }
+
+    public static void endOffscreenBatch() {
+        inOffscreenBatch = false;
+        if (!offscreenBatchCaptured) {
+            return;
+        }
+        offscreenBatchCaptured = false;
+        if (batchDither) RawGl.glEnable(org.lwjgl.opengl.GL11.GL_DITHER);
+        else RawGl.glDisable(org.lwjgl.opengl.GL11.GL_DITHER);
+        RawGl.glClearColor(batchClearColor[0], batchClearColor[1],
+                batchClearColor[2], batchClearColor[3]);
+        restoreMinecraftState();
+        RawGl.glBindRenderbuffer(org.lwjgl.opengl.GL30.GL_RENDERBUFFER, batchRenderbuffer);
     }
 
     static boolean isDisabled() {
@@ -860,7 +1224,11 @@ public final class SkijaHost {
         if (!inFrame || disabled || savedFbo < 0) return;
         try {
             Minecraft client = Minecraft.getMinecraft();
-            if (client == null || client.currentScreen == null) return;
+            if (client == null) return;
+            if (client.currentScreen == null
+                    && !com.muoniumplayer.core.rendering.DownloadDynamicIsland.needsLivePostCompositeBackdrop()) {
+                return;
+            }
             GlassBackdrop.captureTopmostNow(savedFbo, Display.getWidth(), Display.getHeight());
             if (context != null) context.resetAll();
         } catch (Throwable ignored) {
@@ -900,8 +1268,10 @@ public final class SkijaHost {
     }
 
     public static void shutdown() {
+        com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
         com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
         SkijaTrailRenderer.release();
+        SkijaGlBlit.release();
         GlassLiquidSurface.release();
         GlassRefraction.release();
         GlassBackdrop.invalidate();
@@ -924,6 +1294,33 @@ public final class SkijaHost {
         offscreenWidth = 0;
         offscreenHeight = 0;
         destroyOwnedOffscreenGl();
+        closeHudOffscreen();
+        closeCompositeSurface();
+    }
+
+    private static void closeHudOffscreen() {
+        SkijaHudCache.invalidate();
+        if (hudOffscreen != null) {
+            hudOffscreen.close();
+            hudOffscreen = null;
+        }
+        hudOffscreenWidth = 0;
+        hudOffscreenHeight = 0;
+        destroyHudOwnedGl();
+    }
+
+    private static void closeCompositeSurface() {
+        if (compositeSurface != null) {
+            compositeSurface.close();
+            compositeSurface = null;
+        }
+        if (compositeTarget != null) {
+            compositeTarget.close();
+            compositeTarget = null;
+        }
+        compositeTargetFbo = -1;
+        compositeTargetWidth = 0;
+        compositeTargetHeight = 0;
     }
 
     private static void closeDirect() {
@@ -972,6 +1369,7 @@ public final class SkijaHost {
 
     private static void fail(String message, Throwable t) {
         disabled = true;
+        SkijaHudCache.invalidate();
         resumeAtNanos = System.nanoTime() + RESUME_INTERVAL_NANOS;
         suspendReason = message;
         log("已停用 Skia 渲染层: " + message);

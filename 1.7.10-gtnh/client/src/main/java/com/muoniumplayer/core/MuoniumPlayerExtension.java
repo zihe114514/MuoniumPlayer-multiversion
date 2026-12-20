@@ -5,16 +5,17 @@ import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.core.management.AbstractManager;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.module.impl.OpenNCMScreen;
+import com.muoniumplayer.core.screens.ncm.NcmPlaybackView;
 import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.QishuiBackendLifecycle;
+import com.muoniumplayer.core.ncm.qishui.QishuiBackendLifecycle;
 import com.muoniumplayer.core.reflection.Reflection;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
-import com.muoniumplayer.core.ncm.music.NeteaseUnblockSettings;
-import com.muoniumplayer.core.ncm.music.SwitchSourceSettings;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
+import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.core.update.SponsorNotice;
 import com.muoniumplayer.core.widget.impl.MusicInfoWidget;
@@ -30,7 +31,7 @@ public class MuoniumPlayerExtension {
 
     public static final String NAME = "MuoniumPlayer";
     public static final String AUTHOR = "MuoniumPlayer Contributors";
-    public static final String VERSION = "2.7.4";
+    public static final String VERSION = "2.8.1";
 
     @Getter
     private static final MuoniumPlayerExtension instance = new MuoniumPlayerExtension();
@@ -61,6 +62,7 @@ public class MuoniumPlayerExtension {
         MultiThreadingUtil.runAsync(LxSourceService::init);
         com.muoniumplayer.core.ncm.lxsource.ClosureCompilerDownload.ensureDownload();
         CloudMusic.quality = NCMPlayerConfig.getAudioQuality();
+        CloudMusic.bindView(new NcmPlaybackView());
         MultiThreadingUtil.runAsync(CloudMusic::initNCM);
         QishuiBackendLifecycle.ensureStartedForGame();
         Reflection.init(api);

@@ -14,10 +14,11 @@ import com.muoniumplayer.compat.mc.AmbientProbe;
 import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.compat.mc.HostGuiScreen;
 import com.muoniumplayer.compat.mc.ListenerProbe;
+import com.muoniumplayer.compat.mc.MusicKeyPolling;
 import com.muoniumplayer.compat.mc.SpeakerManager;
 import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
-import com.muoniumplayer.core.MusicHotkeys;
+import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
@@ -31,11 +32,9 @@ import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.GuiUpdateNotice;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
 import com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
-import com.muoniumplayer.core.screens.ncm.IslandSearchOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
-import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.Minecraft;
@@ -54,7 +53,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "2.7.4";
+    public static final String MOD_VERSION = "2.8.1";
     public static final String MC_VERSION = "1.7.10";
 
     private static volatile String loaderId = "forge-gtnh";
@@ -84,6 +83,7 @@ public final class MuoniumPlayerClient {
     private static final MuoniumPlayerClient INSTANCE = new MuoniumPlayerClient();
 
     private OpenAPIImpl api;
+    private boolean lastHudScreenOpen;
     private static boolean hudRenderDisabled;
     private static boolean screenRenderDisabled;
     private static boolean noticeRenderDisabled;
@@ -101,6 +101,18 @@ public final class MuoniumPlayerClient {
         return INSTANCE;
     }
 
+    public static List<KeyBinding> playbackKeyBindings() {
+        List<KeyBinding> keys = new java.util.ArrayList<>(9);
+        for (KeyBinding key : new KeyBinding[]{keyOpenMusic, keyPreviousTrack, keyNextTrack,
+                keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch,
+                keyAmbientNow, keySpeakerPlace}) {
+            if (key != null) {
+                keys.add(key);
+            }
+        }
+        return keys;
+    }
+
     public static List<KeyBinding> createKeyBindings() {
         keyOpenMusic = new KeyBinding("key.muonium.open_music", Keyboard.KEY_RSHIFT, KEY_CATEGORY);
         keyPreviousTrack = new KeyBinding("key.muonium.previous_track", Keyboard.KEY_PRIOR, KEY_CATEGORY);
@@ -111,9 +123,29 @@ public final class MuoniumPlayerClient {
         keyQuickSearch = new KeyBinding("key.muonium.quick_search", Keyboard.KEY_F, KEY_CATEGORY);
         keyAmbientNow = new KeyBinding("key.muonium.ambient_now", Keyboard.KEY_NONE, KEY_CATEGORY);
         keySpeakerPlace = new KeyBinding("key.muonium.speaker_place", Keyboard.KEY_NONE, KEY_CATEGORY);
+
+        MusicKeybindDispatch.reset();
+        registerKey(MusicKeybindDispatch.Action.OPEN_PLAYER, keyOpenMusic, MusicKeybindDispatch.Scope.ANY);
+        registerKey(MusicKeybindDispatch.Action.PREVIOUS, keyPreviousTrack, MusicKeybindDispatch.Scope.ANY);
+        registerKey(MusicKeybindDispatch.Action.NEXT, keyNextTrack, MusicKeybindDispatch.Scope.ANY);
+        registerKey(MusicKeybindDispatch.Action.VOLUME_UP, keyVolumeUp, MusicKeybindDispatch.Scope.ANY);
+        registerKey(MusicKeybindDispatch.Action.VOLUME_DOWN, keyVolumeDown, MusicKeybindDispatch.Scope.ANY);
+        registerKey(MusicKeybindDispatch.Action.TOGGLE_PAUSE, keyTogglePause, MusicKeybindDispatch.Scope.ANY);
+        registerKey(MusicKeybindDispatch.Action.QUICK_SEARCH, keyQuickSearch, MusicKeybindDispatch.Scope.IN_WORLD_NO_SCREEN);
+        registerKey(MusicKeybindDispatch.Action.AMBIENT_NOW, keyAmbientNow, MusicKeybindDispatch.Scope.IN_WORLD);
+        registerKey(MusicKeybindDispatch.Action.SPEAKER_PLACE, keySpeakerPlace, MusicKeybindDispatch.Scope.IN_WORLD);
+
         return Arrays.asList(keyOpenMusic, keyPreviousTrack, keyNextTrack,
                 keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch,
                 keyAmbientNow, keySpeakerPlace);
+    }
+
+    private static void registerKey(MusicKeybindDispatch.Action action, KeyBinding binding,
+                                    MusicKeybindDispatch.Scope scope) {
+        MusicKeybindDispatch.register(action,
+                () -> MusicKeyPolling.keyNameOf(binding),
+                () -> binding.getKeyCode() == binding.getKeyCodeDefault(),
+                scope);
     }
 
     public void init() {
@@ -134,6 +166,15 @@ public final class MuoniumPlayerClient {
     public void onClientTick(Minecraft mc) {
         if (this.api == null || mc == null) {
             return;
+        }
+
+        // 播放快捷键（主菜单/暂停菜单/游戏内全局生效，零 Mixin 硬件轮询）
+        MusicKeyPolling.poll(mc);
+        MusicKeybindDispatch.drain();
+        // 消费原版 KeyBinding 计数，避免其它逻辑读到残留点击
+        for (KeyBinding key : playbackKeyBindings()) {
+            while (key.isPressed()) {
+            }
         }
 
         for (EventHandler handler : this.api.getEventHandlers()) {
@@ -177,56 +218,8 @@ public final class MuoniumPlayerClient {
         // ---- 环境选曲 ----
         AmbientMusicController.onClientTick(AmbientProbe.captureOrNull(mc));
 
-        if (keyOpenMusic == null) {
-            return;
-        }
-        if (mc.thePlayer != null && mc.currentScreen == null) {
-            if (keyOpenMusic.isPressed()) {
-                MuoniumPlayerExtension.getInstance().musicPlayerModule.setEnabled(true);
-            }
-            if (keyPreviousTrack.isPressed()
-                    && CloudMusic.hasPlaybackClock()
-                    && CloudMusic.currentlyPlaying != null) {
-                CloudMusic.prev();
-            }
-            if (keyNextTrack.isPressed()
-                    && CloudMusic.hasPlaybackClock()
-                    && CloudMusic.currentlyPlaying != null) {
-                CloudMusic.next();
-            }
-            if (keyVolumeUp.isPressed()) {
-                CloudMusic.adjustVolume(.05f);
-            }
-            if (keyVolumeDown.isPressed()) {
-                CloudMusic.adjustVolume(-.05f);
-            }
-            if (keyTogglePause.isPressed()) {
-                MusicHotkeys.togglePlayback();
-            }
-            if (keyQuickSearch.isPressed()) {
-                if (keyQuickSearch.getKeyCode() != keyQuickSearch.getKeyCodeDefault()
-                        || KeyboardUtils.isCtrlKeyDown()) {
-                    IslandSearchOverlay.toggle();
-                }
-            }
-            if (keyAmbientNow != null && keyAmbientNow.isPressed()) {
-                MusicHotkeys.triggerAmbientNow();
-            }
-            if (keySpeakerPlace != null && keySpeakerPlace.isPressed()) {
-                SpeakerManager.toggle();
-            }
-        } else {
-            // 打开 GUI 时消费按键计数，避免关闭界面瞬间误触发
-            keyOpenMusic.isPressed();
-            keyPreviousTrack.isPressed();
-            keyNextTrack.isPressed();
-            keyVolumeUp.isPressed();
-            keyVolumeDown.isPressed();
-            keyTogglePause.isPressed();
-            keyQuickSearch.isPressed();
-            if (keyAmbientNow != null) keyAmbientNow.isPressed();
-            if (keySpeakerPlace != null) keySpeakerPlace.isPressed();
-        }
+        // ---- 伴生包安装完成自动重启倒计时（仅主菜单）----
+        com.muoniumplayer.core.update.GameRestart.tick(mc::shutdown, mc.theWorld == null);
     }
 
     private static void duckVanillaMusicIfPlaying(Minecraft mc) {
@@ -316,7 +309,50 @@ public final class MuoniumPlayerClient {
             return;
         }
         try {
-            inSkijaFrame(this::onHudRenderUnguarded);
+            Minecraft mc = Minecraft.getMinecraft();
+            net.minecraft.client.gui.GuiScreen rawOpen = mc == null ? null : mc.currentScreen;
+            GuiScreen open = HostGuiScreen.unwrap(rawOpen);
+            if (rawOpen != null
+                    && !(open instanceof NCMScreen)
+                    && !(open instanceof HudStudioScreen)
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                return;
+            }
+            boolean noScreen = rawOpen == null;
+            boolean screenOpenNow = !noScreen;
+            if (screenOpenNow != lastHudScreenOpen) {
+                lastHudScreenOpen = screenOpenNow;
+                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
+            }
+            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
+                    && !CloudMusic.hasLiveTrack();
+            double currentDelta = RenderSystem.getFrameDeltaTime();
+            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            try {
+                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                        currentDelta, RenderSystem::setFrameDeltaTime);
+            } finally {
+                DownloadDynamicIsland.setHudOverlayDeferred(false);
+            }
+            if (deferIsland) {
+                inSkijaFrame(() -> {
+                    DownloadDynamicIsland.maintainMusicCardContext();
+                    RenderSystem.refreshResolution();
+                    Interpolations.calcFrameDelta();
+                    SkijaHost.captureTopmostBackdrop();
+                    boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+                    try {
+                        DownloadDynamicIsland.renderPostCompositeHudIsland();
+                    } finally {
+                        com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
+                    }
+                });
+            }
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
@@ -398,13 +434,18 @@ public final class MuoniumPlayerClient {
         RenderSystem.refreshResolution();
         Interpolations.calcFrameDelta();
         SkijaHost.captureTopmostBackdrop();
-        if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
-                || DownloadDynamicIsland.needsChatOverlay()
-                || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
-            DownloadDynamicIsland.render();
-        }
-        if (!editorOrOtherUi) {
-            AutomixTransitionAnimation.render();
+        boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+        try {
+            if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
+                    || DownloadDynamicIsland.needsChatOverlay()
+                    || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                DownloadDynamicIsland.render();
+            }
+            if (!editorOrOtherUi) {
+                AutomixTransitionAnimation.render();
+            }
+        } finally {
+            com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
         }
     }
 }

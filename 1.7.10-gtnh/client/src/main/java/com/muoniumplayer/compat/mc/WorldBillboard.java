@@ -360,6 +360,32 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     @Override
+    public void beginTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
+    }
+
+    @Override
+    public void endTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
+    }
+
+    @Override
+    public boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                    float planeW, float planeH, float alpha, int slot) {
+        if (!active || trailCanvasError || w <= 0 || h <= 0 || alpha <= 0.01f
+                || slot < 0 || slot >= trailCanvasTexId.length
+                || trailCanvasTexId[slot] == 0 || trailCanvasW[slot] < w || trailCanvasH[slot] < h) {
+            return false;
+        }
+        int argb = (Math.min(255, Math.max(0, (int) (alpha * 255f))) << 24) | 0xFFFFFF;
+        setNormalBlend();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, trailCanvasTexId[slot]);
+        drawPlainQuad(planeX, planeY, planeX + planeW, planeY + planeH,
+                0f, 0f, (float) w / trailCanvasW[slot], (float) h / trailCanvasH[slot], argb);
+        return true;
+    }
+
+    @Override
     public boolean drawTrailCanvas(int[] px, int w, int h,
                                    float planeX, float planeY,
                                    float planeW, float planeH, float alpha, int slot) {
