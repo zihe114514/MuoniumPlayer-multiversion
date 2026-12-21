@@ -223,22 +223,15 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         this.surfaceAlpha = alpha;
         this.surfaceRadius = radius;
 
-        // ---- 布局轴：与播放器 drawScreen 同款 —— 除以修正因子后按 scale 画，命中与绘制同轴。
+        // ---- 布局轴：与播放器 drawScreen 同款 —— Skija 画布基变换已是 pixel/guiScaled，
+        //      GLStateManagerImpl.scale() 直接作用于 SkijaGfx，乘一次 xScale(=guiScaled/layout)
+        //      即可落到 pixel/layout（与 NCMScreen / HudStudioScreen / GuiAnnouncements 同口径）。
         // 先复位到已知 2D 状态：透明浮层叠在游戏画面上，不能继承上一段绘制留下的混合与颜色。
         SkijaGfx.pushMatrix();
         SkijaGfx.setBlendMode(io.github.humbleui.skija.BlendMode.SRC_OVER);
         SkijaGfx.setColor(1.0F, 1.0F, 1.0F, 1.0F);
-        // ★ Skija 画布基变换是「帧缓冲像素 / MC GUI 宽」，而本浮层的几何全是播放器布局轴。
-        //   两者只在「布局宽 == GUI 宽」的档位碰巧相等；GUI Scale 3x/1x 下所有内容都会错位
-        //   放大（真机：胶囊顶满半屏、文字画出可视区）。这里给 Skija 乘上同一条换算，
-        //   与下面 GL 矩阵的 scale 成对——Skija 绘制（文字/圆角/玻璃）跟 GL 绘制同轴落地。
-        //   推导：canvas 基 B = pixel/guiScaled；目标 pixel/layout = B·E ⇒ E = xScale/B，
-        //   其中 xScale = notScaled/layout。布局==GUI 的档位上 xScale==B，E=1 恒等不跳。
         double xScale = RenderSystem.getWidthNotScaled() / RenderSystem.getWidth();
         double yScale = RenderSystem.getHeightNotScaled() / RenderSystem.getHeight();
-        double skijaExtraX = xScale / SkijaGfx.guiScale();
-        double skijaExtraY = yScale / SkijaGfx.guiScale();
-        SkijaGfx.scale(skijaExtraX, skijaExtraY);
         api.getGLStateManager().pushMatrix();
         api.getGLStateManager().scale(xScale, yScale, 1);
         double mx = mouseX / xScale;
@@ -299,9 +292,16 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
 
         ensureResultRows();
         // 宿主是 root 的孩子：这里的位置/尺寸都是相对 root 的（root 已就位胶囊矩形）。
-        resultsHost.setBounds(Math.max(1.0, capsuleWidth - CONTENT_INSET * 2.0), Math.max(0.0, listHeight));
+        double listWidth = Math.max(1.0, capsuleWidth - CONTENT_INSET * 2.0);
+        double clampedListHeight = Math.max(0.0, listHeight);
+        resultsHost.setBounds(listWidth, clampedListHeight);
         resultsHost.setPosition(CONTENT_INSET, listTop);
         resultsHost.setAlpha(alpha);
+        if (this.resultsPanel != null) {
+            this.resultsPanel.setPosition(0, 0);
+            this.resultsPanel.setBounds(listWidth, clampedListHeight);
+            this.resultsPanel.setAlpha(alpha);
+        }
 
         int wheel = com.muoniumplayer.compat.lwjgl2.Mouse.getDWheel();
         // 底板（root.onRender 里的 drawCapsuleSurfaceInline）→ 宿主（结果行）一棵树画完，
@@ -338,7 +338,7 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         }
         this.resultRows.clear();
         this.resultsPanel = new ScrollPanel();
-        this.resultsPanel.setSpacing(0).setUniformVerticalItemHeight(ROW_HEIGHT);
+        this.resultsPanel.setSpacing(0).setUniformVerticalItemHeight(ROW_HEIGHT).setIndicatorInsideViewport();
         // 不点名融合（setGlassFusion）：全仓融合落点由 GlassEdgeFusionStaticTest 钉死为两处，
         // 这里的小列表行数少、彼此间距为零时行自带的 PLATE 已经足够；
         // 真要把这一列也融成一块板，先数清 PLATE 再去改那份测试的计数。
@@ -556,7 +556,9 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         if (mouseY >= capsuleY + CONTENT_INSET + this.searchField.height
                 && mouseY <= capsuleY + capsuleHeight) {
             if (mouseButton == 0) scrollCapture.release();
-            scrollCapture.dispatch(() -> this.resultsPanel.onMouseClickReceived(mouseX, mouseY, mouseButton));
+            if (this.resultsPanel != null) {
+                scrollCapture.dispatch(() -> this.resultsPanel.onMouseClickReceived(mouseX, mouseY, mouseButton));
+            }
             return;
         }
 
