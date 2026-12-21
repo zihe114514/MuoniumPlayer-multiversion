@@ -312,6 +312,7 @@ class SkijaTrailGpuTest {
                 SkijaHost.beginOffscreenBatch();
                 try {
                     gpu.render(trail, 114, 58, 0);
+                    assertFalse(SkijaTrailRenderer.canPairGlyph(), "拖尾不能当成可复用的字形");
                     assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, 143, 13, gpu.capacityWidth, gpu.capacityHeight));
                 } finally {
                     SkijaHost.endOffscreenBatch();
@@ -357,11 +358,96 @@ class SkijaTrailGpuTest {
                         if (a > 2 && Byte.toUnsignedInt(pixels.get(p)) > Byte.toUnsignedInt(pixels.get(p + 2))) warm++;
                     }
                     assertTrue(coverage > 500 && warm > 8, "empty or untinted GPU glow, row=" + row);
+                    var recolored = new com.muoniumplayer.core.rendering.font.GpuTextGlow(font, glow.text(),
+                            w, h, 24, 1, .43f, 0x2860ff, row, 0x80D0FF, glow.tier());
+                    assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, x, y, gpu.capacityWidth, gpu.capacityHeight));
+                    ByteBuffer hit = gpu.read(256, 128);
+                    assertNotEquals(pixels, hit, "新的光色和强度必须进入合成");
+                    com.muoniumplayer.core.rendering.font.GpuTextGlow.releaseGlFields();
+                    assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, x, y, gpu.capacityWidth, gpu.capacityHeight));
+                    assertEquals(hit, gpu.read(256, 128), "换色命中必须与完全重绘逐像素一致");
+                    if (variant == 2) {
+                        // 同一字的两档分别在不同位置绘制，验证分组和立即提交的完整 RGBA。
+                        assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, 0, y,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                        ByteBuffer separate = gpu.read(256, 128);
+                        assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, 0, y,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                        assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, x, y,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                        com.muoniumplayer.core.rendering.font.GpuTextGlow.releaseGlFields();
+                        SkijaHost.beginOffscreenBatch();
+                        try {
+                            assertFalse(SkijaTrailRenderer.canPairGlyph());
+                            assertTrue(SkijaTrailRenderer.renderGlow(glow, gpu.texture, 0, y,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertTrue(SkijaTrailRenderer.canPairGlyph());
+                            assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, x, y,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertFalse(SkijaTrailRenderer.canPairGlyph());
+                        } finally {
+                            SkijaHost.endOffscreenBatch();
+                        }
+                        assertEquals(separate, gpu.read(256, 128));
+                        assertFalse(SkijaTrailRenderer.canPairGlyph());
+                        hit = separate;
+                        // 中途开唱、完成全部预热、预热途中重载。颜色和强度始终取正式帧。
+                        for (int steps = 3; steps <= 6; steps++) {
+                            SkijaTrailRenderer.release();
+                            for (int i = 0; i < steps; i++) {
+                                assertTrue(SkijaTrailRenderer.prepareFirstGlyph(glow), "第 " + i + " 步");
+                            }
+                            if (steps == 6) assertFalse(SkijaTrailRenderer.prepareFirstGlyph(glow));
+                            assertEquals(hit, gpu.read(256, 128), "预热不能改写正式纹理");
+                            if (steps == 5) com.muoniumplayer.core.rendering.font.GpuTextGlow.releaseGlFields();
+                            assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, x, y,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertEquals(hit, gpu.read(256, 128), "分步预热必须与同步烘焙逐像素一致");
+                            assertFalse(SkijaTrailRenderer.needsGlyphWarmup());
+                        }
+                    }
                     System.out.println("[GpuGlow] variant=" + variant + " row=" + row + " alpha=" + coverage + " warm=" + warm);
                 }
             } finally {
                 com.muoniumplayer.core.rendering.font.GpuTextGlow.release();
             }
+        }
+    }
+
+    @Test
+    void sparseTrailsMatchFullConversionAndErasePreviousStrokesInBatches() throws Exception {
+        int w = 768, h = 384;
+        try (Gpu gpu = new Gpu();
+             Picture old = recording(w / 2f, h / 2f, new float[]{240, 370}, new float[]{120, 180},
+                     0xff8040, 1, false);
+             Picture current = recording(w / 2f, h / 2f, XS, YS, 0x4080ff, .8f, true)) {
+            assertNull(HuiguangTrailCanvas.inkBounds(old, w, h));
+            assertNotNull(HuiguangTrailCanvas.inkBounds(current, w, h));
+            // The dedicated Sonnet slot always converts the entire rectangle.
+            gpu.render(current, w, h, SkijaTrailRenderer.SONNET_SLOT);
+            ByteBuffer expected = gpu.read(w, h);
+            gpu.render(old, w, h, 0);
+            assertNotEquals(expected, gpu.read(w, h));
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(3, 5, 27, 39);
+            GL11.glClearColor(.25f, .5f, .75f, 1f);
+            SkijaHost.beginOffscreenBatch();
+            try {
+                gpu.render(current, w, h, 0);
+                gpu.render(old, w, h, 1);
+                gpu.render(current, w, h, 2);
+            } finally {
+                SkijaHost.endOffscreenBatch();
+            }
+            int[] box = new int[4];
+            float[] color = new float[4];
+            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
+            GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE, color);
+            assertTrue(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+            assertArrayEquals(new int[]{3, 5, 27, 39}, box);
+            assertArrayEquals(new float[]{.25f, .5f, .75f, 1f}, color);
+            assertEquals(expected, gpu.read(w, h));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         }
     }
 

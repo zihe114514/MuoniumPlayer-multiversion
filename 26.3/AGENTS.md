@@ -88,9 +88,11 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 
 在 Minecraft 视频设置选 Vulkan 并重启。启动目标客户端时给游戏 JVM 传 `-Dmuonium.vulkan.probe=true`，可加 `-Dmuonium.vulkan.probe.resize=true` 在第 60 帧切换窗口尺寸，`-Dmuonium.vulkan.probe.exit=true` 在回读完成后退出。默认均关闭。核对日志显示实际使用 Vulkan 和 `[Muonium/VulkanProbe] PASS checked=120 mismatches=0 presented=120`，要求缩放时还需 `resized=true`。检查的是最终 blit 之前主颜色纹理的局部 RGB 和 present 返回次数。普通 JUnit、构建及 OpenGL 启动均不能代替这项验证。
 
-### 商籁文字平面验证（2026-11-23）
+### 商籁文字平面验证（2026-12-19）
 
-商籁主体位于共享 `core/lyrics3d/Sonnet*`；正常渲染为透明 Skija Picture，经专用 `drawSonnetCanvas` 送进 3D 平面，与绘光拖尾使用不同的纹理槽。GPU 画布不可用或提交失败时走逐字商籁，不在渲染线程回放整幅 CPU 位图。不新增背景或 MC 挂点。字体、Picture、画笔、滤镜在渲染线程拥有/释放，`WorldLyricsBridge` 关闭/无世界/无歌词及 `SkijaHost.shutdown` 均接入共享清理。
+商籁主体位于共享 `core/lyrics3d/Sonnet*`。正常渲染为透明 Skija Picture，经 `drawSonnetCanvas` 送进 3D 平面，与绘光拖尾使用不同的纹理槽。GPU 画布不可用或提交失败时走逐字商籁，不在渲染线程回放整幅 CPU 位图。不新增背景或 MC 挂点。
+
+2026-12-19 核对线程归属。渲染线程管理场景、字体、整幕 Picture 和 GL 辉光缓存。商籁遮罩预热可将封口的纯文字 Picture 交给 `Muonium-SonnetMask` 独占回放和关闭。工作线程交付不可变的 A8 位图和 CPU Image，不访问宿主、共享字体缓存或 GL。交付前取消由工作线程释放，交付后由渲染线程管理和释放。退出世界、关闭歌词、无歌词和 `SkijaHost.shutdown` 沿用共享清理。验证缓存改动时用 `SkijaTrailGpuTest` 对照分步预热、换色命中和清空缓存后重绘的像素，并覆盖 `SonnetCanvasRendererTest` 的异步取消和字体回收。
 
 `SonnetGpuProbeTest` 留在本树：它依赖本树 `SkijaTrailGpuTest` 的隐藏 SDL/OpenGL 和 MC RenderSystem 夹具，并实际执行 GPU 回读对照。需要显式 `-Dmuonium.ci.skipSkijaNative=false -Dmuonium.test.gpuTrails=true` 传进测试 JVM；普通 test 跳过它不构成 GPU 通过。此探针与源码/单测通过仍不等于 Minecraft 实际场景、光影或其他版本/加载器实测通过。验证范围仍遵守用户当轮授权，禁止自行扩展构建。
 
