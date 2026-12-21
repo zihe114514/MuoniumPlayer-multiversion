@@ -22,6 +22,17 @@ public final class RelayAccess {
         return available() && (check == null || check.getAsBoolean());
     }
 
+    private static volatile Supplier<javax.net.ssl.SSLContext> tls;
+    public static void registerTls(Supplier<javax.net.ssl.SSLContext> supplier) { tls = supplier; }
+
+    static java.net.http.HttpClient.Builder relayHttp(String url) {
+        var builder = java.net.http.HttpClient.newBuilder();
+        var supplier = tls;
+        if (supplier != null && !defaultServer().isEmpty() && defaultServer().equals(normalize(url)))
+            builder.sslContext(supplier.get());
+        return builder;
+    }
+
     private RelayAccess() {}
 
     public static void register(Supplier<String> endpoint, Function<String, CompletableFuture<String>> ticket) {

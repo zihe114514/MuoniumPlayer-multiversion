@@ -30,9 +30,7 @@ public final class JdkRelayTransport implements RelayTransport {
     /** 建连预算：TCP + TLS + HTTP 升级。比 mpsync 直连的 8 秒略宽，因为有 TLS。 */
     private static final int CONNECT_TIMEOUT_MS = 10_000;
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
+
 
     private volatile WebSocket socket;
     private volatile Listener listener;
@@ -44,6 +42,7 @@ public final class JdkRelayTransport implements RelayTransport {
     @Override
     public void connect(String url, Listener sink) throws Exception {
         this.listener = sink;
+        HttpClient http = RelayAccess.relayHttp(url).connectTimeout(Duration.ofSeconds(10)).build();
         CompletableFuture<WebSocket> pending = http.newWebSocketBuilder()
                 .connectTimeout(Duration.ofMillis(CONNECT_TIMEOUT_MS))
                 .buildAsync(URI.create(url), new Handler());
