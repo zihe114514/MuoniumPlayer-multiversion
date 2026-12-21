@@ -34,9 +34,10 @@ final class FirstLightFlow implements AutoCloseable {
     private final Runnable openDetails;
     private final Runnable openStudio;
     private final FirstLightMotion motion;
-    private static final Box LOCAL = new Box(-108, 86, 202, 40);
-    private static final Box SHARED = new Box(108, 86, 202, 40);
+    private static final Box LOCAL = new Box(149, 86, 122, 32);
+    private static final Box SHARED = new Box(-70, 86, 282, 44);
     private boolean requestedChange;
+    private boolean preferShared = UserStorage.recommendShared();
     private final FirstLightArt art = new FirstLightArt();
     private final MusicPlatform[] platforms = SourceStep.platforms();
     private final ThemePreset[] themes = Arrays.stream(ThemePreset.values())
@@ -74,6 +75,12 @@ final class FirstLightFlow implements AutoCloseable {
     void forward() {
         if (motion.target() == 0) {
             if (UserStorage.savingChoice()) return;
+            if (preferShared == UserStorage.nextLocal() && UserStorage.canShare()) {
+                OnboardingState.markIntroSeen();
+                requestedChange = true;
+                UserStorage.toggleIsolation();
+                return;
+            }
             if (pendingRestart()) {
                 host.skip();
                 return;
@@ -91,10 +98,8 @@ final class FirstLightFlow implements AutoCloseable {
             if (UserStorage.savingChoice()) return;
             boolean local = LOCAL.hit(u, v);
             if (local || SHARED.hit(u, v)) {
-                if (local != UserStorage.nextLocal()) {
-                    requestedChange = true;
-                    UserStorage.toggleIsolation();
-                }
+                preferShared = !local;
+                press[local ? 45 : 46] = 1;
                 return;
             }
         }
@@ -212,10 +217,10 @@ final class FirstLightFlow implements AutoCloseable {
         }
         label(pf32, "让音乐融入你的世界", 0, 20, WHITE);
         if (UserStorage.canShare()) {
-            boolean local = UserStorage.nextLocal();
+            boolean local = !preferShared;
             label(pf20, UserStorage.hasSharedSettings() ? "发现系统配置 · 为此实例选择保存位置" : "为此实例选择保存位置", 0, 49, WHITE);
             button(LOCAL, "仅此实例", 45, local);
-            button(SHARED, "使用系统配置", 46, !local);
+            button(SHARED, "系统共享  ·  推荐", 46, !local);
             String hint = UserStorage.savingChoice() ? "正在保存…"
                     : pendingRestart() ? "已保存。重启游戏后，用新配置继续引导。"
                     : requestedChange ? UserStorage.managementStatus()
@@ -224,11 +229,11 @@ final class FirstLightFlow implements AutoCloseable {
         } else {
             label(pf20, "当前使用实例配置", 0, 97, WHITE);
         }
-        if (!pendingRestart()) button(QUICK, "直接进入播放器", 3, false);
+        if (!pendingRestart()) button(QUICK, "保留当前配置并跳过", 3, false);
     }
 
     private boolean pendingRestart() {
-        return UserStorage.localOnly() != UserStorage.nextLocal();
+        return preferShared == UserStorage.localOnly() && UserStorage.localOnly() != UserStorage.nextLocal();
     }
 
     private void title(String title, String subtitle) {
@@ -343,7 +348,9 @@ final class FirstLightFlow implements AutoCloseable {
         }
         beginStep(alpha);
         label(pf24bold, "Muonium Player", 0, -232, WHITE);
-        button(NEXT, p < .5 ? (pendingRestart() ? "本次先进入播放器" : "开始体验") : p < 1.5 ? "继续" : "进入 HUD 工作室", 0, true);
+        String start = pendingRestart() ? "本次先进入播放器"
+                : preferShared == UserStorage.nextLocal() ? "确认并保存选择" : "开始体验";
+        button(NEXT, p < .5 ? start : p < 1.5 ? "继续" : "进入 HUD 工作室", 0, true);
         endStep();
     }
 

@@ -18,10 +18,15 @@ public final class UserStorage {
     public static boolean localOnly() { return LOCAL_ONLY; }
     public static boolean nextLocal() { return nextLocal; }
 
+    public static final int GUIDE_VERSION = InstanceProfile.GUIDE_VERSION;
+    public static String receipt() { return PROFILE.receipt; }
     public static String instanceScope() { return PROFILE.id + (LOCAL_ONLY ? "-local" : "-shared"); }
     public static boolean hasSharedSettings() { return PROFILE.sharedData; }
     public static boolean canShare() {
         return MEDIA_HOME != null && !Boolean.getBoolean("muonium.accounts.instanceOnly");
+    }
+    public static boolean recommendShared() {
+        return canShare() && (!nextLocal || (!Files.isRegularFile(MODE) && !PROFILE.explicitLocal));
     }
     public static boolean savingChoice() { return busy.get(); }
 

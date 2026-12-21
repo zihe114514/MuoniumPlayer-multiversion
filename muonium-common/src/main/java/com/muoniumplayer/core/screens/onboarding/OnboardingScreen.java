@@ -99,7 +99,6 @@ public final class OnboardingScreen extends ExtensionScreen
             stepIndex = OnboardingStep.APPEARANCE.ordinal();
             pageStartedAt = System.nanoTime();
         }, () -> {
-            saveConfiguration();
             HudStudioScreen.openFirstRun(OnboardingManager::skipAll);
         });
     }
@@ -820,13 +819,11 @@ public final class OnboardingScreen extends ExtensionScreen
 
     @Override
     public void skip() {
-        saveConfiguration();
         OnboardingManager.skip(this);
     }
 
     @Override
     public void finish() {
-        saveConfiguration();
         OnboardingManager.finish(this);
     }
 
@@ -919,16 +916,6 @@ public final class OnboardingScreen extends ExtensionScreen
         com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.setEnabled(value);
     }
 
-    private void saveConfiguration() {
-        MusicServices.setCurrentPlatform(selectedPlatform);
-        NCMTheme.setCurrent(selectedTheme);
-        if (fonts.isEmpty()) {
-            UiFontLibrary.restoreBuiltin();
-        } else {
-            UiFontLibrary.select(fonts.get(selectedFontIndex));
-        }
-        HudConfig.save();
-    }
 
     // ------------------------------------------------ 骨架之内的排布
     //

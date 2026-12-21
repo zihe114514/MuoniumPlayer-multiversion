@@ -14,6 +14,7 @@ class InstanceProfileTest {
         InstanceProfile initial = new InstanceProfile(home, a);
         assertTrue(initial.sharedData);
         assertFalse(initial.shared);
+        mark(a, initial);
         initial.choose(false);
         assertFalse(initial.shared);
         assertTrue(new InstanceProfile(home, a).shared);
@@ -28,8 +29,36 @@ class InstanceProfileTest {
         assertFalse(new InstanceProfile(null, dir).shared);
         var first = new InstanceProfile(dir, dir);
         assertFalse(first.sharedData);
+        mark(dir, first);
         first.choose(false);
         Files.writeString(dir.resolve("instances/" + first.id + ".profile"), "broken");
         assertFalse(new InstanceProfile(dir, dir).shared);
+    }
+    private static Path mark(Path instance, InstanceProfile profile) throws Exception {
+        Path marker = instance.resolve("config/muonium/onboarding.json");
+        Files.createDirectories(marker.getParent());
+        var json = new com.google.gson.JsonObject();
+        json.addProperty("schemaVersion", InstanceProfile.GUIDE_VERSION);
+        json.addProperty("scope", profile.id + "-local");
+        json.addProperty("receipt", profile.receipt);
+        json.addProperty("completed", true);
+        return Files.writeString(marker, json.toString());
+    }
+
+    @Test void samePathOnAnotherMachineOrWithoutMarkerCannotReusePermission(@TempDir Path home) throws Exception {
+        Path instance = home.resolve("game");
+        var first = new InstanceProfile(home, instance, "device-a");
+        Path marker = mark(instance, first);
+        first.choose(false);
+        assertTrue(new InstanceProfile(home, instance, "device-a").shared);
+        var other = new InstanceProfile(home, instance, "device-b");
+        assertNotEquals(first.id, other.id);
+        assertFalse(other.shared);
+        Files.delete(marker);
+        var fresh = new InstanceProfile(home, instance, "device-a");
+        assertFalse(fresh.shared);
+        assertNotEquals(first.receipt, fresh.receipt);
+        mark(instance, fresh);
+        assertFalse(new InstanceProfile(home, instance, "device-a").shared);
     }
 }

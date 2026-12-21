@@ -14,6 +14,8 @@ class OnboardingUpgradeTest {
         saved.addProperty("schemaVersion", 3);
         assertFalse(OnboardingState.matches(saved, "a-local"));
         saved.addProperty("scope", "a-local");
+        assertFalse(OnboardingState.matches(saved, "a-local"));
+        saved.addProperty("schemaVersion", 4);
         assertTrue(OnboardingState.matches(saved, "a-local"));
         assertFalse(OnboardingState.matches(saved, "b-local"));
         assertFalse(OnboardingState.matches(saved, "a-shared"));

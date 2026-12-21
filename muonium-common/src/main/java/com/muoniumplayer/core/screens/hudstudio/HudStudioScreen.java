@@ -120,8 +120,8 @@ public class HudStudioScreen extends GuiScreen {
     public void onGuiClosed() {
         // 退场动画没播完就被别的东西换掉了界面（比如一起听的跳转）：改动照常落盘，不丢。
         // 开着的输入框也先提交 —— 在数值框里敲了字还没按回车就退出，不该把这次的输入吞掉。
-        if (panelLayout != null) edit.closeOverlays(panelLayout);
-        HudConfig.save();
+        boolean changed = panelLayout != null && edit.closeOverlays(panelLayout);
+        if (changed || presets == null || drag.isDragging() || edit.dragging()) HudConfig.save();
     }
 
     @Override
@@ -453,7 +453,7 @@ public class HudStudioScreen extends GuiScreen {
 
     /** 真正关闭：交给打开它的那一屏。 */
     private void finish() {
-        HudConfig.save();
+        if (presets == null) HudConfig.save();
         if (onClosed != null) onClosed.run();
         else closeScreen();
     }

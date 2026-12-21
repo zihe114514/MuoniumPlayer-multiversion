@@ -2,8 +2,6 @@ package com.muoniumplayer.core.settings;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.channels.FileChannel;
-import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -72,8 +70,6 @@ public final class AccountStorage {
     private static volatile boolean failed;
 
     static File vault(File old) {
-        if (!WINDOWS && resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
-                System.getenv(), Files.exists(Path.of("/system/build.prop"))) == null) return old;
         originalRoot = old.toPath().toAbsolutePath().normalize();
         File parent = !WINDOWS && UserStorage.ROOT != null && old.isAbsolute()
                 ? UserStorage.ROOT.resolve("auth").toFile() : old;
@@ -85,7 +81,7 @@ public final class AccountStorage {
     public static String status() {
         if (failed) return "凭据保护异常或其他实例已更新，请重启后检查";
         if (cleanup != null) return cleanup;
-        if (protectedRoot == null) return "当前平台沿用原凭据格式，未加密";
+        if (protectedRoot == null) return "凭据保险库尚未初始化，禁止写入";
         String platform = WINDOWS ? "Windows 用户级加密" : System.getProperty("os.name").startsWith("Mac")
                 ? "macOS 钥匙串" : "Linux Secret Service";
         return legacy ? platform + " · 旧明文仍保留，请勿分享" : platform;
@@ -143,7 +139,7 @@ public final class AccountStorage {
     }
 
     static File privateSetting(File old) {
-        if (protectedRoot == null) return old;
+        if (protectedRoot == null) throw new IllegalStateException("Credential vault not initialized");
         // Do not share executable source scripts or proxy endpoints with unrelated instances.
         String id = java.util.UUID.nameUUIDFromBytes(old.toPath().toAbsolutePath().normalize().getParent().toString()
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
@@ -157,7 +153,7 @@ public final class AccountStorage {
     }
 
     public static void recover() {
-        if (protectedRoot == null) { recovery = "当前环境未启用系统加密"; return; }
+        if (protectedRoot == null) { recovery = "凭据保险库尚未初始化"; return; }
         recovery = "正在复核凭据…";
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
             int isolated = 0;
@@ -316,72 +312,20 @@ public final class AccountStorage {
         }
     }
 
-    /** A unique temporary file prevents concurrent instances from truncating each other's writes. */
+    /** Never fall back to plaintext when the OS provider is missing or the target is wrong. */
     public static void save(Path target, String contents) throws IOException {
         if (remoteLogout()) return;
-        if (protectedFile(target)) {
-            try { change(target, contents.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-            catch (IOException failure) { writeRejected.set(true); throw failure; }
-            return;
-        }
-        Path dir = target.toAbsolutePath().getParent();
-        Files.createDirectories(dir);
-        Path temp = Files.createTempFile(dir, ".account-", ".tmp");
         try {
-            Files.writeString(temp, contents);
-            publish(temp, target);
-        } finally {
-            Files.deleteIfExists(temp);
+            if (!protectedFile(target)) throw new IOException("Credential path outside the vault");
+            change(target, contents.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException failure) {
+            writeRejected.set(true);
+            throw failure;
         }
     }
 
-    // One JVM cannot hold two overlapping locks. Serialize just the final rename here,
-    // and coordinate other game processes through a stable, per-file lock.
-    private static synchronized void publish(Path temp, Path target) throws IOException {
-        Path lock = target.resolveSibling("." + target.getFileName() + ".lock");
-        try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             var guard = channel.lock()) {
-            try {
-                Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
-                Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-            Path marker = target.resolveSibling("." + target.getFileName() + ".imported");
-            if (!Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
-                try { Files.createFile(marker); }
-                catch (java.nio.file.FileAlreadyExistsException concurrent) { /* marked */ }
-            }
-        }
-    }
-
-    /** Import a known file once. Deleting the active copy on sign-out must not revive a stale login. */
     static void importOnce(Path target, Path... candidates) {
-        if (protectedFile(target)) { importProtected(target, candidates); return; }
-        Path marker = target.resolveSibling("." + target.getFileName() + ".imported");
-        if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) return;
-        try {
-            if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                for (Path old : candidates) {
-                    if (!Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(old.getParent())) continue;
-                    privateDirectory(target.getParent());
-                    Path temp = Files.createTempFile(target.getParent(), ".import-", ".tmp");
-                    try {
-                        try (var input = Files.newInputStream(old); var output = Files.newOutputStream(temp)) {
-                            input.transferTo(output);
-                        }
-                        Files.move(temp, target);
-                    } finally {
-                        Files.deleteIfExists(temp);
-                    }
-                    break;
-                }
-            }
-            if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) Files.createFile(marker);
-        } catch (java.nio.file.FileAlreadyExistsException concurrentImport) {
-            // The other instance installed its copy first.
-        } catch (IOException | SecurityException failure) {
-            System.err.println("[Music] Account import deferred, original retained: " + target.getFileName());
-        }
+        if (!protectedFile(target)) throw new IllegalArgumentException("Credential import outside the vault");
+        importProtected(target, candidates);
     }
 }

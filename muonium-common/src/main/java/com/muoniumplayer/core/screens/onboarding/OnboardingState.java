@@ -17,7 +17,7 @@ import java.nio.file.StandardCopyOption;
 public final class OnboardingState {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Object LOCK = new Object();
-    private static final int GUIDE_VERSION = 3;
+    private static final int GUIDE_VERSION = UserStorage.GUIDE_VERSION;
     private static boolean loaded;
     private static boolean completed;
     /**
@@ -92,7 +92,8 @@ public final class OnboardingState {
         if (!file.isFile()) return;
         try {
             JsonObject root = JsonConfigStorage.readObject(file, GSON);
-            if (!matches(root, UserStorage.instanceScope())) return;
+            if (!matches(root, UserStorage.instanceScope()) || !root.has("receipt")
+                    || !UserStorage.receipt().equals(root.get("receipt").getAsString())) return;
             completed = root.has("completed") && root.get("completed").getAsBoolean();
             introSeen = completed || root.has("introSeen") && root.get("introSeen").getAsBoolean();
         } catch (Throwable ignored) {
@@ -115,6 +116,7 @@ public final class OnboardingState {
         JsonObject root = new JsonObject();
         root.addProperty("schemaVersion", GUIDE_VERSION);
         root.addProperty("scope", UserStorage.instanceScope());
+        root.addProperty("receipt", UserStorage.receipt());
         root.addProperty("completed", completed);
         root.addProperty("introSeen", introSeen);
         try {
