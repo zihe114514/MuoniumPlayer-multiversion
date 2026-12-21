@@ -1,5 +1,8 @@
 package com.muoniumplayer.party.ui;
 
+import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
+import static com.muoniumplayer.party.ui.PartyStyle.*;
 import com.muoniumplayer.core.rendering.ui.control.UniformRows;
 import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
 import com.muoniumplayer.core.rendering.ui.widgets.DialogText;
@@ -114,7 +117,6 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private static final int OK_COLOR = 0x53C68C;
     private static final int WARN_COLOR = 0xD5A44A;
-    private static final int ERROR_COLOR = 0xF1767D;
     private static final int VIP_COLOR = 0xE0B152;
 
     /** 头像底色：按名字散列取一个，让成员列表有可辨识的色块而不是一片灰。 */
@@ -178,15 +180,6 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private static final double ROW_INSET = 3.0;
 
-    /** 按钮配色。 */
-    private static final int STYLE_PLAIN = 0;
-    private static final int STYLE_PRIMARY = 1;
-    private static final int STYLE_DANGER = 2;
-    private static final int STYLE_ROW = 3;
-    private static final int STYLE_ROW_DANGER = 4;
-    private static final int STYLE_ROW_PRIMARY = 5;
-    private static final int STYLE_GHOST = 6;
-
     private enum Page { OVERVIEW, CREATE, JOIN, INVITE, LINK, PLAYLIST, DIRECT, RELAY }
 
     private enum Tab { ROOM, QUEUE, MEMBERS, ONLINE, DISCOVER, INVITES }
@@ -205,6 +198,10 @@ public final class MpPartyOverlay extends NCMPanel {
     private double bannerInset;
     /** 内容区的显隐进度：切页签时先落到 0 再换页，全程只有一页可见，不会互相压住。 */
     private double paneFade = 1.0;
+    private final ExponentialFollow paneMotion = new ExponentialFollow(1);
+    private final ExponentialFollow opening = new ExponentialFollow(0);
+    private final ExponentialFollow resize = new ExponentialFollow(0);
+    private int paneDirection;
 
     /** 当前页的输入框（没有输入框的页为 null）。 */
     private TextFieldWidget field;
@@ -362,6 +359,8 @@ public final class MpPartyOverlay extends NCMPanel {
         field = null;
         pendingTab = null;
         paneFade = 1.0;
+        paneMotion.jump(1);
+        paneDirection = 0;
         resetProgressBarDrag();
         // 回过大厅之后，直连页的返回键就该回大厅了；「来自二级菜单」只在 openDirect
         // 落地的第一屏成立。
@@ -436,19 +435,20 @@ public final class MpPartyOverlay extends NCMPanel {
         if (next == tab) {
             pendingTab = null;
         } else if (next != pendingTab) {
+            paneDirection = Integer.compare(next.ordinal(), tab.ordinal());
             pendingTab = next;
         }
     }
 
     private void advanceTabFade() {
         if (pendingTab != null) {
-            paneFade = Interpolations.interpolate(paneFade, 0.0, .75f);
+            paneFade = follow(paneMotion, 0, 15);
             if (paneFade < .06) {
                 tab = pendingTab;
                 pendingTab = null;
             }
         } else {
-            paneFade = Interpolations.interpolate(paneFade, 1.0, .55f);
+            paneFade = follow(paneMotion, 1, 32);
         }
     }
 
@@ -760,9 +760,16 @@ public final class MpPartyOverlay extends NCMPanel {
 
         // 阻尼略低于临界值：滑到位时有一丝回弹，停得干净又不呆板。
         final SpringAnimation slideX = new SpringAnimation(new SpringParams(.8, 20.0, 220.0, false));
+        final RoundedRectWidget rail = new RoundedRectWidget();
+        strip.addChild(rail);
+        rail.setClickable(false).setRadius(17).setBeforeRenderCallback(() -> {
+            rail.setBounds(strip.getWidth() + 4, 34);
+            rail.setPosition(-2, -2);
+            rail.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+        });
         final RoundedRectWidget indicator = new RoundedRectWidget();
         strip.addChild(indicator);
-        indicator.setClickable(false).setRadius(9);
+        indicator.setClickable(false).setRadius(15);
         indicator.setGlassRim(GlassLook.Surface.PLAYER);
         indicator.setBeforeRenderCallback(() -> {
             double slot = slotWidth(strip, count);
@@ -773,10 +780,10 @@ public final class MpPartyOverlay extends NCMPanel {
             indicator.setBounds(slot, 30);
             indicator.setPosition(x, 0);
             indicator.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .16));
-            indicator.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .38f));
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .32));
+            indicator.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .95f));
         });
-        stroke(indicator, 9, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> .5);
+        stroke(indicator, 15, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> .5);
 
         for (int index = 0; index < count; index++) {
             buildTab(strip, order[index], index, count);
@@ -864,6 +871,13 @@ public final class MpPartyOverlay extends NCMPanel {
             hit.setClickable(can);
             hit.setAlpha(can ? 1f : .3f);
         });
+        final RoundedRectWidget highlight = new RoundedRectWidget();
+        hit.addChild(highlight);
+        highlight.setClickable(false).setRadius(15).setBeforeRenderCallback(() -> {
+            highlight.setBounds(hit.getWidth(), hit.getHeight());
+            highlight.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
+            highlight.setAlpha((float) (hover[0] * .12));
+        });
 
         // 图标 + 文字整组居中：各自居中会让文字偏右、图标偏左，中间裂开一道缝。
         // 槽位装不下整组（窄弹窗下每槽只剩 ~46px）时退成「只画图标」：文字硬塞进去
@@ -910,10 +924,10 @@ public final class MpPartyOverlay extends NCMPanel {
         final RoundedRectWidget card = card(host, 82, 138);
         // This is the dominant inner surface, so it gets a real lens rather than only an outline.
         card.setGlassPlate(GlassLook.Surface.PLAYER);
-        final Wash gloss = new Wash(false, 12.0);
+        final Wash gloss = new Wash(false, 17.0);
         card.addChild(gloss);
         gloss.setBeforeRenderCallback(() -> {
-            gloss.tint(0xFFFFFF, 0xFFFFFF);
+            gloss.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
             gloss.alphas(.075, 0.0);
             gloss.setBounds(Math.max(1, card.getWidth()), Math.min(72, card.getHeight()));
             gloss.setPosition(0, 0);
@@ -1310,18 +1324,19 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private void buildHeroCard(final Panel host) {
         final RoundedRectWidget card = roomCard(host, 46, 124);
-        // 卡片底色额外压一层主色渐变：只有 6%~0%，但足够把「正在放」这块地方托起来。
-        final Wash wash = new Wash(false, 12.0);
+        // 在播卡跟随当前主色。
+        final Wash wash = new Wash(false, 17.0);
         card.addChild(wash);
         wash.setClickable(false).setBeforeRenderCallback(() -> {
             wash.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                     NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-            wash.alphas(.10, 0.0);
+            wash.alphas(.21, .04);
             wash.setBounds(Math.max(1, card.getWidth()), Math.max(1, card.getHeight()));
             wash.setPosition(0, 0);
         });
 
         buildCover(card);
+        buildPlaybackPulse(card);
 
         LabelWidget title = label(card, () -> {
             MpTrack track = MpPartyClient.currentTrack();
@@ -1330,7 +1345,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, FontManager.pf16bold);
         title.setBeforeRenderCallback(() -> {
             title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            title.setMaxWidth(Math.max(1, card.getWidth() - 140));
+            title.setMaxWidth(Math.max(1, card.getWidth() - (card.getWidth() >= 400 ? 204 : 140)));
             title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             title.setPosition(116, 20);
         });
@@ -1342,7 +1357,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, FontManager.pf12);
         artist.setBeforeRenderCallback(() -> {
             artist.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            artist.setMaxWidth(Math.max(1, card.getWidth() - 140));
+            artist.setMaxWidth(Math.max(1, card.getWidth() - (card.getWidth() >= 400 ? 204 : 140)));
             artist.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             artist.setPosition(116, 44);
         });
@@ -1610,7 +1625,7 @@ public final class MpPartyOverlay extends NCMPanel {
                 text = () -> labels[slot];
                 glyph = () -> glyphs[slot];
             }
-            final int style = slot == 4 ? STYLE_DANGER : (slot == 2 ? STYLE_GHOST : STYLE_GHOST);
+            final int style = slot == 4 ? STYLE_DANGER : STYLE_GHOST;
             btn(host, glyph, text, null, actions[slot], style, b -> {
                 double total = Math.max(1, host.getWidth() - PAD * 2);
                 double w = (total - 8 * 4) / 5.0;
@@ -2235,7 +2250,7 @@ public final class MpPartyOverlay extends NCMPanel {
         final ListView[] shelf = new ListView[1];
         final RoundedRectWidget channelCard = card(host, 0, 62);
         // 频道卡压一层横向渐变：它是这一页唯一的「全服入口」，值得比普通行重一点。
-        final Wash wash = new Wash(true, 12.0);
+        final Wash wash = new Wash(true, 17.0);
         channelCard.addChild(wash);
         wash.setClickable(false).setBeforeRenderCallback(() -> {
             boolean on = MpPartyClient.channelEnabled();
@@ -2828,7 +2843,7 @@ public final class MpPartyOverlay extends NCMPanel {
         RoundedRectWidget plate = new RoundedRectWidget();
         dialog.addChild(plate);
         plate.setGlassRim(GlassLook.Surface.PLAYER);
-        plate.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
+        plate.setClickable(false).setRadius(17).setBeforeRenderCallback(() -> {
             plate.setBounds(Math.max(1, dialog.getWidth() - 40), relayLayout.length(dialog.getHeight(), 64));
             plate.setPosition(20, relayLayout.top(dialog.getHeight()));
             plate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
@@ -3249,7 +3264,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
         final RoundedRectWidget bg = new RoundedRectWidget();
         menu.addChild(bg);
-        bg.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
+        bg.setClickable(false).setRadius(14).setBeforeRenderCallback(() -> {
             bg.setMargin(0);
             bg.setBounds(Math.max(1, menu.getWidth()), Math.max(1, menu.getHeight()));
             bg.setPosition(0, 0);
@@ -3257,7 +3272,7 @@ public final class MpPartyOverlay extends NCMPanel {
             bg.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
         bg.setGlassSheet(GlassLook.Surface.PLAYER);
-        stroke(bg, 10, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .8);
+        stroke(bg, 14, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .8);
 
         // 标题行：「随机排入」说了这层菜单在问什么，数量行才是可选项。
         final LabelWidget head = label(menu, () -> shuffleMenuFor == null ? "随机排入"
@@ -3406,14 +3421,14 @@ public final class MpPartyOverlay extends NCMPanel {
                                        final double x, final double y, final double width) {
         final RoundedRectWidget surface = new RoundedRectWidget();
         dialog.addChild(surface);
-        surface.setClickable(false).setRadius(8).setBeforeRenderCallback(() -> {
+        surface.setClickable(false).setRadius(12).setBeforeRenderCallback(() -> {
             boolean friend = page == Page.RELAY;
             surface.setBounds(Math.max(1, width < 0 ? dialog.getWidth() - 40 : width),
                     friend ? relayLayout.length(dialog.getHeight(), 36) : 36);
             surface.setPosition(x, friend ? relayLayout.y(dialog.getHeight(), y) : y);
             surface.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
         });
-        stroke(surface, 8, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
+        stroke(surface, 12, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
 
         final TextFieldWidget input = new TextFieldWidget(FontManager.pf12);
         dialog.addChild(input);
@@ -3448,6 +3463,7 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private Panel createDialog(final double preferredWidth, final DoubleSupplier preferredHeight,
                                final Runnable perFrame) {
+        opening.jump(0);
         presentation = 0.0;
         dialogHeight = 0.0;
 
@@ -3465,29 +3481,29 @@ public final class MpPartyOverlay extends NCMPanel {
 
         final Panel dialog = DialogWidgets.dialog(this);
         dialog.setBeforeRenderCallback(() -> {
-            presentation = Interpolations.interpolate(presentation, 1.0, .2f);
+            presentation = follow(opening, 1, 38);
             double width = DialogWidgets.fit(preferredWidth, getWidth());
             double target = DialogWidgets.fit(preferredHeight.getAsDouble(), getHeight());
-            dialogHeight = dialogHeight <= 0.0 ? target
-                    : Interpolations.interpolate(dialogHeight, target, .22f);
+            if (dialogHeight <= 0) resize.jump(target);
+            dialogHeight = follow(resize, target, 42);
             DialogWidgets.center(dialog, width, dialogHeight, presentation, 12);
             if (perFrame != null) perFrame.run();
         });
 
-        final RoundedRectWidget background = DialogWidgets.background(dialog, 14,
+        final RoundedRectWidget background = DialogWidgets.background(dialog, 22,
                 () -> NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
 
         // 顶部一道极淡的白色高光：把标题栏那一段轻轻托起来，弹窗就不是一块死板。
-        final Wash gloss = new Wash(false, 14.0);
+        final Wash gloss = new Wash(false, 22.0);
         background.addChild(gloss);
         gloss.setBeforeRenderCallback(() -> {
-            gloss.tint(0xFFFFFF, 0xFFFFFF);
-            gloss.alphas(.055, 0.0);
+            gloss.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
+            gloss.alphas(.085, 0.0);
             gloss.setBounds(Math.max(1, background.getWidth()), 104);
             gloss.setPosition(0, 0);
         });
 
-        stroke(background, 14, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .9);
+        stroke(background, 22, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .9);
         return dialog;
     }
 
@@ -3621,7 +3637,8 @@ public final class MpPartyOverlay extends NCMPanel {
         panel.setBeforeRenderCallback(() -> {
             panel.setBounds(Math.max(1, dialog.getWidth()),
                     Math.max(1, dialog.getHeight() - CONTENT_TOP - CONTENT_BOTTOM));
-            panel.setPosition(0, CONTENT_TOP + (1.0 - paneFade) * 8.0);
+            double offset = (pendingTab == null ? 1 : -1) * paneDirection * (1 - paneFade);
+            panel.setPosition(12 * offset, CONTENT_TOP + (1 - paneFade) * 3);
             panel.setAlpha((float) clamp01(paneFade));
         });
         return panel;
@@ -3650,12 +3667,12 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private RoundedRectWidget cardAt(final Panel host, final DoubleSupplier top, final double height) {
-        final RoundedRectWidget widget = DialogWidgets.card(host, new RoundedRectWidget(), 12);
+        final RoundedRectWidget widget = DialogWidgets.card(host, new RoundedRectWidget(), 17);
         widget.setClickable(false);
         widget.setBeforeRenderCallback(() -> DialogWidgets.placeCard(widget, PAD, top.getAsDouble(), height, 0,
                 mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
                         NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), .82), .82f));
-        stroke(widget, 12, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
+        stroke(widget, 17, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
         return widget;
     }
 
@@ -3728,7 +3745,7 @@ public final class MpPartyOverlay extends NCMPanel {
         list.addChild(bg);
         // 不可点：它铺满整行，可点的话会把行自己的悬停判定顶掉。
         bg.setClickable(false);
-        bg.setRadius(10);
+        bg.setRadius(14);
         bg.setGlassRim(GlassLook.Surface.PLAYER);
         bg.setBeforeRenderCallback(() -> {
             // 级联入场：切到这一页时行一条一条落下来，而不是整块一起闪出来。
@@ -3753,7 +3770,7 @@ public final class MpPartyOverlay extends NCMPanel {
                     1.0 + (ROW_INSET / w) * bg.hover);
         });
 
-        stroke(bg, 10, () -> mix(NCMScreen.getColor(NCMScreen.ColorType.BORDER),
+        stroke(bg, 14, () -> mix(NCMScreen.getColor(NCMScreen.ColorType.BORDER),
                 NCMScreen.getColor(NCMScreen.ColorType.ACCENT), bg.hover * .5),
                 () -> .4 + bg.hover * .4);
 
@@ -4083,56 +4100,26 @@ public final class MpPartyOverlay extends NCMPanel {
 
         final RoundedButtonWidget button = new RoundedButtonWidget(() -> "", FontManager.pf12bold);
         host.addChild(button);
-        button.setRadius(row ? 7 : 9);
+        final double radius = row ? 11 : 16;
+        button.setRadius(radius);
+        final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
         button.setGlassRim(GlassLook.Surface.PLAYER);
-        button.onPrimaryClick(enabled, action);
+        button.onPrimaryClick(enabled, () -> {
+            feedback.click();
+            action.run();
+        });
         button.setBeforeRenderCallback(() -> {
             boolean usable = enabled == null || enabled.getAsBoolean();
-            hover[0] = Interpolations.interpolate(hover[0], usable && button.isHovering() ? 1.0 : 0.0, .25f);
+            feedback.update(usable && button.isHovering());
+            hover[0] = feedback.hover();
+            double press = feedback.press();
             layout.apply(button);
 
-            int page = NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND);
-            int surface = NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND);
-            int hovered = NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER);
-            int input = NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND);
-            int accent = NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
-            switch (style) {
-                case STYLE_PRIMARY:
-                    button.setColor(mix(accent, 0xFFFFFF, hover[0] * .18));
-                    ink[0] = 0xFFFFFF;
-                    break;
-                case STYLE_DANGER:
-                    button.setColor(mix(surface, ERROR_COLOR, .3 + hover[0] * .55));
-                    ink[0] = 0xFFFFFF;
-                    break;
-                case STYLE_ROW:
-                    button.setColor(mix(input, hovered, hover[0]));
-                    ink[0] = NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT);
-                    break;
-                case STYLE_ROW_PRIMARY:
-                    // 平时只有一圈主色描边和主色字，鼠标进来才填实 —— 「可以点」不必靠色块喊。
-                    button.setColor(mix(page, accent, .1 + hover[0] * .72));
-                    ink[0] = mix(accent, 0xFFFFFF, hover[0]);
-                    break;
-                case STYLE_ROW_DANGER:
-                    button.setColor(mix(page, ERROR_COLOR, .08 + hover[0] * .68));
-                    ink[0] = mix(ERROR_COLOR, 0xFFFFFF, hover[0]);
-                    break;
-                case STYLE_GHOST:
-                    // 幽灵：平时几乎只有一圈描边和字，悬停才浮出底色。
-                    button.setColor(mix(page, hovered, hover[0] * .85));
-                    ink[0] = mix(secondary(),
-                            NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), hover[0]);
-                    break;
-                default:
-                    button.setColor(mix(page, surface, .8 + hover[0] * .5));
-                    ink[0] = NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT);
-                    break;
-            }
+            ink[0] = paintButton(button, style, hover[0], press);
             button.setClickable(usable);
             // getAlpha() 已经是「父 alpha × 自身 alpha」，这里只给自身那一份，不要再乘一次父级。
             button.setAlpha(usable ? 1f : (row || style == STYLE_GHOST ? 0f : .35f));
-            float fill = outlined ? (float) (.20 + hover[0] * .58) : (float) (.72 + hover[0] * .20);
+            float fill = outlined ? (float) (.56 + hover[0] * .28 + press * .16) : 1f;
             button.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, fill));
         });
         final double box = row ? ICON_S : ICON_M;
@@ -4141,22 +4128,24 @@ public final class MpPartyOverlay extends NCMPanel {
             final LabelWidget caption = label(button, text, FontManager.pf12bold);
             caption.setBeforeRenderCallback(() -> {
                 caption.setColor(ink[0]);
-                caption.setPosition(content.textLeft(), inkTop(caption, button.getHeight() * .5));
+                caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+                caption.setMaxWidth(content.textLimit());
+                caption.setPosition(content.textLeft(), inkTop(caption, button.getHeight() * .5) + feedback.press());
             });
         }
         if (glyph != null) {
-            icon(button, glyph, box, content::iconCenter, () -> button.getHeight() * .5, () -> ink[0]);
+            icon(button, glyph, box, content::iconCenter, () -> button.getHeight() * .5 + feedback.press(), () -> ink[0]);
         }
 
         if (outlined) {
-            stroke(button, row ? 7 : 9, () -> {
+            stroke(button, radius, () -> {
                 int border = NCMScreen.getColor(NCMScreen.ColorType.BORDER);
                 if (style == STYLE_ROW_PRIMARY) {
                     return mix(border, NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .8);
                 }
                 if (style == STYLE_ROW_DANGER) return mix(border, ERROR_COLOR, .72);
                 return mix(border, NCMScreen.getColor(NCMScreen.ColorType.ACCENT), hover[0] * .55);
-            }, () -> .55 + hover[0] * .35);
+            }, () -> .22 + hover[0] * .48);
         }
         return button;
     }

@@ -15,6 +15,13 @@ import java.util.function.Supplier;
 public final class SheetButton extends RoundedButtonWidget {
     public enum Tone { NORMAL, PRIMARY, CONFIRMED, DESTRUCTIVE }
 
+    private boolean tonal;
+
+    /** Opt in to the listening sheet’s pill controls without changing other dialogs. */
+    public void useTonalStyle() {
+        tonal = true;
+    }
+
     private Tone tone = Tone.NORMAL;
     private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
 
@@ -37,6 +44,7 @@ public final class SheetButton extends RoundedButtonWidget {
     @Override
     public void resetForReuse() {
         super.resetForReuse();
+        tonal = false;
         feedback.reset();
     }
 
@@ -65,8 +73,21 @@ public final class SheetButton extends RoundedButtonWidget {
             case CONFIRMED -> UiColors.mixOpaque(0x53C68C, 0xFFFFFF, hover * .12);
             case DESTRUCTIVE -> UiColors.mixOpaque(background, 0xF1767D, .3 + hover * .55);
         };
-        setColor(UiColors.mixOpaque(fill, 0xFFFFFF, feedback.press() * .12));
-        setTextColor(tone == Tone.NORMAL ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT) : 0xFFFFFF);
+        int text = tone == Tone.NORMAL ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT) : 0xFFFFFF;
+        if (tonal) {
+            int primary = NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT);
+            if (tone == Tone.NORMAL) {
+                fill = UiColors.mixOpaque(fill, NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .10 + .11 * hover);
+            } else if (tone == Tone.PRIMARY) {
+                text = com.muoniumplayer.core.screens.ncm.SPlayerStyle.onPrimary();
+            } else {
+                int tint = tone == Tone.CONFIRMED ? 0x53C68C : 0xF1767D;
+                fill = UiColors.mixOpaque(background, tint, .13 + .17 * hover);
+                text = UiColors.mixOpaque(primary, tint, .44);
+            }
+        }
+        setColor(UiColors.mixOpaque(fill, tonal ? text : 0xFFFFFF, feedback.press() * .12));
+        setTextColor(text);
         setFillAlpha(solid ? 1f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1f));
         super.onRender(mouseX, mouseY);
     }

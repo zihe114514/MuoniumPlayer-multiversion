@@ -75,11 +75,12 @@ final class ListenRoomView {
         host.addChild(card);
         card.setGlassRim(GlassLook.Surface.PLAYER);
         card.setClickable(false);
-        card.setRadius(10);
+        card.setRadius(17);
         card.setBeforeRenderCallback(() -> {
             card.setBounds(Math.max(1, host.getWidth() - 32), 58);
             card.setPosition(16, 64);
-            card.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+            card.setColor(NcmSheet.mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .14));
             card.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
@@ -205,8 +206,9 @@ final class ListenRoomView {
         SheetButton toggle = new SheetButton(host,
                 () -> ListenTogetherSettings.isSkipVipWhenRoomHasNonVip()
                         ? "自动跳过 VIP 专享 · 开" : "自动跳过 VIP 专享 · 关",
-                FontManager.pf10bold, 6, () -> ListenTogetherSettings.setSkipVipWhenRoomHasNonVip(
+                FontManager.pf10bold, 10, () -> ListenTogetherSettings.setSkipVipWhenRoomHasNonVip(
                         !ListenTogetherSettings.isSkipVipWhenRoomHasNonVip()));
+        toggle.useTonalStyle();
         toggle.setBeforeRenderCallback(() -> {
             toggle.tone(ListenTogetherSettings.isSkipVipWhenRoomHasNonVip()
                     ? SheetButton.Tone.PRIMARY : SheetButton.Tone.NORMAL);
@@ -258,13 +260,14 @@ final class ListenRoomView {
         });
 
         SheetButton copy = new SheetButton(host, () -> isCopiedHintVisible(valueSupplier) ? "已复制" : buttonText,
-                FontManager.pf12bold, 7, () -> {
+                FontManager.pf12bold, 13, () -> {
                     String text = valueSupplier.get();
                     if (text == null || text.isEmpty()) return;
                     KeyboardUtils.setClipboardString(text);
                     copiedRow = valueSupplier;
                     copiedAtMillis = System.currentTimeMillis();
                 });
+        copy.useTonalStyle();
         copy.setBeforeRenderCallback(() -> {
             copy.setBounds(84, 26);
             copy.setPosition(host.getWidth() - reservedRight - 84, y + 4);
@@ -345,16 +348,17 @@ final class ListenRoomView {
         chip.addChild(chipText);
         chipText.setClickable(false);
         chipText.setBeforeRenderCallback(() -> {
-            chipText.setColor(0xFFFFFF);
+            chipText.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             chipText.setPosition(chip.getWidth() * .5 - chipText.getWidth() * .5,
                     Math.max(1.0, (chip.getHeight() - chipText.getHeight()) * .5));
         });
     }
 
     private void addFooterButtons(final Panel host) {
-        SheetButton sync = new SheetButton(host, () -> "同步一次", FontManager.pf12bold, 8,
+        SheetButton sync = new SheetButton(host, () -> "同步一次", FontManager.pf12bold, 16,
                 () -> ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST,
                 ListenTogetherService::syncOnce);
+        sync.useTonalStyle();
         sync.setBeforeRenderCallback(() -> {
             boolean guest = ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST;
             sync.place(host.getHeight() - 62, 0, 2, 32);
@@ -364,7 +368,8 @@ final class ListenRoomView {
         });
 
         SheetButton leave = new SheetButton(host, () -> ListenTogetherService.getRole() == ListenTogetherService.Role.HOST
-                ? "结束房间" : "退出房间", FontManager.pf12bold, 8, ListenTogetherService::leave);
+                ? "结束房间" : "退出房间", FontManager.pf12bold, 16, ListenTogetherService::leave);
+        leave.useTonalStyle();
         leave.tone(SheetButton.Tone.DESTRUCTIVE);
         leave.setBeforeRenderCallback(() -> {
             boolean guest = ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST;

@@ -108,7 +108,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
         header(full, PartyIcons.HEADPHONES, "一起听", () -> {
             if (ListenTogetherService.isActive()) return ListenTogetherService.backendLabel() + " · 已连接";
             if (builtWithRoom) return "与房间成员同步播放";
-            return builtWithRelay ? "创建房间，或用朋友发来的房间号加入" : "选择一种连接方式";
+            return builtWithRelay ? "创建房间，或用朋友发来的邀请码加入" : "选择一种连接方式";
         }, ListenTogetherOverlay::accent);
         full.setBeforeRenderCallback(() -> {
             full.setBounds(0, 0, dialog.getWidth(), 64);
@@ -156,11 +156,12 @@ public final class ListenTogetherOverlay extends NcmSheet {
         if (inSession || relayAvailable) {
             var row = strip(list, 122);
             var panel = plain(card(row, 0, () -> 3, () -> 111,
-                    () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), accent(), .12)));
+                    () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), accent(), .17)));
+            panel.setRadius(18);
             icon(panel, PartyIcons.GROUP, ICON_L, () -> 28, () -> 31, ListenTogetherOverlay::accent);
             line(panel, this::summary, 51, 21, 96, true);
             line(panel, () -> {
-                if (!inSession) return "不必在同一个游戏服务器，分享六位房间号即可";
+                if (!inSession) return "跨服收听，只需六位邀请码";
                 if (MpRelay.engaged() && MpRelay.instance().isPending()) return "可以返回连接页取消";
                 var song = MpPartyClient.currentTrack();
                 return song == null ? "去房间点一首歌" : "正在听  " + song.name;
@@ -224,6 +225,16 @@ public final class ListenTogetherOverlay extends NcmSheet {
     private void route(Panel host, int slot, String glyph, String title, Supplier<String> detail, Runnable open) {
         var tile = card(host, slot, () -> 2, () -> 49,
                 () -> NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+        tile.setRadius(14);
+        RoundedRectWidget halo = new RoundedRectWidget();
+        tile.addChild(halo);
+        halo.setClickable(false).setRadius(12).setBeforeRenderCallback(() -> {
+            double size = 30 + 3 * tile.hover;
+            halo.setBounds(size, size);
+            halo.setPosition(25 - size / 2, 24 - size / 2);
+            halo.setColor(accent());
+            halo.setAlpha((float) (.11 + .13 * tile.hover));
+        });
         tile.setClickable(true).setShouldOverrideMouseCursor(true);
         tile.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
@@ -232,9 +243,9 @@ public final class ListenTogetherOverlay extends NcmSheet {
             return true;
         });
         icon(tile, glyph, ICON_M, () -> 25, () -> 24, ListenTogetherOverlay::accent);
-        line(tile, () -> title, 46, 16, 34, true);
-        line(tile, detail, 46, 34, 34, false);
-        icon(tile, PartyIcons.CHEVRON_RIGHT, ICON_M, () -> tile.getWidth() - 18, () -> 24,
+        line(tile, () -> title, 50, 16, 34, true);
+        line(tile, detail, 50, 34, 34, false);
+        icon(tile, PartyIcons.CHEVRON_RIGHT, ICON_M, () -> tile.getWidth() - 21 + 4 * tile.hover, () -> 24,
                 () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
     }
 
@@ -246,10 +257,11 @@ public final class ListenTogetherOverlay extends NcmSheet {
 
     private void homeButton(Panel host, double y, int column, int count, boolean primary,
                             Supplier<String> text, Runnable action) {
-        SheetButton button = new SheetButton(host, text, FontManager.pf12bold, 9, () -> {
+        SheetButton button = new SheetButton(host, text, FontManager.pf12bold, 17, () -> {
             roomError = "";
             action.run();
         });
+        button.useTonalStyle();
         button.tone(primary ? SheetButton.Tone.PRIMARY : SheetButton.Tone.NORMAL);
         button.setBeforeRenderCallback(() -> button.place(y, column, count, 34));
     }
@@ -322,57 +334,23 @@ public final class ListenTogetherOverlay extends NcmSheet {
         page = Page.OFFICIAL;
         inviteField = null;
 
-        final Panel dialog = sheet(452, () -> 232.0);
+        final Panel dialog = sheet(452, () -> 202.0);
         addTitle(dialog, "官方一起听 · " + ListenTogetherService.backendLabel(),
                 "用你的 " + ListenTogetherService.backendLabel() + " 账号开房，或加入好友的房间");
 
-        LabelWidget createTitle = new LabelWidget("创建房间", FontManager.pf14bold);
-        dialog.addChild(createTitle);
-        createTitle.setClickable(false);
-        createTitle.setBeforeRenderCallback(() -> {
-            createTitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            createTitle.setPosition(16, 66);
-        });
-        LabelWidget createSub = new LabelWidget(
-                ListenTogetherService.ownedByKuGou()
-                        ? "生成房间与邀请码，你的播放、暂停、切歌同步给好友"
-                        : "生成房间与分享链接，你的播放、暂停、切歌同步给好友",
-                FontManager.pf12);
-        dialog.addChild(createSub);
-        createSub.setClickable(false);
-        createSub.setBeforeRenderCallback(() -> {
-            createSub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            createSub.setMaxWidth(Math.max(1, dialog.getWidth() - 32));
-            createSub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            createSub.setPosition(16, 88);
-        });
-
-        LabelWidget joinTitle = new LabelWidget("加入房间", FontManager.pf14bold);
-        dialog.addChild(joinTitle);
-        joinTitle.setClickable(false);
-        joinTitle.setBeforeRenderCallback(() -> {
-            joinTitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            joinTitle.setPosition(16, 118);
-        });
-        LabelWidget joinSub = new LabelWidget("粘贴好友发来的分享链接或邀请码", FontManager.pf12);
-        dialog.addChild(joinSub);
-        joinSub.setClickable(false);
-        joinSub.setBeforeRenderCallback(() -> {
-            joinSub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            joinSub.setMaxWidth(Math.max(1, dialog.getWidth() - 32));
-            joinSub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            joinSub.setPosition(16, 140);
-        });
-
-        SheetButton create = new SheetButton(dialog, () -> "创建房间", FontManager.pf12bold, 8, () -> {
-            ListenTogetherService.createRoom();
-            showOverview();
-        });
-        create.tone(SheetButton.Tone.PRIMARY);
-        create.setBeforeRenderCallback(() -> create.place(dialog.getHeight() - 56, 0, 2, 34));
-
-        SheetButton join = new SheetButton(dialog, () -> "加入房间", FontManager.pf12bold, 8, this::showJoinPage);
-        join.setBeforeRenderCallback(() -> join.place(dialog.getHeight() - 56, 1, 2, 34));
+        var list = feed(body(dialog, () -> 66, () -> 12));
+        route(strip(list, 58), 0, PartyIcons.ADD, "创建房间",
+                () -> ListenTogetherService.ownedByKuGou()
+                        ? "生成邀请码，将播放、暂停和切歌同步给好友"
+                        : "生成分享链接，将播放、暂停和切歌同步给好友",
+                () -> {
+                    ListenTogetherService.createRoom();
+                    showOverview();
+                });
+        route(strip(list, 58), 1, PartyIcons.KEY, "加入房间",
+                () -> ListenTogetherService.ownedByKuGou()
+                        ? "粘贴好友发来的酷狗邀请码"
+                        : "粘贴分享链接或填写房间号", this::showJoinPage);
     }
 
     private void openDirectRoom() {
@@ -411,7 +389,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
         dialog.addChild(surface);
         surface.setGlassRim(GlassLook.Surface.PLAYER);
         surface.setClickable(false);
-        surface.setRadius(7);
+        surface.setRadius(14);
         surface.setBeforeRenderCallback(() -> {
             surface.setBounds(Math.max(1, dialog.getWidth() - 32), 34);
             surface.setPosition(16, 86);
@@ -445,7 +423,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
             hint.setPosition(16, 132);
         });
 
-        SheetButton confirm = new SheetButton(dialog, () -> "加入房间", FontManager.pf12bold, 8, () -> {
+        SheetButton confirm = new SheetButton(dialog, () -> "加入房间", FontManager.pf12bold, 16, () -> {
             String invite = field.getText() == null ? "" : field.getText().trim();
             if (invite.isEmpty()) {
                 joinHint = "请先粘贴分享链接或邀请码";
@@ -455,6 +433,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
             ListenTogetherService.joinRoom(invite, 0L);
             back(this::showOverview).run();
         });
+        confirm.useTonalStyle();
         confirm.tone(SheetButton.Tone.PRIMARY);
         confirm.setBeforeRenderCallback(() -> confirm.place(dialog.getHeight() - 56, 0, 1, 34));
     }
