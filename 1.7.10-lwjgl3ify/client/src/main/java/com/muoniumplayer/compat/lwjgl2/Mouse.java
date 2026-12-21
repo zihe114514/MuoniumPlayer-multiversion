@@ -8,10 +8,24 @@ package com.muoniumplayer.compat.lwjgl2;
 public final class Mouse {
 
     private static final int WHEEL_UNIT_PER_NOTCH = 120;
+    private static final int NOTCH_SCALE_THRESHOLD = 30;
     private static final Object LOCK = new Object();
     private static int accumulatedWheel;
 
     private Mouse() {
+    }
+
+    /**
+     * 将 lwjgl3ify 3.x (SDL3) 默认按格数输出的滚轮增量（±1/格）归一化到上游 ScrollInput
+     * 期望的 LWJGL 2 传统刻度（±120/格）；若环境已直接输出 120 刻度则原样透传。
+     */
+    private static int normalizeRawWheel(int rawDelta) {
+        if (rawDelta == 0) {
+            return 0;
+        }
+        return Math.abs(rawDelta) < NOTCH_SCALE_THRESHOLD
+                ? rawDelta * WHEEL_UNIT_PER_NOTCH
+                : rawDelta;
     }
 
     public static boolean isButtonDown(int button) {
@@ -50,7 +64,7 @@ public final class Mouse {
         synchronized (LOCK) {
             int value = accumulatedWheel;
             accumulatedWheel = 0;
-            return value != 0 ? value : raw;
+            return value != 0 ? value : normalizeRawWheel(raw);
         }
     }
 
@@ -59,7 +73,7 @@ public final class Mouse {
             return;
         }
         synchronized (LOCK) {
-            accumulatedWheel += rawDelta;
+            accumulatedWheel += normalizeRawWheel(rawDelta);
         }
     }
 

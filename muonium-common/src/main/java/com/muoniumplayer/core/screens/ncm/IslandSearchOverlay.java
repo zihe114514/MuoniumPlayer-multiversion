@@ -292,9 +292,16 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
 
         ensureResultRows();
         // 宿主是 root 的孩子：这里的位置/尺寸都是相对 root 的（root 已就位胶囊矩形）。
-        resultsHost.setBounds(Math.max(1.0, capsuleWidth - CONTENT_INSET * 2.0), Math.max(0.0, listHeight));
+        double listWidth = Math.max(1.0, capsuleWidth - CONTENT_INSET * 2.0);
+        double clampedListHeight = Math.max(0.0, listHeight);
+        resultsHost.setBounds(listWidth, clampedListHeight);
         resultsHost.setPosition(CONTENT_INSET, listTop);
         resultsHost.setAlpha(alpha);
+        if (this.resultsPanel != null) {
+            this.resultsPanel.setPosition(0, 0);
+            this.resultsPanel.setBounds(listWidth, clampedListHeight);
+            this.resultsPanel.setAlpha(alpha);
+        }
 
         int wheel = com.muoniumplayer.compat.lwjgl2.Mouse.getDWheel();
         // 底板（root.onRender 里的 drawCapsuleSurfaceInline）→ 宿主（结果行）一棵树画完，
@@ -331,7 +338,7 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         }
         this.resultRows.clear();
         this.resultsPanel = new ScrollPanel();
-        this.resultsPanel.setSpacing(0).setUniformVerticalItemHeight(ROW_HEIGHT);
+        this.resultsPanel.setSpacing(0).setUniformVerticalItemHeight(ROW_HEIGHT).setIndicatorInsideViewport();
         // 不点名融合（setGlassFusion）：全仓融合落点由 GlassEdgeFusionStaticTest 钉死为两处，
         // 这里的小列表行数少、彼此间距为零时行自带的 PLATE 已经足够；
         // 真要把这一列也融成一块板，先数清 PLATE 再去改那份测试的计数。
@@ -549,7 +556,9 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         if (mouseY >= capsuleY + CONTENT_INSET + this.searchField.height
                 && mouseY <= capsuleY + capsuleHeight) {
             if (mouseButton == 0) scrollCapture.release();
-            scrollCapture.dispatch(() -> this.resultsPanel.onMouseClickReceived(mouseX, mouseY, mouseButton));
+            if (this.resultsPanel != null) {
+                scrollCapture.dispatch(() -> this.resultsPanel.onMouseClickReceived(mouseX, mouseY, mouseButton));
+            }
             return;
         }
 

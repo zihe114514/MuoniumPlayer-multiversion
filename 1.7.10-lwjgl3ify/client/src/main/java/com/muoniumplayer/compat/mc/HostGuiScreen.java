@@ -30,6 +30,7 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
     @Override
     public void initGui() {
+        Lwjgl3ifyTextInput.ensureActive();
         delegate.width = this.width;
         delegate.height = this.height;
         delegate.buttonList.clear();
@@ -38,7 +39,11 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
     @Override
     public void onGuiClosed() {
-        delegate.onGuiClosed();
+        try {
+            delegate.onGuiClosed();
+        } finally {
+            Lwjgl3ifyTextInput.release();
+        }
     }
 
     @Override
@@ -48,6 +53,7 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        Lwjgl3ifyTextInput.ensureActive();
         delegate.width = this.width;
         delegate.height = this.height;
         boolean skijaFrame = SkijaHost.beginFrame() != null;
@@ -64,7 +70,10 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) {
-        delegate.dispatchKeyTyped(typedChar, keyCode);
+        // SDL3 文本输入开启时，可打印字符（含中英文/标点）由 keyCode==0 的 TextInputEvent 注入；
+        // 物理按键事件（keyCode!=0）只保留键码用于快捷键与控制键，避免英文双打与拼音原文漏入。
+        char effectiveChar = (keyCode != 0 && Lwjgl3ifyTextInput.isActive()) ? '\0' : typedChar;
+        delegate.dispatchKeyTyped(effectiveChar, keyCode);
     }
 
     @Override

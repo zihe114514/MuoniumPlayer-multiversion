@@ -14,6 +14,7 @@ import com.muoniumplayer.compat.mc.AmbientProbe;
 import com.muoniumplayer.compat.mc.GuiScreen;
 import com.muoniumplayer.compat.mc.HostGuiScreen;
 import com.muoniumplayer.compat.mc.ListenerProbe;
+import com.muoniumplayer.compat.mc.Lwjgl3ifyTextInput;
 import com.muoniumplayer.compat.mc.MusicKeyPolling;
 import com.muoniumplayer.compat.mc.SpeakerManager;
 import com.muoniumplayer.compat.mc.WorldLyricsBridge;
@@ -166,6 +167,9 @@ public final class MuoniumPlayerClient {
     public void onClientTick(Minecraft mc) {
         if (this.api == null || mc == null) {
             return;
+        }
+        if (!(mc.currentScreen instanceof HostGuiScreen)) {
+            Lwjgl3ifyTextInput.release();
         }
 
         // 播放快捷键（主菜单/暂停菜单/游戏内全局生效，零 Mixin 硬件轮询）
