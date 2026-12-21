@@ -16,6 +16,10 @@ public final class SourceStep implements OnboardingStepView {
             MusicPlatform.BODIAN, MusicPlatform.GD
     };
 
+    public static MusicPlatform[] platforms() {
+        return PLATFORMS.clone();
+    }
+
     /** 两列排得下所需的最小内容带宽：再窄就退成一列。 */
     private static final double MIN_TWO_COLUMN_WIDTH = 380;
 

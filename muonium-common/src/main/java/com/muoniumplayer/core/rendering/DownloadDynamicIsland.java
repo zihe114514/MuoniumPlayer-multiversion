@@ -686,6 +686,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     // 它。直接完成该状态通道；否则岛屿会一直停留在"转码中"，
+    // Per-frame editor geometry is separate from the compact anchor used by player transitions.
+    private double[] previewBounds;
+
+    public static double[] renderMeasuredPreview() {
+        INSTANCE.previewBounds = null;
+        renderEditorPreview();
+        return INSTANCE.previewBounds;
+    }
+
     public static void renderEditorPreview() {
         INSTANCE.renderPreviewInternal();
     }
@@ -2314,7 +2323,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : liquidGlass ? Math.min(16.0, height * .40) : height * .5;
         // 记录变换后的确切轮廓。播放器过渡必须从这个
         // 形状开始，而不是从与当前驻留灵动岛不匹配的紧凑胶囊开始。
-        if (!preview) {
+        if (preview) {
+            double scale = configuredScale * entryScale;
+            double cy = topMargin + configuredScale * (y + height * .5 - topMargin);
+            previewBounds = new double[]{centerX - width * scale * .5, cy - height * scale * .5,
+                    width * scale, height * scale, radius * scale};
+        } else {
             liveAnchorLocalWidth = width;
             liveAnchorLocalHeight = height;
             double renderedScale = configuredScale * entryScale;

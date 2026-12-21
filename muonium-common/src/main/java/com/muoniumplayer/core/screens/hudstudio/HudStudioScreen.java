@@ -54,6 +54,21 @@ public class HudStudioScreen extends GuiScreen {
     private final StudioTweens tweens = new StudioTweens();
     private final StudioChromePainter chromePainter = new StudioChromePainter();
     private final Runnable onClosed;
+    private final StudioPresets presets;
+    private final StudioSamples samples;
+
+    // SettingsHostAccess constructs the studio synchronously. Only that constructor consumes the
+    // first-run destination. A later launch from settings must keep its ordinary parent callback.
+    private static final ThreadLocal<Runnable> FIRST_RUN = new ThreadLocal<>();
+
+    public static void openFirstRun(Runnable onDone) {
+        FIRST_RUN.set(onDone);
+        try {
+            com.muoniumplayer.compat.mc.SettingsHostAccess.openHudStudio();
+        } finally {
+            FIRST_RUN.remove();
+        }
+    }
 
     /** 本帧的布局轴宽高与鼠标位置：各处都读这一份，不各自换算。 */
     private double layoutW = 1, layoutH = 1;
@@ -79,7 +94,12 @@ public class HudStudioScreen extends GuiScreen {
      *                 （共享层不碰 Minecraft 的界面 API）。
      */
     public HudStudioScreen(Runnable onClosed) {
-        this.onClosed = onClosed;
+        Runnable destination = FIRST_RUN.get();
+        FIRST_RUN.remove();
+        this.onClosed = destination != null ? destination : onClosed;
+        presets = destination == null ? null : new StudioPresets();
+        samples = destination == null ? null : new StudioSamples();
+        if (presets != null) chrome.firstRun();
     }
 
     /** 请求退出：先走退场动画，播完由 {@link #drawScreen} 真正关闭。退场途中再次调用无效果。 */
@@ -162,7 +182,7 @@ public class HudStudioScreen extends GuiScreen {
         WindowAdaptiveScale.beginForced();
         layoutW = RenderSystem.getLayoutWidth();
         layoutH = RenderSystem.getLayoutHeight();
-        unit = scale(layoutW, layoutH);
+        unit = presets == null ? scale(layoutW, layoutH) : firstRunScale(layoutW, layoutH);
         // 界面层的所有设计像素（StudioSkin）都按这一个系数换算：几何、画法、命中读同一份。
         StudioSkin.unit(unit);
         drag.viewport(layoutW, layoutH);
@@ -177,6 +197,10 @@ public class HudStudioScreen extends GuiScreen {
      */
     static double scale(double width, double height) {
         return Math.max(.6, Math.min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT));
+    }
+
+    static double firstRunScale(double width, double height) {
+        return Math.min(scale(width, height), Math.min(width / 960, height / 495));
     }
 
     private void endAxis() {
@@ -207,9 +231,11 @@ public class HudStudioScreen extends GuiScreen {
      * <p>灵动岛按渲染器自己算的紧凑锚点量（{@code getAnchorBounds}，各样式宽高不同），
      * 不是兜底的估算尺寸 —— 选中框必须压在真岛上。</p>
      */
+    private double[] previewIsland;
     private final StudioDrag.Bounds bounds = item -> {
         if (!item.visible()) return null;
-        double[] measured = item == HudItem.ISLAND ? DownloadDynamicIsland.getAnchorBounds() : null;
+        double[] measured = item == HudItem.ISLAND
+                ? (previewIsland != null ? previewIsland : DownloadDynamicIsland.getAnchorBounds()) : null;
         return item.bounds(layoutW, layoutH, measured);
     };
 
@@ -223,9 +249,6 @@ public class HudStudioScreen extends GuiScreen {
             finish();
             return;
         }
-        // 灵动岛的编辑器预览要显式调一次（真实 HUD 回调只在有下载/通知时才画它）。
-        if (!DownloadDynamicIsland.isDownloadActive()) DownloadDynamicIsland.renderEditorPreview();
-
         StudioSkin.beginFrame();
         toLayout(guiMouseX, guiMouseY);
         long now = System.nanoTime();
@@ -237,6 +260,7 @@ public class HudStudioScreen extends GuiScreen {
             // 界面层静止时（没在拖设置栏、没在进出）新旧一致，所以不会判错。
             step(now);
             frame = chrome.layout(layoutW, layoutH, unit, clock.raw());
+            if (presets != null) presets.layout(frame, layoutH, unit);
             // 换了选中的组件：上一页的浮层与输入框不再有意义，滚动回到顶上。
             HudItem focus = focusItem();
             boolean switched = lastFocus != null && lastFocus != focus;
@@ -250,12 +274,22 @@ public class HudStudioScreen extends GuiScreen {
                     ? panel.layout(focus, frame.panelBody) : null;
             // 布局 × correction = GUI 逻辑。无条件压：只要 GUI 宽 ≠ 布局宽，这一层就不可省。
             SkijaGfx.scale(WindowAdaptiveScale.correctionX(), WindowAdaptiveScale.correctionY());
+            // The editor preview uses layout pixels and expects the same correction as its handles.
+            previewIsland = null;
+            if (!DownloadDynamicIsland.isDownloadActive() && (presets == null || HudItem.ISLAND.visible())) {
+                previewIsland = DownloadDynamicIsland.renderMeasuredPreview();
+            }
             StudioPainter painter = new StudioPainter(mouseX, mouseY);
             painter.backdrop(layoutW, layoutH, BACKDROP_ALPHA * shown);
             // 舞台的边框与把手画在真实 HUD 之上；界面层最后画，压住一切。
+            if (samples != null) samples.draw(layoutW, layoutH, shown, now);
             painter.stage(drag, bounds, layoutW, layoutH, shown, tweens, now,
-                    !frame.overChrome(mouseX, mouseY) && !edit.hasOverlay() && !edit.dragging(),
+                    !frame.overChrome(mouseX, mouseY) && !overPresets() && !edit.hasOverlay() && !edit.dragging(),
                     feedback, feedbackUntil);
+            if (presets != null) {
+                boolean hover = !clock.closing() && !edit.hasOverlay() && !frame.overChrome(mouseX, mouseY);
+                presets.paint((float) frame.barAlpha, hover ? mouseX : Double.NaN, mouseY, now);
+            }
             chromePainter.paint(frame, drag.selected(), mouseX, mouseY, clock.closing(), now);
             if (panelLayout != null && frame.panelAlpha > .003) {
                 float alpha = (float) frame.panelAlpha;
@@ -310,7 +344,7 @@ public class HudStudioScreen extends GuiScreen {
                 !interactive || !panelShown || modal || lmbDown || edit.dragging());
         if (overPanelBody) wheel = 0;
         // 指针压在顶栏或设置栏上时滚轮也不该落到舞台：顶栏正下方的灵动岛会被它顺手改大小。
-        if (interactive && (previous.overChrome(mouseX, mouseY) || overPanel) && wheel != 0) {
+        if (interactive && (previous.overChrome(mouseX, mouseY) || overPresets() || overPanel) && wheel != 0) {
             wheel = 0;
         }
 
@@ -364,8 +398,12 @@ public class HudStudioScreen extends GuiScreen {
     }
 
     /** 指针落在界面层的什么上（见 {@link #pressedTarget}）；不在界面层上返回 {@code null}。 */
-    private static String targetAt(StudioChrome.Frame f, double x, double y) {
-        if (!f.overChrome(x, y)) return null;
+    private boolean overPresets() {
+        return presets != null && presets.contains(mouseX, mouseY);
+    }
+
+    private String targetAt(StudioChrome.Frame f, double x, double y) {
+        if (!f.overChrome(x, y)) return presets != null && presets.contains(x, y) ? presets.hit(x, y) : null;
         if (f.panelToggle != null && f.panelToggle.contains(x, y)) return "toggle";
         if (f.panelGrip != null && f.panelGrip.contains(x, y)) return "grip";
         StudioChrome.Button button = f.buttonAt(x, y);
@@ -381,7 +419,12 @@ public class HudStudioScreen extends GuiScreen {
     private void fire(StudioChrome.Frame f, double x, double y) {
         String target = targetAt(f, x, y);
         if (target == null) return;
-        if ("toggle".equals(target)) {
+        if (target.startsWith("preset")) {
+            if ("preset-pad".equals(target)) return;
+            feedback = presets.apply(Integer.parseInt(target.substring(6)));
+            feedbackUntil = System.nanoTime() + 1_600_000_000L;
+            HudConfig.save();
+        } else if ("toggle".equals(target)) {
             chrome.setPanelCollapsed(!chrome.isPanelCollapsed());
         } else if (target.startsWith("eye:")) {
             // 只改内存，统一由这一帧末尾的 save 落盘；关着的组件这一帧就从不显示变成显示。

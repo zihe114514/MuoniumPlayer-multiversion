@@ -11,11 +11,7 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.party.ui.PartyIcons;
 
 /**
- * 第一页：一句标题 + 四个能力胶囊，什么都不问。
- *
- * <p>那枚描出来的「hello」<b>不在这里</b>——它是压在整页之上的覆盖层
- * （{@code OnboardingOverlay}），收掉之后露出来的就是这一页。所以这一页只负责
- * 「你将要配的是什么」，不重复表演一遍动画。</p>
+ * 详细设置的功能概览。首启问候在 FirstLightFlow 中独立绘制。
  *
  * <h2>为什么是「一坨」而不是四个百分比</h2>
  *

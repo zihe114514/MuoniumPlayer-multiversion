@@ -10,11 +10,20 @@ import com.muoniumplayer.core.utils.logging.PrivateData;
 /** Only explicitly listed data files are eligible for migration. */
 public final class UserStorage {
     private static final Path MODE = Path.of("config", "muonium", "storage", "instance-only");
-    private static final boolean LOCAL_ONLY = Boolean.getBoolean("muonium.storage.instanceOnly")
+    static final Path MEDIA_HOME = Boolean.getBoolean("muonium.storage.instanceOnly") ? null : root();
+    private static final InstanceProfile PROFILE = new InstanceProfile(MEDIA_HOME, Path.of(""));
+    private static final boolean LOCAL_ONLY = !PROFILE.shared || Boolean.getBoolean("muonium.storage.instanceOnly")
             || Boolean.getBoolean("muonium.accounts.instanceOnly") || Files.isRegularFile(MODE);
     private static volatile boolean nextLocal = LOCAL_ONLY;
     public static boolean localOnly() { return LOCAL_ONLY; }
     public static boolean nextLocal() { return nextLocal; }
+
+    public static String instanceScope() { return PROFILE.id + (LOCAL_ONLY ? "-local" : "-shared"); }
+    public static boolean hasSharedSettings() { return PROFILE.sharedData; }
+    public static boolean canShare() {
+        return MEDIA_HOME != null && !Boolean.getBoolean("muonium.accounts.instanceOnly");
+    }
+    public static boolean savingChoice() { return busy.get(); }
 
     public static void toggleIsolation() {
         if (Boolean.getBoolean("muonium.storage.instanceOnly") || Boolean.getBoolean("muonium.accounts.instanceOnly")) {
@@ -25,6 +34,7 @@ public final class UserStorage {
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
             try {
                 Files.createDirectories(MODE.getParent());
+                PROFILE.choose(!nextLocal);
                 if (nextLocal) Files.deleteIfExists(MODE);
                 else publish(MODE, new byte[]{1});
                 nextLocal = !nextLocal;
@@ -37,7 +47,6 @@ public final class UserStorage {
 
     private static final Path LOCAL = Path.of("config", "muonium");
     // The UI isolation flag protects accounts and preferences, not the user's explicit media choice.
-    static final Path MEDIA_HOME = Boolean.getBoolean("muonium.storage.instanceOnly") ? null : root();
     static final Path ROOT = LOCAL_ONLY ? null : MEDIA_HOME;
     private static final Map<Path, JsonObject> snapshots = new HashMap<>();
 
@@ -165,11 +174,7 @@ public final class UserStorage {
                     Files.delete(pending);
                 });
             }
-            if (Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS) && Files.notExists(target)) {
-                locked(target, () -> {
-                    if (Files.notExists(target)) publish(target, Files.readAllBytes(old));
-                });
-            }
+            // Pack defaults stay local. Importing them requires the explicit storage action.
             return target.toFile();
         } catch (IOException e) {
             System.err.println("[Music] Using local copy: " + name);
@@ -196,26 +201,6 @@ public final class UserStorage {
         try {
             Files.createDirectories(destination);
             if (!destination.toRealPath().equals(destination)) throw new IOException("Unsafe asset path");
-            if (Files.isDirectory(old, LinkOption.NOFOLLOW_LINKS)) {
-                Path marker = destination.resolve(".imported");
-                if (Files.notExists(marker)) locked(marker, () -> {
-                    if (Files.exists(marker)) return;
-                    try (var paths = Files.walk(old, 5)) {
-                        for (Path source : paths.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                            Path file = destination.resolve(old.relativize(source));
-                            if (Files.exists(file) || !source.toRealPath().startsWith(old.toRealPath())) continue;
-                            Files.createDirectories(file.getParent());
-                            if (!file.getParent().toRealPath().equals(file.getParent())) throw new IOException("Unsafe path");
-                            Path temp = Files.createTempFile(file.getParent(), ".asset-", ".tmp");
-                            try {
-                                Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
-                                Files.move(temp, file);
-                            } finally { Files.deleteIfExists(temp); }
-                        }
-                    }
-                    Files.createFile(marker);
-                });
-            }
             return destination.toFile();
         } catch (IOException | RuntimeException error) {
             System.err.println("[Music] Shared asset import deferred: " + name);

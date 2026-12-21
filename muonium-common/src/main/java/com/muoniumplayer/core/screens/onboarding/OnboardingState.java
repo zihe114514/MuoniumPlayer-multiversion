@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.settings.ConfigPaths;
+import com.muoniumplayer.core.settings.UserStorage;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 
 import java.io.File;
@@ -16,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 public final class OnboardingState {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Object LOCK = new Object();
+    private static final int GUIDE_VERSION = 3;
     private static boolean loaded;
     private static boolean completed;
     /**
@@ -90,17 +92,18 @@ public final class OnboardingState {
         if (!file.isFile()) return;
         try {
             JsonObject root = JsonConfigStorage.readObject(file, GSON);
-            if (root == null) {
-                return;
-            }
+            if (!matches(root, UserStorage.instanceScope())) return;
             completed = root.has("completed") && root.get("completed").getAsBoolean();
-            // 旧档（schemaVersion 1）没有这个字段：那时根本没有这层描字，看过就等于看过。
-            // 按 false 处理会让所有人重看一遍 4 秒动画，按 true 处理才对老用户成立。
-            introSeen = !root.has("introSeen") || root.get("introSeen").getAsBoolean();
+            introSeen = completed || root.has("introSeen") && root.get("introSeen").getAsBoolean();
         } catch (Throwable ignored) {
             completed = false;
             introSeen = false;
         }
+    }
+
+    static boolean matches(JsonObject root, String scope) {
+        return root != null && root.has("schemaVersion") && root.get("schemaVersion").getAsInt() == GUIDE_VERSION
+                && root.has("scope") && scope.equals(root.get("scope").getAsString());
     }
 
     private static void saveLocked() {
@@ -110,7 +113,8 @@ public final class OnboardingState {
         Path target = file.toPath();
         Path temp = target.resolveSibling(file.getName() + ".tmp");
         JsonObject root = new JsonObject();
-        root.addProperty("schemaVersion", 2);
+        root.addProperty("schemaVersion", GUIDE_VERSION);
+        root.addProperty("scope", UserStorage.instanceScope());
         root.addProperty("completed", completed);
         root.addProperty("introSeen", introSeen);
         try {

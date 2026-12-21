@@ -124,6 +124,10 @@ class MusicSearchOverlayRenderProbeTest {
                 .getDeclaredConstructor();
         constructor.setAccessible(true);
         AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance();
+        // Match SidebarHeader's first frame: bind the account identity before measuring and painting.
+        Method refresh = account.getClass().getDeclaredMethod("refresh");
+        refresh.setAccessible(true);
+        refresh.invoke(account);
         Method preferred = account.getClass().getDeclaredMethod("preferredWidthFor", double.class);
         preferred.setAccessible(true);
         double width = (double) preferred.invoke(account, 24.0);

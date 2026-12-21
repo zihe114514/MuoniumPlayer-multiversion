@@ -350,11 +350,15 @@ public final class OnboardingGreeting implements AutoCloseable {
      */
     public boolean render(double centerX, double centerY, double maxWidth, double maxHeight,
                           double alpha) {
+        return renderAt(centerX, centerY, maxWidth, maxHeight, alpha, System.nanoTime());
+    }
+
+    boolean renderAt(double centerX, double centerY, double maxWidth, double maxHeight, double alpha, long now) {
         if (words.length == 0 || !(maxWidth > 0) || !(maxHeight > 0)
                 || alpha <= .01 || !SkijaGfx.active()) {
             return false;
         }
-        long now = System.nanoTime();
+
         if (!anchored) {
             if (alpha < START_PRESENCE) {
                 framesBeforeAnchor++;

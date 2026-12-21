@@ -601,15 +601,17 @@ public final class ConfigPaths {
      */
     private static void migrateLegacyFiles() {
 
-        // 开发构建创建的中间 Muonium 名称。
-        migrate(new File("muonium_hud.json"), HUD);
-        migrate(new File("muonium_player_config.json"), PLAYER);
-        migrate(new File("muonium_player_theme.json"), THEME);
+        if (UserStorage.localOnly()) {
+            // 开发构建创建的中间 Muonium 名称。
+            migrate(new File("muonium_hud.json"), HUD);
+            migrate(new File("muonium_player_config.json"), PLAYER);
+            migrate(new File("muonium_player_theme.json"), THEME);
 
-        // 规范化之前的发布名称，过去位于游戏根目录。
-        migrate(new File("muoniumplayer_hud.json"), HUD);
-        migrate(new File("muoniumplayer_config.json"), PLAYER);
-        migrate(new File("muoniumplayer_theme.json"), THEME);
+            // 规范化之前的发布名称，过去位于游戏根目录。
+            migrate(new File("muoniumplayer_hud.json"), HUD);
+            migrate(new File("muoniumplayer_config.json"), PLAYER);
+            migrate(new File("muoniumplayer_theme.json"), THEME);
+        }
         if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
         if (!sharedAccounts() && AUTH_ROOT.equals(OLD_AUTH)) {
             migrate(new File("NCMCookie.txt"), NETEASE_COOKIE);
@@ -619,10 +621,18 @@ public final class ConfigPaths {
         if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File(CONFIG_DIRECTORY, "cache"), DEFAULT_CACHE);
         for (var entry : AUTH_MIGRATION_TARGET.entrySet()) {
             Path target = entry.getValue().toPath();
+            if (sharedAccounts()) {
+                AccountStorage.importOnce(target);
+                continue;
+            }
             Path instance = LOCAL_AUTH_ROOT.toPath().resolve(target.getFileName());
             if (entry.getValue().equals(NETEASE_COOKIE)) {
                 AccountStorage.importOnce(target, instance, entry.getKey().toPath(), Path.of("NCMCookie.txt"));
             } else AccountStorage.importOnce(target, instance, entry.getKey().toPath());
+        }
+        if (sharedAccounts()) {
+            AccountStorage.importOnce(APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"));
+            return;
         }
         AccountStorage.importOnce(APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"),
                 LOCAL_AUTH_ROOT.toPath().resolve("apple-music/cookies.txt"),
