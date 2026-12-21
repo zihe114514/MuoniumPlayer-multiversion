@@ -1,5 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.core.input.TextInputFocus;
+
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.utils.KeyboardUtils;
@@ -32,6 +34,7 @@ public abstract class GuiScreen extends Screen {
 
     /** 1.8.9 里 {@code mc} 就是 {@code Minecraft.getMinecraft()}；此处等价物是客户端单例。 */
     protected final Minecraft mc = Minecraft.getInstance();
+    private boolean ownsTextInput;
 
     /** 1.8.9 的 {@code fontRendererObj}。 */
     protected final FontRenderer fontRendererObj = FontRenderer.vanilla();
@@ -177,10 +180,12 @@ public abstract class GuiScreen extends Screen {
         // 这里「界面开着就开」与 GLFW 时代的语义等价：那时 char 回调只要窗口
         // 聚焦就一直投递，并不看界面里有没有输入框。
         mc.textInputManager().startTextInput(this);
+        ownsTextInput = true;
     }
 
     @Override
     public void removed() {
+        ownsTextInput = false;
         onGuiClosed();
         // stopTextInput(owner) 内部有 owner 匹配检查（不是当前 owner 就不动），
         // 界面切换时不会误关下一个界面（或原版 EditBox）的文本输入。
@@ -211,7 +216,19 @@ public abstract class GuiScreen extends Screen {
                 button.attach(this);
             }
             if (skijaFrame) {
-                drawScreen(context.mouseX(), context.mouseY(), context.partialTicks());
+                TextInputFocus.beginFrame();
+                TextInputFocus.Caret caret;
+                try {
+                    drawScreen(context.mouseX(), context.mouseY(), context.partialTicks());
+                } finally {
+                    caret = TextInputFocus.endFrame();
+                }
+                if (ownsTextInput && caret != null) {
+                    // TextInputManager applies GUI scale and window pixel density itself.
+                    var gui = caret.toGui(new ScaledResolution().getScaleFactor());
+                    int x = (int) gui.x();
+                    mc.textInputManager().setTextInputArea(x, (int) gui.top(), x + 1, (int) gui.bottom());
+                }
             }
         } finally {
             if (skijaFrame) {

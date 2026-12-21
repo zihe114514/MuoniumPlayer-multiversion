@@ -7,6 +7,7 @@ import lombok.Setter;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TextInputFocus;
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.ChatAllowedCharacters;
@@ -553,6 +554,16 @@ public class TextField implements SharedConstants {
                     RenderSystem.reAlpha(textColor, alpha * wholeAlpha));
         }
 
+        if (isFocused && wholeAlpha > 0 && TextInputFocus.collectingCaret()) {
+            var canvas = SkijaGfx.canvas();
+            if (canvas != null) {
+                double x = caretX(displayText, scrollOffset, selectionEnd);
+                double y = getRenderOffsetY();
+                TextInputFocus.reportCaret(canvas.getLocalToDeviceAsMatrix33().getMat(),
+                        Math.max(posX, Math.min(posX + width, x)), y - 2, y + getFontRenderer().getFontHeight() + 2);
+            }
+        }
+
         if (shouldDrawCursor() && !hasSelection()) {
             renderCursor(displayText, posX, getRenderOffsetY(), scrollOffset);
         }
@@ -597,10 +608,13 @@ public class TextField implements SharedConstants {
 
     double animatedCursorX = -1;
 
+    private float caretX(String displayText, double scrollOffset, int index) {
+        String prefix = displayText.substring(0, clamp_int(index, 0, displayText.length()));
+        return (float) (xPosition + getFontRenderer().getStringWidthD(prefix) - (float) scrollOffset);
+    }
+
     private void renderCursor(String displayText, double posX, double posY, double scrollOffset) {
-        String textBeforeCursor = dragStartChar > 0 ?
-                displayText.substring(0, dragStartChar) : "";
-        float cursorX = (float) (xPosition + getFontRenderer().getStringWidthD(textBeforeCursor) - (float) scrollOffset);
+        float cursorX = caretX(displayText, scrollOffset, dragStartChar);
 
         long l = System.currentTimeMillis() / 5 % 255;
         int alpha = (int) Math.min(255,

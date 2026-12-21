@@ -24,6 +24,43 @@ public final class TextInputFocus {
     private static volatile boolean focused;
     private static volatile long lastDrawnNanos;
 
+    // GUI thread only. The last focused field painted in this frame wins.
+    private static boolean collecting;
+    private static Caret caret;
+
+    public record Caret(double x, double top, double bottom) {
+        public Caret toGui(int scale) {
+            return new Caret(Math.round(x / scale), Math.floor(top / scale), Math.ceil(bottom / scale));
+        }
+    }
+
+    public static void beginFrame() {
+        caret = null;
+        collecting = true;
+    }
+
+    public static boolean collectingCaret() {
+        return collecting;
+    }
+
+    public static void reportCaret(float[] m, double x, double top, double bottom) {
+        if (!collecting) return;
+        // Skija includes GUI scale, player scale, translations and panel animations.
+        double px = m[0] * x + m[1] * top + m[2];
+        double y0 = m[3] * x + m[4] * top + m[5];
+        double y1 = m[3] * x + m[4] * bottom + m[5];
+        if (Double.isFinite(px) && Double.isFinite(y0) && Double.isFinite(y1) && y1 > y0) {
+            caret = new Caret(px, y0, y1);
+        }
+    }
+
+    public static Caret endFrame() {
+        collecting = false;
+        Caret result = caret;
+        caret = null;
+        return result;
+    }
+
     private TextInputFocus() {
     }
 
