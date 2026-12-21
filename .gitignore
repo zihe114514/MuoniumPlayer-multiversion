@@ -167,3 +167,6 @@ error-report-*/
 /*/forge/MuoniumPlayer/
 /MuoniumPlayer/
 /NeoRaven/
+
+# Generated per-target IRC library
+/*/libs/*/MuoniumIRC.jar

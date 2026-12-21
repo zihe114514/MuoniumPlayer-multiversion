@@ -1,0 +1,56 @@
+// Local, optional runtime mod. Never put IRC on the player's compile classpath.
+def dir = rootProject.file("libs/${project.name}")
+def irc = new File(dir, 'MuoniumIRC.jar')
+if (!irc.isFile() || providers.gradleProperty('withoutIrc').map { it.toBoolean() }.getOrElse(false)) return
+
+def fabric = project.name == 'fabric'
+def descriptor = fabric ? 'fabric.mod.json' :
+        (project.name == 'forge' ? 'META-INF/mods.toml' : 'META-INF/neoforge.mods.toml')
+def ircVersion
+new java.util.zip.ZipFile(irc).withCloseable { zip ->
+    def config = zip.getEntry('META-INF/muonium/irc/connection.properties')
+    if (config && zip.getInputStream(config).getText('UTF-8').readLines().contains('mode=production')
+            && !zip.getEntry('META-INF/muonium/irc/release.token')) {
+        throw new GradleException('Unsigned production IRC library. Rebuild with build_player.py or use -PwithoutIrc=true.')
+    }
+    def entry = zip.getEntry(descriptor)
+    if (!entry) throw new GradleException("Wrong IRC loader: $irc")
+    def data = zip.getInputStream(entry).getText('UTF-8')
+    if (fabric) {
+        def mod = new groovy.json.JsonSlurper().parseText(data)
+        if (mod.id == 'muonium_irc' && mod.depends.minecraft == project.minecraft_version &&
+                mod.depends.muonium == '*') ircVersion = mod.version
+    } else if (data.contains('modId="muonium_irc"') &&
+            data.contains('versionRange="[' + project.minecraft_version + ']"')) {
+        def match = data =~ /(?m)^version="([^"]+)"/
+        if (match.find()) ircVersion = match.group(1)
+    }
+}
+if (!ircVersion) throw new GradleException("Incompatible IRC library: $irc")
+repositories {
+    exclusiveContent {
+        forRepository { flatDir { dirs dir } }
+        filter { includeModule('local.muonium', 'MuoniumIRC') }
+    }
+}
+dependencies.add(fabric ? 'include' : 'jarJar', "local.muonium:MuoniumIRC:$ircVersion") {
+    transitive = false
+}
+logger.lifecycle("Embedding ${irc.name} ($ircVersion) in ${project.path}")
+
+// Opt-in release task. Ordinary player builds require no key, Python, Node or IRC repository.
+def releaseTool = providers.gradleProperty('ircReleaseTool')
+if (releaseTool.isPresent()) {
+    def releaseTask = project.name == 'forge' ? 'reobfJar' :
+            (fabric && project.minecraft_version.startsWith('1.') ? 'remapJar' : 'jar')
+    def finalJar = layout.buildDirectory.file("libs/${project.archives_base_name}-${project.minecraft_version}-${project.name}-${project.mod_version}.jar")
+    def key = providers.environmentVariable('IRC_SIGNING_KEY')
+    def python = providers.gradleProperty('ircPython').orElse(System.getProperty('os.name').startsWith('Windows') ? 'py' : 'python3')
+    tasks.register('signIrcPlayer', Exec) {
+        dependsOn releaseTask
+        doFirst {
+            if (!key.isPresent()) throw new GradleException('IRC_SIGNING_KEY is required')
+            commandLine python.get(), '-B', releaseTool.get(), 'sign-player', finalJar.get().asFile, key.get()
+        }
+    }
+}
