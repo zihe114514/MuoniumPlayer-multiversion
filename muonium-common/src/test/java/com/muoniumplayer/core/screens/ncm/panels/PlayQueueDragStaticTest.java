@@ -29,6 +29,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PlayQueueDragStaticTest {
 
     @Test
+    void viewportEndsAtTheLastCompleteRow() {
+        double row = PlayQueuePanel.ROW_HEIGHT;
+        double slot = PlayQueuePanel.SLOT_HEIGHT;
+        assertEquals(0, PlayQueuePanel.viewportHeight(0, 240));
+        assertEquals(row, PlayQueuePanel.viewportHeight(1, 240), 1e-6);
+        for (int n = 1; n < 15; n++) {
+            double bottom = (n - 1) * slot + row;
+            assertEquals(bottom, PlayQueuePanel.viewportHeight(29, bottom), 1e-6);
+            assertEquals(bottom, PlayQueuePanel.viewportHeight(29, bottom + slot - .01), 1e-6);
+        }
+    }
+
+    @Test
+    void popoverRevealIsMonotoneAndSymmetric() {
+        assertEquals(0, QueuePopover.reveal(0));
+        assertEquals(1, QueuePopover.reveal(1));
+        for (int step = 1; step <= 100; step++) {
+            double t = step / 100.0;
+            assertTrue(QueuePopover.reveal(t) >= QueuePopover.reveal(t - .01));
+            assertEquals(1, QueuePopover.reveal(t) + QueuePopover.reveal(1 - t), 1e-6);
+        }
+    }
+
+    @Test
     void queueEntranceDelayStopsGrowingAfterTheFirstRows() {
         assertEquals(0, PlayQueuePanel.entranceDelayMillis(0));
         assertTrue(PlayQueuePanel.entranceDelayMillis(1) > 0);

@@ -12,7 +12,6 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
-import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.types.RRect;
@@ -20,7 +19,7 @@ import io.github.humbleui.types.RRect;
 /**
  * SPlayer 风格的「播放列表」气泡（{@code components/list/QueuePopover.vue}）。
  *
- * <p>底栏那颗 list-music 按钮点开之后，从按钮的方向向上长出的一块 {@code w-72} 面板：表头左边是
+ * <p>底栏那颗 list-music 按钮点开之后，从按钮的方向向上长出的一块 {@code w-[352px]} 面板：表头左边是
  * 「播放列表」与「共 N 首」，右边是定位 / 清空 / 关闭三颗圆形 ghost 按钮，下面一条
  * {@code border-b border-on-surface/8}，再往下是列表。队列空的时候列表位换成居中的 ListMusic 图标与
  * 「播放列表为空」。</p>
@@ -44,11 +43,11 @@ import io.github.humbleui.types.RRect;
  */
 public class QueuePopover extends NCMPanel implements QueueSurface {
 
-    /** SPlayer：{@code w-72}（288px）。 */
-    private static final double POPOVER_WIDTH = SPlayerStyle.px(288);
-    /** SPlayer：{@code h-[min(60vh,520px)]}。 */
+    /** SPlayer：{@code w-[352px]}（352px）。 */
+    private static final double POPOVER_WIDTH = SPlayerStyle.px(352);
+    /** SPlayer：{@code h-[min(68vh,520px)]}。 */
     private static final double MAX_HEIGHT = SPlayerStyle.px(520);
-    private static final double HEIGHT_FRACTION = .60;
+    private static final double HEIGHT_FRACTION = .68;
     /** SPlayer：{@code side-offset=12}。弹层底边离内容区下沿的距离。 */
     private static final double SIDE_OFFSET = SPlayerStyle.px(12);
     /** SPlayer：{@code collision-padding=12}。 */
@@ -78,9 +77,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     /** 列表至少给一行的高度，免得只有一首时被压没。 */
     private static final double LIST_MIN = PlayQueuePanel.SLOT_HEIGHT;
 
-    /** SPlayer：{@code animate-popover-in} 200ms、{@code animate-popover-out} 150ms。 */
-    private static final double OPEN_MS = 200.0;
-    private static final double CLOSE_MS = 150.0;
+    /** SPlayer：{@code animate-popover-in} 默认倍率下 150ms、{@code animate-popover-out} 100ms。 */
+    private static final double OPEN_MS = 450.0;
+    private static final double CLOSE_MS = 300.0;
     /** 一帧最多补这么多毫秒：只挡切后台回来这类断档，正常卡顿照常按实时走。 */
     private static final double MAX_FRAME_MS = 40.0;
     /** SPlayer：{@code translateY(6px)} —— 弹层从触发按钮的方向长出来。 */
@@ -112,6 +111,10 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     private SPlayerButton undo;
     private SPlayerButton clear;
     private SPlayerButton close;
+
+    static double reveal(double t) {
+        return t * t * (3 - 2 * t);
+    }
 
     private boolean open;
     /** 0 为完全收起、1 为完全展开。线性推进，曲线在读的时候才套。 */
@@ -161,6 +164,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.addChild(this.title);
         this.title.setBeforeRenderCallback(() -> this.title.setColor(SPlayerStyle.onSurface()));
 
+        this.count.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
         this.count.setClickable(false);
         this.addChild(this.count);
         this.count.setBeforeRenderCallback(() -> this.count.setColor(SPlayerStyle.onSurfaceVariant()));
@@ -256,7 +260,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     public void setOpen(boolean open) {
         if (this.open == open) return;
         this.open = open;
-        // 列表的开关状态与弹层同步：打开时它会把滚动归零、给行排错峰入场的时间戳。
+        // 列表的开关状态与弹层同步：重开时保留滚动位置。
         this.content.setOpen(open);
     }
 
@@ -285,8 +289,8 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         }
         if (!visible) return;
 
-        // SPlayer 的 popover-in：opacity 0→1 与 translateY(6px)→0 同一条 ease-out。
-        double eased = TransitionCurveCache.EXPO.at(this.animation.value());
+        // SPlayer 的 popover-in：opacity 0→1 与 translateY(6px)→0 同一条平滑曲线。
+        double eased = reveal(this.animation.value());
         float alpha = (float) eased;
         // 整块弹层一起淡入淡出：底板、表头、按钮、空状态与列表是同一张纸，不能只有底板在淡、
         // 字浮在半透明板上。宿主（NCMScreen）给的透明度走父子相乘，这里只叠这一层动画的 reveal。
@@ -307,7 +311,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.headerHeight = HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP + this.subtitleHeight
                 + HEADER_PAD_BOTTOM;
 
-        // 高度：内容有多少就多高，封顶 min(宿主高的 60%, 520px)，并给表头与上下留白让位。
+        // 高度：内容有多少就多高，封顶 min(宿主高的 68%, 520px)，并给表头与上下留白让位。
         double maxHeight = Math.min(MAX_HEIGHT, this.getHeight() * HEIGHT_FRACTION);
         double room = Math.max(80.0, this.getHeight() - SIDE_OFFSET - COLLISION_PADDING);
         maxHeight = Math.max(this.headerHeight + EMPTY_MIN, Math.min(maxHeight, room));
@@ -319,7 +323,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         boolean empty = this.content.getItemCount() == 0;
         this.emptyIcon.setHidden(!visible || !empty);
         this.emptyLabel.setHidden(!visible || !empty);
-        this.listHeight = Math.max(EMPTY_MIN, this.content.getEmbeddedListHeight());
+        this.listHeight = empty ? EMPTY_MIN : this.content.getEmbeddedListHeight() + LIST_PAD_Y * 2;
         double height = this.headerHeight + this.listHeight;
 
         // 底边贴在内容区下沿上方 SIDE_OFFSET 处；收起时往触发按钮的方向（下）沉 TRAVEL 并淡出。

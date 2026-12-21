@@ -1,6 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
+import java.util.List;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.api.interfaces.EventHandler;
 import com.muoniumplayer.api.interfaces.modules.values.ValueManager;
@@ -9,6 +13,7 @@ import com.muoniumplayer.api.interfaces.render.GLStateManager;
 import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
@@ -164,6 +169,73 @@ class ControlsBarRenderProbeTest {
             System.out.printf("[controls-bar probe] queue popover x=%.1f y=%.1f w=%.1f h=%.1f%n",
                     surfaceWidget.getX(), surfaceWidget.getY(), surfaceWidget.getWidth(), surfaceWidget.getHeight());
             write(surface, output.resolve("queue-open.png"));
+
+            Field ledgerField = CloudMusic.class.getDeclaredField("playNextLedger");
+            ledgerField.setAccessible(true);
+            PlayNextLedger ledger = (PlayNextLedger) ledgerField.get(null);
+            List<Music> previous = CloudMusic.playList;
+            int previousIndex = CloudMusic.curIdx;
+            List<Music> songs = new java.util.ArrayList<>();
+            try {
+                String[] titles = {"爱词", "我们俩", "月牙湾", "只对你有感觉 (Live)", "前前前世 (movie ver.)",
+                        "Ivory Tower Deep (Remix) · Extended Live Version"};
+                String[] artists = {"ZaZaZsu", "郭顶", "F.I.R.", "李佳薇, 马思惠, 张清", "RADWIMPS", "小聪"};
+                for (int i = 0; i <= 29; i++) {
+                    int j = (i + titles.length - 1) % titles.length;
+                    Music song = new Music(titles[j], titles[j], "", 90000L + i, List.of(), List.of(),
+                            null, 1000L, 0L, 0L, List.of());
+                    song.setArtistsName(artists[j]);
+                    songs.add(song);
+                    if (i > 0) ledger.remember(song);
+                }
+                CloudMusic.playList = songs;
+                CloudMusic.curIdx = 0;
+                renderQueueFrames(output);
+            } finally {
+                CloudMusic.playList = previous;
+                CloudMusic.curIdx = previousIndex;
+                songs.forEach(ledger::forget);
+            }
+        }
+    }
+
+    private static void renderQueueFrames(Path output) throws Exception {
+        var begin = SPlayerStyle.class.getDeclaredMethod("beginFrame", long.class);
+        var end = SPlayerStyle.class.getDeclaredMethod("endFrame");
+        begin.setAccessible(true);
+        end.setAccessible(true);
+        QueuePopover queue = new QueuePopover();
+        queue.onInit();
+        queue.setBounds(0, 0, 240, HEIGHT);
+        queue.setAnchorRight(226);
+        queue.setOpen(true);
+        long start = System.nanoTime();
+        try (Surface surface = Surface.makeRasterN32Premul(480, 680)) {
+            Canvas canvas = surface.getCanvas();
+            canvas.scale(2, 2);
+            canvas.translate(0, 340 - HEIGHT);
+            for (int frame = 0; frame <= 34; frame++) {
+                begin.invoke(null, start + frame * 16_000_000L);
+                try {
+                    if (frame == 26) {
+                        Object list = field(field(queue, "content"), "list");
+                        for (String key : List.of("scrollTarget", "scrollActual")) {
+                            Field offset = list.getClass().getDeclaredField(key);
+                            offset.setAccessible(true);
+                            offset.setDouble(list, 29 * PlayQueuePanel.SLOT_HEIGHT);
+                        }
+                    }
+                    if (frame == 27) queue.setOpen(false);
+                    render(canvas, queue, 1, new double[]{85}, new double[]{HEIGHT - 7 - 5.5 * PlayQueuePanel.SLOT_HEIGHT});
+                    if (frame == 6 || frame == 26 || frame == 29 || frame == 31) write(surface, output.resolve("queue-frame-" + frame + ".png"));
+                    if (frame == 25) {
+                        org.junit.jupiter.api.Assertions.assertEquals(29, queue.getItemCount());
+                        write(surface, output.resolve("queue-filled.png"));
+                    }
+                } finally {
+                    end.invoke(null);
+                }
+            }
         }
     }
 

@@ -11,12 +11,12 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.ncm.music.queue.QueueFlowSorter;
 import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.ScissorClipManager;
 import com.muoniumplayer.core.rendering.StencilClipManager;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.animation.spring.SpringAnimation;
 import com.muoniumplayer.core.rendering.animation.spring.SpringParams;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
@@ -56,14 +56,14 @@ public class PlayQueuePanel extends NCMPanel {
 
     /** 行高与槽距。包内可见是给 {@code PlayQueueDragStaticTest} 的：那条夹取要按「一整行留在视口里」
      *  断言，把这两个数在测试里再抄一份迟早和实现对不上。 */
-    static final double ROW_HEIGHT = SPlayerStyle.px(52);
+    static final double ROW_HEIGHT = SPlayerStyle.px(56);
     private static final double ROW_GAP = SPlayerStyle.px(4);
     static final double SLOT_HEIGHT = ROW_HEIGHT + ROW_GAP;
     /** 错峰只覆盖开头几行，后续行不会因队列长度额外等待。 */
     static long entranceDelayMillis(int slot) {
-        return Math.min(6, slot) * 18L;
+        return Math.min(4, slot) * 7L;
     }
-    private static final long ROW_FADE_MILLIS = 190L;
+    private static final long ROW_FADE_MILLIS = 80L;
     /** 排列结果那一句话在提示位上停留多久。 */
     private static final long FLOW_NOTICE_MILLIS = 4_000L;
     /** 单帧最多补这么多毫秒：与换页、侧栏高亮条同一档。 */
@@ -208,10 +208,13 @@ public class PlayQueuePanel extends NCMPanel {
         }
         this.syncRows();
         if (!canUndo()) lastRemoval = null;
-        double contentHeight = Math.max(0.0, this.rows.size() * SLOT_HEIGHT - ROW_GAP);
-        this.embeddedListHeight = this.rows.isEmpty()
-                ? 0.0
-                : Math.max(SLOT_HEIGHT, Math.min(maxHeight, contentHeight));
+        this.embeddedListHeight = viewportHeight(this.rows.size(), maxHeight);
+    }
+
+    static double viewportHeight(int count, double available) {
+        if (count <= 0) return 0;
+        int slots = Math.max(1, (int) Math.floor((available + ROW_GAP + 1e-6) / SLOT_HEIGHT));
+        return Math.min(count, slots) * SLOT_HEIGHT - ROW_GAP;
     }
 
     /** 嵌入模式：把量好的列表视口摆到弹层给的位置（相对本面板的坐标）。 */
@@ -249,15 +252,10 @@ public class PlayQueuePanel extends NCMPanel {
             return;
         }
 
-        this.list.scrollTarget = 0.0;
-        this.list.scrollActual = 0.0;
-        long now = SPlayerStyle.frameNanos() / 1_000_000L;
-        for (int slot = 0; slot < this.rows.size(); slot++) {
-            QueueRow row = this.rows.get(slot);
-            // 起始时间放在未来，靠后的行就会自己晚一点出现。
-            row.appearedAt = now + entranceDelayMillis(slot);
+        // 重开时保持阅读位置，已有行跟随整个弹层显现。
+        for (QueueRow row : this.rows) {
             row.hover = 0f;
-            row.animation.setPosition(slot * SLOT_HEIGHT + 8.0);
+            row.appearedAt = SPlayerStyle.frameNanos() / 1_000_000L - ROW_FADE_MILLIS;
         }
     }
 
@@ -295,7 +293,9 @@ public class PlayQueuePanel extends NCMPanel {
         this.updateDrag(mouseX, mouseY, frameMs);
         this.maybeBeginDragByLongPress();
 
-        double frameDelta = RenderSystem.getFrameDeltaTime();
+        double seconds = Math.max(0, frameMs) / 1000.0;
+        double liftStep = 1 - Math.exp(-seconds * 24);
+        double fadeFactor = Math.exp(-seconds * 36);
         long now = SPlayerStyle.frameNanos() / 1_000_000L;
 
         double lifted = 0.0;
@@ -310,8 +310,8 @@ public class PlayQueuePanel extends NCMPanel {
             } else {
                 row.animation.setTargetPosition(slot * SLOT_HEIGHT);
             }
-            row.animation.update(frameDelta * .0125);
-            row.lift = Interpolations.interpolate(row.lift, row == this.draggingRow ? 1.0 : 0.0, .38);
+            row.animation.update(seconds);
+            row.lift += ((row == this.draggingRow ? 1.0 : 0.0) - row.lift) * liftStep;
             this.applyRowLayout(row, now);
             lifted = Math.max(lifted, row.lift);
         }
@@ -319,9 +319,9 @@ public class PlayQueuePanel extends NCMPanel {
         boolean retired = false;
         for (int index = this.fadingRows.size() - 1; index >= 0; index--) {
             QueueRow row = this.fadingRows.get(index);
-            row.fade = Interpolations.interpolate(row.fade, 0.0, .55);
-            row.lift = Interpolations.interpolate(row.lift, 0.0, .38);
-            row.animation.update(frameDelta * .0125);
+            row.fade *= fadeFactor;
+            row.lift *= 1 - liftStep;
+            row.animation.update(seconds);
             this.applyRowLayout(row, now);
 
             if (row.fade <= .02) {
@@ -360,7 +360,7 @@ public class PlayQueuePanel extends NCMPanel {
 
         double y = row.animation.getCurrentPosition() - this.list.scrollActual;
         double rowHeight = ROW_HEIGHT;
-        row.setBounds(this.list.getWidth(), rowHeight).setPosition(0.0, y);
+        row.setBounds(Math.max(0, this.list.getWidth() - SPlayerStyle.px(14)), rowHeight).setPosition(0.0, y);
 
         boolean offscreen = y + rowHeight < -.5 || y > this.list.getHeight() + .5;
         boolean fullyInside = y >= -.5 && y + rowHeight <= this.list.getHeight() + .5;
@@ -412,7 +412,7 @@ public class PlayQueuePanel extends NCMPanel {
                 row = new QueueRow(song);
                 row.appearedAt = now + (opening ? entranceDelayMillis(index) : 0L);
                 // 新行从下方稍微滑上来，插入时有一个明确的"进来了"的动作。
-                row.animation.setPosition(index * SLOT_HEIGHT + SLOT_HEIGHT * .55);
+                row.animation.setPosition(index * SLOT_HEIGHT + (opening ? 0 : SPlayerStyle.px(4)));
                 added.add(row);
             }
 
@@ -674,9 +674,9 @@ public class PlayQueuePanel extends NCMPanel {
             double max = Math.max(0.0, contentHeight - getHeight());
             scrollTarget = Math.max(0, Math.min(scrollTarget, max));
             scrollActual = Math.max(0, Math.min(ScrollInput.advance(scrollActual, scrollTarget, frameMs), max));
-            bar.layout(getX() + getWidth() - 2, getY(), getHeight(), max, scrollActual, mouseX, mouseY);
-            boolean show = bar.highlighted() || testHovered(mouseX, mouseY) || scrollActual != scrollTarget;
-            barAlpha = max <= .5 ? 0 : (float) Math.max(0, Math.min(1, barAlpha + frameMs / (show ? 120 : -200)));
+            bar.layout(getX() + getWidth() - 3, getY(), getHeight(), max, scrollActual, mouseX, mouseY);
+            boolean show = bar.highlighted() || scrollActual != scrollTarget;
+            barAlpha = max <= .5 ? 0 : (float) Math.max(.38, Math.min(1, barAlpha + frameMs / (show ? 120 : -200)));
         }
 
         @Override
@@ -773,7 +773,7 @@ public class PlayQueuePanel extends NCMPanel {
             if (barAlpha > .015f && draggingRow == null) {
                 roundedRect(bar.left(), bar.thumbTop, bar.width(), bar.length, bar.width() * .5,
                         RenderSystem.reAlpha(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                                barAlpha * bar.opacity()));
+                                barAlpha * bar.opacity() * getAlpha()));
             }
         }
     }
@@ -782,7 +782,7 @@ public class PlayQueuePanel extends NCMPanel {
     private final class QueueRow extends RoundedRectWidget {
 
         private final Music music;
-        private final SpringAnimation animation = new SpringAnimation(new SpringParams(.9, 15.0, 90.0, false));
+        private final SpringAnimation animation = new SpringAnimation(new SpringParams(1.0, 36.0, 324.0, false));
 
         private int slot;
         /** 被拖起来的程度，0 为静止、1 为完全提起。 */
@@ -796,7 +796,8 @@ public class PlayQueuePanel extends NCMPanel {
         private boolean canDrag = true;
         private boolean canRemove = true;
         private long appearedAt;
-        private boolean coverLoaded;
+        private boolean coverRequested;
+        private final RoundedImageWidget cover;
         /** 歌名与歌手两行：嵌入模式下它们作为一组在行里垂直居中，辅助方法要读它们的高度。 */
         private final LabelWidget name;
         private final LabelWidget artist;
@@ -804,20 +805,29 @@ public class PlayQueuePanel extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             // 标签默认在画完才回填高度。首次进入视口就要用两行的真实高度居中。
-            measureHeight(name);
-            measureHeight(artist);
+            measureLabel(name);
+            measureLabel(artist);
             boolean dragging = this == draggingRow;
             boolean hovered = open && draggingRow == null && isClickable()
                     && testHovered(mouseX, mouseY) && !list.bar.active();
             hover = SPlayerStyle.approach(hover, hovered ? 1f : 0f);
             this.setFillAlpha(dragging ? 1.0f : .08f * hover);
             super.onRender(mouseX, mouseY);
+            if (cover.getWidgetAlpha() < 1f) {
+                double size = SPlayerStyle.px(40);
+                double x = getX() + SPlayerStyle.px(8);
+                double y = getY() + (ROW_HEIGHT - size) * .5;
+                roundedRect(x, y, size, size, SPlayerStyle.px(6),
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .07, getAlpha()));
+                SPlayerIcons.draw(SPlayerIcons.MUSIC, x + size * .5, y + size * .5, size * .46,
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, getAlpha()));
+            }
         }
 
-        private static void measureHeight(LabelWidget label) {
+        private static void measureLabel(LabelWidget label) {
             if (label.getHeight() > 0) return;
             var font = label.getFont() != null ? label.getFont() : FontManager.pf18;
-            if (font != null) label.setBounds(label.getWidth(), font.getStringHeight(label.getLabel()));
+            if (font != null) label.setBounds(font.getStringWidthD(label.getLabel()), font.getStringHeight(label.getLabel()));
         }
 
         private QueueRow(Music music) {
@@ -828,7 +838,7 @@ public class PlayQueuePanel extends NCMPanel {
             RoundedRectWidget remove = new RoundedRectWidget();
             DragHandleWidget handle = new DragHandleWidget();
             this.setBeforeRenderCallback(() -> {
-                if (!this.coverLoaded) this.coverLoaded = loadCover(this.music);
+                if (!this.coverRequested) this.coverRequested = loadCover(this.music);
                 // 隐藏的子控件不再执行自身回调。房间权限恢复时由行重新开启。
                 remove.setHidden(!canRemove || removing);
                 handle.setHidden(!canDrag);
@@ -858,17 +868,17 @@ public class PlayQueuePanel extends NCMPanel {
                 return true;
             });
 
-            RoundedImageWidget cover = new RoundedImageWidget(this.music.getSmallCoverLocation(), 0, 0, 0, 0);
+            this.cover = new RoundedImageWidget(this.music.getSmallCoverLocation(), 0, 0, 0, 0);
             this.addChild(cover);
             cover.setClickable(false);
-            cover.fadeIn().setLinearFilter(true);
+            cover.fadeOnArrival(value -> SPlayerStyle.approach((float) value, 1f)).setLinearFilter(true);
             cover.setBeforeRenderCallback(() -> cover
-                    .setBounds(SPlayerStyle.px(36), SPlayerStyle.px(36))
-                    .setRadius(SPlayerStyle.px(4))
+                    .setBounds(SPlayerStyle.px(40), SPlayerStyle.px(40))
+                    .setRadius(SPlayerStyle.px(6))
                     .setPosition(SPlayerStyle.px(8),
                             (ROW_HEIGHT - cover.getHeight()) * .5));
 
-            LabelWidget name = new LabelWidget(this.music.getName(), FontManager.pf12bold);
+            LabelWidget name = new LabelWidget(this.music.getName(), SPlayerStyle.textXs(true));
             this.name = name;
             this.addChild(name);
             name.setClickable(false);
@@ -878,7 +888,7 @@ public class PlayQueuePanel extends NCMPanel {
                     .setMaxWidth(Math.max(10.0, this.getWidth() - this.textLeft() - this.textRightReserve()))
                     .setPosition(this.textLeft(), this.textTop()));
 
-            LabelWidget artist = new LabelWidget(this.music.getArtistsName(), FontManager.pf10bold);
+            LabelWidget artist = new LabelWidget(this.music.getArtistsName(), FontManager.pf12);
             this.artist = artist;
             this.addChild(artist);
             artist.setClickable(false);
@@ -893,9 +903,10 @@ public class PlayQueuePanel extends NCMPanel {
             // 一颗按了只会被服务端拒绝的按钮，比没有按钮更让人误会。
             this.addChild(remove);
             remove.setShouldOverrideMouseCursor(true);
+            remove.setTooltip("从列表移除");
             remove.setBeforeRenderCallback(() -> {
                 remove.setClickable(this.isClickable() && draggingRow == null && hover > .15f);
-                double removeSize = SPlayerStyle.px(24);
+                double removeSize = SPlayerStyle.px(28);
                 remove.setBounds(removeSize, removeSize)
                         .setPosition(Math.max(0.0, this.getWidth() - removeSize - this.removeRight()),
                                 (ROW_HEIGHT - removeSize) * .5)
@@ -912,7 +923,8 @@ public class PlayQueuePanel extends NCMPanel {
                 return true;
             });
 
-            LabelWidget removeText = new LabelWidget("×", FontManager.pf10bold);
+            LabelWidget removeText = new LabelWidget("×", FontManager.pf16);
+            measureLabel(removeText);
             remove.addChild(removeText);
             removeText.setClickable(false);
             removeText.setBeforeRenderCallback(() -> removeText
@@ -922,11 +934,11 @@ public class PlayQueuePanel extends NCMPanel {
             this.addChild(handle);
             handle.setClickable(false);
             handle.setBeforeRenderCallback(() -> {
-                // 拖不动的时候把手收掉：三条横线的意思是「抓住我」，对一个抓不起来的行
+                // 拖不动的时候把手收掉：六个圆点的意思是「抓住我」，对一个抓不起来的行
                 // 摆这个手势是在邀请用户做一件做不到的事。
                 handle
-                        .setBounds(10.0, 7.0)
-                        .setPosition(Math.max(0.0, this.getWidth() - this.handleRight()),
+                        .setBounds(SPlayerStyle.px(12), 7.0)
+                        .setPosition(Math.max(0.0, this.getWidth() - handle.getWidth() - SPlayerStyle.px(6)),
                                 (ROW_HEIGHT - 7.0) * .5)
                         .setColor(NCMScreen.getColor(this == PlayQueuePanel.this.draggingRow
                                 ? NCMScreen.ColorType.PRIMARY_TEXT
@@ -935,42 +947,39 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         private double textLeft() {
-            return SPlayerStyle.px(8) + SPlayerStyle.px(36) + SPlayerStyle.px(10);
+            return SPlayerStyle.px(8) + SPlayerStyle.px(40) + SPlayerStyle.px(10);
         }
 
         private double textRightReserve() {
-            return SPlayerStyle.px(24) + SPlayerStyle.px(10) + SPlayerStyle.px(14);
+            return SPlayerStyle.px(canRemove ? 58 : canDrag ? 26 : 8);
         }
 
-        /** 两行文字作为一组在行里垂直居中：歌名在上、歌手在下，中间 mt-0.5。 */
+        // 以两行中心定位，避免字体回填高度或空歌手让歌名贴到第二行。
         private double textTop() {
-            return (ROW_HEIGHT - this.name.getHeight()
-                    - SPlayerStyle.px(2) - this.artist.getHeight()) * .5;
+            double offset = artist.getLabel().isBlank() ? 0 : SPlayerStyle.px(9);
+            return (ROW_HEIGHT - name.getHeight()) * .5 - offset;
         }
 
         private double artistTop() {
-            return this.textTop() + this.name.getHeight() + SPlayerStyle.px(2);
+            return (ROW_HEIGHT - artist.getHeight()) * .5 + SPlayerStyle.px(10);
         }
 
-        /** 移除钮右缘离行右边的距离：SPlayer 行内边距 px-2。 */
         private double removeRight() {
-            return SPlayerStyle.px(8) + SPlayerStyle.px(10);
-        }
-
-        /** 把手右缘离行右边的距离。 */
-        private double handleRight() {
-            return SPlayerStyle.px(8);
+            return SPlayerStyle.px(24);
         }
     }
 
-    /** 右侧的拖动把手：三条短横线，纯几何绘制，不依赖任何图标字体。 */
+    /** 右侧的拖动把手：两列圆点，纯几何绘制，不依赖任何图标字体。 */
     private static final class DragHandleWidget extends AbstractWidget<DragHandleWidget> {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
             int color = this.getHexColor();
             for (int bar = 0; bar < 3; bar++) {
-                this.roundedRect(this.getX(), this.getY() + bar * 3.0, this.getWidth(), 1.0, .5, color);
+                double y = this.getY() + bar * 3.0;
+                for (int column = 0; column < 2; column++) {
+                    this.roundedRect(this.getX() + 1 + column * 3.6, y, 1.6, 1.6, .8, color);
+                }
             }
         }
     }
