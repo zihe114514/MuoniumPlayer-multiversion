@@ -1,6 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
 import com.muoniumplayer.compat.lwjgl2.Mouse;
+import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.render.skija.SkijaHost;
 
 /**
@@ -10,10 +11,34 @@ import com.muoniumplayer.render.skija.SkijaHost;
  */
 public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
+    private static long lastScreenDrawNanos;
     private final GuiScreen delegate;
 
     public HostGuiScreen(GuiScreen delegate) {
         this.delegate = delegate;
+    }
+
+    /**
+     * 刷新 GuiScreen 帧间隔（单位 10ms，与 {@code Interpolations#calcFrameDelta()} 同口径）。
+     *
+     * <p>{@code SkijaHost#renderCachedHud} 在 {@code finally} 里会把 {@code RenderSystem.frameDeltaTime}
+     * 恢复为进入 HUD 缓存前的旧值；而 {@code NCMScreen} 打开期间 {@code deferIsland} 与
+     * {@code needsScreenOverlay()} 均为 false，导致 {@code frameDeltaTime} 停在 0 或极小值，
+     * 进而让依赖 {@code Interpolations.interpolate} 的输入框光标（{@code TextField.animatedCursorX}）
+     * 一直停在最左侧闪烁。此处按两次 Screen 绘制的真实墙钟间隔更新，不受 HUD 缓存还原影响。</p>
+     */
+    private static void updateScreenFrameDelta() {
+        long now = System.nanoTime();
+        long prev = lastScreenDrawNanos;
+        lastScreenDrawNanos = now;
+        if (prev != 0L) {
+            double delta = (double) (now - prev) / 10_000_000.0;
+            if (delta > 0.0 && delta <= 20.0) {
+                RenderSystem.setFrameDeltaTime(delta);
+                return;
+            }
+        }
+        RenderSystem.setFrameDeltaTime(1.0);
     }
 
     public static net.minecraft.client.gui.GuiScreen wrap(GuiScreen screen) {
@@ -54,6 +79,7 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         Lwjgl3ifyTextInput.ensureActive();
+        updateScreenFrameDelta();
         delegate.width = this.width;
         delegate.height = this.height;
         boolean skijaFrame = SkijaHost.beginFrame() != null;
