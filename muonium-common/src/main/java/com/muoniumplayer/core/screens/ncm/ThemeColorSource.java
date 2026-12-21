@@ -13,6 +13,7 @@ enum ThemeColorSource {
     PRESET("当前主题"),
     COVER("封面跟随");
 
+    private static final ThemeColorSource[] SOURCES = values();
     private final String displayName;
 
     ThemeColorSource(String displayName) {
@@ -24,10 +25,9 @@ enum ThemeColorSource {
     }
 
     static ThemeColorSource current() {
-        ThemeColorSource[] values = values();
         int index = HudConfig.themeColorSource;
-        if (index < 0 || index >= values.length) return PRESET;
-        return values[index];
+        if (index < 0 || index >= SOURCES.length) return PRESET;
+        return SOURCES[index];
     }
 
     static ThemeColorSource next() {
@@ -39,10 +39,8 @@ enum ThemeColorSource {
     }
 
     private static ThemeColorSource shift(int delta) {
-        ThemeColorSource[] values = values();
-        int index = ((Math.max(0, HudConfig.themeColorSource) + delta) % values.length
-                + values.length) % values.length;
+        int index = Math.floorMod(Math.max(0, HudConfig.themeColorSource) + delta, SOURCES.length);
         NCMTheme.setColorSource(index);
-        return values[index];
+        return SOURCES[index];
     }
 }

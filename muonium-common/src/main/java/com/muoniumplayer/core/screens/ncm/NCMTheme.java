@@ -18,11 +18,16 @@ import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 
 /** 播放器主题：读取主题色时实时生效，切换时使用平滑颜色过渡。 */
 public final class NCMTheme {
-    private static final int FRAME_COLOR_COUNT = NCMScreen.ColorType.values().length;
-    private static final int[] FRAME_COLORS = new int[FRAME_COLOR_COUNT];
-    private static boolean frameSnapshotActive;
-    private static float frameLiquidGlass;
-    private static float frameTrueGlass;
+    private static final NCMScreen.ColorType[] COLOR_TYPES = NCMScreen.ColorType.values();
+    private static final ThreadLocal<Frame> FRAME = ThreadLocal.withInitial(Frame::new);
+
+    // 仅当前线程在 beginFrame 与 endFrame 之间读取快照，帧外仍同步读取当前主题。
+    private static final class Frame {
+        final int[] colors = new int[COLOR_TYPES.length];
+        boolean active;
+        float liquidGlass;
+        float trueGlass;
+    }
 
     private static final Logger LOGGER = new Logger("NCMTheme");
     private static boolean saveFailureReported;
@@ -144,9 +149,8 @@ public final class NCMTheme {
     /** 以当前实际显示的颜色为起点开启一次过渡动画。 */
     private static void beginTransitionLocked() {
         long now = System.nanoTime();
-        NCMScreen.ColorType[] colorTypes = NCMScreen.ColorType.values();
-        int[] visualSnapshot = new int[colorTypes.length];
-        for (NCMScreen.ColorType type : colorTypes) {
+        int[] visualSnapshot = new int[COLOR_TYPES.length];
+        for (NCMScreen.ColorType type : COLOR_TYPES) {
             visualSnapshot[type.ordinal()] = getAnimatedColorLocked(type, now);
         }
         float glassSnapshot = getLiquidGlassAmountLocked(now);
@@ -163,8 +167,13 @@ public final class NCMTheme {
         return transitionFromColors == null && !current.isLiquidGlass() && !current.isTrueGlass();
     }
 
-    public static synchronized int getColor(NCMScreen.ColorType colorType) {
-        if (frameSnapshotActive && colorType != null) return FRAME_COLORS[colorType.ordinal()];
+    public static int getColor(NCMScreen.ColorType colorType) {
+        Frame frame = FRAME.get();
+        if (frame.active && colorType != null) return frame.colors[colorType.ordinal()];
+        return sampleColor(colorType);
+    }
+
+    private static synchronized int sampleColor(NCMScreen.ColorType colorType) {
         load();
         long now = System.nanoTime();
         syncDynamicThemeLocked(true);
@@ -172,10 +181,13 @@ public final class NCMTheme {
     }
 
     /** 液态玻璃材质权重；切入和切出主题时同样平滑变化。 */
-    public static synchronized float getLiquidGlassAmount() {
-        if (frameSnapshotActive) return frameLiquidGlass;
-        load();
-        return getLiquidGlassAmountLocked(System.nanoTime());
+    public static float getLiquidGlassAmount() {
+        Frame frame = FRAME.get();
+        if (frame.active) return frame.liquidGlass;
+        synchronized (NCMTheme.class) {
+            load();
+            return getLiquidGlassAmountLocked(System.nanoTime());
+        }
     }
 
     /** 暴露主题强调色，而不要求全局 HUD 元素依赖 NCMScreen。 */
@@ -201,27 +213,31 @@ public final class NCMTheme {
      * 玻璃会在玩家眼前硬消失，而背景采集也会当场停掉，淡出途中铺着的将是一帧过期画面。
      * 读这个数就能让「淡出」和「继续采」同时成立。</p>
      */
-    public static synchronized float getTrueGlassAmount() {
-        if (frameSnapshotActive) return frameTrueGlass;
-        load();
-        return getTrueGlassAmountLocked(System.nanoTime());
+    public static float getTrueGlassAmount() {
+        Frame frame = FRAME.get();
+        if (frame.active) return frame.trueGlass;
+        synchronized (NCMTheme.class) {
+            load();
+            return getTrueGlassAmountLocked(System.nanoTime());
+        }
     }
 
     /** Samples animated theme values once for the whole player frame. */
     static synchronized void beginFrame(long now) {
         load();
         syncDynamicThemeLocked(true);
-        frameSnapshotActive = false;
-        for (NCMScreen.ColorType type : NCMScreen.ColorType.values()) {
-            FRAME_COLORS[type.ordinal()] = getAnimatedColorLocked(type, now);
+        Frame frame = FRAME.get();
+        frame.active = false;
+        for (NCMScreen.ColorType type : COLOR_TYPES) {
+            frame.colors[type.ordinal()] = getAnimatedColorLocked(type, now);
         }
-        frameLiquidGlass = getLiquidGlassAmountLocked(now);
-        frameTrueGlass = getTrueGlassAmountLocked(now);
-        frameSnapshotActive = true;
+        frame.liquidGlass = getLiquidGlassAmountLocked(now);
+        frame.trueGlass = getTrueGlassAmountLocked(now);
+        frame.active = true;
     }
 
-    static synchronized void endFrame() {
-        frameSnapshotActive = false;
+    static void endFrame() {
+        FRAME.get().active = false;
     }
 
     /** 当前预设在忽略用户调色覆盖时的原始颜色。 */

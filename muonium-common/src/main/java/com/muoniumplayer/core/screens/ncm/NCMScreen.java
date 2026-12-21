@@ -718,6 +718,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 才算真的「打开了播放器」，在动画中间糊一张卡片会跟展开过程打架。内部自带
         // 「本次启动只弹一次」「确实还缺组件」「没有别的模态占着」三道闸，条件不满足时
         // 只是一次布尔判断。
+        if (!closing && musicLyricsPanel == null && !PlayerIslandTransition.isRunning() && settleGraceElapsed()
+                && !isModalOverlayActive() && com.muoniumplayer.core.settings.MediaStorage.firstChoice()) {
+            openSettings();
+            settingsSheet.showStorage();
+        }
         this.maybeShowModelNotice();
         this.maybeShowSponsorNotice();
 
@@ -781,7 +786,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (!cached && !reused) {
             if (cachedViewport) {
                 this.basePanel.renderWidget(mouseX, mouseY, 0);
-                StencilClipManager.restoreActiveClip();
             }
             if (staticGrid && this.currentPanel instanceof HomePanel home
                     && this.transitionContent.canReplayTiles(home, drawnGeneration, idle)) {
@@ -982,7 +986,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         } finally {
             if (cachedViewport) SkijaGfx.restoreDepthTo(baseDepth);
         }
-        StencilClipManager.restoreActiveClip();
         PlayerWheel resolved = input.resolveBase(mouseX, mouseY, currentPanelBg.getX(), currentPanelBg.getY(),
                 currentPanelBg.getWidth(), currentPanelBg.getHeight());
         int sidebar = resolved.forTarget(Target.SIDEBAR);
@@ -999,7 +1002,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.finishDroppedPanel(this.prevAnimatingPanel);
             this.prevAnimatingPanel = null;
         }
-        final double heroProgress = this.splayerRouteTransition.coverEased();
         if (this.splayerRouteTransition.isLeaving() && this.prevAnimatingPanel != null) {
             float oldAlpha = Math.min(this.basePanel.getAlpha(), this.splayerRouteTransition.oldAlpha());
             this.prevAnimatingPanel.setAlpha(oldAlpha);
@@ -1033,6 +1035,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (!this.splayerRouteTransition.isRunning()) {
             this.panelSoloFadeActive = false;
         }
+        if (!PlaylistCoverHero.isActive()) return;
+        final double heroProgress = this.splayerRouteTransition.coverEased();
         StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
         try {
@@ -1054,7 +1058,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
             try {
                 queueSurface.renderWidget(mouseX, mouseY, input.forTarget(Target.QUEUE));
-                StencilClipManager.restoreActiveClip();
             } finally {
                 StencilClipManager.endClip();
             }
@@ -1068,7 +1071,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
                     Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()));
             header.renderWidget(mouseX, mouseY, input.forTarget(Target.HEADER));
-            StencilClipManager.restoreActiveClip();
         }
 
         if (this.controlsBar != null && (this.initialLayoutStage == 0 || this.initialLayoutStage >= 4)) {
@@ -1078,7 +1080,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     this.basePanel.getY() + this.getPanelHeight() - controlsHeight,
                     this.getPanelWidth(), controlsHeight);
             this.controlsBar.renderWidget(mouseX, mouseY, input.forTarget(Target.CONTROLS));
-            StencilClipManager.restoreActiveClip();
         }
     }
 
@@ -1093,7 +1094,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                         cornerRadius, getColor(ColorType.GENERIC_BACKGROUND)
                                 | ((int) (CoverHeroTransition.scrimAlpha() * 255)) << 24);
                 this.musicLyricsPanel.onRender(mouseX, mouseY, basePanel.getX(), basePanel.getY(), basePanel.getWidth(), basePanel.getHeight(), lyricsDWheel);
-                StencilClipManager.restoreActiveClip();
             } finally {
                 StencilClipManager.endClip();
             }

@@ -5,26 +5,28 @@ import java.util.function.Consumer;
 
 /** Client-thread poll. A worker can only complete the ticket it was given. */
 final class ModelNoticeCheck {
-    private volatile Boolean result;
-    private boolean started;
-    private volatile long generation;
+    private static final class Ticket {
+        volatile Boolean result;
+    }
+
+    private Ticket pending;
     private boolean complete;
 
     boolean poll(BooleanSupplier missing, Consumer<Runnable> submit) {
         if (complete) return false;
-        if (!started) {
-            started = true;
-            final long ticket = generation;
+        if (pending == null) {
+            final Ticket ticket = new Ticket();
+            pending = ticket;
             submit.accept(() -> {
                 try {
-                    if (ticket == generation) result = missing.getAsBoolean();
+                    ticket.result = missing.getAsBoolean();
                 } catch (Throwable failure) {
                     System.err.println("[MuoniumPlayer] Model check failed: " + failure);
-                    if (ticket == generation) result = true;
+                    ticket.result = true;
                 }
             });
         }
-        Boolean value = result;
+        Boolean value = pending.result;
         if (value == null) return false;
         complete = true;
         return value;
@@ -35,9 +37,7 @@ final class ModelNoticeCheck {
     }
 
     void reset() {
-        started = false;
-        result = null;
-        ++generation;
+        pending = null;
         complete = false;
     }
 }

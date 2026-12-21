@@ -1,6 +1,9 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.Surface;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Path;
 import io.github.humbleui.types.Rect;
@@ -10,6 +13,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,6 +51,42 @@ class SPlayerIconsStaticTest {
                             && bounds.getRight() <= grid + slack && bounds.getBottom() <= grid + slack,
                     name + " 跑出网格：" + bounds);
         }
+    }
+
+    @Test
+    void iconResolutionAndTintAreIndependentOfFirstDraw() {
+        SPlayerIcons.clearPlayerMasks();
+        try (Surface surface = Surface.makeRasterN32Premul(64, 64); Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(64, 64));
+            drawHouse(surface, pixels, 18, 0xffff0000);
+            byte[] resized = drawHouse(surface, pixels, 48, 0x8000ff00);
+            SPlayerIcons.clearPlayerMasks();
+            assertArrayEquals(resized, drawHouse(surface, pixels, 48, 0x8000ff00));
+            int maxAlpha = 0;
+            for (int y = 0; y < 64; y++) {
+                for (int x = 0; x < 64; x++) {
+                    int color = pixels.getColor(x, y);
+                    maxAlpha = Math.max(maxAlpha, color >>> 24);
+                    if ((color >>> 24) == 128) assertEquals(0x8000ff00, color);
+                }
+            }
+            assertEquals(128, maxAlpha);
+        } finally {
+            SPlayerIcons.clearPlayerMasks();
+        }
+    }
+
+    private static byte[] drawHouse(Surface surface, Bitmap pixels, int size, int argb) {
+        surface.getCanvas().clear(0);
+        SPlayerIcons.beginPlayer(1);
+        try {
+            assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () ->
+                    assertTrue(SPlayerIcons.draw(SPlayerIcons.HOME, 32, 32, size, argb))));
+        } finally {
+            SPlayerIcons.endPlayer();
+        }
+        assertTrue(surface.readPixels(pixels, 0, 0));
+        return pixels.readPixels();
     }
 
     @Test

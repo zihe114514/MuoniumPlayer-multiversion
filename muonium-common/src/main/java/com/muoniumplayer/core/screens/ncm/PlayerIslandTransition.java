@@ -5,7 +5,6 @@ import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.MusicCapsuleCard;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 
 import java.awt.Color;
 
@@ -69,20 +68,16 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
     private static final double[] surfaceBoundsCache = new double[5];
     private static double cachedContentAlpha = 0.0;
     private static double cachedContentScale = 1.0;
-    private static double cachedSettlePulse = 0.0;
 
     /** 每个过渡帧使用的不可变颜色；逐帧分配这些只会增加 GC 压力。 */
     private static final Color SHADOW_STRONG = new Color(0, 0, 0, 48);
     private static final Color SHADOW_SOFT = new Color(0, 0, 0, 20);
     private static final Color SURFACE_EDGE = new Color(255, 255, 255, 38);
-    private static final Color TRANSPARENT_WHITE = new Color(255, 255, 255, 0);
     private static final int COLOR_STEPS = 64;
     private static final Color[] WHITE_ALPHA_COLORS = new Color[256];
     private static final Color[] SURFACE_COLOR_CACHE = new Color[COLOR_STEPS + 1];
-    private static final Color[] ACCENT_ALPHA_CACHE = new Color[256];
     private static int cachedIslandSurfaceColor = Integer.MIN_VALUE;
     private static int cachedPlayerSurfaceColor = Integer.MIN_VALUE;
-    private static int cachedAccentColor = Integer.MIN_VALUE;
 
     static {
         for (int alpha = 0; alpha < WHITE_ALPHA_COLORS.length; alpha++) {
@@ -306,7 +301,6 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         surfaceBoundsCache[4] = FRAME.radius;
         cachedContentAlpha = FRAME.contentAlpha;
         cachedContentScale = FRAME.contentScale;
-        cachedSettlePulse = 0.0;
         t = cachedContentAlpha;
     }
     /**
@@ -395,44 +389,17 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         return new Color(color.getRed(), color.getGreen(), color.getBlue(),
                 Math.max(0, Math.min(255, Math.round(color.getAlpha() * scale))));
     }
-    /** 打开时沿边缘短暂提亮；收起沿用原有末段细节分支。 */
+    /** 展开时沿顶边短暂提亮。收起冲击由灵动岛接管。 */
     public static void renderSurfaceDetail() {
-        if (state == IDLE || state == OPEN) return;
-        if (state == OPENING) {
-            // 高光只沿顶边移动，外侧柔化由 renderSurface 负责。
-            double reveal = Math.sin(Math.PI * Math.max(0.0, Math.min(1.0, t)));
-            double inset = surfaceBoundsCache[4] + 2.0;
-            double span = Math.max(0.0, surfaceBoundsCache[2] - inset * 2.0);
-            if (span > 1.0 && reveal > .01) {
-                GFX.roundedRect(surfaceBoundsCache[0] + inset, surfaceBoundsCache[1] + .8,
-                        span, .65, .325, whiteAlpha((float) (reveal * 18.0)));
-            }
-            return;
+        if (state != OPENING) return;
+        // 高光只沿顶边移动，外侧柔化由 renderSurface 负责。
+        double reveal = Math.sin(Math.PI * Math.max(0.0, Math.min(1.0, t)));
+        double inset = surfaceBoundsCache[4] + 2.0;
+        double span = Math.max(0.0, surfaceBoundsCache[2] - inset * 2.0);
+        if (span > 1.0 && reveal > .01) {
+            GFX.roundedRect(surfaceBoundsCache[0] + inset, surfaceBoundsCache[1] + .8,
+                    span, .65, .325, whiteAlpha((float) (reveal * 18.0)));
         }
-        double landing = cachedSettlePulse;
-        if (landing <= .01) return;
-
-        double[] bounds = surfaceBounds();
-        float alpha = (float) landing;
-        boolean closing = state == CLOSING;
-        int edgeAlpha = closing ? 76 : 52;
-        GFX.roundedOutline(bounds[0] - .5, bounds[1] - .5,
-                bounds[2] + 1.0, bounds[3] + 1.0, bounds[4],
-                .72, whiteAlpha(alpha * edgeAlpha));
-
-        GFX.roundedOutline(bounds[0] - 1.1, bounds[1] - 1.1,
-                bounds[2] + 2.2, bounds[3] + 2.2, bounds[4] + .6,
-                .60, accentAlpha(alpha * (closing ? .34f : .28f)));
-
-        // 顶部扫光：一条窄带从左到右滑过，收起时反向。
-        double sheenHeight = Math.max(1.0, bounds[3] * .18);
-        double bandWidth = Math.max(32.0, bounds[2] * .42);
-        double bandX = bounds[0] + 1.0 + (bounds[2] - 2.0 - bandWidth) * Math.max(0.0, Math.min(1.0, t));
-        Color sheenStart = closing ? whiteAlpha(alpha * 26) : TRANSPARENT_WHITE;
-        Color sheenEnd = closing ? TRANSPARENT_WHITE : whiteAlpha(alpha * 26);
-        GFX.roundedRectGradientHorizontal(bandX, bounds[1] + 1.0,
-                bandWidth, sheenHeight,
-                Math.max(1.0, bounds[4] - 1.0), sheenStart, sheenEnd);
     }
     // ------------------------------------------------------------------ 私有工具
 
@@ -461,7 +428,6 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
     private static void captureSurfacePalette() {
         int islandColor = openingFromMusicCard ? 0xFF080B11 : DownloadDynamicIsland.getAnchorSurfaceColor();
         int playerColor = NCMTheme.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND);
-        int accentColor = NCMTheme.getAccentColor();
 
         if (islandColor != cachedIslandSurfaceColor || playerColor != cachedPlayerSurfaceColor) {
             cachedIslandSurfaceColor = islandColor;
@@ -471,24 +437,11 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
                         mixColor(islandColor, playerColor, (double) index / COLOR_STEPS), true);
             }
         }
-
-        if (accentColor != cachedAccentColor) {
-            cachedAccentColor = accentColor;
-            for (int alpha = 0; alpha < ACCENT_ALPHA_CACHE.length; alpha++) {
-                ACCENT_ALPHA_CACHE[alpha] = new Color(
-                        RenderSystem.reAlpha(accentColor, alpha / 255f), true);
-            }
-        }
     }
 
     private static Color whiteAlpha(float alpha) {
         int index = (int) (Math.max(0.0f, Math.min(1.0f, alpha)) * 255.0f + .5f);
         return WHITE_ALPHA_COLORS[index];
-    }
-
-    private static Color accentAlpha(float alpha) {
-        int index = (int) (Math.max(0.0f, Math.min(1.0f, alpha)) * 255.0f + .5f);
-        return ACCENT_ALPHA_CACHE[index];
     }
 
     private static boolean captureTarget() {
