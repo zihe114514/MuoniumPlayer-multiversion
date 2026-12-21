@@ -329,7 +329,7 @@ public final class YouTubeSessionStore {
             loaded = true;
             HomeRecommendations.invalidate(MusicPlatform.YOUTUBE);
             try {
-                Files.deleteIfExists(ConfigPaths.YOUTUBE_AUTH.toPath());
+                com.muoniumplayer.core.settings.AccountStorage.remove(ConfigPaths.YOUTUBE_AUTH.toPath());
             } catch (IOException ignored) {
                 // 退出登录以内存状态为准；文件删不掉时下次保存也会覆盖它。
             }
@@ -360,7 +360,7 @@ public final class YouTubeSessionStore {
         try {
             Path path = ConfigPaths.YOUTUBE_AUTH.toPath();
             if (!Files.exists(path)) return new Data();
-            String json = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+            String json = new String(com.muoniumplayer.core.settings.AccountStorage.read(path), StandardCharsets.UTF_8);
             Data parsed = GSON.fromJson(json, Data.class);
             if (parsed == null) return new Data();
             if (parsed.cookies == null) parsed.cookies = new LinkedHashMap<>();

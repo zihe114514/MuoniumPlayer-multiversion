@@ -244,7 +244,7 @@ public final class KuGouDevice {
             try {
                 File file = ConfigPaths.KUGOU_AUTH;
                 if (file.isFile()) {
-                    String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    String text = new String(com.muoniumplayer.core.settings.AccountStorage.read(file.toPath()), StandardCharsets.UTF_8);
                     JsonObject root = new JsonParser().parse(text).getAsJsonObject();
                     guid = readString(root, "guid");
                     dfid = readString(root, "dfid");

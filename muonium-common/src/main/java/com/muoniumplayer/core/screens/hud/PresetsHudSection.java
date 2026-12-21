@@ -7,6 +7,8 @@ import com.muoniumplayer.core.rendering.HudSettingsIcons;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 
 import static com.muoniumplayer.core.screens.hud.HudSettingsModel.*;
+import com.muoniumplayer.core.settings.UserStorage;
+import com.muoniumplayer.core.settings.UserStorage.Action;
 
 /** presets分类的条目定义。 */
 final class PresetsHudSection {
@@ -15,11 +17,13 @@ final class PresetsHudSection {
     // id "presets" 是稳定标识（模板宿主按它在各版本树里认同一个分类），标题改了它不变。
     static Category create() {
         return new Category("presets", "模板与缓存", "存下与分享整套外观，管理音频缓存", 0xFFD8A657, HudSettingsIcons.STORAGE,
-                manage(),
-                restore(),
+                new Group("存储概览", HudSettingsIcons.STORAGE, storageSummary(), diskSummary()),
+                storage(),
                 cache(),
                 tracks(),
-                storage());
+                data(),
+                manage(),
+                restore());
     }
 
     private static Group manage() {
@@ -35,14 +39,17 @@ final class PresetsHudSection {
     }
 
     private static Group cache() {
-        return new Group("音频缓存", HudSettingsIcons.SWEEP,
+        return new Group("分类清理", HudSettingsIcons.SWEEP,
             choice("缓存上限",
-                    "缓存最多占多少硬盘空间。超了就从最久没听的歌开始删。",
+                    "所有媒体共用此额度。自动回收会保留近期使用及播放中的文件。",
                     () -> NCMPlayerConfig.getMusicCacheLimitLabel(), () -> {
                         NCMPlayerConfig.cycleMusicCacheLimit();
                         MusicAudioCache.enforceLimitAsync();
                     }, cacheLimitChoices(), HudSettingsModel::setCacheLimit),
-            storageRow(CacheSettings::summary, "刷新各类媒体的磁盘占用。清理需在 5 秒内再次确认，保留使用中的文件。", () -> "刷新", CacheSettings::refresh),
+            storageRow(() -> "清理 7 天未用的缓存", "按最近使用或文件时间判断。不会清理正在播放的歌曲。", () -> CacheSettings.confirm("week", "清理"), () -> CacheSettings.confirmAction("week", () -> MediaCache.clearOld(7))),
+            storageRow(() -> "清理 30 天未用的缓存", "保留近一个月使用的文件。再次点击确认。", () -> CacheSettings.confirm("month", "清理"), () -> CacheSettings.confirmAction("month", () -> MediaCache.clearOld(30))),
+            toggle("仅内存播放", "下次取流生效。按内存余量预加载并混音，部分音源需等整首准备完毕。长曲或内存不足时请关闭。歌词和封面仍可缓存。", MediaStorage::memoryOnly, CacheSettings::toggleMemory),
+            storageRow(() -> "合并旧多开分区", "仅回收与主目录逐字节一致的旧分区文件，保留冲突和使用中的文件。", () -> CacheSettings.confirm("sessions", "合并"), () -> CacheSettings.confirmAction("sessions", () -> MediaCache.migrate(true))),
             storageKind(MediaCache.Kind.AUDIO, "下载音频与解码副本，不含你的本地音乐原件。"),
             storageKind(MediaCache.Kind.ART, "静态歌曲封面与本地提取图。清理后按需重新获取。"),
             storageKind(MediaCache.Kind.LYRICS, "缓存的歌词文本，保留手动选词与歌词偏移。"),
@@ -51,16 +58,37 @@ final class PresetsHudSection {
     }
 
     private static Group tracks() {
-        return new Group("歌曲明细", HudSettingsIcons.SWEEP,
-            storageRow(CacheSettings::pages, "按歌曲合并所有音质和解码副本，旧缓存可能只显示歌曲编号。", () -> "下一页", CacheSettings::next),
+        return new Group("缓存明细", HudSettingsIcons.SWEEP,
+            detailHeader(),
+            storageRow(CacheSettings::order, "按占用大小或最近使用时间排列，新的在前。", () -> "切换排序", CacheSettings::sort),
+            storageRow(CacheSettings::pages, "每页四项，最后一页后返回首页。", () -> "下一页", CacheSettings::next),
             trackRow(0), trackRow(1), trackRow(2), trackRow(3));
     }
 
+    static Category security() {
+        return new Category("security", "账号安全", "登录保护、退出同步与凭据恢复", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
+            new Group("会话与隔离", HudSettingsIcons.VISIBILITY,
+                info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.core.ncm.music.MusicServices::syncStatus),
+            toggle("仅此实例保存", "重启后仅隔离账号和设置。缓存位置由同一系统用户统一选择。", UserStorage::nextLocal, UserStorage::toggleIsolation),
+            storageRow(com.muoniumplayer.core.settings.AccountStorage::status, "仅删除已验证与加密内容一致的旧明文。请先关掉其他实例，旧版可能需要重新登录。", CacheSettings::cleanLabel, CacheSettings::cleanCopies),
+                storageRow(com.muoniumplayer.core.settings.AccountStorage::recoveryStatus, "Windows 下仅隔离复核仍无法解密的密文，不删除原件。重启后重新登录。", () -> CacheSettings.confirm("recover", "隔离异常"), () -> CacheSettings.confirmAction("recover", com.muoniumplayer.core.settings.AccountStorage::recover))),
+            new Group("隐私", HudSettingsIcons.INFO,
+                info("备份范围", "账号不进入普通备份", () -> "仅备份已登记的设置与用户数据，排除凭据、代理和自定义音源脚本。")));
+    }
+
+    private static Group data() {
+        return new Group("共享数据 · 操作需再次确认", HudSettingsIcons.RESTORE,
+            storageRow(UserStorage::managementStatus, "覆盖上次手动备份，包含共享 JSON 设置、歌单和历史，不包含账号和媒体。", () -> CacheSettings.confirmLabel(Action.BACKUP, "备份"), () -> CacheSettings.manage(Action.BACKUP)),
+            storageRow(() -> "恢复手动备份", "下次启动覆盖备份中对应的文件。操作前请关闭其他实例。", () -> CacheSettings.confirmLabel(Action.RESTORE, "恢复"), () -> CacheSettings.manage(Action.RESTORE)),
+            storageRow(() -> "使用此实例的旧数据", "下次启动用旧设置、歌单和历史覆盖同名共享数据。建议先备份并关闭其他实例。", () -> CacheSettings.confirmLabel(Action.IMPORT, "导入"), () -> CacheSettings.manage(Action.IMPORT)),
+            storageRow(() -> "重置共享设置", "下次启动重置共享 JSON 设置，保留歌单、历史、账号和媒体。", () -> CacheSettings.confirmLabel(Action.RESET, "重置"), () -> CacheSettings.manage(Action.RESET)));
+    }
+
     private static Group storage() {
-        return new Group("存储与在线播放", HudSettingsIcons.STORAGE,
-            toggle("仅内存播放", "下次取流生效。按内存余量预加载并混音，部分音源需等整首准备完毕。长曲或内存不足时请关闭。歌词和封面仍可缓存。", MediaStorage::memoryOnly, CacheSettings::toggleMemory),
-            storageRow(CacheSettings::location, "复制已有文件夹的绝对路径后粘贴并确认。将在里面新建 MuoniumPlayer-cache，重启生效。", CacheSettings::pathButton, CacheSettings::changeDirectory),
-            storageRow(CacheSettings::storageStatus, "复制正在使用的缓存路径。清理媒体不会删除账号。", () -> "复制位置", CacheSettings::copy),
-            storageRow(() -> "恢复默认位置", "重启后使用游戏目录下的默认缓存。切换位置不会搬移或删除旧缓存。", () -> "恢复默认", CacheSettings::restore));
+        return new Group("缓存位置", HudSettingsIcons.STORAGE,
+            choice("保存到", "重启后自动迁移。自定义与默认共享目录适用于所有游戏实例。",
+                    MediaStorage::choice, MediaStorage::browse,
+                    new String[]{"MC 目录", "自定义", "默认共享目录"}, CacheSettings::locationChoice),
+            storageRow(CacheSettings::storageStatus, "MC 目录按实例保存。自定义会打开系统文件夹选择器。", () -> "复制路径", CacheSettings::copy));
     }
 }

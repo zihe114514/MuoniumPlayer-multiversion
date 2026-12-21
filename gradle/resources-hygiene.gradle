@@ -21,7 +21,8 @@ if (providers.gradleProperty('muoniumDx12').getOrElse('true').toBoolean()) {
     }
 }
 
-// Tests must never read or change the desktop user's shared login storage.
+// Tests must never read or change the desktop user's shared login or media storage.
 tasks.withType(Test).configureEach {
     systemProperty 'muonium.accounts.instanceOnly', 'true'
+    systemProperty 'muonium.storage.instanceOnly', 'true'
 }

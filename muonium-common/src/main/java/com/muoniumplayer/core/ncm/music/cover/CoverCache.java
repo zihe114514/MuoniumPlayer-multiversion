@@ -84,6 +84,12 @@ final class CoverCache {
         if (url == null || url.isBlank()) return null;
         Path dir = ConfigPaths.CACHE_DIR.toPath().resolve("covers");
         Path file = dir.resolve(key(url) + ".img");
+        try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(dir.getParent(), file.getFileName().toString())) {
+            return loadLocked(url, proxy, dir, file);
+        }
+    }
+
+    private static Cover loadLocked(String url, Proxy proxy, Path dir, Path file) throws IOException {
         try {
             if (!Files.isSymbolicLink(dir) && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 if (Files.size(file) <= MAX_ITEM) {
@@ -144,7 +150,7 @@ final class CoverCache {
         for (var file : files) {
             if (total <= limit) break;
             long length = file.length();
-            if (Files.deleteIfExists(file.toPath())) total -= length;
+            if (com.muoniumplayer.core.ncm.music.CacheGuard.delete(directory.toAbsolutePath().getParent(), file.toPath())) total -= length;
         }
     }
 }

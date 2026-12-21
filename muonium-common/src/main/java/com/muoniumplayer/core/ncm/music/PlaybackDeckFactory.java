@@ -159,7 +159,12 @@ final class PlaybackDeckFactory {
 
         ProgressiveMusic stream = null;
         try {
-            ProgressiveMusic.Publish publish = memory ? null : PlaybackFiles.progressivePublisher(song, quality)::publish;
+            ProgressiveMusic.Publish publish = memory ? null : new ProgressiveMusic.Publish() {
+                @Override public boolean cached() { return PlaybackFiles.progressiveCacheProbe(song, quality) != null; }
+                @Override public File publish(java.nio.file.Path raw, String container) {
+                    return PlaybackFiles.progressivePublisher(song, quality).publish(raw, container);
+                }
+            };
             stream = ProgressiveMusic.open(source, duration,
                     memory ? null : MusicAudioCache.directory().toPath(), publish);
             if (memory && (preload || preview || duration == 0 || startOffsetMillis > 0 || MpPartyClient.inRoom())) {

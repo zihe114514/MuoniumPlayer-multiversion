@@ -112,6 +112,7 @@ public class AudioPlayer {
      * 在音频线程下去挪动那个窗口会直接毁掉播放。
      */
     private volatile File sourceFile;
+    private CacheGuard playingLease;
     private volatile ProgressiveMusic progressive;
 
     /** Analysis owns a separate file decoder or reads immutable, fully published PCM. */
@@ -180,7 +181,23 @@ public class AudioPlayer {
     }
 
     public AudioPlayer(File file) {
-        this(loadUsableSoundFile(file), file, null);
+        this(openPinned(file), file);
+    }
+
+    private record Opened(SoundFile sound, CacheGuard lease) {}
+
+    private static Opened openPinned(File file) {
+        CacheGuard lease = CacheGuard.playing(file);
+        try { return new Opened(loadUsableSoundFile(file), lease); }
+        catch (RuntimeException | Error failure) {
+            if (lease != null) lease.close();
+            throw failure;
+        }
+    }
+
+    private AudioPlayer(Opened opened, File file) {
+        this(opened.sound(), file, null);
+        playingLease = opened.lease();
     }
 
     AudioPlayer(ProgressiveMusic stream) {
@@ -202,7 +219,8 @@ public class AudioPlayer {
     public void setAudio(File file) {
         // 在关掉当前正在播放的歌曲之前先解码并校验：
         // 损坏或为空的替换曲绝不能毁掉原本还能用的播放器。
-        SoundFile next = loadUsableSoundFile(file);
+        Opened opened = openPinned(file);
+        SoundFile next = opened.sound();
         next.setOnFinished(() -> finished = true);
 
         releaseAutomixChain();
@@ -240,9 +258,12 @@ public class AudioPlayer {
         this.measuredSamplePeak = 1.0f;
         this.trackGainRamp = null;
         envelopeWarmup.set(null);
+        CacheGuard previousLease = playingLease;
+        playingLease = opened.lease();
         this.sourceFile = file;
         TrackLoudnessNormalization.trackChanged(this, file);
-        dispose(previous);
+        try { dispose(previous); }
+        finally { if (previousLease != null) previousLease.close(); }
         if (progressive != null) {
             progressive.close();
             progressive = null;
@@ -1116,6 +1137,7 @@ public class AudioPlayer {
         try {
             dispose(this.player);
         } finally {
+            if (playingLease != null) { playingLease.close(); playingLease = null; }
             if (progressive != null) progressive.close();
         }
     }

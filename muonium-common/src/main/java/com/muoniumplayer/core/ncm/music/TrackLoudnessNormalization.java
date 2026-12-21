@@ -87,7 +87,15 @@ public final class TrackLoudnessNormalization {
         }
         if (!ANALYZING.add(key)) return;
         BackgroundWork.submit(() -> {
-            try {
+            try (var lease = CacheGuard.writer(cacheDirectory.toPath().toAbsolutePath().getParent(), fileFor(key).getName())) {
+                Measurement shared = lookup(file);
+                if (shared != null) {
+                    for (AudioPlayer candidate : PLAYERS) {
+                        File current = candidate.getSourceFile();
+                        if (current != null && key.equals(keyOf(current))) candidate.applyLoudnessMeasurement(current, shared);
+                    }
+                    return;
+                }
                 IntegratedLoudnessMeter.Measurement measured = TrackLoudnessAnalyzer.analyze(file);
                 if (measured == null || !key.equals(keyOf(file))) return;
                 Measurement result = new Measurement(measured.integratedLufs, measured.samplePeak);
@@ -98,6 +106,8 @@ public final class TrackLoudnessNormalization {
                         candidate.applyLoudnessMeasurement(current, result);
                     }
                 }
+            } catch (IOException unavailable) {
+                System.err.println("[Loudness] Shared analysis unavailable");
             } finally {
                 ANALYZING.remove(key);
             }
@@ -172,8 +182,9 @@ public final class TrackLoudnessNormalization {
         File directory = cacheDirectory;
         if (!directory.isDirectory() && !directory.mkdirs()) return;
         File target = fileFor(key);
-        File temporary = new File(directory, target.getName() + ".tmp");
+        File temporary = null;
         try {
+            temporary = Files.createTempFile(directory.toPath(), target.getName(), ".tmp").toFile();
             JsonObject root = new JsonObject();
             root.addProperty("version", ANALYZER_VERSION);
             root.addProperty("key", fingerprint(key));
@@ -191,7 +202,9 @@ public final class TrackLoudnessNormalization {
                 prune(directory);
             }
         } catch (Throwable unavailable) {
-            System.err.println("[Loudness] Cache write failed: " + unavailable.getMessage());
+            System.err.println("[Loudness] Cache write failed: " + unavailable.getClass().getSimpleName());
+        } finally {
+            if (temporary != null) temporary.delete();
         }
     }
 

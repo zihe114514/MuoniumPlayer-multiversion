@@ -49,7 +49,7 @@ class AutomixIntegrationStaticTest {
         assertTrue(settings.contains("if (migrateEngine) saveLocked();"),
                 "迁移结果必须立即写回，避免每次启动重复判定");
         assertTrue(settings.contains("root.addProperty(\"enabled\", enabled)"));
-        assertTrue(paths.contains("AUTOMIX = new File(CONFIG_DIRECTORY, \"automix.json\")"),
+        assertTrue(paths.contains("AUTOMIX = UserStorage.file(\"config\", \"automix.json\")"),
                 "Automix 配置必须与播放器主配置隔离");
     }
 

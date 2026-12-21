@@ -169,7 +169,7 @@ public final class PlaybackResumeStore {
             }
             if (delete) {
                 try {
-                    java.nio.file.Files.deleteIfExists(ConfigPaths.PLAYBACK_RESUME.toPath());
+                    com.muoniumplayer.core.settings.UserStorage.clearResume(ConfigPaths.PLAYBACK_RESUME.toPath());
                 } catch (Throwable ignored) {
                 }
             } else {
@@ -214,7 +214,7 @@ public final class PlaybackResumeStore {
         synchronized (LOCK) {
             lastSavedAtMillis = 0L;
             try {
-                java.nio.file.Files.deleteIfExists(ConfigPaths.PLAYBACK_RESUME.toPath());
+                com.muoniumplayer.core.settings.UserStorage.clearResume(ConfigPaths.PLAYBACK_RESUME.toPath());
             } catch (Throwable ignored) {
             }
         }

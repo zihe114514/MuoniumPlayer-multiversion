@@ -135,7 +135,7 @@ public final class AppleCookieSupport {
     /** 退出登录：删 cookies 文件 + 清配置里的账号态。 */
     public static void clear() {
         try {
-            Files.deleteIfExists(cookiesFile().toPath());
+            com.muoniumplayer.core.settings.AccountStorage.remove(cookiesFile().toPath());
         } catch (IOException throwable) {
             System.err.println("[Music/Apple] cookies 删除失败: " + throwable);
         }

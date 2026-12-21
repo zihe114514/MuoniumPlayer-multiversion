@@ -331,7 +331,7 @@ final class LyricCacheStore {
      * <p>不能用 {@code hashCode()}：它跨进程不稳定，而缓存要跨进程复用。用 FNV-1a 得到一个
      * 定长十六进制名，键里形如 {@code netease:12345} 的冒号也就不会跑进文件名。</p>
      */
-    private static File fileFor(String stableKey) {
+    static File fileFor(String stableKey) {
         byte[] bytes = ("lyric:" + stableKey).getBytes(StandardCharsets.UTF_8);
         long hash = 0xcbf29ce484222325L;
         for (byte value : bytes) {

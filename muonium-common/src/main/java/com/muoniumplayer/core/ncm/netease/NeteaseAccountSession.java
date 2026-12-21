@@ -64,7 +64,7 @@ public final class NeteaseAccountSession {
             return "";
         }
 
-        List<String> cookieLines = Files.readAllLines(COOKIE_FILE.toPath());
+        List<String> cookieLines = com.muoniumplayer.core.settings.AccountStorage.text(COOKIE_FILE.toPath()).lines().toList();
         return cookieLines.isEmpty() ? "" : cookieLines.get(0);
     }
 

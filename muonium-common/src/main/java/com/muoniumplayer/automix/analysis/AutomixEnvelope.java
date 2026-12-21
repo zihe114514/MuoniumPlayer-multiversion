@@ -278,8 +278,10 @@ public final class AutomixEnvelope {
      */
     public static boolean ensure(File source, long durationMillis) {
         if (source == null || !source.isFile() || durationMillis <= 0L) return false;
-        try {
-            File file = new File(DIR, cacheKey(source) + ".env");
+        String key = cacheKey(source) + ".env";
+        try (var lease = com.muoniumplayer.core.ncm.music.CacheGuard.tryWriter(DIR.toPath().getParent(), key)) {
+            if (lease == null) return false;
+            File file = new File(DIR, key);
             if (file.isFile()) {
                 AutomixEnvelope cached = read(file);
                 if (cached != null && cached.isUsable() && cached.durationMillis == durationMillis) return true;

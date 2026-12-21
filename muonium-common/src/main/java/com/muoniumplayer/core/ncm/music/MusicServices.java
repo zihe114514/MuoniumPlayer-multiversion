@@ -48,6 +48,10 @@ public final class MusicServices {
     private static volatile boolean currentPlatformLoaded;
     private static volatile boolean initialized;
 
+    static { AccountEvents.start(); }
+
+    public static String syncStatus() { return AccountEvents.status(); }
+
     private MusicServices() {
     }
 
@@ -597,6 +601,14 @@ public final class MusicServices {
     }
 
     public static synchronized void logout(MusicPlatform platform) {
+        com.muoniumplayer.core.settings.AccountStorage.beginLogout();
+        logoutSession(platform);
+        if (com.muoniumplayer.core.settings.AccountStorage.rejectedLogout())
+            throw new IllegalStateException("本次退出未能同步，请重启并检查登录状态");
+        AccountEvents.publish(platform);
+    }
+
+    private static void logoutSession(MusicPlatform platform) {
         // 搜索结果缓存跟账号走：任何平台登出都清掉，不能把上个账号搜到的结果再端出来。
         UnifiedMusicSearchService.clearCache();
         if (platform == MusicPlatform.YOUTUBE) {
@@ -643,8 +655,10 @@ public final class MusicServices {
             CREDENTIALS.clearNetease();
             OptionsUtil.setCookie("");
             NeteaseAccountSession.clearAccount();
-            if (CloudMusic.COOKIE_FILE.exists() && !CloudMusic.COOKIE_FILE.delete()) {
-                System.err.println("[Music/Netease] Could not delete legacy NCM cookie file.");
+            try {
+                com.muoniumplayer.core.settings.AccountStorage.remove(CloudMusic.COOKIE_FILE.toPath());
+            } catch (java.io.IOException failure) {
+                System.err.println("[Music/Netease] Could not remove credential. Check other sessions.");
             }
         }
     }

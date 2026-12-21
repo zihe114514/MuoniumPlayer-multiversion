@@ -189,6 +189,14 @@ public final class HudSettingsModel {
         private boolean labelIsDynamic;
         private MediaCache.Kind cacheKind;
 
+        private boolean cacheSummary;
+        private boolean detailTarget;
+        public boolean detailTarget() { return detailTarget; }
+        public void selectCache(int index) { CacheSettings.select(index); }
+        public int selectedCache() { return CacheSettings.selected(); }
+        public boolean cacheSummary() { return cacheSummary; }
+        public int cacheIndex() { return cacheKind == null ? -1 : cacheKind.ordinal(); }
+
         public double storageFraction() {
             return cacheKind == null ? -1 : CacheSettings.fraction(cacheKind);
         }
@@ -884,6 +892,7 @@ public final class HudSettingsModel {
                 EntertainmentHudSection.create(),
                 EnvironmentHudSection.create(),
                 PresetsHudSection.create(),
+                PresetsHudSection.security(),
                 AboutHudSection.create()
         });
     }
@@ -975,6 +984,7 @@ public final class HudSettingsModel {
             "娱乐",          // 整活特效集中页
             "场景声学",
             "模板与缓存",
+            "账号安全",
             "关于",
     };
 
@@ -1013,6 +1023,20 @@ public final class HudSettingsModel {
         return dynamic(new Entry(Kind.ACTION, label, description, null, null, action, caption, ColorTarget.NONE));
     }
 
+    static Entry diskSummary() {
+        Entry entry = storageRow(CacheSettings::disk, "磁盘可用空间仅供参考，不计入缓存额度。",
+                () -> "刷新", CacheSettings::refresh);
+
+        return entry;
+    }
+
+    static Entry storageSummary() {
+        Entry entry = storageRow(CacheSettings::summary, "点击色块或图例查看明细。不设上限时显示已用构成。",
+                () -> "刷新", CacheSettings::refresh);
+        entry.cacheSummary = true;
+        return entry;
+    }
+
     static Entry storageKind(MediaCache.Kind kind, String description) {
         Entry entry = storageRow(() -> CacheSettings.category(kind), description,
                 () -> CacheSettings.button(kind, -1), () -> CacheSettings.clear(kind, -1));
@@ -1020,8 +1044,14 @@ public final class HudSettingsModel {
         return entry;
     }
 
+    static Entry detailHeader() {
+        Entry entry = storageRow(CacheSettings::pages, "点击分类标签或切换分类。按使用时间排序时，旧缓存回退到文件时间。", () -> "换分类", CacheSettings::cycle);
+        entry.detailTarget = true;
+        return entry;
+    }
+
     static Entry trackRow(int row) {
-        return storageRow(() -> CacheSettings.song(row), "本页第 " + (row + 1) + " 首 · 只清理这首歌的音频缓存。",
+        return storageRow(() -> CacheSettings.song(row), "本页第 " + (row + 1) + " 项 · 仅移除此项缓存，使用中的文件会保留。",
                 () -> CacheSettings.button(MediaCache.Kind.AUDIO, row),
                 () -> CacheSettings.clear(MediaCache.Kind.AUDIO, row)).lockedWhen(() -> CacheSettings.empty(row));
     }

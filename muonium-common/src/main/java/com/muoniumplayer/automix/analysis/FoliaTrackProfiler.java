@@ -43,11 +43,16 @@ public final class FoliaTrackProfiler {
         // 是三条互不知情的入口。后来者不排队也不等待，直接按「这次没有 profile」继续：
         // 等待会把独占分析线程占住，而每条调用方本来就能处理没有 profile 的情况。
         if (!IN_FLIGHT.add(key)) return null;
-        try {
+        try (var lease = com.muoniumplayer.core.ncm.music.CacheGuard.tryWriter(ConfigPaths.CACHE_DIR.toPath(), key + ".json")) {
+            if (lease == null) return null;
+            cached = read(key);
+            if (cached != null && cached.isUsable()) return cached;
             FoliaTrackProfile profile = analyse(player, source, key, outgoing);
             if (Thread.currentThread().isInterrupted()) return null;
             if (profile != null) write(key, profile);
             return profile;
+        } catch (java.io.IOException unavailable) {
+            return null;
         } finally {
             IN_FLIGHT.remove(key);
         }

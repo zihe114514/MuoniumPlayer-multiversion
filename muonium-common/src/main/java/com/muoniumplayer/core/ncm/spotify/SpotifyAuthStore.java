@@ -210,7 +210,7 @@ public final class SpotifyAuthStore {
             HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
             if (diskless) return;
             try {
-                Files.deleteIfExists(ConfigPaths.SPOTIFY_AUTH.toPath());
+                com.muoniumplayer.core.settings.AccountStorage.remove(ConfigPaths.SPOTIFY_AUTH.toPath());
             } catch (IOException throwable) {
                 System.err.println("[Music/Spotify] 凭据文件删除失败: " + throwable);
             }
@@ -246,7 +246,7 @@ public final class SpotifyAuthStore {
         diskless = false;
         try {
             if (ConfigPaths.SPOTIFY_AUTH.isFile()) {
-                String raw = new String(Files.readAllBytes(ConfigPaths.SPOTIFY_AUTH.toPath()),
+                String raw = new String(com.muoniumplayer.core.settings.AccountStorage.read(ConfigPaths.SPOTIFY_AUTH.toPath()),
                         StandardCharsets.UTF_8);
                 Data parsed = GSON.fromJson(raw, Data.class);
                 if (parsed != null) data = parsed;

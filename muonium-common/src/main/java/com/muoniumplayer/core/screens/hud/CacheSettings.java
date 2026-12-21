@@ -2,26 +2,53 @@ package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.ncm.music.MediaCache.Kind;
-import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.KeyboardUtils;
-import java.nio.file.Path;
+import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.UserStorage;
 
 /** Client-only selection and confirmation state. Render reads immutable summaries. */
 final class CacheSettings {
     private static final int PAGE = 4;
     private static MediaCache.Snapshot shown;
     private static final String[] labels = new String[Kind.values().length];
+    private static Kind detail = Kind.AUDIO;
+    private static boolean recent;
     private static int offset;
+    private static final java.time.format.DateTimeFormatter DATE = java.time.format.DateTimeFormatter
+            .ofPattern("MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
+
+    static void select(int index) {
+        detail = Kind.values()[index];
+        pending = null;
+        offset = 0;
+    }
+
+    static int selected() { return detail.ordinal(); }
+    static String order() { return recent ? "最近使用" : "占用最大"; }
+    static void sort() { recent = !recent; offset = 0; pending = null; }
+    static void cycle() { select((detail.ordinal() + 1) % Kind.values().length); }
+    private static java.util.List<MediaCache.Track> items() {
+        return shown == null ? java.util.List.of() : (recent ? shown.recent() : shown.details()).get(detail);
+    }
     private static String pending, message;
     private static long expires;
-    private static Path pasted;
+
 
     private CacheSettings() {}
 
     static String summary() {
         update();
-        return MediaCache.status();
+        long total = shown == null ? 0 : shown.total();
+        long limit = NCMPlayerConfig.getMusicCacheLimitBytes();
+        if (limit == 0) return "已用 " + MediaCache.size(total) + " · 不限容量";
+        return "已用 " + MediaCache.size(total) + " / " + NCMPlayerConfig.getMusicCacheLimitLabel()
+                + (total <= limit ? " · 剩余 " : " · 超出 ") + MediaCache.size(Math.abs(limit - total));
+    }
+
+    static String disk() {
+        update();
+        return MediaCache.status() + (MediaCache.capacity() <= 0 ? "" : " · 磁盘可用 " + MediaCache.size(MediaCache.available()));
     }
 
     static void refresh() {
@@ -41,21 +68,21 @@ final class CacheSettings {
 
     static String pages() {
         update();
-        int size = shown == null ? 0 : shown.tracks().size();
-        return size == 0 ? "暂无歌曲缓存" : "按占用排序 · " + (offset + 1) + "–" + Math.min(size, offset + PAGE) + " / " + size;
+        int size = shown == null ? 0 : items().size();
+        return size == 0 ? detail.title + " · 暂无缓存" : detail.title + " · " + (offset + 1) + "–" + Math.min(size, offset + PAGE) + " / " + size;
     }
 
     static void next() {
         update();
         pending = null;
-        offset = shown == null || offset + PAGE >= shown.tracks().size() ? 0 : offset + PAGE;
+        offset = shown == null || offset + PAGE >= items().size() ? 0 : offset + PAGE;
     }
 
     private static void update() {
         MediaCache.Snapshot result = MediaCache.snapshot();
         if (result == null || shown == result) return;
         shown = result;
-        if (offset >= shown.tracks().size()) offset = 0;
+        if (offset >= items().size()) offset = 0;
         pending = null;
         for (Kind kind : Kind.values()) {
             var usage = result.usage().get(kind);
@@ -65,18 +92,19 @@ final class CacheSettings {
 
     private static MediaCache.Track track(int row) {
         update();
-        if (shown == null || row < 0 || offset + row >= shown.tracks().size()) return null;
-        return shown.tracks().get(offset + row);
+        if (shown == null || row < 0 || offset + row >= items().size()) return null;
+        return items().get(offset + row);
     }
 
     static String song(int row) {
         var track = track(row);
-        return track == null ? "—" : MediaCache.size(track.bytes()) + " · " + track.title();
+        return track == null ? "—" : MediaCache.size(track.bytes()) + " · " + DATE.format(java.time.Instant.ofEpochMilli(track.used())) + " · " + track.title();
     }
 
     static boolean empty(int row) { return track(row) == null; }
 
     static String button(Kind kind, int row) {
+        if (row >= 0) kind = detail;
         if (MediaCache.busy()) return "处理中";
         var item = track(row);
         if (row >= 0 && item == null) return "—";
@@ -85,6 +113,7 @@ final class CacheSettings {
     }
 
     static void clear(Kind kind, int row) {
+        if (row >= 0) kind = detail;
         if (MediaCache.busy()) return;
         var item = track(row);
         if (row >= 0 && item == null || shown == null || shown.usage().get(kind).files() == 0) return;
@@ -102,39 +131,47 @@ final class CacheSettings {
         return key.equals(pending) && System.nanoTime() < expires;
     }
 
-    static String location() {
-        if (confirmed("path")) return "确认位置 · " + pasted;
-        return MediaStorage.location();
+    static void locationChoice(String choice) {
+        pending = message = null;
+        MediaStorage.selectChoice(choice);
     }
 
-    static String pathButton() { return confirmed("path") ? "确认更改" : "粘贴路径"; }
+    static String confirmLabel(UserStorage.Action action, String label) {
+        return confirmed(action.name()) ? "再次确认" : label;
+    }
 
-    static void changeDirectory() {
-        if (confirmed("path")) {
+    static void manage(UserStorage.Action action) {
+        if (confirmed(action.name())) {
             pending = null;
-            message = null;
-            MediaStorage.select(pasted);
+            UserStorage.manage(action);
+        } else {
+            pending = action.name();
+            expires = System.nanoTime() + 5_000_000_000L;
+        }
+    }
+
+    static String cleanLabel() { return confirmed("credentials") ? "确认删除" : "清旧副本"; }
+
+    static void cleanCopies() {
+        if (confirmed("credentials")) {
+            pending = null;
+            com.muoniumplayer.core.settings.AccountStorage.cleanVerifiedCopies();
+        } else {
+            pending = "credentials";
+            expires = System.nanoTime() + 5_000_000_000L;
+        }
+    }
+
+    static String confirm(String key, String first) { return confirmed(key) ? "确认执行" : first; }
+
+    static void confirmAction(String key, Runnable action) {
+        if (!confirmed(key)) {
+            pending = key;
+            expires = System.nanoTime() + 5_000_000_000L;
             return;
         }
-        String text = KeyboardUtils.getClipboardString();
-        try {
-            if (text == null || text.length() > 1024) throw new IllegalArgumentException();
-            text = text.strip();
-            if (text.startsWith("\"") && text.endsWith("\"") && text.length() > 1) text = text.substring(1, text.length() - 1);
-            Path path = Path.of(text);
-            if (!path.isAbsolute() || text.contains("\n") || text.contains("\r")) throw new IllegalArgumentException();
-            pasted = path.normalize();
-            pending = "path";
-            expires = System.nanoTime() + 15_000_000_000L;
-            message = "再次点击确认使用该文件夹";
-        } catch (IllegalArgumentException invalid) {
-            message = "请先复制完整文件夹路径";
-        }
-    }
-
-    static void restore() {
-        message = pending = null;
-        MediaStorage.select(null);
+        pending = null;
+        action.run();
     }
 
     static void toggleMemory() {
@@ -144,13 +181,14 @@ final class CacheSettings {
 
     static void copy() {
         pending = null;
-        KeyboardUtils.setClipboardString(ConfigPaths.CACHE_DIR.getAbsolutePath());
-        message = "已复制当前缓存路径";
+        KeyboardUtils.setClipboardString(MediaStorage.selectedPath());
+        message = "已复制路径";
+        expires = System.nanoTime() + 2_000_000_000L;
     }
 
     static String storageStatus() {
-        if (message != null && (confirmed("path") || !"path".equals(pending))) return message;
+        if (message != null && System.nanoTime() < expires) return message;
         String notice = MediaStorage.notice();
-        return notice != null ? notice : ConfigPaths.sharedAccounts() ? "账号 · 当前系统用户共享" : "账号 · 仅当前游戏实例";
+        return notice != null ? notice : MediaStorage.location();
     }
 }

@@ -180,7 +180,7 @@ public final class AppleConfigStore {
         data = new Data();
         try {
             if (ConfigPaths.APPLE_MUSIC_AUTH.isFile()) {
-                String raw = new String(Files.readAllBytes(ConfigPaths.APPLE_MUSIC_AUTH.toPath()),
+                String raw = new String(com.muoniumplayer.core.settings.AccountStorage.read(ConfigPaths.APPLE_MUSIC_AUTH.toPath()),
                         StandardCharsets.UTF_8);
                 Data parsed = GSON.fromJson(raw, Data.class);
                 if (parsed != null) data = parsed;

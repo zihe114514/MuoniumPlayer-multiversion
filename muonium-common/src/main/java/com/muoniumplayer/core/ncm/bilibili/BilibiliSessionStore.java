@@ -132,7 +132,7 @@ final class BilibiliSessionStore {
             loaded = true;
             HomeRecommendations.invalidate(MusicPlatform.BILIBILI);
             try {
-                Files.deleteIfExists(ConfigPaths.BILIBILI_AUTH.toPath());
+                com.muoniumplayer.core.settings.AccountStorage.remove(ConfigPaths.BILIBILI_AUTH.toPath());
             } catch (IOException ignored) {
                 // 退出登录以内存状态为准；文件删不掉时下一次 save 也会覆盖它。
             }
@@ -148,7 +148,7 @@ final class BilibiliSessionStore {
             return;
         }
         try {
-            Data parsed = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), Data.class);
+            Data parsed = GSON.fromJson(com.muoniumplayer.core.settings.AccountStorage.text(path), Data.class);
             data = parsed == null ? new Data() : parsed.normalized();
         } catch (Throwable ignored) {
             data = new Data();

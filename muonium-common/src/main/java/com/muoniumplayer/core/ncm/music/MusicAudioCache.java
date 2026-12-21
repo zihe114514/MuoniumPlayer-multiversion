@@ -170,6 +170,7 @@ public final class MusicAudioCache {
         if (cacheFile == null) return;
         String group = groupOf(cacheFile.getName());
         if (group.isEmpty()) return;
+        MediaCache.touched(ConfigPaths.CACHE_DIR.toPath(), CacheGuard.key(cacheFile.toPath()));
         synchronized (LOCK) {
             RECENT.remove(group);
             RECENT.put(group, Long.valueOf(System.currentTimeMillis()));
@@ -199,7 +200,9 @@ public final class MusicAudioCache {
         if (sweeping) return new Sweep(0L, totalBytes(), 0, 0);
         sweeping = true;
         try {
-            Sweep result = sweep(DIRECTORY, configuredLimitBytes(), System.currentTimeMillis(),
+            long now = System.currentTimeMillis();
+            long budget = MediaCache.audioBudget(ConfigPaths.CACHE_DIR.toPath(), configuredLimitBytes(), now);
+            Sweep result = sweep(DIRECTORY, budget, now,
                     snapshotRecent(), PROTECTED_RECENT_GROUPS, PARTIAL_MAX_AGE_MILLIS);
             publishMeasuredBytes(result.remainingBytes);
             if (result.freedBytes > 0L) {
@@ -259,7 +262,7 @@ public final class MusicAudioCache {
             // 上一轮改名到一半被打断留下的文件，任何情况下都是垃圾。
             if (name.endsWith(EVICT_SUFFIX)) {
                 long size = file.length();
-                if (file.delete()) freed += size;
+                if (CacheGuard.delete(directory.toPath().toAbsolutePath().getParent(), file.toPath())) freed += size;
                 continue;
             }
 
@@ -267,7 +270,7 @@ public final class MusicAudioCache {
                 long age = now - file.lastModified();
                 if (age > partialMaxAge) {
                     long size = file.length();
-                    if (file.delete()) {
+                    if (CacheGuard.delete(directory.toPath().toAbsolutePath().getParent(), file.toPath())) {
                         freed += size;
                         continue;
                     }
@@ -313,7 +316,10 @@ public final class MusicAudioCache {
         int skipped = 0;
         for (int index = 0; index < evictable && total > limitBytes; index++) {
             GroupState state = candidates.get(index);
-            long released = evictGroup(state);
+            long[] removedBytes = {0L};
+            CacheGuard.exclusive(directory.toPath().toAbsolutePath().getParent(), CacheGuard.key(state.files.get(0).toPath()),
+                    () -> (removedBytes[0] = evictGroup(state)) > 0);
+            long released = removedBytes[0];
             if (released <= 0L) {
                 skipped++;
                 continue;

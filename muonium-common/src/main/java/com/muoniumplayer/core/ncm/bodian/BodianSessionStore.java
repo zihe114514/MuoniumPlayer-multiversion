@@ -161,7 +161,7 @@ public final class BodianSessionStore {
         File file = ConfigPaths.BODIAN_AUTH;
         if (!file.isFile()) return result;
         try {
-            JsonObject root = JsonConfigStorage.readObject(file, GSON);
+            JsonObject root = GSON.fromJson(com.muoniumplayer.core.settings.AccountStorage.text(file.toPath()), JsonObject.class);
             if (root == null) return result;
             result.deviceId = string(root, "deviceId");
             JsonObject active = object(root, "session");

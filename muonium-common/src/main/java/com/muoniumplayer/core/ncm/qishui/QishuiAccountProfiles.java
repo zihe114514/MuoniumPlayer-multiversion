@@ -26,7 +26,7 @@ public final class QishuiAccountProfiles {
     public static synchronized List<Account> load() {
         if (!FILE.isFile()) return Collections.emptyList();
         try {
-            JsonObject root = JsonConfigStorage.readObject(FILE, GSON);
+            JsonObject root = GSON.fromJson(com.muoniumplayer.core.settings.AccountStorage.text(FILE.toPath()), JsonObject.class);
             JsonArray array = root == null ? null : root.getAsJsonArray("accounts");
             if (array == null) return Collections.emptyList();
             List<Account> result = new ArrayList<>();

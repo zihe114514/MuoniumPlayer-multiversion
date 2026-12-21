@@ -178,6 +178,11 @@ class PlaybackResumeWiringStaticTest {
         assertTrue(saveBody.contains("personalFmActive()") && saveBody.contains("MpPartyClient.inRoom()"),
                 "save 内部必须自带 FM 与一起听房间两道拒写闸——不能依赖调用点记得判");
         assertTrue(saveBody.contains("catch (Throwable"), "save 必须 catch Throwable，写失败不上抛");
-        assertTrue(store.contains("Files.deleteIfExists"), "clear 要真删文件");
+        assertTrue(store.contains("UserStorage.clearResume(ConfigPaths.PLAYBACK_RESUME.toPath())"));
+        String storage = shared("com.muoniumplayer.core.settings", "UserStorage.java");
+        String clear = storage.substring(storage.indexOf("void clearResume("), storage.indexOf("static void write("));
+        assertTrue(clear.contains("locked(path") && clear.contains("known.equals")
+                && clear.lastIndexOf("Files.deleteIfExists(path)") > clear.indexOf("known.equals"),
+                "共享播放记录只能在持锁且仍是已读版本时删除");
     }
 }

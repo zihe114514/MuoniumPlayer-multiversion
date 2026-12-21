@@ -55,7 +55,7 @@ public final class MuCredentialStore {
             MuLog.debug("No music auth file at " + file);
             return;
         }
-        try (InputStreamReader reader = new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8)) {
+        try (InputStreamReader reader = new InputStreamReader(new java.io.ByteArrayInputStream(com.muoniumplayer.core.settings.AccountStorage.read(file)), StandardCharsets.UTF_8)) {
             JsonObject json = GSON.fromJson(reader, JsonObject.class);
             if (json == null) return;
             neteaseCookie = stringOrEmpty(json, "neteaseCookie");

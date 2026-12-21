@@ -77,7 +77,9 @@ public final class FoliaModelManager {
     private static final long ANDROID_ZIP_BYTES = 12_287_062L;
     private static final String ANDROID_ZIP_SHA256 =
             "389a074e6783a0cc97f05cf2d7fe20711f624c0365160ce9328362f9e4fc6de0";
-    private static final File DEFAULT_DIR = new File(new File("config", "muonium"), "models");
+    private static final File DEFAULT_DIR = com.muoniumplayer.core.settings.UserStorage.runtime(
+            "models-v1-" + System.getProperty("os.arch", "").replaceAll("[^a-zA-Z0-9_-]", ""),
+            new File(new File("config", "muonium"), "models"));
     private static volatile File modelsDir = initialDirectory();
     private static volatile File cachedPython;
     private static volatile File cachedPythonRuntime;
@@ -367,6 +369,15 @@ public final class FoliaModelManager {
         if (!isAndroidPlatform() && kind == Kind.ONNX_RUNTIME) {
             throw new IllegalStateException("ONNX 运行时只在安卓上使用；桌面请安装必要组件（Python）");
         }
+        File selected = modelsDir;
+        try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(selected.toPath(), kind.name())) {
+            if (!selected.equals(modelsDir)) throw new java.io.IOException("Model directory changed");
+            invalidatePythonCache();
+            if (!isInstalled(kind)) downloadLocked(kind, progress);
+        }
+    }
+
+    private static void downloadLocked(Kind kind, Progress progress) throws Exception {
         if (!modelsDir.exists() && !modelsDir.mkdirs() && !modelsDir.isDirectory()) {
             throw new IllegalStateException("cannot create " + modelsDir);
         }

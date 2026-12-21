@@ -99,6 +99,19 @@ final class LyricLoadService {
         final String cacheKey = cacheKeyFor(trackKey, LyricSourceMemory.read(trackKey),
                 manualSuffix(firstReadablePin(music, trackKey)));
 
+        var file = LyricCacheStore.fileFor(cacheKey);
+        try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(
+                file.toPath().toAbsolutePath().getParent().getParent(), file.getName())) {
+            if (!current.getAsBoolean()) return LyricLoadResult.empty();
+            return resolveCached(music, songId, profileId, embeddedLyricFile, current, trackKey, cacheKey);
+        } catch (java.io.IOException unavailable) {
+            if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) return LyricLoadResult.empty();
+            return resolveCached(music, songId, profileId, embeddedLyricFile, current, trackKey, cacheKey);
+        }
+    }
+
+    private static LyricLoadResult resolveCached(Music music, long songId, long profileId, File embeddedLyricFile,
+            java.util.function.BooleanSupplier current, String trackKey, String cacheKey) {
         LyricCacheStore.CachedLyrics cached = LyricCacheStore.loadEntry(cacheKey);
         if (cached != null && !cached.lines.isEmpty()) {
             System.out.println("[Music/Cache] Loaded lyrics from disk cache for " + trackKey);

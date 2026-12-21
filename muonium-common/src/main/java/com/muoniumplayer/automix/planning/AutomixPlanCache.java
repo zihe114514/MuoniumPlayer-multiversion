@@ -143,7 +143,8 @@ public final class AutomixPlanCache {
 
             File file = fileFor(key);
             // 先写临时文件再原子替换：写到一半被杀不会留下半截 JSON 被当成命中。
-            File temporary = new File(target, file.getName() + ".tmp");
+            File temporary = Files.createTempFile(target.toPath(), file.getName(), ".tmp").toFile();
+            try {
             Files.write(temporary.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
             try {
                 Files.move(temporary.toPath(), file.toPath(),
@@ -154,6 +155,7 @@ public final class AutomixPlanCache {
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
 
+            } finally { Files.deleteIfExists(temporary.toPath()); }
             if (WRITES_SINCE_PRUNE.incrementAndGet() >= PRUNE_INTERVAL) {
                 WRITES_SINCE_PRUNE.set(0);
                 prune();

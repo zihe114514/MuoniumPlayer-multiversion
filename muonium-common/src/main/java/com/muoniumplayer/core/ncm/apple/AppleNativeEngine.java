@@ -145,7 +145,7 @@ public final class AppleNativeEngine {
 
     private static byte[] readCookiesQuietly() {
         try {
-            return Files.readAllBytes(AppleCookieSupport.cookiesFile().toPath());
+            return com.muoniumplayer.core.settings.AccountStorage.read(AppleCookieSupport.cookiesFile().toPath());
         } catch (IOException e) {
             return null;
         }

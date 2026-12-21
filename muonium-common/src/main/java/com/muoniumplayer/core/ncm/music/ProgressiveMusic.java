@@ -36,6 +36,7 @@ final class ProgressiveMusic implements AutoCloseable {
     boolean awaitingStemSource() { return !closed && !memory && !transferDone; }
 
     @FunctionalInterface interface Publish {
+        default boolean cached() { return false; }
         File publish(Path completeFile, String container) throws IOException;
     }
 
@@ -84,6 +85,7 @@ final class ProgressiveMusic implements AutoCloseable {
             pcm = ProgressivePcmSample.inMemory(durationMillis);
         } else {
             Files.createDirectories(directory);
+            CacheMigration.requireSpace(directory, Math.max(0, durationMillis) * 384L);
             pcm = new ProgressivePcmSample(directory);
         }
         estimatedFrames = (int) (durationMillis * ProgressivePcmSample.RATE / 1000L);
@@ -166,10 +168,21 @@ final class ProgressiveMusic implements AutoCloseable {
         }
     }
 
+    private CacheGuard playing;
+    private CacheGuard spool;
+
+    private synchronized void retain(Path directory, String key) throws IOException {
+        if (closed) throw new IOException("Stream closed");
+        spool = CacheGuard.pin(directory.getParent(), "streams");
+        playing = CacheGuard.pin(directory.getParent(), key);
+    }
+
     private void transfer(OnlineAudio source, long expectedMillis, Path directory, Publish publish) {
         long start = System.nanoTime();
         Path raw = null;
-        try {
+        try (var guard = memory || source.song() == null ? null : CacheGuard.song(source.song().getStableKey())) {
+            if (publish != null && publish.cached()) throw new IOException("Another instance published this track");
+            if (!memory && source.song() != null) retain(directory, source.song().getStableKey());
             String detected;
             if (memory && source.buffered()) {
                 byte[] data = source.complete(cancel);
@@ -218,11 +231,13 @@ final class ProgressiveMusic implements AutoCloseable {
         }
     }
 
-    @Override public void close() {
+    @Override public synchronized void close() {
         if (closed) return;
         closed = true;
         cancel.cancel();
         worker.interrupt();
+        if (playing != null) playing.close();
+        if (spool != null) spool.close();
         try { pcm.close(); } catch (IOException | RuntimeException ignored) {}
     }
 

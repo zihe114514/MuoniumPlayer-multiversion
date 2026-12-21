@@ -135,7 +135,11 @@ final class PlaybackFiles {
         // 手动点歌可能与自动预取命中同一曲；复用在途缓存，而不是互删同一个 .download。
         synchronized (audioPreparationLock(song, playUrl)) {
             if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Audio preparation cancelled");
-            return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality, publishRaw);
+            try (var guard = song.isLocal() ? null : CacheGuard.song(song.getStableKey())) {
+                return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality, publishRaw);
+            } catch (IOException failure) {
+                throw new IllegalStateException("Cannot acquire shared song cache", failure);
+            }
         }
     }
 
@@ -237,6 +241,8 @@ final class PlaybackFiles {
     private static File download(String playUrl, Music song, Quality quality, boolean forceReload,
                                  String isolatedQuality, File musicCacheDir, String cacheKey, String namedKey) {
         // 绝不把下载了一半的文件暴露给解码器或缓存查找。
+        try { CacheMigration.requireSpace(musicCacheDir.toPath(), 0); }
+        catch (IOException shortage) { throw new IllegalStateException("缓存盘空间不足，请清理缓存或启用仅内存播放", shortage); }
         File temporaryMusic = new File(musicCacheDir, cacheKey + ".download");
         if (temporaryMusic.exists() && !temporaryMusic.delete()) {
             throw new IllegalStateException("Unable to replace incomplete music download: " + temporaryMusic.getName());
@@ -299,7 +305,12 @@ final class PlaybackFiles {
         // 文件 PCM 缓存只能有一个写入者；锁在准备结束就释放，不包含模型分析。
         synchronized (audioPreparationLock(song, sourceFile.getAbsolutePath())) {
             if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Audio preparation cancelled");
-            return resolvePlayableAudioFileLocked(sourceFile, song);
+            File target = AudioCacheFiles.getDecodedWavFile(sourceFile);
+            try (var guard = CacheGuard.song(CacheGuard.key(target.toPath()))) {
+                return resolvePlayableAudioFileLocked(sourceFile, song);
+            } catch (IOException failure) {
+                throw new IllegalStateException("Cannot acquire shared decode cache", failure);
+            }
         }
     }
 
@@ -318,6 +329,7 @@ final class PlaybackFiles {
                 }
             };
             // Open, probe and decode in one native session without a duplicate upfront probe.
+            CacheMigration.requireSpace(MusicAudioCache.directory().toPath(), song == null ? 0L : Math.max(0L, song.getDuration()) * 384L);
             NativeAudioPreparation.decodeToWav(sourceFile, decodedFile, transcodeProgress, info -> {
                 String container = AudioContainerSupport.containerFromDemuxer(info.container());
                 openedContainer[0] = container;
@@ -371,7 +383,7 @@ final class PlaybackFiles {
                     continue; // 独立的应急文件不冒充原音质，由容量上限回收。
                 }
                 if (file.getName().startsWith(allQualitiesPrefix) && !file.getName().startsWith(currentQualityPrefix)) {
-                    file.delete();
+                    CacheGuard.delete(musicCacheDir.toPath().getParent(), file.toPath());
                 }
             }
         });

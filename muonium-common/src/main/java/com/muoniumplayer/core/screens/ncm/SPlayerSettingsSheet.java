@@ -65,6 +65,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     /** 搜索跳转后要滚到视野中央的那一条；滚过一次就清。 */
     private HudSettingsModel.Entry scrollTarget;
 
+    private static final int[] MEDIA_COLORS = {0xFFF26067, 0xFF41C9A1, 0xFF65A6FF, 0xFFB48CFF, 0xFFF3B454};
+    private static final String[] MEDIA_LABELS = {"歌曲与解码", "封面", "歌词", "分析", "临时", "剩余"};
+    void showStorage() { activeCategory = "模板与缓存"; }
+
     private String activeCategory = "";
     private String signature = "";
     private String displayedPage = "";
@@ -1345,6 +1349,124 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** 一条设置：{@code rounded-xl bg-surface-panel px-4 py-3.5}，左标签右控件。 */
     private final class SettingRow extends AbstractWidget<SettingRow> {
+        private StorageMeter meter;
+
+        private final class StorageMeter {
+            private final Tween[] segments = new Tween[5];
+            private final Tween[] emphasis = new Tween[6];
+            private final Tween percent = new Tween(0, 470, SettingsMotion.EASE_OUT);
+            private final double[] ends = new double[5];
+            private final String[] amounts = new String[6];
+            private final com.muoniumplayer.core.ncm.music.MediaCache.Kind[] kinds =
+                    com.muoniumplayer.core.ncm.music.MediaCache.Kind.values();
+            private com.muoniumplayer.core.ncm.music.MediaCache.Snapshot last;
+            private long lastLimit = -1;
+            private long selectedAt;
+            private int selected = -1;
+
+            StorageMeter() {
+                for (int i = 0; i < segments.length; i++) segments[i] = new Tween(0, 470, SettingsMotion.EASE_OUT);
+                for (int i = 0; i < emphasis.length; i++) emphasis[i] = new Tween(0, 155, SettingsMotion.EASE_OUT);
+            }
+
+            private int hit(double x, double y) {
+                double pad = u(SettingsMetrics.ROW_PAD_X);
+                double width = getWidth() - 2 * pad;
+                x -= pad;
+                if (width <= 0 || x < 0 || x >= width) return -1;
+                if (y >= u(66) && y <= u(90)) {
+                    for (int i = 0; i < ends.length; i++) if (x < ends[i]) return i;
+                }
+                if (y >= u(96) && y < u(176)) {
+                    int index = (int) (x * 3 / width) + (y >= u(136) ? 3 : 0);
+                    if (index < 5) return index;
+                }
+                return -1;
+            }
+
+            boolean click(double x, double y, int button) {
+                if (button != 0 || closing || enter < .2 || openChoice != null || editingColor != null) return false;
+                int index = hit(x, y);
+                if (index < 0) return false;
+                selected = index;
+                selectedAt = SPlayerSettingsMotion.now();
+                entry.selectCache(index);
+                return true;
+            }
+
+            void draw(double mouseX, double mouseY, float alpha) {
+                long now = SPlayerSettingsMotion.now();
+                var usage = com.muoniumplayer.core.ncm.music.MediaCache.snapshot();
+                long limit = NCMPlayerConfig.getMusicCacheLimitBytes();
+                long total = usage == null ? 0 : usage.total();
+                double divisor = Math.max(1L, Math.max(limit, total));
+                if (lastLimit != limit || last != usage) {
+                    for (int i = 0; i < amounts.length; i++) {
+                        long bytes = i == 5 ? Math.max(0, limit - total) : usage == null ? 0 : usage.usage().get(kinds[i]).bytes();
+                        amounts[i] = com.muoniumplayer.core.ncm.music.MediaCache.size(bytes);
+                    }
+                    last = usage;
+                    lastLimit = limit;
+                }
+                double pad = u(SettingsMetrics.ROW_PAD_X);
+                double start = getX() + pad;
+                double width = getWidth() - 2 * pad;
+                double y = getY();
+                int hovered = testHovered(mouseX, mouseY) ? hit(mouseX - getX(), mouseY - y) : -1;
+                double display = percent.update(limit == 0 ? 0 : 100.0 * total / limit, now);
+                String percentText = limit == 0 ? "不限" : Math.round(display) + "%";
+                SPlayerStyle.text(font(u(29), true), percentText, start, y + u(33), u(96),
+                        SPlayerStyle.a(total > limit && limit > 0 ? MEDIA_COLORS[0] : palette.onSurface(), 1, alpha));
+                double labelX = start + u(92);
+                double labelW = Math.max(0, width - u(92) - control.preferredWidth() - u(12));
+                SPlayerStyle.text(font(u(16), true), entry.getLabel(), labelX, y + u(23), labelW,
+                        SPlayerStyle.a(palette.onSurface(), 1, alpha));
+                String hint = hovered < 0 ? "点击色块或分类查看明细" : MEDIA_LABELS[hovered] + "  ·  "
+                        + (usage == null ? 0 : usage.usage().get(kinds[hovered]).files()) + " 个文件";
+                SPlayerStyle.text(font(u(13), false), hint, labelX, y + u(45), labelW,
+                        SPlayerStyle.a(hovered < 0 ? palette.onSurfaceVariant() : MEDIA_COLORS[hovered], .9, alpha));
+
+                double left = 0;
+                SPlayerStyle.fill(start, y + u(69), width, u(18), u(6), SPlayerStyle.a(palette.onSurfaceVariant(), .19, alpha));
+                for (int i = 0; i < 6; i++) {
+                    boolean rest = i == 5;
+                    if (rest && limit == 0) continue;
+                    int tint = rest ? palette.onSurfaceVariant() : MEDIA_COLORS[i];
+                    double hover = emphasis[i].update(hovered == i || selected == i ? 1 : 0, now);
+                    double press = selected == i ? Math.max(0, 1 - (now - selectedAt) / 170_000_000.0) : 0;
+                    if (!rest) {
+                        double part = segments[i].update(usage == null ? 0 : usage.usage().get(kinds[i]).bytes() / divisor, now);
+                        double w = part * width;
+                        double lift = u(2.5) * (hover - press);
+                        if (w > 0) SPlayerStyle.fill(start + left, y + u(69) - lift, w, u(18) + lift * 2,
+                                Math.min(u(2), w * .25), SPlayerStyle.a(tint, .92 + hover * .08, alpha));
+                        ends[i] = left += w;
+                    }
+                    double cell = width / 3;
+                    double lx = start + cell * (i % 3);
+                    double ly = y + u(116 + 40 * (i / 3));
+                    SPlayerStyle.fill(lx + u(1), ly - u(17), cell - u(5), u(34), u(8),
+                            SPlayerStyle.a(tint, .045 + .12 * hover + .16 * press, alpha));
+                    SPlayerStyle.fill(lx + u(10), ly - u(4), u(8), u(8), u(4), SPlayerStyle.a(tint, .95, alpha));
+                    SPlayerStyle.text(font(u(13), false), MEDIA_LABELS[i], lx + u(24), ly, cell * .48,
+                            SPlayerStyle.a(palette.onSurfaceVariant(), 1, alpha));
+                    String value = amounts[i];
+                    var valueFont = font(u(13), true);
+                    double valueW = Math.min(cell * .42, valueFont.getStringWidthD(value) + u(2));
+                    SPlayerStyle.text(valueFont, value, lx + cell - valueW - u(13), ly, valueW,
+                            SPlayerStyle.a(palette.onSurface(), 1, alpha));
+                }
+                if (selected >= 0 && now - selectedAt > 155_000_000L) {
+                    selected = -1;
+                    for (SettingRow row : rows) if (row.entry.detailTarget()) {
+                        scrollTarget = highlightKey = row.entry;
+                        highlightUntil = now + 2_500_000_000L;
+                        signature = "";
+                        break;
+                    }
+                }
+            }
+        }
         private final HudSettingsModel.Entry entry;
         private final HudSettingsModel.Category category;
         private final HudSettingsModel.Group group;
@@ -1368,7 +1490,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             this.category = category;
             this.group = group;
             this.index = index;
-            if (entry.kind == HudSettingsModel.Kind.TOGGLE) {
+            if (entry.cacheSummary()) {
+                meter = new StorageMeter();
+                setClickable(true);
+                setShouldOverrideMouseCursor(true);
+                setOnClickCallback(meter::click);
+            } else if (entry.kind == HudSettingsModel.Kind.TOGGLE) {
                 setClickable(true);
                 setShouldOverrideMouseCursor(true);
                 setOnClickCallback((x, y, button) -> {
@@ -1417,8 +1544,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double label = titleLine + (lines.isEmpty() ? 0 : u(2) + lines.size() * descLine);
             // rowHeight 收的是逻辑单位；上下内边距 py-3.5 由本层缩放给出。
             double height = SPlayerSettingsGeometry.rowHeight(label, controlHeight, u(SettingsMetrics.ROW_PAD_Y));
+            if (meter != null) height = u(186);
             double cx = width - u(SettingsMetrics.ROW_PAD_X) - controlWidth;
-            double cy = (height - controlHeight) * .5;
+            double cy = meter == null ? (height - controlHeight) * .5 : u(33) - controlHeight * .5;
             if (width != getWidth() || height != getHeight()) {
                 setBounds(width, height);
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
@@ -1476,6 +1604,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
 
             double padX = u(SettingsMetrics.ROW_PAD_X);
+            if (meter != null) {
+                meter.draw(mouseX, mouseY, alpha);
+                control.setAlpha(alpha);
+                return;
+            }
             double top = getY() + (height - labelHeight) * .5;
             // 每一行文字在自己的 CSS 行盒里按墨迹居中。
             SPlayerStyle.text(font(u(SettingsMetrics.BODY), false), title, getX() + padX, top + titleLineHeight * .5,
@@ -1487,14 +1620,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 descY += descLineHeight;
             }
 
-            double share = entry.storageFraction();
-            if (share >= 0) {
-                double meterY = getY() + height - u(7);
-                SPlayerStyle.fill(getX() + padX, meterY, textWidth, u(3), u(1.5),
-                        SPlayerStyle.a(palette.onSurfaceVariant(), .18, alpha));
-                if (share > 0) SPlayerStyle.fill(getX() + padX, meterY, Math.max(u(2), textWidth * share),
-                        u(3), u(1.5), SPlayerStyle.a(palette.primary(), .85, alpha));
-            }
             control.setAlpha(alpha);
         }
 
@@ -1879,6 +2004,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** {@code SButton} secondary small：动作与无选项的 CHOICE。 */
     private final class ButtonControl extends Control {
+        private final Tween down = new Tween(0, 110, SettingsMotion.EASE_OUT);
+        private long pressedAt = Long.MIN_VALUE;
         /** SButton secondary：{@code hover:bg-primary/22}，颜色过渡 200ms。 */
         private final Tween hover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
 
@@ -1888,6 +2015,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             setShouldOverrideMouseCursor(true);
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !usable()) return false;
+                pressedAt = SPlayerSettingsMotion.now();
                 changed(entry::activate);
                 commit();
                 return true;
@@ -1906,7 +2034,21 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double w = Math.min(getWidth(), textW + u(2 * SettingsMetrics.BUTTON_PAD_X));
             double h = u(SettingsMetrics.BUTTON_H);
             double x = getX() + getWidth() - w, y = getY() + (getHeight() - h) * .5;
+            long stamp = SPlayerSettingsMotion.now();
+            double t = pressedAt == Long.MIN_VALUE ? 1 : Math.min(1, Math.max(0, (stamp - pressedAt) / 320_000_000.0));
+            double squash = down.update(isHovering() && Mouse.isButtonDown(0) ? 1 : 0, stamp);
+            double inset = u(1.6) * Math.max(squash, Math.sin(t * Math.PI) * (1 - t));
+            y += inset;
+            h -= 2 * inset;
             SettingsControlPaint.button(palette, unit, alpha, x, y, w, h, hovered);
+            if (t < 1) {
+                double glow = u(4) * t;
+                SPlayerStyle.stroke(x - glow, y - glow, w + 2 * glow, h + 2 * glow,
+                        u(9) + glow, u(1.4), SPlayerStyle.a(palette.primary(), .75 * (1 - t), alpha));
+            }
+            if (text.startsWith("确认") || text.startsWith("再次")) {
+                SPlayerStyle.fill(x, y, w, h, u(8), SPlayerStyle.a(0xFFFFAB42, .17, alpha));
+            }
             SPlayerStyle.text(font, text, x + u(SettingsMetrics.BUTTON_PAD_X), y + h * .5, w - u(2 * SettingsMetrics.BUTTON_PAD_X),
                     SPlayerStyle.a(palette.primary(), 1.0, alpha));
         }

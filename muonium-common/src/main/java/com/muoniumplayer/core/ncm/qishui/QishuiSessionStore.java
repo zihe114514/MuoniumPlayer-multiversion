@@ -217,7 +217,7 @@ final class QishuiSessionStore {
             loaded = true;
             HomeRecommendations.invalidate(MusicPlatform.QISHUI);
             try {
-                Files.deleteIfExists(ConfigPaths.QISHUI_AUTH.toPath());
+                com.muoniumplayer.core.settings.AccountStorage.remove(ConfigPaths.QISHUI_AUTH.toPath());
             } catch (IOException ignored) {
                 // 退出登录以内存状态为准；文件删不掉时下次 save 也会覆盖它。
             }
@@ -231,7 +231,7 @@ final class QishuiSessionStore {
         Data parsed = new Data();
         if (Files.isRegularFile(path)) {
             try {
-                Data loadedData = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), Data.class);
+                Data loadedData = GSON.fromJson(com.muoniumplayer.core.settings.AccountStorage.text(path), Data.class);
                 if (loadedData != null) parsed = loadedData.normalized();
             } catch (Throwable ignored) {
                 // 损坏的会话文件按空会话处理，与旧行为一致。
