@@ -1,0 +1,2 @@
+def root = file(providers.gradleProperty('ircRoot').orElse(providers.environmentVariable('MUONIUM_IRC_ROOT')).get())
+apply from: new File(root, 'client/1.7.10-lwjgl3ify/forge/build.gradle')

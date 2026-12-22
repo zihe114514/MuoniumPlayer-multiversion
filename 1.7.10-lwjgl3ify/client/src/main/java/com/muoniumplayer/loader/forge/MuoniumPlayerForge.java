@@ -55,6 +55,15 @@ public final class MuoniumPlayerForge {
         MuoniumPlayerClient.setLoaderId("forge-lwjgl3ify");
         MuoniumPlayerClient.getInstance().init();
 
+        try {
+            chat = java.util.ServiceLoader.load(ChatHost.class, ChatHost.class.getClassLoader()).findFirst().orElse(null);
+            if (chat != null) {
+                chat.initialize();
+                System.getLogger("MuoniumPlayer").log(System.Logger.Level.INFO, "IRC host initialized");
+            }
+        } catch (java.util.ServiceConfigurationError | LinkageError | RuntimeException failure) {
+            disableChat(failure);
+        }
         FMLCommonHandler.instance().bus().register(this);
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -75,6 +84,13 @@ public final class MuoniumPlayerForge {
             return;
         }
         MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getMinecraft());
+        if (chat != null) {
+            try {
+                chat.tick();
+            } catch (LinkageError | RuntimeException failure) {
+                disableChat(failure);
+            }
+        }
     }
 
     @SubscribeEvent
@@ -94,6 +110,12 @@ public final class MuoniumPlayerForge {
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(false);
     }
 
+    private void disableChat(Throwable failure) {
+        chat = null;
+        System.getLogger("MuoniumPlayer").log(System.Logger.Level.WARNING, "IRC disabled for this session", failure);
+    }
+
+    private ChatHost chat;
     private boolean chatLeftDown;
 
     @SubscribeEvent

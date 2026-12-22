@@ -157,6 +157,20 @@ dependencies {
     compileOnly 'org.projectlombok:lombok:1.18.30'
     annotationProcessor 'org.projectlombok:lombok:1.18.30'
     compileOnly 'org.jetbrains:annotations:20.1.0'
+
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'org.ow2.asm:asm-debug-all:5.0.3'
+    testImplementation('net.minecraft:launchwrapper:1.12') { transitive = false }
+}
+
+tasks.named('test', Test).configure {
+    dependsOn tasks.named('packagePatchedMc')
+    useJUnitPlatform()
+    inputs.files(layout.buildDirectory.file('rfg/recompiled_minecraft-1.7.10.jar'),
+            layout.buildDirectory.file('rfg/srg_merged_minecraft.jar'))
+    systemProperty 'legacy.rfg', layout.buildDirectory.dir('rfg').get().asFile.absolutePath
 }
 
 def shadeEmbeddedLibs = tasks.register('shadeEmbeddedLibs', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
@@ -169,6 +183,13 @@ def shadeEmbeddedLibs = tasks.register('shadeEmbeddedLibs', com.github.jengelman
     exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
 }
 tasks.named('shadowJar').configure { enabled = false }
+
+// Compile the protocol in this tree's MCP namespace. Modern FML JarJar is unavailable here.
+def ircRoot = providers.gradleProperty('ircRoot').orElse(providers.environmentVariable('MUONIUM_IRC_ROOT'))
+def withLegacyChat = ircRoot.isPresent() && !providers.gradleProperty('withoutIrc').getOrElse('false').toBoolean()
+if (withLegacyChat) {
+    apply from: 'legacy-chat.gradle'
+}
 
 // 压平 Multi-Release jar（Skija/Types），让 Java 9+ 类覆盖根部 Java 8 基线类，避免 Java 25 下 sun.misc.Cleaner 崩溃
 def flattenEmbeddedLibs = tasks.register('flattenEmbeddedLibs', Jar) {
@@ -246,6 +267,9 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             def remapper = new org.objectweb.asm.commons.Remapper() {
                 @Override
                 String map(String internalName) {
+                    if (withLegacyChat && internalName != null && internalName.startsWith('oshi/')) {
+                        return 'muonium/' + internalName
+                    }
                     if (internalName != null && internalName.startsWith('org/slf4j/')) {
                         touchedSlf4j = true
                         return 'com/muoniumplayer/compat/slf4j/' + internalName.substring('org/slf4j/'.length())

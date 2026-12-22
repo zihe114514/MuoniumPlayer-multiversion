@@ -14,6 +14,7 @@
   - FFmpeg + OpenAL Soft 独立音频管线、ViPER 音效、C++20 JNI SMTC 与原版 BGM 避让；
   - 多人「一起听」（`mpsync:c2s` / `mpsync:s2c` 30 KB 透明分片重组、局域网与直连房间；当前 dev 的 IRC 登录和托管中继尚未在此车道验证）。
 - **暂未接入**：运镜相机（`Cine*`）、旋转/透明玩家。
+- **可选 IRC 开发版**：右 Alt 打开聊天，账号页提供登录、注册和撤回授权。支持频道、私聊、一起听票据和中继 TLS 接口。未接入完整 AtomChat 界面、分享菜单和生产签名。
 - **专用服务端**：1.7.10 专用服务端同步模组（`MuoniumSync-1.7.10-server`）遵循主仓纯客户端边界，独立维护于 `mpsync`。
 
 ## 关键适配说明
@@ -36,6 +37,12 @@ cd 1.7.10-lwjgl3ify
 $env:JAVA_HOME = "<path-to-jdk-25>"
 .\gradlew.bat buildAll
 ```
+
+### 可选 IRC 开发构建
+
+构建时传入 `-PircRoot="<MuoniumChat 源码目录>/IRC"` 或设置 `MUONIUM_IRC_ROOT`，也可传 `-PwithoutIrc=true` 禁用。IRC 与主模组在同一条 1.7.10 重映射链上编译，请勿安装现代 Forge 的聊天包。
+
+开发版按 IRC 的测试模式读取游戏目录下的 `config/muonium/chat.json`。例如本地服务可用 `{"endpoint":"ws://127.0.0.1:8080/ws"}`，远程测试需使用可信的 WSS 服务。重启游戏后按右 Alt，确认服务地址并按提示授权。聊天输入框支持 `/join 频道`、`/dm 在线用户` 和 `/back`。未授权不影响播放器。测试包无法代替生产服的签名客户端。
 
 常用可选参数：
 - `-Plwjgl3ifyJar="<path-to-lwjgl3ify.jar>"`：离线复用本地实例中的 `lwjgl3ify` jar；
