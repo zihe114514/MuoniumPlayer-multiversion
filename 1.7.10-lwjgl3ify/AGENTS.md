@@ -37,7 +37,8 @@
 
 - 更新检查和公告使用 `1.7.10` 与 `forge-lwjgl3ify`，Gradle 子工程名为 `client`。根升版脚本同步本树 gradle.properties、MuoniumPlayerClient.MOD_VERSION 和 MuoniumPlayerExtension.VERSION。单线热修保留其他树的版本。
 - 默认 buildAll 包含本树。CI 单独核对主包元数据、引导、凭据存储、RawGl 与 FFmpeg，排除两种 slim 中间包。本树无 Fabric 测试任务，不参与 DX12 校验。
-- 可用 `-PircRoot=<IRC目录>` 或 `MUONIUM_IRC_ROOT` 编译开发版 IRC。协议握手用 forge，更新检查仍为 forge-lwjgl3ify。legacy-chat.gradle 挂载外仓 chat 和对应测试，设备授权、密钥存储、PartyIntegration 复用外仓实现。切换版本核对 authlib 1.5.21、MC Session、Java 17 与重映射后的 JAR。生产签名和完整 AtomChat 尚未接入，禁止标记为生产版。
+- 交付默认带 IRC。开发构建传入 `-PircRoot=<IRC目录>` 或设置 `MUONIUM_IRC_ROOT`。协议握手用 forge，更新检查仍为 forge-lwjgl3ify。`legacy-chat.gradle` 挂载 IRC 共享层、Forge 适配和测试，随主项目完成 SRG 重映射。
+- 正式签名构建在已配对的 IRC 仓库根目录执行 `py -B IRC/integration/legacy_release.py --output dist/legacy-signed`。只交付该命令输出的主包和配套签名。该树使用平铺 JAR，核对 `META-INF/services/com.muoniumplayer.loader.forge.ChatHost`、服务实现和 `META-INF/muonium/irc/connection.properties`。正式包还须通过运行时验签和整包验签。开发包不可用于正式服。
 
 ## 构建与验证命令
 
@@ -45,7 +46,8 @@
 cd 1.7.10-lwjgl3ify
 # 需要 JDK 25+ 启动 Gradle Daemon（RFG 2.0.6 要求），Java 17 编译通过 toolchain 指定或自动拉取
 $env:JAVA_HOME = "<path-to-jdk-25>"
+$env:MUONIUM_IRC_ROOT = "E:/Mu/chat/IRC"  # 按本机仓库位置调整
 .\gradlew.bat :client:build buildAll --stacktrace
 ```
 
-产物输出到仓库根目录 `dist/MuoniumPlayer-1.7.10-lwjgl3ify-<mod_version>.jar`。
+上述开发构建产物输出到仓库根目录 `dist/MuoniumPlayer-1.7.10-lwjgl3ify-<mod_version>.jar`。

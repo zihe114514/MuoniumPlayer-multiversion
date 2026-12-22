@@ -108,6 +108,13 @@ public final class MuoniumPlayerForge {
         }
         MuoniumPlayerClient.getInstance().onHudRender();
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(false);
+        if (chat != null) {
+            try {
+                chat.renderHud();
+            } catch (LinkageError | RuntimeException failure) {
+                disableChat(failure);
+            }
+        }
     }
 
     @SubscribeEvent
@@ -147,6 +154,7 @@ public final class MuoniumPlayerForge {
             chatLeftDown = false;
             DownloadDynamicIsland.handleMusicCardMouseButton(0, 0);
         }
+        if (chat != null && chat.ownsScreen(event.gui)) return;
         MuoniumPlayerClient.getInstance().onScreenRendered(event.gui);
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(true);
     }

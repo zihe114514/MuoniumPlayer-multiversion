@@ -4,4 +4,6 @@ package com.muoniumplayer.loader.forge;
 public interface ChatHost {
     void initialize();
     void tick();
+    void renderHud();
+    boolean ownsScreen(net.minecraft.client.gui.GuiScreen screen);
 }

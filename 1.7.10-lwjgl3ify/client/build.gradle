@@ -257,7 +257,8 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             if (!f.name.endsWith('.class')) return
             def rel = classesDir.get().asFile.toPath().relativize(f.toPath()).toString().replace('\\', '/')
             if (!rel.startsWith('com/muoniumplayer/')) return
-            boolean routeRawGl = rel.startsWith('com/muoniumplayer/render/skija/GlassBackdrop') ||
+            boolean ircRenderer = withLegacyChat && rel.startsWith('com/muoniumplayer/irc/')
+            boolean routeRawGl = ircRenderer || rel.startsWith('com/muoniumplayer/render/skija/GlassBackdrop') ||
                     rel.startsWith('com/muoniumplayer/render/skija/SkijaTrailRenderer') ||
                     rel.startsWith('com/muoniumplayer/render/skija/SkijaGlBlit')
             byte[] bytes = f.bytes
@@ -267,7 +268,8 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             def remapper = new org.objectweb.asm.commons.Remapper() {
                 @Override
                 String map(String internalName) {
-                    if (withLegacyChat && internalName != null && internalName.startsWith('oshi/')) {
+                    if (withLegacyChat && internalName != null && (internalName.startsWith('oshi/') ||
+                            internalName.startsWith('com/mojang/brigadier/') || internalName.startsWith('org/joml/'))) {
                         return 'muonium/' + internalName
                     }
                     if (internalName != null && internalName.startsWith('org/slf4j/')) {
@@ -298,6 +300,12 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
                                     && owner != null
                                     && owner.startsWith('org/lwjgl/opengl/GL')
                                     && owner != 'org/lwjgl/opengl/GL') {
+                                // Angelica replaces even GLxxC overloads. Only redirect calls for
+                                // which the host provides an exact descriptor, keeping extension APIs.
+                                if (ircRenderer && !rawGlMethods.contains(mName + mDesc)) {
+                                    super.visitMethodInsn(opcode, owner, mName, mDesc, isInterface)
+                                    return
+                                }
                                 touchedRawGl = true
                                 if (!rawGlMethods.contains(mName + mDesc)) {
                                     throw new GradleException("Missing RawGl method ${mName}${mDesc} for ${rel} (${owner})")

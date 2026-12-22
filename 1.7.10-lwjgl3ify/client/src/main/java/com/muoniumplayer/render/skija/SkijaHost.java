@@ -1246,6 +1246,12 @@ public final class SkijaHost {
     public static void drawPostCompositeCineOverlay() {
     }
 
+    /** Borrowed only between beginFrame and endFrame. The host retains ownership. */
+    public static Surface currentSurface() {
+        if (!inFrame) throw new IllegalStateException("Outside a player Skija frame");
+        return DEBUG_DRAW_DIRECT ? directSurface : offscreen;
+    }
+
     public static Canvas canvas() {
         return canvas;
     }
