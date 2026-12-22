@@ -29,6 +29,26 @@ public final class OnboardingState {
      * 下次进来还得再看一遍描字。</p>
      */
     private static boolean introSeen;
+    private static boolean shortcutsSeen;
+
+    static boolean shortcutsSeen() {
+        synchronized (LOCK) {
+            loadLocked();
+            // 已完成播放器引导的老玩家也需要了解新增的 IRC 快捷键。
+            return shortcutsSeen;
+        }
+    }
+
+    static void markShortcutsSeen() {
+        synchronized (LOCK) {
+            shortcutsSeen = true;
+        }
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            synchronized (LOCK) {
+                saveLocked();
+            }
+        });
+    }
 
     private OnboardingState() {
     }
@@ -78,6 +98,7 @@ public final class OnboardingState {
     /** 测试/开发钩子；不从普通 UI 暴露。 */
     public static void reset() {
         synchronized (LOCK) {
+            shortcutsSeen = false;
             completed = false;
             introSeen = false;
             loaded = true;
@@ -94,9 +115,11 @@ public final class OnboardingState {
             JsonObject root = JsonConfigStorage.readObject(file, GSON);
             if (!matches(root, UserStorage.instanceScope()) || !root.has("receipt")
                     || !UserStorage.receipt().equals(root.get("receipt").getAsString())) return;
+            shortcutsSeen = root.has("shortcutsSeen") && root.get("shortcutsSeen").getAsBoolean();
             completed = root.has("completed") && root.get("completed").getAsBoolean();
             introSeen = completed || root.has("introSeen") && root.get("introSeen").getAsBoolean();
         } catch (Throwable ignored) {
+            shortcutsSeen = false;
             completed = false;
             introSeen = false;
         }
@@ -119,6 +142,7 @@ public final class OnboardingState {
         root.addProperty("receipt", UserStorage.receipt());
         root.addProperty("completed", completed);
         root.addProperty("introSeen", introSeen);
+        root.addProperty("shortcutsSeen", shortcutsSeen);
         try {
             JsonConfigStorage.writeObject(temp.toFile(), GSON, root);
             try {
