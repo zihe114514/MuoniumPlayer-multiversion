@@ -20,7 +20,8 @@ public final class UserStorage {
 
     public static final int GUIDE_VERSION = InstanceProfile.GUIDE_VERSION;
     public static String receipt() { return PROFILE.receipt; }
-    public static String instanceScope() { return PROFILE.id + (LOCAL_ONLY ? "-local" : "-shared"); }
+    public static String instanceScope() { return PROFILE.id + (MEDIA_HOME == null ? "-local" : "-shared"); }
+    public static boolean usingSharedSettings() { return ROOT != null; }
     public static boolean hasSharedSettings() { return PROFILE.sharedData; }
     public static boolean canShare() {
         return MEDIA_HOME != null && !Boolean.getBoolean("muonium.accounts.instanceOnly");
@@ -51,8 +52,8 @@ public final class UserStorage {
     }
 
     private static final Path LOCAL = Path.of("config", "muonium");
-    // The UI isolation flag protects accounts and preferences, not the user's explicit media choice.
-    static final Path ROOT = LOCAL_ONLY ? null : MEDIA_HOME;
+    // Account consent is independent of shared preferences.
+    static final Path ROOT = MEDIA_HOME;
     private static final Map<Path, JsonObject> snapshots = new HashMap<>();
 
     private static final Set<Path> registered = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -64,7 +65,22 @@ public final class UserStorage {
         return busy.get() ? "正在处理…" : message == null ? "共享配置与用户数据" : message;
     }
 
-    public enum Action { BACKUP, RESTORE, IMPORT, RESET }
+    public enum Action { BACKUP, RESTORE, IMPORT, IMPORT_SETTINGS, RESET }
+
+    private static volatile boolean legacySettings;
+
+    static boolean legacySetting(Path root, Path target, Path source) {
+        if (root == null || !target.startsWith(root.resolve("config"))
+                || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(source.getParent())) return false;
+        try (var reader = Files.newBufferedReader(source)) {
+            JsonObject data = new Gson().fromJson(reader, JsonObject.class);
+            return data != null && data.size() > 0;
+        } catch (IOException | JsonParseException invalid) {
+            return false;
+        }
+    }
+
+    public static boolean hasInstanceSettings() { return legacySettings; }
 
     public static void manage(Action action) {
         if (ROOT == null || !busy.compareAndSet(false, true)) return;
@@ -82,6 +98,7 @@ public final class UserStorage {
                     int count = 0;
                     for (Path target : registered) {
                         String name = target.getFileName().toString();
+                        if (action == Action.IMPORT_SETTINGS && !legacySetting(ROOT, target, LOCAL.resolve(name))) continue;
                         JsonObject data;
                         if (action == Action.RESET) {
                             if (!target.startsWith(ROOT.resolve("config"))) continue;
@@ -103,7 +120,12 @@ public final class UserStorage {
                                 JsonObject request = new JsonObject();
                                 request.addProperty("format", "restore-v1");
                                 request.addProperty("expected", revision(target));
-                                request.add("data", data);
+                                if (action == Action.IMPORT_SETTINGS && Files.exists(target)) {
+                                    JsonObject existing = gson.fromJson(Files.readString(target), JsonObject.class);
+                                    if (existing == null) throw new IOException("Invalid shared settings");
+                                    for (var entry : data.entrySet()) existing.add(entry.getKey(), entry.getValue());
+                                    request.add("data", existing);
+                                } else request.add("data", data);
                                 publish(pending, gson.toJson(request).getBytes(java.nio.charset.StandardCharsets.UTF_8));
                             });
                         }
@@ -160,6 +182,7 @@ public final class UserStorage {
             if (!target.getParent().toRealPath().equals(target.getParent()) || Files.isSymbolicLink(target))
                 throw new IOException("Unsafe data path");
             registered.add(target);
+            if (legacySetting(ROOT, target, old)) legacySettings = true;
             Path pending = target.resolveSibling("." + name + ".pending");
             if (Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)) {
                 locked(target, () -> {

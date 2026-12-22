@@ -61,4 +61,17 @@ class InstanceProfileTest {
         mark(instance, fresh);
         assertFalse(new InstanceProfile(home, instance, "device-a").shared);
     }
+    @Test void onlyPopulatedInstancePreferencesOfferImport(@TempDir Path dir) throws Exception {
+        Path shared = dir.resolve("system"), source = dir.resolve("hud.json");
+        Path target = shared.resolve("config/hud.json");
+        assertFalse(UserStorage.legacySetting(shared, target, source));
+        Files.writeString(source, "{}");
+        assertFalse(UserStorage.legacySetting(shared, target, source));
+        Files.writeString(source, "{");
+        assertFalse(UserStorage.legacySetting(shared, target, source));
+        Files.writeString(source, "{\"lyricScale\":1.2}");
+        assertTrue(UserStorage.legacySetting(shared, target, source));
+        assertFalse(UserStorage.legacySetting(shared, shared.resolve("userdata/history.json"), source));
+        assertFalse(UserStorage.legacySetting(shared, shared.resolve("auth/account.json"), source));
+    }
 }

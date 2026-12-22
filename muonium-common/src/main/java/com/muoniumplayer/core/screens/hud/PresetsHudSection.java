@@ -69,7 +69,7 @@ final class PresetsHudSection {
         return new Category("security", "账号安全", "登录保护、退出同步与凭据恢复", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
             new Group("会话与隔离", HudSettingsIcons.VISIBILITY,
                 info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.core.ncm.music.MusicServices::syncStatus),
-            toggle("仅此实例保存", "重启后仅隔离账号和设置。缓存位置由同一系统用户统一选择。", UserStorage::nextLocal, UserStorage::toggleIsolation),
+            toggle("仅此实例保存账号", "只切换账号存储范围，重启生效。播放器偏好仍使用系统共享目录。", UserStorage::nextLocal, UserStorage::toggleIsolation),
             storageRow(com.muoniumplayer.core.settings.AccountStorage::status, "仅删除已验证与加密内容一致的旧明文。请先关掉其他实例，旧版可能需要重新登录。", CacheSettings::cleanLabel, CacheSettings::cleanCopies),
                 storageRow(com.muoniumplayer.core.settings.AccountStorage::recoveryStatus, "Windows 下仅隔离复核仍无法解密的密文，不删除原件。重启后重新登录。", () -> CacheSettings.confirm("recover", "隔离异常"), () -> CacheSettings.confirmAction("recover", com.muoniumplayer.core.settings.AccountStorage::recover))),
             new Group("隐私", HudSettingsIcons.INFO,

@@ -99,7 +99,7 @@ public final class OnboardingScreen extends ExtensionScreen
             stepIndex = OnboardingStep.APPEARANCE.ordinal();
             pageStartedAt = System.nanoTime();
         }, () -> {
-            HudStudioScreen.openFirstRun(OnboardingManager::skipAll);
+            HudStudioScreen.openFirstRun(OnboardingManager::completeGuide);
         });
     }
 
@@ -372,23 +372,6 @@ public final class OnboardingScreen extends ExtensionScreen
                         nav.backX + 26, buttonY + buttonH * .5 - 5, backColor);
             }
         }
-        if (!lastStep() && nav.showSkip) {
-            boolean skipHover = OnboardingUi.inside(mouseX, mouseY, nav.skipX, buttonY, nav.skipW, buttonH);
-            int skipColor = skipConfirm ? OnboardingUi.accent()
-                    : (skipHover ? OnboardingUi.textPrimary() : OnboardingUi.textMuted());
-            if (skipHover || skipConfirm) {
-                OnboardingUi.roundedRect(nav.skipX, buttonY, nav.skipW, buttonH, radius,
-                        OnboardingUi.surfaceHover());
-            }
-            OnboardingUi.drawPartyIcon(PartyIcons.CLOSE,
-                    nav.skipX + (nav.compact ? nav.skipW * .5 : 12), buttonY + buttonH * .5,
-                    Math.min(nav.compact ? 16 : 14, buttonH - 8), skipColor);
-            if (!nav.skipCompact) {
-                OnboardingUi.drawText(FontManager.pf12,
-                        skipConfirm ? "再次点击确认跳过" : "跳过设置",
-                        nav.skipX + 24, buttonY + buttonH * .5 - 5, skipColor);
-            }
-        }
     }
 
     private boolean lastStep() {
@@ -634,15 +617,6 @@ public final class OnboardingScreen extends ExtensionScreen
             previousPage();
             return;
         }
-        if (!lastStep() && nav.showSkip
-                && OnboardingUi.inside(x, y, nav.skipX, buttonY, nav.skipW, nav.buttonH)) {
-            if (skipConfirm) {
-                skip();
-            } else {
-                setSkipConfirm(true);
-            }
-            return;
-        }
 
         // 侧栏那一列：引导里最常发生的事是「刚才那个音源选错了」，
         // 让玩家像用播放器一样点回去，而不是把「上一步」按四遍。
@@ -714,14 +688,15 @@ public final class OnboardingScreen extends ExtensionScreen
             return;
         }
         if (!firstLight.detailed()) {
-            if (keyCode == Keyboard.KEY_ESCAPE) skip();
+            if (keyCode == Keyboard.KEY_ESCAPE) {
+                if (!firstLight.cancelWarning()) skip();
+            }
             else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_SPACE) firstLight.forward();
             return;
         }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             if (stepIndex == 0) {
-                if (skipConfirm) skip();
-                else setSkipConfirm(true);
+                skip();
             } else {
                 previousPage();
             }
@@ -824,7 +799,7 @@ public final class OnboardingScreen extends ExtensionScreen
 
     @Override
     public void finish() {
-        OnboardingManager.finish(this);
+        HudStudioScreen.openFirstRun(OnboardingManager::completeGuide);
     }
 
     @Override

@@ -601,7 +601,7 @@ public final class ConfigPaths {
      */
     private static void migrateLegacyFiles() {
 
-        if (UserStorage.localOnly()) {
+        if (UserStorage.ROOT == null) {
             // 开发构建创建的中间 Muonium 名称。
             migrate(new File("muonium_hud.json"), HUD);
             migrate(new File("muonium_player_config.json"), PLAYER);

@@ -53,6 +53,7 @@ public class HudStudioScreen extends GuiScreen {
     private final StudioEdit edit = new StudioEdit();
     private final StudioTweens tweens = new StudioTweens();
     private final StudioChromePainter chromePainter = new StudioChromePainter();
+    private boolean confirmed;
     private final Runnable onClosed;
     private final StudioPresets presets;
     private final StudioSamples samples;
@@ -440,6 +441,7 @@ public class HudStudioScreen extends GuiScreen {
 
     private void activate(String id) {
         if ("done".equals(id)) {
+            confirmed = true;
             requestClose();
         } else if ("reset".equals(id)) {
             HudSettingsModel.resetHudPlacement();
@@ -454,7 +456,8 @@ public class HudStudioScreen extends GuiScreen {
     /** 真正关闭：交给打开它的那一屏。 */
     private void finish() {
         if (presets == null) HudConfig.save();
-        if (onClosed != null) onClosed.run();
+        if (presets != null && !confirmed) closeScreen();
+        else if (onClosed != null) onClosed.run();
         else closeScreen();
     }
 

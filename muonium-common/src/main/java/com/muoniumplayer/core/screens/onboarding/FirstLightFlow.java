@@ -24,8 +24,6 @@ import static com.muoniumplayer.core.screens.onboarding.OnboardingUi.*;
 final class FirstLightFlow implements AutoCloseable {
     private static final int INK = 0xff211e36;
     private static final Box BACK = new Box(-312, -232, 84, 34);
-    private static final Box SKIP = new Box(306, -232, 96, 34);
-    private static final Box QUICK = new Box(0, 231, 158, 30);
     private static final Box NEXT = new Box(0, 185, 164, 44);
     private static final Box ACCOUNT = new Box(0, 122, 266, 34);
     private static final Box DETAILS = new Box(0, 232, 210, 30);
@@ -34,10 +32,14 @@ final class FirstLightFlow implements AutoCloseable {
     private final Runnable openDetails;
     private final Runnable openStudio;
     private final FirstLightMotion motion;
-    private static final Box LOCAL = new Box(149, 86, 122, 32);
-    private static final Box SHARED = new Box(-70, 86, 282, 44);
-    private boolean requestedChange;
-    private boolean preferShared = UserStorage.recommendShared();
+    private static final Box IMPORT = new Box(0, 231, 176, 30);
+    private boolean confirming;
+    private boolean requested;
+    boolean cancelWarning() {
+        if (!confirming) return false;
+        confirming = false;
+        return true;
+    }
     private final FirstLightArt art = new FirstLightArt();
     private final MusicPlatform[] platforms = SourceStep.platforms();
     private final ThemePreset[] themes = Arrays.stream(ThemePreset.values())
@@ -73,20 +75,8 @@ final class FirstLightFlow implements AutoCloseable {
     }
 
     void forward() {
-        if (motion.target() == 0) {
-            if (UserStorage.savingChoice()) return;
-            if (preferShared == UserStorage.nextLocal() && UserStorage.canShare()) {
-                OnboardingState.markIntroSeen();
-                requestedChange = true;
-                UserStorage.toggleIsolation();
-                return;
-            }
-            if (pendingRestart()) {
-                host.skip();
-                return;
-            }
-            OnboardingState.markIntroSeen();
-        }
+        if (confirming || UserStorage.savingChoice()) return;
+        if (motion.target() == 0) OnboardingState.markIntroSeen();
         motion.forward();
     }
 
@@ -94,18 +84,20 @@ final class FirstLightFlow implements AutoCloseable {
         double u = view.x(x), v = view.y(y);
         int page = motion.target();
         if (page == FirstLightMotion.STUDIO) return;
-        if (page == 0 && motion.settled() && UserStorage.canShare()) {
+        if (page == 0 && motion.settled() && !requested && UserStorage.hasInstanceSettings()) {
             if (UserStorage.savingChoice()) return;
-            boolean local = LOCAL.hit(u, v);
-            if (local || SHARED.hit(u, v)) {
-                preferShared = !local;
-                press[local ? 45 : 46] = 1;
+            if (IMPORT.hit(u, v)) {
+                confirming = !confirming;
                 return;
             }
-        }
-        if ((page == 0 ? QUICK : SKIP).hit(u, v)) {
-            host.skip();
-            return;
+            if (confirming) {
+                if (NEXT.hit(u, v)) {
+                    confirming = false;
+                    requested = true;
+                    UserStorage.manage(UserStorage.Action.IMPORT_SETTINGS);
+                }
+                return;
+            }
         }
         if (page > 0 && BACK.hit(u, v)) {
             motion.back();
@@ -216,26 +208,18 @@ final class FirstLightFlow implements AutoCloseable {
             greeting.renderAt(0, -68, 300, 105, opacity, now);
         }
         label(pf32, "让音乐融入你的世界", 0, 20, WHITE);
-        if (UserStorage.canShare()) {
-            boolean local = !preferShared;
-            label(pf20, UserStorage.hasSharedSettings() ? "发现系统配置 · 为此实例选择保存位置" : "为此实例选择保存位置", 0, 49, WHITE);
-            button(LOCAL, "仅此实例", 45, local);
-            button(SHARED, "系统共享  ·  推荐", 46, !local);
-            String hint = UserStorage.savingChoice() ? "正在保存…"
-                    : pendingRestart() ? "已保存。重启游戏后，用新配置继续引导。"
-                    : requestedChange ? UserStorage.managementStatus()
-                    : "系统配置会共享账号、偏好、歌单与历史。切换位置需重启游戏。";
-            label(pf20, hint, 0, 132, WHITE);
+        if (confirming) {
+            label(pf24bold, "导入将覆盖系统共享目录中的同名设置", 0, 77, WHITE);
+            label(pf20, "其他实例也会受影响。账号、歌单和历史不导入。", 0, 108, WHITE);
+            label(pf20, "请关闭其他实例，重启游戏后生效。", 0, 133, WHITE);
         } else {
-            label(pf20, "当前使用实例配置", 0, 97, WHITE);
+            String message = requested ? UserStorage.managementStatus()
+                    : UserStorage.usingSharedSettings() ? "使用系统共享设置，保留已有偏好" : UserStorage.managementStatus();
+            label(pf20, message, 0, 95, WHITE);
         }
-        if (!pendingRestart()) button(QUICK, "保留当前配置并跳过", 3, false);
+        if (UserStorage.hasInstanceSettings() && !requested)
+            button(IMPORT, confirming ? "取消，保留共享设置" : "导入实例旧设置", 45, false);
     }
-
-    private boolean pendingRestart() {
-        return preferShared == UserStorage.localOnly() && UserStorage.localOnly() != UserStorage.nextLocal();
-    }
-
     private void title(String title, String subtitle) {
         label(pf50bold, title, 0, -176, WHITE);
         label(pf20, subtitle, 0, -139, 0xe8ffffff);
@@ -338,7 +322,7 @@ final class FirstLightFlow implements AutoCloseable {
         if (p > 0) {
             beginStep((float) (alpha * Math.min(1, p)));
             button(BACK, "返回", 1, false);
-            button(SKIP, "直接进入", 2, false);
+
             for (int i = 1; i <= 3; i++) {
                 double amount = Math.max(0, 1 - Math.abs(p - i));
                 double w = 11 + 13 * amount;
@@ -348,8 +332,7 @@ final class FirstLightFlow implements AutoCloseable {
         }
         beginStep(alpha);
         label(pf24bold, "Muonium Player", 0, -232, WHITE);
-        String start = pendingRestart() ? "本次先进入播放器"
-                : preferShared == UserStorage.nextLocal() ? "确认并保存选择" : "开始体验";
+        String start = confirming ? "确认覆盖" : UserStorage.savingChoice() ? "正在处理…" : "开始体验";
         button(NEXT, p < .5 ? start : p < 1.5 ? "继续" : "进入 HUD 工作室", 0, true);
         endStep();
     }

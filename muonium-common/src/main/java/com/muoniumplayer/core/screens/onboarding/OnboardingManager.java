@@ -28,19 +28,12 @@ public final class OnboardingManager implements SharedConstants {
         }
     }
 
-    public static void finish(OnboardingScreen screen) {
-        OnboardingState.markCompleted();
-        api.displayScreen(NCMScreen.getInstance());
-    }
-
     public static void skip(OnboardingScreen screen) {
-        // 跳过是对首次运行设置的显式 opt-out。既有设置
-        //和账号入口仍可从普通播放器 UI 访问。
-        skipAll();
+        // Leaving an unfinished guide must not grant completion.
+        api.displayScreen(OnboardingState.isCompleted() ? NCMScreen.getInstance() : null);
     }
 
-    /** 快速进入播放器并记录已完成。 */
-    public static void skipAll() {
+    static void completeGuide() {
         OnboardingState.markCompleted();
         api.displayScreen(NCMScreen.getInstance());
     }
