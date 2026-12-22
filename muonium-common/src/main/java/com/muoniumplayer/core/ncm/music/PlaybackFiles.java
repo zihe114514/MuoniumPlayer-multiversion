@@ -382,7 +382,8 @@ final class PlaybackFiles {
                 if (song.isKuGou() && file.getName().startsWith(allQualitiesPrefix + KUGOU_RECOVERY_QUALITY + ".")) {
                     continue; // 独立的应急文件不冒充原音质，由容量上限回收。
                 }
-                if (file.getName().startsWith(allQualitiesPrefix) && !file.getName().startsWith(currentQualityPrefix)) {
+                if (file.getName().endsWith(".decoded.wav") && file.getName().startsWith(allQualitiesPrefix)
+                        && !file.getName().startsWith(currentQualityPrefix + ".")) {
                     CacheGuard.delete(musicCacheDir.toPath().getParent(), file.toPath());
                 }
             }

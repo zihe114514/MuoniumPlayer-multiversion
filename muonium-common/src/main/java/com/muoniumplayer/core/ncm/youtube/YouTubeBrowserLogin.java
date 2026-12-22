@@ -114,6 +114,7 @@ public final class YouTubeBrowserLogin {
         if (!root.equals(new java.io.File("MuoniumPlayer/auth/youtube-browser-profile")
                 .toPath().toAbsolutePath().normalize()) || !Files.exists(root)) return;
         try {
+            if (!root.toRealPath().equals(root)) return;
             Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
                 @Override public java.nio.file.FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
                         throws IOException {
@@ -181,6 +182,7 @@ public final class YouTubeBrowserLogin {
                     ? "浏览器登录失败（" + failure.getClass().getSimpleName() + "）" : detail;
         } finally {
             signInProcess = null;
+            deleteOwnedProfile();
             worker = null;
         }
     }

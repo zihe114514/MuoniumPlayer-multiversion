@@ -210,8 +210,24 @@ public final class UserStorage {
         }
     }
 
+    public static String componentScope(String location) {
+        try {
+            Path p = Path.of(location).toAbsolutePath().normalize();
+            if (ROOT != null && p.startsWith(ROOT)) return "共享";
+            return p.startsWith(LOCAL.toAbsolutePath().normalize()) ? "本实例" : "自定义";
+        } catch (InvalidPathException invalid) { return ""; }
+    }
+
+    public static File component(String name, File fallback) {
+        if (ROOT == null) return fallback;
+        Path path = ROOT.resolve(name).normalize();
+        if (!path.startsWith(ROOT.resolve("runtime")) && !path.startsWith(ROOT.resolve("assets")))
+            throw new IllegalArgumentException("Invalid component root");
+        return path.toFile();
+    }
+
     public static File runtime(String name, File fallback) {
-        if (ROOT == null || fallback.isDirectory()) return fallback;
+        if (ROOT == null) return fallback;
         Path dir = ROOT.resolve("runtime").resolve(name);
         try {
             Files.createDirectories(dir);

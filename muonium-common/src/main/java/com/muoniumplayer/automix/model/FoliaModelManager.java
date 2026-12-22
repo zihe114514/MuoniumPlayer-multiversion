@@ -53,22 +53,10 @@ public final class FoliaModelManager {
     public interface Progress { void onProgress(long done, long total); }
     public interface Callback { void done(boolean ok, String detail); }
 
-    /**
-     * 下载镜像链。首路是 R2 对象存储直链（2026-11 起，两个模型与安卓运行时 zip 全量镜像，
-     * 与其它伴生包同一托管面，竞速 {@code HttpDownloadRace.isTierA} 的 A 档首位）；
-     * 模型（beat_this / htdemucs）另有三路 folia-models 仓库，安卓 ONNX 运行时 zip
-     * 托管在更新清单仓库（MuoniumPlayer-updates），四路 GitHub 系与
-     * {@code UpdateChecker} 同款（hf-mirror / huggingface / GitHub releases / ghfast 代理 / raw / jsdelivr）。
-     * 未命中该文件的镜像会 404，竞速下只是那一路白跑。
-     */
+    /** Cloudflare first. The Android runtime is in the update repository, desktop assets are releases. */
     private static final String[] MIRRORS = {
             "https://file.melodifymc.cc.cd/folia/",
-            "https://hf-mirror.com/HUAI4236/folia-models/resolve/main/",
-            "https://huggingface.co/HUAI4236/folia-models/resolve/main/",
-            "https://github.com/AZURE-HUAI/folia-models/releases/download/weights-v1/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/"
+            "https://gh-proxy.com/https://github.com/AZURE-HUAI/folia-models/releases/download/weights-v1/"
     };
     /**
      * 安卓 ONNX 运行时 zip 的字节数与 sha256，由 {@code tools/build-folia-onnx-runtime.ps1}
@@ -357,6 +345,26 @@ public final class FoliaModelManager {
         });
     }
 
+    /** Local-only upgrade. Never execute or copy an unpacked Python runtime from a modpack. */
+    public static void importLegacyModels() {
+        File previous = new File("config/muonium/models");
+        if (!previous.isDirectory() || !modelsDir.equals(DEFAULT_DIR)
+                || previous.getAbsoluteFile().equals(DEFAULT_DIR.getAbsoluteFile())) return;
+        for (Kind kind : Kind.values()) {
+            if (kind.sha256 == null || kind.file == null
+                    || com.muoniumplayer.core.download.ComponentRemoval.disabled(com.muoniumplayer.core.download.ComponentRemoval.modelId(kind))) continue;
+            File old = new File(previous, kind.file);
+            if (!old.isFile() || new File(DEFAULT_DIR, kind.file).exists()) continue;
+            try (var lock = com.muoniumplayer.core.download.ComponentStorage.lock(DEFAULT_DIR, kind.name())) {
+                if (!modelsDir.equals(DEFAULT_DIR)) return;
+                com.muoniumplayer.core.download.ComponentStorage.reuse(old, new File(DEFAULT_DIR, kind.file),
+                        kind.bytes, kind.sha256);
+            } catch (java.io.IOException failure) {
+                System.err.println("[Music] Legacy model import deferred: " + kind.name());
+            }
+        }
+    }
+
     public static void download(Kind kind, Progress progress) throws Exception {
         if (kind == Kind.HTDEMUCS_6S && !PortablePlatform.SUPPORTED)
             throw new IllegalStateException("随身多音轨仅适用于 Windows x64");
@@ -369,10 +377,15 @@ public final class FoliaModelManager {
         if (!isAndroidPlatform() && kind == Kind.ONNX_RUNTIME) {
             throw new IllegalStateException("ONNX 运行时只在安卓上使用；桌面请安装必要组件（Python）");
         }
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled(com.muoniumplayer.core.download.ComponentRemoval.modelId(kind)))
+            throw new java.io.IOException("请先在下载管理里重新启用此组件");
         File selected = modelsDir;
         try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(selected.toPath(), kind.name())) {
             if (!selected.equals(modelsDir)) throw new java.io.IOException("Model directory changed");
             invalidatePythonCache();
+            if (kind.file != null && kind.sha256 != null && selected.equals(DEFAULT_DIR)
+                    && com.muoniumplayer.core.download.ComponentStorage.reuse(new File("config/muonium/models", kind.file),
+                            path(kind), kind.bytes, kind.sha256)) return;
             if (!isInstalled(kind)) downloadLocked(kind, progress);
         }
     }
@@ -388,6 +401,7 @@ public final class FoliaModelManager {
             File unpacked = new File(modelsDir, "onnx-rt.part");
             deleteTree(unpacked);
             unzip(archive, unpacked);
+            com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
             Files.deleteIfExists(archive.toPath());
             File target = onnxRuntimeDir();
             deleteTree(target);
@@ -402,6 +416,7 @@ public final class FoliaModelManager {
             File unpacked = new File(modelsDir, "runtime.part");
             deleteTree(unpacked);
             unzip(archive, unpacked);
+            com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
             Files.deleteIfExists(archive.toPath());
             File runtimeDir = path(Kind.RUNTIME);
             deleteTree(runtimeDir);
@@ -434,10 +449,14 @@ public final class FoliaModelManager {
         List<String> urls = new ArrayList<String>(MIRRORS.length);
         if (name.equals(Kind.HTDEMUCS_6S.file)) {
             // adowu/htdemucs-6s-onnx (MIT). 固定导出版本，与四轨和节拍模型独立。
-            urls.add("https://huggingface.co/adowu/htdemucs-6s-onnx/resolve/"
-                    + "d83893853e32af79f4ddc8d97d7e513eb5058d14/" + name);
+            urls.add("https://files.melodifymc.cc.cd/folia/" + name);
+            urls.add("https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/models-v1/" + name);
         } else {
-            for (String mirror : MIRRORS) urls.add(mirror + name);
+            urls.add(MIRRORS[0] + name);
+            String backup = name.equals("folia-onnx-android-arm64.zip")
+                    ? "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/"
+                    : MIRRORS[1];
+            urls.add(backup + name);
         }
         if (HttpDownloadRace.enabled()) {
             HttpDownloadRace.fetch(urls, expectedBytes, expectedHash, part, percent -> {

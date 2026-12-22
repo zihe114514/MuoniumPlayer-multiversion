@@ -23,9 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ol>
  *   <li>{@link FontAssetDownload#PACKS} 的字节数与 sha256（与清单仓库 fonts/ 目录对拍）；</li>
  *   <li>镜像 URL 指向公开清单仓库的 fonts/ 目录；</li>
- *   <li>韩文两份<b>必须不</b>在主包里（首启动下载）；苹方/SF Pro 已于 2026-12-08 随
+ *   <li>韩文两份<b>必须不</b>在主包里（缺字时下载）；苹方/SF Pro 已于 2026-12-08 随
  *       主包文本字体整体移除（正文走系统字体栈），资源目录里也不该再出现它们；</li>
- *   <li>接线：启动要触发下载、加载要缓存优先、装好要在渲染线程热启用（韩文进链）、
+ *   <li>接线：缺字时才触发下载、加载要缓存优先、装好要在渲染线程热启用（韩文进链）、
  *       进度要走灵动岛。</li>
  * </ol>
  */
@@ -62,9 +62,9 @@ class FontAssetDownloadStaticTest {
     }
 
     @Test
-    @DisplayName("五条 GitHub 系镜像 + 两条 https 官网系 + 一条自建分发站，都指向 fonts/ 目录")
+    @DisplayName("CF 主站与 GitHub 镜像，都指向 fonts/ 目录")
     void mirrorsPointAtTheManifestRepository() {
-        assertEquals(8, FontAssetDownload.MIRRORS.size(), "镜像条数：五条 GitHub 系 + Pages + R2 + 自建分发站");
+        assertEquals(2, FontAssetDownload.MIRRORS.size(), "仅保留 CF 和 GitHub 镜像");
         for (String mirror : FontAssetDownload.MIRRORS) {
             // 自建分发站是 http（无证书），靠 sha256 终验保证内容不被篡改；其余路必须 https。
             if (!mirror.startsWith("http://muoniummc.cc.cd/")) {
@@ -74,13 +74,7 @@ class FontAssetDownloadStaticTest {
         }
         assertTrue(FontAssetDownload.MIRRORS.get(0).startsWith("https://file.melodifymc.cc.cd/"), "源 1 是 R2 对象存储（2026-10-16 实测最快 2.25MB/s，A 档先开）");
         assertTrue(FontAssetDownload.MIRRORS.get(1).contains("gh-proxy.com"), "源 2 是 gh-proxy（实测次快 1.75MB/s，A 档先开）");
-        assertTrue(FontAssetDownload.MIRRORS.get(2).startsWith("http://muoniummc.cc.cd/"), "源 3 是自建分发站（实测 1.11MB/s，A 档先开；独立于 Cloudflare 与 GitHub 的托管面）");
-        assertTrue(FontAssetDownload.MIRRORS.get(3).startsWith("https://melodifymc.cc.cd/dl/"), "源 4 是官网 Pages 直链（B 档，15 秒后放量）");
-        assertTrue(FontAssetDownload.MIRRORS.get(4).contains("ghfast.top"), "源 5 是 ghfast（B 档，高方差线路）");
         // 两条官网系兜底不走 GitHub；Pages 在 site 仓库 dl/ 下逐字节镜像，R2 是 fenfa 桶直链。
-        assertTrue(FontAssetDownload.MIRRORS.get(5).contains("jsdelivr"), "源 6 是 jsDelivr CDN（B 档，近期不稳）");
-        assertTrue(FontAssetDownload.MIRRORS.get(6).contains("ghproxy.net"), "源 7 是 ghproxy.net（B 档，稳定但慢）");
-        assertTrue(FontAssetDownload.MIRRORS.get(7).contains("raw.githubusercontent.com"), "源 8 是原始地址（B 档，兜底）");
     }
 
     @Test
@@ -139,14 +133,15 @@ class FontAssetDownloadStaticTest {
     }
 
     @Test
-    @DisplayName("接线：init 触发下载、加载缓存优先、渲染线程热启用、进度走灵动岛")
+    @DisplayName("接线：缺字触发下载、加载缓存优先、渲染线程热启用、进度走灵动岛")
     void wiringIsInPlace() throws IOException {
         String fontManager = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "management", "FontManager.java")));
         int bootstrap = fontManager.indexOf("UiFontLibrary.bootstrap();");
-        int ensure = fontManager.indexOf("FontAssetDownload.ensureFonts();");
-        assertTrue(bootstrap >= 0 && ensure > bootstrap,
-                "init 里要在界面字体装好之后触发韩文字体下载（顺序：bootstrap → ensureFonts）");
+        assertTrue(bootstrap >= 0);
+        assertFalse(fontManager.contains("FontAssetDownload.ensureFonts();"));
+        String glyphs = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "rendering", "font", "CFontRenderer.java")));
+        assertTrue(glyphs.contains("FontAssetDownload.requestKorean();"));
         assertTrue(fontManager.contains("FontAssetDownload.pinnedBytes(fileName)"),
                 "readFontBytes 必须先问下载表有没有缓存副本（缓存目录优先）");
         assertTrue(fontManager.contains("public static boolean applyKoreanFallback("),

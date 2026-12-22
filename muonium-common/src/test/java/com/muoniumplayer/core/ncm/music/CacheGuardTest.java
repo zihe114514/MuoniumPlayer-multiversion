@@ -69,4 +69,17 @@ class CacheGuardTest {
             assertTrue(Files.exists(song));
         }
     }
+    @Test void quotaEvictsDecodedCopyBeforeTheOriginalAndSkipsLeasedTracks() throws Exception {
+        Path music = Files.createDirectories(root.resolve("music"));
+        Path song = Files.writeString(music.resolve("netease_91_HQ.mp3"), "compressed");
+        Path pcm = Files.write(music.resolve("netease_91_HQ.mp3.native-f32.decoded.wav"), new byte[800]);
+        long later = System.currentTimeMillis() + 120000;
+        try (var lease = CacheGuard.pin(root, "netease_91")) {
+            MediaCache.audioBudget(root, 1024, later);
+            assertTrue(Files.exists(pcm));
+        }
+        MediaCache.audioBudget(root, 1024, later);
+        assertFalse(Files.exists(pcm));
+        assertEquals("compressed", Files.readString(song));
+    }
 }

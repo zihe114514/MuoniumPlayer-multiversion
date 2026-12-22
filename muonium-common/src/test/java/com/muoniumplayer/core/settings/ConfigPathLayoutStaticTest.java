@@ -77,7 +77,7 @@ class ConfigPathLayoutStaticTest {
         assertTrue(source.contains("migrate(new File(\"muoniumplayer_hud.json\"), HUD)"));
         assertTrue(source.contains("migrate(new File(\"muoniumplayer_config.json\"), PLAYER)"));
         assertTrue(source.contains("migrate(new File(\"muoniumplayer_theme.json\"), THEME)"));
-        assertTrue(source.contains("migrate(new File(\"NCMCookie.txt\"), NETEASE_COOKIE)"));
+        assertTrue(source.contains("AccountStorage.importOnce(target, old, entry.getKey().toPath(), Path.of(\"NCMCookie.txt\"))"));
         assertTrue(source.contains("migrateDirectory(new File(\"MusicCache\"), MUSIC_CACHE)"));
         assertTrue(source.contains("target.exists()"),
                 "已有新文件必须胜出，不能被旧备份覆盖");

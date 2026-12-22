@@ -20,11 +20,14 @@ class StoragePathsTest {
         field.set(null, value);
     }
 
-    private Path temporaryVault() throws Exception {
-        Path vault = home.resolve("shared/auth/vault-v1");
+    private Path temporaryVault() throws Exception { return bind(home.resolve("shared/auth/vault-v1")); }
+
+    Path bind(Path vault) throws Exception {
         replace(AccountStorage.class, "originalRoot", vault.getParent());
         replace(AccountStorage.class, "protectedRoot", vault);
-        replace(AccountStorage.class, "legacy", false);
+        replace(AccountStorage.class, "failed", false);
+        replace(AccountStorage.class, "cleanupFailed", false);
+        replace(AccountStorage.class, "reauthenticate", false);
         // Do not write keys to a developer's desktop keychain during unit tests.
         if (!System.getProperty("os.name").startsWith("Windows")) {
             replace(DesktopSecrets.class, "key", new javax.crypto.spec.SecretKeySpec(new byte[32], "AES"));
@@ -61,20 +64,38 @@ class StoragePathsTest {
         assertNull(AccountStorage.resolve("Linux", "", Map.of(), false));
     }
 
-    @Test void importingOnlyOnceRetainsOriginalAndNeverReversesLogout() throws Exception {
+    @Test void importingOnlyOnceErasesOldCopiesAndNeverReversesLogout() throws Exception {
         Path first = Files.writeString(home.resolve("instance1"), "fixture-one");
         Path second = Files.writeString(home.resolve("instance2"), "fixture-two");
         Path dest = temporaryVault().resolve("fixture.json");
         AccountStorage.importOnce(dest, first);
         assertEquals("fixture-one", AccountStorage.text(dest));
-        assertFalse(java.util.Arrays.equals(Files.readAllBytes(first), Files.readAllBytes(dest)));
-        assertTrue(Files.exists(first));
+        assertFalse(java.util.Arrays.equals("fixture-one".getBytes(java.nio.charset.StandardCharsets.UTF_8), Files.readAllBytes(dest)));
+        assertFalse(Files.exists(first));
         AccountStorage.importOnce(dest, second);
         assertEquals("fixture-one", AccountStorage.text(dest));
         Files.delete(dest);
+        Files.writeString(first, "stale");
         AccountStorage.importOnce(dest, first);
         assertFalse(Files.exists(dest));
-        assertTrue(Files.exists(second));
+        assertFalse(Files.exists(first));
+        assertFalse(Files.exists(second));
+    }
+
+    @Test void removesBackupsAndCorruptVaultWithoutFollowingLinks() throws Exception {
+        Path dest = temporaryVault().resolve("test.json");
+        Path old = Files.writeString(home.resolve("test.json"), "fixture");
+        Files.writeString(home.resolve("test.json.bak"), "stale");
+        Files.writeString(home.resolve("untouched.json"), "unrelated");
+        Files.createDirectories(dest.getParent());
+        Files.writeString(dest, "damaged");
+        Path copy = Files.writeString(dest.resolveSibling("test.json.recovery-" + java.util.UUID.randomUUID()), "old");
+        AccountStorage.importOnce(dest, old);
+        assertFalse(Files.exists(old));
+        assertFalse(Files.exists(dest));
+        assertFalse(Files.exists(copy));
+        assertFalse(Files.exists(home.resolve("test.json.bak")));
+        assertTrue(Files.exists(home.resolve("untouched.json")));
     }
 
     @Test void concurrentInstancesPublishCompleteVersionsAndDoNotRestoreLoggedOutData() throws Exception {

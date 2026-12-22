@@ -36,9 +36,9 @@ class QishuiBackendPushTest {
 
     /** 与 server.mjs 的 JSON.stringify(obj, null, 1) 同形：冒号后有空格、一层缩进。 */
     private static final String PRETTY_NO_COOKIE =
-            "{\n \"has_cookie\": false,\n \"cookie_len\": 0\n}";
+            "{\n \"volatile_cookie\": true,\n \"has_cookie\": false,\n \"cookie_len\": 0\n}";
     private static final String PRETTY_HAS_COOKIE =
-            "{\n \"has_cookie\": true,\n \"cookie_len\": 430\n}";
+            "{\n \"volatile_cookie\": true,\n \"has_cookie\": true,\n \"cookie_len\": 430\n}";
     private static final String PRETTY_OK =
             "{\n \"ok\": true,\n \"cookie_len\": 433\n}";
     /** 后端对缺凭据 Cookie 的 400 响应（同样带空格）。 */
@@ -123,6 +123,14 @@ class QishuiBackendPushTest {
         assertFalse(QishuiBackend.pushCookie("sessionid_ss=abc", false),
                 "后端已有 Cookie 时 force=false 必须跳过（登录工具写入的凭据不能被模组顶掉）");
         assertTrue(pushedBodies.isEmpty(), "不该发出任何 POST");
+    }
+
+    @Test
+    void refusesPersistentBackendEvenForForcedLogin() throws Exception {
+        getStatus = "{\"has_cookie\":false}";
+        assertFalse(QishuiBackend.pushCookie("sessionid_ss=fixture", true));
+        assertFalse(QishuiBackend.pushCookie("sessionid_ss=fixture", false));
+        assertTrue(pushedBodies.isEmpty());
     }
 
     @Test

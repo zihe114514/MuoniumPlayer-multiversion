@@ -13,7 +13,28 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 /** A selected parent always contains a dedicated, marked cache. It is never itself a cleanup target. */
 public final class MediaStorage {
     private static final Path SETTINGS = Path.of("config", "muonium", "storage");
-    private static final Path LOCATION = (UserStorage.MEDIA_HOME == null ? SETTINGS : UserStorage.MEDIA_HOME).resolve("cache-location-v1.txt");
+    private static final Path LOCATION = locationRecord();
+
+    private static Path locationRecord() {
+        if (UserStorage.MEDIA_HOME == null) return SETTINGS.resolve("cache-location-v1.txt");
+        Path root = UserStorage.MEDIA_HOME;
+        Path state = root.resolve("state/storage");
+        try {
+            Files.createDirectories(state);
+            if (!state.toRealPath().equals(state)) throw new IOException("Unsafe state directory");
+            for (String name : new String[]{"cache-location-v1.txt", "cache-previous-shared-v1.txt"}) {
+                Path old = root.resolve(name);
+                if (Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS))
+                    UserStorage.locked(old, () -> {
+                        if (Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS) && Files.notExists(state.resolve(name)))
+                            Files.move(old, state.resolve(name));
+                    });
+            }
+            return state.resolve("cache-location-v1.txt");
+        } catch (IOException | RuntimeException failure) {
+            return root.resolve("cache-location-v1.txt");
+        }
+    }
     private static final Path LEGACY = SETTINGS.resolve("cache-parent.txt");
     private static final Path INSTANCE_CHOICE = SETTINGS.resolve("cache-location-v1.txt");
     private static final Path SHARED_PREVIOUS = LOCATION.resolveSibling("cache-previous-shared-v1.txt");

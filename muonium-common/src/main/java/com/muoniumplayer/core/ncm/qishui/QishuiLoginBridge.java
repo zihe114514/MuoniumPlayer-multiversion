@@ -281,6 +281,7 @@ public final class QishuiLoginBridge {
      * 把它 kill 掉——风控那种「人还在窗口里操作」的时刻，一 kill 就等于把人的验证作废。</p>
      */
     public static synchronized void releaseSession() {
+        deleteQuietly(new File(bridgeDirectory(), "state.json"));
         try {
             Files.write(new File(bridgeDirectory(), "command.json").toPath(),
                     "{\"action\":\"ack\"}".getBytes(StandardCharsets.UTF_8));

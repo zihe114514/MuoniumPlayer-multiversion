@@ -483,6 +483,11 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 return new GlyphRef(i, glyphId, advance);
             }
         }
+        if ((c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF)
+                || (c >= 0x3130 && c <= 0x318F) || (c >= 0xA960 && c <= 0xA97F)
+                || (c >= 0xD7B0 && c <= 0xD7FF)) {
+            com.muoniumplayer.core.management.FontAssetDownload.requestKorean();
+        }
         return new GlyphRef(-1, (short) 0, 0f);
     }
 

@@ -6,9 +6,7 @@ import com.muoniumplayer.core.management.AbstractManager;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.module.impl.OpenNCMScreen;
 import com.muoniumplayer.core.screens.ncm.NcmPlaybackView;
-import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.qishui.QishuiBackendLifecycle;
 import com.muoniumplayer.core.reflection.Reflection;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
@@ -16,6 +14,7 @@ import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
 import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;
+import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.core.update.SponsorNotice;
 import com.muoniumplayer.core.widget.impl.MusicInfoWidget;
@@ -63,18 +62,11 @@ public class MuoniumPlayerExtension {
         GdStudioSourceSettings.load();
         NeteaseUnblockSettings.load();
         SwitchSourceSettings.load();
-        // 异步起自定义源：启用了脚本时这一步要转译并执行一整份 JS（官方参考源约 2.7 秒），
-        // 放在主线程上就是进游戏前多一次卡顿；没启用任何脚本时它连 Rhino 都不会去碰。
-        MultiThreadingUtil.runAsync(LxSourceService::init);
-        // 脚本转译器（13.7 MB 的 closure jar，不进主包）与完整字体同期、进游戏就拉：
-        // 用户真要用自定义源时多半已经就位。下载在后台守护线程上，这里只做判断就走。
         com.muoniumplayer.core.ncm.lxsource.ClosureCompilerDownload.ensureDownload();
+        MultiThreadingUtil.runAsync(LxSourceService::init);
         CloudMusic.quality = NCMPlayerConfig.getAudioQuality();
         CloudMusic.bindView(new NcmPlaybackView());
         MultiThreadingUtil.runAsync(CloudMusic::initNCM);
-        // 汽水签名后端:装了伴生包就随游戏隐藏拉起(独立进程,游戏退出自动收掉);
-        // 还没装则不惊动,首次点进汽水源时按需下载伴生包。
-        QishuiBackendLifecycle.ensureStartedForGame();
         Reflection.init(api);
 
         this.fontManager = new FontManager();

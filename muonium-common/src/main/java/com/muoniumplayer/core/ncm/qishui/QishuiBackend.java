@@ -148,9 +148,7 @@ public final class QishuiBackend {
                 lastProbeBackendPid = 0L;
                 lastProbeParentPid = 0L;
                 lastProbeWatchdog = false;
-                // 本机没有可用后端:交给伴生包下载器(装包→拉起→健康检查→cookie 推送)。
-                // 它自带尝试预算与冷却,不会每次探测都触发。
-                QishuiCompanionDownload.onBackendMissing();
+                // Health probes never install or start executables.
             }
             return ok;
         }
@@ -191,7 +189,7 @@ public final class QishuiBackend {
      * 单次健康检查，<b>不带任何副作用</b>：不写探测缓存、失败也不触发伴生包下载。
      *
      * <p>给「等一个刚被杀掉的旧后端真正放开端口」这类场景用。普通的
-     * {@link #isAvailable()} 不适合：它失败时会拉起 {@code onBackendMissing()}，
+     * {@link #isAvailable()} 不适合：它会更新探活缓存，
      * 在「孤儿已杀、新实例还没起」的空窗里正好会多派一个下载/拉起线程去抢 8787。</p>
      */
     static boolean probeAlive() {
@@ -212,7 +210,7 @@ public final class QishuiBackend {
         return lastProbeAvailable && lastProbeHasCookie;
     }
 
-    /** 伴生包把后端拉起后回调:立即重探,双向同步 Cookie(模组→后端配对,后端→模组回拉)。 */
+    /** 伴生包把后端拉起后仅向支持内存会话的本地服务推送。 */
     static void onBackendUp() {
         invalidateProbe();
         if (!isAvailable()) return;
@@ -229,36 +227,11 @@ public final class QishuiBackend {
                 System.err.println("[Music/Qishui] Cookie 推送失败: " + error);
             }
         } else if (backendHasCookie()) {
-            // 只有本地没有活动账号时，才把登录工具写入后端的账号回拉。
-            try {
-                pullCookieFromBackend();
-            } catch (Throwable error) {
-                System.err.println("[Music/Qishui] 从后端回拉 Cookie 失败: " + error);
-            }
+            // Never resurrect a logged-out account from an older external process.
+            lastProbeHasCookie = false;
         }
     }
 
-    /** 后端握有 Cookie 而模组没有时,把它拉进模组会话库(见 {@link #onBackendUp()})。 */
-    private static void pullCookieFromBackend() throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl() + "/api/cookie/full"))
-                .timeout(TIMEOUT).GET().build();
-        HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IOException("HTTP " + response.statusCode());
-        }
-        JsonObject body = JsonParser.parseString(response.body()).getAsJsonObject();
-        String cookie = body.has("cookie") ? body.get("cookie").getAsString() : "";
-        if (cookie.isBlank()) return;
-        Map<String, String> parsed = QishuiMusicService.parseCookieInput(cookie);
-        if (parsed.isEmpty()) return;
-        QishuiSessionStore.replaceCookies(parsed);
-        QishuiMusicService.clearUserPlaylistsCache();
-        QishuiMusicService.refreshProfile();
-        QishuiAccountProfiles.saveCurrent();
-        System.out.println("[Music/Qishui] 已从本机后端回拉 Cookie(" + cookie.length() + "B),账号功能解锁");
-    }
-
-    /** 后端没有 Cookie 而模组已登录时,把 Cookie 推过去(幂等,后端有就跳过)。 */
     static void syncCookieIfMissing() throws IOException, InterruptedException {
         pushCookie(QishuiSessionStore.getCookieHeader(), false);
     }
@@ -300,21 +273,25 @@ public final class QishuiBackend {
      */
     static boolean pushCookie(String cookie, boolean force) throws IOException, InterruptedException {
         if (cookie == null || cookie.isBlank()) return false;
-        if (!force) {
-            HttpRequest getStatus = HttpRequest.newBuilder(URI.create(baseUrl() + "/api/cookie"))
+        URI endpoint = URI.create(baseUrl() + "/api/cookie");
+        if (!"127.0.0.1".equals(endpoint.getHost()) && !"localhost".equalsIgnoreCase(endpoint.getHost())
+                && !"[::1]".equals(endpoint.getHost())) return false;
+        {
+            HttpRequest getStatus = HttpRequest.newBuilder(endpoint)
                     .timeout(TIMEOUT).GET().build();
             HttpResponse<String> status = HTTP.send(getStatus, HttpResponse.BodyHandlers.ofString());
             // 后端所有响应都是 JSON.stringify(obj, null, 1) 美化输出，键值对里有空格。
             // 与 isAvailable() 的 2026-10-11 教训同源：裸查 "has_cookie":false 永远匹配不上。
             if (status.statusCode() != 200
-                    || !status.body().replace(" ", "").contains("\"has_cookie\":false")) {
+                    || !status.body().replace(" ", "").contains("\"volatile_cookie\":true")
+                    || !force && !status.body().replace(" ", "").contains("\"has_cookie\":false")) {
                 return false;
             }
         }
         JsonObject payload = new JsonObject();
         payload.addProperty("cookie", cookie);
         payload.addProperty("source", "mod-pairing");
-        HttpRequest push = HttpRequest.newBuilder(URI.create(baseUrl() + "/api/cookie"))
+        HttpRequest push = HttpRequest.newBuilder(endpoint)
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8))

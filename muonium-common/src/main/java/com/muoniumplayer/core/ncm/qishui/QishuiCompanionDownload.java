@@ -68,12 +68,7 @@ public final class QishuiCompanionDownload {
      */
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/qishui-companion/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/qishui-companion/",
-            "http://muoniummc.cc.cd/dl/qishui-companion/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/qishui-companion/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/qishui-companion/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/qishui-companion/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/qishui-companion/");
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/qishui-companion/");
 
     /** 关闭自动下载的开关（默认开，只有显式 {@code =false} 才关）。 */
     static final String PROP_ENABLED = "muonium.qishui.autoDownload";
@@ -186,7 +181,7 @@ public final class QishuiCompanionDownload {
         if (!supportedPlatform()) return "不支持";
         State snapshot = state;
         return switch (backendStatus()) {
-            case CONNECTING -> "连接中";
+            case CONNECTING -> "按需启动";
             case DOWNLOADING -> "下载 " + Math.max(0, snapshot.percent()) + "%";
             case VERIFYING -> "校验中";
             case INSTALLING -> "安装中";
@@ -217,15 +212,15 @@ public final class QishuiCompanionDownload {
     public static String backendInstallStatusLine() {
         State snapshot = state;
         return switch (backendStatus()) {
-            case CONNECTING -> "正在连接签名后端…未就绪时仅试听";
+            case CONNECTING -> "首次播放时准备签名后端，也可以在下载管理中安装";
             case DOWNLOADING -> "正在下载签名后端 " + Math.max(0, snapshot.percent()) + "%…";
             case VERIFYING -> "下载已接收，正在校验…";
             case INSTALLING -> "下载校验通过，正在安装…";
             case STARTING -> snapshot.phase() == Phase.RUNNING
                     ? "签名后端正在连接…" : "安装完成，正在启动…";
             case RUNNING -> "签名后端运行中 · 完整版可用";
-            case STOPPED -> "签名后端未运行 · 仅试听；重新进入游戏或重选本源可自动安装";
-            case FAILED -> "后端启动失败" + (snapshot.detail() == null || snapshot.detail().isEmpty() ? "" : "（" + snapshot.detail() + "）") + " · 自动重试中，期间仅试听";
+            case STOPPED -> "签名后端未运行 · 播放时自动准备";
+            case FAILED -> "后端启动失败" + (snapshot.detail() == null || snapshot.detail().isEmpty() ? "" : "（" + snapshot.detail() + "）") + " · 再次播放时重试";
             case UNSUPPORTED -> "完整版仅支持 Windows · 签名器是 Windows 客户端原生组件，本平台不安装后端，可搜索与试听";
         };
     }
@@ -235,9 +230,9 @@ public final class QishuiCompanionDownload {
         return value == null || value.isBlank() || !"false".equalsIgnoreCase(value.trim());
     }
 
-    /** 伴生包安装根：{@code config/muonium/qishui-backend/}，与 zip 内布局对齐。 */
+    /** 共享安装根按平台和版本隔离。 */
     public static File installRoot() {
-        return new File(new File("config", "muonium"), "qishui-backend");
+        return com.muoniumplayer.core.download.ComponentStorage.backend();
     }
 
     /**
@@ -505,6 +500,10 @@ public final class QishuiCompanionDownload {
      * <p>热补结束后立即按新包清单清扫一次：新包里没有的旧文件（改名前后的运行时、
      * 上游删掉的脚本）当场收掉，不留给下一次启动——但被占用的那份要等下一条命。</p>
      */
+    static com.muoniumplayer.core.ncm.music.CacheGuard installLease() throws IOException {
+        return com.muoniumplayer.core.download.ComponentStorage.lock(installRoot().getAbsoluteFile().getParentFile(), "qishui");
+    }
+
     static void refreshIfNeeded() {
         if (!supportedPlatform() || !isInstalled() || isUpToDate()) return;
         synchronized (LOCK) {
@@ -512,7 +511,8 @@ public final class QishuiCompanionDownload {
             inFlight = true;
         }
         Thread worker = new Thread(() -> {
-            try {
+            try (var lease = installLease()) {
+                if (isUpToDate()) return;
                 File root = installRoot();
                 log("检测到后端伴生包待升级 → " + PACK.fileName());
                 File archive = new File(root.getParentFile(), PACK.fileName() + ".part");
@@ -650,10 +650,12 @@ public final class QishuiCompanionDownload {
             if (inFlight) return;
             inFlight = true;
         }
-        try {
+        try (var lease = installLease()) {
             File root = installRoot();
             promoteStagedFiles(root);
             sweepStaleFiles();
+        } catch (IOException busy) {
+            log("后端目录暂不可用，保留原安装");
         } finally {
             synchronized (LOCK) {
                 inFlight = false;
@@ -666,6 +668,7 @@ public final class QishuiCompanionDownload {
      * 所有判断在调用线程做，下载/解压/启动在后台线程。
      */
     static void onBackendMissing() {
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled("qishui")) return;
         if (!enabled() || !supportedPlatform()) {
             return;
         }
@@ -691,7 +694,7 @@ public final class QishuiCompanionDownload {
      * 全程后台线程。
      */
     private static void run() {
-        try {
+        try (var lease = installLease()) {
             File root = installRoot();
             if (!isInstalled()) {
                 Files.createDirectories(root.toPath());

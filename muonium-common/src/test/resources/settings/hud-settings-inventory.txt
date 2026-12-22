@@ -1,14 +1,13 @@
 1 × ACTION | <动态标签> | setting=- | AUTOMIX 画像、节拍、响度与分轨素材。下次混音时重算。
 1 × ACTION | <动态标签> | setting=- | MC 目录按实例保存。自定义会打开系统文件夹选择器。
-1 × ACTION | <动态标签> | setting=- | Windows 下仅隔离复核仍无法解密的密文，不删除原件。重启后重新登录。
 1 × ACTION | <动态标签> | setting=- | inline | 模型存在哪。点一下换一个位置，不影响歌曲缓存。
 1 × ACTION | <动态标签> | setting=- | 下次启动用旧设置、歌单和历史覆盖同名共享数据。建议先备份并关闭其他实例。
 1 × ACTION | <动态标签> | setting=- | 下次启动覆盖备份中对应的文件。操作前请关闭其他实例。
 1 × ACTION | <动态标签> | setting=- | 下次启动重置共享 JSON 设置，保留歌单、历史、账号和媒体。
 1 × ACTION | <动态标签> | setting=- | 下载音频与解码副本，不含你的本地音乐原件。
-1 × ACTION | <动态标签> | setting=- | 仅删除已验证与加密内容一致的旧明文。请先关掉其他实例，旧版可能需要重新登录。
 1 × ACTION | <动态标签> | setting=- | 仅回收与主目录逐字节一致的旧分区文件，保留冲突和使用中的文件。
 1 × ACTION | <动态标签> | setting=- | 保留近一个月使用的文件。再次点击确认。
+1 × ACTION | <动态标签> | setting=- | 只清理可重建的 WAV，保留下载原曲。限额开启时副本目标为总额四分之一，最多 1 GB。
 1 × ACTION | <动态标签> | setting=- | 把歌拆成人声、鼓、贝斯等音轨，Folia 用它判断哪里在唱。不装也能用 Folia。点一下安装。
 1 × ACTION | <动态标签> | setting=- | 按占用大小或最近使用时间排列，新的在前。
 1 × ACTION | <动态标签> | setting=- | 按最近使用或文件时间判断。不会清理正在播放的歌曲。
@@ -93,9 +92,11 @@
 1 × COLOR | 色板 2 | setting=- | color=WORLD_LYRICS_PALETTE_1 | 渐变第二色。
 1 × COLOR | 色板 3 | setting=- | color=WORLD_LYRICS_PALETTE_2 | 渐变第三色。
 1 × COLOR | 色板 4 | setting=- | color=WORLD_LYRICS_PALETTE_3 | 渐变终点色。
+1 × INFO | 凭据加密 | setting=- | 账号和 Cookie 仅以密文保存
 1 × INFO | 备份范围 | setting=- | 账号不进入普通备份
 1 × INFO | 当前后端 | setting=- | 实际运行状态
 1 × INFO | 提交方式 | setting=- | 线程、缓冲与兼容性
+1 × INFO | 旧凭据清理 | setting=- | 启动时自动清除旧凭据及历史副本
 1 × INFO | 窗口与显卡 | setting=- | 游戏图形设备
 1 × INFO | 跨实例退出 | setting=- | 当前登录状态同步方式
 1 × SLIDER | 3D歌词 发光强度 | setting=WORLD_LYRICS_GLOW_STRENGTH | 发光强度。

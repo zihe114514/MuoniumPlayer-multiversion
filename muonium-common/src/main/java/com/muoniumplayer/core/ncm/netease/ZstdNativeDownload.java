@@ -45,13 +45,7 @@ public final class ZstdNativeDownload {
      */
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/libs/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/",
-            "http://muoniummc.cc.cd/dl/libs/",
-            "https://melodifymc.cc.cd/dl/libs/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/libs/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/");
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/");
 
     /** 钉死的发布文件：forge189-slim 过滤版（Java 8 兼容、自带五平台原生库）。 */
     static final String FILE_NAME = "zstd-jni-1.5.6-9-forge189-slim.jar";
@@ -117,7 +111,7 @@ public final class ZstdNativeDownload {
 
     /** 组件缓存目录，与转译器 jar 同一层（config/muonium/libs/）。 */
     public static File libCacheDir() {
-        return new File(new File("config", "muonium"), "libs");
+        return com.muoniumplayer.core.download.ComponentStorage.library();
     }
 
     /** 已校验文件的正式落点。 */
@@ -142,6 +136,7 @@ public final class ZstdNativeDownload {
      * 否则起一次后台下载。只做判断就走，绝不在这里等网络。
      */
     public static void ensureJar() {
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled("zstd")) return;
         if (!enabled() || isDownloaded()) {
             return;
         }
@@ -182,6 +177,7 @@ public final class ZstdNativeDownload {
                 return compressor;
             }
             try {
+                verify(cachedFile());
                 compressor = ZstdCompressor.create(cachedFile());
             } catch (Throwable failure) {
                 compressorBroken = true;
@@ -207,8 +203,12 @@ public final class ZstdNativeDownload {
 
     /** 下载 → 校验 → 并入缓存目录。全程后台线程。 */
     private static void run() {
-        try {
-            Files.createDirectories(libCacheDir().toPath());
+        try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(libCacheDir(), FILE_NAME)) {
+            File previous = new File("config/muonium/libs", FILE_NAME);
+            if (com.muoniumplayer.core.download.ComponentStorage.reuse(previous, cachedFile(), BYTES, SHA256)) {
+                state = new State(Phase.DONE, 100, null);
+                return;
+            }
             state = new State(Phase.DOWNLOADING, 0, null);
             System.out.println("[MuoniumPlayer/ZstdNative] 开始自动下载听歌打卡组件（镜像链 "
                     + MIRRORS.size() + " 条，共 " + (BYTES / 1024 / 1024) + " MB）");

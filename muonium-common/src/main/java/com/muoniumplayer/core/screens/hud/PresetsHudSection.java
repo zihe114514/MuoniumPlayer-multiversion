@@ -50,6 +50,9 @@ final class PresetsHudSection {
             storageRow(() -> "清理 30 天未用的缓存", "保留近一个月使用的文件。再次点击确认。", () -> CacheSettings.confirm("month", "清理"), () -> CacheSettings.confirmAction("month", () -> MediaCache.clearOld(30))),
             toggle("仅内存播放", "下次取流生效。按内存余量预加载并混音，部分音源需等整首准备完毕。长曲或内存不足时请关闭。歌词和封面仍可缓存。", MediaStorage::memoryOnly, CacheSettings::toggleMemory),
             storageRow(() -> "合并旧多开分区", "仅回收与主目录逐字节一致的旧分区文件，保留冲突和使用中的文件。", () -> CacheSettings.confirm("sessions", "合并"), () -> CacheSettings.confirmAction("sessions", () -> MediaCache.migrate(true))),
+            storageRow(() -> "解码副本 · " + MediaCache.size(MediaCache.snapshot() == null ? 0 : MediaCache.snapshot().decodedBytes()),
+                    "只清理可重建的 WAV，保留下载原曲。限额开启时副本目标为总额四分之一，最多 1 GB。",
+                    () -> CacheSettings.confirm("pcm", "清副本"), () -> CacheSettings.confirmAction("pcm", MediaCache::clearDecoded)),
             storageKind(MediaCache.Kind.AUDIO, "下载音频与解码副本，不含你的本地音乐原件。"),
             storageKind(MediaCache.Kind.ART, "静态歌曲封面与本地提取图。清理后按需重新获取。"),
             storageKind(MediaCache.Kind.LYRICS, "缓存的歌词文本，保留手动选词与歌词偏移。"),
@@ -66,12 +69,12 @@ final class PresetsHudSection {
     }
 
     static Category security() {
-        return new Category("security", "账号安全", "登录保护、退出同步与凭据恢复", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
+        return new Category("security", "账号安全", "登录保护、退出同步与自动清理", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
             new Group("会话与隔离", HudSettingsIcons.VISIBILITY,
                 info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.core.ncm.music.MusicServices::syncStatus),
             toggle("仅此实例保存账号", "只切换账号存储范围，重启生效。播放器偏好仍使用系统共享目录。", UserStorage::nextLocal, UserStorage::toggleIsolation),
-            storageRow(com.muoniumplayer.core.settings.AccountStorage::status, "仅删除已验证与加密内容一致的旧明文。请先关掉其他实例，旧版可能需要重新登录。", CacheSettings::cleanLabel, CacheSettings::cleanCopies),
-                storageRow(com.muoniumplayer.core.settings.AccountStorage::recoveryStatus, "Windows 下仅隔离复核仍无法解密的密文，不删除原件。重启后重新登录。", () -> CacheSettings.confirm("recover", "隔离异常"), () -> CacheSettings.confirmAction("recover", com.muoniumplayer.core.settings.AccountStorage::recover))),
+                info("凭据加密", "账号和 Cookie 仅以密文保存", com.muoniumplayer.core.settings.AccountStorage::status),
+                info("旧凭据清理", "启动时自动清除旧凭据及历史副本", com.muoniumplayer.core.settings.AccountStorage::cleanupStatus)),
             new Group("隐私", HudSettingsIcons.INFO,
                 info("备份范围", "账号不进入普通备份", () -> "仅备份已登记的设置与用户数据，排除凭据、代理和自定义音源脚本。")));
     }

@@ -40,7 +40,8 @@ public final class DxLibrary {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
-        Path dir = Path.of("config", "muonium", "native", "dx12", digest).toAbsolutePath();
+        Path dir = com.muoniumplayer.core.settings.UserStorage.component("runtime/dx12",
+                new java.io.File("config/muonium/native/dx12")).toPath().resolve(digest).toAbsolutePath();
         Files.createDirectories(dir);
         Path file = dir.resolve(NAME);
         if (!Files.isRegularFile(file) || Files.size(file) != data.length

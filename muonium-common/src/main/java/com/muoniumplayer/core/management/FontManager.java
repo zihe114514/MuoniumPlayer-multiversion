@@ -489,9 +489,7 @@ public class FontManager extends AbstractManager {
         // 用户上次选的界面字体。同步装：这时界面还没起来，几十毫秒没人看得见，而异步会让
         // 开头几帧先用内置字体画一遍再突然换掉。
         UiFontLibrary.bootstrap();
-        // 韩文回退字体没就位就在后台拉取：进度走灵动岛，装好由渲染线程热接入
-        // （pollFromRenderThread）。正文由系统字体绘制，下载失败不影响界面，不阻塞启动。
-        FontAssetDownload.ensureFonts();
+        // Missing Hangul glyphs request the optional fallback through the render poll.
     }
     
     private static final HashMap<String, Font> fonts = new HashMap<>();

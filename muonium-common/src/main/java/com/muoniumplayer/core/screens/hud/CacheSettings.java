@@ -150,18 +150,6 @@ final class CacheSettings {
         }
     }
 
-    static String cleanLabel() { return confirmed("credentials") ? "确认删除" : "清旧副本"; }
-
-    static void cleanCopies() {
-        if (confirmed("credentials")) {
-            pending = null;
-            com.muoniumplayer.core.settings.AccountStorage.cleanVerifiedCopies();
-        } else {
-            pending = "credentials";
-            expires = System.nanoTime() + 5_000_000_000L;
-        }
-    }
-
     static String confirm(String key, String first) { return confirmed(key) ? "确认执行" : first; }
 
     static void confirmAction(String key, Runnable action) {

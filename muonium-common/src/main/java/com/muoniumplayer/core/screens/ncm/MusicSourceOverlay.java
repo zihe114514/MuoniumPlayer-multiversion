@@ -1460,16 +1460,14 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     private void showLxSources() {
         page = PAGE_LX;
         lxRevision = LxSourceService.getRevision();
-        // 转译器在进游戏时就开始下载（见 MuoniumPlayerExtension.init）；这里再兜一次重评：
-        // 启动时网络没好、预算冷却刚过期的会话，用户进这一页时补触发，不用等下次启动。
-        com.muoniumplayer.core.ncm.lxsource.ClosureCompilerDownload.ensureDownload();
+        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(LxSourceService::init);
         beginPage();
 
         final List<LxSourceStore.Entry> scripts = LxSourceStore.list();
         final Panel dialog = sheet(524,
                 () -> LX_HEADER_H + Math.min(lxContentHeight(scripts.size()), 300.0) + LX_FOOTER_H);
         subHeader(dialog, back(this::showOverview), () -> "自定义音源 · LX Music 脚本",
-                () -> "内置链接启动时自动下载；与上游一致，同时只启用一个",
+                () -> "启动时刷新内置脚本，首次默认启用第一个可用源",
                 () -> LX_COLOR);
         tip(dialog, this::lxStatusGlyph, this::lxStatusText, this::lxStatusColor, () -> 60.0);
 
@@ -2134,8 +2132,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             }
             if (!QishuiBackend.peekAvailable()) {
                 return QishuiBackend.hasProbed()
-                        ? "仅试听 · 后端未就绪时会自动重试"
-                        : "正在连接 · 后端就绪后可播放完整版";
+                        ? "仅试听 · 播放时尝试启动后端"
+                        : "首次播放时准备后端 · 可在下载管理提前安装";
             }
             // 完整版的 Cookie 实际由后端持有(签名代理必须带它转发)。登录工具导入的凭据
             // 只落在本机后端时,模组会话库是空的——这时绝不能显示「未登录」误导用户重登。

@@ -86,7 +86,7 @@ public final class CacheGuard implements AutoCloseable {
         return name;
     }
 
-    static CacheGuard pin(Path root, String key) throws IOException {
+    public static CacheGuard pin(Path root, String key) throws IOException {
         return await(slot(root, key, true), true);
     }
 
@@ -104,7 +104,7 @@ public final class CacheGuard implements AutoCloseable {
         } catch (IOException | SecurityException busy) { return false; }
     }
 
-    static boolean unused(Path root, String key, java.util.function.BooleanSupplier action) {
+    public static boolean unused(Path root, String key, java.util.function.BooleanSupplier action) {
         try (CacheGuard usage = attempt(slot(root, key, true), false)) {
             return usage != null && action.getAsBoolean();
         } catch (IOException | SecurityException busy) { return false; }

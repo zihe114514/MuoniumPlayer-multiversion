@@ -50,9 +50,9 @@ class HudSettingsTaxonomyStaticTest {
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 38, 31, 5, 10, 17, 5, 23, 5, 29, 5, 3);
+            8, 26, 32, 38, 31, 5, 10, 17, 5, 23, 5, 30, 5, 3);
 
-    private static final int TOTAL = 237;
+    private static final int TOTAL = 238;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")

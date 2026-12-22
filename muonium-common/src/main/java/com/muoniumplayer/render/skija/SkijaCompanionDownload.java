@@ -70,13 +70,7 @@ final class SkijaCompanionDownload {
      */
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/skija-companion/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/",
-            "http://muoniummc.cc.cd/dl/skija-companion/",
-            "https://melodifymc.cc.cd/dl/skija-companion/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/skija-companion/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/");
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/");
 
     /** 关闭自动下载的开关（默认开，只有显式 {@code =false} 才关）。包级可见：静态测试要读它。 */
     static final String PROP_ENABLED = "muonium.skija.autoDownload";
@@ -249,9 +243,17 @@ final class SkijaCompanionDownload {
      * {@code GameRestart} 在主菜单布防、倒计时、优雅关游戏、看守原命令重开。</p>
      */
     private static void run(Pack pack) {
-        try {
-            File root = SkijaNatives.nativeRoot();
-            Files.createDirectories(root.toPath());
+        File root = SkijaNatives.nativeRoot();
+        try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(root, "skija")) {
+            File completed = new File(root, "." + pack.fileName() + ".installed");
+            if (completed.isFile()) {
+                try {
+                    verifyExtracted(root, pack);
+                    state = new State(Phase.DONE, 100, null);
+                    restartRequired = true;
+                    return;
+                } catch (IOException incomplete) { Files.deleteIfExists(completed.toPath()); }
+            }
             state = new State(Phase.DOWNLOADING, -1, null);
             log("开始自动下载 " + pack.fileName() + "（镜像链 " + MIRRORS.size() + " 条）");
             File archive = new File(root, pack.fileName() + ".part");
@@ -263,6 +265,8 @@ final class SkijaCompanionDownload {
             unzip(archive, incoming);
             verifyExtracted(incoming, pack);
             copyTree(incoming, root);
+            verifyExtracted(root, pack);
+            Files.writeString(completed.toPath(), pack.fileName(), StandardCharsets.UTF_8);
             deleteRecursively(incoming);
             Files.deleteIfExists(archive.toPath());
 

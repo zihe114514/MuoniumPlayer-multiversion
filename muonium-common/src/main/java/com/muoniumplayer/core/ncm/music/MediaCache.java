@@ -23,7 +23,7 @@ public final class MediaCache {
     public record Track(String key, String title, long bytes, long used) {}
     record Medium(Path file, Kind kind, String key, long bytes, long modified) {}
     public record Usage(long bytes, int files) {}
-    public record Snapshot(Map<Kind, Usage> usage, List<Track> tracks, long total, long freed, int skipped, Map<Kind, List<Track>> details, Map<Kind, List<Track>> recent) {
+    public record Snapshot(Map<Kind, Usage> usage, List<Track> tracks, long total, long freed, int skipped, long decodedBytes, Map<Kind, List<Track>> details, Map<Kind, List<Track>> recent) {
         public double fraction(Kind kind) {
             return total == 0 ? 0 : usage.get(kind).bytes / (double) total;
         }
@@ -86,6 +86,8 @@ public final class MediaCache {
         run(null, null, days);
     }
 
+    public static void clearDecoded() { run(Kind.AUDIO, null, -1); }
+
     public static boolean busy() { return BUSY.get(); }
     public static String status() { return status; }
     public static void refresh() { run(null, null); }
@@ -102,6 +104,7 @@ public final class MediaCache {
                 Snapshot result;
                 synchronized (MusicAudioCache.class) {
                     Scan scan = new Scan(ConfigPaths.CACHE_DIR.toPath(), kind, track, CloudMusic::audioCacheInUse, System.currentTimeMillis());
+                    scan.decodedOnly = age == -1;
                     if (age > 0) scan.before = scan.now - age * 86400000L;
                     result = scan.collect();
                 }
@@ -143,6 +146,17 @@ public final class MediaCache {
         Scan scan = new Scan(root, null, null, CloudMusic::audioCacheInUse, now);
         scan.disposable = new ArrayList<>();
         scan.collect();
+        // Rebuildable PCM gets at most a quarter of the media budget, up to one GiB.
+        long pcmExcess = Math.max(scan.decodedBytes - Math.min(limit / 4, 1L << 30), scan.total - limit);
+        scan.decoded.sort(Comparator.comparingLong(Candidate::timestamp));
+        for (Candidate item : scan.decoded) {
+            if (pcmExcess <= 0 || now - item.timestamp < 60_000L) break;
+            if (CacheGuard.delete(root, item.path)) {
+                pcmExcess -= item.bytes;
+                scan.total -= item.bytes;
+                if (!item.path.getParent().equals(root.resolve("music"))) scan.outsideMusic -= item.bytes;
+            }
+        }
         long excess = scan.total - limit;
         if (excess > 0) {
             scan.disposable.sort(Comparator.comparingLong(Candidate::timestamp));
@@ -170,6 +184,9 @@ public final class MediaCache {
         int skipped;
         long total, freed, outsideMusic;
         List<Candidate> disposable;
+        final List<Candidate> decoded = new ArrayList<>();
+        long decodedBytes;
+        boolean decodedOnly;
         List<Medium> inventory;
         boolean flat;
         long before;
@@ -199,7 +216,7 @@ public final class MediaCache {
                     account(file, Kind.AUDIO, match.group(1));
                 } else if (PART.matcher(name).matches()) account(file, Kind.TEMP, null);
             }
-            if (flat) return new Snapshot(Map.of(), List.of(), 0, 0, 0, Map.of(), Map.of());
+            if (flat) return new Snapshot(Map.of(), List.of(), 0, 0, 0, 0, Map.of(), Map.of());
             for (Path dir : children(root.resolve("decoded_wav"))) {
                 if (!dir.getFileName().toString().matches("[a-f0-9]{64}")) continue;
                 for (Path file : children(dir)) {
@@ -219,7 +236,7 @@ public final class MediaCache {
                     }
                 }
             }
-            if (clear == Kind.AUDIO) {
+            if (clear == Kind.AUDIO && !decodedOnly) {
                 for (Path path : children(root.resolve("titles"))) {
                     String name = path.getFileName().toString();
                     if (!name.matches("[a-z0-9_]+_[0-9]+[.]txt")) continue;
@@ -241,7 +258,7 @@ public final class MediaCache {
             var recent = new EnumMap<Kind, List<Track>>(Kind.class);
             if (disposable == null && inventory == null) details.forEach((kind, files) ->
                     recent.put(kind, files.stream().sorted(Comparator.comparingLong(Track::used).reversed()).toList()));
-            return new Snapshot(Map.copyOf(usage), List.copyOf(tracks), total, freed, skipped, Map.copyOf(details), Map.copyOf(recent));
+            return new Snapshot(Map.copyOf(usage), List.copyOf(tracks), total, freed, skipped, decodedBytes, Map.copyOf(details), Map.copyOf(recent));
         }
 
         List<Path> children(Path dir) throws IOException {
@@ -272,7 +289,8 @@ public final class MediaCache {
                         accessed = Math.max(accessed, Files.getLastModifiedTime(last, LinkOption.NOFOLLOW_LINKS).toMillis());
                     times.merge(key, accessed, Math::max);
                 }
-                if ((clear == kind && (selected == null || selected.equals(id))) || (before > 0 && accessed < before)) {
+                boolean pcm = kind == Kind.AUDIO && file.getFileName().toString().endsWith(".decoded.wav");
+                if ((clear == kind && (!decodedOnly || pcm) && (selected == null || selected.equals(id))) || (before > 0 && accessed < before)) {
                     boolean protectedFile = kind == Kind.TEMP && (inUse.test(file)
                             || now - info.lastModifiedTime().toMillis() < MusicAudioCache.PARTIAL_MAX_AGE_MILLIS)
                             || kind == Kind.AUDIO && (busy.contains(MusicAudioCache.groupOf(file.getFileName().toString())) || inUse.test(file))
@@ -285,9 +303,14 @@ public final class MediaCache {
                     }
                     skipped++;
                 }
+                if (pcm) {
+                    decodedBytes += info.size();
+                    if (disposable != null && !inUse.test(file) && !busy.contains(MusicAudioCache.groupOf(file.getFileName().toString())))
+                        decoded.add(new Candidate(file, info.size(), Math.max(accessed, info.lastModifiedTime().toMillis())));
+                }
                 if (disposable != null && !file.getParent().equals(root.resolve("music"))) {
                     outsideMusic += info.size();
-                    if (!inUse.test(file) && kind != Kind.TEMP)
+                    if (!pcm && !inUse.test(file) && kind != Kind.TEMP)
                         disposable.add(new Candidate(file, info.size(), info.lastModifiedTime().toMillis()));
                 }
                 Usage old = usage.get(kind);

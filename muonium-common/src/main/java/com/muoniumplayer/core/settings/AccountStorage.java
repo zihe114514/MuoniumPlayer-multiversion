@@ -64,15 +64,18 @@ public final class AccountStorage {
     private static boolean providerUnavailable;
     private static final Map<Path, byte[]> versions = new java.util.HashMap<>();
     private static final byte[] ABSENT = new byte[0];
-    private static final Map<Path, Path> oldCopies = new java.util.concurrent.ConcurrentHashMap<>();
-    private static volatile String cleanup;
-    private static volatile boolean legacy;
     private static volatile boolean failed;
+    private static volatile boolean cleanupFailed;
+    private static volatile boolean reauthenticate;
 
     static File vault(File old) {
         originalRoot = old.toPath().toAbsolutePath().normalize();
-        File parent = !WINDOWS && UserStorage.ROOT != null && old.isAbsolute()
-                ? UserStorage.ROOT.resolve("auth").toFile() : old;
+        File parent = old;
+        if (UserStorage.ROOT != null) {
+            Path auth = UserStorage.ROOT.resolve("auth");
+            // An untrusted pack must never gain access to the shared login by being copied.
+            parent = (old.isAbsolute() ? auth : auth.resolve("isolated").resolve(UserStorage.instanceScope())).toFile();
+        }
         File vault = new File(parent, "vault-v1");
         protectedRoot = vault.toPath().toAbsolutePath().normalize();
         return vault;
@@ -80,43 +83,16 @@ public final class AccountStorage {
 
     public static String status() {
         if (failed) return "凭据保护异常或其他实例已更新，请重启后检查";
-        if (cleanup != null) return cleanup;
         if (protectedRoot == null) return "凭据保险库尚未初始化，禁止写入";
         String platform = WINDOWS ? "Windows 用户级加密" : System.getProperty("os.name").startsWith("Mac")
                 ? "macOS 钥匙串" : "Linux Secret Service";
-        return legacy ? platform + " · 旧明文仍保留，请勿分享" : platform;
+        return platform;
     }
 
-    /** Only remove a registered old file after comparing it to a verified, still readable vault entry. */
-    public static void cleanVerifiedCopies() {
-        if (protectedRoot == null) return;
-        cleanup = "正在核对旧凭据…";
-        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            int removed = 0;
-            for (var entry : oldCopies.entrySet()) {
-                try {
-                    if (cleanOne(entry.getKey(), entry.getValue())) removed++;
-                } catch (IOException | RuntimeException unavailable) {
-                    System.err.println("[Music] Retaining unverified legacy credentials.");
-                }
-            }
-            cleanup = "已清理 " + removed + " 份旧凭据，不一致的副本保留";
-        });
-    }
-
-    private static synchronized boolean cleanOne(Path old, Path target) throws IOException {
-        if (!old.toAbsolutePath().normalize().equals(old.toRealPath()) || !target.toAbsolutePath().normalize().equals(target.toRealPath()))
-            return false;
-        boolean[] deleted = {false};
-        UserStorage.locked(old, () -> UserStorage.locked(target, () -> {
-            if (!Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) return;
-            if (java.util.Arrays.equals(Files.readAllBytes(old), crypt(Files.readAllBytes(target), false))) {
-                Path marker = old.resolveSibling("." + old.getFileName() + ".imported");
-                if (!Files.exists(marker)) Files.createFile(marker);
-                deleted[0] = Files.deleteIfExists(old);
-            }
-        }));
-        return deleted[0];
+    public static String cleanupStatus() {
+        if (cleanupFailed) return "存在被占用或不安全的旧路径，关闭其他实例后重启重试";
+        if (reauthenticate) return "旧凭据已失效，请重新登录";
+        return "启动时自动清除旧凭据，不保留副本";
     }
 
     private static final ThreadLocal<Boolean> writeRejected = ThreadLocal.withInitial(() -> false);
@@ -127,8 +103,6 @@ public final class AccountStorage {
         return result;
     }
     private static final ThreadLocal<Boolean> remote = ThreadLocal.withInitial(() -> false);
-    private static final java.util.Set<Path> damaged = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static volatile String recovery;
 
     public static boolean remoteLogout() { return remote.get(); }
 
@@ -146,45 +120,6 @@ public final class AccountStorage {
         Path path = protectedRoot.resolve("instances").resolve(id).resolve(old.getName());
         importProtected(path, new Path[]{old.toPath()});
         return path.toFile();
-    }
-
-    public static String recoveryStatus() {
-        return recovery != null ? recovery : damaged.isEmpty() ? "凭据完整性检查" : "有 " + damaged.size() + " 份凭据无法解密";
-    }
-
-    public static void recover() {
-        if (protectedRoot == null) { recovery = "凭据保险库尚未初始化"; return; }
-        recovery = "正在复核凭据…";
-        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            int isolated = 0;
-            for (Path path : java.util.List.copyOf(damaged)) {
-                try { if (quarantine(path)) isolated++; }
-                catch (IOException | RuntimeException failure) { failed = true; }
-            }
-            recovery = isolated > 0 ? "已隔离 " + isolated + " 份密文，重启后请重新登录"
-                    : damaged.isEmpty() ? "未发现损坏的凭据" : "系统密钥暂不可用，已保留原凭据";
-        });
-    }
-
-    private static synchronized boolean quarantine(Path path) throws IOException {
-        if (!WINDOWS || !protectedFile(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false;
-        checkDirectory(path);
-        boolean[] result = {false};
-        UserStorage.locked(path, () -> {
-            byte[] data = Files.readAllBytes(path);
-            // Require working DPAPI before touching an unreadable entry.
-            crypt(crypt(new byte[]{1}, true), false);
-            try { crypt(data, false); damaged.remove(path); }
-            catch (IOException invalid) {
-                Path marker = path.resolveSibling("." + path.getFileName() + ".imported");
-                if (Files.notExists(marker)) Files.createFile(marker);
-                Files.move(path, path.resolveSibling(path.getFileName() + ".recovery-" + java.util.UUID.randomUUID()));
-                versions.remove(path);
-                damaged.remove(path);
-                result[0] = true;
-            }
-        });
-        return result[0];
     }
 
     static boolean protectedFile(Path path) {
@@ -216,13 +151,13 @@ public final class AccountStorage {
     }
 
     public static synchronized byte[] read(Path path) throws IOException {
-        if (!protectedFile(path)) return Files.readAllBytes(path);
+        if (!protectedFile(path)) throw new IOException("Credential read outside the vault");
         checkDirectory(path);
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing credential");
         byte[] cipher = Files.readAllBytes(path);
         byte[] plain;
         try { plain = crypt(cipher, false); }
-        catch (IOException e) { damaged.add(path); throw e; }
+        catch (IOException e) { failed = true; throw e; }
         if (!remoteLogout()) versions.put(path, cipher);
         return plain;
     }
@@ -260,55 +195,128 @@ public final class AccountStorage {
         if (remoteLogout()) return;
         try {
             if (protectedFile(path)) change(path, null);
-            else Files.deleteIfExists(path);
+            else throw new IOException("Credential removal outside the vault");
         } catch (IOException failure) {
             writeRejected.set(true);
             throw failure;
         }
     }
 
-    private static synchronized void importProtected(Path target, Path[] candidates) {
+    static void clearSidecars(Path config) {
+        // Only the mod's dedicated browser databases. Never touch the system browser.
+        Path profile = config.toAbsolutePath().normalize().getParent().getParent()
+                .resolve("MuoniumPlayer/auth/youtube-browser-profile/Default");
+        for (String name : new String[]{"Cookies", "Network/Cookies", "Login Data"}) {
+            for (String suffix : new String[]{"", "-journal", "-wal", "-shm"}) erase(profile.resolve(name + suffix));
+        }
+        Path backend = config.resolve("qishui-backend");
+        erase(backend.resolve("qishui-cookie.txt"));
+        for (String name : new String[]{"config.json", "config.json.tmp"}) {
+            Path file = backend.resolve(name);
+            try {
+                if (!regular(file)) continue;
+                UserStorage.locked(file, () -> {
+                    if (!regular(file)) return;
+                    var data = com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                    if (data.remove("cookie") != null)
+                        UserStorage.publish(file, data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                });
+            } catch (IOException | RuntimeException denied) { cleanupFailed = true; }
+        }
+        erase(config.resolve("qishui-bridge/state.json"));
+    }
+
+    private static boolean regular(Path path) throws IOException {
+        return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                && path.toAbsolutePath().normalize().equals(path.toRealPath());
+    }
+
+    private static void erase(Path path) {
         try {
-            checkDirectory(target);
-            Path old = originalRoot.resolve(protectedRoot.relativize(target.toAbsolutePath().normalize()));
-            Path oldMarker = old.resolveSibling("." + old.getFileName() + ".imported");
-            Path marker = target.resolveSibling("." + target.getFileName() + ".imported");
-            var sources = new java.util.ArrayList<Path>();
-            sources.add(old);
-            if (!Files.exists(oldMarker)) sources.addAll(java.util.Arrays.asList(candidates));
-            for (Path source : sources) {
-                if (!source.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())
-                        && Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
-                    oldCopies.put(source.toAbsolutePath().normalize(), target);
-                    legacy = true;
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return;
+            if (!regular(path)) { cleanupFailed = true; return; }
+            Files.deleteIfExists(path);
+        } catch (IOException | SecurityException denied) { cleanupFailed = true; }
+    }
+
+    /** Exact registered names only. Never traverse a browser profile, external folder or unowned link. */
+    private static void purgeCopies(Path source, boolean includeOriginal) {
+        Path dir = source.toAbsolutePath().normalize().getParent();
+        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return;
+        String name = source.getFileName().toString();
+        try {
+            if (!dir.toRealPath().equals(dir)) { cleanupFailed = true; return; }
+            if (includeOriginal) erase(source);
+            for (String suffix : new String[]{".bak", ".backup", ".old", ".tmp", ".previous", ".pending"}) {
+                erase(dir.resolve(name + suffix));
+                erase(dir.resolve("." + name + suffix));
+            }
+            try (var files = Files.newDirectoryStream(dir, name + ".recovery-*")) {
+                for (Path copy : files) {
+                    String id = copy.getFileName().toString().substring(name.length() + 10);
+                    if (id.matches("[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")) erase(copy);
                 }
             }
+        } catch (IOException | SecurityException denied) { cleanupFailed = true; }
+    }
+
+    private static synchronized void importProtected(Path target, Path[] candidates) {
+        Path relative = protectedRoot.relativize(target.toAbsolutePath().normalize());
+        Path old = originalRoot.resolve(relative);
+        Path oldMarker = old.resolveSibling("." + old.getFileName() + ".imported");
+        Path marker = target.resolveSibling("." + target.getFileName() + ".imported");
+        var plainSources = new java.util.LinkedHashSet<Path>();
+        plainSources.add(old);
+        for (Path source : candidates) plainSources.add(source.toAbsolutePath().normalize());
+        plainSources.remove(target.toAbsolutePath().normalize());
+        Path oldVault = originalRoot.resolve("vault-v1").resolve(relative);
+        if (candidates.length > 0 && (candidates[0].startsWith(Path.of("MuoniumPlayer", "auth")) || relative.startsWith("instances")))
+            oldVault = Path.of("MuoniumPlayer", "auth", "vault-v1").toAbsolutePath().normalize().resolve(relative);
+        final Path legacyVault = oldVault;
+        boolean previousVault = !oldVault.equals(target.toAbsolutePath().normalize());
+        try {
+            checkDirectory(target);
             UserStorage.locked(target, () -> {
-                if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!regular(target)) throw new IOException("Unsafe credential target");
                     byte[] cipher = Files.readAllBytes(target);
                     try { crypt(cipher, false); }
-                    catch (IOException failure) { damaged.add(target); throw failure; }
+                    catch (IOException unreadable) {
+                        reauthenticate = true;
+                        if (!Files.exists(marker)) Files.createFile(marker);
+                        Files.delete(target);
+                        versions.put(target, ABSENT);
+                        return;
+                    }
                     versions.put(target, cipher);
-                    legacy |= Files.isRegularFile(old);
+                    if (!Files.exists(marker)) Files.createFile(marker);
                     return;
                 }
-                if (Files.exists(marker)) return;
-                for (Path source : sources) {
-                    if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(source.getParent())) continue;
-                    legacy = true;
-                    byte[] plain = Files.readAllBytes(source);
-                    byte[] cipher = crypt(plain, true);
-                    if (!java.util.Arrays.equals(plain, crypt(cipher, false))) throw new IOException("Credential verification failed");
+                if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) return;
+                byte[] value = null;
+                if (previousVault && WINDOWS && regular(legacyVault)) value = crypt(Files.readAllBytes(legacyVault), false);
+                if (value == null) for (Path source : plainSources) {
+                    if (!source.equals(old) && Files.exists(oldMarker)) continue;
+                    if (regular(source)) { value = Files.readAllBytes(source); break; }
+                }
+                if (value == null && !Files.exists(oldMarker)) return;
+                Files.createFile(marker);
+                if (value == null) return;
+                try {
+                    byte[] cipher = crypt(value, true);
+                    if (!java.util.Arrays.equals(value, crypt(cipher, false))) throw new IOException("Verification failed");
                     UserStorage.publish(target, cipher);
                     versions.put(target, cipher);
-                    break;
-                }
-                if (Files.exists(target) || Files.exists(oldMarker)) Files.createFile(marker);
+                } finally { java.util.Arrays.fill(value, (byte) 0); }
             });
         } catch (IOException | RuntimeException problem) {
-            failed = true;
+            failed = reauthenticate = true;
             versions.remove(target);
-            System.err.println("[Music] Credential import deferred: " + target.getFileName());
+            System.err.println("[Music] Credential protection failed. Sign in again.");
+        } finally {
+            for (Path source : plainSources) purgeCopies(source, true);
+            if (previousVault) purgeCopies(legacyVault, true);
+            purgeCopies(target, false);
         }
     }
 

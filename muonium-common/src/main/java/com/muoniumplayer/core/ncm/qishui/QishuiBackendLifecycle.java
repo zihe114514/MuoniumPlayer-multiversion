@@ -5,12 +5,14 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
 
 /**
  * qs-backend 的进程生命周期:随游戏而起、随游戏而停,只杀自己拉起的进程。
  *
  * <h2>起</h2>
- * 模组初始化时(异步线程)调用 {@link #ensureStartedForGame()}:
+ * 首次取流时(异步线程)调用 {@link #ensureStartedForGame()}:
  * <ul>
  *   <li>安装目录里已有完整后端(伴生包装过)且 8787 无健康实例 → 用包内运行时
  *       隐藏拉起(输出重定向到 backend.log,Windows 上不会弹控制台窗),
@@ -67,6 +69,7 @@ public final class QishuiBackendLifecycle {
      * 调用方拿到的是一次立即返回。判定与拉起的状态机本身是幂等的,晚几十毫秒无影响。</p>
      */
     public static void ensureStartedForGame() {
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled("qishui")) return;
         MultiThreadingUtil.runAsync(QishuiBackendLifecycle::ensureStartedForGameBlocking);
     }
 
@@ -101,9 +104,9 @@ public final class QishuiBackendLifecycle {
             return;
         }
         if (!QishuiCompanionDownload.isInstalled()) {
-            // 进游戏即下载(用户指定):动态岛实时展示进度,失败自动重试,
+            // 首次取流时下载:动态岛实时展示进度,失败自动重试,
             // 期间汽水源降级试听。装好后拉起进程。
-            System.out.println("[MuoniumPlayer/QishuiBackend] 本机缺少汽水签名后端,进游戏即开始下载");
+            System.out.println("[MuoniumPlayer/QishuiBackend] 本机缺少汽水签名后端,按需开始下载");
             QishuiCompanionDownload.onBackendMissing();
             return;
         }
@@ -160,13 +163,14 @@ public final class QishuiBackendLifecycle {
 
     /** {@link #startOwned()} 的吞异常包装:失败要记日志,但不能打断调用它的启动链路。 */
     private static void startOwnedQuietly() {
-        try {
+        try (var lease = QishuiCompanionDownload.installLease()) {
+            if (QishuiBackend.probeAlive()) return;
             startOwned();
         } catch (Throwable error) {
             String detail = "启动异常：" + error.getMessage();
             QishuiCompanionDownload.markBackendFailed(detail);
             com.muoniumplayer.core.rendering.DownloadDynamicIsland.showQishuiBackendFailure(detail);
-            System.err.println("[MuoniumPlayer/QishuiBackend] 随游戏启动后端失败: " + error);
+            System.err.println("[MuoniumPlayer/QishuiBackend] 按需启动后端失败: " + error);
         }
     }
 
@@ -191,7 +195,7 @@ public final class QishuiBackendLifecycle {
         QishuiCompanionDownload.markBackendStarting();
         ownedProcess = spawn(rootAbs);
         noteSpawn();
-        System.out.println("[MuoniumPlayer/QishuiBackend] 后端已随游戏拉起 pid=" + ownedProcess.pid());
+        System.out.println("[MuoniumPlayer/QishuiBackend] 后端已按需拉起 pid=" + ownedProcess.pid());
         // 等健康检查通过(首启要建 config,给 10 秒),再把游戏内的 Cookie 推过去配对。
         long deadline = System.currentTimeMillis() + 10_000L;
         while (System.currentTimeMillis() < deadline) {
@@ -215,7 +219,7 @@ public final class QishuiBackendLifecycle {
         QishuiCompanionDownload.markBackendFailed("进程已启动但健康检查未通过");
         com.muoniumplayer.core.rendering.DownloadDynamicIsland.showQishuiBackendFailure("进程已启动但健康检查未通过");
         System.err.println("[MuoniumPlayer/QishuiBackend] 后端进程已启动但健康检查未通过,"
-                + "详见 " + new File(rootAbs, "backend.log"));
+                + "详见 " + com.muoniumplayer.core.download.ComponentStorage.state("qishui-backend/backend.log"));
     }
 
     private static File installRootAbs() {
@@ -241,6 +245,11 @@ public final class QishuiBackendLifecycle {
         if (!server.isFile()) {
             throw new IOException("server.mjs 不存在: " + server.getAbsolutePath());
         }
+        server = memoryServer(server.toPath()).toFile();
+        Path state = com.muoniumplayer.core.download.ComponentStorage.state("qishui-backend")
+                .toPath().toAbsolutePath().normalize();
+        Files.createDirectories(state);
+        if (!state.toRealPath().equals(state)) throw new IOException("Unsafe backend state directory");
         ProcessBuilder builder = new ProcessBuilder(
                 runtime.getAbsolutePath(),
                 server.getAbsolutePath(),
@@ -250,11 +259,42 @@ public final class QishuiBackendLifecycle {
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(new File(rootAbs, "backend.log")));
         builder.environment().put("QISHUI_CLIENT_DIR", "");
+        builder.environment().remove("QISHUI_COOKIE");
+        builder.environment().put("MUONIUM_QISHUI_STATE", state.toString());
         return builder.start();
     }
 
     /** 伴生包下载器拉起的进程也归本类管(关游戏时一并收掉)。 */
     static void adoptOwnedProcess(Process process) {
         ownedProcess = process;
+    }
+    /** 1.3.0 writes every incoming session to config.json. Run only the audited in-memory variant. */
+    static Path memoryServer(Path server) throws IOException {
+        if (!server.toAbsolutePath().normalize().equals(server.toRealPath())) throw new IOException("Unsafe backend path");
+        byte[] code = Files.readAllBytes(server);
+        try {
+            String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(code));
+            if (!hash.equalsIgnoreCase("BC805C06C2320370B6ED490493221DDAE62A0BE93022641AA70D0BDB3A3DF512"))
+                throw new IOException("Unsupported backend privacy contract");
+        } catch (java.security.NoSuchAlgorithmException unavailable) { throw new IOException(unavailable); }
+        String safe = new String(code, StandardCharsets.UTF_8)
+                .replace("path.join(__dirname, 'config.json')", "path.join(process.env.MUONIUM_QISHUI_STATE, 'config.json')")
+                .replace("path.join(__dirname, 'cache')", "path.join(process.env.MUONIUM_QISHUI_STATE, 'cache')")
+                .replace("JSON.stringify(CONFIG, null, 2)", "JSON.stringify({...CONFIG, cookie: undefined}, null, 2)")
+                .replace("const CONFIG = loadConfig();", "const CONFIG = loadConfig(); CONFIG.cookie = '';")
+                .replace("importCookieFromConventionPaths();", "")
+                .replace("refreshCookieFromDisk();", "")
+                .replace("has_cookie: !!CONFIG.cookie", "volatile_cookie: true, has_cookie: !!CONFIG.cookie")
+                .replace("return send(200, { cookie: CONFIG.cookie || '' });", "return send(403, {});")
+                .replace("'Access-Control-Allow-Origin': '*'", "'Cache-Control': 'no-store'");
+        if (!safe.contains("cookie: undefined") || safe.contains("cookie: CONFIG.cookie ||"))
+            throw new IOException("Unsafe backend cookie export");
+        Path output = server.resolveSibling("server-memory-v1.mjs");
+        Path temporary = Files.createTempFile(server.getParent(), ".volatile-", ".tmp");
+        try {
+            Files.writeString(temporary, safe);
+            Files.move(temporary, output, StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(temporary); }
+        return output;
     }
 }

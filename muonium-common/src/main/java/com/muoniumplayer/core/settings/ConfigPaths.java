@@ -131,7 +131,7 @@ public final class ConfigPaths {
      * musicid/musickey，Apple 的 media-user-token 放进去会在下一次保存时被丢掉。</p>
      *
      * <p>注意 cookies.txt（Apple 引擎的凭据）不在这里，而在 {@link #APPLE_MUSIC_DIR} 下——
-     * 它是整份明文的 Netscape cookie 文件，比 JSON 配置里的 token 敏感一个量级，分开放方便
+     * 它是加密保存的 Netscape cookie 文件，比 JSON 配置里的 token 敏感一个量级，分开放方便
      * 用户理解「删哪个是删凭据」。</p>
      */
     public static final File APPLE_MUSIC_AUTH = new File(AUTH_ROOT, "apple_music_auth.json");
@@ -320,7 +320,7 @@ public final class ConfigPaths {
 
     /**
      * 系统媒体 DLL 与发布资源目录。 */
-    public static final File SMTC_DIR = new File(CONFIG_DIRECTORY, "smtc");
+    public static final File SMTC_DIR = UserStorage.runtime("smtc", new File(CONFIG_DIRECTORY, "smtc"));
 
     /**
      * 发布模式（把本模组自己的播放写成系统媒体会话）的开关文件。
@@ -613,56 +613,28 @@ public final class ConfigPaths {
             migrate(new File("muoniumplayer_theme.json"), THEME);
         }
         if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
-        if (!sharedAccounts() && AUTH_ROOT.equals(OLD_AUTH)) {
-            migrate(new File("NCMCookie.txt"), NETEASE_COOKIE);
-            migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET);
-            return;
-        }
-        if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File(CONFIG_DIRECTORY, "cache"), DEFAULT_CACHE);
-        for (var entry : AUTH_MIGRATION_TARGET.entrySet()) {
-            Path target = entry.getValue().toPath();
-            if (sharedAccounts()) {
-                AccountStorage.importOnce(target);
-                continue;
-            }
-            Path instance = LOCAL_AUTH_ROOT.toPath().resolve(target.getFileName());
-            if (entry.getValue().equals(NETEASE_COOKIE)) {
-                AccountStorage.importOnce(target, instance, entry.getKey().toPath(), Path.of("NCMCookie.txt"));
-            } else AccountStorage.importOnce(target, instance, entry.getKey().toPath());
-        }
-        if (sharedAccounts()) {
-            AccountStorage.importOnce(APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"));
-            return;
-        }
-        AccountStorage.importOnce(APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"),
-                LOCAL_AUTH_ROOT.toPath().resolve("apple-music/cookies.txt"),
-                CONFIG_DIRECTORY.toPath().resolve("apple-music/cookies.txt"));
+        migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET);
+        AccountStorage.clearSidecars(CONFIG_DIRECTORY.toPath());
     }
 
-    /**
-     * issue #11 的「缓存 + 凭据迁出 config」迁移，参数化以便测试：
-     * 把 {@code configDir/cache} 整目录挪到 {@code cacheDir}，把 {@code authMap} 里
-     * 旧文件逐个挪到新文件，再把 {@code configDir/apple-music} 挪到 {@code authRoot/apple-music}。
-     *
-     * <p>无感语义的三条保证：新位置已存在时旧文件原样保留（已有数据优先，绝不覆盖）；
-     * move 失败（被锁/跨盘失败）时旧文件留在原地，下次启动再试；迁移后 config 下的
-     * 空 cache 壳删掉，导出包里不再出现空目录。</p>
-     */
+    /** Credentials have a stricter failure policy than reusable media. */
     static void migrateDataOut(File configDir, File cacheDir, File authRoot,
                                java.util.LinkedHashMap<File, File> authMap) {
-        migrateDirectory(new File(configDir, "cache"), cacheDir);
-        for (java.util.Map.Entry<File, File> e : authMap.entrySet()) {
-            migrate(e.getKey(), e.getValue());
+        if (configDir != CONFIG_DIRECTORY || CACHE_DIR.equals(cacheDir))
+            migrateDirectory(new File(configDir, "cache"), cacheDir);
+        Path instance = cacheDir.toPath().resolveSibling("auth");
+        for (var entry : authMap.entrySet()) {
+            Path target = entry.getValue().toPath();
+            Path old = instance.resolve(target.getFileName());
+            if (entry.getValue().equals(NETEASE_COOKIE))
+                AccountStorage.importOnce(target, old, entry.getKey().toPath(), Path.of("NCMCookie.txt"));
+            else AccountStorage.importOnce(target, old, entry.getKey().toPath());
         }
-        migrateDirectory(new File(configDir, "apple-music"), new File(authRoot, "apple-music"));
-        File legacyCache = new File(configDir, "cache");
-        File[] leftover = legacyCache.listFiles();
-        if (leftover != null && leftover.length == 0) {
-            // noinspection ResultOfMethodCallIgnored
-            legacyCache.delete();
+        if (!authMap.isEmpty()) for (String name : new String[]{"cookies.txt", "web_token.txt"}) {
+            String relative = "apple-music/" + name;
+            AccountStorage.importOnce(authRoot.toPath().resolve(relative), instance.resolve(relative), configDir.toPath().resolve(relative));
         }
     }
-
 
     static void migrate(File legacy, File target) {
         if (legacy == null || target == null || !legacy.isFile() || target.exists()) {

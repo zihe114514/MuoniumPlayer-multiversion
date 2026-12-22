@@ -246,6 +246,8 @@ public final class QishuiMusicService {
     public static ResolveResult getSongUrl(String trackId, Quality requestedQuality) {
         String id = nonBlank(trackId);
         if (id.isEmpty()) return null;
+        if (QishuiCompanionDownload.supportedPlatform() && !QishuiBackend.peekAvailable())
+            QishuiBackendLifecycle.ensureStartedForGame();
 
         try {
             boolean authenticated = QishuiSessionStore.isLoggedIn();
@@ -379,10 +381,6 @@ public final class QishuiMusicService {
 
     /** 来源点击只查本地状态，后端探活、模式与发现页预热由各自的后台入口负责。 */
     public static void onSelected() {
-        if (QishuiCompanionDownload.supportedPlatform() && !QishuiBackend.peekAvailable()) {
-            if (QishuiCompanionDownload.isInstalled()) QishuiBackendLifecycle.ensureStartedForGame();
-            else QishuiCompanionDownload.onBackendMissing();
-        }
         refreshFeedModesAsync();
         warmDiscoverConnectionAsync();
     }
