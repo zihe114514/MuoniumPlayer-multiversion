@@ -54,6 +54,21 @@ public final class FoliaModelManager {
     public interface Callback { void done(boolean ok, String detail); }
 
     /** Cloudflare first. The Android runtime is in the update repository, desktop assets are releases. */
+    static List<String> downloadSources(String name) {
+        if (name.equals(Kind.HTDEMUCS_6S.file)) {
+            return List.of("https://files.melodifymc.cc.cd/folia/" + name,
+                    "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/models-v1/" + name);
+        }
+        String backup = switch (name) {
+            case "folia-runtime-win32-x64.zip", "folia-runtime-darwin-arm64.zip", "folia-runtime-linux-x64.zip" ->
+                    "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/folia-runtime-v1/";
+            case "folia-onnx-android-arm64.zip" ->
+                    "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/";
+            default -> MIRRORS[1];
+        };
+        return List.of(MIRRORS[0] + name, backup + name);
+    }
+
     private static final String[] MIRRORS = {
             "https://file.melodifymc.cc.cd/folia/",
             "https://gh-proxy.com/https://github.com/AZURE-HUAI/folia-models/releases/download/weights-v1/"
@@ -446,18 +461,7 @@ public final class FoliaModelManager {
         if (expectedBytes <= 0L || expectedHash == null) {
             throw new IllegalStateException("下载条目缺字节数或 sha256 钉值：" + name);
         }
-        List<String> urls = new ArrayList<String>(MIRRORS.length);
-        if (name.equals(Kind.HTDEMUCS_6S.file)) {
-            // adowu/htdemucs-6s-onnx (MIT). 固定导出版本，与四轨和节拍模型独立。
-            urls.add("https://files.melodifymc.cc.cd/folia/" + name);
-            urls.add("https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/models-v1/" + name);
-        } else {
-            urls.add(MIRRORS[0] + name);
-            String backup = name.equals("folia-onnx-android-arm64.zip")
-                    ? "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/"
-                    : MIRRORS[1];
-            urls.add(backup + name);
-        }
+        List<String> urls = downloadSources(name);
         if (HttpDownloadRace.enabled()) {
             HttpDownloadRace.fetch(urls, expectedBytes, expectedHash, part, percent -> {
                 if (progress != null) {
