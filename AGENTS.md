@@ -38,19 +38,20 @@
 
 MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，支持多音源、播放器/HUD、音效、AUTOMIX、世界歌词与一起听等功能。
 
-- **8 个独立 Gradle 工程**，每棵版本树有自己的 wrapper、settings、依赖与 JDK 配置。
-- **16 个加载器子工程/构建目标**：Fabric 8、NeoForge 7、Forge 1。不是 16 个独立 Gradle 工程。
-- 每棵树内部是根聚合工程 + 两个加载器子工程；禁止把八树合成一个大 Gradle 工程。
+- **9 个独立 Gradle 工程**，每棵版本树有自己的 wrapper、settings、依赖与 JDK 配置。
+- **17 个加载器子工程/构建目标**：Fabric 8、NeoForge 7、现代 Forge 1、Forge lwjgl3ify 1。
+- 八棵现代树各有两个加载器子工程，1.7.10 仅有 client 子工程。下文「八树」专指现代树。各树保持独立构建。
 - `muonium-common`、`mpparty-common` 和 `mpserver-core` 是挂载的源码目录，**不是可独立构建的 Gradle 模块**。
 - 纯客户端不等于禁止访问集成服务器：局域网一起听会使用内嵌房间引擎；这不意味着主 mod 支持安装到独立服务端。
 - 主开发/新功能验证树是 **26.3**；共享业务直接改共享根，不先复制到 26.3。已有旧版本专属缺陷可在对应树修复，同时检查其他树是否受影响。
 
-## 3. 八条版本车道
+## 3. 九条版本车道
 
 以下是编译/运行基线，不是依赖自动升级建议。开发依赖与发布最低依赖是两组值，不得混用。
 
 | 版本目录 | MC | Java 目标/游戏运行 | Gradle daemon JDK | 加载器 | Fabric 映射模式 |
 | --- | --- | --- | --- | --- | --- |
+| `1.7.10-lwjgl3ify/` | 1.7.10 | 17（运行 17–25） | 25 | Forge 10.13.4.1614 + lwjgl3ify | 不适用，MCP stable_12 → SRG |
 | `1.20.1 recode/` | 1.20.1 | 17 | 21 | Fabric + Forge | 官方 Mojang 映射，需重映射 |
 | `1.21.1/` | 1.21.1 | 21 | 21 | Fabric + NeoForge | 官方 Mojang 映射，需重映射 |
 | `1.21.10/` | 1.21.10 | 21 | 21 | Fabric + NeoForge | 官方 Mojang 映射，需重映射 |
@@ -130,7 +131,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 1. **定范围**：记录受影响的共享根、版本树、加载器、外仓和线程/资源边界；先看工作区已有改动。
 2. **查依据**：读对应目录规范、实现约定及测试；按第 1.1 节先锁定目标组合，用现有代码定位，再核实实际依赖声明。参考反编译与官方资料须确认版本/加载器/映射匹配，不能按名字猜调用。
-3. **实现**：版本中立逻辑直接写共享根；26.3 先验证新功能的宿主适配，其余七树按各自加载器重新核实与适配，不是直接复制。旧树专属修复不必伪造 26.3 差异。
+3. **实现**：版本中立逻辑直接写共享根；26.3 先验证新功能的宿主适配，其余树按各自加载器重新核实与适配，1.7.10 另核对目录规范列出的六个覆盖文件，不是直接复制。旧树专属修复不必伪造 26.3 差异。
 4. **控制差异**：按受影响的「MC 精确版本 × 加载器」列出已实现/不适用/显式降级/未确认及依据；不能把“还没移植”写成“不支持”，也不能将一侧结果代表整树。
 5. **验证**：按下节选择范围；失败要定位原因，不能删守卫、放宽断言或静默跳过某个 loader。
 6. **交付**：说明改动、验证命令和结果、未验证范围及已知问题；更新对应规范。不擅自提交、推送或发布。
@@ -148,7 +149,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 # 需要八树回归时保留现有 dist 包
 .\tools\build-all.ps1 -Task ':fabric:test' -KeepOldJars
 
-# 全量构建：八树、两加载器，成品集中到 dist/
+# 全量构建：九树、17 个目标，成品集中到 dist/
 .\tools\build-all.ps1
 
 # 指定车道的完整双加载器构建
@@ -181,7 +182,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 | 版本中立的共享业务、资源或共用测试 | 默认在 26.3 运行 `:fabric:test`，按改动补相关行为测试或探针。日常重构无需逐轮跑八树测试或十六目标构建 |
 | 共享改动涉及版本 API、宿主桥、依赖或加载器差异 | 依据实际变化核实并验证受影响的版本和加载器。涉及 Java 17 语言或库兼容风险时补最低车道验证 |
 | 单树 compat/入口/Mixin | 该树 `:fabric:test` + 两加载器构建；涉及入口/渲染/输入/网络时补对应客户端实测 |
-| 共用构建、打包 | 八树测试 + 16 目标构建 |
+| 共用构建、打包 | 八树 Fabric 测试 + 17 目标构建（1.7.10 另跑 :client:test，IRC 测试需要 ircRoot） |
 | 设置模型/设置入口 | 按上述共享或宿主改动范围执行测试，补游戏内打开全局设置、进入 HUD 工作室、模板预设页实测 |
 
 2026-12-16 调整共享层日常验收范围。记录实际执行的组合、跳过项与未验证范围。共用构建、打包或明确要求全量验收时仍执行全矩阵。Fabric 子工程挂载八树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
@@ -196,7 +197,7 @@ UI/音频/网络改动按影响补测：首次启动与重进、切歌/暂停/�
 
 - 新增第三方库先判断 MC 是否自带、JNI/模块/服务资源是否允许 relocation。沿用既有 include/JarJar/relocate 分类；不要重新打包 MC 自带库，也不要重新引入 `kotlin.*`。
 - Fabric 与另一 loader 的库集合/能力应对齐，但实现方式无需强行相同。改打包后检查**最终发布 jar**；开发 classpath 正常不是发布成功。
-- mod 版本只通过 `bump-version.bat` / `tools/bump-version.ps1` 修改。当前每树三处版本落点加共享 `MuoniumPlayerExtension.VERSION`，不要手工维护散落常量或 UI 字面量。
+- mod 版本只通过 `bump-version.bat` / `tools/bump-version.ps1` 修改。现代树各三处，1.7.10 为 gradle.properties、client 下的 Client.MOD_VERSION 与 Extension.VERSION，另加共享 `MuoniumPlayerExtension.VERSION`，不要手工维护散落常量或 UI 字面量。
 - 子集热修前检查脚本实际逻辑：当前按 `Trees.Count >= 5` 自动同步 Extension，**不是按是否恰好覆盖全部八树判断**。不能照旧帮助文字假定子集一定不动共享版本。
 - 发布配置区分 `loader_version` / `loader_min_version`、`neoforge_version` / `neoforge_min_version` 等。降低声明下限必须有 API/前置与运行证据，不等于改一个元数据字符串。
 - 发布 jar 为 `MuoniumPlayer-<mc>-<loader>-<mod版本>.jar`；不把 sources、dev、旧版本或 embedded 临时包当主包。

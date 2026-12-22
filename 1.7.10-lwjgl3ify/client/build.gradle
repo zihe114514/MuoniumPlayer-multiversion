@@ -375,6 +375,8 @@ def releaseJar = tasks.register('releaseJar', Jar) {
     description = '组装最终 1.7.10 (lwjgl3ify) 客户端发布 jar（含 SRG 重映射类、压平第三方库与内嵌 FFmpeg）'
     dependsOn(tasks.named('reobfJar'), flattenEmbeddedLibs, tasks.named('bundleFfmpegAudio'))
     archiveClassifier.set('')
+    manifest.attributes('FMLCorePlugin': 'com.muoniumplayer.loader.transform.PlayerPlugin',
+            'FMLCorePluginContainsFMLMod': 'true')
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     includeEmptyDirs = false
 

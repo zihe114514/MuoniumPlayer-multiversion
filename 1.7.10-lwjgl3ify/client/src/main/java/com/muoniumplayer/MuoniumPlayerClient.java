@@ -172,6 +172,8 @@ public final class MuoniumPlayerClient {
             Lwjgl3ifyTextInput.release();
         }
 
+        com.muoniumplayer.compat.mc.CineProbe.tick(mc);
+
         // 播放快捷键（主菜单/暂停菜单/游戏内全局生效，零 Mixin 硬件轮询）
         MusicKeyPolling.poll(mc);
         MusicKeybindDispatch.drain();
@@ -306,6 +308,11 @@ public final class MuoniumPlayerClient {
         } finally {
             SkijaHost.endFrame();
         }
+    }
+
+    public void onCineOverlay() {
+        Runnable overlay = com.muoniumplayer.core.cine.CineDirector.cineOverlayRunnable();
+        if (overlay != null) inSkijaFrame(overlay);
     }
 
     public void onHudRender() {

@@ -110,6 +110,23 @@ public final class MuoniumPlayerForge {
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(false);
     }
 
+    @SubscribeEvent
+    public void onCineKey(cpw.mods.fml.common.gameevent.InputEvent.KeyInputEvent event) {
+        com.muoniumplayer.compat.mc.CineProbe.input();
+    }
+
+    @SubscribeEvent
+    public void onCineMouse(net.minecraftforge.client.event.MouseEvent event) {
+        if (event.dx != 0 || event.dy != 0 || event.dwheel != 0 || event.button >= 0) {
+            com.muoniumplayer.compat.mc.CineProbe.input();
+        }
+    }
+
+    @SubscribeEvent
+    public void onCineFrame(TickEvent.RenderTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) MuoniumPlayerClient.getInstance().onCineOverlay();
+    }
+
     private void disableChat(Throwable failure) {
         chat = null;
         System.getLogger("MuoniumPlayer").log(System.Logger.Level.WARNING, "IRC disabled for this session", failure);

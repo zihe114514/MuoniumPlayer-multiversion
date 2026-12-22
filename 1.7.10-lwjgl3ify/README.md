@@ -1,6 +1,6 @@
 # MuoniumPlayer 1.7.10（lwjgl3ify）车道
 
-面向 **Minecraft 1.7.10 Forge（`lwjgl3ify` + LWJGL 3 + Java 17/21/25）** 的通用纯客户端适配车道（无特定整合包硬依赖；实测环境为 **GT New Horizons 2.9.0** 含 Angelica 2.2.x）。
+面向 **Minecraft 1.7.10 Forge（`lwjgl3ify` + LWJGL 3 + Java 17/21/25）** 的通用纯客户端适配车道（无特定整合包硬依赖；原始移植的测试环境为 **GT New Horizons 2.9.0** 含 Angelica 2.2.x，新增功能仍需整合包实测）。
 
 ## 功能范围
 
@@ -13,13 +13,14 @@
   - 场景声学与世界音响（客户端局部区块快照、单箱/双箱/多声道舞台、世界声线调试绘制）与环境选曲；
   - FFmpeg + OpenAL Soft 独立音频管线、ViPER 音效、C++20 JNI SMTC 与原版 BGM 避让；
   - 多人「一起听」（`mpsync:c2s` / `mpsync:s2c` 30 KB 透明分片重组、局域网与直连房间；当前 dev 的 IRC 登录和托管中继尚未在此车道验证）。
-- **暂未接入**：运镜相机（`Cine*`）、旋转/透明玩家。
+  - 卡点运镜、FOV、滚转、转场和黑边，世界歌词跟随运镜相机；
+  - 节拍旋转、摇头、模型压缩与视角跟随。
 - **可选 IRC 开发版**：右 Alt 打开聊天，账号页提供登录、注册和撤回授权。支持频道、私聊、一起听票据和中继 TLS 接口。未接入完整 AtomChat 界面、分享菜单和生产签名。
 - **专用服务端**：1.7.10 专用服务端同步模组（`MuoniumSync-1.7.10-server`）遵循主仓纯客户端边界，独立维护于 `mpsync`。
 
 ## 关键适配说明
 
-- **零 Mixin 架构**：全部客户端挂接使用 Forge 1.7.10 原生事件、反射与 `FMLEventChannel`。
+- **零 Mixin 架构**：使用 Forge 事件、反射、`FMLEventChannel` 和 FML CoreMod。相机与渲染使用的四个目标类由构建测试校验。
 - **`@Lwjgl3Aware` 自动标注**：编译后通过 ASM 9 为 `com/muoniumplayer/**` 写入 `@me.eigenraven.lwjgl3ify.api.Lwjgl3Aware`。
 - **SLF4J 兼容重映射**：通过 ASM `ClassRemapper` 将共享模块中的 `org/slf4j/*` 映射到内置 Log4j2 兼容层，避免 `LaunchClassLoader` 排除 `org.slf4j.` 导致崩溃。
 - **Angelica 2.x 可选兼容**：

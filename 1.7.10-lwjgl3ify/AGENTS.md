@@ -1,6 +1,6 @@
 # 1.7.10（lwjgl3ify）车道补充规范
 
-> 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-12-20。
+> 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-12-22。
 > 本文快照不代替配置；变更依赖时同步核对并更新本文。
 
 ## API 使用与移植约束（强制）
@@ -24,14 +24,20 @@
 
 ## 此车道不可照搬的地方
 
-1. **零 Mixin 挂接**：本树全部事件、渲染、输入、全局快捷键轮询（`MusicKeyPolling`）与原版 BGM 避让使用 Forge 1.7.10 原生事件与反射，不注册 Mixin，降低与大型 1.7.10 整合包核心模组的冲突面。
+1. **零 Mixin 挂接**：使用 Forge 事件、轮询和 FML CoreMod。PlayerPlugin 排序 1001，PlayerTransformer 仅处理 EntityRenderer、RenderManager、RendererLivingEntity 和 EntityClientPlayerMP。发布包须同时保留 FMLCorePlugin 和 FMLCorePluginContainsFMLMod。
 2. **`@Lwjgl3Aware` 自动标注（`tagLwjgl3Aware` 任务）**：`lwjgl3ify` 会把普通 1.7.10 mod 的 `org/lwjgl/*` 重定向到 `org/lwjglx/*`；本树通过 ASM 9 在编译后为 `com/muoniumplayer/**` 写入 RuntimeVisible `@me.eigenraven.lwjgl3ify.api.Lwjgl3Aware`，窗口/键鼠兼容层显式调用 `org.lwjglx.*`。
 3. **SLF4J 兼容重映射**：部分 1.7.10 `LaunchClassLoader` 配置会将 `org.slf4j.` 列入 loader exclusion，打包 `slf4j-api` 会在运行期抛 `ClassNotFoundException`。构建期通过 ASM `ClassRemapper` 将共享代码中的 `org/slf4j/*` 重映射到 `com/muoniumplayer/compat/slf4j/*`（底层直接转发到 1.7.10 内置 Log4j2）。
 4. **Angelica `GLSMRedirector` 隔离（`RawGl` + `AngelicaBridge`）**：
    - Angelica 2.2.x 的 `GLSMRedirector` 会把字节码里所有 `org/lwjgl/opengl/GL*` 静态调用（即使带 `@Lwjgl3Aware`）改写进 `GLStateManager` 缓存，导致 `SkijaHost.GlSnapshot.restore()` 被静默吞成空操作，进而触发 3D 世界漆黑/闪烁或 `NoSuchMethodError`；
    - 因此 `SkijaHost`、`ScreenCapture` 以及经 ASM 重路由的 `GlassBackdrop` / `SkijaTrailRenderer` / `SkijaGlBlit` 必须经 `RawGl`（运行期 `MethodHandles` 直通原生 LWJGL 3）操作真实 GPU；帧外封面上传经 `AngelicaBridge` 对接 `GLSMTextures`（未安装 Angelica 时自动回退原生 LWJGL 3）；帧末调用 `AngelicaBridge.invalidateFfpProgram()` 刷新 Angelica FFP 缓存。
 5. **树内覆写的 6 个共享文件**：`client/build.gradle` 在挂载共享源时排除了 `KeyboardUtils.java`、`MuoniumPlayerExtension.java`、`OnboardingOverlay.java`、`AcousticGeometry.java`、`DxProbe.java`、`LanMpPlatform.java`，并在 `client/src/main/java` 提供 1.7.10 最小适配副本；修改共享层对应文件时需同步检查本树副本。
-6. **当前未接入模块**：运镜相机（`Cine*`）与旋转/透明玩家暂未接入本树（3D 世界歌词、场景声学、多箱舞台、环境选曲、全局快捷键与 HUD 离屏缓存合成均已接入）。
+6. **视角与节拍**：CineProbe 在客户端 tick 末尾采样并恢复视角与 HUD，PlayerEffects 消费共享姿态和 MusicSpin、TransparentMode。帧末合成黑边。改目标须重跑 PlayerTransformerTest，并实测 Angelica、切屏、退出、受伤和输入归还。离线 ASM 验证不能代替运行时注入验证。
+
+## 跟随 dev 更新
+
+- 更新检查和公告使用 `1.7.10` 与 `forge-lwjgl3ify`，Gradle 子工程名为 `client`。根升版脚本同步本树 gradle.properties、MuoniumPlayerClient.MOD_VERSION 和 MuoniumPlayerExtension.VERSION。单线热修保留其他树的版本。
+- 默认 buildAll 包含本树。CI 单独核对主包元数据、引导、凭据存储、RawGl 与 FFmpeg，排除两种 slim 中间包。本树无 Fabric 测试任务，不参与 DX12 校验。
+- 可用 `-PircRoot=<IRC目录>` 或 `MUONIUM_IRC_ROOT` 编译开发版 IRC。协议握手用 forge，更新检查仍为 forge-lwjgl3ify。legacy-chat.gradle 挂载外仓 chat 和对应测试，设备授权、密钥存储、PartyIntegration 复用外仓实现。切换版本核对 authlib 1.5.21、MC Session、Java 17 与重映射后的 JAR。生产签名和完整 AtomChat 尚未接入，禁止标记为生产版。
 
 ## 构建与验证命令
 

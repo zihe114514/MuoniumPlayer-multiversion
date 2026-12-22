@@ -1,6 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
 import com.muoniumplayer.compat.lwjgl2.Display;
+import com.muoniumplayer.core.cine.CineDirector;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.RenderManager;
@@ -13,19 +14,20 @@ public final class CameraAccess implements WorldLyricsState.CameraView {
 
     private final double eyeX, eyeY, eyeZ;
     private final double lookX, lookY, lookZ;
-    private final double yawDeg, pitchDeg;
+    private final double yawDeg, pitchDeg, rollDeg;
     private final double fovDeg;
     private final int winWidth, winHeight;
     private final float partialTick;
 
     private CameraAccess(double eyeX, double eyeY, double eyeZ,
-                         double yawDeg, double pitchDeg,
+                         double yawDeg, double pitchDeg, double rollDeg,
                          double fovDeg, int winWidth, int winHeight, float partialTick) {
         this.eyeX = eyeX;
         this.eyeY = eyeY;
         this.eyeZ = eyeZ;
         this.yawDeg = yawDeg;
         this.pitchDeg = pitchDeg;
+        this.rollDeg = rollDeg;
         double yawRad = Math.toRadians(yawDeg);
         double pitchRad = Math.toRadians(pitchDeg);
         this.lookX = -Math.sin(yawRad) * Math.cos(pitchRad);
@@ -55,7 +57,20 @@ public final class CameraAccess implements WorldLyricsState.CameraView {
         double pitch = view.prevRotationPitch + (view.rotationPitch - view.prevRotationPitch) * partialTick;
         double fov = mc.gameSettings != null && mc.gameSettings.fovSetting > 0f
                 ? mc.gameSettings.fovSetting : 70.0;
-        return new CameraAccess(ex, ey, ez, yaw, pitch, fov, Display.getWidth(), Display.getHeight(), partialTick);
+        double roll = 0;
+        if (view == mc.thePlayer && CineDirector.isActive()) {
+            var pose = CineDirector.currentPose(partialTick);
+            if (pose != null && pose.isFinite()) {
+                ex = pose.x();
+                ey = pose.y();
+                ez = pose.z();
+                yaw = pose.yawDeg();
+                pitch = pose.pitchDeg();
+                roll = pose.rollDeg();
+                fov = PlayerEffects.fov((float) fov, partialTick, true);
+            }
+        }
+        return new CameraAccess(ex, ey, ez, yaw, pitch, roll, fov, Display.getWidth(), Display.getHeight(), partialTick);
     }
 
     @Override
@@ -112,6 +127,8 @@ public final class CameraAccess implements WorldLyricsState.CameraView {
     public int windowHeight() {
         return winHeight;
     }
+
+    public double rollDeg() { return rollDeg; }
 
     public float partialTick() {
         return partialTick;

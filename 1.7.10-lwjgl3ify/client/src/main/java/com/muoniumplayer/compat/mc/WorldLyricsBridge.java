@@ -190,6 +190,7 @@ public final class WorldLyricsBridge {
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glPushMatrix();
         GL11.glLoadIdentity();
+        if (camera.rollDeg() != 0) GL11.glRotatef((float) camera.rollDeg(), 0f, 0f, 1f);
         GL11.glRotatef((float) camera.pitchDeg(), 1f, 0f, 0f);
         GL11.glRotatef((float) (camera.yawDeg() + 180.0), 0f, 1f, 0f);
 
