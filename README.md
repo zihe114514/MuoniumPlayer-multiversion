@@ -6,7 +6,7 @@
 
 **把音乐装进 Minecraft。**
 
-<sub>*A full-featured in-game music player for Minecraft — NetEase Cloud Music, QQ Music, Kugou, Qishui, YouTube Music, Bilibili, Spotify, Apple Music. Word-by-word lyrics, 3D world lyrics, radio & podcasts, ViPER audio effects, scene acoustics, gapless automix, listen-together rooms. Fabric / Forge / NeoForge, Windows / Linux / macOS / Android.*</sub>
+<sub>*A full-featured in-game music player for Minecraft — NetEase Cloud Music, QQ Music, Bodian Music, Kugou, Qishui, YouTube Music, Bilibili, Spotify, Apple Music, GD Music, plus LX custom script sources. Word-by-word lyrics, 3D world lyrics, radio & podcasts, ViPER audio effects, scene acoustics, gapless automix, listen-together rooms. Fabric / Forge / NeoForge, Windows / Linux / macOS / Android.*</sub>
 
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
@@ -23,7 +23,7 @@
 [![最后提交](https://img.shields.io/github/last-commit/zihe114514/MuoniumPlayer-multiversion?style=flat-square&label=%E6%9C%80%E5%90%8E%E6%8F%90%E4%BA%A4&labelColor=2b2b33&color=606a7a)](https://github.com/zihe114514/MuoniumPlayer-multiversion/commits/main)
 [![许可](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-Apache--2.0-4a9e5c?style=flat-square&labelColor=2b2b33)](LICENSE)
 
-<a href="https://qm.qq.com/q/uNHkCoTusU"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-27635246-%2312b7f5?style=for-the-badge&labelColor=%2312b7f5&color=%232b2b33" alt="QQ 群 27635246"></a>
+<a href="https://qm.qq.com/q/uNHkCoTusU"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-276352246-%2312b7f5?style=for-the-badge&labelColor=%2312b7f5&color=%232b2b33" alt="QQ 群 276352246"></a>
 
 <sub>技术问题、玩法交流、抢先看新版本 —— <a href="https://qm.qq.com/q/uNHkCoTusU">点此加群</a></sub>
 
@@ -145,6 +145,7 @@
 | --- | --- | --- | --- | --- | --- |
 | **网易云音乐** | 扫码 / Cookie，多账号 | 歌曲、歌单、联想、热搜 | 我的歌单、收藏、排行榜、私人 FM、每日推荐 | ✅ | 无损 / Hi-Res / 沉浸 / 母带 |
 | **QQ 音乐** | 扫码（QQ 或微信） | 歌曲、歌单 | 账号歌单、发现页 | ✅ | 无损 |
+| **波点音乐** | 扫码，多账号（最多 8 个） | 歌曲、歌单 | 账号歌单、我喜欢、推荐歌单、猜你喜欢 | 仅逐行 | 无损（FLAC） |
 | **酷狗音乐** | 扫码（标准版 / 概念版） | 歌曲、歌单 | 账号歌单、榜单、公开歌单 | ✅ | 八档，最高臻品母带 |
 | **YouTube Music** | 免登录，可选贴 Cookie | 歌曲、专辑、电台 | 公开歌单、私人歌单 | 仅逐行 | AAC |
 | **哔哩哔哩** | 免登录 / 扫码 | 歌曲、视频、分 P | 收藏夹、公开歌单 | 仅逐行 | 原码率 |
@@ -152,13 +153,13 @@
 | **Spotify** | 自备 Client ID | 歌曲、公开歌单 | 本人歌单、喜欢的歌 | — | 不出声，自动换源 |
 | **Apple Music** | 账号管理里贴 cookies | 歌曲 | 排行榜（8 地区）、资料库歌曲与歌单 | ✅ 逐词 | AAC 256k 完整播放 / 自动换源 / 30 秒试听 |
 | **GD 音乐台** | 免登录 | 聚合搜索 | 跨平台歌单 | 视平台而定 | 受额度限制 |
-| **LX 自定义脚本** | - | 主流平台搜索| 你的账号歌单 |✅  | 128k / 320k / FLAC / 24bit |
+| **LX 自定义脚本** | - | 主流平台搜索 | 你的账号歌单 | ✅ | 128k / 320k / FLAC / 24bit |
 
 三个提醒：
 
 - **Spotify 只提供歌单和资料，放不出声。** 官方接口没有音频出口，所以点播时会自动换到别的平台找同一首 —— 就是下面「自动换源」那套。2.3.0 起还能**跨设备接管**：把游戏里这首歌转到你手机上的 Spotify 继续播，反过来也行（已适配 Spotify 接口新规，搜索与歌单照常）
 - **Apple Music 的歌能完整播放。** 内置纯 Java 引擎（授权、解密、重封装全在 JVM 里完成），**不需要装任何外部程序**；放不了时自动换到能播的平台，实在不行也有 30 秒试听。账号在「账号管理」里贴 cookies 登录，排行榜与逐词歌词同步解锁。
-- **YouTube Music 和哔哩哔哩的歌词是逐行级别的**，不是逐字。能跟着唱，但没有一个字一个字亮起来的效果。
+- **YouTube Music、哔哩哔哩和波点音乐的歌词是逐行级别的**，不是逐字。能跟着唱，但没有一个字一个字亮起来的效果。
 
 ### LX 自定义脚本音源
 
@@ -216,11 +217,11 @@
 | 开法 | 需要什么 | 房主退出服务器后 |
 | --- | --- | --- |
 | **好友房间** | 双方登录 IRC，使用 6 位邀请码 | 房主关闭游戏后房间解散 |
-| **服务器房间** | 服主装 [mpsync](https://github.com/zihe114514/mpsync) | 房间结束 |
+| **服务器房间** | 服主装 [mpsync](https://github.com/zihe114514/mpsync)（1.20.1–26.3） | 房间结束 |
 | **直连房间** | 什么都不用装 | **房间照常继续** |
 | **局域网房间** | 什么都不用装，同一网络自动发现 | **房间照常继续** |
 
-> **mpsync**（[GitHub](https://github.com/zihe114514/mpsync)）是本 mod 的官方服务端组件：装进服务器后全服可开房间，覆盖 1.20.1 到 26.3 的 Fabric / Forge / NeoForge / Paper 四种服务端。想让你的 Mod 也能加入房间？线协议开放，接入指南见 mpsync 仓库的 [docs/接入指南.md](https://github.com/zihe114514/mpsync/blob/main/docs/%E6%8E%A5%E5%85%A5%E6%8C%87%E5%8D%97.md)。
+> **mpsync**（[GitHub](https://github.com/zihe114514/mpsync)）是本 mod 的官方服务端组件：装进服务器后全服可开房间，覆盖 1.20.1 到 26.3 共 7 个 Minecraft 版本，提供 Fabric / Forge / NeoForge / Paper / 原版 Java Agent 五种服务端；1.7.10 与 26.4 暂不支持服务器房间，可用直连 / 局域网房间代替。想让你的 Mod 也能加入房间？线协议开放，接入指南见 mpsync 仓库的 [docs/接入指南.md](https://github.com/zihe114514/mpsync/blob/main/docs/%E6%8E%A5%E5%85%A5%E6%8C%87%E5%8D%97.md)。
 
 **直连房间**最好用：房主点开房，复制一条邀请串发给好友，对方粘贴就进来了。房主自己退出那个第三方服务器，房间照样开着 —— 因为房间引擎就在房主的游戏里跑。
 
@@ -256,10 +257,10 @@
 
 用自己的 Apple Music 订阅在 MC 里听完整歌曲——内置纯 Java 引擎，**不需要装任何外部程序**；放不了时自动换到能播的平台，实在不行也有 30 秒试听。
 
-登录三步（都在游戏内「**账号管理 → Apple Music**」页面完成）：
+登录三步：
 
-1. **登录 Apple 账号**：页面里直接走 Apple 官方登录流程，拿到 cookies
-2. **贴入 cookies**：按页面提示粘贴，验证通过即登录成功
+1. **导出 cookies**：在浏览器登录 [music.apple.com](https://music.apple.com/)，用浏览器扩展导出 Netscape 格式的 `cookies.txt`，复制全部内容
+2. **在游戏内导入**：打开「**账号管理 → Apple Music**」，点「从剪贴板导入 cookies」，校验通过即登录成功
 3. **开听**：排行榜（8 个地区）、资料库歌曲与歌单、逐词歌词同步解锁
 
 几点说明：
@@ -487,7 +488,7 @@ Windows 开箱即用；Linux 与安卓首次启动自动补齐组件，按提示
 
 **「Melodify & MuoniumPlayer 的联动小屋喵」**
 
-<a href="https://qm.qq.com/q/uNHkCoTusU"><img src="assets/qq-group-qr.jpg" width="230" alt="QQ 群 27635246"></a>
+<a href="https://qm.qq.com/q/uNHkCoTusU"><img src="assets/qq-group-qr.jpg" width="230" alt="QQ 群 276352246"></a>
 
 **<a href="https://qm.qq.com/q/uNHkCoTusU">点此加群 →</a>** 或扫码
 
