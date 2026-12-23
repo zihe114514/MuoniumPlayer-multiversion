@@ -3,6 +3,20 @@ package com.muoniumplayer.core.screens.onboarding;
 /** One reversible timeline. Shared elements and input always use the same layout. */
 final class FirstLightMotion {
     static final int STUDIO = 3;
+
+    // HUD rendering can be suspended for the entire lifetime of this screen.
+    static final class Entrance {
+        private boolean started;
+        private long start;
+
+        float opacity(long now) {
+            if (!started) {
+                started = true;
+                start = now;
+            }
+            return (float) (.24 + .76 * smooth((now - start) / 240_000_000.0));
+        }
+    }
     private double position;
     private int target;
     private long last = -1;

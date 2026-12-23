@@ -15,7 +15,6 @@ import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.RGBA;
 import com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.ncm.AccountManagerOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -67,7 +66,7 @@ public final class OnboardingScreen extends ExtensionScreen
     private int previousStepIndex = -1;
     private int transitionDirection;
     private final Tween stepTransition = new Tween(1, STEP_TRANSITION_MS, time -> time);
-    private double alpha;
+    private final FirstLightMotion.Entrance entrance = new FirstLightMotion.Entrance();
     private long pageStartedAt = System.nanoTime();
     private long openedAt = pageStartedAt;
     private AccountManagerOverlay accountOverlay;
@@ -113,7 +112,7 @@ public final class OnboardingScreen extends ExtensionScreen
         // 中间不留任何可能泄漏 FIXED_SCALE 的空隙。
         WindowAdaptiveScale.beginForced();
         try {
-            alpha = Interpolations.interpolate((float) alpha, 1f, .18f);
+            float alpha = entrance.opacity(System.nanoTime());
 
             double width = RenderSystem.getWidth();
             double height = RenderSystem.getHeight();
@@ -128,15 +127,15 @@ public final class OnboardingScreen extends ExtensionScreen
             double hx = accountOverlay == null ? mx : Double.NaN;
             double hy = accountOverlay == null ? my : Double.NaN;
 
-            firstLight.draw(new FirstLightMotion.Layout(width, height), hx, hy, (float) alpha);
+            firstLight.draw(new FirstLightMotion.Layout(width, height), hx, hy, alpha);
             if (firstLight.detailed()) {
                 OnboardingChrome.Panel chrome = OnboardingChrome.of(width, height);
-                OnboardingChrome.draw(chrome, (float) alpha);
+                OnboardingChrome.draw(chrome, alpha);
                 Bands bands = Bands.of(chrome);
                 clipStep(bands.x, bands.y, bands.width, bands.height);
                 try {
                     renderStepWithTransition(bands.x, bands.y, bands.width, bands.height, hx, hy);
-                    drawContentFade(bands, (float) alpha);
+                    drawContentFade(bands, alpha);
                 } finally {
                     SkijaClip.endClip();
                 }
@@ -148,7 +147,7 @@ public final class OnboardingScreen extends ExtensionScreen
             if (accountOverlay != null) {
                 OnboardingUi.endStep();
                 accountOverlay.setBounds(0, 0, width, height);
-                accountOverlay.setAlpha((float) alpha);
+                accountOverlay.setAlpha(alpha);
                 scrollCapture.beginFrame(Mouse.isButtonDown(0));
                 try {
                     int wheel = Mouse.getDWheel();

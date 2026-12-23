@@ -4,6 +4,17 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FirstLightMotionTest {
+    @Test void entranceIsVisibleWithoutHudTicks() {
+        var entrance = new FirstLightMotion.Entrance();
+        float first = entrance.opacity(-120_000_000L);
+        assertTrue(first > 0 && first < 1);
+        assertEquals(first, entrance.opacity(-120_000_000L));
+        float halfway = entrance.opacity(0);
+        assertTrue(halfway > first && halfway < 1);
+        assertEquals(1f, entrance.opacity(120_000_000L));
+        assertEquals(1f, entrance.opacity(5_000_000_000L));
+    }
+
     @Test void reversalKeepsTheSameFrameAndRepeatedClickCannotJumpPages() {
         FirstLightMotion m = new FirstLightMotion(false);
         m.advance(0, 1);
