@@ -30,6 +30,8 @@ class StoragePathsTest {
         replace(AccountStorage.class, "reauthenticate", false);
         // Do not write keys to a developer's desktop keychain during unit tests.
         if (!System.getProperty("os.name").startsWith("Windows")) {
+            // A damaged credential in another test can latch the provider failure flag.
+            replace(AccountStorage.class, "providerUnavailable", false);
             replace(DesktopSecrets.class, "key", new javax.crypto.spec.SecretKeySpec(new byte[32], "AES"));
         }
         return vault;
