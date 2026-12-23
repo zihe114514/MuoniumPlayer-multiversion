@@ -33,7 +33,7 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(request.contains("MpPartyClient.inRoom()"));
         assertTrue(request.contains("NeteaseListenTogetherService.isActive()"));
         assertTrue(request.contains("KuGouListenTogetherService.isActive()"));
-        assertTrue(request.contains("selection.preparation = BackgroundWork.submitCancellable("));
+        assertTrue(request.contains("selection.preparation = BackgroundWork.submitPlayback("));
         assertFalse(request.contains("Thread.interrupted()"), "不能在任务入口吞掉刚刚发出的取消信号");
         String cancellation = region(source(), "private void cancelManualSelection()", "ready.deck.stopForReplacement()");
         assertTrue(cancellation.contains("selection.preparation.cancel(true)"));
@@ -52,9 +52,9 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(reuse.contains("armStillValid(ready.generation, ready.queueRevision)"));
         assertTrue(reuse.contains("armed = null;"));
         String missing = region(request, "if (selection.ready == null) {", "catch (RuntimeException rejected)");
-        assertTrue(missing.contains("BackgroundWork.submitCancellable("));
-        assertTrue(missing.contains("prepareManualSelection(selection), BackgroundWork.Priority.MANUAL)"));
-        assertEquals(request.indexOf("BackgroundWork.submitCancellable("), request.lastIndexOf("BackgroundWork.submitCancellable("));
+        assertTrue(missing.contains("BackgroundWork.submitPlayback("));
+        assertTrue(missing.contains("prepareManualSelection(selection))"));
+        assertEquals(request.indexOf("BackgroundWork.submitPlayback("), request.lastIndexOf("BackgroundWork.submitPlayback("));
     }
 
     @Test
@@ -122,10 +122,16 @@ class ManualAutomixSelectionStaticTest {
         String files = Files.readString(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "ncm", "music", "PlaybackFiles.java")));
         String cache = region(files, "static File cachedAudioFile(", "private static File cachedAudioFileLocked(");
-        assertTrue(cache.contains("synchronized (audioPreparationLock(song, playUrl))"));
-        assertTrue(cache.indexOf("if (!downloadIfMissing)") < cache.indexOf("synchronized"));
+        assertTrue(cache.contains("var lock = audioPreparationLock(song, playUrl);"));
+        assertTrue(cache.contains("if (!downloadIfMissing)"));
+        assertTrue(cache.indexOf("if (!downloadIfMissing)") < cache.indexOf("var lock = audioPreparationLock"));
         String decode = region(files, "static File resolvePlayableAudioFile(", "private static File resolvePlayableAudioFileLocked(");
-        assertTrue(decode.contains("synchronized (audioPreparationLock(song, sourceFile.getAbsolutePath()))"));
+        assertTrue(decode.contains("var lock = audioPreparationLock(song, sourceFile.getAbsolutePath());"));
+        for (String path : java.util.List.of(cache, decode)) {
+            assertTrue(path.contains("try (var guard = "));
+            assertTrue(path.contains("CacheGuard.song("));
+            assertTrue(path.contains("finally {") && path.indexOf("lock.unlock();") > path.indexOf("finally {"));
+        }
     }
 
     @Test

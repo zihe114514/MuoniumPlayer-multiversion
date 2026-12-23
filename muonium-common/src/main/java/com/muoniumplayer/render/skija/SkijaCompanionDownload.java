@@ -13,6 +13,9 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -261,13 +264,16 @@ final class SkijaCompanionDownload {
 
             state = new State(Phase.INSTALLING, 100, null);
             deleteStaleIncoming(root);
-            File incoming = new File(root, INCOMING_PREFIX + Long.toHexString(System.nanoTime()));
-            unzip(archive, incoming);
-            verifyExtracted(incoming, pack);
-            copyTree(incoming, root);
-            verifyExtracted(root, pack);
-            Files.writeString(completed.toPath(), pack.fileName(), StandardCharsets.UTF_8);
-            deleteRecursively(incoming);
+            File incoming = Files.createTempDirectory(root.toPath().toRealPath(), INCOMING_PREFIX).toFile();
+            try {
+                unzip(archive, incoming);
+                verifyExtracted(incoming, pack);
+                copyTree(incoming, root);
+                verifyExtracted(root, pack);
+                Files.writeString(completed.toPath(), pack.fileName(), StandardCharsets.UTF_8);
+            } finally {
+                deleteRecursively(incoming);
+            }
             Files.deleteIfExists(archive.toPath());
 
             state = new State(Phase.DONE, 100, null);
@@ -503,39 +509,37 @@ final class SkijaCompanionDownload {
         for (File child : children) {
             File target = new File(to, child.getName());
             if (child.isDirectory()) {
-                Files.createDirectories(target.toPath());
-                copyTree(child, target);
+                copyTree(child, childDirectory(to.toPath().toRealPath(), child.getName()).toFile());
             } else {
                 Files.copy(child.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }
 
-    /** 解压（自带 zip-slip 防护，与 Folia 的安装器同款形状）。 */
-    private static void unzip(File archive, File target) throws Exception {
-        if (!target.exists() && !target.mkdirs() && !target.isDirectory()) {
-            throw new IOException("无法创建暂存目录: " + target);
-        }
-        String root = target.getCanonicalPath() + File.separator;
-        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
+    // Resolve the existing staging root once. An entry may have parents that do not exist yet.
+    static void unzip(File archive, File target) throws IOException {
+        Path root = target.toPath().toRealPath();
+        try (var zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
             ZipEntry entry;
-            byte[] buffer = new byte[64 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
-                File out = new File(target, entry.getName());
-                if (!out.getCanonicalPath().startsWith(root)) {
-                    throw new IOException("不安全的压缩包条目: " + entry.getName());
+                String name = entry.getName();
+                if (name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(":")) {
+                    throw new IOException("不安全的压缩包条目: " + name);
                 }
-                if (entry.isDirectory()) {
-                    out.mkdirs();
-                } else {
-                    File parent = out.getParentFile();
-                    if (parent != null) {
-                        parent.mkdirs();
+                String[] parts = name.split("/", -1);
+                Path parent = root;
+                for (int i = 0; i < parts.length; i++) {
+                    String part = parts[i];
+                    if (part.isEmpty() && i == parts.length - 1 && entry.isDirectory()) break;
+                    if (part.isEmpty() || part.endsWith(".") || part.endsWith(" ") || part.indexOf(0) >= 0) {
+                        throw new IOException("不安全的压缩包条目: " + name);
                     }
-                    try (FileOutputStream output = new FileOutputStream(out)) {
-                        int read;
-                        while ((read = zip.read(buffer)) >= 0) {
-                            output.write(buffer, 0, read);
+                    if (i < parts.length - 1) {
+                        parent = childDirectory(parent, part);
+                    } else {
+                        try (var output = Files.newOutputStream(parent.resolve(part), StandardOpenOption.CREATE_NEW,
+                                StandardOpenOption.WRITE)) {
+                            zip.transferTo(output);
                         }
                     }
                 }
@@ -544,11 +548,26 @@ final class SkijaCompanionDownload {
         }
     }
 
+    private static Path childDirectory(Path parent, String name) throws IOException {
+        Path child = parent.resolve(name);
+        if (Files.notExists(child, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(child);
+        if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS) || !child.toRealPath().equals(child)) {
+            throw new IOException("伴生包目录发生重定向: " + name);
+        }
+        return child;
+    }
+
     private static void deleteRecursively(File file) {
         if (file == null) {
             return;
         }
-        if (file.isDirectory()) {
+        if (Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                Path path = file.toPath().toAbsolutePath().normalize();
+                if (!path.toRealPath().equals(path)) return;
+            } catch (IOException inaccessible) {
+                return;
+            }
             File[] children = file.listFiles();
             if (children != null) {
                 for (File child : children) {

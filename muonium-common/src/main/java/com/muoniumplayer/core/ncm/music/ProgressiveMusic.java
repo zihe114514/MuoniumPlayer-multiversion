@@ -171,25 +171,48 @@ final class ProgressiveMusic implements AutoCloseable {
     private CacheGuard playing;
     private CacheGuard spool;
 
-    private synchronized void retain(Path directory, String key) throws IOException {
-        if (closed) throw new IOException("Stream closed");
-        spool = CacheGuard.pin(directory.getParent(), "streams");
-        playing = CacheGuard.pin(directory.getParent(), key);
+    // Never wait for an eviction lease under the monitor needed by close() to interrupt us.
+    private void retain(Path root, String key) throws IOException {
+        CacheGuard streams = CacheGuard.audioPin(root, "streams");
+        CacheGuard track = null;
+        try {
+            if (key != null) track = CacheGuard.audioPin(root, key);
+            synchronized (this) {
+                if (closed) throw new IOException("Stream closed");
+                spool = streams;
+                playing = track;
+            }
+        } catch (IOException | RuntimeException failure) {
+            streams.close();
+            if (track != null) track.close();
+            throw failure;
+        }
+    }
+
+    private CacheGuard streamWriter(OnlineAudio source, Path directory) throws IOException {
+        if (memory || source.song() == null) return null;
+        try {
+            return CacheGuard.audioWriter(directory.getParent(), source.song().getStableKey(), 2000);
+        } catch (CacheGuard.Busy busy) {
+            // Another transfer owns publication. Only our private PCM spool is needed for playback.
+            return null;
+        }
     }
 
     private void transfer(OnlineAudio source, long expectedMillis, Path directory, Publish publish) {
         long start = System.nanoTime();
         Path raw = null;
-        try (var guard = memory || source.song() == null ? null : CacheGuard.song(source.song().getStableKey())) {
+        try (var guard = streamWriter(source, directory)) {
+            if (!memory && source.song() != null && guard == null) publish = null;
             if (publish != null && publish.cached()) throw new IOException("Another instance published this track");
-            if (!memory && source.song() != null) retain(directory, source.song().getStableKey());
+            if (!memory && source.song() != null) retain(directory.getParent(), guard == null ? null : source.song().getStableKey());
             String detected;
             if (memory && source.buffered()) {
                 byte[] data = source.complete(cancel);
                 cancel.throwIfCancelled();
                 detected = decode(AudioInput.buffered(data), expectedMillis, start, System.nanoTime());
             } else {
-                if (directory != null) raw = Files.createTempFile(directory, "mp-audio-", ".stream");
+                if (publish != null) raw = Files.createTempFile(directory, "mp-audio-", ".stream");
                 try (InputStream stream = source.open();
                      OutputStream spool = raw == null ? OutputStream.nullOutputStream()
                              : new BufferedOutputStream(Files.newOutputStream(raw), 64 * 1024)) {

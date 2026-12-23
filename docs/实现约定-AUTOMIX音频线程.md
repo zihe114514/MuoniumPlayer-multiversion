@@ -93,7 +93,7 @@ session / player`，不经过 `prepareAndPlaySong`。凡是「这一首开始播
 
 ## 十、预备任务的取消与分析窗口（2026-12-14）
 
-七树共用 `CloudMusic.PlayThread`。在待播账本锁内读取下一首和队列修订号，释放后核对房间计划。在 `PLAYER_STATE_LOCK` 内复核会话、队列和手动意图，登记本次预备任务。手动和自然预备都通过 `BackgroundWork.submitCancellable` 绑定具体任务。撤销时移除排队任务或中断该任务，禁止保留线程引用供以后打断。成功移交后清掉任务引用，原有播放牌与音频端口写入权不变。
+七树共用 `CloudMusic.PlayThread`。在待播账本锁内读取下一首和队列修订号，释放后核对房间计划。在 `PLAYER_STATE_LOCK` 内复核会话、队列和手动意图，登记本次预备任务。手动点播通过 `BackgroundWork.submitPlayback`，自然预备通过 `BackgroundWork.submitCancellable` 绑定具体任务。撤销时移除排队任务或中断该任务，禁止保留线程引用供以后打断。成功移交后清掉任务引用，原有播放牌与音频端口写入权不变。
 
 `FoliaTrackProfiler` 读取单声道窗口后交给节拍和分轨分析复用。响度接受数组区间，短窗口首尾相同时只算一次。K 加权保留滤波顺序、400 ms 分块及门控语义。频谱消费者只在已有待取帧且无未完成任务时提交 FFT，音频回调只搬运采样。
 
@@ -201,3 +201,7 @@ CloudMusic 保留普通起播、手动交接和监督入口。PairEnvelopeWarmup
 音频预取使用共享后台池，撤回时不强制中断正在进行的下载。任务开始、缓存未命中记账和地址解析后均检查有效性。AUTOMIX 预备任务沿用独占取消和分析结果释放路径。JSyn 音频回调不参与以上调度。
 
 回归运行 PreparationScheduleTest、AudioPrefetchTest、YouTubePrefetchStaticTest、ArmPreparationTest、QueueReorderIdentityTest 与 ManualAutomixSelectionTest。真实房间同步、音源限速和设备输出需另行实测。
+
+## 2026-12-23 手动切歌与自然预备的等待边界
+
+共享层 CloudMusic 以单调时钟从创建选曲请求计时。手动点歌使用最多两个独立工作线程和一个排队槽，撤销只取消该任务。后台预载仍用原池。播放监督循环检查当前请求，90 秒仍无结果、任务结束未交付或预备牌失效时走原失败回收，不允许旧结果覆盖新请求。已备好的曲目等待用户恢复时不自动起播，底栏播放键可恢复原曲并继续交接。整曲下载在读块返回时检查 180 秒预算和 45 秒不足 16 KiB 的低速窗口，单次阻塞仍依赖传输层超时。回归见 PlaybackPresentationTest、MusicDownloadCancellationTest、BackgroundWorkTest 和 ManualAutomixSelectionStaticTest。

@@ -49,4 +49,23 @@ class PlaybackPresentationTest {
                 new Album(id, "album", "", Collections.emptyList()),
                 180_000L, 0L, 0L, Collections.emptyList());
     }
+
+    @Test void pendingClickCanResumeWithoutChangingTrackOwnership() {
+        Music old = song(1, "old"), next = song(2, "new");
+        var view = new PlaybackPresentation(old, next, 42L, true);
+        assertTrue(view.preparing && view.waitingForResume);
+        assertSame(old, view.audibleTrack);
+        assertSame(next, view.displayTrack);
+        assertFalse(new PlaybackPresentation(old, next, 42L, false).waitingForResume);
+        assertFalse(new PlaybackPresentation(old, null, 42L, true).waitingForResume);
+    }
+
+    @Test void abandonedAndExpiredPreparationsDoNotWaitForAnotherCompletion() {
+        var job = new java.util.concurrent.FutureTask<Void>(() -> null);
+        assertNull(CloudMusic.preparationFailure(job, 89_999_999_999L));
+        assertNotNull(CloudMusic.preparationFailure(job, 90_000_000_000L));
+        job.run();
+        assertNotNull(CloudMusic.preparationFailure(job, 1L));
+        assertNotNull(CloudMusic.preparationFailure(null, 1L));
+    }
 }

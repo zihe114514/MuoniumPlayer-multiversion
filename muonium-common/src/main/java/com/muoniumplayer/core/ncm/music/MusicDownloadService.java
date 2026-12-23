@@ -58,6 +58,7 @@ final class MusicDownloadService {
             DownloadDynamicIsland.beginDownload();
         }
 
+        long started = System.nanoTime();
         try {
             InputStream transfer = song != null && song.isYouTube()
                     ? YouTubeMusicService.openStream(song.getSourceId(), playUrl)
@@ -121,19 +122,9 @@ final class MusicDownloadService {
                         }
                     });
 
-            /*
-             * 必须 try/finally 关流。原来是「writeTo 之后再 close」：一旦传输中途抛异常（CDN 断流、
-             * 读超时），output 就一直开着，而 catch 分支紧接着要 music.delete() —— Windows 上删除
-             * 一个仍被本进程打开的文件必然失败，于是磁盘上留下一个长度不对的半成品，下一次播放
-             * 直接拿它去解码。stream 一并关掉，否则连接也回不到池里。
-             */
-            OutputStream output = Files.newOutputStream(music.toPath(), StandardOpenOption.CREATE,
-                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-            try {
-                writeTo(stream, output);
-            } finally {
-                closeQuietly(output);
-                closeQuietly(stream);
+            try (stream; OutputStream output = Files.newOutputStream(music.toPath(), StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                writeTo(stream, output, started, System::nanoTime);
             }
             if (!quiet) {
                 MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 1.0;
@@ -150,15 +141,6 @@ final class MusicDownloadService {
         }
     }
 
-    private static void closeQuietly(java.io.Closeable closeable) {
-        if (closeable == null) return;
-        try {
-            closeable.close();
-        } catch (Throwable ignored) {
-            // 关流失败无法补救，也不该盖掉传输阶段真正的异常。
-        }
-    }
-
     /**
      * 音频体积在几 MB 到几十 MB，1 KB 的搬运缓冲区意味着一次下载要来回几万次；同时
      * {@link WrappedInputStream} 的进度回调是按块触发的，块太小回调本身就成了开销。
@@ -168,6 +150,14 @@ final class MusicDownloadService {
 
     @SneakyThrows
     static void writeTo(InputStream source, OutputStream destination) {
+        writeTo(source, destination, System.nanoTime(), System::nanoTime);
+    }
+
+    @SneakyThrows
+    static void writeTo(InputStream source, OutputStream destination, long start,
+                        java.util.function.LongSupplier clock) {
+        long window = clock.getAsLong();
+        long bytes = 0;
         byte[] buffer = new byte[TRANSFER_BUFFER_BYTES];
         int length;
         while (true) {
@@ -175,7 +165,15 @@ final class MusicDownloadService {
                 throw new java.io.InterruptedIOException("Music download cancelled");
             }
             length = source.read(buffer);
+            long now = clock.getAsLong();
+            if (now - start >= 180_000_000_000L) throw new java.net.SocketTimeoutException("音频下载超时");
             if (length == -1) break;
+            bytes += length;
+            if (now - window >= 45_000_000_000L) {
+                if (bytes < 16 * 1024) throw new java.net.SocketTimeoutException("音频下载持续无有效进展");
+                window = now;
+                bytes = 0;
+            }
             if (Thread.currentThread().isInterrupted()) {
                 throw new java.io.InterruptedIOException("Music download cancelled");
             }

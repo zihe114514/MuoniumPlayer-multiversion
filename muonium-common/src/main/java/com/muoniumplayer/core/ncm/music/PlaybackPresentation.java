@@ -11,9 +11,14 @@ public final class PlaybackPresentation {
     public final String artists;
     public final String album;
     public final boolean preparing;
+    public final boolean waitingForResume;
     public final long requestNanos;
 
     public PlaybackPresentation(Music audibleTrack, Music requestedTrack, long requestNanos) {
+        this(audibleTrack, requestedTrack, requestNanos, false);
+    }
+
+    PlaybackPresentation(Music audibleTrack, Music requestedTrack, long requestNanos, boolean paused) {
         this.audibleTrack = audibleTrack;
         this.displayTrack = requestedTrack == null ? audibleTrack : requestedTrack;
         this.displayKey = displayTrack == null ? "" : displayTrack.getStableKey();
@@ -22,6 +27,7 @@ public final class PlaybackPresentation {
         var record = displayTrack == null ? null : displayTrack.getAlbum();
         this.album = record == null || record.getName() == null ? "" : record.getName();
         this.preparing = requestedTrack != null;
+        this.waitingForResume = preparing && paused;
         this.requestNanos = preparing ? requestNanos : 0L;
     }
 

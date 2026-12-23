@@ -690,7 +690,7 @@ public class ControlsBar extends NCMPanel {
                 // 它同时覆盖内部暂停与外部暂停两种情况。SIconSwap：播放/暂停两枚图标交叉交换。
                 .iconSwap(SPlayerIcons.PAUSE, () -> playback.audible())
                 // SPlayer 的 loading：切歌准备中原曲继续播放，播放键换成旋转的 SLoading 圆弧。
-                .loading(() -> presentation.preparing)
+                .loading(() -> presentation.preparing && !presentation.waitingForResume)
                 .disabled(() -> presentation.displayTrack == null && !presentation.preparing)
                 .iconSize(SPlayerStyle.px(22));
         SPlayerButton next = SPlayerButton.icon(SPlayerIcons.SKIP_FORWARD, SPlayerButton.Variant.GHOST)
@@ -1052,6 +1052,7 @@ public class ControlsBar extends NCMPanel {
             String title = empty ? EMPTY_TITLE : presentation.title;
             String sub;
             if (empty) sub = EMPTY_SUBTITLE;
+            else if (presentation.waitingForResume) sub = "已暂停 · 点击播放继续切歌";
             else if (presentation.preparing) sub = "准备播放 · " + presentation.artists + " · 原曲继续播放";
             else sub = presentation.album.isEmpty() ? presentation.artists
                     : presentation.artists + " - " + presentation.album;

@@ -34,6 +34,10 @@ class BackgroundWorkTest {
                 }));
             }
             assertTrue(entered.await(10, TimeUnit.SECONDS));
+            // All ordinary workers are blocked. Manual playback must still run.
+            BackgroundWork.submitPlayback(() -> dirty.set(Thread.currentThread().isInterrupted()))
+                    .get(5, TimeUnit.SECONDS);
+            assertFalse(dirty.get());
             FutureTask<Void> obsolete = BackgroundWork.submitCancellable(() -> stale.set(true));
             assertTrue(obsolete.cancel(true));
             FutureTask<Void> next = BackgroundWork.submitCancellable(

@@ -30,6 +30,31 @@ public final class BackgroundWork {
 
     private static final ThreadPoolExecutor EXECUTOR = create();
 
+    // A superseded HTTP read may still be unwinding. Keep a second slot for the latest click.
+    private static final ThreadPoolExecutor PLAYBACK = playbackExecutor();
+
+    private static ThreadPoolExecutor playbackExecutor() {
+        AtomicInteger ids = new AtomicInteger();
+        var pool = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(1), task -> {
+                    Thread thread = new Thread(task, "muonium-selection-" + ids.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    public static FutureTask<Void> submitPlayback(Runnable action) {
+        FutureTask<Void> job = new FutureTask<>(action, null) {
+            @Override protected void done() {
+                if (isCancelled()) PLAYBACK.remove(this);
+            }
+        };
+        PLAYBACK.execute(job);
+        return job;
+    }
+
     private static ThreadPoolExecutor create() {
         final AtomicInteger counter = new AtomicInteger();
         ThreadFactory factory = new ThreadFactory() {

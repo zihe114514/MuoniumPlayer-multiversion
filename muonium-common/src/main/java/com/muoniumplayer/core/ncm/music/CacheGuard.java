@@ -9,6 +9,7 @@ import java.nio.file.*;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.concurrent.TimeUnit;
 
 /** Stable sidecar locks. Closing a process releases all leases, including interrupted transfers. */
 public final class CacheGuard implements AutoCloseable {
@@ -52,12 +53,21 @@ public final class CacheGuard implements AutoCloseable {
         } finally { if (!acquired) channel.close(); }
     }
 
-    private static CacheGuard await(Path file, boolean read) throws IOException {
+    private static CacheGuard await(Path file, boolean read, long timeoutMillis) throws IOException {
+        long start = System.nanoTime();
+        long budget = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         for (;;) {
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Cache wait cancelled");
             CacheGuard lease = attempt(file, read);
             if (lease != null) return lease;
-            try { Thread.sleep(60); }
+            long remaining = budget - (System.nanoTime() - start);
+            if (timeoutMillis > 0 && remaining <= 0) {
+                String message = "Audio cache busy after " + timeoutMillis + " ms: " + file.getFileName();
+                System.err.println("[Music] " + message);
+                throw new Busy(message);
+            }
+            try { TimeUnit.NANOSECONDS.sleep(Math.min(TimeUnit.MILLISECONDS.toNanos(60),
+                    timeoutMillis > 0 ? remaining : Long.MAX_VALUE)); }
             catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new java.io.InterruptedIOException("Cache wait cancelled");
@@ -71,11 +81,24 @@ public final class CacheGuard implements AutoCloseable {
     }
 
     public static CacheGuard writer(Path root, String key) throws IOException {
-        return await(slot(root, key, false), false);
+        return await(slot(root, key, false), false, 0);
     }
 
     static CacheGuard song(String key) throws IOException {
-        return writer(ConfigPaths.CACHE_DIR.toPath(), key);
+        return audioWriter(ConfigPaths.CACHE_DIR.toPath(), key, 5000);
+    }
+
+    static final class Busy extends IOException {
+        Busy(String message) { super(message); }
+    }
+
+    static CacheGuard audioWriter(Path root, String key, long timeoutMillis) throws IOException {
+        if (timeoutMillis <= 0) throw new IllegalArgumentException("Missing audio lock timeout");
+        return await(slot(root, key, false), false, timeoutMillis);
+    }
+
+    static CacheGuard audioPin(Path root, String key) throws IOException {
+        return await(slot(root, key, true), true, 5000);
     }
 
     static String key(Path file) {
@@ -87,12 +110,12 @@ public final class CacheGuard implements AutoCloseable {
     }
 
     public static CacheGuard pin(Path root, String key) throws IOException {
-        return await(slot(root, key, true), true);
+        return await(slot(root, key, true), true, 0);
     }
 
     static CacheGuard playing(File file) {
         if (file == null || !AudioCacheFiles.isManagedCacheFile(file)) return null;
-        try { return pin(ConfigPaths.CACHE_DIR.toPath(), key(file.toPath())); }
+        try { return audioPin(ConfigPaths.CACHE_DIR.toPath(), key(file.toPath())); }
         catch (IOException failure) { throw new IllegalStateException("Cannot protect playback cache", failure); }
     }
 

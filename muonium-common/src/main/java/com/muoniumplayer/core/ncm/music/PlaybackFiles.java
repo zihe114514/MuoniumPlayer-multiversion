@@ -11,6 +11,8 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static com.muoniumplayer.core.ncm.music.CloudMusic.downloadMusic;
 import static com.muoniumplayer.core.ncm.music.CloudMusic.quietDownload;
@@ -57,14 +59,27 @@ final class PlaybackFiles {
         return audioCachePrefix(song) + qualityId;
     }
 
-    private static final Object[] AUDIO_PREPARATION_LOCKS = new Object[64];
+    private static final ReentrantLock[] AUDIO_PREPARATION_LOCKS = new ReentrantLock[64];
     static {
-        Arrays.setAll(AUDIO_PREPARATION_LOCKS, index -> new Object());
+        Arrays.setAll(AUDIO_PREPARATION_LOCKS, index -> new ReentrantLock());
     }
 
-    private static Object audioPreparationLock(Music song, String fallback) {
+    private static ReentrantLock audioPreparationLock(Music song, String fallback) {
         String key = song == null ? fallback : song.getStableKey();
-        return AUDIO_PREPARATION_LOCKS[(key.hashCode() & Integer.MAX_VALUE) % AUDIO_PREPARATION_LOCKS.length];
+        int slot = (key.hashCode() & Integer.MAX_VALUE) % AUDIO_PREPARATION_LOCKS.length;
+        return acquirePreparation(AUDIO_PREPARATION_LOCKS[slot], slot, 5000);
+    }
+
+    static ReentrantLock acquirePreparation(ReentrantLock lock, int slot, long timeoutMillis) {
+        try {
+            if (lock.tryLock(timeoutMillis, TimeUnit.MILLISECONDS)) return lock;
+            String message = "Audio preparation busy after " + timeoutMillis + " ms: slot " + slot;
+            System.err.println("[Music] " + message);
+            throw new IllegalStateException(message);
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Audio preparation cancelled", cancelled);
+        }
     }
 
     /** 音质在请求开始时确定。探测不下载、不解码，缺失时返回 null。 */
@@ -133,13 +148,16 @@ final class PlaybackFiles {
         // 只读探测不能被后台下载挡住；半成品不会以音频扩展名暴露。
         if (!downloadIfMissing) return cachedAudioFileLocked(playUrl, type, song, quality, false, false, isolatedQuality, publishRaw);
         // 手动点歌可能与自动预取命中同一曲；复用在途缓存，而不是互删同一个 .download。
-        synchronized (audioPreparationLock(song, playUrl)) {
+        var lock = audioPreparationLock(song, playUrl);
+        try {
             if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Audio preparation cancelled");
             try (var guard = song.isLocal() ? null : CacheGuard.song(song.getStableKey())) {
                 return cachedAudioFileLocked(playUrl, type, song, quality, downloadIfMissing, forceReload, isolatedQuality, publishRaw);
             } catch (IOException failure) {
                 throw new IllegalStateException("Cannot acquire shared song cache", failure);
             }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -303,7 +321,8 @@ final class PlaybackFiles {
     /** 统一探测并解码为经过校验的 float32 WAV，JSyn 只消费 PCM。 */
     static File resolvePlayableAudioFile(File sourceFile, Music song) {
         // 文件 PCM 缓存只能有一个写入者；锁在准备结束就释放，不包含模型分析。
-        synchronized (audioPreparationLock(song, sourceFile.getAbsolutePath())) {
+        var lock = audioPreparationLock(song, sourceFile.getAbsolutePath());
+        try {
             if (Thread.currentThread().isInterrupted()) throw new IllegalStateException("Audio preparation cancelled");
             File target = AudioCacheFiles.getDecodedWavFile(sourceFile);
             try (var guard = CacheGuard.song(CacheGuard.key(target.toPath()))) {
@@ -311,6 +330,8 @@ final class PlaybackFiles {
             } catch (IOException failure) {
                 throw new IllegalStateException("Cannot acquire shared decode cache", failure);
             }
+        } finally {
+            lock.unlock();
         }
     }
 

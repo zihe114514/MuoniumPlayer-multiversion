@@ -128,6 +128,24 @@ class OnlinePlaybackTest {
                 assertArrayEquals(wav, Files.readAllBytes(dest));
                 assertEquals(1, requests.get());
             }
+            var song = new Music("test", "test", "", 42, List.of(), List.of(),
+                    new Album(42, "album", "", List.of()), 6000, 0L, 0L, List.of());
+            var source = new OnlineAudio(url, Map.of(), "wav", song, "");
+            Path directory = Files.createDirectory(temp.resolve("music"));
+            var publications = new java.util.concurrent.atomic.AtomicInteger();
+            try (var owner = CacheGuard.writer(temp, song.getStableKey());
+                 var stream = ProgressiveMusic.open(source, 6000, directory, (raw, type) -> {
+                     publications.incrementAndGet();
+                     return null;
+                 })) {
+                stream.awaitDecoded();
+                assertNull(stream.failure());
+                assertNull(stream.stemSource());
+                assertEquals(0, publications.get());
+                assertEquals(2, requests.get());
+                assertNull(CacheGuard.tryWriter(temp, song.getStableKey()));
+            }
+            try (var files = Files.list(directory)) { assertEquals(0, files.count()); }
             try (var failed = ProgressiveMusic.open(url, Map.of(), 6000, temp, (raw, type) -> null)) {
                 failed.awaitDecoded();
                 assertFalse(failed.awaitingStemSource());

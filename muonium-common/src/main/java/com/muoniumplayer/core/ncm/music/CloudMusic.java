@@ -968,7 +968,9 @@ public class CloudMusic implements SharedConstants {
             PlayThread owner = (PlayThread) active;
             PlayThread.ManualSelection selection = owner.manualSelection;
             if (selection != null && owner.isSessionUsable(selection.session)) {
-                return new PlaybackPresentation(audible, selection.selectedSong, selection.requestNanos);
+                AudioPlayer outgoing = owner.ownedPlayer;
+                boolean paused = outgoing != null && outgoing.isUsable() && outgoing.isPausing() && !outgoing.isFinished();
+                return new PlaybackPresentation(audible, selection.selectedSong, selection.requestNanos, paused);
             }
         }
         return new PlaybackPresentation(audible, null, 0L);
@@ -1467,6 +1469,11 @@ public class CloudMusic implements SharedConstants {
             com.muoniumplayer.automix.inference.FoliaMusicSeparator.shutdown();
             AutomixWork.shutdown();
         }, "MuoniumPlayer-PlaybackShutdown"));
+    }
+
+    static String preparationFailure(FutureTask<Void> task, long elapsedNanos) {
+        if (task == null || task.isDone()) return "播放准备意外结束";
+        return elapsedNanos >= 90_000_000_000L ? "播放准备超时" : null;
     }
 
     private static class PlayThread extends Thread {
@@ -2282,6 +2289,30 @@ public class CloudMusic implements SharedConstants {
             CloudMusic.noteHeartbeatForResume();
         }
 
+        // The owner tick also covers tasks that never ran or exited without publishing a result.
+        private void checkPreparation(ManualSelection selection) {
+            if (selection == null || selection.failure != null) return;
+            synchronized (PLAYER_STATE_LOCK) {
+                if (selection != manualSelection && selection != naturalSelection) return;
+                if (selection.failure != null) return;
+                if (selection.ready != null) {
+                    AudioPlayer deck = selection.ready.deck;
+                    if (deck == null || !deck.isPrepared() || !deck.isUsable()) {
+                        selection.failure = new IllegalStateException("预备音频已失效");
+                    }
+                    return;
+                }
+                FutureTask<Void> task = selection.preparation;
+                long elapsed = System.nanoTime() - selection.requestNanos;
+                String reason = preparationFailure(task, elapsed);
+                if (reason == null) return;
+                selection.failure = new IllegalStateException(reason + " (" + selection.stage + ")");
+                if (task != null) task.cancel(true);
+                System.err.println("[Music] " + reason + " stage=" + selection.stage
+                        + " elapsedMs=" + elapsed / 1_000_000L + " natural=" + selection.naturalAdvance);
+            }
+        }
+
         private NaturalStep advanceNaturalSelection(AudioPlayer activePlayer) {
             ManualSelection natural = naturalSelection;
             if (natural != null && (natural.queueRevision != queueRevision
@@ -2289,6 +2320,7 @@ public class CloudMusic implements SharedConstants {
                 cancelNaturalSelection();
                 natural = null;
             }
+            checkPreparation(natural);
             if (natural != null && natural.failure != null && MediaStorage.memoryOnly()) {
                 // Optional preloading can lose a memory reservation to a manual selection.
                 cancelNaturalSelection();
@@ -3654,6 +3686,7 @@ public class CloudMusic implements SharedConstants {
             final boolean naturalAdvance;
             volatile long queueRevision;
             FutureTask<Void> preparation;
+            volatile String stage = "queue";
             volatile ArmedTrack ready;
             volatile Throwable failure;
 
@@ -3750,8 +3783,7 @@ public class CloudMusic implements SharedConstants {
                 // 已转交的播放牌只有一个所有者，重复预备会覆盖它并丢失释放路径。
                 if (selection.ready == null) {
                     try {
-                        selection.preparation = BackgroundWork.submitCancellable(
-                                () -> prepareManualSelection(selection), BackgroundWork.Priority.MANUAL);
+                        selection.preparation = BackgroundWork.submitPlayback(() -> prepareManualSelection(selection));
                     } catch (RuntimeException rejected) {
                         selection.failure = rejected;
                     }
@@ -3786,6 +3818,7 @@ public class CloudMusic implements SharedConstants {
             Music song = selection.selectedSong;
             try {
                 if (!selectionCurrent(selection, natural)) return;
+                selection.stage = "url";
                 Tuple<String, String> url = song.getPlayUrl();
                 if (!selectionCurrent(selection, natural)) return;
                 for (int attempt = 0; attempt < 2; attempt++) {
@@ -3793,8 +3826,10 @@ public class CloudMusic implements SharedConstants {
                     if (url != null) {
                         try {
                             File file = null;
+                            selection.stage = "stream";
                             if (!natural || MediaStorage.memoryOnly()) deck = PlaybackDeckFactory.tryProgressivePlayer(url, song, natural, startOffsetMillis);
                             if (deck == null) {
+                                selection.stage = "download/decode";
                                 file = PlaybackDeckFactory.getMusicFile(url, song);
                                 if (!selectionCurrent(selection, natural)) return;
                                 deck = new AudioPlayer(file);
@@ -3818,6 +3853,7 @@ public class CloudMusic implements SharedConstants {
                                     throw new IllegalStateException(trialFailureReason(song));
                                 }
                             }
+                            selection.stage = "prepare";
                             ArmedTrack ready = prepareSelectionStart(selection, natural, song, file, deck);
                             synchronized (PLAYER_STATE_LOCK) {
                                 if (!selectionCurrent(selection, natural)) return;
@@ -3833,6 +3869,7 @@ public class CloudMusic implements SharedConstants {
                         }
                     }
                     if (!selectionCurrent(selection, natural)) return;
+                    selection.stage = "fallback";
                     CrossSourceSwitcher.Match replacement = null;
                     if (attempt == 0 && CrossSourceSwitcher.canAutoSwitch(song)) {
                         replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
@@ -3875,7 +3912,7 @@ public class CloudMusic implements SharedConstants {
         }
 
         private boolean selectionCurrent(ManualSelection selection, boolean natural) {
-            return natural ? naturalSelectionCurrent(selection) : manualSelectionCurrent(selection);
+            return selection.failure == null && (natural ? naturalSelectionCurrent(selection) : manualSelectionCurrent(selection));
         }
 
         /** 固定短频谱交接：从歌曲开头起播，轻量 EQ，不等待分析、变速或移调。 */
@@ -3912,6 +3949,7 @@ public class CloudMusic implements SharedConstants {
             synchronized (PLAYER_STATE_LOCK) {
                 selection = manualSelection;
                 if (selection == null) return false;
+                checkPreparation(selection);
                 cancelArmedTrack();
             }
             if (selection.failure != null) return false;
