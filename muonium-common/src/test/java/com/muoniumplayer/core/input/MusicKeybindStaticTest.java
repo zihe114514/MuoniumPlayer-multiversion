@@ -53,6 +53,25 @@ class MusicKeybindStaticTest {
     }
 
     @Test
+    @DisplayName("九树接入快捷键提示，轮询车道也监听 IRC 按下沿")
+    void shortcutGuideHasHudAndInput() throws IOException {
+        for (String tree : TREES) {
+            checkGuide(tree, "src/main/java/com/muoniumplayer/", usesMixin(tree));
+        }
+        checkGuide("1.7.10-lwjgl3ify", "client/src/main/java/com/muoniumplayer/", false);
+    }
+
+    private static void checkGuide(String tree, String root, boolean mixin) throws IOException {
+        String client = stripComments(read(treeFile(tree, root + "MuoniumPlayerClient.java")));
+        assertTrue(client.contains("shortcuts.tick(") && client.contains("shortcuts.draw()"), tree);
+        assertTrue(client.contains("shortcuts.press(name)"), tree);
+        String handler = mixin ? "mixin/MusicKeybindMixin.java" : "compat/mc/MusicKeyPolling.java";
+        String input = stripComments(read(treeFile(tree, root + handler)));
+        assertTrue(input.contains("onShortcutPress(name)"), tree);
+        if (!mixin) assertTrue(input.contains("watched.add(chat)"), tree);
+    }
+
+    @Test
     @DisplayName("每棵树都注册九条动作，且先 reset 再注册")
     void everyTreeRegistersEveryAction() throws IOException {
         for (String tree : TREES) {

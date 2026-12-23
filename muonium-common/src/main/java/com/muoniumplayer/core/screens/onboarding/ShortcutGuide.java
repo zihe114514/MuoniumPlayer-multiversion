@@ -11,7 +11,6 @@ import static com.muoniumplayer.core.screens.onboarding.OnboardingUi.*;
 public final class ShortcutGuide {
     public record Shortcut(String label, boolean standard) {}
 
-    private static final double DURATION = 10;
     private Shortcut player;
     private Shortcut chat;
     private boolean finished;
@@ -28,23 +27,25 @@ public final class ShortcutGuide {
             lastFrame = 0;
             return false;
         }
-        if (OnboardingState.shortcutsSeen()) {
+        if (OnboardingState.shortcutsAcknowledged()) {
             finished = true;
             return false;
         }
         return true;
     }
 
+    public void acknowledge() {
+        if (finished) return;
+        finished = true;
+        OnboardingState.markShortcutsAcknowledged();
+    }
+
     public void draw() {
+        if (finished) return;
         long now = System.nanoTime();
         if (lastFrame != 0) elapsed += Math.min(.15, (now - lastFrame) / 1e9);
         lastFrame = now;
-        if (elapsed >= DURATION) {
-            finished = true;
-            OnboardingState.markShortcutsSeen();
-            return;
-        }
-        double fade = ease(Math.min((elapsed - .35) / .48, (DURATION - elapsed) / .55));
+        double fade = ease((elapsed - .35) / .48);
         if (fade <= 0) return;
         double width = RenderSystem.getWidth(), height = RenderSystem.getHeight();
         double scale = Math.min(1.25, Math.min(width / 465, height / 400));
@@ -86,11 +87,10 @@ public final class ShortcutGuide {
             cap(-58, 72, 30, "Ctrl", 0, 0);
         }
         double x = keyboard ? -8 : -148;
-        label(pf16bold, "MUONIUM   /   快捷键", x, 21, SOFT);
+        label(pf16bold, chat == null ? "按下快捷键打开" : "按下任一快捷键打开", x, 21, SOFT);
         action(x, chat == null ? 59 : 46, player, "打开播放器", AQUA, music);
         if (chat != null) action(x, 74, chat, "IRC 聊天", 0xffc2a7ff, 1 - music);
-        roundedRect(-159, 99, 318, 1.5, .75, LINE);
-        roundedGradient(-159, 99, 318 * (1 - seconds / DURATION), 1.5, .75, AQUA, 0xffc2a7ff);
+        roundedGradient(-159, 99, 318, 1.5, .75, AQUA, 0xffc2a7ff);
     }
 
     private static void row(double y, String keys, int count) {

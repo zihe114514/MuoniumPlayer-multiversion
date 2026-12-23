@@ -1,5 +1,7 @@
 package com.muoniumplayer;
 
+import com.muoniumplayer.core.screens.onboarding.ShortcutBindings;
+
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.input.MusicKeybindDispatch;
@@ -110,6 +112,19 @@ public final class MuoniumPlayerClient {
     private static final MuoniumPlayerClient INSTANCE = new MuoniumPlayerClient();
 
     private OpenAPIImpl api;
+
+    private final ShortcutBindings<KeyMapping> shortcuts = new ShortcutBindings<>(
+            KeyMapping::getName, key -> key.isUnbound() ? null : key.saveString(), KeyMapping::isDefault,
+            key -> key.getTranslatedKeyMessage().getString(), KeyMapping::same, key -> {
+                key.setDown(false);
+                key.setKey(InputConstants.UNKNOWN);
+            });
+
+    public void onShortcutPress(String name) {
+        shortcuts.press(name);
+    }
+
+    public KeyMapping shortcutChat() { return shortcuts.chat(); }
 
     private MuoniumPlayerClient() {
     }
@@ -250,6 +265,11 @@ public final class MuoniumPlayerClient {
         // 清单属性，本树全部 mixin 在 Forge 生产环境不加载（用户实测主菜单按键无反应）。
         // 改为每 tick 读硬件键态，两个加载器都成立；语义与旧实现一致（按下沿触发一次）。
         // 命中后入队，下一 tick 的 drain 执行换屏类动作（同一次按键的 charTyped 不会落进新输入框）。
+        shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
+                keyOpenMusic, mc.options.keyMappings, () -> {
+                    KeyMapping.resetMapping();
+                    mc.options.save();
+                });
         com.muoniumplayer.compat.mc.MusicKeyPolling.poll(mc);
         com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
 
@@ -480,7 +500,7 @@ public final class MuoniumPlayerClient {
             }
             boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
             boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen
+            boolean hudIdle = noScreen && !shortcuts.visible()
                     && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()
                     && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
@@ -578,6 +598,7 @@ public final class MuoniumPlayerClient {
 
             // 【只给开发验证】背景采集探针，-Dmuonium.debug.glass=false（默认）时整段不执行。
             com.muoniumplayer.render.skija.GlassBackdropProbe.renderIfDebugging();
+            if (open == null) shortcuts.draw();
         } finally {
             // 收尾本身也可能抛异常；不能让它盖住上面真正的根因。
             try {

@@ -40,7 +40,11 @@ abstract class MusicKeybindMixin {
         if (screen != null && screen.isInputCaptured()) {
             return;
         }
-        MusicKeybindDispatch.onKeyPressed(InputConstants.getKey(event).getName(), screen,
-                mc.level != null && mc.player != null);
+        String name = InputConstants.getKey(event).getName();
+        boolean inWorld = mc.level != null && mc.player != null;
+        if (inWorld && screen == null && mc.isWindowActive()) {
+            com.muoniumplayer.MuoniumPlayerClient.getInstance().onShortcutPress(name);
+        }
+        MusicKeybindDispatch.onKeyPressed(name, screen, inWorld);
     }
 }

@@ -61,7 +61,10 @@ public final class MusicKeyPolling {
         boolean inWorld = mc.theWorld != null && mc.thePlayer != null;
 
         Set<String> seenThisTick = new HashSet<>();
-        for (KeyBinding binding : MuoniumPlayerClient.playbackKeyBindings()) {
+        java.util.List<KeyBinding> watched = MuoniumPlayerClient.playbackKeyBindings();
+        KeyBinding chat = MuoniumPlayerClient.getInstance().shortcutChat();
+        if (chat != null) watched.add(chat);
+        for (KeyBinding binding : watched) {
             if (binding == null) {
                 continue;
             }
@@ -88,6 +91,8 @@ public final class MusicKeyPolling {
             }
             Boolean was = LAST_DOWN.put(name, down);
             if (down && !Boolean.TRUE.equals(was) && !suppressed && !mouseWhileScreenOpen) {
+                MuoniumPlayerClient.getInstance().onShortcutPress(name);
+                if (binding == chat) continue;
                 MusicKeybindDispatch.onKeyPressed(name, dispatchScreen, inWorld);
             }
         }

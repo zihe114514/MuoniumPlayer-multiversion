@@ -1,6 +1,7 @@
 package com.muoniumplayer.mixin;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.muoniumplayer.MuoniumPlayerClient;
 import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
@@ -40,7 +41,11 @@ abstract class MusicKeybindMixin {
         if (screen != null && screen.isInputCaptured()) {
             return;
         }
-        MusicKeybindDispatch.onKeyPressed(InputConstants.getKey(event).getName(), screen,
-                mc.level != null && mc.player != null);
+        String name = InputConstants.getKey(event).getName();
+        boolean inWorld = mc.level != null && mc.player != null;
+        if (inWorld && screen == null && mc.isWindowActive()) {
+            MuoniumPlayerClient.getInstance().onShortcutPress(name);
+        }
+        MusicKeybindDispatch.onKeyPressed(name, screen, inWorld);
     }
 }

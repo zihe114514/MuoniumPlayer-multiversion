@@ -70,7 +70,10 @@ public final class MusicKeyPolling {
             typingInEditBox = focused instanceof EditBox && ((EditBox) focused).canConsumeInput();
         }
         Set<String> seenThisTick = new HashSet<String>();
-        for (KeyMapping mapping : MuoniumPlayerClient.playbackKeyMappings()) {
+        java.util.List<KeyMapping> watched = MuoniumPlayerClient.playbackKeyMappings();
+        KeyMapping chat = MuoniumPlayerClient.getInstance().shortcutChat();
+        if (chat != null) watched.add(chat);
+        for (KeyMapping mapping : watched) {
             InputConstants.Key key;
             try {
                 key = InputConstants.getKey(mapping.saveString());
@@ -103,6 +106,8 @@ public final class MusicKeyPolling {
             }
             Boolean was = LAST_DOWN.put(name, down);
             if (down && !Boolean.TRUE.equals(was) && !typingInEditBox && !mouseWhileScreenOpen) {
+                MuoniumPlayerClient.getInstance().onShortcutPress(name);
+                if (mapping == chat) continue;
                 MusicKeybindDispatch.onKeyPressed(name, screen,
                         mc.level != null && mc.player != null);
             }

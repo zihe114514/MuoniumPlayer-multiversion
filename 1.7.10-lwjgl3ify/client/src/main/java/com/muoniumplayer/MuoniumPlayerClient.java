@@ -1,5 +1,7 @@
 package com.muoniumplayer;
 
+import com.muoniumplayer.core.screens.onboarding.ShortcutBindings;
+
 import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.api.events.EventRender2D;
 import com.muoniumplayer.api.features.ExtensionModule;
@@ -95,6 +97,18 @@ public final class MuoniumPlayerClient {
     private static Field tickerCurrentMusicField;
     private static Field tickerTimeUntilNextField;
 
+    private final ShortcutBindings<KeyBinding> shortcuts = new ShortcutBindings<>(
+            KeyBinding::getKeyDescription, MusicKeyPolling::keyNameOf,
+            key -> key.getKeyCode() == key.getKeyCodeDefault(),
+            key -> net.minecraft.client.settings.GameSettings.getKeyDisplayString(key.getKeyCode()),
+            (a, b) -> a.getKeyCode() == b.getKeyCode(), key -> key.setKeyCode(0));
+
+    public void onShortcutPress(String name) {
+        shortcuts.press(name);
+    }
+
+    public KeyBinding shortcutChat() { return shortcuts.chat(); }
+
     private MuoniumPlayerClient() {
     }
 
@@ -175,6 +189,11 @@ public final class MuoniumPlayerClient {
         com.muoniumplayer.compat.mc.CineProbe.tick(mc);
 
         // 播放快捷键（主菜单/暂停菜单/游戏内全局生效，零 Mixin 硬件轮询）
+        shortcuts.tick(mc.thePlayer != null && mc.theWorld != null && mc.currentScreen == null && Display.isActive(),
+                keyOpenMusic, mc.gameSettings.keyBindings, () -> {
+                    KeyBinding.resetKeyBindingArrayAndHash();
+                    mc.gameSettings.saveOptions();
+                });
         MusicKeyPolling.poll(mc);
         MusicKeybindDispatch.drain();
         // 消费原版 KeyBinding 计数，避免其它逻辑读到残留点击
@@ -338,7 +357,7 @@ public final class MuoniumPlayerClient {
             }
             boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
             boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen
+            boolean hudIdle = noScreen && !shortcuts.visible()
                     && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()
                     && !CloudMusic.hasLiveTrack();
@@ -404,6 +423,7 @@ public final class MuoniumPlayerClient {
                     widget.render();
                 }
             }
+            if (rawOpen == null) shortcuts.draw();
         } finally {
             try {
                 api.getGLStateManager().popMatrix();

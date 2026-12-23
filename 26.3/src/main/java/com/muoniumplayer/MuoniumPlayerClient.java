@@ -1,5 +1,7 @@
 package com.muoniumplayer;
 
+import com.muoniumplayer.core.screens.onboarding.ShortcutBindings;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
@@ -20,7 +22,6 @@ import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.KeyMapping;
 import com.mojang.blaze3d.platform.InputConstants;
-import com.muoniumplayer.core.screens.onboarding.ShortcutGuide;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import net.minecraft.client.gui.screens.Screen;
@@ -122,6 +123,17 @@ public final class MuoniumPlayerClient {
     private static final MuoniumPlayerClient INSTANCE = new MuoniumPlayerClient();
 
     private OpenAPIImpl api;
+
+    private final ShortcutBindings<KeyMapping> shortcuts = new ShortcutBindings<>(
+            KeyMapping::getName, key -> key.isUnbound() ? null : key.saveString(), KeyMapping::isDefault,
+            key -> key.getTranslatedKeyMessage().getString(), KeyMapping::same, key -> {
+                key.setDown(false);
+                key.setKey(InputConstants.UNKNOWN);
+            });
+
+    public void onShortcutPress(String name) {
+        shortcuts.press(name);
+    }
 
     private MuoniumPlayerClient() {
     }
@@ -235,61 +247,6 @@ public final class MuoniumPlayerClient {
 
     // ==================== 事件桥接 ====================
 
-    private final ShortcutGuide shortcuts = new ShortcutGuide();
-    private boolean checkedBindings;
-    private boolean showShortcuts;
-
-    // Vanilla actions in 26.3 Options. Mods can register under vanilla categories too.
-    private static final java.util.Set<String> VANILLA_KEYS = java.util.Set.of(
-            "key.advancements", "key.attack", "key.back", "key.chat", "key.command", "key.drop",
-            "key.forward", "key.friends", "key.fullscreen", "key.inventory", "key.jump", "key.left",
-            "key.loadToolbarActivator", "key.pickItem", "key.playerlist", "key.quickActions", "key.right",
-            "key.saveToolbarActivator", "key.screenshot", "key.smoothCamera", "key.sneak",
-            "key.socialInteractions", "key.spectatorHotbar", "key.spectatorOutlines", "key.sprint",
-            "key.swapOffhand", "key.toggleGui", "key.togglePerspective", "key.toggleSpectatorShaderEffects", "key.use");
-
-    private void updateShortcuts(Minecraft mc) {
-        boolean playing = mc.level != null && mc.player != null && mc.gui.screen() == null && mc.isWindowActive();
-        if (!playing) checkedBindings = false;
-        if (playing && !checkedBindings && keyOpenMusic != null) {
-            KeyMapping chat = null;
-            for (KeyMapping key : mc.options.keyMappings) {
-                if ("key.muonium.open_irc".equals(key.getName())) chat = key;
-            }
-            boolean changed = false;
-            for (KeyMapping key : mc.options.keyMappings) {
-                String name = key.getName();
-                if (key == keyOpenMusic || key == chat || key.isUnbound() || name.startsWith("key.muonium.")
-                        || VANILLA_KEYS.contains(name) || name.startsWith("key.debug.") || name.startsWith("key.hotbar.")) continue;
-                if (conflicts(keyOpenMusic, key) || conflicts(chat, key)) {
-                    System.out.println("[Muonium] Unbinding " + name + " from " + key.saveString());
-                    key.setDown(false);
-                    key.setKey(InputConstants.UNKNOWN);
-                    changed = true;
-                }
-            }
-            if (changed) {
-                KeyMapping.resetMapping();
-                mc.options.save();
-            }
-            shortcuts.bindings(shortcut(keyOpenMusic, "右 Shift"), chat == null ? null : shortcut(chat, "右 Alt"));
-            checkedBindings = true;
-        }
-        boolean visible = shortcuts.visible(playing);
-        if (visible != showShortcuts) com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
-        showShortcuts = visible;
-    }
-
-    private static boolean conflicts(KeyMapping owner, KeyMapping other) {
-        return owner != null && !owner.isUnbound() && owner.saveString().equals(other.saveString()) && owner.same(other);
-    }
-
-    private static ShortcutGuide.Shortcut shortcut(KeyMapping key, String standard) {
-        if (key.isUnbound()) return new ShortcutGuide.Shortcut("未绑定", false);
-        if (key.isDefault()) return new ShortcutGuide.Shortcut(standard, true);
-        return new ShortcutGuide.Shortcut(key.getTranslatedKeyMessage().getString(), false);
-    }
-
     /**
      * 客户端 Tick（对应 1.8.9 的 {@code TickEvent.ClientTickEvent} END 阶段）：
      *  - 驱动 OpenAPI EventHandler.onLoop()
@@ -301,11 +258,15 @@ public final class MuoniumPlayerClient {
             return;
         }
 
-        updateShortcuts(mc);
 
         // ---- 播放快捷键的排队动作 ----
         // mixin 只入队，这里在 tick 上执行（与旧轮询时机一致，避开 keyPress 之后
         // 同一次按键的 charTyped 打进刚打开的搜索框）。API 未就绪时留在队列里，下一 tick 再试。
+        shortcuts.tick(mc.player != null && mc.level != null && mc.gui.screen() == null && mc.isWindowActive(),
+                keyOpenMusic, mc.options.keyMappings, () -> {
+                    KeyMapping.resetMapping();
+                    mc.options.save();
+                });
         com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
 
         // ---- Gnetum 共存兼容：检测 + 自动关 Muonium HUD 元素缓存 + 聊天栏告知 ----
@@ -538,8 +499,8 @@ public final class MuoniumPlayerClient {
                 com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
             }
             boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
-            boolean bypassThrottle = !noScreen || showShortcuts;
-            boolean hudIdle = noScreen
+            boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen && !shortcuts.visible()
                     && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()
                     && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
@@ -625,10 +586,10 @@ public final class MuoniumPlayerClient {
                 }
             }
 
-            if (open == null && showShortcuts) shortcuts.draw();
 
             // 【只给开发验证】背景采集探针，-Dmuonium.debug.glass=false（默认）时整段不执行。
             com.muoniumplayer.render.skija.GlassBackdropProbe.renderIfDebugging();
+            if (open == null) shortcuts.draw();
         } finally {
             // 收尾本身也可能抛异常；不能让它盖住上面真正的根因。
             try {
