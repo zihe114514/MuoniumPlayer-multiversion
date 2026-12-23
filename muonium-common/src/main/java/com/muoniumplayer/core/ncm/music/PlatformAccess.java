@@ -1,12 +1,16 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.kugou.KuGouDevice;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 
 /**
  * 「这台机器在某个平台上到底是什么身份」的唯一事实层。
  *
  * <p>存在的理由是一件事：房间里的「谁能替别人解出这首歌」以前是用<b>登录态</b>当会员态用的
- * （{@code NeteaseMusicService.isLoggedIn} 的真名就叫 {@code vip}，代码注释里自己承认了这是猜）。
+ * （{@code MusicServices.isLoggedIn} 的真名就叫 {@code vip}，代码注释里自己承认了这是猜）。
  * 登录了但不是会员的人会被服务端当成最可能答上的人问到，答出来的又必然是试听片段，
  * 于是整房的求助窗口白等一轮。这里把三件事拆开，各答各的：</p>
  *
@@ -59,7 +63,7 @@ public final class PlatformAccess {
                     // 掉进 default 会为了问登录态去初始化一整套网易云会话（同 SPOTIFY 的坑）。
                     return com.muoniumplayer.core.ncm.apple.AppleMusicService.isLoggedIn();
                 default:
-                    return NeteaseMusicService.isLoggedIn(platform);
+                    return MusicServices.isLoggedIn(platform);
             }
         } catch (Throwable ignored) {
             return false;
@@ -94,10 +98,10 @@ public final class PlatformAccess {
                 case QQ:
                     // 登录包与 QQUserInfo 里都没有会员字段可查（上游就没给）。登录了也只能说「说不准」，
                     // 是否绿钻交给播放时的试听检测那一级去拦，这里不替它猜。
-                    return NeteaseMusicService.isLoggedIn(MusicPlatform.QQ) ? null : Boolean.FALSE;
+                    return MusicServices.isLoggedIn(MusicPlatform.QQ) ? null : Boolean.FALSE;
                 case YOUTUBE:
                     // YTM Premium 状态本机没有可靠只读来源，同上：登录了也不谎报。
-                    return NeteaseMusicService.isLoggedIn(MusicPlatform.YOUTUBE) ? null : Boolean.FALSE;
+                    return MusicServices.isLoggedIn(MusicPlatform.YOUTUBE) ? null : Boolean.FALSE;
                 case KUWO:
                 case MIGU:
                 case GD:
@@ -108,7 +112,7 @@ public final class PlatformAccess {
                 case APPLE:
                     // Apple 的订阅档位在 cookies 里没有可查的只读字段；登录了也不谎报，
                     // 交给试听片段检测那一级去拦（同 QQ / YouTube 的「说不准」语义）。
-                    return NeteaseMusicService.isLoggedIn(MusicPlatform.APPLE) ? null : Boolean.FALSE;
+                    return MusicServices.isLoggedIn(MusicPlatform.APPLE) ? null : Boolean.FALSE;
                 default:
                     return null;
             }

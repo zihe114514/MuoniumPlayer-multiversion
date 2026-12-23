@@ -121,7 +121,7 @@ class KuGouStaticTest {
         assertFalse(outsidePrivUrl.contains("\"/v6/priv_url\""),
                 "/v6 只许出现在 privUrl 一个方法里：主路径 /v5/url 与老 cdn 都不许改走它");
 
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("isKuGouPrivUrlFallbackEnabled()"),
                 "备选取流必须受开关保护，默认关");
         int normal = service.indexOf("KuGouMusicApi.resolvePlayback(track, target,");
@@ -209,13 +209,13 @@ class KuGouStaticTest {
         String api = read("KuGouMusicApi.java");
         assertTrue(api.contains("public static final String AUDIO_CACHE_EPOCH"),
                 "缓存世代标记要有唯一出处，不能散落在播放侧");
-        String cloud = readService("CloudMusic.java");
-        assertTrue(cloud.contains("KuGouMusicApi.AUDIO_CACHE_EPOCH"), "缓存名要真的用上这个标记");
-        assertTrue(cloud.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"),
+        String files = readService("PlaybackFiles.java");
+        assertTrue(files.contains("KuGouMusicApi.AUDIO_CACHE_EPOCH"), "缓存名要真的用上这个标记");
+        assertTrue(files.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"),
                 "只有酷狗丢缓存：别的音源没有静默换歌的问题，不该跟着重下");
-        assertTrue(cloud.contains("String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
+        assertTrue(files.contains("String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "缓存键必须走统一的构造函数");
-        assertTrue(cloud.contains("removeOtherQualityCaches(musicCacheDir, song, quality.getQuality())"),
+        assertTrue(files.contains("removeOtherQualityCaches(musicCacheDir, song, quality.getQuality())"),
                 "「删掉其它音质」的前缀也来自同一个构造函数，否则改名规则会与淘汰逻辑脱节");
     }
 
@@ -239,13 +239,16 @@ class KuGouStaticTest {
                         + "页内逐首去重会把歌单里合法的重复曲目吞掉");
         assertTrue(api.contains("COLLECTION_TRACK_MAX_PAGES"),
                 "翻页要有绝对页数上限，防上游异常回包把循环拖死");
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("KuGouMusicApi.collectionTracks(collectionIdOf(id), target)"),
                 "云端歌单的载入上限要跟着期望值走，不能钉死在 300");
         assertTrue(service.contains("分页加载中断"),
                 "null（中途失败）要转成异常，让 PlayList 保持未加载以便重试");
         String playList = readService("dto/PlayList.java");
-        assertTrue(playList.contains(".playlistTracks(getPlatformPlaylistId(), count > 0 ? count : 300)"),
+        assertTrue(playList.contains("PlaylistService.loadTracks(this)"));
+        String dispatch = readService("library/PlaylistService.java");
+        assertTrue(dispatch.contains("case KUGOU -> KuGouMusicService.playlistTracks(id, count > 0 ? count : 300)")
+                        && dispatch.contains("int count = playlist.getCount()"),
                 "歌单曲目数要传给服务层，否则分页循环不知道该取多少");
     }
 
@@ -264,7 +267,7 @@ class KuGouStaticTest {
                 "升级畅听依赖已领到的时长，必须第二条调用");
         assertTrue(api.contains("application/x-www-form-urlencoded"),
                 "两条领取接口都是 form 表单 POST，参数走查询串参与签名");
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("KuGouProfile.CONCEPT") && service.contains("dailyVipClaimMark"),
                 "只在概念版身份下发起，且每账号每天最多试一次（进程内去重）");
         assertTrue(service.contains("runAsync"),

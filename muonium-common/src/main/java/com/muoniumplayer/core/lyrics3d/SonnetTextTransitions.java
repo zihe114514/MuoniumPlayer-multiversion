@@ -31,11 +31,15 @@ final class SonnetTextTransitions implements AutoCloseable {
     private RuntimeEffect glitch;
     private RuntimeEffectBuilder builder;
 
+    static boolean filtered(SonnetTextMotion.Transition transition) {
+        return transition.blur > 0.01 || transition.glitch > 0.001;
+    }
+
     ImageFilter filter(SonnetTextMotion.Transition transition, float width, float height) {
+        if (!filtered(transition)) return null;
         if (transition.blur > 0.01) {
             return ImageFilter.makeBlur((float) transition.blur, (float) transition.blur, FilterTileMode.DECAL);
         }
-        if (transition.glitch <= 0.001) return null;
         if (glitch == null) {
             glitch = RuntimeEffect.makeForShader(GLITCH);
             builder = new RuntimeEffectBuilder(glitch);

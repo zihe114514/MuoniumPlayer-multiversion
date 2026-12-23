@@ -11,10 +11,10 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.7.5-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-3.0.0-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.7.10%20%7C%201.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![加载器](https://img.shields.io/badge/%E5%8A%A0%E8%BD%BD%E5%99%A8-Fabric%20%7C%20Forge%20%7C%20NeoForge-7a4fd0?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-e08a1e?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-2f7fd0?style=flat-square&labelColor=2b2b33)](#全平台)
@@ -27,7 +27,7 @@
 
 <sub>技术问题、玩法交流、抢先看新版本 —— <a href="https://qm.qq.com/q/uNHkCoTusU">点此加群</a></sub>
 
-[演示](#演示) &nbsp;·&nbsp; [音源](#10-个聚合音源一个播放器) &nbsp;·&nbsp; [LX 脚本](#lx-自定义脚本音源) &nbsp;·&nbsp; [音效](#音效系统蝰蛇音效--jamesdsp--场景声学) &nbsp;·&nbsp; [一起听](#一起听三种开法两种不需要服务端) &nbsp;·&nbsp; [汽水](#汽水音乐用你自己的会员听完整版) &nbsp;·&nbsp; [版本](#支持的版本) &nbsp;·&nbsp; [安装](#安装三步装好) &nbsp;·&nbsp; [赞助](#赞助)
+[演示](#演示) &nbsp;·&nbsp; [音源](#10-个聚合音源一个播放器) &nbsp;·&nbsp; [LX 脚本](#lx-自定义脚本音源) &nbsp;·&nbsp; [音效](#音效系统蝰蛇音效--jamesdsp--场景声学) &nbsp;·&nbsp; [一起听](#一起听与-irc) &nbsp;·&nbsp; [汽水](#汽水音乐用你自己的会员听完整版) &nbsp;·&nbsp; [版本](#支持的版本) &nbsp;·&nbsp; [安装](#安装三步装好) &nbsp;·&nbsp; [赞助](#赞助)
 
 </div>
 
@@ -82,6 +82,20 @@
 ---
 
 ## 功能
+
+### 3.0.0 更新
+
+> **Forge / NeoForge 热修提醒**　如果你在修复前下载了 1.20.1 Forge 或任一 NeoForge 版 3.0.0，请从[夸克网盘](https://pan.quark.cn/s/8b69a95da26c)重新下载。修复包解决了启动时加载内嵌 IRC 失败的问题，版本号和文件名保持不变。退出游戏后替换旧 JAR，只保留一份。Fabric 和 1.7.10 用户无需重下。
+
+- **新增 GTNH 支持**。Minecraft 1.7.10 请选用 lwjgl3ify 专用包，使用 Java 17–25 启动。
+- **一起听和 IRC**。默认按右 Shift 打开播放器，右 Alt 打开 IRC。双方登录 IRC 后，可用 6 位邀请码加入好友房间。
+- **首次引导**。进入世界后会显示当前快捷键。与播放器或 IRC 快捷键冲突的其他模组绑定会自动解除，可在控制设置里重新分配。
+- **设置与存储**。同一系统用户下的游戏实例默认共享设置和加密账号库。导入旧设置会覆盖共享的同名设置。支持迁移用户数据和媒体缓存。
+- **播放体验**。优化播放器响应、灵动岛动画与 3D 歌词，修复首次引导黑屏和 HUD 闪烁。
+
+### 2.8.1 更新
+
+引入 SPlayer 界面、随身分轨和多音响舞台，新增 Minecraft 26.4 支持，并提供 Direct3D 12 与 Vulkan 渲染适配。[查看完整更新日志](https://melodifymc.cc.cd/changelog.html)
 
 ### 2.7.5 更新
 
@@ -195,12 +209,13 @@
 - 和蝰蛇 / JamesDSP 互不打架：它修饰的是处理完的最终信号，三层效果可以同时开
 - 音效调音台新增「场景声学」页，总开关、分项（水下 / 封闭 / 降水）、强度档都能调；HUD 设置里也有一份
 
-### 一起听：三种开法，两种不需要服务端
+### 一起听与 IRC
 
-和朋友听同一首歌。**直连与局域网两种开法什么都不用装** —— 服主不装插件、也不用开服务器：
+正式整合包已内嵌 IRC，无需单独安装。使用好友房间时，房主和好友先登录 IRC。房主创建房间后分享 6 位邀请码，好友在「一起听」里选择「加入好友房间」并输入邀请码。
 
 | 开法 | 需要什么 | 房主退出服务器后 |
 | --- | --- | --- |
+| **好友房间** | 双方登录 IRC，使用 6 位邀请码 | 房主关闭游戏后房间解散 |
 | **服务器房间** | 服主装 [mpsync](https://github.com/zihe114514/mpsync) | 房间结束 |
 | **直连房间** | 什么都不用装 | **房间照常继续** |
 | **局域网房间** | 什么都不用装，同一网络自动发现 | **房间照常继续** |
@@ -406,10 +421,11 @@ Windows / Linux / macOS / Android，电脑和手机启动器都能跑。
 
 ## 支持的版本
 
-共 7 个 Minecraft 版本、14 个构建（Fabric 7 个、NeoForge 6 个、Forge 1 个）。
+共 9 个 Minecraft 版本、17 个构建（Fabric 8 个、NeoForge 7 个、Forge 2 个）。
 
 | Minecraft | 加载器 | Java |
 | --- | --- | --- |
+| 1.7.10 | Forge 10.13.4.1614 + lwjgl3ify | 17–25 |
 | 1.20.1 | Fabric / Forge | 17 |
 | 1.21.1 | Fabric / NeoForge | 21 |
 | 1.21.10 | Fabric / NeoForge | 21 |
@@ -417,6 +433,7 @@ Windows / Linux / macOS / Android，电脑和手机启动器都能跑。
 | 26.1.2 | Fabric / NeoForge | 25 |
 | 26.2 | Fabric / NeoForge | 25 |
 | 26.3 | Fabric / NeoForge | 25 |
+| 26.4 | Fabric / NeoForge | 25 |
 
 > 1.20.1 那一代配的是 Forge 而不是 NeoForge —— 当时整合包生态还在 Forge 上。
 
@@ -424,8 +441,8 @@ Windows / Linux / macOS / Android，电脑和手机启动器都能跑。
 
 ## 安装：三步装好
 
-1. **选好版本与加载器** —— 不确定就去看启动器里整合包的详情
-2. **装前置** —— Fabric 侧装 Fabric API；Forge / NeoForge 侧无需额外前置
+1. 在启动器中确认 Minecraft 版本和加载器，从[夸克网盘](https://pan.quark.cn/s/8b69a95da26c)下载匹配的正式包。需要 IRC 时请选择正式签名包，CI 产物不含 IRC。
+2. Fabric 需要对应版本的 Fabric API。1.7.10 需要 lwjgl3ify，不能用 Java 8 启动。
 3. **丢进 mods，开听** —— jar 放进 `.minecraft/mods/`，进游戏按 **右 Shift** 打开播放器
 
 Windows 开箱即用；Linux 与安卓首次启动自动补齐组件，按提示重启即可。
@@ -538,7 +555,7 @@ MuoniumPlayer 是一个 **Minecraft 音乐播放器 Mod**，把完整的音乐�
 
 **关键词**：Minecraft 音乐播放器、我的世界音乐 Mod、Minecraft 内置音乐、游戏内听歌、MC 听歌 Mod、网易云音乐 Minecraft、QQ 音乐 Mod、酷狗音乐 Mod、汽水音乐 Mod、Apple Music Mod、电台播客 Mod、逐字歌词 Mod、3D 歌词、游戏内歌词显示、一起听、同步听歌、无缝切歌、Fabric 音乐 Mod、Forge 音乐 Mod、NeoForge 音乐 Mod、Minecraft music player、in-game music mod、Minecraft Spotify。
 
-支持 **1.20.1 / 1.21.1 / 1.21.10 / 1.21.11 / 26.1.2 / 26.2 / 26.3**，加载器 **Fabric / Forge / NeoForge**，平台 **Windows / Linux / macOS / Android**。
+支持 **1.7.10（lwjgl3ify） / 1.20.1 / 1.21.1 / 1.21.10 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4**，加载器 **Fabric / Forge / NeoForge**，平台 **Windows / Linux / macOS / Android**。
 
 ---
 

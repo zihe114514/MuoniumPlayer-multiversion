@@ -27,21 +27,26 @@ final class TextBlobCache implements AutoCloseable {
         if (previous == null) {
             characters += text.length();
         } else if (previous != blob) {
-            previous.close();
+            release(previous);
         }
         Iterator<Map.Entry<String, TextBlob>> entries = blobs.entrySet().iterator();
         while (blobs.size() > maxEntries || characters > maxCharacters) {
             Map.Entry<String, TextBlob> oldest = entries.next();
             characters -= oldest.getKey().length();
-            oldest.getValue().close();
+            release(oldest.getValue());
             entries.remove();
         }
+    }
+
+    private static void release(TextBlob blob) {
+        MotionTextMasks.discard(blob);
+        blob.close();
     }
 
     @Override
     public void close() {
         for (TextBlob blob : blobs.values()) {
-            blob.close();
+            release(blob);
         }
         blobs.clear();
         characters = 0;

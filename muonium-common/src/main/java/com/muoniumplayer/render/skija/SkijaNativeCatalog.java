@@ -103,7 +103,7 @@ final class SkijaNativeCatalog {
                                 Map<String, String> env, boolean androidMarker) {
         String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
         String arch = archOf(osArch);
-        boolean windows = os.contains("win");
+        boolean windows = os.startsWith("win");
         boolean macos = os.contains("mac") || os.contains("darwin");
         if (windows) {
             return "windows/" + arch;

@@ -43,6 +43,8 @@ class Port1211StaticTest {
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens", "GuiUpdateNotice.java"));
     private static final Path SKIJA_HOST =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "render", "skija", "SkijaHost.java"));
+    private static final Path WORLD_BILLBOARD =
+            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "compat", "mc", "WorldBillboard.java"));
 
     @Test
     @DisplayName("版本声明一致：1.21.1 / fabric-api / neoforge 21.1 / Java 21")
@@ -475,15 +477,26 @@ class Port1211StaticTest {
     }
 
     @Test
-    @DisplayName("标题界面可用播放器键且从播放器关闭后返回标题界面")
+    @DisplayName("标题界面可用播放器键，且按键改由原始按键分派而不是 tick 轮询")
     void musicPlayerCanOpenAndReturnFromTitleScreen() throws IOException {
+        // 2026-12：快捷键不再靠 tick 轮询 consumeClick —— 原版只在没有界面打开时喂点击计数，
+        // 标题界面里的按键永远拿不到。本树改为 MusicKeybindMixin 消费 KeyboardHandler#keyPress，
+        // 经共享 MusicKeybindDispatch 分派；播放器入口在 ANY 范围，标题界面同样生效。
         String client = stripComments(read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "MuoniumPlayerClient.java"))));
-        int titleGate = client.indexOf("mc.screen instanceof net.minecraft.client.gui.screens.TitleScreen");
-        int titleOpen = client.indexOf("keyOpenMusic.consumeClick()", titleGate);
-        int worldGate = client.indexOf("mc.player != null && mc.screen == null", titleGate);
-        assertTrue(titleGate >= 0 && titleOpen > titleGate && worldGate > titleOpen,
-                "标题界面只开放播放器快捷键，世界内热键分支保持独立");
+        assertFalse(client.contains("consumeClick()"),
+                "tick 轮询拿不到菜单里的按键，播放快捷键必须走 MusicKeybindMixin");
+        int openPlayer = client.indexOf("MusicKeybindDispatch.Action.OPEN_PLAYER");
+        assertTrue(openPlayer >= 0 && client.contains("MusicKeybindDispatch.Scope.ANY"),
+                "播放器入口必须注册为任意界面可用，否则标题界面按不开");
+
+        String mixin = read(ROOT.resolve("src/main/java/com/muoniumplayer/mixin/MusicKeybindMixin.java"));
+        assertTrue(mixin.contains("@Mixin(KeyboardHandler.class)")
+                        && mixin.contains("keyPress(JIIII)V")
+                        && mixin.contains("at = @At(\"HEAD\"), require = 1"),
+                "本树必须挂在已核实的 keyPress(JIIII)V 入口，注入缺失必须失败");
+        assertTrue(mixin.contains("MusicKeybindDispatch.onKeyPressed("),
+                "原始按键必须交给共享分派表");
 
         String api = stripComments(read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "api", "impl", "OpenAPIImpl.java"))));
@@ -491,6 +504,46 @@ class Port1211StaticTest {
                 "从标题界面进入的 ExtensionScreen 必须记住主菜单返回目标");
         assertTrue(api.contains("mc.setScreen(returnScreen)"),
                 "关闭播放器时应恢复标题界面，而不是清成空屏");
+    }
+
+    @Test
+    void trailStateIsRestoredBeforeImmediateWorldDraws() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertFalse(billboard.contains("beginOffscreenBatch("), "世界收批不能发生在离屏状态内");
+        int start = host.indexOf("static boolean renderOffscreen(Runnable draw)");
+        String method = host.substring(start, host.indexOf("static DirectContext context()", start));
+        int capture = method.indexOf("SNAPSHOT.capture()");
+        int draw = method.indexOf("draw.run()");
+        int cleanup = method.indexOf("finally");
+        assertTrue(capture >= 0 && capture < method.indexOf("try {") && method.indexOf("try {") < draw
+                && draw == method.lastIndexOf("draw.run()") && draw < cleanup
+                && cleanup < method.indexOf("restoreMinecraftState()"));
+        String snapshot = host.substring(host.indexOf("void capture()"), host.indexOf("void restore()"));
+        assertTrue(snapshot.contains("GL_VIEWPORT, viewport") && host.contains("SNAPSHOT.viewport"));
+        assertTrue(host.contains("GlStateManager._viewport(vp[0], vp[1], vp[2], vp[3])")
+                && host.contains("GL11.glViewport(vp[0], vp[1], vp[2], vp[3])"),
+                "Sodium 会跳过缓存命中的 _viewport，必须写回真实视口");
+    }
+
+    @Test
+    @DisplayName("动态缓冲失效名与行辉光批次都有防线")
+    void 缓冲恢复与辉光刷新不会留下幽灵顶点() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        assertTrue(host.contains("glIsVertexArray(vertexArray)")
+                        && host.contains("glIsBuffer(buffer)")
+                        && host.contains("restoreArrayBuffer(arrayBuffer)")
+                        && host.contains("GL_DRAW_FRAMEBUFFER_BINDING")
+                        && host.contains("restoreFramebuffer(SNAPSHOT.drawFramebuffer)"),
+                "1.21.1 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        int upload = billboard.indexOf("glowTex.upload();");
+        int match = billboard.lastIndexOf("glowRl.equals(pendingEffectRl)", upload);
+        int flush = billboard.indexOf("buffers.endBatch(currentGlyphType(glowRl))", match);
+        int release = billboard.indexOf("release(glowRl)", flush);
+        assertTrue(match > billboard.indexOf("void drawGlowBackdrop(") && match < flush
+                        && flush < release && release < upload,
+                "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 
     private static boolean usesAwtClipboard(Path file) {

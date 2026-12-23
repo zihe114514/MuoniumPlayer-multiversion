@@ -1,12 +1,13 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.core.ncm.music.LocalMusicLibrary;
-import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
+import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
+import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -14,6 +15,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel;
+import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.ui.PartyIcons;
 
 /**
@@ -32,10 +34,8 @@ import com.muoniumplayer.party.ui.PartyIcons;
  */
 public final class PlaylistCreateSheet extends NcmSheet {
 
-    private static final double INSET = 24.0;
+    private static final double INSET = PlaylistFormLayout.INSET;
     private static final double FIELD_H = 64.0;
-    private static final double FOOTER_H = 94.0;
-    private static final double BUTTON_GAP = 12.0;
     /** 歌单名上限。40 个汉字足够表达任何一张单子，再长侧栏那一行也放不下。 */
     private static final int NAME_LIMIT = 40;
     /** 网易云歌单简介的上限。 */
@@ -59,13 +59,13 @@ public final class PlaylistCreateSheet extends NcmSheet {
     private boolean folderImportInFlight;
 
     private boolean isQQCloudMode() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.QQ
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+        return MusicServices.getCurrentPlatform() == MusicPlatform.QQ
+                && MusicServices.isLoggedIn(MusicPlatform.QQ);
     }
 
     private boolean isBodianCloudMode() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.BODIAN
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
+        return MusicServices.getCurrentPlatform() == MusicPlatform.BODIAN
+                && MusicServices.isLoggedIn(MusicPlatform.BODIAN);
     }
 
     private boolean isCloudPlaylistMode() {
@@ -124,7 +124,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                         : renaming.getPlatform() == MusicPlatform.NETEASE ? "重命名网易云歌单" : "重命名本地歌单"),
                 this::dismiss);
         final Panel content = body(dialog, () -> NcmExpressive.headerHeight(dialog) + 14,
-                () -> footerHeight(dialog));
+                () -> PlaylistFormLayout.footerHeight(dialog));
         final ScrollPanel list = feed(content);
         nameForm = strip(list, () -> (renaming == null ? 438 : 224) + errorDetailsHeight());
         buildNameForm(nameForm);
@@ -133,18 +133,18 @@ public final class PlaylistCreateSheet extends NcmSheet {
         final Panel footer = new Panel();
         dialog.addChild(footer);
         footer.setBeforeRenderCallback(() -> {
-            footer.setBounds(dialog.getWidth(), footerHeight(dialog));
+            footer.setBounds(dialog.getWidth(), PlaylistFormLayout.footerHeight(dialog));
             footer.setPosition(0, Math.max(0, dialog.getHeight() - footer.getHeight()));
         });
         NcmExpressive.action(footer, "", () -> "取消", NcmExpressive.ActionStyle.TONAL,
                 () -> INSET, () -> 20,
-                () -> cancelWidth(footer),
+                () -> PlaylistFormLayout.cancelWidth(footer),
                 () -> NcmExpressive.BUTTON_HEIGHT, this::dismiss);
         NcmExpressive.action(footer, PartyIcons.CHECK, () -> renaming == null ? "新建" : "保存",
                 NcmExpressive.ActionStyle.PRIMARY,
-                () -> footer.getWidth() - INSET - confirmWidth(footer),
+                () -> footer.getWidth() - INSET - PlaylistFormLayout.confirmWidth(footer),
                 () -> footer.getWidth() < 360 ? 82 : 20,
-                () -> confirmWidth(footer), () -> NcmExpressive.BUTTON_HEIGHT, this::submit);
+                () -> PlaylistFormLayout.confirmWidth(footer), () -> NcmExpressive.BUTTON_HEIGHT, this::submit);
     }
 
     private void buildNameForm(Panel host) {
@@ -208,23 +208,27 @@ public final class PlaylistCreateSheet extends NcmSheet {
         NcmExpressive.status(host, () -> failed ? PartyIcons.CLOSE : PartyIcons.INFO, () -> statusText,
                 () -> INSET, () -> 176, () -> host.getWidth() - INSET * 2,
                 () -> failed ? NcmExpressivePalette.live().error() : NcmExpressivePalette.live().primary());
+        buildErrorDetails(host);
+    }
+
+    private void buildErrorDetails(Panel host) {
         final Panel details = new Panel();
         host.addChild(details);
         final long[] renderedRevision = {-1};
         details.setClickable(false).setBeforeRenderCallback(() -> {
             details.setBounds(host.getWidth(), errorDetailsHeight());
             details.setPosition(0, 224);
-            if (renderedRevision[0] == errorLayoutRevision) return;
-            renderedRevision[0] = errorLayoutRevision;
+            if (renderedRevision[0] == formLayout.revision()) return;
+            renderedRevision[0] = formLayout.revision();
             details.getChildren().clear();
             CFontRenderer caption = NcmExpressive.captionFont();
-            double centerY = errorLineHeight() * .5;
-            for (String line : errorLines) {
+            double centerY = PlaylistFormLayout.errorLineHeight() * .5;
+            for (String line : formLayout.lines()) {
                 final String text = line;
                 final double y = centerY;
                 NcmExpressive.label(details, () -> text, caption, () -> INSET, () -> y,
                         () -> host.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().error());
-                centerY += errorLineHeight();
+                centerY += PlaylistFormLayout.errorLineHeight();
             }
         });
     }
@@ -259,55 +263,10 @@ public final class PlaylistCreateSheet extends NcmSheet {
     }
 
     private Panel nameForm;
-    private String[] errorLines = new String[0];
-    private String wrappedError = "";
-    private double wrappedErrorWidth = -1;
-    private CFontRenderer wrappedErrorFont;
-    private long wrappedErrorMetrics = -1;
-    private long errorLayoutRevision;
+    private final PlaylistFormLayout formLayout = new PlaylistFormLayout();
 
     private double errorDetailsHeight() {
-        String reason = failed && statusText != null ? statusText : "";
-        double width = Math.max(1, nameForm.getWidth() - INSET * 2);
-        CFontRenderer caption = NcmExpressive.captionFont();
-        long metrics = caption == null ? -1 : caption.metricsRevision();
-        if (!reason.equals(wrappedError) || Math.abs(width - wrappedErrorWidth) >= .5
-                || caption != wrappedErrorFont || metrics != wrappedErrorMetrics) {
-            wrappedError = reason;
-            wrappedErrorWidth = width;
-            wrappedErrorFont = caption;
-            wrappedErrorMetrics = metrics;
-            java.util.List<String> lines = new java.util.ArrayList<>();
-            if (!reason.isEmpty() && caption != null
-                    && (reason.indexOf('\n') >= 0 || reason.indexOf('\r') >= 0
-                    || caption.getStringWidthD(reason) > width - 44)) {
-                for (String paragraph : reason.split("\\R", -1)) {
-                    java.util.Collections.addAll(lines, NcmExpressive.wrap(caption, paragraph, width));
-                }
-            }
-            errorLines = lines.toArray(new String[0]);
-            errorLayoutRevision++;
-        }
-        return errorLines.length == 0 ? 0 : errorLines.length * errorLineHeight() + 8;
-    }
-
-    private static double errorLineHeight() {
-        CFontRenderer caption = NcmExpressive.captionFont();
-        return (caption == null ? 12.5 : caption.getFontHeight()) + 8;
-    }
-
-    private static double footerHeight(Panel dialog) {
-        return dialog.getWidth() < 360 ? FOOTER_H + 62 : FOOTER_H;
-    }
-
-    private static double cancelWidth(Panel footer) {
-        if (footer.getWidth() < 360) return Math.max(1, footer.getWidth() - INSET * 2);
-        return Math.min(154, Math.max(1, (footer.getWidth() - INSET * 2 - BUTTON_GAP) * .38));
-    }
-
-    private static double confirmWidth(Panel footer) {
-        if (footer.getWidth() < 360) return Math.max(1, footer.getWidth() - INSET * 2);
-        return Math.min(214, Math.max(1, (footer.getWidth() - INSET * 2 - BUTTON_GAP) * .50));
+        return formLayout.errorDetailsHeight(failed && statusText != null ? statusText : "", nameForm.getWidth());
     }
 
     @Override
@@ -336,9 +295,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
     /**
      * 「导入本地文件夹」：系统目录选择器挑一个磁盘目录，扫描其中的音频文件灌成一张新歌单。
      *
-     * <p>选择器仍沿用既有主线程模态调用，有效选择后关闭浮层，再在后台线程上扫描。
-     * 目录逐个读标签可能耗时数秒，完成后回主线程建单、灌曲、进详情页；
-     * {@code LocalPlaylistStore} 的落盘保持现有主线程写入约定。</p>
+     * <p>目录选择器在主线程打开。选定后由曲库后台扫描并建单，页面只负责显示结果。
+     * 用户已经切走时，已导入的歌单仍保留在侧栏。</p>
      *
      * <p>防重入：选择器开着时按钮还能被点到（系统对话框吞不到我们的鼠标事件），加一扇闸。</p>
      */
@@ -351,8 +309,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
         if (folderImportInFlight) return;
         folderImportInFlight = true;
         try {
-            String initial = LocalMusicLibrary.directories().isEmpty()
-                    ? new java.io.File("").getAbsolutePath() : LocalMusicLibrary.directories().get(0);
+            var directories = LocalMusicLibrary.directories();
+            String initial = directories.isEmpty() ? new java.io.File("").getAbsolutePath() : directories.get(0);
             javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(initial);
             chooser.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
             chooser.setDialogTitle("选择音乐文件夹");
@@ -371,53 +329,33 @@ public final class PlaylistCreateSheet extends NcmSheet {
                 return;
             }
             final String directory = picked.getAbsolutePath();
+            NCMScreen screen = NCMScreen.getInstance();
+            NCMPanel origin = screen.getCurrentPanel();
+            long ticket = screen.beginContentRequest();
             onAccepted.run();
-            com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
+            MultiThreadingUtil.runAsync(() -> {
+                final PlayList created;
                 try {
-                    LocalMusicLibrary.addDirectory(directory);
-                    java.util.List<com.muoniumplayer.core.ncm.music.dto.Music> tracks =
-                            LocalMusicLibrary.scanDirectory(directory);
-                    com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil
-                            .runOnMainThread(() -> finishLocalFolderImport(directory, tracks));
-                } catch (Throwable failure) {
-                    com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil
-                            .runOnMainThread(() -> DownloadDynamicIsland.showModelOperationResult(
-                                    "本地音乐", "导入失败：" + failure.getMessage(), false));
+                    created = LocalMusicLibrary.importDirectory(directory);
+                } catch (RuntimeException failure) {
+                    MultiThreadingUtil.runOnMainThread(() -> {
+                        if (screen.isContentRequestCurrent(ticket) && screen.isContentPanelActive(origin)) {
+                            DownloadDynamicIsland.showModelOperationResult("本地音乐", "导入失败：" + failure.getMessage(), false);
+                        }
+                    });
+                    return;
                 }
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    screen.markDirty();
+                    if (!screen.isContentRequestCurrent(ticket) || !screen.isContentPanelActive(origin)) return;
+                    DownloadDynamicIsland.showModelOperationResult("本地音乐",
+                            "已导入 " + created.getMusics().size() + " 首 → 「" + created.getName() + "」", true);
+                    screen.setCurrentPanel(new PlaylistPanel(created));
+                });
             });
         } finally {
             folderImportInFlight = false;
         }
-    }
-
-    /** 扫描完成后的主线程收尾：建单、灌曲、进详情页。空目录也要说话，不能静默吞掉。 */
-    private void finishLocalFolderImport(String directory,
-                                         java.util.List<com.muoniumplayer.core.ncm.music.dto.Music> tracks) {
-        final java.io.File dirFile = new java.io.File(directory);
-        final String name = dirFile.getName() == null || dirFile.getName().trim().isEmpty()
-                ? "本地音乐" : dirFile.getName();
-        if (tracks == null || tracks.isEmpty()) {
-            DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                    "「" + name + "」里没有支持的音频文件（mp3 / flac / wav / m4a / aac）", false);
-            return;
-        }
-        final PlayList created;
-        try {
-            created = LocalPlaylistStore.create(name);
-        } catch (Throwable failure) {
-            DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                    "建单失败：" + failure.getMessage(), false);
-            return;
-        }
-        int added = 0;
-        for (com.muoniumplayer.core.ncm.music.dto.Music track : tracks) {
-            if (LocalPlaylistStore.addTrack(created, track)) added++;
-        }
-        // 目录列表变了，侧栏下一次展开要重读；与建单路径同一句 markDirty。
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                "已导入 " + added + " 首 → 「" + created.getName() + "」", true);
-        NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
     }
 
     private void submit() {
@@ -479,7 +417,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
         statusText = "正在保存…";
         failed = false;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseMusicService.updateNeteasePlaylistDescription(playlistId, description);
+            final String error = NeteaseLibrary.updateNeteasePlaylistDescription(playlistId, description);
             com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
                 neteaseRenameInFlight = false;
                 if (!error.isEmpty()) {
@@ -500,8 +438,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
 
     private void createQQ(String name) {
         try {
-            long tid = NeteaseMusicService.createQQPlaylist(name);
-            NeteaseMusicService.forceRefreshQQAccountAsync(null);
+            long tid = MusicServices.QQ.createQQPlaylist(name);
+            MusicServices.QQ.forceRefreshQQAccountAsync(null);
             PlayList created = new PlayList(tid, name, "", 0, 0L, null,
                     "QQ 音乐歌单", 0L);
             created.setPlatform(MusicPlatform.QQ);
@@ -517,9 +455,9 @@ public final class PlaylistCreateSheet extends NcmSheet {
 
     private void renameQQ(String name) {
         try {
-            boolean ok = NeteaseMusicService.renameQQPlaylist(renaming.getPlatformPlaylistId(), name);
+            boolean ok = MusicServices.QQ.renameQQPlaylist(renaming.getPlatformPlaylistId(), name);
             if (!ok) throw new IllegalStateException("写后核对未通过");
-            NeteaseMusicService.forceRefreshQQAccountAsync(null);
+            MusicServices.QQ.forceRefreshQQAccountAsync(null);
             PlayList renamed = new PlayList(renaming.getId(), name, renaming.getCoverUrl(),
                     renaming.getCount(), renaming.getPlayCount(), renaming.getCreator(),
                     renaming.getDescription(), renaming.getCreateTime());
@@ -583,7 +521,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
         statusText = "正在保存…";
         failed = false;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseMusicService.renameNeteasePlaylist(playlistId, name);
+            final String error = NeteaseLibrary.renameNeteasePlaylist(playlistId, name);
             com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
                 neteaseRenameInFlight = false;
                 if (!error.isEmpty()) {

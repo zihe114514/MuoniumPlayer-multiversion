@@ -2,7 +2,13 @@ package com.muoniumplayer.compat.mc;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.muoniumplayer.core.lyrics3d.LyricBitmap;
 import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
+import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
+import com.muoniumplayer.compat.vulkan.VulkanLyricCanvas;
+import com.muoniumplayer.render.skija.SkijaImages;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -46,9 +52,8 @@ import net.minecraft.resources.Identifier;
  * {@code GpuTexture.close} + view.close，不要再手动 close 一次）。</p>
  *
  * <h2>像素写入</h2>
- * <p>{@link NativeImage#setPixelABGR}（内存序 ABGR，吃 (a&lt;&lt;24)|(b&lt;&lt;16)|(g&lt;&lt;8)|r，
- * 与 1.21.1 的 setPixelRGBA 同序）。子矩形上传前把 ARGB 行写进整页 CPU 侧
- * NativeImage，再 {@code writeToTexture(texture, image, 0, 0, x, y)} 只发那一格。
+ * <p>ARGB 只在格大小的 NativeImage 中转成 RGBA 一次，CPU 页镜像按行复制。
+ * 上传仍使用 NativeImage 重载，目标位置为格子的 (x,y)。
  * 全部方法只在世界渲染事件（渲染线程）里被图集调用。</p>
  */
 final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
@@ -63,6 +68,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
 
     @Override
     public Object createPage(int width, int height) {
+        com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
         PageTexture texture = new PageTexture(width, height);
         // 注册键在创建时分配；TextureManager 只当查找表，内容我们自管。
         // register(String, DynamicTexture) 的自增前缀路径不收外部 Identifier，用 (Identifier, AbstractTexture) 重载。
@@ -75,7 +81,36 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     @Override
     public void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb) {
         if (page instanceof PageHandle) {
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             ((PageHandle) page).texture.uploadSub(x, y, w, h, pixelsArgb);
+        }
+    }
+
+    @Override
+    public boolean supportsInkTint() { return true; }
+
+    @Override
+    public boolean supportsGpuGlow() {
+        return GpuTextGlow.enabled() && RenderSystem.isOnRenderThread()
+                && (SkijaImages.usesRasterTextures() ? SkijaVulkanLayer.lyricsReady() : SkijaTrailRenderer.available());
+    }
+
+    @Override
+    public boolean drawGpuGlow(Object page, int x, int y, GpuTextGlow glow) {
+        return page instanceof PageHandle handle && renderGlow(handle.texture, x, y, glow);
+    }
+
+    // GPU cells are regenerated on page eviction and font changes. The CPU page mirror
+    // is used only for raster uploads; never upload it over a page containing GPU cells.
+    static boolean renderGlow(AbstractTexture target, int x, int y, GpuTextGlow glow) {
+        try {
+            var texture = target.getTexture();
+            if (SkijaImages.usesRasterTextures()) return VulkanLyricCanvas.renderGlow(glow, texture, x, y);
+            int glId = ((com.mojang.blaze3d.opengl.GlTexture) texture).glId();
+            return SkijaTrailRenderer.renderGlow(glow, glId, x, y, texture.getWidth(0), texture.getHeight(0));
+        } catch (RuntimeException | LinkageError failure) {
+            GpuTextGlow.disable(failure);
+            return false;
         }
     }
 
@@ -94,8 +129,19 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         if (page instanceof PageHandle) {
             // release 内部 safeClose → DynamicTexture.close()（关 NativeImage + 释放
             // GpuTexture/View），这里不要再 close 一次——NativeImage 的释放不是幂等的。
+            com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             Minecraft.getInstance().getTextureManager().release(((PageHandle) page).rl);
         }
+    }
+
+    /** 只借用本次写入期间的像素视图，不能跨图片关闭或换页缓存。 */
+    static void writePagePixels(NativeImage image, NativeImage cell, int x, int y, int[] pixelsArgb) {
+        if (image == null || cell == null || pixelsArgb == null || image.isClosed() || cell.isClosed()
+                || image.format() != NativeImage.Format.RGBA || cell.format() != NativeImage.Format.RGBA) {
+            throw new IllegalArgumentException("Missing or invalid RGBA glyph image");
+        }
+        LyricBitmap.writeCell(image.getPixelBytes(), image.getWidth(), x, y, cell.getWidth(), cell.getHeight(),
+                cell.getPixelBytes(), pixelsArgb);
     }
 
     /** 图集侧拿到的页句柄：TextureManager 寻址路径 + 纹理对象。 */
@@ -140,28 +186,11 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         /** 把一格 ARGB int 写进暂存 NativeImage（恰好 w×h）并按格上传显存。 */
         void uploadSub(int x, int y, int w, int h, int[] pixelsArgb) {
             RenderSystem.assertOnRenderThread();
-            // 26.x 的 writeToTexture(NativeImage) 6 参重载是「整幅图平移到 (x,y) 上传」：
-            // 越界校验用 image 自己的 getWidth/getHeight（javap 核对），把整页 1024² 的
-            // CPU 镜像直接传进去，除 (0,0) 第一格外必然抛 IllegalArgumentException。
-            // 所以每格切一张恰好 w×h 的暂存图上传 —— 整页 CPU 镜像保留，用于诊断与
-            // 全量重传兜底。
             NativeImage pageImage = this.getPixels();
             if (pageImage == null || this.getTexture() == null) return;
-            try (NativeImage cell = new NativeImage(w, h, true)) {
-                for (int row = 0; row < h; row++) {
-                    int src = row * w;
-                    for (int col = 0; col < w; col++) {
-                        int argb = pixelsArgb[src + col];
-                        int a = (argb >>> 24) & 0xFF;
-                        int r = (argb >>> 16) & 0xFF;
-                        int g = (argb >>> 8) & 0xFF;
-                        int b = argb & 0xFF;
-                        // NativeImage 内存序 ABGR：setPixelABGR 吃 (a<<24)|(b<<16)|(g<<8)|r
-                        cell.setPixelABGR(col, row, (a << 24) | (b << 16) | (g << 8) | r);
-                        pageImage.setPixelABGR(x + col, y + row, (a << 24) | (b << 16) | (g << 8) | r);
-                    }
-                }
-                // 暂存图全尺寸 = 格尺寸，6 参的 (x,y) 平移目标合法。
+            // 该重载按整张暂存图上传。每个像素都由 writePagePixels 覆盖。
+            try (NativeImage cell = new NativeImage(w, h, false)) {
+                writePagePixels(pageImage, cell, x, y, pixelsArgb);
                 RenderSystem.getDevice().createCommandEncoder()
                         .writeToTexture(this.getTexture(), cell, 0, 0, x, y);
             }

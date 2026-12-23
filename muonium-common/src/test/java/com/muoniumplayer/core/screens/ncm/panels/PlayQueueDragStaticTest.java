@@ -28,6 +28,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class PlayQueueDragStaticTest {
 
+    @Test
+    void viewportEndsAtTheLastCompleteRow() {
+        double row = PlayQueuePanel.ROW_HEIGHT;
+        double slot = PlayQueuePanel.SLOT_HEIGHT;
+        assertEquals(0, PlayQueuePanel.viewportHeight(0, 240));
+        assertEquals(row, PlayQueuePanel.viewportHeight(1, 240), 1e-6);
+        for (int n = 1; n < 15; n++) {
+            double bottom = (n - 1) * slot + row;
+            assertEquals(bottom, PlayQueuePanel.viewportHeight(29, bottom), 1e-6);
+            assertEquals(bottom, PlayQueuePanel.viewportHeight(29, bottom + slot - .01), 1e-6);
+        }
+    }
+
+    @Test
+    void popoverRevealIsMonotoneAndSymmetric() {
+        assertEquals(0, QueuePopover.reveal(0));
+        assertEquals(1, QueuePopover.reveal(1));
+        for (int step = 1; step <= 100; step++) {
+            double t = step / 100.0;
+            assertTrue(QueuePopover.reveal(t) >= QueuePopover.reveal(t - .01));
+            assertEquals(1, QueuePopover.reveal(t) + QueuePopover.reveal(1 - t), 1e-6);
+        }
+    }
+
+    @Test
+    void queueEntranceDelayStopsGrowingAfterTheFirstRows() {
+        assertEquals(0, PlayQueuePanel.entranceDelayMillis(0));
+        assertTrue(PlayQueuePanel.entranceDelayMillis(1) > 0);
+        assertEquals(PlayQueuePanel.entranceDelayMillis(6), PlayQueuePanel.entranceDelayMillis(10_000));
+        assertTrue(PlayQueuePanel.entranceDelayMillis(10_000) <= 110);
+    }
+
     private static final Path PANEL = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "panels", "PlayQueuePanel.java"));
 
@@ -92,10 +124,11 @@ class PlayQueueDragStaticTest {
         assertTrue(clip.contains("dragOverhangX") && clip.contains("dragOverhangY"),
                 "列表的裁剪矩形又写死成自己的框：提起来放大的那一行左右各被削掉约 3 像素");
         // 外扩量在父面板里已经按抽屉内边距夹过一次，这里再夹一道只会掩盖上层的错。
-        assertTrue(body.contains("Math.min(DRAWER_PADDING,"),
+        assertTrue(body.contains("double overhangLimit = SPlayerStyle.px(8)") && count(body, "Math.min(overhangLimit,") == 2,
                 "外扩没有以抽屉内边距封顶：行会画出抽屉外面");
         String settling = between(body, "double lifted = 0.0;", "dragOverhangY =");
-        assertTrue(settling.contains("for (QueueRow row : this.rows)") && settling.contains("this.fadingRows"),
+        assertTrue(settling.contains("this.rows.get(slot)") && settling.contains("this.fadingRows.get(index)")
+                        && settling.split("lifted = Math.max\\(lifted, row.lift\\)", -1).length == 3,
                 "外扩量又改成只看正在被拖的那一行：松手瞬间 draggingRow 清空，回落中的行会被重新削掉一截");
         assertFalse(body.contains("draggingRow == null ? 0.0 :"),
                 "外扩量按 draggingRow 取：松手那一帧就归零了");

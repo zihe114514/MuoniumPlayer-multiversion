@@ -1,0 +1,36 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.muoniumplayer.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "MusicManagerAccessor",
+    "MusicManagerDuckMixin",
+    "ChatIslandMouseMixin",
+    "FrontendDeviceAccessor",
+    "GlDeviceAccessor",
+    "GlTextureAccessor",
+    "GlSurfaceMixin",
+    "VulkanSurfaceMixin",
+    "GameRendererRenderLevelMixin",
+    "GameRendererAccessor",
+    "RenderTypeAccessors",
+    "ProjectionMatrixBufferMixin",
+    "MouseScrollMixin",
+    "MouseButtonStateMixin",
+    "TransparentEntityMixin",
+    "TransparentCameraMixin",
+    "CineCameraMixin",
+    "CineKeyboardMixin",
+    "MusicKeybindMixin",
+    "CineMouseMixin",
+    "CineRollMixin",
+    "CineFovMixin",
+    "CineHudMixin",
+    "SpinEntityMixin",
+    "SpinPacketMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

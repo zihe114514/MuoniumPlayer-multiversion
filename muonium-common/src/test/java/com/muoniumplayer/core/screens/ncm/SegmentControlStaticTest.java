@@ -27,6 +27,11 @@ class SegmentControlStaticTest {
 
     private static final String CONTROL = "SegmentControl.java";
     private static final String ACCOUNT = "AccountManagerOverlay.java";
+    private static String navigation() throws IOException {
+        return read(NAVIGATE) + read(NAVIGATE.resolveSibling("SidebarHeader.java"))
+                + read(NAVIGATE.resolveSibling("SidebarSearch.java"));
+    }
+
     private static final Path NAVIGATE = NCM.resolve("panels").resolve("NavigateBar.java");
 
     @Test
@@ -65,18 +70,22 @@ class SegmentControlStaticTest {
         String account = read(NCM.resolve(ACCOUNT));
         assertFalse(account.contains("segmentChooser") || account.contains("segmentHalf"),
                 "账号页还留着自己那份分段控件：它会和共享的那份在动效上分叉");
-        // QQ 链路、酷狗身份（扫码页）与酷狗签发客户端（Token 页）三格都走共享控件：
+        // QQ 链路、酷狗身份（扫码页）与酷狗签发客户端（Token 页）都走共享控件：
         // 「一颗会自己换文案的按钮」读不出这是二选一，2026-10 那一轮已经并过来了。
-        assertTrue(count(account, "SegmentControl.attach(") >= 3,
-                "账号页的三处二选一（QQ 链路 / 酷狗身份 / 酷狗签发客户端）应当都用共享控件");
-        assertTrue(read(NAVIGATE).contains("SegmentControl.attach("),
-                "搜索栏的模式开关没有用共享控件");
+        // 后两处现在共用同一个 profilePicker（同一份观感与高度口径），所以这里按
+        // 「两处 attach + 一个共用入口」数。
+        assertTrue(count(account, "SegmentControl.attach(") >= 2,
+                "账号页的二选一（QQ 链路 / 酷狗身份）应当都用共享控件");
+        assertTrue(account.contains("profilePicker(dialog, profileTop"),
+                "Token 登录页也要走同一个酷狗身份选择器，不能自己再抄一份");
+        assertFalse(navigation().contains("SegmentControl.attach("),
+                "搜索弹层接管输入后，顶栏不能有隐藏的分类按钮抢点击");
     }
 
     @Test
     @DisplayName("支持歌单搜索的来源只有一份名单，可见、可点、让宽都从它推")
     void onePlatformListDecidesTheModeControl() throws IOException {
-        String nav = read(NAVIGATE);
+        String nav = navigation();
         assertTrue(count(nav, "supportsPlaylistSearch(") >= 2,
                 "应当有一份共用的判定，并且至少被可见性与让宽两处读到");
         assertFalse(nav.contains("togglePlatform != MusicPlatform"),
@@ -86,27 +95,27 @@ class SegmentControlStaticTest {
     }
 
     @Test
-    @DisplayName("不支持时整块淡出并把宽度还给输入框，而不是 setHidden 硬消失")
-    void fadedSegmentReleasesItsWidth() throws IOException {
+    @DisplayName("分段控件保留淡出进度，顶栏搜索不再给隐藏按钮预留位置")
+    void headerSearchUsesTheFullPill() throws IOException {
         String control = read(NCM.resolve(CONTROL));
         assertFalse(control.contains("setHidden"),
                 "共享控件不许 setHidden：一隐藏回调就停，进度会永远淡不完");
         assertTrue(control.contains("public double presence()"),
                 "没有把淡出程度报给宿主，宿主就没法把宽度还回去");
-        String nav = read(NAVIGATE);
-        assertTrue(nav.contains("searchMode.presence()"),
-                "搜索框的让宽不再跟着淡出程度走：会出现「控件没了、框还是窄的」");
+        String nav = navigation();
+        assertFalse(nav.contains("searchMode.presence()"));
+        assertTrue(nav.contains("searchField.setHidden(layout.iconSearch)"));
+        assertTrue(nav.contains("searchField.setClickable(false)") && nav.contains("openMusicSearch()"));
     }
 
     @Test
-    @DisplayName("占位提示里的词跟着滑块过半才换，不在点击那一刻抢跑")
-    void placeholderFollowsTheKnob() throws IOException {
-        String nav = read(NAVIGATE);
-        assertTrue(nav.contains("searchMode.progress()") && nav.contains("placeholderFrom")
-                        && nav.contains("placeholderTarget"),
-                "占位提示必须根据滑块当前位置与目标的中点决定，不能在点击时提前换词");
-        assertFalse(nav.contains("searchField.setPlaceholder(playlistSearchMode"),
-                "点击回调里还直接改了占位提示：那是抢在滑块之前换词");
+    @DisplayName("顶栏保留联想分类，滑动指示条由搜索结果页承载")
+    void searchResultsOwnCategoryMotion() throws IOException {
+        String nav = navigation();
+        assertTrue(nav.contains("int placeholderMode = bar.search.selectedMode();"));
+        String results = read(NCM.resolve("panels/MusicSearchResultsPanel.java"));
+        assertTrue(results.contains("class TabIndicator") && results.contains("from = center;")
+                && results.contains("TransitionCurveCache.MOTION_LAGGING.at("));
         assertTrue(nav.contains("selectSearchMode(2)"), "歌手联想项应切到歌手搜索模式");
         assertTrue(nav.contains("selectSearchMode(1)"), "歌单联想项应切到歌单搜索模式");
     }
@@ -134,12 +143,10 @@ class SegmentControlStaticTest {
         String helper = slice(control, "private static double[] inkSpan(");
         assertTrue(helper.contains("return null"), "墨迹量不出来时没有退回推进宽度那条路");
 
-        // 轨道宽度取两半里较宽的那个，否则另一串字会溢出自己那一半。
-        String nav = read(NAVIGATE);
-        assertTrue(nav.contains("for (String item : labels)")
-                        && nav.contains("FontManager.pf12bold.getStringWidthD(item)")
-                        && nav.contains("new String[]{\"歌曲\", \"歌单\", \"歌手\"}"),
-                "搜索栏需按当前平台实际显示的歌曲/歌单/歌手标签里最宽的词决定轨道宽度");
+        String tabs = read(NCM.resolve("panels/MusicSearchResultsPanel.java"));
+        assertTrue(tabs.contains("font.getStringWidthD(tab.label)")
+                        && tabs.contains("font.getStringWidthD(previous.label)"),
+                "搜索结果分类应按各自标签的实际宽度排版");
     }
 
     @Test

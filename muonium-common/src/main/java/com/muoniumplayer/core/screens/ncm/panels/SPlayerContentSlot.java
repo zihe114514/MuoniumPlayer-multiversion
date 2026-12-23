@@ -145,9 +145,7 @@ public final class SPlayerContentSlot extends Panel {
                 if (rebuild != null) rebuild.run();
                 this.showContent();
             };
-            this.mode = Mode.CONTENT_LEAVING;
-            this.fadeFromAlpha = this.contentAlpha;
-            this.fadeT = 0.0;
+            this.beginLeave();
             return;
         }
         if (rebuild != null) rebuild.run();
@@ -166,6 +164,14 @@ public final class SPlayerContentSlot extends Panel {
         this.contentHost.setClickable(false);
     }
 
+    /** 请求提前完成或连续切换时只替换回调，正在淡出的那一帧不应重新计时。 */
+    private void beginLeave() {
+        if (this.mode == Mode.CONTENT_LEAVING) return;
+        this.mode = Mode.CONTENT_LEAVING;
+        this.fadeFromAlpha = this.contentAlpha;
+        this.fadeT = 0.0;
+    }
+
     private void showStateAction(Runnable action) {
         if (this.mode == Mode.CONTENT_VISIBLE || this.mode == Mode.CONTENT_ENTERING
                 || this.mode == Mode.CONTENT_LEAVING) {
@@ -177,9 +183,7 @@ public final class SPlayerContentSlot extends Panel {
                     this.contentHost.setHidden(true);
                     action.run();
                 };
-                this.mode = Mode.CONTENT_LEAVING;
-                this.fadeFromAlpha = this.contentAlpha;
-                this.fadeT = 0.0;
+                this.beginLeave();
                 return;
             }
         }
@@ -269,7 +273,7 @@ public final class SPlayerContentSlot extends Panel {
     }
 
     private double advanceMillis() {
-        long now = System.nanoTime();
+        long now = com.muoniumplayer.core.screens.ncm.SPlayerStyle.frameNanos();
         long previous = this.lastNanos;
         this.lastNanos = now;
         if (previous == 0L) return 0.0;

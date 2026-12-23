@@ -81,7 +81,7 @@ public final class FontPickerOverlay extends NcmSheet {
 
     /** 在子控件遍历及 ScrollPanel 排版之前提交几何、目录快照与隐藏状态。 */
     private void measure() {
-        long now = System.nanoTime();
+        long now = SPlayerStyle.frameNanos();
         double width = Math.max(1, Math.min(FontPickerGeometry.WIDTH, getWidth() - 32));
         double height = Math.max(1, Math.min(FontPickerGeometry.HEIGHT, getHeight() - 32));
         if (width != geometry.width || height != geometry.height) geometry = new FontPickerGeometry(width, height);
@@ -449,7 +449,7 @@ public final class FontPickerOverlay extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            long now = System.nanoTime();
+            long now = SPlayerStyle.frameNanos();
             selectedAmount = selected.update(UiFontLibrary.isActive(font) ? 1 : 0, 48 / SheetClock.speed(), now);
             double hovering = hover.update(testHovered(mouseX, mouseY) && filterMotion.acceptsInput() ? 1 : 0, 45 / SheetClock.speed(), now);
             double pressed = press.update(testHovered(mouseX, mouseY) && Mouse.isButtonDown(0) ? 1 : 0, 28 / SheetClock.speed(), now);

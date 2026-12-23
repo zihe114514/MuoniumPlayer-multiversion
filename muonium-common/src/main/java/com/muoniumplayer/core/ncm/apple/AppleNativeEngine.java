@@ -10,7 +10,9 @@ import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.io.File;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -93,8 +95,36 @@ public final class AppleNativeEngine {
     public static File ensureLocalAudioFile(File musicCacheDir, String cacheKey,
                                             com.muoniumplayer.core.ncm.music.dto.Music song,
                                             com.muoniumplayer.core.ncm.music.Quality quality) {
+        if (cacheKey == null || cacheKey.isEmpty() || song == null) return null;
+        Object keyLock = KEY_LOCKS.computeIfAbsent(cacheKey, k -> new Object());
+        synchronized (keyLock) {
+            File target = new File(musicCacheDir, cacheKey + ".m4a");
+            try {
+                byte[] m4a = authorizedAudio(song);
+                if (m4a == null) return null;
+                Path tmp = target.toPath().resolveSibling(cacheKey + ".native.tmp");
+                Files.write(tmp, m4a);
+                Files.move(tmp, target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                System.out.println("[Music/Apple] 本地引擎完成: " + song.getName()
+                        + " (" + song.getSourceId() + ") → " + m4a.length + "B");
+                return target;
+            } catch (Exception e) {
+                recordFailure(song.getName() + ": " + e.getMessage());
+                return null;
+            }
+        }
+    }
+
+    /** Playback-only result of the existing subscription-checked pipeline. */
+    public static byte[] authorizedAudio(com.muoniumplayer.core.ncm.music.dto.Music song) throws Exception {
+        return authorizedAudio(song, Integer.MAX_VALUE);
+    }
+
+    /** Playback-only bounded response path for callers that retain audio in memory. */
+    public static byte[] authorizedAudio(com.muoniumplayer.core.ncm.music.dto.Music song, int maximumBytes) throws Exception {
         String songId = song == null ? "" : song.getSourceId();
-        if (cacheKey == null || cacheKey.isEmpty() || songId.isEmpty()) return null;
+        if (songId.isEmpty() || maximumBytes < 1) return null;
         byte[] cookies = AppleCookieSupport.cookiesFileOrNull() == null
                 ? null : readCookiesQuietly();
         if (cookies == null) {
@@ -109,35 +139,13 @@ public final class AppleNativeEngine {
             return null;
         }
 
-        Object keyLock = KEY_LOCKS.computeIfAbsent(cacheKey, k -> new Object());
-        synchronized (keyLock) {
-            File target = new File(musicCacheDir, cacheKey + ".m4a");
-            if (target.isFile() && target.length() > MIN_OUTPUT_BYTES) {
-                return target;
-            }
-            try {
-                HttpClient client = AppleHttp.clientForPlay();
-                String token = AppleTokenManager.current();
-                byte[] m4a = fetchEncryptedFmp4AndAssemble(
-                        client, token, mediaUserToken, songId, wvd);
-                if (m4a == null) return null;
-                Path tmp = target.toPath().resolveSibling(cacheKey + ".native.tmp");
-                Files.write(tmp, m4a);
-                Files.move(tmp, target.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                System.out.println("[Music/Apple] 本地引擎完成: " + song.getName()
-                        + " (" + songId + ") → " + m4a.length + "B");
-                return target;
-            } catch (Exception e) {
-                recordFailure(song.getName() + ": " + e.getMessage());
-                return null;
-            }
-        }
+        return fetchEncryptedFmp4AndAssemble(AppleHttp.clientForPlay(), AppleTokenManager.current(),
+                mediaUserToken, songId, wvd, maximumBytes);
     }
 
     private static byte[] readCookiesQuietly() {
         try {
-            return Files.readAllBytes(AppleCookieSupport.cookiesFile().toPath());
+            return com.muoniumplayer.core.settings.AccountStorage.read(AppleCookieSupport.cookiesFile().toPath());
         } catch (IOException e) {
             return null;
         }
@@ -320,7 +328,7 @@ public final class AppleNativeEngine {
     /** 全管线:下载+解密+重封装,返回经典 m4a 字节;失败返回 null(已记录归因)。 */
     private static byte[] fetchEncryptedFmp4AndAssemble(HttpClient client, String token,
                                                         String mut, String songId,
-                                                        byte[] wvd) throws Exception {
+                                                        byte[] wvd, int maximumBytes) throws Exception {
         String streamUrl = webplaybackStreamUrl(client, token, mut, songId);
         if (streamUrl == null) return null;
         HttpResponse<String> plResp = client.send(
@@ -391,15 +399,27 @@ public final class AppleNativeEngine {
         byte[] key = hexToBytes(keyHex);
 
         // 下载整文件(单物理文件 BYTERANGE)
-        HttpResponse<byte[]> media = client.send(
+        HttpResponse<InputStream> media = client.send(
                 HttpRequest.newBuilder(URI.create(mediaUrl))
                         .timeout(Duration.ofMinutes(3)).GET().build(),
-                HttpResponse.BodyHandlers.ofByteArray());
-        if (media.statusCode() != 200) {
-            recordFailure("媒体下载 HTTP " + media.statusCode());
+                HttpResponse.BodyHandlers.ofInputStream());
+        byte[] fmp4;
+        try (InputStream body = media.body()) {
+            if (media.statusCode() != 200) {
+                recordFailure("媒体下载 HTTP " + media.statusCode());
+                return null;
+            }
+            long declared = media.headers().firstValueAsLong("Content-Length").orElse(-1L);
+            if (declared > maximumBytes) {
+                recordFailure("媒体文件超出内存播放上限");
+                return null;
+            }
+            fmp4 = readBounded(body, maximumBytes);
+        }
+        if (fmp4 == null) {
+            recordFailure("媒体文件超出内存播放上限");
             return null;
         }
-        byte[] fmp4 = media.body();
         if (fmp4.length < MIN_OUTPUT_BYTES) {
             recordFailure("媒体文件过小(" + fmp4.length + "B)");
             return null;
@@ -407,6 +427,19 @@ public final class AppleNativeEngine {
         // 解密由 assemble 内部按 fragment 完成(含 subsample);这里不要再过一次
         // decryptInPlace —— CTR 重复异或等于把明文重新加密,产物结构正确但音频是噪声。
         return AppleSongAssembler.assemble(fmp4, key);
+    }
+
+    static byte[] readBounded(InputStream input, int maximumBytes) throws IOException {
+        if (maximumBytes < 1) throw new IllegalArgumentException("maximumBytes must be positive");
+        ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(maximumBytes, 64 * 1024));
+        byte[] buffer = new byte[32 * 1024];
+        int total = 0;
+        for (int read; (read = input.read(buffer)) != -1; ) {
+            if (total > maximumBytes - read) return null;
+            output.write(buffer, 0, read);
+            total += read;
+        }
+        return output.toByteArray();
     }
 
     /** curl 可执行解析:PATH → System32(Win10+ 自带)→ Git for Windows。找不到返回 null。 */

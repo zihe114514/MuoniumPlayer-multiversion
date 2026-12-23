@@ -1,6 +1,22 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.compat.d3d12.DxGpu;
+
 import net.minecraft.client.Minecraft;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.platform.BlendFactor;
+import com.mojang.blaze3d.pipeline.BlendFunction;
+import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.blaze3d.textures.FilterMode;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.resources.Identifier;
+import java.util.Optional;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 
@@ -44,6 +60,15 @@ final class LyricPresentRenderer {
     /** 段的混合模式：true = 加色（晕格，srcAlpha,one）/ false = 标准 alpha（墨格）。 */
     private static final boolean[] segAdditive = new boolean[MAX_QUADS];
     private static int segCount;
+    private static final com.muoniumplayer.core.lyrics3d.LyricSegmentBatch segmentBatch =
+            new com.muoniumplayer.core.lyrics3d.LyricSegmentBatch();
+    private static final float[] clipMatrix = new float[16];
+
+    private static void compactSegments(Batch batch, org.joml.Matrix4f mvp, int width, int height) {
+        if (segCount < 3) return;
+        segCount = segmentBatch.compact(batch.floats, segTextures, segAdditive, segQuadStart,
+                segQuadCount, segCount, mvp.get(clipMatrix), width, height);
+    }
 
     /** 诊断：最近一次 draw 实际提交的 quad 数 / 采集端累计拒绝数（缓冲满/段满）。 */
     private static volatile int lastDrawnQuads;
@@ -216,10 +241,100 @@ final class LyricPresentRenderer {
 
     static final BatchView VIEW = new BatchView();
 
+    private static final class VulkanPipelines {
+        static final RenderPipeline INK = pipeline(false);
+        static final RenderPipeline GLOW = pipeline(true);
+
+        private static RenderPipeline pipeline(boolean additive) {
+            var shader = Identifier.fromNamespaceAndPath("muonium", "core/lyric_present");
+            var blend = additive ? new BlendFunction(BlendFactor.SRC_ALPHA, BlendFactor.ONE,
+                    BlendFactor.ONE, BlendFactor.ONE_MINUS_SRC_ALPHA) : BlendFunction.TRANSLUCENT;
+            return RenderPipeline.builder()
+                    .withLocation(Identifier.fromNamespaceAndPath("muonium", additive ? "lyric_present_glow" : "lyric_present"))
+                    .withVertexShader(shader).withFragmentShader(shader)
+                    .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                    .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+                    .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                    .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                    .withColorTargetState(new ColorTargetState(blend)).withCull(false).build();
+        }
+    }
+
+    // XYZ + UV + RGBA8, one write into the encoder's mapped transient allocation.
+    static final int VERTEX_BYTES = 24;
+    static void packVertices(Batch batch, java.nio.ByteBuffer out) {
+        float[] f = batch.floats;
+        for (int i = 0; i < batch.quadCount * FLOATS_PER_QUAD; i += FLOATS_PER_VERTEX) {
+            out.putFloat(f[i]).putFloat(f[i + 1]).putFloat(f[i + 2]);
+            out.putFloat(f[i + 7]).putFloat(f[i + 8]);
+            for (int j = 3; j < 7; ++j) out.put((byte) (f[i + j] * 255f + 0.5f));
+        }
+    }
+
+    static void drawVulkan(GpuTextureView color, org.joml.Matrix4f projection,
+                           org.joml.Matrix4f view, org.joml.Matrix4f bob) {
+        Batch batch = batches[front];
+        if (FAILED.get() || batch.quadCount == 0 || segCount == 0) return;
+        var mvp = TMP_MVP.set(projection).mul(view);
+        if (bob != null) mvp.mul(bob);
+        compactSegments(batch, mvp, color.getWidth(0), color.getHeight(0));
+        var transforms = RenderSystem.getDynamicUniforms().writeTransform(mvp);
+        var indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+        var indexBuffer = indices.getBuffer(batch.quadCount * 6);
+        var commands = RenderSystem.getDevice().createCommandEncoder();
+        GpuBufferSlice vertices;
+        try (var mapped = commands.transientMemory().allocateGpuMapped(
+                (long) batch.quadCount * 4 * VERTEX_BYTES, 4, GpuBuffer.USAGE_VERTEX)) {
+            packVertices(batch, mapped.data().order(java.nio.ByteOrder.nativeOrder()));
+            vertices = mapped.slice();
+        }
+        var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+        var textures = Minecraft.getInstance().getTextureManager();
+        int drawn = 0;
+        try (var pass = commands.createRenderPass(() -> "Muonium world lyrics", color, Optional.empty())) {
+            RenderPipeline active = null;
+            for (int s = 0; s < segCount; s++) {
+                var texture = textures.getTexture((Identifier) segTextures[s]);
+                var pipeline = segAdditive[s] ? VulkanPipelines.GLOW : VulkanPipelines.INK;
+                if (active != pipeline) {
+                    pass.setPipeline(pipeline);
+                    pass.setUniform("DynamicTransforms", transforms);
+                    pass.setVertexBuffer(0, vertices);
+                    pass.setIndexBuffer(indexBuffer, indices.type());
+                    active = pipeline;
+                }
+                pass.bindTexture("Sampler0", texture.getTextureView(), sampler);
+                pass.drawIndexed(segQuadCount[s] * 6, 1, segQuadStart[s] * 6, 0, 0);
+                drawn += segQuadCount[s];
+            }
+        }
+        noteConsumed(drawn);
+    }
+
     // ==================== 落屏端（present 阶段，裸 GL 直画 FBO 0） ====================
     // 此前这条路的真凶：glGetBufferSubData 在 MobileGL 上不存在，失败后把零缓冲
     // 写进投影矩阵（MVP=0 → 整帧被近平面裁剪）。矩阵现在由调用方传入
     // CameraRenderState 快照（官方通路已验证能出画面），不再读任何显存。
+
+    private static final org.joml.Matrix4f TMP_MVP = new org.joml.Matrix4f();
+
+    static boolean drawDx(DxGpu gpu, org.joml.Matrix4f projection, org.joml.Matrix4f view,
+                          org.joml.Matrix4f bob) {
+        Batch batch = batches[front];
+        if (FAILED.get() || batch.quadCount == 0 || segCount == 0) return true;
+        var mvp = TMP_MVP.set(projection).mul(view);
+        if (bob != null) mvp.mul(bob);
+        compactSegments(batch, mvp, gpu.width, gpu.height);
+        mvp.get(clipMatrix);
+        TextureManager textures = Minecraft.getInstance().getTextureManager();
+        if (!gpu.drawLyrics(batch.floats, clipMatrix, segCount, segQuadStart, segQuadCount, segAdditive, i -> {
+            var texture = textures.getTexture((net.minecraft.resources.Identifier) segTextures[i]);
+            if (texture == null || !(texture.getTexture() instanceof com.mojang.blaze3d.opengl.GlTexture gl)) return null;
+            return gpu.texture(gl.glId(), gl.getWidth(0), gl.getHeight(0));
+        })) return false;
+        noteConsumed(batch.quadCount);
+        return true;
+    }
 
     static void drawToFbo0(org.joml.Matrix4f projection, org.joml.Matrix4f viewRotation,
                            org.joml.Matrix4f bobConjugate,
@@ -227,14 +342,16 @@ final class LyricPresentRenderer {
         if (FAILED.get()) return;
         Batch b = batches[front];
         if (b.quadCount == 0 || segCount == 0) return;
-        scanVertexZ(b);
+        if (WorldLyricsHudDraw.TRACE) scanVertexZ(b);
         try {
             // MVP = P·B·view·bobConj（bobConjugate=null 时与旧行为同源）。
             // 投影带 bob 合成（P·B）时共轭阵 M = viewᵀ·B⁻¹·view 把 B 精确对消：
             // P·B·view·M = P·view —— 歌词钉在无摇晃视角上（世界照旧抖，防晕 3D）。
-            org.joml.Matrix4f mvp = bobConjugate == null
-                    ? new org.joml.Matrix4f(projection).mul(viewRotation)
-                    : new org.joml.Matrix4f(projection).mul(viewRotation).mul(bobConjugate);
+            org.joml.Matrix4f mvp = TMP_MVP.set(projection).mul(viewRotation);
+            if (bobConjugate != null) {
+                mvp.mul(bobConjugate);
+            }
+            compactSegments(b, mvp, windowW, windowH);
 
             int prevProgram = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
             int prevVao = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
@@ -282,11 +399,13 @@ final class LyricPresentRenderer {
 
                 org.lwjgl.opengl.GL30.glBindVertexArray(glVao);
                 org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, glVbo);
-                org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
-                        uploadData(b), org.lwjgl.opengl.GL15.GL_STREAM_DRAW);
+                org.lwjgl.opengl.GL15.glBufferSubData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
+                        0L, uploadData(b));
 
                 int drawn = 0;
+                boolean currentAdditive = false;
                 TextureManager tm = Minecraft.getInstance().getTextureManager();
+                int boundTexture = -1;
                 for (int s = 0; s < segCount; s++) {
                     int segQuads = segQuadCount[s];
                     if (segQuads <= 0) continue;
@@ -295,25 +414,31 @@ final class LyricPresentRenderer {
                     AbstractTexture tex = tm.getTexture(segRl);
                     if (tex == null || tex.getTexture() == null) continue;
                     // 晕格段 = 加色（srcAlpha,one）：只增不减，光晕真正「照亮」背景；
-                    // 墨格段 = 标准 alpha。段间差一次 glBlendFuncSeparate，其余状态不动
-                    if (segAdditive[s]) {
-                        org.lwjgl.opengl.GL14.glBlendFuncSeparate(
-                                org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE,
-                                org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
-                    } else {
-                        org.lwjgl.opengl.GL14.glBlendFuncSeparate(
-                                org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA,
-                                org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    // 墨格段 = 标准 alpha。仅在段间混合模式变化时切换，避免冗余状态调用
+                    if (segAdditive[s] != currentAdditive) {
+                        currentAdditive = segAdditive[s];
+                        if (currentAdditive) {
+                            org.lwjgl.opengl.GL14.glBlendFuncSeparate(
+                                    org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE,
+                                    org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+                        } else {
+                            org.lwjgl.opengl.GL14.glBlendFuncSeparate(
+                                    org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA,
+                                    org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+                        }
                     }
                     int glId;
                     try {
-                        // 26.3 公开方法（javap 核对）；Vulkan 后端此处必然不匹配 → 熔断
+                        // 26.3 公开方法（javap 核对）；仅由 OpenGL 窗口调用
                         glId = ((com.mojang.blaze3d.opengl.GlTexture) tex.getTexture()).glId();
                     } catch (ClassCastException e) {
                         logFailure(e);
                         return;
                     }
-                    org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, glId);
+                    if (glId != boundTexture) {
+                        org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, glId);
+                        boundTexture = glId;
+                    }
                     org.lwjgl.opengl.GL11.glDrawElements(org.lwjgl.opengl.GL11.GL_TRIANGLES,
                             segQuads * 6, org.lwjgl.opengl.GL11.GL_UNSIGNED_INT,
                             (long) segQuadStart[s] * 6L * 4L);
@@ -404,6 +529,9 @@ final class LyricPresentRenderer {
             org.lwjgl.opengl.GL30.glBindVertexArray(glVao);
             glVbo = org.lwjgl.opengl.GL15.glGenBuffers();
             org.lwjgl.opengl.GL15.glBindBuffer(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER, glVbo);
+            org.lwjgl.opengl.GL15.glBufferData(org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER,
+                    (long) MAX_QUADS * FLOATS_PER_QUAD * Float.BYTES,
+                    org.lwjgl.opengl.GL15.GL_DYNAMIC_DRAW);
             // stride 36B：pos3 + color4 + uv2（与采集缓冲逐字节一致）
             org.lwjgl.opengl.GL20.glEnableVertexAttribArray(0);
             org.lwjgl.opengl.GL20.glVertexAttribPointer(0, 3, org.lwjgl.opengl.GL11.GL_FLOAT, false, FLOATS_PER_VERTEX * 4, 0);

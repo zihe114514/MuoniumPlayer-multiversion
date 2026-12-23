@@ -61,6 +61,13 @@ public final class FocusVolumeDucker {
     private static final Object LOCK = new Object();
 
     /** 双检锁的快路径标记：volatile，且只在读盘结束后置位。 */
+    // The host already supplies focus on every client tick, even when ducking is disabled.
+    private static long inactiveTicks;
+
+    public static long inactiveTicks() {
+        return inactiveTicks;
+    }
+
     private static volatile boolean loaded;
     /** 开关（默认开）。只在锁内写；tick 与音频线程无锁读。 */
     private static volatile boolean enabled = true;
@@ -105,6 +112,7 @@ public final class FocusVolumeDucker {
      * @param windowActive 游戏窗口此刻是否拥有焦点
      */
     public static void onClientTick(boolean windowActive) {
+        if (!windowActive) inactiveTicks++;
         try {
             load();
             // 每拍登记一次：两次 volatile 写，换来「引擎晚建 / 切驱动 / 被意外摘掉」都能自愈；

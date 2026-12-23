@@ -16,6 +16,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class VolumeControlTest {
 
+    @Test
+    void verticalSliderRequiresANewPressInsideTheTrack() {
+        VolumeControl control = new VolumeControl();
+        assertFalse(control.beginVerticalPress(true, true));
+        assertFalse(control.beginVerticalPress(false, false));
+        assertFalse(control.beginVerticalPress(true, false));
+        assertFalse(control.beginVerticalPress(true, true));
+        assertFalse(control.beginVerticalPress(false, true));
+        assertTrue(control.beginVerticalPress(true, true));
+        assertFalse(control.beginVerticalPress(true, true));
+        control.hideVertical();
+        assertFalse(control.beginVerticalPress(true, true));
+    }
+
     private static final double EXPONENT = 1.66;
     /** 增益入参是 float（约 7 位十进制有效数字），位置换回来落在 1% 刻度 ±3e-8 的范围内。 */
     private static final double GRID_EPSILON = 1e-6;

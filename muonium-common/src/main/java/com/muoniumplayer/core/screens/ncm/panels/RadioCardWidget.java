@@ -3,7 +3,7 @@ package com.muoniumplayer.core.screens.ncm.panels;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -53,7 +53,7 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
     private double width = -1.0;
     /** 所属网格容器：宽度变化时失效它的排版签名（layoutGrid 分发后由面板回填）。 */
     private ScrollPanel gridContainer;
-    private double emphasizeAnim;
+    private float coverHover;
     private boolean coverLoaded = false;
     /** 封面加载重试节拍器：与歌单卡同一条 20 帧（约 1/3 秒）节拍。 */
     private int coverRetryFrame = 19;
@@ -104,17 +104,13 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
             this.updateCoverLoad();
             this.applyWidth();
 
-            final double target = cover.isHovering() ? COVER_HOVER_EXPANSION : 0.0;
-            this.emphasizeAnim = Interpolations.interpolate(this.emphasizeAnim, target, .2f);
-            if (Math.abs(this.emphasizeAnim - target) < .01) this.emphasizeAnim = target;
-
-            final double side = this.coverSide() + this.emphasizeAnim;
+            coverHover = SPlayerStyle.approach(coverHover, cover.isHovering() ? 1f : 0f);
+            final double side = this.coverSide() + COVER_HOVER_EXPANSION * coverHover;
             final double inset = (this.getWidth() - side) * .5;
             if (cover.getWidth() != side || cover.getX() != inset) {
                 cover.setBounds(inset, 0, side, side).setRadius(COVER_RADIUS);
             }
 
-            this.updateEntrance();
         });
 
         lblName.setBeforeRenderCallback(() -> lblName
@@ -206,14 +202,16 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
         this.entranceQueue = queue;
         this.entranceEased = 0.0;
         this.setAlpha(0f);
-        this.setTransformations(() -> PanelItemEntrance.applyTransform(this.entranceEased,
-                this.getX() + this.getWidth() * .5, this.getY() + this.getHeight() * .5));
+        this.setTransformations(() -> {
+            this.updateEntrance();
+            PanelItemEntrance.applyTransform(this.entranceEased);
+        });
     }
 
     private void updateEntrance() {
         if (!this.entrance.isStarted()) {
             if (this.entranceQueue == null) return;
-            this.entrance.begin(System.currentTimeMillis(), this.entranceQueue.nextDelayMillis());
+            this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
         }
         if (this.entrance.isFinished()) return;
 

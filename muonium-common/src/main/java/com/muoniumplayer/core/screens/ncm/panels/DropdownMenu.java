@@ -187,6 +187,10 @@ public final class DropdownMenu extends Panel {
     /** 指针在宿主坐标系里的位置，每帧记一次：画子菜单的悬停底色时要用。 */
     private double lastLocalX;
     private double lastLocalY;
+    private long aimUntil;
+    private double aimX, aimY;
+    private boolean painted;
+    private boolean flipped;
 
     public DropdownMenu() {
         this.setClickable(true);
@@ -274,6 +278,9 @@ public final class DropdownMenu extends Panel {
         if (visible.isEmpty()) return false;
         this.items = visible;
         this.anchor = anchor;
+        this.painted = false;
+        this.aimUntil = 0;
+        if (headerCover != null) headerCover.setHidden(!hasHeader());
         this.submenuIndex = -1;
         this.submenuReveal.jumpTo(0.0);
         if (anchor != null && !this.above) {
@@ -288,7 +295,7 @@ public final class DropdownMenu extends Panel {
         this.closing = false;
         this.armed = false;
         this.setHidden(false);
-        this.reveal.setTarget(1.0, System.nanoTime());
+        this.reveal.setTarget(1.0, SPlayerStyle.frameNanos());
         return true;
     }
 
@@ -297,12 +304,12 @@ public final class DropdownMenu extends Panel {
         if (!this.open) return;
         this.open = false;
         this.closing = true;
-        this.reveal.setTarget(0.0, System.nanoTime(), EXIT_MS, TransitionCurveCache.EASE_IN);
+        this.reveal.setTarget(0.0, SPlayerStyle.frameNanos(), EXIT_MS, TransitionCurveCache.EASE_IN);
     }
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        long now = System.nanoTime();
+        long now = SPlayerStyle.frameNanos();
         double shown = this.reveal.advance(now);
         if (!this.open && shown <= 0.0) {
             this.setHidden(true);
@@ -310,6 +317,9 @@ public final class DropdownMenu extends Panel {
             return;
         }
         this.layout();
+        // 入场位移也是命中几何的一部分，向上翻转时从下沿靠近点击位置。
+        this.menuY += (this.above || flipped ? DROP : -DROP) * (1 - shown);
+        this.painted = true;
         if (this.above) {
             // 菜单顶边即本控件顶边；bounds 向上扩到它，探出宿主的部分因此也在命中范围内。
             // 底边仍落在宿主底边，宿主原有的区域照旧由本控件转发。
@@ -321,24 +331,36 @@ public final class DropdownMenu extends Panel {
         }
         double localX = mouseX - this.getX();
         double localY = mouseY - this.getY();
-        this.lastLocalX = localX;
-        this.lastLocalY = localY;
         this.hovered = this.open ? this.itemAt(localX, localY) : -1;
 
-        // 子菜单的开合。指针落在主面板的某一项上就以那一项为准：停在普通项上就收起子菜单，
-        // 哪怕这一点同时也盖在子面板的范围里（子面板常探到主面板下方的区域上）。只有指针
-        // 离开了主面板的全部项、又停在子面板里时才保持它展开。
+        // 斜穿普通项时短暂保留原父项，越过间隙后由子菜单接管。
         boolean onSubmenuRow = this.hovered >= 0 && this.items.get(this.hovered).isSubmenu();
-        boolean keep = !this.open ? false : onSubmenuRow ? true
-                : this.hovered < 0 && this.pointerInSubmenu(localX, localY);
+        boolean overChild = this.hovered < 0 && this.pointerInSubmenu(localX, localY);
+        boolean crossing = this.open && this.submenuIndex >= 0 && !overChild
+                && this.hovered != this.submenuIndex && now < aimUntil
+                && aimsAtChild(localX, localY, lastLocalX, aimX, aimY,
+                submenuLeft ? submenuX + submenuWidth : submenuX, submenuY, submenuHeight);
+        if (crossing) {
+            this.hovered = this.submenuIndex;
+            onSubmenuRow = true;
+        }
+        boolean keep = this.open && (onSubmenuRow || overChild);
         this.setSubmenu(keep ? (onSubmenuRow ? this.hovered : this.submenuIndex) : -1, now);
+        this.submenuReveal.advance(now);
+        if (onSubmenuRow && !crossing) {
+            aimX = localX;
+            aimY = localY;
+            aimUntil = now + 240_000_000L;
+        }
+        this.lastLocalX = localX;
+        this.lastLocalY = localY;
         // 命中判定要用这一帧的子面板位置，所以布局在这里算，不等绘制。
         if (this.submenuIndex >= 0) this.layoutSubmenu();
         this.watchOutsidePress(localX, localY);
 
         float alpha = (float) shown;
         double left = this.getX() + this.menuX;
-        double top = this.getY() + this.menuY + DROP * (1.0 - shown);
+        double top = this.getY() + this.menuY;
         int onSurface = SPlayerStyle.onSurface();
         SPlayerStyle.shadowLg(left, top, this.menuWidth, this.menuHeight, RADIUS, alpha);
         SPlayerStyle.fill(left, top, this.menuWidth, this.menuHeight, RADIUS,
@@ -357,7 +379,7 @@ public final class DropdownMenu extends Panel {
                         SPlayerStyle.px(1), 0, SPlayerStyle.a(onSurface, .10, alpha));
                 rowTop += SPlayerStyle.px(1) + SEPARATOR_GAP * 2;
             }
-            if (index == this.hovered) {
+            if (index == this.hovered || index == this.submenuIndex) {
                 SPlayerStyle.fill(left + PADDING, rowTop, this.menuWidth - PADDING * 2, ITEM_HEIGHT, ITEM_RADIUS,
                         SPlayerStyle.a(onSurface, .12, alpha));
             }
@@ -371,7 +393,8 @@ public final class DropdownMenu extends Panel {
             // 子菜单父项右缘的小箭头；它的文字要给箭头让位。
             double textRight = left + this.menuWidth - PADDING - ITEM_PADDING_X;
             if (item.isSubmenu()) {
-                SPlayerIcons.draw(SPlayerIcons.CHEVRON_RIGHT, textRight - SUBMENU_CHEVRON * .5, centerY,
+                SPlayerIcons.draw(index == submenuIndex && submenuLeft ? SPlayerIcons.CHEVRON_LEFT
+                        : SPlayerIcons.CHEVRON_RIGHT, textRight - SUBMENU_CHEVRON * .5, centerY,
                         SUBMENU_CHEVRON, SPlayerStyle.a(onSurface, .40, alpha));
                 textRight -= SUBMENU_CHEVRON + ICON_GAP;
             }
@@ -389,6 +412,16 @@ public final class DropdownMenu extends Panel {
         List<Item> visible = new ArrayList<>();
         for (Item child : item.children) if (child != null) visible.add(child);
         return visible;
+    }
+
+    /** 只在向子菜单近边移动的三角区内延迟切项，反向移动立即解除。 */
+    static boolean aimsAtChild(double x, double y, double previousX, double startX, double startY,
+                               double edge, double top, double height) {
+        double distance = edge - startX;
+        if (Math.abs(distance) < .01 || (x - previousX) * distance < 0) return false;
+        double t = (x - startX) / distance;
+        return t > 0 && t <= 1 && y >= startY + (top - startY) * t - 4
+                && y <= startY + (top + height - startY) * t + 4;
     }
 
     /** 换一个展开中的子菜单；同一项重复设置不重启过渡。 */
@@ -451,10 +484,11 @@ public final class DropdownMenu extends Panel {
         double leftX = this.menuX - SUBMENU_OFFSET - this.submenuWidth;
         this.submenuLeft = rightX + this.submenuWidth > this.getParentWidth() - COLLISION_PADDING
                 && leftX >= COLLISION_PADDING;
-        this.submenuX = this.submenuLeft ? leftX : rightX;
+        double shift = SUBMENU_SLIDE * (1.0 - this.submenuReveal.value()) * (this.submenuLeft ? 1.0 : -1.0);
+        this.submenuX = (this.submenuLeft ? leftX : rightX) + shift;
         // 与父项顶边对齐；探出宿主底缘时上移进来。
         this.submenuY = Math.max(COLLISION_PADDING,
-                Math.min(rowTop, this.getParentHeight() - COLLISION_PADDING - this.submenuHeight));
+                Math.min(rowTop, this.getHeight() - COLLISION_PADDING - this.submenuHeight));
     }
 
     /** 画第二层面板：外观与主面板同一套，进场时朝探出的方向平移进来。 */
@@ -462,8 +496,7 @@ public final class DropdownMenu extends Panel {
         List<Item> children = this.items.get(this.submenuIndex).children;
 
         // 向右探的从左边滑出，向左探的从右边滑出。
-        double shift = SUBMENU_SLIDE * (1.0 - this.submenuReveal.value()) * (this.submenuLeft ? 1.0 : -1.0);
-        double left = this.getX() + this.submenuX + shift;
+        double left = this.getX() + this.submenuX;
         double top = this.getY() + this.submenuY;
         SPlayerStyle.shadowLg(left, top, this.submenuWidth, this.submenuHeight, RADIUS, alpha);
         SPlayerStyle.fill(left, top, this.submenuWidth, this.submenuHeight, RADIUS,
@@ -514,6 +547,7 @@ public final class DropdownMenu extends Panel {
 
     /** 光标落在子菜单的第几项上；不在子面板里返回 -1。 */
     private int submenuAt(double localX, double localY) {
+        if (this.submenuIndex < 0 || this.submenuReveal.value() <= 0) return -1;
         double x = localX - this.submenuX;
         double y = localY - this.submenuY;
         if (x < 0.0 || x > this.submenuWidth || y < 0.0 || y > this.submenuHeight) return -1;
@@ -544,7 +578,7 @@ public final class DropdownMenu extends Panel {
      * @return 第一项菜单的顶边（绝对坐标）
      */
     private double drawHeader(double left, double top, float alpha) {
-        double rowTop = top + PADDING + HEADER_PADDING_Y;
+        double rowTop = top + HEADER_PADDING_Y;
         if (this.headerCover != null) {
             this.headerCover.setHidden(this.headerCoverLocation == null);
             this.headerCover.setBounds(HEADER_COVER, HEADER_COVER);
@@ -612,11 +646,12 @@ public final class DropdownMenu extends Panel {
         }
         // 下方放不下就翻到按钮上方（avoid-collisions）；右键菜单没有按钮高度可减，贴着落点向上展开。
         boolean flip = y + this.menuHeight > hostHeight - COLLISION_PADDING;
+        this.flipped = flip;
         this.menuY = flip ? Math.max(COLLISION_PADDING, y - SIDE_OFFSET - this.menuHeight - anchorHeight)
                 : Math.min(y, Math.max(COLLISION_PADDING, hostHeight - COLLISION_PADDING - this.menuHeight));
     }
 
-    /** 光标落在第几项上；不在菜单面板里返回 -1。按最终位置算（动画里的那 6px 下落不算）。 */
+    /** 光标命中按最近一次绘制的位置判定。 */
     private int itemAt(double localX, double localY) {
         double x = localX - this.menuX;
         double y = localY - this.menuY;
@@ -638,6 +673,8 @@ public final class DropdownMenu extends Panel {
      * {@code side-offset} 缝隙不算——落进去按下会关菜单，与网页上离开菜单内容再按下一致。
      */
     private void watchOutsidePress(double localX, double localY) {
+        // 播放器的菜单由宿主在点击分发时独占处理，触屏不能在松手前提前放行。
+        if (getParent() instanceof com.muoniumplayer.core.screens.ncm.NCMPanel) return;
         boolean down = Mouse.isButtonDown(0);
         if (!this.armed) {
             this.armed = !down;
@@ -651,7 +688,7 @@ public final class DropdownMenu extends Panel {
     @Override
     public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
         if (!this.open) return false;
-        if (mouseButton == 0) {
+        if (mouseButton == 0 && painted) {
             int child = this.submenuAt(relativeX, relativeY);
             if (child >= 0) {
                 Runnable action = this.items.get(this.submenuIndex).children.get(child).action;
@@ -665,7 +702,7 @@ public final class DropdownMenu extends Panel {
                 this.hovered = index;
                 this.lastLocalX = relativeX;
                 this.lastLocalY = relativeY;
-                this.setSubmenu(index, System.nanoTime());
+                this.setSubmenu(index, SPlayerStyle.frameNanos());
                 return true;
             }
             this.close();

@@ -179,7 +179,7 @@ class KuGouFeatureStaticTest {
     @Test
     @DisplayName("收藏歌单的主键要从 global_collection_id 里解，搜索结果里没有那三个字段")
     void collectParsesCollectionId() throws Exception {
-        String service = readService("KuGouMusicService.java");
+        String service = read("KuGouMusicService.java");
         assertTrue(service.contains("collectionCreatorUserId") && service.contains("collectionCreatorListId"),
                 "收藏需要 userid 与 listid 两个数字");
         assertTrue(service.contains("split(\"_\")"),

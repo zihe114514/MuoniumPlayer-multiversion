@@ -1,6 +1,13 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import io.github.humbleui.skija.BlendMode;
+import io.github.humbleui.skija.PaintMode;
+import io.github.humbleui.skija.PaintStrokeCap;
+import io.github.humbleui.skija.PaintStrokeJoin;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Bitmap;
 import io.github.humbleui.skija.Data;
@@ -27,6 +34,91 @@ class PlayerTransitionShaderTest {
     @BeforeAll
     static void loadNative() {
         assertTrue(SkijaNatives.ensureLoaded());
+    }
+
+    @Test
+    void fastReopenReusesIconMasksUntilScaleChangeOrTimeout() throws Exception {
+        var field = SPlayerIcons.class.getDeclaredField("MASKS");
+        field.setAccessible(true);
+        var icons = (java.util.Map<?, ?>) field.get(null);
+        try (Surface scratch = Surface.makeRasterN32Premul(80, 80)) {
+            assertTrue(SkijaGfx.renderTo(scratch.getCanvas(), () -> {
+                PlayerMotionPaint.begin(2, true);
+                try {
+                    assertTrue(SPlayerIcons.draw(SPlayerIcons.HOME, 18, 20, 12, -1));
+                } finally {
+                    PlayerMotionPaint.end(true);
+                }
+                Object first = icons.get(SPlayerIcons.HOME);
+                assertNotNull(first);
+                long closed = System.nanoTime();
+                PlayerMotionPaint.park(closed);
+                PlayerMotionPaint.expire(closed + 1_000_000_000L);
+                PlayerMotionPaint.begin(2, true);
+                try {
+                    PlayerMotionPaint.expire(closed + 5_000_000_000L);
+                    assertSame(first, icons.get(SPlayerIcons.HOME));
+                } finally {
+                    PlayerMotionPaint.end(true);
+                }
+                PlayerMotionPaint.begin(3, true);
+                try {
+                    assertFalse(icons.containsKey(SPlayerIcons.HOME));
+                    assertTrue(SPlayerIcons.draw(SPlayerIcons.HOME, 18, 20, 12, -1));
+                } finally {
+                    PlayerMotionPaint.end(true);
+                }
+                PlayerMotionPaint.park(0);
+                PlayerMotionPaint.expire(3_999_999_999L);
+                assertNotNull(icons.get(SPlayerIcons.HOME));
+                PlayerMotionPaint.expire(4_000_000_000L);
+                assertTrue(icons.isEmpty());
+            }));
+        } finally {
+            PlayerMotionPaint.clear();
+        }
+    }
+
+    @Test
+    void fractionalHoverDoesNotDoublePaintTheCachedButtonOrClipItsNeighbour() {
+        try (Surface surface = Surface.makeRasterN32Premul(96, 40);
+             Paint neutral = new Paint().setColor(0x800000ff);
+             Paint hover = new Paint().setColor(0x80ff0000);
+             Bitmap bitmap = new Bitmap()) {
+            var canvas = surface.getCanvas();
+            canvas.clear(0).scale(2, 2);
+            PlayerBarCache.Band band = new PlayerBarCache.Band(false);
+            band.include(new Panel().setBounds(4.25, 2, 16, 16));
+            canvas.save();
+            band.exclude(canvas, 0, 0, 48, 20);
+            canvas.drawRect(Rect.makeXYWH(4, 2, 16.5f, 16), neutral);
+            canvas.drawRect(Rect.makeXYWH(22, 2, 16, 16), neutral);
+            canvas.restore();
+            canvas.drawRect(Rect.makeXYWH(4, 2, 16.5f, 16), hover);
+            assertTrue(bitmap.allocN32Pixels(96, 40));
+            assertTrue(surface.readPixels(bitmap, 0, 0));
+            assertEquals(0x80ff0000, bitmap.getColor(8, 15));
+            assertEquals(0x80ff0000, bitmap.getColor(40, 15));
+            assertEquals(0x800000ff, bitmap.getColor(44, 15));
+        }
+    }
+
+    @Test
+    void sharedPaintResetsFiltersCapsJoinsAndBlending() {
+        SkijaGfx.fillBlurred(0xff00ff00, 2).setAntiAlias(false);
+        Paint fill = SkijaGfx.fill(0xff112233);
+        assertTrue(fill.isAntiAlias());
+        assertNull(fill.getMaskFilter());
+        assertEquals(PaintMode.FILL, fill.getMode());
+        assertEquals(0xff112233, fill.getColor());
+        SkijaGfx.stroke(-1, 4).setStrokeCap(PaintStrokeCap.ROUND)
+                .setStrokeJoin(PaintStrokeJoin.ROUND).setBlendMode(BlendMode.SRC);
+        Paint stroke = SkijaGfx.stroke(-1, 2);
+        assertEquals(PaintStrokeCap.BUTT, stroke.getStrokeCap());
+        assertEquals(PaintStrokeJoin.MITER, stroke.getStrokeJoin());
+        assertEquals(BlendMode.SRC_OVER, stroke.getBlendMode());
+        assertEquals(PaintMode.STROKE, stroke.getMode());
+        assertEquals(2f, stroke.getStrokeWidth());
     }
 
     @Test

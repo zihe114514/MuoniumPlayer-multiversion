@@ -156,6 +156,7 @@ public final class MpDirect {
      * @return 错误说明；null = 成功
      */
     public static String hostRoom(int port, Runnable onReady) {
+        if (com.muoniumplayer.party.relay.MpRelay.engaged()) return "请先退出好友房间";
         if (isHosting()) return "直连房间已在托管中";
         if (isJoined()) return "已加入好友的直连房间，请先断开再开自己的房间";
         if (pendingJoin) return "正在连接好友的直连房间，请先等它完成或超时";
@@ -296,7 +297,7 @@ public final class MpDirect {
     }
 
     /** 当前引擎里有没有活着的一起听房间（互斥检查用；引擎未初始化算没有）。 */
-    private static boolean lanRoomsRunning() {
+    public static boolean lanRoomsRunning() {
         try {
             yun.shan.mpsync.room.RoomManager m = MpParty.manager();
             if (m == null) return false;
@@ -320,6 +321,7 @@ public final class MpDirect {
      * 回调在主线程上执行。同步路径里只做守卫与格式校验（立即返回错误说明）。</p>
      */
     public static String joinRoom(String invite, java.util.function.Consumer<String> done) {
+        if (com.muoniumplayer.party.relay.MpRelay.engaged()) return "请先退出好友房间";
         if (isHosting()) return "本机正在托管直连房间，先关房再加入";
         if (isJoined()) return "已经加入直连房间，请先断开再加入别的房间";
         if (com.muoniumplayer.core.ncm.music.ListenTogetherService.isEngaged()) {

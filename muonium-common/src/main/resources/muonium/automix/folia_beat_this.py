@@ -56,6 +56,8 @@ def filterbank():
 def spectrogram(mono):
     """The checkpoint's log-mel contract: reflected edges, amplitude spectrum."""
     mono = np.asarray(mono, dtype=np.float32)
+    if mono.size == 0:
+        return np.empty((0, N_MELS), dtype=np.float32)
     pad = N_FFT // 2
     x = np.pad(mono, (pad, pad), mode='reflect')
     frames = max(0, (len(x) - N_FFT) // HOP + 1)
@@ -65,13 +67,17 @@ def spectrogram(mono):
     fb = filterbank()
     scale = 1.0 / np.sqrt(N_FFT)
     out = np.empty((frames, N_MELS), dtype=np.float32)
-    for frame in range(frames):
-        start = frame * HOP
-        spectrum = np.fft.rfft(x[start:start + N_FFT] * window)
-        magnitude = np.abs(spectrum) * scale
-        # torchaudio's MelSpectrogram in amplitude mode is the reference contract here.
-        energy = np.dot(fb, magnitude)
-        out[frame] = np.log1p(LOG_MULTIPLIER * np.maximum(energy, AMIN))
+    # Limit temporary FFT storage and project only non-zero filter weights.
+    bands, bins = np.nonzero(fb)
+    weights = fb[bands, bins]
+    active, offsets = np.unique(bands, return_index=True)
+    windows = np.lib.stride_tricks.sliding_window_view(x, N_FFT)[::HOP]
+    for first in range(0, frames, 64):
+        last = min(first + 64, frames)
+        magnitude = np.abs(np.fft.rfft(windows[first:last] * window, axis=1)) * scale
+        energy = np.zeros((last - first, N_MELS), dtype=np.float64)
+        energy[:, active] = np.add.reduceat(magnitude[:, bins] * weights, offsets, axis=1)
+        out[first:last] = np.log1p(LOG_MULTIPLIER * np.maximum(energy, AMIN))
     return out
 
 
@@ -81,18 +87,16 @@ def chunks(mel):
     starts = list(range(-BORDER, frames - BORDER, stride)) or [-BORDER]
     if frames > stride:
         starts[-1] = frames - (CHUNK - BORDER)
-    result = []
     for start in starts:
         data = np.zeros((CHUNK, N_MELS), dtype=np.float32)
         source_from = max(0, start)
         source_to = min(start + CHUNK, frames)
         left = max(0, -start)
-        right = min(BORDER, start + CHUNK - frames)
+        right = max(0, min(BORDER, start + CHUNK - frames))
         count = left + max(0, source_to - source_from) + right
         if source_to > source_from:
             data[left:left + source_to - source_from] = mel[source_from:source_to]
-        result.append((start, data[:count]))
-    return result
+        yield start, data[:count]
 
 
 def deduplicate(peaks, width):
@@ -181,13 +185,24 @@ def main():
     beats = [round(frame / fps, 4) for frame in pick_peaks(beat_logits)]
     downbeats = [round(frame / fps, 4) for frame in pick_peaks(downbeat_logits)]
     if beats and downbeats:
-        snapped = [min(beats, key=lambda beat: abs(beat - downbeat)) for downbeat in downbeats]
-        downbeats = sorted(set(snapped))
+        snapped = []
+        nearest = 0
+        for downbeat in downbeats:
+            while (nearest + 1 < len(beats) and
+                   abs(beats[nearest + 1] - downbeat) < abs(beats[nearest] - downbeat)):
+                nearest += 1
+            if not snapped or snapped[-1] != beats[nearest]:
+                snapped.append(beats[nearest])
+        downbeats = snapped
     elif not beats:
         downbeats = []
 
-    with open(output_path, 'w', encoding='utf-8') as output:
-        json.dump({'beats': beats, 'downbeats': downbeats}, output, ensure_ascii=False)
+    result = {'beats': beats, 'downbeats': downbeats}
+    if output_path == "-":
+        json.dump(result, sys.stdout, ensure_ascii=False)
+    else:
+        with open(output_path, 'w', encoding='utf-8') as output:
+            json.dump(result, output, ensure_ascii=False)
 
 
 if __name__ == '__main__':

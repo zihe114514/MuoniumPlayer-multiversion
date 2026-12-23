@@ -17,7 +17,7 @@ import java.util.List;
 public final class MusicSearchHistoryStore {
     public static final int MAX_ENTRIES = 20;
 
-    private static final File FILE = new File(ConfigPaths.PLAYER.getParentFile(), "search_history.json");
+    private static final File FILE = ConfigPaths.SEARCH_HISTORY;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final List<String> ENTRIES = new ArrayList<>();
     private static boolean loaded;

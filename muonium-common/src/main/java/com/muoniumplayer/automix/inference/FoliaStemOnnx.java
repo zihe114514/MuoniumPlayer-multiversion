@@ -81,6 +81,7 @@ final class FoliaStemOnnx {
             float[] batch = new float[channels * segment];
             int[] indices = {DRUMS, BASS, VOCALS};
             for (int chunk = 0; chunk < chunks; chunk++) {
+                if (Thread.currentThread().isInterrupted()) return null;
                 int start = chunk * stride;
                 int end = Math.min(start + segment, total);
                 if (end <= start) break;
@@ -118,68 +119,14 @@ final class FoliaStemOnnx {
                 // 让出 CPU：每个 chunk 是几十到几百毫秒的连续占核，中间不留让步点
                 // 会让渲染线程等满整个窗口。见 FoliaInferenceBudget.yieldToGame。
                 FoliaInferenceBudget.yieldToGame();
+                if (Thread.currentThread().isInterrupted()) return null;
             }
             for (int s = 0; s < 3; s++) {
                 for (int t = 0; t < total; t++) {
                     output[s][t] /= Math.max(weight[t], 1e-8f);
                 }
             }
-            float[] drum = output[0];
-            float[] bass = output[1];
-            float[] vocal = output[2];
-
-            int hop = (int) Math.round(SAMPLE_RATE * CELL_SECONDS);
-            float[] mixEnv = envelope(mono, hop);
-            float[] vocalEnv = envelope(vocal, hop);
-            float[] drumEnv = envelope(drum, hop);
-            float[] bassEnv = envelope(bass, hop);
-
-            float vocalThreshold = activeThreshold(vocalEnv, mixEnv);
-            float drumThreshold = activeThreshold(drumEnv, mixEnv);
-            float bassThreshold = activeThreshold(bassEnv, mixEnv);
-            int vocalStart = firstSustained(vocalEnv, vocalThreshold);
-            int vocalEnd = lastActive(vocalEnv, vocalThreshold);
-            if (vocalEnd >= 0) vocalEnd += (int) Math.round(0.30 / CELL_SECONDS);
-            int drumEnd = lastActive(drumEnv, drumThreshold);
-            int bassEnd = lastActive(bassEnv, bassThreshold);
-            int release = sustainEnd(vocalEnv, vocalThreshold);
-
-            double mixEnergy = sumSquares(mono) + 1e-12;
-            double stemEnergy = sumSquares(vocal) + sumSquares(drum) + sumSquares(bass);
-            float confidence = (float) Math.max(0.0, Math.min(1.0, stemEnergy / mixEnergy));
-            float projection = vocalProjection(mono, vocal, vocalEnv, vocalThreshold, hop);
-
-            FoliaStemProfile profile = new FoliaStemProfile();
-            profile.windowStartMillis = startMillis;
-            profile.windowLengthMillis = lengthMillis;
-            profile.vocalStartMillis = secondsMillis(startMillis, vocalStart);
-            profile.vocalEndMillis = secondsMillis(startMillis, vocalEnd);
-            profile.sustainedVocalEndMillis = secondsMillis(startMillis, release);
-            profile.drumEndMillis = secondsMillis(startMillis, drumEnd);
-            profile.bassEndMillis = secondsMillis(startMillis, bassEnd);
-            profile.confidence = round5(confidence);
-            profile.vocalProjection = round5(projection);
-            profile.materialFrames = 0L;
-
-            // 人声素材：交接期把这一段按位置从进来的歌里减掉，让它先只剩伴奏。
-            // 只在调用方给了路径时才写（出场侧只要时间戳）。
-            if (writeMaterial && materialPartCopy != null) {
-                try (OutputStream out = new BufferedOutputStream(new FileOutputStream(materialPartCopy))) {
-                    ByteBuffer bytes = ByteBuffer.allocate(64 * 1024).order(ByteOrder.LITTLE_ENDIAN);
-                    for (float value : vocal) {
-                        bytes.putFloat(value);
-                        if (bytes.position() == bytes.capacity()) {
-                            out.write(bytes.array());
-                            bytes.clear();
-                        }
-                    }
-                    if (bytes.position() > 0) out.write(bytes.array(), 0, bytes.position());
-                } catch (Throwable failure) {
-                    System.err.println("[Automix/Folia] 人声素材落盘失败: " + failure.getMessage());
-                    materialPartCopy = null;
-                }
-                profile.materialFrames = materialPartCopy != null ? total : 0L;
-            }
+            FoliaStemProfile profile = evidence(mono, output, startMillis, lengthMillis, writeMaterial, materialPartCopy);
             System.out.println("[Automix/Folia] HTDemucs ONNX: segment=" + segment
                     + "、confidence=" + profile.confidence + "、vocal 投影=" + profile.vocalProjection
                     + "、素材=" + (profile.materialFrames > 0 ? profile.materialFrames + " 帧" : "未写")
@@ -190,6 +137,69 @@ final class FoliaStemOnnx {
             return null;
         }
         // 不关会话：它由 FoliaOnnx.session 持有并复用。见那边的注释。
+    }
+
+    /** 安卓推理和完整歌曲缓存共用同一份窗口证据与人声素材格式。 */
+    static FoliaStemProfile evidence(float[] mono, float[][] output, long startMillis, long lengthMillis,
+                                     boolean writeMaterial, File materialPartCopy) {
+        int total = mono.length;
+        float[] drum = output[0];
+        float[] bass = output[1];
+        float[] vocal = output[2];
+
+        int hop = (int) Math.round(SAMPLE_RATE * CELL_SECONDS);
+        float[] mixEnv = envelope(mono, hop);
+        float[] vocalEnv = envelope(vocal, hop);
+        float[] drumEnv = envelope(drum, hop);
+        float[] bassEnv = envelope(bass, hop);
+
+        float vocalThreshold = activeThreshold(vocalEnv, mixEnv);
+        float drumThreshold = activeThreshold(drumEnv, mixEnv);
+        float bassThreshold = activeThreshold(bassEnv, mixEnv);
+        int vocalStart = firstSustained(vocalEnv, vocalThreshold);
+        int vocalEnd = lastActive(vocalEnv, vocalThreshold);
+        if (vocalEnd >= 0) vocalEnd += (int) Math.round(0.30 / CELL_SECONDS);
+        int drumEnd = lastActive(drumEnv, drumThreshold);
+        int bassEnd = lastActive(bassEnv, bassThreshold);
+        int release = sustainEnd(vocalEnv, vocalThreshold);
+
+        double mixEnergy = sumSquares(mono) + 1e-12;
+        double stemEnergy = sumSquares(vocal) + sumSquares(drum) + sumSquares(bass);
+        float confidence = (float) Math.max(0.0, Math.min(1.0, stemEnergy / mixEnergy));
+        float projection = vocalProjection(mono, vocal, vocalEnv, vocalThreshold, hop);
+
+        FoliaStemProfile profile = new FoliaStemProfile();
+        profile.windowStartMillis = startMillis;
+        profile.windowLengthMillis = lengthMillis;
+        profile.vocalStartMillis = secondsMillis(startMillis, vocalStart);
+        profile.vocalEndMillis = secondsMillis(startMillis, vocalEnd);
+        profile.sustainedVocalEndMillis = secondsMillis(startMillis, release);
+        profile.drumEndMillis = secondsMillis(startMillis, drumEnd);
+        profile.bassEndMillis = secondsMillis(startMillis, bassEnd);
+        profile.confidence = round5(confidence);
+        profile.vocalProjection = round5(projection);
+        profile.materialFrames = 0L;
+
+        // 人声素材：交接期把这一段按位置从进来的歌里减掉，让它先只剩伴奏。
+        // 只在调用方给了路径时才写（出场侧只要时间戳）。
+        if (writeMaterial && materialPartCopy != null) {
+            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(materialPartCopy))) {
+                ByteBuffer bytes = ByteBuffer.allocate(64 * 1024).order(ByteOrder.LITTLE_ENDIAN);
+                for (float value : vocal) {
+                    bytes.putFloat(value);
+                    if (bytes.position() == bytes.capacity()) {
+                        out.write(bytes.array());
+                        bytes.clear();
+                    }
+                }
+                if (bytes.position() > 0) out.write(bytes.array(), 0, bytes.position());
+            } catch (Throwable failure) {
+                System.err.println("[Automix/Folia] 人声素材落盘失败: " + failure.getMessage());
+                materialPartCopy = null;
+            }
+            profile.materialFrames = materialPartCopy != null ? total : 0L;
+        }
+        return profile;
     }
 
     private static float round5(float value) {

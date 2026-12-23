@@ -91,7 +91,9 @@ class FoliaAutomixStaticTest {
         assertTrue(stems.contains("folia_htdemucs.py"));
         assertTrue(beatThis.contains("boolean outgoing"));
         assertTrue(beatRunner.contains("mode='reflect'"));
-        assertTrue(beatRunner.contains("np.dot(fb, magnitude)"));
+        assertTrue(beatRunner.contains("np.nonzero(fb)") && beatRunner.contains("weights = fb[bands, bins]")
+                && beatRunner.contains("np.add.reduceat(magnitude[:, bins] * weights, offsets, axis=1)"));
+        assertTrue(beatRunner.contains("right = max(0, min(BORDER, start + CHUNK - frames))"));
         assertTrue(beatRunner.contains("reversed(predictions)"));
         assertTrue(!beatRunner.contains("mag * mag"));
         String sessionOptions = between(htDemucs, "def make_session(model_path):", "def separate(");

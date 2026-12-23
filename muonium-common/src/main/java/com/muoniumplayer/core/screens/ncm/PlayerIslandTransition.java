@@ -5,15 +5,13 @@ import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.MusicCapsuleCard;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
-import com.muoniumplayer.core.settings.HudConfig;
 
 import java.awt.Color;
 
 /**
  * 播放器主界面从灵动岛展开 / 收回的整屏转场。
  *
- * <p>几何由独立的解析高阻尼运动驱动，反向继承当前矩形及速度。
+ * <p>从静止展开使用分轴解析曲线，反向时阻尼运动继承当前矩形及速度。
  * 内容与材质交接读取同一可见帧时钟；附近时间采样不会推进生命周期。</p>
  */
 public final class PlayerIslandTransition implements SharedRenderingConstants, SharedConstants {
@@ -26,11 +24,10 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
 
     private static final int IDLE = 0, OPENING = 1, OPEN = 2, CLOSING = 3;
 
-    /** 默认 3x 下展开约 293ms、关闭约 217ms，正常帧不强制十二步。 */
+    /** 默认 3x 下展开 350ms、关闭约 217ms。 */
     private static final double OPEN_MS = PlayerIslandMotion.OPEN_MILLIS;
     private static final double CLOSE_MS = PlayerIslandMotion.CLOSE_MILLIS;
 
-    private static final TransitionCurveCache.CachedBezier MOTION = TransitionCurveCache.MOTION;
     private static final PlayerIslandMotion MOVEMENT = new PlayerIslandMotion();
     private static final PlayerIslandMotion.Sample FRAME = new PlayerIslandMotion.Sample();
 
@@ -71,20 +68,16 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
     private static final double[] surfaceBoundsCache = new double[5];
     private static double cachedContentAlpha = 0.0;
     private static double cachedContentScale = 1.0;
-    private static double cachedSettlePulse = 0.0;
 
     /** 每个过渡帧使用的不可变颜色；逐帧分配这些只会增加 GC 压力。 */
     private static final Color SHADOW_STRONG = new Color(0, 0, 0, 48);
     private static final Color SHADOW_SOFT = new Color(0, 0, 0, 20);
     private static final Color SURFACE_EDGE = new Color(255, 255, 255, 38);
-    private static final Color TRANSPARENT_WHITE = new Color(255, 255, 255, 0);
     private static final int COLOR_STEPS = 64;
     private static final Color[] WHITE_ALPHA_COLORS = new Color[256];
     private static final Color[] SURFACE_COLOR_CACHE = new Color[COLOR_STEPS + 1];
-    private static final Color[] ACCENT_ALPHA_CACHE = new Color[256];
     private static int cachedIslandSurfaceColor = Integer.MIN_VALUE;
     private static int cachedPlayerSurfaceColor = Integer.MIN_VALUE;
-    private static int cachedAccentColor = Integer.MIN_VALUE;
 
     static {
         for (int alpha = 0; alpha < WHITE_ALPHA_COLORS.length; alpha++) {
@@ -108,7 +101,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
 
     /** 从当前轮廓展开；收起中再次打开保留几何和速度。 */
     public static void open(float speedMultiplier) {
-        float previousSpeed = speed;
+        double previousDuration = openDuration();
         speed = clampSpeed(speedMultiplier);
         boolean fresh = state == IDLE;
         if (fresh) {
@@ -129,10 +122,10 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
                 MOVEMENT.retarget(targetX, targetY, targetWidth, targetHeight, targetRadius, 1.0,
                         openDuration(), false, true);
                 state = OPENING;
-            } else if (state == OPENING && (previousSpeed != speed || !MOVEMENT.targets(
+            } else if (state == OPENING && (previousDuration != openDuration() || !MOVEMENT.targets(
                     targetX, targetY, targetWidth, targetHeight, targetRadius))) {
                 MOVEMENT.retarget(targetX, targetY, targetWidth, targetHeight, targetRadius, 1.0,
-                        Math.max(MOVEMENT.remainingMillis() * previousSpeed / speed, openDuration() * .20),
+                        Math.max(MOVEMENT.remainingMillis() * openDuration() / previousDuration, openDuration() * .20),
                         false, false);
             }
         }
@@ -236,7 +229,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
      * NCMScreen 的常规材质在上方淡入；此值也控制转场描边退出，不同时淡掉两张底。</p>
      */
     public static double surfaceHandoff() {
-        return surfaceHandoff;
+        return smooth(surfaceHandoff);
     }
 
     /** 展开、收起和材质交接期间给协作任务更小的主线程预算。 */
@@ -308,7 +301,6 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         surfaceBoundsCache[4] = FRAME.radius;
         cachedContentAlpha = FRAME.contentAlpha;
         cachedContentScale = FRAME.contentScale;
-        cachedSettlePulse = 0.0;
         t = cachedContentAlpha;
     }
     /**
@@ -345,19 +337,19 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         // handoff 走完（透镜完全接管）后整层停画，不再支付任何绘制。
         if (state == IDLE) return;
         if (state == OPEN && surfaceHandoff >= 0.999) return;
-        double keep = 1.0 - surfaceHandoff;
+        double keep = 1.0 - surfaceHandoff();
 
         double[] bounds = surfaceBounds();
         double x = bounds[0], y = bounds[1], width = bounds[2], height = bounds[3], radius = bounds[4];
 
         // 全新打开从灵动岛的材质开始；关闭以相同材质到达紧凑胶囊。
         //65 项渐变仅在主题/样式颜色变化时重建。
-        double colorMix = MOTION.at(sub(t, .04, .30));
+        double colorMix = smooth(sub(t, .015, .43));
         int colorIndex = (int) Math.round(colorMix * COLOR_STEPS);
         Color color = SURFACE_COLOR_CACHE[Math.max(0, Math.min(COLOR_STEPS, colorIndex))];
 
-        // 双层阴影与后面的扫光都是个位数矩形绘制，微秒级：分档摘掉它们的收益
-        // 远小于「所有机器观感不一致」的代价，恒画（fps 分档已整体移除）。
+        // 快速展开时弱化硬描边，让外侧的短曝光接管。收起与静止时无模糊绘制。
+        float exposure = state == OPENING ? PlayerIslandExposure.draw(FRAME, color.getRGB()) : 0;
         GFX.roundedRect(x + 1.0, y + 1.8, width, height, radius, SHADOW_STRONG);
         GFX.roundedRect(x + 2.0, y + 3.0, width, height, radius, SHADOW_SOFT);
         boolean liquid;
@@ -368,7 +360,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
                     x, y, width, height, radius)) {
                 if (canvas != null) canvas.clipPath(shape, true);
                 liquid = GlassLook.paintMusicCardTransitionFrost(x, y, width, height, radius);
-                float cardMix = (float) (1.0 - MOTION.at(sub(t, 0.0, .30)));
+                float cardMix = (float) (1.0 - smooth(sub(t, 0.0, .30)));
                 MusicCapsuleCard.INSTANCE.drawTransitionSurface(x, y, width, height, radius, cardMix, color, liquid);
             } finally {
                 if (canvas != null) canvas.restoreToCount(save);
@@ -379,7 +371,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
                     liquid ? new Color(GlassLook.tintedArgb(GlassLook.Surface.PLAYER, color.getRGB()), true) : color);
         }
         if (openingFromMusicCard && musicCardStartBounds != null) {
-            double amount = 1.0 - MOTION.at(sub(t, .03, .26));
+            double amount = 1.0 - smooth(sub(t, .015, .22));
             if (amount > .001) {
                 double cardWidth = musicCardStartBounds[2];
                 double cardHeight = musicCardStartBounds[3];
@@ -388,7 +380,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
             }
         }
         if (!liquid && !openingFromMusicCard) GFX.roundedOutline(x, y, width, height, radius, .72,
-                alphaScaled(SURFACE_EDGE, (float) keep));
+                alphaScaled(SURFACE_EDGE, (float) keep * (1f - .82f * exposure)));
     }
 
     /** 返回同色但 alpha 缩放为 {@code scale} 倍的 Color；scale>=0.999 时原样返回。 */
@@ -397,45 +389,17 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         return new Color(color.getRed(), color.getGreen(), color.getBlue(),
                 Math.max(0, Math.min(255, Math.round(color.getAlpha() * scale))));
     }
-    /** 打开时沿边缘短暂提亮；收起沿用原有末段细节分支。 */
+    /** 展开时沿顶边短暂提亮。收起冲击由灵动岛接管。 */
     public static void renderSurfaceDetail() {
-        if (state == IDLE || state == OPEN) return;
-        if (state == OPENING) {
-            // A narrow highlight rides the unfolding edge, then disappears before
-            // the regular glass takes over. No blur, offscreen layer or trailing copies.
-            double reveal = Math.sin(Math.PI * Math.max(0.0, Math.min(1.0, t)));
-            double inset = surfaceBoundsCache[4] + 2.0;
-            double span = Math.max(0.0, surfaceBoundsCache[2] - inset * 2.0);
-            if (span > 1.0 && reveal > .01) {
-                GFX.roundedRect(surfaceBoundsCache[0] + inset, surfaceBoundsCache[1] + .8,
-                        span, .65, .325, whiteAlpha((float) (reveal * 18.0)));
-            }
-            return;
+        if (state != OPENING) return;
+        // 高光只沿顶边移动，外侧柔化由 renderSurface 负责。
+        double reveal = Math.sin(Math.PI * Math.max(0.0, Math.min(1.0, t)));
+        double inset = surfaceBoundsCache[4] + 2.0;
+        double span = Math.max(0.0, surfaceBoundsCache[2] - inset * 2.0);
+        if (span > 1.0 && reveal > .01) {
+            GFX.roundedRect(surfaceBoundsCache[0] + inset, surfaceBoundsCache[1] + .8,
+                    span, .65, .325, whiteAlpha((float) (reveal * 18.0)));
         }
-        double landing = cachedSettlePulse;
-        if (landing <= .01) return;
-
-        double[] bounds = surfaceBounds();
-        float alpha = (float) landing;
-        boolean closing = state == CLOSING;
-        int edgeAlpha = closing ? 76 : 52;
-        GFX.roundedOutline(bounds[0] - .5, bounds[1] - .5,
-                bounds[2] + 1.0, bounds[3] + 1.0, bounds[4],
-                .72, whiteAlpha(alpha * edgeAlpha));
-
-        GFX.roundedOutline(bounds[0] - 1.1, bounds[1] - 1.1,
-                bounds[2] + 2.2, bounds[3] + 2.2, bounds[4] + .6,
-                .60, accentAlpha(alpha * (closing ? .34f : .28f)));
-
-        // 顶部扫光：一条窄带从左到右滑过，收起时反向。
-        double sheenHeight = Math.max(1.0, bounds[3] * .18);
-        double bandWidth = Math.max(32.0, bounds[2] * .42);
-        double bandX = bounds[0] + 1.0 + (bounds[2] - 2.0 - bandWidth) * Math.max(0.0, Math.min(1.0, t));
-        Color sheenStart = closing ? whiteAlpha(alpha * 26) : TRANSPARENT_WHITE;
-        Color sheenEnd = closing ? TRANSPARENT_WHITE : whiteAlpha(alpha * 26);
-        GFX.roundedRectGradientHorizontal(bandX, bounds[1] + 1.0,
-                bandWidth, sheenHeight,
-                Math.max(1.0, bounds[4] - 1.0), sheenStart, sheenEnd);
     }
     // ------------------------------------------------------------------ 私有工具
 
@@ -464,7 +428,6 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
     private static void captureSurfacePalette() {
         int islandColor = openingFromMusicCard ? 0xFF080B11 : DownloadDynamicIsland.getAnchorSurfaceColor();
         int playerColor = NCMTheme.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND);
-        int accentColor = NCMTheme.getAccentColor();
 
         if (islandColor != cachedIslandSurfaceColor || playerColor != cachedPlayerSurfaceColor) {
             cachedIslandSurfaceColor = islandColor;
@@ -474,24 +437,11 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
                         mixColor(islandColor, playerColor, (double) index / COLOR_STEPS), true);
             }
         }
-
-        if (accentColor != cachedAccentColor) {
-            cachedAccentColor = accentColor;
-            for (int alpha = 0; alpha < ACCENT_ALPHA_CACHE.length; alpha++) {
-                ACCENT_ALPHA_CACHE[alpha] = new Color(
-                        RenderSystem.reAlpha(accentColor, alpha / 255f), true);
-            }
-        }
     }
 
     private static Color whiteAlpha(float alpha) {
         int index = (int) (Math.max(0.0f, Math.min(1.0f, alpha)) * 255.0f + .5f);
         return WHITE_ALPHA_COLORS[index];
-    }
-
-    private static Color accentAlpha(float alpha) {
-        int index = (int) (Math.max(0.0f, Math.min(1.0f, alpha)) * 255.0f + .5f);
-        return ACCENT_ALPHA_CACHE[index];
     }
 
     private static boolean captureTarget() {
@@ -518,7 +468,8 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
     }
 
     private static double openDuration() {
-        return OPEN_MS / speed;
+        // 保留 1x 和慢速档的时长。快速档给长距离展开留出跟随时间。
+        return OPEN_MS / speed + 85.0 * Math.max(0.0, 1.0 - 1.0 / speed);
     }
 
     private static double closeDuration() {
@@ -541,6 +492,10 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         int b = (int) Math.round(lerp(from & 0xFF, to & 0xFF, fraction));
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
+    private static double smooth(double u) {
+        return u * u * (3.0 - 2.0 * u);
+    }
+
     private static double sub(double value, double from, double to) {
         if (value <= from) return 0.0;
         if (value >= to) return 1.0;

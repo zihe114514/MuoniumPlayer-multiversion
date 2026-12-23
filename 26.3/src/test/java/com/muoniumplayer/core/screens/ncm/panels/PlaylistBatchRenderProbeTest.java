@@ -16,7 +16,10 @@ import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.testsupport.ApiHost;
@@ -111,6 +114,155 @@ class PlaylistBatchRenderProbeTest {
     }
 
     @Test
+    void reopeningKeepsTheGridAndEscapeDoesNotWalkHistory() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        PlayList sample = new PlayList(70L, "原位重开", "", 0, 0L, null, "简介", 0L);
+        HomePanel home = new HomePanel(List.of(sample), "推荐");
+        home.setBounds(0, 0, WIDTH, HEIGHT);
+        NCMScreen screen = new NCMScreen();
+        screen.setCurrentPanel(home);
+        Method apply = HomePanel.class.getDeclaredMethod("applyPendingLayout");
+        Method build = HomePanel.class.getDeclaredMethod("buildPendingCards");
+        apply.setAccessible(true);
+        build.setAccessible(true);
+        apply.invoke(home);
+        build.invoke(home);
+        ScrollPanel grid = home.scrollPanel;
+        assertNotNull(grid);
+        int size = grid.getChildren().size();
+        assertTrue(size > 0);
+        Object card = grid.getChildren().get(size - 1);
+        for (int i = 0; i < 3; i++) {
+            home.onHostClosed();
+            home.onHostOpened();
+            apply.invoke(home);
+            assertTrue(grid == home.scrollPanel);
+            assertTrue(card == grid.getChildren().get(size - 1));
+        }
+        HomePanel result = HomePanel.playlistSearch(List.of(sample), "搜索", "歌曲");
+        screen.setCurrentPanel(result);
+        screen.navigateBack();
+        assertTrue(screen.getCurrentPanel() == home);
+        screen.navigateForward();
+        assertTrue(screen.canNavigateBack());
+        screen.keyTyped('\0', Keyboard.KEY_ESCAPE);
+        assertTrue((boolean) get(screen, "closing"));
+        assertTrue(screen.getCurrentPanel() == result);
+        assertTrue(screen.canNavigateBack());
+    }
+
+    @Test
+    void openingTextUsesSkiaBoundsAndThePlaceholderDoesNotAccumulateScreenAlpha() {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        var ink = FontManager.pf16.getGlyphBounds("国");
+        assertNotNull(ink);
+        double y = SPlayerStyle.centeredTextY(FontManager.pf16, 15);
+        assertEquals(15, y + ink.getTop() + ink.getHeight() * .5, 1e-5);
+        Panel header = new Panel().setBounds(0, 0, 180, 32);
+        var hint = new TextFieldWidget(FontManager.pf16).drawUnderline(false)
+                .setPlaceholder("搜索歌曲").setEnabled(false).setBounds(0, 0, 180, 32);
+        hint.setColor(0xffffff);
+        header.addChild(hint);
+        try (Surface surface = Surface.makeRasterN32Premul(180, 32); Bitmap image = new Bitmap()) {
+            assertTrue(image.allocN32Pixels(180, 32));
+            int[] peaks = new int[4];
+            assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
+                for (int i = 0; i < peaks.length; i++) {
+                    surface.getCanvas().clear(0);
+                    header.setAlpha(i == 0 ? 1 : .2f);
+                    if (i == 3) header.paintLayer(() -> hint.onRender(-1, -1));
+                    else hint.onRender(-1, -1);
+                    assertTrue(surface.readPixels(image, 0, 0));
+                    for (int row = 0; row < 32; row++) {
+                        for (int x = 0; x < 180; x++) {
+                            peaks[i] = Math.max(peaks[i], image.getColor(x, row) >>> 24);
+                        }
+                    }
+                }
+            }));
+            assertTrue(peaks[0] > 15);
+            assertEquals(peaks[0] * .2, peaks[1], 2);
+            assertEquals(peaks[1], peaks[2]);
+            assertEquals(peaks[0], peaks[3]);
+            assertEquals(.2f, header.getAlpha());
+        }
+    }
+
+    @Test
+    void sidebarPublishesRegisteredRowsInOrderEvenWhenKeysRepeat() {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar bar = new NavigateBar();
+        SidebarTransitions batch = new SidebarTransitions(bar, null, true, "test");
+        PlaylistItem first = new PlaylistItem("A", () -> "A", () -> {});
+        PlaylistItem second = new PlaylistItem("D", () -> "B", () -> {});
+        NavigateBar.SectionHeader header = new NavigateBar.SectionHeader("分组", false);
+        List<AbstractWidget<?>> rows = bar.playlistPanel.getChildren();
+        int before = rows.size();
+        batch.addSidebarRow("local:1", first);
+        batch.addSidebarSection("section:local", header);
+        batch.addSidebarRow("local:1", second);
+        assertEquals(before, rows.size());
+        batch.publish();
+        assertEquals(List.of(first, header, second), rows.subList(before, rows.size()));
+        assertTrue(first.getParent() == bar.playlistPanel && second.getParent() == bar.playlistPanel);
+    }
+
+    @Test
+    void onlyMotionInsideTheHoveredCoverKeepsTheGridSnapshot() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        PlayList first = new PlayList(70L, "上一张", "", 0, 0L, null, "简介", 0L);
+        PlayList second = new PlayList(71L, "下一张", "", 0, 0L, null, "简介", 0L);
+        HomePanel home = new HomePanel(List.of(first, second), "推荐");
+        home.setBounds(0, 0, WIDTH, HEIGHT);
+        new NCMScreen().setCurrentPanel(home);
+        Method apply = findMethod(HomePanel.class, "applyPendingLayout");
+        Method build = findMethod(HomePanel.class, "buildPendingCards");
+        apply.setAccessible(true);
+        build.setAccessible(true);
+        apply.invoke(home);
+        build.invoke(home);
+        build.invoke(home);
+        ScrollPanel grid = home.scrollPanel;
+        grid.setBounds(0, 0, WIDTH, HEIGHT);
+        grid.finishTransientAnimations();
+        List<PlaylistWidget> cards = grid.getChildren().stream().filter(PlaylistWidget.class::isInstance)
+                .map(PlaylistWidget.class::cast).toList();
+        assertEquals(2, cards.size());
+        PlaylistWidget card = cards.get(0);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
+                // The greeting first takes the grid width, then the cards wrap onto their own row.
+                for (int frame = 0; frame < 3; frame++) grid.renderWidget(-1, -1, 0);
+                double x = card.getX() + card.getWidth() * .5;
+                double y = card.getY() + card.getWidth() * .5;
+                assertFalse(home.keepsCoverHover(x, y, x + 1, y));
+                grid.renderWidget(x, y, 0);
+                assertTrue(card.emphasizeAnim > 0 && card.emphasizeAnim < 1, "entry begins on this frame");
+                assertFalse(home.keepsCoverHover(x, y, x + 1, y));
+                for (int frame = 0; frame < SETTLE_FRAMES; frame++) grid.renderWidget(x, y, 0);
+                assertTrue(home.keepsCoverHover(x, y, x + 1, y - 1));
+                assertFalse(home.keepsCoverHover(x, grid.getY() - 1, x, y));
+                assertFalse(home.keepsCoverHover(x, y, card.getX() + 1, y));
+                assertFalse(home.keepsCoverHover(x, y, x, card.getY() + card.getHeight() - 1));
+                assertFalse(home.keepsCoverHover(x, y, cards.get(1).getX() + 10, y));
+                grid.renderWidget(cards.get(1).getX() + 10, y, 0);
+                assertTrue(card.emphasizeAnim < 1 && cards.get(1).emphasizeAnim > 0,
+                        "old and new cards hand off within the same frame");
+                grid.targetScrollOffset = 10;
+                assertFalse(home.keepsCoverHover(x, y, x + 1, y));
+            }));
+        }
+    }
+
+    @Test
     void batchModeBarAppearsAndSelectionWorks() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
         seedApi();
@@ -119,11 +271,20 @@ class PlaylistBatchRenderProbeTest {
         Files.createDirectories(output);
 
         // searchMode + 预填曲目：loadMusicsWithCallback 同步回调，不出网。localPlaylist 让「从歌单移除」成立。
-        PlayList playlist = new PlayList(7_000_001L, "批量探针歌单", "", 12, 0L, null, "探针", 0L);
+        PlayList playlist = new PlayList(7_000_001L, "批量探针歌单", "", 12, 0L, null,
+                "清晨的通勤歌单\r\n第一辑\n给今天一个好心情", 0L);
         playlist.setLocalPlaylist(true);
         playlist.setSearchMode(true);
         playlist.musics = new CopyOnWriteArrayList<>();
-        for (int i = 0; i < 12; i++) playlist.musics.add(track("歌曲 " + (i + 1), "歌手 " + (i + 1)));
+        String[] tiers = {"higher", "hires", "lossless", "standard"};
+        for (int i = 0; i < 12; i++) {
+            Music song = track("歌曲 " + (i + 1), "歌手 " + (i + 1));
+            var metadata = new com.google.gson.JsonObject();
+            metadata.addProperty("maxBrLevel", tiers[i % tiers.length]);
+            song.applyNeteaseMetadata(metadata, null);
+            song.setVipRestricted(i % 3 == 1);
+            playlist.musics.add(song);
+        }
         playlist.setMusicsLoaded(true);
 
         PlaylistPanel panel = new PlaylistPanel(playlist, false);
@@ -136,10 +297,13 @@ class PlaylistBatchRenderProbeTest {
 
         try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
             Canvas canvas = surface.getCanvas();
-            // 行是分帧建的（buildPendingMusicWidgets 每帧补一小批）：先渲染若干帧让 12 行到齐。
-            // 列表末尾还有一个给浮动按钮让位的占位行（addListTailSpacer），所以数到 13 才算齐。
-            for (int round = 0; round < 8 && rows(panel).size() < 13; round++) settle(canvas, panel);
-            assertEquals(13, rows(panel).size(), "渲染若干帧后行仍没建齐");
+            // 虚拟列表只绑定歌曲。末尾给浮动按钮留出的第 13 行计入滚动长度，不实例化控件。
+            PlaylistViewport viewport = (PlaylistViewport) get(panel, "musicsPanel");
+            for (int round = 0; round < 8 && rows(panel).size() < 12; round++) settle(canvas, panel);
+            assertEquals(12, viewport.uniformRowCount());
+            assertEquals(13 * 30.0, viewport.uniformContentLength(), "歌曲和底部留白的总高度");
+            assertEquals(12, rows(panel).size(), "当前视口应绑定所有 12 首歌");
+            for (int i = 0; i < 12; i++) assertEquals(i, ((MusicWidget) rows(panel).get(i)).sourceIndex());
             write(surface, output.resolve("01-normal.png"));
 
             // ── 进入批量模式 ────────────────────────────────────────────────
@@ -149,7 +313,7 @@ class PlaylistBatchRenderProbeTest {
             assertNotNull(bar, "歌单页里找不到批量操作栏");
             assertTrue(SkijaGfx.renderTo(canvas, () -> {
                 for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
-                    canvas.clear(0xFFFAF2E0);
+                    canvas.clear(0xFF000000 | SPlayerStyle.surface());
                     panel.renderWidget(-1e6, -1e6, 0);
                     System.out.printf("[batch probe] frame %2d batchActive=%s barHidden=%s bar=(%.1f,%.1f %.1fx%.1f) alpha=%.2f%n",
                             frame, batch.isActive(), bar.isHidden(), bar.getX(), bar.getY(),
@@ -254,7 +418,7 @@ class PlaylistBatchRenderProbeTest {
     private static void settle(Canvas canvas, PlaylistPanel panel) {
         assertTrue(SkijaGfx.renderTo(canvas, () -> {
             for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
-                canvas.clear(0xFFFAF2E0);
+                canvas.clear(0xFF000000 | SPlayerStyle.surface());
                 panel.renderWidget(-1e6, -1e6, 0);
                 sleep();
             }

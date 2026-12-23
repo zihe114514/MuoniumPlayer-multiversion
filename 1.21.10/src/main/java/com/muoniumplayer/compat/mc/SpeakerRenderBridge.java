@@ -1,5 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -9,7 +11,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 
 /**
  * 世界声源的可见性(旧世代树):在锚点画一个小型「音箱」线框(立方体 + 底座
- * 十字),颜色随降级状态变化 —— 绿 = 正常、黄 = 降级。没声源时第一行就返回。
+ * 十字),颜色随降级状态变化 —— 绿 = 单箱、蓝 = 左、红 = 右、黄 = 暂不可听。没声源时第一行就返回。
  *
  * <p>绘制通路与 {@link AcousticsRayDebugRenderer} 同款:bufferSource 批
  * {@code RenderType.lines()},相机相对顶点 + 帧尾调用。由各树的帧尾挂点
@@ -17,11 +19,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
  * 所有异常静默 —— debug 性质的渲染绝不能带崩帧。</p>
  */
 public final class SpeakerRenderBridge {
-
-    /** 音箱线框的半边长(格):约 0.35 = 一个 0.7 大小的方块体。 */
-    private static final float HALF = 0.35f;
-    /** 底座十字半径(格)。 */
-    private static final float BASE_R = 0.55f;
 
     /** 渲染失败即停。 */
     private static boolean broken;
@@ -31,7 +28,10 @@ public final class SpeakerRenderBridge {
 
     /** 帧尾调用(各树的帧尾挂点);debug 关闭态零成本。 */
     public static void render() {
-        if (broken || !SpeakerManager.hasSpeaker()) {
+        final AcousticRayDebug.Paths rays = AcousticRayDebug.current();
+        final var session = SpeakerManager.controls();
+        final var markers = session == null ? null : session.markers();
+        if (broken || (rays == null && markers == null)) {
             return;
         }
         try {
@@ -39,57 +39,24 @@ public final class SpeakerRenderBridge {
             if (mc.player == null || mc.level == null || mc.gameRenderer == null) {
                 return;
             }
-            final com.muoniumplayer.core.ncm.music.acoustics.SpeakerState s =
-                    com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.get();
-            if (s == null) {
-                return;
-            }
             final Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
-            final int rgb = SpeakerManager.currentStatus()
-                    == com.muoniumplayer.core.ncm.music.acoustics.SpeakerState.Status.ACTIVE
-                    ? 0x3CE86A : 0xF0C440;
-
             final PoseStack poseStack = new PoseStack();
-            final float cx = (float) (s.x() - cam.x);
-            final float cy = (float) (s.y() - cam.y);
-            final float cz = (float) (s.z() - cam.z);
+            final var camera = mc.gameRenderer.getMainCamera();
+            poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(camera.getXRot()));
+            poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(camera.getYRot() + 180f));
 
             final MultiBufferSource.BufferSource buffers =
                     mc.renderBuffers().bufferSource();
             final VertexConsumer consumer = buffers.getBuffer(RenderType.lines());
-            box(consumer, poseStack.last(), cx, cy, cz, HALF, rgb, 230);
-            cross(consumer, poseStack.last(), cx, cy - HALF - 0.05f, cz, BASE_R, rgb, 200);
+            final PoseStack.Pose pose = poseStack.last();
+            AcousticRayDebug.LineSink lines = (ax, ay, az, bx, by, bz, color, alpha) ->
+                    line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha);
+            if (rays != null) rays.draw(cam.x, cam.y, cam.z, lines);
+            if (markers != null) markers.draw(cam.x, cam.y, cam.z, lines);
             buffers.endBatch();
         } catch (Throwable ignored) {
             broken = true;
         }
-    }
-
-    /** 轴对齐立方体线框。 */
-    private static void box(VertexConsumer c, PoseStack.Pose pose,
-                            float cx, float cy, float cz, float h, int rgb, int a) {
-        final float x0 = cx - h, x1 = cx + h;
-        final float y0 = cy - h, y1 = cy + h;
-        final float z0 = cz - h, z1 = cz + h;
-        line(c, pose, x0, y0, z0, x1, y0, z0, rgb, a);
-        line(c, pose, x1, y0, z0, x1, y0, z1, rgb, a);
-        line(c, pose, x1, y0, z1, x0, y0, z1, rgb, a);
-        line(c, pose, x0, y0, z1, x0, y0, z0, rgb, a);
-        line(c, pose, x0, y1, z0, x1, y1, z0, rgb, a);
-        line(c, pose, x1, y1, z0, x1, y1, z1, rgb, a);
-        line(c, pose, x1, y1, z1, x0, y1, z1, rgb, a);
-        line(c, pose, x0, y1, z1, x0, y1, z0, rgb, a);
-        line(c, pose, x0, y0, z0, x0, y1, z0, rgb, a);
-        line(c, pose, x1, y0, z0, x1, y1, z0, rgb, a);
-        line(c, pose, x1, y0, z1, x1, y1, z1, rgb, a);
-        line(c, pose, x0, y0, z1, x0, y1, z1, rgb, a);
-    }
-
-    /** 水平十字(底座)。 */
-    private static void cross(VertexConsumer c, PoseStack.Pose pose,
-                              float cx, float cy, float cz, float r, int rgb, int a) {
-        line(c, pose, cx - r, cy, cz, cx + r, cy, cz, rgb, a);
-        line(c, pose, cx, cy, cz - r, cx, cy, cz + r, rgb, a);
     }
 
     private static void line(VertexConsumer c, PoseStack.Pose pose,

@@ -6,6 +6,8 @@ import lombok.Getter;
 import lombok.Setter;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
+import com.muoniumplayer.core.input.TextInputFocus;
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.ChatAllowedCharacters;
@@ -71,8 +73,7 @@ public class TextField implements SharedConstants {
     private float lineOffset;
     @Setter
     private float wholeAlpha = 1;
-    private float opacity;
-    private float hoverAlpha;
+    private float hoverAlpha = .3f;
     private Color lineColor;
 
     @Setter
@@ -435,8 +436,14 @@ public class TextField implements SharedConstants {
             return;
         }
 
+        // 上报「本帧有自绘输入框正在接收文字」：播放快捷键 mixin 靠它避开输入框
+        //（原版 EditBox 它能直接识别，自绘控件只能由这里上报）。带过期时间，
+        // 界面被直接换掉、没走 setFocused(false) 时焦点也会自然失效。
+        if (isFocused) {
+            TextInputFocus.noteFocusedDrawn();
+        }
+
         wholeAlpha = Math.min(Math.max(0, wholeAlpha), 1);
-        opacity = Interpolations.interpolate(opacity, 1.0f, 0.05f) * wholeAlpha;
 
         double textScrollOffset = calculateTextScrollOffset();
 
@@ -499,12 +506,15 @@ public class TextField implements SharedConstants {
             setFocused(false);
         }
 
-        Color targetColor = (isHovered || isFocused) ?
-                new Color(255, 133, 155) : new Color(180, 180, 180);
-        lineColor = Interpolations.getColorAnimationState(lineColor, targetColor, 100f);
+        if (drawLineUnder) {
+            Color targetColor = (isHovered || isFocused) ?
+                    new Color(255, 133, 155) : new Color(180, 180, 180);
+            lineColor = Interpolations.getColorAnimationState(lineColor, targetColor, 100f);
+        }
 
-        float targetAlpha = (isHovered || isFocused) ? 0.4f : 0.3f;
-        hoverAlpha = Interpolations.interpolateLinear(hoverAlpha, targetAlpha, 0.1f) * wholeAlpha;
+        // 仅推进控件自己的悬停状态。把整屏淡入乘回状态会使顶栏提示反复变暗。
+        float targetAlpha = (isHovered || isFocused) ? .4f : .3f;
+        hoverAlpha = Interpolations.interpolateLinear(hoverAlpha, targetAlpha, .1f);
     }
 
     private void setupClipping() {
@@ -523,7 +533,7 @@ public class TextField implements SharedConstants {
         
         if (text.isEmpty() && !placeholder.isEmpty() && !isFocused) {
             getFontRenderer().drawString(placeholder, posX, getRenderOffsetY(),
-                    applyAlpha(enabledColor, hoverAlpha));
+                    applyAlpha(enabledColor, hoverAlpha * wholeAlpha));
             return;
         }
 
@@ -542,6 +552,16 @@ public class TextField implements SharedConstants {
             getFontRenderer().drawString(displayText, posX - (float) scrollOffset,
                     getRenderOffsetY(),
                     RenderSystem.reAlpha(textColor, alpha * wholeAlpha));
+        }
+
+        if (isFocused && wholeAlpha > 0 && TextInputFocus.collectingCaret()) {
+            var canvas = SkijaGfx.canvas();
+            if (canvas != null) {
+                double x = caretX(displayText, scrollOffset, selectionEnd);
+                double y = getRenderOffsetY();
+                TextInputFocus.reportCaret(canvas.getLocalToDeviceAsMatrix33().getMat(),
+                        Math.max(posX, Math.min(posX + width, x)), y - 2, y + getFontRenderer().getFontHeight() + 2);
+            }
         }
 
         if (shouldDrawCursor() && !hasSelection()) {
@@ -588,10 +608,13 @@ public class TextField implements SharedConstants {
 
     double animatedCursorX = -1;
 
+    private float caretX(String displayText, double scrollOffset, int index) {
+        String prefix = displayText.substring(0, clamp_int(index, 0, displayText.length()));
+        return (float) (xPosition + getFontRenderer().getStringWidthD(prefix) - (float) scrollOffset);
+    }
+
     private void renderCursor(String displayText, double posX, double posY, double scrollOffset) {
-        String textBeforeCursor = dragStartChar > 0 ?
-                displayText.substring(0, dragStartChar) : "";
-        float cursorX = (float) (xPosition + getFontRenderer().getStringWidthD(textBeforeCursor) - (float) scrollOffset);
+        float cursorX = caretX(displayText, scrollOffset, dragStartChar);
 
         long l = System.currentTimeMillis() / 5 % 255;
         int alpha = (int) Math.min(255,
@@ -609,15 +632,8 @@ public class TextField implements SharedConstants {
         }
     }
 
-    private int applyAlpha(int color, float alpha) {
-        float originalAlpha = ((color >> 24) & 0xFF) / 255f;
-        Color c = new Color(color, true);
-        return new Color(
-                c.getRed() / 255f,
-                c.getGreen() / 255f,
-                c.getBlue() / 255f,
-                originalAlpha * alpha
-        ).getRGB();
+    private static int applyAlpha(int color, float alpha) {
+        return (color & 0xFFFFFF) | (Math.round((color >>> 24) * alpha) << 24);
     }
 
     public void setMaxStringLength(int length) {
@@ -656,6 +672,8 @@ public class TextField implements SharedConstants {
             ignoreMouseDownUntilRelease = false;
             if (isFocused) {
                 Keyboard.enableRepeatEvents(false);
+                // 与上面的绘制上报配对：失焦即撤销，不必等过期窗口。
+                TextInputFocus.noteReleased();
             }
         }
 

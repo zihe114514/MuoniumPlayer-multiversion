@@ -318,3 +318,5 @@ apply from: rootProject.file('../gradle/ffmpeg-audio.gradle')
 
 // Keep interpreter-local Python bytecode out of the packaged mod resources.
 apply from: rootProject.file('../gradle/resources-hygiene.gradle')
+
+apply from: rootProject.file('../gradle/optional-irc.gradle')

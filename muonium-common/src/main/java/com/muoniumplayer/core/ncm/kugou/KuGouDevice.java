@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.kugou;
 
+import com.muoniumplayer.core.ncm.music.HomeRecommendations;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.muoniumplayer.core.settings.ConfigPaths;
@@ -193,6 +195,7 @@ public final class KuGouDevice {
             // 换了账号，旧的会员状态一定不再适用，先清掉再让调用方去查。
             vipType = 0;
             vipExpiresAt = "";
+            HomeRecommendations.invalidate(MusicPlatform.KUGOU);
             persist();
         }
     }
@@ -229,6 +232,7 @@ public final class KuGouDevice {
             avatarUrl = "";
             vipType = 0;
             vipExpiresAt = "";
+            HomeRecommendations.invalidate(MusicPlatform.KUGOU);
             persist();
         }
     }
@@ -240,7 +244,7 @@ public final class KuGouDevice {
             try {
                 File file = ConfigPaths.KUGOU_AUTH;
                 if (file.isFile()) {
-                    String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    String text = new String(com.muoniumplayer.core.settings.AccountStorage.read(file.toPath()), StandardCharsets.UTF_8);
                     JsonObject root = new JsonParser().parse(text).getAsJsonObject();
                     guid = readString(root, "guid");
                     dfid = readString(root, "dfid");
@@ -307,7 +311,7 @@ public final class KuGouDevice {
             root.addProperty("vip_type", vipType);
             root.addProperty("vip_expires_at", vipExpiresAt);
             root.addProperty("profile", profile.key());
-            Files.write(file.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
+            com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), root.toString());
         } catch (Throwable throwable) {
             System.err.println("[Music/KuGou] 凭证写入失败: " + throwable.getMessage());
         }

@@ -1,25 +1,22 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.cover.CoverColors;
+import com.muoniumplayer.core.ncm.music.cover.MusicCoverService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.Textures;
-import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.awt.image.BufferedImage;
-import java.io.File;
-import java.nio.file.Files;
 
 /**
  * 外部播放器自己那张封面图的落地处。
  *
- * <p>链路是：助手（{@code SmtcWatcher.cs}）在换歌那一拍把 SMTC 的 {@code Thumbnail} 读出来
- * 落成 {@code config/muonium/smtc/art-<hash>.jpg}，并把文件名写进状态行的 {@code art} 字段；
- * 这里看到文件名变了就去读、去解，最后在主线程装成纹理。</p>
+ * <p>JNI 工作线程缓存当前会话的封面字节，修订号变化时重新解码。</p>
  *
- * <p>为什么读文件在后台、装纹理在主线程：解一张 800x800 的 JPEG 是十几毫秒的 CPU 活，
+ * <p>为什么解码在后台、装纹理在主线程：解一张 800x800 的 JPEG 是十几毫秒的 CPU 活，
  * 挂在渲染那一帧上不合适；而 {@code DynamicTexture} 要建 GL 资源，只能在渲染线程上做。
  * 这两条都是本模组里已经踩过的位置（静态封面下载、动态封面抽帧都是同一套分工）。</p>
  *
@@ -84,11 +81,9 @@ public final class ExternalArtwork {
 
     private static void decode(String file) {
         try {
-            File source = new File(ConfigPaths.SMTC_DIR, file);
-            if (!source.isFile() || source.length() <= 0L || source.length() > MAX_ART_BYTES) {
-                return;
-            }
-            BufferedImage image = MusicCoverService.decodeStillCover(Files.readAllBytes(source.toPath()));
+            byte[] bytes = ExternalMediaService.artwork(file);
+            if (bytes == null || bytes.length > MAX_ART_BYTES) return;
+            BufferedImage image = MusicCoverService.decodeStillCover(bytes);
             if (image == null) return;
             decoded = image;
             decodedFile = file;
@@ -119,16 +114,9 @@ public final class ExternalArtwork {
         BackgroundWork.submit(() -> {
             try {
                 if (!file.equals(loadedFile)) return;
-                int[] palette = CoverPalette.extract(snapshot, 6);
-                int[] representatives = CoverRepresentativeColors.extract(snapshot, 4);
-                if (target != null) {
-                    target.setCoverPalette(palette);
-                    target.setRepresentativeColors(representatives);
-                }
-                if (target == CloudMusic.currentlyPlaying) {
-                    CloudMusic.publishCoverColors(target);
-                }
+                CoverColors colors = CoverColors.extract(snapshot);
                 if (!file.equals(loadedFile)) return;
+                colors.applyTo(target);
                 Textures.loadTexture(blurred, MusicCoverService.blurCover(snapshot));
             } catch (Throwable failure) {
                 System.err.println("[Music/SMTC] 外部封面取色/模糊失败: " + failure);

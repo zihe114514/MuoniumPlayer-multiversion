@@ -57,6 +57,29 @@ final class AudioCacheFiles {
         return NativeAudioPreparation.isReusableFast(source, decoded);
     }
 
+    /** Keep the stable key before the first dot for eviction, sidecars and quality changes. */
+    static String namedKey(File directory, String key, String stableKey, String name) {
+        if (!stableKey.matches("[a-z0-9_]+_[0-9]+")) return key;
+        String stored = MediaCache.title(directory.toPath().toAbsolutePath().getParent(), stableKey);
+        return readableKey(key, stored.equals(stableKey) ? name : stored);
+    }
+
+    static String readableKey(String key, String name) {
+        if (name == null || name.isBlank()) return key;
+        StringBuilder title = new StringBuilder();
+        name.codePoints().limit(38).forEach(cp -> {
+            if (Character.isISOControl(cp) || "<>:\"/\\|?*.【】".indexOf(cp) >= 0) title.append(' ');
+            else title.appendCodePoint(cp);
+        });
+        String clean = title.toString().strip().replaceAll("\\s+", " ");
+        return clean.isBlank() ? key : key + ".【" + clean + "】";
+    }
+
+    static File findCachedAudioFile(File directory, String key, String reportedType, String namedKey) {
+        File hit = findCachedAudioFile(directory, namedKey, reportedType);
+        return hit != null || namedKey.equals(key) ? hit : findCachedAudioFile(directory, key, reportedType);
+    }
+
     static File findCachedAudioFile(File directory, String key, String reportedType) {
         List<String> types = new ArrayList<>();
         String reported = AudioContainerSupport.normalizeReportedContainer(reportedType);
@@ -92,6 +115,16 @@ final class AudioCacheFiles {
     static void invalidateCacheKey(File directory, String key, File keep) {
         if (!isManagedCacheDirectory(directory) || key == null || key.isEmpty()
                 || key.indexOf('/') >= 0 || key.indexOf('\\') >= 0) return;
+        java.util.function.BooleanSupplier invalidate = () -> {
+            invalidateFiles(directory, key, keep);
+            return true;
+        };
+        String group = CacheGuard.key(new File(directory, key + ".raw").toPath());
+        if (keep != null) CacheGuard.unused(ConfigPaths.CACHE_DIR.toPath(), group, invalidate);
+        else CacheGuard.exclusive(ConfigPaths.CACHE_DIR.toPath(), group, invalidate);
+    }
+
+    private static void invalidateFiles(File directory, String key, File keep) {
         File[] files = directory.listFiles();
         if (files == null) return;
         for (File file : files) {
@@ -110,8 +143,7 @@ final class AudioCacheFiles {
         File original = NativeAudioPreparation.originalSource(playable);
         if (original != null && !isManagedCacheFile(original)) {
             // A local user's source is never removed, even when its decoded copy is rejected.
-            try { Files.deleteIfExists(playable.toPath()); }
-            catch (IOException failure) { throw new IllegalStateException("Unable to invalidate local decoded cache", failure); }
+            CacheGuard.delete(ConfigPaths.CACHE_DIR.toPath(), playable.toPath());
             return;
         }
         File parent = playable.getAbsoluteFile().getParentFile();

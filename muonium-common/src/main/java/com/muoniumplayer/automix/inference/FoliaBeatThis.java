@@ -7,15 +7,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.concurrent.CancellationException;
 
 /** Beat This! ONNX 适配器。它在下载的 Folia Python 运行时中运行。 */
 public final class FoliaBeatThis {
@@ -26,7 +22,13 @@ public final class FoliaBeatThis {
     public static AutomixAnalyzer.BeatGrid analyse(float[] mono, int sampleRate, boolean outgoing) {
         if (mono == null || mono.length < MODEL_RATE || sampleRate <= 0) return null;
         if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS)) return null;
-        float[] resampled = resample(mono, sampleRate, MODEL_RATE);
+        if (Thread.currentThread().isInterrupted()) return null;
+        float[] resampled;
+        try {
+            resampled = FoliaRunner.resample(mono, sampleRate, MODEL_RATE);
+        } catch (CancellationException cancelled) {
+            return null;
+        }
         // 推理引擎按平台各一条：安卓走进程内 ONNX Runtime，桌面走 Python 子进程。
         if (FoliaModelManager.preferOnnxInference()) {
             if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.ONNX_RUNTIME)) {
@@ -46,36 +48,27 @@ public final class FoliaBeatThis {
         try {
             input = File.createTempFile("folia-beat-", ".raw");
             output = File.createTempFile("folia-beat-", ".json");
-            ByteBuffer bytes = ByteBuffer.allocate(resampled.length * 4).order(ByteOrder.LITTLE_ENDIAN);
-            for (float value : resampled) bytes.putFloat(value);
-            Files.write(input.toPath(), bytes.array());
-            script = materialiseScript();
-            Process process = new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
+            FoliaRunner.writePlanes(input, resampled, 1);
+            script = FoliaRunner.script("folia_beat_this.py");
+            FoliaRunner.run(output, new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
                     script.getAbsolutePath(), input.getAbsolutePath(),
                     FoliaModelManager.path(FoliaModelManager.Kind.BEAT_THIS).getAbsolutePath(),
-                    output.getAbsolutePath()).redirectErrorStream(true).start();
-            boolean exited = process.waitFor(120, java.util.concurrent.TimeUnit.SECONDS);
-            if (!exited) {
-                process.destroyForcibly();
-                process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
-                readAll(process.getInputStream());
-                System.err.println("[Automix/Folia] Beat This timed out");
-                return null;
-            }
-            byte[] log = readAll(process.getInputStream());
-            if (process.exitValue() != 0) {
-                System.err.println("[Automix/Folia] Beat This failed: " + new String(log, StandardCharsets.UTF_8));
-                return null;
-            }
+                    "-"), 120L);
             JsonObject root = JsonParser.parseString(new String(Files.readAllBytes(output.toPath()), StandardCharsets.UTF_8)).getAsJsonObject();
             double[] beats = numbers(root.getAsJsonArray("beats"));
             double[] downbeats = numbers(root.getAsJsonArray("downbeats"));
             return grid(beats, downbeats, outgoing);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (CancellationException cancelled) {
+            return null;
         } catch (Throwable failure) {
             System.err.println("[Automix/Folia] Beat This unavailable: " + failure.getMessage());
             return null;
         } finally {
-            delete(input); delete(output); delete(script);
+            FoliaRunner.delete(input); FoliaRunner.delete(output);
+            FoliaRunner.delete(script);
         }
     }
 
@@ -106,38 +99,4 @@ public final class FoliaBeatThis {
         for (int i = 0; i < values.length; i++) values[i] = array.get(i).getAsDouble();
         return values;
     }
-
-    private static float[] resample(float[] input, int from, int to) {
-        if (from == to) return input;
-        int length = Math.max(1, (int) Math.round(input.length * (double) to / from));
-        float[] output = new float[length];
-        for (int i = 0; i < length; i++) {
-            double position = i * (double) from / to;
-            int a = Math.min(input.length - 1, (int) position);
-            int b = Math.min(input.length - 1, a + 1);
-            double t = position - a;
-            output[i] = (float) (input[a] * (1.0 - t) + input[b] * t);
-        }
-        return output;
-    }
-
-    private static File materialiseScript() throws Exception {
-        File file = File.createTempFile("folia-beat-this-", ".py");
-        try (InputStream input = FoliaBeatThis.class.getResourceAsStream("/muonium/automix/folia_beat_this.py");
-             FileOutputStream output = new FileOutputStream(file)) {
-            if (input == null) throw new IllegalStateException("missing beat runner resource");
-            byte[] buffer = new byte[8192]; int read;
-            while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        }
-        return file;
-    }
-
-    private static byte[] readAll(InputStream input) throws Exception {
-        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[4096]; int read;
-        while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        return output.toByteArray();
-    }
-
-    private static void delete(File file) { if (file != null) try { Files.deleteIfExists(file.toPath()); } catch (Throwable ignored) {} }
 }

@@ -4,6 +4,7 @@ import com.muoniumplayer.core.settings.ConfigPaths;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -82,9 +83,6 @@ final class FfmpegBridge {
     }
 
     private static Path extract(URL embedded) throws IOException {
-        byte[] bytes;
-        try (InputStream input = embedded.openStream()) { bytes = input.readAllBytes(); }
-        String hash = hash(bytes);
         Path root;
         try {
             root = ConfigPaths.FFMPEG_NATIVE_ROOT.toPath().resolve("bundle");
@@ -93,17 +91,30 @@ final class FfmpegBridge {
             root = Files.createTempDirectory("muonium-ffmpeg-bundle");
             root.toFile().deleteOnExit();
         }
+        return extract(embedded, root);
+    }
+
+    static Path extract(URL embedded, Path root) throws IOException {
+        // The embedded and cached JARs can be large. Share a bounded buffer across both checks.
+        byte[] buffer = new byte[128 * 1024];
+        String hash;
+        try (InputStream input = embedded.openStream()) {
+            hash = hash(input, buffer, OutputStream.nullOutputStream());
+        }
         Path target = root.resolve(hash + ".jar");
-        if (Files.isRegularFile(target) && Files.size(target) == bytes.length) {
-            try {
-                if (hash(Files.readAllBytes(target)).equals(hash)) return target;
+        if (Files.isRegularFile(target)) {
+            try (InputStream input = Files.newInputStream(target)) {
+                if (hash(input, buffer, OutputStream.nullOutputStream()).equals(hash)) return target;
             } catch (IOException ignored) {
                 // Rewrite a partially written or tampered cache entry below.
             }
         }
         Path incoming = Files.createTempFile(root, hash, ".part");
         try {
-            Files.write(incoming, bytes);
+            try (InputStream input = embedded.openStream(); OutputStream out = Files.newOutputStream(incoming)) {
+                if (!hash(input, buffer, out).equals(hash))
+                    throw new IOException("Embedded FFmpeg runtime changed during extraction");
+            }
             try {
                 Files.move(incoming, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException fallback) {
@@ -115,9 +126,14 @@ final class FfmpegBridge {
         return target;
     }
 
-    private static String hash(byte[] bytes) {
+    private static String hash(InputStream input, byte[] buffer, OutputStream copy) throws IOException {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (int n; (n = input.read(buffer)) >= 0;) {
+                digest.update(buffer, 0, n);
+                copy.write(buffer, 0, n);
+            }
+            return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
         }

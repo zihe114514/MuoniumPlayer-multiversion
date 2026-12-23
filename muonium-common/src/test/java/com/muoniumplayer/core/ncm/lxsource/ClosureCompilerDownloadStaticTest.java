@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li><b>主包对 closure 零编译期依赖</b>——所有 Java 源里只许出现字符串形式（反射桥），
  *       谁要是写回 import，摘依赖就白做了、测试编译期就会红；</li>
  *   <li>十四份构建脚本（五棵树 × fabric/forge）里没有 closure 的打包行；</li>
- *   <li>接线：进自定义源界面要触发下载、运行状态行要有转译器状态、灵动岛要有三张卡。</li>
+ *   <li>接线：启动时自动补齐转译器、运行状态行要有转译器状态、灵动岛要有三张卡。</li>
  * </ol>
  */
 class ClosureCompilerDownloadStaticTest {
@@ -48,9 +48,9 @@ class ClosureCompilerDownloadStaticTest {
     }
 
     @Test
-    @DisplayName("五条 GitHub 系镜像 + 两条 https 官网系 + 一条自建分发站，都指向 libs/ 目录")
+    @DisplayName("CF 主站与 GitHub 镜像，都指向 libs/ 目录")
     void mirrorsPointAtTheManifestRepository() {
-        assertEquals(8, ClosureCompilerDownload.MIRRORS.size(), "镜像条数：五条 GitHub 系 + Pages + R2 + 自建分发站");
+        assertEquals(2, ClosureCompilerDownload.MIRRORS.size(), "仅保留 CF 和 GitHub 镜像");
         for (String mirror : ClosureCompilerDownload.MIRRORS) {
             // 自建分发站是 http（无证书），靠 sha256 终验保证内容不被篡改；其余路必须 https。
             if (!mirror.startsWith("http://muoniummc.cc.cd/")) {
@@ -60,13 +60,7 @@ class ClosureCompilerDownloadStaticTest {
         }
         assertTrue(ClosureCompilerDownload.MIRRORS.get(0).startsWith("https://file.melodifymc.cc.cd/"), "源 1 是 R2 对象存储（2026-10-16 实测最快 2.25MB/s，A 档先开）");
         assertTrue(ClosureCompilerDownload.MIRRORS.get(1).contains("gh-proxy.com"), "源 2 是 gh-proxy（实测次快 1.75MB/s，A 档先开）");
-        assertTrue(ClosureCompilerDownload.MIRRORS.get(2).startsWith("http://muoniummc.cc.cd/"), "源 3 是自建分发站（实测 1.11MB/s，A 档先开；独立于 Cloudflare 与 GitHub 的托管面）");
-        assertTrue(ClosureCompilerDownload.MIRRORS.get(3).startsWith("https://melodifymc.cc.cd/dl/"), "源 4 是官网 Pages 直链（B 档，15 秒后放量）");
-        assertTrue(ClosureCompilerDownload.MIRRORS.get(4).contains("ghfast.top"), "源 5 是 ghfast（B 档，高方差线路）");
         // 两条官网系兜底不走 GitHub；Pages 在 site 仓库 dl/ 下逐字节镜像，R2 是 fenfa 桶直链。
-        assertTrue(ClosureCompilerDownload.MIRRORS.get(5).contains("jsdelivr"), "源 6 是 jsDelivr CDN（B 档，近期不稳）");
-        assertTrue(ClosureCompilerDownload.MIRRORS.get(6).contains("ghproxy.net"), "源 7 是 ghproxy.net（B 档，稳定但慢）");
-        assertTrue(ClosureCompilerDownload.MIRRORS.get(7).contains("raw.githubusercontent.com"), "源 8 是原始地址（B 档，兜底）");
     }
 
     @Test
@@ -130,22 +124,19 @@ class ClosureCompilerDownloadStaticTest {
     }
 
     @Test
-    @DisplayName("接线：进游戏触发下载、页面兜重评、状态行可见、灵动岛三张卡、反射桥懒加载")
+    @DisplayName("接线：启动时自动补齐转译器、浏览页面不预取、状态行可见、灵动岛三张卡、反射桥懒加载")
     void wiringIsInPlace() throws IOException {
-        // 主触发：进游戏（与完整字体、Skija 伴生包同一时机），别等用户进自定义源页
         String extension = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "MuoniumPlayerExtension.java")));
-        int lxInit = extension.indexOf("MultiThreadingUtil.runAsync(LxSourceService::init);");
-        int ensure = extension.indexOf("ClosureCompilerDownload.ensureDownload();");
-        assertTrue(lxInit >= 0 && ensure > lxInit,
-                "进游戏就要触发转译器下载（MuoniumPlayerExtension.init，紧挨 LxSourceService 启动）");
+        assertTrue(extension.contains("MultiThreadingUtil.runAsync(LxSourceService::init);"));
+        assertTrue(extension.contains("ClosureCompilerDownload.ensureDownload();"));
+        assertFalse(extension.contains("QishuiBackendLifecycle.ensureStartedForGame()"));
 
         String overlay = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "MusicSourceOverlay.java")));
         int page = overlay.indexOf("private void showLxSources() {");
-        int trigger = overlay.indexOf("ClosureCompilerDownload.ensureDownload();", page);
-        assertTrue(page >= 0 && trigger > page,
-                "进自定义源页还要兜一次重评（接住启动时网络没好的会话）");
+        assertTrue(page >= 0 && overlay.indexOf("LxSourceService::init", page) > page);
+        assertFalse(overlay.contains("ClosureCompilerDownload.ensureDownload()"));
         assertTrue(overlay.contains("ClosureCompilerDownload.headlineSuffix()"),
                 "运行状态行要带转译器下载状态，用户才分得清「脚本坏了」和「转译器在路上」");
 
@@ -174,6 +165,11 @@ class ClosureCompilerDownloadStaticTest {
                 Paths.get("com", "muoniumplayer", "core", "ncm", "lxsource", "LxSourceService.java")));
         int gate = service.indexOf("if (ClosureCompilerDownload.backend() == null) {");
         int start = service.indexOf("LxRuntime.start(", gate > 0 ? gate : 0);
+        int demand = service.indexOf("ClosureCompilerDownload.ensureDownload();", gate);
+        assertTrue(service.indexOf("if (entry == null) return;") >= 0 && demand > gate && demand < start);
+        assertTrue(service.contains("firstUse = !ConfigPaths.LX_SOURCES.isFile()"));
+        assertTrue(service.contains("source.id, downloaded, firstUse"));
+        assertTrue(service.contains("if (isEnabled()) ensureStarted();"));
         assertTrue(gate >= 0 && start > gate,
                 "ensureStarted 必须先问转译器就绪没：没就绪就 scheduleTranspilerWait，"
                         + "就绪才 LxRuntime.start（老用户升级后 LX 源不能无声失效）");

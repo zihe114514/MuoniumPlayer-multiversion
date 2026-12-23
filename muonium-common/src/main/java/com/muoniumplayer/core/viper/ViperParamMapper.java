@@ -63,7 +63,7 @@ final class ViperParamMapper {
         p.lufs.maxGain = (float) n(preset, "lufs", "maxGain", 6.0, 0.0, 12.0);
         p.lufs.speed = (int) n(preset, "lufs", "speed", 1, 0, 2);
 
-        // —— fetCompressor（dB/ms 等量化值均已在 UI 域；setter 无内部除 100） ——
+        // —— fetCompressor（预设与 DSP 共用自然对数幅度和秒，只有界面换算为 dB 和 ms） ——
         p.fetCompressor.enable = b(preset, "fetCompressor", "enable", false);
         p.fetCompressor.threshold = (float) n(preset, "fetCompressor", "threshold", dbToRaw(-18.0), dbToRaw(-48.0), 0.0);
         p.fetCompressor.ratio = (float) n(preset, "fetCompressor", "ratio", -1.0, -2.0, 0.0);
@@ -139,8 +139,9 @@ final class ViperParamMapper {
             band.filterType = i < deqFilterTypes.length ? deqFilterTypes[i] : 0;
         }
 
-        // —— convolver（wet/gain/routing/delay 无对应预设字段，保持上游结构默认） ——
+        // —— convolver（gain/routing/delay 保持上游结构默认） ——
         p.convolver.enable = b(preset, "convolver", "enable", false);
+        p.convolver.wet = (float) n(preset, "convolver", "wet", 1.0, 0.0, 1.0);
         p.convolver.crossChannel = (float) n(preset, "convolver", "crossChannel", 0.0, 0.0, 1.0);
         String kernelFile = preset.text("convolver", "kernelFile", "");
 

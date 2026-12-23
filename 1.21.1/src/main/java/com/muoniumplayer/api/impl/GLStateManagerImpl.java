@@ -281,6 +281,7 @@ public class GLStateManagerImpl implements GLStateManager {
 
     @Override
     public int generateTexture() {
+        com.muoniumplayer.compat.d3d12.DxOverlay.prepareImages();
         return com.mojang.blaze3d.platform.GlStateManager._genTexture();
     }
 }

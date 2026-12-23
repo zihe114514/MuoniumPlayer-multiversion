@@ -24,46 +24,48 @@ class ConfigPathLayoutStaticTest {
     private static final Path SHARED_JAVA = ProjectPaths.sharedJava();
 
     @Test
-    @DisplayName("所有 mod 私有文件都挂在 config/muonium 下")
+    @DisplayName("共享偏好、凭据、实例运行资产分别归属专用目录")
     void modFilesUseUnifiedConfigDirectory() throws IOException {
         String source = read(shared("ConfigPaths.java"));
 
         assertTrue(source.contains("CONFIG_DIRECTORY = new File(\"config\", \"muonium\")"),
                 "必须有一个唯一的 config/muonium 根目录");
-        assertTrue(source.contains("HUD = new File(CONFIG_DIRECTORY, \"hud.json\")"),
-                "HUD 配置必须落在 config/muonium/hud.json");
-        assertTrue(source.contains("PLAYER = new File(CONFIG_DIRECTORY, \"player.json\")"),
-                "播放器配置必须落在 config/muonium/player.json");
-        assertTrue(source.contains("THEME = new File(CONFIG_DIRECTORY, \"theme.json\")"),
-                "主题配置必须落在 config/muonium/theme.json");
+        assertTrue(source.contains("HUD = UserStorage.file(\"config\", \"hud.json\")"),
+                "HUD 配置必须由共享目录管理：hud.json");
+        assertTrue(source.contains("PLAYER = UserStorage.file(\"config\", \"player.json\")"),
+                "播放器配置必须由共享目录管理：player.json");
+        assertTrue(source.contains("THEME = UserStorage.file(\"config\", \"theme.json\")"),
+                "主题配置必须由共享目录管理：theme.json");
         assertTrue(source.contains("NETEASE_COOKIE = new File(AUTH_ROOT, \"netease_cookie.txt\")"),
                 "旧版网易云 Cookie 兜底必须进入 MuoniumPlayer/auth 凭据目录（issue #11：不能被整合包打包）");
         assertTrue(source.contains("MUSIC_CACHE = new File(CACHE_DIR, \"music\")"),
                 "音频缓存必须在 mod 私有 cache 目录下，不能留在游戏根目录");
-        assertTrue(source.contains("SKIJA_NATIVE_ROOT = new File(CONFIG_DIRECTORY, \"native/skija\")"),
+        assertTrue(source.contains("SKIJA_NATIVE_ROOT = UserStorage.runtime(\"skija\", new File(CONFIG_DIRECTORY, \"native/skija\")"),
                 "Skija 原生库兜底解压目录不能留在游戏根目录");
     }
 
     @Test
-    @DisplayName("issue #11 双根口径：凭据在 MuoniumPlayer/auth、缓存在 MuoniumPlayer/cache、运行资产仍留 config")
+    @DisplayName("账号与媒体缓存分离，保留安卓及实例目录兼容")
     void dataRootSplitMatchesIssueEleven() throws IOException {
         String source = read(shared("ConfigPaths.java"));
 
         assertTrue(source.contains("DATA_ROOT = new File(\"MuoniumPlayer\")"),
                 "必须有游戏根 MuoniumPlayer/ 数据根（issue #11）");
-        assertTrue(source.contains("AUTH_ROOT = new File(DATA_ROOT, \"auth\")"),
-                "凭据根必须是 MuoniumPlayer/auth：整合包导出打包 config/ 时绝不能裹进账号");
+        assertTrue(source.contains("LOCAL_AUTH_ROOT = new File(DATA_ROOT, \"auth\")")
+                        && source.contains("OLD_AUTH = AccountStorage.directory(LOCAL_AUTH_ROOT)")
+                        && source.contains("AUTH_ROOT = AccountStorage.vault(OLD_AUTH)"),
+                "系统账号和实例回退必须与配置目录隔离");
         assertTrue(source.contains("CACHE_DIR = CACHE_ROOT"),
                 "CACHE_DIR 必须指向 MuoniumPlayer/cache：1.7GB 级音频缓存不能进导出包");
         // 运行资产刻意留在 config：整合包作者自取舍，带了用户装机即用省下载
         assertTrue(source.contains("BIN_DIR = new File(CONFIG_DIRECTORY, \"bin\")"),
                 "伴生工具运行资产留在 config（整合包作者自取舍）");
-        assertTrue(source.contains("SKIJA_NATIVE_ROOT = new File(CONFIG_DIRECTORY, \"native/skija\")"),
+        assertTrue(source.contains("SKIJA_NATIVE_ROOT = UserStorage.runtime(\"skija\", new File(CONFIG_DIRECTORY, \"native/skija\")"),
                 "Skija 原生库留在 config（同上）");
         // 迁移代码存在且参数化可测
         assertTrue(source.contains("static void migrateDataOut("),
                 "issue #11 迁移必须抽成可测方法");
-        assertTrue(source.contains("migrateDataOut(CONFIG_DIRECTORY, CACHE_DIR, AUTH_ROOT, AUTH_MIGRATION_TARGET)"),
+        assertTrue(source.contains("migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET)"),
                 "静态块必须真的调用迁移");
     }
 
@@ -75,7 +77,7 @@ class ConfigPathLayoutStaticTest {
         assertTrue(source.contains("migrate(new File(\"muoniumplayer_hud.json\"), HUD)"));
         assertTrue(source.contains("migrate(new File(\"muoniumplayer_config.json\"), PLAYER)"));
         assertTrue(source.contains("migrate(new File(\"muoniumplayer_theme.json\"), THEME)"));
-        assertTrue(source.contains("migrate(new File(\"NCMCookie.txt\"), NETEASE_COOKIE)"));
+        assertTrue(source.contains("AccountStorage.importOnce(target, old, entry.getKey().toPath(), Path.of(\"NCMCookie.txt\"))"));
         assertTrue(source.contains("migrateDirectory(new File(\"MusicCache\"), MUSIC_CACHE)"));
         assertTrue(source.contains("target.exists()"),
                 "已有新文件必须胜出，不能被旧备份覆盖");
@@ -84,7 +86,8 @@ class ConfigPathLayoutStaticTest {
     @Test
     @DisplayName("调用方不直接拼游戏根目录路径")
     void callersUseCentralRegistry() throws IOException {
-        String cloud = stripComments(read(cloudSource()));
+        String cloud = stripComments(read(cloudSource()) + read(cloudSource().resolveSibling("PlaybackDeckFactory.java"))
+                + read(cloudSource().getParent().resolveSibling("netease").resolve("NeteaseAccountSession.java")));
         assertTrue(cloud.contains("ConfigPaths.NETEASE_COOKIE"));
         assertTrue(cloud.contains("MusicAudioCache.directory()"));
         assertFalse(cloud.contains("new File(\"NCMCookie.txt\")"));

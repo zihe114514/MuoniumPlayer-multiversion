@@ -69,27 +69,27 @@ public interface ListenerSample {
     /** 抽头条数;下面三个数组长度都与它一致(树侧保证)。 */
     int tapCount();
 
-    /** 每条反射的全路径延迟(秒):出发段累计 + 回听者段,已除以声速。 */
+    /** 反射相对于源耳直达的额外延迟(秒)。 */
     float[] tapDelaysSec();
 
     /**
-     * 每条反射的相对幅度(未定标):逐弹幅度保留(√反射率,夹 0.15..0.92)连乘,
-     * 乘 2m/全路径 的几何衰减 —— 早期反射是「幅度」量,几何按 1/距离走
-     * (1/距离² 是能量);按能量模型连乘会把近墙反射算到听不见。
+     * 每条反射的相对幅度(未定标):中频累计能量保留率乘出射余弦后取平方根，
+     * 再乘 2m/全路径 的几何衰减。
      * 定标(归一、强度)由 common 侧统一做。
      */
     float[] tapGains();
 
     /**
-     * 每条抽头在 8kHz 频带的幅度比(高频/中频),数组长度应与 {@link #tapCount()} 一致。
-     * 树侧从路径经过的材料反射率与空气吸收累计得到,0..1;null 代表旧采样器,
+     * 每条抽头在 8kHz 频带的幅度比(高频/中频),前 {@link #tapCount()} 项有效。
+     * 几何场按路径经过的材料反射率累计得到,0..1;空气吸收另由早反射渲染计算。null 代表旧采样器,
      * 音频侧不对此抽头额外做材料低通。
      */
     default float[] tapHighRatios() {
         return null;
     }
 
-    /** 每条反射的到达向量(墙→耳)由树侧用于按当前视角现算声像。 */
+    /** 与抽头同一批的三维来向与开口数据。旧采样保留水平声像。 */
+    default AcousticRayField.View reflectionView() { return null; }
 
     float[] tapPans();
 
@@ -103,6 +103,11 @@ public interface ListenerSample {
      * 返回共享实例即可 —— 采样线程内写完才读,交接后不再变。</p>
      */
     EnergyField bandHistogram();
+
+    /** 与几何缓存同一轮的可选射线片段。 */
+    default AcousticRayDebug.Paths debugPaths() {
+        return null;
+    }
 
     // ---- 世界声源(树侧实现了才有效;default = 旧行为「玩家即声源」) ----
 
@@ -135,13 +140,19 @@ public interface ListenerSample {
         return null;
     }
 
-    /** 直射遮挡量:路径上穿透方块的遮挡累计(实心 1.0 / 非实心 0.15);无声源 0。 */
+    /** 按碰撞体厚度测量的直达透射。无测量的旧采样保留标量遮挡契约。 */
+    default AcousticPassage.Transmission transmission() { return null; }
+
+    /** 候选路径的首尾拐点。只有强于透射才会用于渲染。 */
+    default AcousticPassage.Route passage() { return null; }
+
+    /** 旧采样器的标量遮挡。 */
     default float directOcclusion() {
         return 0f;
     }
 
     /**
-     * 是否找到一阶绕射路径(源→遮挡边缘→耳)。
+     * 是否找到有效的绕射候选。
      *
      * <p>物理:声波碰到硬边缘会拐弯继续传播,这条路径往往比「穿透方块」
      * 强一个量级 —— 实机听感差异就是「音箱在墙角后面,声音从墙角绕过来」

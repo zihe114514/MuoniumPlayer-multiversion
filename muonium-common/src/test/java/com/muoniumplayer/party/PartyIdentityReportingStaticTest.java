@@ -75,7 +75,7 @@ class PartyIdentityReportingStaticTest {
         // QQ 与 YouTube Music 的上游压根没有可只读查询的会员字段：必须报 null（说不准）。
         String tier = region(access, "public static Boolean memberTier(MusicPlatform platform) {",
                 "/**\n     * 这个平台是否「不开会员也拿得到完整版」");
-        assertTrue(tier.contains("case QQ:") && tier.contains("return NeteaseMusicService.isLoggedIn(MusicPlatform.QQ) ? null : Boolean.FALSE;"),
+        assertTrue(tier.contains("case QQ:") && tier.contains("return MusicServices.isLoggedIn(MusicPlatform.QQ) ? null : Boolean.FALSE;"),
                 "QQ 登录了不等于绿钻，这里必须给 null 而不是猜一个");
         assertTrue(tier.contains("YOUTUBE) ? null : Boolean.FALSE"), "YouTube Music 同理");
         assertTrue(access.contains("public static Boolean memberTier"),
@@ -170,7 +170,7 @@ class PartyIdentityReportingStaticTest {
     @DisplayName("party 层能拿到换源闸门与脚本覆盖判据（上报与实播必须同一份代码）")
     void coreJudgementsAreVisibleToThePartyLayer() throws IOException {
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
-                "CrossSourceSwitcher.java")));
+                "switching", "CrossSourceSwitcher.java")));
         assertTrue(switcher.contains("public static boolean hasVipAccess(MusicPlatform platform)"),
                 "party 层在另一个包，包级可见就拿不到同一份闸门判据");
         assertTrue(switcher.contains("public static boolean lxCovers(MusicPlatform platform)"),

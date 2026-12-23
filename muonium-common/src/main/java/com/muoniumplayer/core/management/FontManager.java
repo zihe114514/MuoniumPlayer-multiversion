@@ -275,8 +275,7 @@ public class FontManager extends AbstractManager {
      * <p>调用约定：韩文 {@code Font} 必须已在 {@code SkijaText} 登记过字节
      * （{@link FontAssetDownload} 在下载线程上解析好再传过来），
      * 且本方法只能在<b>渲染线程</b>上调——引用替换本身不碰 GL，但渲染器内部的
-     * Skia 字体对象要就地重建。渲染器实例一概不换：预热控件树、按实例缓存的
-     * 墨迹度量全部继续有效。</p>
+     * Skia 字体对象要就地重建。渲染器实例不换，依赖度量的缓存仍须核对度量版本。</p>
      *
      * @return 成功挂进韩文返回 true；韩文参数为 null 时返回 false
      */
@@ -288,16 +287,6 @@ public class FontManager extends AbstractManager {
         return applyKoreanFallback(newKoreanRegular, newKoreanBold);
     }
 
-    /**
-     * 韩文回退字体热接入：把 Noto Sans KR（常规/粗体）挂进所有正文渲染器的回退链尾。
-     *
-     * <p>两种入口形态：首启动字体包刚下完——链里还没有韩文，{@code fonts} 里也查不到
-     * 旧实例，走 {@link CFontRenderer#appendFallbackFont} 追加；之后字体包更新重下——
-     * 链里是旧实例，走 {@link CFontRenderer#swapFallbackFont} 按身份替换。
-     * 调用约定与 {@link #applyFullFontAssets} 相同：字体字节先在 {@code SkijaText}
-     * 登记过，且只能在渲染线程上调。{@link TextSlot#koreanFallback} 同步登记，
-     * 用户之后再换字体/换回内置时韩文不会从链里丢掉。</p>
-     *
     /**
      * 韩文回退字体热接入：把 Noto Sans KR（常规/粗体）挂进所有正文渲染器的回退链尾。
      *
@@ -336,8 +325,8 @@ public class FontManager extends AbstractManager {
         }
         System.out.println("[MuoniumPlayer] 韩文回退热接入：更新了 " + changed
                 + " 个渲染器的回退链");
-        // 3D 歌词的烘焙字体从正文槽派生，韩文进链后图集同样要作废重烘焙。
-        com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.onFontChanged();
+        // 只有回退链实际改变时才换代，避免重试期间反复丢弃正在补齐的字形。
+        if (changed > 0) com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.onFontChanged();
         return changed > 0;
     }
 
@@ -500,9 +489,7 @@ public class FontManager extends AbstractManager {
         // 用户上次选的界面字体。同步装：这时界面还没起来，几十毫秒没人看得见，而异步会让
         // 开头几帧先用内置字体画一遍再突然换掉。
         UiFontLibrary.bootstrap();
-        // 韩文回退字体没就位就在后台拉取：进度走灵动岛，装好由渲染线程热接入
-        // （pollFromRenderThread）。正文由系统字体绘制，下载失败不影响界面，不阻塞启动。
-        FontAssetDownload.ensureFonts();
+        // Missing Hangul glyphs request the optional fallback through the render poll.
     }
     
     private static final HashMap<String, Font> fonts = new HashMap<>();

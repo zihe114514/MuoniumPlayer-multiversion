@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.ImageFilter;
@@ -18,10 +19,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Folia Sonnet typography on a transparent world-lyric plane. The layout, curves,
- * particles and compositing are recorded once and replayed by the existing host
- * surface path. It never captures the game, cover art or a scene background.
- * Adapted from chthollyphile/folia-major Sonnet, AGPL-3.0.
+ * 商籁的透明文字画布。排版、曲线、粒子和混合随播放位置录制，宿主负责回放。
+ * 不采集游戏画面、封面或场景背景。改编自 chthollyphile/folia-major Sonnet，AGPL-3.0。
  */
 final class SonnetCanvasRenderer implements AutoCloseable {
     static final float STAGE_WIDTH = 1280, STAGE_HEIGHT = 720;
@@ -30,6 +29,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private static final double MAX_PLACEMENT_YAW = Math.toRadians(11), MAX_PLACEMENT_PITCH = Math.toRadians(4);
     private static final double STABLE_BLOB_PREWARM_LEAD_MS = 240.0;
     private static final int STABLE_BLOB_PREWARM_BUDGET = 2;
+    private static final long SONNET_INTERVAL_NANOS =
+            WorldLyricsRenderer.animationIntervalNanos("muonium.lyrics3d.sonnetFps");
     private static SonnetCanvasRenderer instance;
     private static String reportedRoute;
     private final SonnetFrameSurface surface = new SonnetFrameSurface();
@@ -44,6 +45,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     boolean stableGlyphBatching = true;
     int stableGlyphCountLastFrame;
     private long preparedGlowKey = Long.MIN_VALUE;
+    private double prewarmTime = Double.NEGATIVE_INFINITY;
     private final SonnetTextMotion.Transition transition = new SonnetTextMotion.Transition();
     private final Map<Integer, SonnetTextScene> scenes = new LinkedHashMap<Integer, SonnetTextScene>(4, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Integer, SonnetTextScene> entry) {
@@ -52,12 +54,15 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             return true;
         }
     };
+    private final SonnetCompiler compiler = new SonnetCompiler();
     private SonnetProgram program;
     private List<LyricLine> source;
     private long revision = Long.MIN_VALUE;
     private String trackKey;
     private Picture picture;
-    private long pictureTime = Long.MIN_VALUE, pictureOptions;
+    private PictureOptions pictureOptions;
+    private long pictureTime = Long.MIN_VALUE;
+    private double pictureStillUntil = Double.NEGATIVE_INFINITY;
     private int pictureShot = -1, pictureWidth;
     private double anchorX, anchorY, anchorZ, lastCamX, lastCamY, lastCamZ;
     private int placementYawSign = 1, placementPitchSign = 1;
@@ -65,9 +70,13 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private float anchorYaw, anchorPitch;
     private long lastSongTime = Long.MIN_VALUE;
     private long lastRenderNanos;
+    private long lastRecordNanos;
     private long lastAnchorNanos;
     private long rejectedAtNanos;
     private boolean submitRejected;
+    private int introStep;
+    private int warmShot, warmGlyph;
+    private float warmStrength;
 
     SonnetCanvasRenderer(SonnetTextFonts fonts) { this.fonts = fonts; }
 
@@ -117,15 +126,30 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     boolean draw(WorldLyricsState.Frame frame, WorldLyricsState.CameraView camera,
                  WorldLyricsSettings settings, WorldLyricsRenderer.Host host,
                  CloudMusic.PlaybackSnapshot snap, long nowNanos) {
-        // A transient host rejection should not force picture recording again on every frame.
+        // 宿主暂时拒绝提交时，延迟一秒再试，避免逐帧重录。
         if (submitRejected && nowNanos - rejectedAtNanos < 1_000_000_000L) return false;
         List<LyricLine> lyrics = WorldLyricsState.effectiveLines(false);
         String key = snap.music == null ? "sonnet" : snap.music.getStableKey();
-        updateProgram(lyrics, CloudMusic.lyricsRevision, key);
+        long version = CloudMusic.lyricsRevision;
+        if (lyrics == null || lyrics.isEmpty()) {
+            compiler.close();
+            return false;
+        }
+        if (source != lyrics || revision != version || !Objects.equals(trackKey, key)) {
+            // 编译期间仍走逐字回退，旧歌画布绝不能借给新歌。
+            if (SonnetCompiler.small(lyrics)) {
+                compiler.close();
+                updateProgram(lyrics, version, key);
+            } else {
+                SonnetProgram ready = compiler.poll(lyrics, version, key);
+                if (ready == null || CloudMusic.lyricsRevision != version) return false;
+                installProgram(lyrics, version, key, ready);
+            }
+        }
         if (program.shots.isEmpty()) return false;
         WorldLyricsState.Row row = null;
         if (frame != null) for (WorldLyricsState.Row candidate : frame.rows) {
-            // A row is an optional spatial hint, never a visibility/timing authority for Sonnet.
+            // 行只提供空间锚点参考，商籁按自己的时间轴决定显隐。
             if (candidate.active || row == null || !row.active && candidate.alpha > row.alpha) row = candidate;
         }
         if (camera == null && row == null) return true;
@@ -133,25 +157,47 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         double camY = camera != null ? camera.eyeY() : row.camY;
         double camZ = camera != null ? camera.eyeZ() : row.camZ;
         int shotIndex = program.shotAt(snap.positionMs);
-        if (snap.positionMs < program.shots.get(0).startMs - 380
-                || snap.positionMs >= program.finalRenderEndMs() + 1250) {
+        double lead = program.shots.get(0).startMs - snap.positionMs;
+        if (lead > 380) {
+            if (picture != null) clearPicture();
+            if (lead <= 1800 && snap.playing) {
+                int width = introStep < INTRO_STEPS ? surfaceWidth(camera, settings) : 0;
+                prepareIntro(snap.positionMs, settings, width, Math.round(width * STAGE_HEIGHT / STAGE_WIDTH));
+            }
+            return true;
+        }
+        if (snap.positionMs >= program.finalRenderEndMs() + 1250) {
             clearPicture();
             return true;
         }
         int width = surfaceWidth(camera, settings);
         int height = Math.round(width * STAGE_HEIGHT / STAGE_WIDTH);
         float edge = minimumStageStroke(camera, settings);
-        long options = optionsKey(settings) * 31 + Float.floatToIntBits(edge);
         readabilityStroke = edge;
-        if (picture == null || pictureTime != snap.positionMs || pictureOptions != options
-                || pictureShot != shotIndex || pictureWidth != width) {
+        // 静止区间和暂停帧都按完整渲染参数核对，颜色与质量档不能相加后充当缓存键。
+        boolean sameOptions = pictureOptions != null && pictureOptions.matches(settings, edge);
+        boolean sameScene = picture != null && sameOptions && pictureShot == shotIndex && pictureWidth == width;
+        boolean reuse = sameScene && WorldLyricsRenderer.reuseAnimationTime(pictureTime, snap.positionMs,
+                lastRecordNanos, nowNanos, SONNET_INTERVAL_NANOS);
+        if (!reuse && sameScene && snap.positionMs > pictureTime && snap.positionMs < pictureStillUntil) {
+            resolveTransition(shotIndex, snap.positionMs, settings.sonnetGlyphEffects);
+            reuse = directDraw(transition);
+            if (reuse) {
+                beginMaskFrame(settings, snap.positionMs);
+                prewarmGlyphs(shotIndex, snap.positionMs, settings);
+            }
+        }
+        if (!reuse) {
             Picture next = record(shotIndex, snap.positionMs, settings, width, height);
             if (picture != null) picture.close();
             picture = next;
+            if (!sameOptions) pictureOptions = new PictureOptions(settings, edge);
             pictureTime = snap.positionMs;
-            pictureOptions = options;
+            pictureStillUntil = directDraw(transition)
+                    ? scenes.get(shotIndex).stillUntil(pictureTime, settings, stableGlyphBatching) : pictureTime;
             pictureShot = shotIndex;
             pictureWidth = width;
+            lastRecordNanos = nowNanos;
         }
         boolean seek = lastSongTime != Long.MIN_VALUE && snap.positionMs < lastSongTime - 300;
         double jump = Math.sqrt(Math.pow(camX - lastCamX, 2) + Math.pow(camY - lastCamY, 2)
@@ -196,8 +242,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         float scale = (float) (WorldLyricsState.PX_TO_WORLD * settings.scale * distance / WorldLyricsState.DISTANCE_NORM);
         host.pushBillboard(anchorX - camX, anchorY - camY, anchorZ - camZ, yaw, pitch, scale);
         try {
-            // Scene entry/exit, pause and gap visibility come exclusively from the song timeline.
-            // Multiplying by legacy row alpha used to erase pre-guides and cut off cleanup frames.
+            // 场景进出、暂停和间奏的可见性由歌曲时间轴决定。
+            // 再乘逐字路径的行透明度会抹去前导线并提前截断收尾。
             boolean presented = surface.present(host, picture, width, height, DESIGN_WIDTH, DESIGN_HEIGHT, 1);
             submitRejected = !presented;
             if (!presented) rejectedAtNanos = nowNanos;
@@ -208,7 +254,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         }
     }
 
-    /** The shot can outlive every legacy row (pause/interlude); it needs its own view constraint. */
+    /** 暂停或间奏时所有行都可能消失，镜头仍需独立约束在视野内。 */
     private void followView(WorldLyricsState.CameraView camera, WorldLyricsSettings settings, double dt) {
         double rx = anchorX - camera.eyeX(), ry = anchorY - camera.eyeY(), rz = anchorZ - camera.eyeZ();
         double distance = Math.sqrt(rx * rx + ry * ry + rz * rz);
@@ -308,10 +354,17 @@ final class SonnetCanvasRenderer implements AutoCloseable {
 
     void updateProgram(List<LyricLine> lyrics, long revision, String key) {
         if (source == lyrics && this.revision == revision && Objects.equals(trackKey, key)) return;
+        installProgram(lyrics, revision, key, SonnetProgram.compile(lyrics == null ? List.of() : lyrics, key));
+    }
+
+    private void installProgram(List<LyricLine> lyrics, long revision, String key, SonnetProgram ready) {
+        fonts.cancelPrewarm();
         source = lyrics;
         this.revision = revision;
         trackKey = key;
-        program = SonnetProgram.compile(lyrics == null ? List.of() : lyrics, key);
+        program = ready;
+        introStep = 0;
+        warmShot = warmGlyph = 0;
         int placementSeed = SonnetTypography.hash(key == null ? "sonnet" : key);
         placementYawSign = (placementSeed & 1) == 0 ? -1 : 1;
         placementPitchSign = (placementSeed & 2) == 0 ? -1 : 1;
@@ -322,20 +375,79 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         clearPicture();
     }
 
-    Picture record(int index, double timeMs, WorldLyricsSettings settings, int width, int height) {
+    private SonnetTextScene sceneAt(int index) {
         SonnetTextScene scene = scenes.get(index);
         if (scene == null) {
             scene = new SonnetTextScene(program.shots.get(index), fonts, STAGE_WIDTH, STAGE_HEIGHT);
             scenes.put(index, scene);
         }
+        return scene;
+    }
+
+    // 利用首段前奏，每帧至多推进一项。过了最早的前导线就直接走正式绘制，不追补、不等待。
+    private static final int INTRO_STEPS = 10;
+
+    void prepareIntro(long timeMs, WorldLyricsSettings settings, int width, int height) {
+        SonnetProgram.Shot shot = program.shots.get(0);
+        if (shot.glowOrder.length == 0) return;
+        if (introStep >= INTRO_STEPS) {
+            beginMaskFrame(settings, timeMs);
+            prewarmGlyphs(0, timeMs, settings);
+            return;
+        }
+        int step = introStep++;
+        String text = shot.glowOrder[0].text;
+        boolean glow = settings.glowEnabled && settings.glowStrength > .004f;
+        try {
+            switch (step) {
+                case 0 -> fonts.geometry(text, SonnetTypography.Role.HERO);
+                case 1 -> {
+                    beginMaskFrame(settings, timeMs);
+                    if (glow) fonts.prewarmGlyph(text, settings);
+                }
+                // 依次接管上下文、链接转换程序、准备画布。已就绪的阶段不会重新分配。
+                case 2, 3, 4 -> SkijaTrailRenderer.prepareSonnet(width, height, null);
+                case 5 -> sceneAt(0);
+                case 6 -> {
+                    beginMaskFrame(settings, timeMs);
+                    if (glow) SkijaTrailRenderer.prepareSonnet(width, height, canvas -> {
+                        canvas.rotate(2f);
+                        fonts.uploadPreparedGlow(canvas, text, settings);
+                    });
+                }
+                case 7, 8, 9 -> {
+                    if (!settings.sonnetDecorations) return;
+                    SkijaTrailRenderer.prepareSonnet(width, height, canvas -> {
+                        if (step == 7) SonnetDecorations.circle(canvas, 0, 0, 4, 0xffffff, .7f);
+                        else if (step == 8) SonnetDecorations.line(canvas, -12, -4, 10, 8, 0xffffff, .7f, 2);
+                        else SonnetDecorations.drawGuide(canvas, 0, 0, 0xffffff, 64,
+                                -48, -16, .25f, true, shot.id.hashCode());
+                    });
+                }
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            introStep = INTRO_STEPS;
+            System.err.println("[MuoniumPlayer] 商籁前奏预热失败，改用按需绘制 " + failure);
+        }
+    }
+
+    Picture record(int index, double timeMs, WorldLyricsSettings settings, int width, int height) {
+        SonnetTextScene scene = sceneAt(index);
         scene.update(timeMs);
-        fonts.beginFrame();
-        prepareGlowMasks(settings);
+        beginMaskFrame(settings, timeMs);
         if (stableGlyphBatching) prewarmStableBlobs(scene, timeMs, settings.sonnetGlyphEffects);
         resolveTransition(index, timeMs, settings.sonnetGlyphEffects);
         SonnetDecorations.setReadabilityStroke(readabilityStroke / Math.max(0.05f, scene.layoutScale));
         Canvas canvas = surface.begin(width, height);
         canvas.scale(width / STAGE_WIDTH, height / STAGE_HEIGHT);
+        // begin 已清为透明。无淡化、模糊或故障滤镜时直接画到相同的透明目标，
+        // 避免整张画布先建离屏层再原样混合回来。
+        if (directDraw(transition)) {
+            drawScene(canvas, scene, timeMs, settings);
+            prewarmGlow(scene, timeMs, settings);
+            prewarmGlyphs(index, timeMs, settings);
+            return surface.finish();
+        }
         canvas.save();
         try (ImageFilter filter = filters.filter(transition, STAGE_WIDTH, STAGE_HEIGHT)) {
             composite.setColor(0xFFFFFFFF).setAlphaf((float) transition.alpha).setImageFilter(filter);
@@ -352,11 +464,60 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         return surface.finish();
     }
 
-    private void prepareGlowMasks(WorldLyricsSettings settings) {
-        if (!settings.glowEnabled || settings.glowStrength <= 0.004f) return;
+    static boolean directDraw(SonnetTextMotion.Transition transition) {
+        return transition.alpha == 1.0 && !SonnetTextTransitions.filtered(transition);
+    }
+
+    /** 稳定批次优先，单字与批次共用一个在途任务。 */
+    private void prewarmGlow(SonnetTextScene scene, double timeMs, WorldLyricsSettings settings) {
+        if (!stableGlyphBatching || !settings.glowEnabled || settings.glowStrength <= 0.004f
+                || !fonts.canPrewarm()) return;
+        double ghost = SonnetTextMotion.ghostDuration(scene.shot.endMs - scene.shot.startMs);
+        for (int i = 0; i < scene.segments.size(); i++) {
+            SonnetTextScene.Segment segment = scene.segments.get(i);
+            if (segment.staff || segment.box.role == SonnetTypography.Role.DECORATION) continue;
+            TextBlob blob = segment.upcomingBlob(timeMs, ghost, STABLE_BLOB_PREWARM_LEAD_MS);
+            if (blob != null && fonts.prewarm(segment.box.role, blob, settings)) return;
+        }
+    }
+
+    // 单字先于稳定批次出现。帧内有正式烘焙或已预热批次时不再分配遮罩。
+    // 跨镜头只借用纯文本，不提前构造下一整幕，避免一次性量宽和建立原生字形。
+    private void prewarmGlyphs(int index, double timeMs, WorldLyricsSettings settings) {
+        if (!settings.glowEnabled || settings.glowStrength <= 0.004f || !fonts.canPrewarm()) return;
+        // 同一时刻可能出现十几个新字。跨帧接着上次的位置查，避免前十二个命中挡住后面的字。
+        if (warmShot < index) {
+            warmShot = index;
+            warmGlyph = 0;
+        }
+        int remaining = 12;
+        while (warmShot <= index + 1 && warmShot < program.shots.size()) {
+            SonnetProgram.Shot shot = program.shots.get(warmShot);
+            warmGlyph = Math.max(warmGlyph, shot.firstFutureGlyph(timeMs));
+            while (warmGlyph < shot.glowOrder.length) {
+                SonnetTypography.Glyph glyph = shot.glowOrder[warmGlyph];
+                if (glyph.startMs - timeMs > 1100 || remaining-- == 0) return;
+                warmGlyph++;
+                if (fonts.prewarmGlyph(glyph.text, settings)) return;
+            }
+            warmShot++;
+            warmGlyph = 0;
+        }
+    }
+
+    private void beginMaskFrame(WorldLyricsSettings settings, double timeMs) {
         long key = (long) Float.floatToIntBits(settings.glowSpread) << 32
                 | (settings.glowTier & 0xFFFFFFFFL);
-        if (preparedGlowKey == key) return;
+        boolean enabled = settings.glowEnabled && settings.glowStrength > 0.004f;
+        if (!enabled || preparedGlowKey != key || warmStrength != settings.glowStrength
+                || timeMs < prewarmTime || timeMs - prewarmTime > 500) {
+            fonts.cancelPrewarm();
+            warmShot = warmGlyph = 0;
+            warmStrength = settings.glowStrength;
+        }
+        prewarmTime = timeMs;
+        fonts.beginFrame();
+        if (!enabled || preparedGlowKey == key) return;
         TextGlow.prepareGlowMasks(settings.glowSpread, settings.glowTier);
         preparedGlowKey = key;
     }
@@ -370,10 +531,11 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private void prewarmStableBlobs(SonnetTextScene scene, double timeMs, boolean glyphEffects) {
         int budget = STABLE_BLOB_PREWARM_BUDGET;
         double ghostDuration = SonnetTextMotion.ghostDuration(scene.shot.endMs - scene.shot.startMs);
-        for (SonnetTextScene.Segment segment : scene.segments) {
+        for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+            SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
             if (budget == 0) break;
             if (segment.staff || (segment.box.role == SonnetTypography.Role.DECORATION && !glyphEffects)) continue;
-            int settled = stablePrefixCount(scene, segment, timeMs);
+            int settled = segment.settledPrefix;
             int target = Math.max(2, settled + 1);
             if (target > segment.glyphs.size()) continue;
             double ready = segment.stableReadyMs(target, ghostDuration);
@@ -399,10 +561,11 @@ final class SonnetCanvasRenderer implements AutoCloseable {
 
     private void drawScene(Canvas canvas, SonnetTextScene scene, double timeMs, WorldLyricsSettings settings) {
         SonnetProgram.Shot shot = scene.shot;
+        float edgeWidth = readabilityStroke / Math.max(0.05f, scene.layoutScale) * 64;
         stableGlyphCountLastFrame = 0;
         scene.updateColors(settings.colorCustom ? settings.colorRgb & 0xFFFFFF : 0xFFFFFF,
                 settings.glowColorMode == 1 ? settings.glowColorRgb & 0xFFFFFF : -1,
-                settings.coverColorGradient, WorldLyricsRenderer.effectiveCoverPalette(settings), settings.keywordColors);
+                settings.coverColorGradient, settings.coverPalette(), settings.keywordColors);
         canvas.save();
         try {
             // World distance, scale and facing belong exclusively to the configured 3D billboard.
@@ -410,9 +573,10 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             canvas.translate(STAGE_WIDTH * 0.5f, STAGE_HEIGHT * 0.5f);
             canvas.scale(scene.layoutScale, scene.layoutScale);
             canvas.translate(-scene.layoutCenterX, -scene.layoutCenterY);
-            // Guides arrive before their word. They are independent of core-glyph visibility.
+            // 前导线先于对应的词出现，不能跟随字形一起隐藏。
             if (settings.sonnetDecorations) {
-                for (SonnetTextScene.Segment segment : scene.segments) {
+                for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+                    SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
                     if (segment.box.role == SonnetTypography.Role.DECORATION) continue;
                     if (timeMs >= segment.guideStartMs && timeMs <= segment.guideEndMs) {
                         boolean emphasis = segment.box.role == SonnetTypography.Role.HERO
@@ -422,39 +586,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                                 segment.box.fontSize, segment.box.enterX, segment.box.enterY, p, emphasis, segment.seed);
                     }
                 }
-                for (SonnetTextScene.Segment segment : scene.segments) {
-                    if (segment.box.role == SonnetTypography.Role.DECORATION) continue;
-                    if (segment.frame) {
-                        float p = (float) SonnetTextMotion.clamp((timeMs - segment.firstMs)
-                                / Math.max(1, segment.frameEndMs - segment.firstMs));
-                        float localWidth = segment.box.width, localHeight = segment.box.height;
-                        if (Math.abs(Math.cos(segment.box.rotationRad)) < 0.000001) {
-                            localWidth = segment.box.height; localHeight = segment.box.width;
-                        }
-                        SonnetDecorations.drawFrame(canvas, segment.x, segment.y, segment.box.rotationRad,
-                                localWidth, localHeight, segment.box.fontSize, segment.accentRgb, segment.frameVariant, p, (float) transition.exitProgress);
-                    } else if (segment.fixed && timeMs >= segment.firstMs && !segment.glyphs.isEmpty()) {
-                        SonnetTextScene.Glyph first = segment.glyphs.get(0);
-                        float p = first.progress;
-                        float px = segment.box.enterX * (1 - p);
-                        float py = segment.box.enterY * (1 - p);
-                        float scale = 0.86f + p * 0.14f;
-                        float enter = (float) SonnetTextMotion.clamp((timeMs - first.startMs)
-                                / Math.max(80, first.settleMs - first.startMs));
-                        canvas.save();
-                        try {
-                            canvas.translate(segment.x + px, segment.y + py);
-                            canvas.rotate((float) Math.toDegrees(segment.box.rotationRad));
-                            canvas.scale(scale, scale);
-                            SonnetFixedGeometry.draw(canvas, segment.box.fontSize, STAGE_WIDTH, segment.bodyRgb,
-                                    segment.accentRgb, mix(segment.bodyRgb, segment.accentRgb, 0.5f),
-                                    segment.textSeed, segment.chorusEffect, first.alpha, timeMs / 1000,
-                                    enter, (float) transition.exitProgress);
-                        } finally { canvas.restore(); }
-                    }
-                }
             }
-            // One SCREEN layer, followed by all normal-mode glyphs; no per-letter host blend switches.
+            // 共用一层滤色混合，再画所有普通字形，避免逐字切换宿主混合状态。
             if (settings.sonnetGlyphEffects) {
                 for (int i = 0; i < scene.segments.size(); i++) {
                     SonnetTextScene.Segment segment = scene.segments.get(i);
@@ -478,35 +611,33 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                     }
                 }
             }
-            for (SonnetTextScene.Segment segment : scene.segments) {
+            for (int segmentIndex = 0; segmentIndex < scene.segments.size(); segmentIndex++) {
+                SonnetTextScene.Segment segment = scene.segments.get(segmentIndex);
                 SonnetTypography.Role role = segment.box.role;
                 boolean decor = role == SonnetTypography.Role.DECORATION;
                 if (decor && !settings.sonnetGlyphEffects) continue;
                 int stableCount = 0;
                 TextBlob blob = stableGlyphBatching && !segment.staff
-                        ? segment.stableBlob(fonts, stablePrefixCount(scene, segment, timeMs)) : null;
+                        ? segment.stableBlob(fonts, segment.settledPrefix) : null;
                 if (blob != null) {
                     stableCount = segment.stableBlobCount();
                     stableGlyphCountLastFrame += stableCount;
-                    if (decor) {
-                        outline.setColor(argb(segment.accentRgb, 0.2f));
-                        outline.setStrokeWidth(Math.max(1, Math.min(8, segment.box.fontSize * 0.006f))
-                                * 64 / segment.box.fontSize);
-                        fonts.drawBatch(canvas, blob, segment.box.fontSize, outline);
-                    } else {
-                        if (settings.glowEnabled) {
-                            fonts.glowBatch(canvas, blob, role, segment.box.fontSize,
-                                    segment.glowRgb, segment.bodyRgb, settings.glowStrength,
-                                    settings.glowSpread, settings.glowTier);
+                    canvas.save();
+                    try {
+                        SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
+                        if (decor) {
+                            outline.setColor(argb(segment.accentRgb, 0.2f));
+                            outline.setStrokeWidth(segment.outlineWidth);
+                            canvas.drawTextBlob(blob, 0, 0, outline);
+                        } else {
+                            if (settings.glowEnabled) fonts.glowVector(canvas, segment, null, blob, settings);
+                            readableEdge.setColor(argb(segment.edgeRgb, 0.86f));
+                            readableEdge.setStrokeWidth(edgeWidth / segment.box.fontSize);
+                            canvas.drawTextBlob(blob, 0, 0, readableEdge);
+                            fill.setColor(argb(segment.bodyRgb, 1f));
+                            canvas.drawTextBlob(blob, 0, 0, fill);
                         }
-                        int edgeRgb = contrastInk(segment.bodyRgb);
-                        readableEdge.setColor(argb(edgeRgb, 0.86f));
-                        readableEdge.setStrokeWidth(readabilityStroke
-                                / Math.max(0.05f, scene.layoutScale) * 64 / segment.box.fontSize);
-                        fonts.drawBatch(canvas, blob, segment.box.fontSize, readableEdge);
-                        fill.setColor(argb(segment.bodyRgb, 1f));
-                        fonts.drawBatch(canvas, blob, segment.box.fontSize, fill);
-                    }
+                    } finally { canvas.restore(); }
                 }
                 for (int glyphIndex = stableCount;
                      glyphIndex < segment.glyphs.size(); glyphIndex++) {
@@ -526,27 +657,23 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                         }
                         if (decor) {
                             outline.setColor(argb(segment.accentRgb, glyph.alpha * 0.2f));
-                            outline.setStrokeWidth(Math.max(1, Math.min(8, segment.box.fontSize * 0.006f))
-                                    * 64 / segment.box.fontSize);
-                            fonts.draw(canvas, glyph.text, role, glyph.geometry, segment.box.fontSize, outline);
+                            outline.setStrokeWidth(segment.outlineWidth);
+                            SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
+                            fonts.drawVector(canvas, glyph, role, outline);
                             continue;
                         }
                         if (settings.sonnetGlyphEffects && role == SonnetTypography.Role.SEMI_HERO) {
                             drawGhosts(canvas, scene, segment, glyph, timeMs);
                         }
-                        if (settings.glowEnabled) {
-                            fonts.glow(canvas, glyph.text, role, glyph.geometry, segment.box.fontSize,
-                                    segment.glowRgb, segment.bodyRgb, settings.glowStrength * glyph.alpha,
-                                    settings.glowSpread, settings.glowTier);
-                        }
+                        SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
+                        if (settings.glowEnabled) fonts.glowVector(canvas, segment, glyph, null, settings);
                         // Tight opposite-luminance ink contour: keeps the real glyph edge sharp over
                         // sky, snow and dark terrain, without a background panel or permanent blur.
-                        int edgeRgb = contrastInk(segment.bodyRgb);
-                        readableEdge.setColor(argb(edgeRgb, glyph.alpha * 0.86f));
-                        readableEdge.setStrokeWidth(readabilityStroke / Math.max(0.05f, scene.layoutScale) * 64 / segment.box.fontSize);
-                        fonts.draw(canvas, glyph.text, role, glyph.geometry, segment.box.fontSize, readableEdge);
+                        readableEdge.setColor(argb(segment.edgeRgb, glyph.alpha * 0.86f));
+                        readableEdge.setStrokeWidth(edgeWidth / segment.box.fontSize);
+                        fonts.drawVector(canvas, glyph, role, readableEdge);
                         fill.setColor(argb(segment.bodyRgb, glyph.alpha));
-                        fonts.draw(canvas, glyph.text, role, glyph.geometry, segment.box.fontSize, fill);
+                        fonts.drawVector(canvas, glyph, role, fill);
                     } finally { canvas.restore(); }
                 }
             }
@@ -568,26 +695,12 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                 rgb = mix(palette[left], palette[left + 1], at - left);
             }
             segment.bodyRgb = rgb;
+            segment.edgeRgb = contrastInk(rgb);
             segment.glowRgb = keywordColor(keywords, segment.box.segment.text, fixedGlowRgb < 0 ? rgb : fixedGlowRgb);
             segment.accentRgb = segment.box.role == SonnetTypography.Role.HERO
                     || segment.box.role == SonnetTypography.Role.SEMI_HERO
                     ? segment.glowRgb : mix(rgb, segment.glowRgb, 0.55f);
         }
-    }
-
-    private static int stablePrefixCount(SonnetTextScene scene, SonnetTextScene.Segment segment,
-                                         double timeMs) {
-        int count = 0;
-        for (SonnetTextScene.Glyph glyph : segment.glyphs) {
-            if (glyph.progress < 1 || glyph.alpha < 1) break;
-            if (segment.box.role == SonnetTypography.Role.SEMI_HERO) {
-                double ghost = (timeMs - glyph.startMs)
-                        / SonnetTextMotion.ghostDuration(scene.shot.endMs - scene.shot.startMs);
-                if (ghost > 0 && ghost < 1) break;
-            }
-            count++;
-        }
-        return count;
     }
 
     private void clearScenes() {
@@ -606,7 +719,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         try {
             canvas.translate(x, y);
             screen.setColor(argb(rgb, alpha));
-            fonts.draw(canvas, glyph.text, segment.box.role, glyph.geometry, segment.box.fontSize, screen);
+            SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
+            fonts.drawVector(canvas, glyph, segment.box.role, screen);
         } finally { canvas.restore(); }
     }
 
@@ -627,9 +741,9 @@ final class SonnetCanvasRenderer implements AutoCloseable {
             try {
                 canvas.translate(nx * distance, ny * distance);
                 outline.setColor(argb(segment.glowRgb, glyph.alpha * envelope * (layer == 0 ? 0.3f : 0.16f)));
-                outline.setStrokeWidth(Math.max(1, Math.min(8, segment.box.fontSize * 0.006f))
-                        * 64 / segment.box.fontSize);
-                fonts.draw(canvas, glyph.text, segment.box.role, glyph.geometry, segment.box.fontSize, outline);
+                outline.setStrokeWidth(segment.outlineWidth);
+                SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
+                fonts.drawVector(canvas, glyph, segment.box.role, outline);
             } finally { canvas.restore(); }
         }
     }
@@ -667,29 +781,36 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         return fallback & 0xFFFFFF;
     }
 
-    private long optionsKey(WorldLyricsSettings settings) {
-        long result = settings.sonnetDecorations ? 1 : 0;
-        result = result * 31 + (settings.sonnetGlyphEffects ? 1 : 0);
-        result = result * 31 + (settings.colorCustom ? settings.colorRgb : 0xFFFFFF);
-        result = result * 31 + (settings.glowEnabled ? Float.floatToIntBits(settings.glowStrength) : 0);
-        result = result * 31 + Float.floatToIntBits(settings.glowSpread);
-        result = result * 31 + settings.glowColorRgb + settings.glowColorMode * 97 + settings.glowTier;
-        result = result * 31 + (settings.keywordColors == null ? 0 : settings.keywordColors.hashCode());
-        result = result * 31 + settings.coverColorMode + (settings.coverColorGradient ? 17 : 0);
-        if (settings.coverColorMode == 1) result = result * 31 + com.muoniumplayer.core.ncm.music.CoverGradientColors.version();
-        else if (settings.coverColorMode == 2) result = result * 31
-                + java.util.Arrays.hashCode(WorldLyricsRenderer.effectiveCoverPalette(settings));
-        return result;
+    private record PictureOptions(boolean decorations, boolean effects, int ink, boolean glow,
+                                  float strength, float spread, int glowRgb, int glowMode, int tier,
+                                  String keywords, int[] palette, boolean gradient, float stroke) {
+        PictureOptions(WorldLyricsSettings s, float edge) {
+            this(s.sonnetDecorations, s.sonnetGlyphEffects, s.colorCustom ? s.colorRgb : 0xFFFFFF,
+                    s.glowEnabled, s.glowStrength, s.glowSpread, s.glowColorRgb, s.glowColorMode,
+                    s.glowTier, s.keywordColors, s.coverPalette(), s.coverColorGradient, edge);
+        }
+
+        boolean matches(WorldLyricsSettings s, float edge) {
+            return stroke == edge && decorations == s.sonnetDecorations && effects == s.sonnetGlyphEffects
+                    && ink == (s.colorCustom ? s.colorRgb : 0xFFFFFF) && glow == s.glowEnabled
+                    && strength == s.glowStrength && spread == s.glowSpread && glowRgb == s.glowColorRgb
+                    && glowMode == s.glowColorMode && tier == s.glowTier && palette == s.coverPalette()
+                    && gradient == s.coverColorGradient && Objects.equals(keywords, s.keywordColors);
+        }
     }
 
     private void clearPicture() {
+        fonts.cancelPrewarm();
         if (picture != null) picture.close();
         picture = null;
+        pictureOptions = null;
         pictureTime = Long.MIN_VALUE;
+        pictureStillUntil = Double.NEGATIVE_INFINITY;
     }
 
     @Override public void close() {
         clearPicture();
+        compiler.close();
         clearScenes();
         source = null; program = null;
         surface.close();

@@ -1,6 +1,9 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.control.SliderScale;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -81,8 +84,9 @@ public final class StudioPanel {
             this.button = button;
         }
 
-        /** 这一行真正接受点击的那块：按钮按它画出来的矩形，其余按控件整体。 */
+        /** 这一行真正接受点击的那块：开关允许点击整行，按钮按绘制矩形，其余按控件整体。 */
         public HudItem.Rect hitBox() {
+            if (entry != null && entry.kind == HudSettingsModel.Kind.TOGGLE) return box;
             return button != null ? button : control;
         }
     }
@@ -110,6 +114,18 @@ public final class StudioPanel {
     }
 
     private double scroll;
+    private double targetScroll;
+
+    void advanceWheel(Layout layout, int wheel, double frameMs, boolean blocked) {
+        if (blocked || layout == null) {
+            targetScroll = scroll;
+            return;
+        }
+        double max = Math.max(0, layout.contentHeight - layout.body.height);
+        double next = ScrollInput.target(scroll, targetScroll, wheel, StudioSkin.u(48), layout.body.height);
+        targetScroll = Math.max(0, Math.min(max, next));
+        scroll = ScrollInput.advance(scroll, targetScroll, frameMs);
+    }
 
     public double scroll() {
         return scroll;
@@ -174,12 +190,12 @@ public final class StudioPanel {
         // 到底之后还能再往下滚几十像素。
         double total = 0;
         boolean firstSection = true;
-        double gap = StudioSkin.u(StudioSkin.ROW_GAP);
-        double padX = StudioSkin.u(StudioSkin.ROW_PAD_X);
+        double gap = StudioSkin.u(SettingsMetrics.ROW_GAP);
+        double padX = StudioSkin.u(SettingsMetrics.ROW_PAD_X);
         for (Object[] group : groupsFor(item)) {
-            double top = firstSection ? 0 : StudioSkin.u(StudioSkin.SECTION_GAP);
-            double titleH = StudioSkin.u(StudioSkin.SECTION_TITLE_LINE);
-            double titleGap = StudioSkin.u(StudioSkin.SECTION_TITLE_GAP);
+            double top = firstSection ? 0 : StudioSkin.u(SettingsMetrics.SECTION_GAP);
+            double titleH = StudioSkin.u(SettingsMetrics.SECTION_TITLE_LINE);
+            double titleGap = StudioSkin.u(SettingsMetrics.SECTION_TITLE_GAP);
             double headerY = total - scroll;
             if (headerY + top + titleH >= -gap && headerY <= body.height) {
                 HudItem.Rect title = new HudItem.Rect(body.x, body.y + headerY + top, body.width, titleH);
@@ -210,33 +226,33 @@ public final class StudioPanel {
     /** 行高：标签块与控件取较高的那个，上下各加 {@code py-3.5}。 */
     public static double rowHeight(HudSettingsModel.Entry entry, double width) {
         double controlW = StudioSkin.u(controlWidth(entry));
-        return Math.max(labelHeight(entry, width, controlW), StudioSkin.u(StudioSkin.CONTROL_H))
-                + StudioSkin.u(StudioSkin.ROW_PAD_Y) * 2;
+        return Math.max(labelHeight(entry, width, controlW), StudioSkin.u(SettingsMetrics.CONTROL_H))
+                + StudioSkin.u(SettingsMetrics.ROW_PAD_Y) * 2;
     }
 
     /** 标签块高：标题一行 + 说明（前面隔 2px）折行。 */
     private static double labelHeight(HudSettingsModel.Entry entry, double width, double controlW) {
         int lines = descriptionLines(entry, width, controlW);
-        return StudioSkin.u(StudioSkin.BODY_LINE)
-                + (lines > 0 ? StudioSkin.u(2) + lines * StudioSkin.u(StudioSkin.SMALL_LINE) : 0);
+        return StudioSkin.u(SettingsMetrics.BODY_LINE)
+                + (lines > 0 ? StudioSkin.u(2) + lines * StudioSkin.u(SettingsMetrics.SMALL_LINE) : 0);
     }
 
     /** 标签可用的宽度：卡片宽减左右内边距、控件列，再与控件隔 16。 */
     private static double labelWidth(double width, double controlW) {
-        return Math.max(1, width - StudioSkin.u(StudioSkin.ROW_PAD_X) * 2 - controlW - StudioSkin.u(16));
+        return Math.max(1, width - StudioSkin.u(SettingsMetrics.ROW_PAD_X) * 2 - controlW - StudioSkin.u(16));
     }
 
     /** 说明折成了几行：量的是 14 号字。 */
     private static int descriptionLines(HudSettingsModel.Entry entry, double width, double controlW) {
         String desc = entry.description;
         if (desc == null || desc.isEmpty()) return 0;
-        return StudioText.wrap(desc, labelWidth(width, controlW), StudioSkin.SMALL, false).size();
+        return StudioText.wrap(desc, labelWidth(width, controlW), SettingsMetrics.SMALL, false).size();
     }
 
     /** 控件列宽（设计像素）。滑条、下拉、色块占满整列；开关与按钮只占需要的那块。 */
     public static double controlWidth(HudSettingsModel.Entry entry) {
         return switch (entry.kind) {
-            case TOGGLE -> StudioSkin.SWITCH_W;
+            case TOGGLE -> SettingsMetrics.SWITCH_W;
             case ACTION -> buttonWidth(entry);
             case CHOICE -> entry.getChoices().length == 0 ? buttonWidth(entry) : StudioSkin.CONTROL_WIDTH;
             default -> StudioSkin.CONTROL_WIDTH;
@@ -245,7 +261,7 @@ public final class StudioPanel {
 
     /** 按钮宽：文字宽 + 左右各 10px 内边距。 */
     private static double buttonWidth(HudSettingsModel.Entry entry) {
-        return width(buttonText(entry), StudioSkin.SMALL, false) + StudioSkin.BUTTON_PAD_X * 2;
+        return width(buttonText(entry), SettingsMetrics.SMALL, false) + SettingsMetrics.BUTTON_PAD_X * 2;
     }
 
     /** 按钮上写什么：动作按钮用它的当前文案，没有就写「执行」。 */
@@ -260,7 +276,7 @@ public final class StudioPanel {
 
     private static Row row(HudSettingsModel.Entry entry, HudItem.Rect body, double offset, double h, double padX) {
         double controlW = StudioSkin.u(controlWidth(entry));
-        double controlH = StudioSkin.u(StudioSkin.CONTROL_H);
+        double controlH = StudioSkin.u(SettingsMetrics.CONTROL_H);
         double y = body.y + offset;
         double block = Math.max(labelHeight(entry, body.width, controlW), controlH);
         double top = y + (h - block) * .5;
@@ -271,14 +287,13 @@ public final class StudioPanel {
         HudItem.Rect track = null, field = null, button = null;
         if (entry.kind == HudSettingsModel.Kind.SLIDER) {
             // 滑条在左、数值框在右，中间隔 8。
-            double fieldW = StudioSkin.u(StudioSkin.FIELD_W);
-            double fieldGap = StudioSkin.u(StudioSkin.FIELD_GAP);
-            track = new HudItem.Rect(control.x, control.y, Math.max(1, control.width - fieldW - fieldGap), control.height);
+            double fieldW = StudioSkin.u(SettingsMetrics.FIELD_W);
+            track = new HudItem.Rect(control.x, control.y, SliderScale.trackWidth(control.width, StudioSkin.unit()), control.height);
             field = new HudItem.Rect(control.right() - fieldW, control.y, fieldW, control.height);
         } else if (entry.kind == HudSettingsModel.Kind.ACTION
                 || entry.kind == HudSettingsModel.Kind.CHOICE && entry.getChoices().length == 0) {
             // 按钮高 32（比控件列矮 2），在列里垂直居中。
-            double buttonH = StudioSkin.u(StudioSkin.BUTTON_H);
+            double buttonH = StudioSkin.u(SettingsMetrics.BUTTON_H);
             button = new HudItem.Rect(control.x, control.y + (control.height - buttonH) * .5, control.width, buttonH);
         }
         return new Row(entry, null, new HudItem.Rect(body.x, y, body.width, h), control, label,
@@ -290,15 +305,17 @@ public final class StudioPanel {
     /** 滚动：{@code delta} 为格数，一格滚 48 个设计像素。 */
     public void scrollBy(double delta) {
         scroll -= delta * StudioSkin.u(48);
+        targetScroll = scroll;
     }
 
     /** 把滚动钉到 0（换组件时回到顶上）。 */
     public void resetScroll() {
-        scroll = 0;
+        scroll = targetScroll = 0;
     }
 
     /** 指针落在哪一行的控件上；不在任何可操作的控件上返回 {@code null}。分节标题与锁死的行都不接点击。 */
     public static Row rowAt(Layout layout, double px, double py) {
+        if (!layout.body.contains(px, py)) return null;
         for (Row row : layout.rows) {
             if (row.entry == null || !row.interactive) continue;
             if (row.hitBox().contains(px, py)) return row;

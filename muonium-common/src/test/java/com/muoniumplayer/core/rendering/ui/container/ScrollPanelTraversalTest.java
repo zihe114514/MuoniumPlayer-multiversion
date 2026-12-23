@@ -177,6 +177,21 @@ class ScrollPanelTraversalTest {
     }
 
     @Test
+    void scrollingInsideOneViewportMovesRowsWithoutReplacingItsSnapshot() {
+        ProbePanel panel = panel(100, new ArrayList<>());
+        panel.actualScrollOffset = 1;
+        panel.alignChildren();
+        List<AbstractWidget<?>> view = panel.renderChildren();
+        ProbeRow first = (ProbeRow) view.get(0);
+        int exits = first.exits;
+        panel.actualScrollOffset = 3;
+        panel.alignChildren();
+        assertSame(view, panel.renderChildren());
+        assertEquals(-3, first.getRelativeY());
+        assertEquals(exits, first.exits);
+    }
+
+    @Test
     void stableWindowReusesItsCandidateSnapshot() {
         ProbePanel panel = panel(100, new ArrayList<>());
         panel.alignChildren();
@@ -211,6 +226,23 @@ class ScrollPanelTraversalTest {
         assertEquals(9, panel.renderChildren().size());
         assertTrue(cards.get(300).getRelativeY() < -100_000);
         assertEquals(0.0, cards.get(303).getRelativeY());
+    }
+
+    @Test
+    void indexedVerticalRowsKeepTheirInsetWhenOnlyTheViewportMoves() {
+        ProbePanel panel = new ProbePanel();
+        panel.setBounds(120, 90);
+        ProbeRow row = new ProbeRow(0, new ArrayList<>());
+        panel.addChild(row);
+        panel.setIndexedVerticalLayout();
+        panel.alignChildren();
+        row.setPosition(7.2, row.getRelativeY());
+        panel.actualScrollOffset = panel.targetScrollOffset = 5;
+        panel.alignChildren();
+        assertEquals(7.2, row.getX());
+        assertEquals(-5, row.getY());
+        panel.renderWidget(106, 12, 0);
+        assertTrue(row.isHovering(), "the right edge of the painted row must remain clickable");
     }
 
     @Test

@@ -20,6 +20,18 @@ class SpectrumVisualMathTest {
         assertEquals(slow,fast,.0001);
         assertTrue(slow>.99);
     }
+    @Test void sharedDecayCoefficientsPreservePerBandResults() {
+        float[] levels={Float.NaN,Float.NEGATIVE_INFINITY,-1f,-0f,0f,.001f,.125f,.75f,1f,2f,Float.POSITIVE_INFINITY};
+        for(double dt:new double[]{0.0,1.0/360,1.0/144,1.0/60,.10}) {
+            float attack=(float)Math.exp(-dt*23.0),release=(float)Math.exp(-dt*9.0);
+            for(float current:levels) {
+                for(float target:levels) {
+                    assertEquals(Float.floatToRawIntBits(SpectrumVisualMath.ease(current,target,dt)),
+                            Float.floatToRawIntBits(SpectrumVisualMath.ease(current,target,attack,release)));
+                }
+            }
+        }
+    }
     @Test void fullWidthLayoutMatchesReferenceGeometry() {
         assertEquals(120f,SpectrumVisualMath.fullHeight(900f,1f),.001f);
         assertEquals(180f,SpectrumVisualMath.fullHeight(900f,1.5f),.001f);

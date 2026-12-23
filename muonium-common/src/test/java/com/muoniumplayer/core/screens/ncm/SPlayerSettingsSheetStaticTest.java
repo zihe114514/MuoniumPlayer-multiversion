@@ -1,7 +1,10 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,10 +37,9 @@ class SPlayerSettingsSheetStaticTest {
         String sheet = read("com", "muoniumplayer", "core", "screens", "ncm", "SPlayerSettingsSheet.java");
 
         assertTrue(screen.contains("public SPlayerSettingsSheet settingsSheet"));
-        assertTrue(screen.contains("this.settingsSheet.renderWidget(mouseX, mouseY, dWheel)"));
-        assertTrue(screen.contains("this.settingsSheet.onMouseClickReceived(mouseX, mouseY, mouseButton)"));
-        assertTrue(screen.contains("this.settingsSheet.onKeyTypedReceived(typedChar, keyCode)"));
-        assertTrue(screen.contains("|| this.settingsSheet != null"), "模态判断必须认得这一层，否则滚轮会穿透到下层");
+        assertLayer("SETTINGS", "settingsSheet", "SPlayerSettingsSheet", "TEXT", "handleEscape",
+                ".release(SPlayerSettingsSheet::dispose)", ".onHostClose(SPlayerSettingsSheet::flush)");
+        assertTrue(screen.contains("return layers.owner() != null;"), "底层滚轮及拖动必须查询统一输入拥有者");
         assertTrue(screen.contains("public void openSettings()"));
 
         // 不走独立 Screen：弹层继承 NcmSheet，和其它二级浮层同一条生命周期。
@@ -64,7 +66,9 @@ class SPlayerSettingsSheetStaticTest {
     @Test
     @DisplayName("顶栏设置菜单第一项打开全局设置，并与原有快捷项分隔")
     void headerMenuOpensTheSheet() throws IOException {
-        String navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "NavigateBar.java");
+        String navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "SidebarHeader.java");
+        assertTrue(navigation.contains("new HeaderMenu(this.settingsButton)"));
+        navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "HeaderMenu.java");
         int open = navigation.indexOf("NCMScreen.getInstance().openSettings()");
         assertTrue(open > 0, "顶栏设置菜单里没有全局设置入口");
         int build = navigation.indexOf("private void buildMenu()");
@@ -92,6 +96,15 @@ class SPlayerSettingsSheetStaticTest {
                 SPlayerIcons.ALBUM, SPlayerIcons.LIBRARY, SPlayerIcons.GLOBE, SPlayerIcons.CHECK,
                 SPlayerIcons.CHEVRON_DOWN, SPlayerIcons.SEARCH, SPlayerIcons.CLOSE}) {
             assertTrue(SPlayerIcons.has(name), "图标表里没有：" + name);
+        }
+    }
+
+    @Test
+    void rowPaddingScalesWithBothLabelAndControl() {
+        for (double unit : new double[]{.21, .45, .6, 1}) {
+            double pad = SettingsMetrics.ROW_PAD_Y * unit;
+            assertEquals(74 * unit, SPlayerSettingsGeometry.rowHeight(46 * unit, 24 * unit, pad), 1e-6);
+            assertEquals(62 * unit, SPlayerSettingsGeometry.rowHeight(24 * unit, 34 * unit, pad), 1e-6);
         }
     }
 

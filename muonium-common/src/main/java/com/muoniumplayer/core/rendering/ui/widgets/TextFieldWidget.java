@@ -25,8 +25,9 @@ public class TextFieldWidget extends AbstractWidget<TextFieldWidget> {
         this.textField.yPosition = (float) this.getY();
         this.textField.width = (float) this.getWidth();
         this.textField.height = (float) this.getHeight();
-        this.textField.enabledColor = this.getHexColor();
-        this.textField.setWholeAlpha(this.getAlpha());
+        // 文本与提示只在 TextField 合成一次整组透明度。
+        this.textField.enabledColor = this.getHexColor() | 0xFF000000;
+        this.textField.setWholeAlpha(this.getAlpha() * this.getFillAlpha());
         this.textField.drawTextBox((int) mouseX, (int) mouseY);
     }
 

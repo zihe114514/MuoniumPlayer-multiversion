@@ -16,8 +16,7 @@ public class MultiThreadingUtil {
 
     public static final Logger LOGGER = new Logger("MultiThreadingUtil");
 
-    // 原项目为 Java 21 虚拟线程（Executors.newVirtualThreadPerTaskExecutor）。
-    // Java 8 等价：缓存线程池 + 守护线程（每任务一线程、无界、空闲回收），外部行为一致。
+    // 请求可能依赖同一池中的子任务。合并重复工作由各数据源负责，避免在调用线程执行阻塞操作。
     private static final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable);
         thread.setDaemon(true);
@@ -36,7 +35,7 @@ public class MultiThreadingUtil {
         CompletableFuture<Void> future = new CompletableFuture<>();
         FutureTaskWrapper wrapper = new FutureTaskWrapper(runnable, future);
 
-        executor.submit(wrapper);
+        executor.execute(wrapper);
 
         return future;
     }

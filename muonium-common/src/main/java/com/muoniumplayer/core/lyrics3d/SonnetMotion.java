@@ -30,7 +30,6 @@ final class SonnetMotion {
         final boolean semiHero;
         final boolean vertical;
         final boolean guideDecoration;
-        final boolean frameDecoration;
         final int entryKind;
         final float direction;
         float x;
@@ -41,7 +40,7 @@ final class SonnetMotion {
         float rotation;
 
         Slot(CadenzaMotion.Token token, int index, boolean hero, boolean semiHero,
-             boolean vertical, boolean guideDecoration, boolean frameDecoration,
+             boolean vertical, boolean guideDecoration,
              int entryKind, float direction, float fontScale, float width, float height) {
             this.token = token;
             this.index = index;
@@ -49,7 +48,6 @@ final class SonnetMotion {
             this.semiHero = semiHero;
             this.vertical = vertical;
             this.guideDecoration = guideDecoration;
-            this.frameDecoration = frameDecoration;
             this.entryKind = entryKind;
             this.direction = direction;
             this.fontScale = fontScale;
@@ -88,12 +86,9 @@ final class SonnetMotion {
         float spark;
         float guideAlpha;
         float guideProgress;
-        float frameAlpha;
-        float frameProgress;
         boolean active;
         boolean trailOwner;
         boolean decorationOwner;
-        boolean frameOwner;
 
         void reset() {
             alpha = 0f;
@@ -101,8 +96,8 @@ final class SonnetMotion {
             rotation = dx = dy = 0f;
             glowMul = 1f;
             echoAlpha = echoDx = echoDy = trailAlpha = spark = 0f;
-            guideAlpha = guideProgress = frameAlpha = frameProgress = 0f;
-            active = trailOwner = decorationOwner = frameOwner = false;
+            guideAlpha = guideProgress = 0f;
+            active = trailOwner = decorationOwner = false;
         }
     }
 
@@ -142,9 +137,8 @@ final class SonnetMotion {
             float direction = ((i + seed) & 1) == 0 ? -1f : 1f;
             int decorRoll = Math.floorMod(seed + i * 73, 10);
             boolean guideDecoration = hero || semiHero || decorRoll < 4;
-            boolean frameDecoration = decorRoll < 4;
             slots.add(new Slot(token, i, hero, semiHero, vertical,
-                    guideDecoration, frameDecoration, entryKind,
+                    guideDecoration, entryKind,
                     direction, scale, width, height));
         }
 
@@ -246,17 +240,12 @@ final class SonnetMotion {
         double reveal = smoothstep(clamp01(progress / 0.68));
         out.alpha = (float) (reveal * Math.max(0f, Math.min(1f, rowAlpha)));
         out.decorationOwner = localCharIndex == Math.max(0, token.charCount / 2);
-        out.frameOwner = out.decorationOwner && slot.frameDecoration;
         if (out.decorationOwner) {
             double entryAge = Math.max(0.0, elapsedMs - (eventAt - ENTER_LEAD_MS + charDelay));
             if (slot.guideDecoration) {
                 out.guideProgress = (float) easeOutCubic(clamp01(entryAge / 280.0));
                 double guideFade = 1.0 - smoothstep(clamp01((entryAge - 250.0) / 420.0));
                 out.guideAlpha = (float) (guideFade * Math.max(0f, Math.min(1f, rowAlpha)));
-            }
-            if (out.frameOwner) {
-                out.frameProgress = (float) easeOutCubic(clamp01(entryAge / 360.0));
-                out.frameAlpha = out.alpha * 0.72f;
             }
         }
         boolean timed = token.endMs > token.startMs;

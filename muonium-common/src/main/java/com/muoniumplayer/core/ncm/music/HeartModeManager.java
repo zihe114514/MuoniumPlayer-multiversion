@@ -3,8 +3,9 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -55,7 +56,7 @@ public final class HeartModeManager {
             onDone.accept(new Result(false, "登录网易云音乐后才能使用心动模式"));
             return;
         }
-        long playlistId = NeteaseMusicService.likedNeteasePlaylistId();
+        long playlistId = NeteaseLibrary.likedNeteasePlaylistId();
         if (playlistId <= 0L) {
             onDone.accept(new Result(false, "没有找到「我喜欢的音乐」歌单"));
             return;

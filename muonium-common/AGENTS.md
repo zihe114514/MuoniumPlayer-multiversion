@@ -4,17 +4,17 @@
 
 ## 1. 模块定位
 
-本目录是七棵版本树、十四个加载器目标的**同一份编译输入**，没有独立 Gradle 构建。
+本目录是八棵版本树、十六个加载器目标的**同一份编译输入**，没有独立 Gradle 构建。
 
 | 源根 | 用途 | 编译/执行宿主 |
 | --- | --- | --- |
-| `src/main/java/` | 版本中立 Java 主体 | 七树的两个加载器 |
-| `src/main/resources/` | 共享字体/图形/配置模板等资源 | 七树的两个加载器 |
-| `src/test/java/` | 共用 JUnit/静态守卫 | 七树 Fabric 子工程 |
+| `src/main/java/` | 版本中立 Java 主体 | 八树的两个加载器 |
+| `src/main/resources/` | 共享字体/图形/配置模板等资源 | 八树的两个加载器 |
+| `src/test/java/` | 共用 JUnit/静态守卫 | 八树 Fabric 子工程 |
 
 Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线已随 2026-11-29 去前置移除，不要再创建。
 
-“共享”不是“所有代码都不许使用 MC”：已验证七树/双加载器一致的官方 API 可沿用。真正禁止的是加载器耦合、版本专属 API 和破坏最低车道的语言/库调用。需要接触易变 MC API 时优先使用现有 compat/宿主桥。
+“共享”不是“所有代码都不许使用 MC”：已验证八树/双加载器一致的官方 API 可沿用。真正禁止的是加载器耦合、版本专属 API 和破坏最低车道的语言/库调用。需要接触易变 MC API 时优先使用现有 compat/宿主桥。
 
 ## 共享兼容性的判定（强制）
 
@@ -37,12 +37,12 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 新增能力先区分三部分：
 
 1. **业务语义/算法/纯数据**：放本目录，只保留一份。
-2. **MC/窗口/渲染 API 适配**：放七树各自的 `compat/`，提供相同共享调用契约。
+2. **MC/窗口/渲染 API 适配**：放八树各自的 `compat/`，提供相同共享调用契约。
 3. **加载器事件/生命周期/网络注册**：放 `<树>/<加载器>/src/main/`。
 
 契约要求：共享调用的类名、方法名、参数、返回值、单位、线程、生命周期和降级语义保持一致；接口只暴露可跨车道理解的类型，不从新版本向共享层泄漏独有 MC 类型。必要时用已有中立 DTO/接口承接。
 
-- 七树适配可以内部不同，但不能“方法同名、行为相反”。缺能力要明确无操作/失败返回或降级，不伪造成功。
+- 八树适配可以内部不同，但不能“方法同名、行为相反”。缺能力要明确无操作/失败返回或降级，不伪造成功。
 - 不能为了一个版本差异回搬整个共享文件，也不能在共享层堆版本号分支或探测 loader。
 - 现有树内留守类仍按守卫维护；收敛历史副本须单独评估其 API 与行为差异，不机械合并。
 - Mixin 留树内并校验注入阶段与描述符；源码碰巧相同不构成共享理由。
@@ -50,25 +50,31 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 ### 3.1 全局设置与 HUD 工作室（2026-11-29）
 
 - 设置界面只有一份，位于共享根：`core/screens/ncm/SPlayerSettings*`（应用内弹层）与 `core/screens/hudstudio/`（全屏 HUD 工作室）。入口是播放器顶栏菜单的「全局设置」，经 `NCMScreen.openSettings()` 打开；没有独立按键，也不是独立 Screen。
-- `core/screens/hud/` 现在只保留 `HudSettingsModel`、`GuiPresetSettings` 与 `PresetSettings{Actions,Layout,Panel}`：它们是设置内容模型与模板预设界面，不是旧设置中心。不要按目录名把整个 `hud/` 当成遗留界面，也不要往里加回设置入口。
+- `core/screens/hud/` 包含 `HudSettingsModel`、按分类定义条目的 `*HudSection`、`GuiPresetSettings` 与 `PresetSettings{Actions,Layout,Panel}`：它们是设置内容模型与模板预设界面，不是旧设置中心。不要按目录名把整个 `hud/` 当成遗留界面，也不要往里加回设置入口。
 - 设置条目只来自 `HudSettingsModel`；弹层、设置搜索与预设域共用它。增删条目要重新生成 `HudSettingsInventoryTest` 基线并同步 `HudSettingsTaxonomyStaticTest` 的条数。
 - 旧 Skija 设置中心（`configskija/`、`assets/muoniumconfigskija/`、`ConfigToastMouseMixin`、各树 `configskija/host/*`）、旧 HUD 编辑器与独立设置 MOD/ModernUI 的桥接已移除，不再在 `SharedLayoutStaticTest` 登记。`KeyMappingProbe` 随其唯一调用方一并移除。需要按键显示名时按实际调用方重新评估，不从旧代码恢复。
-- 树内与设置相关的 MC 触点只有 `compat/mc/SettingsHostAccess`（四个静态方法，七树同名同签名）。共享 UI/model 不直接注册 loader 事件、不另建渲染上下文；入口线程、调用阶段和资源释放按实际调用链核实。
+- 树内与设置相关的 MC 触点只有 `compat/mc/SettingsHostAccess`（四个静态方法，八树同名同签名）。共享 UI/model 不直接注册 loader 事件、不另建渲染上下文；入口线程、调用阶段和资源释放按实际调用链核实。
 
 - 并行用户的 `26.3/src/test/.../WorldBillboardCanvasPictureCacheTest.java` 只引用本树包可见内部 API `WorldBillboard.CanvasPictureCache`；其他六树当前未定义该类型。该测试检查 Picture/纹理对象身份、像素尺寸和失效规则，按版本差异测试登记 OPTIONAL_TEST；不是直接调用原版 MC 新 API 的证据。本轮只读确认归属，未执行或改动测试，不计入设置中心验证成果。
+
+### 3.2 播放队列与封面流（2026-12-13）
+
+- `PlayNextLedger` 以插入副本区分每次排队，编辑范围仅限当前曲目之后的连续待播段。显示角标才按音源身份或换源配对匹配。换源时每个待播位置独立迁移，不能让多个位置共用一个替身对象。
+- `CoverflowOverlay` 与 `CoverflowAlbums` 由共享根提供。封面流和主播放器各自只将 `playerFadeSpeed` 用于整屏转场。屏幕回调、键鼠与绘制仍走版本桥。后台完成分组后在客户端校验本次加载，关屏和重新打开都作废旧结果。
+- `AnimationSpeedStaticTest`、`PlayerFadeSpeedProbeTest` 已收为共享测试。调整职责时同步检查这两组、`SharedLayoutStaticTest` 和相关行为测试。
 
 ## 4. 新文件与归属变更
 
 ### 4.1 日常新增版本中立文件
 
-直接在本目录合适源根创建文件和共用测试。检查所有挂载根无同名路径/类，遵守最低车道，然后跑七树测试及所需双加载器构建。**不需要先在七树复制七份，再运行迁移器。**
+直接在本目录合适源根创建文件和共用测试。检查所有挂载根无同名路径/类，遵守最低车道，按根规范第 8.2 节选择验证组合。**不需要先在八树复制八份，再运行迁移器。**
 
 ### 4.2 新增树内留守类
 
 先说明不能共享的具体 API/生命周期原因，并尝试将差异缩成 compat 方法。确需新文件时：
 
 - 在 `SharedLayoutStaticTest` 对应 `REQUIRED_MAIN_JAVA` / `OPTIONAL_MAIN_JAVA` 或测试表登记。
-- REQUIRED 表示每树必有；OPTIONAL 表示允许部分树存在，不是允许七树任意丢实现。
+- REQUIRED 表示每树必有；OPTIONAL 表示允许部分树存在，不是允许八树任意丢实现。
 - 在 `tools/share-trees.py` 的 `REASONS` 记录原因；此工具当前被忽略，交付时说明本机改动是否纳入版本控制。
 - 在对应版本/子系统规范写清存在范围、行为差异和验收；不要把历史迁移清单当实时登记系统。
 - 修改守卫的理由必须是架构边界变化，不能只是“测试红了”。
@@ -100,16 +106,33 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 - 音频、网络、渲染的线程所有权和异步发布沿用子系统约定；缓存/原生资源修改必须定义失效与释放路径。
 - 对外字段/反射方法、持久化 key/default、缓存版本与协议字段按契约维护，不做无兼容迁移的随手改名。
 
+### 6.1 重构期间的共享层检查（2026-12-16）
+
+- 共享基础控件从调用方接收主题、时间、焦点与动作。页面选择数据源，决定提交、取消、保存和撤销。复用前先查现有控件、时钟和绘制函数。Widget 树与即时绘制可共用几何、状态和绘制，不强求统一宿主。
+- 设置弹层与 HUD 工作室的共用颜色和设计像素归 `core/rendering/ui/theme`。宿主在绘制前从 `NCMTheme.settingsPalette()` 采样，控件使用本帧色板。共享层不反向读取页面状态或重复插值，缩放与布局差异留在各自宿主。
+- 两页的开关、滑条、数值框、下拉菜单、取色器和动作按钮优先复用 `core/rendering/ui/control`。基础控件不读取设置模型。设置滑条的单位换算和写值后同步归 `core/screens/hud/SettingSlider`，提交时机、保存和撤销由宿主管理。
+- 播放器弹层和一起听面板共用 `DialogWidgets` 的底板、卡片、描边与渐变，以及 `DialogText` 的图文对齐。按钮和未读点优先复用 `ButtonContent`、`NotificationBadge`。等高列表通过 `UniformRows` 计算可见范围，条目身份、滚轮消费、按键与退出通知归宿主。
+- 设置与 HUD 工作室的定时补间优先用 `core.rendering.ui.motion` 下的 `Tween` 和 `SettingsMotion`。曲线表可共享，每个控件独立拥有补间状态。宿主传单调纳秒，时长用毫秒，不能拿时间戳的正负或零值表示未启动。
+- 同一包的 `FrameDelta` 负责相邻采样差，`ExponentialFollow` 负责半衰期跟随。播放器绘制回调优先读 `SPlayerStyle.frameNanos()`，控件按原策略选择速度、到位阈值和长帧处理。业务超时与音乐进度沿用各自时间源。
+- 播放器模态层在 PlayerLayers 登记，绘制次序与 ModalRouter.Id 输入优先级分别核对。按键、滚轮、触摸和关屏沿用同一路由。新增层补充返回、退场与释放测试，禁止再追加页面级模态名单。
+- 在已有行为用例保护下逐个迁移入口。包移动与语义修改分开。输入路由、播放写入、设备和原生资源在交接期间各有唯一拥有者。按实际时间单位命名，写清后台结果何时作废。
+- `SharedArchitectureTest` 随八树 Fabric 测试扫描本目录和一起听共享生产 Java。它检查基础 UI 与播放包指向页面包、基础 UI 指向播放包的新增显式引用。旧引用记录在 `src/test/resources/architecture/shared.tsv`，清除后同步删掉对应 edge 行。禁止直接用扫描结果覆盖清单。
+- 从仓库根用完整 JDK 17 或更高版本执行 `java '-Dfile.encoding=UTF-8' muonium-common/src/test/java/com/muoniumplayer/testsupport/ArchitectureScan.java`。输出在根 `build/architecture/`。超过 600 行的文件、超过 80 行的方法按相对基线的增量审查，尺寸本身不判失败。测试实际执行时还写入各树 `build/architecture/increases.txt`。按职责判断是否拆分，勿为缩行压代码。
+- 组件与页面测试优先验证输入、状态、输出及释放次数。固定时间用例不能用休眠代替。调整旧静态守卫前须有覆盖相同风险的测试，保留加载器隔离和布局检查。内部执行细则见仓库的《实现约定-共享架构与重构验收》。
+
 ## 7. 验收与交付
 
 从仓库根执行：
 
 ```powershell
-# 七树共用 JUnit，包含布局与加载器符号等守卫
-.\tools\build-all.ps1 -Task ':fabric:test' -KeepOldJars
-
-# 共享生产代码/依赖变更：完整双加载器构建
-.\tools\build-all.ps1
+# 日常共享改动的默认验证，包含布局与加载器符号等守卫
+.\tools\build-all.ps1 -Versions '26.3' -Task ':fabric:test' -KeepOldJars
 ```
 
 `test` 不能覆盖另一 loader 编译，`build` 不能证明游戏内渲染、音频或 Mixin 成功。按根规范补运行验证，并逐项列明通过、失败和未运行范围。纯 Markdown 改动只需文档一致性校验。
+
+## DX12 独立界面（2026-12-18）
+
+八树共用 `render/d3d12`（设备协议、原生库与本机偏好）、`compat/d3d12`（Skija 绘制、GL 互通、探针）和 `render/skija/DxSession`（窗口线程帧生命周期）。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。工作线程只接收已封口的 Picture，GL 借用图、窗口底图和可变 UI 不交给工作线程。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
+
+「渲染方式」由 RenderingHudSection 加入 HudSettingsModel。INFO 是只读动态说明。后端与帧率只通过 HudConfig.localSnapshot 保存及本机读档恢复，不写入预设或分享码。库打包和探针见[原生模块说明](../native/d3d12/README.md)。

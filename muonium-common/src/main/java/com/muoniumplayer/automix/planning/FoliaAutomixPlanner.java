@@ -98,8 +98,8 @@ public final class FoliaAutomixPlanner {
         long incomingMillis = (long) incoming.getTotalTimeMillis();
         if (outgoingMillis < 12_000L || incomingMillis < 8_000L) return null;
 
-        AnalysisAudio outgoingAudio = AnalysisAudioSource.open(outgoing.getSourceFile());
-        AnalysisAudio incomingAudio = AnalysisAudioSource.open(incoming.getSourceFile());
+        AnalysisAudio outgoingAudio = outgoing.openAnalysisAudio();
+        AnalysisAudio incomingAudio = incoming.openAnalysisAudio();
         try {
             return plan(outgoing, incoming, outgoingMillis, incomingMillis, lastVocalEndMillis, outgoingAudio, incomingAudio);
         } finally {

@@ -46,13 +46,13 @@ class HudSettingsTaxonomyStaticTest {
     /** 预期的分类标题与顺序：七树相同（模型是共享根的一份），与模型的 CATEGORY_ORDER 一致。 */
     private static final List<String> TITLES = Arrays.asList(
             "常规设置", "播放设置", "歌词设置", "3D 歌词", "灵动岛", "歌曲信息卡",
-            "音乐频谱", "外观设置", "娱乐", "场景声学", "模板与缓存", "关于");
+            "音乐频谱", "外观设置", "渲染方式", "娱乐", "场景声学", "模板与缓存", "账号安全", "关于");
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 38, 31, 5, 10, 17, 23, 5, 6, 3);
+            8, 26, 32, 38, 31, 5, 10, 17, 5, 23, 5, 30, 5, 3);
 
-    private static final int TOTAL = 204;
+    private static final int TOTAL = 238;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")

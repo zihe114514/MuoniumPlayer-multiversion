@@ -19,6 +19,7 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.utils.Location;
@@ -26,7 +27,6 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.render.skija.SkijaClip;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -65,6 +65,7 @@ public final class ArtistPanel extends NCMPanel {
     private SPlayerButton playAll;
     private SPlayerSearchField search;
     private Panel listHost;
+    private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
     private ScrollPanel list;
     private FloatingListActions floating;
     private PanelStateWidget state;
@@ -82,7 +83,6 @@ public final class ArtistPanel extends NCMPanel {
     private boolean loadingMore;
     /** 触底加载失败过一次：不再自动重试，等用户滚离底部再给机会。 */
     private boolean loadMoreFailed;
-    private boolean openingAlbum;
     private long requestGeneration;
     private String failure;
     /** 上次排专辑网格时用的视口宽；变了就重排（列数跟着变）。 */
@@ -103,7 +103,7 @@ public final class ArtistPanel extends NCMPanel {
         this.loading = false;
         this.loadingMore = false;
         this.loadMoreFailed = false;
-        this.openingAlbum = false;
+        songsOffset = albumsOffset = 0;
         this.failure = null;
         this.gridViewport = -1.0;
         this.footer = null;
@@ -114,9 +114,16 @@ public final class ArtistPanel extends NCMPanel {
         this.addChild(this.header);
 
         // 头像先用搜索结果带来的那一张：数据回来之前页头就是齐的。
-        Location avatarLocation = imageLocation(this.requestedArtist.platform, this.requestedArtist.id,
+        Location avatarLocation = cardArtwork != null ? cardArtwork : imageLocation(this.requestedArtist.platform, this.requestedArtist.id,
                 this.requestedArtist.cover);
-        RoundedImageWidget avatar = new RoundedImageWidget(() -> avatarLocation, 0, 0, 0, 0);
+        RoundedImageWidget avatar = new RoundedImageWidget(() -> PlaylistCoverHero.coversYield(this)
+                ? null : avatarLocation, 0, 0, 0, 0);
+        bindDetailArtwork(avatar);
+        avatar.setBeforeRenderCallback(() -> {
+            if (PlaylistCoverHero.consumeHandoff(this)) avatar.setAlpha(1f);
+            PlaylistCoverHero.setTarget(this, requestedArtist, avatar.getX(), avatar.getY(), avatar.getWidth(),
+                    avatar.getRadius(), null);
+        });
         avatar.fadeIn();
         avatar.setLinearFilter(true);
         this.addChild(avatar);
@@ -192,6 +199,8 @@ public final class ArtistPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        this.revealQueue.beginFrame();
+        this.revealQueue.setAnimationsSuppressed(this.list != null && this.list.isScrollActive());
         if (this.trackMenu != null) this.trackMenu.toFront(this);
         super.onRender(mouseX, mouseY);
         // 放在 super 之后：滚动区在这一帧里刚更新过位置，此刻判断「是否到底」才准。
@@ -277,16 +286,19 @@ public final class ArtistPanel extends NCMPanel {
                 .selected(this.showAlbums ? 1 : 0);
     }
 
+    private double songsOffset;
+    private double albumsOffset;
+
     private void switchTab(boolean albums) {
         if (albums == this.showAlbums) return;
+        if (this.showAlbums) albumsOffset = this.list.actualScrollOffset;
+        else songsOffset = this.list.actualScrollOffset;
         this.showAlbums = albums;
-        // SPlayer：切到「专辑」时页头收起（watch(activeTab) → collapsed = true）；切回「歌曲」不替它
-        // 展开，等用户滚回顶上 —— 而切栏时列表已经回到顶上，所以它自己会展开。
         this.header.forceCollapse(albums);
         this.search.setEnabled(!albums);
         this.tabs.selected(albums ? 1 : 0);
         this.list.getChildren().clear();
-        this.list.scrollToOffsetImmediately(0);
+        this.list.actualScrollOffset = this.list.targetScrollOffset = albums ? albumsOffset : songsOffset;
         this.footer = null;
         this.tailSpacer = null;
         this.renderList();
@@ -298,6 +310,7 @@ public final class ArtistPanel extends NCMPanel {
     // ------------------------------------------------------------------
 
     private void renderList() {
+        this.revealQueue.restart();
         this.list.getChildren().clear();
         this.footer = null;
         this.tailSpacer = null;
@@ -319,6 +332,7 @@ public final class ArtistPanel extends NCMPanel {
 
     private MusicWidget row(int index) {
         MusicWidget row = new MusicWidget(this.page.songs.get(index), this.songList, index);
+        row.setEntranceAnimation(this.revealQueue);
         row.setContextMenuHost(this.trackMenu);
         if (!this.filterText.isEmpty()) {
             row.setHidden(!PlaylistPanel.matchesMusicFilter(row.music, this.filterText));
@@ -358,7 +372,7 @@ public final class ArtistPanel extends NCMPanel {
      * 此刻没有请求在途、确实滚到了底。内容不满一屏时「到底」恒成立，所以会自己接着加载到填满。
      */
     private void maybeLoadMore() {
-        if (this.page == null || this.showAlbums || this.loading || this.loadingMore || this.openingAlbum) return;
+        if (this.page == null || this.showAlbums || this.loading || this.loadingMore) return;
         if (this.loadMoreFailed) {
             // 滚离底部之后清掉失败标记：再滚回来就算一次重试。
             if (!this.list.isScrolledToEnd()) this.loadMoreFailed = false;
@@ -393,6 +407,7 @@ public final class ArtistPanel extends NCMPanel {
                     rowWidth, cardHeight));
             for (int column = 0; column < columns && start + column < albums.size(); column++) {
                 AlbumCard card = new AlbumCard(albums.get(start + column), cardWidth, cardHeight);
+                card.revealWith(this.revealQueue);
                 card.setPosition(column * (cardWidth + GRID_GAP), 0);
                 row.addChild(card);
             }
@@ -405,6 +420,7 @@ public final class ArtistPanel extends NCMPanel {
     }
 
     private void applyFilter() {
+        playingKey = "";
         for (AbstractWidget<?> child : this.list.getChildren()) {
             if (child instanceof MusicWidget) {
                 MusicWidget row = (MusicWidget) child;
@@ -418,9 +434,7 @@ public final class ArtistPanel extends NCMPanel {
     // ------------------------------------------------------------------
 
     private void syncState() {
-        if (this.openingAlbum) {
-            this.state.loading("正在加载专辑…");
-        } else if (this.page == null) {
+        if (this.page == null) {
             if (this.loading) {
                 this.state.loading(null);
             } else {
@@ -464,9 +478,15 @@ public final class ArtistPanel extends NCMPanel {
             ArtistPage result = loaded;
             String failureText = error;
             MultiThreadingUtil.runOnMainThread(() -> {
-                if (generation != this.requestGeneration || NCMScreen.getInstance().getCurrentPanel() != this) return;
+                if (generation != this.requestGeneration) return;
                 this.loading = false;
                 this.loadingMore = false;
+                if (!NCMScreen.getInstance().isContentPanelActive(this)) {
+                    resumeLoadOnReturn(() -> {
+                        if (generation == this.requestGeneration && (replace || !showAlbums)) loadPage(start, replace);
+                    });
+                    return;
+                }
                 if (result == null) {
                     if (replace) {
                         this.page = null;
@@ -485,9 +505,10 @@ public final class ArtistPanel extends NCMPanel {
                 }
                 boolean appended = !replace && this.page != null;
                 this.page = next;
-                if (appended) {
+                playingKey = "";
+                if (appended && !this.showAlbums) {
                     this.appendSongs(start);
-                } else {
+                } else if (!appended) {
                     this.renderTabs();
                     this.renderList();
                 }
@@ -498,6 +519,7 @@ public final class ArtistPanel extends NCMPanel {
 
     /** 往后接一页：只追加新的行，不整表重建 —— 否则滚动位置会被弹回顶部。 */
     private void appendSongs(int fromIndex) {
+        this.revealQueue.restart();
         if (this.footer != null) this.list.getChildren().remove(this.footer);
         if (this.tailSpacer != null) this.list.getChildren().remove(this.tailSpacer);
         this.songList.setMusics(new CopyOnWriteArrayList<>(this.page.songs));
@@ -520,30 +542,11 @@ public final class ArtistPanel extends NCMPanel {
         return playlist;
     }
 
-    private void openAlbum(ArtistAlbum album) {
-        final long generation = ++this.requestGeneration;
-        this.loading = false;
-        this.loadingMore = false;
-        this.openingAlbum = true;
-        this.syncState();
-        MultiThreadingUtil.runAsync(() -> {
-            List<Music> tracks = Collections.emptyList();
-            try {
-                tracks = ArtistCatalogService.loadAlbumSongs(this.requestedArtist.platform, album.id, 300);
-            } catch (Throwable failure) {
-                System.err.println("[Music] album detail failed: " + failure);
-            }
-            List<Music> loaded = tracks;
-            MultiThreadingUtil.runOnMainThread(() -> {
-                if (generation != this.requestGeneration || NCMScreen.getInstance().getCurrentPanel() != this) return;
-                this.openingAlbum = false;
-                if (loaded.isEmpty()) {
-                    this.syncState();
-                    return;
-                }
-                PlayList playlist = playlistForSongs(this.artist(), loaded, album.name, album.cover);
-                NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(playlist));
-            });
+    private static PlaylistPanel albumPage(ArtistRef artist, ArtistAlbum album) {
+        PlayList preview = playlistForSongs(artist, List.of(), album.name, album.cover);
+        return PlaylistPanel.asyncPreview(preview, SPlayerIcons.MUSIC, "专辑暂无歌曲", () -> {
+            List<Music> tracks = ArtistCatalogService.loadAlbumSongs(artist.platform, album.id, 300);
+            return tracks == null || tracks.isEmpty() ? null : playlistForSongs(artist, tracks, album.name, album.cover);
         });
     }
 
@@ -567,11 +570,14 @@ public final class ArtistPanel extends NCMPanel {
             this.playingKey = key;
             this.playingRowIndex = -1;
             List<Music> songs = this.page.songs;
+            int visible = 0;
             for (int index = 0; index < songs.size(); index++) {
+                if (!filterText.isEmpty() && !PlaylistPanel.matchesMusicFilter(songs.get(index), filterText)) continue;
                 if (presentation.isSelected(songs.get(index))) {
-                    this.playingRowIndex = index;
+                    this.playingRowIndex = visible;
                     break;
                 }
+                visible++;
             }
         }
         return this.playingRowIndex;
@@ -646,7 +652,7 @@ public final class ArtistPanel extends NCMPanel {
      * 加一行副标题（{@code text-xs on-surface-variant/50}，这张专辑共几首）。整卡悬停时底色
      * {@code bg-primary/10}。
      */
-    private final class AlbumCard extends Panel {
+    private final class AlbumCard extends PanelItemEntrance.Card {
         /** {@code group-hover:scale-108}。 */
         private static final double HOVER_SCALE = 1.08;
         private static final double INFO_PADDING = SPlayerStyle.px(10);
@@ -665,7 +671,7 @@ public final class ArtistPanel extends NCMPanel {
             this.coverSize = width;
             this.setShouldOverrideMouseCursor(true);
             Location location = imageLocation(requestedArtist.platform, album.id, album.cover);
-            this.cover = new RoundedImageWidget(() -> location, 0, 0, 0, 0);
+            this.cover = new RoundedImageWidget(() -> PlaylistCoverHero.coversYield(this) ? null : location, 0, 0, 0, 0);
             this.cover.fadeIn();
             this.cover.setLinearFilter(true);
             this.cover.setClickable(false);
@@ -673,7 +679,7 @@ public final class ArtistPanel extends NCMPanel {
             this.setBounds(0, 0, width, height);
             this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
                 if (mouseButton != 0) return false;
-                openAlbum(album);
+                albumPage(artist(), album).openFromCard(this, album, location, cover, list);
                 return true;
             });
         }
@@ -691,6 +697,8 @@ public final class ArtistPanel extends NCMPanel {
             double grown = this.coverSize * (HOVER_SCALE - 1.0) * this.hover;
             this.cover.setBounds(-grown * .5, -grown * .5, this.coverSize + grown, this.coverSize + grown);
             this.cover.setRadius(SPlayerStyle.RADIUS_XL);
+            if (PlaylistCoverHero.consumeHandoff(this)) cover.setAlpha(1f);
+            PlaylistCoverHero.setTarget(this, album, getX(), getY(), coverSize, cover.getRadius(), list);
         }
 
         @Override

@@ -1,6 +1,9 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricMatchScore;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricMatchText;
+import com.muoniumplayer.core.ncm.music.switching.TrackMatching;
 
 import java.util.List;
 import java.util.Locale;
@@ -71,7 +74,7 @@ final class ExternalTrackMatcher {
             return cached.music;
         }
 
-        Match choice = search(snapshot, CrossSourceSwitcher::searchPlatform);
+        Match choice = search(snapshot, TrackMatching::searchPlatform);
         Music matched = choice == null ? null : choice.music;
         matchedPlatform = choice == null ? null : choice.platform;
         if (CACHE.size() > CACHE_LIMIT) CACHE.clear();   // 缓存只是加速，宁可全丢也别无界增长

@@ -5,13 +5,19 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.entities.impl.ScrollText;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
-import com.muoniumplayer.core.utils.Lazy;
 
 import java.util.function.Supplier;
 
 /**
  */
 public class LabelWidget extends AbstractWidget<LabelWidget> {
+
+    @Override
+    public void resetForReuse() {
+        super.resetForReuse();
+        setBounds(0, 0);
+        if (scrollText != null) scrollText.reset();
+    }
 
     Supplier<String> label = () -> "点击输入文字";
     @Getter
@@ -28,7 +34,7 @@ public class LabelWidget extends AbstractWidget<LabelWidget> {
         TRIM_TO_WIDTH
     }
 
-    Lazy<ScrollText> scrollText = Lazy.of(ScrollText::new);
+    private ScrollText scrollText;
 
     public LabelWidget(String label, CFontRenderer font) {
         this.setLabel(label);
@@ -75,7 +81,8 @@ public class LabelWidget extends AbstractWidget<LabelWidget> {
             this.setBounds(0, Math.max(0, activeFont.getStringHeight(lbl)));
             return;
         } else if (this.widthLimitType == WidthLimitType.SCROLL) {
-            this.scrollText.getValue().render(activeFont, lbl, this.getX(), this.getY(),
+            if (scrollText == null) scrollText = new ScrollText();
+            this.scrollText.render(activeFont, lbl, this.getX(), this.getY(),
                     this.getMaxWidth(), this.getHexColor());
         } else {
             activeFont.drawString(activeFont.trim(lbl, this.getMaxWidth()), this.getX(), this.getY(), this.getHexColor());

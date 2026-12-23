@@ -9,6 +9,83 @@ import static org.junit.jupiter.api.Assertions.*;
 class SPlayerContentSlotTest {
 
     @Test
+    void quickCategoryChangesKeepTheOriginalFadeDeadlineAndOnlyInstallTheLastPage() {
+        SPlayerContentSlot slot = new SPlayerContentSlot();
+        slot.snapToContent();
+        slot.showSearchLoading();
+        slot.stepClock(60);
+        slot.swapContent(() -> fail("stale result"));
+        slot.stepClock(40);
+        slot.showSearchLoading();
+        AtomicBoolean installed = new AtomicBoolean();
+        slot.swapContent(() -> installed.set(true));
+        slot.stepClock(45);
+        assertFalse(installed.get());
+        assertFalse(slot.isContentClickAllowed());
+        slot.stepClock(5);
+        assertTrue(installed.get());
+        assertEquals(0f, slot.contentAlpha());
+        assertFalse(slot.isLoading());
+        slot.stepClock(150);
+        assertEquals(SPlayerContentSlot.Mode.CONTENT_VISIBLE, slot.mode());
+    }
+
+    @Test
+    void fastSearchDoesNotWaitForAnInvisiblePlaceholder() {
+        SPlayerContentSlot slot = new SPlayerContentSlot();
+        slot.stateWidget().searchPlaceholder((x, y, w, h, alpha) -> fail("unexpected skeleton"));
+        slot.showSearchLoading();
+        slot.swapContent(() -> {});
+        slot.stepClock(50);
+        assertEquals(1f / 3, slot.contentAlpha(), 1e-5f);
+        assertFalse(slot.stateWidget().isVisible());
+    }
+
+    @Test
+    void cachedPlaylistDoesNotWaitForAnUnpaintedSpinner() {
+        SPlayerContentSlot slot = new SPlayerContentSlot();
+        slot.stateWidget().deferSpinner();
+        slot.showLoading(null);
+        assertTrue(slot.isLoading());
+        slot.showContent();
+        assertFalse(slot.stateWidget().isVisible());
+        slot.stepClock(60);
+        assertEquals(.4f, slot.contentAlpha(), 1e-5f);
+        slot.stepClock(90);
+        assertEquals(SPlayerContentSlot.Mode.CONTENT_VISIBLE, slot.mode());
+    }
+
+    @Test
+    void anEarlyFailureReplacesPendingLoadingWithoutLosingRetry() {
+        SPlayerContentSlot slot = new SPlayerContentSlot();
+        slot.stateWidget().deferSpinner();
+        slot.showLoading(null);
+        slot.showError("offline", () -> {});
+        assertFalse(slot.isLoading());
+        assertTrue(slot.stateWidget().isVisible());
+        slot.showContent();
+        assertTrue(slot.stateWidget().isVisible(), "error still has its normal exit transition");
+    }
+
+    @Test
+    void coverLeadsTitleActionsAndListAtEveryFrameRate() {
+        for (int fps : new int[]{30, 60, 120, 144, 240}) {
+            float previous = 0;
+            for (int i = 0; i <= fps; i++) {
+                double p = i / (double) fps;
+                float title = DetailHeader.reveal(p, 0, .68);
+                float facts = DetailHeader.reveal(p, .06, .78);
+                float actions = DetailHeader.reveal(p, .12, .88);
+                float list = DetailHeader.reveal(p, .16, .96);
+                assertTrue(1 >= title && title >= facts && facts >= actions && actions >= list);
+                assertTrue(list >= previous);
+                previous = list;
+            }
+            assertEquals(1f, previous);
+        }
+    }
+
+    @Test
     void loadingToContentWaitsForStateFadeOutBeforeFadingContentIn() {
         SPlayerContentSlot slot = new SPlayerContentSlot();
         slot.showLoading(null);

@@ -6,6 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class IslandVisibleClockTest {
     @Test
+    void animationKeepsIdleCadenceButBoundsStalls() {
+        assertEquals(100.0, IslandVisibleClock.animationMillis(100.0));
+        assertEquals(40.0, IslandVisibleClock.animationMillis(5_000.0));
+        assertEquals(0.0, IslandVisibleClock.animationMillis(Double.NaN));
+    }
+
+    @Test
     void creditsNormalAndLowFpsVisibleFrames() {
         IslandVisibleClock clock = new IslandVisibleClock();
         clock.record(1_000L);

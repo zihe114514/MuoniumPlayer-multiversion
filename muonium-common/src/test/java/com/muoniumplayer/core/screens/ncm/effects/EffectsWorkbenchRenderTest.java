@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.screens.ncm.effects;
 
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
 import com.muoniumplayer.core.screens.ncm.NcmSheet;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
@@ -18,6 +20,11 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Surface;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticsRuntimeTest;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerSetupTest;
+import com.muoniumplayer.core.ncm.music.acoustics.SpeakerState;
+import com.muoniumplayer.compat.mc.SpeakerManager;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -243,6 +250,184 @@ class EffectsWorkbenchRenderTest {
         Method method = EffectsWorkbench.class.getDeclaredMethod(name);
         method.setAccessible(true);
         method.invoke(workbench);
+    }
+
+    @Test
+    void speakerCalibrationFitsNarrowAndWideLayouts() throws Exception {
+        var anchor = SpeakerState.get();
+        Field session = field(SpeakerManager.class, "session");
+        Object previous = session.get(null);
+        try {
+            session.set(null, SpeakerSetupTest.calibratedPair());
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench workbench = fixture(width, 600, "ACOUSTICS");
+                try {
+                    field(EffectsWorkbench.class, "speakerDetails").setBoolean(workbench, true);
+                    render(workbench, width, 600, null);
+                    scrollTo(workbench, "scroll", 1);
+                    render(workbench, width, 600, output("acoustics-seat-" + width));
+                    List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+                    for (String key : new String[]{"compare", "calibrate", "reset"}) {
+                        assertNotNull(findHit(hits, "speaker." + key));
+                    }
+                } finally { workbench.onHostClosed(); }
+            }
+        } finally {
+            session.set(null, previous);
+            SpeakerState.set(anchor);
+        }
+    }
+
+    @Test
+    void portableTrackPanelHasIndependentSwitchAndDraggableMuteTargets() throws Exception {
+        var tracks = com.muoniumplayer.core.ncm.music.acoustics.PortableTracks.INSTANCE;
+        var state = field(tracks.getClass(), "field");
+        var configured = field(tracks.getClass(), "configured");
+        var preferred = field(tracks.getClass(), "preferred");
+        boolean wasConfigured = tracks.configured();
+        Object originalProfile = preferred.get(tracks);
+        Object previous = state.get(tracks);
+        try {
+            // 离屏测试没有客户端 tick。直接布置加载完成的状态，避免改写本机偏好。
+            configured.setBoolean(tracks, PortablePlatform.SUPPORTED);
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench sheet = fixture(width, 600, "TRACKS");
+                try {
+                    if (!PortablePlatform.SUPPORTED) {
+                        render(sheet, width, 600, null).geometry.assertContained();
+                        assertFalse(tracks.available());
+                        assertFalse(tracks.canSelect());
+                        continue;
+                    }
+                    preferred.set(tracks, Profile.FOUR);
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(2));
+                    render(sheet, width, 600, output("portable-stereo-" + width)).geometry.assertContained();
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(4));
+                    render(sheet, width, 600, output("portable-" + width)).geometry.assertContained();
+                    var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
+                    for (String id : new String[]{"nav.TRACKS", "page.master", "tracks.prepare", "tracks.preset.VOCAL",
+                            "tracks.auto", "tracks.next", "tracks.mute.1", "tracks.solo.2", "tracks.level.3"}) assertNotNull(findHit(hits, id));
+                    Object node = findHit(hits, "tracks.node.2");
+                    Box box = hitBox(node);
+                    field(EffectsWorkbench.class, "mouseX").setDouble(sheet, box.centerX());
+                    field(EffectsWorkbench.class, "mouseY").setDouble(sheet, box.centerY());
+                    Method start = EffectsWorkbench.class.getDeclaredMethod("beginDrag", node.getClass());
+                    Method drag = EffectsWorkbench.class.getDeclaredMethod("applyDrag", double.class, double.class);
+                    Method end = EffectsWorkbench.class.getDeclaredMethod("finishDrag", boolean.class);
+                    start.setAccessible(true);
+                    drag.setAccessible(true);
+                    end.setAccessible(true);
+                    start.invoke(sheet, node);
+                    drag.invoke(sheet, box.centerX() - 45, box.centerY() + 22);
+                    end.invoke(sheet, true);
+                    assertTrue(tracks.field().x(2, 0) < 0);
+                    assertFalse(tracks.field().muted(2));
+                    render(sheet, width, 600, null);
+                    start.invoke(sheet, findHit(hits, "tracks.node.2"));
+                    end.invoke(sheet, true);
+                    assertTrue(tracks.field().muted(2));
+                    preferred.set(tracks, Profile.SIX);
+                    state.set(tracks, com.muoniumplayer.core.ncm.music.acoustics.TrackField.initial(6));
+                    render(sheet, width, 600, null);
+                    settle(sheet);
+                    render(sheet, width, 600, output("portable-six-" + width)).geometry.assertContained();
+                    for (String id : new String[]{"tracks.four", "tracks.six", "tracks.space", "tracks.node.4",
+                            "tracks.node.5", "tracks.unity.4", "tracks.level.5"}) assertNotNull(findHit(hits, id));
+                    tracks.preset(com.muoniumplayer.core.ncm.music.acoustics.TrackField.Preset.CLOCKWISE);
+                    render(sheet, width, 600, null);
+                    settle(sheet);
+                    render(sheet, width, 600, output("portable-rotate-" + width)).geometry.assertContained();
+                    assertNotNull(findHit(hits, "tracks.speed.2"));
+                } finally { sheet.onHostClosed(); }
+            }
+        } finally {
+            preferred.set(tracks, originalProfile);
+            configured.setBoolean(tracks, wasConfigured);
+            state.set(tracks, previous);
+        }
+    }
+
+    @Test
+
+    void concertSixBoxesShowFullRangeRoutingOnBothWidths(@org.junit.jupiter.api.io.TempDir Path folder) throws Exception {
+        var anchor = SpeakerState.get();
+        Field session = field(SpeakerManager.class, "session");
+        Object previous = session.get(null);
+        try {
+            session.set(null, com.muoniumplayer.core.ncm.music.acoustics.StageMixTest.sixStage(folder));
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench sheet = fixture(width, 600, "ACOUSTICS");
+                try {
+                    field(EffectsWorkbench.class, "speakerDetails").setBoolean(sheet, true);
+                    field(EffectsWorkbench.class, "stageBox").setInt(sheet, 5);
+                    render(sheet, width, 600, null);
+                    scrollTo(sheet, "scroll", .82);
+                    render(sheet, width, 600, output("concert-six-" + width)).geometry.assertContained();
+                    var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
+                    for (String id : new String[]{"stage.face", "stage.place", "stage.solo.5", "stage.mute.4",
+                            "stage.gain.5", "stage.delay.5", "stage.align", "stage.route.5.4", "stage.route.5.5"})
+                        assertNotNull(findHit(hits, id));
+                } finally { sheet.onHostClosed(); }
+            }
+        } finally {
+            session.set(null, previous);
+            SpeakerState.set(anchor);
+        }
+    }
+
+    @Test
+    void stageBoxesExposeIndependentControlsAtBothWidths() throws Exception {
+        var anchor = SpeakerState.get();
+        Field session = field(SpeakerManager.class, "session");
+        Object previous = session.get(null);
+        try {
+            session.set(null, SpeakerSetupTest.concertStage());
+            for (int width : new int[]{360, 928}) {
+                // 离屏图使用固定时钟，逐箱新建实例，避免上一张的切换动画停在首帧。
+                for (int slot : new int[]{2, 4, 5}) {
+                    EffectsWorkbench workbench = fixture(width, 600, "ACOUSTICS");
+                    try {
+                        field(EffectsWorkbench.class, "speakerDetails").setBoolean(workbench, true);
+                        field(EffectsWorkbench.class, "stageBox").setInt(workbench, slot);
+                        render(workbench, width, 600, null);
+                        scrollTo(workbench, "scroll", .80);
+                        render(workbench, width, 600, output("stage-" + slot + "-" + width));
+                        List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+                        for (String id : new String[]{"stage.gain." + slot, "stage.delay." + slot,
+                                "stage.align", "stage.resetDelay", "stage.place", "stage.box.5"}) {
+                            assertTrue(hitBox(findHit(hits, id)).width() > 30);
+                        }
+                        if (slot != 5) assertNotNull(findHit(hits, "stage.face"));
+                        if (slot == 4) assertNotNull(findHit(hits, "stage.route.4.4"));
+                        if (slot >= 4) assertNotNull(findHit(hits, "stage.remove"));
+                    } finally { workbench.onHostClosed(); }
+                }
+            }
+        } finally {
+            session.set(null, previous);
+            SpeakerState.set(anchor);
+        }
+    }
+
+    @Test
+    void stereoDebugControlsStayReachableInNarrowAndWideLayouts() throws Exception {
+        AcousticRayDebug.setEnabled(true);
+        try {
+            AcousticsRuntimeTest.publishDebugPair();
+            AcousticRayDebug.toggleFreeze();
+            for (int width : new int[]{360, 928}) {
+                EffectsWorkbench workbench = fixture(width, 560, "ACOUSTICS");
+                try {
+                    render(workbench, width, 560, null);
+                    scrollTo(workbench, "scroll", 1);
+                    render(workbench, width, 560, output("acoustics-debug-" + width));
+                    List<?> hits = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+                    for (String key : new String[]{"all", "left", "right", "freeze"}) {
+                        assertNotNull(findHit(hits, "acoustics.rays." + key));
+                    }
+                } finally { workbench.onHostClosed(); }
+            }
+        } finally { AcousticRayDebug.setEnabled(false); }
     }
 
     @Test
@@ -474,6 +659,41 @@ class EffectsWorkbenchRenderTest {
                 finally { workbench.onHostClosed(); }
             }
         }
+    }
+
+    @Test
+    void commonEffectsLeadWithConvolutionAndExposeOnlyApplicableSettings() throws Exception {
+        EffectsWorkbench workbench = fixture(1000, 670, "EFFECTS");
+        try {
+            ViperPresetEditor editor = (ViperPresetEditor) field(EffectsWorkbench.class, "editor").get(workbench);
+            Frame common = render(workbench, 1000, 670, output("common-effects"));
+            List<String> labels = common.geometry.texts.stream().map(TextInk::source).toList();
+            String convolution = editor.groupDisplayName(editor.groupIndex("convolver"));
+            assertTrue(labels.contains(convolution));
+            List<?> cards = (List<?>) field(EffectsWorkbench.class, "hits").get(workbench);
+            assertTrue(hitBox(findHit(cards, "group.title.convolver")).bottom()
+                    <= hitBox(findHit(cards, "group.title.equalizer")).y(), "卷积卡片应在均衡器上方");
+            assertTrue(labels.contains("需选择卷积文件"));
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, editor.groupIndex("convolver"));
+            render(workbench, 1000, 670, output("convolver-mix"));
+            assertNotNull(findHit((List<?>) field(EffectsWorkbench.class, "hits").get(workbench),
+                    "field.convolver.wet.slider"));
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, -1);
+            field(EffectsWorkbench.class, "category").set(workbench, ViperWorkbenchCatalog.Category.ENABLED);
+            Frame enabled = render(workbench, 1000, 670, null);
+            assertTrue(enabled.geometry.texts.stream().noneMatch(t -> t.source.equals(convolution)));
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, editor.groupIndex("ddc"));
+            render(workbench, 1000, 670, null);
+            assertNotNull(findHit((List<?>) field(EffectsWorkbench.class, "hits").get(workbench), "field.ddc.device"));
+            int room = editor.groupIndex("jdspReverb");
+            field(EffectsWorkbench.class, "selectedGroup").set(workbench, room);
+            String wet = editor.fieldDisplayName(room, editor.fieldIndex(room, "wet"));
+            Frame preset = render(workbench, 1000, 670, null);
+            assertTrue(preset.geometry.texts.stream().noneMatch(t -> t.source.equals(wet)));
+            editor.setBooleanQuiet(room, editor.fieldIndex(room, "custom"), true);
+            Frame custom = render(workbench, 1000, 670, null);
+            assertTrue(custom.geometry.texts.stream().anyMatch(t -> t.source.equals(wet)));
+        } finally { workbench.onHostClosed(); }
     }
 
     @Test

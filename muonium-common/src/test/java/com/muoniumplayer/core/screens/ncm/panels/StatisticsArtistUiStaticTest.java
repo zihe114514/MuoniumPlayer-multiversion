@@ -16,14 +16,13 @@ class StatisticsArtistUiStaticTest {
     @Test
     void statisticsPageAndGlobalSidebarKeyAreWiredOnlyToSplayerBranch() throws Exception {
         String screen = read("screens", "ncm", "NCMScreen.java");
-        String navigate = read("screens", "ncm", "panels", "NavigateBar.java");
+        String navigate = read("screens", "ncm", "panels", "SidebarSections.java");
         String motion = read("screens", "ncm", "panels", "SidebarLayoutMotion.java");
         String panel = read("screens", "ncm", "panels", "StatisticsPanel.java");
         assertTrue(navigate.contains("addSidebarRow(\"nav:stats\""));
         assertTrue(navigate.contains("screen.openStatistics()"));
         assertTrue(screen.contains("public void openStatistics()") && screen.contains("new StatisticsPanel()"));
-        assertTrue(navigate.indexOf("this.classicDelegate = previous == null ? new ClassicNavigateBar()")
-                < navigate.indexOf("addSidebarRow(\"nav:stats\""));
+        assertTrue(screen.contains("this.keepAliveStats = stats;"));
         assertTrue(motion.contains("key.equals(\"nav:stats\")"));
         assertTrue(panel.contains("ListeningStats.requestLoad"));
         assertTrue(panel.contains("近 90 天") && panel.contains("无可靠格式记录"));
@@ -31,11 +30,11 @@ class StatisticsArtistUiStaticTest {
 
     @Test
     void artistSearchIsLimitedToPlatformsWithVerifiedServiceAdapters() throws Exception {
-        String navigate = read("screens", "ncm", "panels", "NavigateBar.java");
+        String navigate = read("screens", "ncm", "panels", "SidebarSearch.java");
         String catalog = read("ncm", "music", "ArtistCatalogService.java");
-        String qq = read("music", "source", "MuQQApi.java");
-        assertTrue(navigate.contains("new int[]{0, 1, 2}") || navigate.contains("new int[]{0, 2}"));
-        assertTrue(navigate.contains("supportsArtistSearch"));
+        String qq = read("ncm", "qq", "MuQQApi.java");
+        assertTrue(navigate.contains("mode == 2 && !supportsArtistSearch(platform)"));
+        assertTrue(navigate.contains("searchArtistMode && supportsArtistSearch(searchPlatform)"));
         assertTrue(catalog.contains("platform == MusicPlatform.NETEASE"));
         assertTrue(catalog.contains("platform == MusicPlatform.QQ"));
         assertTrue(catalog.contains("platform == MusicPlatform.KUGOU"));
@@ -51,7 +50,7 @@ class StatisticsArtistUiStaticTest {
         assertTrue(arguments != null, "searchArtists 没有经过 searchParam 组请求参数");
         assertTrue(arguments.trim().endsWith(", 1"),
                 "searchArtists 必须把 search_type=1 传给搜索 RPC，实际实参：" + arguments);
-        assertTrue(read("ncm", "music", "NeteaseMusicService.java").contains("searchQQArtists"));
+        assertTrue(read("ncm", "qq", "QQMusicService.java").contains("searchQQArtists"));
     }
 
     /**
@@ -74,8 +73,8 @@ class StatisticsArtistUiStaticTest {
 
     @Test
     void artistRequestModulesMatchTheVerifiedProviderContracts() throws Exception {
-        String ncm = read("ncm", "api", "CloudMusicApi.java");
-        String qq = read("music", "source", "MuQQApi.java");
+        String ncm = read("ncm", "netease", "CloudMusicApi.java");
+        String qq = read("ncm", "qq", "MuQQApi.java");
         String kugou = read("ncm", "kugou", "KuGouMusicApi.java");
         assertTrue(ncm.contains("/api/v1/artist/") && ncm.contains("/api/artist/albums/")
                 && ncm.contains("/api/v1/artist/songs"));
@@ -87,8 +86,10 @@ class StatisticsArtistUiStaticTest {
         String cloud = read("ncm", "music", "CloudMusic.java");
         assertTrue(stats.contains("root.add(\"hours\", hours)"));
         assertTrue(stats.contains("PLAY_COUNTS_BY_HOUR[active.startedHour]++"));
-        assertTrue(cloud.contains("ListeningStats.finish(outgoing)"));
-        assertTrue(cloud.contains("ListeningStats.start(track.song, incoming)"));
+        String handover = read("ncm", "music", "AutomixHandover.java");
+        assertTrue(handover.contains("ListeningStats.finish(outgoing)"));
+        int finish = cloud.indexOf("AutomixHandover.finishOutgoing(outgoing,");
+        assertTrue(finish >= 0 && cloud.indexOf("ListeningStats.start(track.song, incoming)") > finish);
     }
 
     private static String read(String... parts) throws Exception {

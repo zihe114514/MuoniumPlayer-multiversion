@@ -78,16 +78,10 @@ public final class LxSourceService {
 
     // ════════════════════════════ 生命周期 ════════════════════════════
 
-    /**
-     * 游戏启动时调一次。
-     *
-     * <p>内置链接的刷新在守护线程上进行：有缓存时当前脚本先照常启动，不为了等网络卡住播放；
-     * 首次安装没有缓存时，第一个成功下载的内置源会自动启用。整个过程都不在渲染线程上。</p>
-     */
+    /** Restore the selected source without waiting for the network. */
     public static void init() {
         startBundledRefresh();
-        if (LxSourceStore.getActiveId().isEmpty()) return;
-        ensureStarted();
+        if (isEnabled()) ensureStarted();
     }
 
     /** 面板展示用：内置链接后台刷新还没结束。 */
@@ -99,11 +93,9 @@ public final class LxSourceService {
         final boolean firstUse;
         synchronized (LOCK) {
             if (bundledRefreshStarted) return;
+            firstUse = !ConfigPaths.LX_SOURCES.isFile();
             bundledRefreshStarted = true;
             bundledLoading = true;
-            // 必须在 store.load() 之前判断：老存档里的空列表代表玩家主动关掉/删掉过源，
-            // 不能把升级当成首次安装再自动替玩家启用。
-            firstUse = !ConfigPaths.LX_SOURCES.isFile();
         }
         Thread worker = new Thread(new Runnable() {
             @Override
@@ -119,10 +111,18 @@ public final class LxSourceService {
                         try {
                             LxSourceStore.BundledUpdate update = LxSourceStore.upsertBundledSource(
                                     source.id, downloaded, firstUse);
+                            if (update != null && ConfigPaths.LX_SOURCES.isFile()) {
+                                try {
+                                    java.nio.file.Files.writeString(ConfigPaths.LX_SOURCES.toPath().resolveSibling(".refresh-" + source.id),
+                                            "1", java.nio.file.LinkOption.NOFOLLOW_LINKS, java.nio.file.StandardOpenOption.CREATE,
+                                            java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+                                } catch (IOException ignored) { /* Next launch refreshes normally. */ }
+                            }
                             if (update != null && update.changed) {
                                 changed = true;
                                 changedIds.add(source.id);
                                 revision++;
+                                if (firstUse && source.id.equals(LxSourceStore.getActiveId())) ensureStarted();
                             }
                         } catch (Throwable broken) {
                             System.err.println("[LX] 内置音源「" + source.displayName
@@ -130,7 +130,7 @@ public final class LxSourceService {
                         }
                     }
                     String activeAfter = LxSourceStore.getActiveId();
-                    if (changed && (!activeBefore.equals(activeAfter)
+                    if (!firstUse && runtime != null && changed && (!activeBefore.equals(activeAfter)
                             || changedIds.contains(activeAfter))) {
                         reload();
                     }
@@ -169,7 +169,7 @@ public final class LxSourceService {
                 System.err.println("[LX] 启用的脚本正文读不出来，已忽略：" + entry.id);
                 return;
             }
-            // 转译器（Closure，进游戏时按需下载的 13.7MB jar）没就绪就不起 runtime：
+            // 转译器（Closure，启用脚本时按需下载的 13.7MB jar）没就绪就不起 runtime：
             // LX 自定义源全靠它把新语法脚本降成 ES5，硬起只会让脚本死在语法错误上、
             // 玩家看到的是「升级后 LX 源放不了了」。这里等它：下载通常几十秒内完成，
             // 就绪后自动把 runtime 拉起来，用户不用手动点重新加载。
@@ -793,6 +793,9 @@ public final class LxSourceService {
 
     private static String downloadBundled(LxBundledSources.Source source) {
         try {
+            java.nio.file.Path stamp = ConfigPaths.LX_SOURCES.toPath().resolveSibling(".refresh-" + source.id);
+            long age = System.currentTimeMillis() - stamp.toFile().lastModified();
+            if (age >= 0 && age < 6 * 3600_000L && LxSourceStore.find(source.id) != null) return null;
             return downloadText(source.url);
         } catch (Throwable broken) {
             System.err.println("[LX] 内置音源「" + source.displayName + "」下载失败："

@@ -263,6 +263,7 @@ class WorldLyricsHuiguangHandoffTest {
         WorldLyricsState.SpawnedLine active = activeOf(f);
         assertNotNull(active, "LEAD 窗口内当前句应在场（seek 重同步后重新 spawn）");
         for (WorldLyricsState.Row r : f.rows) {
+            assertEquals(0, r.floating.lineIndex, "下一句开唱前不能提前生成它的世界行");
             if (r.floating == active) {
                 assertTrue(r.active, "当前句应是 active 态");
             } else {
@@ -270,11 +271,13 @@ class WorldLyricsHuiguangHandoffTest {
             }
         }
 
-        // 换句瞬间：新句正常转正（非预摆来源），从旧句位置交接飞入
+        // 换句时直接从旧句的位置交接飞入。
         WorldLyricsState.Frame f2 = state.update(CAMERA, PARAMS, 1_200_000_000L, true, 3100L);
         WorldLyricsState.SpawnedLine cur = activeOf(f2);
         assertNotNull(cur, "换句后新句应 spawn");
-        assertFalse(cur.huiguangPresetDone, "不再有预摆转正路径");
+        assertEquals(1, cur.lineIndex);
+        assertEquals(active, cur.huiguangPrev, "实际换句前的当前句才是新句的飞行来源");
+        assertNotNull(cur.huiguangPrevGeo);
     }
 
     @Test

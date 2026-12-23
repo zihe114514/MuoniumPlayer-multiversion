@@ -4,9 +4,9 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.core.ncm.music.LiveStreamSession;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseListenTogetherService;
-import com.muoniumplayer.core.ncm.music.KuGouListenTogetherService;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.netease.NeteaseListenTogetherService;
+import com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConnectMirror;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -257,7 +257,7 @@ public final class AmbientMusicController {
     /** 国际源（YouTube/Spotify/Apple）的中文元数据召回差，搜索词换英文。 */
     private static boolean isInternationalPlatform() {
         try {
-            MusicPlatform p = NeteaseMusicService.getCurrentPlatform();
+            MusicPlatform p = MusicServices.getCurrentPlatform();
             return p == MusicPlatform.YOUTUBE || p == MusicPlatform.SPOTIFY || p == MusicPlatform.APPLE;
         } catch (Throwable ignored) {
             return false;

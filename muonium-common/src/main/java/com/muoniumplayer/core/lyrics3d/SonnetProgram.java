@@ -62,6 +62,8 @@ final class SonnetProgram {
         final double renderEndMs;
         final int paragraphIndex;
         final List<List<Segment>> lines;
+        // 编译时排好候选字顺序。长轨由 SonnetCompiler 的独立线程执行，不持有字体和场景。
+        final Glyph[] glowOrder;
         final int[] sourceLineIndices;
         final boolean chorus;
         /** 0: fast blur, 1: monochrome glitch, 2: fade. */
@@ -79,9 +81,29 @@ final class SonnetProgram {
             List<List<Segment>> snapshot = new ArrayList<>(lines.size());
             for (List<Segment> line : lines) snapshot.add(List.copyOf(line));
             this.lines = List.copyOf(snapshot);
+            List<Glyph> candidates = new ArrayList<>();
+            for (List<Segment> row : this.lines) {
+                for (Segment segment : row) {
+                    if (!segment.text.isBlank() && !segment.text.trim().equals("♪")) {
+                        candidates.addAll(segment.glyphs);
+                    }
+                }
+            }
+            candidates.sort(java.util.Comparator.comparingDouble(glyph -> glyph.startMs));
+            glowOrder = candidates.toArray(Glyph[]::new);
             this.sourceLineIndices = sourceLineIndices.clone();
             this.chorus = chorus;
             this.transitionKind = transitionKind;
+        }
+
+        int firstFutureGlyph(double timeMs) {
+            int low = 0, high = glowOrder.length;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (glowOrder[mid].startMs <= timeMs) low = mid + 1;
+                else high = mid;
+            }
+            return low;
         }
     }
 
@@ -102,10 +124,15 @@ final class SonnetProgram {
 
     /** Input order is the lyric timeline order; source indices always address that input. */
     static SonnetProgram compile(List<LyricLine> lines, String seed) {
+        return compile(lines, seed, () -> true);
+    }
+
+    static SonnetProgram compile(List<LyricLine> lines, String seed, java.util.function.BooleanSupplier current) {
         Objects.requireNonNull(lines, "lines");
         String resolvedSeed = seed == null ? "sonnet" : seed;
         List<CompiledLine> compiled = new ArrayList<>(lines.size());
         for (int index = 0; index < lines.size(); index++) {
+            if (!current.getAsBoolean()) return null;
             LyricLine line = Objects.requireNonNull(lines.get(index), "line");
             double nextStart = index + 1 < lines.size()
                     ? Objects.requireNonNull(lines.get(index + 1), "next line").timestamp
@@ -147,6 +174,7 @@ final class SonnetProgram {
         Kind previousKind = null;
         int previousTransition = -1;
         for (int paragraphIndex = 0; paragraphIndex < paragraphs.size(); paragraphIndex++) {
+            if (!current.getAsBoolean()) return null;
             List<CompiledLine> paragraph = paragraphs.get(paragraphIndex);
             boolean chorus = paragraph.stream().anyMatch(item -> item.source.isChorus);
             boolean breath = !chorus && paragraphIndex + 1 < paragraphs.size()

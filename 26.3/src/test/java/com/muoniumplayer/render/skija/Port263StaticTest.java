@@ -39,8 +39,7 @@ import com.muoniumplayer.testsupport.ProjectPaths;
  *   <li><b>GL 状态「快照 + 原样还原」与 unpack 布局复位没有被删</b>。
  *       这两条各自对应一个已修复的实机故障（天空/云/手持物错色；文字缺大半字符）。</li>
  *   <li><b>GlStateManager 的包名是 {@code blaze3d.opengl}</b>（1.20.1 时在 {@code blaze3d.platform}）。</li>
- *   <li><b>Vulkan 后端有明确报错</b>。26.2 新增了 Vulkan 后端，而本渲染层是 GL 互操作。
- *       缺了探测就会退化成「无报错、界面就是不出现」这一最难排查的症状。</li>
+ *   <li>检查双加载器的 Vulkan 钩子和 OpenGL 上下文隔离。</li>
  *   <li><b>不再引用 access widener</b>。26.2 的官方 jar 不混淆、也不需要 AW，
  *       原本那份空文件连同 build.gradle / fabric.mod.json 的声明一起删掉了；
  *       留着空文件反而会误导下一个人以为需要放开字段。</li>
@@ -65,6 +64,30 @@ class Port263StaticTest {
             .resolve(Paths.get("src", "main", "resources", "muonium.mixins.json"));
 
     @Test
+    @DisplayName("双加载器各注册一个 Vulkan 窗口，正常界面与可选探针互斥")
+    void vulkanProbeIsolation() throws IOException {
+        assertTrue(read(MIXIN_CONFIG).contains("\"VulkanSurfaceMixin\""));
+        assertTrue(read(NEOFORGE_MIXIN_CONFIG).contains("\"VulkanSurfaceMixin\""));
+        Path source = ProjectPaths.versionJava().resolve("com/muoniumplayer");
+        String mixin = stripComments(read(source.resolve("mixin/VulkanSurfaceMixin.java")));
+        assertTrue(mixin.contains("blitFromTexture(Lcom/mojang/renderpearl/backend/api/CommandEncoderBackend;Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V"));
+        assertTrue(mixin.contains("muonium$ui.close()"));
+        String layer = stripComments(read(source.resolve("compat/vulkan/SkijaVulkanLayer.java")));
+        int prepare = layer.indexOf("if (!SkijaHost.prepareVulkan()) return;");
+        assertTrue(prepare >= 0 && prepare < layer.indexOf("SkijaHost.attachVulkan(context)"),
+                "原生库暂时缺失要保留重试窗口，不能当作设备故障");
+        assertTrue(layer.contains("pass.setUniform(\"InSampler\", view,"));
+        assertTrue(mixin.contains("@Mixin(VulkanGpuSurface.class)"));
+        assertTrue(mixin.contains("Boolean.getBoolean(\"muonium.vulkan.probe\")"));
+        int normal = mixin.indexOf("if (!muonium$enabled) {");
+        int render = mixin.indexOf("muonium$ui.renderUi(", normal);
+        int stop = mixin.indexOf("return;", render);
+        assertTrue(normal >= 0 && render > normal && stop > render && mixin.indexOf("new VulkanProbe(") > stop);
+        assertFalse(read(COMPOSITE_MIXIN).contains("VulkanProbe"));
+        assertFalse(read(SKIJA_HOST).contains("VulkanProbe"));
+    }
+
+    @Test
     @DisplayName("帧末合成的三段链路都在：mixin 源文件、mixins.json 注册、SkijaHost.compositeFrame")
     void 帧末合成链路完整() throws IOException {
         assertTrue(Files.exists(COMPOSITE_MIXIN),
@@ -76,7 +99,7 @@ class Port263StaticTest {
         assertTrue(mixin.contains("@Mixin(GlSurface.class)")
                         && mixin.contains("import com.mojang.renderpearl.backend.opengl.GlSurface;"),
                 "必须挂 OpenGL 后端的 GlSurface，而不是后端无关的 GpuSurface："
-                        + "Skija 走的是 GL 互操作，Vulkan 后端下不能触发这个钩子");
+                        + "Vulkan 后端下不能触发 GL 合成钩子");
         assertTrue(mixin.contains("method = \"present()V\""),
                 "注入目标必须是 GlSurface#present()V —— 26.3 里它的全部字节码只有一句 SDL_GL_SwapWindow");
         assertTrue(mixin.contains("@At(\"HEAD\")"),
@@ -260,23 +283,35 @@ class Port263StaticTest {
     }
 
     @Test
-    @DisplayName("Vulkan 后端有明确报错，而不是静默不渲染")
+    @DisplayName("未挂接 Vulkan 窗口时必须核实 OpenGL 后端，GL 与 Vulkan 上下文隔离")
     void 后端探测未被删() throws IOException {
         String host = stripComments(read(SKIJA_HOST));
         assertTrue(host.contains("private static boolean requireOpenGlBackend()"),
-                "requireOpenGlBackend 不能删：26.2 允许把图形 API 切成 Vulkan，"
-                        + "而本渲染层用 DirectContext.makeGL() 直接复用 GL 上下文，"
-                        + "Vulkan 下帧末钩子根本不会触发。缺了探测的症状是"
-                        + "「无异常、无 GL 错误、界面就是不出现」");
+                "未挂接 Vulkan 窗口时，makeGL 必须先经过后端检查");
+        assertTrue(host.contains("if (vulkanFailed) return;"));
+        assertTrue(host.contains("SkijaImages.useRasterTextures(true)"));
+        assertTrue(host.contains("SkijaImages.useRasterTextures(false)"));
+        // Restored covers may be queued before blitFromTexture, including during a probe.
+        String manager = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "api", "impl", "GLStateManagerImpl.java")));
+        int allocate = manager.indexOf("public int generateTexture()");
+        int device = manager.indexOf("RenderSystem.tryGetDevice()", allocate);
+        int select = manager.indexOf("SkijaImages.useRasterTextures(true)", device);
+        int gl = manager.indexOf("GlStateManager._genTexture()", allocate);
+        assertTrue(allocate >= 0 && device > allocate && select > device && gl > select);
+        assertTrue(manager.substring(select, gl).contains("return SkijaImages.newRasterHandle()"));
+        assertTrue(host.contains("if (\"Vulkan\".equalsIgnoreCase(backend)) return false;"),
+                "挂接前跳过提取，不能把 Vulkan 当作渲染失败");
+        assertTrue(host.contains("public static void attachVulkan("));
+        int check = host.indexOf("if (BACKEND_OPENGL.equalsIgnoreCase(backend))");
+        assertTrue(check >= 0 && host.indexOf("backendChecked = true;") > check,
+                "只有已确认 OpenGL 时才能记住检测结果");
         assertTrue(host.contains("if (!requireOpenGlBackend())"),
                 "beginFrame 必须先过后端探测，否则探测写了也不生效");
         assertTrue(host.contains("RenderSystem.tryGetDevice()"),
                 "必须用 tryGetDevice()：getDevice() 在渲染器尚未初始化时直接抛 "
                         + "IllegalStateException，那只说明「问得太早」，不该把渲染层永久停用");
         assertTrue(host.contains("backendName()"),
-                "探测要靠 backendName()：26.2 的 GpuDevice 是具体类、后端差异藏在私有字段里，"
-                        + "26.3 虽然把 GpuDevice 变成了接口，但 instanceof 要引用具体后端实现类，"
-                        + "等于把「只支持 OpenGL」写进编译期依赖；公开可达的标识是 DeviceInfo#backendName()");
+                "通过 DeviceInfo#backendName() 检查实际设备，避免把首选后端当作当前后端");
     }
 
     @Test

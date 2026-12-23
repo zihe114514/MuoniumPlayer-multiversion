@@ -117,7 +117,7 @@ public final class GameRestart {
                 }
                 return "将在 " + Math.max(0L, remaining) + " 秒后自动重启游戏（按 ESC 取消）";
             case CANCELLED:
-                return "已取消自动重启；退出后双击 " + scriptName() + " 即可重新启动";
+                return "已取消自动重启，请完全退出游戏后从启动器重新进入";
             case STOPPING:
                 return "正在关闭游戏，重启马上开始…";
             case UNAVAILABLE:

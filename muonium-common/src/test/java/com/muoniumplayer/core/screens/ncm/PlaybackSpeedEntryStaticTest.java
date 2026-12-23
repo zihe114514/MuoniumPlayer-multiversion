@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,17 +55,13 @@ class PlaybackSpeedEntryStaticTest {
         assertTrue(screen.contains("public void openOutputInfo()"), "没有打开输出信息的方法");
         assertTrue(screen.contains("playbackSpeedOverlay = new PlaybackSpeedOverlay()"), "播放速度对话框没挂上");
         assertTrue(screen.contains("outputInfoOverlay = new OutputInfoOverlay()"), "输出信息对话框没挂上");
-        // 渲染、ESC、点击分发三处都要有
-        assertTrue(screen.contains("playbackSpeedOverlay.renderWidget"), "播放速度对话框没渲染");
-        assertTrue(screen.contains("outputInfoOverlay.renderWidget"), "输出信息对话框没渲染");
-        assertTrue(screen.contains("playbackSpeedOverlay.requestClose()"), "播放速度对话框没接 ESC");
-        assertTrue(screen.contains("outputInfoOverlay.requestClose()"), "输出信息对话框没接 ESC");
-        assertTrue(screen.contains("playbackSpeedOverlay.onMouseClickReceived"), "播放速度对话框没接点击");
-        assertTrue(screen.contains("outputInfoOverlay.onMouseClickReceived"), "输出信息对话框没接点击");
+        assertLayer("SPEED", "playbackSpeedOverlay", "PlaybackSpeedOverlay", "ESCAPE_ONLY", "requestClose",
+                ".onHostClose(PlaybackSpeedOverlay::onHostClosed)");
+        assertLayer("OUTPUT", "outputInfoOverlay", "OutputInfoOverlay", "ESCAPE_ONLY", "requestClose");
     }
 
     /**
-     * 两张名单必须登记这两个对话框。
+     * 两个对话框共用一份模态登记。
      *
      * <p>只接「渲染 / ESC / 点击」是不够的：进度条与音量条是<b>原始鼠标轮询</b>，不走点击分发，
      * 它们只靠 {@code isModalOverlayActive()} 把拖动关掉。速度对话框的主交互就是按住拖滑块，
@@ -73,14 +71,10 @@ class PlaybackSpeedEntryStaticTest {
     @DisplayName("两个对话框登记进了模态名单：进度条、音量条在它开着时不响应原始鼠标轮询")
     void dialogsAreRegisteredAsModal() throws IOException {
         String screen = read(NCM.resolve("NCMScreen.java"));
-        for (String roster : new String[] {"public boolean isModalOverlayActive()", "private boolean effectsWorkbenchOwnsInput()"}) {
-            String body = body(screen, roster);
-            boolean wantsNull = roster.contains("effectsWorkbenchOwnsInput");
-            for (String field : new String[] {"playbackSpeedOverlay", "outputInfoOverlay"}) {
-                String expected = "this." + field + (wantsNull ? " == null" : " != null");
-                assertTrue(body.contains(expected), roster + " 没登记 " + field);
-            }
-        }
+        assertTrue(body(screen, "public boolean isModalOverlayActive()").contains("layers.owner() != null"));
+        assertTrue(body(screen, "private boolean effectsWorkbenchOwnsInput()").contains("!layers.hasOtherThan("));
+        ModalRouter layers = PlayerLayers.create(null);
+        assertTrue(layers.paintOrder().containsAll(java.util.List.of(ModalRouter.Id.SPEED, ModalRouter.Id.OUTPUT)));
     }
 
     /**
@@ -92,12 +86,11 @@ class PlaybackSpeedEntryStaticTest {
     void hostCloseRemovesDialogsAndSettlesDrag() throws IOException {
         String screen = read(NCM.resolve("NCMScreen.java"));
         String closed = body(screen, "public void onGuiClosed()");
-        assertTrue(closed.contains("this.playbackSpeedOverlay.onHostClosed()"), "宿主关闭没结算速度对话框");
-        assertTrue(closed.contains("this.playbackSpeedOverlay = null"), "宿主关闭没摘掉速度对话框");
-        assertTrue(closed.contains("this.outputInfoOverlay = null"), "宿主关闭没摘掉输出信息对话框");
-        // 结算必须发生在摘除之前：反过来的话 onHostClosed 作用在一个已经被丢掉引用的层上。
-        assertTrue(closed.indexOf("this.playbackSpeedOverlay.onHostClosed()")
-                < closed.indexOf("this.playbackSpeedOverlay = null"), "先结算、后摘除");
+        assertTrue(closed.contains("layers.closeHost()"));
+        String router = read(NCM.resolve("ModalRouter.java"));
+        String removal = body(router, "private void remove(T panel,");
+        int callback = removal.indexOf("action.accept(panel)");
+        assertTrue(callback >= 0 && callback < removal.indexOf("detach.run()"), "先结算、后摘除");
 
         String dialog = read(NCM.resolve("SPlayerDialog.java"));
         assertTrue(body(dialog, "public void onHostClosed()").contains("onCloseRequested()"),

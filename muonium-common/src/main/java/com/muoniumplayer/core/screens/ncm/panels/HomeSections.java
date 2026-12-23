@@ -4,7 +4,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.DailyRecommendService;
 import com.muoniumplayer.core.ncm.music.ListeningStats;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -63,6 +63,19 @@ final class HomeSections {
         /** 这一帧的高度（含板块下方的留白）。 */
         abstract double measure(double width);
 
+        boolean neutral() {
+            return false;
+        }
+
+        boolean needsPointer(double x, double y) {
+            return isClickable() && testHovered(x, y);
+        }
+
+        static boolean resting(float[] levels) {
+            for (float level : levels) if (level > 0) return false;
+            return true;
+        }
+
         /** 首帧前就给出尺寸，网格第一次排版就不错位。 */
         Section primeSize() {
             double width = Math.max(1.0, this.container.getWidth());
@@ -82,9 +95,15 @@ final class HomeSections {
      * {@code text-sm} 单位 + {@code text-xs /50} 说明，右对齐。
      */
     static final class Greeting extends Section {
+        @Override boolean neutral() {
+            return !stats || SPlayerStyle.frameNanos() < refreshStatsAt;
+        }
+
         private final Supplier<String> title;
         private final Supplier<String> subtitle;
         private final boolean stats;
+        private final String[][] items = {{"", "h", "本周时长"}, {"", "首", "新增收藏"}, {"", "天", "连续收听"}};
+        private long refreshStatsAt;
 
         Greeting(ScrollPanel container, Supplier<String> title, Supplier<String> subtitle, boolean stats) {
             super(container);
@@ -121,11 +140,13 @@ final class HomeSections {
 
         /** 从右往左画三个统计，返回占掉的宽度。 */
         private double renderStats(double right, double top, float alpha) {
-            String[][] items = {
-                    {formatHours(ListeningStats.weekListenHours()), "h", "本周时长"},
-                    {String.valueOf(ListeningStats.weekNewLikes()), "首", "新增收藏"},
-                    {String.valueOf(ListeningStats.streakDays()), "天", "连续收听"},
-            };
+            long now = SPlayerStyle.frameNanos();
+            if (refreshStatsAt == 0 || now >= refreshStatsAt) {
+                items[0][0] = formatHours(ListeningStats.weekListenHours());
+                items[1][0] = String.valueOf(ListeningStats.weekNewLikes());
+                items[2][0] = String.valueOf(ListeningStats.streakDays());
+                refreshStatsAt = now + 1_000_000_000L;
+            }
             CFontRenderer valueFont = SPlayerStyle.text2xl();
             CFontRenderer unitFont = SPlayerStyle.textSm(false);
             CFontRenderer labelFont = SPlayerStyle.textXs(false);
@@ -159,7 +180,7 @@ final class HomeSections {
     static String greeting(MusicPlatform platform) {
         int hour = LocalTime.now().getHour();
         String period = hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 13 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
-        String name = NeteaseMusicService.isLoggedIn(platform) ? NeteaseMusicService.getAccountName(platform) : null;
+        String name = MusicServices.isLoggedIn(platform) ? MusicServices.getAccountName(platform) : null;
         return name == null || name.trim().isEmpty() ? period : period + "，" + name;
     }
 
@@ -174,17 +195,28 @@ final class HomeSections {
      */
     static final class DailyHero extends Section {
         private final MusicPlatform platform;
+        private DailyRecommendService.Mix current;
         private final SPlayerButton play;
         private final SPlayerButton queue;
+        private static final String[] PREVIEW_NUMBERS = {"01", "02", "03", "04"};
         private final RoundedImageWidget cover;
-        private boolean requested;
+
+        @Override boolean neutral() {
+            return current != null
+                    && !play.hasPointerFeedback() && !queue.hasPointerFeedback();
+        }
+
+        @Override boolean needsPointer(double x, double y) {
+            return isHovered(x, y, play.getX(), play.getY(), play.getWidth(), play.getHeight())
+                    || isHovered(x, y, queue.getX(), queue.getY(), queue.getWidth(), queue.getHeight());
+        }
 
         DailyHero(ScrollPanel container, MusicPlatform platform) {
             super(container);
             this.platform = platform;
+            current = DailyRecommendService.peek(platform);
             this.cover = new RoundedImageWidget(() -> {
-                DailyRecommendService.Mix mix = DailyRecommendService.peek(this.platform);
-                Music first = mix == null ? null : mix.coverTrack();
+                Music first = current == null ? null : current.coverTrack();
                 return first == null ? null : first.getCoverLocation();
             }, 0, 0, 0, 0);
             this.cover.fadeIn();
@@ -212,12 +244,16 @@ final class HomeSections {
             this.addChild(this.play, this.queue);
         }
 
-        private DailyRecommendService.Mix mix() {
-            if (!this.requested) {
-                this.requested = true;
-                DailyRecommendService.ensureLoaded(this.platform, () -> NCMScreen.getInstance().invalidateTransitionContent());
-            }
-            return DailyRecommendService.peek(this.platform);
+        /** The host samples once before layout, even when the page will reuse pixels. */
+        boolean refresh() {
+            DailyRecommendService.Mix next = DailyRecommendService.peek(platform);
+            if (next == current) return false;
+            current = next;
+            return true;
+        }
+
+        boolean available() {
+            return current != null;
         }
 
         private double cardHeight() {
@@ -226,12 +262,12 @@ final class HomeSections {
 
         @Override
         double measure(double width) {
-            return this.mix() == null ? 0.0 : this.cardHeight() + SECTION_GAP;
+            return current == null ? 0.0 : this.cardHeight() + SECTION_GAP;
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            DailyRecommendService.Mix mix = this.mix();
+            DailyRecommendService.Mix mix = current;
             boolean visible = mix != null;
             this.cover.setHidden(!visible);
             this.play.setHidden(!visible);
@@ -289,7 +325,7 @@ final class HomeSections {
                 SPlayerStyle.line(listX, y + pad, listX, y + height - pad, SPlayerStyle.px(1),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .08, alpha));
                 List<Music> tracks = mix.getTracks();
-                int rows = Math.min(4, tracks.size());
+                int rows = Math.min(PREVIEW_NUMBERS.length, tracks.size());
                 double rowHeight = (height - pad * 2) / 4.0;
                 CFontRenderer noFont = SPlayerStyle.textXs(false);
                 CFontRenderer nameFont = SPlayerStyle.textSm(false);
@@ -297,7 +333,7 @@ final class HomeSections {
                     Music track = tracks.get(index);
                     double rowCenter = y + pad + rowHeight * (index + .5);
                     double cursor = listX + SPlayerStyle.px(16);
-                    SPlayerStyle.text(noFont, String.format(Locale.ROOT, "%02d", index + 1), cursor, rowCenter, 0,
+                    SPlayerStyle.text(noFont, PREVIEW_NUMBERS[index], cursor, rowCenter, 0,
                             SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .35, alpha));
                     cursor += SPlayerStyle.px(20) + SPlayerStyle.px(10);
                     String artist = track.getArtistsName();
@@ -340,6 +376,10 @@ final class HomeSections {
      * 「试试手气」始终在。SPlayer 的「心动模式」本播放器没有对应功能，这一格换成「最近播放」。</p>
      */
     static final class QuickActions extends Section {
+        @Override boolean neutral() {
+            return !isHovering() && hovered == -1 && resting(hover);
+        }
+
         private final List<QuickAction> actions = new ArrayList<>();
         private final float[] hover;
         private int hovered = -1;
@@ -391,7 +431,7 @@ final class HomeSections {
                 QuickAction action = this.actions.get(index);
                 double x = this.getX() + index * (cardWidth + gap);
                 double y = this.getY();
-                boolean over = this.isHovering() && mouseX >= x && mouseX <= x + cardWidth
+                boolean over = mouseX >= x && mouseX <= x + cardWidth
                         && mouseY >= y && mouseY <= y + height;
                 if (over) this.hovered = index;
                 this.hover[index] = SPlayerStyle.approach(this.hover[index], over ? 1f : 0f);
@@ -440,7 +480,7 @@ final class HomeSections {
                 NeteaseDiscoveryPanel.openSongs("每日推荐", new ArrayList<>(mix.getTracks()));
                 return;
             }
-            if (!NeteaseMusicService.isLoggedIn(platform)) {
+            if (!MusicServices.isLoggedIn(platform)) {
                 DownloadDynamicIsland.showModelOperationResult("每日推荐", "登录后才有每日推荐", false);
                 NCMScreen.getInstance().openAccountManager();
                 return;
@@ -484,7 +524,12 @@ final class HomeSections {
      * 一首都没有时是一块虚线框空状态。点哪张就从那一首开始播这六首。
      */
     static final class RepeatListening extends Section {
+        @Override boolean neutral() {
+            return !isHovering() && hovered == -1 && resting(hover) && System.currentTimeMillis() - refreshedAt <= 5_000L;
+        }
+
         private static final int LIMIT = 6;
+        private final DashedBorder emptyBorder = new DashedBorder();
         private final RoundedImageWidget[] covers = new RoundedImageWidget[LIMIT];
         private final float[] hover = new float[LIMIT];
         private List<ListeningStats.TrackRecord> records = new ArrayList<>();
@@ -552,7 +597,7 @@ final class HomeSections {
             if (current.isEmpty()) {
                 for (RoundedImageWidget cover : this.covers) cover.setHidden(true);
                 double height = SPlayerStyle.px(120);
-                drawDashed(x, top, this.getWidth(), height, SPlayerStyle.RADIUS_XL,
+                this.emptyBorder.draw(x, top, this.getWidth(), height, SPlayerStyle.RADIUS_XL,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .12, alpha));
                 SPlayerIcons.draw(SPlayerIcons.HEADPHONES, x + this.getWidth() * .5, top + height * .5 - SPlayerStyle.px(12),
                         SPlayerStyle.px(28), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
@@ -578,7 +623,7 @@ final class HomeSections {
                 int row = index / 3;
                 double cx = x + column * (cardWidth + gap);
                 double cy = top + row * (cardHeight + gap);
-                boolean over = this.isHovering() && mouseX >= cx && mouseX <= cx + cardWidth
+                boolean over = mouseX >= cx && mouseX <= cx + cardWidth
                         && mouseY >= cy && mouseY <= cy + cardHeight;
                 if (over) this.hovered = index;
                 this.hover[index] = SPlayerStyle.approach(this.hover[index], over ? 1f : 0f);
@@ -646,6 +691,8 @@ final class HomeSections {
 
     /** 歌单网格上方的标题行（{@code text-lg font-semibold} + {@code text-xs /50} 副标题）。 */
     static final class GridTitle extends Section {
+        @Override boolean neutral() { return true; }
+
         private final Supplier<String> title;
         private final Supplier<String> subtitle;
 
@@ -681,20 +728,50 @@ final class HomeSections {
         }
     }
 
-    /** 虚线圆角框（空状态的 {@code border-dashed}）：沿边画短线段。 */
-    static void drawDashed(double x, double y, double width, double height, double radius, int argb) {
-        double dash = SPlayerStyle.px(6);
-        double gap = SPlayerStyle.px(4);
-        double thickness = SPlayerStyle.px(1);
-        for (double cursor = x + radius; cursor < x + width - radius; cursor += dash + gap) {
-            double end = Math.min(cursor + dash, x + width - radius);
-            SPlayerStyle.line(cursor, y + thickness * .5, end, y + thickness * .5, thickness, argb);
-            SPlayerStyle.line(cursor, y + height - thickness * .5, end, y + height - thickness * .5, thickness, argb);
+    /** 空状态只保留当前一组坐标。每四个 float 是一条独立线段，边与边之间不连线。 */
+    static final class DashedBorder {
+        private double x, y, width, height, radius;
+        private float[] segments;
+
+        void draw(double x, double y, double width, double height, double radius, int argb) {
+            SPlayerStyle.drawSegments(geometry(x, y, width, height, radius), SPlayerStyle.px(1), argb);
         }
-        for (double cursor = y + radius; cursor < y + height - radius; cursor += dash + gap) {
-            double end = Math.min(cursor + dash, y + height - radius);
-            SPlayerStyle.line(x + thickness * .5, cursor, x + thickness * .5, end, thickness, argb);
-            SPlayerStyle.line(x + width - thickness * .5, cursor, x + width - thickness * .5, end, thickness, argb);
+
+        float[] geometry(double x, double y, double width, double height, double radius) {
+            if (segments != null && this.x == x && this.y == y && this.width == width
+                    && this.height == height && this.radius == radius) return segments;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+            this.radius = radius;
+            double dash = SPlayerStyle.px(6);
+            double step = dash + SPlayerStyle.px(4);
+            double inset = SPlayerStyle.px(1) * .5;
+            int columns = Math.max(0, (int) Math.ceil((width - radius * 2) / step));
+            int rows = Math.max(0, (int) Math.ceil((height - radius * 2) / step));
+            int length = (columns + rows) * 8;
+            if (segments == null || segments.length != length) segments = new float[length];
+            for (int i = 0; i < columns; i++) {
+                double start = x + radius + i * step;
+                double end = Math.min(start + dash, x + width - radius);
+                line(i * 8, start, y + inset, end, y + inset);
+                line(i * 8 + 4, start, y + height - inset, end, y + height - inset);
+            }
+            for (int i = 0; i < rows; i++) {
+                double start = y + radius + i * step;
+                double end = Math.min(start + dash, y + height - radius);
+                line((columns + i) * 8, x + inset, start, x + inset, end);
+                line((columns + i) * 8 + 4, x + width - inset, start, x + width - inset, end);
+            }
+            return segments;
+        }
+
+        private void line(int offset, double x1, double y1, double x2, double y2) {
+            segments[offset] = (float) x1;
+            segments[offset + 1] = (float) y1;
+            segments[offset + 2] = (float) x2;
+            segments[offset + 3] = (float) y2;
         }
     }
 

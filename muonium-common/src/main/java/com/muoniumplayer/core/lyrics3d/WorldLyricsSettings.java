@@ -1,14 +1,14 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import com.muoniumplayer.core.ncm.music.cover.CoverGradientColors;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.settings.HudConfig;
 
 /**
  * 3D 世界歌词的设置快照门面。
  *
- * <p>真实存储在 {@link HudConfig}（每棵版本树一份、字段逐字同步），common 的渲染/状态
- * 代码只读这个门面 —— 字段名收拢在一处，改名只动这个文件。每帧开头取一次快照，
- * 渲染过程中看到的是同一份一致状态（拖滑块中途不会半行新半行旧）。</p>
+ * <p>各树的世界歌词桥在渲染线程从共享的 {@link HudConfig} 取一次快照。
+ * 同一帧的所有行、图集预热和商籁画布共用同一份色板。</p>
  */
 public final class WorldLyricsSettings implements WorldLyricsState.Params {
 
@@ -73,7 +73,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean huiguang;
     /** 商籁文字 PV：海报构图、词块动入场、字面回声与 hero 闪点；不绘制背景。 */
     public boolean sonnet;
-    /** 商籁文字装饰：词块引导线/粒子与矩形包边；可关闭以减少额外几何提交。 */
+    /** 商籁文字装饰：词块引导线、丝带和粒子。 */
     public boolean sonnetDecorations = true;
     /** 商籁字形特效：描边装饰字、空心回声与色散边缘。 */
     public boolean sonnetGlyphEffects = true;
@@ -94,6 +94,38 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public int coverColorMode = 0;
     /** 封面渐变：歌词与翻译按色板从左到右渐变（需 coverColorMode != 0）。 */
     public boolean coverColorGradient = false;
+    // 只在渲染线程更新；数组发布后不再原地修改，旧帧和商籁场景可以安全借用。
+    private static int[] manualPalette, automaticPalette;
+    private static int automaticVersion = -1;
+    private int[] palette;
+
+    int[] coverPalette() {
+        return coverColorMode == 0 ? null : palette;
+    }
+
+    private static int[] capturePalette(int mode) {
+        if (mode == 0) return null;
+        if (mode == 1) {
+            int version = CoverGradientColors.version();
+            if (automaticVersion != version) {
+                int[] colors = CoverGradientColors.snapshot();
+                if (colors.length == 0) automaticPalette = null;
+                else if (!java.util.Arrays.equals(automaticPalette, colors)) automaticPalette = colors;
+                automaticVersion = version;
+            }
+            return automaticPalette;
+        }
+        int a = HudConfig.worldLyricsCoverPaletteRgb0 & 0xFFFFFF;
+        int b = HudConfig.worldLyricsCoverPaletteRgb1 & 0xFFFFFF;
+        int c = HudConfig.worldLyricsCoverPaletteRgb2 & 0xFFFFFF;
+        int d = HudConfig.worldLyricsCoverPaletteRgb3 & 0xFFFFFF;
+        int[] last = manualPalette;
+        if (last == null || last[0] != a || last[1] != b || last[2] != c || last[3] != d) {
+            manualPalette = new int[] {a, b, c, d};
+        }
+        return manualPalette;
+    }
+
     /** 更激进的适配（hudDraw）：光影包激活时绕开光影管线，推迟到 HUD 阶段用原版
      *  着色器画在最终画面上 —— 观感与无光影时一致，光影的打光/雾/后处理不再碰歌词。 */
     public boolean hudDraw;
@@ -104,6 +136,25 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public static WorldLyricsSettings snapshot() {
         return buildFromConfig();
     }
+
+    /** Only inspect the switches during an idle heartbeat. No palette or playback snapshot is needed. */
+    static boolean prepareEffects() {
+        return HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle && !HudConfig.worldLyricsSonnet
+                && (HudConfig.worldLyricsCadenza || HudConfig.worldLyricsHuiguang)
+                && HudConfig.worldLyricsGlowEnabled && HudConfig.worldLyricsGlowStrength > .02f
+                && HudConfig.worldLyricsGlowTier == TextGlow.GLOW_TIER_ULTRA
+                && HudConfig.worldLyricsGlowMode == WorldLyricsState.GLOW_CLASSIC;
+    }
+
+    static boolean prepareTrails() {
+        return HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle
+                && HudConfig.worldLyricsHuiguang && !HudConfig.worldLyricsSonnet;
+    }
+
+    static float prepareSpread() {
+        return (float) clamp(HudConfig.worldLyricsGlowSpread, 0.0, 3.0);
+    }
+
 
     private static WorldLyricsSettings buildFromConfig() {
         WorldLyricsSettings s = new WorldLyricsSettings();
@@ -149,6 +200,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         s.translation = HudConfig.worldLyricsTranslation;
         s.translationEffects = HudConfig.worldLyricsTransEffects;
         s.coverColorMode = HudConfig.worldLyricsCoverColorMode;
+        s.palette = capturePalette(s.coverColorMode);
         s.coverColorGradient = HudConfig.worldLyricsCoverGradient;
         s.hudDraw = HudConfig.worldLyricsHudDraw;
         s.keywordColors = HudConfig.worldLyricsKeywordColors != null

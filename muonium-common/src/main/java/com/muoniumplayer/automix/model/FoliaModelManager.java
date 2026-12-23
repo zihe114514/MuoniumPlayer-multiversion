@@ -1,6 +1,7 @@
 package com.muoniumplayer.automix.model;
 
 import com.muoniumplayer.automix.config.AutomixSettings;
+import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -29,6 +30,8 @@ public final class FoliaModelManager {
                 "c5c1466e08abdb03fdeb50668a06f244b787d564c212490482231a9cfbe9ccbd", false),
         HTDEMUCS("HTDemucs", "htdemucs.onnx", 108_644_650L,
                 "099b5be76c1f6922124d07f850250f39d1f33f254a0b8cc90f4ec0dfd0912329", false),
+        HTDEMUCS_6S("HTDemucs 六轨", "htdemucs_6s_fp16weights.onnx", 136_428_532L,
+                "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869", false),
         RUNTIME("必要组件", null, 0L, null, true),
         /**
          * ONNX Runtime 的 Java 运行时——<b>安卓专用</b>（桌面保持 Python 路线）。
@@ -50,22 +53,25 @@ public final class FoliaModelManager {
     public interface Progress { void onProgress(long done, long total); }
     public interface Callback { void done(boolean ok, String detail); }
 
-    /**
-     * 下载镜像链。首路是 R2 对象存储直链（2026-11 起，两个模型与安卓运行时 zip 全量镜像，
-     * 与其它伴生包同一托管面，竞速 {@code HttpDownloadRace.isTierA} 的 A 档首位）；
-     * 模型（beat_this / htdemucs）另有三路 folia-models 仓库，安卓 ONNX 运行时 zip
-     * 托管在更新清单仓库（MuoniumPlayer-updates），四路 GitHub 系与
-     * {@code UpdateChecker} 同款（hf-mirror / huggingface / GitHub releases / ghfast 代理 / raw / jsdelivr）。
-     * 未命中该文件的镜像会 404，竞速下只是那一路白跑。
-     */
+    /** Cloudflare first. The Android runtime is in the update repository, desktop assets are releases. */
+    static List<String> downloadSources(String name) {
+        if (name.equals(Kind.HTDEMUCS_6S.file)) {
+            return List.of("https://files.melodifymc.cc.cd/folia/" + name,
+                    "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/models-v1/" + name);
+        }
+        String backup = switch (name) {
+            case "folia-runtime-win32-x64.zip", "folia-runtime-darwin-arm64.zip", "folia-runtime-linux-x64.zip" ->
+                    "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/folia-runtime-v1/";
+            case "folia-onnx-android-arm64.zip" ->
+                    "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/";
+            default -> MIRRORS[1];
+        };
+        return List.of(MIRRORS[0] + name, backup + name);
+    }
+
     private static final String[] MIRRORS = {
             "https://file.melodifymc.cc.cd/folia/",
-            "https://hf-mirror.com/HUAI4236/folia-models/resolve/main/",
-            "https://huggingface.co/HUAI4236/folia-models/resolve/main/",
-            "https://github.com/AZURE-HUAI/folia-models/releases/download/weights-v1/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/"
+            "https://gh-proxy.com/https://github.com/AZURE-HUAI/folia-models/releases/download/weights-v1/"
     };
     /**
      * 安卓 ONNX 运行时 zip 的字节数与 sha256，由 {@code tools/build-folia-onnx-runtime.ps1}
@@ -74,7 +80,9 @@ public final class FoliaModelManager {
     private static final long ANDROID_ZIP_BYTES = 12_287_062L;
     private static final String ANDROID_ZIP_SHA256 =
             "389a074e6783a0cc97f05cf2d7fe20711f624c0365160ce9328362f9e4fc6de0";
-    private static final File DEFAULT_DIR = new File(new File("config", "muonium"), "models");
+    private static final File DEFAULT_DIR = com.muoniumplayer.core.settings.UserStorage.runtime(
+            "models-v1-" + System.getProperty("os.arch", "").replaceAll("[^a-zA-Z0-9_-]", ""),
+            new File(new File("config", "muonium"), "models"));
     private static volatile File modelsDir = initialDirectory();
     private static volatile File cachedPython;
     private static volatile File cachedPythonRuntime;
@@ -198,6 +206,18 @@ public final class FoliaModelManager {
         return isAndroidPlatform();
     }
 
+    /** Windows 新装只推荐六轨。已装旧版时继续使用，直到用户主动升级。 */
+    public static Kind stemKind() {
+        if (!PortablePlatform.SUPPORTED) return Kind.HTDEMUCS;
+        return chooseStem(isInstalled(Kind.HTDEMUCS), isInstalled(Kind.HTDEMUCS_6S));
+    }
+
+    static Kind chooseStem(boolean four, boolean six) {
+        return six || !four ? Kind.HTDEMUCS_6S : Kind.HTDEMUCS;
+    }
+
+    public static boolean hasStemModel() { return isInstalled(stemKind()); }
+
     public static boolean isInstalled(Kind kind) {
         if (kind == Kind.ONNX_RUNTIME) return isOnnxRuntimeInstalled();
         if (kind == Kind.RUNTIME) {
@@ -238,7 +258,7 @@ public final class FoliaModelManager {
         StringBuilder text = new StringBuilder();
         text.append(isAndroidPlatform() ? "android" : "desktop");
         text.append(" · Beat This!=").append(isInstalled(Kind.BEAT_THIS) ? "有" : "无");
-        text.append(" · HTDemucs=").append(isInstalled(Kind.HTDEMUCS) ? "有" : "无");
+        text.append(" · ").append(kindLabel(stemKind())).append("=").append(hasStemModel() ? "有" : "无");
         text.append(" · 运行时=");
         if (isAndroidPlatform()) {
             String status = onnxRuntimeStatus();
@@ -340,7 +360,29 @@ public final class FoliaModelManager {
         });
     }
 
+    /** Local-only upgrade. Never execute or copy an unpacked Python runtime from a modpack. */
+    public static void importLegacyModels() {
+        File previous = new File("config/muonium/models");
+        if (!previous.isDirectory() || !modelsDir.equals(DEFAULT_DIR)
+                || previous.getAbsoluteFile().equals(DEFAULT_DIR.getAbsoluteFile())) return;
+        for (Kind kind : Kind.values()) {
+            if (kind.sha256 == null || kind.file == null
+                    || com.muoniumplayer.core.download.ComponentRemoval.disabled(com.muoniumplayer.core.download.ComponentRemoval.modelId(kind))) continue;
+            File old = new File(previous, kind.file);
+            if (!old.isFile() || new File(DEFAULT_DIR, kind.file).exists()) continue;
+            try (var lock = com.muoniumplayer.core.download.ComponentStorage.lock(DEFAULT_DIR, kind.name())) {
+                if (!modelsDir.equals(DEFAULT_DIR)) return;
+                com.muoniumplayer.core.download.ComponentStorage.reuse(old, new File(DEFAULT_DIR, kind.file),
+                        kind.bytes, kind.sha256);
+            } catch (java.io.IOException failure) {
+                System.err.println("[Music] Legacy model import deferred: " + kind.name());
+            }
+        }
+    }
+
     public static void download(Kind kind, Progress progress) throws Exception {
+        if (kind == Kind.HTDEMUCS_6S && !PortablePlatform.SUPPORTED)
+            throw new IllegalStateException("随身多音轨仅适用于 Windows x64");
         // 运行组件的两条腿按平台互斥：安卓是 ONNX 运行时（Python 在手机上不存在），
         // 桌面是 Python 运行组件。少了这道闸，安卓会把 os.name=Linux 匹配到
         // linux-x64 的 Python 包下下来（纯浪费流量），桌面则会下到用不上的安卓包。
@@ -350,6 +392,20 @@ public final class FoliaModelManager {
         if (!isAndroidPlatform() && kind == Kind.ONNX_RUNTIME) {
             throw new IllegalStateException("ONNX 运行时只在安卓上使用；桌面请安装必要组件（Python）");
         }
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled(com.muoniumplayer.core.download.ComponentRemoval.modelId(kind)))
+            throw new java.io.IOException("请先在下载管理里重新启用此组件");
+        File selected = modelsDir;
+        try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(selected.toPath(), kind.name())) {
+            if (!selected.equals(modelsDir)) throw new java.io.IOException("Model directory changed");
+            invalidatePythonCache();
+            if (kind.file != null && kind.sha256 != null && selected.equals(DEFAULT_DIR)
+                    && com.muoniumplayer.core.download.ComponentStorage.reuse(new File("config/muonium/models", kind.file),
+                            path(kind), kind.bytes, kind.sha256)) return;
+            if (!isInstalled(kind)) downloadLocked(kind, progress);
+        }
+    }
+
+    private static void downloadLocked(Kind kind, Progress progress) throws Exception {
         if (!modelsDir.exists() && !modelsDir.mkdirs() && !modelsDir.isDirectory()) {
             throw new IllegalStateException("cannot create " + modelsDir);
         }
@@ -360,6 +416,7 @@ public final class FoliaModelManager {
             File unpacked = new File(modelsDir, "onnx-rt.part");
             deleteTree(unpacked);
             unzip(archive, unpacked);
+            com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
             Files.deleteIfExists(archive.toPath());
             File target = onnxRuntimeDir();
             deleteTree(target);
@@ -374,6 +431,7 @@ public final class FoliaModelManager {
             File unpacked = new File(modelsDir, "runtime.part");
             deleteTree(unpacked);
             unzip(archive, unpacked);
+            com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
             Files.deleteIfExists(archive.toPath());
             File runtimeDir = path(Kind.RUNTIME);
             deleteTree(runtimeDir);
@@ -403,10 +461,7 @@ public final class FoliaModelManager {
         if (expectedBytes <= 0L || expectedHash == null) {
             throw new IllegalStateException("下载条目缺字节数或 sha256 钉值：" + name);
         }
-        List<String> urls = new ArrayList<String>(MIRRORS.length);
-        for (String mirror : MIRRORS) {
-            urls.add(mirror + name);
-        }
+        List<String> urls = downloadSources(name);
         if (HttpDownloadRace.enabled()) {
             HttpDownloadRace.fetch(urls, expectedBytes, expectedHash, part, percent -> {
                 if (progress != null) {
@@ -417,9 +472,9 @@ public final class FoliaModelManager {
         }
         // 串行回退（竞速被关）：与旧实现同形，但补上同路 Range 续传。
         Exception last = null;
-        for (String mirror : MIRRORS) {
+        for (String address : urls) {
             try {
-                URL url = URI.create(mirror + name).toURL();
+                URL url = URI.create(address).toURL();
                 long already = part.isFile() && part.length() > 0L && part.length() < expectedBytes
                         ? part.length() : 0L;
                 HttpURLConnection connection = openFollowing(url, 0, already);
@@ -433,9 +488,14 @@ public final class FoliaModelManager {
                 }
                 if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
                 if (already > 0L && code != 206) throw new IllegalStateException("resume rejected: HTTP " + code);
-                long total = connection.getContentLengthLong();
-                if (total > 0L && total != expectedBytes - already) total = expectedBytes;
+                long total = expectedBytes;
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                if (already > 0L) {
+                    try (InputStream prefix = new BufferedInputStream(Files.newInputStream(part.toPath()))) {
+                        byte[] buffer = new byte[65536];
+                        for (int n; (n = prefix.read(buffer)) >= 0;) digest.update(buffer, 0, n);
+                    }
+                }
                 try (InputStream input = new BufferedInputStream(connection.getInputStream());
                      FileOutputStream output = new FileOutputStream(part, already > 0L)) {
                     byte[] buffer = new byte[64 * 1024]; long done = already; int read;
@@ -444,6 +504,7 @@ public final class FoliaModelManager {
                         if (progress != null) progress.onProgress(done, total > 0L ? total : expectedBytes);
                     }
                 }
+
                 if (part.length() != expectedBytes) throw new IllegalStateException("size mismatch");
                 String actual = hex(digest.digest());
                 if (!expectedHash.equalsIgnoreCase(actual)) throw new IllegalStateException("sha256 mismatch");
@@ -585,6 +646,17 @@ public final class FoliaModelManager {
         return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
+    /** 由本机用户明确确认，后台校验两份权重后仅删除旧文件。 */
+    public static void removeLegacyStems() throws java.io.IOException {
+        File old = path(Kind.HTDEMUCS);
+        File six = path(Kind.HTDEMUCS_6S);
+        if (!PortablePlatform.SUPPORTED || !verify(six, Kind.HTDEMUCS_6S) || !verify(old, Kind.HTDEMUCS)
+                || !old.equals(path(Kind.HTDEMUCS)) || !six.equals(path(Kind.HTDEMUCS_6S))
+                || isDownloading(Kind.HTDEMUCS) || isDownloading(Kind.HTDEMUCS_6S))
+            throw new java.io.IOException("请确认六轨模型和旧模型均已安装且校验通过");
+        Files.delete(old.toPath());
+    }
+
     public static void deleteAll() {
         invalidatePythonCache();
         for (Kind kind : Kind.values()) {
@@ -622,6 +694,7 @@ public final class FoliaModelManager {
             if (file.isDirectory()) found += scan(file, depth + 1);
             else if (file.isFile()) {
                 for (Kind kind : Kind.values()) {
+                    if (kind == Kind.HTDEMUCS_6S && !PortablePlatform.SUPPORTED) continue;
                     if (kind.file != null && kind.file.equalsIgnoreCase(file.getName()) && verify(file, kind)) {
                         try {
                             File target = path(kind);
@@ -638,13 +711,32 @@ public final class FoliaModelManager {
         return found;
     }
 
+    /** 仅后台调用，长曲推理前同时检查大小和内容。 */
+    public static boolean verifiedStems(Kind kind) {
+        return (kind == Kind.HTDEMUCS || kind == Kind.HTDEMUCS_6S && PortablePlatform.SUPPORTED)
+                && verify(path(kind), kind);
+    }
+
+    /** 分轨工作线程校验即将交给本地进程的同一个文件，切歌时可中止慢盘上的读取。 */
+    public static boolean verifyStemFile(File file, Kind kind, java.util.function.BooleanSupplier cancelled) {
+        return (kind == Kind.HTDEMUCS || kind == Kind.HTDEMUCS_6S && PortablePlatform.SUPPORTED)
+                && file.getAbsoluteFile().equals(path(kind).getAbsoluteFile()) && verify(file, kind, cancelled);
+    }
+
     private static boolean verify(File file, Kind kind) {
+        return verify(file, kind, () -> false);
+    }
+
+    private static boolean verify(File file, Kind kind, java.util.function.BooleanSupplier cancelled) {
         if (kind.bytes <= 0L || file.length() != kind.bytes || kind.sha256 == null) return false;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(file))) {
-                byte[] buf = new byte[64 * 1024]; int read;
-                while ((read = in.read(buf)) >= 0) digest.update(buf, 0, read);
+                byte[] buf = new byte[1024 * 1024];
+                for (int read; (read = in.read(buf)) >= 0;) {
+                    if (cancelled.getAsBoolean()) return false;
+                    digest.update(buf, 0, read);
+                }
             }
             return kind.sha256.equalsIgnoreCase(hex(digest.digest()));
         } catch (Throwable ignored) { return false; }

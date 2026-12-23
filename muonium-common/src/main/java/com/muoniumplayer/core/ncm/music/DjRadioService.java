@@ -3,7 +3,7 @@ package com.muoniumplayer.core.ncm.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;

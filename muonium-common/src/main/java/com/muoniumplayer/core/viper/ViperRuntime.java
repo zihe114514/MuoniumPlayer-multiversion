@@ -112,6 +112,20 @@ public final class ViperRuntime {
         return current != null && current.enabled();
     }
 
+    public static ViperMasterProcessor.Resources preparedResources() {
+        return PROCESSOR.resources();
+    }
+
+    /** 工作台后台队列调用，重新读取同名卷积核或耳机系数，不改预设选择。 */
+    public static void refreshResources() {
+        synchronized (LOCK) {
+            if (unavailable || settings == null || !settings.enabled() || settings.presetName() == null) return;
+            ViperPreset preset = loadPresetForState(settings.presetName());
+            if (preset == null) throw new IllegalStateException("当前预设无法读取");
+            PROCESSOR.configureLive(true, preset);
+        }
+    }
+
     /** 设置总开关并立即落盘、重载。 */
     public static void setEnabled(boolean enabled) {
         updateSettings(current -> current.setEnabled(enabled));
@@ -271,7 +285,7 @@ public final class ViperRuntime {
             settings = next;
             settingsStamp = fileStamp(ConfigPaths.VIPER_SETTINGS);
             presetStamp = presetName == null ? 0L : STORE.stamp(presetName);
-            PROCESSOR.configure(enabled, preset);
+            PROCESSOR.configureLive(enabled, preset);
         }
     }
 
@@ -329,7 +343,11 @@ public final class ViperRuntime {
                 return;
             }
             com.muoniumplayer.core.ncm.music.AudioPlayer.ensureAudioBackend();
-            Engine.getEngine().setOutputProcessor(PROCESSOR);
+            var tracks = com.muoniumplayer.core.ncm.music.acoustics.PortableTracks.INSTANCE;
+            Engine.getEngine().setOutputProcessor((samples, channels, rate) -> {
+                tracks.process(samples, channels, rate);
+                PROCESSOR.process(samples, channels, rate);
+            });
             installed = true;
             System.out.println("[MuoniumPlayer/ViPER] 输出处理器已挂接（" + ConfigPaths.VIPER_DIR + "）");
         }
@@ -364,7 +382,7 @@ public final class ViperRuntime {
         settings = loaded;
         settingsStamp = fileStamp(ConfigPaths.VIPER_SETTINGS);
         presetStamp = stamp;
-        PROCESSOR.configure(loaded.enabled(), preset);
+        PROCESSOR.configureLive(loaded.enabled(), preset);
 
         StringBuilder status = new StringBuilder("[MuoniumPlayer/ViPER] ");
         status.append(loaded.enabled() ? "启用" : "停用");

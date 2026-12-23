@@ -2,6 +2,7 @@ package com.muoniumplayer.mixin;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.DxSession;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -48,5 +49,10 @@ public class FramebufferMixin {
         }
         // 没有登记任务时是一次空判断；渲染层停用/未就绪时内部直接返回。
         SkijaHost.drawPostCompositeCineOverlay();
+        if (DxSession.active()) {
+            DxSession.before(width, height, false);
+            DxSession.end(0);
+            DxSession.afterSwap();
+        }
     }
 }

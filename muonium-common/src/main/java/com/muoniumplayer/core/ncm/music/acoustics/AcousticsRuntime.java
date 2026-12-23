@@ -11,7 +11,7 @@ import repackage.processing.sound.Engine;
  * <ul>
  *   <li><b>游戏线程</b>:{@link #onClientTick(ListenerSampler)} 由各版本树的共享 tick
  *       桥调进来。每 tick 检查开关/上下文、目标有效期与节流,把最新采样请求
- *       交给后台池;主线程不做方块读和射线采样。异常只令目标回静息。</li>
+ *       交给后台池;到期时只截取局部区段快照，射线计算仍在后台。</li>
  *   <li><b>后台线程</b>:消费树侧采样器 {@code capture()},把一帧
  *       {@link ListenerSample} 交给推导。调度锁只保护 epoch、最新待办和发布;
  *       几何采样在锁外,同刻至多一轮。关闭/换世界不提前拆闸,旧结果与旧异常
@@ -34,6 +34,11 @@ public final class AcousticsRuntime {
     private static final Object LOCK = new Object();
 
     private static volatile boolean installed;
+    private static volatile long geometryEpoch;
+
+    public static long geometryEpoch() {
+        return geometryEpoch;
+    }
 
     /**
      * 采样节流窗口(毫秒)。两档自适应 —— 照 Wwise 的 CPU Limit Mode 思路:
@@ -53,13 +58,25 @@ public final class AcousticsRuntime {
             () -> System.nanoTime() / 1_000_000L, BackgroundWork::submit,
             new AcousticsSamplerScheduler.TargetSink() {
                 @Override
+                public void route(Object token, boolean speaker) {
+                    SceneAcoustics.route(token, speaker);
+                }
+
+                @Override
                 public void apply(ListenerSample sample, RoomPlan plan) {
                     SceneAcoustics.applyTarget(plan);
                     logSample(sample, plan);
                 }
 
                 @Override
+                public void applyPair(ListenerSample left, ListenerSample right, StereoPlan pair) {
+                    SceneAcoustics.applyPair(pair);
+                    logSample(left != null ? left : right, pair.room());
+                }
+
+                @Override
                 public void clear() {
+                    geometryEpoch++;
                     roomLogged = false;
                     SceneAcoustics.clearTarget();
                 }
@@ -72,7 +89,8 @@ public final class AcousticsRuntime {
             INTERVAL_MOVING_MS, INTERVAL_SETTLED_MS, SETTLE_AFTER_MS);
     /** 一次性诊断(只在调度锁内):首次成功采样 / 首次采样异常 / 房间跨越。 */
     private static boolean sampleLogged;
-    private static boolean sampleFailureLogged;
+    private static final java.util.concurrent.atomic.AtomicBoolean sampleFailureLogged =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private static boolean roomLogged;
     /** 房间声学诊断的触发阈:低于它的湿声不值得占日志。 */
     private static final float ROOM_LOG_WET = 0.05f;
@@ -125,6 +143,10 @@ public final class AcousticsRuntime {
     public static void onClientTick(ListenerSampler sampler) {
         try {
             final boolean enabled = AcousticsSettings.isEnabled();
+            PortableTracks.INSTANCE.tick(enabled && sampler != null && sampler.worldOutput());
+            if (AcousticRayDebug.enabled() && !wantsEnclosure() && AcousticRayDebug.current() != null) {
+                AcousticRayDebug.publish(null);
+            }
             final float strength = enabled && sampler != null ? AcousticsSettings.strength() : 0f;
             SAMPLER.onClientTick(enabled, sampler, strength);
             if (enabled && sampler != null) {
@@ -134,6 +156,7 @@ public final class AcousticsRuntime {
             // tick 失败只撤销 epoch/目标;真实 capture 的结束才有权释放在飞闸。
             try {
                 SAMPLER.invalidate();
+                logFailure(failure);
             } catch (Throwable ignored) {
             }
         }
@@ -166,8 +189,7 @@ public final class AcousticsRuntime {
     }
 
     private static void logFailure(Throwable failure) {
-        if (!sampleFailureLogged) {
-            sampleFailureLogged = true;
+        if (sampleFailureLogged.compareAndSet(false, true)) {
             System.out.println("[MuoniumPlayer/Acoustics] 采样异常,已回静息(此后静默):" + failure);
         }
     }
@@ -252,7 +274,10 @@ public final class AcousticsRuntime {
                 return;
             }
             try {
+                AcousticRayDebug.Session debug = AcousticRayDebug.recordingSession();
+                long start = debug == null ? 0 : System.nanoTime();
                 SceneAcoustics.render(interleaved, channels, sampleRate);
+                if (debug != null) debug.dspNs = System.nanoTime() - start;
             } catch (Throwable failure) {
                 // 声场修饰挂了就永久直通;不打断播放。
                 System.out.println("[MuoniumPlayer/Acoustics] 处理异常,已直通:" + failure);
@@ -264,6 +289,24 @@ public final class AcousticsRuntime {
     /** 树侧实现:从当前游戏状态采一帧环境。 */
     public interface ListenerSampler {
         ListenerSample capture();
+
+        /** 同一调度轮的两侧各拿一份反射配额。无射线的采样器沿用原调用。 */
+        default ListenerSample capture(SceneRayBudget.Share share) { return capture(); }
+
+        /** 仅当本轮需要提交时在客户端线程执行，后台只使用已冻结的输入。 */
+        default void prepareCapture() { }
+
+        /** 有世界布局但当前无有效锚点时，保持静音而非回到随身音乐。 */
+        default boolean worldOutput() { return false; }
+
+        default boolean available() { return true; }
+
+        /** 不可变的真实箱体，含发射方向。绕射到达点由声学计划另存。 */
+        default SpeakerState emitter() { return null; }
+        default AcousticPassage stagePath(SpeakerState source) { return null; }
+
+        /** 非空表示左右声道必须在同一任务采样、同一缓冲发布。 */
+        default ListenerSampler partner() { return null; }
 
         /**
          * 中立上下文身份(世界/会话等):每 tick 在游戏线程读取,按引用身份比较。

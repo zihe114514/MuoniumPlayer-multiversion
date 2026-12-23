@@ -26,7 +26,7 @@ class SidebarSourceSwitchStaticTest {
 
     @Test
     void rebuildingSidebarReusesSearchWidgetAndKeepsSourceContext() throws Exception {
-        String nav = read(NAV);
+        String nav = read(NAV) + read(NAV.resolveSibling("SidebarSearch.java"));
         assertTrue(nav.contains("this.searchField = previous == null ? new TextFieldWidget"
                 + "(FontManager.pf16) : previous.searchField"));
         assertTrue(nav.contains("this.playlistSearchMode = previous != null && previous.playlistSearchMode"));
@@ -39,7 +39,7 @@ class SidebarSourceSwitchStaticTest {
 
     @Test
     void sourceSwitchDoesNotClearDraftAndInvalidatesOldSearchResults() throws Exception {
-        String nav = read(NAV);
+        String nav = read(NAV.resolveSibling("SidebarSearch.java"));
         String source = read(SOURCE);
         String screen = read(SCREEN);
         // 换源保留当前搜索上下文（在搜索页则原位切换平台重搜），仅非搜索页才回到主页。
@@ -59,18 +59,18 @@ class SidebarSourceSwitchStaticTest {
         String deferred = read(DEFERRED);
         assertTrue(deferred.contains("if (ticket != this.attempt || this.released) return;"),
                 "换页加载的过期结果没有先作废就去动界面");
-        assertTrue(nav.contains("NeteaseMusicService.getCurrentPlatform() != searchPlatform"));
+        assertTrue(nav.contains("MusicServices.getCurrentPlatform() != searchPlatform"));
         assertTrue(screen.contains("new NavigateBar(this.playlistsPanel)"));
     }
 
     @Test
     void sourceChangeAnimatesRowsAndSectionsWithoutMovingClickGeometry() throws Exception {
-        String nav = read(NAV);
+        String nav = read(NAV.resolveSibling("SidebarTransitions.java"));
         assertTrue(nav.contains("SidebarLayoutMotion"));
         assertTrue(nav.contains("this.armRelocation(key, item, true)"));
         assertTrue(nav.contains("SidebarLayoutMotion.REFLOW_MAX_TRAVEL"));
         assertTrue(nav.contains("SidebarLayoutMotion.entranceStyleFor"));
-        assertTrue(nav.contains("this.addSidebarSection(\"section:discovery\""));
+        assertTrue(read(NAV.resolveSibling("SidebarSections.java")).contains("bar.transitions.addSidebarSection(\"section:discovery\""));
         assertTrue(nav.contains("this.retireSections()"));
         assertTrue(nav.contains("this.retireRows(leaving)"));
         assertTrue(nav.contains("motion.offsetX()"));
@@ -84,22 +84,24 @@ class SidebarSourceSwitchStaticTest {
     @Test
     void appStoreBrandIconsAreUsedAndBodianFollowsQq() throws Exception {
         String source = read(SOURCE);
-        int firstRow = source.indexOf("gridRow(feed, 0");
-        int secondRow = source.indexOf("gridRow(feed, 1", firstRow);
-        assertTrue(firstRow >= 0 && secondRow > firstRow);
-        String row = source.substring(firstRow, secondRow);
-        int qq = row.indexOf("MusicPlatform.QQ");
-        int bodian = row.indexOf("MusicPlatform.BODIAN");
-        assertTrue(qq >= 0 && bodian > qq, "波点入口应紧跟在 QQ 音乐后面");
+        int start = source.indexOf("List<MusicPlatform> OFFICIAL = List.of(");
+        assertTrue(start >= 0);
+        String platforms = source.substring(start, source.indexOf(");", start)).replaceAll("\\s+", "");
+        assertTrue(platforms.contains("MusicPlatform.QQ,MusicPlatform.BODIAN"), "波点入口应紧跟在 QQ 音乐后面");
+        assertTrue(source.contains("for (MusicPlatform platform : OFFICIAL)")
+                && source.contains("else if (official || gd) cellDisc(card, platform, amount)"));
         String appIcons = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "AppStoreBrandIcons.java")));
         assertTrue(appIcons.contains("/muonium/textures/brands/qqmusic.jpg")
                         && appIcons.contains("/muonium/textures/brands/bodian.jpg")
-                        && source.contains("brandMark(disc, platform"),
+                        && appIcons.contains("/muonium/textures/brands/gd.png")
+                        && source.contains("brandMark(card, platform, 16,")
+                        && source.contains("() -> CELL_TEXT_LEFT + CELL_DISC * .5, () -> card.getHeight() * .5"),
                 "QQ 与波点的 App Store 品牌图标必须接入音源选择格");
         assertTrue(read(SHEET).contains("PlatformAppIcons.widget(platform"),
                 "账号与品牌底盘必须复用 App Store 图标组件");
-        assertTrue(read(NAV).contains("AppStoreBrandIcons.widget(this.platform"),
+        assertTrue(read(NAV.resolveSibling("SidebarHeader.java")).contains("PlatformAppIcons.widget(platform")
+                        && !read(NAV).contains("class SourceButton"),
                 "侧栏来源按钮必须使用 App Store 图标");
         assertTrue(read(PLAYER_CARD).contains("AppStoreBrandIcons.drawCentered(source"),
                 "播放胶囊平台徽标必须使用 App Store 图标");
@@ -107,8 +109,25 @@ class SidebarSourceSwitchStaticTest {
                 "引导界面平台标识必须使用 App Store 图标");
     }
 
+    @Test
+    void allBitmapSourceIconsCanBeDecodedOffline() throws Exception {
+        var seen = new java.util.HashSet<String>();
+        for (var platform : com.muoniumplayer.core.ncm.music.MusicPlatform.values()) {
+            var location = com.muoniumplayer.core.screens.ncm.PlatformAppIcons.location(platform);
+            if (location == null) continue;
+            String file = location.getResourcePath();
+            assertTrue(seen.add(file), file);
+            try (var stream = location.getResourceStream()) {
+                var image = javax.imageio.ImageIO.read(stream);
+                assertNotNull(image, file);
+                assertEquals(image.getWidth(), image.getHeight(), file);
+                assertTrue(image.getWidth() >= 128, file);
+            }
+        }
+        assertEquals(10, seen.size());
+    }
+
     private static String read(Path path) throws Exception {
         return Files.readString(path).replace("\r\n", "\n");
     }
 }
-

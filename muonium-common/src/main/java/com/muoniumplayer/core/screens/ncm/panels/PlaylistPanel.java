@@ -2,18 +2,18 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
+import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -21,18 +21,17 @@ import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
 import com.muoniumplayer.core.rendering.texture.Textures;
-import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.*;
 import com.muoniumplayer.core.screens.ncm.CoverflowOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
-import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
-import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.KeyboardUtils;
+import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.MpPartyClient;
 
@@ -78,7 +77,7 @@ public class PlaylistPanel extends NCMPanel {
         if (!this.isSearchResultsPage()) return;
         final String query = this.searchQuery;
         final NCMScreen screen = NCMScreen.getInstance();
-        final MusicPlatform targetPlatform = NeteaseMusicService.getCurrentPlatform();
+        final MusicPlatform targetPlatform = MusicServices.getCurrentPlatform();
         if (this.playList.musics == null) {
             this.playList.musics = new CopyOnWriteArrayList<>();
         } else {
@@ -88,13 +87,11 @@ public class PlaylistPanel extends NCMPanel {
         this.playList.musicsQueried = true;
         this.playList.musicsLoaded = false;
         if (this.musicsPanel != null) {
-            this.musicsPanel.getChildren().clear();
+            this.musicsPanel.replace(this.playList, List.of());
             this.musicsPanel.scrollToOffsetImmediately(0);
         }
         this.pendingMusicBuild = null;
-        this.pendingMusicIndex = 0;
         this.emptyMusicMessageAdded = false;
-        this.listTailSpacerAdded = false;
         this.musicsLoading = true;
         if (this.contentSlot != null) {
             this.contentSlot.showLoading(null);
@@ -109,7 +106,12 @@ public class PlaylistPanel extends NCMPanel {
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)
                         || !screen.isContentRequestCurrent(ticket)
-                        || NeteaseMusicService.getCurrentPlatform() != targetPlatform) {
+                        || MusicServices.getCurrentPlatform() != targetPlatform) {
+                    if (generation == this.asyncLoadGeneration && !screen.isContentPanelActive(this)) {
+                        resumeLoadOnReturn(() -> {
+                            if (generation == this.asyncLoadGeneration) reloadSearchForCurrentSource();
+                        });
+                    }
                     return;
                 }
                 this.playList.musics.clear();
@@ -182,10 +184,9 @@ public class PlaylistPanel extends NCMPanel {
      */
     private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
 
-    private static final double TRACK_LIST_SIDE_INSET = 8.0;
+    private static final double TRACK_LIST_SIDE_INSET = MusicWidget.TRACK_LIST_SIDE_INSET;
     /** 批量操作栏的高度（SPlayer {@code h-10}）。 */
     private static final double BATCH_BAR_HEIGHT = SPlayerStyle.px(40);
-    private static final double TRACK_ROW_COVER_LEFT_INSET = 20.0;
 
     /** 页头操作栏按钮上的图标档（SPlayer {@code SButton} medium：{@code size-4.5}）。 */
     private static final double HEADER_BUTTON_ICON = SPlayerStyle.px(18);
@@ -204,17 +205,38 @@ public class PlaylistPanel extends NCMPanel {
      * 就再也没有机会把自己翻回来 —— 点「批量管理」后它永远不出现。
      */
     private BatchBar batchBar;
-    private boolean listTailSpacerAdded;
+    private float batchProgress;
+    private float listReveal = 1f;
+    private SPlayerSearchField playlistSearch;
+
+    @Override
+    public boolean dismissLocalAction() {
+        if (trackBatch == null || !trackBatch.isActive()) return false;
+        trackBatch.exit();
+        return true;
+    }
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (pendingMusicBuild != null && playList.isLocalPlaylist()
+                && pendingMusicBuild.size() != loadedMusics().size()) refreshTracks();
         // 空状态是行建完之后才挂上来的，会排到菜单后面；每帧把菜单放回最后，它才永远盖在最上层。
         if (this.menu != null) this.menu.toFront(this);
         // 操作栏的显隐在这里同步（此刻在它的渲染之前）：它自己的渲染前回调对隐藏控件不会执行。
-        if (this.batchBar != null) this.batchBar.setHidden(this.trackBatch == null || !this.trackBatch.isActive());
+        if (this.playlistHeader != null && this.heroCover != null) {
+            double arrival = NCMScreen.playlistArrival(this);
+            this.playlistHeader.followCover(arrival);
+            listReveal = DetailHeader.reveal(arrival, .16, .96);
+        }
+        if (this.batchBar != null) {
+            boolean active = this.trackBatch != null && this.trackBatch.isActive();
+            batchProgress = SPlayerStyle.approach(batchProgress, active ? 1f : 0f);
+            this.batchBar.setHidden(!active);
+            if (active) this.batchBar.setAlpha(DetailHeader.reveal(batchProgress, .65, 1));
+        }
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.musicsPanel != null && this.musicsPanel.isScrollActive());
-        this.buildPendingMusicWidgets();
+        if (playlistSearch != null && playlistSearch.isFocused() && musicsPanel != null) musicsPanel.prepareSearch();
         this.autoScrollToPlayingIfNeeded();
         super.onRender(mouseX, mouseY);
     }
@@ -240,13 +262,12 @@ public class PlaylistPanel extends NCMPanel {
         return this.musicsLoading;
     }
 
-    /** 歌曲行分帧构建：先发布首屏，余下行在后续渲染帧里补齐，避免大歌单回调卡住主线程。 */
-    private static final int MUSIC_WIDGET_BUILD_BATCH = 32;
-    private static final long MUSIC_WIDGET_BUILD_BUDGET_NANOS = 750_000L;
-    private ScrollPanel musicsPanel;
+    private PlaylistViewport musicsPanel;
+    /** Page snapshot used by the viewport factory, never a list of widget instances. */
     private List<Music> pendingMusicBuild;
-    private int pendingMusicIndex;
     private String musicFilterText = "";
+    private PlaylistSearchIndex.Sort sortOrder = PlaylistSearchIndex.Sort.ORIGINAL;
+    private double restoreOffset = -1;
     private boolean emptyMusicMessageAdded;
 
     /**
@@ -256,10 +277,7 @@ public class PlaylistPanel extends NCMPanel {
      * 展示键比对，跨源替身也认）；点击把列表滚到那一行，行上本来就有 EQ 条与主题高亮，
      * 这里不再另做选中动画。</p>
      *
-     * <p>自动滚走 {@code NcmSheet.scrollHeroIntoViewIfNeeded} 同一套「只一次」闸：曲目行是
-     * 分帧批量建的，定位目标那行没建出来之前不动（offset 算出来必是错的）；等全量建完、
-     * 打开后的头几帧里滚一次，用户随后手动滚动不受到任何约束。仅当打开的就是
-     * {@code CloudMusic.currentPlaylistContext} 那张单时才触发——在别的歌单页上乱滚是惊吓。</p>
+     * <p>视口高度就绪后按原始位置映射到当前筛选结果，页面生命周期只自动定位一次。</p>
      */
     private boolean autoScrolledToPlaying;
 
@@ -274,13 +292,14 @@ public class PlaylistPanel extends NCMPanel {
         this.asyncErrorDetail = null;
         this.musicsLoading = true;
         this.musicsPanel = null;
+        this.playlistSearch = null;
         this.playlistHeader = null;
+        this.heroCover = null;
+        batchProgress = 0f;
+        listReveal = 1f;
         this.contentSlot = null;
         this.pendingMusicBuild = null;
-        this.pendingMusicIndex = 0;
-        this.musicFilterText = "";
         this.emptyMusicMessageAdded = false;
-        this.listTailSpacerAdded = false;
 
         final boolean searchLayout = this.playList.isSearchResultList() && this.plainTitle == null
                 && this.asyncPlaylistLoader == null;
@@ -299,7 +318,8 @@ public class PlaylistPanel extends NCMPanel {
             // 带页头时读页头此刻的高度：它随折叠在两个档位之间连续变化，列表跟着让位。
             double offsetY = searchLayout ? 18.0 : header.height();
             // 批量模式的操作栏挤在页头与列表之间（SPlayer 把它做成列表的固定表头），列表跟着让位。
-            if (this.trackBatch != null && this.trackBatch.isActive()) offsetY += BATCH_BAR_HEIGHT;
+            offsetY += BATCH_BAR_HEIGHT * batchProgress;
+            if (rwMusicsContainer.getWidgetAlpha() != listReveal) rwMusicsContainer.setAlpha(listReveal);
             rwMusicsContainer.setBounds(
                     Math.max(0.0, this.getWidth() - TRACK_LIST_SIDE_INSET * 2),
                     Math.max(0.0, this.getHeight() - offsetY - bottomSafeInset)
@@ -308,11 +328,12 @@ public class PlaylistPanel extends NCMPanel {
         });
 
         this.contentSlot = new SPlayerContentSlot();
+        this.contentSlot.stateWidget().deferSpinner();
         this.contentSlot.setBeforeRenderCallback(() -> this.contentSlot.setBounds(
                 0, 0, Math.max(1.0, rwMusicsContainer.getWidth()), Math.max(1.0, rwMusicsContainer.getHeight())));
         rwMusicsContainer.addChild(this.contentSlot);
 
-        final ScrollPanel musicsPanel = new ScrollPanel();
+        final PlaylistViewport musicsPanel = new PlaylistViewport(revealQueue, this::createMusicRow);
         this.musicsPanel = musicsPanel;
 
         this.contentSlot.contentHost().addChild(musicsPanel);
@@ -358,7 +379,7 @@ public class PlaylistPanel extends NCMPanel {
             if (!cachedSync) {
                 this.contentSlot.showLoading(null);
             }
-            this.playList.loadMusicsWithCallback(musics -> this.deliverLoadedTracks(musics, cachedSync));
+            bindTracks(this.playList, cachedSync, this.asyncLoadGeneration);
         }
 
         // 批量操作栏在 onInit 里一次建好（进 / 出批量模式只切它的显隐），否则每次进入都要重建子控件。
@@ -392,6 +413,9 @@ public class PlaylistPanel extends NCMPanel {
                 if (generation != this.asyncLoadGeneration
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)) {
+                    if (generation == this.asyncLoadGeneration) resumeLoadOnReturn(() -> {
+                        if (generation == this.asyncLoadGeneration) startAsyncPlaylistLoad();
+                    });
                     return;
                 }
                 if (failure != null) {
@@ -408,23 +432,57 @@ public class PlaylistPanel extends NCMPanel {
                     return;
                 }
                 this.playList = resolved;
-                resolved.loadMusicsWithCallback(musics -> this.deliverLoadedTracks(musics, false));
+                this.trackBatch.bindPlaylist(resolved);
+                bindTracks(resolved, false, generation);
             });
         });
     }
 
-    private void deliverLoadedTracks(List<Music> musics, boolean snapImmediately) {
-        if (this.musicsPanel != null) {
-            this.musicsPanel.getChildren().clear();
+    private void bindTracks(PlayList source, boolean snapImmediately, long generation) {
+        NCMScreen screen = NCMScreen.getInstance();
+        PageRequest request = new PageRequest(generation, screen.getContentHostGeneration());
+        source.loadMusicsWithCallback(musics -> {
+            if (source != this.playList) return;
+            // 已缓存的同步首屏在挂入宿主前完成，异步返回必须还在当前页。
+            switch (request.action(this.asyncLoadGeneration, screen.getContentHostGeneration(),
+                    snapImmediately || screen.isContentPanelActive(this))) {
+                case DROP -> { }
+                case RELOAD -> resumeLoadOnReturn(() -> {
+                    if (generation == this.asyncLoadGeneration && source == this.playList) {
+                        bindTracks(source, false, generation);
+                    }
+                });
+                case APPLY -> this.deliverLoadedTracks(musics, snapImmediately);
+            }
+        });
+    }
+
+    public void refreshTracks() {
+        if (!playList.isLocalPlaylist() || musicsPanel == null || pendingMusicBuild == null) {
+            if (musicsPanel != null && pendingMusicBuild != null) restoreOffset = musicsPanel.actualScrollOffset;
+            onInit();
+            return;
         }
+        menu.close();
+        pendingMusicBuild = new ArrayList<>(loadedMusics());
+        playingRowMusicCount = -1;
+        musicsPanel.updateLocal(pendingMusicBuild, sortOrder, musicFilterText);
+        emptyMusicMessageAdded = false;
+        if (pendingMusicBuild.isEmpty()) addEmptyMusicMessage();
+        else contentSlot.showContent();
+    }
+
+    private void deliverLoadedTracks(List<Music> musics, boolean snapImmediately) {
         this.emptyMusicMessageAdded = false;
-        this.listTailSpacerAdded = false;
         this.pendingMusicBuild = musics == null ? new ArrayList<>() : new ArrayList<>(musics);
-        this.pendingMusicIndex = 0;
         this.playingRowMusicCount = -1;
         this.revealQueue.restart();
         this.musicsLoading = false;
         this.buildPendingMusicWidgets();
+        if (restoreOffset >= 0) {
+            musicsPanel.actualScrollOffset = musicsPanel.targetScrollOffset = restoreOffset;
+            restoreOffset = -1;
+        }
         if (this.contentSlot == null || this.emptyMusicMessageAdded) return;
         if (snapImmediately) {
             this.contentSlot.snapToContent();
@@ -449,15 +507,16 @@ public class PlaylistPanel extends NCMPanel {
                     .titleNote(() -> this.songCount() == 0 ? "" : "共 " + this.songCount() + " 首", SPlayerIcons.MUSIC);
         } else {
             RoundedImageWidget cover = new RoundedImageWidget(this.playList.getCoverLocation(), 0, 0, 0, 0);
-            cover.fadeIn();
+            cover.fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f));
             cover.setLinearFilter(true);
             this.addChild(cover);
             this.heroCover = cover;
-            this.loadCover();
+            this.bindDetailArtwork(cover);
+            if (cardArtwork == null) this.loadCover();
             header.cover(cover, false)
                     .title(this.playList::getName)
                     .titleIcons(this.sourceIcon(), this.typeIcon())
-                    .collapsible(new PlaylistFacts(), PlaylistFacts.HEIGHT);
+                    .collapsible(new PlaylistFacts(() -> this.playList), PlaylistFacts.HEIGHT);
             cover.setBeforeRenderCallback(() -> {
                 if (PlaylistCoverHero.consumeHandoff(this)) {
                     cover.setAlpha(1.0f);
@@ -468,7 +527,8 @@ public class PlaylistPanel extends NCMPanel {
                 PlaylistCoverHero.setTarget(this, this.playList, cover.getX(), cover.getY(),
                         cover.getWidth(), cover.getRadius(), null);
             });
-            cover.setLocImg(() -> PlaylistCoverHero.coversYield(this) ? null : this.playList.getCoverLocation());
+            cover.setLocImg(() -> PlaylistCoverHero.coversYield(this) ? null
+                    : cardArtwork != null ? cardArtwork : this.playList.getCoverLocation());
         }
 
         SPlayerButton btnPlay = SPlayerButton.pill(SPlayerIcons.PLAY, "播放全部", SPlayerButton.Variant.SECONDARY)
@@ -531,11 +591,16 @@ public class PlaylistPanel extends NCMPanel {
         });
 
         SPlayerSearchField search = new SPlayerSearchField();
+        this.playlistSearch = search;
+        search.setText(musicFilterText);
         this.addChild(search);
         header.search(search);
         search.setTextChangedCallback(text -> {
-            this.musicFilterText = text == null ? "" : text.trim().toLowerCase();
+            this.musicFilterText = text == null ? "" : text;
             this.applyMusicFilter();
+            if (trackBatch != null && trackBatch.isActive() && !trackBatch.isEmpty()) {
+                trackBatch.retainVisible(musicsPanel.visibleSongs());
+            }
         });
         this.setOnKeyTypedCallback((character, keyCode) -> {
             if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_G)) {
@@ -558,6 +623,26 @@ public class PlaylistPanel extends NCMPanel {
             this.trackBatch.enter();
             this.menu.close();
         }));
+        if (pendingMusicBuild != null && pendingMusicBuild.size() > 1) {
+            var orders = PlaylistSearchIndex.Sort.values();
+            DropdownMenu.Item[] options = new DropdownMenu.Item[orders.length];
+            for (int i = 0; i < orders.length; i++) {
+                var order = orders[i];
+                String icon = switch (order) {
+                    case ORIGINAL -> SPlayerIcons.SORT_ORIGINAL;
+                    case REVERSE -> SPlayerIcons.SORT_REVERSE;
+                    case NAME -> SPlayerIcons.SORT_NAME;
+                    case DURATION -> SPlayerIcons.CLOCK;
+                };
+                options[i] = DropdownMenu.Item.item(order == sortOrder ? SPlayerIcons.CHECK : icon,
+                        order.label, () -> {
+                            if (sortOrder == order) return;
+                            sortOrder = order;
+                            musicsPanel.sort(order, musicFilterText);
+                        });
+            }
+            items.add(DropdownMenu.Item.submenu(SPlayerIcons.LIST_MUSIC, "显示排序", options));
+        }
         // 「排进房间」= 把这一整张单子挂到一起听的队列后面。它只在<b>真的在一间房间里、
         // 而且这台服务端认识这个功能</b>时才出现（频道里不出现：全服共用的房间不该被一个人
         // 倒进一百首）。
@@ -606,11 +691,11 @@ public class PlaylistPanel extends NCMPanel {
                                 boolean qq = this.ownQQPlaylist();
                                 boolean bodian = this.ownBodianCloudPlaylist();
                                 boolean ok = netease
-                                        ? NeteaseMusicService.deleteNeteasePlaylist(this.playList.getId()).isEmpty()
+                                        ? NeteaseLibrary.deleteNeteasePlaylist(this.playList.getId()).isEmpty()
                                         : bodian
-                                        ? com.muoniumplayer.core.ncm.music.BodianMusicService.deletePlaylist(
+                                        ? com.muoniumplayer.core.ncm.bodian.BodianMusicService.deletePlaylist(
                                         this.playList.getPlatformPlaylistId())
-                                        : qq ? NeteaseMusicService.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
+                                        : qq ? MusicServices.QQ.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
                                         : QishuiMusicService.deleteCloudPlaylist(this.playList.getPlatformPlaylistId());
                                 MultiThreadingUtil.runOnMainThread(() -> {
                                     DownloadDynamicIsland.showModelOperationResult(netease ? "网易云歌单"
@@ -643,6 +728,9 @@ public class PlaylistPanel extends NCMPanel {
      * <p>按钮每次点击时现读状态，不缓存：选择集每点一行就变，缓存的话按钮的可用态会慢一拍。</p>
      */
     private final class BatchBar extends Panel {
+        private int lastCount = -1;
+        private String countLabel;
+        private float countReveal;
         private final TrackBatch batch;
         private final SPlayerButton invert;
         private final SPlayerButton playNext;
@@ -650,6 +738,12 @@ public class PlaylistPanel extends NCMPanel {
         private final SPlayerButton exit;
         /** 全选复选框的命中区：整块可点，比 16px 的方框本身大，才好点中。 */
         private final Panel selectAllBox = new Panel();
+        private final SPlayerButton[] trailing;
+
+        @Override
+        protected boolean shouldClickChildren(double mouseX, double mouseY) {
+            return batch.isActive() && getWidgetAlpha() > 0f && testHovered(mouseX, mouseY);
+        }
 
         BatchBar(TrackBatch batch) {
             this.batch = batch;
@@ -662,18 +756,19 @@ public class PlaylistPanel extends NCMPanel {
                     .iconSize(SPlayerStyle.px(14));
             this.exit = SPlayerButton.pill(SPlayerIcons.CLOSE, "退出", SPlayerButton.Variant.GHOST)
                     .iconSize(SPlayerStyle.px(14));
+            trailing = new SPlayerButton[]{remove, playNext, invert};
             // 复选框最后加：画在按钮之上，点击也最先归它。
             this.addChild(this.invert, this.playNext, this.remove, this.exit, this.selectAllBox);
             this.selectAllBox.setShouldOverrideMouseCursor(true);
 
             this.selectAllBox.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return true;
-                this.batch.toggleAll(PlaylistPanel.this.loadedMusics());
+                this.batch.toggleAll(musicsPanel.visibleSongs());
                 return true;
             });
             this.invert.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return true;
-                this.batch.invert(PlaylistPanel.this.loadedMusics());
+                this.batch.invert(musicsPanel.visibleSongs());
                 return true;
             });
             this.playNext.setOnClickCallback((x, y, button) -> {
@@ -701,13 +796,13 @@ public class PlaylistPanel extends NCMPanel {
                 // 在这里 setHidden 会把自己锁死在隐藏态）。走到这里说明操作栏此刻可见。
                 // 贴在页头下沿（搜索结果页没有页头，从 18 起），与列表容器让出的位置是同一个数。
                 double top = PlaylistPanel.this.playlistHeader == null ? 18.0 : PlaylistPanel.this.playlistHeader.height();
-                this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT);
+                this.setBounds(PlaylistPanel.this.getWidth(), BATCH_BAR_HEIGHT * batchProgress);
                 this.setPosition(0, top);
-                int total = PlaylistPanel.this.loadedMusics().size();
+                int total = musicsPanel.uniformRowCount();
                 boolean any = !this.batch.isEmpty();
-                // 全选框落在列表那一列上（与行的序号位同一条左缘），后面接「已选 N 首」。
-                double inset = TRACK_LIST_SIDE_INSET + SPlayerStyle.px(12);
+                // 全选与逐行复选框共用列中心，点击区比方框更宽。
                 double hitSize = SPlayerStyle.px(28);
+                double inset = TRACK_LIST_SIDE_INSET + MusicWidget.TRACK_INDEX_CENTER - hitSize * .5;
                 this.selectAllBox.setBounds(inset, (this.getHeight() - hitSize) * .5, hitSize, hitSize);
                 this.selectAllBox.setHidden(total == 0);
                 double buttonHeight = SPlayerStyle.px(28);
@@ -716,7 +811,7 @@ public class PlaylistPanel extends NCMPanel {
                 this.remove.setHidden(!this.batch.canRemove());
                 this.invert.setHidden(total == 0);
                 this.playNext.setHidden(total == 0);
-                this.invert.disabled(() -> !any);
+                this.invert.disabled(() -> musicsPanel.uniformRowCount() == 0);
                 this.playNext.disabled(() -> !any);
                 this.remove.disabled(() -> !any);
                 // 右侧动作从右往左排；「退出」与前面那组之间留一条竖线的位置（SDivider）。
@@ -724,7 +819,6 @@ public class PlaylistPanel extends NCMPanel {
                 this.exit.setBounds(right - this.exit.preferredWidth(buttonHeight), buttonY,
                         this.exit.preferredWidth(buttonHeight), buttonHeight);
                 right = this.exit.getRelativeX() - SPlayerStyle.px(8) - SPlayerStyle.px(1) - SPlayerStyle.px(8);
-                SPlayerButton[] trailing = {this.remove, this.playNext, this.invert};
                 for (SPlayerButton button : trailing) {
                     if (button.isHidden()) continue;
                     double width = button.preferredWidth(buttonHeight);
@@ -740,11 +834,11 @@ public class PlaylistPanel extends NCMPanel {
             // 铺一条与页面同色的底：把页头和列表隔开，第一行不再读起来像压在操作栏上。
             SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), 0,
                     SPlayerStyle.a(SPlayerStyle.surface(), 1.0, alpha));
-            int total = PlaylistPanel.this.loadedMusics().size();
+            int total = musicsPanel.uniformRowCount();
             if (total == 0) return;
             int selected = this.batch.size();
             double centerY = this.getY() + this.getHeight() * .5;
-            double centerX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() * .5;
+            double centerX = this.selectAllBox.getX() + this.selectAllBox.getWidth() * .5;
             // SCheckbox small：16px、rounded-[5px]；选中或半选时主色实心，否则 on-surface/35 描边。
             double box = SPlayerStyle.px(16);
             double left = centerX - box * .5;
@@ -759,11 +853,16 @@ public class PlaylistPanel extends NCMPanel {
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .35, alpha));
             }
             // 「已选 N 首」：text-on-surface-variant；可用宽度到最左边那颗动作按钮为止，放不下就截断。
-            double textX = this.selectAllBox.getRelativeX() + this.selectAllBox.getWidth() + SPlayerStyle.px(8);
-            String label = selected > 0 ? "已选 " + selected + " 首" : "未选择";
-            SPlayerStyle.text(SPlayerStyle.textSm(false), label, textX, centerY,
-                    Math.max(1.0, this.invert.getRelativeX() - SPlayerStyle.px(8) - textX),
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+            double textX = this.getX() + TRACK_LIST_SIDE_INSET + MusicWidget.TRACK_ROW_COVER_LEFT_INSET;
+            if (selected != lastCount) {
+                countReveal = lastCount < 0 ? 1f : .55f;
+                lastCount = selected;
+                countLabel = selected > 0 ? "已选 " + selected + " 首" : "未选择";
+            }
+            countReveal = SPlayerStyle.approach(countReveal, 1f);
+            SPlayerStyle.text(SPlayerStyle.textSm(false), countLabel, textX, centerY,
+                    Math.max(1.0, this.invert.getX() - SPlayerStyle.px(8) - textX),
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), countReveal, alpha));
         }
     }
 
@@ -796,155 +895,38 @@ public class PlaylistPanel extends NCMPanel {
     }
 
     /**
-     * 页头里会随折叠收起的那一段（SPlayer 的「可折叠区」）：一行简介，下面一行带图标的元信息 ——
-     * 创建者、共几首、约多长时间。都是 {@code text-sm}；简介 {@code on-surface-variant/70}，
-     * 元信息 {@code /50} 且 {@code leading-none}。高度 = 20 + 8（gap-2）+ 14。
-     */
-    private final class PlaylistFacts extends Panel {
-        static final double LINE = SPlayerStyle.px(20);
-        static final double GAP = SPlayerStyle.px(8);
-        static final double META_LINE = SPlayerStyle.px(14);
-        static final double HEIGHT = LINE + GAP + META_LINE;
-
-        private List<Music> cachedMusics;
-        private int cachedSize = -1;
-        private long cachedDurationMillis;
-
-        PlaylistFacts() {
-            this.setClickable(false);
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            double x = this.getX();
-            double width = this.getWidth();
-            float alpha = this.getAlpha();
-            CFontRenderer font = SPlayerStyle.textSm(false);
-            String description = PlaylistPanel.this.playList.getDescription();
-            description = description == null ? "" : description.trim();
-            SPlayerStyle.text(font, description.isEmpty() ? "还没有描述哦~" : description, x,
-                    this.getY() + LINE * .5, width,
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
-
-            List<Music> musics = PlaylistPanel.this.playList.getMusics();
-            if (musics != this.cachedMusics || musics == null || musics.size() != this.cachedSize) {
-                // 大歌单逐首累加不是每帧都算得起的事：列表对象没换、首数没变就沿用上一次的总和。
-                this.cachedMusics = musics;
-                this.cachedSize = musics == null ? -1 : musics.size();
-                this.cachedDurationMillis = musics == null ? 0L : musics.stream().mapToLong(Music::getDuration).sum();
-            }
-            int meta = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha);
-            double centerY = this.getY() + LINE + GAP + META_LINE * .5;
-            String creator = PlaylistPanel.this.creatorName();
-            double cursor = creator.isEmpty() ? x : this.fact(x, centerY, SPlayerIcons.USER, creator, font, meta, x + width);
-            cursor = this.fact(cursor, centerY, SPlayerIcons.LIST_MUSIC, "共 " + PlaylistPanel.this.songCount() + " 首",
-                    font, meta, x + width);
-            String duration = this.cachedDurationMillis > 0 ? formatClock(this.cachedDurationMillis) : "";
-            if (!duration.isEmpty()) {
-                this.fact(cursor, centerY, SPlayerIcons.HOURGLASS, "约 " + duration, font, meta, x + width);
-            }
-        }
-
-        /** 「图标 + 文字」一项：项内 {@code gap-1}，项与项之间 {@code gap-3}。返回下一项的起点。 */
-        private double fact(double x, double centerY, String icon, String text, CFontRenderer font, int color,
-                            double limit) {
-            double iconSize = SPlayerStyle.px(14);
-            SPlayerIcons.draw(icon, x + iconSize * .5, centerY, iconSize, color);
-            double textX = x + iconSize + SPlayerStyle.px(4);
-            String shown = SPlayerStyle.truncate(font, text, limit - textX);
-            font.drawString(shown, textX, SPlayerStyle.centeredTextY(font, centerY), color);
-            return textX + font.getStringWidthD(shown) + SPlayerStyle.px(12);
-        }
-    }
-
-    /**
-     * 元信息行里的创建者。没有创建者时退到「这张单来自哪个平台」。本地单不能这么退：它的 platform
-     * 字段顶着 NETEASE（那只是它被造出来时所处的世界），照抄就会在本机自建的单子上写「网易云」。
-     */
-    private String creatorName() {
-        if (this.playList.isLocalPlaylist()) return "Mu本地";
-        User creator = this.playList.getCreator();
-        String creatorText = creator == null ? "" : creator.getName();
-        if ((creatorText == null || creatorText.trim().isEmpty())
-                && this.playList.isSearchCollection() && this.playList.getDescription() != null) {
-            creatorText = this.playList.getDescription().trim();
-        }
-        return creatorText == null || creatorText.trim().isEmpty()
-                ? this.playList.getPlatform().getDisplayName() : creatorText;
-    }
-
-    /** SPlayer 的 {@code formatTime}：不足一小时 {@code m:ss}，够一小时 {@code h:mm:ss}。 */
-    private static String formatClock(long totalMillis) {
-        long totalSeconds = totalMillis / 1000;
-        long hours = totalSeconds / 3600;
-        long minutes = (totalSeconds % 3600) / 60;
-        long seconds = totalSeconds % 60;
-        return hours > 0
-                ? String.format("%d:%02d:%02d", hours, minutes, seconds)
-                : String.format("%d:%02d", minutes, seconds);
-    }
-
-    /**
      * 列表末尾补一行空白：给右下角那两枚浮动按钮让位（SPlayer 给列表留了 80px 的底边距），
      * 否则滚到底时最后一行右端的时长和操作图标会被钮压住。它不是歌曲行，筛选、定位、行号都不认它。
      */
     private void addListTailSpacer() {
-        if (this.listTailSpacerAdded || this.musicsPanel == null) return;
-        this.listTailSpacerAdded = true;
-        Panel spacer = new Panel();
-        spacer.setClickable(false);
-        // 等高排版会把子控件统一设成行高；这里显式写一遍，筛选态（非等高排版）下也是这个高度。
-        spacer.setBeforeRenderCallback(() -> spacer.setBounds(spacer.getParentWidth(), 30.0));
-        this.musicsPanel.addChild(spacer);
+        this.musicsPanel.reserveTail();
     }
 
-    /**
-     * 每帧只构建一小批歌曲行。歌曲对象已经在后台线程准备好，真正昂贵的是 MusicWidget
-     * 及其子控件树的创建和首次布局；把它摊到渲染帧之间可以避免大歌单打开/滚动时长帧。
-     */
+    /** Publish the entire scroll range now. Only layout requests actual row widgets. */
     private void buildPendingMusicWidgets() {
-        if (this.musicsPanel == null || this.pendingMusicBuild == null) return;
-
-        int total = this.pendingMusicBuild.size();
-        int batchSize = com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()
-                ? 2 : MUSIC_WIDGET_BUILD_BATCH;
-        int end = Math.min(total, this.pendingMusicIndex + batchSize);
-        if (this.pendingMusicIndex < end) {
-            long startedAt = System.nanoTime();
-            List<AbstractWidget<?>> batch = new ArrayList<>(end - this.pendingMusicIndex);
-            while (this.pendingMusicIndex < end) {
-                int index = this.pendingMusicIndex++;
-                MusicWidget musicWidget = new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,
-                        TRACK_ROW_COVER_LEFT_INSET);
-                musicWidget.setShouldOverrideMouseCursor(true);
-                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    musicWidget.setEntranceAnimation(this.revealQueue);
-                }
-                // 右键菜单与页头「…」共用同一个浮层：两者不会同时打开，共用省一份置顶管理。
-                musicWidget.setContextMenuHost(this.menu);
-                musicWidget.setBatch(this.trackBatch);
-                if (!this.musicFilterText.isEmpty()) {
-                    musicWidget.setHidden(!matchesMusicFilter(musicWidget.music, this.musicFilterText));
-                }
-                batch.add(musicWidget);
-                if (System.nanoTime() - startedAt >= MUSIC_WIDGET_BUILD_BUDGET_NANOS) break;
-            }
-            this.musicsPanel.addChild(batch);
+        if (musicsPanel == null || pendingMusicBuild == null) return;
+        musicsPanel.replace(playList, pendingMusicBuild);
+        int total = pendingMusicBuild.size();
+        if (total == 0 && (playList.isLocalPlaylist() || asyncPlaylistLoader != null)) {
+            addEmptyMusicMessage();
+        } else if (total > 0) {
+            addListTailSpacer();
+            if (sortOrder != PlaylistSearchIndex.Sort.ORIGINAL) musicsPanel.sort(sortOrder, musicFilterText);
+            else applyMusicFilter();
         }
+    }
 
-        if (this.pendingMusicIndex >= total) {
-            this.pendingMusicBuild = null;
-            if (total == 0 && (this.playList.isLocalPlaylist() || this.asyncPlaylistLoader != null)) {
-                addEmptyMusicMessage();
-            } else if (total > 0) {
-                addListTailSpacer();
-            }
-        }
+    private MusicWidget createMusicRow(int index) {
+        MusicWidget row = new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,
+                MusicWidget.RowLayout.COMPACT);
+        row.setShouldOverrideMouseCursor(true);
+        row.setContextMenuHost(menu);
+        row.setBatch(trackBatch);
+        return row;
     }
 
     private void addEmptyMusicMessage() {
         if (this.emptyMusicMessageAdded || this.musicsPanel == null) return;
-        this.musicsPanel.setUniformVerticalItemHeight(-1.0);
         this.emptyMusicMessageAdded = true;
         if (this.contentSlot != null) {
             if (this.asyncPlaylistLoader != null && !this.playList.isLocalPlaylist()) {
@@ -960,15 +942,7 @@ public class PlaylistPanel extends NCMPanel {
     }
 
     private void applyMusicFilter() {
-        if (this.musicsPanel == null) return;
-        // 无筛选时歌曲行恒为 30px，恢复等高快速路径；筛选会隐藏行，必须回到通用排版。
-        this.musicsPanel.setUniformVerticalItemHeight(this.musicFilterText.isEmpty() ? 30.0 : -1.0);
-        for (AbstractWidget<?> child : this.musicsPanel.getChildren()) {
-            if (child instanceof MusicWidget) {
-                MusicWidget widget = (MusicWidget) child;
-                widget.setHidden(!matchesMusicFilter(widget.music, this.musicFilterText));
-            }
-        }
+        if (musicsPanel != null) musicsPanel.filter(musicFilterText);
     }
 
     static boolean matchesMusicFilter(Music music, String filter) {
@@ -1002,7 +976,7 @@ public class PlaylistPanel extends NCMPanel {
                     && KuGouMusicService.listIdOf(playList.getPlatformPlaylistId()).isEmpty();
         }
         if (playList.getPlatform() == MusicPlatform.BODIAN) {
-            return NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN)
+            return MusicServices.isLoggedIn(MusicPlatform.BODIAN)
                     && !ownBodianCloudPlaylist();
         }
         if (playList.getPlatform() != MusicPlatform.NETEASE) {
@@ -1030,7 +1004,7 @@ public class PlaylistPanel extends NCMPanel {
                 && playList.getPlatform() == MusicPlatform.QQ
                 && playList.getPlatformPlaylistId() != null
                 && playList.getPlatformPlaylistId().matches("[1-9][0-9]{0,18}")
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+                && MusicServices.isLoggedIn(MusicPlatform.QQ);
     }
 
     private boolean ownBodianCloudPlaylist() {
@@ -1039,7 +1013,7 @@ public class PlaylistPanel extends NCMPanel {
                 && playList.getPlatformPlaylistId() != null
                 && playList.getPlatformPlaylistId().startsWith("pl-5-")
                 && !BodianMusicService.isVirtualPlaylistId(playList.getPlatformPlaylistId())
-                && NeteaseMusicService.isLoggedIn(MusicPlatform.BODIAN);
+                && MusicServices.isLoggedIn(MusicPlatform.BODIAN);
     }
 
     /**
@@ -1058,8 +1032,8 @@ public class PlaylistPanel extends NCMPanel {
                 || list.getCreator().getId() != CloudMusic.profile.getId()) {
             return false;
         }
-        // 红心单的识别口径只有一份，在 NeteaseMusicService 里（侧栏固定栏目、心动模式用的也是它）。
-        return list.getId() != NeteaseMusicService.likedNeteasePlaylistId();
+        // 红心单的识别口径只有一份，在 MusicServices 里（侧栏固定栏目、心动模式用的也是它）。
+        return list.getId() != NeteaseLibrary.likedNeteasePlaylistId();
     }
 
     private void loadCover() {
@@ -1095,16 +1069,14 @@ public class PlaylistPanel extends NCMPanel {
     private int cachedPlayingRow = -1;
 
     private boolean playlistContainsCurrentTrack() {
-        return playingRowOffset() >= 0;
+        return musicsPanel != null && musicsPanel.rowOf(playingRowOffset()) >= 0;
     }
 
     /** 定位按钮：把当前播放那行滚进视口并多留一点余量，让它不被列表上下沿贴边裁掉。 */
     private void scrollToPlayingTrack() {
         if (this.musicsPanel == null) return;
-        int row = playingRowOffset();
+        int row = musicsPanel.rowOf(playingRowOffset());
         if (row < 0) return;
-        // 统一 30px 快照行高（spacing 0）；过滤态下行高不再是常量，但按钮在过滤时可点与否
-        // 不受影响——不精确算也只会差出小半行，比在每帧回调里累计可见行高便宜得多。
         double offset = row * 30.0;
         double viewport = this.musicsPanel.getHeight();
         if (viewport > 0) {
@@ -1142,15 +1114,11 @@ public class PlaylistPanel extends NCMPanel {
     }
 
     /**
-     * 打开页面时自动滚到正在播放的那一行（只一次）。三道闸缺一不可：
-     * 只在「打开的就是当前队列来源的那张单」时触发、曲目行全量建完才动（分帧构建没到目标行时
-     * offset 是错的）、布尔闸保证整个面板生命周期只滚这一回——用户随后往哪滚都随他。
+     * 视口尺寸和歌曲数据就绪后自动定位一次，不等待目标行实例化。
      */
     private void autoScrollToPlayingIfNeeded() {
-        if (this.autoScrolledToPlaying) return;
-        if (this.pendingMusicBuild != null) return;   // 行还没建完
+        if (this.autoScrolledToPlaying || pendingMusicBuild == null || pendingMusicBuild.isEmpty()) return;
         if (this.musicsPanel == null || this.musicsPanel.getHeight() <= 1.0) return;
-        if (this.musicsPanel.getChildren().isEmpty()) return;
         // 只认「这张单就是当前队列的来源」：正在放的是搜索队列/别的歌单时，打开这张单不滚。
         PlayList context = CloudMusic.currentPlaylistContext;
         boolean fromThisList = context != null && context == this.playList;

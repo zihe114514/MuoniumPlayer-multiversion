@@ -6,8 +6,13 @@ final class PlayerOpeningReveal {
     private double base, controls, page;
     private boolean baseReady, controlsReady, pageReady;
 
+    static int nextStage(int prepared, boolean hasPage) {
+        return hasPage ? 0 : Math.min(4, prepared) + 1;
+    }
+
     void reset(int layoutStage) {
-        baseReady = controlsReady = layoutStage == 0 || layoutStage >= 5;
+        baseReady = layoutStage == 0 || layoutStage >= 3;
+        controlsReady = layoutStage == 0 || layoutStage >= 4;
         pageReady = layoutStage == 0;
         base = baseReady ? 1.0 : 0.0;
         controls = controlsReady ? 1.0 : 0.0;

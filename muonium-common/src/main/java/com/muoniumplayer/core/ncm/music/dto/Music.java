@@ -9,21 +9,24 @@ import lombok.Setter;
 import lombok.ToString;
 import com.muoniumplayer.core.music.source.Track;
 import com.muoniumplayer.core.ncm.RequestUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.Quality;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
+import com.muoniumplayer.core.ncm.music.switching.NeteaseGreyUnblocker;
+import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
+import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
 
@@ -34,33 +37,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 @Data
 public class Music {
 
     private static final long PLAY_URL_RESOLVE_TIMEOUT_SECONDS = 10L;
-    // GD Studio 代理解析一个有效第三方 CDN 链接可能比官方 API 慢。 
-    private static final long GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS = 35L;
-    private static final AtomicInteger URL_RESOLVER_THREAD_ID = new AtomicInteger();
-    private static final ExecutorService URL_RESOLVER = Executors.newCachedThreadPool(new ThreadFactory() {
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable,
-                    "Music URL Resolver-" + URL_RESOLVER_THREAD_ID.incrementAndGet());
-            // 底层网络库即使忽略 interrupt，也不能阻止游戏/IDE 退出。
-            thread.setDaemon(true);
-            return thread;
-        }
-    });
 
     static final int STEREO = 8192;
     static final int INSTRUMENTAL = 131072;
@@ -753,7 +735,7 @@ public class Music {
      * 具体实现类的读取点。
      */
     public java.io.File localFile() {
-        return com.muoniumplayer.core.ncm.music.LocalMusicLibrary.fileOf(this);
+        return LocalMusicLibrary.fileOf(this);
     }
 
     /**
@@ -813,7 +795,7 @@ public class Music {
      *
      * <p>拷贝体带上<b>取流与显示必需</b>的静态身份（12 个 final 字段 + source/sourceId/
      * sourceMid/GD 与酷狗主键 + muTrack 缓存 + 会员标记 + 封面链接），{@code equals}
-     * （platform+id）与账本、高亮、队列去重的判据完全不变。刻意<b>不带</b>：解灰 / 换源
+     * （platform+id）供高亮和去重使用，待播账本按对象区分每次插入。刻意<b>不带</b>：解灰 / 换源
      * 徽标、crossSourceSwitched、配对键、解码时长、播放质量、汽水一次性 play_auth ——
      * 这些描述的是「原来那一格的这一次点播」，第二格还没播过，留默认才是对的。</p>
      *
@@ -1181,79 +1163,22 @@ public class Music {
      * 走的是它自己平台的官方链路，恢复旧落点只会让徽标归因到本次根本没参与供流的平台。</p>
      */
     public Tuple<String, String> getPlayUrl() {
-        // 同一首歌同时只解析一次。交接预备、预备期换源救援与真正轮到它时的实播解析
-        // 常常前后脚打到同一首歌上，各自把三档音质探测 + 取流重跑一遍（实机日志里
-        // 同一秒内两条线程对同一首歌发了十次请求）。直链按分钟过期，所以只合并「此刻
-        // 在飞」的那一次，绝不缓存结果。
-        final Object lock = playUrlLock();
-        PlayUrlResolution own = null;
-        while (true) {
-            PlayUrlResolution resolution;
-            synchronized (lock) {
-                if (playUrlInFlight == null) {
-                    // 没人在飞：本次成为首请求者，下面由自己真正去解析。
-                    own = new PlayUrlResolution();
-                    playUrlInFlight = own;
-                    break;
-                }
-                resolution = playUrlInFlight;
-                try {
-                    lock.wait(PLAY_URL_RESOLVE_TIMEOUT_SECONDS * 1000L
-                            + GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS * 1000L);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return null;
-                }
-            }
-            // 首请求者被取消（切歌、预备作废）时它的 null 不代表这首歌取不到流：回到循环
-            // 顶上重新看一眼，此刻票据已被它清掉，于是由自己重解析一次。
-            if (resolution.cancelled) continue;
-            // 超时先到而它还没算完：不干等，按「这次没拿到」交给调用方的既有兜底。
-            return resolution.playUrl;
-        }
-        try {
-            own.playUrl = resolvePlayUrlWithBadge();
-            return own.playUrl;
-        } catch (Throwable failure) {
-            // 抛出（多半是中断）同样不是「没流」的结论，不能交给等待者当成解析结果。
-            own.cancelled = true;
-            throw failure;
-        } finally {
-            // 解析器多把中断吞成「返回 null」，所以以自己的中断位为准：被取消的那一次
-            // 的 null 不代表这首歌取不到流。
-            if (Thread.currentThread().isInterrupted()) own.cancelled = true;
-            synchronized (lock) {
-                // 只有仍然是本次的票据才清：finally 之前不会有新的首请求者，但别靠这个假设。
-                if (playUrlInFlight == own) playUrlInFlight = null;
-                lock.notifyAll();
-            }
-        }
+        return requests().resolve(this::resolvePlayUrlWithBadge,
+                PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
     }
 
-    /** 一次在飞解析的票据：首请求者执行，其余等它的结果。 */
-    private static final class PlayUrlResolution {
-        Tuple<String, String> playUrl;
-        /** 首请求者被取消/异常退出；其结果不作数，等待者需自行重解析。 */
-        boolean cancelled;
-    }
-
-    /**
-     * 解析在途合并用的锁。不能写成 {@code = new Object()} 的字段初始化式：Gson 经
-     * {@code Unsafe.allocateInstance} 建 DTO 时不执行任何初始化式，那把锁就是 null，
-     * {@code synchronized (null)} 会让每一首从歌单解析出来的歌都播不了。
-     * 与 {@link #getPlaybackQuality()} / {@link #getSource()} 同一套惰性兜底写法。
-     */
+    // Gson 分配的对象可能没有执行字段初始化。运行态不参加序列化和数据访问器生成。
     @ToString.Exclude
-    private transient Object playUrlLock;
-    @ToString.Exclude
-    private transient PlayUrlResolution playUrlInFlight;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private transient volatile PlayUrlRequests playUrlRequests;
 
-    private Object playUrlLock() {
-        Object current = playUrlLock;
+    private PlayUrlRequests requests() {
+        PlayUrlRequests current = playUrlRequests;
         if (current != null) return current;
-        synchronized (Music.class) {
-            if (playUrlLock == null) playUrlLock = new Object();
-            return playUrlLock;
+        synchronized (this) {
+            if (playUrlRequests == null) playUrlRequests = new PlayUrlRequests();
+            return playUrlRequests;
         }
     }
 
@@ -1504,7 +1429,7 @@ public class Music {
                         com.muoniumplayer.core.ncm.lxsource.LxQuality.muLevelFor(resolved.quality), 0L);
                 return normalized;
             }
-        }, "LX custom source", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        }, "LX custom source", StreamResolver.EXTENDED_SECONDS);
     }
 
     /**
@@ -1644,31 +1569,27 @@ public class Music {
      */
     private Tuple<String, String> resolveNeteaseUnblock() {
         if (!isNetease()) return null;
-        if (!com.muoniumplayer.core.ncm.music.NeteaseUnblockSettings.isEnabled()) return null;
+        if (!NeteaseUnblockSettings.isEnabled()) return null;
 
         // 先问一次「音乐是否可用」，把真正的灰色歌和一次网络抖动区分开。判定只影响歌曲行上的
         // 「灰」标，不影响是否尝试解灰 —— 官方流已经拿不到了，无论原因都该去找替代源。
-        this.greyDetected = !com.muoniumplayer.core.ncm.music.NeteaseGreyUnblocker.isPlayableOnOfficial(this);
+        this.greyDetected = !NeteaseGreyUnblocker.isPlayableOnOfficial(this);
 
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality;
-        return resolveWithTimeout(new Callable<Tuple<String, String>>() {
-            @Override
-            public Tuple<String, String> call() {
-                com.muoniumplayer.core.ncm.music.NeteaseGreyUnblocker.Result unblocked =
-                        com.muoniumplayer.core.ncm.music.NeteaseGreyUnblocker.unblock(Music.this, requestedQuality);
-                if (unblocked == null) return null;
-                Tuple<String, String> normalized = normalizePlayUrl(new Tuple<>(unblocked.url, unblocked.format));
-                if (normalized == null) return null;
-                unblockedSourceLabel = unblocked.sourceLabel;
-                // 解灰换的是「这一条取流地址」不是「这一首歌」：录取点留下的换源标记若还在
-                // （本曲曾当过兄弟格/替身），这次成功后前缀会念成「已换源 · …」——本次并没有
-                // 换曲目，复位让它回到「解灰 · …」的本义。
-                crossSourceSwitched = false;
-                playbackQuality = detectSourcePlaybackQuality(normalized.getB(), requestedQuality);
-                considerHighestQuality(normalized.getB(), 0L);
-                return normalized;
-            }
-        }, "NetEase grey unblock", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        return resolveWithTimeout(() -> {
+            NeteaseGreyUnblocker.Result unblocked = NeteaseGreyUnblocker.unblock(this, requestedQuality);
+            if (unblocked == null) return null;
+            Tuple<String, String> normalized = normalizePlayUrl(new Tuple<>(unblocked.url, unblocked.format));
+            if (normalized == null) return null;
+            unblockedSourceLabel = unblocked.sourceLabel;
+            // 解灰换的是「这一条取流地址」不是「这一首歌」：录取点留下的换源标记若还在
+            // （本曲曾当过兄弟格/替身），这次成功后前缀会念成「已换源 · …」——本次并没有
+            // 换曲目，复位让它回到「解灰 · …」的本义。
+            crossSourceSwitched = false;
+            playbackQuality = detectSourcePlaybackQuality(normalized.getB(), requestedQuality);
+            considerHighestQuality(normalized.getB(), 0L);
+            return normalized;
+        }, "NetEase grey unblock", StreamResolver.EXTENDED_SECONDS);
     }
 
     /** 非空表示这一首正在播第三方源解出来的流；值就是徽标上显示的源名。 */
@@ -1753,47 +1674,28 @@ public class Music {
      */
     private Tuple<String, String> resolveYouTubePlayUrl() {
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality;
-        return resolveWithTimeout(new Callable<Tuple<String, String>>() {
-            @Override
-            public Tuple<String, String> call() {
-                YouTubeMusicService.ResolveResult result =
-                        YouTubeMusicService.getSongUrl(getSourceId(), requestedQuality);
-                if (result == null) return null;
-                playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
-                considerHighestQuality(result.format, 0L);
-                return new Tuple<>(result.url, result.format);
-            }
-        }, "YouTube Music", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        var result = StreamResolver.youtube(getSourceId(), requestedQuality, getStableKey());
+        if (result == null) return null;
+        playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
+        considerHighestQuality(result.format, 0L);
+        return normalizePlayUrl(new Tuple<>(result.url, result.format));
     }
 
-    /**
-     * 解析 Bilibili 的纯音频 DASH 流。服务偏好 AAC-LC，因为
-     * 内置 JAAD 解码器可靠处理它；分片 MP4 随后流经
-     * 既有的 AAC 解码缓存管线。
-     */
     private Tuple<String, String> resolveQishuiPlayUrl() {
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.STANDARD : CloudMusic.quality;
-        return resolveWithTimeout(new Callable<Tuple<String, String>>() {
-            @Override
-            public Tuple<String, String> call() {
-                QishuiMusicService.ResolveResult result =
-                        QishuiMusicService.getSongUrl(getSourceId(), requestedQuality);
-                if (result == null) return null;
-                setQishuiPlayAuth(result.playAuth);
-                setQishuiActualTier(result.actualTier);
-                setQishuiTrialResolve(!result.full);
-                playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
-                considerHighestQuality(result.format, result.bitrate);
-                return new Tuple<>(result.url, result.format);
-            }
-        }, "Qishui Music", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        var result = StreamResolver.qishui(getSourceId(), requestedQuality, getStableKey());
+        if (result == null) return null;
+        setQishuiPlayAuth(result.playAuth);
+        setQishuiActualTier(result.actualTier);
+        setQishuiTrialResolve(!result.full);
+        playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
+        considerHighestQuality(result.format, result.bitrate);
+        return normalizePlayUrl(new Tuple<>(result.url, result.format));
     }
 
     private Tuple<String, String> resolveBodianPlayUrl() {
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality;
-        BodianMusicService.ResolveResult result = resolveValueWithTimeout(
-                () -> BodianMusicService.getSongUrl(getSourceId(), requestedQuality),
-                "Bodian Music", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        var result = StreamResolver.bodian(getSourceId(), requestedQuality, getStableKey());
         if (result == null) return null;
         playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
         considerHighestQuality(result.format, result.bitrate);
@@ -1803,12 +1705,7 @@ public class Music {
     private Tuple<String, String> resolveBilibiliPlayUrl() {
         final Quality requestedQuality = CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality;
         final String requestedSourceId = getSourceId();
-        BilibiliMusicService.ResolveResult resolved = resolveValueWithTimeout(new Callable<BilibiliMusicService.ResolveResult>() {
-            @Override
-            public BilibiliMusicService.ResolveResult call() {
-                return BilibiliMusicService.getSongUrl(requestedSourceId, requestedQuality);
-            }
-        }, "Bilibili", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        var resolved = StreamResolver.bilibili(requestedSourceId, requestedQuality, getStableKey());
         if (resolved == null) return null;
 
         Tuple<String, String> normalized = normalizePlayUrl(new Tuple<>(resolved.url, resolved.format));
@@ -1849,7 +1746,7 @@ public class Music {
                 considerHighestQuality(result.format, 0L);
                 return new Tuple<>(result.url, result.format);
             }
-        }, "GD Studio", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        }, "GD Studio", StreamResolver.EXTENDED_SECONDS);
     }
 
     /**
@@ -1872,7 +1769,7 @@ public class Music {
                 considerHighestQuality(result.format, 0L);
                 return new Tuple<>(result.url, result.format);
             }
-        }, "GD cross-source fallback", GD_PLAY_URL_RESOLVE_TIMEOUT_SECONDS);
+        }, "GD cross-source fallback", StreamResolver.EXTENDED_SECONDS);
     }
 
     /**
@@ -1973,7 +1870,7 @@ public class Music {
     private Tuple<String, String> resolveWithMuSource(Quality requestedQuality) {
         // 每次请求前复位：上一档音质可能是试听、这一档不是，不能把旧结论带过来。
         this.ownTrialOnly = false;
-        Tuple<String, String> resolved = normalizePlayUrl(NeteaseMusicService.getSongUrl(this, requestedQuality));
+        Tuple<String, String> resolved = normalizePlayUrl(MusicServices.getSongUrl(this, requestedQuality));
         if (resolved != null) {
             // getSongUrl 对所有平台都把取流层的 SongUrl#isTrial 写进了 qqTrialResolve（字段名带 QQ，
             // 但写回是无条件的）。这里说的是「最终交回去的这一条」是不是试听：音质降级时
@@ -2035,23 +1932,9 @@ public class Music {
             return null;
         }
     }
+
     private <T> T resolveValueWithTimeout(Callable<T> resolver, String resolverName, long timeoutSeconds) {
-        Future<T> future = URL_RESOLVER.submit(resolver);
-        try {
-            return future.get(Math.max(1L, timeoutSeconds), TimeUnit.SECONDS);
-        } catch (TimeoutException timeout) {
-            future.cancel(true);
-            System.err.println("[Music] " + resolverName + " URL resolver timed out for " + getStableKey());
-        } catch (InterruptedException interrupted) {
-            future.cancel(true);
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException failure) {
-            future.cancel(true);
-            Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-            System.err.println("[Music] " + resolverName + " URL resolver failed for " + getStableKey()
-                    + ": " + cause.getMessage());
-        }
-        return null;
+        return StreamResolver.await(resolver, resolverName, timeoutSeconds, getStableKey());
     }
 
     private Tuple<String, String> resolveWithTimeout(Callable<Tuple<String, String>> resolver, String resolverName) {
@@ -2060,33 +1943,7 @@ public class Music {
 
     private Tuple<String, String> resolveWithTimeout(Callable<Tuple<String, String>> resolver, String resolverName,
                                                       long timeoutSeconds) {
-        Future<Tuple<String, String>> future = URL_RESOLVER.submit(resolver);
-        try {
-            return normalizePlayUrl(future.get(Math.max(1L, timeoutSeconds), TimeUnit.SECONDS));
-        } catch (TimeoutException timeout) {
-            future.cancel(true);
-            if ("GD Studio".equals(resolverName)) {
-                DownloadDynamicIsland.showGdSourceFailure("GD音乐台", "获取播放链接超时");
-            }
-            System.err.println("[Music] " + resolverName + " URL resolver timed out for " + getStableKey());
-        } catch (InterruptedException interrupted) {
-            future.cancel(true);
-            if ("GD Studio".equals(resolverName)) {
-                DownloadDynamicIsland.showGdSourceFailure("GD音乐台", "获取播放链接被中断");
-            }
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException failure) {
-            future.cancel(true);
-            Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-            if ("GD Studio".equals(resolverName)) {
-                DownloadDynamicIsland.showGdSourceFailure("GD音乐台",
-                        cause.getMessage() == null || cause.getMessage().trim().isEmpty()
-                                ? "获取播放链接失败" : cause.getMessage());
-            }
-            System.err.println("[Music] " + resolverName + " URL resolver failed for " + getStableKey()
-                    + ": " + cause.getMessage());
-        }
-        return null;
+        return normalizePlayUrl(resolveValueWithTimeout(resolver, resolverName, timeoutSeconds));
     }
 
     private PlaybackQuality detectNeteasePlaybackQuality(JsonObject response, String format) {
@@ -2195,18 +2052,18 @@ public class Music {
     public void setLike(boolean like) {
         if (isNetease()) CloudMusicApi.like(this.id, like);
         else if (isQQ()) {
-            if (!com.muoniumplayer.core.ncm.music.NeteaseMusicService.setQQLike(this, like)) {
+            if (!com.muoniumplayer.core.ncm.music.MusicServices.QQ.setQQLike(this, like)) {
                 throw new IllegalStateException("QQ 音乐未确认收藏状态变更");
             }
         }
         else if (isKuGou()) {
-            com.muoniumplayer.core.ncm.music.KuGouMusicService.setLike(this, like);
+            com.muoniumplayer.core.ncm.kugou.KuGouMusicService.setLike(this, like);
         }
         else if (isQishui()) {
-            com.muoniumplayer.core.ncm.music.QishuiMusicService.setTrackLiked(getSourceId(), like);
+            com.muoniumplayer.core.ncm.qishui.QishuiMusicService.setTrackLiked(getSourceId(), like);
         }
         else if (isBodian()) {
-            com.muoniumplayer.core.ncm.music.BodianMusicService.setTrackLiked(getSourceId(), like);
+            com.muoniumplayer.core.ncm.bodian.BodianMusicService.setTrackLiked(getSourceId(), like);
         }
     }
 

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.theme.UiColors;
+
 /** One-frame Material-inspired palette derived from the live player theme. */
 public final class NcmExpressivePalette {
     private static NcmExpressivePalette livePalette;
@@ -114,11 +116,7 @@ public final class NcmExpressivePalette {
     public int error() { return error; }
 
     public static int mix(int from, int to, double amount) {
-        double t = Math.max(0, Math.min(1, amount));
-        int r = (int) Math.round(((from >>> 16) & 255) * (1 - t) + ((to >>> 16) & 255) * t);
-        int g = (int) Math.round(((from >>> 8) & 255) * (1 - t) + ((to >>> 8) & 255) * t);
-        int b = (int) Math.round((from & 255) * (1 - t) + (to & 255) * t);
-        return opaque((r << 16) | (g << 8) | b);
+        return UiColors.mixOpaque(from, to, amount);
     }
 
     public static double contrast(int foreground, int background) {

@@ -1,6 +1,11 @@
 package com.muoniumplayer.compat.mc;
 
+import com.muoniumplayer.compat.d3d12.DxGpu;
+import com.muoniumplayer.render.skija.DxSession;
+
 import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
+import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import com.muoniumplayer.core.utils.logging.Logger;
 
@@ -9,6 +14,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 
 import org.joml.Matrix4f;
+import com.mojang.blaze3d.textures.GpuTextureView;
 
 /**
  * 「更激进的适配」的 26.x 兜底直画调度 —— <b>世界阶段不画、帧末落屏</b>。
@@ -59,7 +65,9 @@ public final class WorldLyricsHudDraw {
      * 光影激活 + 开关开 = 采集模式；否则照旧 submit 进原版管线。
      */
     public static boolean captureModeThisFrame() {
-        return ShaderPackProbe.isActive() && HudConfig.worldLyricsHudDraw
+        return (ShaderPackProbe.isActive() || (DxSession.ready() && Minecraft.getInstance().gui.screen() == null))
+                && HudConfig.worldLyricsHudDraw
+                && (!SkijaImages.usesRasterTextures() || SkijaVulkanLayer.canPresentLyrics())
                 && !LyricPresentRenderer.VIEW.isFailed() && presentMisses < MAX_PRESENT_MISSES;
     }
 
@@ -67,7 +75,7 @@ public final class WorldLyricsHudDraw {
      * 关闭上一帧的提交窗口：有顶点但未消费才算缺席。正常空帧不算失败。
      */
     static void beginWorldFrame() {
-        if (!HudConfig.worldLyricsEnabled || !ShaderPackProbe.isActive() || !HudConfig.worldLyricsHudDraw) {
+        if (!HudConfig.worldLyricsEnabled || (!ShaderPackProbe.isActive() && !DxSession.ready()) || !HudConfig.worldLyricsHudDraw) {
             presentMisses = 0;
         } else if (awaitingPresent && presentMisses < MAX_PRESENT_MISSES
                 && ++presentMisses == MAX_PRESENT_MISSES) {
@@ -288,6 +296,18 @@ public final class WorldLyricsHudDraw {
      * 渲染/后处理/合成之后，画上的像素物理上不可能再被任何 pass 加工。
      */
     public static void presentComposite() {
+        present(null, null);
+    }
+
+    /** The final color view is still owned by MC, before the swapchain blit and the Skija HUD. */
+    public static void presentVulkan(GpuTextureView color) {
+        if (!awaitingPresent && LyricPresentRenderer.quadCount() == 0) return;
+        present(color, null);
+    }
+
+    public static void presentDx(DxGpu gpu) { present(null, gpu); }
+
+    private static void present(GpuTextureView color, DxGpu gpu) {
         if (!HudConfig.worldLyricsEnabled) {
             awaitingPresent = false;
             snapValid = false;
@@ -320,11 +340,15 @@ public final class WorldLyricsHudDraw {
                 LyricPresentRenderer.reset();
                 return;
             }
-            com.mojang.blaze3d.platform.Window win = mc.getWindow();
-            LyricPresentRenderer.drawToFbo0(snapProj, snapView,
-                    snapBobConjValid ? snapBobConj : null,
-                    win != null ? win.getWidth() : target.width,
-                    win != null ? win.getHeight() : target.height);
+            if (color != null) {
+                LyricPresentRenderer.drawVulkan(color, snapProj, snapView, snapBobConjValid ? snapBobConj : null);
+            } else if (gpu == null || !drawDx(gpu)) {
+                com.mojang.blaze3d.platform.Window win = mc.getWindow();
+                LyricPresentRenderer.drawToFbo0(snapProj, snapView,
+                        snapBobConjValid ? snapBobConj : null,
+                        win != null ? win.getWidth() : target.width,
+                        win != null ? win.getHeight() : target.height);
+            }
             if (awaitingPresent && LyricPresentRenderer.quadCount() == 0
                     && LyricPresentRenderer.lastDrawnQuads() > 0 && !LyricPresentRenderer.VIEW.isFailed()) {
                 awaitingPresent = false;
@@ -355,6 +379,20 @@ public final class WorldLyricsHudDraw {
         // 触碰类时打一次装机日志（TRACE 或首次失败由 LyricPresentRenderer 自理）
         if (TRACE) {
             logger.info("[WorldLyrics/trace] 更激进的适配（26.x present 兜底）调度器就绪");
+        }
+    }
+
+    private static boolean reportedDxFailure;
+
+    private static boolean drawDx(DxGpu gpu) {
+        try {
+            return LyricPresentRenderer.drawDx(gpu, snapProj, snapView, snapBobConjValid ? snapBobConj : null);
+        } catch (RuntimeException | LinkageError failure) {
+            if (!reportedDxFailure) {
+                reportedDxFailure = true;
+                logger.warn("DX12 世界歌词合成失败，保留本帧的 GL 绘制", failure);
+            }
+            return false;
         }
     }
 }

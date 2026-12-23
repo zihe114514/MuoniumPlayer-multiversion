@@ -66,9 +66,20 @@ class DesktopLyricsViewportStaticTest {
     }
 
     @Test
+    @DisplayName("桌面歌词布局缓存按 LRU 淘汰，并覆盖副行与行距输入")
+    void layoutCacheDoesNotFlushVisibleRowsOnOneMiss() throws IOException {
+        String widget = read(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "widget", "impl", "MusicLyricsWidget.java")));
+        assertTrue(widget.contains("return size() > OSD_LAYOUT_CACHE_LIMIT"));
+        assertTrue(!widget.contains("osdLayoutCache.clear()"), "缓存未命中不能清空所有可见行");
+        assertTrue(widget.contains("romanizationEnabled"));
+        assertTrue(widget.contains("normalSpacingBits"));
+    }
+
+    @Test
     @DisplayName("设置界面提供歌词卡宽高，两个滑块都接到同一模型")
     void settingsExposeViewportSize() throws IOException {
-        String model = read(hud("HudSettingsModel.java"));
+        String model = read(hud("DesktopLyricsHudSection.java")) + read(hud("HudSettingsModel.java"));
         // 组名随 HUD 设置分类收口从「大小与换行」改到「样式与大小」（面板与卡片分类）。
         assertTrue(model.contains("new Group(\"样式与大小\""));
         assertTrue(model.contains("slider(HudSetting.OSD_WIDTH"));

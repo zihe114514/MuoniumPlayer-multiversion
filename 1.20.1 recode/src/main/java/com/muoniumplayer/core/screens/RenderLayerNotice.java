@@ -78,8 +78,9 @@ public final class RenderLayerNotice {
         }
         // 自动下载全程整块常驻：下载中缩成一行角标会被当成卡死；装好待重启时更不能收，
         // 「必须重启游戏」是这一屏唯一要传达的事。
-        boolean downloadVisible = SkijaNatives.nativeDownloadVisible();
-        int downloadPercent = SkijaNatives.nativeDownloadPercent();
+        SkijaNatives.Rescue rescue = SkijaNatives.rescue();
+        boolean downloadVisible = rescue != null && rescue.showBar();
+        int downloadPercent = downloadVisible ? rescue.percent() : -1;
         boolean detailed = onScreen || !detailedShown || downloadVisible
                 || now - suspendedSince < DETAILED_WINDOW_NANOS;
         if (detailed) {
@@ -90,9 +91,14 @@ public final class RenderLayerNotice {
         Font font = Minecraft.getInstance().font;
         int screenWidth = Minecraft.getInstance().getWindow().getGuiScaledWidth();
 
-        List<String> lines = detailed
-                ? detailedLines(status)
-                : List.of(headline(status));
+        List<String> lines;
+        if (rescue != null) {
+            lines = new ArrayList<>();
+            lines.add(rescue.title());
+            if (detailed) lines.addAll(rescue.lines());
+        } else {
+            lines = detailed ? detailedLines(status) : List.of(headline(status));
+        }
         String[] clipped = clipAll(lines, font, screenWidth - MARGIN * 2);
 
         int widest = 0;
@@ -109,7 +115,7 @@ public final class RenderLayerNotice {
         graphics.fill(x, y, x + widest + MARGIN * 2, y + height, BACKDROP);
         for (int index = 0; index < clipped.length; index++) {
             graphics.drawString(font, clipped[index], x + MARGIN, y + MARGIN + index * LINE_HEIGHT,
-                    TEXT_COLOR, false);
+                    index == 0 && rescue != null ? rescue.color() : TEXT_COLOR, false);
         }
         if (downloadVisible) {
             drawProgressBar(graphics, x + MARGIN,

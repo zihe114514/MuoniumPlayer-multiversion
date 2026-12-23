@@ -1,8 +1,8 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.core.ncm.music.ImportedPlaylistStore;
-import com.muoniumplayer.core.ncm.music.PlaylistImportService;
+import com.muoniumplayer.core.ncm.music.library.ImportedPlaylistStore;
+import com.muoniumplayer.core.ncm.music.library.PlaylistImportService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -394,16 +394,21 @@ public final class PlaylistImportOverlay extends NcmSheet {
                 finish("导入失败：" + reason, false);
                 return;
             }
+            final boolean isNew;
+            try {
+                if (closing) return;
+                isNew = ImportedPlaylistStore.add(imported);
+            } catch (RuntimeException failure) {
+                finish("保存失败：" + failure.getMessage(), false);
+                return;
+            }
             MultiThreadingUtil.runOnMainThread(() -> {
-                try {
-                    boolean isNew = ImportedPlaylistStore.add(imported);
-                    NCMScreen.getInstance().markDirty();
-                    DownloadDynamicIsland.showModelOperationResult("导入歌单",
-                            (isNew ? "已导入「" : "已更新「") + imported.getName() + "」", true);
-                    dispose();
-                } catch (Throwable storeFailure) {
-                    finish("保存失败：" + storeFailure.getMessage(), false);
-                }
+                NCMScreen screen = NCMScreen.getInstance();
+                screen.markDirty();
+                if (closing || screen.playlistImportOverlay != this) return;
+                DownloadDynamicIsland.showModelOperationResult("导入歌单",
+                        (isNew ? "已导入「" : "已更新「") + imported.getName() + "」", true);
+                dispose();
             });
         });
     }
@@ -411,6 +416,7 @@ public final class PlaylistImportOverlay extends NcmSheet {
     /** 失败/异常收尾：回到主线程清进度标志并把原因显示在状态行上，面板保持打开供修改重试。 */
     private void finish(String message, boolean ok) {
         MultiThreadingUtil.runOnMainThread(() -> {
+            if (closing || NCMScreen.getInstance().playlistImportOverlay != this) return;
             running = false;
             statusText = message == null || message.isEmpty() ? "导入失败" : message;
             statusTone = ok ? TONE_OK : TONE_BAD;

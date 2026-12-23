@@ -1,4 +1,4 @@
-// 逐行移植自 ViPERDSP/viper/effects/DiffSurround.cpp 与 DiffSurround.h（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
+// 基于 ViPERDSP/viper/effects/DiffSurround.cpp 与 DiffSurround.h（逆向重建的 ViPER4Android DSP；本仓库按用户「个人使用、非商用」前提移植）
 package com.muoniumplayer.core.viper.dsp;
 
 public final class DiffSurround {
@@ -13,9 +13,10 @@ public final class DiffSurround {
     private float wet_dry_mix_;
     private float lp_cutoff_;
 
-    private final WaveBuffer[] buffers_ = new WaveBuffer[] {
-            new WaveBuffer(1, 0x1000), new WaveBuffer(1, 0x1000)
-    };
+    // 只需缓存被延迟的一侧。整段读写同一环，不受宿主回调长度影响。
+    private float[] delayLine = new float[0x1000];
+    private int delayFrames;
+    private int cursor;
     private final MultiBiquad lp_filter_ = new MultiBiquad();
 
     public DiffSurround() {
@@ -31,59 +32,25 @@ public final class DiffSurround {
     public void process(float[] samples, int frames) {
         if (!enable_) return;
 
-        final float[] bufs0 = buffers_[0].pushZerosGetBuffer(frames);
-        final float[] bufs1 = buffers_[1].pushZerosGetBuffer(frames);
-
-        for (int i = 0; i < frames * 2; i++) {
-            if (i % 2 == 0) {
-                bufs0[i / 2] = samples[i];
-            } else {
-                bufs1[i / 2] = samples[i];
+        final int channel = reverse_ ? 0 : 1;
+        for (int i = channel; i < frames * 2; i += 2) {
+            float dry = samples[i];
+            float wet = dry;
+            if (delayFrames > 0) {
+                wet = delayLine[cursor];
+                delayLine[cursor] = dry;
+                if (++cursor == delayFrames) cursor = 0;
             }
+            if (lp_cutoff_ > 0) wet = lp_filter_.processSample(wet);
+            samples[i] = dry * (1f - wet_dry_mix_) + wet * wet_dry_mix_;
         }
-
-        final float[] out0 = buffers_[0].getBuffer();
-        final float[] out1 = buffers_[1].getBuffer();
-
-        if (wet_dry_mix_ >= 1.0f && lp_cutoff_ <= 0.0f) {
-            for (int i = 0; i < frames * 2; i++) {
-                if (i % 2 == 0) {
-                    samples[i] = out0[i / 2];
-                } else {
-                    samples[i] = out1[i / 2];
-                }
-            }
-        } else {
-            final int delayed_ch = reverse_ ? 0 : 1;
-            final int direct_ch = 1 - delayed_ch;
-            final float wet = wet_dry_mix_;
-            final float dry = 1.0f - wet;
-
-            for (int i = 0; i < frames; i++) {
-                final float direct_sample = (direct_ch == 0 ? out0 : out1)[i];
-                float delayed_sample = (delayed_ch == 0 ? out0 : out1)[i];
-
-                if (lp_cutoff_ > 0.0f) {
-                    delayed_sample = (float) lp_filter_.processSample(delayed_sample);
-                }
-
-                samples[i * 2 + direct_ch] = direct_sample;
-                samples[i * 2 + delayed_ch] = dry * direct_sample + wet * delayed_sample;
-            }
-        }
-
-        buffers_[0].popSamples(frames, false);
-        buffers_[1].popSamples(frames, false);
     }
 
     public void reset() {
-        buffers_[0].reset();
-        buffers_[1].reset();
-
-        final int delay_samples =
-                (int) (delay_time_ / 1000.0 * sampling_rate_);
-        buffers_[reverse_ ? 0 : 1].pushZeros(delay_samples);
-
+        delayFrames = Math.round(delay_time_ * sampling_rate_ / 1000f);
+        if (delayFrames > delayLine.length) delayLine = new float[delayFrames];
+        else java.util.Arrays.fill(delayLine, 0f);
+        cursor = 0;
         lp_filter_.reset();
         if (lp_cutoff_ > 0.0f) {
             lp_filter_.refreshFilter(
@@ -107,6 +74,7 @@ public final class DiffSurround {
     }
 
     public void setDelayTime(float value) {
+        value = Math.max(0f, Math.min(100f, value));
         if (delay_time_ != value) {
             delay_time_ = value;
             reset();

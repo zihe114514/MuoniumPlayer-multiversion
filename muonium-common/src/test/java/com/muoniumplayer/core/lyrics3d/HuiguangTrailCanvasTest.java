@@ -20,6 +20,168 @@ import com.muoniumplayer.testsupport.RequiresSkijaNative;
 class HuiguangTrailCanvasTest {
 
     @Test
+    void directStrokesRespectTheWholePictureAndNeverTrimOverflow() {
+        float[] x = new float[21], y = new float[21];
+        for (int i = 0; i < 21; i++) {
+            x[i] = 10 + i;
+            y[i] = 12 + i / 2f;
+        }
+        for (int lines : new int[]{64, 65, 1}) {
+            assertTrue(HuiguangTrailCanvas.beginRecording(80, 48, 0, 0));
+            for (int n = 0; n < lines; n++) HuiguangTrailCanvas.strokeTrail(x, y, 21, 0x70c0ff, .45f, 10);
+            try (var picture = HuiguangTrailCanvas.finishRecording()) {
+                var strokes = HuiguangTrailCanvas.strokes(picture, 160, 96);
+                if (lines == 65) {
+                    assertNull(strokes);
+                    assertTrue(HuiguangTrailCanvas.rasterize(picture));
+                    assertTrue(java.util.Arrays.stream(HuiguangTrailCanvas.readPixelsArgb()).anyMatch(p -> p != 0));
+                } else {
+                    assertNotNull(strokes);
+                    assertEquals(lines, strokes.count());
+                    assertEquals(20f, strokes.points(0)[0]);
+                    assertEquals(13, strokes.left(0));
+                    assertEquals(67, strokes.right(0));
+                }
+            }
+        }
+        assertTrue(HuiguangTrailCanvas.beginRecording(80, 48, 0, 0));
+        HuiguangTrailCanvas.strokeTrail(x, y, 21, 0xffffff, .45f, 10);
+        HuiguangTrailCanvas.strokeTrail(x, y, 21, 0xffffff, .45f, 12);
+        try (var picture = HuiguangTrailCanvas.finishRecording()) {
+            assertNull(HuiguangTrailCanvas.strokes(picture, 160, 96));
+        }
+    }
+
+    @Test
+    void sparseBoundsCoverAllStrokePixelsAndExpireWithTheRecording() {
+        int w = 768, h = 384;
+        assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, -64, -48));
+        HuiguangTrailCanvas.strokeTrail(new float[]{-12, 38, 5}, new float[]{1, -17, 12},
+                3, 0xff8120, .95f, 10);
+        HuiguangTrailCanvas.strokeTrail(new float[]{91, 92}, new float[]{32, 39},
+                2, 0x4180ff, .8f, 17);
+        try (var picture = HuiguangTrailCanvas.finishRecording()) {
+            var bounds = HuiguangTrailCanvas.inkBounds(picture, w, h);
+            assertNotNull(bounds);
+            assertTrue(bounds.x() > 0 && bounds.y() > 0 && bounds.width() * bounds.height() < w * h / 2);
+            assertNull(HuiguangTrailCanvas.inkBounds(picture, w - 1, h));
+            assertTrue(HuiguangTrailCanvas.rasterize(picture));
+            int[] pixels = HuiguangTrailCanvas.readPixelsArgb();
+            int covered = 0;
+            for (int i = 0; i < pixels.length; i++) {
+                if (pixels[i] == 0) continue;
+                int x = i % w, y = i / w;
+                assertTrue(x >= bounds.x() && x < bounds.x() + bounds.width());
+                assertTrue(y >= bounds.y() && y < bounds.y() + bounds.height());
+                covered++;
+            }
+            assertTrue(covered > 0);
+            assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, 0, 0));
+            assertNull(HuiguangTrailCanvas.inkBounds(picture, w, h));
+            HuiguangTrailCanvas.strokeTrail(new float[]{0, w / 2f}, new float[]{0, h / 2f},
+                    2, 0xffffff, 1, 10);
+            try (var dense = HuiguangTrailCanvas.finishRecording()) {
+                assertNull(HuiguangTrailCanvas.inkBounds(dense, w, h));
+            }
+            // 回放非当前 Picture 时只能读全图，用它验证局部读取没有截断 AA 外沿。
+            assertTrue(HuiguangTrailCanvas.rasterize(picture));
+            assertArrayEquals(pixels, HuiguangTrailCanvas.readPixelsArgb());
+        }
+    }
+
+    @Test
+    void recordedPathsAndGradientsSurviveReusingBuffersAndClosingTheCanvas() {
+        float[] xs = new float[HuiguangMotion.TRACK_SAMPLES + 1];
+        float[] ys = new float[xs.length];
+        assertTrue(HuiguangTrailCanvas.beginRecording(400, 220, 0, 0));
+        for (int i = 0; i < xs.length; i++) {
+            xs[i] = 90 + i;
+            ys[i] = 70 + i % 3;
+        }
+        HuiguangTrailCanvas.strokeTrail(xs, ys, xs.length, 0xff3012, .93f, 15);
+        try (var first = HuiguangTrailCanvas.finishRecording()) {
+            assertTrue(HuiguangTrailCanvas.rasterize(first));
+            int[] original = HuiguangTrailCanvas.readPixelsAbgr();
+            assertNotNull(original);
+            assertTrue(java.util.Arrays.stream(original).anyMatch(p -> p != 0));
+            assertTrue(HuiguangTrailCanvas.begin(400, 220, 0, 0));
+            for (int i = 0; i < xs.length; i++) xs[i] += 200;
+            HuiguangTrailCanvas.strokeTrail(xs, ys, xs.length, 0x1266ff, .7f, 9);
+            int[] next = HuiguangTrailCanvas.readPixelsAbgr();
+            assertNotNull(next);
+            assertTrue(java.util.Arrays.stream(next).anyMatch(p -> p != 0));
+            for (int i = 0; i < original.length; i++) {
+                if (original[i] != 0) assertEquals(0, next[i]);
+            }
+            HuiguangTrailCanvas.close();
+            assertTrue(HuiguangTrailCanvas.begin(400, 220, 0, 0));
+            assertTrue(HuiguangTrailCanvas.rasterize(first));
+            assertArrayEquals(original, HuiguangTrailCanvas.readPixelsAbgr());
+        }
+    }
+
+    @Test
+    void unchangedTrailsReuseTheOriginalRectangleAndMovingTrailsFollowTheDisplay() {
+        var line = new WorldLyricsState.SpawnedLine(java.util.List.of("光"), 0, 700, 0, 0, 0, 0, 0, null);
+        var row = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1f, 1f, 0, true);
+        var settings = WorldLyricsSettings.defaults();
+        var uploads = new java.util.ArrayList<java.util.List<Object>>();
+        var reused = new java.util.ArrayList<java.util.List<Object>>();
+        var host = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
+                WorldLyricsRenderer.Host.class.getClassLoader(), new Class<?>[] {WorldLyricsRenderer.Host.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "supportsGpuTrailCanvas" -> false;
+                    case "drawTrailCanvas" -> {
+                        assertTrue(java.util.Arrays.stream((int[]) args[0]).anyMatch(p -> (p >>> 24) != 0));
+                        uploads.add(java.util.Arrays.asList(args).subList(1, args.length));
+                        yield true;
+                    }
+                    case "reuseTrailCanvas" -> reused.add(java.util.Arrays.asList(args));
+                    default -> throw new AssertionError(method.getName());
+                });
+        WorldLyricsState.PixelWidthOf metrics = s -> 10f * s.length();
+        var glyphs = WorldLyricsState.buildGlyphsForRender(line, 350, 1f, false, false,
+                metrics, false, true, null, null);
+        var flight = HuiguangMotion.flight(1, 44, -40f, 5f, 20f, 5f, 10f, false);
+        flight.delay = .2f;
+        flight.duration = .6f;
+        glyphs.huiguangFlights.set(0, flight);
+        long now = 5_000_000_000L;
+        try {
+            glyphs.huiguangElapsedMs = 20;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now, 0);
+            assertTrue(uploads.isEmpty(), "起飞前不能上传空纹理");
+            glyphs.huiguangElapsedMs = 350;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now, 0);
+            assertEquals(1, uploads.size());
+            glyphs.glyphs.get(0).x -= 100;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now + 4_000_000L, 0);
+            assertEquals(uploads, reused, "同一时刻用原矩形提交，不重复上传");
+            settings.glowColorRgb ^= 0x001122;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now + 8_000_000L, 0);
+            assertEquals(2, uploads.size(), "调色即时生效");
+            int cap = Integer.getInteger("muonium.lyrics3d.trailFps", 0);
+            for (int i = 1; i <= 3; i++) {
+                glyphs.huiguangElapsedMs = 350 + 4 * i;
+                WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF,
+                        now + 8_000_000L + 4_166_666L * i, 0);
+            }
+            if (cap <= 0) assertEquals(5, uploads.size(), "240 Hz 下每次前进都要上传");
+            if (cap == 60) assertEquals(4, reused.size(), "显式 60 FPS 时才复用前进中的帧");
+            int count = uploads.size();
+            glyphs.huiguangElapsedMs = 310;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now + 21_000_000L, 0);
+            assertEquals(count + 1, uploads.size(), "回退时间轴后需重绘");
+            glyphs.huiguangElapsedMs = 1100;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now + 500_000_000, 0);
+            assertEquals(count + 1, uploads.size(), "收拢后不能上传空纹理");
+        } finally {
+            WorldLyricsRenderer.releaseResources();
+            HuiguangTrailCanvas.close();
+        }
+    }
+
+    @Test
     void recordingReplaysTheExactRasterPixelsAndNeverReadsThePreviousFrame() {
         HuiguangTrailCanvas.close();
         float[] xs = {-20f, -8f, 12f, 24f};

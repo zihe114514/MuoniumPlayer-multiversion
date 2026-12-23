@@ -49,7 +49,7 @@ class AutomixIntegrationStaticTest {
         assertTrue(settings.contains("if (migrateEngine) saveLocked();"),
                 "迁移结果必须立即写回，避免每次启动重复判定");
         assertTrue(settings.contains("root.addProperty(\"enabled\", enabled)"));
-        assertTrue(paths.contains("AUTOMIX = new File(CONFIG_DIRECTORY, \"automix.json\")"),
+        assertTrue(paths.contains("AUTOMIX = UserStorage.file(\"config\", \"automix.json\")"),
                 "Automix 配置必须与播放器主配置隔离");
     }
 
@@ -79,9 +79,10 @@ class AutomixIntegrationStaticTest {
                 "交接失败必须回到原始切歌路径");
         assertTrue(player.contains("if (!AutomixSettings.isEnabled()) return;"),
                 "Automix 关闭时不得把 DSP 链接入普通播放器");
-        assertTrue(cloud.contains("NativeAudioPreparation.decodeToWav(sourceFile, decodedFile, transcodeProgress"),
+        String files = read(music("PlaybackFiles.java"));
+        assertTrue(files.contains("NativeAudioPreparation.decodeToWav(sourceFile, decodedFile, transcodeProgress"),
                 "所有文件播放必须先由统一native核心准备PCM，不留惰性压缩解码在音频线程");
-        assertTrue(cloud.contains("Native audio decode failed: "),
+        assertTrue(files.contains("Native audio decode failed: "),
                 "统一准备失败必须报告错误，不能继续发布不可用的PCM缓存");
         String preparation = read(music("NativeAudioPreparation.java"));
         assertTrue(preparation.contains("Files.deleteIfExists(candidate)"),
@@ -102,11 +103,13 @@ class AutomixIntegrationStaticTest {
                 "repackage", "processing", "sound", "WsolaTimeStretch.java"))));
 
         String settingsUi = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java")));
+                "com", "muoniumplayer", "core", "screens", "hud", "PlaybackHudSection.java")));
         String controls = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java")));
         assertTrue(settingsUi.contains("AutomixSettings.setEnabled(!AutomixSettings.isEnabled())"));
-        assertTrue(settingsUi.contains("AutomixSettings.setEngine(AutomixSettings.Engine.fromStored(value))"),
+        assertTrue(settingsUi.contains("HudSettingsModel::setEngineChoice"));
+        String model = read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/screens/hud/HudSettingsModel.java"));
+        assertTrue(model.contains("AutomixSettings.setEngine(AutomixSettings.Engine.fromStored(value))"),
                 "HUD 选处理方案时必须显式写回引擎配置（下拉直写路径）");
         assertTrue(controls.contains("AutomixSettings.setEnabled(enabled)"));
     }
@@ -116,7 +119,7 @@ class AutomixIntegrationStaticTest {
     void modelInferenceStatusNotificationsAreWired() throws IOException {
         String settings = read(music("AutomixSettings.java"));
         String hud = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java")));
+                "com", "muoniumplayer", "core", "screens", "hud", "PlaybackHudSection.java")));
         String island = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "DownloadDynamicIsland.java")));
         String profiler = read(music("FoliaTrackProfiler.java"));

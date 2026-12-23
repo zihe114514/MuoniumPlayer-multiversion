@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland.DynamicIslandStyle;
+import com.muoniumplayer.render.d3d12.RenderMode;
 
 import java.io.File;
 
@@ -51,6 +52,8 @@ public final class HudConfig {
 
     private static final File FILE = ConfigPaths.HUD;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final HudConfigWrites WRITES = new HudConfigWrites(
+            snapshot -> JsonConfigStorage.writeObject(FILE, GSON, snapshot));
 
     // 当前歌词 / 正在唱的 KTV 字。
     public static float infoX = 0.00f;
@@ -464,8 +467,14 @@ public final class HudConfig {
     public static int worldLyricsCoverPaletteRgb1 = 0xA7C8F2;
     public static int worldLyricsCoverPaletteRgb2 = 0xC3F2A7;
     public static int worldLyricsCoverPaletteRgb3 = 0xF2E3A7;
-    /** 更激进的适配：光影包激活时歌词推迟到 HUD 阶段（光影后处理链之后）用原版着色器直画。 */
-    public static boolean worldLyricsHudDraw = false;
+    /**
+     * 更激进的适配：光影包激活时歌词推迟到 HUD 阶段（光影后处理链之后）用原版着色器直画。
+     *
+     * <p>默认开启：不开时光影包会把 3D 歌词一起加工（打光、变暗、雾），最常见的反馈就是
+     * 「开了光影歌词就没了」。代价是直画发生在最终画面上，歌词可能被其它界面元素挡住，
+     * 遇到遮挡时再关掉即可。只在光影包激活时有行为差异，无光影时这条通路不参与。</p>
+     */
+    public static boolean worldLyricsHudDraw = true;
 
     // OSD KTV 动画。这些值独立于全屏歌词渲染器。
     public static float osdKaraokeTransitionWidth = 14.0f;
@@ -744,6 +753,17 @@ public final class HudConfig {
      */
     public static boolean glassMobileExperimental = false;
 
+    /**
+     * 默认值迁移代数。每次改动「旧档里那个值其实是旧出厂值、不是用户的选择」的默认项时 +1，
+     * 并在 {@link #load()} 里按旧值判断一次；之后完全跟随用户。
+     *
+     * <p>2：{@code worldLyricsHudDraw}（更激进的适配）出厂值由 false 改为 true。</p>
+     *
+     * <p>必须声明在 {@link #DEFAULTS} 之前：静态初始化按文本顺序执行，放到后面的话
+     * {@code toJson()} 读到的还是 0，出厂快照里会记下错误的代数。</p>
+     */
+    private static final int HUD_DEFAULTS_VERSION = 2;
+
     /** Factory snapshot after all field initializers, before any load. */
     private static final JsonObject DEFAULTS = toJson();
 
@@ -856,7 +876,7 @@ public final class HudConfig {
         worldLyricsCoverPaletteRgb1 = 0xA7C8F2;
         worldLyricsCoverPaletteRgb2 = 0xC3F2A7;
         worldLyricsCoverPaletteRgb3 = 0xF2E3A7;
-        worldLyricsHudDraw = false;
+        worldLyricsHudDraw = true;
         osdKaraokeTransitionWidth = 14.0f;
         osdKaraokePulseStrength = 0.00f;
         osdKaraokeSmoothing = 0.85f;
@@ -910,15 +930,45 @@ public final class HudConfig {
 
     /** 加载已保存的设置；格式错误或超出范围的值安全回退。若为首次运行（文件不存在），则写入默认配置。 */
     public static void load() {
+        flushVolumeSave();
         if (!FILE.exists()) {
             save();
             return;
         }
         try {
             JsonObject o = JsonConfigStorage.readObject(FILE, GSON);
+            RenderMode.load(getString(o, "renderBackend", ""), getInt(o, "dx12Fps", 0));
+            // 默认值迁移只作用于本机读档，不进 applyJson：applyJson 同时是预设/分享码的应用缝，
+            // 外来预设里的值必须原样生效，不能被本机的「旧出厂值」判断改写。
+            boolean migrated = migrateHudDefaults(o);
             applyJson(o);
+            if (migrated) save();
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * 一次性默认值迁移：把「旧出厂值」换成新出厂值，只在本机读档时跑一次。
+     *
+     * <p>为什么不直接改字段初值：{@code getBoolean(..., 当前值)} 的语义是「缺键才用默认」，
+     * 而老配置里这个键一定在、值是旧的 false。只改初值的话，所有老玩家都停在关闭状态，
+     * 等于新默认对他们从未生效。</p>
+     *
+     * <p>取舍写清楚：老档里的 false 分不出「旧出厂值」和「用户自己关的」，所以都会迁成 true。
+     * 需要关掉的用户重新关一次即可——这一代之后代数记上了，不会再被改。</p>
+     *
+     * @return 有没有改动传入的对象（改动过就要回写，否则每次启动都会再迁一次）
+     */
+    static boolean migrateHudDefaults(JsonObject o) {
+        if (o == null) return false;
+        int version = getInt(o, "hudDefaultsVersion", 0);
+        if (version >= HUD_DEFAULTS_VERSION) return false;
+        // 代数 2：更激进的适配出厂值 false → true。老档里的 false 就是旧出厂值。
+        if (version < 2 && o.has("worldLyricsHudDraw") && !getBoolean(o, "worldLyricsHudDraw", true)) {
+            o.addProperty("worldLyricsHudDraw", true);
+        }
+        o.addProperty("hudDefaultsVersion", HUD_DEFAULTS_VERSION);
+        return true;
     }
 
     /** Memory-only seam with original per-tree read/migration bounds. Missing fields retain current values. */
@@ -1170,17 +1220,34 @@ public final class HudConfig {
         }
     }
 
+    /** Machine-local graphics preferences must never travel in a preset or share code. */
+    static JsonObject localSnapshot() {
+        JsonObject json = toJson();
+        json.addProperty("renderBackend", RenderMode.key());
+        json.addProperty("dx12Fps", RenderMode.fps());
+        return json;
+    }
+
     /** 编辑器交互后持久化设置。 */
     public static void save() {
         try {
-            JsonConfigStorage.writeObject(FILE, GSON, toJson());
+            WRITES.writeNow(localSnapshot());
         } catch (Throwable ignored) {
         }
     }
 
+    /** 调用线程生成独立快照，文件序列化和替换交给专用写入线程。 */
+    public static void saveVolumeAsync() {
+        WRITES.enqueue(localSnapshot());
+    }
+
+    public static void flushVolumeSave() {
+        WRITES.flush();
+    }
+
     /** Checked transaction variant; legacy save remains best-effort. */
     public static void savePresetState() {
-        try { JsonConfigStorage.writeObject(FILE, GSON, toJson()); }
+        try { WRITES.writeNow(localSnapshot()); }
         catch (java.io.IOException failure) { throw new IllegalStateException("HUD 配置落盘失败", failure); }
     }
 
@@ -1315,6 +1382,8 @@ public final class HudConfig {
             o.addProperty("worldLyricsCoverPaletteRgb2", worldLyricsCoverPaletteRgb2);
             o.addProperty("worldLyricsCoverPaletteRgb3", worldLyricsCoverPaletteRgb3);
             o.addProperty("worldLyricsHudDraw", worldLyricsHudDraw);
+            // 默认值迁移代数：写盘时记下当前代，读档时只在落后的一代上迁移一次。
+            o.addProperty("hudDefaultsVersion", HUD_DEFAULTS_VERSION);
             o.addProperty("osdKaraokeTransitionWidth", osdKaraokeTransitionWidth);
             o.addProperty("osdKaraokePulseStrength", osdKaraokePulseStrength);
             o.addProperty("osdKaraokeSmoothing", osdKaraokeSmoothing);

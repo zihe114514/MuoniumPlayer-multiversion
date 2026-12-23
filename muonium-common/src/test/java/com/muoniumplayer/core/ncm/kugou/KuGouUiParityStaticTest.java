@@ -68,21 +68,32 @@ class KuGouUiParityStaticTest {
         String sheet = read(SCREENS, "AccountManagerOverlay.java");
         assertTrue(sheet.contains("kugouVariantPicker = platform == MusicPlatform.KUGOU && !loggedIn"),
                 "身份选择器只在未登录时出现：已登录时该显示的是凭证所属身份，不是「下一次选谁」");
-        assertTrue(sheet.contains("profileSegment(strip(feed, SEGMENT_ROW))"),
+        assertTrue(sheet.contains("profileSegment(strip(feed, PROFILE_ROW))"),
                 "酷狗要有自己的分段控件，不能只加一个字段没有入口");
+        // 身份选择器排在二维码上面：先定「这张码由哪个客户端签」再看码，顺序与操作顺序一致。
+        int picker = sheet.indexOf("profileSegment(strip(feed, PROFILE_ROW))");
+        int qr = sheet.indexOf("qrBlock(strip(feed, QR_ROW), 0, platform)");
+        assertTrue(picker > 0 && qr > picker,
+                "身份选择器必须排在二维码上面：藏到下面等于把最关键的一档当次级选项");
         // 选择器占的高度必须算进版式（现在先收成一个 segmentVisible，再由它累加进 content），
         // 否则小窗口下二维码会压在按钮上。
-        assertTrue(sheet.contains("final boolean segmentVisible = qqChannelPicker || kugouVariantPicker"),
-                "选择器的可见性没有归成一个判据");
+        assertTrue(sheet.contains("final boolean segmentVisible = qqChannelPicker;"),
+                "QQ 的登录方式仍是二维码下方的次级分段器，可见性要单独归成一个判据");
+        assertTrue(sheet.contains("if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP"),
+                "酷狗身份分区占的高度没算进版式，小窗口下二维码会压在按钮上");
         assertTrue(sheet.contains("if (segmentVisible) content += SECTION_GAP + SEGMENT_ROW"),
-                "选择器占的那一段高度没算进版式，小窗口下二维码会压在按钮上");
+                "QQ 分段器占的那一段高度没算进版式，小窗口下二维码会压在按钮上");
     }
 
     @Test
     @DisplayName("扫码链路上把身份一路带到取码，QQ 那侧的行为一字不改")
     void identityReachesQrRequest() throws Exception {
         String sheet = read(SCREENS, "AccountManagerOverlay.java");
-        assertTrue(sheet.contains("NeteaseMusicService.createQrCode(platform, kuGouConcept)"),
+        String session = read(SCREENS, "AccountQrSession.java");
+        assertTrue(sheet.contains("new AccountQrSession(platform, wechat, kuGouConcept)"));
+        assertTrue(sheet.contains("QrLoginState state = session.poll()"));
+        assertTrue(session.contains("MusicServices.checkQrCodeSession(platform, qr)"));
+        assertTrue(session.contains("MusicServices.createQrCode(platform, kuGouConcept)"),
                 "取码必须带上这一次选的身份");
         assertTrue(sheet.contains("final boolean kuGouConcept = platform == MusicPlatform.KUGOU && kuGouConceptLogin;"),
                 "身份在发请求之前定一次即可，轮询期间不重读选择器");
@@ -98,7 +109,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("概念版优先用上游回的二维码图，标准版仍是本地生成")
     void conceptUsesUpstreamQrImage() throws Exception {
-        String serviceSource = read(MUSIC, "NeteaseMusicService.java");
+        String serviceSource = read(MUSIC, "MusicServices.java");
         String branch = slice(serviceSource, "if (platform == MusicPlatform.KUGOU) {",
                 "initialize(OptionsUtil.getCookie());", "酷狗取码分支");
         assertTrue(branch.contains("KuGouMusicService.createQrSession("),
@@ -138,7 +149,7 @@ class KuGouUiParityStaticTest {
                 "提交时要把这一页选的身份传下去");
         assertTrue(sheet.contains("校验失败：不是 App 侧 token、已失效，或签发客户端选错"),
                 "文案要写出「身份选错」这一种可能，否则用户会拿对的东西反复试");
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("public static boolean loginWithToken(String token, String userId, boolean concept)"),
                 "宿主层的 token 登录入口按身份分流");
     }
@@ -227,7 +238,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("房间面板不再直接叫网易云那套")
     void overlayGoesThroughTheFacade() throws Exception {
-        String overlay = read(SCREENS, "ListenTogetherOverlay.java");
+        String overlay = read(SCREENS, "together/ListenTogetherOverlay.java");
         assertFalse(overlay.contains("NeteaseListenTogetherService."),
                 "面板里所有状态与动作都要经门面，否则酷狗房间永远看不见");
         assertTrue(overlay.contains("ListenTogetherService.ownedByKuGou()"),
@@ -285,7 +296,7 @@ class KuGouUiParityStaticTest {
         String bar = read(PANELS, "ControlsBar.java");
         assertTrue(bar.contains("boolean kugou = currentPlatform == MusicPlatform.KUGOU;"),
                 "酷狗要有自己的入口判定");
-        assertTrue(bar.contains("return netease || kugou || MpPartyClient.serverPresent();"),
+        assertTrue(bar.contains("return netease || kugou || MpPartyClient.serverPresent() || RelayAccess.available();"),
                 "入口条件是「音源对得上」，不含登录态：没登录也要点得进去看到「去登录」");
         assertTrue(bar.contains("ListenTogetherService.isActive() || MpPartyClient.inRoom()"),
                 "点亮判定走门面，两个源的房间都算");
@@ -297,7 +308,9 @@ class KuGouUiParityStaticTest {
     @DisplayName("音质菜单只在探到结果之后才置灰，且探测不在每帧回调里")
     void qualityMenuDoesNotBlockRenderThread() throws Exception {
         String bar = read(PANELS, "ControlsBar.java");
-        assertTrue(bar.contains("if (!qualityMenuOpen) refreshKuGouQualityOptions();"),
+        assertTrue(bar.contains("if (!qualityMenuOpen) prepareQualityMenu();")
+                        && bar.contains("private void prepareQualityMenu() {\n        refreshKuGouQualityOptions();")
+                        && bar.indexOf("refreshKuGouQualityOptions();") == bar.lastIndexOf("refreshKuGouQualityOptions();"),
                 "探测挂在「打开菜单」这一次用户动作上");
         assertFalse(bar.contains("refreshKuGouQualityOptions();\n                        double scale"),
                 "不许出现在每帧渲染回调里");
@@ -310,7 +323,7 @@ class KuGouUiParityStaticTest {
         assertTrue(bar.contains("MultiThreadingUtil.runAsync"), "探测在后台线程");
         assertTrue(bar.contains("CloudMusic.currentlyPlaying != playing) return;"),
                 "回来时已经换歌就把这次结果丢掉");
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("if (tiers.contains(of(quality))) result.add(quality);"),
                 "宿主档 → 酷狗档的正向判定：没有 192k 这一档，higher 与 exhigh 同进同退是对的");
     }
@@ -318,7 +331,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("宿主音质折叠表保持既有映射")
     void hostQualityFoldingUnchanged() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         String mapping = slice(service, "public static KuGouQuality of(Quality quality) {",
                 "public static boolean needsVip(Music music)", "音质折叠");
         assertTrue(mapping.contains("case LOSSLESS:") && mapping.contains("KuGouQuality.FLAC"),

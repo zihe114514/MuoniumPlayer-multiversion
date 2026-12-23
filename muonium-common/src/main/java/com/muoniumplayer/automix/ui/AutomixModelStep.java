@@ -14,7 +14,7 @@ import com.muoniumplayer.party.ui.PartyIcons;
 public final class AutomixModelStep implements OnboardingStepView {
     private static final FoliaModelManager.Kind[] KINDS = {
             FoliaModelManager.Kind.BEAT_THIS,
-            FoliaModelManager.Kind.HTDEMUCS,
+            FoliaModelManager.stemKind(),
             FoliaModelManager.runtimeKind()
     };
     private static final String[] TITLES = {"Beat This!", "HTDemucs", "必要运行组件"};
@@ -26,6 +26,10 @@ public final class AutomixModelStep implements OnboardingStepView {
 
     static {
         // 安卓那行是 ONNX 运行时（约 12 MB），桌面是 Python 运行组件。
+        if (KINDS[1] == FoliaModelManager.Kind.HTDEMUCS_6S) {
+            TITLES[1] = "HTDemucs 六轨";
+            DESCRIPTIONS[1] = "智能混音、随身听与世界舞台共用 · 约 130 MiB";
+        }
         if (KINDS[2] == FoliaModelManager.Kind.ONNX_RUNTIME) {
             DESCRIPTIONS[2] = "在本机执行模型推理 · 约 12 MB";
         }

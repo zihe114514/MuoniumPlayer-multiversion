@@ -43,10 +43,16 @@ public final class FoliaTrackProfiler {
         // 是三条互不知情的入口。后来者不排队也不等待，直接按「这次没有 profile」继续：
         // 等待会把独占分析线程占住，而每条调用方本来就能处理没有 profile 的情况。
         if (!IN_FLIGHT.add(key)) return null;
-        try {
+        try (var lease = com.muoniumplayer.core.ncm.music.CacheGuard.tryWriter(ConfigPaths.CACHE_DIR.toPath(), key + ".json")) {
+            if (lease == null) return null;
+            cached = read(key);
+            if (cached != null && cached.isUsable()) return cached;
             FoliaTrackProfile profile = analyse(player, source, key, outgoing);
+            if (Thread.currentThread().isInterrupted()) return null;
             if (profile != null) write(key, profile);
             return profile;
+        } catch (java.io.IOException unavailable) {
+            return null;
         } finally {
             IN_FLIGHT.remove(key);
         }
@@ -68,15 +74,17 @@ public final class FoliaTrackProfiler {
     private static FoliaTrackProfile analyse(AudioPlayer player, File source, String profileKey,
                                              boolean outgoing) {
         AnalysisAudio audio = AnalysisAudioSource.open(source);
-        if (audio == null || audio.sampleRate() <= 0) return null;
+        if (audio == null) return null;
         InferenceStatus inference = null;
         try {
+            int rate = audio.sampleRate();
+            if (rate <= 0 || Thread.currentThread().isInterrupted()) return null;
             long duration = Math.max(0L, (long) player.getTotalTimeMillis());
             if (duration <= 0L) return null;
             long window = Math.min(WINDOW_MILLIS, duration);
             long start = outgoing ? duration - window : 0L;
             float[] mono = audio.readMono(start, window);
-            if (mono.length == 0) return null;
+            if (mono.length == 0 || Thread.currentThread().isInterrupted()) return null;
             boolean beatModel = hasBeatModel();
             boolean stemModel = hasStemModel();
             // 三个前置（权重、运行组件、表现模式）任一不满足就静默退回信号处理——
@@ -95,11 +103,12 @@ public final class FoliaTrackProfiler {
             AutomixAnalyzer.BeatGrid grid = null;
             if (beatModel) {
                 inference.begin();
-                grid = FoliaBeatThis.analyse(mono, audio.sampleRate(), outgoing);
+                grid = FoliaBeatThis.analyse(mono, rate, outgoing);
                 if (grid != null) inference.success();
                 else inference.failure();
             }
-            if (grid == null) grid = AutomixAnalyzer.analyzeBeats(mono, audio.sampleRate());
+            if (Thread.currentThread().isInterrupted()) return null;
+            if (grid == null) grid = AutomixAnalyzer.analyzeBeats(mono, rate);
             if (grid != null) {
                 if (outgoing) {
                     profile.outroBpm = grid.bpm;
@@ -117,21 +126,24 @@ public final class FoliaTrackProfiler {
                     profile.barPhaseMillis = grid.barPhaseMillis;
                 }
             }
-            AutomixAnalyzer.KeyEstimate key = AutomixAnalyzer.analyzeKey(mono, audio.sampleRate());
+            AutomixAnalyzer.KeyEstimate key = AutomixAnalyzer.analyzeKey(mono, rate);
             if (key != null) {
                 if (outgoing) { profile.outroKeyTonic=key.tonic; profile.outroKeyMajor=key.major; profile.outroKeyConfidence=key.confidence; }
                 else { profile.introKeyTonic=key.tonic; profile.introKeyMajor=key.major; profile.introKeyConfidence=key.confidence; }
             }
-            profile.leadInMillis = outgoing ? 0f : AutomixAnalyzer.detectIntroEnd(mono, audio.sampleRate());
-            float landingMillis = outgoing ? AutomixAnalyzer.detectOutroLanding(mono, audio.sampleRate()) : 0f;
+            profile.leadInMillis = outgoing ? 0f : AutomixAnalyzer.detectIntroEnd(mono, rate);
+            float landingMillis = outgoing ? AutomixAnalyzer.detectOutroLanding(mono, rate) : 0f;
             // detectOutroLanding 用 -1 表示「整段窗口没有可测电平」，不是「窗口起点」。
             // 直接做 start + landing 会把这个哨兵变成 start-1 这个正数，于是「测不到」
             // 在下游看起来像一个位于窗口开头的合法落点候选。
             profile.outroLandingMillis = outgoing && landingMillis < 0f ? -1f : start + landingMillis;
-            profile.headLufs = AutomixAnalyzer.kWeightedLoudness(prefix(mono,audio.sampleRate(),12),audio.sampleRate());
-            profile.tailLufs = AutomixAnalyzer.kWeightedLoudness(tail(mono,audio.sampleRate(),12),audio.sampleRate());
-            float[] tone = bandShares(mono, audio.sampleRate());
+            int span = Math.min(mono.length, rate * 12);
+            profile.headLufs = AutomixAnalyzer.kWeightedLoudness(mono, 0, span, rate);
+            profile.tailLufs = span == mono.length ? profile.headLufs
+                    : AutomixAnalyzer.kWeightedLoudness(mono, mono.length - span, mono.length, rate);
+            float[] tone = bandShares(mono, rate);
             profile.toneLow = tone[0]; profile.toneMid = tone[1]; profile.toneHigh = tone[2];
+            if (Thread.currentThread().isInterrupted()) return null;
             if (stemModel) {
                 inference.begin();
                 // 只有进场侧需要人声素材：交接期把进来的那首按位置减成「先出器乐、人声再长回来」，
@@ -141,11 +153,15 @@ public final class FoliaTrackProfiler {
                 if (profile.stems != null) inference.success();
                 else inference.failure();
             }
-            profile.outroSlopeDbPerSecond = outgoing ? slopeDbPerSecond(mono,audio.sampleRate(),10) : 0f;
+            if (Thread.currentThread().isInterrupted()) return null;
+            profile.outroSlopeDbPerSecond = outgoing ? slopeDbPerSecond(mono, rate, 10) : 0f;
             profile.startsHot = profile.leadInMillis <= 350f;
-            profile.endsHot = !outgoing || endsHot(mono,audio.sampleRate());
-            profile.sectionMillis = sectionEdges(mono,audio.sampleRate(),start);
+            profile.endsHot = !outgoing || endsHot(mono, rate);
+            profile.sectionMillis = sectionEdges(mono, rate, start);
             return profile;
+        } catch (FoliaStemSeparator.Busy occupied) {
+            // 不将此次未取得分离资源的画像写入缓存，后续交接仍可重新准备。
+            return null;
         } catch (Throwable failure) {
             System.err.println("[Automix/Folia] profile failed for "+source.getName()+": "+failure.getMessage());
             return null;
@@ -160,7 +176,10 @@ public final class FoliaTrackProfiler {
         int step = Math.max(1, rate / 2);
         int cells = Math.max(1, mono.length / step);
         double[] rms = new double[cells];
-        for (int c=0;c<cells;c++) rms[c]=AutomixAnalyzer.rms(Arrays.copyOfRange(mono,c*step,Math.min(mono.length,c*step+step)));
+        for (int c = 0; c < cells; c++) {
+            int from = c * step;
+            rms[c] = AutomixAnalyzer.rms(mono, from, Math.min(mono.length, from + step));
+        }
         double mean=0.0; for(double v:rms) mean+=v; mean/=Math.max(1,rms.length);
         double variance=0.0; for(double v:rms) variance+=(v-mean)*(v-mean);
         double sigma=Math.sqrt(variance/Math.max(1,rms.length));
@@ -175,8 +194,8 @@ public final class FoliaTrackProfiler {
     private static float slopeDbPerSecond(float[] mono, int rate, int seconds) {
         int length=Math.min(mono.length,rate*seconds); if(length<rate) return 0f;
         int half=length/2; int from=mono.length-length;
-        float a=AutomixAnalyzer.rms(Arrays.copyOfRange(mono,from,from+half));
-        float b=AutomixAnalyzer.rms(Arrays.copyOfRange(mono,from+half,mono.length));
+        float a=AutomixAnalyzer.rms(mono, from, from+half);
+        float b=AutomixAnalyzer.rms(mono, from+half, mono.length);
         if(a<=1e-5f||b<=1e-5f) return 0f;
         return (float)(20.0*Math.log10(b/a)/(seconds/2.0));
     }
@@ -185,8 +204,8 @@ public final class FoliaTrackProfiler {
         if(mono==null||mono.length==0||rate<=0) return true;
         int window=Math.min(mono.length,rate*2), previous=Math.min(mono.length-window,rate*6);
         if(previous<=0) return true;
-        float a=AutomixAnalyzer.rms(Arrays.copyOfRange(mono,mono.length-window,mono.length));
-        float b=AutomixAnalyzer.rms(Arrays.copyOfRange(mono,mono.length-window-previous,mono.length-window));
+        float a=AutomixAnalyzer.rms(mono, mono.length-window, mono.length);
+        float b=AutomixAnalyzer.rms(mono, mono.length-window-previous, mono.length-window);
         return a>.003f && a>=b*.45f;
     }
 
@@ -206,8 +225,6 @@ public final class FoliaTrackProfiler {
         return new float[] {(float)(lowEnergy/total), (float)(midEnergy/total), (float)(highEnergy/total)};
     }
 
-    private static float[] prefix(float[] input,int rate,int seconds){return Arrays.copyOf(input,Math.min(input.length,rate*seconds));}
-    private static float[] tail(float[] input,int rate,int seconds){int len=Math.min(input.length,rate*seconds);return Arrays.copyOfRange(input,input.length-len,input.length);}
 
     /**
      * 只读一份已经存在的 profile；<b>绝不分析、绝不起 Python、绝不写盘</b>。
@@ -276,7 +293,7 @@ public final class FoliaTrackProfiler {
 
     private static boolean hasStemModel() {
         return AutomixSettings.isPerformanceModeEnabled()
-                && FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS)
+                && FoliaModelManager.hasStemModel()
                 && FoliaModelManager.runtimeReady();
     }
 
@@ -342,8 +359,8 @@ public final class FoliaTrackProfiler {
     static String cacheKey(File source, boolean outgoing) {
         String models = (FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS) ? "B" : "-")
                 + (AutomixSettings.isPerformanceModeEnabled()
-                && FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS)
-                && FoliaModelManager.runtimeReady() ? "S" : "-");
+                && FoliaModelManager.hasStemModel()
+                && FoliaModelManager.runtimeReady() ? (FoliaModelManager.stemKind() == FoliaModelManager.Kind.HTDEMUCS_6S ? "6" : "S") : "-");
         String role = outgoing ? "outro" : "intro";
         String value=source.getAbsolutePath()+'|'+source.length()+'|'+source.lastModified()+'|'+models+'|'+role;
         long hash=0xcbf29ce484222325L;

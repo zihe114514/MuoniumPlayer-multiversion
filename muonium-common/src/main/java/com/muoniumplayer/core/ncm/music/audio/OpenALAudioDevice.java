@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.music.audio;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.muoniumplayer.core.audio.output.OpenAlPcmSink;
 import com.muoniumplayer.core.audio.output.StreamingPcmSink;
@@ -16,6 +17,12 @@ import repackage.com.jsyn.devices.AudioDeviceOutputStream;
  * stream owns one sink, and stop/close releases it on the sink's native thread.
  */
 public final class OpenALAudioDevice implements AudioDeviceManager {
+    private static final AtomicReference<OpenAlPcmSink> MUSIC = new AtomicReference<>();
+
+    public static OpenAlPcmSink.Diagnostics diagnostics() {
+        OpenAlPcmSink current = MUSIC.get();
+        return current == null ? null : current.diagnostics();
+    }
     private OpenALAudioDevice() {}
 
     /**
@@ -63,10 +70,11 @@ public final class OpenALAudioDevice implements AudioDeviceManager {
         private final int rate;
         private final int channels;
         private final float[] staging;
+        private final MusicPeakGuard guard;
         private final Object writer = new Object();
         private final Object lifecycle = new Object();
         private final Object failureState = new Object();
-        private volatile StreamingPcmSink sink;
+        private volatile OpenAlPcmSink sink;
         private IOException terminalFailure;
         private int stagedSamples;
 
@@ -74,14 +82,16 @@ public final class OpenALAudioDevice implements AudioDeviceManager {
             this.rate = rate;
             this.channels = channels;
             staging = new float[1024 * channels];
+            guard = new MusicPeakGuard(rate);
         }
 
         @Override public void start() {
             synchronized (lifecycle) {
                 if (sink != null) return;
                 try {
-                    StreamingPcmSink opened = OpenAlPcmSink.open(rate, channels);
+                    OpenAlPcmSink opened = OpenAlPcmSink.open(rate, channels);
                     synchronized (failureState) { terminalFailure = null; sink = opened; }
+                    MUSIC.set(opened);
                 }
                 catch (IOException e) { throw new IllegalStateException("Cannot start OpenAL music output", e); }
             }
@@ -138,6 +148,7 @@ public final class OpenALAudioDevice implements AudioDeviceManager {
             int frames = stagedSamples / channels;
             if (frames == 0) return;
             int consumed = frames * channels;
+            guard.process(staging, frames, channels);
             try { current.write(staging, 0, frames); }
             catch (IOException e) {
                 synchronized (failureState) { terminalFailure = e; }
@@ -163,12 +174,13 @@ public final class OpenALAudioDevice implements AudioDeviceManager {
 
         @Override public void close() throws IOException {
             synchronized (lifecycle) {
-                StreamingPcmSink current = sink;
+                OpenAlPcmSink current = sink;
+                MUSIC.compareAndSet(current, null);
                 synchronized (failureState) { sink = null; failureState.notifyAll(); }
                 // Do not take writer before closing: a writer may be waiting for
                 // queue space and needs this close request to release it.
                 try { if (current != null) current.close(); }
-                finally { synchronized (writer) { stagedSamples = 0; } }
+                finally { synchronized (writer) { stagedSamples = 0; guard.reset(); } }
             }
         }
     }

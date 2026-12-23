@@ -105,6 +105,8 @@ public class SynthesisEngine implements Synthesizer {
     private void processOutput() {
         OutputProcessor processor = outputProcessor;
         if (outputBuffer == null) return;
+        var meter = AudioDiagnostics.current();
+        long start = meter == null ? 0 : System.nanoTime();
         if (processor != null) {
             try {
                 processor.process(outputBuffer.interleavedBuffer, outputBuffer.blockBuffers.length, getFrameRate());
@@ -113,6 +115,7 @@ public class SynthesisEngine implements Synthesizer {
                 outputProcessor = null;
             }
         }
+        long mainEnd = meter == null ? 0 : System.nanoTime();
         OutputProcessor trailing = trailingProcessor;
         if (trailing != null) {
             try {
@@ -122,6 +125,7 @@ public class SynthesisEngine implements Synthesizer {
                 trailingProcessor = null;
             }
         }
+        long roomEnd = meter == null ? 0 : System.nanoTime();
         OutputProcessor last = finalProcessor;
         if (last != null) {
             try {
@@ -129,6 +133,11 @@ public class SynthesisEngine implements Synthesizer {
             } catch (Throwable failure) {
                 finalProcessor = null;
             }
+        }
+        if (meter != null) {
+            meter.record(outputBuffer.interleavedBuffer, outputBuffer.blockBuffers.length, getFrameRate(),
+                    processor == null ? 0 : mainEnd - start, trailing == null ? 0 : roomEnd - mainEnd,
+                    System.nanoTime() - start);
         }
     }
 

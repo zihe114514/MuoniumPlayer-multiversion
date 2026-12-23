@@ -6,50 +6,35 @@ import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.settings.TouchSettings;
-import com.muoniumplayer.compat.gl.GL11;
-import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.AudioPlayer;
 import com.muoniumplayer.automix.ui.AutomixCueMarker;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.*;
-import com.muoniumplayer.core.rendering.Image;
-import com.muoniumplayer.core.rendering.animation.Easing;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.render.skija.SkijaEffects;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
-import com.muoniumplayer.core.settings.ClientSettings;
 import com.muoniumplayer.core.settings.HudConfig;
-import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
-import com.muoniumplayer.core.utils.math.Mth;
-import com.muoniumplayer.core.utils.network.HttpUtils;
-import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
-import com.muoniumplayer.core.utils.timing.Timer;
-import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
 
 import java.awt.*;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 /**
  */
 public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstants {
-    static double scrollOffset, scrollTarget;
+    private final LyricBrowse browse = new LyricBrowse();
 
-    static ITextureObject prevCover;
-    static Music prevMusic = null;
+    private Music outgoingTrack;
+    private Music prevMusic;
 
     float alpha = 0f;
     boolean closing = false;
@@ -64,9 +49,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
      * 接力封面要飞回控制栏，比这一层的内容消失得晚。</p>
      */
     private static final float CLOSE_ALPHA_EPSILON = 0.002f;
-
-
-    Timer scrollOffsetResetTimer = new Timer();
 
     /**
      * 封面在「没出声」时缩到最小。问 {@link CloudMusic#isAudibleNow()} 而不是
@@ -90,57 +72,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
     /** 本帧是否出现按下沿（onRender 头部捕获）：进度条拖拽起手用，拖不属于点按语义。 */
     private boolean lmbPressEdge;
-
-    /** 歌词列的纵向拖动是否由本面板认领。 */
-    private boolean lyricsTouchDragging;
-
-    /** 甩动的最小速度（GUI 像素/ms）：低于它的松手只停住，不给惯性。 */
-    private static final double LYRICS_FLING_MIN_VELOCITY = 0.05;
-
-    /**
-     * 歌词列的触屏拖动滚动：认领 → 1:1 跟手 → 松手甩动。
-     *
-     * <p><b>符号与 ScrollPanel 相反</b>：本页 scrollOffset 为正把内容向下推
-     * （滚轮向上 dWheel&gt;0 是 {@code scrollTarget += strength}），所以手指向下滑
-     * （dy&gt;0）是 {@code scrollTarget += dy}，甩动延续手指方向
-     * {@code scrollTarget += signum(v)·distance}。拖动与甩动的每一帧都重置 3 秒
-     * 自动回中计时——手在歌词上，自动跟唱就不许抢。</p>
-     *
-     * <p>歌词页没有可滚余量的概念（wheel 也不设限、靠自动回中收口），甩动距离同样交给
-     * 3 秒计时兜底。</p>
-     */
-    private void advanceLyricsTouchDrag(boolean hoveringViewport) {
-        TouchGestures gestures = TouchGestures.get();
-        if (!TouchSettings.ENABLED) {
-            this.lyricsTouchDragging = false;
-            return;
-        }
-        if (this.lyricsTouchDragging) {
-            if (gestures.isVerticalDrag() && gestures.claimedBy() == this) {
-                double dy = gestures.dy();
-                if (dy != 0) {
-                    scrollTarget += dy;
-                    scrollOffsetResetTimer.reset();
-                }
-                return;
-            }
-            this.lyricsTouchDragging = false;
-            if (!gestures.isPressed()) {
-                double velocity = gestures.velocityY();
-                if (Math.abs(velocity) > LYRICS_FLING_MIN_VELOCITY) {
-                    double distance = Math.min(TouchSettings.FLING_MAX_DISTANCE,
-                            (velocity * velocity) / (2.0 * TouchSettings.FLING_DECEL));
-                    scrollTarget += Math.signum(velocity) * distance;
-                    scrollOffsetResetTimer.reset();
-                }
-            }
-            return;
-        }
-        if (gestures.isVerticalDrag() && gestures.claimedBy() == null && hoveringViewport) {
-            this.lyricsTouchDragging = gestures.claim(this);
-        }
-    }
-
 
     /** automix 接缝记号在这条进度条上的平滑，见 {@link AutomixCueMarker.Glide}。 */
     private final AutomixCueMarker.Glide automixCueGlide = new AutomixCueMarker.Glide();
@@ -259,7 +190,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         });
     }
 
-
     /**
      * 传送带（进度条 / 时间 / 三枚控制键 / 音量条）的最小垂直区间。
      *
@@ -365,9 +295,11 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             candidate = new MusicLyricsPanel(target, false);
         } else {
             candidate.handoffPrewarmed = true;
+            // 预热后窗口和播放状态均可能改变，首帧与接力预估落点使用相同的尺寸。
+            candidate.coverSize = CloudMusic.isAudibleNow() ? candidate.getCoverSizeMax() : candidate.getCoverSizeMin();
             CoverHeroTransition.ensureOpen();
         }
-        scrollOffset = scrollTarget = 0;
+        candidate.browse.reset();
         return candidate;
     }
 
@@ -409,17 +341,17 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 LyricLine line = lines.get(index);
                 if (line.isBreakLine) return;
                 double columnWidth = LyricDuetGroups.columnWidth(viewport.width, line.duetSlot);
-                line.computeHeight(qplayerWrapWidth(columnWidth));
+                line.computeHeight(LyricLineLayout.wrapWidth(columnWidth));
                 // Only warm native text geometry for the reading window, not thousands of offscreen glyphs.
                 if (Math.abs(index - preparedAnchor) <= LyricPreparationQueue.RADIUS) {
                     if (!line.words.isEmpty()) {
                         double left = LyricDuetGroups.columnLeft(viewport.left, viewport.width, line.duetSlot);
-                        qplayerPlacement(line, line.words, left, qplayerWrapWidth(columnWidth),
+                        qplayerPlacement(line, line.words, left, LyricLineLayout.wrapWidth(columnWidth),
                                 LyricDuetGroups.rightAligned(line.duetSlot));
                         for (LyricLine.Word word : line.words) font.prepareText(word.word);
                         LyricGraphemeTimeline.of(line);
                     } else {
-                        for (String row : line.wrappedRows(font, line.lyric, qplayerWrapWidth(columnWidth))) font.prepareText(row);
+                        for (String row : line.wrappedRows(font, line.lyric, LyricLineLayout.wrapWidth(columnWidth))) font.prepareText(row);
                     }
                     if (line.translationText != null) {
                         for (String row : line.wrappedRows(translationFont, line.translationText, columnWidth)) {
@@ -431,9 +363,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         }
     }
 
-    public static void resetProgress(float progress) {
-        CloudMusic.updateCurrentLyric(progress);
-        CloudMusic.resetLyricPositionUpdate();
+    static void relayoutAfterSeek() {
         updateLyricPositionsImmediate(getCurrentLyricViewportWidth());
     }
 
@@ -452,112 +382,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
      */
     private static double getContentScale(float alpha) {
         return LyricsPanelGeometry.contentScale(alpha);
-    }
-
-    /** 平滑 KTV 扫光，而不把它与实际音频位置解耦。 */
-    private static double smoothKaraokeProgress(double value) {
-        return LyricsPanelGeometry.smoothKaraokeProgress(value);
-    }
-
-    /** 单个字符在短暂的级联波中渐入激活态。 */
-    private static double getCharacterKaraokeProgress(double wordProgress, int characterIndex) {
-        return LyricsPanelGeometry.characterKaraokeProgress(wordProgress, characterIndex);
-    }
-
-    /** 归一化后的逐字发光上限；为 0 表示整条发光链路完全关闭。 */
-    /**
-     * 逐字上浮的最短动画时长（毫秒）。照搬 modernMP {@code LIFT_FLOAT_MIN_MS}，源头是 AMLL
-     * {@code initFloatAnimation} 的 {@code max(1000ms, wordDuration)}。
-     *
-     * <p>这个下限就是上浮丝滑与否的全部关键。原先每个字的上浮跟着"字符在词内均分出的时长"
-     * 走，一个 400ms 的双字词里每个字只有 200ms；而播放位置来自音频时钟，它按解码缓冲大约
-     * 90ms 才前进一次，于是 200ms 的动画全程只有两三个不同的取值，再叠一层帧间指数逼近就成了
-     * "猛推一下、缓一下、再推一下"——那正是肉眼看到的卡顿。拉到 1000ms 之后，同样 90ms 的时钟
-     * 粒度只对应 0.17 像素的位移，纯时间函数也不需要追赶，动画才是连续的。</p>
-     */
-    private static final double LIFT_FLOAT_MIN_MS = 1000.0;
-    /** 逐字上浮的峰值位移（像素）。与 modernMP 的 {@code 36px × 0.05em} 同量级。 */
-    private static final double LIFT_FLOAT_PX = 1.85;
-
-    /**
-     * 一个字的上浮位移。纯时间函数：只由播放位置决定，不含任何帧间状态，所以掉帧、卡顿、
-     * 甚至跳帧都不会让它偏离该有的形状；到顶后保持不回落（AMLL 的 fill-forwards）。
-     */
-    private static double characterLift(LyricLine.Word word, int characterIndex,
-                                        int characterCount, double songProgress) {
-        if (characterCount <= 0) return 0.0;
-        double duration = Math.max(word.duration, 0L);
-        // 字与字之间仍按词内均分错开出发，逐字错落的观感不变；变的只有每个字自己走多久。
-        double startMs = word.timestamp + duration * (characterIndex / (double) characterCount);
-        double effectiveDuration = Math.max(LIFT_FLOAT_MIN_MS, duration);
-        return LIFT_FLOAT_PX * easeOutCssBezier((songProgress - startMs) / effectiveDuration);
-    }
-
-    /**
-     * CSS {@code ease-out} = {@code cubic-bezier(0, 0, 0.58, 1)}，AMLL 用在逐字上浮上的那条曲线。
-     * 先用牛顿法从 x 反解贝塞尔参数 s，再取它的 y。
-     */
-    private static double easeOutCssBezier(double x) {
-        if (x <= 0.0) return 0.0;
-        if (x >= 1.0) return 1.0;
-        final double x2 = 0.58, y2 = 1.0;
-        double s = x;
-        for (int iteration = 0; iteration < 8; iteration++) {
-            double bx = cubicBezier1d(s, 0.0, x2);
-            double derivative = cubicBezierDeriv1d(s, 0.0, x2);
-            if (Math.abs(derivative) < 1e-6) break;
-            s -= (bx - x) / derivative;
-            s = Math.max(0.0, Math.min(1.0, s));
-        }
-        return cubicBezier1d(s, 0.0, y2);
-    }
-
-    /** 三次贝塞尔的一个分量，两端固定为 P0=0、P3=1。 */
-    private static double cubicBezier1d(double s, double c1, double c2) {
-        double u = 1 - s;
-        return 3 * u * u * s * c1 + 3 * u * s * s * c2 + s * s * s;
-    }
-
-    private static double cubicBezierDeriv1d(double s, double c1, double c2) {
-        double u = 1 - s;
-        return 3 * u * u * c1 + 6 * u * s * (c2 - c1) + 3 * s * s * (1 - c2);
-    }
-
-    private static double karaokeGlowStrength() {
-        if (!HudConfig.currentLyricEffectsEnabled) {
-            return 0.0;
-        }
-        return Math.max(0f, Math.min(1f, HudConfig.fullscreenGlowStrength));
-    }
-
-    /**
-     * 逐字发光在 KTV 纹理四周需要的留白（逻辑像素，整数）。
-     *
-     * <p>发光是围绕字形向外扩的，如果 FBO 不留白就会被纹理边界切成一个方块。留白必须是整数，
-     * 这样 {@code fbWidth / 2}、{@code fbHeight / 2} 仍然是整数，合成四边形与纹理保持一一对应、
-     * 不会引入额外的重采样。发光关闭时返回 0，此时整条链路与加发光之前完全等价。</p>
-     */
-    private static int karaokeGlowPadding() {
-        if (karaokeGlowStrength() <= .004) {
-            return 0;
-        }
-        // 留白不够，图层边界就会把光晕切成方块——换成真高斯之后最容易踩的就是这个坑：
-        // sigma 比原先那个偏移半径大得多，原来写死的 6px 远远不够。
-        return TextGlow.padding(FontManager.pf65bold, HudConfig.lyricGlowSpread);
-    }
-
-    /**
-     * 一个字的发光，亮度只取决于"这个字已经唱了多久"。
-     *
-     * <p>{@code progress} 是该字自己的演唱进度（0 = 还没唱到，1 = 唱完），所以同一个字词里
-     * 靠前的字先亮、靠后的字后亮，整体是一道跟着人声推进的光。上限由
-     * {@link HudConfig#fullscreenGlowStrength} 控制，光晕的形状与混合方式见 {@link TextGlow}。</p>
-     */
-    private void drawKaraokeCharacterGlow(String text, double x, double y,
-                                          double progress, float alpha) {
-        if (FullscreenLyricStage.transitionFastPath()) return;
-        TextGlow.draw(FontManager.pf65bold, text, x, y, 0xFFFFFF, alpha,
-                karaokeGlowStrength() * progress, HudConfig.lyricGlowSpread);
     }
 
     private static double getLyricLineSpacing() {
@@ -580,11 +404,11 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     }
 
     public static void updateLyricPositionsImmediate(double width) {
-        layoutLyricPositionsImmediately(width, getCurrentViewportAnchorY(), CloudMusic.currentLyric);
+        LyricLineLayout.place(width, getCurrentViewportAnchorY(), CloudMusic.currentLyric, getLyricLineSpacing());
     }
 
     public static void updateLyricPositionsImmediate(double width, double playbackProgress) {
-        layoutLyricPositionsImmediately(width, getCurrentViewportAnchorY(), CloudMusic.findCurrentLyric(playbackProgress));
+        LyricLineLayout.place(width, getCurrentViewportAnchorY(), CloudMusic.findCurrentLyric(playbackProgress), getLyricLineSpacing());
     }
 
     /**
@@ -594,7 +418,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
      * 每帧一来一回就是肉眼可见的抖动。
      */
     private static void updateLyricPositionsImmediate(double width, double anchorY, double playbackProgress) {
-        layoutLyricPositionsImmediately(width, anchorY, CloudMusic.findCurrentLyric(playbackProgress));
+        LyricLineLayout.place(width, anchorY, CloudMusic.findCurrentLyric(playbackProgress), getLyricLineSpacing());
     }
 
     private static double getCurrentLyricViewportWidth() {
@@ -606,69 +430,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     private static double getCurrentViewportAnchorY() {
         NCMScreen screen = NCMScreen.getInstance();
         return screen.getPanelY() + screen.getPanelHeight() * lyricFraction();
-    }
-
-    /**
-     * 围绕一条锚点行重建完整歌词布局。seek 可一次改变活动行
-     * 多个条目，因此每行必须使用同一锚点，而非
-     * 留下新旧播放位置坐标的混合。
-     */
-    private static void layoutLyricPositionsImmediately(double width, double anchorY, LyricLine anchorLyric) {
-        if (anchorLyric == null) return;
-
-        synchronized (CloudMusic.lyrics) {
-            int anchorIndex = CloudMusic.lyrics.indexOf(anchorLyric);
-            if (anchorIndex < 0 || anchorIndex >= CloudMusic.lyrics.size()) return;
-
-            // 高度影响其后所有坐标。在同步 seek / 歌词提交路径上保留完整布局语义；
-            // 打开页面的热路径不走这里，而是由 prepareFrame + updateLyricPositions 分帧处理。
-            for (LyricLine lyric : CloudMusic.lyrics) {
-                lyric.computeHeight(qplayerWrapWidth(
-                        LyricDuetGroups.columnWidth(width, lyric.duetSlot)));
-            }
-
-            // 对唱作为一个块锚定：其首行领先，块被上移
-            //额外行数的一半，使这对歌手横跨锚点，而非把
-            //第二位歌手推出阅读位置。
-            int groupEnd = LyricDuetGroups.groupEnd(CloudMusic.lyrics, anchorIndex);
-            anchorIndex = LyricDuetGroups.groupStart(CloudMusic.lyrics, anchorIndex);
-            anchorY += groupAnchorLift(anchorIndex, groupEnd);
-
-            setLyricPosition(CloudMusic.lyrics.get(anchorIndex), anchorY);
-
-            double offsetY = anchorY;
-            for (int i = anchorIndex - 1; i >= 0; i--) {
-                LyricLine lyric = CloudMusic.lyrics.get(i);
-                offsetY -= lyric.height + getLyricLineSpacing();
-                setLyricPosition(lyric, offsetY);
-            }
-
-            offsetY = anchorY + CloudMusic.lyrics.get(anchorIndex).height + getLyricLineSpacing();
-            for (int i = anchorIndex + 1; i < CloudMusic.lyrics.size(); i++) {
-                LyricLine lyric = CloudMusic.lyrics.get(i);
-                setLyricPosition(lyric, offsetY);
-                offsetY += lyric.height + getLyricLineSpacing();
-            }
-        }
-    }
-
-    /**
-     * 把一个对唱组整体抬起的偏移量：组内除第一行以外的行占掉多少高度，就抬起其一半，让整组
-     * 以锚点为中心，而不是把第二位歌手挤到阅读位置之外。独唱行返回 0。
-     */
-    private static double groupAnchorLift(int startIndex, int endIndex) {
-        double extra = 0.0;
-        for (int i = startIndex + 1; i <= endIndex && i < CloudMusic.lyrics.size(); i++) {
-            extra += CloudMusic.lyrics.get(i).height + getLyricLineSpacing();
-        }
-        return -extra * .5;
-    }
-
-    private static void setLyricPosition(LyricLine lyric, double positionY) {
-        lyric.posY = positionY;
-        // setPosition 也清除弹簧速度/排队目标。seek 需要这样，
-        //否则一行可能继续从旧时间线插值。
-        lyric.spring.setPosition(positionY);
     }
 
     private static void resetLyricStatus() {
@@ -857,10 +618,8 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
         // 「有没有可用的播放时钟」不能问 snapshot.player：镜像态下出声的是外部播放器，
         // player 恒为 null，而进度与歌词都要照常走。
-        boolean playerNotReady = !CloudMusic.hasPlaybackClock();
-        double totalTimeMillis = snapshot.durationMs;
-        double overridePlaybackProgress = progressBarProgressOverride * totalTimeMillis;
-        double songProgress = playerNotReady ? 0 : (progressBarDragging ? overridePlaybackProgress : snapshot.positionMs);
+        double songProgress = LyricTimeline.position(snapshot, CloudMusic.hasPlaybackClock(),
+                progressBarDragging, progressBarProgressOverride);
 
         LyricViewport lyricViewport = createLyricViewport(posX, posY, width, height);
         if (lyricViewport.width <= .5 || lyricViewport.height <= .5) {
@@ -889,23 +648,21 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
         appleRenderer().invalidateLyricPointer();
         applePressTrack = null;
-        boolean lyricManualScroll = Math.abs(scrollTarget) > 0.01 || Math.abs(scrollOffset) > 0.01;
+        boolean lyricManualScroll = browse.manual();
         updateLyricPositions(posY, height, lyricsWidth, displayedCurrentLyric,
                 songProgress, lyricManualScroll);
 
         boolean hoveringLyrics = isHovered(mouseX, mouseY, lyricViewport.left, lyricViewport.top,
                 lyricViewport.width, lyricViewport.height);
         // 触屏拖动滚动（认领/跟手/甩动），语义与滚轮同源，符号见方法注释。
-        this.advanceLyricsTouchDrag(hoveringLyrics);
+        long now = System.nanoTime();
+        browse.touch(hoveringLyrics, now);
         if (hoveringLyrics && dWheel != 0) {
             double strength = 24;
             if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)) strength *= 2;
-            if (dWheel > 0) scrollTarget += strength;
-            else scrollTarget -= strength;
-            scrollOffsetResetTimer.reset();
+            browse.wheel(dWheel, strength, height, now);
         }
-        if (scrollOffsetResetTimer.isDelayed(3000)) scrollTarget = 0;
-        scrollOffset = Interpolations.interpolate(scrollOffset, scrollTarget, 0.25f);
+        browse.tick(now);
 
         double lyricsViewportTop = lyricViewport.top;
         double lyricsViewportBottom = lyricViewport.bottom();
@@ -940,8 +697,8 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             for (int k = renderStart; k < renderEnd; k++) {
                 LyricLine lyric = lines.get(k);
                 if (lyric == null || lyric.isBreakLine) continue;
-                if (lyric.posY + lyric.height + scrollOffset < lyricsViewportTop - 32.0) continue;
-                if (lyric.posY + scrollOffset > lyricsViewportBottom + 32.0) continue;
+                if (lyric.posY + lyric.height + browse.offset() < lyricsViewportTop - 32.0) continue;
+                if (lyric.posY + browse.offset() > lyricsViewportBottom + 32.0) continue;
 
                 int groupIndex = qplayerLineToGroup[k];
                 float activeK = groupIndex >= 0 ? qplayerActiveK(groupIndex, songProgress) : 0f;
@@ -981,20 +738,20 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             classicLyricPointer.invalidate();
             return -1;
         }
-        if (wheel != 0 || lyricsTouchDragging) classicLyricPointer.cancel();
+        if (wheel != 0 || browse.dragging()) classicLyricPointer.cancel();
         classicLyricPointer.beginFrame(track, centerX, centerY, scale, rise,
                 viewport.left, viewport.top, viewport.width, viewport.height);
         double fontHeight = FontManager.pf65bold.getHeight();
         for (int k = start; k < end; k++) {
             LyricLine lyric = lines.get(k);
             if (lyric == null || lyric.isBreakLine) continue;
-            double rowTop = lyric.posY + scrollOffset;
+            double rowTop = lyric.posY + browse.offset();
             if (rowTop + lyric.height < viewport.top - 32 || rowTop > viewport.bottom() + 32) continue;
             double columnWidth = LyricDuetGroups.columnWidth(viewport.width, lyric.duetSlot);
             double columnLeft = LyricDuetGroups.columnLeft(viewport.left, viewport.width, lyric.duetSlot);
             int rows = lyric.words.isEmpty()
-                    ? lyric.wrappedRows(FontManager.pf65bold, lyric.lyric, qplayerWrapWidth(columnWidth)).length
-                    : qplayerPlacement(lyric, lyric.words, columnLeft, qplayerWrapWidth(columnWidth),
+                    ? lyric.wrappedRows(FontManager.pf65bold, lyric.lyric, LyricLineLayout.wrapWidth(columnWidth)).length
+                    : qplayerPlacement(lyric, lyric.words, columnLeft, LyricLineLayout.wrapWidth(columnWidth),
                             LyricDuetGroups.rightAligned(lyric.duetSlot)).first.length;
             if (rows == 0) continue;
             double mainTextHeight = rows * fontHeight;
@@ -1002,7 +759,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             if (lyric.translationText != null && !lyric.translationText.isBlank()) {
                 CFontRenderer translationFont = FontManager.pf34bold;
                 int translationRows = lyric.wrappedRows(translationFont, lyric.translationText,
-                        qplayerWrapWidth(columnWidth)).length;
+                        LyricLineLayout.wrapWidth(columnWidth)).length;
                 if (translationRows > 0) {
                     double translationBottom = (rows - 1) * fontHeight + fontHeight * .85 + 8
                             + translationRows * translationFont.getHeight() + 4 * (translationRows - 1);
@@ -1088,13 +845,13 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // Its identity was already checked against the captured frame before dispatch.
         if (millis >= 0 && CloudMusic.seekToMillis(millis, snapshot.player == null ? null : snapshot)) {
             resetLyricStatus();
-            scrollTarget = 0;
+            browse.follow();
         }
     }
 
     private boolean visibleLyric(LyricLine lyric, double top, double bottom) {
         if (lyric == null || lyric.isBreakLine) return false;
-        double y = lyric.posY + scrollOffset;
+        double y = lyric.posY + browse.offset();
         return y + lyric.height >= top - 32 && y <= bottom + 32;
     }
 
@@ -1108,7 +865,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             return;
         }
         float pad = sigma * 3 + 8;
-        double y = lyric.posY + scrollOffset;
+        double y = lyric.posY + browse.offset();
         var area = LyricBlurClip.layer(viewport.left, viewport.top, viewport.left + viewport.width,
                 viewport.bottom(), y, y + lyric.height, pad);
         if (area == null) return;
@@ -1153,7 +910,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             double columnWidth = LyricDuetGroups.columnWidth(viewportWidth, lyric.duetSlot);
             double columnLeft = LyricDuetGroups.columnLeft(viewportLeft, viewportWidth, lyric.duetSlot);
             boolean columnRightAligned = LyricDuetGroups.rightAligned(lyric.duetSlot);
-            double renderBaseY = lyric.posY + scrollOffset;
+            double renderBaseY = lyric.posY + browse.offset();
 
             List<LyricLine.Word> words = lyric.words;
             LyricWordPlacement placement = null;
@@ -1161,10 +918,10 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             int rowCount;
             if (!words.isEmpty()) {
                 placement = qplayerPlacement(lyric, words, columnLeft,
-                        qplayerWrapWidth(columnWidth), columnRightAligned);
+                        LyricLineLayout.wrapWidth(columnWidth), columnRightAligned);
                 rowCount = placement.first.length;
             } else {
-                plainRows = lyric.wrappedRows(FontManager.pf65bold, lyric.lyric, qplayerWrapWidth(columnWidth));
+                plainRows = lyric.wrappedRows(FontManager.pf65bold, lyric.lyric, LyricLineLayout.wrapWidth(columnWidth));
                 if (plainRows.length == 0) return;
                 rowCount = Math.max(1, plainRows.length);
             }
@@ -1270,11 +1027,11 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                         if (songProgress < word.timestamp || songProgress > wordEnd) continue;
                         double progress = (songProgress - word.timestamp) / (double) Math.max(1L, wordDuration);
                         float glowAlpha = activeK
-                                * smoothStepQplayer(progress / .18)
-                                * (1f - smoothStepQplayer((progress - .90) / .10))
+                                * LyricTimeline.smoothStep(progress / .18)
+                                * (1f - LyricTimeline.smoothStep((progress - .90) / .10))
                                 * (.55f * (1f + .9f * chorusK)) * qBaseAlpha;
                         if (glowAlpha <= .01f) continue;
-                        drawQplayerWordGlow(word, placement.x[wordIndex],
+                        LyricWordGlow.draw(word, placement.x[wordIndex],
                                 rowRenderY - qplayerWordRibbonLift(word, songProgress, activeK),
                                 alpha * glowAlpha);
                     }
@@ -1312,7 +1069,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             if (lyric.translationText != null && !lyric.translationText.trim().isEmpty()) {
                 double translationY = renderBaseY + (rowCount - 1) * lineStep
                         + fontHeight * .85 + 8.0;
-                String[] strings = lyric.wrappedRows(FontManager.pf34bold, lyric.translationText, qplayerWrapWidth(columnWidth));
+                String[] strings = lyric.wrappedRows(FontManager.pf34bold, lyric.translationText, LyricLineLayout.wrapWidth(columnWidth));
                 for (String string : strings) {
                     double translationX = columnRightAligned
                             ? columnLeft + columnWidth - FontManager.pf34bold.getStringWidthD(string)
@@ -1329,14 +1086,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     }
 
     // ── qplayer 全屏歌词动效 ───────────────────────────────────────
-
-    /**
-     * 为活动行的 1.14x 强调预留空间。没有这个除数，一个在 1.0x 下合适的
-     * 行会在成为活动行时立即在右缘被裁剪。
-     */
-    private static double qplayerWrapWidth(double columnWidth) {
-        return Math.max(1.0, columnWidth / 1.14);
-    }
 
     private int qplayerTextColor(float alpha) {
         return hexColor(.902f, .902f, .902f, alpha);
@@ -1408,29 +1157,9 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         return groupIndex < 0 || groupIndex >= qplayerGroupCount ? 0L : qplayerGroupEndTimes[groupIndex];
     }
 
-    private static long qplayerFadeInStart(long groupStartMs) {
-        return groupStartMs - 600L + 150L;
-    }
-
-    private static float qplayerActiveK(long groupStartMs, long groupEndMs, double positionMs) {
-        final long fadeInDuration = 600L;
-        final long fadeOutDelay = 100L;
-        final long fadeOutDuration = 350L;
-        long fadeInStart = qplayerFadeInStart(groupStartMs);
-        long fadeInEnd = fadeInStart + fadeInDuration;
-        long fadeOutStart = groupEndMs + fadeOutDelay;
-        long fadeOutEnd = fadeOutStart + fadeOutDuration;
-        if (positionMs < fadeInStart || positionMs >= fadeOutEnd) return 0f;
-        if (positionMs < fadeInEnd) {
-            return smoothStepQplayer((positionMs - fadeInStart) / (double) fadeInDuration);
-        }
-        if (positionMs < fadeOutStart) return 1f;
-        return 1f - smoothStepQplayer((positionMs - fadeOutStart) / (double) fadeOutDuration);
-    }
-
     private float qplayerActiveK(int groupIndex, double positionMs) {
         if (groupIndex < 0 || groupIndex >= qplayerGroupCount) return 0f;
-        return qplayerActiveK(qplayerGroupStartMs(groupIndex), qplayerGroupEndMs(groupIndex), positionMs);
+        return LyricTimeline.active(qplayerGroupStartMs(groupIndex), qplayerGroupEndMs(groupIndex), positionMs);
     }
 
     /**
@@ -1444,7 +1173,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
         int resultGroup = 0;
         for (int group = 0; group < qplayerGroupCount; group++) {
-            if (qplayerFadeInStart(qplayerGroupStartMs(group)) > positionMs) break;
+            if (LyricTimeline.fadeInStart(qplayerGroupStartMs(group)) > positionMs) break;
             resultGroup = group;
         }
         return lines.get(qplayerGroupStart[resultGroup]);
@@ -1551,11 +1280,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         return .97 + .17 * emphasis;
     }
 
-    private static float smoothStepQplayer(double value) {
-        double progress = Math.max(0.0, Math.min(1.0, value));
-        return (float) (progress * progress * (3.0 - 2.0 * progress));
-    }
-
     /** 项目原生副车绘制助手：原始顶部坐标语义和 +4 行距。 */
     private double drawQplayerSubline(LyricLine lyric, String text, double columnLeft, double columnWidth,
                                       boolean rightAligned, double subY, float alpha) {
@@ -1570,19 +1294,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             subY += FontManager.pf34bold.getHeight() + 4;
         }
         return subY;
-    }
-
-    /** qplayer 的单个 2.2px 词光晕；仅持续 1.5s 的词才获得它。 */
-    private static void drawQplayerWordGlow(LyricLine.Word word, double x, double drawY, float alpha) {
-        if (alpha <= .01f || FullscreenLyricStage.transitionFastPath()) return;
-        io.github.humbleui.skija.BlendMode previous = SkijaGfx.blendMode();
-        SkijaGfx.setBlendMode(io.github.humbleui.skija.BlendMode.PLUS);
-        try {
-            FontManager.pf65bold.drawStringGlow(word.word, x, drawY,
-                    ((int) (Math.max(0f, Math.min(1f, alpha)) * 255f) << 24) | 0xE6E6E6, 2.2);
-        } finally {
-            SkijaGfx.setBlendMode(previous);
-        }
     }
 
     /**
@@ -1635,7 +1346,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             // cancels out in docTop + restOffset, so the visible window keeps the identical geometry.
             for (int i = visibleStart; i < visibleEnd; i++) {
                 LyricLine lyric = lines.get(i);
-                if (!lyric.isBreakLine) lyric.computeHeight(qplayerWrapWidth(LyricDuetGroups.columnWidth(width, lyric.duetSlot)));
+                if (!lyric.isBreakLine) lyric.computeHeight(LyricLineLayout.wrapWidth(LyricDuetGroups.columnWidth(width, lyric.duetSlot)));
             }
 
             for (int group = 0; group < qplayerGroupCount; group++) {
@@ -1663,7 +1374,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
             int anchorGroup = -1;
             for (int group = 0; group < qplayerGroupCount; group++) {
-                if (qplayerFadeInStart(qplayerGroupStartMs(group)) > playheadMs) break;
+                if (LyricTimeline.fadeInStart(qplayerGroupStartMs(group)) > playheadMs) break;
                 anchorGroup = group;
             }
 
@@ -1739,7 +1450,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         if (elapsed < 150.0) progress = elapsed / 150.0;
         else if (endMs - positionMs < 150.0) progress = (endMs - positionMs) / 150.0;
         else progress = 1.0;
-        return height * smoothStepQplayer(progress);
+        return height * LyricTimeline.smoothStep(progress);
     }
 
     private void renderQplayerInterludeDots(double left, double width, double firstRowHeight,
@@ -1753,7 +1464,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         if (slotHeight <= 4.0) return;
 
         LyricLine nextLine = lines.get(nextLineIndex);
-        double nextTop = nextLine.posY + scrollOffset;
+        double nextTop = nextLine.posY + browse.offset();
         // MuoniumPlayer 的行顶已是原生文本顶坐标。qplayer 的基线
         //偏移不得在此添加；那样做会把点推向下一首歌词。
         double totalGap = slotHeight + getLyricLineSpacing();
@@ -1885,7 +1596,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // 它们头上，一起冒出来会糊成一片。用局部量而不是就地改参数，理由同 renderLyrics ——
         // 封面阴影那个 bloom lambda 捕获了它。
         float alpha = alphaIn * (float) CoverHeroTransition.chromeFade();
-        TextureManager textureManager = TextureManager.getInstance();
 
         // 这里不再取 snapshot.player：镜像态下它恒为 null，进度与拖动都改问 hasPlaybackClock()。
         // 播完最后一首、或者被停止之后 currentlyPlaying 就是 null，而这一层还在淡出、仍要画好几帧。
@@ -1933,32 +1643,26 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         api.getGLStateManager().disableAlpha();
 
         // 没有新曲目时也不要留着上一张封面淡出：那是换歌交叉淡入用的，停播时它只会挂在原地。
-        ITextureObject outgoingCover = presentation.preparing && snapshot.music != null
-                ? textureManager.getTexture(CloudMusic.preferredCoverLocation(snapshot.music,
-                        snapshot.music.getCoverLocation())) : prevCover;
-        if (!heroOwnsCover && music != null && outgoingCover != null
-                && (presentation.preparing || coverAlpha <= .9f)) {
+        if (coverAlpha >= .999f) outgoingTrack = null;
+        ITextureObject outgoingCover = music == null ? null
+                : CoverHeroTransition.texture(presentation.preparing ? snapshot.music : outgoingTrack);
+        if (!heroOwnsCover && outgoingCover != null) {
             api.getGLStateManager().bindTexture(outgoingCover.getGlTextureId());
             this.roundedRectTextured(coverLeft, coverTop, coverSize, coverSize, coverRadius * coverSizePerc, alpha);
         }
 
         // 动态封面(网易云 MP4 抽帧)就绪后优先用它,否则保持静态封面。
-        ITextureObject tex = music == null ? null : textureManager.getTexture(
-                CloudMusic.preferredCoverLocation(music, music.getCoverLocation()));
-
-        if (tex != null) {
-            // coverAlpha 是换歌交叉淡入的进度，让位期间也得照常推进；停住的话转场一结束
-            // 会从上一首的封面重新淡入一次。
-            if (!presentation.preparing) coverAlpha = Interpolations.interpolate(coverAlpha, 1.0f, 0.2f);
-            if (!heroOwnsCover) {
-                api.getGLStateManager().bindTexture(tex.getGlTextureId());
-                tex.linearFilter();
-                float coverOpacity = presentation.preparing
-                        ? alpha * (float) Math.min(1.0, navigationMotion.progress(System.nanoTime()) * 3.0)
-                        : alpha * coverAlpha;
-                this.roundedRectTextured(coverLeft, coverTop, coverSize, coverSize,
-                        coverRadius * coverSizePerc, coverOpacity);
-            }
+        ITextureObject tex = CoverHeroTransition.texture(music);
+        if (tex != null && !presentation.preparing) coverAlpha = Interpolations.interpolate(coverAlpha, 1.0f, 0.2f);
+        float mix = presentation.preparing
+                ? (float) Math.min(1.0, navigationMotion.progress(SPlayerStyle.frameNanos()) * 3.0) : coverAlpha;
+        if (heroOwnsCover) {
+            CoverHeroTransition.setArtwork(tex, outgoingCover, mix);
+        } else if (tex != null) {
+            api.getGLStateManager().bindTexture(tex.getGlTextureId());
+            tex.linearFilter();
+            this.roundedRectTextured(coverLeft, coverTop, coverSize, coverSize,
+                    coverRadius * coverSizePerc, alpha * mix);
         }
 
         double elementsXOffset = coverCenterX - coverSizeMax * .5;
@@ -2059,7 +1763,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 if (clockReady) {
                     // 与控制栏共用 CloudMusic.seekToMillis()：房间拦截与歌词对齐都在那里统一处理。
                     if (CloudMusic.seekToMillis((float) (percent * totalTimeMillis))) {
-                        scrollTarget = scrollOffset = 0;
+                        browse.reset();
                     }
                 }
             } else {
@@ -2170,10 +1874,9 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // The cover transition state also feeds the foreground album-art handoff.
         // Keep it independent from the backdrop implementation being replaced.
         if (current != null && current != prevMusic) {
+            browse.reset();
             if (prevMusic != null) coverAlpha = 0.0f;
-            TextureManager textures = TextureManager.getInstance();
-            prevCover = prevMusic == null ? null
-                    : textures.getTexture(prevMusic.getCoverLocation());
+            outgoingTrack = prevMusic;
             prevMusic = current;
         }
 

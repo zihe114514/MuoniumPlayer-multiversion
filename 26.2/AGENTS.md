@@ -32,6 +32,22 @@
 - 当前 NeoForge `26.2.0.72` 配 MDG `2.0.144`；升级到引入 HolderSet 访问变化的较新 NeoForge 时，必须重新核对插件兼容，不能照旧版本能编译就假定新版本也行。
 - 版本中立修复直接改共享根；此树只承担本版 API 适配，不维护第二份业务主体。
 
+## Vulkan 渲染与互操作探针（2026-12-18）
+
+本树 Fabric Loader 0.19.3 + Fabric API 0.158.0+26.2 和 NeoForge 26.2.0.72 分别核对，均解析到 LWJGL Vulkan 3.4.1、Skija 0.143.17。两侧的 `muonium.mixins.json` 都注册本树的 `VulkanSurfaceMixin` 和 `GlSurfaceMixin`，按实际窗口分流。OpenGL 继续在 `GlSurface.present()` 合成。
+
+**NeoForge 26.2.0.72 的本机启动条件**。切换 Vulkan 前将实例的 `config/fml.toml` 中 `earlyWindowControl` 设为 `false` 并重启。FML 11.0.16 默认创建早期 OpenGL 窗口，补丁后的 `Window.createGlfwWindow` 会经 `EarlyLoadingScreenController.takeOverGlfwWindow()` 复用它。实测可触发 GLFW 65540，Vulkan 建窗要求 GLFW_NO_API。这个选项在模组初始化之前生效，不由模组改写。Fabric 没有此项。
+
+升级时逐加载器复核 `Minecraft.renderFrame` → `GpuSurface.blitFromTexture` → `CommandEncoder.submit` → `GpuSurface.present`。在 `com.mojang.blaze3d.vulkan.VulkanGpuSurface.blitFromTexture(systems.CommandEncoderBackend, textures.GpuTextureView)` 入口等 `Minecraft.isGameLoadFinished()`，避免首个加载画面抢在着色器就绪之前编译。实际合成用 Blaze3D 的 `RenderPass.setPipeline(RenderPipeline)` 和 `bindTexture`。不要套用 RenderPearl 的编译管线和采样器接口。
+
+首次挂接前跳过界面提取。缺原生库走原有重评，提交失败停用当前窗口图层。窗口持有 Skia 上下文和 MC 分配的单采样 RGBA8 图层。渲染线程在同一图形队列提交，MC 在 GENERAL 与 COLOR_ATTACHMENT_OPTIMAL 之间切换布局，Skia 提交 HUD 和界面快照，补偿窗口纵向翻转。玻璃底图在合成前经带屏障的 blit 采集，下一次绘制读取。尺寸变化和关闭时先排空队列再释放借用视图及纹理。世界歌词的绘光拖尾与商籁整幕使用 `VulkanLyricCanvas`。Skia 在同一图形队列回放 Picture，MC 用 `lyric_straight` 转为直通 alpha，按帧槽复用。常规模式照旧提交世界几何，光影采集模式在 `blitFromTexture` 内、Skija HUD 合成前用 `LyricPresentRenderer.drawVulkan` 绘制，使用 Blaze3D 的 `setPipeline(RenderPipeline)` 和 `bindTexture`。即使本帧没有 HUD 也必须消费已采集的歌词。窗口失效回退世界绘制，GPU 画布不可用时沿用 CPU 拖尾和逐字商籁。变更渲染顺序需复核同一槽重复写入、窗口退出、切换长短句、普通与加色混合及镜头投影。
+
+整行辉光和 Ultra 逐字辉光在图集未命中时由 `GpuTextGlow` 生成。OpenGL 用偏移视口写入图集，Vulkan 按窗口复用临时纹理，通过 `CommandEncoder.copyTextureToTexture` 将直通 alpha 的结果写到图集指定区域。关闭窗口时释放临时纹理和运行时着色器。`-Dmuonium.lyrics3d.gpuGlow=false` 可单独回退原始 CPU 辉光。验证时检查非零偏移、相邻格以及长短行交替。Vulkan 动画封面复用暂存位图和 GPU 表面，灵动岛与电影转场在主界面之后按序绘制，无 HUD 时也要消费回调。
+
+恢复播放会话时，封面可能早于首次窗口合成到达。分配纹理时由本树 GLStateManagerImpl.generateTexture() 读取实际设备的 backendName()，Vulkan 直接分配应用句柄。SkijaImages 暂存像素，首次有上下文并采样时创建光栅图像，更新、删除和关闭时清理旧数据。回归应保留已有会话并检查开机封面上传。
+
+给游戏 JVM 传 `-Dmuonium.vulkan.probe=true -Dmuonium.vulkan.probe.resize=true -Dmuonium.vulkan.probe.exit=true` 运行诊断。检查实际后端和 `[Muonium/VulkanProbe] PASS checked=120 mismatches=0 presented=120 resized=true`。探针验证主纹理局部 RGB 和 present 返回次数。关闭探针后分别在两个后端检查播放器、液态玻璃、缩放及 HUD 工作室。
+
 ## 验证
 
 在仓库根 PowerShell：
@@ -48,4 +64,8 @@
 .\gradlew.bat :neoforge:runClient
 ```
 
-保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证；共享改动仍须七树验收。
+保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证。共享改动按根规范第 8.2 节选择验证组合。
+
+## DX12 界面后端（2026-12-18）
+
+Fabric 与 NeoForge 的 `com.mojang.blaze3d.opengl.GlSurface` 使用 `present()V` HEAD 合成、RETURN 统计探针和 `close()V` HEAD 释放。Vulkan 窗口沿用游戏渲染。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。

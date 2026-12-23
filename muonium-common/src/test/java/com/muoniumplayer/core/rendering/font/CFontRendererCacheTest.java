@@ -4,6 +4,7 @@ import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaText;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import io.github.humbleui.skija.*;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -96,6 +97,51 @@ class CFontRendererCacheTest {
             render(font, text, 10, 10, 0xAAFFCC44, 2.0, null);
             assertSame(blob, cache(font).get(text));
             assertFalse(blob.isClosed());
+        }
+    }
+
+    @Test void movingLabelsTrackPositionTintAndFontAndDoNotAffectOtherCanvases() throws Exception {
+        try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk);
+             Surface moving = Surface.makeRasterN32Premul(360, 110);
+             Surface live = Surface.makeRasterN32Premul(360, 110);
+             Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(360, 110));
+            String label = "音乐 Live 123";
+            for (int pass = 0; pass < 3; pass++) {
+                int scale = pass == 0 ? 1 : 2;
+                int tint = pass == 0 ? 0xFFFF2000 : 0x9000FF00;
+                int x = pass == 0 ? 8 : 16;
+                if (pass == 2) font.retarget(cjk, new java.awt.Font[]{latin}, font.lineBox(), false, null);
+                Canvas output = moving.getCanvas();
+                Canvas reference = live.getCanvas();
+                output.clear(0).resetMatrix().scale(scale, scale);
+                reference.clear(0).resetMatrix().scale(scale, scale);
+                MotionTextMasks.begin(output, scale);
+                try {
+                    font.drawGlyphsOn(output, label, 0, 0, -1, 255, 0, null);
+                    assertTrue(MotionTextMasks.draw(output, cache(font).get(label), label, x, 7, tint));
+                    output.clear(0);
+                    font.drawGlyphsOn(output, label, x, 7, tint, tint >>> 24, 0, null);
+                    font.drawGlyphsOn(reference, label, x, 7, tint, tint >>> 24, 0, null);
+                    assertFalse(MotionTextMasks.draw(reference, cache(font).get(label), label, x, 7, tint));
+                } finally {
+                    MotionTextMasks.end();
+                }
+                assertFalse(MotionTextMasks.draw(output, cache(font).get(label), label, x, 7, tint));
+                assertTrue(live.readPixels(pixels, 0, 0));
+                byte[] expected = pixels.readPixels();
+                assertTrue(moving.readPixels(pixels, 0, 0));
+                byte[] actual = pixels.readPixels();
+                long difference = 0, coverage = 0;
+                for (int i = 0; i < expected.length; i++) {
+                    difference += Math.abs((expected[i] & 255) - (actual[i] & 255));
+                    coverage += expected[i] & 255;
+                }
+                assertTrue(coverage > 0 && difference <= coverage * .03,
+                        "moving label coverage differed by " + difference + " / " + coverage);
+            }
+        } finally {
+            MotionTextMasks.clear();
         }
     }
 
@@ -201,6 +247,29 @@ class CFontRendererCacheTest {
             String longText = "a".repeat(1025);
             render(font, longText, 10, 10, 0xFFFFFFFF, 0, null);
             assertNull(cache(font).get(longText));
+        }
+    }
+
+    @Test void playerLabelsFollowWidthAndInPlaceFontChanges() {
+        try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk)) {
+            String text = "我的收藏歌单 Live Sessions with Friends 2026";
+            GlyphInkMetrics first = GlyphInkMetrics.of(font, '国');
+            assertNotNull(first);
+            assertSame(first, GlyphInkMetrics.of(font, '国'));
+            for (int pass = 0; pass < 2; pass++) {
+                for (double width : new double[]{110, 52, 110}) {
+                    String result = SPlayerStyle.truncate(font, text, width);
+                    assertEquals(font.trim(text, width - font.getStringWidthD("…")) + "…", result);
+                    assertSame(result, SPlayerStyle.truncate(font, text, width));
+                }
+                if (pass == 0) {
+                    font.retarget(cjk, new java.awt.Font[]{latin}, font.lineBox(), false, null);
+                    assertNotSame(first, GlyphInkMetrics.of(font, '国'));
+                }
+            }
+            GlyphInkMetrics previous = GlyphInkMetrics.of(font, '国');
+            GlyphInkMetrics.clearCache();
+            assertNotSame(previous, GlyphInkMetrics.of(font, '国'));
         }
     }
 

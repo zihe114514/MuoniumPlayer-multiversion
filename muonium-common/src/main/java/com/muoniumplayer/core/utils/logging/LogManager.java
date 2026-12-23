@@ -51,7 +51,7 @@ public class LogManager {
                 + getSymbolColor(levelIn) + levelIn + ConsoleColors.RESET + "] "
                 + getSymbolColor(levelIn) + message + ConsoleColors.RESET;
 
-        System.out.println(msg);
+        System.out.println(PrivateData.redact(msg));
 
     }
 
@@ -118,13 +118,13 @@ public class LogManager {
             for (Object arg : args) {
                 if (arg instanceof Throwable) {
                     String string = LogManager.toString((Throwable) arg);
-                    System.err.println(string);
+                    System.err.println(PrivateData.redact(string));
                 }
             }
 
             return template;
         } catch (Exception e) {
-            System.out.println(template);
+            System.out.println(PrivateData.redact(template));
             e.printStackTrace();
         }
 

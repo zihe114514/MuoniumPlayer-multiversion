@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.netease.NeteaseRecentPlaysService;
 import com.muoniumplayer.testsupport.AutomixSources;
 
 import com.muoniumplayer.core.ncm.music.dto.Album;
@@ -78,7 +79,7 @@ class SearchQueueContinuationTest {
         assertTrue(selection.indexOf("play(results,", gateCheck) < fetch,
                 "退回的那条路就是普通 play，不能偷偷再挂一个异步追加");
         assertTrue(gate.contains("selected.isNetease()"), "判据用曲目自己的来源");
-        assertTrue(gate.contains("NeteaseMusicService.isLoggedIn(MusicPlatform.NETEASE)"),
+        assertTrue(gate.contains("MusicServices.isLoggedIn(MusicPlatform.NETEASE)"),
                 "未登录时接口只回空历史，必须当场判掉");
         assertFalse(gate.contains("getCurrentPlatform()"),
                 "当前音源是全局设置，挂着网易云音源点一张汽水列表时会判错");
@@ -145,20 +146,21 @@ class SearchQueueContinuationTest {
     @DisplayName("待播队列不持有绝对下标，指针回队的两处都要作废账本")
     void ledgerHasNoAbsoluteIndex() throws IOException {
         String cloud = cloudMusic();
-        assertFalse(cloud.contains("playNextTail"),
+        String edits = read(music("PlaybackQueueEdits.java"));
+        assertFalse((cloud + edits).contains("playNextTail"),
                 "绝对尾下标一回来，列表循环和随机重洗就会把它读成上百首待播");
-        String count = region(cloud, "public static int getQueuedNextCount()", "该曲目是否是当前用户队列");
+        assertTrue(cloud.contains("return PlaybackQueueEdits.getQueuedNextCount();"));
+        String count = region(edits, "static int getQueuedNextCount()", "该曲目是否是当前用户队列");
         assertTrue(count.contains("pendingRun"), "读数必须来自现算的连续段");
         assertFalse(count.contains("- current"), "旧病根就是这一句减法");
 
-        String random = region(cloud, "if (playMode == PlayMode.Random) {", "PlayMode.LoopInList && curIdx");
-        assertTrue(random.contains("clearQueuedNext()"), "重洗完列表必须忘掉那几格的承诺");
-        String loop = region(cloud, "if (playMode == PlayMode.LoopInList && curIdx >= playList.size()) {",
-                "private void sleep(int millis)");
-        assertTrue(loop.contains("clearQueuedNext()"), "回到队首就是新一轮歌单");
+        String advance = region(cloud, "private void updateCurIdx()", "private void sleep(int millis)");
+        assertTrue(advance.contains("QueueNavigation.finish("));
+        assertTrue(advance.contains("if (step.shuffle()) reshuffleRandomQueueForNextCycle(songs)"));
+        assertTrue(advance.contains("if (step.newCycle()) clearQueuedNext()"), "回到队首必须清空账本");
 
         // 两处独立起播路径要销账：普通起播与无缝交接（另外一处是这个方法本身）。
-        assertEquals(3, occurrences(cloud, "noteQueuedTrackStarted("),
+        assertEquals(2, occurrences(cloud, "PlaybackQueueEdits.noteQueuedTrackStarted("),
                 "少一处，播过的歌就会一直挂在账上");
         assertFalse(region(cloud, "private boolean adoptCrossSourceReplacement",
                         "publishCoverColors(replacement.music)")
@@ -169,8 +171,10 @@ class SearchQueueContinuationTest {
         // 预备期换源会就地改写队列里那一格，而那一格很可能就是用户「下一首播放」排出来的位置：
         // 替身必须继承待播身份，否则待播段断在这里，用户看到的就是「换一次源把待播列表清空了」。
         String rescue = region(cloud, "private void armCrossSourceRescue", "showCrossSourceSwitched");
-        int migrate = rescue.indexOf("replacePendingIdentity(song, replacement.music)");
-        int swap = rescue.indexOf("queue.set(index, replacement.music)");
+        assertTrue(rescue.contains("PlaybackQueueEdits.replaceSource(playList, index, song, replacement.music)"));
+        String replace = region(edits, "static boolean replaceSource(", "static boolean hasQueuedNext(");
+        int migrate = replace.indexOf("playNextLedger.replacePendingIdentity(expected, replacement)");
+        int swap = replace.indexOf("queue.set(index, replacement)");
         assertTrue(migrate >= 0, "预备期换源没有迁移待播身份");
         assertTrue(swap > migrate, "迁移必须发生在改写那一格之前，之后旧身份已经从队列里消失了");
     }

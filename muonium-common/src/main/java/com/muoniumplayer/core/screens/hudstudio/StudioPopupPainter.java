@@ -1,7 +1,9 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
+import com.muoniumplayer.core.rendering.ui.control.ChoiceMenuLayout;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.screens.hudstudio.HudItem.Rect;
 import com.muoniumplayer.render.skija.SkijaShapes;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
@@ -34,8 +36,8 @@ final class StudioPopupPainter {
     /** 浮层底：一圈柔和阴影 + 实底 + 细描边。 */
     private static void surface(Rect box, double radiusCss, float alpha) {
         StudioDraw.shadow(box, radiusCss, alpha);
-        StudioDraw.fill(box, radiusCss, StudioSkin.a(StudioSkin.bright(), 1, alpha));
-        StudioDraw.stroke(box, radiusCss, 1, StudioSkin.a(StudioSkin.onSurface(), .08, alpha));
+        StudioDraw.fill(box, radiusCss, StudioSkin.a(StudioSkin.colors().bright(), 1, alpha));
+        StudioDraw.stroke(box, radiusCss, 1, StudioSkin.a(StudioSkin.colors().onSurface(), .08, alpha));
     }
 
     // ──────────────── 下拉菜单 ────────────────
@@ -43,26 +45,26 @@ final class StudioPopupPainter {
     private static void menu(StudioEdit edit, StudioPanel.Layout layout, double mouseX, double mouseY,
                              float alpha) {
         var entry = edit.openChoice();
-        StudioPopup.Menu menu = StudioPopup.menu(entry, layout.of(entry).control, layout.body);
-        surface(menu.box, StudioSkin.RADIUS_XL, alpha);
         String[] choices = entry.getChoices();
+        ChoiceMenuLayout menu = StudioPopup.menu(choices.length, layout.of(entry).control, layout.body);
+        surface(new Rect(menu.x(), menu.y(), menu.width(), menu.height()), SettingsMetrics.RADIUS_XL, alpha);
+        int hover = menu.itemAt(mouseX, mouseY);
         String current = entry.getValueText();
-        CFontRenderer font = StudioSkin.font(StudioSkin.SMALL, false);
-        for (int i = 0; i < menu.items.size() && i < choices.length; i++) {
-            Rect item = menu.items.get(i);
-            boolean hovered = item.contains(mouseX, mouseY);
+        CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
+        for (int i = 0; i < choices.length; i++) {
+            double rowY = menu.itemY(i), centerY = rowY + menu.rowHeight() * .5;
             boolean selected = choices[i].equals(current);
-            if (hovered) {
-                StudioDraw.fill(item, StudioSkin.RADIUS_MD,
-                        StudioSkin.a(StudioSkin.onSurface(), .08, alpha));
+            if (i == hover) {
+                StudioDraw.fill(new Rect(menu.itemX(), rowY, menu.itemWidth(), menu.rowHeight()),
+                        SettingsMetrics.RADIUS_MD, StudioSkin.a(StudioSkin.colors().onSurface(), .08, alpha));
             }
-            StudioDraw.text(font, choices[i], item.x + StudioSkin.u(12),
-                    item.y + item.height * .5, item.width - StudioSkin.u(40),
-                    StudioSkin.a(selected ? StudioSkin.primary() : StudioSkin.onSurface(), 1, alpha));
+            StudioDraw.text(font, choices[i], menu.itemX() + StudioSkin.u(12),
+                    centerY, menu.itemWidth() - StudioSkin.u(40),
+                    StudioSkin.a(selected ? StudioSkin.colors().primary() : StudioSkin.colors().onSurface(), 1, alpha));
             if (selected && SPlayerIcons.has(SPlayerIcons.CHECK)) {
-                SPlayerIcons.draw(SPlayerIcons.CHECK, item.right() - StudioSkin.u(14),
-                        item.y + item.height * .5, StudioSkin.u(14),
-                        StudioSkin.a(StudioSkin.primary(), 1, alpha));
+                SPlayerIcons.draw(SPlayerIcons.CHECK, menu.itemX() + menu.itemWidth() - StudioSkin.u(14),
+                        centerY, StudioSkin.u(14),
+                        StudioSkin.a(StudioSkin.colors().primary(), 1, alpha));
             }
         }
     }
@@ -75,7 +77,7 @@ final class StudioPopupPainter {
         Rect anchor = layout.of(entry) == null ? null : layout.of(entry).control;
         StudioPopup.ColorPicker picker = StudioPopup.picker(entry,
                 anchor != null ? anchor : fallbackAnchor(layout), layout.body);
-        surface(picker.box, StudioSkin.RADIUS_LG, alpha);
+        surface(picker.box, SettingsMetrics.RADIUS_LG, alpha);
 
         StudioColor color = edit.color();
         // ── SV 面板：底色是当前色相的纯色；横向叠白→当前色相，纵向叠透明→黑 ──
@@ -83,10 +85,10 @@ final class StudioPopupPainter {
         int hueRgb = color.pureHue();
         int opaque = (int) Math.round(Math.max(0f, Math.min(1f, alpha)) * 255f);
         SkijaShapes.roundedRectGradient(picker.sv.x, picker.sv.y, side, side,
-                StudioSkin.u(StudioSkin.RADIUS_MD),
+                StudioSkin.u(SettingsMetrics.RADIUS_MD),
                 (opaque << 24) | 0xFFFFFF, (opaque << 24) | hueRgb, true);
         SkijaShapes.roundedRectGradient(picker.sv.x, picker.sv.y, side, side,
-                StudioSkin.u(StudioSkin.RADIUS_MD),
+                StudioSkin.u(SettingsMetrics.RADIUS_MD),
                 0x00000000, opaque << 24, false);
 
         // 指示圈：白边、带阴影的小圆，钉在 (饱和度, 1 − 明度)。
@@ -118,8 +120,8 @@ final class StudioPopupPainter {
     /** 锚它的行被滚出视野时，取色器贴在正文右上角。 */
     private static Rect fallbackAnchor(StudioPanel.Layout layout) {
         Rect body = layout.body;
-        double w = StudioSkin.u(StudioSkin.CONTROL_WIDTH), h = StudioSkin.u(StudioSkin.CONTROL_H);
-        return new Rect(body.right() - StudioSkin.u(StudioSkin.ROW_PAD_X) - w, body.y, w, h);
+        double w = StudioSkin.u(StudioSkin.CONTROL_WIDTH), h = StudioSkin.u(SettingsMetrics.CONTROL_H);
+        return new Rect(body.right() - StudioSkin.u(SettingsMetrics.ROW_PAD_X) - w, body.y, w, h);
     }
 
     // ──────────────── HEX 框 ────────────────
@@ -131,33 +133,33 @@ final class StudioPopupPainter {
         boolean editing = field != null && field.kind() == StudioField.Kind.HEX;
         double focus = tweens.focus().update(editing ? 1 : 0, now);
         Rect box = picker.hex;
-        int border = StudioSkin.mix(StudioSkin.onSurface(), StudioSkin.primary(), focus);
-        StudioDraw.fill(box, StudioSkin.RADIUS_LG,
-                StudioSkin.a(StudioSkin.onSurface(), .03 + .05 * focus, alpha));
-        StudioDraw.stroke(box, StudioSkin.RADIUS_LG, 1, StudioSkin.a(border, .15 + .85 * focus, alpha));
+        int border = StudioSkin.mix(StudioSkin.colors().onSurface(), StudioSkin.colors().primary(), focus);
+        StudioDraw.fill(box, SettingsMetrics.RADIUS_LG,
+                StudioSkin.a(StudioSkin.colors().onSurface(), .03 + .05 * focus, alpha));
+        StudioDraw.stroke(box, SettingsMetrics.RADIUS_LG, 1, StudioSkin.a(border, .15 + .85 * focus, alpha));
         if (focus > .001) {
-            StudioDraw.stroke(box, StudioSkin.RADIUS_LG + 2, 2,
-                    StudioSkin.a(StudioSkin.primary(), .20 * focus, alpha));
+            StudioDraw.stroke(box, SettingsMetrics.RADIUS_LG + 2, 2,
+                    StudioSkin.a(StudioSkin.colors().primary(), .20 * focus, alpha));
         }
-        CFontRenderer font = StudioSkin.font(StudioSkin.SMALL, false);
+        CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
         double centerY = box.y + box.height * .5;
         double textX = box.x + StudioSkin.u(10);
         double maxWidth = box.width - StudioSkin.u(20);
         if (!editing) {
             String hex = String.format(Locale.ROOT, "#%06X", edit.color().rgb());
-            StudioDraw.text(font, hex, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+            StudioDraw.text(font, hex, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
             return;
         }
         String before = field.beforeCursor();
         double beforeWidth = StudioSkin.width(font, before);
-        StudioDraw.text(font, before, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+        StudioDraw.text(font, before, textX, centerY, maxWidth, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         StudioDraw.text(font, field.afterCursor(), textX + beforeWidth, centerY,
-                Math.max(1, maxWidth - beforeWidth), StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                Math.max(1, maxWidth - beforeWidth), StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         if ((now / 530_000_000L) % 2 == 0) {
-            double inkHeight = StudioSkin.u(StudioSkin.SMALL);
+            double inkHeight = StudioSkin.u(SettingsMetrics.SMALL);
             SPlayerStyle.line(textX + beforeWidth, centerY - inkHeight * .55, textX + beforeWidth,
                     centerY + inkHeight * .55, Math.max(1, StudioSkin.u(1)),
-                    StudioSkin.a(StudioSkin.onSurface(), 1, alpha));
+                    StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
         }
     }
 }

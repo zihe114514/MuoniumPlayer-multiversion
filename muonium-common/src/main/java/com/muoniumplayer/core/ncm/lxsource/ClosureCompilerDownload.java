@@ -45,13 +45,7 @@ public final class ClosureCompilerDownload {
      */
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/libs/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/",
-            "http://muoniummc.cc.cd/dl/libs/",
-            "https://melodifymc.cc.cd/dl/libs/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/libs/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/");
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/");
 
     /** 钉死的发布文件：剥掉 org/checkerframework/**（closure 对其零引用的死重）后的版本。 */
     static final String FILE_NAME = "closure-compiler-v20240317.jar";
@@ -117,7 +111,7 @@ public final class ClosureCompilerDownload {
 
     /** 转译器缓存目录，与字体缓存（fonts/）、模型缓存（models/）同一层级约定。 */
     public static File libCacheDir() {
-        return new File(new File("config", "muonium"), "libs");
+        return com.muoniumplayer.core.download.ComponentStorage.library();
     }
 
     /** 已校验文件的正式落点。 */
@@ -138,10 +132,11 @@ public final class ClosureCompilerDownload {
     }
 
     /**
-     * 用户进入自定义源界面时调（UI 线程）：就位或已在下载就返回，否则起一次后台下载。
+     * 播放器启动及启用脚本时调（UI 线程）：就位或已在下载就返回，否则起一次后台下载。
      * 只做判断就走，绝不在这里等网络。
      */
     public static void ensureDownload() {
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled("closure")) return;
         if (!enabled() || isDownloaded()) {
             return;
         }
@@ -182,6 +177,7 @@ public final class ClosureCompilerDownload {
                 return backend;
             }
             try {
+                verify(cachedFile());
                 backend = ClosureEs5Backend.create(cachedFile());
             } catch (Throwable failure) {
                 backendBroken = true;
@@ -225,8 +221,12 @@ public final class ClosureCompilerDownload {
 
     /** 下载 → 校验 → 并入缓存目录。全程后台线程。 */
     private static void run() {
-        try {
-            Files.createDirectories(libCacheDir().toPath());
+        try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(libCacheDir(), FILE_NAME)) {
+            File previous = new File("config/muonium/libs", FILE_NAME);
+            if (com.muoniumplayer.core.download.ComponentStorage.reuse(previous, cachedFile(), BYTES, SHA256)) {
+                state = new State(Phase.DONE, 100, null);
+                return;
+            }
             state = new State(Phase.DOWNLOADING, 0, null);
             System.out.println("[MuoniumPlayer/LxTranspiler] 开始自动下载脚本转译器（镜像链 "
                     + MIRRORS.size() + " 条，共 " + (BYTES / 1024 / 1024) + " MB）");

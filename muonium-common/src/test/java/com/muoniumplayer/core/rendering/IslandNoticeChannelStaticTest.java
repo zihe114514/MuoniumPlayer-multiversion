@@ -51,7 +51,7 @@ class IslandNoticeChannelStaticTest {
     @DisplayName("状态镜像允许即时抢占：只合并同类旧值，不绕过高优先级事件")
     void stateMirrorsReplaceInsteadOfQueueing() throws IOException {
         String source = read(ISLAND);
-        String instant = body(source, "private static boolean isInstantStateChannel(IslandNoticeType type)");
+        String instant = body(read(ISLAND.resolveSibling("IslandNoticeBacklog.java")), "static boolean isInstantStateChannel(IslandNoticeType type)");
 
         for (String channel : STATE_MIRRORS) {
             assertTrue(instant.contains(channel), "即时通道少了 " + channel + "：它报的是当前值，不该排队");
@@ -69,8 +69,8 @@ class IslandNoticeChannelStaticTest {
     @Test
     @DisplayName("事件类通知一条都不许进即时通道")
     void eventsNeverJoinTheInstantChannel() throws IOException {
-        String instant = body(read(ISLAND),
-                "private static boolean isInstantStateChannel(IslandNoticeType type)");
+        String instant = body(read(ISLAND.resolveSibling("IslandNoticeBacklog.java")),
+                "static boolean isInstantStateChannel(IslandNoticeType type)");
         for (String event : EVENTS) {
             assertFalse(instant.contains("IslandNoticeType." + event),
                     "即时通道里出现了 " + event + "：那是一次发生一件事，排到队尾去");
@@ -96,10 +96,13 @@ class IslandNoticeChannelStaticTest {
 
         // 主题与播放器大小的按钮在导航栏上，改到别处去发就没人再报当前值了。
         String navigate = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens",
-                "ncm", "panels", "NavigateBar.java")));
-        assertTrue(navigate.contains("DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName())"),
+                "ncm", "panels", "SidebarHeader.java")));
+        assertTrue(navigate.contains("new HeaderMenu(this.settingsButton)"));
+        String menu = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "screens",
+                "ncm", "panels", "HeaderMenu.java")));
+        assertTrue(menu.contains("DownloadDynamicIsland.showTheme(NCMTheme.getCurrentName())"),
                 "主题按钮必须报切换之后那一个的名字，报旧名等于报假消息");
-        assertTrue(navigate.contains("DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent())"),
+        assertTrue(menu.contains("DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent())"),
                 "播放器大小按钮同上：先改档再报新值");
     }
 

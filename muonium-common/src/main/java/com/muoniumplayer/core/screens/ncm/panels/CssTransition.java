@@ -19,7 +19,8 @@ public final class CssTransition {
     private double value;
     private double from;
     private double target;
-    private long startedAt = -1L;
+    private long startedAt;
+    private boolean running;
     private double durationMillis;
     private TransitionCurveCache.CachedBezier activeCurve;
 
@@ -36,7 +37,7 @@ public final class CssTransition {
         this.value = value;
         this.from = value;
         this.target = value;
-        this.startedAt = -1L;
+        this.running = false;
     }
 
     public double value() {
@@ -45,7 +46,7 @@ public final class CssTransition {
 
     /** 没有过渡在走。 */
     public boolean isSettled() {
-        return this.startedAt < 0L;
+        return !this.running;
     }
 
     public void setTarget(double target, long now) {
@@ -62,7 +63,7 @@ public final class CssTransition {
     public void setTarget(double target, long now, double millis, TransitionCurveCache.CachedBezier curve) {
         if (target == this.target) return;
         double duration = Math.max(1.0, millis);
-        if (this.startedAt >= 0L) {
+        if (this.running) {
             double span = Math.abs(this.target - this.from);
             if (span > 1.0e-6) duration = Math.max(1.0, duration * Math.min(1.0, Math.abs(this.value - target) / span));
         }
@@ -70,16 +71,17 @@ public final class CssTransition {
         this.target = target;
         this.durationMillis = duration;
         this.activeCurve = curve == null ? this.curve : curve;
+        this.running = true;
         this.startedAt = now;
     }
 
     /** 推进到 {@code now} 这一帧，返回当前值。 */
     public double advance(long now) {
-        if (this.startedAt < 0L) return this.value;
+        if (!this.running) return this.value;
         double age = (now - this.startedAt) / 1_000_000.0 / this.durationMillis;
         if (age >= 1.0) {
             this.value = this.target;
-            this.startedAt = -1L;
+            this.running = false;
         } else {
             this.value = this.from + (this.target - this.from) * this.activeCurve.at(Math.max(0.0, age));
         }

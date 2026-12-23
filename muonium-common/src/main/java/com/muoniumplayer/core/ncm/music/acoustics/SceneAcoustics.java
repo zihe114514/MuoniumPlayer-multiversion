@@ -32,7 +32,7 @@ public final class SceneAcoustics {
     private static final float SPEAKER_SIDE_GAIN = 0.55f;
     // Reserve headroom for the sum of three convolved PCM16 sources.
     private static final float NATIVE_PCM_SCALE = 0.25f;
-    private static final float WET_FLOOR = 0.003f;
+    static final float WET_FLOOR = 0.003f;
     private static final double BUTTERWORTH_Q = 0.7071067811865476;
     private static final double LIMITER_KNEE = 0.89;
     private static final double TAIL_MAKEUP = 2.0;
@@ -48,7 +48,13 @@ public final class SceneAcoustics {
 
     // ---- 跨线程交接:复合数据只发布一份引用 ----
 
-    private static volatile RoomPlan targetPlan = RoomPlan.idle();
+    private record Output(Object token, boolean world, RoomPlan plan, StereoPlan pair) {
+        boolean muted() { return world && !plan.hasSpeakerAnchor; }
+    }
+    private record Audition(Object token, int channel, long until) { }
+    private static volatile Audition audition;
+    private static final RoomPlan IDLE = RoomPlan.idle();
+    private static volatile Output targetPlan = new Output(null, false, IDLE, null);
     private static volatile ListenerPose listenerPose = new ListenerPose(0, 0, 0,
             0f, 0f, 1f, 0f, 1f, 0f);
     private static final AtomicBoolean flushRequested = new AtomicBoolean();
@@ -59,15 +65,12 @@ public final class SceneAcoustics {
     // ---- 音频线程独占 ----
 
     private static int ownedRate = -1;
+    private static Output playing = targetPlan;
+    private static double routeGain = 1.0;
     private static double logBand = LOG_BAND_OPEN;
     private static float wet;
     private static float loudness = 1f;
     private static float dryGain = 1f;
-    private static float preDelaySec;
-    private static float decaySec;
-    private static float decayLowSec;
-    private static float decayHighSec;
-    private static float tone = SceneResponse.NEUTRAL_TONE;
     private static float directGain = 1f;
     private static double directLogCutoff = LOG_BAND_OPEN;
     private static float directPan;
@@ -78,11 +81,12 @@ public final class SceneAcoustics {
     private static double delayCrossfade;
     private static double delayCrossfadeStep;
     private static double directMidState;
+    private static final SpeakerDirectivity midRadiation = new SpeakerDirectivity();
+    private static final SpeakerDirectivity sideRadiation = new SpeakerDirectivity();
     private static double directSideState;
     private static boolean directWasActive;
     private static boolean wetWasActive;
     private static boolean tailWasActive;
-    private static boolean erWasActive;
     private static boolean speakerWasActive;
     private static boolean spatialWasActive;
     private static OpenAlReverbBus renderBus;
@@ -102,10 +106,17 @@ public final class SceneAcoustics {
     private static final SpeakerRay centerRay = new SpeakerRay(false);
     private static final SpeakerRay positiveSideRay = new SpeakerRay(true);
     private static final SpeakerRay negativeSideRay = new SpeakerRay(true);
+    private static final SpeakerRay pairLeftRay = new SpeakerRay(false);
+    private static final SpeakerRay pairRightRay = new SpeakerRay(true);
+    private static final SpeakerVoice leftBox = new SpeakerVoice();
+    private static final SpeakerVoice rightBox = new SpeakerVoice();
+    private static final StageVoice extraA = new StageVoice(), extraB = new StageVoice();
+    private static final StageVoice fillBox = new StageVoice(), subBox = new StageVoice();
+    private static final float[] stageDry = new float[SPATIAL_BUFFER_FRAMES * 2];
+    private static final float[] pairEcho = new float[SPATIAL_BUFFER_FRAMES * 2];
     private static final StereoDelayLine wetPropagation = new StereoDelayLine();
-    private static final StereoDelayLine tailPredelay = new StereoDelayLine();
     private static final EarlyReflections reflections = new EarlyReflections();
-    private static final FdnTail fdn = new FdnTail();
+    private static final RoomTails tails = new RoomTails();
     private static final float[] erOut = new float[2];
     private static final float[] fdnOut = new float[2];
 
@@ -127,12 +138,30 @@ public final class SceneAcoustics {
     private SceneAcoustics() {
     }
 
+    /** 调度锁内切换路由。世界音响必须等到同一代的定位计划就绪才能发声。 */
+    static void route(Object token, boolean world) {
+        Output previous = targetPlan;
+        if (previous.token != token || previous.world != world) {
+            targetPlan = new Output(token, world, IDLE, null);
+        }
+    }
+
+    static void applyPair(StereoPlan pair) {
+        targetPlan = new Output(targetPlan.token, true, pair.room(), pair);
+    }
+
+    static void audition(Object token, int channel) {
+        audition = channel < 0 ? null : new Audition(token, channel, System.nanoTime() + 2_000_000_000L);
+    }
+
     public static void applyTarget(RoomPlan plan) {
-        targetPlan = plan == null ? RoomPlan.idle() : plan;
+        Output previous = targetPlan;
+        RoomPlan next = plan == null ? IDLE : plan;
+        if (previous.plan != next) targetPlan = new Output(previous.token, previous.world, next, null);
     }
 
     public static void clearTarget() {
-        applyTarget(RoomPlan.idle());
+        applyTarget(IDLE);
     }
 
     /** 控制线程只请求清态,所有延迟/原生队列由音频线程在缓冲头清理。 */
@@ -156,7 +185,7 @@ public final class SceneAcoustics {
 
     /** 游戏 tick 调用;原生库/HRIR 初始化只进入后台池,失败同一采样率不反复加载。 */
     public static void prepareSpatialAudio() {
-        final RoomPlan plan = targetPlan;
+        final RoomPlan plan = targetPlan.plan;
         final int rate = requestedRate;
         if (!plan.hasSpeakerAnchor || !plan.useOpenAlReverb || attemptedRate == rate
                 || !preparingSpatialAudio.compareAndSet(false, true)) {
@@ -180,7 +209,7 @@ public final class SceneAcoustics {
         }
         final int frames = interleaved.length / channels;
         final int ch = Math.min(channels, 2);
-        final RoomPlan plan = targetPlan;
+        final Output requested = targetPlan;
         requestedRate = sampleRate;
         final boolean reset = flushRequested.getAndSet(false);
         if (sampleRate != ownedRate) {
@@ -188,9 +217,20 @@ public final class SceneAcoustics {
         } else if (bandState.length != ch) {
             bandState = new double[ch][4];
         }
-        if (reset) {
-            doFlush(plan);
+        // 丢失锚点时让原定位信号衰减，绝不在淡出期间混入未定位的原曲。
+        // 同一世界的普通采样更新仍由原有延迟双读头与反射淡化处理。
+        final boolean changed = requested.token != playing.token || requested.muted() != playing.muted();
+        final boolean fadeOut = changed && !reset && routeGain > 0 && (playing.world || requested.world);
+        if (!fadeOut) {
+            playing = requested;
+            if (reset || changed) doFlush(playing.plan);
+            if (playing.muted()) {
+                routeGain = 0;
+                Arrays.fill(interleaved, 0.0);
+                return;
+            }
         }
+        final RoomPlan plan = playing.plan;
         final ListenerPose pose = listenerPose;
         final OpenAlReverbBus ready = plan.hasSpeakerAnchor && plan.useOpenAlReverb
                 ? OpenAlReverbBus.get() : null;
@@ -201,6 +241,13 @@ public final class SceneAcoustics {
             final int count = Math.min(blockSize, frames - offset);
             renderBlock(interleaved, channels, ch, sampleRate, plan, pose, ready, offset, count);
             offset += count;
+        }
+        if (fadeOut || routeGain < 1.0) {
+            double delta = (fadeOut ? -1.0 : 1.0) / (sampleRate * 0.025);
+            for (int f = 0; f < frames; f++) {
+                routeGain = Math.max(0.0, Math.min(1.0, routeGain + delta));
+                for (int c = 0; c < channels; c++) interleaved[f * channels + c] *= routeGain;
+            }
         }
     }
 
@@ -219,11 +266,6 @@ public final class SceneAcoustics {
         wet += (plan.wet - wet) * wetStep;
         loudness += (plan.loudness - loudness) * wetStep;
         dryGain += (plan.dryGain - dryGain) * wetStep;
-        preDelaySec += (plan.predelaySec - preDelaySec) * wetStep;
-        decaySec += (plan.decaySec - decaySec) * wetStep;
-        decayLowSec += (plan.decayLowSec - decayLowSec) * wetStep;
-        decayHighSec += (plan.decayHighSec - decayHighSec) * wetStep;
-        tone += (plan.tone - tone) * wetStep;
         final double directStep = step(frames, sampleRate, DIRECT_TAU_SEC);
         directGain += (plan.directGain - directGain) * directStep;
         final double targetLogCutoff = Math.log10(plan.directCutoffHz);
@@ -232,8 +274,9 @@ public final class SceneAcoustics {
         directPan += (plan.directPan - directPan) * step(frames, sampleRate, PAN_TAU_SEC);
 
         final boolean bandActive = logBand < LOG_BAND_OPEN - 0.001;
-        final boolean tailActive = wet > WET_FLOOR;
-        final boolean erActive = plan.tapCount > 0;
+        final boolean tailActive = tails.hasOutput() || (plan.wet > WET_FLOOR && wet > WET_FLOOR);
+        final StereoPlan pair = playing.pair;
+        final boolean erActive = pair != null || plan.tapCount > 0 || reflections.hasOutput();
         final boolean wetActive = tailActive || erActive;
         final boolean directActive = plan.hasSpeakerAnchor || directGain < 0.999f
                 || directLogCutoff < LOG_BAND_OPEN - 0.001 || Math.abs(directPan) > 0.001f;
@@ -245,7 +288,7 @@ public final class SceneAcoustics {
             if (spatialWasActive && renderBus != null && !renderBus.isBroken()) {
                 renderBus.flush();
             }
-            directWasActive = wetWasActive = tailWasActive = erWasActive = speakerWasActive = spatialWasActive = false;
+            directWasActive = wetWasActive = tailWasActive = speakerWasActive = spatialWasActive = false;
             listenerPoseReady = false;
             spatialMix = 0f;
             return;
@@ -257,18 +300,110 @@ public final class SceneAcoustics {
         if (wetActive && !wetWasActive) {
             clearWetHistory();
         }
-        if (tailActive && !tailWasActive) {
+        if (tailActive && !tailWasActive && wetWasActive) {
             clearTailHistory();
         }
         tailWasActive = tailActive;
-        if (erActive && !erWasActive && !tailActive) {
-            reflections.flush();
-        }
-        erWasActive = erActive;
         wetWasActive = wetActive;
+        final boolean spatialActive;
+        if (pair != null) {
+            spatialActive = renderPair(interleaved, channels, ch, sampleRate, pair, pose, ready,
+                    offset, frames, bandActive);
+        } else {
+            spatialActive = renderSingle(interleaved, channels, ch, sampleRate, plan, pose, ready,
+                    offset, frames, bandActive, directActive, wetActive);
+        }
+        if (!spatialActive && spatialWasActive && renderBus != null && !renderBus.isBroken()) {
+            renderBus.flush();
+        }
+        spatialWasActive = spatialActive;
+        if (wetActive) {
+            if (erActive && pair == null) {
+                reflections.update(plan);
+            }
+            if (tailActive) {
+                tails.update(plan, wet, wetStep, frames);
+            }
+        }
+
+        final float erBoost = AcousticsDebugTuning.erBoost(1.4f);
+        final float tailMakeup = AcousticsDebugTuning.tailMakeup((float) TAIL_MAKEUP);
+        final double scAttack = step(1, sampleRate, SIDECHAIN_ATTACK_SEC);
+        final double scRelease = step(1, sampleRate, SIDECHAIN_RELEASE_SEC);
+        for (int f = 0; f < frames; f++) {
+            float erL = 0f;
+            float erR = 0f;
+            float tailL = 0f;
+            float tailR = 0f;
+            if (wetActive) {
+                final float inL = wetInput[f * 2];
+                final float inR = wetInput[f * 2 + 1];
+                final double blockedL = inL - dcXL + dcFeedback * dcYL;
+                final double blockedR = inR - dcXR + dcFeedback * dcYR;
+                dcXL = inL; dcYL = blockedL;
+                dcXR = inR; dcYR = blockedR;
+                if (pair != null) {
+                    erOut[0] = pairEcho[f * 2];
+                    erOut[1] = pairEcho[f * 2 + 1];
+                } else if (erActive) {
+                    reflections.process((float) blockedL, (float) blockedR, erOut);
+                }
+                if (tailActive) {
+                    final double mono = (blockedL + blockedR) * 0.5;
+                    final double midBand = midBPB0 * mono + midBPB1 * midBPX1 + midBPB2 * midBPX2
+                            - midBPA1 * midBPY1 - midBPA2 * midBPY2;
+                    midBPX2 = midBPX1; midBPX1 = mono;
+                    midBPY2 = midBPY1; midBPY1 = midBand;
+                    tails.process((float) (blockedL - midBand * MID_PROTECT_RATIO),
+                            (float) (blockedR - midBand * MID_PROTECT_RATIO), fdnOut);
+
+                    scLpL += (blockedL - scLpL) * scLpCoef;
+                    scLpR += (blockedR - scLpR) * scLpCoef;
+                    final double energy = Math.max(scLpL * scLpL, scLpR * scLpR);
+                    final float scTarget = energy > SC_ENV_THRESHOLD ? SIDECHAIN_DUCK : 1f;
+                    sidechainGain += (scTarget - sidechainGain)
+                            * (scTarget < sidechainGain ? scAttack : scRelease);
+                    final float amount = loudness * sidechainGain;
+                    tailL = fdnOut[0] * tailMakeup * amount;
+                    tailR = fdnOut[1] * tailMakeup * amount;
+                } else {
+                    sidechainGain += (1f - sidechainGain) * scRelease;
+                }
+            }
+            if (erActive) {
+                erL = erOut[0] * erBoost * loudness * sidechainGain;
+                erR = erOut[1] * erBoost * loudness * sidechainGain;
+            }
+            float wetL = erL + tailL;
+            float wetR = erR + tailR;
+            shelfL += (wetL - shelfL) * shelfCoef;
+            shelfR += (wetR - shelfR) * shelfCoef;
+            wetL -= (1.0 - WET_SHELF_KEEP) * shelfL;
+            wetR -= (1.0 - WET_SHELF_KEEP) * shelfR;
+
+            final int index = (offset + f) * channels;
+            final double dry = pair == null ? dryGain : 1.0;
+            final double l = dryInput[f * 2] * dry + wetL;
+            final double r = dryInput[f * 2 + 1] * dry + wetR;
+            // 双耳联动限幅:峰值控制不改左右增益比,避免破坏定位线索。
+            final double peak = Math.max(Math.abs(l), Math.abs(r));
+            final double limitGain = peak > LIMITER_KNEE ? softLimit(peak) / peak : 1.0;
+            interleaved[index] = (ch > 1 ? l : (l + r) * 0.5) * limitGain;
+            if (ch > 1) {
+                interleaved[index + 1] = r * limitGain;
+            }
+            for (int c = 2; c < channels; c++) {
+                interleaved[index + c] *= loudness;
+            }
+        }
+    }
+
+    private static boolean renderSingle(double[] interleaved, int channels, int ch, int sampleRate,
+                                        RoomPlan plan, ListenerPose pose, OpenAlReverbBus ready,
+                                        int offset, int frames, boolean bandActive, boolean directActive,
+                                        boolean wetActive) {
         if (directActive && (!directWasActive || plan.hasSpeakerAnchor != speakerWasActive)) {
             clearDirectHistory();
-            wetPropagation.flush();
             directDelayOld = directDelayNew = plan.hasSpeakerAnchor
                     ? plan.directPathMeters / SPEED_OF_SOUND * sampleRate : 0.0;
             wetDelayOld = wetDelayNew = plan.hasSpeakerAnchor
@@ -309,6 +444,8 @@ public final class SceneAcoustics {
             dx = plan.speakerX - listenerX;
             dy = plan.speakerY - listenerY;
             dz = plan.speakerZ - listenerZ;
+            midRadiation.update(plan, listenerX, listenerY, listenerZ);
+            sideRadiation.update(plan, listenerX, listenerY, listenerZ);
             final double horizontal = Math.hypot(dx, dz);
             final double widthScale = DirectPath.SPEAKER_HALF_WIDTH_METERS
                     / Math.max(DirectPath.SPEAKER_HALF_WIDTH_METERS, horizontal);
@@ -338,19 +475,27 @@ public final class SceneAcoustics {
             final float source = plan.hasSpeakerAnchor ? mid + SPEAKER_FOLD_SIDE * side : mid;
             final double delayBlend = plan.hasSpeakerAnchor
                     ? Math.min(1.0, delayCrossfade + delayCrossfadeStep * (f + 1.0)) : 1.0;
-            wetPropagation.write(plan.hasSpeakerAnchor ? source : (float) l,
-                    plan.hasSpeakerAnchor ? source : (float) r);
-            final float wetOldL = wetPropagation.left(wetDelayOld);
-            final float wetOldR = wetPropagation.right(wetDelayOld);
-            final float wetNewL = wetPropagation.left(wetDelayNew);
-            final float wetNewR = wetPropagation.right(wetDelayNew);
-            wetInput[f * 2] = (float) (wetOldL + (wetNewL - wetOldL) * delayBlend);
-            wetInput[f * 2 + 1] = (float) (wetOldR + (wetNewR - wetOldR) * delayBlend);
+            if (plan.hasSpeakerAnchor) {
+                // 音箱两耳使用相同的单声道激励，保留传播历史供新出现的反射使用。
+                wetPropagation.write(source, source);
+                float delayed = wetPropagation.left(wetDelayNew);
+                if (delayBlend < 1.0) {
+                    final float old = wetPropagation.left(wetDelayOld);
+                    delayed = (float) (old + (delayed - old) * delayBlend);
+                }
+                wetInput[f * 2] = wetInput[f * 2 + 1] = delayed;
+            } else if (wetActive) {
+                wetInput[f * 2] = (float) l;
+                wetInput[f * 2 + 1] = (float) r;
+            }
             if (directActive) {
-                directMidState = directLpOpen ? source
-                        : directMidState + directLpCoef * (source - directMidState);
-                directSideState = directLpOpen ? side
-                        : directSideState + directLpCoef * (side - directSideState);
+                // 只处理直达声。反射已在射线出发时按自己的发射方向计入能量。
+                double onAxisMid = plan.hasSpeakerAnchor ? midRadiation.process(source) : source;
+                double onAxisSide = plan.hasSpeakerAnchor ? sideRadiation.process(side) : side;
+                directMidState = directLpOpen ? onAxisMid
+                        : directMidState + directLpCoef * (onAxisMid - directMidState);
+                directSideState = directLpOpen ? onAxisSide
+                        : directSideState + directLpCoef * (onAxisSide - directSideState);
                 directLine.write((float) directMidState, (float) directSideState);
                 if (plan.hasSpeakerAnchor) {
                     midInput[f] = blendDirectDelay(false, delayBlend);
@@ -375,93 +520,99 @@ public final class SceneAcoustics {
         delayCrossfade = plan.hasSpeakerAnchor
                 ? Math.min(1.0, delayCrossfade + delayCrossfadeStep * frames) : 1.0;
 
-        // 后台未准备好/无 HRTF/熔断:本缓冲保留已准备的双耳降级声,不把零读回写入输出。
-        final boolean spatialActive = renderSpatial(ready, frames, sampleRate, dx, dy, dz, sideX, sideZ);
-        if (!spatialActive && spatialWasActive && renderBus != null && !renderBus.isBroken()) {
-            renderBus.flush();
-        }
-        spatialWasActive = spatialActive;
-        if (wetActive) {
-            if (erActive) {
-                reflections.update(plan, frames);
-            }
-            if (tailActive) {
-                final double low = decayLowSec > 0 ? decayLowSec : decaySec;
-                final double high = decayHighSec > 0 ? decayHighSec : decaySec * (1.0 - 0.45 * tone);
-                fdn.update(low, decaySec, high);
-                fdn.setDiffusion(plan.diffusion);
-                fdn.advanceModulation(frames, sampleRate);
-            }
-        }
+        return renderSpatial(ready, frames, sampleRate, dx, dy, dz, sideX, sideZ);
+    }
 
-        final double predelay = preDelaySec * sampleRate;
-        final float erBoost = AcousticsDebugTuning.erBoost(1.4f);
-        final float tailMakeup = AcousticsDebugTuning.tailMakeup((float) TAIL_MAKEUP);
-        final double scAttack = step(1, sampleRate, SIDECHAIN_ATTACK_SEC);
-        final double scRelease = step(1, sampleRate, SIDECHAIN_RELEASE_SEC);
+    private static boolean renderPair(double[] pcm, int channels, int ch, int rate, StereoPlan pair,
+                                      ListenerPose pose, OpenAlReverbBus ready, int offset, int frames,
+                                      boolean bandActive) {
+        updateListener(pose, frames, rate);
+        Audition solo = audition;
+        int channel = solo != null && solo.token == playing.token && solo.until - System.nanoTime() > 0
+                ? solo.channel : -1;
+        ConcertStage.Playback playback = SpeakerSession.playback(playing.token);
+        StagePlan stage = pair.stage();
+        StageMix mix = playback == null ? null : playback.prepare(pcm, channels, rate, offset, frames, stage);
+        boolean extra = mix != null && mix.hasExtraOutput();
+        SpeakerSeat.Correction seat = SpeakerSession.correction(playing.token);
+        StageRack rack = extra ? mix.current : null;
+        boolean calibrated = extra && mix.useStageTrim;
+        boolean concert = calibrated && rack.six();
+        float roomWet = pair.room().wet;
+        leftBox.update(pair.left(), roomWet, listenerX, listenerY, listenerZ, frames, channel == 1,
+                calibrated ? rack.trim(0) : seat.left());
+        rightBox.update(pair.right(), roomWet, listenerX, listenerY, listenerZ, frames, channel == 0,
+                calibrated ? rack.trim(1) : seat.right());
+        pairLeftRay.update(leftBox.x, leftBox.y, leftBox.z, rate);
+        pairRightRay.update(rightBox.x, rightBox.y, rightBox.z, rate);
+        if (extra) {
+            extraA.update(stage.a(), roomWet, frames, channel >= 0, rack.trim(2));
+            extraB.update(stage.b(), roomWet, frames, channel >= 0, rack.trim(3));
+            if (mix.useFill) fillBox.update(stage.fill(), roomWet, frames, channel >= 0, rack.trim(StageRack.FILL));
+            else fillBox.clear();
+            if (mix.useSub) subBox.update(stage.sub(), roomWet, frames, channel >= 0, rack.trim(StageRack.SUB));
+            else subBox.clear();
+            if (concert) {
+                aimTail(mix, 0, leftBox, frames);
+                aimTail(mix, 1, rightBox, frames);
+                aimTail(mix, 2, extraA.box, frames);
+                aimTail(mix, 3, extraB.box, frames);
+                if (mix.useFill) aimTail(mix, 4, fillBox.box, frames);
+                if (mix.useSub) aimTail(mix, 5, subBox.box, frames);
+            }
+        } else if (extraA.active) {
+            clearStage();
+        }
         for (int f = 0; f < frames; f++) {
-            float erL = 0f;
-            float erR = 0f;
-            float tailL = 0f;
-            float tailR = 0f;
-            if (wetActive) {
-                final float inL = wetInput[f * 2];
-                final float inR = wetInput[f * 2 + 1];
-                final double blockedL = inL - dcXL + dcFeedback * dcYL;
-                final double blockedR = inR - dcXR + dcFeedback * dcYR;
-                dcXL = inL; dcYL = blockedL;
-                dcXR = inR; dcYR = blockedR;
-                if (erActive) {
-                    reflections.process((float) blockedL, (float) blockedR, erOut);
-                }
-                if (tailActive) {
-                    tailPredelay.write((float) blockedL, (float) blockedR);
-                    final float delayedL = tailPredelay.left(predelay);
-                    final float delayedR = tailPredelay.right(predelay);
-                    final double mono = (delayedL + delayedR) * 0.5;
-                    final double midBand = midBPB0 * mono + midBPB1 * midBPX1 + midBPB2 * midBPX2
-                            - midBPA1 * midBPY1 - midBPA2 * midBPY2;
-                    midBPX2 = midBPX1; midBPX1 = mono;
-                    midBPY2 = midBPY1; midBPY1 = midBand;
-                    fdn.process((float) (delayedL - midBand * MID_PROTECT_RATIO),
-                            (float) (delayedR - midBand * MID_PROTECT_RATIO), fdnOut);
-
-                    scLpL += (blockedL - scLpL) * scLpCoef;
-                    scLpR += (blockedR - scLpR) * scLpCoef;
-                    final double energy = Math.max(scLpL * scLpL, scLpR * scLpR);
-                    final float scTarget = energy > SC_ENV_THRESHOLD ? SIDECHAIN_DUCK : 1f;
-                    sidechainGain += (scTarget - sidechainGain)
-                            * (scTarget < sidechainGain ? scAttack : scRelease);
-                    final float amount = wet * loudness * sidechainGain;
-                    tailL = fdnOut[0] * tailMakeup * amount;
-                    tailR = fdnOut[1] * tailMakeup * amount;
-                }
+            int index = (offset + f) * channels;
+            double l = pcm[index], r = ch > 1 ? pcm[index + 1] : l;
+            if (mix != null) {
+                mix.next(l, r);
+                l = mix.output[0];
+                r = mix.output[1];
             }
-            if (erActive) {
-                erL = erOut[0] * erBoost * loudness * sidechainGain;
-                erR = erOut[1] * erBoost * loudness * sidechainGain;
+            if (bandActive) {
+                l = biquad(l, bandState[0]);
+                r = ch > 1 ? biquad(r, bandState[1]) : l;
             }
-            float wetL = erL + tailL;
-            float wetR = erR + tailR;
-            shelfL += (wetL - shelfL) * shelfCoef;
-            shelfR += (wetR - shelfR) * shelfCoef;
-            wetL -= (1.0 - WET_SHELF_KEEP) * shelfL;
-            wetR -= (1.0 - WET_SHELF_KEEP) * shelfR;
-
-            final int index = (offset + f) * channels;
-            final double l = dryInput[f * 2] * dryGain + wetL;
-            final double r = dryInput[f * 2 + 1] * dryGain + wetR;
-            // 双耳联动限幅:峰值控制不改左右增益比,避免破坏定位线索。
-            final double peak = Math.max(Math.abs(l), Math.abs(r));
-            final double limitGain = peak > LIMITER_KNEE ? softLimit(peak) / peak : 1.0;
-            interleaved[index] = (ch > 1 ? l : (l + r) * 0.5) * limitGain;
-            if (ch > 1) {
-                interleaved[index + 1] = r * limitGain;
+            leftBox.process((float) l, dcFeedback);
+            rightBox.process((float) r, dcFeedback);
+            earLine.write(leftBox.direct, rightBox.direct);
+            dryInput[2 * f] = pairLeftRay.left.sample() + pairRightRay.left.sample();
+            dryInput[2 * f + 1] = pairLeftRay.right.sample() + pairRightRay.right.sample();
+            pairEcho[2 * f] = leftBox.echoL + rightBox.echoL;
+            pairEcho[2 * f + 1] = leftBox.echoR + rightBox.echoR;
+            wetInput[2 * f] = wetInput[2 * f + 1] = leftBox.tail + rightBox.tail;
+            if (extra) {
+                stageDry[2 * f] = stageDry[2 * f + 1] = 0;
+                extraA.add(f, mix.output[2], bandActive);
+                extraB.add(f, mix.output[3], bandActive);
+                if (mix.useFill) fillBox.add(f, mix.fill, bandActive);
+                if (mix.useSub) subBox.add(f, mix.sub, bandActive);
+                if (concert) {
+                    int indexWet = 2 * f;
+                    wetInput[indexWet] = wetInput[indexWet + 1] = 0;
+                    mix.addTail(0, leftBox.tail, wetInput, indexWet);
+                    mix.addTail(1, rightBox.tail, wetInput, indexWet);
+                    mix.addTail(2, extraA.box.tail, wetInput, indexWet);
+                    mix.addTail(3, extraB.box.tail, wetInput, indexWet);
+                    if (mix.useFill) mix.addTail(4, fillBox.box.tail, wetInput, indexWet);
+                    if (mix.useSub) mix.addTail(5, subBox.box.tail, wetInput, indexWet);
+                } else wetInput[2 * f + 1] = wetInput[2 * f];
             }
-            for (int c = 2; c < channels; c++) {
-                interleaved[index + c] *= loudness;
+            if (ready != null) {
+                midInput[f] = leftBox.direct;
+                sideInput[f] = rightBox.direct;
             }
         }
+        boolean spatial = renderSpatial(ready, frames, rate, 0, 0, 0, 0, 0);
+        // 主箱仍可用原生 HRTF。附加箱走软件双耳，避免再开一组回环和混响总线。
+        if (extra) for (int i = 0; i < frames * 2; i++) dryInput[i] += stageDry[i];
+        return spatial;
+    }
+
+    private static void aimTail(StageMix mix, int slot, SpeakerVoice box, int frames) {
+        mix.aimTail(slot, box.x, box.y, box.z, rightX, rightY, rightZ, frames);
     }
 
     private static void updateListener(ListenerPose pose, int frames, int rate) {
@@ -541,19 +692,35 @@ public final class SceneAcoustics {
         }
         double centerEnergy = 0;
         double sideEnergy = 0;
-        for (int f = 0; f < frames; f++) {
-            final float center = midInput[f];
-            final float side = sideInput[f];
-            busMono[f] = toPcm16(center * NATIVE_PCM_SCALE);
-            final short sidePcm = toPcm16(side * NATIVE_PCM_SCALE);
-            busSide[f * 2] = sidePcm;
-            busSide[f * 2 + 1] = (short) -sidePcm;
-            centerEnergy += center * center;
-            sideEnergy += side * side;
+        boolean paired = playing.pair != null;
+        if (paired) {
+            for (int f = 0; f < frames; f++) {
+                float left = midInput[f], right = sideInput[f];
+                busMono[f] = 0;
+                busSide[2 * f] = toPcm16(left * NATIVE_PCM_SCALE);
+                busSide[2 * f + 1] = toPcm16(right * NATIVE_PCM_SCALE);
+                // 单侧独奏也需要静音检测，只有潜在的反相抵消需要排除。
+                centerEnergy += left * left + right * right;
+                sideEnergy += Math.max(0f, -2f * left * right);
+            }
+            ready.renderPair(leftBox.x, leftBox.y, leftBox.z, rightBox.x, rightBox.y, rightBox.z,
+                    (float) viewX, (float) viewY, (float) viewZ, (float) upX, (float) upY, (float) upZ,
+                    busMono, busSide, busOut, frames);
+        } else {
+            for (int f = 0; f < frames; f++) {
+                final float center = midInput[f];
+                final float side = sideInput[f];
+                busMono[f] = toPcm16(center * NATIVE_PCM_SCALE);
+                final short sidePcm = toPcm16(side * NATIVE_PCM_SCALE);
+                busSide[f * 2] = sidePcm;
+                busSide[f * 2 + 1] = (short) -sidePcm;
+                centerEnergy += center * center;
+                sideEnergy += side * side;
+            }
+            ready.renderDirect(dx, dy, dz, sideX, sideZ,
+                    (float) viewX, (float) viewY, (float) viewZ, (float) upX, (float) upY, (float) upZ,
+                    busMono, busSide, busOut, frames);
         }
-        ready.renderDirect(dx, dy, dz, sideX, sideZ,
-                (float) viewX, (float) viewY, (float) viewZ, (float) upX, (float) upY, (float) upZ,
-                busMono, busSide, busOut, frames);
         if (ready.isBroken()) {
             spatialMix = 0f;
             return false;
@@ -580,16 +747,28 @@ public final class SceneAcoustics {
         } else {
             silentSpatialFrames = 0;
         }
+        // 穿过箱体中心时点源的方位没有定义。平滑退到可收拢耳间差的软件路径，
+        // 原生队列仍连续运行，离开近场无需重启。无效的另一侧不能触发近场。
+        float nativeTarget = paired ? Math.min(
+                playing.pair.left().hasSpeakerAnchor ? nativeWeight(leftBox.x, leftBox.y, leftBox.z) : 1f,
+                playing.pair.right().hasSpeakerAnchor ? nativeWeight(rightBox.x, rightBox.y, rightBox.z) : 1f)
+                : nativeWeight(dx, dy, dz);
         final float mixStep = 1f / (float) (rate * 0.04);
-        // Apply path gain once after the PCM16 readback, so a quiet path keeps its resolution.
-        final float nativeGain = directGain / NATIVE_PCM_SCALE;
+        // 双箱在各自的路径上已应用增益。单箱在回读后再衰减，保留 PCM16 分辨率。
+        final float nativeGain = (paired ? 1f : directGain) / NATIVE_PCM_SCALE;
         for (int f = 0; f < frames; f++) {
-            final float mix = Math.min(1f, spatialMix + mixStep * (f + 1));
+            spatialMix += Math.max(-mixStep, Math.min(mixStep, nativeTarget - spatialMix));
+            final float mix = spatialMix;
             dryInput[f * 2] += (busOut[f * 2] * nativeGain - dryInput[f * 2]) * mix;
             dryInput[f * 2 + 1] += (busOut[f * 2 + 1] * nativeGain - dryInput[f * 2 + 1]) * mix;
         }
-        spatialMix = Math.min(1f, spatialMix + mixStep * frames);
         return true;
+    }
+
+    private static float nativeWeight(double x, double y, double z) {
+        double distance = Math.sqrt(x * x + y * y + z * z);
+        double t = Math.min(1, Math.max(0, (distance - .15) / .55));
+        return (float) (t * t * (3 - 2 * t));
     }
 
     private static short toPcm16(float value) {
@@ -629,15 +808,22 @@ public final class SceneAcoustics {
         ownedRate = rate;
         bandState = new double[channels][4];
         directLine.rebuild((int) (rate * (168.0 / SPEED_OF_SOUND + LEGACY_ITD_SEC)) + 8);
+        leftBox.rebuild(rate);
+        rightBox.rebuild(rate);
+        extraA.rebuild(rate);
+        extraB.rebuild(rate);
+        fillBox.rebuild(rate);
+        subBox.rebuild(rate);
+        midRadiation.rebuild(rate);
+        sideRadiation.rebuild(rate);
         earLine.rebuild((int) (rate * DirectPath.MAX_EAR_DELAY_SEC) + 8);
         earLowStep = step(1, rate, 1.0 / (2.0 * Math.PI * 1600.0));
         earHighStep = step(1, rate, 1.0 / (2.0 * Math.PI * 4800.0));
         earLevelStep = step(1, rate, 0.010);
         earFadeStep = 1.0 / (rate * 0.004);
         wetPropagation.rebuild((int) (rate * 160.0 / SPEED_OF_SOUND) + 8);
-        tailPredelay.rebuild((int) (rate * 0.060) + 8);
         reflections.rebuild(rate);
-        fdn.rebuild(rate);
+        tails.rebuild(rate);
         dcFeedback = Math.exp(-2.0 * Math.PI * 10.0 / rate);
         shelfCoef = 1.0 - Math.exp(-2.0 * Math.PI * WET_SHELF_HZ / rate);
         scLpCoef = 1.0 - Math.exp(-2.0 * Math.PI * SIDECHAIN_LP_HZ / rate);
@@ -649,7 +835,7 @@ public final class SceneAcoustics {
         midBPA2 = (1.0 - alpha) / a0;
         clearWetHistory();
         clearDirectHistory();
-        tailWasActive = erWasActive = false;
+        tailWasActive = false;
         directWasActive = wetWasActive = speakerWasActive = false;
         listenerPoseReady = false;
         spatialMix = 0f;
@@ -657,10 +843,63 @@ public final class SceneAcoustics {
         lastCoefBand = -1;
     }
 
+    /** 附加点源共用扩散尾，各自独立直达历史。未布置的声路不进入逐帧处理。 */
+    private static final class StageVoice {
+        private final SpeakerVoice box = new SpeakerVoice(false);
+        private final SpeakerRay ray = new SpeakerRay(false);
+        private final StereoDelayLine ears = new StereoDelayLine();
+        private final double[] band = new double[4];
+        private boolean active;
+
+        void rebuild(int rate) {
+            box.rebuild(rate);
+            ears.rebuild((int) (rate * DirectPath.MAX_EAR_DELAY_SEC) + 8);
+            clear();
+        }
+
+        void update(RoomPlan plan, float wet, int frames, boolean muted, SpeakerSeat.Trim trim) {
+            active = true;
+            box.update(plan, wet, listenerX, listenerY, listenerZ, frames, muted, trim);
+            ray.update(box.x, box.y, box.z, ownedRate);
+        }
+
+        void add(int frame, double value, boolean filtered) {
+            box.process((float) (filtered ? biquad(value, band) : value), dcFeedback);
+            ears.write(box.direct, 0);
+            stageDry[frame * 2] += ray.left.sample(ears);
+            stageDry[frame * 2 + 1] += ray.right.sample(ears);
+            wetInput[frame * 2] += box.tail;
+        }
+
+        void clear() {
+            if (!active) return;
+            active = false;
+            box.clear();
+            ray.clear();
+            ears.flush();
+            Arrays.fill(band, 0);
+        }
+    }
+
+    private static void clearStage() {
+        extraA.clear();
+        extraB.clear();
+        fillBox.clear();
+        subBox.clear();
+    }
+
     private static void clearDirectHistory() {
+        clearStage();
         directMidState = directSideState = 0;
+        midRadiation.clear();
+        sideRadiation.clear();
         directLine.flush();
+        wetPropagation.flush();
         earLine.flush();
+        leftBox.clear();
+        rightBox.clear();
+        pairLeftRay.clear();
+        pairRightRay.clear();
         centerRay.clear();
         positiveSideRay.clear();
         negativeSideRay.clear();
@@ -669,14 +908,12 @@ public final class SceneAcoustics {
     private static void clearWetHistory() {
         reflections.flush();
         clearTailHistory();
-        wetPropagation.flush();
+        dcXL = dcYL = dcXR = dcYR = 0;
         shelfL = shelfR = 0;
     }
 
     private static void clearTailHistory() {
-        tailPredelay.flush();
-        fdn.flush();
-        dcXL = dcYL = dcXR = dcYR = 0;
+        tails.flush();
         midBPX1 = midBPX2 = midBPY1 = midBPY2 = 0;
         scLpL = scLpR = 0;
         sidechainGain = 1f;
@@ -685,9 +922,7 @@ public final class SceneAcoustics {
     private static void doFlush(RoomPlan plan) {
         logBand = Math.log10(plan.bandHz);
         wet = plan.wet; loudness = plan.loudness; dryGain = plan.dryGain;
-        preDelaySec = plan.predelaySec; decaySec = plan.decaySec;
-        decayLowSec = plan.decayLowSec; decayHighSec = plan.decayHighSec;
-        tone = plan.tone; directGain = plan.directGain;
+        directGain = plan.directGain;
         directLogCutoff = Math.log10(plan.directCutoffHz);
         directPan = plan.directPan;
         directDelayOld = directDelayNew = plan.hasSpeakerAnchor
@@ -704,7 +939,7 @@ public final class SceneAcoustics {
         if (renderBus != null && !renderBus.isBroken()) {
             renderBus.flush();
         }
-        directWasActive = wetWasActive = tailWasActive = erWasActive = speakerWasActive = spatialWasActive = false;
+        directWasActive = wetWasActive = tailWasActive = speakerWasActive = spatialWasActive = false;
         listenerPoseReady = false;
         spatialMix = 0f;
         silentSpatialFrames = 0;
@@ -732,7 +967,7 @@ public final class SceneAcoustics {
         void update(double x, double y, double z, int rate) {
             final double distance = Math.sqrt(x * x + y * y + z * z);
             // Fade to a neutral image at coincidence rather than let roundoff choose a side.
-            final double norm = 1.0 / Math.max(0.12, distance);
+            final double norm = 1.0 / Math.max(DirectPath.SPEAKER_HALF_WIDTH_METERS, distance);
             final double lateral = (x * rightX + y * rightY + z * rightZ) * norm;
             final double rear = Math.max(0.0, -(x * viewX + y * viewY + z * viewZ) * norm);
             final double elevation = (x * upX + y * upY + z * upZ) * norm;
@@ -759,6 +994,9 @@ public final class SceneAcoustics {
         }
 
         void update(double delay, double toward, double rear, double elevation) {
+            // 分频后单箱可长时间接近静音。每块清掉远低于可听电平的滤波残值，避免次正规数慢路径。
+            if (Math.abs(low) < 1e-24) low = 0;
+            if (Math.abs(high) < 1e-24) high = 0;
             final double shadow = Math.max(0.0, -toward);
             gainTarget = 1.0 + 0.08 * Math.max(0.0, toward) - 0.15 * shadow;
             // Keep bass in the far ear. Rear darkness and elevation brightness are modest
@@ -779,9 +1017,13 @@ public final class SceneAcoustics {
         }
 
         float sample() {
-            double in = side ? earLine.right(newDelay) : earLine.left(newDelay);
+            return sample(earLine);
+        }
+
+        float sample(StereoDelayLine line) {
+            double in = side ? line.right(newDelay) : line.left(newDelay);
             if (delayBlend < 1.0) {
-                final double old = side ? earLine.right(oldDelay) : earLine.left(oldDelay);
+                final double old = side ? line.right(oldDelay) : line.left(oldDelay);
                 delayBlend = Math.min(1.0, delayBlend + earFadeStep);
                 in = old + (in - old) * delayBlend;
             }

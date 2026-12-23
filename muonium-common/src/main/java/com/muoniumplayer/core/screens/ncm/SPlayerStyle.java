@@ -1,11 +1,14 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.control.UiShapes;
+import com.muoniumplayer.core.rendering.ui.theme.UiColors;
+import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.font.GlyphInkMetrics;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
-import com.muoniumplayer.render.skija.SkijaShapes;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.FilterBlurMode;
 import io.github.humbleui.skija.MaskFilter;
@@ -48,9 +51,9 @@ public final class SPlayerStyle {
     /** 导航行之间的缝（{@code gap-1}）。 */
     public static final double NAV_GAP = px(4);
     /** 圆角：{@code rounded-md / lg / xl}。 */
-    public static final double RADIUS_MD = px(6);
-    public static final double RADIUS_LG = px(8);
-    public static final double RADIUS_XL = px(12);
+    public static final double RADIUS_MD = px(SettingsMetrics.RADIUS_MD);
+    public static final double RADIUS_LG = px(SettingsMetrics.RADIUS_LG);
+    public static final double RADIUS_XL = px(SettingsMetrics.RADIUS_XL);
 
     private SPlayerStyle() {
     }
@@ -113,8 +116,7 @@ public final class SPlayerStyle {
 
     /** 给 0xRRGGBB 配上透明度（0..1），再乘上组件自身的整体透明度。 */
     public static int a(int rgb, double alpha, float widgetAlpha) {
-        double value = Math.max(0.0, Math.min(1.0, alpha * widgetAlpha));
-        return ((int) Math.round(value * 255.0) << 24) | (rgb & 0xFFFFFF);
+        return UiColors.alpha(rgb, alpha, widgetAlpha);
     }
 
     public static int a(int rgb, double alpha) {
@@ -165,8 +167,7 @@ public final class SPlayerStyle {
     // ------------------------------------------------------------------
 
     public static void fill(double x, double y, double width, double height, double radius, int argb) {
-        if ((argb >>> 24) == 0 || width <= 0 || height <= 0) return;
-        SkijaShapes.roundedRect(x, y, width, height, Math.min(radius, Math.min(width, height) * .5), argb);
+        UiShapes.fill(x, y, width, height, radius, argb);
     }
 
     /**
@@ -174,22 +175,20 @@ public final class SPlayerStyle {
      */
     public static void stroke(double x, double y, double width, double height, double radius,
                               double thickness, int argb) {
-        if ((argb >>> 24) == 0 || width <= 0 || height <= 0 || SkijaClip.recording()) return;
-        Canvas canvas = SkijaGfx.canvas();
-        if (canvas == null) return;
-        double half = thickness * .5;
-        double r = Math.max(0.0, Math.min(radius, Math.min(width, height) * .5) - half);
-        RRect rect = RRect.makeXYWH((float) (x + half), (float) (y + half),
-                (float) (width - thickness), (float) (height - thickness), (float) r);
-        canvas.drawRRect(rect, SkijaGfx.stroke(argb, thickness));
+        UiShapes.stroke(x, y, width, height, radius, thickness, argb);
     }
 
     public static void circle(double centerX, double centerY, double radius, int argb) {
-        if ((argb >>> 24) == 0 || radius <= 0) return;
-        SkijaShapes.roundedRect(centerX - radius, centerY - radius, radius * 2, radius * 2, radius, argb);
+        UiShapes.circle(centerX, centerY, radius, argb);
     }
 
-    /** 竖直/水平细线（分隔线、侧栏右边框）。 */
+    /** 每四个坐标为一条独立的线段。 */
+    public static void drawSegments(float[] segments, double thickness, int argb) {
+        if (segments.length == 0 || (argb >>> 24) == 0 || SkijaClip.recording()) return;
+        Canvas canvas = SkijaGfx.canvas();
+        if (canvas != null) canvas.drawLines(segments, SkijaGfx.stroke(argb, thickness));
+    }
+
     public static void line(double x1, double y1, double x2, double y2, double thickness, int argb) {
         if ((argb >>> 24) == 0 || SkijaClip.recording()) return;
         Canvas canvas = SkijaGfx.canvas();
@@ -215,13 +214,17 @@ public final class SPlayerStyle {
     /**
      * 一行文字垂直居中时传给 {@code drawString} 的 y。
      *
-     * <p>按中日韩字身（「国」）的墨迹带居中，与 {@code NcmSheet#inkTop} 同一口径：同一行里
+     * <p>按中日韩字身（「国」）的墨迹带居中，用当前 Skia 字体与回退链的实际字形。同行
      * 中文、数字、拉丁混排时基线一致，不会因为某一行全是小写字母就往上飘。</p>
      */
     public static double centeredTextY(CFontRenderer font, double centerY) {
-        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
-        if (ink == null) return centerY - font.getStringHeight("国") * .5;
-        return ink.alignCenterY(centerY);
+        return centerY - textCenterOffset(font);
+    }
+
+    private static double textCenterOffset(CFontRenderer font) {
+        // getGlyphBounds 与实际绘制共用基线，切换字体时也会失效。避免首帧再初始化一套 AWT 字体。
+        var ink = font.getGlyphBounds("国");
+        return ink == null ? font.getStringHeight("国") * .5 : ink.getTop() + ink.getHeight() * .5;
     }
 
     /** 在 {@code (x, centerY)} 左对齐、垂直居中地画一行文字，超宽截断。 */
@@ -261,10 +264,7 @@ public final class SPlayerStyle {
         if ((argb >>> 24) == 0 || text == null || text.isEmpty() || scale <= 0) return 0;
         String shown = maxWidth > 0 ? truncate(font, text, maxWidth / scale) : text;
         double textWidth = font.getStringWidthD(shown) * scale;
-        GlyphInkMetrics ink = GlyphInkMetrics.of(font, '国');
-        double baseline = ink == null
-                ? centerY - font.getStringHeight("国") * .5 * scale
-                : centerY - (ink.offsetY + ink.height * .5) * scale;
+        double baseline = centerY - textCenterOffset(font) * scale;
         font.drawString(shown, x, baseline, (float) scale, argb);
         return textWidth;
     }
@@ -301,6 +301,11 @@ public final class SPlayerStyle {
         }
     }
 
+    // Only overflowing, short UI labels are retained. A font can be retargeted in place.
+    private record FittedLabel(long revision, double width, String shown) {}
+    private static final java.util.Map<CFontRenderer, java.util.Map<String, FittedLabel>> FITTED =
+            new java.util.WeakHashMap<>();
+
     /** 文字超宽时按宽度截断并加省略号（truncate）。 */
     public static String truncate(CFontRenderer font, String text, double maxWidth) {
         if (text == null) return "";
@@ -309,7 +314,41 @@ public final class SPlayerStyle {
         String ellipsis = "…";
         double budget = maxWidth - font.getStringWidthD(ellipsis);
         if (budget <= 0) return "";
-        return font.trim(text, budget) + ellipsis;
+        if (text.length() > 256) return font.trim(text, budget) + ellipsis;
+        synchronized (FITTED) {
+            var labels = FITTED.computeIfAbsent(font, ignored -> new java.util.LinkedHashMap<>(32, .75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, FittedLabel> eldest) {
+                    return size() > 128;
+                }
+            });
+            FittedLabel cached = labels.get(text);
+            long revision = font.metricsRevision();
+            if (cached != null && cached.revision == revision && cached.width == maxWidth) return cached.shown;
+            String shown = font.trim(text, budget) + ellipsis;
+            labels.put(text, new FittedLabel(revision, maxWidth, shown));
+            return shown;
+        }
+    }
+
+    private static final java.util.regex.Pattern GRAPHEME = java.util.regex.Pattern.compile("\\X");
+
+    /** 仅用于单行标题。按完整字簇截断，避免拆开 emoji 或在字体自带的三个点后再加省略号。 */
+    public static String fitTitle(CFontRenderer font, String text, double width) {
+        if (text == null || width <= 0) return "";
+        String line = text.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').strip();
+        if (font.getStringWidthD(line) <= width) return line;
+        if (font.getStringWidthD("…") > width) return "";
+        java.util.regex.Matcher clusters = GRAPHEME.matcher(line);
+        int[] ends = new int[line.length() + 1];
+        int count = 0;
+        while (clusters.find()) ends[++count] = clusters.end();
+        int low = 0, high = count;
+        while (low < high) {
+            int mid = (low + high + 1) >>> 1;
+            if (font.getStringWidthD(line.substring(0, ends[mid]) + "…") <= width) low = mid;
+            else high = mid - 1;
+        }
+        return line.substring(0, ends[low]) + "…";
     }
 
     /** 两个颜色之间按比例混合，透明度取前者。 */
@@ -317,9 +356,45 @@ public final class SPlayerStyle {
         return NcmExpressivePalette.mix(from, to, amount);
     }
 
-    /** 帧间平滑逼近：用于悬停/按下的渐变（SPlayer 的 {@code transition-colors duration-200}）。 */
+    // NCMScreen 在渲染线程为整棵控件树采样一次，finally 结束帧内共享。
+    private static final double DEFAULT_FRAME_MILLIS = 1000.0 / 60;
+    private static final FrameDelta FRAME = new FrameDelta();
+    private static boolean frameActive;
+    private static double elapsedMillis;
+
+    static void beginFrame(long nowNanos) {
+        double delta = FRAME.sample(nowNanos, DEFAULT_FRAME_MILLIS);
+        elapsedMillis = delta > 100 ? DEFAULT_FRAME_MILLIS : delta;
+        NCMTheme.beginFrame(nowNanos);
+        WidgetFeedback.beginFrame(elapsedMillis);
+        frameActive = true;
+    }
+
+    static void endFrame() {
+        WidgetFeedback.endFrame();
+        NCMTheme.endFrame();
+        frameActive = false;
+    }
+
+    static boolean isFrameActive() {
+        return frameActive;
+    }
+
+    public static long frameNanos() {
+        return frameActive ? FRAME.lastNanos() : System.nanoTime();
+    }
+
+    /** 与 frameNanos 同一采样的单调毫秒时间戳，供按毫秒错峰的侧栏使用。 */
+    public static long frameTimeMillis() {
+        return frameNanos() / 1_000_000L;
+    }
+
+    /** 本帧与上一帧的间隔。 */
+    public static double frameMillis() {
+        return elapsedMillis;
+    }
+
     public static float approach(float value, float target) {
-        float next = value + (target - value) * .28f;
-        return Math.abs(next - target) < .004f ? target : next;
+        return WidgetFeedback.approach(value, target);
     }
 }

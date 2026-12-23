@@ -223,12 +223,8 @@ class FoliaOnnxStaticTest {
                 manager.indexOf("};", manager.indexOf("MIRRORS = {")));
         assertTrue(mirrors.contains("https://file.melodifymc.cc.cd/folia/"),
                 "镜像链首路必须是 R2 对象存储（isTierA 的 A 档前缀，与其它伴生包同一托管面）");
-        assertTrue(mirorsContainsHf(mirrors), "HuggingFace 两路原始源必须保留");
-    }
-
-    private static boolean mirorsContainsHf(String mirrors) {
-        return mirrors.contains("https://hf-mirror.com/HUAI4236/folia-models/resolve/main/")
-                && mirrors.contains("https://huggingface.co/HUAI4236/folia-models/resolve/main/");
+        assertTrue(mirrors.contains("https://gh-proxy.com/https://github.com/AZURE-HUAI/"));
+        assertEquals(2, mirrors.split("https://", -1).length - 2);
     }
 
     @Test

@@ -1,0 +1,84 @@
+package com.muoniumplayer.compat.mc;
+
+import com.muoniumplayer.core.ncm.music.acoustics.AcousticRayDebug;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.world.phys.Vec3;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+
+/**
+ * 世界声源的可见性:在锚点画一个小型「音箱」线框(立方体 + 底座十字),
+ * 颜色随降级状态变化 —— 绿 = 单箱、蓝 = 左、红 = 右、黄 = 暂不可听(超程/换维度/区块卸载)。
+ * 没有声源时第一行就返回,零开销。
+ *
+ * <p>渲染通路与 3D 歌词同点(26.3 的 COLLECT_SUBMITS / SubmitCustomGeometryEvent,
+ * 原版 submitFeatures 收集阶段):专用 PoseStack 根矩阵 = 单位阵 + bob 共轭不在
+ * 本标记的需求内(小线框随 view bob 一起微晃是真实感,不是病),顶点坐标 =
+ * 「世界坐标 − 相机位置」镜头相对口径,视图旋转由管线根矩阵完成(与
+ * WorldLyricsBridge 的结论一致:26.3 在 submitFeatures 前已 mul 视图旋转,
+ * 根矩阵必须是单位阵)。线段用 {@code RenderTypes.lines()}(原版 debug 画线
+ * 管线,POSITION_COLOR + 法线;线段 normal 取线方向,无光照语义)。</p>
+ *
+ * <p>只在 26.3 注册(本树验收);所有异常静默 —— debug 性质的渲染绝不能带崩帧。</p>
+ */
+public final class SpeakerRenderBridge {
+
+    /** 渲染失败即停(照 WorldLyricsBridge 的 broken 先例)。 */
+    private static boolean broken;
+
+    private SpeakerRenderBridge() {
+    }
+
+    /**
+     * 世界渲染收集阶段入口,由两个加载器的事件回调调用(与
+     * {@code WorldLyricsBridge.collectWorldLyrics} 同一挂点,先后无碍)。
+     *
+     * @param collector 本帧的 submit 收集器
+     */
+    public static void collect(SubmitNodeCollector collector) {
+        final AcousticRayDebug.Paths rays = AcousticRayDebug.current();
+        final var session = SpeakerManager.controls();
+        final var markers = session == null ? null : session.markers();
+        if (broken || collector == null || (rays == null && markers == null)) {
+            return;
+        }
+        try {
+            final Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.level == null || mc.gameRenderer == null) {
+                return;
+            }
+            final Vec3 cam = mc.gameRenderer.mainCamera().position();
+            final PoseStack poseStack = new PoseStack(); // 根矩阵 = 单位阵(见类注释)
+
+            collector.submitCustomGeometry(poseStack, RenderTypes.lines(), (pose, consumer) -> {
+                AcousticRayDebug.LineSink lines = (ax, ay, az, bx, by, bz, color, alpha) ->
+                        line(consumer, pose, ax, ay, az, bx, by, bz, color, alpha);
+                if (rays != null) rays.draw(cam.x, cam.y, cam.z, lines);
+                if (markers != null) markers.draw(cam.x, cam.y, cam.z, lines);
+            });
+        } catch (Throwable ignored) {
+            broken = true; // 渲染失败永久停用,绝不能带崩帧
+        }
+    }
+
+    private static void line(VertexConsumer c, PoseStack.Pose pose,
+                             float ax, float ay, float az, float bx, float by, float bz,
+                             int rgb, int a) {
+        final float dx = bx - ax, dy = by - ay, dz = bz - az;
+        final float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1e-4f) {
+            return;
+        }
+        final float nx = dx / len, ny = dy / len, nz = dz / len;
+        final int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        // 26.3 的 lines 管线格式是 POSITION_COLOR_NORMAL_LINE_WIDTH —— 每顶点
+        // 必须带线宽,漏一项 BufferBuilder 直接抛「Missing elements in vertex」。
+        c.addVertex(pose.pose(), ax, ay, az).setColor(r, g, b, a)
+                .setNormal(pose, nx, ny, nz).setLineWidth(1.0f);
+        c.addVertex(pose.pose(), bx, by, bz).setColor(r, g, b, a)
+                .setNormal(pose, nx, ny, nz).setLineWidth(1.0f);
+    }
+}

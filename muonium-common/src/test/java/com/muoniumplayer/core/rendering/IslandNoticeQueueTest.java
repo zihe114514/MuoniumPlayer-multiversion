@@ -29,6 +29,7 @@ class IslandNoticeQueueTest {
     private static final Class<?> ISLAND = DownloadDynamicIsland.class;
     private final Map<Field, Object> saved = new HashMap<>();
     private List<Object> savedQueue;
+    private List<Object> savedRecent;
     private long savedElapsed;
     private long savedLastPresented;
     private boolean savedAuxiliaryNotices;
@@ -47,13 +48,14 @@ class IslandNoticeQueueTest {
             }
         }
         savedQueue = new ArrayList<>(queue());
+        savedRecent = new ArrayList<>(recent());
+        recent().clear();
         savedElapsed = clockField("elapsed");
         savedLastPresented = clockField("lastPresented");
         queue().clear();
         invoke("publishActiveNoticeLocked", new Class<?>[]{typeClass(), String.class, String.class,
                 boolean.class, boolean.class, long.class}, type("NONE"), "", "", false, false, now());
-        set("transcoding", false);
-        set("transcodeProgressAdvancedAt", 0L);
+        set("transcode", TranscodeProgress.IDLE);
     }
 
     @AfterEach
@@ -62,8 +64,30 @@ class IslandNoticeQueueTest {
         for (Map.Entry<Field, Object> entry : saved.entrySet()) entry.getKey().set(null, entry.getValue());
         queue().clear();
         queue().addAll(savedQueue);
+        recent().clear();
+        recent().addAll(savedRecent);
         setClockField("elapsed", savedElapsed);
         setClockField("lastPresented", savedLastPresented);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Deque<Object> recent() throws Exception { return (Deque<Object>) field(get("HISTORY"), "recent"); }
+
+    @Test
+    void historyGroupsRepeatsWithoutRemovingLiveErrors() throws Exception {
+        DownloadDynamicIsland.showPlaybackFailure("A", "缺少资源");
+        DownloadDynamicIsland.showPlaybackFailure("A", "缺少资源");
+        assertEquals(1, queue().size());
+        List<String> first = DownloadDynamicIsland.recentNotices();
+        assertEquals(1, first.size());
+        assertTrue(first.get(0).contains("×2"));
+        for (int i = 0; i < 15; i++) DownloadDynamicIsland.showPlaybackFailure("B" + i, "超时");
+        DownloadDynamicIsland.showVolume(50);
+        List<String> latest = DownloadDynamicIsland.recentNotices();
+        assertEquals(12, latest.size());
+        assertTrue(latest.get(0).contains("B14"));
+        assertTrue(latest.get(11).contains("B3"));
+        assertEquals(1, first.size());
     }
 
     @Test
@@ -322,8 +346,8 @@ class IslandNoticeQueueTest {
         DownloadDynamicIsland.beginTranscode("A", "mp3", "wav");
         DownloadDynamicIsland.beginTranscode("B", "mp3", "wav");
         DownloadDynamicIsland.finishTranscode("A", "mp3", "wav", 10L);
-        assertTrue((Boolean)get("transcoding"));
-        assertEquals("TRANSCODING:B", get("transcodeChannelKey"));
+        assertTrue(((TranscodeProgress)get("transcode")).running());
+        assertEquals("TRANSCODING:B", ((TranscodeProgress)get("transcode")).channel());
         assertTrue(keys().contains("TRANSCODING:B"));
     }
 
@@ -363,8 +387,8 @@ class IslandNoticeQueueTest {
         DownloadDynamicIsland.updateTranscodeProgress("B", .40);
         DownloadDynamicIsland.updateTranscodeProgress("A", .90);
         DownloadDynamicIsland.cancelTranscode("A");
-        assertTrue((Boolean)get("transcoding"));
-        assertEquals(.40, (Double)get("transcodeProgress"), .0001);
+        assertTrue(((TranscodeProgress)get("transcode")).running());
+        assertEquals(.40, ((TranscodeProgress)get("transcode")).progress(), .0001);
         assertEquals("TRANSCODING:B", get("noticeChannelKey"));
     }
 
@@ -457,7 +481,7 @@ class IslandNoticeQueueTest {
         return field.get(owner);
     }
     @SuppressWarnings("unchecked")
-    private static Deque<Object> queue() throws Exception { return (Deque<Object>)get("NOTICE_QUEUE"); }
+    private static Deque<Object> queue() throws Exception { return (Deque<Object>)field(get("BACKLOG"), "waitingNotices"); }
     private static IslandVisibleClock clock() throws Exception { return (IslandVisibleClock)get("NOTICE_VISIBLE_CLOCK"); }
     private static long clockField(String name) throws Exception { return (Long)field(clock(),name); }
     private static void setClockField(String name,long value) throws Exception {

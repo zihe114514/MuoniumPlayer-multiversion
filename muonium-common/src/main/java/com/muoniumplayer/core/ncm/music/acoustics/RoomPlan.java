@@ -5,6 +5,8 @@ package com.muoniumplayer.core.ncm.music.acoustics;
  * 数值与抽头数组在构造时校验并复制,交接后不再改写。
  */
 public final class RoomPlan {
+    static final int DIRECTIONAL_TAPS = 8;
+    private static final float[] NO_DIRECTIONS = new float[0];
 
     public final double bandHz;
     /** 湿声总量 0..1,已含场景强度与传播稀释。 */
@@ -27,6 +29,9 @@ public final class RoomPlan {
     public final float[] tapGainR;
     /** 每条几何反射的高频幅度保留比(高频/中频),null 输入回退为 1。 */
     public final float[] tapHighRatio;
+    /** 最强一组的真实侧向分量，独立于分耳音量。 */
+    final float[] lateral;
+    final RoomOpenings.Flow openings;
 
     /** 距离 × 遮挡/绕射的直射增益,两种渲染后端共用。 */
     public final float directGain;
@@ -49,6 +54,8 @@ public final class RoomPlan {
     public final double speakerX;
     public final double speakerY;
     public final double speakerZ;
+    final SpeakerState emitter;
+    final AcousticPassage.Point launch;
 
     public RoomPlan(double bandHz, float wet, float dryGain, float loudness,
                     float predelaySec, float decaySec, float tone,
@@ -159,6 +166,41 @@ public final class RoomPlan {
                     boolean hasSpeakerAnchor,
                     double speakerX, double speakerY, double speakerZ,
                     float transitionSec, boolean diffracted, float directPathMeters) {
+        this(bandHz, wet, dryGain, loudness, predelaySec, decaySec, tone,
+                decayLowSec, decayHighSec, diffusion, tapDelaySec, tapGainL, tapGainR, tapHighRatio,
+                directGain, directCutoffHz, directPan, directDistanceMeters,
+                useOpenAlReverb, reverbDecayHfRatio, reverbDiffusion,
+                hasSpeakerAnchor, speakerX, speakerY, speakerZ,
+                transitionSec, diffracted, directPathMeters, null);
+    }
+
+    RoomPlan(double bandHz, float wet, float dryGain, float loudness,
+                    float predelaySec, float decaySec, float tone,
+                    float decayLowSec, float decayHighSec, float diffusion,
+                    float[] tapDelaySec, float[] tapGainL, float[] tapGainR, float[] tapHighRatio,
+                    float directGain, double directCutoffHz, float directPan,
+                    float directDistanceMeters,
+                    boolean useOpenAlReverb, float reverbDecayHfRatio, float reverbDiffusion,
+                    boolean hasSpeakerAnchor,
+                    double speakerX, double speakerY, double speakerZ,
+                    float transitionSec, boolean diffracted, float directPathMeters, SpeakerState emitter) {
+        this(bandHz, wet, dryGain, loudness, predelaySec, decaySec, tone,
+                decayLowSec, decayHighSec, diffusion, tapDelaySec, tapGainL, tapGainR, tapHighRatio,
+                directGain, directCutoffHz, directPan, directDistanceMeters,
+                useOpenAlReverb, reverbDecayHfRatio, reverbDiffusion,
+                hasSpeakerAnchor, speakerX, speakerY, speakerZ,
+                transitionSec, diffracted, directPathMeters, emitter, null, null, RoomOpenings.Flow.NONE);
+    }
+
+    RoomPlan(double bandHz, float wet, float dryGain, float loudness,
+             float predelaySec, float decaySec, float tone,
+             float decayLowSec, float decayHighSec, float diffusion,
+             float[] tapDelaySec, float[] tapGainL, float[] tapGainR, float[] tapHighRatio,
+             float directGain, double directCutoffHz, float directPan, float directDistanceMeters,
+             boolean useOpenAlReverb, float reverbDecayHfRatio, float reverbDiffusion,
+             boolean hasSpeakerAnchor, double speakerX, double speakerY, double speakerZ,
+             float transitionSec, boolean diffracted, float directPathMeters, SpeakerState emitter,
+             AcousticPassage.Point launch, float[] lateral, RoomOpenings.Flow openings) {
         this.bandHz = finiteClamp(bandHz, SceneAcoustics.bandFloorHz(),
                 SceneAcoustics.bandOpenHz(), SceneAcoustics.bandOpenHz());
         this.wet = (float) finiteClamp(wet, 0, 1, 0);
@@ -202,6 +244,11 @@ public final class RoomPlan {
         this.speakerX = this.hasSpeakerAnchor ? speakerX : 0;
         this.speakerY = this.hasSpeakerAnchor ? speakerY : 0;
         this.speakerZ = this.hasSpeakerAnchor ? speakerZ : 0;
+        this.emitter = this.hasSpeakerAnchor ? emitter : null;
+        this.launch = this.diffracted ? launch : null;
+        this.lateral = length(lateral) == 0 ? NO_DIRECTIONS
+                : java.util.Arrays.copyOf(lateral, Math.min(length(lateral), Math.min(DIRECTIONAL_TAPS, tapCount)));
+        this.openings = openings;
     }
 
     /** 只补过渡时长,不丢绕射标记、到达方向或路径长度。 */
@@ -211,7 +258,7 @@ public final class RoomPlan {
                 directGain, directCutoffHz, directPan, directDistanceMeters,
                 useOpenAlReverb, reverbDecayHfRatio, reverbDiffusion,
                 hasSpeakerAnchor, speakerX, speakerY, speakerZ,
-                seconds, diffracted, directPathMeters);
+                seconds, diffracted, directPathMeters, emitter, launch, lateral, openings);
     }
 
     private static int length(float[] values) {

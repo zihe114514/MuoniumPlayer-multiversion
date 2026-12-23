@@ -109,7 +109,17 @@ class ExpressivePromptsStaticTest {
         for (String name : new String[]{"ConfirmationOverlay", "UpdateNoticeOverlay",
                 "ModelInstallNoticeOverlay", "PlaylistImportOverlay", "PlaylistCreateSheet"}) {
             Source source = screen(name);
-            assertTrue(calls(source.type).stream().anyMatch(call -> call.getMethodSelect().toString().equals("NcmExpressive.wrap")),
+            Source wrapping = switch (name) {
+                case "UpdateNoticeOverlay" -> screen("UpdateNoticeText");
+                case "PlaylistCreateSheet" -> screen("PlaylistFormLayout");
+                default -> source;
+            };
+            if (wrapping != source) {
+                String entry = name.equals("UpdateNoticeOverlay") ? "wrap" : "errorDetailsHeight";
+                assertTrue(calls(source.type).stream().anyMatch(call -> callName(call).equals(entry)));
+                assertFalse(calls(wrapping.type).stream().anyMatch(call -> callName(call).equals("fitWidth")));
+            }
+            assertTrue(calls(wrapping.type).stream().anyMatch(call -> call.getMethodSelect().toString().equals("NcmExpressive.wrap")),
                     name + " must route body/error wrapping through the measured no-drop seam");
             assertFalse(calls(source.type).stream().anyMatch(call -> callName(call).equals("fitWidth")),
                     name + " must not bypass the punctuation-width correction");
@@ -247,7 +257,13 @@ class ExpressivePromptsStaticTest {
         MethodInvocationTree worker = oneCall(submit, "runAsync");
         assertTrue(calls(worker).stream().anyMatch(call -> call.getMethodSelect().toString().equals("PlaylistImportService.importPlaylist")));
         MethodInvocationTree publish = oneCall(worker, "runOnMainThread");
-        assertTrue(compact(publish).contains("ImportedPlaylistStore.add(imported)") && compact(publish).contains("markDirty()"));
+        assertTrue(compact(worker).contains("ImportedPlaylistStore.add(imported)"));
+        assertFalse(compact(publish).contains("ImportedPlaylistStore.add("), "Persist imports on the worker");
+        assertTrue(compact(publish).contains("markDirty()") && compact(publish).contains("screen.playlistImportOverlay!=this"));
+        String folder = compact(created.type);
+        assertTrue(folder.contains("LocalMusicLibrary.importDirectory(directory)"));
+        assertFalse(folder.contains("LocalPlaylistStore.addTrack("), "Import the whole folder in one write");
+        assertTrue(folder.contains("!screen.isContentRequestCurrent(ticket)||!screen.isContentPanelActive(origin)"));
         assertTrue(compact(imported.method("openFolder")).contains("folderImporter.openLocalFolderImport"),
                 "Link/folder mode must reuse the actual local folder importer");
         assertTrue(compact(created.method("submit")).contains("LocalPlaylistStore.create(name)"));

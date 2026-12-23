@@ -1,18 +1,20 @@
 package com.muoniumplayer.core.screens.onboarding;
 
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ScreenInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.management.UiFont;
 import com.muoniumplayer.core.management.UiFontLibrary;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioMusicService;
-import com.muoniumplayer.core.ncm.music.GdStudioSourceSettings;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.RGBA;
-import com.muoniumplayer.core.rendering.Rect;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
+import com.muoniumplayer.core.screens.hudstudio.HudStudioScreen;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.ncm.AccountManagerOverlay;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -40,8 +42,9 @@ import java.util.List;
  */
 public final class OnboardingScreen extends ExtensionScreen
         implements SharedConstants, OnboardingController {
+    private final ScrollInput.Capture scrollCapture = ScreenInput.scrollCapture();
 
-    private static final long STEP_TRANSITION_NANOS = 360_000_000L;
+    private static final double STEP_TRANSITION_MS = 360;
     private static final double STEP_DESIGN_WIDTH = 620.0;
     private static final double STEP_DESIGN_HEIGHT = 410.0;
     /**
@@ -62,26 +65,12 @@ public final class OnboardingScreen extends ExtensionScreen
     private int stepIndex;
     private int previousStepIndex = -1;
     private int transitionDirection;
-    private long transitionStartedAt = -1L;
-    private double alpha;
+    private final Tween stepTransition = new Tween(1, STEP_TRANSITION_MS, time -> time);
+    private final FirstLightMotion.Entrance entrance = new FirstLightMotion.Entrance();
     private long pageStartedAt = System.nanoTime();
     private long openedAt = pageStartedAt;
     private AccountManagerOverlay accountOverlay;
-    /**
-     * 抓来的那一帧游戏画面，铺在骨架后面。
-     *
-     * <p>播放器本体是靠液态玻璃让游戏「透」进来（面板 alpha 只掉 14%），引导不能这么办：
-     * 它要把整屏当背景，而 Skia 画在自己的透明离屏上，透进来的只有窗口后头那块真实桌面。
-     * 所以这里必须自己把游戏帧读回来，见 {@link OnboardingBackdrop}。</p>
-     */
-    private final OnboardingBackdrop backdrop = new OnboardingBackdrop();
-    /**
-     * 压在引导页之上的那层 hello。
-     *
-     * <p>只在<b>没放过</b>的时候才 new：这枚 SVG 有 7 KB 且解析一次要建整棵节点树，
-     * 老玩家第二次进引导不该为它付这笔钱。</p>
-     */
-    private OnboardingOverlay overlay;
+    private final FirstLightFlow firstLight;
     private boolean skipConfirm;
     private MusicPlatform selectedPlatform;
     private NCMTheme.ThemePreset selectedTheme;
@@ -89,8 +78,12 @@ public final class OnboardingScreen extends ExtensionScreen
     private int selectedFontIndex;
 
     public OnboardingScreen() {
+        this(false);
+    }
+
+    OnboardingScreen(boolean replay) {
         UiFontLibrary.ensureScanned();
-        selectedPlatform = NeteaseMusicService.getCurrentPlatform();
+        selectedPlatform = MusicServices.getCurrentPlatform();
         selectedTheme = NCMTheme.getCurrent();
         fonts = UiFontLibrary.getCatalog();
         selectedFontIndex = 0;
@@ -101,9 +94,12 @@ public final class OnboardingScreen extends ExtensionScreen
                 break;
             }
         }
-        if (!OnboardingState.isIntroSeen()) {
-            overlay = new OnboardingOverlay();
-        }
+        firstLight = new FirstLightFlow(this, replay, () -> {
+            stepIndex = OnboardingStep.APPEARANCE.ordinal();
+            pageStartedAt = System.nanoTime();
+        }, () -> {
+            HudStudioScreen.openFirstRun(OnboardingManager::completeGuide);
+        });
     }
 
     @Override
@@ -116,7 +112,7 @@ public final class OnboardingScreen extends ExtensionScreen
         // 中间不留任何可能泄漏 FIXED_SCALE 的空隙。
         WindowAdaptiveScale.beginForced();
         try {
-            alpha = Interpolations.interpolate((float) alpha, 1f, .18f);
+            float alpha = entrance.opacity(System.nanoTime());
 
             double width = RenderSystem.getWidth();
             double height = RenderSystem.getHeight();
@@ -128,43 +124,37 @@ public final class OnboardingScreen extends ExtensionScreen
             SkijaGfx.pushAttrib();
             SkijaGfx.pushMatrix();
             api.getGLStateManager().scale(sx, sy, 1);
-            // 底：抓回来的那一帧游戏画面（糊过、压暗）。抓帧是异步的，到货之后它自己淡入，
-            // 淡没满之前下面一直垫着官网那套黑曜石氛围底——两段之间是交叉溶，不是硬切。
-            backdrop.prepare();
-            backdrop.draw(width, height, (float) alpha, () -> drawStageBackdrop(width, height));
+            double hx = accountOverlay == null ? mx : Double.NaN;
+            double hy = accountOverlay == null ? my : Double.NaN;
 
-            // 骨架：面板位置、圆角、侧栏宽、底栏高全部取自播放器本体，
-            // 所以按「完成」切到 NCMScreen 的那一下，界面一个像素都不跳。
-            OnboardingChrome.Panel chrome = OnboardingChrome.of(width, height);
-            OnboardingChrome.draw(chrome, (float) alpha);
+            firstLight.draw(new FirstLightMotion.Layout(width, height), hx, hy, alpha);
+            if (firstLight.detailed()) {
+                OnboardingChrome.Panel chrome = OnboardingChrome.of(width, height);
+                OnboardingChrome.draw(chrome, alpha);
+                Bands bands = Bands.of(chrome);
+                clipStep(bands.x, bands.y, bands.width, bands.height);
+                try {
+                    renderStepWithTransition(bands.x, bands.y, bands.width, bands.height, hx, hy);
+                    drawContentFade(bands, alpha);
+                } finally {
+                    SkijaClip.endClip();
+                }
 
-            // 覆盖层还挂着的时候，正文拿不到鼠标：底下 hover 亮着会透过模糊层露出来，
-            // 看着像界面在乱闪。
-            boolean overlayBlocks = overlay != null && overlay.blocking();
-            double hx = overlayBlocks ? -1 : mx;
-            double hy = overlayBlocks ? -1 : my;
-
-            Bands bands = Bands.of(chrome);
-            clipStep(bands.x, bands.y, bands.width, bands.height);
-            try {
-                renderStepWithTransition(bands.x, bands.y, bands.width, bands.height, hx, hy);
-                drawContentFade(bands, (float) alpha);
-            } finally {
-                SkijaClip.endClip();
-            }
-
-            drawRail(chrome, hx, hy);
-            drawNavigation(NavLayout.of(chrome, skipConfirm), hx, hy);
-
-            if (overlay != null) {
-                overlay.draw(width, height, (float) alpha);
+                drawRail(chrome, hx, hy);
+                drawNavigation(NavLayout.of(chrome, skipConfirm), hx, hy);
             }
 
             if (accountOverlay != null) {
                 OnboardingUi.endStep();
                 accountOverlay.setBounds(0, 0, width, height);
-                accountOverlay.setAlpha((float) alpha);
-                accountOverlay.renderWidget(mx, my, Mouse.getDWheel());
+                accountOverlay.setAlpha(alpha);
+                scrollCapture.beginFrame(Mouse.isButtonDown(0));
+                try {
+                    int wheel = Mouse.getDWheel();
+                    accountOverlay.renderWidget(mx, my, scrollCapture.active() ? 0 : wheel);
+                } finally {
+                    scrollCapture.endFrame();
+                }
                 if (accountOverlay.shouldClose()) {
                     accountOverlay.dispose();
                     accountOverlay = null;
@@ -258,39 +248,6 @@ public final class OnboardingScreen extends ExtensionScreen
         int base = NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND);
         OnboardingUi.verticalFade(bands.x, bands.y + bands.height - height, bands.width, height,
                 RGBA.color(base, 0f), RGBA.color(base, (float) (alpha * .92)));
-    }
-
-    /**
-     * 抓不到画面时的底：黑曜石 + 三团品牌光晕 + 52 px 网格。
-     *
-     * <p>骨架本身是半透明的（跟播放器一样让底透进来），所以这层得自己有点内容，
-     * 不然引导页看着像没加载完。抓帧失败的原因已经由 {@code ScreenCapture} 与
-     * {@code OnboardingBackdrop} 各打了一行日志。</p>
-     */
-    private void drawStageBackdrop(double width, double height) {
-        Rect.draw(0, 0, width, height, OnboardingUi.BACKDROP);
-        double t = (System.nanoTime() - openedAt) / 1_000_000_000.0;
-        double breathe = .5 + .5 * Math.sin(t * .38);
-
-        // 官网氛围：暖色品牌光晕、冷色 aqua/violet 逆光，
-        //然后是克制的 52 px 网格，使界面保持可辨识的技术感。
-        OnboardingUi.roundedRect(-width * .18, -height * .34, width * .72, height * .92, height * .46,
-                216, 30, 58, (int) (22 + breathe * 13));
-        OnboardingUi.roundedRect(width * .68, -height * .20, width * .48, height * .72, height * .36,
-                95, 208, 230, (int) (10 + (1.0 - breathe) * 8));
-        OnboardingUi.roundedRect(width * .26, height * .76, width * .54, height * .48, height * .24,
-                142, 124, 255, 13);
-
-        int grid = OnboardingUi.colorWithAlpha(OnboardingUi.WHITE, 7);
-        for (double gx = 0; gx < width; gx += 52) Rect.draw(gx, 0, 1, height, grid);
-        for (double gy = 0; gy < height; gy += 52) Rect.draw(0, gy, width, 1, grid);
-        for (int i = 0; i < 7; i++) {
-            double x = width * (.05 + i * .155) + Math.sin(t * .24 + i) * 8;
-            double y = height * (.13 + (i % 3) * .29);
-            OnboardingUi.roundedRect(x, y, 3, 3, 1.5,
-                    OnboardingUi.colorWithAlpha(i % 2 == 0 ? OnboardingUi.BRAND_2 : OnboardingUi.AQUA,
-                            52 + i * 5));
-        }
     }
 
     /**
@@ -412,23 +369,6 @@ public final class OnboardingScreen extends ExtensionScreen
             if (!nav.compact) {
                 OnboardingUi.drawText(FontManager.pf12, "上一步",
                         nav.backX + 26, buttonY + buttonH * .5 - 5, backColor);
-            }
-        }
-        if (!lastStep() && nav.showSkip) {
-            boolean skipHover = OnboardingUi.inside(mouseX, mouseY, nav.skipX, buttonY, nav.skipW, buttonH);
-            int skipColor = skipConfirm ? OnboardingUi.accent()
-                    : (skipHover ? OnboardingUi.textPrimary() : OnboardingUi.textMuted());
-            if (skipHover || skipConfirm) {
-                OnboardingUi.roundedRect(nav.skipX, buttonY, nav.skipW, buttonH, radius,
-                        OnboardingUi.surfaceHover());
-            }
-            OnboardingUi.drawPartyIcon(PartyIcons.CLOSE,
-                    nav.skipX + (nav.compact ? nav.skipW * .5 : 12), buttonY + buttonH * .5,
-                    Math.min(nav.compact ? 16 : 14, buttonH - 8), skipColor);
-            if (!nav.skipCompact) {
-                OnboardingUi.drawText(FontManager.pf12,
-                        skipConfirm ? "再次点击确认跳过" : "跳过设置",
-                        nav.skipX + 24, buttonY + buttonH * .5 - 5, skipColor);
             }
         }
     }
@@ -650,22 +590,16 @@ public final class OnboardingScreen extends ExtensionScreen
         double y = mouseY / sy;
 
         if (accountOverlay != null) {
-            accountOverlay.onMouseClickReceived(x, y, mouseButton);
+            if (mouseButton == 0) scrollCapture.release();
+            scrollCapture.dispatch(() -> accountOverlay.onMouseClickReceived(x, y, mouseButton));
             return;
         }
 
+        if (!firstLight.detailed()) {
+            firstLight.click(new FirstLightMotion.Layout(width, height), x, y);
+            return;
+        }
         OnboardingChrome.Panel chrome = OnboardingChrome.of(width, height);
-
-        if (overlay != null && !overlay.gone()) {
-            // 覆盖层挂着的时候，这一记点击的含义是「我看完了，让开」，
-            // 不是「点下面那个控件」。不吞掉的话，玩家随手一点就改到了底下的设置，
-            // 而那时他连界面长什么样都还没看清。
-            // 只发起收层，不就地拆层：320ms 的淡出是这段交接唯一的动效，
-            // 当场 retireOverlay() 会让它变成硬切，dismiss() 也就白写了。
-            overlay.dismiss();
-            return;
-        }
-
         NavLayout nav = NavLayout.of(chrome, skipConfirm);
         double buttonY = nav.buttonY;
 
@@ -680,15 +614,6 @@ public final class OnboardingScreen extends ExtensionScreen
         if (stepIndex > 0 && nav.showBack
                 && OnboardingUi.inside(x, y, nav.backX, buttonY, nav.backW, nav.buttonH)) {
             previousPage();
-            return;
-        }
-        if (!lastStep() && nav.showSkip
-                && OnboardingUi.inside(x, y, nav.skipX, buttonY, nav.skipW, nav.buttonH)) {
-            if (skipConfirm) {
-                skip();
-            } else {
-                setSkipConfirm(true);
-            }
             return;
         }
 
@@ -738,16 +663,6 @@ public final class OnboardingScreen extends ExtensionScreen
         }
     }
 
-    /** 覆盖层收干净：落一次状态，此后这页就是纯粹的引导。 */
-    private void retireOverlay() {
-        if (overlay == null) {
-            return;
-        }
-        overlay.close();
-        overlay = null;
-        OnboardingState.markIntroSeen();
-    }
-
     /** 跳到指定那一页，转场方向按前后分别走。 */
     private void goToStep(int target) {
         if (target == stepIndex || target < 0 || target >= OnboardingStep.values().length) {
@@ -761,13 +676,7 @@ public final class OnboardingScreen extends ExtensionScreen
 
     @Override
     public void updateScreen() {
-        if (overlay == null) {
-            return;
-        }
-        // 翻页不能在绘制中途发生，所以「描完了没有」这件事问在 tick 里。
-        if (overlay.tick()) {
-            retireOverlay();
-        }
+        firstLight.update();
     }
 
     @Override
@@ -777,24 +686,16 @@ public final class OnboardingScreen extends ExtensionScreen
             if (keyCode == Keyboard.KEY_ESCAPE) accountOverlay.handleEscape();
             return;
         }
-        if (overlay != null && !overlay.gone()) {
-            // 覆盖层期间只认三个键：ESC 是「连引导一起不要」，回车/空格是「让开我看引导」，
-            // 其余一概不进引导——不然玩家在描字还没走完时就按到了下面页里的输入框。
-            // ESC 也在 skip 门禁里面（不然闸一按就穿，等于没加），没到点的时候这四条输入
-            // 全都只是「被吃掉」：界面不动，但也不许穿到引导正文上去改设置。
+        if (!firstLight.detailed()) {
             if (keyCode == Keyboard.KEY_ESCAPE) {
-                if (overlay.gateOpen()) {
-                    OnboardingManager.skipAll();
-                }
-            } else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_SPACE) {
-                overlay.dismiss();
+                if (!firstLight.cancelWarning()) skip();
             }
+            else if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_SPACE) firstLight.forward();
             return;
         }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             if (stepIndex == 0) {
-                if (skipConfirm) skip();
-                else setSkipConfirm(true);
+                skip();
             } else {
                 previousPage();
             }
@@ -803,15 +704,12 @@ public final class OnboardingScreen extends ExtensionScreen
 
     @Override
     public void onGuiClosed() {
+        scrollCapture.release();
         if (accountOverlay != null) {
             accountOverlay.dispose();
             accountOverlay = null;
         }
-        if (overlay != null) {
-            overlay.close();
-            overlay = null;
-        }
-        backdrop.close();
+        firstLight.close();
         for (OnboardingStepView step : steps) {
             step.close();
         }
@@ -866,18 +764,14 @@ public final class OnboardingScreen extends ExtensionScreen
     private void beginStepTransition(int direction) {
         previousStepIndex = stepIndex;
         transitionDirection = direction;
-        transitionStartedAt = System.nanoTime();
+        stepTransition.jump(0);
+        stepTransition.update(1, System.nanoTime());
     }
 
     private double stepTransitionProgress() {
-        if (transitionStartedAt < 0L || previousStepIndex < 0) return 1.0;
-        long age = System.nanoTime() - transitionStartedAt;
-        if (age >= STEP_TRANSITION_NANOS) {
-            previousStepIndex = -1;
-            transitionStartedAt = -1L;
-            return 1.0;
-        }
-        return Math.max(0.0, Math.min(1.0, age / (double) STEP_TRANSITION_NANOS));
+        double progress = stepTransition.update(1, System.nanoTime());
+        if (progress >= 1) previousStepIndex = -1;
+        return progress;
     }
 
     private boolean isStepTransitionActive() {
@@ -899,14 +793,12 @@ public final class OnboardingScreen extends ExtensionScreen
 
     @Override
     public void skip() {
-        saveConfiguration();
         OnboardingManager.skip(this);
     }
 
     @Override
     public void finish() {
-        saveConfiguration();
-        OnboardingManager.finish(this);
+        HudStudioScreen.openFirstRun(OnboardingManager::completeGuide);
     }
 
     @Override
@@ -930,7 +822,7 @@ public final class OnboardingScreen extends ExtensionScreen
                 GdStudioSourceSettings.setPlatform(options.get(0).key);
             }
         }
-        NeteaseMusicService.setCurrentPlatform(selectedPlatform);
+        MusicServices.setCurrentPlatform(selectedPlatform);
     }
 
     @Override
@@ -998,16 +890,6 @@ public final class OnboardingScreen extends ExtensionScreen
         com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.setEnabled(value);
     }
 
-    private void saveConfiguration() {
-        NeteaseMusicService.setCurrentPlatform(selectedPlatform);
-        NCMTheme.setCurrent(selectedTheme);
-        if (fonts.isEmpty()) {
-            UiFontLibrary.restoreBuiltin();
-        } else {
-            UiFontLibrary.select(fonts.get(selectedFontIndex));
-        }
-        HudConfig.save();
-    }
 
     // ------------------------------------------------ 骨架之内的排布
     //

@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.netease.NeteaseListenTogetherService;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.ArrayList;
@@ -96,7 +98,7 @@ public final class ListenTogetherService {
         if (KuGouListenTogetherService.isActive()) return true;
         if (NeteaseListenTogetherService.isActive()) return false;
         try {
-            return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU;
+            return MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU;
         } catch (Throwable throwable) {
             // 读音源这件事本身不该抛，抛了就退回网易云：那是一直在跑的那条链路。
             return false;
@@ -370,6 +372,10 @@ public final class ListenTogetherService {
      * 而不是「点了没反应」或两套引擎静默串台。</p>
      */
     private static boolean conflictingSession() {
+        if (com.muoniumplayer.party.relay.MpRelay.engaged()) {
+            reject("请先退出好友房间，再使用官方一起听");
+            return true;
+        }
         if (com.muoniumplayer.party.direct.MpDirect.isActive()) {
             reject("直连房间正在进行：先在「直连房间」页断开，再使用官方一起听");
             return true;

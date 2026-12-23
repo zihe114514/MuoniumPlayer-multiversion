@@ -8,6 +8,7 @@ import org.lwjgl.opengl.GL12;
 import com.muoniumplayer.compat.gl.GL14;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.rendering.TextureUtil;
+import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -73,6 +74,15 @@ public class DynamicTexture extends AbstractTexture {
         this.allocateTexture(textureWidth, textureHeight);
     }
 
+    /** Render-thread only. The animation owns the immutable pixels, this texture owns just a handle. */
+    DynamicTexture(int width, int height, int[] pixels) {
+        this.width = width;
+        this.height = height;
+        this.dynamicTextureData = pixels;
+        this.linear = true;
+        this.allocateTexture(width, height);
+    }
+
     private void extractAlphaData(BufferedImage img) {
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
@@ -103,6 +113,7 @@ public class DynamicTexture extends AbstractTexture {
         // 真实纹理尺寸登记给 Skia，理由见 TextureUtil.allocateTextureImpl。
         // 必须在 bindTexture 之后：getGlTextureId() 会在需要时先生成纹理名。
         com.muoniumplayer.render.skija.SkijaImages.rememberSize(this.getGlTextureId(), width, height);
+        if (SkijaImages.usesRasterTextures()) return;
 
         if (levels >= 0) {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, levels);
@@ -134,6 +145,13 @@ public class DynamicTexture extends AbstractTexture {
             return;
         }
 
+        if (SkijaImages.usesRasterTextures() || SkijaImages.mirrorsUploads()) {
+            SkijaImages.uploadArgb(getGlTextureId(), width, height, dynamicTextureData);
+        }
+        if (SkijaImages.usesRasterTextures()) {
+            if (clearable) dynamicTextureData = null;
+            return;
+        }
         this.bindTexture();
 
         TextureUtil.setTextureBlurMipmap(isLinear(), false);
@@ -173,7 +191,10 @@ public class DynamicTexture extends AbstractTexture {
 
     @SneakyThrows
     public static BufferedImage readImage(InputStream is) {
-        byte[] bytes = is.readAllBytes();
+        return decodeImageBytes(is.readAllBytes());
+    }
+
+    public static BufferedImage decodeImageBytes(byte[] bytes) throws java.io.IOException {
         BufferedImage decoded = ImageIO.read(new java.io.ByteArrayInputStream(bytes));
         // ImageIO 不认 webp（咪咕封面、部分自定义源给的就是 webp），退回进程里已带的 skia。
         return decoded != null ? decoded : decodeWithSkia(bytes);

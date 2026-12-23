@@ -220,7 +220,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("概念版身份下不论目标档位都要探一次权益：免费听的 hash 只在探测里带回来")
     void conceptProfileAlwaysProbesQualities() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains(
                         "boolean probeFirst = target.rank() > KuGouQuality.FLAC.rank() || concept;"),
                 "非会员恰恰听的是标准档；只在高档位才探的话免费听永远拿不到它的 hash");
@@ -234,14 +234,14 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("权益世代进了酷狗的音频缓存键：免费听的 ogg 与会员的 mp3 不能共用一个键位")
     void audioCacheKeyCarriesMembershipEpoch() throws Exception {
-        String cloud = read(MUSIC, "CloudMusic.java");
+        String files = read(MUSIC, "PlaybackFiles.java");
         // 既有守卫钉的子串必须原样保留（见 KuGouStaticTest.kuGouCacheEpochIsWired）。
-        assertTrue(cloud.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"));
-        assertTrue(cloud.contains("KuGouMembership.audioCacheEpoch()"),
+        assertTrue(files.contains("song.isKuGou() ? KuGouMusicApi.AUDIO_CACHE_EPOCH"));
+        assertTrue(files.contains("KuGouMembership.audioCacheEpoch()"),
                 "权益世代要真的拼进键里");
-        assertTrue(cloud.contains("\"e\" + com.muoniumplayer.core.ncm.kugou.KuGouMembership.audioCacheEpoch() + \"_\""),
+        assertTrue(files.contains("\"e\" + com.muoniumplayer.core.ncm.kugou.KuGouMembership.audioCacheEpoch() + \"_\""),
                 "世代段与前后段之间要有分隔符：不加分隔符的话 kg2 与世代数字会拼成别的组合");
-        assertFalse(cloud.contains("? \"pv_\" : \"\");\n                    + (song.isApple()"),
+        assertFalse(files.contains("? \"pv_\" : \"\");\n                + (song.isApple()"),
                 "audioCachePrefix 不许残留重复行");
 
         String membership = read(KUGOU, "KuGouMembership.java");
@@ -270,14 +270,14 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("侧栏账号胶囊与账号面板的会员标都对酷狗亮了，且与权益快照同源")
     void membershipBadgeIsWiredForKuGou() throws Exception {
-        String bar = read(SCREENS.resolve("panels"), "NavigateBar.java");
+        String bar = read(SCREENS.resolve("panels"), "SidebarAccountPill.java");
         assertTrue(bar.contains("if (platform == MusicPlatform.KUGOU) {\n            return KuGouMusicService.membershipBadgeText();"),
                 "账号胶囊：酷狗要有自己的徽标分支");
         String overlay = read(SCREENS, "AccountManagerOverlay.java");
         assertTrue(overlay.contains(
-                        "return NeteaseMusicService.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;"),
+                        "return MusicServices.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;"),
                 "账号面板：酷狗会员不许再掉进 isNeteaseVip 的默认档（对非网易云恒 false）");
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         assertTrue(service.contains("if (membership.superVip) return \"SVIP\";"),
                 "徽标优先级：超级 → 豪华 → 概念 → 畅听，只亮最高那一级");
         assertTrue(service.contains("return KuGouDevice.isVip() ? \"VIP\" : null;"),
@@ -311,7 +311,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("权益快照只在后台线程回填，登出与换账号都清")
     void membershipLifecycle() throws Exception {
-        String service = read(MUSIC, "KuGouMusicService.java");
+        String service = read(KUGOU, "KuGouMusicService.java");
         // 写：refreshVipStatus 跑在扫码轮询的后台线程里。
         assertTrue(service.contains("com.muoniumplayer.core.ncm.kugou.KuGouMembership.refresh();"));
         // refreshVipStatus() 是 logout() 之后的第一个方法：终点锚点必须是logout() 之后真实存在的东西。
@@ -331,7 +331,7 @@ class KuGouMembershipTest {
     @Test
     @DisplayName("听歌账本挂在采样路径上，且采样路径不同步发网络")
     void listenLedgerIsFedBySampling() throws Exception {
-        String reporter = read(MUSIC, "KuGouPlaybackReporter.java");
+        String reporter = read(KUGOU, "KuGouPlaybackReporter.java");
         assertTrue(reporter.contains("com.muoniumplayer.core.ncm.kugou.KuGouListenLedger.accrue(step / 1_000_000L);"),
                 "实听时长要喂给等级账本");
         String sample = slice(reporter, "private static void sampleLocked(", "private static boolean isEligible(");

@@ -1,6 +1,7 @@
 package com.muoniumplayer.mixin;
 
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.DxSession;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import org.spongepowered.asm.mixin.Mixin;
@@ -45,5 +46,6 @@ public class FramebufferMixin {
         }
         // 无论本帧有没有内容都要调用：compositeFrame 同时负责复位「本帧已清屏」标志。
         SkijaHost.compositeFrame();
+        DxSession.afterSwap();
     }
 }

@@ -40,28 +40,69 @@ public final class SpeakerState {
      *  「源→墙→耳」的几何才追得全;超出即 OUT_OF_RANGE 淡出。 */
     public static final double RANGE_METERS = 160.0;
 
-    /** 当前生效的锚点(null = 没有音箱,一切按「玩家即声源」旧语义)。 */
+    /** 当前维度可见的锚点。是否应当听到随身播放由输出路由单独决定。 */
     private static volatile SpeakerState current;
 
+    private final java.util.UUID id;
     private final double x;
     private final double y;
     private final double z;
     /** 维度标识(树侧用 {@code level.dimension().toString()});null = 未知。 */
     private final String dimension;
+    // 世界坐标下的单位前向。旧布局没有方向，保留全向发声直到玩家主动调整。
+    private final double frontX, frontY, frontZ;
 
-    private SpeakerState(double x, double y, double z, String dimension) {
+    private SpeakerState(java.util.UUID id, double x, double y, double z, String dimension,
+                         double frontX, double frontY, double frontZ) {
+        this.id = id;
         this.x = x;
         this.y = y;
         this.z = z;
         this.dimension = dimension;
+        this.frontX = frontX;
+        this.frontY = frontY;
+        this.frontZ = frontZ;
     }
 
     /** 放置/更新锚点;坐标非有限时拒绝(返回 null,调用方负责提示失败)。 */
     public static SpeakerState place(double x, double y, double z, String dimension) {
-        if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-            return null;
-        }
-        return new SpeakerState(x, y, z, dimension);
+        return sanitize(x, y, z, dimension);
+    }
+
+    static SpeakerState candidate(java.util.UUID id, double x, double y, double z, String dimension,
+                                  double eyeX, double eyeY, double eyeZ) {
+        if (!valid(x, y, z, dimension)) return null;
+        return new SpeakerState(id, x, y, z, dimension, 0, 0, 0).facing(eyeX - x, eyeY - y, eyeZ - z);
+    }
+
+    public java.util.UUID id() {
+        return id;
+    }
+
+    SpeakerState withId(java.util.UUID stableId) {
+        return new SpeakerState(stableId, x, y, z, dimension, frontX, frontY, frontZ);
+    }
+
+    SpeakerState movedTo(SpeakerState position) {
+        return new SpeakerState(id, position.x, position.y, position.z, dimension, frontX, frontY, frontZ);
+    }
+
+    SpeakerState facing(double dx, double dy, double dz) {
+        double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (!Double.isFinite(length) || length < 1e-6) return this;
+        return new SpeakerState(id, x, y, z, dimension, dx / length, dy / length, dz / length);
+    }
+
+    public boolean directional() { return frontX != 0 || frontY != 0 || frontZ != 0; }
+    public double frontX() { return frontX; }
+    public double frontY() { return frontY; }
+    public double frontZ() { return frontZ; }
+
+    /** 单位出射方向与箱体轴线之间的偏离量。正前方为零，正后方为一。 */
+    double offAxis(double dx, double dy, double dz) {
+        if (!directional()) return 0;
+        double cosine = frontX * dx + frontY * dy + frontZ * dz;
+        return .5 * (1 - Math.max(-1, Math.min(1, cosine)));
     }
 
     public double x() {
@@ -100,17 +141,14 @@ public final class SpeakerState {
      * 维度串限长防极端文件;坐标超 ±3e7(远超世界边界)视为损坏。
      */
     public static SpeakerState sanitize(double x, double y, double z, String dimension) {
-        if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-            return null;
-        }
+        if (!valid(x, y, z, dimension)) return null;
+        return new SpeakerState(java.util.UUID.randomUUID(), x, y, z, dimension, 0, 0, 0);
+    }
+
+    private static boolean valid(double x, double y, double z, String dimension) {
         final double bound = 3.0e7;
-        if (Math.abs(x) > bound || Math.abs(y) > bound || Math.abs(z) > bound) {
-            return null;
-        }
-        if (dimension == null || dimension.isEmpty() || dimension.length() > 256) {
-            return null;
-        }
-        return new SpeakerState(x, y, z, dimension);
+        return Math.abs(x) <= bound && Math.abs(y) <= bound && Math.abs(z) <= bound
+                && dimension != null && !dimension.isEmpty() && dimension.length() <= 256;
     }
 
     /** 到给定听者位置的水平+垂直总距离(米)。 */
@@ -119,10 +157,6 @@ public final class SpeakerState {
         final double dy = ey - y;
         final double dz = ez - z;
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
-    }
-
-    private static boolean isFinite(double v) {
-        return Double.isFinite(v);
     }
 
     @Override

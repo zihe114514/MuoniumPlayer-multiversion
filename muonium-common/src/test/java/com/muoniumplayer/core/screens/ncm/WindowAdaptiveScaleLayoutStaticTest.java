@@ -149,10 +149,13 @@ class WindowAdaptiveScaleLayoutStaticTest {
                 "inputScaleX 必须就是 getWidthNotScaled()/getWidth()，否则又和绘制分叉");
 
         String screen = read(source("NCMScreen.java"));
-        assertTrue(screen.contains("double xScale = WindowAdaptiveScale.inputScaleX();"),
-                "drawPlayerContents 的矩阵因子必须来自 WindowAdaptiveScale.inputScaleX()");
-        assertTrue(screen.contains("double yScale = WindowAdaptiveScale.inputScaleY();"),
-                "drawPlayerContents 的矩阵因子必须来自 WindowAdaptiveScale.inputScaleY()");
+        String coordinates = read(source("PlayerCoordinates.java"));
+        assertTrue(coordinates.contains("double xScale = WindowAdaptiveScale.inputScaleX();"));
+        assertTrue(coordinates.contains("double yScale = WindowAdaptiveScale.inputScaleY();"));
+        assertTrue(screen.contains("scale(coordinates.xScale(), coordinates.yScale(), 1)"));
+        assertTrue(screen.contains("drawScaledFrame(PlayerCoordinates.inLayout(mX, mY))"));
+        assertTrue(screen.contains("PlayerCoordinates.forEvent(mX, mY)"));
+        assertTrue(!coordinates.contains("WindowAdaptiveScale.correction"));
         assertTrue(!screen.contains("double xScale = WindowAdaptiveScale.correctionX();"),
                 "mouseClicked 又在用裸 correctionX 换算：关掉自适应 + guiScale≠2 时"
                         + "绘制留在 GUI 轴、点击却除以 layout 比值，越靠右下的控件越点不中");

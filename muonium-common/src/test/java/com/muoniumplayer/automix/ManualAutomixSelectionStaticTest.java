@@ -13,6 +13,11 @@ class ManualAutomixSelectionStaticTest {
                 "com", "muoniumplayer", "core", "ncm", "music", "CloudMusic.java")));
     }
 
+    private String policy() throws Exception {
+        return Files.readString(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "ncm", "music", "AutomixHandover.java")));
+    }
+
     @Test
     void selectionIsOfferedBeforeStoppingTheOldThread() throws Exception {
         String entry = region(source(), "private static void startPlaybackList(", "public static boolean isPersonalFmActive()");
@@ -28,17 +33,28 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(request.contains("MpPartyClient.inRoom()"));
         assertTrue(request.contains("NeteaseListenTogetherService.isActive()"));
         assertTrue(request.contains("KuGouListenTogetherService.isActive()"));
-        // 预备线程：曾经是裸 new Thread(...).start()，98d14d9 起改走 BackgroundWork 池
-        // （低优先级、有并发上限；中断语义不变）。钉契约而不是钉写法：异步提交必须还在，
-        // 且任务开头必须清掉池线程带来的旧中断位。
-        assertTrue(request.contains("BackgroundWork.submit("),
-                "手动预备必须仍走异步提交（BackgroundWork 池或线程），不允许在调用线程上现做取流解码");
-        assertTrue(request.contains("Thread.interrupted()"),
-                "池线程任务开头必须清旧中断位：cancelManualSelection 的中断会带给下一个任务");
+        assertTrue(request.contains("selection.preparation = BackgroundWork.submitCancellable("));
+        assertFalse(request.contains("Thread.interrupted()"), "不能在任务入口吞掉刚刚发出的取消信号");
+        String cancellation = region(source(), "private void cancelManualSelection()", "ready.deck.stopForReplacement()");
+        assertTrue(cancellation.contains("selection.preparation.cancel(true)"));
+        assertFalse(source().contains("selection.worker"), "旧任务不能中断线程池后续工作");
         assertFalse(request.contains("join("));
         assertFalse(request.contains("getPlayUrl()"));
         assertFalse(request.contains("player.close()"));
         assertFalse(request.contains("beginNewSession("));
+    }
+
+    @Test
+    void aReusedDeckMustMatchTheSelectedEntryAndSkipDuplicatePreparation() throws Exception {
+        String request = region(source(), "private boolean requestManualSelection(", "private boolean manualSelectionCurrent(");
+        String reuse = region(request, "ArmedTrack ready = armed;", "selection.ready = ready;");
+        assertTrue(reuse.contains("ready.index == index && ready.song == selection.selectedSong"));
+        assertTrue(reuse.contains("armStillValid(ready.generation, ready.queueRevision)"));
+        assertTrue(reuse.contains("armed = null;"));
+        String missing = region(request, "if (selection.ready == null) {", "catch (RuntimeException rejected)");
+        assertTrue(missing.contains("BackgroundWork.submitCancellable("));
+        assertTrue(missing.contains("prepareManualSelection(selection), BackgroundWork.Priority.MANUAL)"));
+        assertEquals(request.indexOf("BackgroundWork.submitCancellable("), request.lastIndexOf("BackgroundWork.submitCancellable("));
     }
 
     @Test
@@ -78,12 +94,14 @@ class ManualAutomixSelectionStaticTest {
     @Test
     void ownershipMovesOnlyAfterSuccessfulStartAndOldFadeIsReleased() throws Exception {
         String commit = region(source(), "long overlapOverrideMillis, ManualSelection selection)", "private void finishAutomixFade()");
-        int start = commit.indexOf("incoming.startPrepared()");
-        int accepted = commit.indexOf("if (incoming.isPausing())");
+        String policy = policy();
+        int start = policy.indexOf("incoming.startPrepared()");
+        int accepted = policy.indexOf("return !incoming.isPausing()");
+        int checked = commit.indexOf("if (!handover.start(outgoing, incoming,");
         int previousFade = commit.indexOf("if (selection != null) finishAutomixFade()");
-        int queue = commit.indexOf("playList = songs");
+        int queue = commit.indexOf("installQueue(songs, target)");
         int session = commit.indexOf("CloudMusic.beginNewSession(track.song)");
-        assertTrue(start >= 0 && accepted > start && previousFade > accepted);
+        assertTrue(start >= 0 && accepted > start && checked > 0 && previousFade > checked);
         assertTrue(queue > previousFade && session > queue);
         assertTrue(commit.contains("boolean selectionOwnerValid = selection == null"));
         assertTrue(commit.contains("? manualSelection == null"));
@@ -101,10 +119,12 @@ class ManualAutomixSelectionStaticTest {
         String cloud = source();
         assertTrue(cloud.contains("final List<Music> installedQueue = selectedPlaybackQueue()"));
         assertTrue(cloud.contains("selectedPlaybackQueue() != installedQueue"));
-        String cache = region(cloud, "static File cachedAudioFile(", "private static File cachedAudioFileLocked(");
+        String files = Files.readString(ProjectPaths.sourceFile(Paths.get(
+                "com", "muoniumplayer", "core", "ncm", "music", "PlaybackFiles.java")));
+        String cache = region(files, "static File cachedAudioFile(", "private static File cachedAudioFileLocked(");
         assertTrue(cache.contains("synchronized (audioPreparationLock(song, playUrl))"));
         assertTrue(cache.indexOf("if (!downloadIfMissing)") < cache.indexOf("synchronized"));
-        String decode = region(cloud, "static File resolvePlayableAudioFile(", "private static File resolvePlayableAudioFileLocked(");
+        String decode = region(files, "static File resolvePlayableAudioFile(", "private static File resolvePlayableAudioFileLocked(");
         assertTrue(decode.contains("synchronized (audioPreparationLock(song, sourceFile.getAbsolutePath()))"));
     }
 
@@ -114,16 +134,19 @@ class ManualAutomixSelectionStaticTest {
         String handover = region(cloud, "long overlapOverrideMillis, ManualSelection selection)",
                 "private void finishAutomixFade()");
         assertTrue(handover.contains("selection != null && selection.naturalAdvance"));
-        assertTrue(handover.contains("AutomixPlan.naturalQuickMix(overlapOverrideMillis)"));
-        assertTrue(handover.contains("manualTransition ? manualSelectionPlan() : track.plan"));
-        assertTrue(handover.contains("if (selection == null || !track.plan.manualQuickMix) incoming.prepareStart(0f)"),
-                "only analysis plans need a cue correction during commit");
-        assertTrue(handover.contains("if (manualTransition && (selection == null || !selection.naturalAdvance)"),
-                "natural crossfade must not install manual DSP processing");
-        assertTrue(handover.indexOf("incoming.resetAutomixProcessing()")
-                < handover.indexOf("incoming.startPrepared()"));
-        assertTrue(handover.indexOf("outgoing.enableManualTransitionProcessing()")
-                > handover.indexOf("if (incoming.isPausing())"));
+        String policy = policy();
+        assertTrue(policy.contains("natural ? AutomixPlan.naturalQuickMix(overrideMillis)"));
+        assertTrue(policy.contains("manual ? AutomixPlan.manualQuickMix(overrideMillis, enabled) : prepared"));
+        assertTrue(policy.contains("manual && (prepared == null || !prepared.manualQuickMix)"));
+        assertTrue(policy.contains("if (rewind) incoming.prepareStart(0f)"));
+        assertTrue(policy.contains("boolean manual = !natural && overrideMillis > 0"));
+        int reset = policy.indexOf("incoming.resetAutomixProcessing()");
+        assertTrue(reset >= 0 && reset < policy.indexOf("incoming.startPrepared()"));
+        int prepare = handover.indexOf("prepared = handover.prepare(incoming)");
+        int commitLock = handover.lastIndexOf("synchronized (PLAYER_STATE_LOCK)", handover.indexOf("int target = handoverIndex("));
+        int start = handover.indexOf("if (!handover.start(outgoing, incoming,");
+        assertTrue(prepare > 0 && prepare < commitLock && commitLock < start);
+        assertTrue(handover.indexOf("outgoing.enableManualTransitionProcessing()") > start);
         String engine = Files.readString(ProjectPaths.sharedJava().resolve(Paths.get(
                 "com", "muoniumplayer", "automix", "playback", "AutomixTransitionEngine.java")));
         String writer = region(engine, "private void writeTransitionFrame(Transition<D> fade, double progress)",
@@ -150,10 +173,12 @@ class ManualAutomixSelectionStaticTest {
         String stop = region(cloud, "private static void stopExistingPlayThread()", "static void stopExistingPlayThreadForLiveStream()");
         assertFalse(stop.contains(".join("));
         String init = region(cloud, "private boolean initializeAndPlaySong(", "private void waitForPlaybackCompletion()");
-        assertTrue(init.indexOf("preparedPlayer = initializePlayer(") < init.indexOf("synchronized (PLAYER_STATE_LOCK)"));
+        assertTrue(init.indexOf("preparedPlayer = PlaybackDeckFactory.initializePlayer(") < init.indexOf("synchronized (PLAYER_STATE_LOCK)"));
         assertTrue(init.contains("accepted = isSessionUsable(targetSession)"));
-        assertTrue(init.contains("AudioPlayer.releaseLater(() -> closeQuietly(preparedPlayer))"));
-        String decoder = region(cloud, "private AudioPlayer initializePlayer(", "private void notifyWaitLock()");
+        assertTrue(init.contains("AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(preparedPlayer))"));
+        String factory = Files.readString(ProjectPaths.sharedJava().resolve(
+                "com/muoniumplayer/core/ncm/music/PlaybackDeckFactory.java"));
+        String decoder = region(factory, "static AudioPlayer initializePlayer(", "static void closeQuietly(");
         assertTrue(decoder.contains("new AudioPlayer(musicFile)"));
         assertFalse(decoder.contains("CloudMusic.player ="));
         assertFalse(decoder.contains(".setAudio("));
@@ -172,9 +197,9 @@ class ManualAutomixSelectionStaticTest {
         assertTrue(request.indexOf("prepareManualSelection(selection)") < request.indexOf("return true;"));
 
         String prepare = region(cloud, "private void maybePrepareNextForCrossfade(", "private void resetArmState()");
-        assertTrue(prepare.contains("NATURAL_PREPARE_LEAD_MILLIS"));
+        assertTrue(prepare.contains("schedule.naturalDue(position, duration, audioPrefetch.running())"));
         assertTrue(prepare.contains("naturalSelection = selection"));
-        assertTrue(prepare.contains("prepareNaturalSelection(selection)"));
+        assertTrue(prepare.contains("prepareNaturalSelection(selection), BackgroundWork.Priority.PREPARE)"));
         assertFalse(prepare.contains("AutomixPlanner.plan("));
 
         String natural = region(cloud, "private boolean tryNaturalSelectionHandover(", "private boolean tryManualSelectionHandover(");
@@ -186,7 +211,9 @@ class ManualAutomixSelectionStaticTest {
                 "natural handover must wait for a safely re-armed deck");
 
         String ordinary = region(cloud, "private void performOrdinaryNextAfterFailedHandover()", "private boolean tryAutomixHandover(");
-        assertTrue(ordinary.contains("stopCurrentPlayback()"), "hard-switch fallback remains only for failed/unavailable preparation");
+        assertTrue(ordinary.contains("stepLocal(1, this)"));
+        String step = region(cloud, "private static void stepLocal(", "private static void noteIslandTrackSelection(");
+        assertTrue(step.contains("playThread != expected") && step.contains("active.stopForReplacement()"), "hard-switch fallback remains only for failed/unavailable preparation");
     }
 
     @Test
@@ -208,7 +235,7 @@ class ManualAutomixSelectionStaticTest {
     void naturalAdvanceDoesNotCutCurrentTrackEarlyWhenAutomixIsDisabled() throws Exception {
         String cloud = source();
         String naturalBlock = region(cloud, "if (natural != null && natural.ready != null) {",
-                "if (!playing.get()) {");
+                "return NaturalStep.WAIT;");
         assertTrue(naturalBlock.contains("boolean allowEarlyOverlap = AutomixSettings.isEnabled();"),
                 "关闭无缝切换时只允许在当前曲自然播完后切下一首，不提前截断尾奏");
         assertTrue(naturalBlock.contains("allowEarlyOverlap && remaining <= NATURAL_QUICK_MIX_MILLIS"),

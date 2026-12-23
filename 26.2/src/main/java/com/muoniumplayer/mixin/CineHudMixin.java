@@ -24,7 +24,7 @@ abstract class CineHudMixin {
         // 回滚 MC 收集中间态(实机:偶发方块全黑/画面抽搐)。
         Runnable overlay = CineDirector.cineOverlayRunnable();
         if (overlay != null) {
-            com.muoniumplayer.render.skija.SkijaHost.deferPostCompositeOverlay(overlay);
+            com.muoniumplayer.render.skija.SkijaHost.deferPostCompositeCineOverlay(overlay);
         }
     }
 }

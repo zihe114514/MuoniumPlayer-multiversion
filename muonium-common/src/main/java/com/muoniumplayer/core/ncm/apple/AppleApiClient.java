@@ -209,7 +209,7 @@ public final class AppleApiClient {
     private static JsonObject get(String method, String url, boolean account, int attempt)
             throws IOException {
         if (Boolean.getBoolean("apple.native.diag")) {
-            System.out.println("[diag] " + method + " " + url);
+            System.out.println("[Music/Apple] " + method + " request");
         }
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Authorization", "Bearer " + AppleTokenManager.current());

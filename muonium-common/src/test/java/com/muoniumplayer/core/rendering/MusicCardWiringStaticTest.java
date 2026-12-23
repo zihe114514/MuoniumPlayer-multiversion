@@ -121,7 +121,7 @@ class MusicCardWiringStaticTest {
         assertTrue(card.substring(rowState, rowStateEnd).contains("PAUSE_TIMEOUT_MILLIS"));
         assertTrue(cloud.contains("public static boolean hasRestoredPlaybackMemory()"));
         int restore = cloud.indexOf("private static void restoreLastSession()");
-        int nextMethod = cloud.indexOf("private static String getCookieFromFileOrOptions()", restore);
+        int nextMethod = cloud.indexOf("public static void loadNCM(", restore);
         assertTrue(restore >= 0 && nextMethod > restore);
         String restoreBody = cloud.substring(restore, nextMethod);
         assertTrue(restoreBody.contains("currentlyPlaying = queue.get(index)"));

@@ -35,6 +35,21 @@ public class VariableRateStereoReader extends VariableRateDataReader {
     private double target1;
     private boolean starved;
     private boolean ranout;
+    private int sourceFrame = -1, targetFrame = -1;
+
+    /** Optional, audio-thread-only observation of the actual post-interpolation frame clock. */
+    public interface FrameObserver {
+        void frame(long outputFrame, int sampleFrame, double gain, double left, double right);
+    }
+    private volatile FrameObserver observer;
+
+    public synchronized void setFrameObserver(FrameObserver observer) {
+        this.observer = observer;
+    }
+
+    public synchronized void clearFrameObserver(FrameObserver expected) {
+        if (observer == expected) observer = null;
+    }
 
     public VariableRateStereoReader() {
         dataQueue.setNumChannels(2);
@@ -49,6 +64,8 @@ public class VariableRateStereoReader extends VariableRateDataReader {
         double[] rates = rate.getValues();
         double[] output0s = output.getValues(0);
         double[] output1s = output.getValues(1);
+        FrameObserver clock = observer;
+        long block = clock == null ? 0 : synthesisEngine.getFrameCount();
 
         for (int i = start; i < limit; i++) {
             // 递减相位并在已入队数据中前进，直到相位回到
@@ -57,6 +74,7 @@ public class VariableRateStereoReader extends VariableRateDataReader {
                 while (phase >= 1.0) {
                     source0 = target0;
                     source1 = target1;
+                    sourceFrame = targetFrame;
                     phase -= 1.0;
                     baseIncrement = advanceToNextFrame();
                 }
@@ -64,6 +82,7 @@ public class VariableRateStereoReader extends VariableRateDataReader {
                 // 饥饿状态只能在格挡开始时治愈。
                 source0 = target0 = current0;
                 source1 = target1 = current1;
+                sourceFrame = -1;
                 phase = 0.0;
                 baseIncrement = advanceToNextFrame();
             }
@@ -75,6 +94,14 @@ public class VariableRateStereoReader extends VariableRateDataReader {
             output1s[i] = current1 * amplitudes[i];
 
             double phaseIncrement = baseIncrement * rates[i];
+            if (clock != null) {
+                // A fractional remainder can persist after returning to normal speed.
+                // Select the nearest frame, but never interpolate across a seek boundary.
+                boolean aligned = !starved && sourceFrame >= 0 && targetFrame == sourceFrame + 1
+                        && Math.abs(phaseIncrement - 1) < 1e-8;
+                int nearest = phase < .5 ? sourceFrame : targetFrame;
+                clock.frame(block + i, aligned ? nearest : -1, amplitudes[i], output0s[i], output1s[i]);
+            }
             phase += limitPhaseIncrement(phaseIncrement);
         }
 
@@ -104,6 +131,7 @@ public class VariableRateStereoReader extends VariableRateDataReader {
             starved = false;
 
             dataQueue.beginFrame(getFramePeriod());
+            targetFrame = dataQueue.currentFrameIndex();
             target0 = dataQueue.readCurrentChannelDouble(0);
             target1 = dataQueue.readCurrentChannelDouble(1);
             dataQueue.endFrame();

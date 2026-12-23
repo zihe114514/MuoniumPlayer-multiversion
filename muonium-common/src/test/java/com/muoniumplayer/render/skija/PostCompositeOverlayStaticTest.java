@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Guards delayed-GUI glass sampling and island compositing order on every deferred port. */
 class PostCompositeOverlayStaticTest {
@@ -47,13 +48,17 @@ class PostCompositeOverlayStaticTest {
             int guard = emptyGuardIndex(overlay);
             int frame = overlay.indexOf("inSkijaFrame(() -> onScreenRenderedUnguarded(screen));");
             assertTrue(guard >= 0 && frame > guard, port + ": reject no-op before snapshot/clear/composite");
+            int tick = overlay.indexOf("Interpolations.calcFrameDelta();");
+            int idlePlayer = overlay.indexOf("!DownloadDynamicIsland.needsScreenOverlay()");
+            assertTrue(tick >= 0 && tick < idlePlayer, port + ": the room must fade in even with no island");
+            assertEquals(tick, overlay.lastIndexOf("Interpolations.calcFrameDelta();"), port + ": one tick per pass");
         }
     }
 
     @Test
     void morphingPlayerRejectsTheEmptyTopmostPassBeforeOpeningAFrame() throws Exception {
         for (String port : List.of("1.20.1 recode", "1.21.1", "1.21.10",
-                "1.21.11 recode", "26.1.2", "26.2", "26.3")) {
+                "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4")) {
             Path client = ProjectPaths.repoRoot().resolve(port).resolve(Path.of("src", "main", "java",
                     "com", "muoniumplayer", "MuoniumPlayerClient.java"));
             String source = Files.readString(client, StandardCharsets.UTF_8).replace("\r\n", "\n");
@@ -77,7 +82,7 @@ class PostCompositeOverlayStaticTest {
     }
 
     private static final List<String> DELAYED_PORTS = List.of(
-            "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+            "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     @Test
     void baseScreenIsCompositedThenSampledBeforeIslandOverlay() throws Exception {

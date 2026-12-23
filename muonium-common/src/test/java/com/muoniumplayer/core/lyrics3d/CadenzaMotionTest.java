@@ -168,6 +168,24 @@ class CadenzaMotionTest {
     }
 
     @Test
+    void wrappedStageRetainsAnchorsAndScatterWhenTheHeroIsOnTheSecondRow() {
+        String line = "ABCDE FG HIJKLM NOP";
+        var tokens = CadenzaMotion.splitTokens(line, null, line);
+        var stage = CadenzaMotion.layout(tokens, c -> 3.5 + (c % 5) * 1.75, 11.0, 58);
+        assertEquals(81.576, stage.width, 1e-12);
+        assertEquals(42, stage.height);
+        assertEquals(5, tokens.size());
+        assertTrue(tokens.get(2).hero);
+        double[] x = {-10.5696775, 17.33314, -15.2955, 6.87100325, 23.584425};
+        double[] y = {-8.570332379431086, -9.9687, 6.3083004840044214, 9.9687, 9.9687};
+        for (int i = 0; i < tokens.size(); i++) {
+            assertEquals(x[i], tokens.get(i).homeX, 1e-12);
+            assertEquals(y[i], tokens.get(i).homeY, 1e-12);
+        }
+        assertEquals(21.0, CadenzaMotion.layout(List.of(), c -> 10, 11, 200).height);
+    }
+
+    @Test
     void stageLayoutSpreadsTokensWithoutOverlap() {
         List<CadenzaMotion.Token> tokens = CadenzaMotion.splitTokens(LINE, TIMES, LINE);
         // 等宽字符度量：每字 10 设计像素
@@ -230,7 +248,7 @@ class CadenzaMotionTest {
     }
 
     @Test
-    void buildGlyphsCadenzaUsesStageAndCamera() {
+    void buildGlyphsCadenzaUsesStage() {
         WorldLyricsState.SpawnedLine f = new WorldLyricsState.SpawnedLine(
                 List.of(LINE), 0L, 3000L, 0, 0, 0, 0, 0, TIMES);
         WorldLyricsState.PixelWidthOf width = s -> 10f;
@@ -262,6 +280,60 @@ class CadenzaMotionTest {
     }
 
     @Test
+    void wrappedBlocksUseTheirOwnTimesAndLocalAdvances() {
+        var line = new WorldLyricsState.SpawnedLine(List.of("AB CD", "EF GH"), 0, 4000,
+                0, 0, 0, 0, 0, new long[] {0, 0, 400, 400, 1000, 1000, 1800, 1800});
+        WorldLyricsState.PixelWidthOf width = text -> 8f * text.length();
+        var glyphs = WorldLyricsState.buildGlyphs(line, 2300, 1f, false, false, width, true);
+        assertEquals(4, line.cadenzaTokens.size());
+        assertEquals(8, glyphs.glyphs.size());
+        for (int i = 0; i < 4; i++) {
+            var token = line.cadenzaTokens.get(i);
+            assertEquals(i * 2, token.charOffset);
+            assertEquals(line.charTimes[i * 2], token.startMs);
+            assertEquals((float) (token.homeX - token.width / 2), glyphs.glyphs.get(i * 2).x);
+            assertEquals(8f, glyphs.glyphs.get(i * 2 + 1).x - glyphs.glyphs.get(i * 2).x, .0001f);
+        }
+        var early = WorldLyricsState.buildGlyphs(line, 500, 1f, false, false, width, true);
+        assertEquals("ABCD", early.glyphs.stream().map(g -> String.valueOf(g.c)).collect(java.util.stream.Collectors.joining()));
+    }
+
+    @Test
+    void splittingAndMergingUntimedBlocksCannotFlashAtTheFirstMillisecond() {
+        for (String text : List.of("A", "A B C D E F G H I J", "ABCDEFGHIJKLMNOPQR")) {
+            var line = new WorldLyricsState.SpawnedLine(List.of(text), 0, 800, 0, 0, 0, 0, 0,
+                    new long[text.replace(" ", "").length()]);
+            for (long ms : new long[] {0, 1, 10}) {
+                var result = WorldLyricsState.buildGlyphsForRender(line, ms, 1f, false, false,
+                        s -> 5f * s.length(), true, false, null, new int[] {0x112233});
+                assertFalse(result.glyphs.isEmpty());
+                for (var glyph : result.glyphs) {
+                    assertFalse(glyph.tokenActive);
+                    assertEquals(0f, glyph.cadenzaGlow);
+                }
+            }
+        }
+        var timed = new WorldLyricsState.SpawnedLine(List.of("AB"), 0, 800, 0, 0, 0, 0, 0,
+                new long[] {0, 300});
+        var result = WorldLyricsState.buildGlyphs(timed, 100, 1f, false, false, s -> s.length() * 5f, true);
+        assertTrue(result.glyphs.get(0).tokenActive);
+        assertTrue(result.glyphs.get(0).cadenzaGlow > 0);
+        var tail = WorldLyricsState.buildGlyphs(timed, 399, 1f, false, false, s -> s.length() * 5f, true);
+        assertEquals(0f, tail.glyphs.get(0).cadenzaGlow);
+        assertEquals(1f, CadenzaMotion.glowMultiplier(tail.glyphs.get(0).tokenActive));
+        var after = WorldLyricsState.buildGlyphs(timed, 401, 1f, false, false, s -> s.length() * 5f, true);
+        assertEquals(.35f, CadenzaMotion.glowMultiplier(after.glyphs.get(0).tokenActive));
+    }
+
+    @Test
+    void untimedBlocksAdvancePastSpacesAndStartAtTheirOwnLeftEdge() {
+        var line = new WorldLyricsState.SpawnedLine(List.of("AB CD"), 0, 4000, 0, 0, 0, 0, 0, null);
+        var glyphs = WorldLyricsState.buildGlyphs(line, 1000, 1f, false, false, s -> s.length() * 6f, true);
+        var second = line.cadenzaTokens.get(1);
+        assertEquals((float) (second.homeX - second.width / 2), glyphs.glyphs.get(2).x);
+    }
+
+    @Test
     void buildGlyphsCadenzaCarriesPoseAndColor() {
         WorldLyricsState.SpawnedLine f = new WorldLyricsState.SpawnedLine(
                 List.of(LINE), 0L, 3000L, 0, 0, 0, 0, 0, TIMES);
@@ -270,18 +342,23 @@ class CadenzaMotionTest {
                 WorldLyricsState.buildGlyphs(f, 2000L, 1f, true, false, width, true);
         assertTrue(glyphs.glyphs.size() > 0);
         boolean hasTokenColor = false;
-        boolean hasRotation = false;
         for (WorldLyricsState.LyricGlyph g : glyphs.glyphs) {
             assertTrue(g.pop >= 1.0, "心象的块缩放走 pop 通道且 ≥ 基础放大");
             if (g.tokenRgb != 0) hasTokenColor = true;
-            if (Math.abs(g.rot) > 0f || Math.abs(g.dx) > 0f || Math.abs(g.dy) > 0f) {
-                hasRotation = true;
-            }
+            assertEquals(0f, g.rot, 1e-6f);
+            assertEquals(0f, g.dx, 1e-6f);
+            assertEquals(0f, g.dy, 1e-6f);
         }
         assertTrue(hasTokenColor, "心象模式必须携带块墨色");
-        // 2000ms 时全部块已唱完入场（时序最长 1500+400），但某些块可能旋转入场 → 已落位。
-        // 退场未开始（alphaMul=1），这里只验证通道活着。
-        assertTrue(hasRotation || true);
+        // 2000ms 时全部落位，再检查入场中的第一块是否实际传递变换。
+        var entering = WorldLyricsState.buildGlyphs(f, 0, 1f, true, false, width, true);
+        var expected = new CadenzaMotion.Pose();
+        CadenzaMotion.pose(f.cadenzaTokens.get(0), expected, 0, 1f, false, WorldLyricsState.LYRIC_SIZE);
+        var first = entering.glyphs.get(0);
+        assertEquals((float) expected.rotation, first.rot);
+        assertEquals((float) expected.dx, first.dx);
+        assertEquals((float) expected.dy, first.dy);
+        assertEquals((float) expected.scale, first.pop);
         // 简洁模式（false）下不携带块数据
         WorldLyricsState.LyricGlyphs plain =
                 WorldLyricsState.buildGlyphs(f, 2000L, 1f, true, false, width, false);

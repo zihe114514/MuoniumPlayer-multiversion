@@ -7,6 +7,31 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Opening-only choreography and a frozen numeric contract for the accepted close. */
 class PlayerOpeningMotionTest {
     @Test
+    void openingSpreadsTheFastestTravelAndDropsHitchDebt() {
+        for (int hz : new int[]{30, 60, 120, 144}) {
+            for (int hitch : new int[]{0, 45, 76, 180}) {
+                PlayerIslandMotion motion = freshOpening();
+                motion.retarget(100, 80, 720, 460, 18, 1, 350, false, true);
+                long now = 0;
+                motion.tick(now);
+                double previous = 60;
+                for (int i = 1; i < hz && motion.isRunning(); i++) {
+                    boolean stalled = i == Math.round(hz * .1) && hitch != 0;
+                    now += stalled ? hitch * 1_000_000L : Math.round(1e9 / hz);
+                    double step = motion.tick(now);
+                    assertEquals(stalled ? 1000.0 / 30 : 1000.0 / hz, step, .000001);
+                    PlayerIslandMotion.Sample frame = sample(motion);
+                    double fraction = (frame.width - previous) / 660;
+                    assertTrue(fraction >= 0 && fraction <= (hz >= 60 && !stalled ? .096 : .19));
+                    previous = frame.width;
+                }
+                assertFalse(motion.isRunning());
+                assertEquals(720, previous);
+            }
+        }
+    }
+
+    @Test
     void freshOpeningSoftensTheInitialAccelerationAndUnfoldsWidthBeforeHeight() {
         PlayerIslandMotion motion = freshOpening();
         motion.tick(0L);
@@ -64,6 +89,40 @@ class PlayerOpeningMotionTest {
         assertEquals(0f, reveal.pageAlpha());
         for (int i = 0; i < 6; i++) reveal.advance(0, 16);
         assertTrue(reveal.isComplete());
+    }
+
+    @Test
+    void openingResumesAfterEachCompletedSectionWithoutSkippingThePage() {
+        for (int prepared = 0; prepared <= 9; ++prepared) {
+            int stage = PlayerOpeningReveal.nextStage(prepared, false);
+            assertEquals(Math.min(5, prepared + 1), stage);
+            PlayerOpeningReveal reveal = new PlayerOpeningReveal();
+            reveal.reset(stage);
+            assertEquals(prepared >= 2 ? 1f : 0f, reveal.baseAlpha());
+            assertEquals(prepared >= 3 ? 1f : 0f, reveal.controlsAlpha());
+            assertEquals(0f, reveal.pageAlpha());
+            assertFalse(reveal.isComplete());
+            assertEquals(0, PlayerOpeningReveal.nextStage(prepared, true));
+        }
+    }
+
+    @Test
+    void openingDoesNotWaitForLocalRowsOrRebuildMoreThanOnce() {
+        PlayerWarmup.LocalRows rows = new PlayerWarmup.LocalRows();
+        var load = new java.util.concurrent.CompletableFuture<Void>();
+        rows.loading = load;
+        assertFalse(rows.pollRefresh());
+        assertFalse(rows.available());
+        assertFalse(rows.available());
+        assertFalse(load.isDone());
+        load.complete(null);
+        assertTrue(rows.available());
+        assertTrue(rows.pollRefresh());
+        assertFalse(rows.pollRefresh());
+        assertTrue(rows.available());
+        rows.loading = java.util.concurrent.CompletableFuture.completedFuture(null);
+        assertTrue(rows.available());
+        assertFalse(rows.pollRefresh());
     }
 
     @Test

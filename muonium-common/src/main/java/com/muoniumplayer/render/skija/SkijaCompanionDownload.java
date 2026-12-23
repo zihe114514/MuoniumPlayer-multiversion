@@ -70,13 +70,7 @@ final class SkijaCompanionDownload {
      */
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/skija-companion/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/",
-            "http://muoniummc.cc.cd/dl/skija-companion/",
-            "https://melodifymc.cc.cd/dl/skija-companion/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/skija-companion/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/");
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/");
 
     /** 关闭自动下载的开关（默认开，只有显式 {@code =false} 才关）。包级可见：静态测试要读它。 */
     static final String PROP_ENABLED = "muonium.skija.autoDownload";
@@ -146,8 +140,8 @@ final class SkijaCompanionDownload {
     private static final Object LOCK = new Object();
     private static volatile State state = new State(Phase.IDLE, 0, null);
     private static boolean inFlight;
-    private static int attempts;
-    private static long nextAttemptAtNanos;
+    private static volatile int attempts;
+    private static volatile long nextAttemptAtNanos;
 
     /**
      * 重启看门狗的闸：本会话里自动下载装好了伴生包、<b>必须重启游戏才能生效</b>。
@@ -179,6 +173,12 @@ final class SkijaCompanionDownload {
     }
 
     /** 当前（或最近一次）的下载状态；提示层每帧读它，永远不会为 null。 */
+    static String retryHint() {
+        if (attempts >= MAX_ATTEMPTS) return "自动尝试已用完，可手动安装或重启后重试";
+        long seconds = Math.max(0L, (nextAttemptAtNanos - System.nanoTime() + 999_999_999L) / 1_000_000_000L);
+        return seconds > 0 ? "下次自动检查最早在 " + seconds + " 秒后" : "等待下一次自动检查";
+    }
+
     static State state() {
         return state;
     }
@@ -219,7 +219,7 @@ final class SkijaCompanionDownload {
             return;
         }
         synchronized (LOCK) {
-            if (inFlight || attempts >= MAX_ATTEMPTS) {
+            if (restartRequired || inFlight || attempts >= MAX_ATTEMPTS) {
                 return;
             }
             long now = System.nanoTime();
@@ -227,6 +227,7 @@ final class SkijaCompanionDownload {
                 return;
             }
             attempts++;
+            state = new State(Phase.DOWNLOADING, -1, null);
             inFlight = true;
             nextAttemptAtNanos = now + RETRY_COOLDOWN_NANOS;
         }
@@ -242,10 +243,18 @@ final class SkijaCompanionDownload {
      * {@code GameRestart} 在主菜单布防、倒计时、优雅关游戏、看守原命令重开。</p>
      */
     private static void run(Pack pack) {
-        try {
-            File root = SkijaNatives.nativeRoot();
-            Files.createDirectories(root.toPath());
-            state = new State(Phase.DOWNLOADING, 0, null);
+        File root = SkijaNatives.nativeRoot();
+        try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(root, "skija")) {
+            File completed = new File(root, "." + pack.fileName() + ".installed");
+            if (completed.isFile()) {
+                try {
+                    verifyExtracted(root, pack);
+                    state = new State(Phase.DONE, 100, null);
+                    restartRequired = true;
+                    return;
+                } catch (IOException incomplete) { Files.deleteIfExists(completed.toPath()); }
+            }
+            state = new State(Phase.DOWNLOADING, -1, null);
             log("开始自动下载 " + pack.fileName() + "（镜像链 " + MIRRORS.size() + " 条）");
             File archive = new File(root, pack.fileName() + ".part");
             fetch(pack, archive);
@@ -256,6 +265,8 @@ final class SkijaCompanionDownload {
             unzip(archive, incoming);
             verifyExtracted(incoming, pack);
             copyTree(incoming, root);
+            verifyExtracted(root, pack);
+            Files.writeString(completed.toPath(), pack.fileName(), StandardCharsets.UTF_8);
             deleteRecursively(incoming);
             Files.deleteIfExists(archive.toPath());
 
@@ -265,7 +276,8 @@ final class SkijaCompanionDownload {
             log("已自动装好 " + pack.fileName() + " → " + root.getAbsolutePath()
                     + "；等待自动重启（回主菜单后 15 秒倒计时，ESC 可取消）");
         } catch (Throwable failure) {
-            state = new State(Phase.FAILED, 0, safeMessage(failure));
+            boolean installing = state.phase() == Phase.INSTALLING;
+            state = new State(Phase.FAILED, 0, (installing ? "安装失败 · " : "下载或校验失败 · ") + safeMessage(failure));
             log("自动下载失败：" + describe(failure));
         } finally {
             synchronized (LOCK) {

@@ -1,6 +1,9 @@
 package com.muoniumplayer.core.rendering.texture;
 
 import com.muoniumplayer.core.MuoniumPlayerExtension;
+import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
+import com.muoniumplayer.render.skija.SkijaImages;
+import java.util.IdentityHashMap;
 
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -14,6 +17,14 @@ import java.util.List;
  */
 public final class AnimatedCoverTexture extends DynamicTexture {
 
+    // Reserve whole loops so a long animation cannot continually evict its own frames.
+    // Frame zero uses the original handle. Additional handles are created on first display.
+    private static final long CACHE_LIMIT = 48L << 20;
+    private static final IdentityHashMap<AnimatedCoverTexture, DynamicTexture[]> CACHES = new IdentityHashMap<>();
+    private static long reserved;
+    private DynamicTexture[] cachedFrames;
+    private boolean streaming;
+    private boolean restoreBase;
     private final List<int[]> frames;
     private final List<Long> frameDurations;
     private int currentFrame;
@@ -24,17 +35,19 @@ public final class AnimatedCoverTexture extends DynamicTexture {
     private boolean uploadingFrame;
 
     public AnimatedCoverTexture(List<BufferedImage> sourceFrames, List<Long> sourceDurations) {
-        // clearable 必须是 false:DynamicTexture 在首次上传后会把 dynamicTextureData 置空,而这里每换一帧
-        // 都要往那个数组里拷像素再上传,置空之后第一次换帧就会 NPE。
+        // 帧数组由本对象持有，上传时切换引用，不再逐帧复制整幅图。
         super(normalize(sourceFrames.get(0), sourceFrames.get(0).getWidth(), sourceFrames.get(0).getHeight()), false, true);
         int width = getWidth();
         int height = getHeight();
         this.frames = new ArrayList<int[]>(sourceFrames.size());
         this.frameDurations = new ArrayList<Long>(sourceFrames.size());
         for (int index = 0; index < sourceFrames.size(); index++) {
-            BufferedImage frame = normalize(sourceFrames.get(index), width, height);
-            int[] pixels = new int[width * height];
-            frame.getRGB(0, 0, width, height, pixels, 0, width);
+            int[] pixels = dynamicTextureData;
+            if (index != 0) {
+                BufferedImage frame = normalize(sourceFrames.get(index), width, height);
+                pixels = new int[width * height];
+                frame.getRGB(0, 0, width, height, pixels, 0, width);
+            }
             this.frames.add(pixels);
             long duration = sourceDurations != null && index < sourceDurations.size()
                     ? sourceDurations.get(index) : 100L;
@@ -55,7 +68,19 @@ public final class AnimatedCoverTexture extends DynamicTexture {
 
     @Override
     public int getGlTextureId() {
+        if (restoreBase && MuoniumPlayerExtension.isCallingFromMainThread()) {
+            restoreBase = false;
+            uploadingFrame = true;
+            try {
+                allocateTextureImpl(0, width, height);
+                updateDynamicTexture();
+            } finally {
+                uploadingFrame = false;
+            }
+        }
         advanceFrameIfDue();
+        DynamicTexture[] cache = cachedFrames;
+        if (cache != null && cache[currentFrame] != null) return cache[currentFrame].getGlTextureId();
         return super.getGlTextureId();
     }
 
@@ -98,13 +123,86 @@ public final class AnimatedCoverTexture extends DynamicTexture {
         currentFrame = next;
         rewinding = nextRewinding;
         nextFrameAt = now + localDurations.get(next);
-        System.arraycopy(pixels, 0, dynamicTextureData, 0, dynamicTextureData.length);
+        dynamicTextureData = pixels;
         uploadingFrame = true;
         try {
-            updateDynamicTexture();
+            if (!streaming && selectCachedFrame(next, pixels)) return;
+            streaming = true;
+            if (!SkijaImages.uploadAnimationFrame(super.getGlTextureId(), width, height, pixels))
+                updateDynamicTexture();
         } finally {
             uploadingFrame = false;
         }
+    }
+
+    private boolean selectCachedFrame(int next, int[] pixels) {
+        if (cachedFrames == null) {
+            long bytes = getHeapBytes();
+            if (frames.size() > 24 || bytes > (24L << 20) || bytes > CACHE_LIMIT - reserved) return false;
+            cachedFrames = new DynamicTexture[frames.size()];
+            CACHES.put(this, cachedFrames);
+            reserved += bytes;
+        }
+        if (next == 0) return true; // Keep the original first-frame image, including Vulkan's lazy upload.
+        if (cachedFrames[next] != null) return true;
+        DynamicTexture texture = null;
+        try {
+            texture = new DynamicTexture(width, height, pixels);
+            if (SkijaImages.usesRasterTextures()) {
+                if (!SkijaImages.uploadAnimationFrame(texture.getGlTextureId(), width, height, pixels)) {
+                    releaseFrames();
+                    return false;
+                }
+            } else {
+                texture.updateDynamicTexture();
+            }
+            cachedFrames[next] = texture;
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            System.err.println("[MuoniumPlayer] 动态封面改用单纹理上传: " + failure);
+            releaseFrames();
+            return false;
+        } finally {
+            if (texture != null && cachedFrames == null) texture.deleteGlTexture();
+        }
+    }
+
+    private void releaseFrames() {
+        DynamicTexture[] cache = cachedFrames;
+        if (cache == null) return;
+        cachedFrames = null;
+        CACHES.remove(this);
+        reserved -= getHeapBytes();
+        for (DynamicTexture frame : cache) if (frame != null) frame.deleteGlTexture();
+    }
+
+    /** Render thread, before Skija disposes the device and its image views. */
+    public static void releaseFrameCaches() {
+        for (AnimatedCoverTexture cover : new ArrayList<>(CACHES.keySet())) {
+            cover.deleteTexture();
+            cover.restoreBase = true;
+            cover.currentFrame = 0;
+            cover.dynamicTextureData = cover.frames.get(0);
+            cover.nextFrameAt = 0;
+        }
+    }
+
+    @Override public void deleteGlTexture() {
+        deleteTexture();
+    }
+
+    @Override public void deleteTexture() {
+        restoreBase = false;
+        if (glTextureId == -1 && cachedFrames == null) return;
+        if (!MuoniumPlayerExtension.isCallingFromMainThread()) {
+            MultiThreadingUtil.runOnMainThreadBlocking(() -> {
+                deleteTexture();
+                return null;
+            });
+            return;
+        }
+        releaseFrames();
+        super.deleteTexture();
     }
 
     /**

@@ -130,7 +130,7 @@ public final class Room {
     // 为什么串行而不是一次全发：一次全发确实最快，可「最快」和「最可信」不是一回事 ——
     // 先答先赢意味着一个手快的脚本贡献者会顶掉一个慢一点的会员答案，而本家会员直链更稳、
     // 不烧第三方额度、过期时间也更从容。串行多等的这几秒只在「上一层真的没人」时才付出。
-    // 层与层的判据表见 C:\MUSIC\docs\房间分层代解析-弃权-换平台救援-契约.md §3。
+    // 层与层的判据表见 E:\MUSIC\docs\房间分层代解析-弃权-换平台救援-契约.md §3。
     static final int ASK_SERVER_TOKEN = 0, ASK_MEMBER = 1, ASK_CONTRIBUTED_LX = 2,
             ASK_RESOLVABLE = 3, ASK_REQUESTER = 4, ASK_INSTALLED = 5, ASK_EVERYONE = 6;
     /** 最后一个层号 + 1，表示「没有下一层了」。 */
@@ -885,6 +885,9 @@ public final class Room {
      */
     private long advanceLead() {
         if (!mayAdvanceEarly()) return END_EPSILON_MS;
+        // 房间成员已上报档案但没有任何在线成员开启无缝交接时，不按 automixLeadMs 提前截断曲末；
+        // 全房都没报过档案（老客户端）时保留旧兜底行为。
+        if (anyoneReportedProfile() && !anyoneAutomixCapable()) return END_EPSILON_MS;
         long lead = cfg.automixLeadMs;
         if (lead <= 0L) return END_EPSILON_MS;
         return Math.min(lead, current.track.durationMs - END_EPSILON_MS - 1000L);
@@ -1047,6 +1050,14 @@ public final class Room {
         if (pr == null) return false;
         ClientProfile p = pr.get(uuid);
         return p != null && p.automixCapable;
+    }
+
+    /** 房间里有没有任何在线成员开启了无缝交接（已上报档案且 {@code automixCapable} 为真）。 */
+    private boolean anyoneAutomixCapable() {
+        for (Member m : members.values()) {
+            if (online(m.uuid) && analyzable(m.uuid)) return true;
+        }
+        return false;
     }
 
     /**
@@ -2155,10 +2166,15 @@ public final class Room {
         votes.add(v);
         eligible = voteEligible(v);
         broadcastVote(v);
-        // 聊天栏广播：需求要的那句话。装了播放器的成员在 GUI 里会看到一张投票卡（带按钮），
-        // 没装的人靠这一行也能参与 —— 命令和按钮走的是同一条 vote_cast。
-        Net.chatAll(members.keySet(), "[一起听] " + v.headline() + "，回「/mp agree」表示同意（"
-                + (cfg.voteWindowMs / 1000L) + " 秒内，需 " + v.needed(eligible) + "/" + eligible + " 票）");
+        String prompt = "[一起听] " + v.headline() + "（" + v.tally(eligible) + "，"
+                + (cfg.voteWindowMs / 1000L) + " 秒内有效）";
+        String command = "/mp agree " + v.id;
+        for (Member member : members.values()) {
+            if (!member.online) continue;
+            if (member.uuid.equals(initiator)) Net.chat(member.uuid, prompt + "  你的赞成票已计入");
+            else if (kindOf == VoteSession.Kind.SKIP) Net.chatAction(member.uuid, prompt, "[赞成切歌]", command);
+            else Net.chat(member.uuid, member.uuid.equals(target) ? prompt : prompt + "  赞成：" + command);
+        }
         // 发起人那一票已经算上了，可能一个人就够（比如两个人的频道里 2 票门槛只需要 2 票时不够，
         // 但 1 人频道被 voteMinMembers 挡掉了），所以立刻检查一次。
         settleIfDecided(v);
@@ -2170,6 +2186,10 @@ public final class Room {
         VoteSession v = voteId > 0 ? vote(voteId) : latestOpenVote();
         if (v == null) return "现在没有进行中的投票";
         if (!members.containsKey(uuid)) return "只有频道里的玩家可以投票";
+        if (v.expired(System.currentTimeMillis())) {
+            finishVote(v);
+            return "这轮投票已结束";
+        }
         // 当事人不参与自己的踢出投票：他不在分母里（否则 80% 永远够不到），
         // 那么他的票也不该进分子，否则「剩下多少人没投」这个账算不平。
         if (v.kind == VoteSession.Kind.KICK && uuid.equals(v.target)) {
@@ -2178,6 +2198,8 @@ public final class Room {
         if (!v.cast(uuid, agree)) return "你已经投过票了";
         broadcastVote(v);
         settleIfDecided(v);
+        if (!v.closed()) Net.chat(uuid, "[一起听] 你的" + (agree ? "赞成" : "反对") + "票已计入（"
+                + v.tally(voteEligible(v)) + "）");
         return null;
     }
 
@@ -2206,11 +2228,10 @@ public final class Room {
         votes.remove(v);
         if (v.kind == VoteSession.Kind.SKIP) {
             if (passed) {
-                notice("投票通过（" + v.agrees() + "/" + eligible + "），切到下一首");
+                notice("切歌投票通过（" + v.tally(eligible) + "），切到下一首");
                 next(false);
             } else {
-                notice("切歌投票未通过（" + v.agrees() + "/" + eligible + "，需 "
-                        + v.needed(eligible) + " 票）");
+                notice("切歌投票未通过（" + v.tally(eligible) + "）");
             }
             return;
         }
@@ -2537,9 +2558,14 @@ public final class Room {
         // 属于队首。带上它，客户端的歌单列表才能把「这一首的交接点已经算出来了」显示给用户 ——
         // 否则分析这件事在整个界面上完全不可见，用户只能从日志里猜。
         boolean headReady = current != null && current.automixPlan != null;
+        // 与 resolveLookahead() 共用同一前瞻窗：窗内已有新鲜直链的待播曲直接附带 url，
+        // 供客户端 MpRoomPrefetch 后台提前缓存队列前几首（包括刚插队的歌）；
+        // 窗外维持纯元数据，避免长歌单把整批签名直链在每一帧广播里重复传输。
+        int urlLead = Math.max(1, cfg.queueResolveLead);
         for (int index = 0; index < queue.size(); index++) {
             QueueEntry e = queue.get(index);
-            JsonObject o = e.toJson(false);
+            boolean includeUrl = index < urlLead && e.track.hasFreshUrl();
+            JsonObject o = e.toJson(includeUrl);
             if (index == 0 && headReady) o.addProperty("planReady", true);
             a.add(o);
         }
@@ -2550,8 +2576,8 @@ public final class Room {
      * 「下一首」的完整信息 —— 服务端提前把它连同直链发给全房，客户端据此提前下载并解码，
      * 房间换歌才不会出现「播完才发现要下载」的空档。这是房间内无缝交接的原料。
      *
-     * <p>只给队首一首，而且只在这一首确实有可用直链时才带 {@code url}；队列里其余条目继续走
-     * {@link #queueJson()} 的纯元数据，免得整份歌单的签名直链在每一帧歌单广播里重复传输。</p>
+     * <p>只给队首一首，而且只在这一首确实有可用直链时才带 {@code url}；队列前瞻窗内的其余
+     * 条目已在 {@link #queueJson()} 按需附带直链供提前缓存，窗外继续走纯元数据。</p>
      *
      * <p>单曲循环时下一首就是本曲（交叠到自己是无意义的，还会截掉自己的结尾），队列空时也
      * 没有「下一首」可言 —— 两种都返回 null。</p>

@@ -5,6 +5,7 @@ import com.muoniumplayer.core.screens.ncm.LyricLine;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.ToDoubleFunction;
 
 /**
  * 构建响应式物理 KTV 行，同时保留每个字的原始计时。
@@ -16,6 +17,10 @@ final class KaraokeLayoutBuilder {
     }
 
     static Layout build(CFontRenderer font, LyricLine line, double availableWidth) {
+        return build(font::getStringWidthD, line, availableWidth);
+    }
+
+    static Layout build(ToDoubleFunction<String> widthOf, LyricLine line, double availableWidth) {
         List<String> physicalLines = new ArrayList<>();
         List<Segment> segments = new ArrayList<>();
         StringBuilder currentLine = new StringBuilder();
@@ -27,7 +32,8 @@ final class KaraokeLayoutBuilder {
                 continue;
             }
 
-            double wordWidth = font.getStringWidthD(text);
+            double wordWidth = widthOf.applyAsDouble(text);
+            int totalCharacters = text.codePointCount(0, text.length());
             if (wordWidth <= availableWidth) {
                 if (currentLine.length() > 0 && currentWidth + wordWidth > availableWidth) {
                     physicalLines.add(currentLine.toString());
@@ -35,13 +41,13 @@ final class KaraokeLayoutBuilder {
                     currentWidth = 0.0;
                 }
                 segments.add(new Segment(text, word, physicalLines.size(), currentWidth, wordWidth,
-                        0, text.codePointCount(0, text.length())));
+                        wordWidth, 0, 0, totalCharacters));
                 currentLine.append(text);
                 currentWidth += wordWidth;
                 continue;
             }
 
-            int start = 0;
+            int start = 0, characterOffset = 0;
             while (start < text.length()) {
                 if (currentLine.length() > 0 && currentWidth >= availableWidth - .01) {
                     physicalLines.add(currentLine.toString());
@@ -49,7 +55,7 @@ final class KaraokeLayoutBuilder {
                     currentWidth = 0.0;
                 }
 
-                int end = findFragmentEnd(font, text, start, availableWidth - currentWidth);
+                int end = findFragmentEnd(widthOf, text, start, availableWidth - currentWidth);
                 if (end <= start) {
                     if (currentLine.length() > 0) {
                         physicalLines.add(currentLine.toString());
@@ -61,10 +67,12 @@ final class KaraokeLayoutBuilder {
                 }
 
                 String fragment = text.substring(start, end);
-                double fragmentWidth = font.getStringWidthD(fragment);
+                double fragmentWidth = widthOf.applyAsDouble(fragment);
+                // 跨物理行时仍按原词前缀量宽，不用各片段的宽度之和替代。
+                double wordOffset = start == 0 ? 0 : widthOf.applyAsDouble(text.substring(0, start));
                 segments.add(new Segment(fragment, word, physicalLines.size(), currentWidth, fragmentWidth,
-                        text.codePointCount(0, start), fragment.codePointCount(0, fragment.length()),
-                        text.codePointCount(0, text.length())));
+                        wordWidth, wordOffset, characterOffset, totalCharacters));
+                characterOffset += fragment.codePointCount(0, fragment.length());
                 currentLine.append(fragment);
                 currentWidth += fragmentWidth;
                 start = end;
@@ -91,12 +99,12 @@ final class KaraokeLayoutBuilder {
         return fitted == null || fitted.length == 0 ? new String[]{text} : fitted;
     }
 
-    private static int findFragmentEnd(CFontRenderer font, String text, int start, double availableWidth) {
+    private static int findFragmentEnd(ToDoubleFunction<String> widthOf, String text, int start, double availableWidth) {
         int end = start;
         int candidate = start;
         while (candidate < text.length()) {
             int next = text.offsetByCodePoints(candidate, 1);
-            if (font.getStringWidthD(text.substring(start, next)) > availableWidth) {
+            if (widthOf.applyAsDouble(text.substring(start, next)) > availableWidth) {
                 break;
             }
             end = next;
@@ -123,9 +131,7 @@ final class KaraokeLayoutBuilder {
             this.segments = segments;
             this.lineAdvances = new double[primaryLines.length];
             for (Segment segment : segments) {
-                if (segment.lineIndex >= 0 && segment.lineIndex < this.lineAdvances.length) {
-                    this.lineAdvances[segment.lineIndex] += segment.width;
-                }
+                lineAdvances[segment.lineIndex] += segment.width;
             }
         }
 
@@ -142,24 +148,31 @@ final class KaraokeLayoutBuilder {
         final double offsetX;
         final double width;
         final int characterOffset;
-        final int characterCount;
         final int totalCharacterCount;
+        private final double wordWidth, wordOffset;
+        private LyricWordRun run;
 
         private Segment(String text, LyricLine.Word word, int lineIndex, double offsetX, double width,
-                        int characterOffset, int characterCount) {
-            this(text, word, lineIndex, offsetX, width, characterOffset, characterCount, characterCount);
-        }
-
-        private Segment(String text, LyricLine.Word word, int lineIndex, double offsetX, double width,
-                        int characterOffset, int characterCount, int totalCharacterCount) {
+                        double wordWidth, double wordOffset, int characterOffset, int totalCharacterCount) {
             this.text = text;
             this.word = word;
             this.lineIndex = lineIndex;
             this.offsetX = offsetX;
             this.width = width;
             this.characterOffset = characterOffset;
-            this.characterCount = Math.max(1, characterCount);
-            this.totalCharacterCount = Math.max(this.characterCount, totalCharacterCount);
+            this.totalCharacterCount = totalCharacterCount;
+            this.wordWidth = Math.max(.05, wordWidth);
+            this.wordOffset = wordOffset;
+        }
+
+        double front(double progress) {
+            return Math.max(0, Math.min(width, wordWidth * progress - wordOffset));
+        }
+
+        /** Only a partially filled glowing word or the per-character fallback needs this data. */
+        LyricWordRun characters(CFontRenderer font) {
+            if (run == null) run = new LyricWordRun(text, font::getStringWidthD);
+            return run;
         }
     }
 }

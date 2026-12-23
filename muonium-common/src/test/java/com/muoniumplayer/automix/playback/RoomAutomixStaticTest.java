@@ -403,7 +403,7 @@ class RoomAutomixStaticTest {
         assertTrue(playback.contains("RoomAutomix.setCapability(AutomixSettings.isEnabled(), capabilityEngine());"),
                 "能力位要随角色刷新一起上报");
         assertTrue(playback.contains("boolean beats = FoliaModelManager.isInstalled(FoliaModelManager.Kind.BEAT_THIS);"));
-        assertTrue(playback.contains("boolean stems = FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS);"),
+        assertTrue(playback.contains("boolean stems = FoliaModelManager.hasStemModel();"),
                 "两套权重缺一不可：只报了 Folia 却没装模型，算出来的和内置信号处理没区别");
         assertTrue(playback.contains("return beats && stems && runtime ? \"model\" : \"dsp\";"),
                 "没装模型就要老实报 lowest 档，否则服务端会优先把活派给一台其实给不出东西的机器");
@@ -423,14 +423,16 @@ class RoomAutomixStaticTest {
 
         assertTrue(cloud.contains("public static boolean setRoomNextTrack(Music next) {"),
                 "缺少把房间下一首接进队列的入口");
-        assertTrue(cloud.contains("while (queue.size() > curIdx + 1) {"),
+        assertTrue(cloud.contains("return PlaybackQueueEdits.setRoomNextTrack(next);"));
+        String edits = read(CORE.resolve("PlaybackQueueEdits.java"));
+        assertTrue(edits.contains("while (queue.size() > curIdx + 1) {"),
                 "多出来的格子必须先收回：房间的下一首会随着服务端广播变化");
-        assertTrue(cloud.contains("if (next != null && next == queue.get(curIdx)) return false;"),
+        assertTrue(edits.contains("if (next != null && next == queue.get(curIdx)) return false;"),
                 "「下一首」就是正在播的这一首时不该动队列");
-        assertTrue(cloud.contains("if (queue.size() == curIdx + 2 && queue.get(curIdx + 1) == next) return false;"),
+        assertTrue(edits.contains("if (queue.size() == curIdx + 2 && queue.get(curIdx + 1) == next) return false;"),
                 "队列已经正好是这一首时必须原样返回：补装是每秒一次的，递增修订号会把"
                         + "刚预备好的播放牌一次次作废");
-        assertTrue(cloud.contains("if (changed) queueRevision++;"),
+        assertTrue(edits.contains("if (changed) queueRevision++;"),
                 "接上/撤下都必须递增修订号，否则 automix 一直按旧预测预备");
     }
 

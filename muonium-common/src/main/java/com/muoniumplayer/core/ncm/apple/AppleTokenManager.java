@@ -78,7 +78,7 @@ public final class AppleTokenManager {
     public static void invalidate() {
         memoryToken.set("");
         try {
-            Files.deleteIfExists(diskFile().toPath());
+            com.muoniumplayer.core.settings.AccountStorage.remove(diskFile().toPath());
         } catch (IOException ignored) {
         }
     }
@@ -162,7 +162,7 @@ public final class AppleTokenManager {
             if (!file.isFile()) return "";
             long age = System.currentTimeMillis() - Files.getLastModifiedTime(file.toPath()).toMillis();
             if (age < 0 || age > DISK_TTL_MILLIS) return "";
-            String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+            String raw = new String(com.muoniumplayer.core.settings.AccountStorage.read(file.toPath()), StandardCharsets.UTF_8).trim();
             return TOKEN_SHAPE.matcher(raw).matches() ? raw : "";        } catch (Throwable throwable) {
             return "";
         }
@@ -172,7 +172,7 @@ public final class AppleTokenManager {
         try {
             java.io.File file = diskFile();
             if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) return;
-            Files.write(file.toPath(), token.getBytes(StandardCharsets.UTF_8));
+            com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), token);
         } catch (IOException throwable) {
             System.err.println("[Music/Apple] token 缓存写入失败: " + throwable);
         }

@@ -6,18 +6,27 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 public final class PlaybackPresentation {
     public final Music audibleTrack;
     public final Music displayTrack;
+    private final String displayKey;
+    public final String title;
+    public final String artists;
+    public final String album;
     public final boolean preparing;
     public final long requestNanos;
 
     public PlaybackPresentation(Music audibleTrack, Music requestedTrack, long requestNanos) {
         this.audibleTrack = audibleTrack;
         this.displayTrack = requestedTrack == null ? audibleTrack : requestedTrack;
+        this.displayKey = displayTrack == null ? "" : displayTrack.getStableKey();
+        this.title = displayTrack == null ? "" : displayTrack.getName();
+        this.artists = displayTrack == null ? "" : displayTrack.getArtistsName();
+        var record = displayTrack == null ? null : displayTrack.getAlbum();
+        this.album = record == null || record.getName() == null ? "" : record.getName();
         this.preparing = requestedTrack != null;
         this.requestNanos = preparing ? requestNanos : 0L;
     }
 
     public String displayKey() {
-        return displayTrack == null ? "" : displayTrack.getStableKey();
+        return displayKey;
     }
 
     /**

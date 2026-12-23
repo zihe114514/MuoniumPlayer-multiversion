@@ -167,7 +167,7 @@ class TrackMenuStaticTest {
         assertTrue(child.contains("if (action != null) action.run();"), "点了子项没执行");
         String parent = click.substring(parentBranch, click.indexOf("this.close();", parentBranch));
         assertFalse(parent.contains("this.close();"), "点父项把菜单关掉了：子菜单根本来不及点");
-        assertTrue(parent.contains("this.setSubmenu(index, System.nanoTime());"), "点父项没有展开子菜单");
+        assertTrue(parent.contains("this.setSubmenu(index, SPlayerStyle.frameNanos());"), "点父项没有展开子菜单");
         // 父项分支自己就 return 了，不会落到下面那句「关菜单再执行」上。
         assertTrue(parent.contains("return true;"), "点父项的这一下落到了下层控件上");
 
@@ -238,11 +238,15 @@ class TrackMenuStaticTest {
         // 所以它第一次打开正常、再打开就坏，源码审查和编译都发现不了。
         // 只看 onInit 方法体内的先后：onRender 里每帧也会调 buildPendingMusicWidgets()，但那时
         // pendingMusicBuild 还是 null（它只在加载回调里赋值），建不出行。
-        String playlistInit = body(read("PlaylistPanel.java"), "public void onInit()");
+        String playlist = read("PlaylistPanel.java");
+        String playlistInit = body(playlist, "public void onInit()");
+        String binding = body(playlist, "private void bindTracks(PlayList source, boolean snapImmediately, long generation)");
+        assertTrue(binding.contains("source.loadMusicsWithCallback("));
+        assertTrue(binding.contains("this.deliverLoadedTracks(musics, snapImmediately)"));
         assertCreatedBefore(playlistInit, "this.menu = new DropdownMenu();",
-                "this.playList.loadMusicsWithCallback(", "PlaylistPanel");
+                "bindTracks(this.playList, cachedSync, this.asyncLoadGeneration);", "PlaylistPanel");
         assertCreatedBefore(playlistInit, "this.trackBatch = new TrackBatch(this.playList);",
-                "this.playList.loadMusicsWithCallback(", "PlaylistPanel");
+                "bindTracks(this.playList, cachedSync, this.asyncLoadGeneration);", "PlaylistPanel");
         assertCreatedBefore(read("ArtistPanel.java"), "this.trackMenu = new DropdownMenu();",
                 "this.loadPage(0, true);", "ArtistPanel");
         assertCreatedBefore(read("MusicSearchResultsPanel.java"), "this.trackMenu = new DropdownMenu();",

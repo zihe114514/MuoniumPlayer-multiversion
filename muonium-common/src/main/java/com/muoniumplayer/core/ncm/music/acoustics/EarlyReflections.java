@@ -2,90 +2,92 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 
 import java.util.Arrays;
 
-/** 真反射抽头的双耳渲染。两组交叉淡化期间只记最新待办,不重启正在进行的淡化。 */
+/** 真反射抽头的双耳渲染。整组交接时固定两耳读点，转头也只淡化两组的输出。 */
 final class EarlyReflections {
 
     private static final int CAPACITY = 192;
     private static final double ITD_SEC = 0.00065;
-    private static final double FADE_SEC = 0.20;
-    private static final double GAIN_TAU_SEC = 0.08;
-    private static final double PAN_TAU_SEC = 0.035;
+    // 短于移动采样周期，给单组渲染留出时间。
+    private static final double FADE_SEC = 0.12;
     private static final double HF_SHELF_HZ = 8000.0;
     private final StereoDelayLine ring = new StereoDelayLine();
     private TapSet active = new TapSet();
     private TapSet incoming = new TapSet();
-    private RoomPlan latest;
+    private RoomPlan accepted;
     private int rate;
-    private boolean fading;
-    private float fade;
-    private float fadeStep;
+    private int fadeFrame;
+    private int fadeFrames;
 
     void rebuild(int sampleRate) {
         rate = sampleRate;
-        ring.rebuild((int) (sampleRate * (0.24 + ITD_SEC)) + 8);
+        fadeFrames = Math.max(1, (int) Math.round(rate * FADE_SEC));
+        ring.rebuild((int) (sampleRate * (0.24 + DirectPath.MAX_EAR_DELAY_SEC)) + 8);
         flush();
     }
 
-    void update(RoomPlan plan, int frames) {
-        latest = plan;
-        if (fading) {
-            if (incoming.matches(plan, rate)) {
-                incoming.target = plan;
-            }
-        } else if (active.matches(plan, rate)) {
-            active.target = plan;
-        } else if (active.count == 0) {
+    boolean hasOutput() {
+        return active.count > 0 || incoming.count > 0;
+    }
+
+    void update(RoomPlan plan) {
+        // 调用方每块传入最新计划。交接中不改端点，完成后从下一块接最新值。
+        if (fadeFrame < fadeFrames || accepted == plan) return;
+        if (accepted != null && samePaths(accepted, plan)) {
+            accepted = plan;
+            return;
+        }
+        if (active.count == 0) {
+            if (accepted != null) ring.flush();
             active.build(plan, rate);
         } else {
             incoming.build(plan, rate);
-            fading = true;
-            fade = 0f;
+            fadeFrame = 0;
         }
-        final float gainStep = (float) (1.0 - Math.exp(-frames / (rate * GAIN_TAU_SEC)));
-        final float panStep = (float) (1.0 - Math.exp(-frames / (rate * PAN_TAU_SEC)));
-        active.smooth(gainStep, panStep);
-        if (fading) {
-            incoming.smooth(gainStep, panStep);
-        }
-        fadeStep = (float) (1.0 / (rate * FADE_SEC));
+        accepted = plan;
+    }
+
+    private static boolean samePaths(RoomPlan a, RoomPlan b) {
+        return a.directDistanceMeters == b.directDistanceMeters
+                && Arrays.equals(a.tapDelaySec, b.tapDelaySec)
+                && Arrays.equals(a.tapGainL, b.tapGainL)
+                && Arrays.equals(a.tapGainR, b.tapGainR)
+                && Arrays.equals(a.lateral, b.lateral)
+                && Arrays.equals(a.tapHighRatio, b.tapHighRatio);
     }
 
     void process(float left, float right, float[] out) {
         ring.write(left, right);
-        active.process(ring, rate, out);
-        if (!fading) {
+        active.process(ring, out);
+        if (fadeFrame >= fadeFrames) {
             return;
         }
         final float aL = out[0];
         final float aR = out[1];
-        incoming.process(ring, rate, out);
+        incoming.process(ring, out);
+        final float t = (float) ++fadeFrame / fadeFrames;
+        final float fade = t * t * (3f - 2f * t);
         out[0] = aL * (1f - fade) + out[0] * fade;
         out[1] = aR * (1f - fade) + out[1] * fade;
-        fade = Math.min(1f, fade + fadeStep);
-        if (fade >= 1f) {
+        if (fadeFrame == fadeFrames) {
             final TapSet old = active;
             active = incoming;
             incoming = old;
-            incoming.clear();
-            fading = false;
-            if (latest != null && active.matches(latest, rate)) {
-                active.target = latest;
-            }
+            incoming.count = 0;
         }
     }
 
     void flush() {
         ring.flush();
-        active.clear();
-        incoming.clear();
-        latest = null;
-        fading = false;
-        fade = 1f;
+        active.count = incoming.count = 0;
+        accepted = null;
+        fadeFrame = fadeFrames;
     }
 
     private static final class TapSet {
-        private final int[] delay = new int[CAPACITY];
-        private final float[] pan = new float[CAPACITY];
+        private final int[] delayL = new int[CAPACITY];
+        private final int[] delayR = new int[CAPACITY];
+        private final float[] fractionL = new float[CAPACITY];
+        private final float[] fractionR = new float[CAPACITY];
         private final float[] gainL = new float[CAPACITY];
         private final float[] gainR = new float[CAPACITY];
         private final float[] highRatio = new float[CAPACITY];
@@ -95,28 +97,27 @@ final class EarlyReflections {
         private final float[] airLowR = new float[CAPACITY];
         private final float[] materialLowL = new float[CAPACITY];
         private final float[] materialLowR = new float[CAPACITY];
+        private final float[] shadowLow = new float[RoomPlan.DIRECTIONAL_TAPS];
+        private float[] lateral;
+        private float shadowAlpha;
         private int count;
-        private RoomPlan target;
-
-        boolean matches(RoomPlan plan, int rate) {
-            if (count != plan.tapCount) {
-                return false;
-            }
-            for (int i = 0; i < count; i++) {
-                if (delay[i] != sampleDelay(plan, i, rate)) {
-                    return false;
-                }
-            }
-            return true;
-        }
 
         void build(RoomPlan plan, int rate) {
-            clear();
             count = plan.tapCount;
-            target = plan;
+            lateral = plan.lateral;
+            shadowAlpha = (float) (1 - Math.exp(-2 * Math.PI * 1600 / rate));
+            Arrays.fill(shadowLow, 0f);
             for (int i = 0; i < count; i++) {
-                delay[i] = sampleDelay(plan, i, rate);
-                pan[i] = DirectPath.panFromGains(plan.tapGainL[i], plan.tapGainR[i]);
+                airLowL[i] = airLowR[i] = materialLowL[i] = materialLowR[i] = 0f;
+                final int delay = sampleDelay(plan, i, rate);
+                final double itd = rate * (i < lateral.length ? DirectPath.earDelaySeconds(lateral[i])
+                        : DirectPath.panFromGains(plan.tapGainL[i], plan.tapGainR[i]) * ITD_SEC);
+                final double left = delay + Math.max(0.0, itd);
+                final double right = delay + Math.max(0.0, -itd);
+                delayL[i] = (int) left;
+                delayR[i] = (int) right;
+                fractionL[i] = (float) (left - delayL[i]);
+                fractionR[i] = (float) (right - delayR[i]);
                 gainL[i] = plan.tapGainL[i];
                 gainR[i] = plan.tapGainR[i];
                 final double path = plan.tapDelaySec[i] * 343.0 + plan.directDistanceMeters;
@@ -136,25 +137,25 @@ final class EarlyReflections {
             }
         }
 
-        void smooth(float gainStep, float panStep) {
-            if (target == null) {
-                return;
-            }
-            for (int i = 0; i < count; i++) {
-                gainL[i] += (target.tapGainL[i] - gainL[i]) * gainStep;
-                gainR[i] += (target.tapGainR[i] - gainR[i]) * gainStep;
-                pan[i] += (DirectPath.panFromGains(target.tapGainL[i], target.tapGainR[i])
-                        - pan[i]) * panStep;
-            }
-        }
-
-        void process(StereoDelayLine ring, int rate, float[] out) {
+        void process(StereoDelayLine ring, float[] out) {
             float l = 0f;
             float r = 0f;
             for (int i = 0; i < count; i++) {
-                final double itd = pan[i] * ITD_SEC * rate;
-                final float sampleL = ring.left(delay[i] + Math.max(0.0, itd));
-                final float sampleR = ring.right(delay[i] + Math.max(0.0, -itd));
+                float sampleL = ring.left(delayL[i], fractionL[i]);
+                float sampleR = ring.right(delayR[i], fractionR[i]);
+                if (i < lateral.length) {
+                    float pan = lateral[i];
+                    float far = pan > 0 ? sampleL : sampleR;
+                    shadowLow[i] += shadowAlpha * (far - shadowLow[i]);
+                    float loss = .44f * Math.abs(pan) * (far - shadowLow[i]);
+                    if (pan > 0) sampleL -= loss;
+                    else sampleR -= loss;
+                }
+                if (airAlpha[i] == 1f && highRatio[i] == 1f) {
+                    l += sampleL * gainL[i];
+                    r += sampleR * gainR[i];
+                    continue;
+                }
                 airLowL[i] += (sampleL - airLowL[i]) * airAlpha[i];
                 airLowR[i] += (sampleR - airLowR[i]) * airAlpha[i];
                 materialLowL[i] += (airLowL[i] - materialLowL[i]) * materialAlpha[i];
@@ -168,15 +169,6 @@ final class EarlyReflections {
             }
             out[0] = l;
             out[1] = r;
-        }
-
-        void clear() {
-            count = 0;
-            target = null;
-            Arrays.fill(airLowL, 0f);
-            Arrays.fill(airLowR, 0f);
-            Arrays.fill(materialLowL, 0f);
-            Arrays.fill(materialLowR, 0f);
         }
 
         private static int sampleDelay(RoomPlan plan, int i, int rate) {

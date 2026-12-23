@@ -2,7 +2,10 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.screens.ncm.panels.DropdownMenu;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
+import com.muoniumplayer.core.utils.Location;
 
 /**
  */
@@ -15,6 +18,56 @@ public abstract class NCMPanel extends Panel {
     private String navigationKey;
 
     public abstract void onInit();
+
+    // 仅当本次加载的回调确实在离页后被丢弃时，才在下次显示时补发一次。
+    private Runnable resumeLoad;
+
+    protected final void resumeLoadOnReturn(Runnable retry) {
+        if (NCMScreen.getInstance().isContentPanelActive(this)) retry.run();
+        else resumeLoad = retry;
+    }
+
+    final void resumeContent() {
+        Runnable retry = resumeLoad;
+        resumeLoad = null;
+        if (retry != null) retry.run();
+    }
+
+    public boolean dismissLocalAction() {
+        return false;
+    }
+
+    final DropdownMenu openContentMenu() {
+        for (int i = getChildren().size() - 1; i >= 0; i--) {
+            if (getChildren().get(i) instanceof DropdownMenu menu && menu.isOpen()) return menu;
+        }
+        return null;
+    }
+
+    // 加载完成后预览对象会被替换，回程始终认最初点下的那项。
+    private Object cardIdentity;
+    protected Location cardArtwork;
+    private RoundedImageWidget detailArtwork;
+
+    public final void openFromCard(Object owner, Object identity, Location location,
+                                   RoundedImageWidget cover, AbstractWidget<?> viewport) {
+        cardIdentity = identity;
+        cardArtwork = location;
+        PlaylistCoverHero.begin(owner, this, identity, location, cover.getX(), cover.getY(),
+                cover.getWidth(), cover.getRadius(), viewport);
+        NCMScreen.getInstance().setCurrentPanel(this);
+    }
+
+    protected final void bindDetailArtwork(RoundedImageWidget cover) {
+        detailArtwork = cover;
+    }
+
+    final boolean returnToCard() {
+        if (cardIdentity == null || cardArtwork == null || detailArtwork == null) return false;
+        PlaylistCoverHero.begin(this, null, cardIdentity, cardArtwork, detailArtwork.getX(),
+                detailArtwork.getY(), detailArtwork.getWidth(), detailArtwork.getRadius(), null);
+        return PlaylistCoverHero.isActive();
+    }
 
     public String getNavigationKey() {
         return this.navigationKey;
@@ -86,9 +139,10 @@ public abstract class NCMPanel extends Panel {
 
     private static ScrollPanel findPrimaryVerticalScrollPanel(AbstractWidget<?> host) {
         for (AbstractWidget<?> child : host.getChildren()) {
+            if (child.isHidden()) continue;
             if (child instanceof ScrollPanel) {
                 ScrollPanel panel = (ScrollPanel) child;
-                if (panel.getAlignment() != ScrollPanel.Alignment.HORIZONTAL) return panel;
+                if (panel.isClickable() && panel.getAlignment() != ScrollPanel.Alignment.HORIZONTAL) return panel;
                 continue;
             }
             final ScrollPanel nested = findPrimaryVerticalScrollPanel(child);

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -97,7 +98,7 @@ class LyricGlyphAtlasTest {
         try {
             // Skija 缺位时 bake 走不到 upload —— 两种情况下都不应有格子落账
             LyricGlyphAtlas.GlyphCell cell =
-                    LyricGlyphAtlas.getGlyph('测', 0xFFFFFF, 0.35f, 1.3f, 0xFFFFFF);
+                    LyricGlyphAtlas.getInkCell('测', 0xFFFFFF);
             // cell 为 null（环境无 Skija / 失败）或非 null（有 Skija 且成功）；关键是
             // 一旦失败不能留下「已提交但取不到」的格子。这里只断言失败路径的一致性。
             if (cell == null) {
@@ -115,26 +116,26 @@ class LyricGlyphAtlasTest {
     @Test
     @DisplayName("缓存键：发光参数量化（1/64、1/16 抖动同键），颜色与字符区分")
     void cacheKeyQuantizesGlowParams() {
-        String base = LyricGlyphAtlas.cacheKey('字', 0xF7E1D7, 0.3500f, 1.30f, 0xFFFFFF);
-        String jitter = LyricGlyphAtlas.cacheKey('字', 0xF7E1D7, 0.3505f, 1.304f, 0xFFFFFF);
+        var base = LyricGlyphAtlas.glowKey('字', 0.3500f, 1.30f, 0xFFFFFF, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH);
+        var jitter = LyricGlyphAtlas.glowKey('字', 0.3505f, 1.304f, 0xFFFFFF, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH);
         assertEquals(base, jitter, "量化步长内的抖动必须同键（防拖滑块纹理风暴）");
 
-        assertNotEquals(base, LyricGlyphAtlas.cacheKey('字', 0xF7E1D7, 0.50f, 1.30f, 0xFFFFFF),
+        assertNotEquals(base, LyricGlyphAtlas.glowKey('字', 0.50f, 1.30f, 0xFFFFFF, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH),
                 "强度跨量化档必须换键");
-        assertNotEquals(base, LyricGlyphAtlas.cacheKey('字', 0xF7E1D7, 0.35f, 1.30f, 0xFF0000),
+        assertNotEquals(base, LyricGlyphAtlas.glowKey('字', 0.35f, 1.30f, 0xFF0000, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH),
                 "发光颜色必须进键");
-        assertNotEquals(base, LyricGlyphAtlas.cacheKey('词', 0xF7E1D7, 0.35f, 1.30f, 0xFFFFFF),
+        assertNotEquals(base, LyricGlyphAtlas.glowKey('词', 0.35f, 1.30f, 0xFFFFFF, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH),
                 "字符必须进键");
     }
 
     @Test
     @DisplayName("invalidateAll 推进字体世代：同参数同字符的缓存键跨世代必变")
     void cacheKeyChangesAcrossGenerations() {
-        String before = LyricGlyphAtlas.cacheKey('字', 0xF7E1D7, 0.35f, 1.30f, 0xFFFFFF);
-        String outlineBefore = LyricGlyphAtlas.outlineKey('字', 29);
+        var before = LyricGlyphAtlas.glowKey('字', 0.35f, 1.30f, 0xFFFFFF, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH);
+        var outlineBefore = LyricGlyphAtlas.outlineKey('字', 29);
         LyricGlyphAtlas.invalidateAll();
-        String after = LyricGlyphAtlas.cacheKey('字', 0xF7E1D7, 0.35f, 1.30f, 0xFFFFFF);
-        String outlineAfter = LyricGlyphAtlas.outlineKey('字', 29);
+        var after = LyricGlyphAtlas.glowKey('字', 0.35f, 1.30f, 0xFFFFFF, 0xF7E1D7, TextGlow.GLOW_TIER_HIGH);
+        var outlineAfter = LyricGlyphAtlas.outlineKey('字', 29);
         assertNotEquals(before, after, "世代必须进键：字体切换后旧格绝不能复用");
         assertNotEquals(outlineBefore, outlineAfter, "描边格也必须按字体世代作废");
     }
@@ -142,7 +143,7 @@ class LyricGlyphAtlasTest {
     @Test
     @DisplayName("描边格键区分字符与描边宽度，但不含颜色")
     void outlineKeyTracksShapeButNotTint() {
-        String base = LyricGlyphAtlas.outlineKey('字', 29);
+        var base = LyricGlyphAtlas.outlineKey('字', 29);
         assertEquals(base, LyricGlyphAtlas.outlineKey('字', 29));
         assertNotEquals(base, LyricGlyphAtlas.outlineKey('词', 29));
         assertNotEquals(base, LyricGlyphAtlas.outlineKey('字', 30));
@@ -156,11 +157,11 @@ class LyricGlyphAtlasTest {
         // Ultra 走 bakeBloomLocked：像素只由「字形覆盖掩码 + 光色 + strength/spread」决定，
         // 墨色根本不参与。封面渐变（每字一个 rgbOverride）下若墨色进键，同一笔画会被
         // 烘成几十份逐像素相同的晕格 —— 一句 30 字 = 每次换句多烧约 300ms 同步烘焙。
-        String a = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0xFF0000,
+        var a = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0xFF0000,
                 TextGlow.GLOW_TIER_ULTRA);
-        String b = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0x00FF00,
+        var b = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0x00FF00,
                 TextGlow.GLOW_TIER_ULTRA);
-        String c = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0x123456,
+        var c = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0x123456,
                 TextGlow.GLOW_TIER_ULTRA);
         assertEquals(a, b, "Ultra 档墨色不得进键");
         assertEquals(a, c, "Ultra 档墨色不得进键");
@@ -179,13 +180,42 @@ class LyricGlyphAtlasTest {
     @DisplayName("Standard/High 晕格键必须保留墨色（分层高斯的内层亮环向墨色回收）")
     void legacyGlowKeyKeepsInkColor() {
         for (int tier : new int[] {TextGlow.GLOW_TIER_STANDARD, TextGlow.GLOW_TIER_HIGH}) {
-            String a = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0xFF0000, tier);
-            String b = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0x00FF00, tier);
+            var a = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0xFF0000, tier);
+            var b = LyricGlyphAtlas.glowKey('e', 0.45f, 1.3f, 0xFFFFFF, 0x00FF00, tier);
             assertNotEquals(a, b, "档 " + tier + " 的像素依赖墨色回收，墨色必须进键");
         }
     }
 
     // ==================== 预乘 → 直通 ====================
+
+    @Test
+    void whiteCoverageRetainsEveryAlphaAndFillsOnlyNonemptyRows() {
+        try (var bitmap = new io.github.humbleui.skija.Bitmap()) {
+            assertTrue(bitmap.allocPixels(io.github.humbleui.skija.ImageInfo.makeN32Premul(258, 2)));
+            try (var canvas = new io.github.humbleui.skija.Canvas(bitmap);
+                 var paint = new io.github.humbleui.skija.Paint()) {
+                canvas.clear(0);
+                for (int a = 0; a < 256; a++) {
+                    paint.setColor((a << 24) | 0xffffff);
+                    canvas.drawRect(io.github.humbleui.types.Rect.makeXYWH(a + 1, 0, 1, 1), paint);
+                }
+            }
+            int[] actual = LyricGlyphAtlas.readPixelsArgb(bitmap, 258, 2);
+            assertNotNull(actual);
+            assertEquals(0xffffff, actual[0]);
+            assertEquals(0xffffff, actual[257]);
+            for (int a = 0; a < 256; a++) assertEquals((a << 24) | 0xffffff, actual[a + 1]);
+            for (int i = 258; i < actual.length; i++) assertEquals(0, actual[i]);
+        }
+    }
+
+    @Test
+    void transparentPaddingKeepsLeftColorUnlessItWasBlack() {
+        int[] samples = {0, 0xff102030, 0, 0xff000000, 0, 0x00112233, 0x80445566, 0, 0xffff0000, 0};
+        LyricBitmap.extendRow(samples, 0, samples.length);
+        assertArrayEquals(new int[]{0x102030, 0xff102030, 0x102030, 0xff000000, 0x445566,
+                0x112233, 0x80445566, 0x445566, 0xffff0000, 0xff0000}, samples);
+    }
 
     @Test
     @DisplayName("readPixelsArgb：预乘像素除回直通 alpha；透明 texel 的 RGB 被延拓（去暗边）")
@@ -243,7 +273,7 @@ class LyricGlyphAtlasTest {
     @DisplayName("宿主未装配时 getGlyph 直接返回 null（渲染层回退像素字）")
     void nullHostReturnsNull() {
         LyricGlyphAtlas.setHost(null);
-        assertNull(LyricGlyphAtlas.getGlyph('字', 0xFFFFFF, 0.35f, 1.3f, 0xFFFFFF));
+        assertNull(LyricGlyphAtlas.getInkCell('字', 0xFFFFFF));
         assertEquals(-1f, LyricGlyphAtlas.designAdvance('字'), 1e-6f);
     }
 }

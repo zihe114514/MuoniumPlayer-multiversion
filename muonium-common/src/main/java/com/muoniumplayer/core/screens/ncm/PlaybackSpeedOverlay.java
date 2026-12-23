@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -39,21 +41,14 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
     private boolean draggingSpeed;
     private boolean draggingPitch;
 
-    private final SPlayerSettingsMotion.Tween pitchDim =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CARD_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween speedHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween pitchHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween switchHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween switchKnob =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.SWITCH);
-    private final SPlayerSettingsMotion.Tween switchTrack =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.SWITCH_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween resetHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween[] presetHover = new SPlayerSettingsMotion.Tween[PlaybackSpeedMath.SPEED_PRESETS.length];
+    private final Tween pitchDim = new Tween(0, SettingsMotion.CARD_MS, SettingsMotion.EASE_OUT);
+    private final Tween speedHover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
+    private final Tween pitchHover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
+    private final Tween switchHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+    private final Tween switchKnob = SettingsMotion.switchKnob(false);
+    private final Tween switchTrack = SettingsMotion.switchTrack(false);
+    private final Tween resetHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+    private final Tween[] presetHover = new Tween[PlaybackSpeedMath.SPEED_PRESETS.length];
 
     private double contentLeft, contentRight;
     private double presetTop, speedSliderTop, switchTop, pitchLabelTop, pitchSliderTop, resetTop, resetLeft, resetWidth;
@@ -63,8 +58,8 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
     public PlaybackSpeedOverlay() {
         super(DESIGN_WIDTH);
         for (int i = 0; i < this.presetHover.length; i++) {
-            this.presetHover[i] = new SPlayerSettingsMotion.Tween(
-                    0, SPlayerSettingsMotion.CHEVRON_MS, SPlayerSettingsMotion.EASE_OUT);
+            this.presetHover[i] = new Tween(
+                    0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
         }
     }
 
@@ -113,16 +108,19 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
     }
 
     @Override
-    public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
+    protected void clickDialog(double mouseX, double mouseY, int mouseButton) {
         if (mouseButton != 0) {
-            super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+            super.clickDialog(mouseX, mouseY, mouseButton);
             return;
         }
         double x = mouseX - getX();
         double y = mouseY - getY();
         this.mouseInX = x;
         this.mouseInY = y;
-        if (this.blocked) return;
+        if (this.blocked) {
+            super.clickDialog(mouseX, mouseY, mouseButton);
+            return;
+        }
 
         double width = presetWidth();
         for (int i = 0; i < PlaybackSpeedMath.SPEED_PRESETS.length; i++) {
@@ -154,7 +152,7 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
             this.localSemis = PlaybackSpeed.semitones();
             return;
         }
-        super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+        super.clickDialog(mouseX, mouseY, mouseButton);
     }
 
     @Override
@@ -319,7 +317,7 @@ public final class PlaybackSpeedOverlay extends SPlayerDialog {
     private void drawSlider(long now, float alpha, NcmExpressivePalette palette, double top, boolean centerFill) {
         double ratio = centerFill ? ratioPitch() : ratioSpeed();
         boolean disabled = this.blocked || (centerFill && !PlaybackSpeed.isPitchSynced());
-        SPlayerSettingsMotion.Tween hover = centerFill ? this.pitchHover : this.speedHover;
+        Tween hover = centerFill ? this.pitchHover : this.speedHover;
         boolean dragging = centerFill ? this.draggingPitch : this.draggingSpeed;
         boolean over = !disabled && inside(mouseInX, mouseInY, contentLeft, top, contentRight - contentLeft, SLIDER_HIT);
         double shown = hover.update(dragging || over ? 1 : 0, now);

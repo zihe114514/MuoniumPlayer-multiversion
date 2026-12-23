@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PresetUiWiringStaticTest {
     private static final String HUD = "com/muoniumplayer/core/screens/hud/";
-    private static final List<String> VERSIONS = Arrays.asList("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+    private static final List<String> VERSIONS = Arrays.asList("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     private String source(String file) throws IOException {
         return Files.readString(ProjectPaths.sourceFile(HUD + file));
@@ -31,6 +31,10 @@ class PresetUiWiringStaticTest {
         String text = Files.readString(ProjectPaths.sourceFile(HUD + "HudSettingsModel.java"));
         // 按 id 定位而不是按标题：标题是给玩家看的，会随分类重排改（「模板预设」→「模板与缓存」）；
         // id "presets" 是稳定标识，模板宿主靠它在各版本树里认同一个分类，所以它本身就是被守的东西之一。
+        assertTrue(text.indexOf("PresetsHudSection.create()") >= 0);
+        assertTrue(text.indexOf("AboutHudSection.create()") > text.indexOf("PresetsHudSection.create()"));
+        text += Files.readString(ProjectPaths.sourceFile(HUD + "PresetsHudSection.java"))
+                + Files.readString(ProjectPaths.sourceFile(HUD + "AboutHudSection.java"));
         int start = text.indexOf("new Category(\"presets\",");
         assertTrue(start >= 0, "找不到 id 为 presets 的分类：这个稳定标识不能丢");
         int end = text.indexOf("new Category(", start + 10);
@@ -58,7 +62,7 @@ class PresetUiWiringStaticTest {
             // 只看代码，不看注释：这段 compat 的类注释本来就在解释「client.screen 改名为 client.gui.screen()」，
             // 对全文做 contains 会把这句说明也当成用错了写法。
             String text = codeOnly(Files.readString(file));
-            boolean modern = version.equals("26.2") || version.equals("26.3");
+            boolean modern = version.equals("26.2") || (version.equals("26.3") || version.equals("26.4"));
             if (modern) {
                 assertTrue(text.contains("Screen parent = client.gui.screen();"), version);
                 assertTrue(text.contains("client.gui.setScreen(new GuiPresetSettings(() -> client.gui.setScreen(parent), mode));"), version);

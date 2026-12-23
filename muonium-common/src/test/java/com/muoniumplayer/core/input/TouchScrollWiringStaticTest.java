@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.input;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TouchScrollWiringStaticTest {
 
     private static final List<String> CHAT_ISLAND_PORTS = List.of(
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     private static String read(String relative) throws Exception {
         Path path = ProjectPaths.sharedJava().resolve(
@@ -49,7 +51,7 @@ class TouchScrollWiringStaticTest {
                     port + ": 只按共享命中/配对抬起结果消费，未命中仍交给聊天");
             assertFalse(source.contains("needsChatOverlay()") || source.contains("instanceof ChatScreen"),
                     port + ": 宿主不能在共享配对抬起之前再拦一道聊天/音乐门禁");
-            if (port.equals("26.3")) {
+            if ((port.equals("26.3") || port.equals("26.4"))) {
                 int normalize = source.indexOf("int button = Mouse.fromSdlButton(info.button());");
                 int update = source.indexOf("Mouse.setButtonPressed(button, action == 1);");
                 int consume = source.indexOf("DownloadDynamicIsland.handleMusicCardMouseButton(button, action)");
@@ -80,11 +82,12 @@ class TouchScrollWiringStaticTest {
             int end = source.indexOf("static Scene capture()", start);
             assertTrue(start >= 0 && end > start, port + ": 缺少聊天门禁");
             String gate = source.substring(start, end);
-            boolean guiOwner = port.equals("26.2") || port.equals("26.3");
+            boolean guiOwner = port.equals("26.2") || (port.equals("26.3") || port.equals("26.4"));
             assertTrue(gate.contains("mc != null && mc.isWindowActive()"),
                     port + ": 失焦不能继续悬停展开或接收卡片输入");
             assertTrue(gate.contains(guiOwner ? "mc.gui.overlay() == null" : "mc.getOverlay() == null"),
                     port + ": 宿主 overlay 必须遮断聊天岛交互");
+            // 26.2 起当前界面挪进了 mc.gui.screen()；1.21.11 及更早仍是 mc.screen 字段。
             assertTrue(gate.contains((guiOwner ? "mc.gui.screen()" : "mc.screen")
                     + " instanceof net.minecraft.client.gui.screens.ChatScreen"),
                     port + ": 只能在聊天 Screen 开放，不能放开全部界面");
@@ -157,8 +160,10 @@ class TouchScrollWiringStaticTest {
                 "按下时必须拍联想可见性快照（pendingClickSuggestionVisible）");
         assertTrue(source.contains("suggestionLayerVisibleNow()"),
                 "快照必须取自 NavigateBar#suggestionLayerVisibleNow");
-        int touchRoot = source.indexOf("AbstractWidget<?> touchInputRoot");
-        assertTrue(touchRoot >= 0 && source.indexOf("this.musicSearchOverlay;", touchRoot) > touchRoot,
+        assertLayer("SEARCH", "musicSearchOverlay", "MusicSearchOverlay", "TEXT", "requestClose",
+                ".onHostClose(MusicSearchOverlay::requestClose)");
+        assertTrue(source.contains("AbstractWidget<?> touchInputRoot = layers.beginFrame();")
+                        && source.contains("ScrollPanel.restrictTouchInputTo(touchInputRoot)"),
                 "搜索弹层打开时必须独占 ScrollPanel 的触屏拖动输入");
     }
 
@@ -182,9 +187,11 @@ class TouchScrollWiringStaticTest {
     @Test
     void 歌词页符号与scrollPanel相反且点击走松手沿() throws Exception {
         String source = read(Paths.get("core", "screens", "ncm", "MusicLyricsPanel.java").toString());
-        assertTrue(source.contains("scrollTarget += dy"),
+        assertTrue(source.contains("browse.touch(hoveringLyrics, now)"));
+        String browse = read(Paths.get("core", "screens", "ncm", "LyricBrowse.java").toString());
+        assertTrue(browse.contains("scrollTarget += dy"),
                 "歌词页拖动符号与滚轮一致而与 ScrollPanel 相反（+= dy）");
-        assertTrue(source.contains("scrollTarget += Math.signum(velocity) * distance"),
+        assertTrue(browse.contains("scrollTarget += Math.signum(velocity) * distance"),
                 "歌词页甩动延续手指方向（+= signum(v)·distance）");
         // 2026-12：点击不再走渲染循环的 tapReleaseEdge，改为按下沿锁定绘制帧、松手沿结算。
         assertTrue(source.contains("boolean pressLyricPointer(") && source.contains("void releaseLyricPointer("),
@@ -195,7 +202,9 @@ class TouchScrollWiringStaticTest {
                 "拖动必须取消按压，避免把滑动手势结算成 seek");
         String screen = read(Paths.get("core", "screens", "ncm", "NCMScreen.java").toString());
         assertTrue(screen.contains("pressLyricPointer(mouseX, mouseY)")
-                        && screen.contains("releaseLyricPointer(mouseX, mouseY)"),
+                        && screen.contains("releaseLyricPointer(coordinates.mouseX(), coordinates.mouseY())")
+                        && screen.contains("this.musicLyricsPanel != null && layers.owner() == null")
+                        && screen.contains("pointer.release(pointerOwner(), ScreenInput.focusStamp())"),
                 "NCMScreen 必须把按下/松手事件接到歌词指针");
         assertTrue(source.contains("this.styleQuickPanel.advanceTouchDrag()"),
                 "快捷面板的触摸滚动由歌词页驱动（先于歌词列认领）");
@@ -218,7 +227,7 @@ class TouchScrollWiringStaticTest {
                 "配置文件的 enabled 只允许在触屏会话里覆盖");
 
         String screen = read(Paths.get("core", "screens", "ncm", "NCMScreen.java").toString());
-        String bar = read(Paths.get("core", "screens", "ncm", "panels", "NavigateBar.java").toString());
+        String bar = read(Paths.get("core", "screens", "ncm", "panels", "SidebarSearch.java").toString());
         // 快照两件套：可见性防穿透、悬停行防「点了没反应」（面板换茬后几何命中落空）。
         assertTrue(screen.contains("pendingClickSuggestionVisible")
                         && screen.contains("pendingClickSuggestionRow"),

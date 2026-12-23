@@ -204,25 +204,27 @@ class IslandSearchStaticTest {
 
     /** 各版本树的名字。新树进来要同时补这里与 SHARE-MANIFEST。 */
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3"
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"
     };
 
     @Test
-    @DisplayName("每棵树的 MuoniumPlayerClient 都注册并消费 keyQuickSearch")
+    @DisplayName("每棵树的 MuoniumPlayerClient 都注册 keyQuickSearch 并接进共享分派表")
     void allTreesRegisterQuickSearch() throws IOException {
         Path repo = ProjectPaths.repoRoot();
         int register = 0;
-        int consume = 0;
+        int dispatch = 0;
         for (String tree : TREES) {
             Path client = repo.resolve(Paths.get(tree, "src", "main", "java",
                     "com", "muoniumplayer", "MuoniumPlayerClient.java"));
             assertTrue(Files.isRegularFile(client), "MuoniumPlayerClient 不存在: " + client);
             String source = read(client);
             if (source.contains("key.muonium.quick_search")) register++;
-            if (source.contains("keyQuickSearch.consumeClick()")) consume++;
+            // 2026-12 起触发不再走 tick 轮询 consumeClick（原版只在没有界面打开时才喂点击计数），
+            // 改由本树原始输入（六树是 MusicKeybindMixin，1.20.1 是键态轮询）经共享分派表执行。
+            if (source.contains("MusicKeybindDispatch.Action.QUICK_SEARCH")) dispatch++;
         }
         assertEquals(TREES.length, register, "每棵树都要注册 key.muonium.quick_search");
-        assertEquals(TREES.length, consume, "每棵树都要在 tick 里消费 keyQuickSearch");
+        assertEquals(TREES.length, dispatch, "每棵树都要把 keyQuickSearch 注册进 MusicKeybindDispatch");
     }
 
     @Test
@@ -245,7 +247,7 @@ class IslandSearchStaticTest {
         int en = 0;
         int zh = 0;
         Path repo = ProjectPaths.repoRoot();
-        for (String tree : new String[]{"1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3"}) {
+        for (String tree : new String[]{"1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"}) {
             for (String lang : new String[]{"en_us.json", "zh_cn.json"}) {
                 Path file = repo.resolve(Paths.get(tree, "src", "main", "resources",
                         "assets", "muonium", "lang", lang));

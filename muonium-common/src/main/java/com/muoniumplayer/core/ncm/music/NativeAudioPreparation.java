@@ -41,7 +41,7 @@ import java.util.function.DoubleConsumer;
  * commit halfway. Failure/cancellation only removes this attempt's temporary file, never source
  * or an existing destination. Source content is checked again before publishing.
  */
-final class NativeAudioPreparation {
+public final class NativeAudioPreparation {
     static final String CACHE_VERSION = "javacpp-8.1.2-1.5.14-f32-48k-stereo-v3";
     static final long MAX_PCM_BYTES = Integer.MAX_VALUE - 65_536L; // legacy JSyn signed chunk size
     private static final int HEADER_BYTES = 56; // RIFF, fmt(16), fact(4), data
@@ -147,16 +147,51 @@ final class NativeAudioPreparation {
             requireWorker();
             CancellationToken token = new CancellationToken();
             Properties metadata = inspect(decoded, token, false);
-            return source.getCanonicalPath().equals(metadata.getProperty("source.path"))
-                    && Long.toString(source.length()).equals(metadata.getProperty("source.size"))
-                    && Long.toString(source.lastModified()).equals(metadata.getProperty("source.modified"));
+            return matchesSource(source, metadata);
         } catch (IOException | IllegalArgumentException failure) {
             return false;
         }
     }
 
+    /** Worker only. Old caches may have no rate. Only probe an independently matched sibling. */
+    static int diagnosticSourceRate(File playable) throws IOException {
+        requireWorker();
+        String suffix = ".native-f32.decoded.wav";
+        String name = playable.getName();
+        if (!name.endsWith(suffix) || !AudioCacheFiles.isManagedCacheFile(playable)) {
+            return probe(playable).sourceSampleRate();
+        }
+        Properties metadata = inspect(playable, new CancellationToken(), false);
+        String stored = metadata.getProperty("source.rate");
+        if (stored != null) {
+            try {
+                int rate = Integer.parseInt(stored);
+                return rate > 0 && rate <= 768000 ? rate : 0;
+            } catch (NumberFormatException malformed) {
+                return 0;
+            }
+        }
+        File sibling = new File(playable.getParentFile(), name.substring(0, name.length() - suffix.length()));
+        return AudioCacheFiles.isManagedCacheFile(sibling) && isReusableFast(sibling, playable)
+                ? probe(sibling).sourceSampleRate() : 0;
+    }
+
+    private static boolean matchesSource(File source, Properties metadata) throws IOException {
+        return source.getCanonicalPath().equals(metadata.getProperty("source.path"))
+                && Long.toString(source.length()).equals(metadata.getProperty("source.size"))
+                && Long.toString(source.lastModified()).equals(metadata.getProperty("source.modified"));
+    }
+
+    /** 只返回内部 WAV 的源摘要，不使用清单路径打开外部文件。 */
+    static String stemOriginHash(File source, File decoded) throws IOException {
+        requireWorker();
+        Properties metadata = inspect(decoded, new CancellationToken(), false);
+        String sha = metadata.getProperty("source.sha256", "");
+        return matchesSource(source, metadata) && sha.matches("[a-f0-9]{64}") ? sha : null;
+    }
+
     /** Read origin identity without trusting a filename; used only after managed-directory checks. */
-    static File originalSource(File decoded) {
+    public static File originalSource(File decoded) {
         try {
             String path = inspect(decoded, new CancellationToken(), false).getProperty("source.path");
             return path == null ? null : new File(path);
@@ -385,6 +420,7 @@ final class NativeAudioPreparation {
             manifest.setProperty("channel.mask", Long.toString(channelMask));
             manifest.setProperty("frames", Long.toString(frames));
             manifest.setProperty("rate", Integer.toString(info.outputSampleRate()));
+            manifest.setProperty("source.rate", Integer.toString(info.sourceSampleRate()));
             manifest.setProperty("channels", Integer.toString(info.outputChannels()));
             manifest.setProperty("layout", info.outputChannelLayout());
             manifest.setProperty("codec", info.codec());

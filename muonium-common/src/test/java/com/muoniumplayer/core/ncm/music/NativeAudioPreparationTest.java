@@ -18,6 +18,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NativeAudioPreparationTest {
+    @Test void cacheRecordsOriginalRateSeparatelyFromProcessedRate() throws Exception {
+        Path source = directory.resolve("original.wav");
+        Path decoded = directory.resolve("processed.wav");
+        Files.write(source, wave(44100, 2, new float[4096]));
+        NativeAudioPreparation.decodeToWav(source.toFile(), decoded.toFile(), null);
+        assertEquals(44100, NativeAudioPreparation.diagnosticSourceRate(source.toFile()));
+        assertEquals(48000, NativeAudioPreparation.probe(decoded.toFile()).sourceSampleRate());
+        assertTrue(Files.readString(decoded, java.nio.charset.StandardCharsets.ISO_8859_1)
+                .contains("source.rate=44100"));
+    }
+
     @TempDir Path directory;
 
     @Test void nativeProbeIgnoresSuffixAndRejectsFakeSignature() throws Exception {

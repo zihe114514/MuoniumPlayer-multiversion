@@ -4,3 +4,25 @@
 tasks.named('processResources', ProcessResources).configure {
     exclude '**/__pycache__/**', '**/*.pyc', '**/*.pyo'
 }
+
+// Include the Win64 bridge by default. Keep resource-only development tasks usable
+// without the native toolchain, but never silently produce an incomplete distribution.
+if (providers.gradleProperty('muoniumDx12').getOrElse('true').toBoolean()) {
+    def bridge = rootProject.file('../native/d3d12/build/muonium_d3d12.dll')
+    tasks.named('processResources', ProcessResources).configure {
+        from(bridge) { into 'muonium/native/windows-x86_64' }
+    }
+    tasks.named('jar').configure {
+        doFirst {
+            if (!bridge.isFile() || bridge.length() == 0L) {
+                throw new GradleException('Missing DX12 bridge. Build native/d3d12 first (see native/d3d12/README.md).')
+            }
+        }
+    }
+}
+
+// Tests must never read or change the desktop user's shared login or media storage.
+tasks.withType(Test).configureEach {
+    systemProperty 'muonium.accounts.instanceOnly', 'true'
+    systemProperty 'muonium.storage.instanceOnly', 'true'
+}

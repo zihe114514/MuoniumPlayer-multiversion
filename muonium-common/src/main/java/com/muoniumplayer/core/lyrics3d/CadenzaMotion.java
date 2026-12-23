@@ -5,9 +5,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * 3D 世界歌词的「心象」动效模式 —— 全屏歌词页「律动词云 · 心象」
- * （{@code CadenzaLyricRenderer}）的文字动效<b>一比一移植</b>，词云布局与镜头不移植
- * （3D 歌词的本质是飘在世界里的公告牌，2D 词云的螺旋避让/弹簧镜头在公告牌上没有意义）。
+ * 3D 世界歌词的「心象」动效。词块在公告牌平面内按行排布，不另设跟随镜头。
  *
  * <p>纯函数模块：不碰 GL、不碰 MC 类，全部数学可离线测试。姿态输出走 3D 侧现成的
  * 每字四量通道（{@code rot/dx/dy/sc}，宿主绕字中心应用），与简洁模式的落位飞入
@@ -15,9 +13,7 @@ import java.util.Random;
  *
  * <h2>与心象本体的口径对应</h2>
  * <ul>
- *   <li>心象的「块（token）」= 这里的 {@link Token}：整行按词分块（≤9 块、每块 ≤5 字、
- *       相邻单字合并），分块与动画全部是<b>行的纯函数</b>（种子 = 行文本 hash），同一行
- *       每帧画出来都一样；</li>
+ *   <li>{@link Token} 按空白和时刻变化分块，行文本决定动画种子，播放时刻决定姿态；</li>
  *   <li>心象的 dy 单位是「屏显字高」—— 这里换算成 3D 侧设计像素：乘
  *       {@link WorldLyricsState#LYRIC_SIZE}（10 设计 px，一个汉字的量级与心象 65 号
  *       档的观感比例一致）；</li>
@@ -36,9 +32,6 @@ final class CadenzaMotion {
 
     /** 进场动画时长（心象 ENTER_DURATION_MS 一比一，比简洁模式的 320ms 慢一倍，更「表演」）。 */
     static final long ENTER_DURATION_MS = 520L;
-
-    /** 出场动画占整行淡出窗口（FADE_SECONDS）的比例（心象 EXIT_SECONDS=0.5s ≈ 行淡出 0.4s 的 1.25 倍；这里按窗口比例表达）。 */
-    static final float EXIT_WINDOW_RATIO = 1.0f;
 
     /** 块的进出场动画种类（心象 Anim 枚举一比一 —— 顺序参与种子抽样，不得重排）。 */
     enum Anim {
@@ -71,7 +64,7 @@ final class CadenzaMotion {
         final Anim exit;
         final double direction;
         final double angle;
-        /** 块在整行非空白字符流里的起始下标（含空白计数的 k 轴）与字符数 —— 映射回 3D 的逐字流用。 */
+        /** 块在非空白字符流里的起始下标与字符数，不是包含空白的动画相位键。 */
         final int charOffset;
         final int charCount;
         /** 块的渲染尺寸（设计像素；布局时按整行统一字高算出）与词云落点（舞台坐标，中心原点）。 */
@@ -104,8 +97,7 @@ final class CadenzaMotion {
      * 把一行拆成块（心象 split + merge + pickHero + 随机派发的一比一，去掉了字号/落点）。
      *
      * <p>输入用 3D 侧现成的逐字时刻轴（{@code charTimes}：每个非空白字符一项、相对行始
-     * 的毫秒，词内字符共享词的时刻）与整行的文本 —— 不需要 LyricLine 对象，与简洁模式
-     * 的数据来源完全一致。时间轴缺失（全 0）时按心象的无时序路径：按空白切、时长均分。</p>
+     * 的毫秒）。相邻字符时刻变化或遇到空白时切块；没有正时刻时只按空白切块。</p>
      *
      * @param lineText  整行文本（与 SpawnedLine.lines 拼接一致）
      * @param charTimes 逐字时刻（相对行始 ms；每个非空白字符一项）
@@ -116,7 +108,7 @@ final class CadenzaMotion {
         boolean timed = hasTimedChars(charTimes);
         // 心象的 hasTimedWords 分支按词切；3D 侧的 charTimes 已把词拍平到字符，
         // 这里按「时刻变化」重组词边界 —— 同一时刻的连续非空白字符 = 一个词。
-        // offset 语义 = 非空白字符序号（与 buildGlyphs 的 n 同轴），字符数同理。
+        // 块偏移和长度只计非空白字符。调用方负责累加前面各物理行的偏移。
         StringBuilder text = new StringBuilder();
         long startMs = 0L;
         long endMs = 0L;
@@ -159,7 +151,7 @@ final class CadenzaMotion {
         if (inToken) {
             raw.add(makeToken(text.toString(), startMs, endMs, offset, count, timed));
         }
-        List<Token> merged = merge(raw, lineChars, timed, charTimes);
+        List<Token> merged = merge(raw, timed);
         return decorate(merged, lineText);
     }
 
@@ -188,7 +180,7 @@ final class CadenzaMotion {
      * 会产出 12 字的巨块。所以合并循环里对超长块按 {@link #MAX_TOKEN_CHARS} 硬切，
      * 时轴按字符均分。</p>
      */
-    private static List<Token> merge(List<Token> raw, String lineChars, boolean timed, long[] charTimes) {
+    private static List<Token> merge(List<Token> raw, boolean timed) {
         List<Token> split = new ArrayList<>();
         for (Token t : raw) {
             if (t.text.length() <= MAX_TOKEN_CHARS) {
@@ -197,14 +189,15 @@ final class CadenzaMotion {
             }
             // 超长块硬切：每片 MAX_TOKEN_CHARS 字，时轴在块内均分。
             int pieces = (int) Math.ceil(t.text.length() / (double) MAX_TOKEN_CHARS);
-            long span = Math.max(1L, t.endMs - t.startMs);
+            // 无时轴的块必须保持零时长。人为补 1 ms 会在切句的第一帧点亮整行。
+            long span = timed ? Math.max(1L, t.endMs - t.startMs) : 0L;
             int consumed = 0;
             for (int p = 0; p < pieces; p++) {
                 int take = Math.min(MAX_TOKEN_CHARS, t.text.length() - consumed);
                 String piece = t.text.substring(consumed, consumed + take);
                 long s0 = t.startMs + span * consumed / t.text.length();
                 long s1 = t.startMs + span * (consumed + take) / t.text.length();
-                split.add(new Token(piece, s0, Math.max(s1, s0 + 1L), false,
+                split.add(new Token(piece, s0, timed ? Math.max(s1, s0 + 1L) : s0, false,
                         Anim.FADE, Anim.FADE, 1.0, 0.0,
                         t.charOffset + consumed, take));
                 consumed += take;
@@ -237,7 +230,7 @@ final class CadenzaMotion {
             }
             Token last = split.get(Math.min(index + count - 1, split.size() - 1));
             int charCount = last.charOffset + last.charCount - head.charOffset;
-            merged.add(new Token(builder.toString(), head.startMs, Math.max(endMs, head.startMs + 1L),
+            merged.add(new Token(builder.toString(), head.startMs, timed ? Math.max(endMs, head.startMs + 1L) : head.startMs,
                     false, Anim.FADE, Anim.FADE, 1.0, 0.0, head.charOffset, charCount));
             index += count;
         }
@@ -435,9 +428,8 @@ final class CadenzaMotion {
     static int tokenColor(Token token, int heroIndex, long seed, int baseRgb) {
         if (token.hero) return 0xFF000000 | (baseRgb & 0xFFFFFF);
         int neutral = 0xFFF3F0FA;
-        int soft = mixRgb(baseRgb & 0xFFFFFF, neutral & 0xFFFFFF, .45);
         int hash = Math.abs((int) (seed * 31L + (long) heroIndex * 2654435761L + (long) tokenCharSeed(token)));
-        return (hash % 3 == 0 ? soft : neutral) | 0xFF000000;
+        return hash % 3 == 0 ? mixRgb(baseRgb & 0xFFFFFF, neutral & 0xFFFFFF, .45) : neutral;
     }
 
     /** 心象的 hash 里 token 序号参与了混色 —— 这里用块的首字符偏移当稳定序号。 */
@@ -477,6 +469,12 @@ final class CadenzaMotion {
         }
         double own = clamp01((positionMs - token.startMs) / (double) (token.endMs - token.startMs));
         return Math.max(0.0, 1.0 - Math.abs(own - .35) * 1.6);
+    }
+
+    // 脉冲在块结束前约 2.5% 已回到零。烘焙强度与字色同时换档，避免这几毫秒
+    // 单独烘焙一套“亮字 + 暗晕”，也避免扫光末尾先闪暗一次。
+    static float glowMultiplier(boolean active) {
+        return active ? 1f : .35f;
     }
 
     // ==================== ease 族（心象一比一，double 口径） ====================
@@ -528,18 +526,12 @@ final class CadenzaMotion {
         return n1 * u * u + .984375;
     }
 
-    // ==================== 词云布局（心象 assignAnchors/place 一比一，舞台=行文字像素平面） ====================
+    // ==================== 词云布局（舞台为行文字像素平面） ====================
 
     /** 碰撞盒在文本外撑开的留白（心象 BOX_PAD_* 一比一：单侧量；绝对下限盖住光晕）。 */
     private static final double BOX_PAD_X_FACTOR = .30;
     private static final double BOX_PAD_Y_FACTOR = .22;
     private static final double BOX_PAD_MIN = 5.0;
-
-    /** 排布尝试次数（心象 LAYOUT_ATTEMPTS）：每次换顺序/锚点密度，取重叠最小的那次。 */
-    private static final int LAYOUT_ATTEMPTS = 3;
-
-    /** 小于这个面积的重叠当作没有重叠（心象 OVERLAP_EPSILON）。 */
-    private static final double OVERLAP_EPSILON = 1e-6;
 
     /** 一块布局完成后的舞台快照：宽高与全部块落点（舞台坐标，中心原点）。 */
     static final class Stage {
@@ -563,285 +555,73 @@ final class CadenzaMotion {
         return Math.max(height * BOX_PAD_Y_FACTOR, BOX_PAD_MIN);
     }
 
-    /**
-     * 碰撞盒的放大余量：只覆盖真实会发生的缩放（hero 基础放大 × 呼吸峰值），
-     * 不再为「逐字放大」预留 —— 3D 心象的律动走呼吸，不走心象 2D 的逐字放大滑条。
-     * 余量写大会让碰撞盒比实际画出来的宽很多，锚点间距永远塞不下，
-     * 螺旋把块一个个推远 —— 间隙巨大、布局涣散（首版踩过的坑）。
-     */
     private static double boxReserve(boolean hero) {
         double base = hero ? HERO_BASE_SCALE : NORMAL_BASE_SCALE;
         return base * (1.0 + BREATH_STRENGTH);
     }
 
     /**
-     * 词云布局：给每一块定渲染尺寸、把锚点场折行、再用螺旋避让找不重叠的落点。
-     *
-     * <p>与心象的差异（各自舞台语义不同）：心象的舞台是 2D 视口、字号走档位试探；
-     * 3D 的舞台是「行的文字像素平面」—— 字号恒为烘焙档（LYRIC_SIZE），放不下时
-     * <b>舞台横向扩张</b>（横排一遍 ≤ ROW_FILL 的约束反解最小舞台宽），纵向 =
-     * 锚点折行行数 × 行高。玩家在 3D 里看的是整块公告牌，扩舞台就是让牌子更宽，
-     * 没有 2D 视口裁剪的问题。</p>
-     *
-     * @param tokens        分好块的行（decorate 之后：hero/动画已派发）
-     * @param charWidth     单字符渲染宽的度量（与绘制通道同源；逐字不同宽）
-     * @param lineHeight    行高（设计像素，3D 侧 LINE_H）
-     * @param minStageWidth 最小舞台宽（≈ 无词云时的整行宽；再窄没有意义）
+     * 按词宽折行，每行单独居中，再以固定顺序取抖动样本。落点只依赖词宽、行带与舞台边界。
+     * 保持原有的行末间距、浮点累加次序和 hero 余量，以便字号或视距改变时仍对齐。
      */
     static Stage layout(List<Token> tokens, PixelMetrics charWidth,
                         double lineHeight, double minStageWidth) {
-        // 1. 尺寸与碰撞盒：块宽 = Σ 字符宽（逐字不同宽），块高 = 行高；
-        //    碰撞盒 = 文本 + 发光留白，再乘真实动画余量（hero 放大 × 呼吸峰值）。
         int count = tokens.size();
-        double[] boxW = new double[count];
-        double[] boxH = new double[count];
-        double rowWidth = 0;
+        double padX = boxPadX(lineHeight), padY = boxPadY(lineHeight);
+        double band = lineHeight + padY * 2.0;
+        double[] advance = new double[count];
         double widest = 0;
         for (int i = 0; i < count; i++) {
             Token t = tokens.get(i);
-            double w = 0;
-            for (int c = 0; c < t.text.length(); c++) {
-                w += charWidth.widthOf(t.text.charAt(c));
-            }
-            t.width = w;
+            double width = 0;
+            for (int j = 0; j < t.text.length(); j++) width += charWidth.widthOf(t.text.charAt(j));
+            t.width = width;
             t.height = lineHeight;
-            double reserve = boxReserve(t.hero);
-            boxW[i] = (w * .5 + boxPadX(t.height)) * reserve * 2.0;
-            boxH[i] = (t.height * .5 + boxPadY(t.height)) * reserve * 2.0;
-            rowWidth += w;
-            widest = Math.max(widest, boxW[i]);
+            double box = (width * .5 + padX) * boxReserve(t.hero) * 2.0;
+            widest = Math.max(widest, box);
+            advance[i] = box;
         }
 
-        // 2. 舞台宽：调用方的最小宽与最宽块的舒展空间取大者 —— 不再按整行比例
-        //    无条件扩张：块少时把舞台撑到 78% 只会让锚点稀稀拉拉（间隙过大的另一半根源）；
-        //    放不下的块由锚点场自然折行，词云的散布由折行 + 纵向抖动表达。
         double stageWidth = Math.max(minStageWidth, widest * 1.6);
-        // 锚点间距系数：相邻块文本间隙 = 两侧碰撞盒半宽均值的 18% ——
-        // 手牵手排开而不是各留一大段真空（首版间隙过大的根源）。
-        double gapFactor = .18;
-
-        // 3. 锚点场（心象 assignAnchors 的精神 + 3D 收紧）：
-        //    相邻锚点以盒宽节奏排布 → 天然不重叠，螺旋只做微调；
-        //    每行带内再给纵向 ±0.22 行高的确定性抖动 ——
-        //    词云的「灵动」来自块不站在一条绝对直线上。
-        int[] rowOf = new int[count];
-        List<Double> rowWidths = new ArrayList<>();
-        double used = 0;
-        int rows = 0;
+        int[] ends = new int[Math.max(1, count)];
+        double[] widths = new double[ends.length];
+        int row = 0;
+        double totalHeight = band;
         for (int i = 0; i < count; i++) {
-            Token t = tokens.get(i);
-            double advance = t.width + (i + 1 < count ? (boxW[i] + boxW[i + 1]) * .5 * gapFactor : 0.0);
-            if (used > 0 && used + advance > stageWidth) {
-                rows++;
-                rowWidths.add(used);
-                used = 0;
+            // 此后只需该块的步进量，下一块仍保有原盒宽。
+            double gap = i + 1 < count ? (advance[i] + advance[i + 1]) * .5 * .18 : 0.0;
+            advance[i] = tokens.get(i).width + gap;
+            if (widths[row] > 0 && widths[row] + advance[i] > stageWidth) {
+                ends[row++] = i;
+                totalHeight += band;
             }
-            used += advance;
-            rowOf[i] = rows;
+            widths[row] += advance[i];
         }
-        rows++;
-        rowWidths.add(used);
-
-        List<Double> band = new ArrayList<>();
-        double totalHeight = 0;
-        for (int r = 0; r < rows; r++) {
-            double b = lineHeight + boxPadY(lineHeight) * 2.0;
-            band.add(b);
-            totalHeight += b;
-        }
+        ends[row] = count;
         double stageHeight = Math.max(totalHeight, lineHeight * 1.4);
-
-        double[] anchorX = new double[count];
-        double[] anchorY = new double[count];
-        double[] cursor = new double[rows];
         double y = -totalHeight * .5;
         java.util.Random scatter = new java.util.Random(0x5EEDC0DE);
-        for (int r = 0; r < rows; r++) {
-            double centreY = y + band.get(r) * .5;
-            cursor[r] = -rowWidths.get(r) * .5;
-            y += band.get(r);
-            for (int i = 0; i < count; i++) {
-                if (rowOf[i] != r) continue;
-                anchorX[i] = cursor[r] + tokens.get(i).width * .5;
-                anchorY[i] = centreY + (scatter.nextDouble() * 2.0 - 1.0)
-                        * band.get(r) * .22;
-                cursor[r] += tokens.get(i).width
-                        + (i + 1 < count ? (boxW[i] + boxW[i + 1]) * .5 * gapFactor : 0.0);
-            }
-        }
-
-        // 4. 放置：hero 最先，其余按盒子面积从大到小（心象 placementOrder 的面积序）；
-        //    3 次尝试（第 2 次锚点向中心收紧 0.72），取重叠最小的那次（心象 placeAll）。
-        Integer heroIndex = null;
-        double[] area = new double[count];
-        for (int i = 0; i < count; i++) {
-            Token t = tokens.get(i);
-            if (t.hero) heroIndex = i;
-            double reserve = boxReserve(t.hero);
-            area[i] = (t.width * .5 + boxPadX(t.height)) * reserve
-                    * (t.height * .5 + boxPadY(t.height)) * reserve;
-        }
-
-        double[] bestX = new double[count];
-        double[] bestY = new double[count];
-        double bestOverlap = Double.MAX_VALUE;
-        List<double[]> placed = new ArrayList<>();
-        for (int attempt = 0; attempt < LAYOUT_ATTEMPTS; attempt++) {
-            boolean byArea = attempt != 2;
-            double squeeze = attempt == 1 ? .72 : 1.0;
-            boolean[] taken = new boolean[count];
-            placed.clear();
-
-            int slot = 0;
-            int[] order = new int[count];
-            if (heroIndex != null) {
-                order[slot++] = heroIndex;
-                taken[heroIndex] = true;
-            }
-            if (byArea) {
-                for (int s = slot; s < count; s++) {
-                    int best = -1;
-                    for (int i = 0; i < count; i++) {
-                        if (taken[i]) continue;
-                        if (best < 0 || area[i] > area[best]) best = i;
-                    }
-                    order[s] = best;
-                    taken[best] = true;
-                }
-            } else {
-                for (int i = 0; i < count; i++) {
-                    if (!taken[i]) order[slot++] = i;
-                }
-            }
-
-            for (int oi = 0; oi < count; oi++) {
-                int i = order[oi];
+        int i = 0;
+        for (int r = 0; r <= row; r++) {
+            double centreY = y + band * .5;
+            double cursor = -widths[r] * .5;
+            while (i < ends[r]) {
                 Token t = tokens.get(i);
-                double ax = i == (heroIndex == null ? -1 : heroIndex.intValue())
-                        ? anchorX[i] : anchorX[i] * squeeze;
-                double ay = anchorY[i] * squeeze;
-                place(t, ax, ay, placed, stageWidth, stageHeight);
+                double reserve = boxReserve(t.hero);
+                double limitX = Math.max(0.0, stageWidth * .5 - (t.width * .5 + padX) * reserve);
+                double limitY = Math.max(0.0, stageHeight * .5 - (lineHeight * .5 + padY) * reserve);
+                double jitter = (scatter.nextDouble() * 2.0 - 1.0) * band * .22;
+                t.homeX = clamp(cursor + t.width * .5, -limitX, limitX);
+                t.homeY = clamp(centreY + jitter, -limitY, limitY);
+                cursor += advance[i++];
             }
-
-            double overlap = totalOverlap(placed);
-            if (overlap < bestOverlap) {
-                bestOverlap = overlap;
-                for (int i = 0; i < count; i++) {
-                    bestX[i] = tokens.get(i).homeX;
-                    bestY[i] = tokens.get(i).homeY;
-                }
-            }
-            if (bestOverlap <= OVERLAP_EPSILON) break;
-        }
-        for (int i = 0; i < count; i++) {
-            tokens.get(i).homeX = bestX[i];
-            tokens.get(i).homeY = bestY[i];
+            y += band;
         }
         return new Stage(stageWidth, stageHeight, tokens);
     }
 
-    /** 宿主量宽回调：单字符渲染宽（与逐字绘制通道同源）。 */
     interface PixelMetrics {
         double widthOf(char c);
-    }
-
-    /**
-     * 螺旋避让（心象 place 一比一）：从锚点出发的同心采样环上找第一个零重叠点；
-     * 越界候选跳过不夹取；螺旋失败再扫一遍全域网格；都失败接受重叠最小的位置。
-     */
-    private static void place(Token token, double anchorX, double anchorY, List<double[]> placed,
-                              double stageWidth, double stageHeight) {
-        double halfWidth = token.width * .5 + boxPadX(token.height);
-        double halfHeight = token.height * .5 + boxPadY(token.height);
-        double scaleUp = boxReserve(token.hero);
-        double boxWidth = halfWidth * scaleUp;
-        double boxHeight = halfHeight * scaleUp;
-
-        double limitX = Math.max(0.0, stageWidth * .5 - boxWidth);
-        double limitY = Math.max(0.0, stageHeight * .5 - boxHeight);
-
-        double originX = clamp(anchorX, -limitX, limitX);
-        double originY = clamp(anchorY, -limitY, limitY);
-
-        double bestX = originX;
-        double bestY = originY;
-        double bestOverlap = overlapArea(originX, originY, boxWidth, boxHeight, placed);
-        if (bestOverlap <= 0) {
-            commit(token, originX, originY);
-            return;
-        }
-
-        double step = Math.max(6.0, Math.min(boxWidth, boxHeight) * .5);
-        double maxRadius = Math.max(limitX, limitY) * 2.0 + Math.max(boxWidth, boxHeight);
-        for (double radius = step; radius <= maxRadius; radius += step) {
-            int samples = Math.max(10, (int) (radius / step) * 6);
-            for (int s = 0; s < samples; s++) {
-                double angle = (Math.PI * 2 * s) / samples + radius * .35;
-                double x = originX + Math.cos(angle) * radius;
-                double yy = originY + Math.sin(angle) * radius * .85;
-                if (x < -limitX || x > limitX || yy < -limitY || yy > limitY) continue;
-                double overlap = overlapArea(x, yy, boxWidth, boxHeight, placed);
-                if (overlap <= 0) {
-                    commit(token, x, yy);
-                    return;
-                }
-                if (overlap < bestOverlap) {
-                    bestOverlap = overlap;
-                    bestX = x;
-                    bestY = yy;
-                }
-            }
-        }
-
-        int cells = 29;
-        for (int ix = 0; ix < cells; ix++) {
-            double x = -limitX + 2.0 * limitX * ix / (cells - 1);
-            for (int iy = 0; iy < cells; iy++) {
-                double yy = -limitY + 2.0 * limitY * iy / (cells - 1);
-                double overlap = overlapArea(x, yy, boxWidth, boxHeight, placed);
-                if (overlap <= 0) {
-                    commit(token, x, yy);
-                    return;
-                }
-                if (overlap < bestOverlap) {
-                    bestOverlap = overlap;
-                    bestX = x;
-                    bestY = yy;
-                }
-            }
-        }
-        commit(token, bestX, bestY);
-    }
-
-    private static void commit(Token token, double x, double y) {
-        token.homeX = x;
-        token.homeY = y;
-    }
-
-    private static double overlapArea(double x, double y, double halfWidth, double halfHeight,
-                                      List<double[]> placed) {
-        double total = 0;
-        for (int i = 0; i < placed.size(); i++) {
-            double[] box = placed.get(i);
-            double dx = Math.abs(x - box[0]) - (halfWidth + box[2]);
-            double dy = Math.abs(y - box[1]) - (halfHeight + box[3]);
-            if (dx < 0 && dy < 0) total += (-dx) * (-dy);
-        }
-        return total;
-    }
-
-    private static double totalOverlap(List<double[]> placed) {
-        double total = 0;
-        for (int i = 0; i < placed.size(); i++) {
-            double[] left = placed.get(i);
-            for (int j = i + 1; j < placed.size(); j++) {
-                double[] right = placed.get(j);
-                double dx = (left[2] + right[2]) - Math.abs(left[0] - right[0]);
-                double dy = (left[3] + right[3]) - Math.abs(left[1] - right[1]);
-                if (dx > 0 && dy > 0) total += dx * dy;
-            }
-        }
-        return total;
     }
 
     private static double clamp(double value, double min, double max) {

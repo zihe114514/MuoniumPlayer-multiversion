@@ -8,8 +8,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class LyricGlyphAtlasLifecycleTest {
+
+    @SuppressWarnings("unchecked")
+    private static List<LyricGlyphAtlas.Page> pages() throws Exception {
+        Field field = LyricGlyphAtlas.class.getDeclaredField("PAGES");
+        field.setAccessible(true);
+        return (List<LyricGlyphAtlas.Page>) field.get(null);
+    }
 
     private static final class FakeHost implements LyricGlyphAtlas.Host {
         final List<Object> deleted = new ArrayList<>();
@@ -30,6 +39,182 @@ class LyricGlyphAtlasLifecycleTest {
     }
 
     @Test
+    void idleGuiReclaimsLiveAndRetiredPagesOnlyAfterAQuietInterval() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            pages.add(new LyricGlyphAtlas.Page(1, 1024, 1024));
+            LyricGlyphAtlas.releaseIfIdle(0);
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.releaseIfIdle(60_000_000_000L);
+            assertEquals(1, pages.size());
+            LyricGlyphAtlas.invalidateAll();
+            pages.add(new LyricGlyphAtlas.Page(2, 1024, 1024));
+            LyricGlyphAtlas.releaseIfIdle(89_999_999_999L);
+            assertEquals(0, host.deleted.size());
+            LyricGlyphAtlas.releaseIfIdle(90_000_000_000L);
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(List.of(1, 2), host.deleted);
+            assertEquals(0, pages.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    @DisplayName("热换字体后更换宿主，页只能由原宿主在下一帧释放")
+    void swappingHostRetiresBothGenerationsWithTheirOwner() throws Exception {
+        FakeHost original = new FakeHost();
+        FakeHost replacement = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(original);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            Object a = new Object(), b = new Object();
+            pages.add(new LyricGlyphAtlas.Page(a, 256, 256));
+            LyricGlyphAtlas.onFontChanged();
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(1, pages.size());
+            pages.add(new LyricGlyphAtlas.Page(b, 256, 256));
+            LyricGlyphAtlas.setHost(replacement);
+            assertEquals(0, pages.size());
+            assertEquals(0, original.deleted.size());
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(List.of(a, b), original.deleted);
+            assertEquals(0, replacement.deleted.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    void speculativeUploadsCannotEvictThisFramesVisiblePages() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 256, 256);
+                page.touch();
+                pages.add(page);
+            }
+            var warm = LyricGlyphAtlas.class.getDeclaredField("prewarmedThisFrame");
+            warm.setAccessible(true);
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            warm.setBoolean(null, true);
+            assertNull(probe.invoke(null, host, 800, 800));
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(0, host.deleted.size());
+            for (int i = 1; i < pages.size(); i++) pages.get(i).touch();
+            warm.setBoolean(null, true);
+            assertNotNull(probe.invoke(null, host, 800, 800));
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(List.of(0), host.deleted);
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    @DisplayName("连续换色可跨帧腾出多张冷页，仍保护热页和延迟提交")
+    void prewarmCanReclaimColdPagesAcrossFrames() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 256, 256);
+                page.touch();
+                if (i < 2) page.lastUseNanos -= 2_000_000_000L;
+                pages.add(page);
+            }
+            var warm = LyricGlyphAtlas.class.getDeclaredField("prewarmedThisFrame");
+            warm.setAccessible(true);
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            for (int i = 0; i < 2; i++) {
+                LyricGlyphAtlas.beginFrame();
+                if (i == 1) assertNull(probe.invoke(null, host, 800, 800), "正式绘制仍受防抖保护");
+                warm.setBoolean(null, true);
+                int[] at = (int[]) probe.invoke(null, host, 800, 800);
+                assertNotNull(at);
+                var added = pages.get(at[2]);
+                added.commit(at[0], at[1], 800, 800);
+                added.touch();
+                assertNull(probe.invoke(null, host, 800, 800), "同一帧不能再淘汰当前字体页");
+                assertEquals(i, host.deleted.size());
+                assertEquals(LyricGlyphAtlas.MAX_PAGES, pages.size());
+            }
+            LyricGlyphAtlas.beginFrame();
+            warm.setBoolean(null, true);
+            assertNull(probe.invoke(null, host, 800, 800), "尚未闲置一秒的页不可连续淘汰");
+            assertEquals(List.of(0, 1), host.deleted);
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    @DisplayName("换代后满页优先淘汰旧字体，同帧再建页也不误触新字体防抖")
+    void fullAtlasReusesCapacityWithoutOverwritingOldQuads() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 256, 256);
+                page.touch();
+                pages.add(page);
+            }
+            LyricGlyphAtlas.onFontChanged();
+            LyricGlyphAtlas.beginFrame();
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            for (int i = 0; i < 2; i++) {
+                int[] at = (int[]) probe.invoke(null, host, 800, 800);
+                assertEquals(LyricGlyphAtlas.MAX_PAGES - 1, at[2]);
+                pages.get(at[2]).commit(at[0], at[1], 800, 800);
+                assertEquals(LyricGlyphAtlas.MAX_PAGES, pages.size());
+            }
+            assertEquals(0, host.deleted.size());
+            LyricGlyphAtlas.beginFrame();
+            assertEquals(LyricGlyphAtlas.MAX_PAGES, host.deleted.size());
+            assertEquals(2, pages.size());
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
     @DisplayName("延迟提交下图集页失效不会在当前帧释放纹理")
     void retiredPagesWaitForNextFrameBoundary() throws Exception {
         FakeHost host = new FakeHost();
@@ -38,11 +223,7 @@ class LyricGlyphAtlasLifecycleTest {
             LyricGlyphAtlas.invalidateAll();
             LyricGlyphAtlas.beginFrame();
 
-            Field pagesField = LyricGlyphAtlas.class.getDeclaredField("PAGES");
-            pagesField.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            List<LyricGlyphAtlas.Page> pages =
-                    (List<LyricGlyphAtlas.Page>) pagesField.get(null);
+            var pages = pages();
             Object handle = new Object();
             pages.add(new LyricGlyphAtlas.Page(handle, 256, 256));
 

@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HeaderMenuHitStaticTest {
 
     private static final Path NAVIGATE = ProjectPaths.sourceFile(Paths.get(
-            "com", "muoniumplayer", "core", "screens", "ncm", "panels", "NavigateBar.java"));
+            "com", "muoniumplayer", "core", "screens", "ncm", "panels", "SidebarHeader.java"));
     private static final Path SCREEN = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "NCMScreen.java"));
 

@@ -15,7 +15,7 @@ class IslandNoticePriorityStaticTest {
 
     @Test
     void schedulerHasFourExplicitPriorityLanes() throws Exception {
-        String source = Files.readString(ISLAND);
+        String source = Files.readString(ISLAND) + Files.readString(ISLAND.resolveSibling("IslandNoticeBacklog.java"));
         assertTrue(source.contains("enum NoticePriority"));
         assertTrue(source.contains("LOW(0), NORMAL(1), INSTANT(2), HIGH(3)"));
         assertTrue(source.contains("isHighPriorityNotice"));
@@ -42,16 +42,16 @@ class IslandNoticePriorityStaticTest {
         int start = source.indexOf("public static void cancelTranscode()");
         int end = source.indexOf("/** 转码卡片", start);
         String cancel = source.substring(start, end);
-        assertTrue(cancel.contains("dropQueuedOperationLocked(channelKey)"));
+        assertTrue(cancel.contains("BACKLOG.dropQueuedOperationLocked(channelKey)"));
         assertTrue(cancel.contains("noticeChannelKey.equals(channelKey)"));
-        assertTrue(!cancel.contains("NOTICE_QUEUE.clear()"));
+        assertTrue(!cancel.contains("BACKLOG.clear()"));
     }
 
     @Test
     void completedPersistentOperationRemovesOnlyItsStaleLoader() throws Exception {
         String source = Files.readString(ISLAND);
         int start = source.indexOf("private static void completePersistentNotice");
-        int end = source.indexOf("private static NoticePriority", start);
+        int end = source.indexOf("private static void completePersistentNoticeSilently", start);
         String method = source.substring(start, end);
         assertTrue(method.contains("dropQueuedOperationLocked(channelKey)"));
         assertTrue(method.contains("noticeChannelKey.equals(channelKey)"));

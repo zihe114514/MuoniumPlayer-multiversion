@@ -39,18 +39,21 @@ class PlayQueueRoomStaticTest {
     void panelRoutesRoomModeThroughTheBridge() throws IOException {
         String body = read(PANEL);
         String sync = between(body, "private void syncRows()", "private boolean matchesRows");
-        assertTrue(sync.contains("this.roomMode ? this.room.snapshot() : CloudMusic.getQueuedNextSongs()"),
+        assertTrue(sync.contains("this.roomMode ? this.room.snapshot() : CloudMusic.queuedNextView(localView)"),
                 "房间模式没有切数据源：抽屉在房间里还在显示永远为空的本地待播段");
         String move = between(body, "private boolean moveDisplayRow", "private void endDrag");
-        assertTrue(move.contains("this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to)"),
+        assertTrue(move.contains("this.roomMode ? this.room.move(from, to) : CloudMusic.moveQueuedNext(from, to,")
+                        && move.contains("rows.get(from).music, rows.get(to).music)"),
                 "换位没有按模式分流：本地要立刻写进活队列，房间只能动暂存");
         String remove = between(body, "private void removeRow", "private void cancelDrag");
-        assertTrue(remove.contains("this.room.remove(index)") && remove.contains("CloudMusic.removeQueuedNext(index)"),
+        assertTrue(remove.contains("this.room.remove(index)") && remove.contains("CloudMusic.removeQueuedNextForUndo(index, row.music)")
+                        && remove.contains("this.roomMode != PlayQueueRoomBridge.roomActive()"),
                 "移除没有按模式分流");
-        String clear = between(body, "clearAll.setOnClickCallback", "LabelWidget clearAllText");
+        String clear = between(body, "void clearConfirmed()", "public int getItemCount()");
         assertTrue(clear.contains("this.room.clear()") && clear.contains("CloudMusic.clearQueuedNextSongs()"),
                 "清空没有按模式分流");
-        assertTrue(body.contains("this.roomMode = PlayQueueRoomBridge.roomActive();"),
+        assertTrue(body.contains("boolean nextRoom = PlayQueueRoomBridge.roomActive();")
+                        && body.contains("this.roomMode = nextRoom;"),
                 "房间模式没有每帧判定：进房/退房之后抽屉会停在旧模式上");
     }
 
@@ -65,7 +68,7 @@ class PlayQueueRoomStaticTest {
         String end = between(body, "private void endDrag", "private void removeRow");
         assertTrue(end.contains("this.room.commitMove(row.music)") && end.contains("this.room.rollbackMove()"),
                 "endDrag 没有按结局分流：提交与回滚必须是一对");
-        String cancel = between(body, "private void cancelDrag", "public boolean consumeClick");
+        String cancel = between(body, "private void cancelDrag", "private static boolean loadCover");
         assertTrue(cancel.contains("this.room.rollbackMove()"),
                 "cancelDrag 在房间模式下不回滚：界面会留下一份服务器没有过的顺序");
 
@@ -110,11 +113,11 @@ class PlayQueueRoomStaticTest {
         String begin = between(panel, "private void beginDrag", "private void updateDrag");
         assertTrue(begin.contains("!this.room.canReorder()"),
                 "没有控制权的成员也能把行提起来：松手才发现整场白拖");
-        String flow = between(panel, "flowSort.setBeforeRenderCallback", "flowSort.setOnClickCallback");
+        String flow = between(panel, "boolean canSort()", "String sortLabel()");
         assertTrue(flow.contains("this.roomMode"),
                 "「排列」在房间模式下还出现：它排的是本地待播段，房间里那份永远是空的");
-        String clearHidden = between(panel, "clearAll.setBeforeRenderCallback", "clearAll.setOnClickCallback");
-        assertTrue(clearHidden.contains("!this.room.canClear()"),
+        String clearHidden = between(panel, "boolean canClearForEmbed()", "void cancelDragForEmbed()");
+        assertTrue(clearHidden.contains("!this.roomMode || this.room.canClear()"),
                 "没有控制权的成员看得到「清空」：一颗按了只会被拒的按钮");
         String rowFlags = between(panel, "private void applyRowLayout", "private void syncRows");
         assertTrue(rowFlags.contains("this.room.canRemove(row.slot)"),

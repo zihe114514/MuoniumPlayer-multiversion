@@ -114,6 +114,19 @@ class SpringAnimationPerformanceTest {
         assertEquals(5.0, animation.getCurrentPosition());
     }
 
+    @Test void hardSeekCancelsBothDelayedTargetsAndParameters() {
+        SpringAnimation animation = new SpringAnimation(5);
+        animation.setTargetPosition(500, .2);
+        animation.setParams(new SpringParams(2, 50, 80, false), .3);
+        animation.snapTo(-10);
+        assertTrue(animation.isArrived());
+        for (int i = 0; i < 80; i++) animation.update(.016);
+        assertEquals(-10, animation.getCurrentPosition());
+        animation.setTargetPosition(20);
+        animation.update(.05);
+        assertTrue(animation.getCurrentPosition() > -10);
+    }
+
     @Test void changingParametersDuringMotionPreservesMomentum() throws Exception {
         SpringAnimation animation = new SpringAnimation();
         animation.setTargetPosition(90.0);

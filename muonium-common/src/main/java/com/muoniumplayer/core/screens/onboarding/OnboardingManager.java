@@ -6,9 +6,7 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 /**
  * 播放器开启决策的唯一入口。
  *
- * <p>只有两态：没做完设置 → 引导；做完或跳过 → 播放器。那枚描出来的「hello」<b>不是一页</b>，
- * 而是引导页自己挂着的覆盖层（见 {@code OnboardingOverlay}），所以它不该出现在这里的分支里——
- * 否则玩家收层的那一刻会看见界面换了一屏。</p>
+ * <p>未完成时由同一个 OnboardingScreen 承载问候、偏好与详细设置。完成或跳过后直接打开播放器。</p>
  */
 public final class OnboardingManager implements SharedConstants {
     private OnboardingManager() {
@@ -16,6 +14,10 @@ public final class OnboardingManager implements SharedConstants {
 
     public static boolean shouldShow() {
         return !OnboardingState.isCompleted();
+    }
+
+    public static void replay() {
+        api.displayScreen(new OnboardingScreen(true));
     }
 
     public static void openPlayerEntry() {
@@ -26,19 +28,12 @@ public final class OnboardingManager implements SharedConstants {
         }
     }
 
-    public static void finish(OnboardingScreen screen) {
-        OnboardingState.markCompleted();
-        api.displayScreen(NCMScreen.getInstance());
-    }
-
     public static void skip(OnboardingScreen screen) {
-        // 跳过是对首次运行设置的显式 opt-out。既有设置
-        //和账号入口仍可从普通播放器 UI 访问。
-        skipAll();
+        // Leaving an unfinished guide must not grant completion.
+        api.displayScreen(OnboardingState.isCompleted() ? NCMScreen.getInstance() : null);
     }
 
-    /** 覆盖层上按 ESC：连引导一起不要，直接进播放器。 */
-    public static void skipAll() {
+    static void completeGuide() {
         OnboardingState.markCompleted();
         api.displayScreen(NCMScreen.getInstance());
     }

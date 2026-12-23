@@ -1,13 +1,13 @@
 package com.muoniumplayer.party;
 
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.ImportedPlaylistStore;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
-import com.muoniumplayer.core.ncm.music.LocalPlaylistStore;
+import com.muoniumplayer.core.ncm.music.library.ImportedPlaylistStore;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
+import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 
 import java.util.ArrayList;
@@ -86,7 +86,7 @@ public final class MpRoomPlaylists {
     /** 当前平台账号歌单那一段的分组名；网易云之外的平台把名字写在界面上，省得用户以为串了号。 */
     private static String accountGroup() {
         try {
-            MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
+            MusicPlatform platform = MusicServices.getCurrentPlatform();
             if (platform == null || platform == MusicPlatform.NETEASE) return "我的网易云歌单";
             return "我的" + platform.getDisplayName() + "歌单";
         } catch (Throwable ignored) {
@@ -103,8 +103,8 @@ public final class MpRoomPlaylists {
      */
     private static List<PlayList> accountPlaylists() {
         try {
-            MusicPlatform platform = NeteaseMusicService.getCurrentPlatform();
-            if (platform == MusicPlatform.QQ) return NeteaseMusicService.getQQUserPlaylistsSnapshot();
+            MusicPlatform platform = MusicServices.getCurrentPlatform();
+            if (platform == MusicPlatform.QQ) return MusicServices.QQ.getQQUserPlaylistsSnapshot();
             if (platform == MusicPlatform.KUGOU) return KuGouMusicService.getUserPlaylistsSnapshot();
             if (platform == MusicPlatform.BILIBILI) return BilibiliFavoriteService.getUserPlaylistsSnapshot();
             if (platform == MusicPlatform.QISHUI) return QishuiMusicService.getUserPlaylistsSnapshot();

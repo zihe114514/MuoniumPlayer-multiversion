@@ -37,7 +37,7 @@ class AutomixCueMarkerStaticTest {
     private static final Path LYRICS = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "MusicLyricsPanel.java"));
     private static final Path MODEL = ProjectPaths.sourceFile(Paths.get(
-            "com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java"));
+            "com", "muoniumplayer", "core", "screens", "hud", "PlaybackHudSection.java"));
 
     private static String read(Path path) throws IOException {
         return new String(java.nio.file.Files.readAllBytes(path), StandardCharsets.UTF_8);
@@ -60,13 +60,14 @@ class AutomixCueMarkerStaticTest {
     }
 
     @Test
-    @DisplayName("记号画在拖拽判定之后，命中链一行未动")
+    @DisplayName("记号画在拖拽和预期会话校验之后")
     void drawingStaysBehindTheHitTest() throws IOException {
         String controls = read(CONTROLS);
         // 控制栏那处进度条（ProgressStrip）：命中走 pressed + seekToMillis，画记号必须排在整块
         // 判定之后，否则新增语句会插进「按下—拖动—松开」那套记账中间。
         ordered(controls, "拖拽命中在前、记号在后",
-                "CloudMusic.seekToMillis((float) (this.dragFraction * total));",
+                "this.pressed && !playback.continues(pressFrame)",
+                "CloudMusic.seekToMillis((float) (this.dragFraction * total), pressFrame.expectedSession());",
                 "drawAutomixCue(x, lineY");
 
         String lyrics = read(LYRICS);

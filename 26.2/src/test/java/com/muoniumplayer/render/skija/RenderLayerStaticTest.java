@@ -34,6 +34,19 @@ import com.muoniumplayer.testsupport.ProjectPaths;
  */
 class RenderLayerStaticTest {
 
+    @Test
+    @DisplayName("独立 HUD 重绘随快照保存绘制目标和视口")
+    void hudSnapshotCapturesTargetAndViewport() throws IOException {
+        String host = Files.readString(ProjectPaths.versionJava()
+                .resolve("com/muoniumplayer/render/skija/SkijaHost.java"));
+        int capture = host.indexOf("void capture() {");
+        int valid = host.indexOf("valid = true;", capture);
+        assertTrue(capture >= 0 && valid > capture);
+        String body = host.substring(capture, valid);
+        assertTrue(body.contains("GL_FRAMEBUFFER_BINDING"));
+        assertTrue(body.contains("GL_VIEWPORT, SAVED_VIEWPORT"));
+    }
+
     private static final Path MAIN_JAVA = ProjectPaths.sharedJava();
     private static final Path MAIN_RESOURCES = ProjectPaths.sharedResources();
     // fabric.mod.json / mixins.json 是 Fabric 侧独有的资源，多加载器化之后

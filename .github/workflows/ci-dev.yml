@@ -15,12 +15,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dx12:
+    name: Build DX12 bridge (Win64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure Win64 JNI bridge
+        run: cmake -S native/d3d12 -B native/d3d12/build -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_CXX_FLAGS=/utf-8
+      - name: Compile DX12 bridge
+        run: cmake --build native/d3d12/build --config Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dx12-win64
+          path: native/d3d12/build/Release/muonium_d3d12.dll
+          if-no-files-found: error
+          retention-days: 7
+
   # ---------------------------------------------------------------
-  # 七棵版本树各自独立 Gradle 构建（JDK / 映射 / 插件各不同，禁止合并）。
+  # 九棵版本树各自独立 Gradle 构建（JDK / 映射 / 插件各不同，禁止合并）。
   # gradle.properties 钉了本机 JDK 绝对路径与本机代理（127.0.0.1:7890），
   # CI 上两者都不存在 —— 由 Sanitize 步骤在工作副本里摘除。
   # ---------------------------------------------------------------
   build-and-test:
+    needs: dx12
     name: ${{ matrix.tree }} - ${{ matrix.loader }}
     runs-on: ubuntu-latest
     strategy:
@@ -52,7 +73,10 @@ jobs:
           - tree: "1.21.11 recode"
             loader: neoforge
             java: 21
-          # 26.1.2 / 26.2 / 26.3 → Java 25（官方 jar 无混淆，release 25）
+          - tree: "1.7.10-lwjgl3ify"
+            loader: client
+            java: 25
+          # 26.1.2 / 26.2 / 26.3 / 26.4 → Java 25（官方 jar 无混淆，release 25）
           - tree: "26.1.2"
             loader: fabric
             java: 25
@@ -69,12 +93,23 @@ jobs:
             loader: fabric
             java: 25
           - tree: "26.3"
+            loader: neoforge
+            java: 25
+          - tree: "26.4"
+            loader: fabric
+            java: 25
+          - tree: "26.4"
             loader: neoforge
             java: 25
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dx12-win64
+          path: native/d3d12/build
 
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
@@ -135,12 +170,55 @@ jobs:
           ./gradlew ":${{ matrix.loader }}:test" ":${{ matrix.loader }}:build" \
             --console=plain --stacktrace
 
+      - name: Verify lwjgl3ify release
+        if: matrix.loader == 'client'
+        working-directory: 1.7.10-lwjgl3ify
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^mod_version=//p' gradle.properties)
+          jar="client/build/libs/MuoniumPlayer-1.7.10-lwjgl3ify-$version.jar"
+          src=client/src/main/java/com/muoniumplayer
+          grep -Fq "public static final String MOD_VERSION = \"$version\";" "$src/MuoniumPlayerClient.java"
+          grep -Fq "public static final String VERSION = \"$version\";" "$src/core/MuoniumPlayerExtension.java"
+          unzip -p "$jar" mcmod.info | jq -e --arg v "$version" 'any(.[]; .modid == "muonium" and .version == $v and .mcversion == "1.7.10")'
+          unzip -p "$jar" META-INF/MANIFEST.MF | grep -F 'FMLCorePlugin: com.muoniumplayer.loader.transform.PlayerPlugin'
+          unzip -p "$jar" META-INF/MANIFEST.MF | grep -F 'FMLCorePluginContainsFMLMod: true'
+          for entry in compat/gl/RawGl core/screens/onboarding/OnboardingManager core/music/source/MuCredentialStore \
+                       loader/transform/PlayerPlugin loader/transform/PlayerTransformer compat/mc/CineProbe compat/mc/PlayerEffects; do
+            unzip -tq "$jar" "com/muoniumplayer/$entry.class"
+          done
+          unzip -tq "$jar" META-INF/muonium/ffmpeg/muonium-ffmpeg-audio.jar
+
+      - name: Verify bundled DX12 bridge
+        if: matrix.loader != 'client'
+        shell: bash
+        working-directory: ${{ matrix.tree }}/${{ matrix.loader }}/build/libs
+        env:
+          BRIDGE: ${{ github.workspace }}/native/d3d12/build/muonium_d3d12.dll
+        run: |
+          set -euo pipefail
+          test -s "$BRIDGE"
+          shopt -s nullglob
+          count=0
+          for jar in MuoniumPlayer-*.jar; do
+            case "$jar" in *-sources.jar|*-dev.jar|*-javadoc.jar) continue ;; esac
+            unzip -p "$jar" muonium/native/windows-x86_64/muonium_d3d12.dll | cmp - "$BRIDGE"
+            count=$((count + 1))
+          done
+          test "$count" -eq 1
+
       - name: Upload jars
         uses: actions/upload-artifact@v4
         with:
           name: jars-${{ matrix.tree }}-${{ matrix.loader }}
           # 只归档主 jar：build/libs 里混着 *-sources.jar（约 9 MB），那是给
           # 开发者看源码用的，CI 归档不需要
-          path: ${{ matrix.tree }}/*/build/libs/MuoniumPlayer-*.jar
+          path: |
+            ${{ matrix.tree }}/${{ matrix.loader }}/build/libs/MuoniumPlayer-*.jar
+            !**/*-slim.jar
+            !**/*-sources.jar
+            !**/*-dev.jar
+            !**/*-javadoc.jar
           if-no-files-found: error
           retention-days: 7

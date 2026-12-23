@@ -59,7 +59,7 @@ public final class ViPER {
     };
 
     // —— 扩展（非上游 ViPER）：JamesDSP 混响，挂在 ViPER 全链之后、输出段之前 ——
-    private final JdspReverb jdspReverb_ = new JdspReverb();
+    private final JdspReverb jdspReverb_ = JdspReverb.forMusic();
     /** 当前 JamesDSP 混响参数（采样率变化时按它重建）。 */
     private ViPERParams.JdspReverbParams jdspReverbParams_ = new ViPERParams.JdspReverbParams();
 
@@ -202,7 +202,10 @@ public final class ViPER {
             }
 
             float[] ptr = waveBuffer_.getBuffer();
+            var meter = convolver_.getEnable() ? repackage.com.jsyn.engine.AudioDiagnostics.current() : null;
+            long start = meter == null ? 0 : System.nanoTime();
             int ret = convolver_.process(ptr, ptr, size);
+            if (meter != null) meter.recordConvolution(System.nanoTime() - start);
             ret = vhe_.process(ptr, ptr, ret);
             waveBuffer_.setBufferOffset(ret);
 
@@ -387,6 +390,7 @@ public final class ViPER {
         }
 
         for (SoftwareLimiter limiter : softwareLimiters_) {
+            limiter.setSampleRate(samplingRate_);
             limiter.reset();
         }
     }
@@ -884,6 +888,13 @@ public final class ViPER {
 
     public int getConvolverKernelID() {
         return convolver_.getKernelID();
+    }
+
+    /** Reserve the block latency of each enabled stage before a live preset handoff. */
+    public int startupFrames() {
+        return SoftwareLimiter.K_LOOKAHEAD
+                + (convolver_.getEnable() ? MatrixConvolver.K_SEGMENT_SIZE : 0)
+                + (vhe_.getEnable() ? VHE.CONV_SIZE : 0);
     }
 
     // —— 小工具：越界枚举值安全映射（C++ 为未定义行为，预设实际取值恒在界内） ——

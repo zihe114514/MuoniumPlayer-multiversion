@@ -167,9 +167,9 @@ class KuGouPlaybackTest {
     @Test
     void preparationTriesOriginalBackupsBeforeStandardRecovery() throws Exception {
         String source = Files.readString(ProjectPaths.sharedJava()
-                .resolve("com/muoniumplayer/core/ncm/music/CloudMusic.java"));
-        int start = source.indexOf("private File getMusicFile(");
-        int end = source.indexOf("private File getValidationFallbackFile(", start);
+                .resolve("com/muoniumplayer/core/ncm/music/PlaybackDeckFactory.java"));
+        int start = source.indexOf("static File getMusicFile(");
+        int end = source.indexOf("private static File getValidationFallbackFile(", start);
         assertTrue(start >= 0 && end > start);
         String preparation = source.substring(start, end);
         int backups = preparation.indexOf("Music.kuGouBackupUrls(playUrl)");

@@ -36,7 +36,12 @@ class QualityMenuStaticTest {
     void menuShowsTheFiveSPlayerTiersWithTheirLabels() {
         assertEquals(List.of(Quality.STANDARD, Quality.HIGHER, Quality.EXHIGH, Quality.LOSSLESS, Quality.HIRES),
                 List.of(ControlsBar.MENU_QUALITIES),
-                "菜单档位变了：应当只有 SPlayer 的五档（环绕 / 沉浸 / 母带是网易云独有的，不进这张菜单）");
+                "常用页保留五档");
+        assertEquals(List.of(Quality.LOSSLESS, Quality.HIRES, Quality.JYEFFECT, Quality.SKY, Quality.JYMASTER),
+                List.of(ControlsBar.MORE_QUALITIES));
+        var available = java.util.EnumSet.copyOf(List.of(ControlsBar.MENU_QUALITIES));
+        available.addAll(List.of(ControlsBar.MORE_QUALITIES));
+        assertEquals(java.util.EnumSet.allOf(Quality.class), available);
         assertEquals("标准 (LQ)", ControlsBar.menuQualityLabel(Quality.STANDARD));
         assertEquals("较高 (SQ)", ControlsBar.menuQualityLabel(Quality.HIGHER));
         assertEquals("极高 (HQ)", ControlsBar.menuQualityLabel(Quality.EXHIGH));
@@ -65,7 +70,7 @@ class QualityMenuStaticTest {
                 "音质菜单又排成了多列：SPlayer 的 SPopselect 是单列");
         assertFalse(body.contains("qualityTierIcon"),
                 "选项里又画上了档位图标：SPlayer 的选项只有文字");
-        assertEquals(1, count(body, "final int optionRow = index;"),
+        assertEquals(1, count(body, "buildQualityOption(qualitySelector, menuWidth, hover, index);"),
                 "选项不再是自上而下一列：读的顺序应当就是档位从低到高");
         // 菜单比那颗按钮宽，所以对齐的是右边缘（按钮贴在页脚右侧），只有放不下才顶回去。
         assertTrue(flat(body).contains("qualitySelector.getRelativeX() + qualitySelector.getWidth() - menuWidth"),
@@ -104,16 +109,13 @@ class QualityMenuStaticTest {
         String ticking = between(body, "private void advanceQualityMenu()", "private void buildQualityMenu(");
         assertFalse(ticking.contains("Interpolations.interpolate"),
                 "展开动画又回到帧耦合指数：没有时长也没有终点，读起来是「先窜一下再慢慢糊住」");
-        assertTrue(ticking.contains("System.nanoTime"), "没有自己的真实时间来源");
-        assertTrue(ticking.contains("QUALITY_MAX_FRAME_MS"),
-                "没有单帧上限：切后台回来一帧跨过整条曲线，展开过程直接被跳过");
+        assertTrue(ticking.contains("qualityMenuAnimation.update(qualityMenuOpen, SPlayerStyle.frameNanos(), SheetClock.speed())"));
+        assertTrue(body.contains("QUALITY_OPEN_MS, QUALITY_CLOSE_MS, QUALITY_MAX_FRAME_MS"));
         // 倍率只该有一份，第二份迟早和 HUD 编辑器里那一档对不上。
         assertTrue(ticking.contains("SheetClock.speed()"), "时长没有过「界面切换动画速度」倍率");
         assertFalse(ticking.contains("playerUiSwitchSpeed"),
                 "播放条自己写了一份 playerUiSwitchSpeed：该复用 SheetClock.speed()");
-        // 线性推进到端点再套曲线：中途反悔（连点按钮）才能从当前位置原路折回。
-        assertTrue(ticking.contains("qualityMenuOpen ? frameMs : -frameMs"),
-                "退场不是从当前位置往回走：进场没播完就关，会先跳回全开再重来");
+        // 反向、同帧与长帧的行为由 ReversibleProgressTest 覆盖。
         String constants = between(body, "QUALITY_OPEN_MS", "QUALITY_MAX_FRAME_MS");
         assertTrue(constants.contains("QUALITY_OPEN_MS = ") && constants.contains("QUALITY_CLOSE_MS = "),
                 "进退场时长常量被拆走了");

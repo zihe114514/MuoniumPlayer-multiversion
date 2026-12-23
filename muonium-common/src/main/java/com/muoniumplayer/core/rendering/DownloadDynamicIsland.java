@@ -1,9 +1,13 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
+
+import com.muoniumplayer.core.rendering.BounceNoticeStack.BounceRow;
+import static com.muoniumplayer.core.rendering.IslandNoticeBacklog.*;
+
 import com.muoniumplayer.automix.ui.AutomixIslandRenderer;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 
-import com.muoniumplayer.compat.gl.GL11;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
@@ -18,19 +22,16 @@ import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
 import com.muoniumplayer.core.rendering.svg.SmilSvg;
 import com.muoniumplayer.core.rendering.svg.SvgPlayback;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.Location;
 
 import java.awt.Color;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.SkijaHudCache;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.types.RRect;
 
@@ -45,35 +46,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     private static final DownloadDynamicIsland INSTANCE = new DownloadDynamicIsland();
 
-    /**
-     * 关闭播放器后的单次轻量落地脉冲。
-     *
-     * <p>只保留一次正向压缩/回弹，不再做多周期摆动。这样从播放器表面交给胶囊时
-     * 轮廓是连续的，且只需很短的反馈窗口，不会把收尾阶段拖成第二段重动画。</p>
-     */
-    private static double absorbWave(double phase) {
-        double clamped = DynamicIslandMath.clamp01(phase);
-        return Math.sin(Math.PI * clamped) * (1.0 - clamped);
-    }
-
-    private static final int PLAYER_LAYOUT_PREWARM_DELAY_FRAMES = 45;
-    private static int hudFramesBeforePlayerPrewarm;
-    private static boolean playerLayoutPrewarmed;
-
-    /**
-     * 上一帧 HUD 中岛屿在屏幕上的实际轮廓，已包含配置缩放、入场缩放、
-     * 可见性偏移以及吸收回弹。
-     */
+    private static final PlayerIslandLanding LANDING = new PlayerIslandLanding();
     private static boolean playerSurfaceTransition;
-    /** 播放器已抵达岛屿锚点；现在施加撞击形变。 */
+    /** 真实岛上一帧的轮廓，已包含用户缩放、入场偏移与回弹。 */
     private static final double[] LIVE_ANCHOR_BOUNDS = {-1.0, -1.0, -1.0, -1.0, -1.0};
-    /** 交接岛屿不得重播正常的从上方滑入的入场动画。 */
-    private static boolean playerAbsorbImpact;
-    private static long playerAbsorbStartedAt;
-    /** 现代岛屿轮廓，灵感来自药丸、玻璃、紧凑状态和卡片表面。 */
-    private static boolean suppressPlayerEntryAnimation;
-    /** 关闭交接的轻量反馈；结束后立即交给常驻岛的正常可见性动画。 */
-    private static final long PLAYER_ABSORB_FEEDBACK_MS = 260L;
     private static final double COMPACT_WIDTH = 40.0;
     private static final double COMPACT_HEIGHT = 16.0;
     private static final double TOP_MARGIN = 6.0;
@@ -156,6 +132,19 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
      * 轮换跳过（{@code cycleStyle}）、直设拒绝（设置模型 {@code setIslandStyle}），
      * 渲染侧另有 {@link #getStyle()} 的兜底。桌面恒可选。</p>
      */
+    /**
+     * 当前灵动岛是否依赖实时屏幕/世界背景折射或毛玻璃采样。
+     * 为 true 时不能合入按帧率节流的 HUD 离屏缓存，必须走帧末实时背景采集后的顶层通道。
+     */
+    public static boolean needsLivePostCompositeBackdrop() {
+        if (!com.muoniumplayer.render.skija.GlassBackdrop.wanted()) {
+            return false;
+        }
+        DynamicIslandStyle style = getStyle();
+        return style == DynamicIslandStyle.LIQUID_GLASS
+                || com.muoniumplayer.core.settings.HudConfig.glassSurfaceIsland;
+    }
+
     public static boolean isStyleSelectable(DynamicIslandStyle style) {
         return !com.muoniumplayer.core.rendering.GlassMobileTier.active()
                 || style != DynamicIslandStyle.LIQUID_GLASS;
@@ -178,19 +167,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         publishNotice(IslandNoticeType.STYLE, "灵动岛样式", getStyleName());
     }
 
-    private static volatile boolean downloading;
-    private static volatile double downloadProgress;
-    private static volatile String downloadSpeed = "0 b/s";
-    private static volatile long downloadStartedAt;
-    private static volatile long downloadCompletedAt;
-    private static volatile boolean transcoding;
-    private static volatile double transcodeProgress;
-    /**
-     * 当前持久卡片放弃的绝对时刻。每个状态通道只捕获一次，因此重复的
-     * "仍在处理" 更新（再次点击刷新、重试解析）再也无法把截止时间往后推，
-     * 从而让岛屿永久卡在加载状态。
-     */
-    private static volatile long transcodeProgressAdvancedAt;
+    private static final IslandDownload DOWNLOAD = new IslandDownload();
+    private static TranscodeProgress transcode = TranscodeProgress.IDLE;
 
     private static volatile IslandNoticeType noticeType = IslandNoticeType.NONE;
     private static volatile String noticeTitle = "";
@@ -198,13 +176,16 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static volatile long noticeShownAt;
     private static volatile long noticeRevision;
     private static volatile boolean noticePersistent;
-    /** 仅对属于多消息队列中的普通通知为 true。 */
     private static final Object NOTICE_QUEUE_LOCK = new Object();
-    private static final Deque<QueuedNotice> NOTICE_QUEUE = new ArrayDeque<QueuedNotice>();
-    private enum NoticePriority {
-        LOW(0), NORMAL(1), INSTANT(2), HIGH(3);
-        final int rank;
-        NoticePriority(int rank) { this.rank = rank; }
+    private static final IslandNoticeBacklog BACKLOG = new IslandNoticeBacklog();
+    private static final IslandNoticeHistory HISTORY = new IslandNoticeHistory();
+
+    public static List<String> recentNotices() {
+        List<IslandNoticeHistory.RecentNotice> snapshot;
+        synchronized (NOTICE_QUEUE_LOCK) {
+            snapshot = HISTORY.snapshot();
+        }
+        return IslandNoticeHistory.format(snapshot);
     }
     /** 动画展开后的边界；紧凑入场/出场仍由 {@link #expansion} 驱动。 */
     private static final long PLAYLIST_REFRESH_NOTICE_TIMEOUT_MILLIS = 30_000L;
@@ -225,7 +206,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static volatile long noticeBudgetMillis;
     private static boolean noticeProtectedResume;
     private static String noticeChannelKey="";
-    private static volatile String transcodeChannelKey="TRANSCODING";
     private final IslandVisibleClock completionVisibleClock = new IslandVisibleClock();
     private volatile long acknowledgedCompletionAt;
     /**
@@ -265,12 +245,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private double expansionDurationMillis;
     private long expansionLastNanos;
     private boolean expansionClockInitialized;
-    private float visibilityStart;
-    private double visibilityElapsedMillis;
-    private double visibilityDurationMillis;
-    private long visibilityLastNanos;
-    private boolean visibilityClockInitialized;
-    private boolean visibilityClockTarget;
+    private boolean expansionFromPlayer;
+    private final VisibilityClock visibilityClock = new VisibilityClock();
+    private final FrameDelta islandFrames = new FrameDelta();
     private double previousMotionX = Double.NaN;
     private double previousMotionY = Double.NaN;
     private double previousMotionWidth = Double.NaN;
@@ -295,7 +272,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     /** 上一帧的纳秒时刻；0 表示还没跑过第一帧。弹簧按真实 dt 积分，帧率无关。 */
     private long bounceLastFrameNanos;
     /** 堆叠通知行的到达时刻，按「类型+文案」对齐，每行算自己的淡入淡出。 */
-    private final List<BounceRow> bounceRows = new ArrayList<BounceRow>();
+    private final BounceNoticeStack bounceRows = new BounceNoticeStack();
     /** 本帧的秒级帧间隔；弹簧与底色渐变共用，一帧只能推进一次时间戳。 */
     private double bounceFrameDelta = 1.0 / 60.0;
 
@@ -384,12 +361,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 不依赖绘制的失效维护：跳过覆盖层、换屏、失焦和资源重载也必须取消旧交互。 */
     public static void maintainMusicCardContext() {
+        if (LANDING.active()) LANDING.expire(System.nanoTime());
         MusicCapsuleCard.observePlayback();
         startTrackNoticeIfNeeded();
         Object screen = IslandVisibilityGate.chatScreenIdentity();
         boolean replaced = screen != INSTANCE.musicCardChatScreen;
         INSTANCE.musicCardChatScreen = screen;
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
+        // HUD 判定空闲时已在缓存命中前调用这里，不能等到绘制岛时才唤醒。
+        SkijaHudCache.observePlayerList(scene.playerListVisible);
         boolean valid = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand
                 && !playerSurfaceTransition && IslandVisibilityGate.allowTrackNoticeOverlay(scene,
                 IslandVisibilityGate.isChatOpen(), playerSurfaceTransition)
@@ -445,7 +425,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
         boolean chat = IslandVisibilityGate.isChatOpen();
         boolean enabled = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand
-                && !playerSurfaceTransition && !playerAbsorbImpact
+                && !playerSurfaceTransition && !LANDING.active()
                 && IslandVisibilityGate.allowTrackNoticeOverlay(scene, chat, playerSurfaceTransition);
         return INSTANCE.musicCardInteraction.claimsSurface(enabled, chat, MusicCapsuleCard.frameHasMusic(),
                 HudConfig.islandExpandTrigger);
@@ -496,7 +476,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /**
      * 常驻内容与通知内容之间的交叉淡入进度：1 为常驻状态栏，0 为通知/下载卡片。
-     * 常驻不是一种通知，因此它只参与这一层内容混合，完全不进 {@link #NOTICE_QUEUE}。
+     * 常驻不是一种通知，因此它只参与这一层内容混合，完全不进 {@link #BACKLOG}。
      */
     private float ambientBlend;
     private boolean previousAlwaysOn;
@@ -509,8 +489,27 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     // 布局轴几何 + 自带的 correction 矩阵层：一单位 = 恒定物理像素，与 GUI Scale 档位无关。
     // 括号由本方法自己进出（owned 守卫防嵌套），调用方零改动；HUD 编辑器的预览路径
     // （renderEditorPreview）不走这里 —— 编辑器已提供同一层外层矩阵，再包就是双乘。
+    private static boolean hudOverlayDeferred;
+
+    /** Marks whether the in-game island is deferred to the post-composite pass this frame. */
+    public static void setHudOverlayDeferred(boolean deferred) {
+        hudOverlayDeferred = deferred;
+    }
+
+    /** Renders the in-game island and transition ring inside a post-composite pass. */
+    public static void renderPostCompositeHudIsland() {
+        maintainMusicCardContext();
+        if (!IslandVisibilityGate.capture().anyScreenOpen) {
+            render();
+            if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
+        }
+    }
+
     /** HUD 与 Screen 二选一绘制；切歌时不能在聊天栏下方再合成旧的一帧卡片。 */
     public static void renderHudOverlay() {
+        if (hudOverlayDeferred) {
+            return;
+        }
         maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
@@ -523,33 +522,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (!com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()) {
             com.muoniumplayer.core.management.FontAssetDownload.pollFromRenderThread();
         }
-        prewarmPlayerLayoutOnce();
         boolean ownedLayout = !RenderSystem.FIXED_SCALE;
         if (ownedLayout) WindowAdaptiveScale.beginForced();
         try {
             INSTANCE.renderInternal();
         } finally {
             if (ownedLayout) WindowAdaptiveScale.end();
-        }
-    }
-
-    private static void prewarmPlayerLayoutOnce() {
-        if (playerLayoutPrewarmed) return;
-        if (++hudFramesBeforePlayerPrewarm < PLAYER_LAYOUT_PREWARM_DELAY_FRAMES) return;
-        // 播放器转场/收尾正在播时整树预热（控件树重建 + 主页构造）会把几十毫秒的重活砸进
-        // 形变帧 —— 典型场景：进世界后立刻开播放器，第 45 帧正好落在展开动画中段。
-        // 顺延到转场不再忙的 HUD 空闲帧再执行（isBusy 含完全展开态：播放器已经真开过的
-        // 话，预热本就失去了服务对象，本次会话不再执行是无害的正确行为）；闸门未置位，
-        // 下一帧到期直接重试。
-        if (com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.isBusy()) {
-            return;
-        }
-        try {
-            NCMScreen.prewarmLayout();
-            playerLayoutPrewarmed = NCMScreen.isLayoutPrewarmComplete();
-        } catch (Throwable t) {
-            // 预热永远不允许影响 HUD；真正打开播放器时 initGui 仍会走完整布局。
-            System.err.println("[MuoniumPlayer] 播放器布局预热失败: " + t);
         }
     }
 
@@ -565,7 +543,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             INSTANCE.completionVisibleClock.pause();
             return false;
         }
-        return INSTANCE.visibility > .001f || playerAbsorbImpact
+        return INSTANCE.visibility > .001f || LANDING.active()
                 || noticeType != IslandNoticeType.NONE || AutomixTransitionAnimation.islandFrame() != null
                 || needsTrackNoticeOverlay();
     }
@@ -574,21 +552,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return !scene.playerUiOpen && IslandVisibilityGate.allowSurface(scene);
     }
 
-    /** 紧凑岛屿的基础颜色，在 t=0 时被播放器形变使用。 */
+    /** 全屏转场或搜索接手表面，上一段回弹到此结束。 */
     public static void beginPlayerSurfaceTransition() {
         playerSurfaceTransition = true;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = true;
+        LANDING.cancel();
+        SkijaHudCache.markDirty();
     }
 
     /** 播放器展开结束后清理形变状态；全局岛仍须等玩家离开播放器界面才可绘制。 */
     public static void finishPlayerSurfaceTransition() {
         if (!playerSurfaceTransition) return;
         playerSurfaceTransition = false;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = false;
+        LANDING.cancel();
         INSTANCE.visibility = 0f;
         INSTANCE.expansion = 0.0;
         INSTANCE.contentAlpha = 0f;
@@ -608,12 +583,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         musicCardOwnsSurface = false;
     }
 
-    /** 即使没有正在进行的下载，HUD 编辑器也使用此实时尺寸预览。 */
+    /** 反向收起时，前一段展开可能还没有跑到重置岛时钟的那一帧。 */
     public static void preparePlayerAbsorb() {
-        playerSurfaceTransition = true;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = true;
+        beginPlayerSurfaceTransition();
+        INSTANCE.resetExpansionClock();
+        INSTANCE.resetMotionBlur();
         INSTANCE.visibility = HudConfig.dynamicIslandEnabled ? 1f : 0f;
         INSTANCE.expansion = 0.0;
         INSTANCE.contentAlpha = 0f;
@@ -629,21 +603,23 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         musicCardOwnsSurface = false;
     }
 
-    /** 在使用紧凑图标后，于全局岛屿中显示当前主题。 */
+    /** 换屏与第一次 HUD 绘制之间也可能立即重开，先发布紧凑落点。 */
     public static void beginPlayerAbsorbImpact() {
         playerSurfaceTransition = false;
-        playerAbsorbImpact = true;
-        playerAbsorbStartedAt = System.currentTimeMillis();
-        suppressPlayerEntryAnimation = true;
         INSTANCE.visibility = HudConfig.dynamicIslandEnabled ? 1f : 0f;
+        if (HudConfig.dynamicIslandEnabled) {
+            double[] bounds = getAnchorBounds();
+            System.arraycopy(bounds, 0, LIVE_ANCHOR_BOUNDS, 0, bounds.length);
+            double scale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
+            LANDING.start(System.nanoTime(), bounds[2] / scale, bounds[3] / scale);
+        }
+        SkijaHudCache.markDirty();
     }
 
-    /** 在全局岛屿中显示实际生效的全屏播放器缩放。 */
     public static void cancelPlayerSurfaceTransition() {
         playerSurfaceTransition = false;
-        playerAbsorbImpact = false;
-        playerAbsorbStartedAt = 0L;
-        suppressPlayerEntryAnimation = false;
+        LANDING.cancel();
+        SkijaHudCache.markDirty();
     }
 
     /**
@@ -667,22 +643,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 ? (MusicCapsuleCard.rowContentActive() ? MusicCapsuleCard.ROW_HEIGHT : COMPACT_HEIGHT)
                 : COMPACT_HEIGHT));
 
-        /** 显示持久化的音乐音量及配套的进度指示。 */
-        /** 显示稳定的转码卡片；进度更新只移动进度条，不会重启入场动画。 */
-        if (playerAbsorbImpact && playerAbsorbStartedAt > 0L) {
-            double phase = DynamicIslandMath.clamp01((System.currentTimeMillis() - playerAbsorbStartedAt)
-                    / (double) PLAYER_ABSORB_FEEDBACK_MS);
-            double wave = absorbWave(phase);
-            localWidth *= 1.0 + .28 * wave;
-            localHeight *= 1.0 - .36 * wave;
-        }
 
         double configuredScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
         double width = localWidth * configuredScale;
         double height = localHeight * configuredScale;
         double localRadius = compactRadius(style, localHeight);
-        /** 更新转码进度，但不发布新的通知版本。 */
-        // 停滞的解码器会停止移动进度条；下方的看门狗正是对此作出响应。
         // 锚点恒按布局轴上报（与岛渲染同一轴），不随 FIXED_SCALE 状态翻转；
         // 消费方（播放器转场、岛内搜索）用 WindowAdaptiveScale.islandToCurrent* 折算。
         double centerX = RenderSystem.getLayoutWidth() * .5;
@@ -693,7 +658,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return new double[]{x, y, width, height, localRadius * configuredScale};
     }
 
-    /** 在配置的完成保持时长内显示已校验的转换结果。 */
+    /** 正在显示的岛按上一帧取样，收起目标始终用未变形的紧凑轮廓。 */
     public static double[] getLiveAnchorBounds() {
         if (INSTANCE.visibility > .72
                 && LIVE_ANCHOR_BOUNDS[2] > 1.0 && LIVE_ANCHOR_BOUNDS[3] > 1.0) {
@@ -721,6 +686,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     // 它。直接完成该状态通道；否则岛屿会一直停留在"转码中"，
+    // Per-frame editor geometry is separate from the compact anchor used by player transitions.
+    private double[] previewBounds;
+
+    public static double[] renderMeasuredPreview() {
+        INSTANCE.previewBounds = null;
+        renderEditorPreview();
+        return INSTANCE.previewBounds;
+    }
+
     public static void renderEditorPreview() {
         INSTANCE.renderPreviewInternal();
     }
@@ -752,10 +726,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     /** 仅在配置的模型返回可用证据后才完成实时卡片。 */
     public static void beginTranscode(String trackName, String sourceFormat, String targetFormat) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            transcoding = true;
-            transcodeProgress = 0.0;
-            transcodeProgressAdvancedAt = System.currentTimeMillis();
-            transcodeChannelKey=operationKey(IslandNoticeType.TRANSCODING,trackName);
+            transcode = TranscodeProgress.start(operationKey(IslandNoticeType.TRANSCODING, trackName), System.currentTimeMillis());
             publishOperation(IslandNoticeType.TRANSCODING,"音频转码",
                     formatTranscodeValue(trackName,sourceFormat,targetFormat),trackName);
         }
@@ -763,34 +734,21 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 模型尝试失败并回退到确定性分析后的终止状态。 */
     public static void updateTranscodeProgress(double progress) {
-        synchronized (NOTICE_QUEUE_LOCK) { updateTranscodeProgressLocked(progress); }
+        synchronized (NOTICE_QUEUE_LOCK) { transcode = transcode.advance(transcode.channel(), progress, System.currentTimeMillis()); }
     }
 
     /** Late callbacks from an older track cannot drive the current track's loader. */
     public static void updateTranscodeProgress(String trackName, double progress) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            if (operationKey(IslandNoticeType.TRANSCODING,trackName).equals(transcodeChannelKey)) {
-                updateTranscodeProgressLocked(progress);
-            }
+            transcode = transcode.advance(operationKey(IslandNoticeType.TRANSCODING, trackName), progress, System.currentTimeMillis());
         }
-    }
-
-    private static void updateTranscodeProgressLocked(double progress) {
-        if (!transcoding) return;
-        double clamped = DynamicIslandMath.clamp01(progress);
-        if (clamped > transcodeProgress) transcodeProgressAdvancedAt = System.currentTimeMillis();
-        transcodeProgress = clamped;
     }
 
     /** 通报一次已校验的新歌单收藏。 */
     public static void finishTranscode(String trackName, String sourceFormat, String targetFormat,
                                        long elapsedMillis) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            if (operationKey(IslandNoticeType.TRANSCODING,trackName).equals(transcodeChannelKey)) {
-                transcoding = false;
-                transcodeProgress = 1.0;
-                transcodeProgressAdvancedAt = 0L;
-            }
+            transcode = transcode.end(operationKey(IslandNoticeType.TRANSCODING, trackName), true);
         }
         /** 通报单独校验过的空操作状态，而不声称新增成功。 */
         /** 通报请求未被目标歌单的 trackIds 校验通过。 */
@@ -805,7 +763,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
      * 但有意不对该容器转码。
      */
     public static void cancelTranscode() {
-        synchronized (NOTICE_QUEUE_LOCK) { cancelTranscodeLocked(transcodeChannelKey); }
+        synchronized (NOTICE_QUEUE_LOCK) { cancelTranscodeLocked(transcode.channel()); }
     }
 
     public static void cancelTranscode(String trackName) {
@@ -815,15 +773,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     private static void cancelTranscodeLocked(String channelKey) {
-        if (channelKey.equals(transcodeChannelKey)) {
-            transcoding = false;
-            transcodeProgress = 0.0;
-            transcodeProgressAdvancedAt = 0L;
-        }
-        dropQueuedOperationLocked(channelKey);
+        transcode = transcode.end(channelKey, false);
+        BACKLOG.dropQueuedOperationLocked(channelKey);
         if (noticeType == IslandNoticeType.TRANSCODING && noticeChannelKey.equals(channelKey)) {
             long now=System.currentTimeMillis();
-            QueuedNotice next=pollNextNoticeLocked(now);
+            QueuedNotice next=BACKLOG.pollNextNoticeLocked(now);
             if (next != null) restoreQueuedNoticeLocked(next,now);
             else publishActiveNoticeLocked(IslandNoticeType.NONE,"","",false,false,now);
         }
@@ -1198,7 +1152,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 gdSourceChannelKey());
     }
 
-
     /** 网易云解灰搜索属于取流内部过程，成功/失败结果按最终起播或错误路径展示。 */
     public static void showNeteaseUnblockSearching(String trackName) {
     }
@@ -1314,21 +1267,15 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
         synchronized (NOTICE_QUEUE_LOCK) {
             if (safeType == IslandNoticeType.NONE) return; // 取消必须走自己的通道，不能全队列清空。
+            HISTORY.remember(safeType, safeTitle, safeValue, now);
             boolean latestOnly = isInstantStateChannel(safeType) || persistent
                     || safeType == IslandNoticeType.AUTOMIX_BLENDING || isLowestPriorityNotice(safeType);
             long originalDeadline=0L;
             if (persistent) {
-                for (QueuedNotice waiting:NOTICE_QUEUE) {
-                    if (waiting.persistent && waiting.channelKey.equals(channelKey)) originalDeadline=waiting.deadlineAt;
-                }
-                dropQueuedOperationLocked(channelKey);
+                originalDeadline = BACKLOG.replaceOperation(channelKey);
             } else if (isLowestPriorityNotice(safeType)) {
-                java.util.Iterator<QueuedNotice> iterator=NOTICE_QUEUE.iterator();
-                while (iterator.hasNext()) {
-                    QueuedNotice waiting=iterator.next();
-                    if (isLowestPriorityNotice(waiting.type) && waiting.channelKey.equals(channelKey)) iterator.remove();
-                }
-            } else if (latestOnly) dropQueuedNoticesOfTypeLocked(safeType);
+                BACKLOG.dropTelemetry(channelKey);
+            } else if (latestOnly) BACKLOG.dropQueuedNoticesOfTypeLocked(safeType);
             boolean sameTelemetryChannel = isLowestPriorityNotice(safeType)
                     && isLowestPriorityNotice(noticeType) && noticeChannelKey.equals(channelKey);
             if (latestOnly && noticePersistent == persistent && noticeChannelKey.equals(channelKey)
@@ -1354,72 +1301,13 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 if (persistent && originalDeadline > 0L) noticeDeadlineAt=originalDeadline;
                 return;
             }
-            markQueuedNoticesUseQueueIntervalLocked();
+            BACKLOG.markQueuedNoticesUseQueueIntervalLocked();
             QueuedNotice waiting=new QueuedNotice(safeType,safeTitle,safeValue,persistent,true,expiresAt,
                     -1L,persistent ? originalDeadline > 0L ? originalDeadline
                     : now + persistentNoticeTimeoutMillis(safeType) : 0L);
             waiting.channelKey=channelKey;
-            enqueueQueuedNoticeLocked(waiting);
+            BACKLOG.enqueueQueuedNoticeLocked(waiting);
         }
-    }
-
-    private static void enqueueQueuedNoticeLocked(QueuedNotice notice) {
-        enqueueQueuedNoticeLocked(notice,false);
-    }
-
-    private static void enqueueQueuedNoticeLocked(QueuedNotice notice,boolean resumeBeforePeers) {
-        if (notice == null) return;
-        if (NOTICE_QUEUE.isEmpty() || (resumeBeforePeers ? NOTICE_QUEUE.peekLast().priority.rank > notice.priority.rank
-                : NOTICE_QUEUE.peekLast().priority.rank >= notice.priority.rank)) {
-            NOTICE_QUEUE.addLast(notice);
-            return;
-        }
-        Deque<QueuedNotice> reordered = new ArrayDeque<QueuedNotice>(NOTICE_QUEUE.size() + 1);
-        boolean inserted = false;
-        for (QueuedNotice current : NOTICE_QUEUE) {
-            if (!inserted && (current.priority.rank < notice.priority.rank
-                    || resumeBeforePeers && current.priority.rank == notice.priority.rank)) {
-                reordered.addLast(notice);
-                inserted = true;
-            }
-            reordered.addLast(current);
-        }
-        if (!inserted) reordered.addLast(notice);
-        NOTICE_QUEUE.clear();
-        NOTICE_QUEUE.addAll(reordered);
-    }
-
-    private static void dropQueuedOperationLocked(String channelKey) {
-        java.util.Iterator<QueuedNotice> iterator=NOTICE_QUEUE.iterator();
-        while (iterator.hasNext()) {
-            QueuedNotice waiting=iterator.next();
-            if (waiting.persistent && waiting.channelKey.equals(channelKey)) iterator.remove();
-        }
-    }
-
-    /** 丢掉队列里所有同类通知。用于「同一件事只保留最新那一张卡」。 */
-    private static void dropQueuedNoticesOfTypeLocked(IslandNoticeType type) {
-        java.util.Iterator<QueuedNotice> iterator = NOTICE_QUEUE.iterator();
-        while (iterator.hasNext()) {
-            if (iterator.next().type == type) iterator.remove();
-        }
-    }
-
-    /**
-     * 取下一条<b>仍然有效</b>的排队通知。
-     *
-     * <p>带时效的通知（目前只有智能过渡）过期就直接丢弃：它描述的是一件正在发生的事，等它排到时
-     * 事情已经结束了，弹出来只会误导。丢弃发生在出队这一刻，所以它既不会抢别人的位置，也不会
-     * 因为前面排了几张卡就把自己变成一张过期卡。</p>
-     *
-     * @return 下一条可显示的通知，队列里已经没有有效通知时返回 {@code null}
-     */
-    private static QueuedNotice pollNextNoticeLocked(long now) {
-        while (!NOTICE_QUEUE.isEmpty()) {
-            QueuedNotice next = NOTICE_QUEUE.removeFirst();
-            if (next.expiresAt <= 0L || now < next.expiresAt) return next;
-        }
-        return null;
     }
 
     // 而不是从与当前常驻岛屿不匹配的紧凑药丸起步。
@@ -1432,10 +1320,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                                                  String title,String value,String channelKey) {
         long now = System.currentTimeMillis();
         synchronized (NOTICE_QUEUE_LOCK) {
-            dropQueuedOperationLocked(channelKey);
+            BACKLOG.dropQueuedOperationLocked(channelKey);
             if (noticeType == loadingType && noticePersistent && noticeChannelKey.equals(channelKey)) {
-                boolean queueMode = !NOTICE_QUEUE.isEmpty();
-                if (queueMode) markQueuedNoticesUseQueueIntervalLocked();
+                HISTORY.remember(resultType, safeNoticeValue(title, "状态"), safeNoticeValue(value, "—"), now);
+                boolean queueMode = !BACKLOG.isEmpty();
+                if (queueMode) BACKLOG.markQueuedNoticesUseQueueIntervalLocked();
                 publishActiveNoticeLocked(resultType, safeNoticeValue(title, "状态"),
                         safeNoticeValue(value, "—"), false, queueMode, now);
                 return;
@@ -1448,59 +1337,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     private static void completePersistentNoticeSilently(IslandNoticeType loadingType, String channelKey) {
         long now = System.currentTimeMillis();
         synchronized (NOTICE_QUEUE_LOCK) {
-            dropQueuedOperationLocked(channelKey);
+            BACKLOG.dropQueuedOperationLocked(channelKey);
             if (noticeType != loadingType || !noticePersistent || !noticeChannelKey.equals(channelKey)) return;
-            QueuedNotice next = pollNextNoticeLocked(now);
+            QueuedNotice next = BACKLOG.pollNextNoticeLocked(now);
             if (next != null) restoreQueuedNoticeLocked(next, now);
             else publishActiveNoticeLocked(IslandNoticeType.NONE, "", "", false, false, now);
         }
-    }
-
-    private static NoticePriority noticePriority(IslandNoticeType type, boolean persistent) {
-        if (isLowestPriorityNotice(type)) return NoticePriority.LOW;
-        if (isHighPriorityNotice(type)) return NoticePriority.HIGH;
-        if (isInstantStateChannel(type)) return NoticePriority.INSTANT;
-        return NoticePriority.NORMAL;
-    }
-
-    private static boolean isHighPriorityNotice(IslandNoticeType type) {
-        return type == IslandNoticeType.PLAYBACK_ERROR
-                || type == IslandNoticeType.NETWORK_ERROR
-                || type == IslandNoticeType.REFRESH_ERROR
-                || type == IslandNoticeType.PLAYLIST_TRACK_ADD_ERROR
-                || type == IslandNoticeType.GD_SOURCE_ERROR
-                || type == IslandNoticeType.MODEL_INFERENCE_FAILURE
-                ;
-    }
-
-    private static boolean isLowestPriorityNotice(IslandNoticeType type) {
-        return type == IslandNoticeType.LISTENING_DURATION_SUCCESS
-                || type == IslandNoticeType.LISTENING_DURATION_ERROR
-                // 上报进行中与上报结果是同一条遥测链路，优先级必须一致，否则"上报中"会插到
-                // 用户触发的反馈前面，而它的结果卡片还老实排在后面。
-                || type == IslandNoticeType.NETEASE_UPLOADING
-                || type == IslandNoticeType.RECENT_PLAY_SUCCESS || type == IslandNoticeType.RECENT_PLAY_ERROR;
-    }
-
-    /**
-     * 状态镜像通道：这条通知报的是「某样东西<b>现在</b>是什么」，不是「刚刚发生了什么」。
-     *
-     * <p>判据只有一条：同一通道永远只有一份真相，旧值不是「已经播过了的历史」，而是「已经
-     * 不成立了的假消息」。主题、灵动岛样式、播放器大小、当前音质、暂停/继续全是这一类 ——
-     * 它们原先走的是普通事件通道，于是连点五次主题就是 5 × 2.1 秒把五个早已作废的主题名挨个
-     * 放给人看（回弹胶囊那款还会把它们叠成五行一起显示）。这里把它们改成：顶掉当前那张卡，
-     * 并且队列里同类的过期副本当场作废。</p>
-     *
-     * <p>反面清单：一次下载、一次上报、一次加入歌单、一次播放失败都是<b>事件</b>，发生了 N 件
-     * 就该看见 N 件，不许进这个集合。</p>
-     */
-    private static boolean isInstantStateChannel(IslandNoticeType type) {
-        return type == IslandNoticeType.THEME
-                || type == IslandNoticeType.STYLE
-                || type == IslandNoticeType.SCALE
-                || type == IslandNoticeType.VOLUME
-                || type == IslandNoticeType.QUALITY
-                || type == IslandNoticeType.PLAYBACK_TOGGLE;
     }
 
     // 让图标安全地位于圆角轮廓内部，并在文字前留出真正的间距。
@@ -1511,13 +1353,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         QueuedNotice interrupted=new QueuedNotice(noticeType,noticeTitle,noticeValue,noticePersistent,
                 noticeUsesQueueInterval,noticeExpiresAt,remaining,noticeDeadlineAt);
         interrupted.channelKey=noticeChannelKey;
-        enqueueQueuedNoticeLocked(interrupted,true);
-    }
-
-    private static void markQueuedNoticesUseQueueIntervalLocked() {
-        for (QueuedNotice notice : NOTICE_QUEUE) {
-            notice.useQueueInterval = true;
-        }
+        BACKLOG.enqueueQueuedNoticeLocked(interrupted,true);
     }
 
     private static void publishActiveNoticeLocked(IslandNoticeType type, String title, String value,
@@ -1581,33 +1417,24 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     private static void advanceQueuedNotice(long now) {
         synchronized (NOTICE_QUEUE_LOCK) {
-            List<QueuedNotice> timedOut=new ArrayList<QueuedNotice>();
-            java.util.Iterator<QueuedNotice> waitingIterator=NOTICE_QUEUE.iterator();
-            while (waitingIterator.hasNext()) {
-                QueuedNotice waiting=waitingIterator.next();
-                boolean stalled=waiting.type == IslandNoticeType.TRANSCODING && waiting.persistent
-                        && waiting.channelKey.equals(transcodeChannelKey) && transcodeProgressAdvancedAt > 0L
-                        ? now - transcodeProgressAdvancedAt >= TRANSCODE_STALL_TIMEOUT_MILLIS
-                        : waiting.persistent && waiting.deadlineAt > 0L && now >= waiting.deadlineAt;
-                if (stalled) { waitingIterator.remove(); timedOut.add(waiting); }
-            }
-            for (QueuedNotice waiting:timedOut) enqueueQueuedNoticeLocked(timeoutNotice(waiting));
+            List<QueuedNotice> timedOut = BACKLOG.removeExpired(now, transcode, TRANSCODE_STALL_TIMEOUT_MILLIS);
+            for (QueuedNotice waiting:timedOut) BACKLOG.enqueueQueuedNoticeLocked(timeoutNotice(waiting));
             if (!timedOut.isEmpty() && noticeType != IslandNoticeType.NONE
                     && noticePriority(noticeType,noticePersistent).rank < NoticePriority.HIGH.rank) {
                 preserveActiveQueuedNoticeLocked(now);
-                QueuedNotice urgent=pollNextNoticeLocked(now);
+                QueuedNotice urgent=BACKLOG.pollNextNoticeLocked(now);
                 if (urgent != null) restoreQueuedNoticeLocked(urgent,now);
             }
             if (noticeType == IslandNoticeType.NONE) {
-                QueuedNotice ready=pollNextNoticeLocked(now);
+                QueuedNotice ready=BACKLOG.pollNextNoticeLocked(now);
                 if (ready != null) restoreQueuedNoticeLocked(ready,now);
                 return;
             }
 
             if (noticePersistent) {
                 if (isPersistentNoticeTimedOut(now)) {
-                    boolean queueMode = !NOTICE_QUEUE.isEmpty();
-                    if (queueMode) markQueuedNoticesUseQueueIntervalLocked();
+                    boolean queueMode = !BACKLOG.isEmpty();
+                    if (queueMode) BACKLOG.markQueuedNoticesUseQueueIntervalLocked();
                     if (noticeType == IslandNoticeType.REFRESHING) {
                         publishActiveNoticeLocked(IslandNoticeType.REFRESH_ERROR, "歌单同步超时",
                                 "30 秒内未收到结果 · 请稍后重试", false, queueMode, now);
@@ -1618,10 +1445,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         publishActiveNoticeLocked(IslandNoticeType.PLAYLIST_TRACK_ADD_ERROR, "加入歌单超时",
                                 "20 秒内未收到确认 · 请稍后重试", false, queueMode, now);
                     } else if (noticeType == IslandNoticeType.TRANSCODING) {
-                        if (noticeChannelKey.equals(transcodeChannelKey)) {
-                            transcoding = false;
-                            transcodeProgress = 0.0;
-                        }
+                        transcode = transcode.end(noticeChannelKey, false);
                         publishActiveNoticeLocked(IslandNoticeType.PLAYBACK_ERROR, "转码无响应",
                                 "30 秒内解码进度没有变化 · 已结束提示", false, queueMode, now);
                     } else if (noticeType == IslandNoticeType.MODEL_INFERENCE) {
@@ -1630,7 +1454,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     } else {
                         // 通知刷新保持岛屿本身稳定。上一份文案向上退出，
                         // 最新值从下方进入；快速更新由 renderInternal 合并，
-                        QueuedNotice next = pollNextNoticeLocked(now);
+                        QueuedNotice next = BACKLOG.pollNextNoticeLocked(now);
                         if (next != null) {
                             restoreQueuedNoticeLocked(next,now);
                         } else {
@@ -1643,7 +1467,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             boolean realTimeExpired=noticeExpiresAt > 0L && now >= noticeExpiresAt;
             if (!realTimeExpired && NOTICE_VISIBLE_CLOCK.elapsed() < noticeBudgetMillis) return;
 
-            QueuedNotice next = pollNextNoticeLocked(now);
+            QueuedNotice next = BACKLOG.pollNextNoticeLocked(now);
             if (next != null) {
                 restoreQueuedNoticeLocked(next,now);
                 return;
@@ -1659,9 +1483,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : waiting.type == IslandNoticeType.PLAYLIST_TRACK_ADDING ? IslandNoticeType.PLAYLIST_TRACK_ADD_ERROR
                 : waiting.type == IslandNoticeType.MODEL_INFERENCE ? IslandNoticeType.MODEL_INFERENCE_FAILURE
                 : IslandNoticeType.PLAYBACK_ERROR;
-        if (waiting.type == IslandNoticeType.TRANSCODING && waiting.channelKey.equals(transcodeChannelKey)) {
-            transcoding=false; transcodeProgress=0.0;
-        }
+        if (waiting.type == IslandNoticeType.TRANSCODING) transcode = transcode.end(waiting.channelKey, false);
         return new QueuedNotice(error,waiting.title + "超时",waiting.value + " · 未收到完成结果，请稍后重试",
                 false,true,0L);
     }
@@ -1669,9 +1491,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     // 而不是不断重启该过渡。
     private static boolean isPersistentNoticeTimedOut(long now) {
         if (noticeShownAt <= 0L) return false;
-        if (noticeType == IslandNoticeType.TRANSCODING && noticeChannelKey.equals(transcodeChannelKey)) {
+        if (noticeType == IslandNoticeType.TRANSCODING && noticeChannelKey.equals(transcode.channel())) {
             // 转码检测真实进度的停滞，其余持久通道仍按自身的原始截止时间。
-            long advancedAt = transcodeProgressAdvancedAt;
+            long advancedAt = transcode.advancedAt();
             return advancedAt > 0L && now - advancedAt >= TRANSCODE_STALL_TIMEOUT_MILLIS;
         }
         return noticeDeadlineAt > 0L && now >= noticeDeadlineAt;
@@ -1686,93 +1508,39 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (type == IslandNoticeType.MODEL_INFERENCE) return MODEL_INFERENCE_TIMEOUT_MILLIS;
         return DEFAULT_PERSISTENT_NOTICE_TIMEOUT_MILLIS;
     }
-    private static final class QueuedNotice {
-        private final IslandNoticeType type;
-        private final String title;
-        private final String value;
-        private final boolean persistent;
-        private final NoticePriority priority;
-        private boolean useQueueInterval;
-        /** 出队后仍然有效的截止时刻；{@code <= 0} 表示永不过期。 */
-        private final long expiresAt;
-        private final long remainingVisibleMillis;
-        private final long deadlineAt;
-        private String channelKey;
-
-        private QueuedNotice(IslandNoticeType type, String title, String value,
-                             boolean persistent, boolean useQueueInterval, long expiresAt) {
-            this(type,title,value,persistent,useQueueInterval,expiresAt,-1L,0L);
-        }
-
-        private QueuedNotice(IslandNoticeType type,String title,String value,boolean persistent,
-                             boolean useQueueInterval,long expiresAt,long remainingVisibleMillis,long deadlineAt) {
-            this.channelKey=type.name();
-            this.remainingVisibleMillis=remainingVisibleMillis;
-            this.deadlineAt=deadlineAt;
-            this.type = type;
-            this.title = title;
-            this.value = value;
-            this.persistent = persistent;
-            this.priority = noticePriority(type, persistent);
-            this.useQueueInterval = useQueueInterval;
-            this.expiresAt = expiresAt;
-        }
-    }
 
     private static String safeNoticeValue(String value, String fallback) {
         return value == null || value.trim().isEmpty() ? fallback : value.trim();
     }
 
-    // 紧凑的均衡器使播放质量通知区别于其他状态。
     public static boolean isDownloadActive() {
-        return downloading || INSTANCE.completing
-                || downloadCompletedAt > 0L && downloadCompletedAt != INSTANCE.acknowledgedCompletionAt;
+        var snapshot = DOWNLOAD.snapshot();
+        return snapshot.running() || INSTANCE.completing || snapshot.awaitingReceipt(INSTANCE.acknowledgedCompletionAt);
     }
 
-    // 不要使用固定基线：Fontello 字形有不同的上伸部和
     public static void beginDownload() {
-        downloadProgress = 0.0;
-        downloadSpeed = "0 b/s";
-        downloadCompletedAt = 0L;
-        downloadStartedAt = System.currentTimeMillis();
-        downloading = true;
+        DOWNLOAD.begin(System.currentTimeMillis());
     }
 
-    // 下伸部边界。按度量居中可让每个左侧通知图标保持在
     public static void updateProgress(double progress) {
-        downloadProgress = DynamicIslandMath.clamp01(progress);
-        if (progress >= 1.0) {
-            downloadCompletedAt = System.currentTimeMillis();
-            downloading = false;
-        }
+        DOWNLOAD.update(progress, System.currentTimeMillis());
     }
 
     public static void updateSpeed(String speed) {
-        downloadSpeed = speed == null ? "" : speed;
+        DOWNLOAD.speed(speed);
     }
 
-    // 其圆形底盘的中央。
     public static void finishDownload() {
-        downloadProgress = 1.0;
-        downloadCompletedAt = System.currentTimeMillis();
-        downloading = false;
+        DOWNLOAD.update(1, System.currentTimeMillis());
     }
 
     /** 清除本次下载的进度与完成停留状态。 */
     public static void cancelDownload() {
-        downloadProgress = 0.0;
-        downloadStartedAt = 0L;
-        downloadCompletedAt = 0L;
-        downloading = false;
+        DOWNLOAD.cancel();
     }
 
     private void renderInternal() {
         long now = System.currentTimeMillis();
-        if (playerAbsorbImpact && now - playerAbsorbStartedAt >= PLAYER_ABSORB_FEEDBACK_MS) {
-            playerAbsorbImpact = false;
-            playerAbsorbStartedAt = 0L;
-            suppressPlayerEntryAnimation = false;
-        }
         advanceQueuedNotice(now);
         if (playerSurfaceTransition) {
             pauseNoticeClock();
@@ -1781,18 +1549,18 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             MusicCapsuleCard.INSTANCE.cancelConfirmation();
             return;
         }
-        double rawProgress = DynamicIslandMath.clamp01(downloadProgress);
-        boolean activeDownload = downloading;
+        var download = DOWNLOAD.snapshot();
+        double rawProgress = download.progress();
+        boolean activeDownload = download.running();
         final double sourceTranscodeProgress;
-        long sourceStartedAt = downloadStartedAt;
-        long sourceCompletedAt = downloadCompletedAt;
+        long sourceStartedAt = download.startedAt();
+        long sourceCompletedAt = download.completedAt();
         final long sourceNoticeShownAt, sourceNoticeExpiresAt, sourceNoticeRevision;
         final IslandNoticeType sourceNoticeType;
         final String sourceNoticeTitle, sourceNoticeValue;
         final boolean sourceNoticePersistent, sourceNoticeQueueMode;
         synchronized (NOTICE_QUEUE_LOCK) {
-            sourceTranscodeProgress=noticeChannelKey.equals(transcodeChannelKey)
-                    ? DynamicIslandMath.clamp01(transcodeProgress) : 0.0;
+            sourceTranscodeProgress = transcode.progressFor(noticeChannelKey);
             sourceNoticeShownAt=noticeShownAt; sourceNoticeExpiresAt=noticeExpiresAt;
             sourceNoticeRevision=noticeRevision; sourceNoticeType=noticeType;
             sourceNoticeTitle=noticeTitle; sourceNoticeValue=noticeValue;
@@ -1802,34 +1570,22 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // 合成回调可能晚于调度，也可能由独立混音圆环开启；实际绘制时仍使用相同场合门禁。
         IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
         if (!allowLiveSurface(scene)) {
-            // 直接把动画状态归零而不是原地冻结：下次允许显示时照常播一次入场，
-            // 不会从上次被打断的半展开姿态突然跳出来。
-            visibility = 0f;
-            expansion = 0.0;
-            contentAlpha = 0f;
-            ambientBlend = 0f;
-            animatedExpandedWidth = -1.0;
-            animatedExpandedHeight = -1.0;
-            resetMotionBlur();
-            resetExpansionClock();
-            previousAlwaysOn = false;
-            ambientSnapshot = IslandAmbientStatus.EMPTY;
-            ambientSampledAt = 0L;
-            cardOpen = 0.0;
-            cardOpenTarget = false;
-            musicCardInteraction.reset();
-            MUSIC_CARD_BOUNDS = null;
-            musicCardDrawnSnapshot = null;
-            MUSIC_CARD_ANCHOR_BOUNDS = null;
-            musicCardOwnsSurface = false;
-            previousMusicCardOwnsSurface = false;
-            musicCardMotionBlur.reset();
-            pauseNoticeClock();
-            completionVisibleClock.pause();
-            return;
+            // 玩家列表只允许已显示的岛播完退场，不能开启新的覆盖层。
+            if (!VisibilityClock.canExit(scene, visibility)) {
+                resetBlockedSurface();
+                return;
+            }
         }
 
         boolean enabled = HudConfig.dynamicIslandEnabled;
+        long animationNanos = System.nanoTime();
+        if (LANDING.active()) {
+            if (enabled && !scene.playerListVisible) LANDING.advance(animationNanos);
+            else LANDING.cancel();
+            // 空闲 HUD 可降到 10Hz。只在交接期间要求下一显示帧重画。
+            SkijaHudCache.markDirty();
+        }
+        boolean playerAbsorbImpact = LANDING.active();
         // Playback is sampled once by maintainMusicCardContext before any HUD/Screen gate.
         CloudMusic.PlaybackSnapshot playback = MusicCapsuleCard.currentSnapshot();
         MusicCapsuleCard.updateTrackNoticePlayback(playback);
@@ -1906,7 +1662,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     contentTransition = 0f;
                     noticeCopyTransition = 1f;
                     shownAt = sourceNoticeShownAt > 0L ? sourceNoticeShownAt : now;
-                } else if (ambientBlend > .5f) {
+                } else if (ambientBlend > .5f || sourceNoticeType == IslandNoticeType.NONE
+                        || observedNoticeType == IslandNoticeType.NONE) {
                     // 从常驻状态栏切到通知：交叉淡入交给 ambientBlend 处理，这里不能再放出上一条
                     // 通知的残留文案，否则会看到一条早就过期的旧消息闪一下再被顶掉。
                     noticeCopyTransition = 1f;
@@ -1987,9 +1744,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 && sourceNoticeShownAt > 0L
                 && now >= sourceNoticeShownAt
                 && (sourceNoticeExpiresAt <= 0L || now < sourceNoticeExpiresAt);
-        double frameDelta = Math.min(4.0, Math.max(0.0, RenderSystem.getFrameDeltaTime()));
+        // HUD 与合成后回调都会刷新全局帧差，岛只采样自己的两次绘制。
+        double frameMillis = IslandVisibleClock.animationMillis(islandFrames.sampleForward(animationNanos));
         boolean surfaceBlocked = musicCardSurfaceBlockedNow();
-        tickMusicCardState(surfaceBlocked, frameDelta * 10.0);
+        tickMusicCardState(surfaceBlocked, frameMillis);
         final boolean cardOwnsFrame = musicCardClaimsSurface();
         /*
          * 下载生命周期（上方进度插值、完成判定与动画状态机）始终读真实状态，不随场合改写。
@@ -2034,48 +1792,31 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : IslandAmbientStatus.expansionTarget(shown, ambientMode, !ambient.isEmpty());
 
         // 动画节奏来自配置：每个逼近系数乘以对应的速度倍率，再钳到 (0,.95] 以免越过目标值抖动。
-        float expandRate = animationRate(shown ? HudConfig.dynamicIslandExpandSpeed
-                : HudConfig.dynamicIslandCollapseSpeed, shown ? .42f : .48f);
         float successRate = animationRate(HudConfig.dynamicIslandContentSpeed, .28f);
 
-        long clockNow = System.nanoTime();
-        double speedFactor = DynamicIslandMath.clamp(shown
-                ? HudConfig.dynamicIslandExpandSpeed : HudConfig.dynamicIslandCollapseSpeed, .40, 2.50);
-        double durationMillis = (shown ? 165.0 : 180.0) / speedFactor;
-        if (!visibilityClockInitialized || shown != visibilityClockTarget) {
-            visibilityClockInitialized = true;
-            visibilityClockTarget = shown;
-            visibilityStart = visibility;
-            visibilityElapsedMillis = 0.0;
-            visibilityDurationMillis = durationMillis;
-            visibilityLastNanos = clockNow;
-        }
-        double elapsedMillis = visibilityLastNanos <= 0L ? 0.0
-                : Math.max(0.0, Math.min(40.0, (clockNow - visibilityLastNanos) / 1_000_000.0));
-        visibilityLastNanos = clockNow;
-        visibilityElapsedMillis = Math.min(visibilityDurationMillis, visibilityElapsedMillis + elapsedMillis);
-        double progress = visibilityDurationMillis <= 0.0 ? 1.0
-                : visibilityElapsedMillis / visibilityDurationMillis;
-        double visibilityEased = com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
-        visibility = (float) DynamicIslandMath.lerp(visibilityStart, shown ? 1.0 : 0.0, visibilityEased);
-        if (progress >= 1.0) visibility = shown ? 1f : 0f;
-        expansion = tickIslandExpansion(shown, expansionGoal, frameDelta);
+        // 保持内容布局不变，让整个岛滑出，松键时从当前可见度反向播放。
+        boolean visibleTarget = shown && !scene.playerListVisible;
+        visibility = visibilityClock.tick(visibility, visibleTarget, animationNanos,
+                visibleTarget ? HudConfig.dynamicIslandExpandSpeed : HudConfig.dynamicIslandCollapseSpeed);
+        expansion = tickIslandExpansion(shown, expansionGoal, animationNanos);
         contentAlpha = (float) DynamicIslandMath.clamp01(expansion);
         contentTransition = (float) DynamicIslandMath.clamp01(expansion);
-        noticeCopyTransition = (float) DynamicIslandMath.clamp01(expansion);
-        ambientBlend = (float) DynamicIslandMath.clamp01(DynamicIslandMath.lerp(ambientBlend,
-                ambientMode ? 1.0 : 0.0, com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MOTION.at(
-                        Math.max(0.0, Math.min(1.0, frameDelta * 3.0)))));
+        double contentSpeed = DynamicIslandMath.clamp(HudConfig.dynamicIslandContentSpeed, .4, 2.5);
+        // 外壳完全展开后，文案仍要独立换行。连续按键只替换正在进入的值。
+        noticeCopyTransition = noticeMode ? (float) Math.min(1.0,
+                noticeCopyTransition + frameMillis * contentSpeed / 180.0) : 1f;
+        ambientBlend = (float) DynamicIslandMath.follow(ambientBlend, ambientMode ? 1 : 0,
+                frameMillis, 62.0 / contentSpeed);
         successMorph = Interpolations.interpolate(successMorph,
                 enabled && frameHoldingCompletion && !noticeMode && !completionBubble ? 1f : 0f, successRate);
 
-        spinnerRotation = (spinnerRotation + frameDelta * 7.2
+        spinnerRotation = (spinnerRotation + frameMillis * .72
                 * DynamicIslandMath.clamp(HudConfig.dynamicIslandSpinnerSpeed, .30, 3.0)) % 360.0;
 
         previousDownloading = activeDownload;
         lastObservedProgress = rawProgress;
 
-        if (visibility <= .012f && !shown) {
+        if (visibility <= VisibilityClock.HIDDEN && !visibleTarget) {
             successMorph = 0f;
             pauseNoticeClock();
             completionVisibleClock.pause();
@@ -2086,7 +1827,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         final double easedExpansion = DynamicIslandMath.smoothStep(expansion);
         final float alpha = DynamicIslandMath.clamp01f(visibility);
         final float renderedContentTransition = DynamicIslandMath.clamp01f(contentTransition);
-        final String speed = downloadSpeed;
+        final String speed = download.speed();
         final boolean renderNotice = noticeMode;
         final boolean renderedHoldingCompletion = !cardOwnsFrame && frameHoldingCompletion;
         final long renderedCardRevision = musicCardInteraction.eventRevision();
@@ -2104,7 +1845,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 && MusicCapsuleCard.rowContentActive() && allowCapsuleRow;
         final String renderedOutgoingNoticeTitle = outgoingNoticeTitle;
         final String renderedOutgoingNoticeValue = outgoingNoticeValue;
-        final float renderedNoticeCopyTransition = DynamicIslandMath.clamp01f(noticeCopyTransition);
+        final float renderedNoticeCopyTransition = (float) DynamicIslandMath.smoothStep(noticeCopyTransition);
         final double renderedNoticeProgress = DynamicIslandMath.clamp01(animatedNoticeProgress);
         final IslandAmbientStatus.Snapshot renderedAmbient = ambient;
         final float renderedAmbientBlend = DynamicIslandMath.clamp01f(ambientBlend);
@@ -2122,13 +1863,20 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         frameActiveDownload, transcodeStatusActive,
                         completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
                         renderedCompletionBubbleText, renderedCompletionBubbleStart,
-                        renderedCompletionCapsuleRow, allowCapsuleRow);
-                boolean cardPresented = cardOwnsFrame && musicCardOwnsSurface && MUSIC_CARD_BOUNDS != null
+                        renderedCompletionCapsuleRow, allowCapsuleRow, frameMillis);
+                if (scene.playerListVisible) {
+                    pauseNoticeClock();
+                    completionVisibleClock.pause();
+                    musicCardInteraction.pausePresentation();
+                    return;
+                }
+                boolean cardVisible = cardOwnsFrame && musicCardOwnsSurface && MUSIC_CARD_BOUNDS != null
                         && visibility > .90f && musicCardInteraction.openness() >= .995
-                        && SkijaGfx.active() && SkijaGfx.canvas() != null
+                        && SkijaGfx.active() && SkijaGfx.canvas() != null;
+                boolean cardPresented = cardVisible
                         && MusicCapsuleCard.matchesFrame(MusicCapsuleCard.trackNoticeSnapshot())
                         && MusicCapsuleCard.presentationReady() && !MusicCapsuleCard.trackTransitionActive();
-                musicCardInteraction.recordPresentation(renderedCardRevision, cardPresented, System.currentTimeMillis());
+                musicCardInteraction.recordPresentation(renderedCardRevision, cardPresented, System.currentTimeMillis(), cardVisible);
                 if (cardOwnsFrame) {
                     pauseNoticeClock();
                     completionVisibleClock.pause();
@@ -2153,12 +1901,79 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 // 只是停止打点的话，回到 HUD 后的第一帧会把中间的间隔（截到 250ms）偷算进去。
                 if (renderedHoldingCompletion && !inferenceSuccessBubble && !transcodeSuccessBubble
                         && bubblePresented && mixFrame == null
-                        && !downloading && downloadCompletedAt == sourceCompletedAt
+                        && DOWNLOAD.snapshot().stillComplete(sourceCompletedAt)
                         && backendReady) {
                     completionVisibleClock.record(System.currentTimeMillis());
                 } else if (holdingCompletion) completionVisibleClock.pause();
             }
         }, true);
+    }
+
+    private void resetBlockedSurface() {
+        LANDING.cancel();
+        visibility = 0f;
+        expansion = 0.0;
+        contentAlpha = 0f;
+        ambientBlend = 0f;
+        animatedExpandedWidth = -1.0;
+        animatedExpandedHeight = -1.0;
+        resetMotionBlur();
+        resetExpansionClock();
+        previousAlwaysOn = false;
+        ambientSnapshot = IslandAmbientStatus.EMPTY;
+        ambientSampledAt = 0L;
+        cardOpen = 0.0;
+        cardOpenTarget = false;
+        musicCardInteraction.reset();
+        MUSIC_CARD_BOUNDS = null;
+        musicCardDrawnSnapshot = null;
+        MUSIC_CARD_ANCHOR_BOUNDS = null;
+        musicCardOwnsSurface = false;
+        previousMusicCardOwnsSurface = false;
+        musicCardMotionBlur.reset();
+        pauseNoticeClock();
+        completionVisibleClock.pause();
+    }
+
+    static final class VisibilityClock {
+        static final float HIDDEN = .012f;
+        private float visibilityStart;
+        private double visibilityElapsedMillis;
+        private double visibilityDurationMillis;
+        private long visibilityLastNanos;
+        private boolean visibilityClockInitialized;
+        private boolean visibilityClockTarget;
+
+        static boolean canExit(IslandVisibilityGate.Scene scene, float current) {
+            return scene.inWorld && scene.playerListVisible && !scene.anyScreenOpen
+                    && !scene.playerUiOpen && current > HIDDEN;
+        }
+
+        void reset() {
+            visibilityClockInitialized = false;
+        }
+
+        float tick(float visibility, boolean shown, long clockNow, double speed) {
+            double speedFactor = DynamicIslandMath.clamp(speed, .40, 2.50);
+            double durationMillis = (shown ? 165.0 : 180.0) / speedFactor;
+            if (!visibilityClockInitialized || shown != visibilityClockTarget) {
+                visibilityClockInitialized = true;
+                visibilityClockTarget = shown;
+                visibilityStart = visibility;
+                visibilityElapsedMillis = 0.0;
+                visibilityDurationMillis = durationMillis;
+                visibilityLastNanos = clockNow;
+            }
+            double elapsedMillis = IslandVisibleClock.animationMillis((clockNow - visibilityLastNanos) / 1_000_000.0);
+            visibilityLastNanos = clockNow;
+            visibilityElapsedMillis = Math.min(visibilityDurationMillis, visibilityElapsedMillis + elapsedMillis);
+            double progress = visibilityDurationMillis <= 0.0 ? 1.0
+                    : visibilityElapsedMillis / visibilityDurationMillis;
+            double visibilityEased = com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
+            visibility = (float) DynamicIslandMath.lerp(visibilityStart, shown ? 1.0 : 0.0, visibilityEased);
+            if (progress >= 1.0) visibility = shown ? 1f : 0f;
+            return visibility;
+        }
     }
 
     private static boolean allowsAutomixCurves(IslandNoticeType type) {
@@ -2184,7 +1999,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         IslandNoticeType.NONE, "", "", "", "", 1f, 0.0, false,
                         ambient, ambient.isEmpty() ? 0f : 1f, null, true,
                         false, false, false,
-                        false, false, "", 0L, false, true);
+                        false, false, "", 0L, false, true, 0.0);
             }
         }, false);
     }
@@ -2229,7 +2044,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                             boolean transcodeStatusActive,
                             boolean completionBubble, boolean inferenceSuccessBubble,
                             String completionBubbleText, long completionBubbleStartedAt,
-                            boolean completionCapsuleRow, boolean allowCapsuleRow) {
+                            boolean completionCapsuleRow, boolean allowCapsuleRow, double frameMillis) {
         double configuredScale = DynamicIslandMath.clamp(HudConfig.dynamicIslandScale, .60, 1.35);
         // 布局轴宽（真实渲染已进布局括号、编辑器预览也在编辑器的布局括号内），恒定、
         // 与 GUI Scale 无关；配合 renderIsolated 的 correction 层落在正确的物理尺寸上。
@@ -2385,9 +2200,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             expandedHeight = bounceHeight.value();
         } else {
             expandedWidth = preview ? targetExpandedWidth
-                    : animateExpandedDimension(animatedExpandedWidth, targetExpandedWidth);
+                    : animateExpandedDimension(animatedExpandedWidth, targetExpandedWidth, frameMillis);
             expandedHeight = preview ? targetExpandedHeight
-                    : animateExpandedDimension(animatedExpandedHeight, targetExpandedHeight);
+                    : animateExpandedDimension(animatedExpandedHeight, targetExpandedHeight, frameMillis);
         }
         if (!preview && cardReleased && returnContentAvailable && liveAnchorLocalWidth > 0.0
                 && liveAnchorLocalHeight > 0.0) {
@@ -2404,6 +2219,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             animatedExpandedHeight = expandedHeight;
         }
 
+        if (!preview && LANDING.active()) {
+            // 有曲目时播放器落在整条音乐行，不能再从 40×16 的空胶囊起跳。
+            compactWidth = LANDING.width(compactWidth);
+            compactHeight = LANDING.height(compactHeight);
+        }
         double width = DynamicIslandMath.lerp(compactWidth, expandedWidth, expansionValue);
         double height = DynamicIslandMath.lerp(compactHeight, expandedHeight, expansionValue);
         if (returningIsland) {
@@ -2445,18 +2265,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
         if (!preview) previousCardTransitionActive = cardTransitionActive;
 
-        // Apple 风格的撞击：进入的表面以紧凑胶囊形态落下，先被挤压成
-        // 水平宽、垂直扁的形状，然后回弹得更高/更窄，最后稳定下来。
-        double absorbGlow = 0.0;
-        if (playerAbsorbImpact && playerAbsorbStartedAt > 0L) {
-            double phase = DynamicIslandMath.clamp01((now - playerAbsorbStartedAt)
-                    / (double) PLAYER_ABSORB_FEEDBACK_MS);
-            double wave = absorbWave(phase);
-            width *= 1.0 + .28 * wave;
-            height *= 1.0 - .36 * wave;
-            absorbGlow = (1.0 - phase)
-                    * (.28 + .72 * Math.min(1.0, Math.abs(wave) * 1.8));
-        }
+        double wave = preview ? 0 : LANDING.wave();
+        width *= 1.0 + .28 * wave;
+        height *= 1.0 - .36 * wave;
+        double absorbGlow = wave;
 
         double visibilityEase = DynamicIslandMath.smoothStep(alpha);
         // 回弹胶囊的静息位置比其他样式低 1px；入场滑动的起点跟着一起挪，否则收起高度会出现两套。
@@ -2469,7 +2281,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (anchorFrame != null) y += anchorFrame.anchorY();
 
         double entryScale = 1.0;
-        if (!preview && animationStart > 0L && !suppressPlayerEntryAnimation) {
+        if (!preview && animationStart > 0L && !LANDING.active() && !playerSurfaceTransition) {
             double entranceDuration = DynamicIslandMath.clamp(HudConfig.dynamicIslandEntranceDuration,
                     150.0, 260.0);
             double entryProgress = DynamicIslandMath.clamp01((now - animationStart) / entranceDuration);
@@ -2511,7 +2323,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 : liquidGlass ? Math.min(16.0, height * .40) : height * .5;
         // 记录变换后的确切轮廓。播放器过渡必须从这个
         // 形状开始，而不是从与当前驻留灵动岛不匹配的紧凑胶囊开始。
-        if (!preview) {
+        if (preview) {
+            double scale = configuredScale * entryScale;
+            double cy = topMargin + configuredScale * (y + height * .5 - topMargin);
+            previewBounds = new double[]{centerX - width * scale * .5, cy - height * scale * .5,
+                    width * scale, height * scale, radius * scale};
+        } else {
             liveAnchorLocalWidth = width;
             liveAnchorLocalHeight = height;
             double renderedScale = configuredScale * entryScale;
@@ -2529,8 +2346,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal());
             cardMotion = musicCardMotionBlur.advance(cardFrame, System.nanoTime());
             if (cardFrame.contentReveal() > .08 && alpha > .75f) {
-                MusicCapsuleCard.tickTrackTransition((float) Math.min(40.0,
-                        Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0)));
+                MusicCapsuleCard.tickTrackTransition((float) frameMillis);
             }
             CloudMusic.PlaybackSnapshot cardSnapshot = trackNotice ? MusicCapsuleCard.trackNoticeSnapshot()
                     : MusicCapsuleCard.currentSnapshot();
@@ -2908,9 +2724,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         SkijaGfx.setColor(1f, 1f, 1f, 1f);
     }
 
-    private double tickIslandExpansion(boolean visibleTarget, double target, double frameDelta) {
+    private double tickIslandExpansion(boolean visibleTarget, double target, long nowNanos) {
         double safeTarget = DynamicIslandMath.clamp01(target);
-        long nowNanos = System.nanoTime();
         if (!expansionClockInitialized) {
             expansionClockInitialized = true;
             expansionFrom = expansion;
@@ -2922,6 +2737,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (Math.abs(safeTarget - expansionClockTarget) > .001) {
             expansionFrom = expansion;
             expansionClockTarget = safeTarget;
+            expansionFromPlayer = LANDING.active() && expansionFrom == 0 && safeTarget > 0;
             expansionElapsedMillis = 0.0;
             expansionLastNanos = nowNanos;
             double configured = visibleTarget ? HudConfig.dynamicIslandExpandSpeed
@@ -2933,21 +2749,25 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 return expansion;
             }
         }
-        double dt = expansionLastNanos <= 0L ? 0.0
-                : Math.max(0.0, Math.min(40.0, (nowNanos - expansionLastNanos) / 1_000_000.0));
+        double dt = IslandVisibleClock.animationMillis((nowNanos - expansionLastNanos) / 1_000_000.0);
+        if (expansionFromPlayer) dt = Math.min(dt, 1000.0 / 30.0);
         expansionLastNanos = nowNanos;
         expansionElapsedMillis = Math.min(expansionDurationMillis, expansionElapsedMillis + dt);
         double progress = expansionDurationMillis <= 0.0 ? 1.0 : expansionElapsedMillis / expansionDurationMillis;
-        double eased = com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
+        // 播放器落下时速度为零。外层已经对几何做了 smoothStep，再套快速起步曲线会突然拉长。
+        // 整段保留同一曲线，慢速档即使晚于回弹结束也不跳回原过渡。
+        double eased = expansionFromPlayer ? progress
+                : com.muoniumplayer.core.screens.ncm.TransitionCurveCache.MUSIC_CARD.at(progress);
         expansion = DynamicIslandMath.lerp(expansionFrom, expansionClockTarget, eased);
         if (expansionElapsedMillis >= expansionDurationMillis) expansion = expansionClockTarget;
         return expansion;
     }
 
-    private double animateExpandedDimension(double current, double target) {
+    private double animateExpandedDimension(double current, double target, double frameMillis) {
         if (current <= 0.0) return target;
         if (Math.abs(target - current) < .15) return target;
-        return Interpolations.interpolate(current, target, target > current ? .40f : .38f);
+        return DynamicIslandMath.follow(current, target, frameMillis,
+                target > current ? 48.0 : 56.0);
     }
 
     private void resetExpansionClock() {
@@ -2964,13 +2784,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         MUSIC_CARD_ANCHOR_BOUNDS = null;
         liveAnchorLocalWidth = -1.0;
         liveAnchorLocalHeight = -1.0;
-        visibilityClockInitialized = false;
-        visibilityClockTarget = false;
-        visibilityStart = 0f;
-        visibilityElapsedMillis = 0.0;
-        visibilityDurationMillis = 0.0;
-        visibilityLastNanos = 0L;
+        visibilityClock.reset();
+        islandFrames.reset();
         expansionClockInitialized = false;
+        expansionFromPlayer = false;
         expansionFrom = 0.0;
         expansionClockTarget = 0.0;
         expansionElapsedMillis = 0.0;
@@ -3818,7 +3635,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean enabled = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand;
         boolean blocked = surfaceBlocked || musicCardSurfaceBlockedNow();
         double motionDelta = !blocked && SkijaGfx.active() && SkijaGfx.canvas() != null ? deltaMillis : 0.0;
-        if (motionDelta <= .001) musicCardInteraction.pausePresentation();
+        if (blocked || !SkijaGfx.active() || SkijaGfx.canvas() == null) musicCardInteraction.pausePresentation();
         MusicCapsuleCard.tick((float) motionDelta, (float) (blocked ? 0.0 : deltaMillis));
         CloudMusic.PlaybackSnapshot snapshot = MusicCapsuleCard.currentSnapshot();
         musicCardInteraction.update(enabled, chat, snapshot.music != null, blocked,
@@ -3851,7 +3668,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 输入与绘制共用场景门禁；通知、下载和曲线不再阻塞音乐卡。 */
     private static boolean musicCardSurfaceBlockedNow() {
-        return playerSurfaceTransition || playerAbsorbImpact
+        return playerSurfaceTransition || LANDING.active()
                 || !IslandVisibilityGate.allowTrackNoticeOverlay(IslandVisibilityGate.capture(),
                 IslandVisibilityGate.isChatOpen(), playerSurfaceTransition);
     }
@@ -3964,10 +3781,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
      */
     private static double[] musicMouseLayout() {
         try {
-            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-            if (mc == null || mc.getWindow() == null) return null;
-            int framebufferWidth = Math.max(1, mc.getWindow().getWidth());
-            int framebufferHeight = Math.max(1, mc.getWindow().getHeight());
+            int framebufferWidth = com.muoniumplayer.compat.lwjgl2.Display.getWidth();
+            int framebufferHeight = com.muoniumplayer.compat.lwjgl2.Display.getHeight();
+            if (framebufferWidth <= 0 || framebufferHeight <= 0) return null;
             double layoutWidth = RenderSystem.getLayoutWidth();
             double layoutHeight = RenderSystem.getLayoutHeight();
             if (layoutWidth <= 1.0 || layoutHeight <= 1.0) return null;
@@ -4152,57 +3968,14 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return BounceIslandMath.NOTICE_TEXT_SCALE * bouncePlainRowTextScale(layout);
     }
 
-    /**
-     * 收集本帧要堆叠的行：当前正在显示的通知，加上队列里排在后面的几条。
-     *
-     * <p>这是这一款和其他七款在信息量上的唯一差别——别的样式一条盖一条，它按到达顺序
-     * 往上叠。每行的到达时刻按「类型 + 标题 + 正文」从上一帧的结果里对齐取回，所以行
-     * 往上挪的时候不会把自己那条淡入动画重置掉。</p>
-     */
     private List<BounceRow> bounceCollectRows(long now, boolean noticeMode, IslandNoticeType type,
                                               String title, String value, boolean preview) {
-        List<BounceRow> fresh = new ArrayList<BounceRow>(BounceIslandMath.MAX_ROWS);
-        if (preview) {
-            // 预览里必须看得见「堆叠」这件事，否则这一款在编辑器里和其他样式没有区别，没人会选它。
-            fresh.add(new BounceRow(IslandNoticeType.STYLE, "回弹胶囊", "弹簧尺寸 + 逐行堆叠", now, 0L));
-            fresh.add(new BounceRow(IslandNoticeType.REFRESH_SUCCESS, "音源刷新完成",
-                    "已更新 12 首", now, now + 2_600L));
-            fresh.add(new BounceRow(IslandNoticeType.VOLUME, "音量", "62%", now, 0L));
-            return bounceSwapRows(fresh);
-        }
         synchronized (NOTICE_QUEUE_LOCK) {
-            if (noticeMode && type != IslandNoticeType.NONE) {
-                long activeExpiry = noticePersistent ? 0L
-                        : now + Math.max(0L,noticeBudgetMillis - NOTICE_VISIBLE_CLOCK.elapsed());
-                if (noticeExpiresAt > 0L) activeExpiry=Math.min(activeExpiry,noticeExpiresAt);
-                fresh.add(new BounceRow(type, safeNoticeValue(title, "状态"), safeNoticeValue(value, "—"),
-                        bounceRowArrivedAt(now, type, title, value), activeExpiry));
-            }
-            for (QueuedNotice queued : NOTICE_QUEUE) {
-                if (fresh.size() >= BounceIslandMath.MAX_ROWS) break;
-                if (queued.expiresAt > 0L && now >= queued.expiresAt) continue;
-                fresh.add(new BounceRow(queued.type, queued.title, queued.value,
-                        bounceRowArrivedAt(now, queued.type, queued.title, queued.value),
-                        queued.expiresAt));
-            }
+            long expiry = noticePersistent ? 0L : now + Math.max(0L, noticeBudgetMillis - NOTICE_VISIBLE_CLOCK.elapsed());
+            if (noticeExpiresAt > 0L) expiry = Math.min(expiry, noticeExpiresAt);
+            return bounceRows.collect(now, noticeMode, type, safeNoticeValue(title, "状态"),
+                    safeNoticeValue(value, "—"), preview, expiry, BACKLOG.rows());
         }
-        return bounceSwapRows(fresh);
-    }
-
-    /** 上一帧同一行文案的到达时刻；没对上就当作本帧新到。 */
-    private long bounceRowArrivedAt(long now, IslandNoticeType type, String title, String value) {
-        String key = BounceRow.key(type, title, value);
-        for (int i = 0; i < bounceRows.size(); i++) {
-            BounceRow previous = bounceRows.get(i);
-            if (key.equals(previous.key)) return previous.arrivedAt;
-        }
-        return now;
-    }
-
-    private List<BounceRow> bounceSwapRows(List<BounceRow> fresh) {
-        bounceRows.clear();
-        bounceRows.addAll(fresh);
-        return fresh;
     }
 
     /** 堆叠态需要的最小宽度：左栏（徽标 / 开关那一列）+ 最宽的一行正文 + 端距。 */
@@ -4235,115 +4008,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return BounceIslandMath.DIVIDER_GAP * 2.0 + FontManager.pf12.getStringWidthD("-");
     }
 
-    /** 堆叠通知的一行。到达时刻跨帧保留，用于逐行淡入淡出。 */
-    private static final class BounceRow {
-        final IslandNoticeType type;
-        final String title;
-        final String value;
-        final long arrivedAt;
-        /** 到期时刻；{@code <= 0} 表示这条没有时效（常驻卡片、音量这类）。 */
-        final long expiresAt;
-        final String key;
-
-        BounceRow(IslandNoticeType type, String title, String value, long arrivedAt, long expiresAt) {
-            this.type = type;
-            this.title = title;
-            this.value = value;
-            this.arrivedAt = arrivedAt;
-            this.expiresAt = expiresAt;
-            this.key = key(type, title, value);
-        }
-
-        static String key(IslandNoticeType type, String title, String value) {
-            return type.name() + '\u0000' + title + '\u0000' + value;
-        }
-    }
-
-    /** 事件语义 -> 底色分类。参考稿是「内容决定整座岛的气质」，不是只染一个图标。 */
-    private static int bounceTintCategory(boolean noticeMode, IslandNoticeType type,
-                                          boolean progressMode, boolean completed) {
-        if (completed) return BounceIslandMath.TINT_CATEGORY_SUCCESS;
-        if (progressMode) return BounceIslandMath.TINT_CATEGORY_PROGRESS;
-        if (!noticeMode || type == null) return BounceIslandMath.TINT_CATEGORY_NEUTRAL;
-        switch (type) {
-            case REFRESH_SUCCESS:
-            case PLAYLIST_TRACK_ADD_SUCCESS:
-            case PLAYLIST_TRACK_ALREADY_EXISTS:
-            case TRANSCODE_SUCCESS:
-            case NETWORK_SUCCESS:
-            case RECENT_PLAY_SUCCESS:
-            case LISTENING_DURATION_SUCCESS:
-            case GD_SOURCE_SUCCESS:
-            case GD_SOURCE_HEALTHY:
-            case MODEL_INFERENCE_SUCCESS:
-            case FONT_ASSET_SUCCESS:
-            case LX_TRANSPILER_SUCCESS:
-            case ZSTD_NATIVE_SUCCESS:
-                return BounceIslandMath.TINT_CATEGORY_SUCCESS;
-            case REFRESH_ERROR:
-            case PLAYLIST_TRACK_ADD_ERROR:
-            case PLAYBACK_ERROR:
-            case NETWORK_ERROR:
-            case RECENT_PLAY_ERROR:
-            case LISTENING_DURATION_ERROR:
-            case GD_SOURCE_ERROR:
-            case MODEL_INFERENCE_FAILURE:
-            case FONT_ASSET_ERROR:
-            case LX_TRANSPILER_ERROR:
-            case ZSTD_NATIVE_ERROR:
-                return BounceIslandMath.TINT_CATEGORY_DANGER;
-            case REFRESHING:
-            case PLAYLIST_TRACK_ADDING:
-            case TRANSCODING:
-            case NETEASE_UPLOADING:
-            case GD_SOURCE_LOADING:
-            case MODEL_INFERENCE:
-            case AUTOMIX_BLENDING:
-            case VOLUME:
-            case FONT_ASSET:
-            case LX_TRANSPILER:
-            case ZSTD_NATIVE:
-                return BounceIslandMath.TINT_CATEGORY_PROGRESS;
-            default:
-                return BounceIslandMath.TINT_CATEGORY_NEUTRAL;
-        }
-    }
-
-    /** 这一行的开关状态：+1 成功/开，-1 失败/关，0 不画开关而画类型字形。 */
-    private static int bounceRowState(IslandNoticeType type) {
-        switch (type) {
-            case REFRESH_SUCCESS:
-            case PLAYLIST_TRACK_ADD_SUCCESS:
-            case TRANSCODE_SUCCESS:
-            case NETWORK_SUCCESS:
-            case RECENT_PLAY_SUCCESS:
-            case LISTENING_DURATION_SUCCESS:
-            case GD_SOURCE_SUCCESS:
-            case GD_SOURCE_HEALTHY:
-            case MODEL_INFERENCE_SUCCESS:
-            case FONT_ASSET_SUCCESS:
-            case LX_TRANSPILER_SUCCESS:
-            case ZSTD_NATIVE_SUCCESS:
-            case PLAY_NEXT:
-                return 1;
-            case REFRESH_ERROR:
-            case PLAYLIST_TRACK_ADD_ERROR:
-            case PLAYLIST_TRACK_ALREADY_EXISTS:
-            case PLAYBACK_ERROR:
-            case NETWORK_ERROR:
-            case RECENT_PLAY_ERROR:
-            case LISTENING_DURATION_ERROR:
-            case GD_SOURCE_ERROR:
-            case MODEL_INFERENCE_FAILURE:
-            case FONT_ASSET_ERROR:
-            case LX_TRANSPILER_ERROR:
-            case ZSTD_NATIVE_ERROR:
-                return -1;
-            default:
-                return 0;
-        }
-    }
-
     /**
      * 回弹胶囊的整块表面与内容。进来时矩阵已经在 {@code scaleAtPos} 之下，调用方负责 popMatrix。
      */
@@ -4355,7 +4019,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                                   IslandLayout layout, List<BounceRow> stack, double progress,
                                   float success, double configuredScale, int accentColor) {
         if (alpha <= .01f) return;
-        bounceTint.stepTo(bounceTintCategory(noticeMode, type,
+        bounceTint.stepTo(BounceNoticeStack.bounceTintCategory(noticeMode, type,
                 progress > .0001 && !noticeMode, success > .52f), bounceFrameDelta);
         // 参考稿只有一层纯色平面：没有阴影、没有描边、没有顶部高光条。这三样恰恰是
         // 其他七款看起来"精致"的来源，去掉它才像那块屏——所以整款自己走这条分支。
@@ -4468,7 +4132,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     ? (float) (alpha * BounceIslandMath.rowAlpha(now - row.arrivedAt, (long) lifetime))
                     : alpha;
             if (rowAlpha <= .01f) continue;
-            int state = bounceRowState(row.type);
+            int state = BounceNoticeStack.bounceRowState(row.type);
             double toggleX = x + 7.0 * ns;
             double toggleY = rowY + 13.0 * ns;
             if (state != 0) {
@@ -4592,7 +4256,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         return font.getStringWidthD(drawn) * scale;
     }
 
-    private enum IslandNoticeType {
+    enum IslandNoticeType {
         NONE,
         THEME,
         STYLE,
@@ -4662,6 +4326,5 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         /** 环境选曲按心情自动切歌。 */
         AMBIENT_SCENE
     }
-
 
 }

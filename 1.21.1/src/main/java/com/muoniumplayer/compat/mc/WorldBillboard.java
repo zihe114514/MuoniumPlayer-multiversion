@@ -29,11 +29,7 @@ import org.joml.Matrix4f;
  *       规则拆开单独画在字前，本体 {@code drawInBatch(SEE_THROUGH, FULL_BRIGHT)}，
  *       画完立刻 endBatch。</li>
  *   <li>现代化风格 {@link #drawSmoothGlyph}：查 {@link LyricGlyphAtlas}
- *       （Skija 5× 超采样字形 + TextGlow 三层高斯发光烘在同一张格里），以原版
- *       {@code RenderType.textSeeThrough(页纹理)} 发一个 POSITION_COLOR_TEX_LIGHTMAP
- *       四顶点 quad —— 顶点坐标在树侧显式变换，逐字 textured quad 的
- *       wiggle 旋转/缩放绕字中心落进公告牌矩阵；页纹理强制 LINEAR（见 PageTexture），超采样不被
- *       NEAREST 采样毁掉。</li>
+ *       的墨格与可选晕格，按阴影、加色光晕、墨迹的顺序提交，旋转和缩放共用字形中心。</li>
  * </ul>
  *
  * <p>世界渲染期间的 GL 状态（关深度测试、关剔除、透明混合）由
@@ -46,9 +42,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
 
     /**
-     * 字形阴影的右下偏移（设计像素）。3D 歌词的 billboard 设计字号远大于界面字，
-     * (1,1) 不可见 —— (2,3) 是探针四档对比的定案（out7.png 行 3）：立体感明确
-     * 且不喧宾（「一点点阴影」的钉死常数，不设设置项）。
+     * 阴影相对字形的水平偏移，单位为设计像素。
      */
     static final float SHADOW_OFFSET_PX = 0.5f;
     /** 阴影的 Y 偏移（设计像素）：略沉于 X，光照习惯上来自上方。 */
@@ -68,7 +62,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private double camX, camY, camZ;
     // 同页字形合批：当前挂起的页句柄与字形数（endBatch 延迟到页切换/帧尾）
     private Object pendingGlyphPage;
-    private int pendingGlyphCount;
     private boolean tracedOnce;
     private boolean tracedSmooth;
 
@@ -147,9 +140,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 特效通道（拖尾/光晕/星芒/爆闪/环/拖尾画布）：恒走加色混合 —— 柔边光效
-     * 在 alpha 混合下永远只是「盖一层灰」，加色才是光的语义（亮背景也不被
-     * 压灰）。HUD 直画窗口内走同一张表（Iris 已收工，信标/闪电程序不被拦）。
+     * 只有逐字晕格使用加色类型；拖尾、光点和行级辉光使用字形通道的透明混合。
      */
     private RenderType currentEffectType(ResourceLocation rl) {
         return additiveType(rl);
@@ -168,7 +159,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (pendingEffectRl != null || pendingGlyphPage != null) {
             pendingEffectRl = null;
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
         }
     }
 
@@ -189,7 +179,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             }
         } finally {
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
             pendingEffectRl = null;
             this.poseStack = null;
             this.buffers = null;
@@ -243,16 +232,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 现代化风格单字：字形图集取格（Skija 5× 超采样 + TextGlow 发光烘焙），
-     * 原版 textSeeThrough 管线（页纹理强制 LINEAR）发一个四顶点 quad。
-     *
-     * <p>坐标口径：传进来的 (x, y) 是字形<b>顶点</b>（字位框左上角，设计像素），
-     * 对应格内 (inkX, inkY)。quad 覆盖整格（含发光留白），尺寸 = 格框 ÷ BAKE_SCALE。
-     * 心象模式下的 rot/dx/dy 是块姿态（心象出入场动画一比一）、sc 是块基础放大 ×
-     * 出入场缩放的乘积；glowMul 是发光强度乘数（简洁模式 1；心象下正在唱的块 1、
-     * 其余块 0.35 —— 换算成烘焙档：强度 × glowMul 再查格，两档之间共用缓存键）。</p>
-     *
-     * <p>格子不可用（图集未装配/Skija 缺位/字符不可见）时回退像素字 —— 绝不吞字。</p>
+     * 字位框左上角已包含位移。墨格和晕格各自按烘焙比例还原到设计像素。
      */
     @Override
     public void drawSmoothGlyph(char c, float x, float y, float sizePx,
@@ -312,9 +292,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
             }
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
         }
-        pendingGlyphCount++;
 
         // 烘焙像素 → 设计像素。字形顶点 (x, y) 是「字位框左上角」在<b>行内坐标</b>里的位置
         // （buildGlyphs 逐字推进的坐标），格内墨迹原点 (inkX, inkY) 对到它 —— quad 四角
@@ -373,7 +351,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             buffers.endBatch(currentGlyphType(
                     ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
             pendingGlyphPage = null;
-            pendingGlyphCount = 0;
         }
         VertexConsumer svc = buffers.getBuffer(shadowType);
         Matrix4f smat = poseStack.last().pose();
@@ -443,9 +420,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 就是副行末字。
         if (pendingGlyphPage != cell.page) {
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
         }
-        pendingGlyphCount++;
 
         if (TRACE && !tracedSmooth) {
             tracedSmooth = true;
@@ -494,9 +469,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                         ((LyricGlyphAtlasBridge.PageHandle) pendingGlyphPage).resourceLocation()));
             }
             pendingGlyphPage = cell.page;
-            pendingGlyphCount = 0;
         }
-        pendingGlyphCount++;
 
         float inv = 1f / cell.scale;
         float left = x - cell.inkX * inv;
@@ -640,10 +613,14 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         int w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
         int h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
         if (w <= 0 || h <= 0 || px.length < w * h) return;
-        // 两步式生命周期（与 26.3 标杆同构）：容量不足才 release+重建 ——
-        // 卡拉OK逐字点亮中 key 每帧变，若走重建路径，同帧已挂起 quad 会握着
-        // 释放掉的纹理（黑紫方块闪帧）；key 变更只重传像素。
-        if (glowTex == null || glowW < w || glowH < h) {
+        // 只有改写或释放纹理时才需要提交引用旧像素的 quad。
+        boolean grow = glowTex == null || glowW < w || glowH < h;
+        boolean upload = grow || !key.equals(glowKey);
+        if (upload && glowRl != null && glowRl.equals(pendingEffectRl)) {
+            buffers.endBatch(currentGlyphType(glowRl));
+            pendingEffectRl = null;
+        }
+        if (grow) {
             try {
                 int capW = nextPow2(w), capH = nextPow2(h);
                 NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
@@ -665,7 +642,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 return;
             }
         }
-        if (!key.equals(glowKey)) {
+        if (upload) {
             try {
                 NativeImage img = glowTex.getPixels();
                 if (img == null) return;
@@ -795,12 +772,34 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private static final int[] trailCanvasW = new int[trailCanvasRl.length];
     private static final int[] trailCanvasH = new int[trailCanvasRl.length];
     private static boolean trailCanvasError;
-    private static int trailCanvasErrSlot = -1;
 
     @Override
     public boolean supportsSonnetCanvas() {
         return (sonnetShader != null || !forceVanillaType && ShaderPackProbe.isActive())
                 && supportsGpuTrailCanvas();
+    }
+
+    @Override
+    public boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                    float planeW, float planeH, float alpha, int slot) {
+        if (poseStack == null || buffers == null || trailCanvasError
+                || w <= 0 || h <= 0 || alpha <= 0.01f
+                || slot < 0 || slot >= trailCanvasRl.length) return false;
+        ResourceLocation rl = trailCanvasRl[slot];
+        TrailTexture tex = trailCanvasTex[slot];
+        if (rl == null || tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) return false;
+        int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
+        RenderType type = currentGlyphType(rl);
+        VertexConsumer vc = buffers.getBuffer(type);
+        Matrix4f mat = poseStack.last().pose();
+        float uMax = (float) w / trailCanvasW[slot];
+        float vMax = (float) h / trailCanvasH[slot];
+        putHaloVertex(vc, mat, planeX, planeY, 0f, 0f, argb);
+        putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
+        putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
+        putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
+        flushEffectBatch(rl);
+        return true;
     }
 
     @Override
@@ -811,11 +810,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 绘光拖尾画布上屏：渲染层用 Skija 在 CPU 端光栅化整句径迹（多层辉光 +
-     * 沿程渐变 + 圆头圆接 + 超采样 AA），这里把像素灌进一张动态纹理、以一个
-     * quad 覆盖句字面区域 —— 整帧径迹一条纹理一次收批，圆滑无锯齿。
-     * 尺寸不变时复用纹理只重传像素（尺寸有 8px 网格量化，换行才重建）；
-     * slot 是行槽位（active 0、淡出行 1 起），各槽独立纹理互不覆盖。
+     * 绘光拖尾可由 GPU 回放录制命令，也可上传 CPU 栅格化的像素。
+     * 同一槽位复用已有纹理时仍按本帧的公告牌变换绘制。
+     * 槽位按可见行的提交顺序分配，淡出行先于当前行，当前行不固定在第 0 槽。
+     * 各行分开存放，避免同帧上传覆盖其他行的纹理。
+     * 纹理容量不足时才扩容，实际采样范围按本次画布尺寸计算。
      */
     @Override
     public boolean supportsGpuTrailCanvas() {
@@ -898,7 +897,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             if (sonnet) throw t;
             if (picture != null) return false;
             trailCanvasError = true;
-            trailCanvasErrSlot = slot;
             if (TRACE) System.out.println("[WorldLyrics/trace] 拖尾画布纹理失败，径迹退回 quad 带: " + t);
             return false;
         }
@@ -930,17 +928,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (haloError) return null;
         if (haloRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 128, false);
-                for (int y = 0; y < 128; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float dx = (x + 0.5f) / 64f - 1f;
-                        float dy = (y + 0.5f) / 64f - 1f;
-                        float r2 = dx * dx + dy * dy;
-                        int a = (int) (255 * ((float) Math.exp(-r2 * 9f) * 0.85f
-                                + (float) Math.exp(-r2 * 2.8f) * 0.15f));
-                        img.setPixelRGBA(x, y, 0xFFFFFF | (a << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.HALO;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 haloRl = ResourceLocation.fromNamespaceAndPath("muoniumplayer",
                         "dynamic/worldlyrics_halo_" + (rlCounter++));
@@ -989,39 +979,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (starError) return null;
         if (starRl == null) {
             try {
-                int size = 256;
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, size, size, false);
-                float half = size * 0.5f;
-                for (int y = 0; y < size; y++) {
-                    for (int x = 0; x < size; x++) {
-                        float nx = (x + 0.5f - half) / half;
-                        float ny = (y + 0.5f - half) / half;
-                        float r2 = nx * nx + ny * ny;
-                        // 热核：中心锐高斯亮点 + 柔和星体底光
-                        float v = (float) Math.exp(-r2 * 22f)
-                                + (float) Math.exp(-r2 * 4.5f) * 0.22f;
-                        // 4 条长轴射线：沿轴指数衰减，垂直高斯收腰且向尖端渐细
-                        float ax = Math.abs(nx);
-                        float ay = Math.abs(ny);
-                        float rayX = (float) Math.exp(-ax * 4.2f)
-                                * (float) Math.exp(-(ny * ny) * (90f + 260f * ax));
-                        float rayY = (float) Math.exp(-ay * 4.2f)
-                                * (float) Math.exp(-(nx * nx) * (90f + 260f * ay));
-                        v += (rayX + rayY) * 0.85f;
-                        // 4 条短对角芒（45°，更短更细更淡）
-                        float d45x = (nx + ny) * 0.7071f;
-                        float d45y = (ny - nx) * 0.7071f;
-                        float adx = Math.abs(d45x);
-                        float ady = Math.abs(d45y);
-                        float rayD = (float) Math.exp(-adx * 9f)
-                                * (float) Math.exp(-(d45y * d45y) * (160f + 380f * adx))
-                                + (float) Math.exp(-ady * 9f)
-                                * (float) Math.exp(-(d45x * d45x) * (160f + 380f * ady));
-                        v += rayD * 0.4f;
-                        int a = Math.min(255, (int) (255 * Math.min(1f, v)));
-                        img.setPixelRGBA(x, y, 0xFFFFFF | (a << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STAR;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 starRl = ResourceLocation.fromNamespaceAndPath("muoniumplayer",
                         "dynamic/worldlyrics_star_" + (rlCounter++));
@@ -1096,16 +1056,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (streakError) return null;
         if (streakRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 32, false);
-                for (int y = 0; y < 32; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float u = (x + 0.5f) / 128f * 2f - 1f;
-                        float v = (y + 0.5f) / 32f * 2f - 1f;
-                        float a = (float) Math.exp(-u * u * 3.2f)
-                                * (float) Math.exp(-v * v * 3.5f);
-                        img.setPixelRGBA(x, y, 0xFFFFFF | ((int) (255 * a) << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STREAK;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 streakRl = ResourceLocation.fromNamespaceAndPath("muoniumplayer",
                         "dynamic/worldlyrics_streak_" + (rlCounter++));
@@ -1143,16 +1096,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (ringError) return null;
         if (ringRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 128, false);
-                for (int y = 0; y < 128; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float dx = (x + 0.5f) / 64f - 1f;
-                        float dy = (y + 0.5f) / 64f - 1f;
-                        float r = (float) Math.sqrt(dx * dx + dy * dy);
-                        float band = (float) Math.exp(-((r - 0.62f) * (r - 0.62f)) / (2f * 0.05f * 0.05f));
-                        img.setPixelRGBA(x, y, 0xFFFFFF | ((int) (255 * band) << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.RING;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 ringRl = ResourceLocation.fromNamespaceAndPath("muoniumplayer",
                         "dynamic/worldlyrics_ring_" + (rlCounter++));

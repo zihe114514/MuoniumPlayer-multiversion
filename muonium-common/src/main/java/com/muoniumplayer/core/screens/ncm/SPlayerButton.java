@@ -1,8 +1,11 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
+import com.muoniumplayer.core.rendering.ui.control.NotificationBadge;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.screens.ncm.panels.PanelLoadingWidget;
@@ -43,6 +46,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private static final double RIPPLE_FADE_MS = 600.0;
     private static final double RIPPLE_OPACITY = .2;
 
+    private final ButtonContent content = new ButtonContent();
     private final Supplier<String> icon;
     private final Supplier<String> label;
     private Variant variant;
@@ -57,14 +61,48 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private Supplier<String> iconOn;
     private BooleanSupplier iconSwapActive = () -> false;
     private BooleanSupplier loading = () -> false;
-    private float hover;
-    private float press;
+    private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
     /** 图标交换进度：0 = 完全 off，1 = 完全 on。 */
     private double swap;
     private double swapFrom;
     private long swapStartedAt;
-    private boolean swapSettled = true;
-    private float pressScale = 1f;
+    private double swapTarget;
+    private float activeLevel = -1f;
+    private float disabledLevel = -1f;
+    private float badgeLevel = -1f;
+    private float solidLevel = -1f;
+    private String paintedIcon;
+
+    /** 只给播放器首开的离屏准备使用。不推进悬停、涟漪和图标交换。 */
+    public void prepareIcon() {
+        int tint = SPlayerStyle.a(active.getAsBoolean() ? SPlayerStyle.primary() : SPlayerStyle.onSurface(), 1);
+        String name = icon.get();
+        if (name != null) SPlayerIcons.drawWithFallback(name, 16, 16, iconSize, tint, false);
+        String alternate = iconOn == null ? null : iconOn.get();
+        if (alternate != null) SPlayerIcons.drawWithFallback(alternate, 16, 16, iconSize, tint, false);
+    }
+
+    public boolean hasPointerFeedback() {
+        return isHovering() || feedback.hover() != 0f || feedback.press() != 0f || rippleVisible;
+    }
+
+    /** Validate the neutral icon. A moving hover is redrawn with its original hit/tooltip callbacks. */
+    public boolean stableIcon(PlayerBarCache part) {
+        part.watch(this, feedback.hover() != 0f);
+        return !hasTransformations() && !rippleVisible && feedback.press() == 0f
+                && !loading.getAsBoolean() && activeLevel == (active.getAsBoolean() ? 1f : 0f)
+                && disabledLevel == (disabled.getAsBoolean() ? 1f : 0f)
+                && badgeLevel == (badge.getAsBoolean() ? 1f : 0f)
+                && solidLevel == (Boolean.TRUE.equals(solidIcon.get()) ? 1f : 0f)
+                && (iconOn == null ? java.util.Objects.equals(paintedIcon, icon.get())
+                        : swap == (iconSwapActive.getAsBoolean() ? 1.0 : 0.0));
+    }
+
+    // 首次显示直接采用当前状态。反向时从最后绘制的位置接续。
+    private static float stateLevel(float previous, boolean enabled) {
+        float target = enabled ? 1f : 0f;
+        return previous < 0 ? target : SPlayerStyle.approach(previous, target);
+    }
     private boolean rippleVisible;
     private boolean rippleFading;
     private double rippleX;
@@ -172,21 +210,36 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     }
 
     @Override
+    public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
+        if (disabled.getAsBoolean() || loading.getAsBoolean()) return false;
+        boolean handled = super.onMouseClicked(relativeX, relativeY, mouseButton);
+        if (handled && mouseButton == 0) {
+            // A complete click (or touch tap) may arrive between two polls.
+            feedback.click();
+            advanceRipple(true, getX() + relativeX, getY() + relativeY, SPlayerStyle.frameNanos());
+        }
+        return handled;
+    }
+
+    @Override
     public void onRender(double mouseX, double mouseY) {
-        long frameNow = System.nanoTime();
+        long frameNow = SPlayerStyle.frameNanos();
         boolean isLoading = this.loading.getAsBoolean();
         boolean off = this.disabled.getAsBoolean();
         boolean disabledNow = off || isLoading;
         this.setClickable(!disabledNow);
-        boolean hovered = this.isHovering();
+        boolean hovered = testHovered(mouseX, mouseY);
         boolean pressed = hovered && !disabledNow
                 && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0);
-        this.hover = SPlayerStyle.approach(this.hover, hovered && !disabledNow ? 1f : 0f);
-        this.press = SPlayerStyle.approach(this.press, pressed ? 1f : 0f);
-        this.pressScale = SPlayerStyle.approach(this.pressScale, pressed ? .92f : 1f);
+        feedback.update(hovered && !disabledNow, pressed);
+        activeLevel = stateLevel(activeLevel, this.active.getAsBoolean());
+        disabledLevel = stateLevel(disabledLevel, disabledNow);
+        badgeLevel = stateLevel(badgeLevel, this.badge.getAsBoolean());
+        solidLevel = stateLevel(solidLevel, Boolean.TRUE.equals(this.solidIcon.get()));
+        float pressScale = 1f - .08f * feedback.press();
         this.advanceIconSwap(frameNow);
         this.advanceRipple(pressed, mouseX, mouseY, frameNow);
-        float alpha = this.getAlpha() * (disabledNow ? .4f : 1f);
+        float alpha = this.getAlpha() * (1f - .6f * disabledLevel);
         double x = this.getX();
         double y = this.getY();
         double width = this.getWidth();
@@ -196,11 +249,11 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         double centerY = y + height * .5;
 
         // {@code active:scale-*}：底、图标、涟漪一起绕中心缩小，整枚按钮才像被按下去。
-        boolean scaled = Math.abs(this.pressScale - 1f) > .001f;
+        boolean scaled = Math.abs(pressScale - 1f) > .001f;
         if (scaled) {
             api.getGLStateManager().pushMatrix();
             api.getGLStateManager().translate(centerX, centerY, 0);
-            api.getGLStateManager().scale(this.pressScale, this.pressScale, 1);
+            api.getGLStateManager().scale(pressScale, pressScale, 1);
             api.getGLStateManager().translate(-centerX, -centerY, 0);
         }
         try {
@@ -215,30 +268,31 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         int onSurface = SPlayerStyle.onSurface();
         int primary = SPlayerStyle.primary();
         int ink = this.primaryTint ? primary : onSurface;
-        boolean isActive = this.active.getAsBoolean();
+        float hover = feedback.hover(), press = feedback.press();
         switch (this.variant) {
             case GHOST: {
-                double base = isActive ? (this.primaryTint ? .10 : .08) : 0.0;
-                double level = base + .08 * this.hover + .06 * this.press;
+                double base = activeLevel * (this.primaryTint ? .10 : .08);
+                double level = base + .08 * hover + .06 * press;
                 SPlayerStyle.fill(x, y, width, height, radius,
                         SPlayerStyle.a(this.primaryTint ? primary : onSurface, level, alpha));
                 break;
             }
             case TERTIARY: {
-                double level = .05 + .05 * this.hover + .06 * this.press;
+                double level = .05 + .05 * hover + .06 * press + .07 * activeLevel;
+                if (activeLevel > 0) ink = SPlayerStyle.mix(ink, primary, activeLevel);
                 SPlayerStyle.fill(x, y, width, height, radius,
                         SPlayerStyle.a(this.primaryTint ? primary : onSurface,
                                 this.primaryTint ? level + .03 : level, alpha));
                 break;
             }
             case SECONDARY: {
-                double level = .16 + .06 * this.hover + .06 * this.press;
+                double level = .16 + .06 * hover + .06 * press;
                 SPlayerStyle.fill(x, y, width, height, radius, SPlayerStyle.a(primary, level, alpha));
                 ink = primary;
                 break;
             }
             case PRIMARY: {
-                int fill = SPlayerStyle.mix(primary, onSurface, .12 * this.hover);
+                int fill = SPlayerStyle.mix(primary, onSurface, .12 * hover);
                 SPlayerStyle.fill(x, y, width, height, radius, SPlayerStyle.a(fill, 1.0, alpha));
                 ink = SPlayerStyle.onPrimary();
                 break;
@@ -249,7 +303,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
 
         String text = this.label.get();
         int inkColor = SPlayerStyle.a(ink, 1.0, alpha);
-        boolean solid = Boolean.TRUE.equals(this.solidIcon.get());
+        boolean solid = solidLevel >= .5f;
         if (text == null || text.isEmpty()) {
             if (isLoading) {
                 this.drawLoading(centerX, centerY, inkColor);
@@ -257,27 +311,33 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                 this.drawIconSwap(centerX, centerY, inkColor, solid);
             } else {
                 String glyph = this.icon.get();
+                paintedIcon = glyph;
                 if (glyph != null) {
-                    SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize, inkColor, solid);
+                    if (solidLevel == 0f || solidLevel == 1f) {
+                        SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize, inkColor, solid);
+                    } else {
+                        SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize,
+                                SPlayerStyle.a(ink, 1 - solidLevel, alpha), false);
+                        SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize,
+                                SPlayerStyle.a(ink, solidLevel, alpha), true);
+                    }
                 }
             }
         } else {
             String glyph = this.icon.get();
-            double content = this.font.getStringWidthD(text) + (glyph != null ? this.iconSize + SPlayerStyle.px(6) : 0);
-            double cursor = x + Math.max(SPlayerStyle.px(10), (width - content) * .5);
+            content.layout(width, glyph == null ? 0 : iconSize, glyph == null ? 0 : SPlayerStyle.px(6),
+                    font.getStringWidthD(text), SPlayerStyle.px(10));
             if (glyph != null) {
-                SPlayerIcons.drawWithFallback(glyph, cursor + this.iconSize * .5, y + height * .5,
-                        this.iconSize, inkColor, solid);
-                cursor += this.iconSize + SPlayerStyle.px(6);
+                SPlayerIcons.drawWithFallback(glyph, x + content.iconCenter(), centerY, iconSize, inkColor, solid);
             }
-            SPlayerStyle.text(this.font, text, cursor, y + height * .5, x + width - cursor, inkColor);
+            double available = width - content.textLeft();
+            if (available > 0) SPlayerStyle.text(font, text, x + content.textLeft(), centerY, available, inkColor);
         }
 
-        if (this.badge.getAsBoolean()) {
+        if (badgeLevel > 0f) {
             double dot = SPlayerStyle.px(7);
-            SPlayerStyle.circle(x + width - dot * .9, y + dot * .9, dot * .5 + SPlayerStyle.px(1.5),
-                    SPlayerStyle.a(SPlayerStyle.panel(), 1.0, alpha));
-            SPlayerStyle.circle(x + width - dot * .9, y + dot * .9, dot * .5, SPlayerStyle.a(0xE05B66, 1.0, alpha));
+            NotificationBadge.draw(x + width - dot * .9, y + dot * .9, dot * .5,
+                    badgeLevel, alpha, SPlayerStyle.px(1.5), SPlayerStyle.panel());
         }
 
         // 涟漪压在图标之上（指令把它 append 到按钮末尾），并裁在按钮自己的圆角里（overflow: hidden）。
@@ -293,9 +353,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                     double full = Math.hypot(width * .5, height * .5);
                     RRect clip = RRect.makeXYWH((float) x, (float) y, (float) width, (float) height, (float) radius);
                     canvas.save();
-                    canvas.clipRRect(clip, true);
-                    SPlayerStyle.circle(this.rippleX, this.rippleY, full * grow, rippleColor);
-                    canvas.restore();
+                    try {
+                        canvas.clipRRect(clip, true);
+                        SPlayerStyle.circle(this.rippleX, this.rippleY, full * grow, rippleColor);
+                    } finally {
+                        canvas.restore();
+                    }
                 }
                 if (this.rippleFading && this.animAge(frameNow, this.rippleFadedAt, RIPPLE_FADE_MS) >= 1.0) {
                     this.rippleVisible = false;
@@ -307,7 +370,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     /** 按下沿起一朵新的涟漪（圆心是指针按下的位置）；抬起沿开始淡出。 */
     private void advanceRipple(boolean pressed, double mouseX, double mouseY, long now) {
         if (pressed) {
-            if (!this.rippleVisible) {
+            if (!this.rippleVisible || this.rippleFading) {
                 this.rippleVisible = true;
                 this.rippleFading = false;
                 this.rippleStartedAt = now;
@@ -323,21 +386,18 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     }
 
     /** 两枚图标交换：按墙钟推进，半路反向从当前进度接着走而不是从头来。 */
-    private void advanceIconSwap(long now) {
+    void advanceIconSwap(long now) {
         boolean active = this.iconOn != null && this.iconSwapActive.getAsBoolean();
         double target = active ? 1.0 : 0.0;
-        if (this.swapSettled && this.swap != target) {
-            this.swapSettled = false;
+        if (this.swapTarget != target) {
+            this.swapTarget = target;
             this.swapFrom = this.swap;
             this.swapStartedAt = now;
         }
-        if (this.swapSettled) return;
-        double age = this.animAge(now, this.swapStartedAt, ICON_SWAP_MS);
+        if (this.swap == target) return;
+        double age = this.animAge(now, this.swapStartedAt, ICON_SWAP_MS * Math.abs(target - this.swapFrom));
         this.swap = this.swapFrom + (target - this.swapFrom) * TransitionCurveCache.MOTION.at(age);
-        if (age >= 1.0) {
-            this.swap = target;
-            this.swapSettled = true;
-        }
+        if (age >= 1.0) this.swap = target;
     }
 
     private void drawIconSwap(double centerX, double centerY, int argb, boolean solid) {
@@ -384,13 +444,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
      * 是因为墨色本来就在跟着悬停/禁用变化。
      */
     private void drawLoading(double centerX, double centerY, int argb) {
-        double degrees = (System.nanoTime() % 1_000_000_000L) / 1_000_000.0 * .36;
+        double degrees = (SPlayerStyle.frameNanos() % 1_000_000_000L) / 1_000_000.0 * .36;
         PanelLoadingWidget.paintRotorArgb(centerX, centerY, this.iconSize, (float) degrees, argb);
     }
 
     /** 一段动画走了多久（0..1），时长按「界面切换动画速度」倍率折算。 */
     private double animAge(long now, long startedAt, double baseMillis) {
-        if (startedAt == 0L) return 1.0;
         double duration = Math.max(1.0, baseMillis / SheetClock.speed());
         return Math.max(0.0, Math.min(1.0, (now - startedAt) / 1_000_000.0 / duration));
     }

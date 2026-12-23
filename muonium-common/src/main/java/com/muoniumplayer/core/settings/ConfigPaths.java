@@ -7,45 +7,25 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 
-/**
- * MuoniumPlayer 持久化路径的集中注册表。
- *
- * <p>本模组自有的文件从不直接放在游戏目录下。持久化状态分两处：</p>
- * <ul>
- *   <li><b>{@code config/muonium/}</b> —— 配置、附件与运行时下载资产（ffmpeg、汽水后端、
- *       字体、模型、Skija 原生库…）。这是 Minecraft 模组启动器和配置备份工具所期望的布局；
- *       运行资产刻意留在这里：整合包作者发布时自己取舍带不带，带了用户装机即用、不必再
- *       下载一遍。</li>
- *   <li><b>{@code MuoniumPlayer/}</b>（游戏根目录）—— <b>可再生缓存</b>与<b>账号凭据</b>。
- *       前者会涨到几个 GB（GitHub issue #11：整合包导出时启动器默认把 {@code config/}
- *       整个打包，音乐缓存裹进去就是灾难）；后者是登录凭据，绝不能被打进分享出去的整合包。
- *       两类都可在启动器导出向导里被默认排除，但目录挪出去之后连「作者忘了排除」都不怕。</li>
- * </ul>
- * <p>历史位置（游戏根散文件 → config/muonium；config/muonium/cache → MuoniumPlayer/cache；
- * 凭据 → MuoniumPlayer/auth）在首次使用时自动迁移；新位置已存在的文件始终优先，
- * 迁移任何一步失败都留在原地继续用——宁可多占一点空间，绝不丢用户数据。</p>
- */
+/** User preferences are shared; host state stays local. Account data and disposable media have separate roots. */
 public final class ConfigPaths {
 
-    /** 唯一由本模组自有的根目录。所有持久化状态都挂在此目录下。 */
+    /** 实例设置与运行组件，媒体及登录信息分别解析。 */
     private static final File CONFIG_DIRECTORY = new File("config", "muonium");
 
-    /**
-     * 游戏根下的可再生日志根：缓存与账号凭据都在这里（类注释里的分工见上）。
-     * 与 {@link #CONFIG_DIRECTORY} 同为「本模组自有」，但生命周期不同——
-     * 整个目录删掉只损失缓存与登录态，配置与附件完好无损。
-     */
     private static final File DATA_ROOT = new File("MuoniumPlayer");
+    private static final File LOCAL_AUTH_ROOT = new File(DATA_ROOT, "auth");
+    private static final File OLD_AUTH = AccountStorage.directory(LOCAL_AUTH_ROOT);
+    private static final File AUTH_ROOT = AccountStorage.vault(OLD_AUTH);
+    private static final File DEFAULT_CACHE = new File(DATA_ROOT, "cache");
+    private static final File CACHE_ROOT = MediaStorage.root(DEFAULT_CACHE);
 
-    /** 账号凭据根：所有平台的登录态（cookie / token / 账号列表）都收进这里。 */
-    private static final File AUTH_ROOT = new File(DATA_ROOT, "auth");
+    public static boolean sharedAccounts() { return UserStorage.SYSTEM_HOME != null; }
 
-    /** 可再生缓存根：音频缓存、歌词、封面、解码边车……整目录删掉只是退化成重走网络。 */
-    private static final File CACHE_ROOT = new File(DATA_ROOT, "cache");
-
-    public static final File HUD = new File(CONFIG_DIRECTORY, "hud.json");
-    public static final File PLAYER = new File(CONFIG_DIRECTORY, "player.json");
-    public static final File THEME = new File(CONFIG_DIRECTORY, "theme.json");
+    public static final File SEARCH_HISTORY = UserStorage.file("userdata", "search_history.json");
+    public static final File HUD = UserStorage.file("config", "hud.json");
+    public static final File PLAYER = UserStorage.file("config", "player.json");
+    public static final File THEME = UserStorage.file("config", "theme.json");
 
     /**
      * 触屏手势层（拖动滚动 / 松手触发）的旋钮。
@@ -53,7 +33,7 @@ public final class ConfigPaths {
      * <p>刻意不塞进 {@link #HUD}：手势实现全在共享层，而 HudConfig 是五棵版本树各自一份的
      * FORK——设置跟着实现走才能保持「零跨树复制」。参见 {@code TouchSettings}。</p>
      */
-    public static final File TOUCH = new File(CONFIG_DIRECTORY, "touch.json");
+    public static final File TOUCH = UserStorage.file("config", "touch.json");
 
     /**
      * 桌面歌词的对齐方式（左靠 / 居中 / 右靠）。
@@ -62,7 +42,7 @@ public final class ConfigPaths {
      * 而 HudConfig 是七棵版本树各自一份的 FORK——一个只在共享层生效的选项写进去，
      * 等于为了一个 if 改七份配置类。参见 {@code DesktopLyricSetting}。</p>
      */
-    public static final File DESKTOP_LYRIC = new File(CONFIG_DIRECTORY, "desktop_lyrics.json");
+    public static final File DESKTOP_LYRIC = UserStorage.file("config", "desktop_lyrics.json");
 
     /**
      * 全屏歌词「Folia 背景」的独立配置。
@@ -72,10 +52,10 @@ public final class ConfigPaths {
      * 任何一个滑块都重写整份 HUD 配置。</p>
      */
     public static final File FOLIA_LYRICS_BACKGROUND =
-            new File(CONFIG_DIRECTORY, "folia_lyrics_background.json");
+            UserStorage.file("config", "folia_lyrics_background.json");
 
     /** Folia 背景的自定义图片（莫奈 / 漫游 / 嵌入共用一张）。 */
-    public static final File FOLIA_BACKGROUND_DIR = new File(CONFIG_DIRECTORY, "folia_background");
+    public static final File FOLIA_BACKGROUND_DIR = UserStorage.directory("assets", "folia_background");
 
     public static final Path MUSIC_AUTH = AUTH_ROOT.toPath().resolve("music_auth.json");
     public static final File NETEASE_ACCOUNTS = new File(AUTH_ROOT, "netease_accounts.json");
@@ -89,7 +69,7 @@ public final class ConfigPaths {
      * <p>只作用于 YouTube InnerTube 请求、YouTube 音频 CDN 下载与 YouTube 封面下载；其他音源
      * 与更新检查不读取这个文件，避免用户为 YouTube 配置代理时改变全局网络行为。</p>
      */
-    public static final File YOUTUBE_PROXY = new File(CONFIG_DIRECTORY, "youtube_proxy.json");
+    public static final File YOUTUBE_PROXY = AccountStorage.privateSetting(new File(CONFIG_DIRECTORY, "youtube_proxy.json"));
     /**
      * YouTube 的浏览器 Cookie 与账号展示资料。
      *
@@ -99,9 +79,9 @@ public final class ConfigPaths {
      * 发给每一个 CDN 请求反而是多余的暴露面。</p>
      */
     public static final File YOUTUBE_AUTH = new File(AUTH_ROOT, "youtube_auth.json");
-    public static final File YOUTUBE_BROWSER_PROFILE = new File(AUTH_ROOT, "youtube-browser-profile");
+    public static final File YOUTUBE_BROWSER_PROFILE = new File(LOCAL_AUTH_ROOT, "youtube-browser-profile");
     /** Automix（无缝曲目交接）偏好设置。 */
-    public static final File GD_SOURCE = new File(CONFIG_DIRECTORY, "gd_source.json");
+    public static final File GD_SOURCE = AccountStorage.privateSetting(new File(CONFIG_DIRECTORY, "gd_source.json"));
 
     /**
      * 酷狗的设备标识与登录凭证。
@@ -151,7 +131,7 @@ public final class ConfigPaths {
      * musicid/musickey，Apple 的 media-user-token 放进去会在下一次保存时被丢掉。</p>
      *
      * <p>注意 cookies.txt（Apple 引擎的凭据）不在这里，而在 {@link #APPLE_MUSIC_DIR} 下——
-     * 它是整份明文的 Netscape cookie 文件，比 JSON 配置里的 token 敏感一个量级，分开放方便
+     * 它是加密保存的 Netscape cookie 文件，比 JSON 配置里的 token 敏感一个量级，分开放方便
      * 用户理解「删哪个是删凭据」。</p>
      */
     public static final File APPLE_MUSIC_AUTH = new File(AUTH_ROOT, "apple_music_auth.json");
@@ -164,7 +144,7 @@ public final class ConfigPaths {
      * 与 {@link #LX_SOURCES} 同理单开一个文件——一份可能不断追加的列表不该挤进每次改设置都重写的
      * {@link #PLAYER} 主配置。</p>
      */
-    public static final File QISHUI_PLAYLISTS = new File(CONFIG_DIRECTORY, "qishui_playlists.json");
+    public static final File QISHUI_PLAYLISTS = UserStorage.file("userdata", "qishui_playlists.json");
 
     /**
      * 用户用「粘贴分享链接」导入的跨平台歌单引用（网易云 / QQ / 酷狗 / B 站 / 汽水）。
@@ -172,7 +152,7 @@ public final class ConfigPaths {
      * <p>取代只服务汽水一个渠道的 {@link #QISHUI_PLAYLISTS}：键是 {@code 平台名:平台歌单ID}，
      * 首次读取时若本文件不存在会把旧汽水存档合并进来（只此一次，之后删除的导入项不会复活）。</p>
      */
-    public static final File IMPORTED_PLAYLISTS = new File(CONFIG_DIRECTORY, "imported_playlists.json");
+    public static final File IMPORTED_PLAYLISTS = UserStorage.file("userdata", "imported_playlists.json");
 
     /**
      * 用户在本机自建的歌单，以及<b>收进来的每一首歌</b>（网易云 / QQ / 酷狗 / 汽水 / B 站 / GD 混在一张单子里）。
@@ -182,7 +162,7 @@ public final class ConfigPaths {
      * 因为这些歌没有任何上游歌单可以拉回去。两者的生命周期也完全不同 —— 上游删了歌单，导入项还在；
      * 本地单里的歌一首都不会自己消失。</p>
      */
-    public static final File LOCAL_PLAYLISTS = new File(CONFIG_DIRECTORY, "local_playlists.json");
+    public static final File LOCAL_PLAYLISTS = UserStorage.file("userdata", "local_playlists.json");
 
     /**
      * 本地音乐库的注册目录列表（「导入本地文件夹」扫出来的那几个磁盘目录）。
@@ -192,7 +172,7 @@ public final class ConfigPaths {
      * 只存绝对路径字符串；目录被移动/删除后由 {@code LocalMusicLibrary} 在播放时按文件
      * 缺失安全失败，不做任何自动迁移。</p>
      */
-    public static final File LOCAL_LIBRARY = new File(CONFIG_DIRECTORY, "local_library.json");
+    public static final File LOCAL_LIBRARY = UserStorage.file("userdata", "local_library.json");
 
     /**
      * 本机收听统计：每天的实际收听秒数、每首歌的播放次数、每天新增的收藏数。
@@ -201,7 +181,7 @@ public final class ConfigPaths {
      * 计时口径与网易云听歌上报一致（暂停不计、单帧最多记 1.5 秒）。条目数有上限，见
      * {@code ListeningStats}。</p>
      */
-    public static final File LISTENING_STATS = new File(CONFIG_DIRECTORY, "listening_stats.json");
+    public static final File LISTENING_STATS = UserStorage.file("userdata", "listening_stats.json");
 
     /**
      * Bilibili 的 Web Cookie 与本地账号资料（扫码登录后落盘）。
@@ -229,12 +209,20 @@ public final class ConfigPaths {
     public static final File DIRECT_ROOM = new File(CONFIG_DIRECTORY, "direct_room.json");
 
     /**
+     * 中继一起听（{@code /party}）的本地状态：上次的服务器地址与房间号。
+     *
+     * <p>与 {@link #DIRECT_ROOM} 同理单独一个文件：读失败的代价只是要重填地址，
+     * 不该有机会影响播放器主配置的读写。</p>
+     */
+    public static final File RELAY_ROOM = new File(CONFIG_DIRECTORY, "relay_room.json");
+
+    /**
      * 网易云灰色歌曲解灰的行为开关。
      *
      * <p>与 {@link #LISTEN_TOGETHER} 同理单独一个文件：这些开关只在「官方链路已经取不到流」
      * 之后才生效，读失败的代价仅是回到默认行为，不该有机会影响播放器主配置的读写。</p>
      */
-    public static final File NETEASE_UNBLOCK = new File(CONFIG_DIRECTORY, "netease_unblock.json");
+    public static final File NETEASE_UNBLOCK = UserStorage.file("config", "netease_unblock.json");
 
     /**
      * 跨平台自动换源的行为开关。
@@ -242,16 +230,16 @@ public final class ConfigPaths {
      * <p>与 {@link #NETEASE_UNBLOCK} 分开一个文件：解灰换的是取流地址，换源换的是曲目本体，
      * 两者的失败半径不同，不该共用一次配置读写。</p>
      */
-    public static final File SWITCH_SOURCE = new File(CONFIG_DIRECTORY, "switch_source.json");
+    public static final File SWITCH_SOURCE = UserStorage.file("config", "switch_source.json");
 
     /** 首次运行设置门控。单独保存，使引导状态不会损坏播放器偏好。 */
-    public static final File AUTOMIX = new File(CONFIG_DIRECTORY, "automix.json");
+    public static final File AUTOMIX = UserStorage.file("config", "automix.json");
 
     /** 「播放时压掉原版音乐」的开关（VanillaMusicDucker）。单布尔，默认开。 */
-    public static final File VANILLA_MUSIC_DUCKER = new File(CONFIG_DIRECTORY, "vanilla_music_ducker.json");
+    public static final File VANILLA_MUSIC_DUCKER = UserStorage.file("config", "vanilla_music_ducker.json");
 
     /** 「游戏窗口失焦时压低音乐」的开关与压低档位（FocusVolumeDucker）。 */
-    public static final File FOCUS_VOLUME_DUCKER = new File(CONFIG_DIRECTORY, "focus_volume_ducker.json");
+    public static final File FOCUS_VOLUME_DUCKER = UserStorage.file("config", "focus_volume_ducker.json");
 
     /**
      * 「语音广播」的开关（{@link com.muoniumplayer.core.ncm.music.VoicechatBroadcast}）。
@@ -260,7 +248,7 @@ public final class ConfigPaths {
      * 各自一份的 FORK 文件，共享层写它编译期就过不去；这一族（ducker/声学/广播）都是
      * 同款「共享层自带小 json」的套路。默认关：往语音通道里灌歌是个明确要用户点头的动作。</p>
      */
-    public static final File VOICECHAT_BROADCAST = new File(CONFIG_DIRECTORY, "voicechat_broadcast.json");
+    public static final File VOICECHAT_BROADCAST = UserStorage.file("config", "voicechat_broadcast.json");
 
     /**
      * 场景声学的开关与分项。
@@ -270,14 +258,13 @@ public final class ConfigPaths {
      * 机会牵连主配置。分项（浸液/围合/降水/强度）与总开关放同一份：它们只在总开关
      * 打开时才有意义，分开存会让「总开关关了、分项还是旧值」成为常态。</p>
      */
-    public static final File SCENE_ACOUSTICS = new File(CONFIG_DIRECTORY, "scene_acoustics.json");
+    public static final File SCENE_ACOUSTICS = UserStorage.file("config", "scene_acoustics.json");
+    public static final File PORTABLE_TRACKS = new File(CONFIG_DIRECTORY, "portable_tracks.json");
 
     /**
      * 世界声源的锚点记忆(「虚拟音箱」放哪了)。
      *
-     * <p>与 {@link #SCENE_ACOUSTICS} 同理单独一个文件:只存一组坐标 + 维度串,
-     * 退出重进后据此恢复锚点;读失败的代价只是「没有音箱」,不该牵连任何
-     * 播放器主配置。数据经由 {@code SpeakerState#sanitize} 逐字段校验后才生效。</p>
+     * <p>按存档或服务器摘要、维度保存布局。旧单锚点在玩家主动认领前单独保留。</p>
      */
     public static final File SPEAKER = new File(CONFIG_DIRECTORY, "speaker.json");
 
@@ -287,7 +274,7 @@ public final class ConfigPaths {
      * <p>单独一个文件，理由同 {@link #SCENE_ACOUSTICS}：设置页上每颗开关/滑条都要
      * 立即落盘，读失败的代价只是「回到关闭」，不该牵连播放器主配置。</p>
      */
-    public static final File AMBIENT_DJ = new File(CONFIG_DIRECTORY, "ambient_dj.json");
+    public static final File AMBIENT_DJ = UserStorage.file("config", "ambient_dj.json");
 
     /**
      * 「通透模式」的开关与两档幅度（随节拍压缩生物/玩家模型的整活特效）。
@@ -296,7 +283,7 @@ public final class ConfigPaths {
      * 立即落盘，读失败的代价只是「回到关闭」，不该牵连播放器主配置。不进 {@link #HUD}
      * 的原因也同：HudConfig 是五棵版本树各自一份的留守文件，每加一个字段要改五份。</p>
      */
-    public static final File TRANSPARENT_MODE = new File(CONFIG_DIRECTORY, "transparent_mode.json");
+    public static final File TRANSPARENT_MODE = UserStorage.file("config", "transparent_mode.json");
 
     /**
      * 「陀螺模式」的开关、作用面/范围档与每拍转角（随节拍甩动人物模型的整活特效）。
@@ -305,7 +292,7 @@ public final class ConfigPaths {
      * 立即落盘，读失败的代价只是「回到关闭」，不该牵连播放器主配置。不进 {@link #HUD}
      * 的原因也同：HudConfig 是五棵版本树各自一份的留守文件，每加一个字段要改五份。</p>
      */
-    public static final File SPIN_MODE = new File(CONFIG_DIRECTORY, "music_spin.json");
+    public static final File SPIN_MODE = UserStorage.file("config", "music_spin.json");
 
     /**
      * 「卡点运镜」（MuoniumCine）的开关与镜头/转场分项。
@@ -314,7 +301,7 @@ public final class ConfigPaths {
      * 立即落盘，读失败的代价只是「回到关闭」，不该牵连播放器主配置。不进 {@link #HUD}
      * 的原因也同：HudConfig 是五棵版本树各自一份的留守文件，每加一个字段要改五份。</p>
      */
-    public static final File CINE = new File(CONFIG_DIRECTORY, "cine.json");
+    public static final File CINE = UserStorage.file("config", "cine.json");
 
     /**
      * 「上次播放到哪」的会话快照（播放记忆）。
@@ -323,7 +310,7 @@ public final class ConfigPaths {
      * 不恢复」，恢复逻辑本身就要把它当不可信输入逐条校验。它不该有机会牵连任何真正的偏好
      * 设置，也不该被偏好设置链路的读写节奏带着走（它由播放线程按事件+心跳写，频率完全不同）。</p>
      */
-    public static final File PLAYBACK_RESUME = new File(CONFIG_DIRECTORY, "playback_resume.json");
+    public static final File PLAYBACK_RESUME = UserStorage.file("userdata", "playback_resume.json");
 
     /**
      * 仅在新文件不存在时迁移。已有的新文件始终优先，
@@ -332,13 +319,8 @@ public final class ConfigPaths {
     public static final File BIN_DIR = new File(CONFIG_DIRECTORY, "bin");
 
     /**
-     * 系统媒体（SMTC）助手的编译与存放目录。
-     *
-     * <p>仓库里只带 {@code muonium/external/SmtcWatcher.cs} 这份 C# 源码，第一次需要它时用
-     * Windows 自带的 {@code csc.exe} 现场编成 exe 放在这里。二进制不进仓库：既省掉「每个版本
-     * 手工重编一次」这道必然被忘记的工序，也让用户机上不存在一个来路不明的可执行文件。</p>
-     */
-    public static final File SMTC_DIR = new File(CONFIG_DIRECTORY, "smtc");
+     * 系统媒体 DLL 与发布资源目录。 */
+    public static final File SMTC_DIR = UserStorage.runtime("smtc", new File(CONFIG_DIRECTORY, "smtc"));
 
     /**
      * 发布模式（把本模组自己的播放写成系统媒体会话）的开关文件。
@@ -425,7 +407,7 @@ public final class ConfigPaths {
      * <p>单独一个文件：这是用户对某首歌的补偿值，读失败的代价只是
      * 「这首歌回到零偏移」，不该有机会影响播放器主配置的读写。</p>
      */
-    public static final File LYRIC_OFFSETS = new File(CONFIG_DIRECTORY, "lyric_offsets.json");
+    public static final File LYRIC_OFFSETS = UserStorage.file("userdata", "lyric_offsets.json");
 
     /**
      * 每首歌手动指定的歌词来源。
@@ -444,13 +426,13 @@ public final class ConfigPaths {
      *
      * <p>同样是「读失败的代价只是回到自动链路」的小文件，单独一份、互不影响。</p>
      */
-    public static final File LYRIC_MANUAL = new File(CONFIG_DIRECTORY, "lyric_manual.json");
+    public static final File LYRIC_MANUAL = UserStorage.file("userdata", "lyric_manual.json");
 
     /** Skija 原生库的确定性回退解压目录。 */
-    public static final File SKIJA_NATIVE_ROOT = new File(CONFIG_DIRECTORY, "native/skija");
+    public static final File SKIJA_NATIVE_ROOT = UserStorage.runtime("skija", new File(CONFIG_DIRECTORY, "native/skija"));
 
     /** Versioned JavaCPP FFmpeg audio natives, installed on first use. */
-    public static final File FFMPEG_NATIVE_ROOT = new File(CONFIG_DIRECTORY, "native/ffmpeg");
+    public static final File FFMPEG_NATIVE_ROOT = UserStorage.runtime("ffmpeg", new File(CONFIG_DIRECTORY, "native/ffmpeg"));
 
     /**
      * 更新提示的开关、被跳过的版本号与远端清单缓存。
@@ -490,7 +472,7 @@ public final class ConfigPaths {
      * 那时 HUD 配置那一整套组件还没建起来；而读失败的代价仅是回到内置字体，不该有机会影响
      * 任何别的设置。</p>
      */
-    public static final File UI_FONT = new File(CONFIG_DIRECTORY, "ui_font.json");
+    public static final File UI_FONT = UserStorage.file("config", "ui_font.json");
 
     /**
      * 用户自备字体的存放目录。
@@ -499,7 +481,7 @@ public final class ConfigPaths {
      * 可能在 U 盘上、可能被改名，而字体是每次启动都要读的东西，指向一个会消失的路径就等于
      * 下次启动静默回退成内置字体。用户也可以自己往这个目录里丢 ttf/otf，字体列表会直接列出来。</p>
      */
-    public static final File FONT_DIR = new File(CONFIG_DIRECTORY, "fonts");
+    public static final File FONT_DIR = UserStorage.directory("assets", "fonts");
 
     /**
      * 已导入的 LX Music 自定义源脚本，以及当前启用的是哪一个。
@@ -509,7 +491,7 @@ public final class ConfigPaths {
      * 会让播放器主配置胀成百 KB，而那个文件是每次改设置都要重写一遍的；
      * 更关键的是一份写坏的脚本存档不能有机会把整个主配置一起拘进去。</p>
      */
-    public static final File LX_SOURCES = new File(CONFIG_DIRECTORY, "lx_sources.json");
+    public static final File LX_SOURCES = AccountStorage.privateSetting(new File(CONFIG_DIRECTORY, "lx_sources.json"));
 
     /**
      * 私人 FM 的模式选择（模式 + 场景子模式）。
@@ -517,7 +499,7 @@ public final class ConfigPaths {
      * <p>单独一个文件：这只是「上次选了哪个推荐模式」两三个字符串，
      * 读失败的代价仅是回到默认推荐，不该有机会影响播放器主配置的读写。</p>
      */
-    public static final File PERSONAL_FM_MODE = new File(CONFIG_DIRECTORY, "personal_fm_mode.json");
+    public static final File PERSONAL_FM_MODE = UserStorage.file("config", "personal_fm_mode.json");
 
     /** 首次运行设置门控。独立保存，使引导状态不会污染播放器偏好设置。 */
     public static final File ONBOARDING = new File(CONFIG_DIRECTORY, "onboarding.json");
@@ -566,12 +548,12 @@ public final class ConfigPaths {
      * <p>{@code settings.json} 只存「总开关 + 当前预设名」，与预设文件分开：改开关、换预设
      * 都不会重写任何一份预设，读失败的代价也只是回到「未启用、未选择」。</p>
      */
-    public static final File VIPER_DIR = new File(CONFIG_DIRECTORY, "viper");
+    public static final File VIPER_DIR = UserStorage.directory("config", "viper");
     public static final File VIPER_SETTINGS = new File(VIPER_DIR, "settings.json");
     public static final File VIPER_PRESETS = new File(VIPER_DIR, "presets");
 
     /** User-created/imported template presets; builtins are read directly from the mod resources. */
-    public static final File PRESETS_DIR = new File(CONFIG_DIRECTORY, "presets");
+    public static final File PRESETS_DIR = UserStorage.directory("config", "presets");
     /** Atomic pre-apply backups, newest ten retained. */
     public static final File PRESETS_BACKUP_DIR = new File(PRESETS_DIR, "backups");
 
@@ -595,6 +577,7 @@ public final class ConfigPaths {
         m.put(new File(CONFIG_DIRECTORY, "qishui_accounts.json"), QISHUI_ACCOUNTS);
         m.put(new File(CONFIG_DIRECTORY, "spotify_auth.json"), SPOTIFY_AUTH);
         m.put(new File(CONFIG_DIRECTORY, "apple_music_auth.json"), APPLE_MUSIC_AUTH);
+        m.put(new File(CONFIG_DIRECTORY, "bodian_auth.json"), BODIAN_AUTH);
         m.put(new File(CONFIG_DIRECTORY, "bilibili_auth.json"), BILIBILI_AUTH);
         return m;
     }
@@ -606,6 +589,7 @@ public final class ConfigPaths {
 
     static {
         migrateLegacyFiles();
+        if (MediaStorage.upgradeEnabled()) com.muoniumplayer.core.ncm.music.MediaCache.importLocal();
     }
 
     private ConfigPaths() {
@@ -617,49 +601,40 @@ public final class ConfigPaths {
      */
     private static void migrateLegacyFiles() {
 
-        // 开发构建创建的中间 Muonium 名称。
-        migrate(new File("muonium_hud.json"), HUD);
-        migrate(new File("muonium_player_config.json"), PLAYER);
-        migrate(new File("muonium_player_theme.json"), THEME);
+        if (UserStorage.ROOT == null) {
+            // 开发构建创建的中间 Muonium 名称。
+            migrate(new File("muonium_hud.json"), HUD);
+            migrate(new File("muonium_player_config.json"), PLAYER);
+            migrate(new File("muonium_player_theme.json"), THEME);
 
-        // 规范化之前的发布名称，过去位于游戏根目录。
-        migrate(new File("muoniumplayer_hud.json"), HUD);
-        migrate(new File("muoniumplayer_config.json"), PLAYER);
-        migrate(new File("muoniumplayer_theme.json"), THEME);
-        migrate(new File("NCMCookie.txt"), NETEASE_COOKIE);
-        migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
-
-        // ── issue #11：缓存与凭据迁出 config/muonium（新位置见 DATA_ROOT 的类注释）──
-        // 迁移全程「尽力而为」：任何一步失败都留在原地，下次启动再试。
-        // 凭据在迁移成功前绝不会被丢弃——move() 失败时旧文件原样在原位，读取方两个位置都找不到
-        // 新文件时会照常重新登录，但已迁移完成的场景（绝大多数）对用户完全无感。
-        migrateDataOut(CONFIG_DIRECTORY, CACHE_DIR, AUTH_ROOT, AUTH_MIGRATION_TARGET);
+            // 规范化之前的发布名称，过去位于游戏根目录。
+            migrate(new File("muoniumplayer_hud.json"), HUD);
+            migrate(new File("muoniumplayer_config.json"), PLAYER);
+            migrate(new File("muoniumplayer_theme.json"), THEME);
+        }
+        if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
+        migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET);
+        AccountStorage.clearSidecars(CONFIG_DIRECTORY.toPath());
     }
 
-    /**
-     * issue #11 的「缓存 + 凭据迁出 config」迁移，参数化以便测试：
-     * 把 {@code configDir/cache} 整目录挪到 {@code cacheDir}，把 {@code authMap} 里
-     * 旧文件逐个挪到新文件，再把 {@code configDir/apple-music} 挪到 {@code authRoot/apple-music}。
-     *
-     * <p>无感语义的三条保证：新位置已存在时旧文件原样保留（已有数据优先，绝不覆盖）；
-     * move 失败（被锁/跨盘失败）时旧文件留在原地，下次启动再试；迁移后 config 下的
-     * 空 cache 壳删掉，导出包里不再出现空目录。</p>
-     */
+    /** Credentials have a stricter failure policy than reusable media. */
     static void migrateDataOut(File configDir, File cacheDir, File authRoot,
                                java.util.LinkedHashMap<File, File> authMap) {
-        migrateDirectory(new File(configDir, "cache"), cacheDir);
-        for (java.util.Map.Entry<File, File> e : authMap.entrySet()) {
-            migrate(e.getKey(), e.getValue());
+        if (configDir != CONFIG_DIRECTORY || CACHE_DIR.equals(cacheDir))
+            migrateDirectory(new File(configDir, "cache"), cacheDir);
+        Path instance = cacheDir.toPath().resolveSibling("auth");
+        for (var entry : authMap.entrySet()) {
+            Path target = entry.getValue().toPath();
+            Path old = instance.resolve(target.getFileName());
+            if (entry.getValue().equals(NETEASE_COOKIE))
+                AccountStorage.importOnce(target, old, entry.getKey().toPath(), Path.of("NCMCookie.txt"));
+            else AccountStorage.importOnce(target, old, entry.getKey().toPath());
         }
-        migrateDirectory(new File(configDir, "apple-music"), new File(authRoot, "apple-music"));
-        File legacyCache = new File(configDir, "cache");
-        File[] leftover = legacyCache.listFiles();
-        if (leftover != null && leftover.length == 0) {
-            // noinspection ResultOfMethodCallIgnored
-            legacyCache.delete();
+        if (!authMap.isEmpty()) for (String name : new String[]{"cookies.txt", "web_token.txt"}) {
+            String relative = "apple-music/" + name;
+            AccountStorage.importOnce(authRoot.toPath().resolve(relative), instance.resolve(relative), configDir.toPath().resolve(relative));
         }
     }
-
 
     static void migrate(File legacy, File target) {
         if (legacy == null || target == null || !legacy.isFile() || target.exists()) {

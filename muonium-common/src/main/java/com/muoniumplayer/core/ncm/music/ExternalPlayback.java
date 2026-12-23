@@ -10,7 +10,6 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -99,7 +98,7 @@ public final class ExternalPlayback {
 
     /** SMTC 只存在于 Windows。这一条决定设置项是否可用，也决定状态标签说什么。 */
     public static boolean supportsPlatform() {
-        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        return SmtcPlatform.WINDOWS;
     }
 
     /**
@@ -295,11 +294,7 @@ public final class ExternalPlayback {
         CloudMusic.currentlyPlaying = music;
         // 空队列必须是可变的：automix 预备与队列面板都会往 playList 里塞东西，
         // 给一个 Collections.emptyList() 会让它们在下一次追加时抛 UnsupportedOperationException。
-        CloudMusic.playList = new java.util.ArrayList<Music>();
-        CloudMusic.curIdx = 0;
-        // 队列整条换成了一条空列表：用户那份「下一首播放」的账也跟着作废，留着只会让下一次
-        // 读数凭空长出一段待播。
-        CloudMusic.clearQueuedNext();
+        CloudMusic.installQueue(new java.util.ArrayList<>(), 0);
         mirroring = true;
         appliedTrackKey = resolution.trackKey;
         resolvingTrackKey = "";
@@ -592,27 +587,16 @@ public final class ExternalPlayback {
 
     /** 把助手回来的命令结果转成一次岛通知。只报失败与拒绝，成功不必说。 */
     private static void reportCommandResult() {
-        String line = ExternalMediaService.drainCommandResult();
-        if (line == null) return;
-        boolean accepted = line.contains("\"accepted\":true");
-        if (accepted) return;
-        String key = extract(line, "key");
-        String error = extract(line, "error");
+        String key = ExternalMediaService.drainCommandResult();
+        if (key == null) return;
         String label = "seek".equals(key) ? "调整进度"
                 : "next".equals(key) ? "下一首"
                 : "prev".equals(key) ? "上一首" : "播放/暂停";
         notifyIsland("外部播放器没响应「" + label + "」"
-                + ("no_session".equals(error) ? "（会话已结束）" : ""), true);
+                + (!ExternalMediaService.snapshot().hasSession() ? "（会话已结束）" : ""), true);
     }
 
-    private static String extract(String json, String field) {
-        String marker = "\"" + field + "\":\"";
-        int from = json.indexOf(marker);
-        if (from < 0) return "";
-        int start = from + marker.length();
-        int end = json.indexOf('"', start);
-        return end < 0 ? "" : json.substring(start, end);
-    }
+
 
     // ── 与内部播放的互斥 ────────────────────────────────────────────────────────
 
@@ -664,7 +648,6 @@ public final class ExternalPlayback {
 
     /** 供 HUD 编辑器里的「重新探测」按钮使用。 */
     public static void retryProbe() {
-        SmtcTooling.invalidateCache();
         ExternalMediaService.retry();
     }
 }

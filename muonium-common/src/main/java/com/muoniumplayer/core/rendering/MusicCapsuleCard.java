@@ -98,7 +98,8 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
     private String headline = "";
     private String previousHeadline = "";
     private float headlineFade = 1f;
-    private long headlineStartedAtNanos = System.nanoTime();
+    private double headlineMillis, previousHeadlineMillis, subtitleMillis;
+    private boolean cardTextDrawn;
     private String trackKey = "";
     private String coverTrackKey = "";
     private Location coverLocation;
@@ -107,7 +108,6 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
     private long coverTrackSession = Long.MIN_VALUE;
     private boolean trackFlipPending;
     private double coverFlipProgress = 1.0;
-    private long subtitleStartedAt = System.nanoTime();
     private int accent = 0xD6D9E5;
     private int secondaryAccent = 0x9FAAC4;
     private MusicCardLayout.Target hovered = MusicCardLayout.Target.NONE;
@@ -266,7 +266,7 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
     }
 
     public static void tickTrackTransition(float deltaMillis) {
-        double dt = MusicCardEffects.frameDelta(deltaMillis);
+        double dt = IslandVisibleClock.animationMillis(deltaMillis);
         if (dt <= .001) return;
         MusicCapsuleCard card = INSTANCE;
         if (previousTrackKey.isEmpty()) return;
@@ -505,15 +505,22 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
                 coverTextureId = cover == null ? 0 : cover.getGlTextureId();
             }
         }
+        if (!cardTextDrawn) {
+            headlineMillis = subtitleMillis = 0;
+        } else if (frameSnapshot.playing) {
+            headlineMillis += rowFrameDeltaMillis;
+            subtitleMillis += rowFrameDeltaMillis;
+        }
+        cardTextDrawn = false;
         String next = music == null ? "" : frameSnapshot.preparing ? music.getName()
                 : HudConfig.islandMusicShowsLyric ? rowText : music.getName() == null ? "" : music.getName();
+        if (next == null) next = "";
         if (!key.equals(trackKey)) {
             trackKey = key;
             previousHeadline = "";
             headline = next;
             headlineFade = 0f;
-            subtitleStartedAt = System.nanoTime();
-            headlineStartedAtNanos = subtitleStartedAt;
+            headlineMillis = subtitleMillis = 0;
             likePlayback = null;
             likeTrack = key;
             hintUntil = 0L;
@@ -524,7 +531,8 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             previousHeadline = headline;
             headline = next;
             headlineFade = 0f;
-            headlineStartedAtNanos = System.nanoTime();
+            previousHeadlineMillis = headlineMillis;
+            headlineMillis = 0;
         }
         headlineFade = Math.min(1f, headlineFade + (float) (rowFrameDeltaMillis / 220.0));
         double blend = 1.0 - Math.exp(-rowFrameDeltaMillis / 180.0);
@@ -610,8 +618,12 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         if (!Double.isFinite(textWidth) || !Double.isFinite(viewportWidth)
                 || !Double.isFinite(elapsedMillis) || textWidth <= viewportWidth || viewportWidth <= 0.0) return 0.0;
         double travel = textWidth + Math.max(24.0, viewportWidth * .18);
-        double movingMillis = Math.max(0.0, elapsedMillis - MARQUEE_HOLD_MILLIS);
-        return (movingMillis * MARQUEE_SPEED / 1000.0) % travel;
+        return loopOffset(travel, elapsedMillis, MARQUEE_HOLD_MILLIS, MARQUEE_SPEED);
+    }
+
+    private static double loopOffset(double travel, double elapsedMillis, double hold, double speed) {
+        double phase = elapsedMillis % (hold + travel * 1000 / speed);
+        return Math.max(0, phase - hold) * speed / 1000;
     }
 
     public void drawRow(double x, double y, double width, double height, float alpha, int ignoredAccent) {
@@ -827,6 +839,7 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         Music music = snapshot.music;
         drawCoverRipple(SkijaGfx.canvas(), alpha);
         drawCover(music, alpha, rasterCover);
+        if (alpha > .01f) cardTextDrawn = true;
         drawHeadline(alpha, snapshot);
         drawSubtitle(music, alpha);
         drawPlatform(music.getSource(), alpha);
@@ -851,8 +864,7 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         double width = CARD_WIDTH - MusicCardLayout.TEXT_X - 17.0;
         double measured = font.getStringWidthD(text);
         double gap = 28.0;
-        double elapsed = Math.max(0.0, (System.nanoTime() - subtitleStartedAt) / 1_000_000_000.0 - 2.0);
-        double offset = measured > width ? (elapsed * 23.0) % (measured + gap) : 0.0;
+        double offset = measured > width ? loopOffset(measured + gap, subtitleMillis, 2000, 23) : 0;
         Canvas canvas = SkijaGfx.canvas();
         int save = canvas.save();
         try {
@@ -880,19 +892,18 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             float t = headlineFade;
             if (t < .999f && !previousHeadline.isEmpty()) drawMarquee(font, previousHeadline,
                     MusicCardLayout.TEXT_X, 22.0 - 5.0 * t, max, 17.0, 25.0,
-                    alpha * (1f - t), headlineStartedAtNanos);
+                    alpha * (1f - t), previousHeadlineMillis);
             drawMarquee(font, text, MusicCardLayout.TEXT_X, 22.0 + 5.0 * (1f - t), max,
-                    17.0, 25.0, alpha * t, headlineStartedAtNanos);
+                    17.0, 25.0, alpha * t, headlineMillis);
         } finally {
             SkijaGfx.canvas().restoreToCount(save);
         }
     }
 
     private static void drawMarquee(CFontRenderer font, String text, double x, double y, double width,
-                                    double clipTop, double clipHeight, float alpha, long startedAtNanos) {
+                                    double clipTop, double clipHeight, float alpha, double elapsed) {
         if (font == null || text == null || text.isEmpty() || alpha <= .01f || width <= 1.0) return;
         double textWidth = font.getStringWidthD(text);
-        double elapsed = Math.max(0.0, (System.nanoTime() - startedAtNanos) / 1_000_000.0);
         double offset = marqueeOffset(textWidth, width, elapsed);
         Canvas canvas = SkijaGfx.canvas();
         int save = canvas.save();

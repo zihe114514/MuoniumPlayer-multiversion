@@ -116,6 +116,7 @@ public final class ViperTuningCatalog {
         field("dynamicEq", "filterTypes", "滤波类型");
         field("convolver", "enable", "启用");
         field("convolver", "kernelFile", "脉冲响应文件");
+        field("convolver", "wet", "卷积混合比例");
         field("convolver", "crossChannel", "串音分量");
         field("fieldSurround", "enable", "启用");
         field("fieldSurround", "widening", "展宽量");

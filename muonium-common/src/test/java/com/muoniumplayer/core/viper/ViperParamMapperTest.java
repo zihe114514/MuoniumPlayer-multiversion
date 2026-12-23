@@ -107,6 +107,7 @@ class ViperParamMapperTest {
                 + "\"convolver\":{\"enable\":true,\"kernelFile\":\"MyIRS.irs\"},"
                 + "\"ddc\":{\"enable\":true,\"device\":\"MyHeadphone\"}}");
         assertEquals("MyIRS.irs", m.convolverKernelFile);
+        assertEquals(1f, m.params.convolver.wet);
         assertEquals("MyHeadphone", m.ddcDevice);
         assertTrue(m.params.convolver.enable);
         assertTrue(m.params.ddc.enable);

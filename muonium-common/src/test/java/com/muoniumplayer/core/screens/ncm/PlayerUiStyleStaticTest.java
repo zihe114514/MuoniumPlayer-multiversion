@@ -13,57 +13,60 @@ import java.nio.file.Paths;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-/** Ensures the two player shells remain selectable without changing the shared lyric renderer. */
+/** Shared player shell and legacy preference compatibility. */
 class PlayerUiStyleStaticTest {
 
     private static final Path JAVA = ProjectPaths.sharedJava();
 
     @Test
-    @DisplayName("新装与升级默认使用 Muonium Next，经典可切回，且只迁移一次")
-    void muoniumNextIsTheDefaultAndClassicStaysReachable() throws IOException {
-        String source = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java");
-        assertTrue(source.contains("CLASSIC(\"classic\", \"经典\")"));
-        assertTrue(source.contains("SPLAYER(\"splayer\", \"Muonium Next\")"));
-        assertTrue(source.contains("private static UiStyle uiStyle = UiStyle.SPLAYER;"));
-        assertTrue(source.contains("object.addProperty(\"uiStyle\", getUiStyle().getId())"));
-        // 老存档显式写着 classic：第一次进新版本要切到 Muonium Next。
-        assertTrue(source.contains("if (!uiStyleMigrated) {"));
-        assertTrue(source.contains("uiStyle = UiStyle.SPLAYER;"));
-        // 迁移标记必须落盘，否则玩家切回经典后每次启动都会被再次迁走。
-        assertTrue(source.contains("object.addProperty(\"uiStyleMigrated\", uiStyleMigrated)"));
-        assertTrue(source.contains("if (migratedThisLoad) save();"));
-        // 存档里没有 / 认不出 uiStyle 时，也落到新样式而不是经典。
-        assertTrue(source.contains("return SPLAYER;"));
-        assertFalse(source.contains("\"当前布局\""), "旧显示名「当前布局」不应残留");
+    @DisplayName("旧布局键不影响播放器尺寸、音源及音质的读写")
+    void obsoleteLayoutKeysAreIgnored() throws IOException {
+        String config = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java");
+        assertFalse(config.contains("uiStyle"));
+        assertFalse(config.contains("UiStyle"));
+        for (String key : new String[]{"playerScale", "audioQuality", "musicSourcePlatform", "windowAdaptiveScale"}) {
+            assertTrue(config.contains("object.get(\"" + key + "\")"), key);
+            assertTrue(config.contains("object.addProperty(\"" + key + "\","), key);
+        }
     }
 
     @Test
-    @DisplayName("Classic 代理与 SPlayer 实现都接入主屏幕")
-    void bothUiImplementationsAreWired() throws IOException {
-        String screen = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMScreen.java");
-        String navigation = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "NavigateBar.java");
-        String controls = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ControlsBar.java");
-        String home = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "HomePanel.java");
-        assertTrue(screen.contains("reloadUiStyle()"));
-        assertTrue(navigation.contains("ClassicNavigateBar") && navigation.contains("NCMPlayerConfig.isSPlayerUiEnabled()"));
-        assertTrue(controls.contains("ClassicControlsBar") && controls.contains("NCMPlayerConfig.isSPlayerUiEnabled()"));
-        assertTrue(home.contains("ClassicHomePanel") && home.contains("NCMPlayerConfig.isSPlayerUiEnabled()"));
-        assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicNavigateBar.java"))));
-        assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicControlsBar.java"))));
-        assertTrue(Files.exists(JAVA.resolve(Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "panels", "ClassicHomePanel.java"))));
+    @DisplayName("播放器仅装配 SPlayer，保留顶栏的大小调整与复位")
+    void playerUsesOneLayout() throws IOException {
+        Path dir = JAVA.resolve("com/muoniumplayer/core/screens/ncm");
+        String screen = Files.readString(dir.resolve("NCMScreen.java"));
+        String navigation = Files.readString(dir.resolve("panels/SidebarHeader.java"));
+        for (String name : new String[]{"NavigateBar", "ControlsBar", "HomePanel"}) {
+            assertFalse(Files.exists(dir.resolve("panels/Classic" + name + ".java")));
+            assertFalse(Files.readString(dir.resolve("panels/" + name + ".java")).contains("classicDelegate"));
+            assertTrue(screen.contains("new " + name + "("));
+        }
+        assertTrue(screen.contains("new QueuePopover()"));
+        assertFalse(screen.contains("isSPlayerLayout"));
+        assertFalse(navigation.contains("主界面布局"));
+        String menu = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "HeaderMenu.java");
+        assertTrue(navigation.contains("new HeaderMenu(this.settingsButton)"));
+        assertFalse(menu.contains("主界面布局"));
+        assertTrue(menu.contains("NCMPlayerConfig.cycleScale()"));
+        assertTrue(navigation.contains("NCMPlayerConfig.resetScale()"));
     }
 
     @Test
-    @DisplayName("两种主界面的歌单详情共用紧凑且对称的曲目列表边距")
+    @DisplayName("歌单与单曲搜索使用相同的紧凑行首与对称列表边距")
     void playlistRowsUseCompactSharedInsets() throws IOException {
         String playlist = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "PlaylistPanel.java")
                 .replace("\r\n", "\n");
         String row = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "MusicWidget.java");
-        assertTrue(playlist.contains("TRACK_LIST_SIDE_INSET = 8.0"));
+        String search = read("com", "muoniumplayer", "core", "screens", "ncm", "panels", "MusicSearchResultsPanel.java");
+        assertTrue(row.contains("TRACK_LIST_SIDE_INSET = 6.0"));
+        assertTrue(playlist.contains("TRACK_LIST_SIDE_INSET = MusicWidget.TRACK_LIST_SIDE_INSET"));
         assertTrue(playlist.contains("this.getWidth() - TRACK_LIST_SIDE_INSET * 2"));
         assertTrue(playlist.contains("setPosition(TRACK_LIST_SIDE_INSET, offsetY)"));
-        assertTrue(playlist.contains("TRACK_ROW_COVER_LEFT_INSET = 20.0"));
-        assertTrue(playlist.contains("this.playList, index,\n                        TRACK_ROW_COVER_LEFT_INSET"));
+        assertTrue(row.contains("TRACK_ROW_COVER_LEFT_INSET = 18.0"));
+        assertTrue(playlist.contains("this.playList, index,\n                MusicWidget.RowLayout.COMPACT"));
+        assertTrue(search.contains("this.catalogLayout ? MARGIN : MusicWidget.TRACK_LIST_SIDE_INSET"));
+        assertTrue(search.contains("this.results.setMargin(inset, 0, inset, 0)"));
+        assertTrue(search.contains("MusicWidget.RowLayout.COMPACT"));
         assertTrue(row.contains("DEFAULT_COVER_LEFT_INSET = 30.0"));
         assertTrue(row.contains("cover.setPosition(this.coverLeftInset, cover.getRelativeY())"));
     }

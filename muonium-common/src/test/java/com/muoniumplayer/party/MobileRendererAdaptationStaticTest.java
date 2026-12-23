@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MobileRendererAdaptationStaticTest {
 
     private static final List<String> TREES = List.of(
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3");
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4");
 
     private static String read(String first, String... more) throws Exception {
         Path p = ProjectPaths.repoRoot();
@@ -57,6 +57,7 @@ class MobileRendererAdaptationStaticTest {
     @Test
     void sharedModelExposesExperimentalToggleAndLockByHardDisabled() throws Exception {
         String model = shared("com", "muoniumplayer", "core", "screens", "hud", "HudSettingsModel.java");
+        model += shared("com", "muoniumplayer", "core", "screens", "hud", "AppearanceHudSection.java");
         assertTrue(model.contains("HudConfig.glassMobileExperimental"),
                 "HudSettingsModel 缺「真玻璃（实验）」开关条目");
         assertTrue(model.contains("GlassMobileTier.hardDisabled()"),

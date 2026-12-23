@@ -483,6 +483,11 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 return new GlyphRef(i, glyphId, advance);
             }
         }
+        if ((c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF)
+                || (c >= 0x3130 && c <= 0x318F) || (c >= 0xA960 && c <= 0xA97F)
+                || (c >= 0xD7B0 && c <= 0xD7FF)) {
+            com.muoniumplayer.core.management.FontAssetDownload.requestKorean();
+        }
         return new GlyphRef(-1, (short) 0, 0f);
     }
 
@@ -663,7 +668,11 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 }
             }
             if (blob != null) {
-                drawBlob(canvas, blob, x, y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0), baseArgb, glowSigma, shader);
+                double baseline = y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0);
+                if (shader == null && glowSigma == 0f && MotionTextMasks.draw(canvas, blob, s, x, baseline, baseArgb)) {
+                    return true;
+                }
+                drawBlob(canvas, blob, x, baseline, baseArgb, glowSigma, shader);
             }
             return true;
         }

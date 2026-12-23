@@ -1,6 +1,7 @@
 package com.muoniumplayer.loader.forge;
 
 import com.muoniumplayer.MuoniumPlayerClient;
+import com.muoniumplayer.render.skija.DxSession;
 import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import com.muoniumplayer.core.screens.TitleMenuAnnouncementButton;
 import com.muoniumplayer.party.net.MpNetForge;
@@ -39,6 +40,7 @@ import net.minecraftforge.fml.loading.FMLEnvironment;
  */
 @Mod("muonium")
 public final class MuoniumPlayerForge {
+    private boolean graphicsClosed;
 
     public MuoniumPlayerForge() {
         if (!FMLEnvironment.dist.isClient()) {
@@ -54,6 +56,12 @@ public final class MuoniumPlayerForge {
         // ---- 游戏总线（每帧 / 每 tick）----
         IEventBus gameBus = MinecraftForge.EVENT_BUS;
         gameBus.addListener(this::onClientTick);
+        gameBus.addListener(this::finishGraphicsFrame);
+        gameBus.addListener((net.minecraftforge.event.GameShuttingDownEvent event) -> {
+            // Forge can still post a final render tick after Minecraft.stop().
+            graphicsClosed = true;
+            DxSession.close();
+        });
         gameBus.addListener(this::onRenderGui);
         // 更激进的适配：光影包激活时 3D 歌词推迟到 HUD 阶段（Oculus 后处理链之后）直画。
         gameBus.addListener(this::onRenderGuiPre);
@@ -101,6 +109,16 @@ public final class MuoniumPlayerForge {
         for (KeyMapping key : MuoniumPlayerClient.createKeyMappings()) {
             event.register(key);
         }
+    }
+
+    // Forge 47 posts END before unbindWrite and the main framebuffer blit.
+    private void finishGraphicsFrame(TickEvent.RenderTickEvent event) {
+        if (graphicsClosed || event.phase != TickEvent.Phase.END || !DxSession.active()) return;
+        Minecraft client = Minecraft.getInstance();
+        var window = client.getWindow();
+        DxSession.before(window.getWidth(), window.getHeight(), false);
+        DxSession.end(client.getMainRenderTarget().frameBufferId);
+        DxSession.afterSwap();
     }
 
     /**

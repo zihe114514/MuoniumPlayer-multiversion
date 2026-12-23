@@ -1,22 +1,23 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.BilibiliFavoriteService;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouLikedCache;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouLikedCache;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeMusicService;
-import com.muoniumplayer.core.ncm.music.YouTubeSessionStore;
+import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyAuthStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
+import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.AnimatedSvgWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
@@ -60,13 +61,15 @@ public final class LikeButton {
     private final ThemedTextureIconWidget outline;
     private final AnimatedSvgWidget solid;
     private final boolean likeable;
+    private Music music;
 
     /**
      * 两枚都挂在 {@code host} 上，所以它们跟着宿主一起被裁进列表行或 hero 卡里。
      *
      * @param leftX 每帧报一次这一颗的左边缘 —— 由宿主决定它排在哪，红心自己只管两态与同心。
      */
-    LikeButton(AbstractWidget<?> host, Music music, DoubleSupplier leftX) {
+    LikeButton(AbstractWidget<?> host, Music initialMusic, DoubleSupplier leftX) {
+        this.music = initialMusic;
         this.likeable = canFavourite(music);
 
         this.outline = new ThemedTextureIconWidget(PlayerIconAssets.FAVORITE, "☆", FontManager.pf16bold,
@@ -76,14 +79,13 @@ public final class LikeButton {
         outline.setHidden(!likeable);
         outline.setClickable(likeable);
 
-        this.solid = new AnimatedSvgWidget(AnimatedIcons.like());
+        this.solid = new AnimatedSvgWidget(AnimatedIcons::like, AnimatedIcons::likeSolid);
         host.addChild(solid);
         solid.setShouldOverrideMouseCursor(true);
         solid.setClickable(likeable);
         // 先按未喜欢收起来，等下面那个每帧都跑的回调来翻 —— 别让它自己藏自己，
         // renderWidget 在 isHidden() 时连 beforeRenderCallback 都不跑，藏了就没机会回来。
         solid.setHidden(true);
-        solid.setPlayback(AnimatedIcons.likeSolid());
 
         final AbstractWidget.OnClickCallback click = (x, y, mouseButton) ->
                 mouseButton == 0 && likeable && toggleLiked(music, solid);
@@ -94,19 +96,30 @@ public final class LikeButton {
 
         outline.setBeforeRenderCallback(() -> {
             boolean liked = isLiked(music);
-            outline.setAlpha(liked ? 0f : 1f);
+            outline.setAlpha(liked ? 0f : host instanceof MusicWidget row ? row.actionOpacity() : 1f);
             outline.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             outline.centerVertically();
             outline.setPosition(leftX.getAsDouble(), outline.getRelativeY());
             // 动画那枚的显隐统一由这里管：这一格每帧都跑，两个方向都还有机会翻回来。
             solid.setHidden(!likeable || !liked);
 
-            double box = outline.getWidth() * SOLID_SCALE;
-            solid.setBounds(box, outline.getHeight() * SOLID_SCALE);
-            solid.setPosition(
-                    outline.getRelativeX() + (outline.getWidth() - solid.getWidth()) * .5,
-                    outline.getRelativeY() + (outline.getHeight() - solid.getHeight()) * .5);
+            // 命中范围与另外两颗始终同高，只有 SVG 画布放大并校正墨迹中心。
+            solid.setBounds(outline.getRelativeX(), outline.getRelativeY(), BOX, BOX);
         });
+        solid.setTransformations(() -> {
+            double cx = solid.getX() + BOX * .5, cy = solid.getY() + BOX * .5;
+            SkijaGfx.translate(cx, cy + BOX * SOLID_SCALE * AnimatedIcons.LIKE_CENTER_SHIFT);
+            SkijaGfx.scale(SOLID_SCALE, SOLID_SCALE);
+            SkijaGfx.translate(-cx, -cy);
+        });
+    }
+
+    /** Row pools match favourite capability before rebinding. Never carry a burst to another song. */
+    void rebind(Music target) {
+        music = target;
+        outline.setAlpha(1f);
+        solid.setHidden(true);
+        solid.resetPlayback();
     }
 
     double getWidth() {
@@ -205,7 +218,7 @@ public final class LikeButton {
             music.setLike(liked);
             return true;
         }
-        if (music.isQQ()) return NeteaseMusicService.setQQLike(music, liked);
+        if (music.isQQ()) return MusicServices.QQ.setQQLike(music, liked);
         if (music.isQishui()) return QishuiMusicService.setTrackLiked(music.getSourceId(), liked);
         if (music.isBodian()) return BodianMusicService.setTrackLiked(music.getSourceId(), liked);
         if (music.isBilibili()) return BilibiliFavoriteService.setFavourite(music, liked);
@@ -346,7 +359,7 @@ public final class LikeButton {
         if (music.isBodian()) {
             return BodianMusicService.isLoggedIn();
         }
-        if (music.isQQ()) return NeteaseMusicService.isLoggedIn(MusicPlatform.QQ);
+        if (music.isQQ()) return MusicServices.isLoggedIn(MusicPlatform.QQ);
         if (music.isSpotify()) {
             return SpotifyMusicService.isLoggedIn()
                     && SpotifyAuthStore.snapshot().hasLibraryModifyScope();

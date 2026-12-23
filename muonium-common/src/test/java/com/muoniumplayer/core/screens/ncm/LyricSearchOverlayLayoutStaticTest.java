@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -89,8 +91,8 @@ class LyricSearchOverlayLayoutStaticTest {
     @DisplayName("弹窗画在可缩放的 CSS px 那一档，边界与鼠标一起换轴")
     void overlayRendersInDesignSpace() throws IOException {
         String block = overlayRenderBlock();
-        assertTrue(block.contains("final double unit = WindowAdaptiveScale.lyricSearchUnitsPerLayout();"),
-                "这一层的单位必须由用户那一档算出来；写死 DESIGN_PER_LAYOUT 就是「字太小」那一单的真凶");
+        assertLayer("LYRICS", "lyricSearchOverlay", "LyricSearchOverlay", "TEXT", "handleEscape",
+                ".units(WindowAdaptiveScale::lyricSearchUnitsPerLayout)", ".release(LyricSearchOverlay::dispose)");
         assertTrue(block.contains("api.getGLStateManager().scale(1.0 / unit, 1.0 / unit, 1)"),
                 "这一层必须绕原点换轴，否则照抄的 CSS px 数值整体大一倍");
         assertTrue(block.contains("basePanel.getWidth() * unit")
@@ -122,7 +124,7 @@ class LyricSearchOverlayLayoutStaticTest {
         assertTrue(setting.contains("case LYRIC_SEARCH_UI_SCALE: HudConfig.lyricSearchUiScale = clamped;"),
                 "枚举写值那一支要在");
 
-        String model = read(coreSource("screens", "hud", "HudSettingsModel.java"));
+        String model = read(coreSource("screens", "hud", "AppearanceHudSection.java"));
         assertTrue(model.contains("slider(HudSetting.LYRIC_SEARCH_UI_SCALE,"),
                 "界面上要有那一根滑杆，不然这一档等于不存在");
     }
@@ -160,9 +162,9 @@ class LyricSearchOverlayLayoutStaticTest {
         int pop = block.indexOf("popMatrix()");
         assertTrue(push >= 0 && pop > push, "pop 必须在 push 之后，且两者都落在这一段之内");
 
-        assertTrue(read(SCREEN).contains(
-                        "this.lyricSearchOverlay.onMouseClickReceived(mouseX * unit, mouseY * unit, mouseButton)"),
-                "点击链路也要换轴，和 drawScreen 用同一个倍率");
+        String router = read(source("ModalRouter.java"));
+        assertTrue(router.contains("panel.onMouseClickReceived(mouseX * unit, mouseY * unit, mouseButton)"));
+        assertTrue(block.contains("withCoordinateSpace(0, 0, 1.0 / unit,"), "触摸与鼠标换同一坐标轴");
     }
 
     @Test
@@ -362,7 +364,7 @@ class LyricSearchOverlayLayoutStaticTest {
         int draw = screen.indexOf("public void drawScreen(int mX, int mY)");
         int click = screen.indexOf("public void mouseClicked(int mX, int mY, int mouseButton)");
         assertTrue(draw >= 0 && click > draw, "测试锚点失效：NCMScreen 的两个入口位置变了");
-        return segment(screen.substring(draw, click), "if (this.lyricSearchOverlay != null) {");
+        return segment(screen.substring(draw, click), "private void drawModal(");
     }
 
     /** 从 {@code marker} 起，到它自己那条 {@code StencilClipManager.endClip();} 为止。 */

@@ -52,10 +52,12 @@ class BrandVectorIconsStaticTest {
     }
 
     @Test
-    @DisplayName("只有酷狗、哔哩哔哩、汽水、Spotify、Apple 接了矢量标识，其余各家必须老实回落")
-    void onlyTheThreeProvidersUseVectorMarks() {
+    @DisplayName("七个矢量音源使用独立品牌图标，其余保留位图与字体路径")
+    void onlyVectorProvidersUseVectorMarks() {
         for (MusicPlatform platform : MusicPlatform.values()) {
-            boolean expected = platform == MusicPlatform.KUGOU
+            boolean expected = platform == MusicPlatform.NETEASE
+                    || platform == MusicPlatform.YOUTUBE
+                    || platform == MusicPlatform.KUGOU
                     || platform == MusicPlatform.BILIBILI
                     || platform == MusicPlatform.QISHUI
                     || platform == MusicPlatform.SPOTIFY
@@ -63,12 +65,13 @@ class BrandVectorIconsStaticTest {
             assertEquals(expected, BrandVectorIcons.has(platform),
                     platform + " 的矢量标识接线状态不对：接了的家会盖掉字形字标，没接的家必须继续走字形");
         }
-        // 网易云、QQ、YouTube 走的是图标字体里本来就有的官方字形，接矢量反而会把它盖掉。
     }
 
     @Test
     @DisplayName("归一化后最长边为 1，长宽比与各份素材显示出来的尺寸一致")
     void normalizedAspectMatchesTheSvgs() {
+        assertAspect(MusicPlatform.NETEASE, 1.0);
+        assertAspect(MusicPlatform.YOUTUBE, 1.0);
         assertAspect(MusicPlatform.KUGOU, 0.9834);
         // 哔哩哔哩是一条横长的字标，另两枚接近正方 —— 差这么远，拉进方格必然走形。
         assertAspect(MusicPlatform.BILIBILI, 2.2286);
@@ -83,6 +86,7 @@ class BrandVectorIconsStaticTest {
     @DisplayName("离屏光栅之后墨迹不为空，长宽比也没有被方格改掉")
     void rasterKeepsTheAspectAndLeavesInk() {
         for (MusicPlatform platform : new MusicPlatform[]{
+                MusicPlatform.NETEASE, MusicPlatform.YOUTUBE,
                 MusicPlatform.KUGOU, MusicPlatform.BILIBILI, MusicPlatform.QISHUI,
                 MusicPlatform.SPOTIFY, MusicPlatform.APPLE}) {
             int[][] grid = raster(platform);
@@ -109,6 +113,18 @@ class BrandVectorIconsStaticTest {
             assertEquals(size[0] / size[1], rasterAspect, 0.06,
                     platform + " 光栅后的长宽比与归一化尺寸不一致，说明不是等比 contain 进去的");
         }
+    }
+
+    @Test
+    void musicMarksHaveDistinctCutouts() {
+        int[][] youtube = raster(MusicPlatform.YOUTUBE);
+        int[][] netease = raster(MusicPlatform.NETEASE);
+        // 音乐版的播放三角与内圈必须镂空，网易云中央的旋涡则有实心部分。
+        assertEquals(0, youtube[64][64]);
+        assertEquals(1, youtube[64][84]);
+        assertEquals(0, youtube[64][95]);
+        assertEquals(1, netease[64][64]);
+        assertEquals(0, netease[64][0]);
     }
 
     @Test
@@ -150,7 +166,7 @@ class BrandVectorIconsStaticTest {
                 "不在帧里应当返回 false，让调用方回落到字形字标");
         assertFalse(BrandVectorIcons.drawIn(MusicPlatform.KUGOU, 0, 0, 0, 23, 0xFFFFFFFF),
                 "方格宽为 0 应当返回 false，不能拿 0 去除");
-        assertFalse(BrandVectorIcons.drawIn(MusicPlatform.NETEASE, 0, 0, 23, 23, 0xFFFFFFFF),
+        assertFalse(BrandVectorIcons.drawIn(MusicPlatform.QQ, 0, 0, 23, 23, 0xFFFFFFFF),
                 "这家的矢量数据根本不存在，应当返回 false 而不是抛异常");
         assertFalse(BrandVectorIcons.drawCentered(MusicPlatform.KUGOU, 10, 10, 23, 0xFFFFFFFF),
                 "drawCentered 是 drawIn 的皮，不该有第二条路径绕过上面的判定");

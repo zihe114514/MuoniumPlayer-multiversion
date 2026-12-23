@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouListenTogetherService;
+import com.muoniumplayer.core.ncm.kugou.KuGouListenTogetherService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.party.MpMember;
 import com.muoniumplayer.party.MpPartyClient;

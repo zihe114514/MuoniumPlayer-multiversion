@@ -105,6 +105,13 @@ public class SpringAnimation {
         }
     }
 
+    /** Hard timeline discontinuity: an old delayed target must not wake the spring after the jump. */
+    public void snapTo(double position) {
+        queuePosition = null;
+        queueParams = null;
+        setPosition(position);
+    }
+
     public void setPosition(double position) {
         this.targetPosition = position;
         this.currentPosition = position;

@@ -3,11 +3,11 @@ package com.muoniumplayer.core.screens.ncm.panels;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.DjRadioService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -372,7 +372,7 @@ public final class RadioDetailPanel extends NCMPanel {
     }
 
     private void toggleSubscribe() {
-        if (!NeteaseMusicService.isLoggedIn(MusicPlatform.NETEASE)) {
+        if (!MusicServices.isLoggedIn(MusicPlatform.NETEASE)) {
             DownloadDynamicIsland.showModelOperationResult("订阅电台", "请先登录网易云账号", false);
             return;
         }
@@ -407,9 +407,7 @@ public final class RadioDetailPanel extends NCMPanel {
         for (int index = pendingRowIndex; index < end; index++) {
             MusicWidget row = new MusicWidget(programs.get(index), contextList, index);
             row.setContextMenuHost(this.trackMenu);
-            if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                row.setEntranceAnimation(this.revealQueue);
-            }
+            row.setEntranceAnimation(this.revealQueue);
             rowWidgets.add(row);
             list.addChild(row);
         }
@@ -420,6 +418,7 @@ public final class RadioDetailPanel extends NCMPanel {
     /** 翻页追加：只把新行挂进列表，不重建整页 —— 老行的滚动位置与进场状态都保留。 */
     private void appendRows(List<Music> fresh) {
         if (list == null || fresh.isEmpty()) return;
+        this.revealQueue.restart();
         List<AbstractWidget<?>> rows = new ArrayList<>(fresh.size());
         for (int i = 0; i < fresh.size(); i++) {
             int index = programs.size() - fresh.size() + i;

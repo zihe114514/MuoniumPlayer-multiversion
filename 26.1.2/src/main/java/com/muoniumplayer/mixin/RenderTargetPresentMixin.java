@@ -1,6 +1,7 @@
 package com.muoniumplayer.mixin;
 
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.DxSession;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import org.spongepowered.asm.mixin.Mixin;
@@ -53,5 +54,6 @@ public class RenderTargetPresentMixin {
         // 3D 歌词直画也在 compositeFrame 内部（玻璃采集后、Skija 合成前的插槽），
         // 保证歌词落在模组界面之下；这里不再单独调 presentComposite 防双画。
         SkijaHost.compositeFrame();
+        DxSession.afterSwap();
     }
 }

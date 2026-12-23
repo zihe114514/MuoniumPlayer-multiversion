@@ -22,6 +22,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 只钉「存在 + 相对顺序」，不钉行号与措辞。</p>
  */
 class PlaybackResumeWiringStaticTest {
+    @Test
+    void clientSeesAlignedLyricsOnlyAfterOffsetAndPlaybackPositionAreRestored() throws IOException {
+        String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
+        int install = cloud.indexOf("long revision = installLyrics(rawLyricData, current, parsedLyrics)");
+        int offset = cloud.indexOf("restoreLyricOffsetFor(current)", install);
+        int position = cloud.indexOf("updateCurrentLyric(p.getCurrentTimeMillis())", offset);
+        int notify = cloud.indexOf("notifyLyrics(current, revision)", install);
+        assertTrue(install >= 0 && offset > install && position > offset && notify > position);
+        assertTrue(cloud.contains("lyricsRevision == revision && currentlyPlaying == music"));
+        assertFalse(cloud.contains("NCMScreen.getInstance()"));
+        assertFalse(cloud.contains("MusicLyricsPanel.updateLyricPositionsImmediate"));
+    }
+
 
     private static String shared(String packageName, String fileName) throws IOException {
         String[] parts = packageName.split("\\.");
@@ -52,8 +65,14 @@ class PlaybackResumeWiringStaticTest {
         String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
         assertTrue(cloud.contains("PlaybackResumeStore.noteTrackEvent("),
                 "终态事件（切歌/暂停/关闭钩子）要经 noteTrackEvent 落盘");
-        assertTrue(cloud.contains("PlaybackResumeStore.noteSeekThrottled(") || cloud.contains("noteSeekForResume();"),
-                "seek 要有去抖落盘入口");
+        String controls = shared("com.muoniumplayer.core.ncm.music", "PlaybackControls.java");
+        int seek = cloud.indexOf("static void noteSeekForResume()");
+        int heartbeat = cloud.indexOf("private static void noteHeartbeatForResume()", seek);
+        assertTrue(controls.contains("CloudMusic.noteSeekForResume();") && seek >= 0 && heartbeat > seek);
+        String save = cloud.substring(seek, heartbeat);
+        assertTrue(save.contains("PlaybackResumeStore.requestSave(")
+                && save.contains("PlaybackResumeStore.MIN_INTERVAL_MILLIS"), "seek 要有去抖落盘入口");
+        assertTrue(controls.contains("CloudMusic.notePlaybackEvent();"), "暂停与恢复也要捕获位置");
         assertTrue(cloud.contains("CloudMusic.noteHeartbeatForResume();")
                         && cloud.contains("noteHeartbeatForResume()"),
                 "播放线程 tick 里要有 15s 心跳");
@@ -70,10 +89,14 @@ class PlaybackResumeWiringStaticTest {
     void resumeOffsetConsumedExactlyOnce() throws Exception {
         String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
         int restoreWrite = cloud.indexOf("pendingResume.set(resume);");
-        int transfer = cloud.indexOf("playThread = new PlayThread(songs, startIdx, Math.max(0L, resumeOffset));");
+        int transfer = cloud.indexOf("PlayThread next = new PlayThread(songs, startIdx, Math.max(0L, resumeOffset));");
         int consume = cloud.indexOf("activePlayer.playFrom(target);");
         assertTrue(restoreWrite >= 0, "restore 必须写入带曲目身份的续播位置");
         assertTrue(transfer > restoreWrite, "startNewPlayThread 必须把偏移一次性转交给 PlayThread");
+        int install = cloud.indexOf("installQueue(songs, startIdx);", transfer);
+        int publish = cloud.indexOf("playThread = next;", install);
+        int launch = cloud.indexOf("next.start();", publish);
+        assertTrue(install > transfer && publish > install && launch > publish && launch < consume);
         assertTrue(consume > transfer, "startPlayback 必须用 playFrom 消费偏移（automix 同款路径）");
         assertTrue(cloud.contains("startPlaybackList(songs, startIdx, false);"), "普通点歌不能隐式续播");
         assertTrue(cloud.contains("startPlaybackList(playList, curIdx, true);"), "恢复态播放按钮才请求续播");
@@ -89,20 +112,27 @@ class PlaybackResumeWiringStaticTest {
     void restoredProgressIsDisplayableWithoutMakingTheAudioClockSeekable() throws Exception {
         String controls = shared("com.muoniumplayer.core.screens.ncm.panels", "ControlsBar.java");
         // 进度条只有「能不能拖」问音频时钟；画出来的比例与时间标签都直接读进度/时长快照。
-        int start = controls.indexOf("double fraction = this.dragging");
+        int start = controls.indexOf("double position = total > 0f ? playback.positionMs() / total : 0.0;");
         int end = controls.indexOf("SPlayerStyle.fill(x, lineY - track * .5, width, track, 0,", start);
         assertTrue(start >= 0 && end > start);
         String display = controls.substring(start, end);
         assertFalse(display.contains("hasPlaybackClock()") || display.contains("seekable"),
                 "恢复态的进度不能被音频时钟闸清零");
-        assertTrue(display.contains("CloudMusic.positionMsNow()"));
+        assertTrue(display.contains("playback.positionMs()"));
+        assertTrue(display.contains("double fraction = this.pressed ? this.dragFraction : Math.max(0.0, Math.min(1.0, position))"),
+                "只有拖动中可以用指针位置覆盖恢复态快照");
+        assertTrue(controls.contains("boolean seekable = playback.seekable();"));
+        assertTrue(controls.contains("playback = PlaybackBarFrame.sample(presentation);"));
+        String frame = shared("com.muoniumplayer.core.screens.ncm.panels", "PlaybackBarFrame.java");
+        assertTrue(frame.contains("CloudMusic.getSnapshot(), CloudMusic.hasPlaybackClock()"));
+        assertTrue(frame.contains("!live && running && clock.music != null && clock.durationMs > 0"));
         int timeStart = controls.indexOf("private final class TimeChip");
         int timeEnd = controls.indexOf("double preferredWidth()", timeStart);
         assertTrue(timeStart >= 0 && timeEnd > timeStart);
         String time = controls.substring(timeStart, timeEnd);
         assertFalse(time.contains("hasPlaybackClock()"), "恢复态的时间标不能被音频时钟闸清零");
-        assertTrue(time.contains("CloudMusic.positionMsNow()"));
-        assertTrue(time.contains("CloudMusic.durationMsNow()"));
+        assertTrue(time.contains("playback.positionMs()"));
+        assertTrue(time.contains("playback.durationMs()"));
         String lyrics = shared("com.muoniumplayer.core.screens.ncm", "MusicLyricsPanel.java");
         assertTrue(lyrics.contains("double perc = presentation.preparing || totalTimeMillis <= 0.0 ? 0"),
                 "歌词页恢复态也要显示冻结进度");
@@ -148,6 +178,11 @@ class PlaybackResumeWiringStaticTest {
         assertTrue(saveBody.contains("personalFmActive()") && saveBody.contains("MpPartyClient.inRoom()"),
                 "save 内部必须自带 FM 与一起听房间两道拒写闸——不能依赖调用点记得判");
         assertTrue(saveBody.contains("catch (Throwable"), "save 必须 catch Throwable，写失败不上抛");
-        assertTrue(store.contains("Files.deleteIfExists"), "clear 要真删文件");
+        assertTrue(store.contains("UserStorage.clearResume(ConfigPaths.PLAYBACK_RESUME.toPath())"));
+        String storage = shared("com.muoniumplayer.core.settings", "UserStorage.java");
+        String clear = storage.substring(storage.indexOf("void clearResume("), storage.indexOf("static void write("));
+        assertTrue(clear.contains("locked(path") && clear.contains("known.equals")
+                && clear.lastIndexOf("Files.deleteIfExists(path)") > clear.indexOf("known.equals"),
+                "共享播放记录只能在持锁且仍是已读版本时删除");
     }
 }

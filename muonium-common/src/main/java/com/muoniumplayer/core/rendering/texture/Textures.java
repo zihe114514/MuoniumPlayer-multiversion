@@ -87,11 +87,17 @@ public class Textures implements SharedConstants {
                     BufferedImage img = DynamicTexture.readImage(inputStream);
 
                     if (img != null) {
-                        queuedUpload = true;
                         // 上传仍由主线程限额队列完成；只有上传真正完成后才释放下载闸门，
                         // 避免图片已经解码但还没贴到 GPU 时被下一帧重复下载。
-                        Textures.loadTextureAsyncly(location, img, true, true, false,
-                                () -> PENDING_DOWNLOADS.remove(location));
+                        enqueueUpload(() -> {
+                            try {
+                                if (textureManager.getTexture(location) == null) loadTexture(location, img);
+                            } finally {
+                                PENDING_DOWNLOADS.remove(location);
+                                img.flush();
+                            }
+                        });
+                        queuedUpload = true;
                     }
                 }
             } catch (Exception e) {
@@ -156,7 +162,8 @@ public class Textures implements SharedConstants {
         });
     }
 
-    private void enqueueUpload(Runnable upload) {
+    /** Submit a texture installation with its own completion/cleanup to the same tick budget. */
+    public void enqueueUpload(Runnable upload) {
         UPLOADS.submit(() -> {
             try {
                 upload.run();

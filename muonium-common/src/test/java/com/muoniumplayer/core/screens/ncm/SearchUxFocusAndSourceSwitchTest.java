@@ -18,6 +18,21 @@ import static org.junit.jupiter.api.Assertions.*;
  * 3) UnifiedMusicSearchService 歌单搜索标题与平台分发合约一致。
  */
 class SearchUxFocusAndSourceSwitchTest {
+
+    @Test
+    void dialogPointerMatchesPaintedLocationAtOffsetOriginsAndDifferentRefreshRates() {
+        for (int fps : new int[]{30, 60, 120, 144, 240}) {
+            for (int frame = 0; frame <= fps; frame++) {
+                double progress = TransitionCurveCache.COVER.at(Math.min(1, frame / (fps * .240)));
+                double scale = .96 + .04 * progress;
+                double center = 117.5 + 356;
+                for (double local : new double[]{-204, -64, 0, 43, 204}) {
+                    double actual = ScaledDialogPanel.unscale(center + local * scale, center, scale);
+                    org.junit.jupiter.api.Assertions.assertEquals(center + local, actual, 1e-8);
+                }
+            }
+        }
+    }
     private static final Path TEXT_FIELD = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "rendering", "entities", "impl", "TextField.java"));
     private static final Path SEARCH_OVERLAY = ProjectPaths.sourceFile(Paths.get(
@@ -48,7 +63,8 @@ class SearchUxFocusAndSourceSwitchTest {
                 "MusicSearchOverlay 打开期间应保持搜索框聚焦");
 
         String screen = read(NCM_SCREEN);
-        assertTrue(screen.contains("isSPlayerLayout() && this.musicLyricsPanel == null")
+        assertTrue(screen.contains("if (this.musicLyricsPanel == null")
+                        && screen.contains("isKeyComboCtrl(keyCode, Keyboard.KEY_F)")
                         && screen.contains("this.openMusicSearch();"),
                 "SPlayer 模式下 Ctrl+F 应直接唤起并聚焦搜索浮窗");
     }

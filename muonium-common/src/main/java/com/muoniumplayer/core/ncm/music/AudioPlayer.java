@@ -24,6 +24,9 @@ import java.util.concurrent.Executors;
  * 播放视频里面的音频
  */
 public class AudioPlayer {
+    final java.util.concurrent.atomic.AtomicReference<String> envelopeWarmup =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
     private static final ExecutorService RELEASE_WORKER = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "muonium-audio-release");
         thread.setDaemon(true);
@@ -109,7 +112,19 @@ public class AudioPlayer {
      * 在音频线程下去挪动那个窗口会直接毁掉播放。
      */
     private volatile File sourceFile;
-    private ProgressiveMusic progressive;
+    private CacheGuard playingLease;
+    private volatile ProgressiveMusic progressive;
+
+    /** Analysis owns a separate file decoder or reads immutable, fully published PCM. */
+    public AnalysisAudio openAnalysisAudio() {
+        ProgressiveMusic stream = progressive;
+        return stream == null ? AnalysisAudioSource.open(sourceFile) : stream.analysis();
+    }
+
+    boolean streamPending() {
+        ProgressiveMusic stream = progressive;
+        return stream != null && stream.pending();
+    }
 
     boolean isProgressive() { return progressive != null; }
     java.io.IOException progressiveFailure() { return progressive == null ? null : progressive.failure(); }
@@ -157,8 +172,32 @@ public class AudioPlayer {
         return playRequested;
     }
 
+    /** 仅在单播放器、原速和未进行交接处理时，允许按同一读头换入外部舞台素材。 */
+    public boolean stageClockReady() {
+        return !closed && playRequested && !replacementStopped && !manualTransitionProcessing
+                && CloudMusic.player == this && CloudMusic.fadingOutPlayer == null
+                && fadeGain == 1f && playbackRate == 1f && pitchRatio == 1f
+                && bassGainDb == 0f && midGainDb == 0f && highGainDb == 0f && vocalDuckDepth == 0f;
+    }
+
     public AudioPlayer(File file) {
-        this(loadUsableSoundFile(file), file, null);
+        this(openPinned(file), file);
+    }
+
+    private record Opened(SoundFile sound, CacheGuard lease) {}
+
+    private static Opened openPinned(File file) {
+        CacheGuard lease = CacheGuard.playing(file);
+        try { return new Opened(loadUsableSoundFile(file), lease); }
+        catch (RuntimeException | Error failure) {
+            if (lease != null) lease.close();
+            throw failure;
+        }
+    }
+
+    private AudioPlayer(Opened opened, File file) {
+        this(opened.sound(), file, null);
+        playingLease = opened.lease();
     }
 
     AudioPlayer(ProgressiveMusic stream) {
@@ -180,7 +219,8 @@ public class AudioPlayer {
     public void setAudio(File file) {
         // 在关掉当前正在播放的歌曲之前先解码并校验：
         // 损坏或为空的替换曲绝不能毁掉原本还能用的播放器。
-        SoundFile next = loadUsableSoundFile(file);
+        Opened opened = openPinned(file);
+        SoundFile next = opened.sound();
         next.setOnFinished(() -> finished = true);
 
         releaseAutomixChain();
@@ -217,9 +257,13 @@ public class AudioPlayer {
         this.measuredTrackGain = 1.0f;
         this.measuredSamplePeak = 1.0f;
         this.trackGainRamp = null;
+        envelopeWarmup.set(null);
+        CacheGuard previousLease = playingLease;
+        playingLease = opened.lease();
         this.sourceFile = file;
         TrackLoudnessNormalization.trackChanged(this, file);
-        dispose(previous);
+        try { dispose(previous); }
+        finally { if (previousLease != null) previousLease.close(); }
         if (progressive != null) {
             progressive.close();
             progressive = null;
@@ -748,6 +792,25 @@ public class AudioPlayer {
         return this.sourceFile;
     }
 
+    /** 渐进播放不改变主读头，只向分轨提供本次传输完整发布后的源文件。 */
+    public File stemSource() {
+        ProgressiveMusic stream = progressive;
+        return stream == null ? sourceFile : stream.stemSource();
+    }
+
+    public boolean awaitingStemSource() {
+        ProgressiveMusic stream = progressive;
+        return stream != null && stream.awaitingStemSource();
+    }
+
+    /** Diagnostic lookup on a background worker. The UI checks deck and file identity before display. */
+    public int diagnosticSourceRate() throws java.io.IOException {
+        File playable = sourceFile;
+        if (playable != null) return NativeAudioPreparation.diagnosticSourceRate(playable);
+        ProgressiveMusic stream = progressive;
+        return stream == null ? 0 : stream.sourceRate();
+    }
+
     /**
      * 这一路播放素材自身的采样率；deck 还没建好或已经释放时为 {@code 0}。
      *
@@ -1074,6 +1137,7 @@ public class AudioPlayer {
         try {
             dispose(this.player);
         } finally {
+            if (playingLease != null) { playingLease.close(); playingLease = null; }
             if (progressive != null) progressive.close();
         }
     }
@@ -1179,6 +1243,11 @@ public class AudioPlayer {
                 // 忽略畸形的解码器状态。
             }
         }
+    }
+
+    /** 引擎已停时仅恢复意图。监督线程重建后由 reattachAfterEngineRestart 读取最新意图。 */
+    void requestResumeAfterRestart() {
+        if (!closed && !replacementStopped && !finished && isUsable()) playRequested = true;
     }
 
     public void unpause() {

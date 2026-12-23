@@ -59,6 +59,7 @@ public final class HudPresetDomain implements PresetDomain {
             .facet(Facet.PERFORMANCE, "glassBackdropScale", "glassRealtimeCapture", "worldLyricsQualityTier", "worldLyricsGlowTier", "worldLyricsHudDraw", "fullscreenLyricFluidStatic")
             .exclude("辅助通知是本机偏好，不随分享外观预设覆盖", "islandAuxiliaryNotices")
             .exclude("材质迁移标记由原配置维护", "glassMaterialVersion")
+            .exclude("默认值迁移代数由本机读档维护，外来预设不该改写它", "hudDefaultsVersion")
             .exclude("设备级实验 opt-in 不能被外来预设打开", "glassMobileExperimental")
             .exclude("播放态来源取决于本地播放器环境", "playbackFeed")
             .exclude("SMTC 时间轴校准跟本机声源与输出链路绑定，外来预设的值对不上", "smtcTimelineDelayMs", "smtcTimelineWindowMs")

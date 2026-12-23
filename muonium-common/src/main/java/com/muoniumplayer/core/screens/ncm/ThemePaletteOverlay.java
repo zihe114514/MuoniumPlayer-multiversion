@@ -2,18 +2,14 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
-import com.muoniumplayer.core.settings.TouchSettings;
-
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.GlassLook;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
-
+import com.muoniumplayer.core.screens.ncm.controls.SheetButton;
 import java.awt.Color;
 
 /**
@@ -183,62 +179,24 @@ public final class ThemePaletteOverlay extends NCMPanel {
     }
 
     private void addFooter(Panel dialog) {
-        RoundedButtonWidget resetOne = new RoundedButtonWidget("撤销此项", FontManager.pf12bold);
-        dialog.addChild(resetOne);
-        resetOne.setRadius(7.0);
-        resetOne.setGlassRim(GlassLook.Surface.PLAYER);
-        resetOne.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
+        SheetButton resetOne = new SheetButton(dialog, () -> "撤销此项", FontManager.pf12bold, 7, () -> {
             NCMTheme.resetCustomColor(this.editing);
             loadEditingColor();
-            return true;
         });
-        resetOne.setBeforeRenderCallback(() -> {
-            resetOne.setBounds(88.0, 26.0).setPosition(16.0, dialog.getHeight() - 38.0);
-            resetOne.setColor(resetOne.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
-            resetOne.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            resetOne.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-        });
+        resetOne.setBeforeRenderCallback(() ->
+                resetOne.setBounds(88, 26).setPosition(16, dialog.getHeight() - 38));
 
-        RoundedButtonWidget resetAll = new RoundedButtonWidget("恢复主题原色", FontManager.pf12bold);
-        dialog.addChild(resetAll);
-        resetAll.setRadius(7.0);
-        resetAll.setGlassRim(GlassLook.Surface.PLAYER);
-        resetAll.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
+        SheetButton resetAll = new SheetButton(dialog, () -> "恢复主题原色", FontManager.pf12bold, 7, () -> {
             NCMTheme.resetAllCustomColors();
             loadEditingColor();
-            return true;
         });
-        resetAll.setBeforeRenderCallback(() -> {
-            resetAll.setBounds(112.0, 26.0).setPosition(112.0, dialog.getHeight() - 38.0);
-            resetAll.setColor(resetAll.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
-            resetAll.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            resetAll.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-        });
+        resetAll.setBeforeRenderCallback(() ->
+                resetAll.setBounds(112, 26).setPosition(112, dialog.getHeight() - 38));
 
-        RoundedButtonWidget done = new RoundedButtonWidget("完成", FontManager.pf12bold);
-        dialog.addChild(done);
-        done.setRadius(7.0);
-        done.setGlassRim(GlassLook.Surface.PLAYER);
-        done.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            dispose();
-            return true;
-        });
-        done.setBeforeRenderCallback(() -> {
-            done.setBounds(84.0, 26.0)
-                    .setPosition(Math.max(16.0, dialog.getWidth() - 100.0), dialog.getHeight() - 38.0);
-            done.setColor(done.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-            done.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            done.setTextColor(0xFFFFFF);
-        });
+        SheetButton done = new SheetButton(dialog, () -> "完成", FontManager.pf12bold, 7, this::dispose);
+        done.tone(SheetButton.Tone.PRIMARY);
+        done.setBeforeRenderCallback(() -> done.setBounds(84, 26)
+                .setPosition(Math.max(16, dialog.getWidth() - 100), dialog.getHeight() - 38));
 
         LabelWidget theme = new LabelWidget(() -> "当前主题：" + NCMTheme.getCurrentName(), FontManager.pf10bold);
         dialog.addChild(theme);

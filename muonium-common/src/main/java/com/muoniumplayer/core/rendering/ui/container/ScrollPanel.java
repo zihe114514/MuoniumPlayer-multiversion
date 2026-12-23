@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.rendering.ui.container;
 
+import com.muoniumplayer.core.rendering.ui.control.UniformRows;
 import lombok.Getter;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.rendering.Rect;
@@ -83,9 +85,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private long lastScrollInputNanos;
 
     // ──────────────────────── 滚动指示条 ────────────────────────
-    // 播放器里所有列表以前都没有滚动条，240 张卡的内容长度完全不可见。这里补一条「只在需要时
-    // 出现」的极细指示条：不占布局、不画轨道、不抢点击（画在裁剪之后，纯视觉）。宽度与圆角
-    // 走设计档 2.5L / 1.25L，颜色取主题次要文字色再乘透明度，深浅主题都成立。
+    // 保留静止状态下的细条与淡入淡出，交互热区独立于绘制宽度。
 
     /** 指示条宽（布局单位）。 */
     private static final double INDICATOR_WIDTH = 2.5;
@@ -95,8 +95,12 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private static final double INDICATOR_OUTSIDE_FALLBACK_OFFSET = 4.0;
     /** 显式要求画在视口内侧时的内缩量（浮层用，见 {@link #setIndicatorInsideViewport()}）。 */
     private static final double INDICATOR_INSET_INSIDE = 4.0;
-    /** 内容极长时滑块的最小长度，保证还能看见。 */
-    private static final double INDICATOR_MIN_LENGTH = 14.0;
+    private final ScrollInput.Bar bar = new ScrollInput.Bar();
+
+    /** 给列表位置提示使用，与拖动命中共用当前帧的滑块坐标。 */
+    protected final double draggedThumbCenter() {
+        return bar.active() ? bar.thumbTop + bar.length * .5 : Double.NaN;
+    }
     /** 滚动结束后指示条继续停留的时长，超过就开始淡出。 */
     private static final long INDICATOR_HOLD_NANOS = 900_000_000L;
     /** 淡入/淡出速度：按毫秒线性推进，帧率无关。 */
@@ -113,9 +117,6 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      * 调用 {@link #setIndicatorInsideInset} 可按浮层自己的内边距单独定；负值表示画到视口右外侧。
      */
     private double indicatorInsideInset = INDICATOR_INSET_INSIDE;
-    /** 本帧滑块在屏幕上的位置/长度；由 onRender 算好，afterRenderChildren 里画。 */
-    private double indicatorThumbTop;
-    private double indicatorThumbLength;
     /** 本帧内容可滚动总长；绘制时不再二次扫描子项。 */
     private double indicatorMaximumOffset = -1.0;
 
@@ -140,13 +141,8 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private long contentFingerprint;
     /** 是否启用「签名相同就跳过重排」的快路径（只有显式 invalidateLayout 过的容器才启用）。 */
     private boolean layoutSignatureEnabled;
-    private int uniformFirstVisible = -1;
-    private int uniformLastVisible = -1;
-    /** Visible object identities let list replacement stay O(visible) without leaving old rows behind. */
-    private final Set<AbstractWidget<?>> uniformVisibleChildren =
-            Collections.newSetFromMap(new IdentityHashMap<>());
-    private final Set<AbstractWidget<?>> uniformNextVisibleChildren =
-            Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Scratch set for exit notifications. Only rebuilt when the visible identities change. */
+    private final Set<AbstractWidget<?>> nextVisible = Collections.newSetFromMap(new IdentityHashMap<>());
     /** Ordered candidates include the same one-row overscan used by uniform layout. */
     private List<AbstractWidget<?>> uniformRenderChildren = Collections.emptyList();
 
@@ -280,15 +276,22 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     private void resetUniformLayoutState() {
         this.layoutSignature = Long.MIN_VALUE;
         this.indexedLayout = Collections.emptyList();
-        this.uniformFirstVisible = -1;
-        this.uniformLastVisible = -1;
-        this.uniformVisibleChildren.clear();
-        this.uniformNextVisibleChildren.clear();
+        this.nextVisible.clear();
         this.uniformRenderChildren = Collections.emptyList();
     }
 
-    private double uniformContentLength() {
-        int count = this.getChildren().size();
+    /** Virtual lists expose their full extent even though only a window is attached. */
+    protected int uniformRowCount() {
+        return getChildren().size();
+    }
+
+    /** Attach [first, end) before traversal and return the logical index of child zero. */
+    protected int prepareUniformWindow(int first, int end) {
+        return 0;
+    }
+
+    protected double uniformContentLength() {
+        int count = uniformRowCount();
         if (count <= 0) return 0.0;
         return count * this.uniformVerticalItemHeight + Math.max(0, count - 1) * this.spacing;
     }
@@ -333,7 +336,12 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     @Override
     public void onRender(double mouseX, double mouseY) {
         // 触屏拖动滚动（必须在 clamp/推进之前：拖动本身就要写 target 与 actual）。
-        this.advanceTouchDrag();
+        if (bar.active() && isClickable() && canPollTouchInput()) {
+            actualScrollOffset = targetScrollOffset = bar.drag(mouseY, actualScrollOffset);
+            lastScrollInputNanos = System.nanoTime();
+        } else {
+            this.advanceTouchDrag();
+        }
 
         // 以前这一帧会为 clamp、actual 再 clamp、align 各自扫描一遍全部子项。
         // 歌单几百/几千行时，滚轮期间这类重复 O(n) 会和可见行绘制叠在一起。
@@ -441,6 +449,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     public boolean onDWheel(double mouseX, double mouseY, int dWheel) {
 
         // 垂直滑动
+        if (bar.active()) return true;
         if (dWheel != 0) this.lastScrollInputNanos = System.nanoTime();
         this.performScroll(dWheel);
         super.onDWheel(mouseX, mouseY, dWheel);
@@ -535,7 +544,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      * 调它，语义与用户把鼠标移进列表滚动一致（同样记下滚动时间、同样夹住目标偏移）。</p>
      */
     public void forwardWheel(int dWheel) {
-        if (dWheel == 0) return;
+        if (dWheel == 0 || bar.active()) return;
         this.lastScrollInputNanos = System.nanoTime();
         this.performScroll(dWheel);
     }
@@ -544,6 +553,23 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     public boolean isScrollActive() {
         return this.lastScrollInputNanos != 0L
                 && System.nanoTime() - this.lastScrollInputNanos < 140_000_000L;
+    }
+
+    /** A quiet wheel alone does not imply a stationary viewport or scrollbar. */
+    public boolean isViewportSettled() {
+        return isLayoutSettled() && !this.bar.highlighted() && this.bar.width() == 2.5
+                && (this.indicatorAlpha == 0f || this.indicatorAlpha == 1f)
+                && (this.lastScrollInputNanos == 0L
+                    || System.nanoTime() - this.lastScrollInputNanos >= INDICATOR_HOLD_NANOS);
+    }
+
+    protected boolean isLayoutSettled() {
+        return this.layoutSignature != Long.MIN_VALUE && this.actualScrollOffset == this.targetScrollOffset
+                && !bar.active();
+    }
+
+    protected boolean indicatorVisible() {
+        return indicatorAlpha > 0f || bar.highlighted() || bar.width() != INDICATOR_WIDTH;
     }
 
     private void performScroll(int dWheel) {
@@ -555,10 +581,8 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
             if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT))
                 strength *= 2;
 
-            if (dWheel > 0)
-                this.targetScrollOffset -= strength;
-            else
-                this.targetScrollOffset += strength;
+            this.targetScrollOffset = ScrollInput.target(actualScrollOffset, targetScrollOffset,
+                    dWheel, strength, alignment == Alignment.HORIZONTAL ? getWidth() : getHeight());
         }
 
         this.clampScrollOffset();
@@ -707,11 +731,13 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         this.alignChildren(this.getMaximumScrollOffset());
     }
 
+    private final UniformRows uniformRows = new UniformRows();
+
     private void alignUniformChildren() {
-        List<AbstractWidget<?>> children = this.getChildren();
-        int count = children.size();
+        int count = uniformRowCount();
         if (count == 0) {
-            for (AbstractWidget<?> child : this.uniformVisibleChildren) {
+            prepareUniformWindow(0, 0);
+            for (AbstractWidget<?> child : this.uniformRenderChildren) {
                 child.clearViewportHover();
                 child.onViewportExit();
             }
@@ -720,44 +746,11 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         }
 
         double stride = this.uniformVerticalItemHeight + this.spacing;
-        int first = Math.max(0, (int) Math.floor(this.actualScrollOffset / stride) - 1);
-        int last = Math.min(count - 1,
-                (int) Math.ceil((this.actualScrollOffset + Math.max(0.0, this.getHeight())) / stride) + 1);
-
-        // Build the next visible identity set first. This handles fast jumps and arbitrary list
-        // replacement without scanning every child or relying on stale integer indices.
-        this.uniformNextVisibleChildren.clear();
-        boolean sameWindow = this.uniformRenderChildren.size() == Math.max(0, last - first + 1);
-        for (int index = first; index <= last; index++) {
-            AbstractWidget<?> child = children.get(index);
-            this.uniformNextVisibleChildren.add(child);
-            if (sameWindow && this.uniformRenderChildren.get(index - first) != child) sameWindow = false;
-        }
-        // Keep the current render iteration stable if a child callback resets the panel.
-        if (!sameWindow) {
-            List<AbstractWidget<?>> next = new ArrayList<>(Math.max(0, last - first + 1));
-            for (int index = first; index <= last; index++) next.add(children.get(index));
-            this.uniformRenderChildren = next;
-        }
-
-        for (AbstractWidget<?> child : this.uniformVisibleChildren) {
-            if (!this.uniformNextVisibleChildren.contains(child)) {
-                child.clearViewportHover();
-                child.onViewportExit();
-                child.setPosition(child.getRelativeX(), OUTSIDE_VIEWPORT_Y);
-            }
-        }
-
-        for (int index = first; index <= last; index++) {
-            AbstractWidget<?> child = children.get(index);
-            child.setPosition(child.getRelativeX(), index * stride - this.actualScrollOffset);
-        }
-
-        this.uniformVisibleChildren.clear();
-        this.uniformVisibleChildren.addAll(this.uniformNextVisibleChildren);
-        this.uniformNextVisibleChildren.clear();
-        this.uniformFirstVisible = first;
-        this.uniformLastVisible = last;
+        // 沿用原有缓冲区，视口前一行、末端之后两行。
+        uniformRows.update(count, actualScrollOffset, getHeight(), stride, 1, 2);
+        int first = uniformRows.first(), end = uniformRows.end();
+        int offset = prepareUniformWindow(first, end);
+        updateViewport(getChildren(), null, first, end, stride, offset);
     }
 
     private void ensureIndexedLayout() {
@@ -818,32 +811,41 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         }
         int end = low;
 
-        this.uniformNextVisibleChildren.clear();
-        boolean sameWindow = this.uniformRenderChildren.size() == end - first;
+        updateViewport(null, slots, first, end, 0.0, 0);
+    }
+
+    /** 两种布局共用视口。位置随滚动更新，只有可见对象或顺序变化时才替换遍历快照。 */
+    private void updateViewport(List<AbstractWidget<?>> rows, List<LayoutSlot> slots,
+                                int first, int end, double stride, int rowOffset) {
+        List<AbstractWidget<?>> previous = uniformRenderChildren;
+        int size = end - first;
+        List<AbstractWidget<?>> next = previous.size() == size ? null : new ArrayList<>(size);
         for (int i = first; i < end; i++) {
-            AbstractWidget<?> child = slots.get(i).child;
-            this.uniformNextVisibleChildren.add(child);
-            if (sameWindow && this.uniformRenderChildren.get(i - first) != child) sameWindow = false;
+            LayoutSlot slot = slots == null ? null : slots.get(i);
+            AbstractWidget<?> child = slot == null ? rows.get(i - rowOffset) : slot.child;
+            if (next == null && previous.get(i - first) != child) {
+                next = new ArrayList<>(size);
+                for (int j = 0; j < i - first; j++) next.add(previous.get(j));
+            }
+            if (next != null) next.add(child);
+            // Vertical rows own their horizontal inset, even on frames that reuse their paint.
+            double x = slot == null || alignment == Alignment.VERTICAL ? child.getRelativeX() : slot.x;
+            double y = slot == null ? i * stride : slot.y;
+            child.setPosition(x, y - actualScrollOffset);
         }
-        if (!sameWindow) {
-            List<AbstractWidget<?>> next = new ArrayList<>(end - first);
-            for (int i = first; i < end; i++) next.add(slots.get(i).child);
-            this.uniformRenderChildren = next;
-        }
-        for (AbstractWidget<?> child : this.uniformVisibleChildren) {
-            if (!this.uniformNextVisibleChildren.contains(child)) {
+        if (next == null) return;
+        uniformRenderChildren = next;
+        nextVisible.addAll(next);
+        try {
+            for (AbstractWidget<?> child : previous) {
+                if (nextVisible.contains(child)) continue;
                 child.clearViewportHover();
                 child.onViewportExit();
                 child.setPosition(child.getRelativeX(), OUTSIDE_VIEWPORT_Y);
             }
+        } finally {
+            nextVisible.clear();
         }
-        for (int i = first; i < end; i++) {
-            LayoutSlot slot = slots.get(i);
-            slot.child.setPosition(slot.x, slot.y - top);
-        }
-        this.uniformVisibleChildren.clear();
-        this.uniformVisibleChildren.addAll(this.uniformNextVisibleChildren);
-        this.uniformNextVisibleChildren.clear();
     }
 
     private void alignChildren(double maximumScrollOffset) {
@@ -1005,9 +1007,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
      */
     private double advanceScrollOffset(double current, double target) {
         final double frameMs = Math.min(MAX_FRAME_MS, Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0));
-        if (frameMs <= 0.0) return current;
-        final double next = current + (target - current) * (1.0 - Math.exp(-frameMs / 42.0));
-        return Math.abs(target - next) < .25 ? target : next;
+        return ScrollInput.advance(current, target, frameMs);
     }
 
     /**
@@ -1022,6 +1022,9 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         final double viewport = this.getHeight();
         final boolean vertical = this.alignment != Alignment.HORIZONTAL;
         final boolean overflows = vertical && viewport > 1.0 && maximumScrollOffset > .5;
+        double center = getX() + getWidth() + (indicatorInsideViewport ? -indicatorInsideInset
+                : indicatorOutsideOffset(getParentWidth(), getRelativeX(), getWidth()));
+        bar.layout(center, getY(), viewport, overflows ? maximumScrollOffset : 0, actualScrollOffset, mouseX, mouseY);
         if (!overflows) {
             this.indicatorAlpha = 0.0f;
             return;
@@ -1031,7 +1034,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
         final boolean recentlyScrolled = this.lastScrollInputNanos != 0L
                 && now - this.lastScrollInputNanos < INDICATOR_HOLD_NANOS;
         final boolean settling = Math.abs(this.targetScrollOffset - this.actualScrollOffset) > .5;
-        final boolean visible = recentlyScrolled || settling || this.testHovered(mouseX, mouseY);
+        final boolean visible = bar.highlighted() || recentlyScrolled || settling || this.testHovered(mouseX, mouseY);
 
         final double frameMs = Math.min(MAX_FRAME_MS, Math.max(0.0, RenderSystem.getFrameDeltaTime() * 10.0));
         if (visible) {
@@ -1041,28 +1044,24 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
             this.indicatorAlpha = Math.max(0.0f,
                     this.indicatorAlpha - (float) (frameMs * INDICATOR_FADE_OUT_PER_MS));
         }
-
-        final double contentLength = maximumScrollOffset + viewport;
-        final double ratio = Math.min(1.0, viewport / Math.max(viewport, contentLength));
-        final double length = Math.max(INDICATOR_MIN_LENGTH, viewport * ratio);
-        final double travel = Math.max(0.0, viewport - length);
-        final double progress = maximumScrollOffset <= 0.0 ? 0.0
-                : Math.max(0.0, Math.min(1.0, this.actualScrollOffset / maximumScrollOffset));
-        this.indicatorThumbLength = length;
-        this.indicatorThumbTop = this.getY() + travel * progress;
     }
 
-    /** 画在视口右缘外侧的极细滑块；无轨道、不参与点击。透明度跟主题次要文字色走。 */
+    @Override
+    protected boolean pressScrollBar(double x, double y, ScrollInput.Capture input) {
+        // The painted gutter can lie outside shouldClickChildren's viewport.
+        if (isHidden() || !isClickable() || !acceptsTouchInput()) return false;
+        if (bar.press(x, y, input, value -> {
+            actualScrollOffset = targetScrollOffset = value;
+            lastScrollInputNanos = System.nanoTime();
+        })) return true;
+        return super.pressScrollBar(x, y, input);
+    }
+
     private void drawScrollIndicator() {
-        if (this.indicatorAlpha <= .015f || this.indicatorMaximumOffset <= .5) return;
-        final int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        final double centerX = this.getX() + this.getWidth()
-                + (this.indicatorInsideViewport
-                ? -this.indicatorInsideInset
-                : indicatorOutsideOffset(this.getParentWidth(), this.getRelativeX(), this.getWidth()));
-        final double x = centerX - INDICATOR_WIDTH * .5;
-        this.roundedRect(x, this.indicatorThumbTop, INDICATOR_WIDTH, this.indicatorThumbLength,
-                INDICATOR_WIDTH * .5, RenderSystem.reAlpha(color, this.indicatorAlpha * .55f));
+        if (indicatorAlpha <= .015f || indicatorMaximumOffset <= .5) return;
+        int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
+        roundedRect(bar.left(), bar.thumbTop, bar.width(), bar.length, bar.width() * .5,
+                RenderSystem.reAlpha(color, indicatorAlpha * bar.opacity()));
     }
 
     @Override

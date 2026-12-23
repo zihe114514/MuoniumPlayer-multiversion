@@ -1,7 +1,13 @@
 package com.muoniumplayer.core.audio.ffmpeg;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -11,6 +17,24 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  * The test classpath itself contains a copy, so a parent-first loader would fail this test.
  */
 class FfmpegRuntimeClassLoaderTest {
+    @Test
+    void streamsBundleAcrossBufferBoundariesAndRepairsSameLengthCorruption(@TempDir Path dir) throws Exception {
+        byte[] bundle = new byte[3 * 128 * 1024 + 67];
+        new java.util.Random(82).nextBytes(bundle);
+        Path resource = Files.write(dir.resolve("embedded"), bundle);
+        var url = resource.toUri().toURL();
+        Path extracted = FfmpegBridge.extract(url, dir);
+        assertArrayEquals(bundle, Files.readAllBytes(extracted));
+        var fixed = java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000L);
+        Files.setLastModifiedTime(extracted, fixed);
+        assertEquals(extracted, FfmpegBridge.extract(url, dir));
+        assertEquals(fixed, Files.getLastModifiedTime(extracted));
+        Files.write(extracted, new byte[bundle.length]);
+        assertArrayEquals(bundle, Files.readAllBytes(FfmpegBridge.extract(url, dir)));
+        Files.write(extracted, new byte[8]);
+        assertArrayEquals(bundle, Files.readAllBytes(FfmpegBridge.extract(url, dir)));
+    }
+
     @Test
     void runtimeUsesItsOwnBytedecoWhenParentLayerHasAnotherCopy() throws Exception {
         FfmpegService service = FfmpegBridge.service();

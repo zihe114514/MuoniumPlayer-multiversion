@@ -31,6 +31,9 @@ final class AcousticsSamplerScheduler {
     private long epoch;
     private boolean active;
     private Object context;
+    private int availableChannels;
+    private SpeakerState leftEmitter, rightEmitter;
+    private StageRack lastRack;
     private Task inFlight;
     private Request pending;
     private boolean hasSubmitted;
@@ -38,6 +41,7 @@ final class AcousticsSamplerScheduler {
     private boolean hasTarget;
     private long targetRequestedMs;
     private RoomPlan lastPlan;
+    private final SceneRayBudget rayBudget = new SceneRayBudget();
 
     private boolean hasOrigin;
     private boolean hasAngles;
@@ -63,29 +67,58 @@ final class AcousticsSamplerScheduler {
     }
 
     void onClientTick(boolean enabled, AcousticsRuntime.ListenerSampler sampler, float strength) {
-        final Task next;
+        final Request request;
         synchronized (lock) {
             if (!enabled || sampler == null) {
+                target.route(null, false);
                 invalidateLocked();
                 return;
             }
             final Object key = sampler.contextKey();
             if (!active || context != key) {
+                target.route(key, sampler.worldOutput());
                 invalidateLocked();
                 active = true;
                 context = key;
             }
+            var partner = sampler.partner();
+            int channels = (sampler.available() ? 1 : 0) | (partner != null && partner.available() ? 2 : 0);
+            SpeakerState left = sampler.emitter(), right = partner == null ? null : partner.emitter();
+            StageRack rack = partner == null ? null : StagePlan.geometry(key);
+            // 摆位变化立即获取新路径。增益、延时和换线不改变几何，不打断采样周期。
+            if (channels != availableChannels || left != leftEmitter || right != rightEmitter
+                    || !StageRack.sameGeometry(lastRack, rack)) {
+                // 单侧卸载、恢复或旋转时立即重采，拒绝旧结果，保留延迟和尾音。
+                epoch++;
+                pending = null;
+                hasSubmitted = false;
+                availableChannels = channels;
+                leftEmitter = left;
+                rightEmitter = right;
+                lastRack = rack;
+                rayBudget.reset();
+                if (AcousticRayDebug.enabled()) AcousticRayDebug.publish(null);
+                if (channels == 0) clearTargetLocked();
+            }
+            if (channels == 0) return;
             final long now = clock.getAsLong();
             if (hasTarget && expired(now, targetRequestedMs)) {
                 clearTargetLocked();
             }
             updateSettleStateLocked(now, sampler);
             final long interval = settled ? settledIntervalMs : movingIntervalMs;
-            if (!hasSubmitted || now - lastSampleMs >= interval) {
-                // 单待办槽保留真实的最新采样器与 tick 强度,不是续投旧 sampler。
-                pending = new Request(epoch, key, sampler, strength, now);
-            }
-            next = takePendingLocked(now);
+            if (hasSubmitted && now - lastSampleMs < interval) return;
+            request = new Request(epoch, key, sampler, strength, now);
+        }
+        // 快照复制不占发布锁；构造完成后再交给在飞任务的完成回调。
+        long started = AcousticRayDebug.recording() ? System.nanoTime() : 0;
+        sampler.prepareCapture();
+        if (started != 0) request.snapshotNs = System.nanoTime() - started;
+        final Task next;
+        synchronized (lock) {
+            if (!current(request)) return;
+            pending = request;
+            next = takePendingLocked(clock.getAsLong());
         }
         submit(next);
     }
@@ -101,6 +134,9 @@ final class AcousticsSamplerScheduler {
         epoch++;
         active = false;
         context = null;
+        availableChannels = 0;
+        leftEmitter = rightEmitter = null;
+        lastRack = null;
         pending = null;
         hasSubmitted = false;
         hasOrigin = false;
@@ -113,6 +149,8 @@ final class AcousticsSamplerScheduler {
     private void clearTargetLocked() {
         hasTarget = false;
         lastPlan = null;
+        rayBudget.reset();
+        if (AcousticRayDebug.enabled()) AcousticRayDebug.publish(null);
         target.clear();
     }
 
@@ -183,7 +221,7 @@ final class AcousticsSamplerScheduler {
             hasSubmitted = false;
             return null;
         }
-        final Task task = new Task(request);
+        final Task task = new Task(request, rayBudget.begin(availableChannels));
         inFlight = task;
         hasSubmitted = true;
         lastSampleMs = now;
@@ -220,8 +258,23 @@ final class AcousticsSamplerScheduler {
         Throwable failure = null;
         try {
             if (capture) {
-                sample = task.request.sampler.capture();
-                plan = SceneResponse.respond(sample, task.request.strength);
+                AcousticsRuntime.ListenerSampler primary = task.request.sampler;
+                AcousticsRuntime.ListenerSampler partner = primary.partner();
+                long start = System.nanoTime();
+                sample = primary.available() ? primary.capture(task.round.left()) : null;
+                plan = SceneResponse.respond(sample, task.request.strength, primary.emitter());
+                if (partner != null) {
+                    if (AcousticRayDebug.recording()) task.leftNs = System.nanoTime() - start;
+                    task.rightSample = partner.available() ? partner.capture(task.round.right()) : null;
+                    task.pair = StereoPlan.of(plan, SceneResponse.respond(task.rightSample,
+                            task.request.strength, partner.emitter()));
+                    plan = task.pair.room();
+                    StagePlan stage = StagePlan.capture(primary, partner, task.pair);
+                    if (stage != null) task.pair = new StereoPlan(task.pair.left(),
+                            task.pair.right(), plan, stage);
+                }
+                task.elapsedNs = System.nanoTime() - start;
+                if (partner == null) task.leftNs = task.elapsedNs;
             }
         } catch (Throwable caught) {
             failure = caught;
@@ -268,7 +321,18 @@ final class AcousticsSamplerScheduler {
                     clearTargetLocked();
                     hasSubmitted = false;
                 } else {
-                    target.apply(sample, transition.apply(plan, lastPlan));
+                    RoomPlan room = transition.apply(plan, lastPlan);
+                    if (task.pair == null) {
+                        target.apply(sample, room);
+                    } else {
+                        target.applyPair(sample, task.rightSample,
+                                new StereoPlan(task.pair.left(), task.pair.right(), room, task.pair.stage()));
+                    }
+                    rayBudget.accept(task.round, task.pair, task.elapsedNs);
+                    if (AcousticRayDebug.recording()) {
+                        AcousticRayDebug.publishFrame(sample, task.rightSample, plan, task.pair, task.round,
+                                task.request.snapshotNs, task.leftNs, task.elapsedNs);
+                    }
                     lastPlan = plan;
                     targetRequestedMs = task.request.requestedMs;
                     hasTarget = true;
@@ -295,6 +359,12 @@ final class AcousticsSamplerScheduler {
 
     /** 回调只在调度锁内执行,必须是短时的目标发布/诊断,不能启动音频引擎。 */
     interface TargetSink {
+        default void route(Object token, boolean speaker) { }
+
+        default void applyPair(ListenerSample left, ListenerSample right, StereoPlan pair) {
+            throw new UnsupportedOperationException("未接入双箱输出");
+        }
+
         void apply(ListenerSample sample, RoomPlan plan);
 
         void clear();
@@ -308,6 +378,7 @@ final class AcousticsSamplerScheduler {
         final AcousticsRuntime.ListenerSampler sampler;
         final float strength;
         final long requestedMs;
+        long snapshotNs;
 
         Request(long epoch, Object context, AcousticsRuntime.ListenerSampler sampler,
                 float strength, long requestedMs) {
@@ -321,13 +392,18 @@ final class AcousticsSamplerScheduler {
 
     private static final class Task {
         final Request request;
+        final SceneRayBudget.Round round;
+        long leftNs, elapsedNs;
+        ListenerSample rightSample;
+        StereoPlan pair;
         boolean started;
         boolean finished;
         boolean failureHandled;
         Throwable futureFailure;
 
-        Task(Request request) {
+        Task(Request request, SceneRayBudget.Round round) {
             this.request = request;
+            this.round = round;
         }
     }
 }

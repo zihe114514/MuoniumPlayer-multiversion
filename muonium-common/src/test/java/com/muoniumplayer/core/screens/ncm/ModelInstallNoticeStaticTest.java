@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.AutomixSources;
 
 import com.muoniumplayer.testsupport.ProjectPaths;
@@ -57,7 +59,7 @@ class ModelInstallNoticeStaticTest {
         String overlay = read(screens("ModelInstallNoticeOverlay.java"));
 
         // 第三个组件是平台感知的 runtimeKind()（安卓展示 ONNX 运行时，桌面展示 Python）。
-        String[] ordered = {"Kind.BEAT_THIS", "Kind.HTDEMUCS", "runtimeKind()"};
+        String[] ordered = {"Kind.BEAT_THIS", "stemKind()", "runtimeKind()"};
         int previous = -1;
         for (String kind : ordered) {
             int at = notice.indexOf(kind);
@@ -108,8 +110,10 @@ class ModelInstallNoticeStaticTest {
                 "每帧都要问一次「现在该不该弹」，时机由条件自己收敛");
 
         String mount = body(screen, "private void maybeShowModelNotice()");
-        assertTrue(mount.contains("if (!FoliaModelNotice.shouldShow()) return;"),
-                "挂载前必须先过闸门");
+        assertTrue(mount.contains("this.modelCheck.poll(FoliaModelNotice::shouldShow"),
+                "模型文件检查必须通过后台票据完成，不能阻塞渲染线程");
+        assertTrue(mount.contains("if (this.modelInstallNoticeOverlay != null || this.modelCheck.complete()) return;"),
+                "同一宿主代次只能完成一次模型检查");
         assertTrue(mount.contains("FoliaModelNotice.markShownThisSession();"),
                 "挂上之后必须立刻关门");
         // 展开动画期间播放器表面还在动，这时弹居中卡片会跟着漂；全屏歌词与其它模态同理。
@@ -118,19 +122,12 @@ class ModelInstallNoticeStaticTest {
             assertTrue(mount.contains(hold), "挂载必须让开：" + hold);
         }
 
-        // 提示必须算进模态浮层，否则滚轮会穿透到下层曲库。
-        String modal = body(screen, "boolean isModalOverlayActive()");
-        assertTrue(modal.contains("this.modelInstallNoticeOverlay != null"),
-                "提示层要计入模态判定，否则滚轮会连带下层一起滚");
-
-        // 叠放顺序：先到最上层的那一个拿到输入。
-        assertBefore(screen,
-                "this.modelInstallNoticeOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);",
-                "this.confirmationOverlay.onMouseClickReceived(mouseX, mouseY, mouseButton);",
-                "点击要先给提示层");
-        assertBefore(screen, "this.modelInstallNoticeOverlay.handleEscape();",
-                "this.confirmationOverlay.cancel();",
-                "ESC 要先给提示层，且等价于「稍后再说」，不能顺手把播放器一起关掉");
+        assertLayer("MODEL", "modelInstallNoticeOverlay", "ModelInstallNoticeOverlay", "ESCAPE_ONLY", "handleEscape");
+        assertLayer("CONFIRM", "confirmationOverlay", "ConfirmationOverlay", "ESCAPE_ONLY", "cancel",
+                ".onHostClose(ConfirmationOverlay::cancel)");
+        assertTrue(body(screen, "boolean isModalOverlayActive()").contains("layers.owner() != null"));
+        assertTrue(ModalRouter.Id.MODEL.ordinal() < ModalRouter.Id.CONFIRM.ordinal(),
+                "点击和 ESC 必须先给模型提示");
     }
 
     @Test
@@ -139,17 +136,9 @@ class ModelInstallNoticeStaticTest {
         String screen = read(screens("NCMScreen.java"));
         String closed = body(screen, "public void onGuiClosed()");
 
-        assertTrue(closed.contains("this.modelInstallNoticeOverlay = null;"),
-                "关闭播放器要丢掉浮层实例，免得下次打开时它还在");
+        assertTrue(closed.contains("layers.closeHost()"), "关闭播放器要卸载所有浮层");
         assertFalse(closed.contains("FoliaModelNotice."),
                 "onGuiClosed 不能清掉「本次启动已弹过」的闸门，否则每次开关播放器都会再弹一次");
-    }
-
-    private static void assertBefore(String source, String first, String second, String message) {
-        int a = source.indexOf(first);
-        int b = source.indexOf(second);
-        assertTrue(a >= 0, "源码里找不到: " + first);
-        assertTrue(b > a, message + "（" + second + " 出现在它之前）");
     }
 
     /**

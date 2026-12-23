@@ -56,15 +56,17 @@ class RoomPrefetchStaticTest {
     @DisplayName("提前下载与实播共用唯一那一条落盘序列，缓存键全文件只算一次")
     void prefetchSharesTheOneAndOnlyCacheKeyImplementation() throws IOException {
         String source = cloudMusic();
-        String sequence = region(source,
+        String files = playbackFiles();
+        String sequence = region(files,
                 "static File cachedAudioFile(String playUrl",
                 "static File resolvePlayableAudioFile(");
-        String delegate = region(source,
-                "private File getCachedOrTempFile(",
-                "static File cachedAudioFile(String playUrl");
+        String deck = read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/PlaybackDeckFactory.java"));
+        String delegate = region(deck,
+                "private static File getCachedOrTempFile(",
+                "static AudioPlayer tryProgressivePlayer(");
 
         // 「audioCacheKey(」= 一处声明 + 一处调用，那一处调用必须就在共用的那条序列里。
-        assertEquals(2, count(source, "audioCacheKey("),
+        assertEquals(2, count(source + files + deck + warmup(), "audioCacheKey("),
                 "缓存键的声明与调用合计只能两处；出现第三处就是有人又拼了一遍键，预下载将永远命中不上");
         assertEquals(1, count(sequence, "audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality)"),
                 "唯一的调用点必须在共用的落盘序列里");
@@ -76,8 +78,8 @@ class RoomPrefetchStaticTest {
                 "共用序列必须显式收音质，否则提前下载与实播可能各按一档算键");
 
         // 磁盘查找同理：只许出现在那一条序列里。
-        assertEquals(1, count(source, "findCachedAudioFile("), "查盘入口只能有一份");
-        assertTrue(sequence.contains("findCachedAudioFile(musicCacheDir, cacheKey, type)"),
+        assertEquals(1, count(source + files, "findCachedAudioFile("), "查盘入口只能有一份");
+        assertTrue(sequence.contains("findCachedAudioFile(musicCacheDir, cacheKey, type, namedKey)"),
                 "查盘必须用序列里算出来的那个 cacheKey");
 
         // 实播的实例方法只剩委托：不下载、不碰缓存账本，只多做 AAC→WAV 那一步解析。
@@ -105,12 +107,12 @@ class RoomPrefetchStaticTest {
                 "共用序列不做转码：那是「能不能出声」的一步，提前下载没有资格顺手解码");
 
         // 两个公开入口都调这一条序列，只是 downloadIfMissing 那一张脸不同。
-        String prefetch = region(source, "public static boolean prefetchRoomTrackAudio(",
-                "public static File cachedAudioFileFor(");
-        String probe = region(source, "public static File cachedAudioFileFor(",
-                "public static long audioCacheUsedBytes(");
+        String prefetch = region(warmup(), "static boolean prefetchRoomTrackAudio(",
+                "static File cachedAudioFileFor(");
+        String probe = region(warmup(), "static File cachedAudioFileFor(",
+                "static long audioCacheUsedBytes(");
         assertTrue(prefetch.contains("song, selected, true)"), "提前下载走 downloadIfMissing = true 那一张脸");
-        assertTrue(probe.contains("PlayThread.cachedAudioFile(null, null, song, quality, false)"),
+        assertTrue(probe.contains("PlaybackFiles.cachedAudioFile(null, null, song, quality, false)"),
                 "探测走 downloadIfMissing = false：只问磁盘，且复用同一个键实现，不另拼一份");
         assertFalse(prefetch.contains("getPlayUrl("), "提前下载绝不解析：直链由调用方给");
         assertTrue(prefetch.contains("playUrl.trim().isEmpty()"), "没有可用直链就地拒绝，不去换链接");
@@ -200,13 +202,13 @@ class RoomPrefetchStaticTest {
         assertTrue(prefetch.contains("CloudMusic.audioCacheFreeSpaceBytes()"), "磁盘余量闸");
         assertTrue(prefetch.contains("System.out.println(\"[MpPrefetch] \" + stop)"),
                 "停下来必须打一行日志说明为什么：静默不预热只会让人去猜为什么又硬切了");
-        assertTrue(source.contains("MusicAudioCache.totalBytes()"));
+        assertTrue(warmup().contains("MusicAudioCache.totalBytes()"));
         assertTrue(source.contains("NCMPlayerConfig.getMusicCacheLimitBytes()"));
-        assertTrue(source.contains("getUsableSpace()"));
+        assertTrue(warmup().contains("getUsableSpace()"));
 
         // in-flight 去重两层：CloudMusic 一层保证同一首同时只跑一份，MpRoomPrefetch 一层保证刷新幂等。
-        assertTrue(source.contains("PREFETCH_IN_FLIGHT.add(slot)"), "同一首并发去重的 in-flight 集合");
-        assertTrue(source.contains("PREFETCH_IN_FLIGHT.remove(slot)"), "跑完要放位，否则失败的那首永远排不回来");
+        assertTrue(warmup().contains("PREFETCH_IN_FLIGHT.add(slot)"), "同一首并发去重的 in-flight 集合");
+        assertTrue(warmup().contains("PREFETCH_IN_FLIGHT.remove(slot)"), "跑完要放位，否则失败的那首永远排不回来");
         assertTrue(prefetch.contains("attempted.add(slotOf(track))"),
                 "队列每刷新一次不能把整份清单重排一遍：已下过/正在下的直接跳过");
         assertTrue(prefetch.contains("invalidate()"), "换房/退房/队列清空要能作废在排的任务");
@@ -226,18 +228,17 @@ class RoomPrefetchStaticTest {
     void profileWarmupNeedsTheModelEngineAndNeverBurnsAPairPlan() throws IOException {
         String source = cloudMusic();
 
-        String ready = region(source, "public static boolean automixProfileWarmupReady(",
-                "public static boolean automixAnalysisBusy(");
+        String ready = region(warmup(), "static boolean automixProfileWarmupReady(",
+                "static File existingPlayableAudioFile(");
         assertTrue(ready.contains("AutomixSettings.isEnabled()"), "用户关了无缝切换就没有任何东西会用这份 profile");
         assertTrue(ready.contains("AutomixSettings.isFoliaEngine()"), "引擎必须是模型那一档");
         assertTrue(ready.contains("FoliaModelManager.Kind.BEAT_THIS"), "节拍栅格权重缺一不可");
-        assertTrue(ready.contains("FoliaModelManager.Kind.HTDEMUCS"), "stem 分离权重缺一不可");
+        assertTrue(ready.contains("FoliaModelManager.hasStemModel()"), "stem 分离权重缺一不可");
         assertTrue(ready.contains("FoliaModelManager.runtimeReady()"),
                 "运行组件（Python 或 ONNX，二选一）缺一不可");
         assertFalse(ready.contains("downloadAsync"), "预热没有资格顺手下载模型");
 
-        String warm = region(source, "public static boolean warmAutomixProfile(",
-                "public static void writeTo(InputStream");
+        String warm = warmup().substring(warmup().indexOf("static boolean warmAutomixProfile("));
         assertTrue(warm.contains("if (!automixProfileWarmupReady()) return false;"),
                 "前提不满足直接不跑，一行日志都不该留");
         assertTrue(warm.contains("cachedAudioFileFor(song)"), "只预热已经下载好的：查不到文件就返回");
@@ -253,7 +254,7 @@ class RoomPrefetchStaticTest {
         assertTrue(warm.contains("deck.close()"), "用完必须关掉：第二个常驻 PCM 会让内存翻倍");
         assertFalse(warm.contains("CloudMusic.player ="), "预热的播放牌不许挂成活动播放器");
         assertTrue(warm.contains("AutomixSettings.maxDeckBytes()"), "与预备同一道体积闸");
-        assertTrue(warm.contains("PlayThread.resolvePlayableAudioFile(cached, song)"),
+        assertTrue(warm.contains("PlaybackFiles.resolvePlayableAudioFile(cached, song)"),
                 "profile 键含音频文件绝对路径：必须建在实播会用到的那个文件上（AAC 是 .decoded.wav 边车），"
                         + "否则预热写出去的 profile 真交接时命不中");
 
@@ -405,7 +406,7 @@ class RoomPrefetchStaticTest {
     @Test
     @DisplayName("提前下载与预热不许污染「正在播的那一首」的下载/转码界面")
     void backgroundPrefetchStaysOffThePlayingTrackUi() throws IOException {
-        String cloud = cloudMusic();
+        String cloud = warmup();
         String downloader = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm",
                 "music", "MusicDownloadService.java")));
 
@@ -413,7 +414,7 @@ class RoomPrefetchStaticTest {
                 "静默位必须按线程记：预热线程与播放线程会同时在下载不同的歌，共用一个全局布尔"
                         + "就会把真人那一次的进度条一起吞掉，那比多弹一张卡更糟");
         // 三处：房间队列的提前下载、automix profile 预热、以及下一首的音频预取
-        // （CloudMusic#prefetchTrackAudio，YouTube 秒开靠它）。这个数字是会涨的哨兵，
+        // （PlaybackWarmup#prefetchTrackAudio，YouTube 秒开靠它）。这个数字是会涨的哨兵，
         // 每加一条后台取流都要同时保证下面那个 remove() 一起涨。
         assertEquals(3, count(cloud, "QUIET_DOWNLOAD.set(Boolean.TRUE);"),
                 "提前下载、profile 预热、下一首音频预取各自置位（前两者会触发 AAC→WAV 转码卡片）");
@@ -429,12 +430,20 @@ class RoomPrefetchStaticTest {
         assertTrue(count(downloader, "if (!quiet)") >= 4,
                 "开始/进度/速度/收尾四处发布点都要问一遍，漏一处就会在实播卡片上串台");
 
-        String resolve = region(cloud, "static File resolvePlayableAudioFile(File sourceFile, Music song) {",
+        String resolve = region(playbackFiles(), "static File resolvePlayableAudioFile(File sourceFile, Music song) {",
                 "/** 取缓存文件的后缀作为转码卡片上的格式标签");
         assertTrue(resolve.contains("final boolean quietTranscode = quietDownload();"),
                 "预热走的也是同一条解析序列，转码卡片同样要免扰");
         assertEquals(4, count(resolve, "if (!quietTranscode)"),
                 "beginTranscode / 进度 / cancel / finish 四处都要挡住");
+    }
+
+    private static String playbackFiles() throws IOException {
+        return read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music", "PlaybackFiles.java")));
+    }
+
+    private static String warmup() throws IOException {
+        return read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/ncm/music/PlaybackWarmup.java"));
     }
 
     private static String cloudMusic() throws IOException {

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.testsupport.PlayerLayerWiring.assertLayer;
+
 import com.muoniumplayer.testsupport.ProjectPaths;
 import org.junit.jupiter.api.Test;
 
@@ -47,21 +49,15 @@ class SponsorNoticeUiStaticTest {
     @Test
     void sponsorOwnsAllModalInputAndIsReleasedOnlyAfterExitOrHostRemoval() throws IOException {
         String screen = read("NCMScreen.java");
-        assertTrue(body(screen, "public boolean isModalOverlayActive()").contains("this.sponsorNoticeOverlay != null"));
-        assertTrue(body(screen, "private boolean effectsWorkbenchOwnsInput()").contains("this.sponsorNoticeOverlay == null"));
-        assertTrue(body(screen, "private void dispatchClick(").contains("this.sponsorNoticeOverlay.onMouseClickReceived"));
-        assertTrue(body(screen, "public void keyTyped(").contains("this.sponsorNoticeOverlay.handleEscape()"));
-        assertTrue(screen.contains("this.sponsorNoticeOverlay.renderWidget(mouseX, mouseY, dWheel)"));
-        String removal = body(screen, "if (this.sponsorNoticeOverlay.shouldClose())");
-        assertTrue(removal.contains("this.sponsorNoticeOverlay.releaseResources()"));
-        assertTrue(removal.contains("this.pendingClickActive = false"));
-        assertTrue(body(screen, "public void mouseReleased(").contains("clickOwner != this.sponsorNoticeOverlay"));
-        // 2026-11-18 下载管理器与赞助弹窗共享同一个触摸独占作用域（模态层优先级：
-        // downloadManager > sponsor）——断言改为校验 restrictTouchInputTo 的实参仍
-        // 同时覆盖两者，防止后续重构把赞助弹窗从独占作用域里漏掉。
-        assertTrue(screen.contains("ScrollPanel.restrictTouchInputTo("));
-        assertTrue(screen.contains("this.downloadManagerOverlay != null ? this.downloadManagerOverlay : this.sponsorNoticeOverlay"));
-        assertTrue(body(screen, "public void onGuiClosed()").contains("this.sponsorNoticeOverlay.onHostClosed()"));
+        assertLayer("SPONSOR", "sponsorNoticeOverlay", "SponsorNoticeOverlay", "ESCAPE_ONLY", "handleEscape",
+                ".release(SponsorNoticeOverlay::releaseResources)", ".onHostClose(SponsorNoticeOverlay::onHostClosed)");
+        assertLayer("DOWNLOAD", "downloadManagerOverlay", "DownloadManagerOverlay", "ESCAPE_ONLY", "handleEscape",
+                ".onHostClose(DownloadManagerOverlay::handleEscape)");
+        assertTrue(ModalRouter.Id.DOWNLOAD.ordinal() < ModalRouter.Id.SPONSOR.ordinal());
+        assertTrue(body(screen, "public boolean isModalOverlayActive()").contains("layers.owner() != null"));
+        assertTrue(body(screen, "public void mouseReleased(").contains("pointer.release(pointerOwner(), ScreenInput.focusStamp())"));
+        assertTrue(body(screen, "private void cancelPointer(").contains("pendingClickActive = false"));
+        assertTrue(body(screen, "public void onGuiClosed()").contains("layers.closeHost()"));
         assertFalse(body(screen, "public void onGuiClosed()").contains("SponsorNotice.beginSession()"));
     }
 

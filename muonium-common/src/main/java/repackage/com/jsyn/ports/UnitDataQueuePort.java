@@ -237,6 +237,11 @@ public class UnitDataQueuePort extends UnitPort {
         return normalizedRate;
     }
 
+    /** Audio thread only, between beginFrame and endFrame. Includes the queued seek offset. */
+    public int currentFrameIndex() {
+        return frameIndex;
+    }
+
     public double readCurrentChannelDouble(int channelIndex) {
         return currentBlock.currentData.readDouble((frameIndex * numChannels) + channelIndex);
     }

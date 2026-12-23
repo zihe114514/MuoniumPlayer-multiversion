@@ -181,6 +181,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         // 「更激进的适配」采集模式：光影激活 + 开关开 → 本帧不 submit，
         // 平滑字形/特效改记进 present 兜底缓冲（WorldLyricsHudDraw 类注释）。
         // 像素字路径不进采集（原版名牌同路径，光影下本就正常）。
+        if (com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled
+                && com.muoniumplayer.core.settings.HudConfig.worldLyricsHudDraw)
+            com.muoniumplayer.render.skija.DxSession.requestWorld();
         this.captureMode = WorldLyricsHudDraw.captureModeThisFrame();
         if (captureMode) {
             LyricPresentRenderer.beginFrame();
@@ -884,6 +887,55 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     public boolean supportsSonnetCanvas() { return supportsGpuTrailCanvas(); }
 
     @Override
+    public void beginTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
+    }
+
+    @Override
+    public void endTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
+    }
+
+    @Override
+    public boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                    float planeW, float planeH, float alpha, int slot) {
+        if (poseStack == null || mc == null || trailCanvasError
+                || w <= 0 || h <= 0 || alpha <= 0.01f
+                || slot < 0 || slot >= trailCanvasRl.length) return false;
+        OrderedSubmitNodeCollector submitter = WorldLyricsBridgeAccess.submitter(mc);
+        if (submitter == null) return false;
+        Identifier rl = trailCanvasRl[slot];
+        TrailTexture tex = trailCanvasTex[slot];
+        if (rl == null || tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) return false;
+        int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
+        float uMax = (float) w / trailCanvasW[slot];
+        float vMax = (float) h / trailCanvasH[slot];
+        if (captureMode) {
+            captureEffectQuad(rl,
+                    planeX, planeY, 0f, 0f,
+                    planeX, planeY + planeH, 0f, vMax,
+                    planeX + planeW, planeY + planeH, uMax, vMax,
+                    planeX + planeW, planeY, uMax, 0f,
+                    argb);
+            return true;
+        }
+        RenderType renderType = currentWorldTextType(rl);
+        poseStack.pushPose();
+        try {
+            LyricOnTopSubmitter.submitCustomGeometry(submitter, poseStack, renderType, (pose, vc) -> {
+                Matrix4f mat = pose.pose();
+                putHaloVertex(vc, mat, planeX, planeY, 0f, 0f, argb);
+                putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
+                putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
+                putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
+            });
+        } finally {
+            poseStack.popPose();
+        }
+        return true;
+    }
+
+    @Override
     public boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                     float x, float y, float width, float height, float alpha) {
         return drawTrailCanvas(null, picture, w, h, x, y, width, height, alpha,
@@ -891,16 +943,16 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 绘光拖尾画布上屏：渲染层用 Skija 在 CPU 端光栅化整句径迹（多层辉光 +
-     * 沿程渐变 + 圆头圆接 + 超采样 AA），这里把像素灌进一张动态纹理、以一个
-     * quad 覆盖句字面区域 —— 整帧径迹一条纹理一次收批，圆滑无锯齿。
-     * 尺寸不变时复用纹理只重传像素（尺寸随句字面包围盒变化才重建）；
-     * slot 是行槽位（active 0、淡出行 1 起），各槽独立纹理互不覆盖。
+     * 绘光拖尾可由 GPU 回放录制命令，也可上传 CPU 栅格化的像素。
+     * 同一槽位复用已有纹理时仍按本帧的公告牌变换绘制。
+     * 槽位按可见行的提交顺序分配，淡出行先于当前行，当前行不固定在第 0 槽。
+     * 各行分开存放，避免同帧上传覆盖其他行的纹理。
+     * 纹理容量不足时才扩容，实际采样范围按本次画布尺寸计算。
      *
-     * <p>26.2 与 1.21.1 的差异：几何走 submitCustomGeometry 延迟采集（回调稍后
-     * 展开，见 drawHalo）。像素灌装仍在本调用内同步完成 —— 回调只捕获平面
-     * 坐标与顶点色发四顶点、不持有 px（渲染层传进来的是逐帧复用的画布缓冲），
-     * 因此没有 drawTrail 那种「共享缓冲被下一个字覆写」的拷贝问题。</p>
+     * <p>纹理内容在提交几何之前更新。
+     * 延迟执行的 submitCustomGeometry 回调只负责发出四个顶点，
+     * 不持有共享画布像素或 Picture。
+     * 调用返回后共享层可以复用像素缓冲或关闭录制对象。</p>
      */
     @Override
     public boolean supportsGpuTrailCanvas() {
@@ -1197,17 +1249,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (haloError) return null;
         if (haloRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 128, false);
-                for (int y = 0; y < 128; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float dx = (x + 0.5f) / 64f - 1f;
-                        float dy = (y + 0.5f) / 64f - 1f;
-                        float r2 = dx * dx + dy * dy;
-                        int a = (int) (255 * ((float) Math.exp(-r2 * 9f) * 0.85f
-                                + (float) Math.exp(-r2 * 2.8f) * 0.15f));
-                        img.setPixelABGR(x, y, (a << 24) | 0xFFFFFF);
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.HALO;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelABGR);
                 TrailTexture tex = new TrailTexture(img);
                 // 构造器 (Supplier, NativeImage) 内部已 createTexture + upload，无需再 upload。
                 haloRl = Identifier.fromNamespaceAndPath("muoniumplayer",
@@ -1287,39 +1331,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (starError) return null;
         if (starRl == null) {
             try {
-                int size = 256;
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, size, size, false);
-                float half = size * 0.5f;
-                for (int y = 0; y < size; y++) {
-                    for (int x = 0; x < size; x++) {
-                        float nx = (x + 0.5f - half) / half;
-                        float ny = (y + 0.5f - half) / half;
-                        float r2 = nx * nx + ny * ny;
-                        // 热核：中心锐高斯亮点 + 柔和星体底光
-                        float v = (float) Math.exp(-r2 * 22f)
-                                + (float) Math.exp(-r2 * 4.5f) * 0.22f;
-                        // 4 条长轴射线：沿轴指数衰减，垂直高斯收腰且向尖端渐细
-                        float ax = Math.abs(nx);
-                        float ay = Math.abs(ny);
-                        float rayX = (float) Math.exp(-ax * 4.2f)
-                                * (float) Math.exp(-(ny * ny) * (90f + 260f * ax));
-                        float rayY = (float) Math.exp(-ay * 4.2f)
-                                * (float) Math.exp(-(nx * nx) * (90f + 260f * ay));
-                        v += (rayX + rayY) * 0.85f;
-                        // 4 条短对角芒（45°，更短更细更淡）
-                        float d45x = (nx + ny) * 0.7071f;
-                        float d45y = (ny - nx) * 0.7071f;
-                        float adx = Math.abs(d45x);
-                        float ady = Math.abs(d45y);
-                        float rayD = (float) Math.exp(-adx * 9f)
-                                * (float) Math.exp(-(d45y * d45y) * (160f + 380f * adx))
-                                + (float) Math.exp(-ady * 9f)
-                                * (float) Math.exp(-(d45x * d45x) * (160f + 380f * ady));
-                        v += rayD * 0.4f;
-                        int a = Math.min(255, (int) (255 * Math.min(1f, v)));
-                        img.setPixelABGR(x, y, (a << 24) | 0xFFFFFF);
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STAR;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelABGR);
                 TrailTexture tex = new TrailTexture(img);
                 // 构造器 (Supplier, NativeImage) 内部已 createTexture + upload，无需再 upload。
                 starRl = Identifier.fromNamespaceAndPath("muoniumplayer",
@@ -1416,16 +1430,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (streakError) return null;
         if (streakRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 32, false);
-                for (int y = 0; y < 32; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float u = (x + 0.5f) / 128f * 2f - 1f;
-                        float v = (y + 0.5f) / 32f * 2f - 1f;
-                        float a = (float) Math.exp(-u * u * 3.2f)
-                                * (float) Math.exp(-v * v * 3.5f);
-                        img.setPixelABGR(x, y, ((int) (255 * a) << 24) | 0xFFFFFF);
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STREAK;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelABGR);
                 TrailTexture tex = new TrailTexture(img);
                 // 构造器 (Supplier, NativeImage) 内部已 createTexture + upload，无需再 upload。
                 streakRl = Identifier.fromNamespaceAndPath("muoniumplayer",

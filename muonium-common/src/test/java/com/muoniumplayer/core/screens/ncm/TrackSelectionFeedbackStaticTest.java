@@ -14,15 +14,17 @@ class TrackSelectionFeedbackStaticTest {
     @Test void barUsesOneVisualSnapshotAndDoesNotSeekTheOutgoingSongWhilePreparing() throws Exception {
         String bar = read("core/screens/ncm/panels/ControlsBar.java");
         assertTrue(bar.contains("presentation = CloudMusic.playbackPresentation()"));
-        assertTrue(bar.contains("presentation.displayTrack.getName()"));
+        assertTrue(bar.contains("private static final String EMPTY_TITLE = \"未在播放\";"));
+        assertTrue(bar.contains("SPlayerStyle.textBase(true).prepareText(EMPTY_TITLE)"));
+        assertTrue(bar.contains("empty ? EMPTY_TITLE : presentation.title"));
         assertTrue(bar.contains("Music displayed = presentation.displayTrack"));
-        assertTrue(bar.contains("Music playing = presentation.displayTrack"));
+        assertTrue(bar.contains("boolean empty = presentation.displayTrack == null"));
         int seek = bar.indexOf("CloudMusic.seekToMillis(");
         int loading = bar.lastIndexOf("if (presentation.preparing)", seek);
         assertTrue(loading > 0 && bar.substring(loading, seek).contains("return;"));
         assertTrue(bar.contains("if (presentation.preparing) return"));
         int fillStart = bar.indexOf("private final class ProgressStrip");
-        int fillEnd = bar.indexOf("private final class VolumePopover", fillStart);
+        int fillEnd = bar.indexOf("private void advanceQualityMenu()", fillStart);
         assertTrue(fillStart >= 0 && fillEnd > fillStart);
         String fill = bar.substring(fillStart, fillEnd);
         int preparing = fill.indexOf("if (presentation.preparing)");
@@ -37,7 +39,10 @@ class TrackSelectionFeedbackStaticTest {
         String row = read("core/screens/ncm/panels/MusicWidget.java");
         assertTrue(row.contains("boolean selected = presentation.isSelected(music)"));
         assertTrue(row.contains("rrPlayingIndicator.setAlpha((float) selectionEmphasis)"));
-        assertTrue(row.contains("!selected && this.isHovering()"));
+        assertTrue(row.contains("displaySelected = selected;"));
+        assertTrue(row.contains("double target = selected ? 1 : 0;"));
+        assertTrue(row.contains("boolean over = testHovered(mouseX, mouseY)"));
+        assertTrue(row.contains("rrHoverIndicator.setAlpha(displaySelected ? pulse : Math.max(rowHover, pulse))"));
         assertFalse(row.contains("else if (this.isHovering())"));
         assertTrue(row.contains("selectionMotion.sweep()"));
         assertTrue(row.contains("selectionMotion.pulse(bar)"));

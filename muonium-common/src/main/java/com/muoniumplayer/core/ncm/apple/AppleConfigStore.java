@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.apple;
 
+import com.muoniumplayer.core.ncm.music.HomeRecommendations;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.muoniumplayer.core.settings.ConfigPaths;
@@ -86,6 +88,7 @@ public final class AppleConfigStore {
         synchronized (LOCK) {
             ensureLoaded();
             data.mediaUserToken = token == null ? "" : token.trim();
+            HomeRecommendations.invalidate(MusicPlatform.APPLE);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -96,6 +99,7 @@ public final class AppleConfigStore {
         synchronized (LOCK) {
             ensureLoaded();
             data.mediaUserToken = "";
+            HomeRecommendations.invalidate(MusicPlatform.APPLE);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -106,6 +110,7 @@ public final class AppleConfigStore {
         synchronized (LOCK) {
             ensureLoaded();
             data.storefront = storefront;
+            HomeRecommendations.invalidate(MusicPlatform.APPLE);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -175,7 +180,7 @@ public final class AppleConfigStore {
         data = new Data();
         try {
             if (ConfigPaths.APPLE_MUSIC_AUTH.isFile()) {
-                String raw = new String(Files.readAllBytes(ConfigPaths.APPLE_MUSIC_AUTH.toPath()),
+                String raw = new String(com.muoniumplayer.core.settings.AccountStorage.read(ConfigPaths.APPLE_MUSIC_AUTH.toPath()),
                         StandardCharsets.UTF_8);
                 Data parsed = GSON.fromJson(raw, Data.class);
                 if (parsed != null) data = parsed;
@@ -191,7 +196,7 @@ public final class AppleConfigStore {
         try {
             java.io.File file = ConfigPaths.APPLE_MUSIC_AUTH;
             if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) return;
-            Files.write(file.toPath(), GSON.toJson(data).getBytes(StandardCharsets.UTF_8));
+            com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), GSON.toJson(data));
         } catch (IOException throwable) {
             System.err.println("[Music/Apple] 配置写入失败: " + throwable);
         }

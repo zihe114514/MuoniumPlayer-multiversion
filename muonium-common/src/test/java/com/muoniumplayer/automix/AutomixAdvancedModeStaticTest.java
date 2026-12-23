@@ -54,7 +54,8 @@ class AutomixAdvancedModeStaticTest {
                 "额外出场人声曲线仍受进阶开关保护");
 
         String cloud = read(music("CloudMusic.java"));
-        String warm = between(cloud, "static void warmPairSearchEnvelope(AudioPlayer deck)", "public static boolean warmAutomixProfile");
+        assertTrue(read(music("PlaybackWarmup.java")).contains("PairEnvelopeWarmup.register(deck);"));
+        String warm = read(music("PairEnvelopeWarmup.java"));
         assertTrue(warm.contains("isFoliaEngine()") && warm.contains("PAIR_ENVELOPE_IN_FLIGHT"));
         assertFalse(warm.contains("isAdvancedModeEnabled()"));
         assertTrue(cloud.contains("private volatile boolean pairSearchEvidence = true;"));
@@ -78,7 +79,7 @@ class AutomixAdvancedModeStaticTest {
         assertTrue(envelope.contains("static boolean ensure(File source, long durationMillis)"));
 
         String cloud = read(music("CloudMusic.java"));
-        assertTrue(cloud.contains("AutomixEnvelope.ensure(playable, (long) deck.getTotalTimeMillis())"));
+        assertTrue(read(music("PlaybackWarmup.java")).contains("AutomixEnvelope.ensure(playable, (long) deck.getTotalTimeMillis())"));
         assertTrue(cloud.contains("static boolean warmPairSearchEnvelopeNow(File source, long durationMillis)"));
         assertTrue(cloud.contains("static void warmPairSearchEnvelope(AudioPlayer deck)"));
     }
@@ -138,7 +139,7 @@ class AutomixAdvancedModeStaticTest {
     @Test
     @DisplayName("进阶模式是独立开关，不与处理方案（引擎）绑定")
     void modelExposesTheSwitch() throws Exception {
-        String model = read(screens("hud", "HudSettingsModel.java"));
+        String model = read(screens("hud", "PlaybackHudSection.java"));
         assertTrue(model.contains("choice(\"处理方案\""),
                 "模型驱动的那套（内置编辑器与 OneConfig 桥）要有处理方案条目");
         assertTrue(model.contains("HudSettingsModel::setEngineChoice"),
@@ -180,12 +181,17 @@ class AutomixAdvancedModeStaticTest {
                 && compute.contains("AutomixEnvelope.load(track.file) == null"),
                 "后台重算负责校验两侧包络内容");
 
-        String syncWarm = between(cloud, "static boolean warmPairSearchEnvelopeNow", "static void warmPairSearchEnvelope");
+        String warmup = read(music("PlaybackWarmup.java"));
+        String syncWarm = between(warmup, "static boolean warmPairSearchEnvelopeNow", "static void warmPairSearchEnvelope");
         assertTrue(syncWarm.contains("AutomixEnvelope.load(source) != null")
                 && syncWarm.contains("AutomixEnvelope.ensure(source, durationMillis)"),
                 "权威同步预备应复用有效边车并重扫损坏边车");
-        String async = between(cloud, "static void warmPairSearchEnvelope(AudioPlayer deck)",
-                "public static boolean warmAutomixProfile");
+        assertTrue(warmup.contains("PairEnvelopeWarmup.flush(activePlayer);"));
+        String async = read(music("PairEnvelopeWarmup.java"));
+        String flush = between(async, "static void flush(AudioPlayer deck)", "static boolean due(");
+        int due = flush.indexOf("!due(deck.getCurrentTimeMillis())");
+        assertTrue(due >= 0 && due < flush.indexOf("AutomixEnvelope.cacheKey(source)"));
+        assertTrue(flush.contains("deck.envelopeWarmup.compareAndSet(key, null)"));
         assertTrue(async.contains("PAIR_ENVELOPE_IN_FLIGHT.add(key)"));
         assertTrue(async.contains("PAIR_ENVELOPE_IN_FLIGHT.remove(key)"));
     }
@@ -260,8 +266,15 @@ class AutomixAdvancedModeStaticTest {
         // 「拖条好了、按方向键旧歌还在响」这种查半天的问题。
         String by = between(cloud, "public static boolean seekByMillis(", "public static boolean seekToMillis(");
         String to = between(cloud, "public static boolean seekToMillis(", "public static void onSeekApplied(");
-        assertTrue(by.contains("onSeekApplied()"), "相对跳转也要通知 automix");
-        assertTrue(to.contains("onSeekApplied()"), "绝对跳转也要通知 automix");
+        assertTrue(by.contains("PlaybackControls.seek(deltaMillis, true, null)"));
+        assertTrue(to.contains("PlaybackControls.seek(absoluteMillis, false, expected)"));
+        String controls = read(music("PlaybackControls.java"));
+        String seek = between(controls, "static boolean seek(", "static PlayPauseResult togglePlayPause(");
+        int move = seek.indexOf("deck.setPlaybackTime(");
+        assertTrue(move > seek.indexOf("MpPartyClient.interceptSeekBy(") && seek.contains("MpPartyClient.interceptSeekBy("));
+        assertTrue(move > seek.indexOf("MpPartyClient.interceptSeekTo(") && seek.contains("MpPartyClient.interceptSeekTo("));
+        assertTrue(move >= 0 && seek.indexOf("CloudMusic.onSeekApplied()") > move);
+        assertTrue(occurrences(seek, "CloudMusic.onSeekApplied()") == 1);
 
         // 通知那一侧只做记账：界面线程不许直接放牌。
         String record = between(cloud, "void recordSeek() {", "private boolean holdSeamForFreshCue(");

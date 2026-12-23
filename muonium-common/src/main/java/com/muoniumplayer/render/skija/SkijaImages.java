@@ -2,6 +2,9 @@ package com.muoniumplayer.render.skija;
 
 import io.github.humbleui.skija.BackendTexture;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Surface;
 import io.github.humbleui.skija.ColorAlphaType;
 import io.github.humbleui.skija.ColorFilter;
 import io.github.humbleui.skija.ColorSpace;
@@ -60,6 +63,138 @@ public final class SkijaImages {
      * 就必须知道。所以在纹理分配的那一刻把尺寸记下来。
      */
     private static final Map<Integer, int[]> SIZES = new HashMap<>();
+    // Non-GL hosts store the decoded asset once. Skia uploads it when a GPU canvas samples it.
+    // Keys are application handles, never VkImage handles or truncated native pointers.
+    // Restoring a session may upload covers before the first window blit loads Skija.
+    // Snapshot mutable pixels now and create the native image on first use by the UI.
+    private record PendingRaster(int width, int height, byte[] bgra) {
+        Image makeImage() {
+            var info = new io.github.humbleui.skija.ImageInfo(width, height, ColorType.BGRA_8888,
+                    ColorAlphaType.UNPREMUL, ColorSpace.getSRGB());
+            return Image.makeRaster(info, bgra, 4L * width);
+        }
+    }
+    private static final Map<Integer, PendingRaster> PENDING = new HashMap<>();
+    private static final Map<Integer, Image> RASTER = new HashMap<>();
+    // Only animated assets need a persistent GPU destination. Static covers stay lazy.
+    private static final Map<Integer, Surface> STREAMS = new HashMap<>();
+    private static Bitmap staging;
+    private static int stagingW, stagingH;
+    private static boolean streamFailed;
+    private static boolean rasterTextures;
+    // GL may also feed an independent device. Retain decoded pixels only for that window,
+    // without switching the GL host to the Vulkan handle namespace.
+    private static boolean mirrorUploads;
+    private static boolean portableRecording;
+    private static final long MIRROR_LIMIT = 64L << 20;
+    private static final Map<Integer, Integer> mirrorSizes = new HashMap<>();
+    private static long mirroredBytes;
+
+    public static void mirrorUploads(boolean enabled) {
+        if (mirrorUploads && !enabled && !rasterTextures) {
+            PENDING.clear();
+            for (Image image : RASTER.values()) image.close();
+            RASTER.clear();
+            mirrorSizes.clear();
+            mirroredBytes = 0;
+        }
+        mirrorUploads = enabled;
+    }
+
+    public static boolean mirrorsUploads() { return mirrorUploads; }
+    public static void recordPortable(boolean active) { portableRecording = active; }
+    public static boolean recordingPortable() { return portableRecording; }
+    @FunctionalInterface
+    public interface TextureSource {
+        Image sample(int id, int width, int height);
+    }
+    private static TextureSource external;
+    public static void setExternalSource(TextureSource source) { external = source; }
+    static boolean externalSurfaces() { return external != null || rasterTextures; }
+    private static int nextHandle;
+
+    public static void useRasterTextures(boolean enabled) {
+        rasterTextures = enabled;
+    }
+
+    public static boolean usesRasterTextures() {
+        return rasterTextures;
+    }
+
+    public static int newRasterHandle() {
+        nextHandle = Math.incrementExact(nextHandle);
+        return nextHandle;
+    }
+
+    public static void uploadArgb(int id, int width, int height, int[] argb) {
+        int length = Math.multiplyExact(width, height);
+        if (mirrorUploads && !rasterTextures) {
+            // If a cover does not fit, use its GL view. Never leave a mirror of an older frame.
+            removeMirror(id);
+            if (4L * length > MIRROR_LIMIT - mirroredBytes) return;
+            mirrorSizes.put(id, 4 * length);
+            mirroredBytes += 4L * length;
+        }
+        byte[] bgra = new byte[Math.multiplyExact(length, 4)];
+        java.nio.ByteBuffer.wrap(bgra).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, length);
+        rememberSize(id, width, height);
+        PENDING.put(id, new PendingRaster(width, height, bgra));
+        Image previous = RASTER.remove(id);
+        if (previous != null) previous.close();
+    }
+
+    /** Render-thread upload. The old snapshot is retired before writing the next frame. */
+    public static boolean uploadAnimationFrame(int id, int width, int height, int[] argb) {
+        if (!rasterTextures || streamFailed || SkijaHost.context() == null) return false;
+        try {
+            Surface target = STREAMS.get(id);
+            if (target == null || target.getWidth() != width || target.getHeight() != height) {
+                deleteRaster(id);
+                target = Surface.makeRenderTarget(SkijaHost.context(), false,
+                        ImageInfo.makeN32Premul(width, height, ColorSpace.getSRGB()));
+                if (target == null) throw new IllegalStateException("Animated texture allocation failed");
+                STREAMS.put(id, target);
+            }
+            if (staging == null || stagingW != width || stagingH != height) {
+                if (staging != null) staging.close();
+                staging = new Bitmap();
+                if (!staging.allocPixels(new ImageInfo(width, height, ColorType.BGRA_8888,
+                        ColorAlphaType.UNPREMUL, ColorSpace.getSRGB()), 4L * width))
+                    throw new IllegalStateException("Animated pixel allocation failed");
+                stagingW = width;
+                stagingH = height;
+            }
+            try (var view = staging.peekPixels()) {
+                if (view == null) throw new IllegalStateException("Animated pixel access failed");
+                view.getBuffer().order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, width * height);
+            }
+            staging.notifyPixelsChanged();
+            PENDING.remove(id);
+            Image old = RASTER.remove(id);
+            if (old != null) old.close();
+            if (!target.getCanvas().writePixels(staging, 0, 0))
+                throw new IllegalStateException("Animated texture upload failed");
+            Image frame = target.makeImageSnapshot();
+            if (frame == null) throw new IllegalStateException("Animated snapshot unavailable");
+            RASTER.put(id, frame);
+            rememberSize(id, width, height);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            streamFailed = true;
+            deleteRaster(id);
+            System.err.println("[MuoniumPlayer] 动态封面改用按需上传: " + failure);
+            return false;
+        }
+    }
+
+    public static void deleteRaster(int id) {
+        Surface stream = STREAMS.remove(id);
+        if (stream != null) stream.close();
+        PENDING.remove(id);
+        Image old = RASTER.remove(id);
+        if (old != null) old.close();
+        SIZES.remove(id);
+    }
 
     private SkijaImages() {
     }
@@ -77,15 +212,31 @@ public final class SkijaImages {
         if (glId <= 0 || width <= 0 || height <= 0) {
             return null;
         }
+        if (portableRecording && (PENDING.containsKey(glId) || RASTER.containsKey(glId))) {
+            return raster(glId);
+        }
+        if (portableRecording && external != null) return external.sample(glId, width, height);
         DirectContext context = SkijaHost.context();
         if (context == null) {
             return null;
         }
+        if (rasterTextures) return raster(glId);
         long k = key(glId, width, height);
         Image cached = CACHE.get(k);
-        if (cached != null) {
-            return cached;
-        }
+        if (cached != null) return cached;
+        return borrowGl(context, glId, width, height, k);
+    }
+
+    private static Image raster(int glId) {
+        PendingRaster pending = PENDING.get(glId);
+        if (pending == null) return RASTER.get(glId);
+        Image image = pending.makeImage();
+        RASTER.put(glId, image);
+        PENDING.remove(glId);
+        return image;
+    }
+
+    private static Image borrowGl(DirectContext context, int glId, int width, int height, long k) {
         try {
             BackendTexture backend = BackendTexture.makeGL(width, height, false,
                     new GLTextureInfo(GL_TEXTURE_2D, glId, GL_RGBA8));
@@ -155,8 +306,18 @@ public final class SkijaImages {
         return wrap(glId);
     }
 
+    private static void removeMirror(int id) {
+        Integer size = mirrorSizes.remove(id);
+        if (size == null) return;
+        mirroredBytes -= size;
+        PENDING.remove(id);
+        Image mirror = RASTER.remove(id);
+        if (mirror != null) mirror.close();
+    }
+
     /** 纹理被删除或重新分配时调用，丢掉所有指向这个 id 的视图。 */
     public static void invalidate(int glId) {
+        if (mirrorUploads && !rasterTextures) removeMirror(glId);
         if (CACHE.isEmpty()) {
             return;
         }
@@ -174,6 +335,17 @@ public final class SkijaImages {
 
     /** 渲染层整体关闭 / GL 上下文重建时清空。 */
     public static void clear() {
+        com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture.releaseFrameCaches();
+        mirrorSizes.clear();
+        mirroredBytes = 0;
+        PENDING.clear();
+        for (Image image : RASTER.values()) image.close();
+        RASTER.clear();
+        for (Surface stream : STREAMS.values()) stream.close();
+        STREAMS.clear();
+        if (staging != null) staging.close();
+        staging = null;
+        streamFailed = false;
         for (Image image : CACHE.values()) {
             image.close();
         }
@@ -218,7 +390,7 @@ public final class SkijaImages {
     }
 
     public static int cacheSize() {
-        return CACHE.size();
+        return CACHE.size() + RASTER.size();
     }
 
     // ------------------------------------------------------------------
@@ -247,7 +419,7 @@ public final class SkijaImages {
         if (image == null) {
             return;
         }
-        Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+        Source src = source(image, u0, v0, u1, v1);
         Rect dst = normalize(x, y, width, height);
         Paint paint = tintPaint(tintArgb);
         drawSource(canvas, image, src, dst, linear, paint);
@@ -284,7 +456,7 @@ public final class SkijaImages {
             return;
         }
         RRect rrect = SkijaShapes.rrect(x, y, width, height, radius);
-        Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+        Source src = source(image, u0, v0, u1, v1);
         Rect dst = Rect.makeXYWH((float) rrect.getLeft(), (float) rrect.getTop(),
                 (float) rrect.getWidth(), (float) rrect.getHeight());
         canvas.save();
@@ -328,7 +500,7 @@ public final class SkijaImages {
         try {
             canvas.translate((float) (x + width * 0.5), (float) (y + height * 0.5));
             canvas.rotate(degrees);
-            Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+            Source src = source(image, u0, v0, u1, v1);
             Rect dst = normalize(-height * 0.5, -width * 0.5, height, width);
             Paint paint = tintPaint(tintArgb);
             drawSource(canvas, image, src, dst, linear, paint);
@@ -364,7 +536,7 @@ public final class SkijaImages {
         Rect bounds = normalize(x, y, width, height);
         int saveCount = canvas.saveLayer(bounds, null);
         try {
-            Source src = source(u0, v0, u1, v1, texWidth, texHeight);
+            Source src = source(image, u0, v0, u1, v1);
             Paint paint = SkijaGfx.fill(0xFFFFFFFF);
             drawSource(canvas, image, src, bounds, linear, paint);
 
@@ -421,6 +593,11 @@ public final class SkijaImages {
             this.flipX = flipX;
             this.flipY = flipY;
         }
+    }
+
+    // Vulkan 保留上传原图，调用方给出的纹理尺寸可能只是图标的显示尺寸。
+    static Source source(Image image, double u0, double v0, double u1, double v1) {
+        return source(u0, v0, u1, v1, image.getWidth(), image.getHeight());
     }
 
     /**

@@ -7,10 +7,10 @@ package com.muoniumplayer.core.screens.ncm;
  * <ul>
  *   <li>Default routes run sequential {@code mode="out-in"} opacity transitions with zero
  *       horizontal slide: previous panel fades out ({@code 100ms} ease at default 3.0x speed),
- *       then next panel fades in ({@code 150ms} ease at default 3.0x speed).</li>
+ *       then next panel fades in ({@code 180ms} ease at default 3.0x speed).</li>
  *   <li>Active cover-hero relays ({@code PlaylistCoverHero}) swap the root immediately with zero
- *       root slide or {@code out-in} wait while the shared cover morphs for {@code 260ms}
- *       ({@code cubic-bezier(0.16, 1, 0.3, 1)}).</li>
+ *       root slide or {@code out-in} wait while the shared cover morphs for {@code 320ms}
+ *       using the shared cover curve.</li>
  *   <li>Interrupting during {@code OUT} preserves the outgoing alpha continuously instead of
  *       flashing back to full brightness or double-animating a hidden intermediate panel.</li>
  * </ul>
@@ -26,16 +26,34 @@ final class SPlayerRouteTransition {
 
     /** At default {@code playerUiSwitchSpeed = 3.0}, 300 / 3 = 100ms leave. */
     static final double LEAVE_BASE_MS = 300.0;
-    /** At default {@code playerUiSwitchSpeed = 3.0}, 450 / 3 = 150ms enter. */
-    static final double ENTER_BASE_MS = 450.0;
-    /** At default {@code playerUiSwitchSpeed = 3.0}, 780 / 3 = 260ms cover morph. */
-    static final double COVER_BASE_MS = 780.0;
+    /** At default {@code playerUiSwitchSpeed = 3.0}, 540 / 3 = 180ms enter. */
+    static final double ENTER_BASE_MS = 540.0;
+
     private static final float MIN_VISIBLE_ALPHA = .02f;
 
     private Phase phase = Phase.IDLE;
     private float leaveFromAlpha;
     private double progress;
     private boolean leaveJustCompleted;
+
+    private double leaveStart, leaveEnd;
+
+    void captureDirection(boolean previousBack, boolean nextBack) {
+        if (isLeaving()) return;
+        leaveStart = enterOffset(previousBack);
+        leaveEnd = SPlayerStyle.px(nextBack ? 6 : -6);
+    }
+
+    double leaveOffset() {
+        if (!isLeaving()) return 0;
+        return leaveStart + (leaveEnd - leaveStart) * TransitionCurveCache.EASE_IN.at(progress);
+    }
+
+    double enterOffset(boolean back) {
+        // Keep shared cover endpoints fixed even during reverse navigation.
+        if (phase != Phase.IN) return 0;
+        return SPlayerStyle.px(back ? -12 : 12) * (1 - TransitionCurveCache.MOTION_LAGGING.at(progress));
+    }
 
     Phase phase() {
         return this.phase;
@@ -122,7 +140,7 @@ final class SPlayerRouteTransition {
             }
             return;
         }
-        double coverMillis = COVER_BASE_MS / speed;
+        double coverMillis = TransitionCurveCache.playlistMillis(speed);
         this.progress = Math.min(1.0, this.progress + stepMillis / coverMillis);
         if (this.progress >= 1.0) {
             this.phase = Phase.IDLE;
@@ -148,7 +166,7 @@ final class SPlayerRouteTransition {
     }
 
     double coverEased() {
-        if (this.phase == Phase.COVER_HERO) return expoOut(this.progress);
+        if (this.phase == Phase.COVER_HERO) return TransitionCurveCache.COVER.at(this.progress);
         if (this.phase == Phase.OUT) return 0.0;
         if (this.phase == Phase.IN) return cssEase(this.progress);
         return 1.0;
@@ -156,10 +174,6 @@ final class SPlayerRouteTransition {
 
     static double cssEase(double t) {
         return cubicBezier(t, 0.25, 0.1, 0.25, 1.0);
-    }
-
-    static double expoOut(double t) {
-        return cubicBezier(t, 0.16, 1.0, 0.3, 1.0);
     }
 
     private static double cubicBezier(double x, double x1, double y1, double x2, double y2) {

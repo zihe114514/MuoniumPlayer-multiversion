@@ -23,9 +23,9 @@ final class FoliaBeatOnnx {
     /** 返回 [2][n]：{beats, downbeats}，单位秒、保留 4 位小数；模型不可用时返回 null。 */
     static double[][] analyse(float[] mono) {
         long startedAt = System.nanoTime();
-        float[][] mel = FoliaMelFrontend.spectrogram(mono);
-        if (mel.length <= 0) return null;
         try {
+            float[][] mel = FoliaMelFrontend.spectrogram(mono);
+            if (mel.length == 0) return null;
             // 会话复用：一整首歌要跑若干个 1500 帧的分块，建图只该发生一次。
             // 线程数与优先级由 FoliaInferenceBudget 统一收紧。
             Object session = FoliaOnnx.session(
@@ -44,12 +44,8 @@ final class FoliaBeatOnnx {
             List<Chunk> predictions = new ArrayList<>();
             for (int[] chunkSpec : chunks(mel.length)) {
                 int start = chunkSpec[0], count = chunkSpec[1];
-                float[] input = new float[count * FoliaMelFrontend.N_MELS];
-                for (int frame = 0; frame < count; frame++) {
-                    int source = Math.min(mel.length - 1, Math.max(0, start + frame));
-                    System.arraycopy(mel[source], 0, input, frame * FoliaMelFrontend.N_MELS,
-                            FoliaMelFrontend.N_MELS);
-                }
+                AutomixWork.checkCancelled();
+                float[] input = chunkInput(mel, start, count);
                 long[] tensorShape = new long[] {1, count, FoliaMelFrontend.N_MELS};
                 Object tensor = FoliaOnnx.tensor(input, tensorShape);
                 Object[] outputs = FoliaOnnx.run(session, inputName, tensor);
@@ -82,23 +78,13 @@ final class FoliaBeatOnnx {
             double fps = (double) FoliaMelFrontend.SR / FoliaMelFrontend.HOP;
             double[] beats = toSeconds(pickPeaks(beatLogits), fps);
             double[] downbeats = toSeconds(pickPeaks(downbeatLogits), fps);
-            if (beats.length > 0 && downbeats.length > 0) {
-                java.util.TreeSet<Double> snapped = new java.util.TreeSet<>();
-                for (double downbeat : downbeats) {
-                    double nearest = beats[0];
-                    for (double beat : beats) {
-                        if (Math.abs(beat - downbeat) < Math.abs(nearest - downbeat)) nearest = beat;
-                    }
-                    snapped.add(nearest);
-                }
-                downbeats = snapped.stream().mapToDouble(Double::doubleValue).toArray();
-            } else if (beats.length == 0) {
-                downbeats = new double[0];
-            }
+            downbeats = snapDownbeats(beats, downbeats);
             System.out.println("[Automix/Folia] Beat This ONNX: " + mel.length + " 帧 mel、"
                     + beats.length + " 拍 / " + downbeats.length + " 强拍，"
                     + (System.nanoTime() - startedAt) / 1_000_000L + "ms");
             return new double[][] {beats, downbeats};
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            return null;
         } catch (Throwable failure) {
             System.err.println("[Automix/Folia] Beat This ONNX 推理失败: " + failure.getMessage());
             return null;
@@ -127,11 +113,34 @@ final class FoliaBeatOnnx {
             int sourceFrom = Math.max(0, start);
             int sourceTo = Math.min(start + CHUNK, frames);
             int left = Math.max(0, -start);
-            int right = Math.min(BORDER, start + CHUNK - frames);
+            int right = Math.max(0, Math.min(BORDER, start + CHUNK - frames));
             int count = left + Math.max(0, sourceTo - sourceFrom) + right;
             result.add(new int[] {start, Math.max(0, Math.min(count, CHUNK))});
         }
         return result;
+    }
+
+    /** 与桌面模型相同，超出音频边界的部分用零补齐。 */
+    static float[] chunkInput(float[][] mel, int start, int count) {
+        int bands = FoliaMelFrontend.N_MELS;
+        float[] input = new float[count * bands];
+        for (int i = Math.max(0, start); i < Math.min(mel.length, start + count); i++) {
+            System.arraycopy(mel[i], 0, input, (i - start) * bands, bands);
+        }
+        return input;
+    }
+
+    /** 两组峰值已有序。单向推进，等距时仍取较早的节拍。 */
+    static double[] snapDownbeats(double[] beats, double[] downbeats) {
+        if (beats.length == 0 || downbeats.length == 0) return new double[0];
+        double[] result = new double[Math.min(beats.length, downbeats.length)];
+        int nearest = 0, count = 0;
+        for (double downbeat : downbeats) {
+            while (nearest + 1 < beats.length && Math.abs(beats[nearest + 1] - downbeat)
+                    < Math.abs(beats[nearest] - downbeat)) nearest++;
+            if (count == 0 || result[count - 1] != beats[nearest]) result[count++] = beats[nearest];
+        }
+        return java.util.Arrays.copyOf(result, count);
     }
 
     /** Beat This! 的正七帧局部极大（严格比较），随后一帧宽度去重。 */

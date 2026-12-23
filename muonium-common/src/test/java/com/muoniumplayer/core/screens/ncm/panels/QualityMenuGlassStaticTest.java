@@ -62,7 +62,7 @@ class QualityMenuGlassStaticTest {
     @DisplayName("菜单里那八格档位走 RIM，不重复贴真背景")
     void optionTilesStayOnRim() throws Exception {
         String src = source();
-        int at = src.indexOf("qualityOption\n                                .setBounds");
+        int at = src.indexOf("qualityOption\n                            .setBounds");
         assertTrue(at > 0, "找不到档位选项的绘制回调");
         String tile = src.substring(at, at + 1600);
         assertTrue(tile.contains("setGlassRim(GlassLook.Surface.PLAYER)"),
@@ -75,13 +75,18 @@ class QualityMenuGlassStaticTest {
     @DisplayName("选中格没有高亮底（SPopselect），悬停底不被浓度压薄，其余透明只留 RIM")
     void selectedTileKeepsItsFill() throws Exception {
         String src = source();
-        int at = src.indexOf("setFillAlpha(qualityOption.isHovering()");
+        int at = src.indexOf("hover[optionRow] = unavailable || reveal <= 0 ? 0f");
         assertTrue(at > 0, "档位选项的 fillAlpha 不再按「悬停」分档");
-        String tile = src.substring(at, at + 400);
+        int end = src.indexOf("qualityOption.setClickable(", at);
+        assertTrue(end > at);
+        String tile = src.substring(at, end);
         // SPlayer SPopselect：选中项没有自己的底色，靠 text-primary 与对勾表示（QualityMenuStaticTest 钉）。
         assertFalse(tile.contains("selected && !unavailable ? .10f"), "选中那一格又长出了自己的高亮底");
         assertFalse(tile.contains("washAlpha"), "悬停那一格也被 washAlpha 压薄了");
-        assertTrue(tile.contains("? .08f"), "悬停底不再是 SPopselect 的 on-surface/8");
-        assertTrue(tile.contains(": 0f)"), "未悬停的那一格应当透明，只留 RIM 边光");
+        assertTrue(tile.contains("SPlayerStyle.approach(hover[optionRow],"));
+        assertTrue(tile.contains("qualityMenuOpen && qualityOption.isHovering() ? 1f : 0f)"),
+                "关闭或未悬停的选项应退回透明，只留 RIM 边光");
+        assertTrue(tile.contains(".setFillAlpha(.08f * hover[optionRow])"),
+                "悬停底应按过渡进度到达 SPopselect 的 on-surface/8");
     }
 }

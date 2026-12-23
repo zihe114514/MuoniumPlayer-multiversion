@@ -1,11 +1,7 @@
 package com.muoniumplayer.core.rendering.ui.widgets;
 
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
-import com.muoniumplayer.core.rendering.ui.AbstractWidget;
-
 import java.util.function.Supplier;
 
 /**
@@ -22,7 +18,7 @@ import java.util.function.Supplier;
  * 构造时交给它的那枚字体字形 —— 这一套与 {@link ThemedTextureIconWidget} 完全同构：贴图/矢量优先，
  * 字体兜底。</p>
  */
-public class LucideIconWidget extends AbstractWidget<LucideIconWidget> {
+public class LucideIconWidget extends InteractiveIconWidget<LucideIconWidget> {
 
     /**
      * 画给 {@link FoliaLucideIcons#draw} 的那格边长相对控件盒子的比例。
@@ -41,9 +37,6 @@ public class LucideIconWidget extends AbstractWidget<LucideIconWidget> {
     private double drawScale = DEFAULT_DRAW_SCALE;
     /** 描边宽度，单位为 24 格网里的格数；留 0 表示用图标库自带那一档。 */
     private double strokeWidth;
-    private float hoverAlpha;
-    private float clickAlpha;
-    private boolean clicked;
 
     public LucideIconWidget(Supplier<String> nameSupplier, Supplier<String> fallbackGlyphSupplier,
                             CFontRenderer fallbackFont,
@@ -79,56 +72,6 @@ public class LucideIconWidget extends AbstractWidget<LucideIconWidget> {
                 size, this.getHexColor(), this.strokeWidth)) {
             return;
         }
-        drawFallbackGlyph();
-    }
-
-    private void renderInteractionFeedback() {
-        int alpha = (int) (this.getAlpha() * 255.0f);
-        double radius = this.getWidth() * 0.5;
-        double x = this.getX() + this.getWidth() * 0.5 - radius;
-        double y = this.getY() + this.getHeight() * 0.5 - radius;
-
-        if (this.hoverAlpha != 0.0f) {
-            roundedRect(x, y, radius * 2.0, radius * 2.0, radius - 0.5,
-                    reAlpha(this.getHexColor(), Math.min(this.hoverAlpha, alpha)));
-        }
-        if (this.clickAlpha != 0.0f) {
-            roundedRect(x, y, radius * 2.0, radius * 2.0, radius - 0.5,
-                    reAlpha(this.getHexColor(), Math.min(this.clickAlpha, alpha)));
-        }
-
-        if (this.clicked) {
-            this.clickAlpha = Interpolations.interpolate(this.clickAlpha, 40.0f * RenderSystem.DIVIDE_BY_255, 0.2f);
-            if (Math.abs(this.clickAlpha - 40.0f * RenderSystem.DIVIDE_BY_255) < 0.05f) {
-                this.clicked = false;
-            }
-        } else {
-            this.clickAlpha = Interpolations.interpolate(this.clickAlpha, 0.0f, 0.2f);
-        }
-
-        this.hoverAlpha = Interpolations.interpolate(this.hoverAlpha,
-                this.isHovering() ? 40.0f * RenderSystem.DIVIDE_BY_255 : 0.0f, 0.2f);
-    }
-
-    private void drawFallbackGlyph() {
-        if (this.fallbackFont == null || this.fallbackGlyphSupplier == null) {
-            return;
-        }
-        String glyph = this.fallbackGlyphSupplier.get();
-        if (glyph == null || glyph.isEmpty()) {
-            return;
-        }
-        int width = this.fallbackFont.getStringWidth(glyph);
-        double height = this.fallbackFont.getFontHeight();
-        this.fallbackFont.drawString(glyph,
-                this.getX() + this.getWidth() * 0.5 - width * 0.5,
-                this.getY() + this.getHeight() * 0.5 - height * 0.5,
-                this.getHexColor());
-    }
-
-    @Override
-    public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
-        this.clicked = true;
-        return super.onMouseClicked(relativeX, relativeY, mouseButton);
+        drawFallback(fallbackFont, fallbackGlyphSupplier);
     }
 }

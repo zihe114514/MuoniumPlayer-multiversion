@@ -1,8 +1,5 @@
 package com.muoniumplayer.core.widget.impl;
 
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.utils.math.Mth;
-
 /**
  * 供 OSD KTV 渲染器共享的无状态缓动与进度计算。
  *
@@ -24,10 +21,6 @@ final class KaraokeAnimationMath {
         double eased = smoothStep(raw);
         double clampedSmoothing = Math.max(0.0, Math.min(1.0, smoothing));
         return raw + (eased - raw) * clampedSmoothing;
-    }
-
-    static double wordProgress(LyricLine.Word word, float songProgress) {
-        return smoothStep(Mth.limit(word.getProgress(songProgress), 0.0, 1.0));
     }
 
     /**
@@ -96,28 +89,11 @@ final class KaraokeAnimationMath {
         return Math.max(.75, Math.min(byFont, byWidth));
     }
 
-    /**
-     * 离屏纹理的逻辑尺寸，向上对齐到 {@code alignment} 的整数倍。
-     *
-     * <p>{@code RenderSystem.createFrameBuffer} 只要宽高有一点变化就会删掉并重建纹理，而 KTV 的
-     * 字词宽度每换一个字就变。对齐到固定台阶之后，绝大多数字词共用同一个尺寸，一首歌下来几乎
-     * 不会再重建 framebuffer。多出来的那点宽度是全透明的，不影响画面。</p>
-     */
+    /** 按原有网格向上对齐合成边界，保留光晕和羽化遮罩的透明余量。 */
     static int alignTextureSize(double logicalSize, int alignment) {
         int step = Math.max(1, alignment);
         int size = (int) Math.ceil(Math.max(1.0, logicalSize) - 1e-6);
         return ((size + step - 1) / step) * step;
-    }
-
-    /**
-     * 离屏纹理的超采样倍率：一个逻辑单位在屏幕上占几个像素，就用几倍。
-     *
-     * <p>字形图集本身是 2 倍超采样、精确 0.5 倍缩小的，所以离屏纹理的分辨率必须跟屏幕上的实际
-     * 像素密度对上，合成四边形才能与纹理接近 1:1，不会引入第二次重采样。</p>
-     */
-    static int superSample(double screenPixelsPerUnit) {
-        long rounded = Math.round(Math.max(1.0, screenPixelsPerUnit));
-        return (int) Math.max(1L, Math.min(4L, rounded));
     }
 
     /**

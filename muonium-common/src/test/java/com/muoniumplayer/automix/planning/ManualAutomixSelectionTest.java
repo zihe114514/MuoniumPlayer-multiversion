@@ -114,11 +114,12 @@ class ManualAutomixSelectionTest {
         Object first = selection(song);
         Object latest = selection(new StubSong());
         AtomicReference<Throwable> workerFailure = new AtomicReference<>();
-        Thread worker = new Thread(() -> {
+        java.util.concurrent.FutureTask<Void> task = new java.util.concurrent.FutureTask<>(() -> {
             try { prepare(first); } catch (Throwable failure) { workerFailure.set(failure); }
-        });
+        }, null);
+        Thread worker = new Thread(task);
         worker.setDaemon(true);
-        set(first, "worker", worker);
+        set(first, "preparation", task);
         set(owner, "manualSelection", first);
         worker.start();
         try {
@@ -130,6 +131,7 @@ class ManualAutomixSelectionTest {
             worker.join(2000L);
         }
         assertFalse(worker.isAlive());
+        assertTrue(task.isCancelled());
         assertNull(workerFailure.get());
         assertNull(get(first, "ready"));
         assertNull(get(first, "failure"));
@@ -337,6 +339,129 @@ class ManualAutomixSelectionTest {
         Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         return (sun.misc.Unsafe) field.get(null);
+    }
+
+    @Test
+    void repeatedNextUsesTheRequestedRowAndClaimsNaturalPreparationOnlyOnce() throws Exception {
+        int priorIndex = CloudMusic.curIdx;
+        AudioPlayer priorPlayer = CloudMusic.player;
+        long priorRevision = CloudMusic.queueRevision;
+        RewindPlayer outgoing = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        RewindPlayer incoming = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        incoming.closed = new CountDownLatch(1);
+        try {
+            List<Music> queue = CloudMusic.playList;
+            queue.addAll(List.of(new StubSong(), new StubSong(), new StubSong(), new StubSong()));
+            CloudMusic.curIdx = 0;
+            CloudMusic.player = outgoing;
+            CloudMusic.playThread = (Thread) owner;
+            set(owner, "ownedPlayer", outgoing);
+            Constructor<?> selection = selectionType.getDeclaredConstructor(List.class, int.class,
+                    boolean.class, PlaybackSession.class, boolean.class);
+            selection.setAccessible(true);
+            Object natural = selection.newInstance(queue, 1, false, session, true);
+            set(natural, "queueRevision", priorRevision);
+            Constructor<?> armed = Class.forName(ownerType.getName() + "$ArmedTrack")
+                    .getDeclaredConstructor(Music.class, java.io.File.class, AudioPlayer.class,
+                            int.class, long.class, long.class);
+            armed.setAccessible(true);
+            Object prepared = armed.newInstance(queue.get(1), null, incoming, 1, session.sessionId, priorRevision);
+            set(natural, "ready", prepared);
+            set(owner, "naturalSelection", natural);
+            Method step = ownerType.getDeclaredMethod("requestManualStep", int.class);
+            step.setAccessible(true);
+            assertEquals(true, step.invoke(owner, 1));
+            Object pending = get(owner, "manualSelection");
+            assertNull(get(owner, "naturalSelection"));
+            assertNull(get(natural, "ready"));
+            assertSame(prepared, get(pending, "ready"));
+            assertNull(get(pending, "preparation"));
+            assertEquals(1, incoming.closed.getCount());
+            Collections.swap(queue, 1, 2);
+            assertEquals(true, step.invoke(owner, 1));
+            assertSame(queue.get(3), CloudMusic.playbackPresentation().displayTrack);
+            assertEquals(0, CloudMusic.curIdx);
+            assertSame(outgoing, CloudMusic.player);
+            assertTrue(incoming.closed.await(5, TimeUnit.SECONDS));
+        } finally {
+            call(owner, "cancelNaturalSelection");
+            call(owner, "cancelManualSelection");
+            CloudMusic.curIdx = priorIndex;
+            CloudMusic.player = priorPlayer;
+            CloudMusic.queueRevision = priorRevision;
+        }
+    }
+
+    @Test
+    void changingSelectionWhileRewindingReleasesOnlyTheClaimedDeck() throws Exception {
+        StubSong song = new StubSong();
+        Object original = selection(song), newer = selection(new StubSong());
+        RewindPlayer outgoing = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        RewindPlayer incoming = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+        incoming.entered = new CountDownLatch(1);
+        incoming.proceed = new CountDownLatch(1);
+        incoming.closed = new CountDownLatch(1);
+        Class<?> armed = Class.forName(ownerType.getName() + "$ArmedTrack");
+        Constructor<?> constructor = armed.getDeclaredConstructor(Music.class, java.io.File.class,
+                AudioPlayer.class, int.class, long.class, long.class);
+        constructor.setAccessible(true);
+        Object track = constructor.newInstance(song, null, incoming, 0, session.sessionId, 0L);
+        set(track, "plan", AutomixPlan.naturalQuickMix(1200));
+        set(original, "ready", track);
+        set(owner, "manualSelection", original);
+        set(owner, "ownedPlayer", outgoing);
+        Method commit = ownerType.getDeclaredMethod("tryManualSelectionHandover", AudioPlayer.class);
+        commit.setAccessible(true);
+        java.util.concurrent.FutureTask<Boolean> task = new java.util.concurrent.FutureTask<>(
+                () -> (boolean) commit.invoke(owner, outgoing));
+        Thread worker = new Thread(task, "manual-rewind-test");
+        worker.start();
+        try {
+            assertTrue(incoming.entered.await(5, TimeUnit.SECONDS));
+            assertFalse(incoming.heldStateLock);
+            assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+                synchronized (CloudMusic.PLAYER_STATE_LOCK) {
+                    call(owner, "cancelManualSelection");
+                    set(owner, "manualSelection", newer);
+                }
+            });
+            assertEquals(1, incoming.closed.getCount());
+            incoming.proceed.countDown();
+            assertFalse(task.get(5, TimeUnit.SECONDS));
+            assertTrue(incoming.closed.await(5, TimeUnit.SECONDS));
+            assertFalse(incoming.started);
+            assertSame(newer, get(owner, "manualSelection"));
+            assertSame(outgoing, get(owner, "ownedPlayer"));
+            assertTrue(session.isActive());
+        } finally {
+            incoming.proceed.countDown();
+            worker.join(5000);
+        }
+    }
+
+    private static final class RewindPlayer extends AudioPlayer {
+        CountDownLatch entered, proceed, closed;
+        volatile boolean heldStateLock, started;
+        RewindPlayer() { super((java.io.File) null); }
+        @Override public boolean isUsable() { return true; }
+        @Override public boolean isPrepared() { return true; }
+        @Override public boolean isPausing() { return false; }
+        @Override public float getTotalTimeMillis() { return 180000f; }
+        @Override public float getCurrentTimeMillis() { return 12000f; }
+        @Override public void resetAutomixProcessing() {}
+        @Override void enableManualTransitionProcessing() {}
+        @Override public void prepareStart(float ms) {
+            heldStateLock = Thread.holdsLock(CloudMusic.PLAYER_STATE_LOCK);
+            entered.countDown();
+            try {
+                if (!proceed.await(8, TimeUnit.SECONDS)) throw new AssertionError("rewind stuck");
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+        @Override public void startPrepared() { started = true; }
+        @Override void stopForReplacement() {}
+        @Override public synchronized void close() { closed.countDown(); }
     }
 
     private static final class BlockingPlayer extends AudioPlayer {

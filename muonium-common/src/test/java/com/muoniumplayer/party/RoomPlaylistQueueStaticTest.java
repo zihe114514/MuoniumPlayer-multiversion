@@ -155,8 +155,11 @@ class RoomPlaylistQueueStaticTest {
     @DisplayName("队列行上歌单歌不写「点歌 某人」")
     void playlistEntriesAreLabelledAsPlaylist() throws IOException {
         String overlay = read(PARTY.resolve("ui").resolve("MpPartyOverlay.java"));
-        String row = region(overlay, "private void buildQueueRow(final ListView list, final int slot)",
+        String widget = region(overlay, "private void buildQueueRow(final ListView list, final int slot)",
                 "歌单第");
+        assertTrue(widget.contains("PartyPresentation.queueSubtitle(queueAt(list, slot))"));
+        String presentation = read(PARTY.resolve("ui").resolve("PartyPresentation.java"));
+        String row = region(presentation, "static String queueSubtitle(", "static boolean isSelf(");
 
         int playlist = row.indexOf("track.fromPlaylist()");
         int requester = row.indexOf("点歌 ");

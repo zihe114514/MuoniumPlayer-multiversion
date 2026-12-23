@@ -3,7 +3,7 @@ package com.muoniumplayer.core.rendering;
 import java.util.Arrays;
 import com.muoniumplayer.core.ncm.music.AudioSpectrumAnalyzer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.CoverThemePalette;
+import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -112,9 +112,11 @@ public final class MusicSpectrumRenderer {
                 if(frame!=observed) {frame.copyTo(TARGET);observed=frame;}
             } else Arrays.fill(TARGET,0f);
         } else {Arrays.fill(TARGET,0f);AudioSpectrumAnalyzer.suspend();}
-        reveal=SpectrumVisualMath.ease(reveal,audible?1f:0f,dt);
+        // 同一帧的所有频带共用两个系数，不在逐带循环内重复求指数。
+        float attack=(float)Math.exp(-dt*23.0),release=(float)Math.exp(-dt*9.0);
+        reveal=SpectrumVisualMath.ease(reveal,audible?1f:0f,attack,release);
         float max=0f;
-        for(int i=0;i<BANDS;i++) {DISPLAY[i]=SpectrumVisualMath.ease(DISPLAY[i],TARGET[i],dt);max=Math.max(max,DISPLAY[i]);}
+        for(int i=0;i<BANDS;i++) {DISPLAY[i]=SpectrumVisualMath.ease(DISPLAY[i],TARGET[i],attack,release);max=Math.max(max,DISPLAY[i]);}
         if(max<.008f || reveal<.01f) return false;
         colors(playback.music,now,dt);
         return true;

@@ -53,26 +53,34 @@ class SheetGlassCoverageStaticTest {
     }
 
     @Test
-    @DisplayName("一起听：三张动作卡与服务器房间胶囊走 RIM，主操作那张不被压薄")
+    @DisplayName("一起听：房间卡与首页房间按钮走 RIM，主操作和返回房间保持实心")
     void listenTogetherCardsStayOnRim() throws Exception {
-        String src = source(PARTY, "ListenTogetherOverlay.java");
-        String card = blockOf(src, "RoundedButtonWidget card = new RoundedButtonWidget(\"\", FontManager.pf14bold);");
-        assertTrue(card.contains("setGlassRim(GlassLook.Surface.PLAYER)"),
-                "动作卡没有上边缘光：它在弹窗那块玻璃里面，读起来还是一块实心深色板");
-        assertTrue(src.contains("card.setFillAlpha(primary ? 1.0f :"),
-                "主操作那张（强调色）必须保持实心，否则「哪一张是主入口」被浓度抹掉");
-        assertFalse(card.contains("setGlassPlate"), "弹窗里面的卡不许再贴一遍真背景");
-        assertTrue(src.contains("pill.setGlassRim(GlassLook.Surface.PLAYER)"),
-                "标题右侧那颗「服务器房间」胶囊没上玻璃");
-        // 在房判定已扩展为「服务器房间或直连房间任一活跃」：绿色强调跟着走，不许压薄。
-        assertTrue(src.contains("pill.setFillAlpha(inRoom || directOn ? 1.0f :"),
-                "在房状态那颗是绿色强调，压薄就看不出「已经在房里」了");
+        String src = source(PARTY, "together/ListenTogetherOverlay.java");
+        String card = blockOf(source(PARTY, "together/ListenRoomView.java"), "RoundedRectWidget card = new RoundedRectWidget();");
+        assertTrue(card.contains("setGlassRim(GlassLook.Surface.PLAYER)"));
+        assertTrue(card.contains("card.setFillAlpha(GlassLook.washAlpha("));
+        assertFalse(card.contains("setGlassPlate"));
+        String home = src.substring(src.indexOf("private void homeButton("), src.indexOf("private Panel section("));
+        assertTrue(home.contains("new SheetButton("));
+        assertTrue(home.contains("button.tone(primary ? SheetButton.Tone.PRIMARY : SheetButton.Tone.NORMAL)"));
+        String button = source(PARTY, "controls/SheetButton.java");
+        assertTrue(button.contains("setGlassRim(GlassLook.Surface.PLAYER)"));
+        assertFalse(button.contains("setGlassPlate"));
+        assertTrue(button.contains("boolean solid = tone == Tone.PRIMARY"));
+        assertTrue(button.contains("setFillAlpha(solid ? 1f : GlassLook.washAlpha("));
+        assertTrue(src.contains("MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin()"));
+        assertTrue(src.contains("homeButton(controls, 63, 0, 2, true, () -> \"创建好友房间\""));
+        assertTrue(src.contains("true, () -> \"返回房间\", this::openCurrent"));
+        assertTrue(src.contains("false, () -> \"输入邀请码\", this::openRelayRoom"));
+        assertTrue(src.contains("if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }"));
+        assertTrue(src.contains("boolean relayAvailable = RelayAccess.available();"),
+                "好友房间入口必须按 IRC 模组是否注册了中继地址来显隐");
     }
 
     @Test
     @DisplayName("一起听：白底二维码板与全屏遮罩不许上玻璃")
     void qrPlateAndMaskStayOpaque() throws Exception {
-        String src = source(PARTY, "ListenTogetherOverlay.java");
+        String src = source(PARTY, "together/ListenRoomView.java");
         String plate = blockOf(src, "RoundedRectWidget plate = new RoundedRectWidget();");
         assertFalse(plate.contains("setGlass"), "二维码底板是白底，压薄或贴背景都会让手机扫不出来");
         String mask = blockOf(source(PARTY, "NcmSheet.java"), "final RectWidget mask = new RectWidget();");
@@ -102,9 +110,10 @@ class SheetGlassCoverageStaticTest {
     @DisplayName("下一首播放：抽屉是浮在面板上的那一张（SHEET），里面的行只上边光")
     void queueDrawerIsASheet() throws Exception {
         String src = source(PANELS, "PlayQueuePanel.java");
-        assertTrue(src.contains("this.drawer.setGlassSheet(GlassLook.Surface.PLAYER);"),
+        String surface = source(PANELS, "QueuePopover.java");
+        assertTrue(surface.contains("this.surface.setGlassSheet(GlassLook.Surface.PLAYER);"),
                 "抽屉没接玻璃：它还是盖在列表上的一块实心板");
-        assertFalse(src.contains("this.drawer.setGlassPlate"),
+        assertFalse(surface.contains("this.surface.setGlassPlate"),
                 "抽屉背后是我们自己画的面板，不在采集里 —— 贴真背景会变成透着晴天的窗");
         String row = blockOf(src, "private QueueRow(Music music) {");
         assertTrue(row.contains("this.setGlassRim(GlassLook.Surface.PLAYER)"),

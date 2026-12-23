@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * 遮罩自己的绘制入口也关掉了（2026-11-05 实机复盘：转场机在轮转、屏幕
  * 没有任何遮罩）。</p>
  *
- * <p>绘制走 {@link com.muoniumplayer.render.skija.SkijaHost#deferPostCompositeOverlay}：
+ * <p>绘制走 {@link com.muoniumplayer.render.skija.SkijaHost#deferPostCompositeCineOverlay}：
  * 帧末合成（灵动岛同链）之后再画，那一刻默认帧缓冲已是最终画面、且不处在
  * MC 的 extract 收集阶段。此前「extract TAIL 处自开 Skija 帧」会做一次完整
  * 的 FBO 切换 + GL 快照捕获/还原——与同一 extract 阶段的其它 Skija 调用方
@@ -39,7 +39,7 @@ abstract class CineHudMixin {
         if (!CineDirector.isActive()) return;
         Runnable overlay = CineDirector.cineOverlayRunnable();
         if (overlay != null) {
-            com.muoniumplayer.render.skija.SkijaHost.deferPostCompositeOverlay(overlay);
+            com.muoniumplayer.render.skija.SkijaHost.deferPostCompositeCineOverlay(overlay);
         }
     }
 }

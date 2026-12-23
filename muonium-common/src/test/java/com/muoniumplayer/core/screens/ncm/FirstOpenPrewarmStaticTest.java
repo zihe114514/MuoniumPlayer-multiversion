@@ -41,7 +41,7 @@ class FirstOpenPrewarmStaticTest {
                 "预热漏了占位转子：冷缓存首开最先看到的就是它，PanelLoadingWidget 是首开才加载的类");
         assertTrue(prewarm.contains("catch (Throwable"),
                 "预热没有整体容错：HUD 帧里的异常会顺着 prewarmLayout 影响游戏本体");
-        for (String forbidden : new String[]{"loadNeteaseHome", "loadQQHome", "loadKuGouHome",
+        for (String forbidden : new String[]{"loadRecommendations", "HomeRecommendations.subscribe", "loadNeteaseHome", "loadQQHome", "loadKuGouHome",
                 "loadQishuiHome", "loadBilibiliHome", "CloudMusicApi", "runAsync", "downloadTexture"}) {
             assertTrue(!prewarm.contains(forbidden),
                     "预热里出现了 " + forbidden + "：预热每局自动执行一次，任何网络副作用都不允许");
@@ -55,8 +55,8 @@ class FirstOpenPrewarmStaticTest {
         String onInit = between(body, "public void onInit()", "public static void prewarm()");
         int fixed = onInit.indexOf("fixedPlaylists != null");
         assertTrue(fixed >= 0, "onInit 找不到固定结果页分支");
-        int firstDispatch = indexOfAny(onInit, "loadQQHome()", "loadKuGouHome()", "loadNeteaseHome()");
-        assertTrue(firstDispatch < 0 || onInit.indexOf("return;", fixed) < firstDispatch,
+        int firstDispatch = indexOfAny(onInit, "loadRecommendations()", "loadQQHome()", "loadKuGouHome()", "loadNeteaseHome()");
+        assertTrue(firstDispatch >= 0 && onInit.indexOf("return;", fixed) >= 0 && onInit.indexOf("return;", fixed) < firstDispatch,
                 "固定结果页分支不再提前 return：prewarm 会顺着推荐加载发出网络请求");
     }
 
@@ -118,10 +118,11 @@ class FirstOpenPrewarmStaticTest {
     void coldIconRenderRequestsBackgroundLoadBeforeBinding() throws IOException {
         String widget = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "rendering", "ui", "widgets", "ThemedTextureIconWidget.java")));
-        String render = between(widget, "public void onRender(", "private void renderInteractionFeedback()");
+        String render = widget.substring(widget.indexOf("public void onRender("));
+        assertTrue(render.contains("manager.getTexture(iconLocation)"));
         assertTrue(render.indexOf("manager.getTexture(iconLocation)") < render.indexOf("manager.bindTexture(iconLocation)"));
         assertTrue(render.contains("if (texture == null)") && render.contains("PlayerIconAssets.requestLoad(iconLocation)"));
-        assertTrue(render.contains("drawFallbackIcon()"));
+        assertTrue(render.contains("drawFallback(fallbackFont, fallbackIconSupplier)"));
         assertTrue(read(ICONS).contains("RETRY_AFTER"), "缺失资源必须节流，不能每帧重排后台任务");
     }
 

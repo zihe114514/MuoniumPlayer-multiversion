@@ -42,6 +42,34 @@ public final class AudioInput {
         return new AudioInput("", null, true, DecodeOptions.defaults(),
                 Objects.requireNonNull(input), contentLength);
     }
+    /** Caller supplies the complete encoded audio entity for containers that need random access. */
+    public static AudioInput buffered(byte[] contents) {
+        Objects.requireNonNull(contents, "contents");
+        return sequential(new BufferedAudio(contents), contents.length);
+    }
+
+    public boolean buffered() { return sequential instanceof BufferedAudio; }
+
+    public long seekBuffered(long offset, int origin) {
+        return sequential instanceof BufferedAudio buffer ? buffer.seek(offset, origin) : -1;
+    }
+
+    private static final class BufferedAudio extends java.io.ByteArrayInputStream {
+        BufferedAudio(byte[] contents) { super(contents); }
+
+        long seek(long offset, int origin) {
+            int base = switch (origin) {
+                case 0 -> 0;
+                case 1 -> pos;
+                case 2 -> count;
+                default -> -1;
+            };
+            if (base < 0 || offset < -base || offset > count - base) return -1;
+            pos = base + (int) offset;
+            return pos;
+        }
+    }
+
     public java.io.InputStream sequentialStream() { return sequential; }
     public long contentLength() { return length; }
     public DecodeOptions options() { return options; }

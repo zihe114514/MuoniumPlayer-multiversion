@@ -1,9 +1,10 @@
 package com.muoniumplayer;
 
+import com.muoniumplayer.core.screens.onboarding.ShortcutBindings;
+
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
-import com.muoniumplayer.core.MusicHotkeys;
-import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -12,8 +13,6 @@ import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.GuiUpdateNotice;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
-import com.muoniumplayer.core.screens.ncm.IslandSearchOverlay;
-import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
@@ -58,7 +57,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "2.7.5";
+    public static final String MOD_VERSION = "3.0.0";
 
     /**
      * 本工程对应的 Minecraft 版本。刻意写死而不是问原版要：共享源码不许引用加载器 API，
@@ -103,7 +102,7 @@ public final class MuoniumPlayerClient {
 
     /** 暂停 / 继续播放，默认数字键盘 *。可在「选项 → 控制」中修改。 */
     public static KeyMapping keyTogglePause;
-    /** 游戏内唤出灵动岛搜索栏，默认 Ctrl+F（见 onClientTick 里的修饰键说明）。 */
+    /** 游戏内唤出灵动岛搜索栏，默认 Ctrl+F（修饰键要求见共享 MusicKeyActions.quickSearch）。 */
     public static KeyMapping keyQuickSearch;
     /** 立即按当前环境切一首（环境选曲手动入口），默认不占键位，需玩家自行绑定。 */
     public static KeyMapping keyAmbientNow;
@@ -114,11 +113,42 @@ public final class MuoniumPlayerClient {
 
     private OpenAPIImpl api;
 
+    private final ShortcutBindings<KeyMapping> shortcuts = new ShortcutBindings<>(
+            KeyMapping::getName, key -> key.isUnbound() ? null : key.saveString(), KeyMapping::isDefault,
+            key -> key.getTranslatedKeyMessage().getString(), KeyMapping::same, key -> {
+                key.setDown(false);
+                key.setKey(InputConstants.UNKNOWN);
+            });
+
+    public void onShortcutPress(String name) {
+        shortcuts.press(name);
+    }
+
+    public KeyMapping shortcutChat() { return shortcuts.chat(); }
+
     private MuoniumPlayerClient() {
     }
 
     public static MuoniumPlayerClient getInstance() {
         return INSTANCE;
+    }
+
+    /**
+     * 本树参与播放快捷键分派的九枚按键，供 {@code MusicKeyPolling} 每 tick 轮询。
+     *
+     * <p>故意不直接读上面的静态字段：{@code createKeyMappings()} 尚未调用时它们是 null，
+     * 逐个判空会写成九行 if；这里返回一份过滤后的快照。
+     */
+    public static List<KeyMapping> playbackKeyMappings() {
+        List<KeyMapping> keys = new java.util.ArrayList<KeyMapping>(9);
+        for (KeyMapping key : new KeyMapping[]{keyOpenMusic, keyPreviousTrack, keyNextTrack,
+                keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch,
+                keyAmbientNow, keySpeakerPlace}) {
+            if (key != null) {
+                keys.add(key);
+            }
+        }
+        return keys;
     }
 
     /**
@@ -137,13 +167,40 @@ public final class MuoniumPlayerClient {
         keyVolumeDown = key("key.muonium.volume_down", Keyboard.KEY_SUBTRACT);
         // 和音量的小键盘 +/- 放在一起，构成一组「媒体键」；原版没有占用小键盘 *，因此默认不冲突。
         keyTogglePause = key("key.muonium.toggle_pause", Keyboard.KEY_MULTIPLY);
-        // 快捷搜索默认 F；绑定仍是默认键时由 tick 里要求 Ctrl 一起按下（即 Ctrl+F），
+        // 快捷搜索默认 F；绑定仍是默认键时由共享动作层要求 Ctrl 一起按下（即 Ctrl+F），
         // 玩家改绑其它键后直接触发，不再要求修饰键。
         keyQuickSearch = key("key.muonium.quick_search", Keyboard.KEY_F);
         // 环境选曲手动切换：默认不占键位（KEY_NONE），想要键位的玩家在控制设置里自行绑定。
         keyAmbientNow = key("key.muonium.ambient_now", Keyboard.KEY_NONE);
         // 世界声源放置/移除（单键智能切换）：默认不占键位,同 keyAmbientNow 的理由。
         keySpeakerPlace = key("key.muonium.speaker_place", Keyboard.KEY_NONE);
+        // ---- 播放快捷键的动作分派 ----
+        // 键名用 saveString()：它与轮询侧 InputConstants.getKey(String)#getName() 来自同一个注册表。
+        // 触发不再靠 tick 轮询 consumeClick()——原版只在没有界面打开时才喂点击计数，
+        // 主菜单、暂停菜单、设置页里的按键拿不到；由本树 compat/mc/MusicKeyPolling 每 tick
+        // 读硬件键态、取按下沿交给共享分派表（Forge 侧 mixin 不加载，见 tick 里的说明）。
+        MusicKeybindDispatch.reset();
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.OPEN_PLAYER,
+                keyOpenMusic::saveString, keyOpenMusic::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.PREVIOUS,
+                keyPreviousTrack::saveString, keyPreviousTrack::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.NEXT,
+                keyNextTrack::saveString, keyNextTrack::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.VOLUME_UP,
+                keyVolumeUp::saveString, keyVolumeUp::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.VOLUME_DOWN,
+                keyVolumeDown::saveString, keyVolumeDown::isDefault, MusicKeybindDispatch.Scope.ANY);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.TOGGLE_PAUSE,
+                keyTogglePause::saveString, keyTogglePause::isDefault, MusicKeybindDispatch.Scope.ANY);
+        // 灵动岛搜索要一张能显示出来的岛：世界内且没有界面打开（与旧实现一致）。
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.QUICK_SEARCH,
+                keyQuickSearch::saveString, keyQuickSearch::isDefault,
+                MusicKeybindDispatch.Scope.IN_WORLD_NO_SCREEN);
+        // 环境选曲与声源放置需要世界环境 / 准星：世界内即可，暂停菜单里也能按。
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.AMBIENT_NOW,
+                keyAmbientNow::saveString, keyAmbientNow::isDefault, MusicKeybindDispatch.Scope.IN_WORLD);
+        MusicKeybindDispatch.register(MusicKeybindDispatch.Action.SPEAKER_PLACE,
+                keySpeakerPlace::saveString, keySpeakerPlace::isDefault, MusicKeybindDispatch.Scope.IN_WORLD);
         return List.of(keyOpenMusic, keyPreviousTrack, keyNextTrack,
                 keyVolumeUp, keyVolumeDown, keyTogglePause, keyQuickSearch, keyAmbientNow, keySpeakerPlace);
     }
@@ -196,12 +253,25 @@ public final class MuoniumPlayerClient {
      * 客户端 Tick（对应 1.8.9 的 {@code TickEvent.ClientTickEvent} END 阶段）：
      *  - 驱动 OpenAPI EventHandler.onLoop()
      *  - 驱动所有模块（含模块自身的 eventHandler）的 onTick()
-     *  - 检测可配置按键绑定（打开音乐界面等播放器快捷键）
+     *  - 轮询播放快捷键的按下沿并执行入队的动作
      */
     public void onClientTick(Minecraft mc) {
         if (this.api == null) {
             return;
         }
+
+        // ---- 播放快捷键 ----
+        // 本树不用 mixin：Forge 47 不读 mods.toml 的 [[mixins]]，发布 jar 也没有 MixinConfigs
+        // 清单属性，本树全部 mixin 在 Forge 生产环境不加载（用户实测主菜单按键无反应）。
+        // 改为每 tick 读硬件键态，两个加载器都成立；语义与旧实现一致（按下沿触发一次）。
+        // 命中后入队，下一 tick 的 drain 执行换屏类动作（同一次按键的 charTyped 不会落进新输入框）。
+        shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
+                keyOpenMusic, mc.options.keyMappings, () -> {
+                    KeyMapping.resetMapping();
+                    mc.options.save();
+                });
+        com.muoniumplayer.compat.mc.MusicKeyPolling.poll(mc);
+        com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
 
         // ---- Gnetum 共存兼容：检测 + 自动关其「muonium」HUD 元素缓存 + 聊天栏告知 ----
         // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
@@ -301,95 +371,12 @@ public final class MuoniumPlayerClient {
         com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController.onClientTick(
                 com.muoniumplayer.compat.mc.AmbientProbe.captureOrNull(mc));
 
-        // ---- 可配置按键检测（仅在未打开 GUI 时响应，避免与界面内输入冲突）----
-        // 1.8.9 的 KeyMapping.isPressed() 是上升沿触发；1.20.1 里同语义的方法叫 wasPressed()
-        // （1.20.1 的 isPressed() 表示"当前按住"，用它会导致按住时每 tick 重复触发）。
-        if (keyOpenMusic == null) {
-            return;
-        }
-        if (mc.player != null && mc.screen == null) {
-            if (keyOpenMusic.consumeClick()) {
-                MuoniumPlayerExtension.getInstance().musicPlayerModule.setEnabled(true);
-            }
-            // 复用与上一曲/下一曲按钮完全相同的播放器控制路径。
-            // consumeClick() 是边沿触发，因此长按某个键绝不会排队重复切歌。
-            // 复用与上一曲/下一曲按钮完全相同的播放器控制路径。
-            // consumeClick() 是边沿触发，因此长按某个键绝不会排队重复切歌。
-            // 门禁问 hasPlaybackClock() 而不是 player != null：镜像态下出声的是外部播放器，
-            // 我们的音频引擎没参与，但这两个键的意义（让「正在播的那首」换一首）完全成立。
-            if (keyPreviousTrack.consumeClick()
-                    && CloudMusic.hasPlaybackClock()
-                    && CloudMusic.currentlyPlaying != null) {
-                CloudMusic.prev();
-            }
-            if (keyNextTrack.consumeClick()
-                    && CloudMusic.hasPlaybackClock()
-                    && CloudMusic.currentlyPlaying != null) {
-                CloudMusic.next();
-            }
-
-            // 两个播放器滑块共用同一条持久化音频路径，因此
-            // 快捷键的改动能跨曲目保留，并报出准确的百分比。
-            if (keyVolumeUp.consumeClick()) {
-                CloudMusic.adjustVolume(.05f);
-            }
-            if (keyVolumeDown.consumeClick()) {
-                CloudMusic.adjustVolume(-.05f);
-            }
-
-            // 暂停 / 继续与播放器界面的空格键共用同一条 CloudMusic.togglePlayPause()，反馈也在那里统一给出。
-            if (keyTogglePause.consumeClick()) {
-                MusicHotkeys.togglePlayback();
-            }
-
-            // 灵动岛快捷搜索：默认 Ctrl+F。绑定还是默认键（F）时要求 Ctrl 按下 ——
-            // 光杆 F 太容易误触；改绑其它键后直接触发。
-            if (keyQuickSearch.consumeClick()) {
-                if (!isDefaultBinding(keyQuickSearch) || KeyboardUtils.isCtrlKeyDown()) {
-                    IslandSearchOverlay.toggle();
-                }
-            }
-
-            // 环境选曲手动切换：默认不占键位，绑了才触发；动作与灵动岛反馈都在 MusicHotkeys 里。
-            if (keyAmbientNow.consumeClick()) {
-                MusicHotkeys.triggerAmbientNow();
-            }
-
-            // 世界声源按键独立于环境选曲按键。
-            if (keySpeakerPlace.consumeClick()) {
-                com.muoniumplayer.compat.mc.SpeakerManager.toggle();
-            }
-        } else {
-            // 打开 GUI 时把这一 tick 积累的边沿消费掉，避免关掉界面的瞬间一次性全部触发。
-            // 1.8.9 靠 Forge 的按键处理天然不会积累；Fabric 的 wasPressed 计数会留到下次读取。
-            keyOpenMusic.consumeClick();
-            keyPreviousTrack.consumeClick();
-            keyNextTrack.consumeClick();
-            keyVolumeUp.consumeClick();
-            keyVolumeDown.consumeClick();
-            keyTogglePause.consumeClick();
-            keyQuickSearch.consumeClick();
-            keyAmbientNow.consumeClick();
-            keySpeakerPlace.consumeClick();
-        }
-
         // ---- 卡点运镜：tick 独占调度，宿主每 tick 对账并恢复相机/HUD ----
         com.muoniumplayer.core.cine.CineDirector.onClientTick(
                 com.muoniumplayer.compat.mc.CineProbe.of(mc));
         com.muoniumplayer.compat.mc.CineProbe.sync();
     }
 
-    /**
-     * 这个按键此刻是否仍是出厂绑定。读 {@code KeyMapping#isDefault()}；
-     * 异常时按「是默认」处理 —— 宁可多要求一次 Ctrl，也不会让改绑后的键失灵。
-     */
-    private static boolean isDefaultBinding(KeyMapping mapping) {
-        try {
-            return mapping.isDefault();
-        } catch (Throwable ignored) {
-            return true;
-        }
-    }
 
     /**
      * HUD 渲染（对应 1.8.9 的 {@code RenderGameOverlayEvent.Post} + {@code ElementType.TEXT}）：
@@ -490,13 +477,55 @@ public final class MuoniumPlayerClient {
         }
     }
 
+    /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
+    private boolean lastHudScreenOpen;
+
     public void onHudRender() {
         if (this.api == null) {
             return;
         }
         try {
             if (hudRenderDisabled) return;
-            inSkijaFrame(this::onHudRenderUnguarded);
+            Screen open = currentScreen();
+            if (open != null && !(open instanceof NCMScreen)
+                    && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                return;
+            }
+            boolean noScreen = open == null;
+            boolean screenOpenNow = !noScreen;
+            if (screenOpenNow != lastHudScreenOpen) {
+                lastHudScreenOpen = screenOpenNow;
+                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
+            }
+            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            boolean bypassThrottle = !noScreen;
+            boolean hudIdle = noScreen && !shortcuts.visible()
+                    && !DownloadDynamicIsland.isDownloadActive()
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
+                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            double currentDelta = RenderSystem.getFrameDeltaTime();
+            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            try {
+                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                        currentDelta, RenderSystem::setFrameDeltaTime);
+            } finally {
+                DownloadDynamicIsland.setHudOverlayDeferred(false);
+            }
+            if (deferIsland) {
+                inSkijaFrame(() -> {
+                    DownloadDynamicIsland.maintainMusicCardContext();
+                    RenderSystem.refreshResolution();
+                    Interpolations.calcFrameDelta();
+                    SkijaHost.captureTopmostBackdrop();
+                    boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+                    try {
+                        DownloadDynamicIsland.renderPostCompositeHudIsland();
+                    } finally {
+                        com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
+                    }
+                });
+            }
         } catch (Throwable t) {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
@@ -569,6 +598,7 @@ public final class MuoniumPlayerClient {
 
             // 【只给开发验证】背景采集探针，-Dmuonium.debug.glass=false（默认）时整段不执行。
             com.muoniumplayer.render.skija.GlassBackdropProbe.renderIfDebugging();
+            if (open == null) shortcuts.draw();
         } finally {
             // 收尾本身也可能抛异常；不能让它盖住上面真正的根因。
             try {
@@ -663,6 +693,9 @@ public final class MuoniumPlayerClient {
             if (editorOrOtherUi && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsChatOverlay()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) return;
+            // Advance the player's clock even when there is no island to composite.
+            // Party dialogs use this delta before the next Screen post-render event.
+            Interpolations.calcFrameDelta();
             if (screen instanceof NCMScreen && !DownloadDynamicIsland.needsScreenOverlay()
                     && !AutomixTransitionAnimation.hasStandaloneOverlay()) return;
             inSkijaFrame(() -> onScreenRenderedUnguarded(screen));
@@ -674,22 +707,26 @@ public final class MuoniumPlayerClient {
 
     private void onScreenRenderedUnguarded(Screen screen) {
         RenderSystem.refreshResolution();
-        Interpolations.calcFrameDelta();
 
         // 即时合成的版本可在 Screen 画完后直接刷新底图；避免液态玻璃继续拿到 Screen
         // 出现前缓存的游戏世界。captureTopmostBackdrop 自己限频，失败不影响覆盖层。
         SkijaHost.captureTopmostBackdrop();
-        // HUD 设置界面自己画灵动岛的专用预览，这里再画一次会叠成双层；
-        // 背包/原版设置等其它界面也不叠常驻岛与切换动画（全屏播放器自管）。
-        boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
-            if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
-                    || DownloadDynamicIsland.needsChatOverlay()
-                    || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+        boolean prevTopmost = com.muoniumplayer.render.skija.GlassBackdrop.pushTopmost();
+        try {
+            // HUD 设置界面自己画灵动岛的专用预览，这里再画一次会叠成双层；
+            // 背包/原版设置等其它界面也不叠常驻岛与切换动画（全屏播放器自管）。
+            boolean editorOrOtherUi = screen != null && !(screen instanceof NCMScreen);
+                if (DownloadDynamicIsland.isDownloadActive() || !editorOrOtherUi
+                        || DownloadDynamicIsland.needsChatOverlay()
+                        || DownloadDynamicIsland.needsTrackNoticeOverlay()) {
 
-            DownloadDynamicIsland.render();
-        }
-        if (!editorOrOtherUi) {
-            AutomixTransitionAnimation.render();
+                DownloadDynamicIsland.render();
+            }
+            if (!editorOrOtherUi) {
+                AutomixTransitionAnimation.render();
+            }
+        } finally {
+            com.muoniumplayer.render.skija.GlassBackdrop.popTopmost(prevTopmost);
         }
     }
 }

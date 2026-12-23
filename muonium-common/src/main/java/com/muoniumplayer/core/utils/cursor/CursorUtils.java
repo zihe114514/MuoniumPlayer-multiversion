@@ -31,6 +31,10 @@ public class CursorUtils {
         overrideCursor = ARROW;
     }
 
+    public long currentOverride() {
+        return overrideCursor;
+    }
+
     public void setOverride(long cursor) {
         overrideCursor = cursor;
     }

@@ -23,8 +23,10 @@ public final class JsonConfigStorage {
     }
 
     public static JsonObject readObject(File file, Gson gson) throws IOException {
+        if (AccountStorage.protectedFile(file.toPath()))
+            return gson.fromJson(AccountStorage.text(file.toPath()), JsonObject.class);
         try (Reader reader = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
-            return gson.fromJson(reader, JsonObject.class);
+            return UserStorage.remember(file.toPath(), gson.fromJson(reader, JsonObject.class));
         }
     }
 
@@ -36,14 +38,8 @@ public final class JsonConfigStorage {
         // 先写同目录临时文件再原子替换：进程在中途被杀（GameRestart 的自动重启就是主动杀进程）
         // 时，直接覆盖写会留下截断的 JSON，下次读取按空状态处理，用户丢设置。
         Path target = file.toPath();
-        Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-        try (Writer writer = new OutputStreamWriter(Files.newOutputStream(temp), StandardCharsets.UTF_8)) {
-            writer.write(gson.toJson(object));
-        }
-        try {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException fallback) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        if (AccountStorage.protectedFile(target)) AccountStorage.save(target, gson.toJson(object));
+        else if (UserStorage.shared(target)) UserStorage.write(target, gson, object);
+        else UserStorage.publish(target.toAbsolutePath(), gson.toJson(object).getBytes(StandardCharsets.UTF_8));
     }
 }

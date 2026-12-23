@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.texture.DynamicTexture;
 import com.muoniumplayer.core.rendering.texture.Textures;
@@ -103,8 +104,7 @@ public final class PlayerIconAssets {
         prewarmIcon(PLAY_MODE_SEQUENTIAL);
         prewarmIcon(PLAY_MODE_RANDOM);
         prewarmIcon(PLAY_MODE_SINGLE_LOOP);
-        prewarmIcon(QQ_MUSIC_BRAND);
-        prewarmIcon(BODIAN_BRAND);
+        for (MusicPlatform platform : MusicPlatform.values()) prewarmIcon(PlatformAppIcons.location(platform));
     }
 
     /** 首开早于 HUD 预热时同样走后台读取；渲染侧用现有字形等待纹理就绪。 */

@@ -1,30 +1,28 @@
 package com.muoniumplayer.core.screens.ncm;
 
-import com.muoniumplayer.core.music.source.QrCode;
+import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.core.music.source.QrLoginState;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.OptionsUtil;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
-import com.muoniumplayer.core.ncm.music.BilibiliMusicService;
-import com.muoniumplayer.core.ncm.music.BodianMusicService;
-import com.muoniumplayer.core.ncm.music.BodianSessionStore;
-import com.muoniumplayer.core.ncm.music.NeteaseMusicService;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
+import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
+import com.muoniumplayer.core.ncm.bodian.BodianSessionStore;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.KuGouMusicService;
+import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.kugou.KuGouAuth;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.NeteaseAccountProfiles;
-import com.muoniumplayer.core.ncm.music.QishuiLoginBridge;
-import com.muoniumplayer.core.ncm.music.QishuiMusicService;
-import com.muoniumplayer.core.ncm.music.QishuiAccountProfiles;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountProfiles;
+import com.muoniumplayer.core.ncm.qishui.QishuiLoginBridge;
+import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
+import com.muoniumplayer.core.ncm.qishui.QishuiAccountProfiles;
 import com.muoniumplayer.core.ncm.music.QRCodeGenerator;
 import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FontelloIcons;
-import com.muoniumplayer.core.rendering.GlassLook;
-import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
@@ -51,23 +49,14 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
+import java.util.function.IntPredicate;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
-/**
- * 账号与登录浮层：网易云 / QQ / 酷狗的扫码登录、Cookie 登录与本地已保存账号。
- *
- * <p>版式与动效在 {@link NcmSheet}；这里负责「哪一页显示什么」和全部网络流程。网络请求与
- * 二维码解码都在后台线程，贴图提交与换页一律回主线程。</p>
- *
- * <p><b>这一轮为什么重写。</b>原来四个页面各自把弹窗、标题、卡片、状态行手写一遍，纵向位置是
- * 写死的偏移（详情页的二维码盘在 48、按钮排在 {@code height-48 / -80 / -112}），而弹窗高度又被
- * 视口夹住 —— 窗口一矮，二维码就压在按钮上。另外登录成功后页面停在原处只改一行字，用户得自己
- * 点返回；现在成功反馈停留一下就自动回上一级。</p>
- */
-public class AccountManagerOverlay extends NcmSheet {
+/** 共享账号与音源中心。扫码与账号验证在后台运行，页面结果按代次发布。 */
+public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     private static final Location NETEASE_QR = Location.of("muonium/textures/account/netease_qr.png");
     private static final Location QQ_QR = Location.of("muonium/textures/account/qq_qr.png");
@@ -144,8 +133,7 @@ public class AccountManagerOverlay extends NcmSheet {
      */
     private static final long SUCCESS_HOLD_MILLIS = 850L;
 
-    private final AtomicLong pageGeneration = new AtomicLong();
-    private volatile MusicPlatform detailPlatform;
+    private final AccountPage accountPage = new AccountPage();
     private volatile String statusText = "";
     /**
      * 状态行语气：0 说明、1 成功、2 失败、3 进行中。
@@ -156,6 +144,7 @@ public class AccountManagerOverlay extends NcmSheet {
     private volatile int statusTone;
     private volatile boolean requestRunning;
     private volatile boolean qishuiAddAccountMode;
+    private boolean savedFromOverview;
     /** 二维码贴图是否已就绪。没就绪时盘里放占位图标，而不是露出一片空白。 */
     private volatile boolean qrReady;
     /**
@@ -187,8 +176,26 @@ public class AccountManagerOverlay extends NcmSheet {
      */
     private volatile boolean kuGouConceptLogin;
 
-    /** 二段选择器里左/右两半的文案。 */
-    private static final String[] KUGOU_VARIANTS = {"酷狗音乐", "酷狗概念版"};
+    /** 二段选择器里左/右两半的文案。用「标准版 / 概念版」：用户要找的就是这两个词。 */
+    private static final String[] KUGOU_VARIANTS = {"标准版", "概念版"};
+
+    /**
+     * 酷狗身份选择器的高亮底板：比轨道上下各多一圈，让「标准版 / 概念版」先被看见。
+     *
+     * <p>这一档决定了这张码由哪个 App 签，扫错了整条会话都作废，所以它不该只是一条
+     * 和别处长得一样的分段器。底板用品牌色淡染加同色描边，位置也提到二维码<b>上面</b>。</p>
+     */
+    private static final double PROFILE_PLATE_PAD = 8.0;
+    /** 底板下方那行说明的高度（12 字号墨迹 + 呼吸），留足墨迹下沿不压到下一分区。 */
+    private static final double PROFILE_CAPTION = 20.0;
+    /** 底板与说明行之间的间隙。 */
+    private static final double PROFILE_HINT_GAP = 8.0;
+    /** 选择器本体（分区标题 + 高亮底板）的高度；两个入口共用这一份口径。 */
+    private static final double PROFILE_PICKER_H = SECTION_LABEL_BLOCK + SEGMENT_TRACK + PROFILE_PLATE_PAD * 2;
+    /** 身份分区总高：选择器 + 间隙 + 说明行。 */
+    private static final double PROFILE_ROW = PROFILE_PICKER_H + PROFILE_HINT_GAP + PROFILE_CAPTION;
+    /** 身份选择器下方那句说明：固定文案，构建期量一次宽度（渲染回调里不做文本测量）。 */
+    private static final String PROFILE_HINT = "标准版对应酷狗音乐 App，概念版对应酷狗概念版 App";
 
     private enum QQLoginChannel {
         QQ,
@@ -196,188 +203,39 @@ public class AccountManagerOverlay extends NcmSheet {
     }
 
     @Override
-    public void onInit() {
-        showOverview();
-    }
-
-    /** 直接落到某个平台的账号页（音源浮层的账号角标跳进来用，免去再点一次）。 */
-    public void openPlatform(MusicPlatform platform) {
-        showDetail(platform);
+    public void dispose() {
+        super.dispose();
+        accountPage.leave();
     }
 
     @Override
-    public void dispose() {
-        super.dispose();
-        pageGeneration.incrementAndGet();
-    }
-
-    public void handleEscape() {
-        if (detailPlatform != null) {
-            back(this::showOverview).run();
-        } else {
-            dispose();
-        }
-    }
-    // ════════════════════════════ 一级页：账号总览 ════════════════════════════
-
-    /** 总览小方块的边长与行高（行 = 格 + 上下呼吸 8）。 */
-    private static final double OVERVIEW_CELL = 96.0;
-    private static final double OVERVIEW_ROW = OVERVIEW_CELL + 8.0;
-    /** 方格之间的间距：与音源浮层总览同一档，hover 生长每侧 2px 不会互压圆角。 */
-    private static final double OVERVIEW_GAP = 10.0;
-    /** 下一行比上一行少一格：第二行的格子整体居中，两行共一根中轴。 */
-    private static final int[] OVERVIEW_ROW_CELLS = {3, 2};
-
-    private void showOverview() {
-        pageGeneration.incrementAndGet();
-        detailPlatform = null;
+    protected void leaveAccountPage() {
+        accountPage.leave();
+        savedFromOverview = false;
+        qishuiAddAccountMode = false;
         requestRunning = false;
-        beginPage();
-
-        final Panel dialog = sheet(468, () -> HEADER_H + LEAD + OVERVIEW_ROW * 3 + 44);
-        header(dialog, PartyIcons.PERSON, "账号与登录",
-                () -> "凭据只保存在本地 · 各来源各自独立",
-                () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-
-        final Panel body = body(dialog, () -> HEADER_H, () -> 44.0);
-        final ScrollPanel feed = feed(body);
-        // 开头让出几像素：格子悬停时绕着自己中心长，第一行贴着滚动区上边的话会被硬裁切掉圆角。
-        strip(feed, LEAD);
-        // 3 + 3 + 1 三行：Apple 与波点加入后七个平台收成阶梯，
-        // 两两共用一根中轴，视觉上仍是对称的）—— 与其硬凑 3×2 的满格矩阵留两个窟窿，
-        // 不如让每行都比上一行少一格，收尾自然。
-        final MusicPlatform[][] rows = {
-                {MusicPlatform.NETEASE, MusicPlatform.QQ, MusicPlatform.KUGOU},
-                {MusicPlatform.QISHUI, MusicPlatform.BILIBILI, MusicPlatform.BODIAN},
-                {MusicPlatform.APPLE}};
-        int slot = 0;
-        for (int r = 0; r < rows.length; r++) {
-            final int rowSlot = r;
-            final MusicPlatform[] platforms = rows[r];
-            final Panel[] cells = new Panel[platforms.length];
-            for (int i = 0; i < cells.length; i++) cells[i] = new Panel();
-            final Panel row = new Panel();
-            feed.addChild(row);
-            for (Panel cell : cells) row.addChild(cell);
-            // 行自管尺寸（不走 strip）：beforeRenderCallback 是单槽，strip 的摆位回调会被
-            // 这里的排格回调覆盖，行就永远是 0×0、格子塌在左上角叠成一摞 —— 音源浮层的
-            // gridRow 为同一件事交过学费。宽随滚动区现算，feed(VERTICAL) 只摆 y。
-            row.setBeforeRenderCallback(() -> {
-                row.setBounds(Math.max(1, feed.getWidth()), Math.max(1, OVERVIEW_ROW));
-                double width = Math.max(1, row.getWidth() - (PAD + CARD_INSET) * 2);
-                // 格宽按当帧内容宽现算、以 OVERVIEW_CELL 为上限：窄弹窗（视口夹到 340 时
-                // 内容宽只有 294）下三格等比收到 ~91px 仍全部落在格内，不再越过右留白
-                // 被滚动区硬裁掉一角。两行按各自的格宽分别居中，共用一根中轴。
-                double cellWidth = Math.min(OVERVIEW_CELL,
-                        (width - OVERVIEW_GAP * (cells.length - 1)) / cells.length);
-                double span = cellWidth * cells.length + OVERVIEW_GAP * (cells.length - 1);
-                double left = PAD + CARD_INSET + Math.max(0.0, (width - span) * .5);
-                for (int i = 0; i < cells.length; i++) {
-                    cells[i].setBounds(cellWidth, Math.max(1, row.getHeight()));
-                    cells[i].setPosition(left + (cellWidth + OVERVIEW_GAP) * i, 0.0);
-                }
-            });
-            for (int i = 0; i < platforms.length; i++) {
-                accountCell(cells[i], rowSlot * 3 + i, platforms[i]);
-                slot++;
-            }
-        }
-        // YouTube 与 Spotify 不在这里：它们的登录不是扫码 / Cookie 导入，各自的登录页
-        // 挂在音源浮层（MusicSourceOverlay）自己的卡上。Apple 虽然也是 cookies 形态，
-        // 但它有独立的登录页（gamdl 整包状态 + cookies 导入 + 播放偏好），进这边的
-        // 详情页统一管理。
-
-        // 页脚说明走页脚那一档：格子逐张落位之后它才到场，退场时也先于格子收回去。
-        tip(veil(dialog, this::footerGate), () -> PartyIcons.LOCK,
-                () -> "登录信息仅保存在本地配置中，界面不会显示 Cookie 内容",
-                () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                () -> dialog.getHeight() - 30);
     }
 
-    /**
-     * 总览页的一颗账号方格：品牌头像盘居上、平台名与账号行居下、状态点缀在名字右端。
-     *
-     * <p>动画三件套与音源浮层的方格同一套语言：入场 {@code cardGate(slot)} 从下方落位
-     * （3+2 两行五个 slot 一条瀑布）、hover 真毫秒缩放（每侧 2px，10px 格距下不互压圆角）、
-     * 当前源的品牌色描边常亮 —— 「正在用谁」用一圈细描边说，不再像横条卡那样铺左侧色轨。
-     * 侧栏账号控件的接力板落点也跟着搬到当前源这一格。</p>
-     */
-    private void accountCell(final Panel cell, final int slot, final MusicPlatform platform) {
-        // 当前来源在建页时取一次快照：总览是点开时才建的一页，期间换源会整页重建；
-        // 而 getCurrentPlatform() 内含惰性加载，不该进每帧回调。
-        final boolean current = NeteaseMusicService.getCurrentPlatform() == platform;
-        final double[] hoverSmooth = {0.0};
-        final long[] hoverNanos = new long[1];
-        final Card card = new Card();
-        cell.addChild(card);
-        card.setRadius(10);
-        card.setGlassRim(GlassLook.Surface.PLAYER);
-        card.setBeforeRenderCallback(() -> {
-            card.reveal = cardGate(slot);
-            double hoverTarget = card.hover > .02 ? 1.0 : 0.0;
-            easeMs(hoverSmooth, hoverNanos, hoverTarget, 60.0);
-            card.setBounds(Math.max(1, cell.getWidth() - 2.0), Math.max(1, OVERVIEW_CELL));
-            card.setPosition(1.0, 2.0 + (1.0 - card.reveal) * 7.0);
-            card.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hoverSmooth[0]));
-            card.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-            card.setAlpha((float) card.reveal);
-        });
-        card.setTransformations(() -> {
-            double w = Math.max(1, card.getWidth());
-            card.scaleAtPos(card.getX() + w * .5, card.getY() + card.getHeight() * .5,
-                    1.0 + (4.0 / w) * card.hover);
-        });
-        card.setShouldOverrideMouseCursor(true);
-        card.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            showDetail(platform);
-            return true;
-        });
-        // 侧栏那颗账号控件报的是当前来源，于是接力板落在「你正在用的那个账号」这一格。
-        if (current) hero(card);
-        // 当前源描边：颜色不变、亮度随 hover 抬一档 —— 比铺色轻，不把「已登录」的状态点搅浑。
-        stroke(card, 10.0, platform::getBrandColor,
-                () -> current ? .45 + .25 * hoverSmooth[0] : 0.0);
+    @Override
+    protected void accountAvatar(Card card, MusicPlatform platform, double size, boolean landing) {
+        if (landing) hero(card);
+        avatarSlot(card, platform, size, () -> size > 40 ? 16 : 10, () -> card.getHeight() * .5);
+    }
 
-        // 头像盘 40 居上（登录后是头像照片，未登录是品牌字标，三层叠放语义与详情页一致）。
-        avatarSlot(card, platform, 40.0, () -> card.getWidth() * .5 - 20.0, () -> 30.0);
+    @Override
+    protected boolean needsLogin(MusicPlatform platform) {
+        return platform == MusicPlatform.QISHUI && QishuiMusicService.isReauthRequired();
+    }
 
-        // 平台名居中；登录状态点缀在其右端（绿点=已登录、灰点=未登录），名字被夹时让位点先走。
-        final double dotWidth = 6.0 + 5.0
-                + Math.max(FontManager.pf10bold.getStringWidthD("已登录"),
-                        FontManager.pf10bold.getStringWidthD("未登录"));
-        final LabelWidget name = label(card, platform::getDisplayName, FontManager.pf12bold);
-        name.setBeforeRenderCallback(() -> {
-            name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            name.setMaxWidth(Math.max(1, card.getWidth() - 16.0 - dotWidth));
-            name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            name.setPosition(card.getWidth() * .5 - name.getWidth() * .5, inkTop(name, 60.0));
-        });
-        // 状态点：只在名字右端点亮一枚 6px 圆点；方格里放不下「点 + 文字」的整组，
-        // 文字语义挪到下面的账号行（未登录那行本来就写着状态）。
-        final RoundedRectWidget dot = new RoundedRectWidget();
-        card.addChild(dot);
-        dot.setClickable(false);
-        dot.setRadius(3);
-        dot.setBeforeRenderCallback(() -> {
-            dot.setBounds(6, 6);
-            dot.setPosition(card.getWidth() * .5 + name.getWidth() * .5 + 5.0,
-                    inkTop(name, 60.0) + labelInkHeight(name) * .5 - 3.0);
-            dot.setColor(NeteaseMusicService.isLoggedIn(platform) ? OK_COLOR
-                    : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-        });
-
-        // 账号行：已登录显示昵称（截断），未登录写明「未登录」并提示可以点进来。
-        final LabelWidget account = label(card, () -> NeteaseMusicService.isLoggedIn(platform)
-                ? NeteaseMusicService.getAccountName(platform)
-                : "未登录 · 点击登录", FontManager.pf10bold);
-        account.setBeforeRenderCallback(() -> {
-            account.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            account.setMaxWidth(Math.max(1, card.getWidth() - 16.0));
-            account.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            account.setPosition(card.getWidth() * .5 - account.getWidth() * .5, inkTop(account, 76.0));
-        });
+    @Override
+    protected void savedAccounts(MusicPlatform platform) {
+        if (accountPage.platform() == null) savedFromOverview = true;
+        switch (platform) {
+            case NETEASE -> showSavedNeteaseAccounts();
+            case BODIAN -> showSavedBodianAccounts();
+            case QISHUI -> showSavedQishuiAccounts();
+            default -> throw new IllegalArgumentException(platform.name());
+        }
     }
 
     /**
@@ -405,18 +263,18 @@ public class AccountManagerOverlay extends NcmSheet {
         mark.setClickable(false);
         mark.setRadius(dot * .5);
         mark.setBeforeRenderCallback(() -> {
-            boolean online = NeteaseMusicService.isLoggedIn(platform);
+            boolean online = MusicServices.isLoggedIn(platform) && !needsLogin(platform);
             mark.setBounds(dot, dot);
             mark.setPosition(rightX.getAsDouble() - textWidth - gap - dot,
                     centerY.getAsDouble() - dot * .5);
-            mark.setColor(online ? OK_COLOR : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            mark.setColor(needsLogin(platform) ? WARN_COLOR : online ? OK_COLOR : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
         });
 
-        final LabelWidget caption = label(host, () -> NeteaseMusicService.isLoggedIn(platform)
+        final LabelWidget caption = label(host, () -> needsLogin(platform) ? "已过期" : MusicServices.isLoggedIn(platform)
                 ? "已登录" : "未登录", FontManager.pf12);
         caption.setBeforeRenderCallback(() -> {
             // 未登录用次文色：这一栏在没登录时不该比账号名更抢眼。
-            caption.setColor(NeteaseMusicService.isLoggedIn(platform)
+            caption.setColor(MusicServices.isLoggedIn(platform)
                     ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
                     : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             caption.setPosition(rightX.getAsDouble() - textWidth, inkTop(caption, centerY.getAsDouble()));
@@ -494,15 +352,15 @@ public class AccountManagerOverlay extends NcmSheet {
             disc.setBounds(size, size);
             disc.setPosition(left.getAsDouble(), centerY.getAsDouble() - size * .5);
             disc.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    platform.getBrandColor(), NeteaseMusicService.isLoggedIn(platform) ? .32 : .16));
+                    platform.getBrandColor(), MusicServices.isLoggedIn(platform) ? .32 : .16));
         });
 
-        final Panel brandLayer = veil(disc, () -> NeteaseMusicService.isLoggedIn(platform) ? 0.0 : 1.0);
+        final Panel brandLayer = veil(disc, () -> MusicServices.isLoggedIn(platform) ? 0.0 : 1.0);
         brandMark(brandLayer, platform, size * BrandVectorIcons.MARK_RATIO,
                 brandGlyph(platform), brandFont(platform),
                 () -> size * .5, () -> size * .5, platform::getBrandColor);
 
-        final Panel letterLayer = veil(disc, () -> NeteaseMusicService.isLoggedIn(platform) ? 1.0 : 0.0);
+        final Panel letterLayer = veil(disc, () -> MusicServices.isLoggedIn(platform) ? 1.0 : 0.0);
         final CFontRenderer letterFont = size >= 48 ? FontManager.pf20bold : FontManager.pf16bold;
         // 首字与它的宽度只在「昵称真的变了」时重算：原来每帧 initial()（会 new String）再量一次宽度，
         // 既是红线禁止的每帧分配/测量，也让首帧只能读到上一帧的尺寸。页打开期间昵称基本不变，
@@ -511,7 +369,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final String[] letterCache = {null};
         final double[] letterWidth = {0.0};
         final Supplier<String> letterText = () -> {
-            String name = NeteaseMusicService.getAccountName(platform);
+            String name = MusicServices.getAccountName(platform);
             if (name == null ? seed[0] != null : !name.equals(seed[0])) {
                 seed[0] = name;
                 letterCache[0] = initial(name);
@@ -528,9 +386,9 @@ public class AccountManagerOverlay extends NcmSheet {
         });
 
         final RoundedImageWidget photo = new RoundedImageWidget(
-                () -> AccountAvatar.textureOrNull(NeteaseMusicService.getAccountAvatarUrl(platform),
-                        NeteaseMusicService.getAccountAvatarLocation(platform)) == null
-                        ? null : NeteaseMusicService.getAccountAvatarLocation(platform),
+                () -> AccountAvatar.textureOrNull(MusicServices.getAccountAvatarUrl(platform),
+                        MusicServices.getAccountAvatarLocation(platform)) == null
+                        ? null : MusicServices.getAccountAvatarLocation(platform),
                 0, 0, size, size);
         disc.addChild(photo);
         photo.setClickable(false);
@@ -550,21 +408,22 @@ public class AccountManagerOverlay extends NcmSheet {
                     + "IP 地址等信息。信息全部用于上报网易云客户端。";
     private static final String SYNC_CONSENT_CONFIRM = "我已了解，开启";
 
-    private void showDetail(MusicPlatform platform) {
+    @Override
+    protected void showDetail(MusicPlatform platform) {
         showDetail(platform, false);
     }
 
     /** {@code addAccountByQr}：即便已经有网易云账号在线，也走扫码添加另一个账号的流程。 */
     private void showDetail(final MusicPlatform platform, final boolean addAccountByQr) {
-        final long token = pageGeneration.incrementAndGet();
+        final long token = accountPage.open(platform);
         qishuiAddAccountMode = platform == MusicPlatform.QISHUI && addAccountByQr;
-        detailPlatform = platform;
+
         requestRunning = false;
         qrReady = false;
         // 成功动画的旗标也要跟着清：不清的话翻回来重看这张码时，盘上还压着一面对勾。
         loginSucceeded = false;
 
-        final boolean loggedIn = NeteaseMusicService.isLoggedIn(platform);
+        final boolean loggedIn = MusicServices.isLoggedIn(platform);
         if (platform == MusicPlatform.QISHUI && loggedIn) {
             // 第一次启用存号器时，把当前活动账号补进列表；失败不会影响当前登录。
             MultiThreadingUtil.runAsync(QishuiAccountProfiles::saveCurrent);
@@ -613,14 +472,14 @@ public class AccountManagerOverlay extends NcmSheet {
         if (addAccountByQr) {
             footerRows = 1;
         } else if (platform == MusicPlatform.NETEASE) {
-            // 已登录 = 主按钮一行 + 「切换存号 / 历史同步」并排一行；未登录 = 主按钮 + Cookie 一行两颗。
-            footerRows = loggedIn ? 2 : 1;
+            // 已登录 = 主按钮一行 + 「切换存号 / 历史同步」并排一行；未登录时保留扫码、Cookie 与本地换号入口。
+            footerRows = 2;
         } else if (platform == MusicPlatform.KUGOU) {
             // 已登录 = 主按钮 + 备选取流并排；未登录再加 Token 登录（与备选取流并排成第二行）。
             footerRows = loggedIn ? 1 : 2;
         } else if (platform == MusicPlatform.QISHUI) {
             // 存号器与主按钮并排；缺外部工具且已登录时再并进「导入新的 Cookie」。
-            footerRows = qishuiCookieOnly && loggedIn ? 2 : 1;
+            footerRows = (qishuiCookieOnly || qishuiExpired) && loggedIn ? 2 : 1;
         } else if (platform == MusicPlatform.BODIAN) {
             footerRows = !loggedIn && !addAccountByQr && !BodianMusicService.getSavedAccounts().isEmpty()
                     ? 2 : 1;
@@ -631,11 +490,12 @@ public class AccountManagerOverlay extends NcmSheet {
                 + (footerRows - 1) * (DETAIL_BUTTON_H + BUTTON_GAP) + FOOTER_TOP_GAP;
 
         // 内容按「分区」累加，和下面挂进滚动区的顺序一一对应：
-        //   顶部 12 → [扫码 / 身份卡] → 12 → 状态说明 → [12 → 登录方式] → 底部交给页脚的 12。
+        //   顶部 12 → [酷狗身份] → [扫码 / 身份卡] → 12 → 状态说明 → [12 → 登录方式] → 底部交给页脚的 12。
         // 每个分区内部是「标题 20 + 间隙 12 + 内容」，所以整页的纵向节奏都是 12 的整数倍。
-        
-        final boolean segmentVisible = qqChannelPicker || kugouVariantPicker;
+        final boolean segmentVisible = qqChannelPicker;
         double content = SECTION_GAP;
+        // 酷狗的身份排在二维码<b>上面</b>：它决定这张码由哪个 App 签，先选身份再扫码才是阅读顺序。
+        if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP;
         if (qrVisible) {
             content += QR_ROW + SECTION_GAP;
         } else if (identityVisible) {
@@ -652,9 +512,7 @@ public class AccountManagerOverlay extends NcmSheet {
         // 直接进 lambda 就不是 effectively final 了。这里先定格成常量再捕获。
         final double sheetContent = content;
         final Panel dialog = sheet(468, () -> HEADER_H + sheetContent + footer);
-        detailHeader(dialog, addAccountByQr
-                        ? platform == MusicPlatform.BODIAN ? this::showSavedBodianAccounts : this::showSavedQishuiAccounts
-                        : this::showOverview, platform,
+        detailHeader(dialog, back(addAccountByQr ? () -> savedAccounts(platform) : this::showOverview), platform,
                 () -> addAccountByQr ? "扫码添加" + platform.getDisplayName() + "账号" : platform.getDisplayName() + "账号",
                 () -> addAccountByQr ? "扫码成功后自动回到已保存账号"
                         : loggedIn ? "本地已保存这个账号的登录凭据"
@@ -665,6 +523,11 @@ public class AccountManagerOverlay extends NcmSheet {
         final Panel body = body(dialog, () -> HEADER_H, () -> footer);
         final ScrollPanel feed = feed(body);
         strip(feed, SECTION_GAP);
+        // 身份分区在最上面：先定「哪个客户端签这张码」，再看码 —— 顺序与操作顺序一致。
+        if (kugouVariantPicker) {
+            profileSegment(strip(feed, PROFILE_ROW));
+            strip(feed, SECTION_GAP);
+        }
         if (qrVisible) {
             qrBlock(strip(feed, QR_ROW), 0, platform);
             strip(feed, SECTION_GAP);
@@ -678,10 +541,6 @@ public class AccountManagerOverlay extends NcmSheet {
         if (qqChannelPicker) {
             strip(feed, SECTION_GAP);
             channelSegment(strip(feed, SEGMENT_ROW));
-        }
-        if (kugouVariantPicker) {
-            strip(feed, SECTION_GAP);
-            profileSegment(strip(feed, SEGMENT_ROW));
         }
         // 酷狗已登录才有权益分区；高度与上面 content 里累加的是同一个函数。
         if (benefitVisible()) {
@@ -722,6 +581,8 @@ public class AccountManagerOverlay extends NcmSheet {
                 footerHalfButton(dialog, 0, true, () -> PartyIcons.KEY, () -> "Cookie 登录",
                         () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
                         this::showCookieLogin);
+                footerButton(dialog, 1, () -> PartyIcons.GROUP, () -> "添加或切换已保存账号",
+                        () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), this::showSavedNeteaseAccounts);
             }
         }
         if (!addAccountByQr && platform == MusicPlatform.QISHUI) {
@@ -731,7 +592,7 @@ public class AccountManagerOverlay extends NcmSheet {
             footerHalfButton(dialog, 0, true, () -> PartyIcons.GROUP, () -> savedLabel,
                     () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
                     this::showSavedQishuiAccounts);
-            if (qishuiCookieOnly && loggedIn) {
+            if ((qishuiCookieOnly || qishuiExpired) && loggedIn) {
                 footerButton(dialog, 1, () -> PartyIcons.KEY, () -> "导入新的 Cookie",
                         () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
                         this::showQishuiCookieLogin);
@@ -926,7 +787,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final RoundedRectWidget vip = pill(vipLayer, () -> PartyIcons.VIP, () -> "会员", () -> VIP_COLOR,
                 () -> vipLayer.getWidth() - 14, () -> vipLayer.getHeight() * .5);
 
-        final LabelWidget name = label(card, () -> NeteaseMusicService.getAccountName(platform),
+        final LabelWidget name = label(card, () -> MusicServices.getAccountName(platform),
                 FontManager.pf14bold);
         name.setBeforeRenderCallback(() -> {
             name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
@@ -955,9 +816,9 @@ public class AccountManagerOverlay extends NcmSheet {
     /** 产品线最多四条（超级 / 豪华 / 概念 / 畅听），固定开四个槽，高度不随条数变。 */
     private static final int BENEFIT_PRODUCT_SLOTS = 4;
 
-    /** 这一块只在「当前音源是酷狗 + 已登录」时出现。 */
-    private static boolean benefitVisible() {
-        return NeteaseMusicService.getCurrentPlatform() == MusicPlatform.KUGOU
+    /** 权益随查看的账号走，切换内容来源不应改变正在查看的权益。 */
+    private boolean benefitVisible() {
+        return accountPage.platform() == MusicPlatform.KUGOU
                 && KuGouMusicService.isLoggedIn();
     }
 
@@ -978,7 +839,7 @@ public class AccountManagerOverlay extends NcmSheet {
      * <p>构建期算页高时调一次、每帧排版时再调，两边永远同源——算不准的话内容区要么被页脚
      * 盖住、要么白留一大块。产品线槽位是固定的，所以这个值在一次建页里是常量。</p>
      */
-    private static double benefitBlockHeight() {
+    private double benefitBlockHeight() {
         if (!benefitVisible()) return 0.0;
         double card = BENEFIT_PAD + BENEFIT_PRODUCT_SLOTS * BENEFIT_LINE
                 + BENEFIT_RULE_GAP + BENEFIT_LINE + BENEFIT_PAD;
@@ -1181,28 +1042,78 @@ public class AccountManagerOverlay extends NcmSheet {
      * <p>与 QQ 那一档的<b>关键差别</b>：这条链路两边共用同一批端点，只是签出来的凭证不同，
      * 所以换身份时不必等人去点「开始扫码登录」——直接把当前这张码作废、按新身份重取一张。
      * 留着旧码的话，用户点了概念版却扫到一张标准版的码，是这条入口最容易踩的坑。</p>
+     *
+     * <p>这一格排在二维码<b>上面</b>，并且垫一块品牌色淡染的高亮底板：它决定这张码由哪个
+     * 客户端签，扫错整条会话都要重来，不能和二维码下方那种「选完就可以忘」的次级选项一样低。</p>
      */
     private void profileSegment(final Panel row) {
-        // 与 QQ 那档不同：酷狗的两个身份共用端点、只是凭证不同，所以标题写成「客户端身份」
-        // 更准确 —— 用户在选的是「这张 token 由哪个 App 签发」，不是「用哪种登录方式」。
-        sectionLabel(row, "客户端身份", () -> 4.0, MusicPlatform.KUGOU::getBrandColor);
-        final SegmentControl.Spec spec = accountRowSpec(row);
-        // 轨道宽度构建期量好定格（理由同 channelSegment）。
+        profilePicker(row, 4.0, () -> cardGate(0), () -> kuGouConceptLogin, index -> {
+            boolean concept = index == 1;
+            if (concept == kuGouConceptLogin) return true;
+            kuGouConceptLogin = concept;
+            restartKuGouQr();
+            return true;
+        });
+    }
+
+    /**
+     * 酷狗身份选择器的本体：分区标题 + 高亮底板（轨道居中）+ 一行说明。
+     *
+     * <p>详情页与 Token 登录页共用这一份，两处的观感与高度口径才不会分叉：详情页把它排在
+     * 二维码上面，Token 页把它排在两个输入框上面。两页的「当前身份」各存各的（Token 页要
+     * 单独决定这张 token 按哪个客户端校验），所以选中态与回调都由调用方给。</p>
+     *
+     * @param top      分区标题的纵坐标（相对 {@code row}）
+     * @param gate     整组接哪一道入场闸
+     * @param selected 当前是否选中「概念版」
+     * @param onSelect 点了第几段；返回 false 表示这次点击不作数
+     */
+    private void profilePicker(final Panel row, final double top, final DoubleSupplier gate,
+                               final BooleanSupplier selected,
+                               final IntPredicate onSelect) {
+        // 标题与轨道同接一道闸：整组一起落位，不会出现「标题先到、底板后到」。
+        final Panel layer = veil(row, gate);
+        sectionLabel(layer, "客户端版本", () -> top, MusicPlatform.KUGOU::getBrandColor);
         final double width = Math.max(1, segmentWidthFor(EMPTY_GLYPHS, KUGOU_VARIANTS));
-        SegmentControl.attach(row, () -> {
+        final double plateWidth = width + PROFILE_PLATE_PAD * 2;
+        final double plateHeight = SEGMENT_TRACK + PROFILE_PLATE_PAD * 2;
+        final double plateTop = top + SECTION_LABEL_BLOCK;
+
+        final RoundedRectWidget plate = new RoundedRectWidget();
+        layer.addChild(plate);
+        plate.setClickable(false).setRadius(10);
+        plate.setBeforeRenderCallback(() -> {
+            plate.setBounds(plateWidth, plateHeight);
+            plate.setPosition(Math.max(0.0, (row.getWidth() - plateWidth) * .5), plateTop);
+            // 品牌色淡染：比轨道自己的底色亮一档，一眼能看出「这一格要先定」。
+            plate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    MusicPlatform.KUGOU.getBrandColor(), .18));
+        });
+        stroke(plate, 10.0, MusicPlatform.KUGOU::getBrandColor, () -> .35);
+
+        final SegmentControl.Spec spec = accountRowSpec(row);
+        // 轨道落在底板正中：底板上下各多出 PROFILE_PLATE_PAD 一圈。
+        spec.y = plateTop + PROFILE_PLATE_PAD;
+        // 轨道宽度构建期量好定格（理由同 channelSegment）。
+        SegmentControl.attach(layer, () -> {
             spec.width = width;
             spec.x = Math.max(0.0, (row.getWidth() - width) * .5);
             return spec;
-        }, () -> kuGouConceptLogin ? 1 : 0,
+        }, () -> selected.getAsBoolean() ? 1 : 0,
                 MusicPlatform.KUGOU::getBrandColor, MusicPlatform.KUGOU::getBrandColor,
-                EMPTY_GLYPHS, KUGOU_VARIANTS,
-                index -> {
-                    boolean concept = index == 1;
-                    if (concept == kuGouConceptLogin) return true;
-                    kuGouConceptLogin = concept;
-                    restartKuGouQr();
-                    return true;
-                });
+                EMPTY_GLYPHS, KUGOU_VARIANTS, onSelect);
+
+        // 说明行写在底板下面：把两个版本各自对应哪个 App 写清楚，用户才知道该拿哪部手机扫码。
+        // 文案在两页通用（详情页扫码 / Token 页校验），所以不写「会自动重取码」这种只对前者成立的句子。
+        final double hintWidth = FontManager.pf12.getStringWidthD(PROFILE_HINT);
+        final LabelWidget hint = label(layer, PROFILE_HINT, FontManager.pf12);
+        hint.setBeforeRenderCallback(() -> {
+            hint.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            hint.setMaxWidth(Math.max(1, row.getWidth() - PAD * 2));
+            hint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            hint.setPosition(Math.max(PAD, (row.getWidth() - hintWidth) * .5),
+                    inkTop(hint, plateTop + plateHeight + PROFILE_HINT_GAP + PROFILE_CAPTION * .5));
+        });
     }
 
     /** 账号页里这两格共用同一套摆位：28 高、圆角 8、按当帧行宽居中。 */
@@ -1221,14 +1132,14 @@ public class AccountManagerOverlay extends NcmSheet {
     /**
      * 换身份之后重开一次酷狗扫码会话。
      *
-     * <p>不换页、不重建控件：只把 {@code pageGeneration} 抬一格，上一轮轮询在下一次
+     * <p>不换页、不重建控件：只把 {@code accountPage} 抬一格，上一轮轮询在下一次
      * {@link #isCurrent} 检查时自己退出，然后按新身份重新取码。{@code requestRunning}
      * 在这里直接归零是<b>有意的</b>：老循环可能在它自己的失败分支里再写一次 false，
      * 那只会让按钮文案闪一下，不会开出第二条并发会话（新会话已经把它置回 true，
      * 而老循环退出前不会再取码）。</p>
      */
     private void restartKuGouQr() {
-        long token = pageGeneration.incrementAndGet();
+        long token = accountPage.renew();
         requestRunning = false;
         qrReady = false;
         statusText = kuGouConceptLogin
@@ -1300,27 +1211,29 @@ public class AccountManagerOverlay extends NcmSheet {
         final boolean appleCookie = platform == MusicPlatform.APPLE && !addAccountByQr && !signOut;
         final RoundedButtonWidget button = action(dialog,
                 () -> signOut ? PartyIcons.LOGOUT : requestRunning ? PartyIcons.HOURGLASS : PartyIcons.KEY,
-                () -> signOut ? "退出登录"
+                () -> signOut ? (requestRunning ? "正在退出…" : "退出登录")
+                        : loginSucceeded ? "登录成功"
                         : requestRunning ? "等待扫码…"
-                        : addAccountByQr ? "重新获取二维码"
+                        : addAccountByQr || (statusTone == 2 && !appleCookie && !qishuiCookie) ? "重新获取二维码"
                         : appleCookie ? "导入 cookies 登录" : qishuiCookie ? "Cookie 登录" : "开始扫码登录",
                 FontManager.pf12bold, () -> 0xFFFFFF,
                 () -> {
+                    if (loginSucceeded) return;
                     if (addAccountByQr) {
                         if (requestRunning) {
                             statusText = "等待扫码中，正在持续检查登录状态…";
                             statusTone = 3;
                         } else {
-                            startQrLogin(platform, pageGeneration.get(), true);
+                            startQrLogin(platform, accountPage.generation(), true);
                         }
                     } else if (appleCookie) {
                         showAppleCookieLogin();
-                    } else if (NeteaseMusicService.isLoggedIn(platform)) {
-                        logout(platform);
+                    } else if (MusicServices.isLoggedIn(platform)) {
+                        if (signOut) logout(platform);
                     } else if (qishuiCookie) {
                         showQishuiCookieLogin();
                     } else if (!requestRunning) {
-                        startQrLogin(platform, pageGeneration.get());
+                        startQrLogin(platform, accountPage.generation());
                     }
                 });
         // 圆角 6、高 22（规范 20~24）；paired 时占左半，给并排那颗次级让出右半。
@@ -1401,8 +1314,15 @@ public class AccountManagerOverlay extends NcmSheet {
 
     /** Cookie 导入会先校验登录状态，成功之后才替换本地会话。 */
     private void showCookieLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.NETEASE;
+        showCookieLogin(false);
+    }
+
+    private Panel credentialSheet(double statusTop) {
+        return sheet(468, () -> statusTop + STATUS_BLOCK + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+    }
+
+    private void showCookieLogin(boolean adding) {
+        final long token = accountPage.open(MusicPlatform.NETEASE);
         requestRunning = false;
         statusText = "粘贴网易云 Cookie 后进行验证";
         statusTone = 0;
@@ -1412,17 +1332,12 @@ public class AccountManagerOverlay extends NcmSheet {
         // 状态行 → 12 → 主按钮 → 12」精确累加：全是 12 的整数倍，窗口再矮也不会互相压住。
         // 与其他页共用 468 宽，翻页不横跳。
         final double contentTop = HEADER_H + SECTION_GAP;
-        final double fieldTop = contentTop + SECTION_LABEL_BLOCK;
-        final double statusTop = fieldTop + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
-        detailHeader(dialog, back(() -> showDetail(MusicPlatform.NETEASE)), MusicPlatform.NETEASE,
+        final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
+        final Panel dialog = credentialSheet(statusTop);
+        detailHeader(dialog, back(adding ? this::showSavedNeteaseAccounts : () -> showDetail(MusicPlatform.NETEASE)), MusicPlatform.NETEASE,
                 () -> "Cookie 登录",
                 () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
-        // 输入框引用通过单格数组交给提交回调：helper 返回值在 lambda 里捕获不了自己。
-        final TextFieldWidget[] cookieBox = new TextFieldWidget[1];
-        cookieBox[0] = credentialFieldRow(dialog, contentTop, MusicPlatform.NETEASE,
+        final TextFieldWidget cookieBox = credentialFieldRow(dialog, contentTop, MusicPlatform.NETEASE,
                 "粘贴 MUSIC_U、MUSIC_A 或完整 Cookie 字符串", 4096, true);
 
         tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
@@ -1431,7 +1346,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final RoundedButtonWidget confirm = action(dialog,
                 () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
                 () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
-                () -> submitCookie(cookieBox[0], token));
+                () -> submitCookie(cookieBox, token, adding));
         confirm.setRadius(6.0);
         confirm.setBeforeRenderCallback(() -> {
             confirm.setClickable(footerGate() > .5);
@@ -1490,16 +1405,13 @@ public class AccountManagerOverlay extends NcmSheet {
         // 聚焦辉光：alpha 走真毫秒 ease（半衰期 55ms），点亮/熄灭都是渐变的 ——
         // 原来布尔硬切（.7 : 0），切走焦点时描边「啪」一下消失，像出错了一样。
         // 描边必须挂在输入框底板上：挂到 gate 那种铺满弹窗的容器上，会沿整窗边亮一圈。
-        final double[] glow = {1.0};
-        final long[] glowStamp = new long[1];
-        stroke(field, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> {
-            easeMs(glow, glowStamp, input.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed());
-            return glow[0] * .7;
-        });
+        final ExponentialFollow glow = new ExponentialFollow(1.0);
+        stroke(field, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
+                glow.update(input.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
         return input;
     }
 
-    private void submitCookie(final TextFieldWidget cookieField, final long token) {
+    private void submitCookie(final TextFieldWidget cookieField, final long token, boolean adding) {
         if (requestRunning) return;
         final String cookie = cookieField.getText() == null ? "" : cookieField.getText().trim();
         if (cookie.isEmpty()) {
@@ -1518,28 +1430,28 @@ public class AccountManagerOverlay extends NcmSheet {
                 }
                 // 上面那次校验用的是一次性的 per-request Cookie，还没碰 OptionsUtil。
                 // 只有校验通过才写进当前会话。
+                if (!isCurrent(MusicPlatform.NETEASE, token)) return;
                 CloudMusic.loadNCM(cookie);
                 if (CloudMusic.profile == null) {
                     throw new IllegalStateException("登录资料加载失败");
                 }
                 NeteaseAccountProfiles.saveCurrent();
-                statusText = "Cookie 登录成功";
-                statusTone = 1;
+                publishQrStatus(MusicPlatform.NETEASE, token, "Cookie 登录成功", 1);
                 DownloadDynamicIsland.showNetworkConnectionSuccess("网易云账号");
                 Thread.sleep(SUCCESS_HOLD_MILLIS);
                 MultiThreadingUtil.runOnMainThread(() -> {
-                    requestRunning = false;
                     if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                    requestRunning = false;
                     NCMScreen.getInstance().markDirty();
-                    back(this::showOverview).run();
+                    back(adding ? this::showSavedNeteaseAccounts : this::showOverview).run();
                     maybePromptListeningHistorySync();
                 });
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             } catch (Throwable throwable) {
                 MultiThreadingUtil.runOnMainThread(() -> {
-                    requestRunning = false;
                     if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                    requestRunning = false;
                     statusText = "Cookie 登录失败：" + safeMessage(throwable);
                     statusTone = 2;
                     DownloadDynamicIsland.showNetworkConnectionFailure("网易云账号", safeMessage(throwable));
@@ -1572,8 +1484,7 @@ public class AccountManagerOverlay extends NcmSheet {
      * （订阅有效 / 有效无订阅 / 网络或凭据失败）如实落状态行。</p>
      */
     private void showAppleCookieLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.APPLE;
+        final long token = accountPage.open(MusicPlatform.APPLE);
         requestRunning = false;
         statusText = com.muoniumplayer.core.ncm.apple.AppleMusicService.describeStatus();
         statusTone = com.muoniumplayer.core.ncm.apple.AppleMusicService.isLoggedIn() ? 1 : 0;
@@ -1584,9 +1495,7 @@ public class AccountManagerOverlay extends NcmSheet {
         // 导入动作在页脚按钮上直接读剪贴板。
         final double contentTop = HEADER_H + SECTION_GAP;
         final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(() -> showDetail(MusicPlatform.APPLE)),
                 MusicPlatform.APPLE, () -> "cookies 登录",
                 () -> "music.apple.com 网页端导出 · 解锁本人歌单与逐词歌词");
@@ -1653,7 +1562,7 @@ public class AccountManagerOverlay extends NcmSheet {
 
     /** 导入动作：读剪贴板 → 后台落盘校验（/v1/me/account 实测）→ 主线程写状态行。 */
     private void submitAppleCookiesFromClipboard(final long token) {
-        if (requestRunning || token != pageGeneration.get()) return;
+        if (requestRunning || !isCurrent(MusicPlatform.APPLE, token)) return;
         final String cookies = KeyboardUtils.getClipboardString();
         if (cookies == null || cookies.trim().isEmpty()) {
             statusText = "剪贴板是空的：先在浏览器里导出 cookies.txt 并复制全部内容";
@@ -1696,10 +1605,11 @@ public class AccountManagerOverlay extends NcmSheet {
             final String finalOutcome = outcome;
             final int finalTone = tone;
             MultiThreadingUtil.runOnMainThread(() -> {
-                if (token != pageGeneration.get()) return;
+                if (!isCurrent(MusicPlatform.APPLE, token)) return;
                 requestRunning = false;
                 statusText = finalOutcome;
                 statusTone = finalTone;
+                if (finalTone == 1) loginComplete();
             });
         });
     }
@@ -1713,8 +1623,7 @@ public class AccountManagerOverlay extends NcmSheet {
      * cookie，这里负责把那段文本验一遍再用。两边只交换文本，不共享代码。
      */
     private void showQishuiCookieLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.QISHUI;
+        final long token = accountPage.open(MusicPlatform.QISHUI);
         requestRunning = false;
         statusText = "粘贴 Cookie 后会先打一次账号接口验证";
         statusTone = 0;
@@ -1723,17 +1632,15 @@ public class AccountManagerOverlay extends NcmSheet {
         // 与网易云 Cookie 页同一套纵向网格与 468 页宽（见 showCookieLogin 的注释）。
         final double contentTop = HEADER_H + SECTION_GAP;
         final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(() -> {
                     if (qishuiAddAccountMode) showSavedQishuiAccounts();
+                    else if (needsLogin(MusicPlatform.QISHUI)) showOverview();
                     else showDetail(MusicPlatform.QISHUI);
                 }), MusicPlatform.QISHUI, () -> "Cookie 登录",
                 () -> "需要外部工具获取 Cookie：网盘 / QQ群下载 · 仅本地保存");
         // 不遮成密码框：cookie 过期是常态，用户得能看清自己贴进去的到底是哪一份。
-        final TextFieldWidget[] cookieBox = new TextFieldWidget[1];
-        cookieBox[0] = credentialFieldRow(dialog, contentTop, MusicPlatform.QISHUI,
+        final TextFieldWidget cookieBox = credentialFieldRow(dialog, contentTop, MusicPlatform.QISHUI,
                 "粘贴 sessionid=... 或完整 Cookie 字符串", 8192, false);
 
         tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
@@ -1743,7 +1650,7 @@ public class AccountManagerOverlay extends NcmSheet {
         // 两颗按钮左右并排（粘贴固定 96 宽在左、验证吃剩余），整排接页脚闸。
         final RoundedButtonWidget paste = action(dialog, () -> PartyIcons.LINK, () -> "粘贴",
                 FontManager.pf12bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
-                () -> fillQishuiCookieFromClipboard(cookieBox[0]));
+                () -> fillQishuiCookieFromClipboard(cookieBox));
         paste.setRadius(6.0);
         paste.setBeforeRenderCallback(() -> {
             paste.setClickable(footerGate() > .5);
@@ -1758,7 +1665,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final RoundedButtonWidget confirm = action(dialog,
                 () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
                 () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
-                () -> submitQishuiCookie(cookieBox[0], token));
+                () -> submitQishuiCookie(cookieBox, token));
         confirm.setRadius(6.0);
         confirm.setBeforeRenderCallback(() -> {
             confirm.setClickable(footerGate() > .5);
@@ -1802,8 +1709,8 @@ public class AccountManagerOverlay extends NcmSheet {
                 result = QishuiMusicService.importCookie(cookie);
             } catch (Throwable throwable) {
                 MultiThreadingUtil.runOnMainThread(() -> {
-                    requestRunning = false;
                     if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                    requestRunning = false;
                     statusText = "Cookie 登录失败：" + safeMessage(throwable);
                     statusTone = 2;
                 });
@@ -1811,8 +1718,8 @@ public class AccountManagerOverlay extends NcmSheet {
             }
             if (!result.success) {
                 MultiThreadingUtil.runOnMainThread(() -> {
-                    requestRunning = false;
                     if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                    requestRunning = false;
                     statusText = "Cookie 登录失败：" + result.message;
                     statusTone = 2;
                     DownloadDynamicIsland.showNetworkConnectionFailure("汽水音乐账号", result.message);
@@ -1832,8 +1739,8 @@ public class AccountManagerOverlay extends NcmSheet {
                 return;
             }
             MultiThreadingUtil.runOnMainThread(() -> {
-                requestRunning = false;
                 if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                requestRunning = false;
                 NCMScreen.getInstance().markDirty();
                 if (qishuiAddAccountMode) {
                     qishuiAddAccountMode = false;
@@ -1856,8 +1763,7 @@ public class AccountManagerOverlay extends NcmSheet {
      * <p>校验走「必须登录态」的只读请求，失败时<b>什么都不写</b>：本地原来登着谁就还是谁。</p>
      */
     private void showKuGouTokenLogin() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.KUGOU;
+        final long token = accountPage.open(MusicPlatform.KUGOU);
         requestRunning = false;
         // 这一页内的身份选择单独一份：粘贴进来的 token 是哪个客户端签的，只有用户知道，
         // 不能拿「上一次扫码选了谁」替它决定。
@@ -1866,23 +1772,34 @@ public class AccountManagerOverlay extends NcmSheet {
         statusTone = 0;
         beginPage();
 
-        // 与两个 Cookie 页同一套纵向网格与 468 页宽，只是多一行输入、页脚多一段「签发客户端」
-        // 分段器（标题+间隙 32 + 轨道 28）。
+        // 与两个 Cookie 页同一套纵向网格与 468 页宽，只是多一行输入。身份选择器提到<b>最上面</b>：
+        // 这张 token 是哪个客户端签的，决定后面所有请求走哪套签名与盐，必须先定。
         final double contentTop = HEADER_H + SECTION_GAP;
-        final double tokenTop = contentTop + SECTION_LABEL_BLOCK;
+        final double profileTop = contentTop;
+        final double labelTop = profileTop + PROFILE_ROW + SECTION_GAP;
+        final double tokenTop = labelTop + SECTION_LABEL_BLOCK;
         final double userIdTop = tokenTop + CREDENTIAL_FIELD_H + SECTION_GAP;
         final double statusTop = userIdTop + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final double segmentTop = statusTop + STATUS_BLOCK + SECTION_GAP;
-        final Panel dialog = sheet(468, () -> HEADER_H + SECTION_GAP + SECTION_LABEL_BLOCK
-                + CREDENTIAL_FIELD_H + SECTION_GAP + CREDENTIAL_FIELD_H + SECTION_GAP + STATUS_BLOCK
-                + SECTION_GAP + SECTION_LABEL_BLOCK + SEGMENT_TRACK + FOOTER_TOP_GAP
-                + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        final Panel dialog = credentialSheet(statusTop);
         detailHeader(dialog, back(() -> showDetail(MusicPlatform.KUGOU)), MusicPlatform.KUGOU,
                 () -> "Token 登录",
                 () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
+        // 身份选择器排在最上面，接页脚闸（整页最后落位）。
+        profilePicker(dialog, profileTop, this::footerGate, () -> concept[0], index -> {
+            // 进场没到位不接点击：与页脚按钮同一道闸（命中区在控件内部，宿主只能守回调）。
+            if (footerGate() <= .5) return false;
+            boolean picked = index == 1;
+            if (picked == concept[0]) return true;
+            concept[0] = picked;
+            statusText = picked
+                    ? "已按概念版身份校验：token 要抓自酷狗概念版 App"
+                    : "已按标准版身份校验：token 要抓自酷狗音乐 App";
+            statusTone = 0;
+            return true;
+        });
         // 两块输入框与分区标题接同一块闸（凭据页的「卡片」就是它们）。
         final Panel gate = veil(dialog, () -> cardGate(0));
-        sectionLabel(gate, "登录凭据", () -> contentTop, MusicPlatform.KUGOU::getBrandColor);
+        sectionLabel(gate, "登录凭据", () -> labelTop, MusicPlatform.KUGOU::getBrandColor);
         final TextFieldWidget tokenField = textField(gate, dialog, tokenTop,
                 "粘贴 App 侧 token（不是浏览器 Cookie 里的 token）", 4096, true);
         final TextFieldWidget userIdField = textField(gate, dialog, userIdTop,
@@ -1921,37 +1838,6 @@ public class AccountManagerOverlay extends NcmSheet {
             confirm.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF,
                     confirm.isHovering() ? .16 : 0.0));
         });
-
-        // 签发客户端改成分段选择器（与详情页的登录方式/客户端身份同一控件同一语言）：
-        // 「一颗会自己换文案的按钮」读不出这是二选一。这张 token 属于哪个客户端，
-        // 是提交之前最后一个能改的东西。标题与轨道同接页脚闸。
-        final Panel segmentGate = veil(dialog, this::footerGate);
-        sectionLabel(segmentGate, "签发客户端", () -> segmentTop, MusicPlatform.KUGOU::getBrandColor);
-        final SegmentControl.Spec spec = new SegmentControl.Spec();
-        spec.y = segmentTop + SECTION_LABEL_BLOCK;
-        spec.height = SEGMENT_TRACK;
-        spec.radius = 8;
-        // 轨道宽度构建期量好定格（理由同 channelSegment）。
-        final double width = Math.max(1, segmentWidthFor(EMPTY_GLYPHS, KUGOU_VARIANTS));
-        SegmentControl.attach(segmentGate, () -> {
-            spec.width = width;
-            spec.x = Math.max(0.0, (dialog.getWidth() - width) * .5);
-            return spec;
-        }, () -> concept[0] ? 1 : 0,
-                MusicPlatform.KUGOU::getBrandColor, MusicPlatform.KUGOU::getBrandColor,
-                EMPTY_GLYPHS, KUGOU_VARIANTS,
-                index -> {
-                    // 进场没到位不接点击：与页脚按钮同一道闸（命中区在控件内部，宿主只能守回调）。
-                    if (footerGate() <= .5) return false;
-                    boolean picked = index == 1;
-                    if (picked == concept[0]) return true;
-                    concept[0] = picked;
-                    statusText = picked
-                            ? "已按概念版身份校验：token 要抓自酷狗概念版 App"
-                            : "已按标准版身份校验：token 要抓自酷狗音乐 App";
-                    statusTone = 0;
-                    return true;
-                });
     }
 
     /**
@@ -1991,12 +1877,9 @@ public class AccountManagerOverlay extends NcmSheet {
         });
         // 聚焦辉光：与 credentialFieldRow 同一条 55ms 半衰期，两框切换焦点时渐变交接。
         // 挂在 backing（输入框底板）上，不挂在铺满弹窗的 gate 上。
-        final double[] glow = {autoFocus ? 1.0 : 0.0};
-        final long[] glowStamp = new long[1];
-        stroke(backing, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> {
-            easeMs(glow, glowStamp, field.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed());
-            return glow[0] * .7;
-        });
+        final ExponentialFollow glow = new ExponentialFollow(autoFocus ? 1.0 : 0.0);
+        stroke(backing, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
+                glow.update(field.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
         return field;
     }
 
@@ -2031,8 +1914,8 @@ public class AccountManagerOverlay extends NcmSheet {
             // 所以这里不需要自己再判一次权限；它返回 false 时本地状态没有被碰过。
             final boolean ok = KuGouMusicService.loginWithToken(value, userId, concept[0]);
             MultiThreadingUtil.runOnMainThread(() -> {
-                requestRunning = false;
                 if (!isCurrent(MusicPlatform.KUGOU, token)) return;
+                requestRunning = false;
                 if (ok) {
                     statusText = "登录成功：" + KuGouMusicService.getProfileLabel();
                     statusTone = 1;
@@ -2085,9 +1968,12 @@ public class AccountManagerOverlay extends NcmSheet {
 
     // ════════════════════════════ 三级页：已保存账号 ════════════════════════════
 
+    private Runnable savedBack(MusicPlatform platform) {
+        return back(savedFromOverview ? this::showOverview : () -> showDetail(platform));
+    }
+
     private void showSavedBodianAccounts() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.BODIAN;
+        final long token = accountPage.open(MusicPlatform.BODIAN);
         requestRunning = false;
         statusText = "点一行验证并切换；移除只删除本地快捷记录";
         statusTone = 0;
@@ -2099,7 +1985,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final double content = SECTION_GAP + listHeight + SECTION_GAP;
         final double footer = FOOTER_TOP_GAP + DETAIL_BUTTON_H + SECTION_GAP + STATUS_BLOCK;
         final Panel dialog = sheet(468, () -> HEADER_H + content + footer);
-        detailHeader(dialog, back(() -> showDetail(MusicPlatform.BODIAN)), MusicPlatform.BODIAN,
+        detailHeader(dialog, savedBack(MusicPlatform.BODIAN), MusicPlatform.BODIAN,
                 () -> "波点音乐已保存账号", () -> "本地切换 · 最多保存 8 个");
 
         final Panel body = body(dialog, () -> HEADER_H, () -> footer);
@@ -2145,8 +2031,8 @@ public class AccountManagerOverlay extends NcmSheet {
         MultiThreadingUtil.runAsync(() -> {
             boolean success = BodianMusicService.switchAccount(account);
             MultiThreadingUtil.runOnMainThread(() -> {
-                requestRunning = false;
                 if (!isCurrent(MusicPlatform.BODIAN, token)) return;
+                requestRunning = false;
                 if (!success) {
                     statusText = "切换失败：凭据可能已过期";
                     statusTone = 2;
@@ -2172,8 +2058,7 @@ public class AccountManagerOverlay extends NcmSheet {
     }
 
     private void showSavedQishuiAccounts() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.QISHUI;
+        final long token = accountPage.open(MusicPlatform.QISHUI);
         requestRunning = false;
         statusText = "点一行即可切换；移除只删除本地快捷记录";
         statusTone = 0;
@@ -2186,7 +2071,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final double content = SECTION_GAP + listHeight + SECTION_GAP;
         final double footer = FOOTER_TOP_GAP + DETAIL_BUTTON_H + SECTION_GAP + STATUS_BLOCK;
         final Panel dialog = sheet(468, () -> HEADER_H + content + footer);
-        detailHeader(dialog, back(() -> showDetail(MusicPlatform.QISHUI)), MusicPlatform.QISHUI,
+        detailHeader(dialog, savedBack(MusicPlatform.QISHUI), MusicPlatform.QISHUI,
                 () -> "汽水已保存账号", () -> "本地切换 · 最多保存 8 个");
 
         final Panel body = body(dialog, () -> HEADER_H, () -> footer);
@@ -2327,8 +2212,8 @@ public class AccountManagerOverlay extends NcmSheet {
         MultiThreadingUtil.runAsync(() -> {
             QishuiMusicService.CookieImport result = QishuiAccountProfiles.switchTo(account);
             MultiThreadingUtil.runOnMainThread(() -> {
-                requestRunning = false;
                 if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                requestRunning = false;
                 if (!result.success) {
                     statusText = "切换失败：" + result.message;
                     statusTone = 2;
@@ -2354,8 +2239,7 @@ public class AccountManagerOverlay extends NcmSheet {
     }
 
     private void showSavedNeteaseAccounts() {
-        final long token = pageGeneration.incrementAndGet();
-        detailPlatform = MusicPlatform.NETEASE;
+        final long token = accountPage.open(MusicPlatform.NETEASE);
         requestRunning = false;
         statusText = "点一行即可切换；删除只移除本地记录，不会退出账号";
         statusTone = 0;
@@ -2366,7 +2250,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final double listHeight = accounts.isEmpty()
                 ? 84.0 : Math.min(accounts.size() * SAVED_ROW, 4 * SAVED_ROW);
         final Panel dialog = sheet(468, () -> HEADER_H + LEAD + listHeight + 84.0);
-        subHeader(dialog, back(() -> showDetail(MusicPlatform.NETEASE)), () -> "已保存账号",
+        subHeader(dialog, savedBack(MusicPlatform.NETEASE), () -> "已保存账号",
                 () -> "本地切换 · 最多保存 8 个",
                 MusicPlatform.NETEASE::getBrandColor);
 
@@ -2413,7 +2297,7 @@ public class AccountManagerOverlay extends NcmSheet {
         final RoundedButtonWidget byCookie = action(dialog, () -> PartyIcons.KEY, () -> "Cookie 添加",
                 FontManager.pf12bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), () -> {
                     if (requestRunning) return;
-                    showCookieLogin();
+                    showCookieLogin(true);
                 });
         byCookie.setRadius(6.0);
         byCookie.setBeforeRenderCallback(() -> {
@@ -2570,8 +2454,8 @@ public class AccountManagerOverlay extends NcmSheet {
         MultiThreadingUtil.runAsync(() -> {
             boolean success = NeteaseAccountProfiles.switchTo(account);
             MultiThreadingUtil.runOnMainThread(() -> {
-                requestRunning = false;
                 if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                requestRunning = false;
                 if (!success) {
                     // 失败就留在这一页：换页会把这行提示冲掉，用户不知道刚才发生了什么。
                     statusText = "账号切换失败，Cookie 可能已过期";
@@ -2609,7 +2493,7 @@ public class AccountManagerOverlay extends NcmSheet {
      * 所以「等待」「已扫码」不会在轮询还在跑的时候凭空消失。
      */
     private void startQrLogin(MusicPlatform platform, long token, boolean addAccountByQr) {
-        if (requestRunning || closing || detailPlatform != platform || token != pageGeneration.get()) return;
+        if (requestRunning || closing || !accountPage.accepts(platform, token)) return;
         requestRunning = true;
         qrReady = false;
         // 上一轮的成功动画要收回去：不收回的话重新取码时盘上还压着一面对勾。
@@ -2625,20 +2509,16 @@ public class AccountManagerOverlay extends NcmSheet {
         final boolean kuGouConcept = platform == MusicPlatform.KUGOU && kuGouConceptLogin;
         MultiThreadingUtil.runAsync(() -> {
             try {
-                QrCode qr = wechat
-                        ? NeteaseMusicService.createQqWechatQrCode()
-                        : NeteaseMusicService.createQrCode(platform, kuGouConcept);
+                AccountQrSession session = new AccountQrSession(platform, wechat, kuGouConcept);
                 if (!isCurrent(platform, token)) return;
-                loadQrTexture(platform, qr.getQrContent(), token);
+                loadQrTexture(platform, session.content(), token);
                 publishQrStatus(platform, token, "等待扫码 · 正在持续检查登录状态…", 3);
                 int transientErrors = 0;
 
                 while (isCurrent(platform, token)) {
                     // 二维码已经初始化了 内置音源层 的登录会话。不要在每次轮询时重新套用旧的网易云
                     // cookie：那会在 内置音源层 落盘之前就把刚扫上的账号弄失效。
-                    QrLoginState state = wechat
-                            ? NeteaseMusicService.checkQqWechatQrCode(qr)
-                            : NeteaseMusicService.checkQrCodeSession(platform, qr);
+                    QrLoginState state = session.poll();
                     if (!isCurrent(platform, token)) return;
                     if (state == QrLoginState.WAITING) {
                         transientErrors = 0;
@@ -2660,26 +2540,20 @@ public class AccountManagerOverlay extends NcmSheet {
                             }
                             NeteaseAccountProfiles.saveCurrent();
                         } else if (platform == MusicPlatform.QQ) {
-                            NeteaseMusicService.refreshQQAccountData();
+                            MusicServices.QQ.refreshQQAccountData();
                         }
                         // 酷狗的资料与歌单已经在 checkQrCodeSession 确认那一刻异步拉起，这里不再重复。
-                        requestRunning = false;
+                        if (!isCurrent(platform, token)) return;
                         publishQrStatus(platform, token, addAccountByQr ? "扫码成功，账号已添加" : "登录成功", 1);
                         DownloadDynamicIsland.showNetworkConnectionSuccess(platform.getDisplayName() + "账号");
                         // 让成功动画整轮走完再换页。亮一下就跳走的话用户只看到界面闪了一下，
                         // 分不清是登上了还是被关掉了。
-                        Thread.sleep(startLoginSuccessAnimation());
+                        Thread.sleep(startLoginSuccessAnimation(platform, token));
                         MultiThreadingUtil.runOnMainThread(() -> {
                             if (!isCurrent(platform, token)) return;
                             NCMScreen.getInstance().markDirty();
-                    if (addAccountByQr && (platform == MusicPlatform.NETEASE
-                            || platform == MusicPlatform.QISHUI || platform == MusicPlatform.BODIAN)) {
-                        if (platform == MusicPlatform.NETEASE) showSavedNeteaseAccounts();
-                        else if (platform == MusicPlatform.BODIAN) showSavedBodianAccounts();
-                        else showSavedQishuiAccounts();
-                    } else {
-                        showOverview();
-                    }
+                            if (addAccountByQr) savedAccounts(platform);
+                            else back(this::showOverview).run();
 
                             if (platform == MusicPlatform.NETEASE) {
                                 maybePromptListeningHistorySync();
@@ -2689,14 +2563,12 @@ public class AccountManagerOverlay extends NcmSheet {
                     } else if (state == QrLoginState.EXPIRED) {
                         publishQrStatus(platform, token, "二维码已过期，点下方按钮重新获取", 2);
                         DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "二维码已过期");
-                        requestRunning = false;
                         return;
                     } else if (state == QrLoginState.ERROR) {
                         transientErrors++;
                         if (transientErrors >= 3) {
                             publishQrStatus(platform, token, "登录状态检查失败，点下方按钮重新获取", 2);
                             DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "状态检查失败");
-                            requestRunning = false;
                             return;
                         }
                         publishQrStatus(platform, token, "检查连接波动，正在继续检查（" + transientErrors + "/3）…", 3);
@@ -2709,7 +2581,6 @@ public class AccountManagerOverlay extends NcmSheet {
                 if (isCurrent(platform, token)) {
                     publishQrStatus(platform, token, "二维码登录失败：" + safeMessage(throwable), 2);
                     DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", safeMessage(throwable));
-                    requestRunning = false;
                 }
             } finally {
                 // 汽水的码是外部进程在替我们取的：不管是登上了、过期了还是人翻页走了，
@@ -2744,13 +2615,14 @@ public class AccountManagerOverlay extends NcmSheet {
      *
      * <p>素材读不到时退回原来那个固定停留时长：换页这件事不该因为一枚图标而卡住。</p>
      */
-    private long startLoginSuccessAnimation() {
+    private long startLoginSuccessAnimation(MusicPlatform platform, long token) {
         final SmilSvg icon = AnimatedIcons.loginSafe();
         if (icon == null) {
             return SUCCESS_HOLD_MILLIS;
         }
         final SvgPlayback playback = SvgPlayback.once(icon);
         MultiThreadingUtil.runOnMainThread(() -> {
+            if (!isCurrent(platform, token)) return;
             // 只换时钟。显隐不用在这儿管：board 那一格每帧按 loginSucceeded 摆这两枚动画。
             loginSucceeded = true;
             AnimatedSvgWidget widget = loginSuccessIcon;
@@ -2765,34 +2637,35 @@ public class AccountManagerOverlay extends NcmSheet {
     private void publishQrStatus(MusicPlatform platform, long token, String text, int tone) {
         MultiThreadingUtil.runOnMainThread(() -> {
             if (!isCurrent(platform, token)) return;
+            if (tone == 2) requestRunning = false;
             statusText = text;
             statusTone = tone;
         });
     }
 
     private void logout(MusicPlatform platform) {
-        long token = pageGeneration.incrementAndGet();
+        if (requestRunning) return;
+        long token = accountPage.renew();
         requestRunning = true;
         statusText = "正在退出登录…";
         statusTone = 3;
         MultiThreadingUtil.runAsync(() -> {
             try {
-                NeteaseMusicService.logout(platform);
-                statusText = "已退出登录";
-                statusTone = 1;
+                MusicServices.logout(platform);
             } catch (Throwable throwable) {
-                statusText = "退出失败：" + safeMessage(throwable);
-                statusTone = 2;
-            } finally {
-                requestRunning = false;
                 MultiThreadingUtil.runOnMainThread(() -> {
-                    NCMScreen.getInstance().markDirty();
-                    // 退出之后留在这一页：接下来大概就是要重新登，不该把人踢回总览。
-                    if (!closing && detailPlatform == platform && token == pageGeneration.get()) {
-                        showDetail(platform);
-                    }
+                    if (!isCurrent(platform, token)) return;
+                    requestRunning = false;
+                    statusText = "退出失败：" + safeMessage(throwable);
+                    statusTone = 2;
                 });
+                return;
             }
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(platform, token)) return;
+                NCMScreen.getInstance().markDirty();
+                back(this::showOverview).run();
+            });
         });
     }
 
@@ -2830,7 +2703,7 @@ public class AccountManagerOverlay extends NcmSheet {
     }
 
     private boolean isCurrent(MusicPlatform platform, long token) {
-        return !closing && detailPlatform == platform && pageGeneration.get() == token;
+        return !closing && accountPage.accepts(platform, token);
     }
 
     private Location getQrLocation(MusicPlatform platform) {
@@ -2850,7 +2723,7 @@ public class AccountManagerOverlay extends NcmSheet {
             // <b>没登录时问的是「这一次要扫哪个身份」，已登录时问的是「这张凭证是哪个客户端签的」</b>：
             // 两者不是一回事——选了概念版还没扫，提示就该让人用概念版 App；已经登上了，
             // 再按选择器说就成了假话（凭证可能是上次登的标准版）。
-            return (NeteaseMusicService.isLoggedIn(platform)
+            return (MusicServices.isLoggedIn(platform)
                     ? KuGouMusicService.isConceptProfile() : kuGouConceptLogin)
                     ? "酷狗概念版客户端" : "酷狗音乐客户端";
         }
@@ -2902,15 +2775,21 @@ public class AccountManagerOverlay extends NcmSheet {
         return platform.getDisplayName() + " · 已登录";
     }
 
+    @Override
+    protected boolean hasMembership(MusicPlatform platform) {
+        return isAccountVip(platform);
+    }
+
     private boolean isAccountVip(MusicPlatform platform) {
+        if (platform == MusicPlatform.YOUTUBE || platform == MusicPlatform.SPOTIFY) return false;
         if (platform == MusicPlatform.BODIAN) {
-            return NeteaseMusicService.isLoggedIn(platform) && BodianMusicService.isVipAccount();
+            return MusicServices.isLoggedIn(platform) && BodianMusicService.isVipAccount();
         }
         if (platform == MusicPlatform.QISHUI) {
-            return NeteaseMusicService.isLoggedIn(platform) && QishuiMusicService.isVipAccount();
+            return MusicServices.isLoggedIn(platform) && QishuiMusicService.isVipAccount();
         }
         if (platform == MusicPlatform.BILIBILI) {
-            return NeteaseMusicService.isLoggedIn(platform) && BilibiliMusicService.isVipAccount();
+            return MusicServices.isLoggedIn(platform) && BilibiliMusicService.isVipAccount();
         }
         if (platform == MusicPlatform.APPLE) {
             // cookies 里没有可查的订阅档位；不写这条会掉进 isNeteaseVip 的默认档 ——
@@ -2920,7 +2799,7 @@ public class AccountManagerOverlay extends NcmSheet {
         if (platform == MusicPlatform.KUGOU) {
             // 与侧栏账号胶囊的徽标同源（KuGouMusicService.membershipBadgeText）：四条产品线里
             // 任一生效即亮。不写这条的话酷狗会员也会掉进 isNeteaseVip 的默认档恒 false。
-            return NeteaseMusicService.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;
+            return MusicServices.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;
         }
         return isNeteaseVip(platform);
     }
@@ -2932,7 +2811,7 @@ public class AccountManagerOverlay extends NcmSheet {
      * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 卡上也挂一枚网易云会员标。</p>
      */
     private boolean isNeteaseVip(MusicPlatform platform) {
-        if (platform != MusicPlatform.NETEASE || !NeteaseMusicService.isLoggedIn(platform)) return false;
+        if (platform != MusicPlatform.NETEASE || !MusicServices.isLoggedIn(platform)) return false;
         User profile = CloudMusic.profile;
         return profile != null && profile.isVipMember();
     }
@@ -2949,29 +2828,6 @@ public class AccountManagerOverlay extends NcmSheet {
         if (statusTone == 2) return PartyIcons.WARNING;
         if (statusTone == 3) return PartyIcons.HOURGLASS;
         return PartyIcons.INFO;
-    }
-
-    private static String brandGlyph(MusicPlatform platform) {
-        if (platform == MusicPlatform.KUGOU) return MusicBrandIcons.KUGOU_MONOGRAM;
-        if (platform == MusicPlatform.QISHUI) return MusicBrandIcons.QISHUI_MONOGRAM;
-        if (platform == MusicPlatform.BILIBILI) return MusicBrandIcons.BILIBILI_MONOGRAM;
-        if (platform == MusicPlatform.BODIAN) return "点";
-        if (platform == MusicPlatform.APPLE) return MusicBrandIcons.APPLE_MONOGRAM;
-        return platform == MusicPlatform.QQ ? MusicBrandIcons.QQ_MUSIC : MusicBrandIcons.NETEASE_CLOUD_MUSIC;
-    }
-
-    /**
-     * 品牌字标的字体。
-     *
-     * <p>必须配对到自己那份字体：music-brand-icons 里没有 U+E888（QQ 音乐），拿错字体会落到
-     * 兜底字体上、画出一片空白。酷狗两份图标字体里都没有，用正文字体画一枚汉字字标。</p>
-     *
-     * <p>这一对只在 {@link BrandVectorIcons} 画不出来时兜底：酷狗、B 站与汽水现在都有真矢量标识。</p>
-     */
-    private static CFontRenderer brandFont(MusicPlatform platform) {
-        if (platform == MusicPlatform.KUGOU || platform == MusicPlatform.QISHUI
-                || platform == MusicPlatform.BILIBILI || platform == MusicPlatform.BODIAN) return FontManager.pf34bold;
-        return platform == MusicPlatform.QQ ? FontManager.qqMusicIcon68 : FontManager.musicBrand52;
     }
 
     private String safeMessage(Throwable throwable) {

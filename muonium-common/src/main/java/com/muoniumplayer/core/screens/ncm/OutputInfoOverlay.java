@@ -1,9 +1,19 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.AudioPlayer;
+import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
+import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
+import repackage.com.jsyn.engine.AudioDiagnostics;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 
 import java.util.List;
+import java.util.Locale;
+import java.io.File;
+import java.io.IOException;
+import static com.muoniumplayer.core.screens.ncm.OutputInfo.*;
 
 /**
  * 参考 SPlayer 的 {@code AudioInfoDialog.vue} 样式的「输出信息」对话框。
@@ -30,14 +40,67 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     private static final double BUTTON_HEIGHT = SPlayerStyle.px(36);
     private static final double BUTTON_RADIUS = SPlayerStyle.px(6);
 
-    private final SPlayerSettingsMotion.Tween reloadHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
-    private final SPlayerSettingsMotion.Tween closeHover =
-            new SPlayerSettingsMotion.Tween(0, SPlayerSettingsMotion.HOVER_MS, SPlayerSettingsMotion.EASE_OUT);
+    private final Tween reloadHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+    private final Tween closeHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
 
     private double mouseInX, mouseInY;
     private double reloadLeft, reloadTop, reloadWidth;
     private double closeLeft, closeTop, closeWidth;
+    private double debugLeft, debugWidth;
+    private List<Section> readings;
+    private long nextRefresh;
+    private AudioPlayer measured;
+    private File file;
+    private static final class Source {
+        volatile int rate;
+    }
+    private Source source;
+
+    private List<Section> sections() {
+        AudioDiagnostics meter = AudioDiagnostics.current();
+        if (meter == null) return OutputInfo.sections();
+        AudioPlayer player = CloudMusic.player;
+        File current = player == null ? null : player.getSourceFile();
+        if (source == null || measured != player || file != current) {
+            measured = player;
+            file = current;
+            readings = null;
+            Source lookup = source = new Source();
+            // Each request has its own result cell. Late completions cannot update a different deck.
+            if (player != null) BackgroundWork.submit(() -> {
+                try {
+                    lookup.rate = player.diagnosticSourceRate();
+                } catch (IOException unavailable) {
+                    lookup.rate = 0;
+                }
+            });
+        }
+        long now = System.nanoTime();
+        if (readings != null && now < nextRefresh) return readings;
+        nextRefresh = now + 250_000_000L;
+        var dsp = meter.snapshot();
+        var device = OpenALAudioDevice.diagnostics();
+        String peak = dsp.peak() > 0 ? String.format(Locale.ROOT, "%.2f dBFS", 20 * Math.log10(dsp.peak())) : "—";
+        readings = List.of(new Section("音乐输出 · 当前设备", List.of(
+                new Field("源采样率", hz(source.rate)),
+                new Field("DSP", hz(dsp.rate())),
+                new Field("OpenAL", device == null ? "—" : hz(device.contextRate())),
+                new Field("输出格式", device == null ? "—" : device.float32() ? "Float32" : "PCM16"),
+                new Field("队列上界", device == null || dsp.rate() == 0 ? "—" :
+                        Math.round(device.queueFrames() * 1000.0 / dsp.rate()) + " ms"),
+                new Field("耗尽重启", device == null ? "—" : device.drainedRestarts() + " 次"),
+                new Field("设备重开", device == null ? "—" : device.reopens() + " 次"),
+                new Field("卷积最慢", meter.convolutionPeakMs() == 0 ? "—" : ms(meter.convolutionPeakMs())))),
+                new Section("诊断期间 · 总线峰值与近期 P99", List.of(
+                new Field("峰值", peak), new Field("超满幅样本", Long.toString(dsp.over())),
+                new Field("异常样本", Long.toString(dsp.invalid())), new Field("超时块", Long.toString(dsp.slow())),
+                new Field("ViPER", ms(dsp.viperMs())), new Field("场景声学", ms(dsp.roomMs())),
+                new Field("总线处理", ms(dsp.totalMs())), new Field("已测块", Long.toString(dsp.blocks())))));
+        return readings;
+    }
+
+    private static String hz(int rate) { return rate > 0 ? rate + " Hz" : "—"; }
+    private static String ms(double value) { return String.format(Locale.ROOT, "%.3f ms", value); }
 
     public OutputInfoOverlay() {
         super(DESIGN_WIDTH);
@@ -50,8 +113,8 @@ public final class OutputInfoOverlay extends SPlayerDialog {
 
     @Override
     protected double measureHeight() {
-        List<OutputInfo.Card> cards = OutputInfo.cards();
-        List<OutputInfo.Section> sections = OutputInfo.sections();
+        List<OutputInfo.Card> cards = AudioDiagnostics.current() == null ? OutputInfo.cards() : List.of();
+        List<OutputInfo.Section> sections = sections();
         double title = TITLE_TOP + TITLE_LINE + TITLE_BOTTOM;
         double height = title;
         if (!cards.isEmpty()) height += cardHeight() + GAP;
@@ -80,9 +143,18 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     }
 
     @Override
-    public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
+    protected void clickDialog(double mouseX, double mouseY, int mouseButton) {
         double x = mouseX - getX();
         double y = mouseY - getY();
+        if (mouseButton == 0 && x >= debugLeft && x <= debugLeft + debugWidth
+                && y >= reloadTop && y <= reloadTop + BUTTON_HEIGHT) {
+            AudioDiagnostics.setEnabled(AudioDiagnostics.current() == null);
+            readings = null;
+            source = null;
+            measured = null;
+            file = null;
+            return;
+        }
         if (mouseButton == 0 && x >= reloadLeft && x <= reloadLeft + reloadWidth
                 && y >= reloadTop && y <= reloadTop + BUTTON_HEIGHT) {
             CloudMusic.reloadAudioOutputAsync();
@@ -93,7 +165,7 @@ public final class OutputInfoOverlay extends SPlayerDialog {
             requestClose();
             return;
         }
-        super.onMouseClickReceived(mouseX, mouseY, mouseButton);
+        super.clickDialog(mouseX, mouseY, mouseButton);
     }
 
     @Override
@@ -103,18 +175,19 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         double right = dialogX() + dialogWidth() - INSET;
         double width = right - left;
 
-        SPlayerStyle.text(SPlayerStyle.textLg(), "输出信息", left, dialogY() + TITLE_TOP + TITLE_LINE * .5,
+        boolean debug = AudioDiagnostics.current() != null;
+        SPlayerStyle.text(SPlayerStyle.textLg(), debug ? "音频诊断 · 关闭窗口后继续计量" : "输出信息", left, dialogY() + TITLE_TOP + TITLE_LINE * .5,
                 width - SPlayerStyle.px(32), SPlayerStyle.a(palette.text(), 1.0, alpha));
 
         double y = dialogY() + TITLE_TOP + TITLE_LINE + TITLE_BOTTOM;
 
-        List<OutputInfo.Card> cards = OutputInfo.cards();
+        List<OutputInfo.Card> cards = debug ? List.of() : OutputInfo.cards();
         if (!cards.isEmpty()) {
             drawCards(palette, alpha, left, right, y, cards);
             y += cardHeight() + GAP;
         }
 
-        List<OutputInfo.Section> sections = OutputInfo.sections();
+        List<OutputInfo.Section> sections = sections();
         if (sections.isEmpty()) {
             SPlayerStyle.text(SPlayerStyle.textSm(false), "当前没有正在播放的歌曲", left,
                     y + FIELD_LINE * .5, width, SPlayerStyle.a(palette.muted(), 1.0, alpha));
@@ -131,6 +204,12 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         this.reloadTop = this.closeTop;
         this.reloadWidth = SPlayerStyle.px(88);
         this.reloadLeft = this.closeLeft - SPlayerStyle.px(8) - this.reloadWidth;
+        debugLeft = left;
+        debugWidth = Math.max(0, Math.min(SPlayerStyle.px(88), reloadLeft - left - SPlayerStyle.px(8)));
+        SPlayerStyle.fill(debugLeft, reloadTop, debugWidth, BUTTON_HEIGHT, BUTTON_RADIUS,
+                SPlayerStyle.a(palette.primary(), debug ? .24 : .10, alpha));
+        SPlayerStyle.textCentered(SPlayerStyle.textSm(false), debug ? "停止诊断" : "音频诊断", debugLeft,
+                reloadTop + BUTTON_HEIGHT * .5, debugWidth, SPlayerStyle.a(palette.primary(), 1.0, alpha));
         boolean reloadHovered = this.mouseInX >= reloadLeft && this.mouseInX <= reloadLeft + reloadWidth
                 && this.mouseInY >= reloadTop && this.mouseInY <= reloadTop + BUTTON_HEIGHT;
         double rh = reloadHover.update(reloadHovered ? 1 : 0, now);

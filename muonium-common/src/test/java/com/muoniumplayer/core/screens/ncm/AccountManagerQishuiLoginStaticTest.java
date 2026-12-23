@@ -39,13 +39,13 @@ class AccountManagerQishuiLoginStaticTest {
 
     private static String qishuiServiceSource() throws IOException {
         Path source = ProjectPaths.sourceFile(Path.of("com", "muoniumplayer",
-                "core", "ncm", "music", "QishuiMusicService.java"));
+                "core", "ncm", "qishui", "QishuiMusicService.java"));
         return new String(Files.readAllBytes(source), StandardCharsets.UTF_8);
     }
 
     private static String bridgeSource() throws IOException {
         Path source = ProjectPaths.sourceFile(Path.of("com", "muoniumplayer",
-                "core", "ncm", "music", "QishuiLoginBridge.java"));
+                "core", "ncm", "qishui", "QishuiLoginBridge.java"));
         return new String(Files.readAllBytes(source), StandardCharsets.UTF_8);
     }
 

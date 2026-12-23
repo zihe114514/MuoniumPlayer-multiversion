@@ -43,6 +43,61 @@ class SceneAcousticsRegressionTest {
     }
 
     @Test
+    @DisplayName("连续换洞室时相差整周期的两条预延迟应保持同相，不能扫过中间音高")
+    void movingTailPreservesPeriodicSignal() {
+        final double[] fixed = renderTail(false);
+        final double[] moving = renderTail(true);
+        double energy = 0, error = 0;
+        for (int i = RATE * 2; i < fixed.length; i++) {
+            energy += fixed[i] * fixed[i];
+            error += (moving[i] - fixed[i]) * (moving[i] - fixed[i]);
+        }
+        assertTrue(energy > 0.01 && error < energy * 1e-8, "relative energy error=" + error / energy);
+    }
+
+    private static double[] renderTail(boolean moving) {
+        // 500 Hz 的周期为 2 ms。8 与 28 ms 相差十个周期，固定读点的输出应相同。
+        final RoomPlan near = tail(0.008f);
+        final RoomPlan far = tail(0.028f);
+        SceneAcoustics.applyTarget(near);
+        SceneAcoustics.flush();
+        final double[] block = new double[128];
+        final double[] result = new double[RATE * 4];
+        for (int frame = 0; frame < RATE * 2; frame += 64) {
+            if (moving && frame >= RATE) {
+                SceneAcoustics.applyTarget(((frame - RATE) / 7200 & 1) == 0 ? far : near);
+            }
+            for (int i = 0; i < 64; i++) {
+                block[2 * i] = block[2 * i + 1] = 0.1 * Math.sin(2 * Math.PI * ((frame + i) % 96) / 96);
+            }
+            SceneAcoustics.render(block, 2, RATE);
+            System.arraycopy(block, 0, result, frame * 2, block.length);
+        }
+        return result;
+    }
+
+    private static RoomPlan tail(float delay) {
+        return new RoomPlan(20000, 0.6f, 0f, 1f, delay, 1.4f, 0.28f,
+                1.4f, 1f, 1f, null, null, null);
+    }
+
+    @Test
+    @DisplayName("走出洞口没有新抽头时，旧反射平滑退到直通")
+    void disappearingPathsFadeOut() {
+        SceneAcoustics.applyTarget(new RoomPlan(20000, 0, 1, 1, 0, 0, 0.28f, 0, 0, 1,
+                new float[] {0.010f}, new float[] {0.3f}, new float[] {0.3f}));
+        SceneAcoustics.flush();
+        final double[] pulse = new double[128];
+        pulse[0] = pulse[1] = 0.2;
+        SceneAcoustics.render(pulse, 2, RATE);
+        SceneAcoustics.clearTarget();
+        final double[] silence = new double[RATE / 2];
+        SceneAcoustics.render(silence, 2, RATE);
+        assertTrue(silence[(480 - 64) * 2] > 0.04);
+        assertEquals(0, silence[silence.length - 1], 1e-12);
+    }
+
+    @Test
     @DisplayName("立体声 side 也吃同一份直射衰减,不能隔墙仍贴头响")
     void sideCannotBypassAttenuation() {
         SceneAcoustics.applyTarget(direct(0.02f, DirectPath.FC_OPEN, 0, 0));

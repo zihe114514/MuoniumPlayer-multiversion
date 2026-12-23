@@ -264,7 +264,7 @@ public final class KuGouHttp {
                     body == null ? null : headers.get("Content-Type"));
             return readAll(stream);
         } catch (Throwable throwable) {
-            System.err.println("[Music/KuGou] " + method + " " + url + " 失败: " + describe(throwable));
+            System.err.println("[Music/KuGou] " + method + " 请求失败: " + throwable.getClass().getSimpleName());
             return null;
         }
     }

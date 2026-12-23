@@ -36,8 +36,9 @@ class YouTubePrefetchStaticTest {
     @Test
     @DisplayName("预取只挑 YouTube，其余源的直链是普通 CDN")
     void onlyYouTubeIsWorthPrefetching() {
-        Music youtube = Music.fromYouTubeMusicTrack(new YouTubeMusicService.Track(
-                "bx1Bh8ZvH84", "Oasis - Wonderwall", "Oasis", 259_000L, "http://x/hq.jpg"));
+        Music youtube = neteaseSong();
+        youtube.setSource(MusicPlatform.YOUTUBE);
+        youtube.setSourceId("bx1Bh8ZvH84");
         assertTrue(CloudMusic.worthAudioPrefetch(youtube),
                 "YouTube 恰恰是那个「现取要等接近曲长」的源，不预取它这条链就没有存在意义");
         assertFalse(CloudMusic.worthAudioPrefetch(neteaseSong()),
@@ -61,22 +62,27 @@ class YouTubePrefetchStaticTest {
     void prefetchYieldsToAutomixArming() throws IOException {
         String gate = region(cloudMusic(),
                 "private void maybePrefetchNextTrackAudio(AudioPlayer activePlayer)",
-                "private void prefetchTrackAudio(");
+                "private boolean prefetchStillValid(");
 
-        assertTrue(gate.contains("prefetchingAudio || arming || armed != null"),
+        assertTrue(gate.contains("audioPrefetch.running() || arming || armed != null"),
                 "arm 已经接下这一首（在跑或牌已备好）时再来一次预取，就是同一首歌下两遍、白扣那份余额");
-        assertTrue(gate.contains("AutomixSettings.isEnabled() && armAttempts < MAX_ARM_ATTEMPTS"),
+        assertTrue(gate.contains("schedule.yieldToAutomix(AutomixSettings.isEnabled())"),
                 "automix 开着时先让 arm 把它那三份预算试完 —— 让路要有序，不然两条链会同时抢同一首");
-        assertTrue(gate.contains("if (audioPrefetchAttempts >= MAX_AUDIO_PREFETCH_ATTEMPTS) return;"),
+        assertTrue(gate.contains("if (!audioPrefetch.ready(now)) return;"),
                 "没有尝试预算的话，一个坏掉的源会被 10ms 的监督 tick 反复敲");
         assertTrue(gate.contains("dontAdd || awaitingPlaybackAction || manualSkipRequested"),
                 "用户正在手动切歌 / 在等他有操作时不预备，不然就是给一条马上要被换掉的队列白烧余额");
-        assertTrue(gate.contains("cachedAudioFileFor(song) != null"),
+        String worker = worker();
+        assertFalse(gate.contains("cachedAudioFileFor("), "监督线程不能反复探测磁盘");
+        assertTrue(worker.contains("if (cachedAudioFileFor(song) != null) return;")
+                        && worker.indexOf("cachedAudioFileFor(song)") < worker.indexOf("attempt.claimMiss()")
+                        && worker.indexOf("attempt.claimMiss()") < worker.indexOf("song.getPlayUrl()"),
                 "磁盘上已经有了还去取 = 白扣那份 IP 的字节余额");
         assertTrue(gate.contains("worthAudioPrefetch(song)"), "挑哪首的判定必须走那个纯函数，别在门里再写一遍");
-        assertTrue(gate.contains("BackgroundWork.submit("),
+        assertTrue(gate.contains("audioPrefetch.start(") && gate.contains("PlaybackWarmup.prefetchTrackAudio(song, attempt)")
+                && read(music("preload/AudioPrefetch.java")).contains("BackgroundWork::submit"),
                 "整首取字节加整首解码是后台最重的一类活，绝不该跟渲染线程争 CPU");
-        assertFalse(gate.contains("new AudioPlayer("),
+        assertFalse(gate.contains("new AudioPlayer(") || worker.contains("new AudioPlayer("),
                 "预取只负责「落到磁盘」；持有第二张播放牌是 arm 的活，两张牌会让常驻 PCM 翻倍");
     }
 
@@ -90,8 +96,7 @@ class YouTubePrefetchStaticTest {
                 "顺序本身就是「谁该跑」的说明：arm 先看见这一首，预取只补它不管的场合");
 
         String reset = region(source, "private void resetArmState() {", "private void maybePrefetchPersonalFm(");
-        assertTrue(reset.contains("audioPrefetchAttempts = 0;")
-                        && reset.contains("nextAudioPrefetchAt = 0L;"),
+        assertTrue(reset.contains("audioPrefetch.reset();") && reset.contains("schedule.trackChanged();"),
                 "预取预算要按「一首一份」重开，否则交接之后那一首轮永远轮不到预取");
     }
 
@@ -100,17 +105,17 @@ class YouTubePrefetchStaticTest {
     @Test
     @DisplayName("预取走实播那同一个下载＋解码入口，且不打扰界面")
     void prefetchReusesTheRealPlayChain() throws IOException {
-        String body = region(cloudMusic(),
-                "private void prefetchTrackAudio(Music song", "private boolean prefetchStillValid(");
+        String body = worker();
 
-        assertTrue(body.contains("QUIET_DOWNLOAD.set(Boolean.TRUE);"),
+        assertTrue(body.contains("beginQuietDownload();"),
                 "后台取流不许把下载卡片和 downloading 打到正在播的那一首上");
-        assertTrue(body.contains("QUIET_DOWNLOAD.remove();"), "置了位就要在 finally 里清掉");
+        assertTrue(body.contains("endQuietDownload();"), "置了位就要在 finally 里清掉");
         assertTrue(body.contains("getMusicFile(playUrl, song)"),
                 "缓存键只有曲目加音质这一份实现：绕开 getMusicFile 自己拼文件名，实播就永远命中不上");
-        assertTrue(body.contains("prefetchStillValid(expectedGeneration, expectedRevision)"),
+        assertTrue(cloudMusic().contains("() -> prefetchStillValid(armGeneration, armRevision)")
+                        && body.contains("if (playUrl == null || !attempt.current()) return;"),
                 "用户随时可能把下一首选成别的，取到一半也要问一句还要不要");
-        assertTrue(body.contains("prefetchingAudio = false;"),
+        assertTrue(read(music("preload/AudioPrefetch.java")).contains("if (active == attempt) active = null;"),
                 "忘记复位就等于整场会话只剩一次预取机会");
         assertFalse(body.contains("playSong(") || body.contains("curIdx"),
                 "预取没有资格动播放与队列 —— 它和播放线程唯一的交集应该是磁盘");
@@ -119,8 +124,7 @@ class YouTubePrefetchStaticTest {
     @Test
     @DisplayName("预取失败只记一行，绝不上抛")
     void failureIsLoggedNotThrown() throws IOException {
-        String body = region(cloudMusic(),
-                "private void prefetchTrackAudio(Music song", "private boolean prefetchStillValid(");
+        String body = worker();
         assertTrue(body.contains("catch (Throwable failure)"),
                 "提前取没取到的正确处理是「等真轮到它时按实播再走一遍完整链路」");
         assertFalse(body.contains("throw "),
@@ -130,17 +134,22 @@ class YouTubePrefetchStaticTest {
     @Test
     @DisplayName("预取的时间常数：开播 3 秒起有资格，让路那份由 arm 的尝试预算决定")
     void timingConstantsMatchTheMeasuredWait() throws IOException {
-        String source = cloudMusic();
+        String source = read(music("preload/AudioPrefetch.java"));
         assertEquals(3_000L, longLiteral(source, "AUDIO_PREFETCH_AFTER_MILLIS = "),
                 "这一条只挡「开播第一秒就来抢」；automix 开着时实际下限是 arm 那三份预算用完（3 × 20 秒）");
         assertEquals(60_000L, longLiteral(source, "AUDIO_PREFETCH_RETRY_MILLIS = "),
                 "预取一首可能跑几分钟，冷却给得比 arm 宽");
         assertEquals(2, (int) longLiteral(source, "MAX_AUDIO_PREFETCH_ATTEMPTS = "));
-        assertEquals(20_000L, longLiteral(source, "ARM_RETRY_MILLIS = "),
+        assertEquals(20_000L, longLiteral(read(music("preload/PreparationSchedule.java")), "ARM_RETRY_MILLIS = "),
                 "让路窗口的长度就是从它推出来的，动它要一并想这条");
     }
 
     // ════════════════════════════════ 取数辅助 ════════════════════════════════
+
+    private static String worker() throws IOException {
+        // 只取该方法本身，后续房间预取的注释也会提到播放指针。
+        return region(read(music("PlaybackWarmup.java")), "static void prefetchTrackAudio(", "\n    }");
+    }
 
     private static String cloudMusic() throws IOException {
         return read(music("CloudMusic.java"));

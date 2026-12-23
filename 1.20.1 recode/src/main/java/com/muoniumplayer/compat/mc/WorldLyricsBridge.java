@@ -58,17 +58,16 @@ public final class WorldLyricsBridge {
     /**
      * 光影包激活首检 → 聊天栏警告。3D 歌词在光影下默认通路（信标程序/世界阶段）
      * 可能被包的后处理加工（打光/变暗），开「更激进的适配」（present 直画）可
-     * 完全绕开；未开则一并提示开启路径。只发一次。
+     * 完全绕开。开关默认开启，所以只在用户手动关掉时提示一次开启路径。
      */
     private static void warnShaderPackIfNeeded(boolean shaderActive) {
         if (!shaderActive || shaderChatWarned) return;
+        // 开关默认开启：开着时这条提示没有意义，只有用户手动关掉才提示一次。
+        if (HudConfig.worldLyricsHudDraw) return;
         shaderChatWarned = true;
         try {
-            String hint = HudConfig.worldLyricsHudDraw
-                    ? "检测到光影包：3D 歌词已走「更激进的适配」（直画最终画面）。"
-                    + "若歌词仍异常请反馈。"
-                    : "检测到光影包：3D 歌词可能被光影后处理影响（变暗/忽明忽暗）。"
-                            + "如遇异常，请在 播放器设置 → 歌词样式 中开启「更激进的适配」。";
+            String hint = "检测到光影包：3D 歌词可能被光影后处理影响（变暗/忽明忽暗）。"
+                    + "如遇异常，请在 全局设置 → 3D 歌词 中开启「更激进的适配」。";
             Minecraft.getInstance().gui.getChat()
                     .addMessage(net.minecraft.network.chat.Component.literal(hint));
         } catch (Throwable t) {

@@ -212,6 +212,10 @@ class SonnetGpuProbeTest {
                         | (rgba.get(i * 4 + 2) & 255) << 16 | (rgba.get(i * 4 + 1) & 255) << 8 | rgba.get(i * 4) & 255;
                 return result;
             };
+            for (int time = 0; time < 620; time += 20) {
+                live.frame(time, true);
+                assertEquals(0, live.submissions, "前奏预热不得提前提交画面");
+            }
             live.frame(850, true);
             assertEquals(1, live.submissions, "GPU must see the guide before a lyric row exists");
             assertTrue(java.util.Arrays.stream(live.pixels).anyMatch(pixel -> (pixel >>> 24) > 10));

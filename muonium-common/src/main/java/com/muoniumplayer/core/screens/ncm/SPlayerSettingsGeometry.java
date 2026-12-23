@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
+
 /**
  * SPlayer 全局设置弹层的设计像素布局，对应 {@code SettingsContent.vue} 的那几个 UnoCSS 类名。
  *
@@ -21,40 +23,10 @@ final class SPlayerSettingsGeometry {
     static final double CONTENT_X = 32;
     /** 右栏 {@code py-6}：上下留白。 */
     static final double CONTENT_TOP = 24;
-    static final double ROW_PAD_X = 16;
-    static final double ROW_PAD_Y = 14;
-    /** 条目卡之间的 {@code gap-2.5}。 */
-    static final double ROW_GAP = 10;
-    /**
-     * 圆角三档，单位是 SPlayer 的 CSS 像素（{@code rounded-md/lg/xl}），绘制时经 {@link #unit} 折算。
-     *
-     * <p>不要拿 {@code SPlayerStyle.RADIUS_*} 来用：那几个常量<b>已经</b>乘过主界面的 0.6，
-     * 再当像素喂给 {@code u()} 就被缩了两次——这正是卡片看着像直角的原因。</p>
-     */
-    static final double RADIUS_MD = 6;
-    static final double RADIUS_LG = 8;
-    static final double RADIUS_XL = 12;
-    static final double ROW_RADIUS = 12;
+    // 弹层开关比工作室高 2 个设计像素。两边只共用轨道宽和滑块直径。
+    static final double SWITCH_H = 24;
     static final double ROW_MIN_HEIGHT = 56;
     static final double CONTROL_WIDTH = 200;
-    /** 分区之间的 {@code mb-8}。 */
-    static final double SECTION_GAP = 32;
-    /**
-     * {@code h3 text-lg} 的行盒高。Tailwind 的预设是 28，但 SPlayer 实测（截图：卡片顶 66 −
-     * {@code py-6} 24 − {@code mb-3} 12）是 30：用户字体 YaHei 的行高计算比预设高 2px。
-     */
-    static final double SECTION_TITLE_LINE = 30;
-    /** 分区标题到第一张卡之间的 {@code mb-3}。 */
-    static final double SECTION_TITLE_GAP = 12;
-    static final double TITLE = 24;
-    static final double BODY = 16;
-    static final double SMALL = 14;
-    static final double TINY = 12;
-    /** Tailwind 默认行高：{@code text-base} 16/24。 */
-    static final double BODY_LINE = 24;
-    /** Tailwind 默认行高：{@code text-sm} 14/20。 */
-    static final double SMALL_LINE = 20;
-
     // ---- 左栏的纵向节奏（p-5 起算，全部由 SettingsContent.vue 的类名推出来）----
     /**
      * {@code h2 text-2xl} 的墨迹中心。行盒是 20..52，但字在行盒里按字体自己的 ascent/descent 分布，
@@ -71,7 +43,7 @@ final class SPlayerSettingsGeometry {
     static final double TITLE_HIT_HEIGHT = 84;
     /** 再隔 {@code mb-5}（20）：搜索框从 96 起，高 34（{@code SInput} medium）。 */
     static final double SEARCH_TOP = 96;
-    static final double SEARCH_HEIGHT = 34;
+    static final double SEARCH_HEIGHT = SettingsMetrics.CONTROL_H;
     /**
      * 搜索框下 {@code mb-4}（16）：菜单从这里开始。实测 SPlayer 截图首行顶在 149
      * （96 + 34 + 16 + 3），比类名推出来的多 3px，按实测走。
@@ -110,7 +82,7 @@ final class SPlayerSettingsGeometry {
 
     /** 分区头自身高度：标题一行 + 到第一张卡的 {@code mb-3}。 */
     static double sectionHeight() {
-        return SECTION_TITLE_LINE + SECTION_TITLE_GAP;
+        return SettingsMetrics.SECTION_TITLE_LINE + SettingsMetrics.SECTION_TITLE_GAP;
     }
 
     /** 右栏宽度：总宽减去左栏，再扣掉 {@code px-8} 两侧。 */
@@ -125,8 +97,8 @@ final class SPlayerSettingsGeometry {
      * 不要在这里除以主界面的 {@code SPlayerStyle.UNIT} 再乘回来：那是另一把尺子（0.6），
      * 混用会把标签块放大 1.67 倍，卡片于是比 SPlayer 原版高出一大截。</p>
      */
-    static double rowHeight(double labelHeight, double controlHeight) {
-        return Math.max(labelHeight, controlHeight) + ROW_PAD_Y * 2;
+    static double rowHeight(double labelHeight, double controlHeight, double pad) {
+        return Math.max(labelHeight, controlHeight) + pad * 2;
     }
 
     private SPlayerSettingsGeometry() {

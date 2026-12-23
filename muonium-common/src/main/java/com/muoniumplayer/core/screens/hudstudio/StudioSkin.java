@@ -2,64 +2,16 @@ package com.muoniumplayer.core.screens.hudstudio;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * 工作室界面层的外观口径：SPlayer 设置弹层（{@code SettingsContent.vue}）那一套设计像素、语义色与字体。
- *
- * <h2>为什么与 {@code SPlayerSettingsSheet} 用同一组数</h2>
- * 工作室是从设置弹层点「编辑 HUD」进来的下一屏，两屏的卡片、开关、滑条、下拉必须看起来是同一个应用：
- * 行卡 {@code rounded-xl px-4 py-3.5}、控件 {@code h-8.5}、开关 {@code 40×22}、zinc 灰描边、只有强调色有彩度。
- * 这里的常量逐项对应 {@code SPlayerSettingsGeometry} / {@code SPlayerSettingsPalette}，
- * 改其中一边时另一边要一起看。
- *
- * <h2>单位</h2>
- * 全部是<b>设计像素</b>，绘制时经 {@link #u} 乘缩放系数换到布局轴。设置弹层那三件套是包私有的
- * （在 {@code ncm} 包里），工作室在另一个包，不能直接引用，也不为此放宽它们的可见性。
- */
+/** 工作室专属布局与字体。设计像素由本页换算，颜色在绘制前统一采样。 */
 final class StudioSkin {
-
-    // ──────────────── 行卡与分节 ────────────────
-
-    /** 圆角三档（{@code rounded-md / lg / xl}）。 */
-    static final double RADIUS_MD = 6, RADIUS_LG = 8, RADIUS_XL = 12;
-    /** 条目卡圆角（{@code rounded-xl}）。 */
-    static final double ROW_RADIUS = 12;
-    /** 条目卡之间的 {@code gap-2.5}。 */
-    static final double ROW_GAP = 10;
-    /** 条目卡左右内边距（{@code px-4}）。 */
-    static final double ROW_PAD_X = 16;
-    /** 条目卡上下内边距（{@code py-3.5}）。 */
-    static final double ROW_PAD_Y = 14;
-    /** 分区之间的 {@code mb-8}。 */
-    static final double SECTION_GAP = 32;
-    /** 分区标题行盒高（{@code h3 text-lg}；Tailwind 预设 28，SPlayer 截图实测 30）。 */
-    static final double SECTION_TITLE_LINE = 30;
-    /** 分区标题到第一张卡之间的 {@code mb-3}。 */
-    static final double SECTION_TITLE_GAP = 12;
-
-    // ──────────────── 字号与行盒 ────────────────
-    static final double TITLE = 24, SECTION = 18, BODY = 16, SMALL = 14, TINY = 12;
-    /** {@code text-base} 16/24。 */
-    static final double BODY_LINE = 24;
-    /** {@code text-sm} 14/20。 */
-    static final double SMALL_LINE = 20;
-
-    // ──────────────── 控件：SSwitch / SSlider / SSelect / SColor / SButton / SInput ────────────────
-    /** 开关轨道。 */
-    static final double SWITCH_W = 40, SWITCH_H = 22;
-    /** 控件统一高度（{@code h-8.5}）。 */
-    static final double CONTROL_H = 34;
-    /** 滑条数值框（{@code SNumberInput}）。 */
-    static final double FIELD_W = 72, FIELD_GAP = 8;
-    /** 下拉菜单行高与上下留白。 */
-    static final double MENU_ROW = 34, MENU_PAD = 4;
-    /** {@code SButton small}：{@code h-8 px-2.5 rounded-lg}。 */
-    static final double BUTTON_H = 32, BUTTON_PAD_X = 10;
+    static final double SWITCH_H = 22;
 
     /** 控件列宽。工作室的设置栏比设置弹层右栏窄，取比 {@code w-50} 短一档。 */
     static final double CONTROL_WIDTH = 176;
@@ -111,75 +63,14 @@ final class StudioSkin {
         unit = value;
     }
 
-    // ──────────────── 语义色（逐项取自 SPlayer color.ts 的 SOLID_PALETTE） ────────────────
+    private static SettingsPalette palette;
 
-    private static final int L_SURFACE = 0xF6F6F6;
-    private static final int L_SURFACE_PANEL = 0xFFFFFF;
-    private static final int L_SURFACE_BRIGHT = 0xFFFFFF;
-    private static final int L_ON_SURFACE = 0x18181B;
-    private static final int L_ON_SURFACE_VARIANT = 0x71717A;
-    private static final int L_OUTLINE = 0xD4D4D8;
-    private static final int L_OUTLINE_VARIANT = 0xE4E4E7;
-
-    private static final int D_SURFACE = 0x101014;
-    private static final int D_SURFACE_PANEL = 0x18181C;
-    private static final int D_SURFACE_BRIGHT = 0x48484E;
-    private static final int D_ON_SURFACE = 0xE4E4E7;
-    private static final int D_ON_SURFACE_VARIANT = 0xA1A1AA;
-    private static final int D_OUTLINE = 0x52525B;
-    private static final int D_OUTLINE_VARIANT = 0x2E2E33;
-
-    private static boolean light() {
-        return NCMTheme.isLightPreset();
+    static void beginFrame() {
+        palette = NCMTheme.settingsPalette();
     }
 
-    private static int pick(int lightValue, int darkValue) {
-        return light() ? lightValue : darkValue;
-    }
-
-    /** 设置栏、顶栏、浮层外框的底色（{@code bg-surface}）。 */
-    static int surface() {
-        return pick(L_SURFACE, D_SURFACE);
-    }
-
-    /** 行卡底色（{@code bg-surface-panel}）。 */
-    static int panel() {
-        return pick(L_SURFACE_PANEL, D_SURFACE_PANEL);
-    }
-
-    /** 下拉菜单、取色器浮层的底（{@code bg-surface-bright}）。 */
-    static int bright() {
-        return pick(L_SURFACE_BRIGHT, D_SURFACE_BRIGHT);
-    }
-
-    /** 表单控件底色：{@code bg-field} 是 surface-bright/40 叠在 panel 上，这里折算成实色。 */
-    static int field() {
-        return SPlayerStyle.mix(panel(), bright(), .40);
-    }
-
-    /** 输入框描边、分隔线（{@code border-outline}）。 */
-    static int outline() {
-        return pick(L_OUTLINE, D_OUTLINE);
-    }
-
-    /** 卡片描边（{@code border-outline-variant}）。 */
-    static int outlineVariant() {
-        return pick(L_OUTLINE_VARIANT, D_OUTLINE_VARIANT);
-    }
-
-    /** 主要文字。 */
-    static int onSurface() {
-        return pick(L_ON_SURFACE, D_ON_SURFACE);
-    }
-
-    /** 次要文字。 */
-    static int onSurfaceVariant() {
-        return pick(L_ON_SURFACE_VARIANT, D_ON_SURFACE_VARIANT);
-    }
-
-    /** 强调色：跟播放器主题走，和主界面同一套。 */
-    static int primary() {
-        return SPlayerStyle.primary();
+    static SettingsPalette colors() {
+        return palette;
     }
 
     /** 配上透明度（0..1），再乘界面层这一帧的整体透明度。 */
@@ -219,7 +110,7 @@ final class StudioSkin {
         return text == null || text.isEmpty() ? 0 : font.getStringWidthD(text);
     }
 
-    /** 两个颜色之间按比例混合，透明度取前者。 */
+    /** 两个颜色之间按比例混合，返回不透明 ARGB。 */
     static int mix(int from, int to, double amount) {
         return SPlayerStyle.mix(from, to, amount);
     }

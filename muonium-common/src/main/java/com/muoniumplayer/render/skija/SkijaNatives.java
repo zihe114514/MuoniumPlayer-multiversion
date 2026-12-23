@@ -92,10 +92,10 @@ public final class SkijaNatives {
     /** Skija 自己认的「直接从这个目录加载」开关。 */
     private static final String PROP_SKIJA_LIBRARY_PATH = "skija.library.path";
 
-    private static Boolean loaded;
+    private static volatile Boolean loaded;
     private static String mode = "未尝试";
     private static String failure;
-    private static Status status = new Status(false, SkijaNativeCatalog.mappedPlatform(),
+    private static volatile Status status = new Status(false, SkijaNativeCatalog.mappedPlatform(),
             PINNED_SKIJA_VERSION, null, null, List.of(), List.of(), null, false);
 
     private SkijaNatives() {
@@ -162,59 +162,85 @@ public final class SkijaNatives {
      * 那是用户唯一的自救路径。
      */
     public static List<String> nativeMissingLines() {
+        Rescue notice = rescue();
+        return notice == null ? List.of() : notice.lines();
+    }
+
+    /** 原版 GUI 的一次绘制只取一份快照。标题、颜色、阶段和进度保持一致。 */
+    public record Rescue(String title, List<String> lines, boolean showBar, int percent, int color) {}
+
+    public static Rescue rescue() {
         Status current = status;
+        if (current.loaded() || current.nativeFound()) return null;
+        SkijaCompanionDownload.State state = SkijaCompanionDownload.state();
+        if (state.phase() == SkijaCompanionDownload.Phase.IDLE && loaded == null) return null;
+        return describeRescue(current, state, state.phase() == SkijaCompanionDownload.Phase.DONE
+                ? com.muoniumplayer.core.update.GameRestart.statusLine() : null);
+    }
+
+    static Rescue describeRescue(Status current, SkijaCompanionDownload.State state, String restart) {
+        var pack = SkijaCompanionDownload.packFor(current.mappedPlatform());
+        String prefix = "MuoniumPlayer  ·  Skija  ";
+        String title;
+        int percent = -1;
+        boolean bar = false;
+        int color = 0xFFFFCA77;
         List<String> lines = new ArrayList<>();
-        SkijaCompanionDownload.State download = SkijaCompanionDownload.state();
-        switch (download.phase()) {
+        switch (state.phase()) {
             case DOWNLOADING -> {
-                lines.add(download.percent() >= 0
-                        ? "正在自动下载渲染原生库：" + download.percent() + "%"
-                        : "正在自动下载渲染原生库…");
-                lines.add("下载完成后重启游戏生效（通常也会自动重启，没触发就手动重进）");
+                bar = true;
+                color = 0xFF8CCEFF;
+                int progress = state.percent();
+                percent = progress <= 0 || progress >= 100 ? -1 : progress;
+                title = prefix + "1/3  " + (progress <= 0 ? "连接下载源…" : progress >= 100
+                        ? "校验下载文件…" : "下载中  " + progress + "%");
+                String size = pack == null ? "" : "  ·  " + String.format(java.util.Locale.ROOT,
+                        "%.1f MB", pack.bytes() / 1048576.0);
+                lines.add(current.mappedPlatform() + size + "  ·  " + current.pinnedVersion());
+                lines.add("请保持游戏运行，暂时无需手动安装");
             }
             case INSTALLING -> {
-                lines.add("渲染原生库已下载，正在解压安装…");
-                lines.add("装好后重启游戏生效（通常也会自动重启，没触发就手动重进）");
+                bar = true;
+                color = 0xFF8CCEFF;
+                title = prefix + "2/3  正在安装";
+                lines.add("正在解压并检查原生库，请勿关闭游戏");
             }
             case DONE -> {
-                // 装好即必须重启。自动重启（GameRestart）在真机上偶发不触发——回到主菜单的
-                // 判定、重启脚本落盘、进程退出任何一环都可能被启动器环境卡住——所以文案以
-                // 手动重启为主、倒计时为辅：两条路殊途同归，谁先到都一样生效。
-                lines.add("渲染原生库已自动装好，需要重启游戏后生效");
-                lines.add("请手动退出游戏并重新进入（自动重启偶尔不会触发）");
-                lines.add("不需要手动放置任何文件");
-                String restartLine = com.muoniumplayer.core.update.GameRestart.statusLine();
-                if (restartLine != null) {
-                    lines.add(restartLine);
-                }
+                bar = true;
+                color = 0xFF6EDAA0;
+                percent = 100;
+                title = prefix + "3/3  已安装，待重启";
+                lines.add(restart == null ? "请完全退出游戏，再通过启动器重新进入" : restart);
+                lines.add("重启后启用播放器界面，无需重复下载");
             }
             case FAILED -> {
-                lines.add("自动下载失败：" + download.detail());
+                color = 0xFFFF998D;
+                title = prefix + "自动安装未完成";
+                String reason = state.detail();
+                if (reason != null && !reason.isBlank()) {
+                    reason = reason.replace('\n', ' ').replace('\r', ' ');
+                    lines.add(reason.length() > 88 ? reason.substring(0, 88) + "…" : reason);
+                }
+                lines.add(SkijaCompanionDownload.retryHint());
                 addManualCompanionLines(lines, current);
             }
-            default -> addManualCompanionLines(lines, current);
+            default -> {
+                title = prefix + (pack == null ? "当前平台暂无自动安装包" :
+                        SkijaCompanionDownload.enabled() ? "等待检查原生库" : "自动下载已关闭");
+                addManualCompanionLines(lines, current);
+            }
         }
-        return lines;
+        return new Rescue(title, List.copyOf(lines), bar, percent, color);
     }
 
-    /**
-     * 自动下载过程此刻是否「看得见」：正在下载 / 正在安装 / 已装好待重启，三段都算。
-     * 原版 GUI 提示层据此决定要不要把整块文案与进度条一直挂着——这个过程是「首次启动」
-     * 的必经之路，缩成一行角标会让用户以为卡死了。
-     */
     public static boolean nativeDownloadVisible() {
-        SkijaCompanionDownload.Phase phase = SkijaCompanionDownload.state().phase();
-        return phase == SkijaCompanionDownload.Phase.DOWNLOADING
-                || phase == SkijaCompanionDownload.Phase.INSTALLING
-                || phase == SkijaCompanionDownload.Phase.DONE;
+        Rescue notice = rescue();
+        return notice != null && notice.showBar();
     }
 
-    /**
-     * 自动下载进度（0~100）。「下载中但拿不到总长度」时是 -1，提示层画成来回扫的
-     * 不定长动画；安装与完成阶段恒为 100。不可见时读它没有意义。
-     */
     public static int nativeDownloadPercent() {
-        return SkijaCompanionDownload.state().percent();
+        Rescue notice = rescue();
+        return notice == null ? -1 : notice.percent();
     }
 
     /** 缺库时的「手动补包」引导：包名、下载页、目标目录与自动重试承诺。 */
@@ -223,7 +249,7 @@ public final class SkijaNatives {
         lines.add("下载页：" + NATIVE_DOWNLOAD_PAGE);
         lines.add("把压缩包里的文件夹整个解压到这里：");
         lines.add(current.expectedDirectory());
-        lines.add("放好约 20 秒内自动重试，不需要重启游戏");
+        lines.add("手动安装后等待重新检测，仍未生效请重启游戏");
     }
 
     /**

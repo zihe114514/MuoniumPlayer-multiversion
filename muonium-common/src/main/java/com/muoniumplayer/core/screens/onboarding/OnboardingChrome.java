@@ -35,9 +35,7 @@ import java.awt.Color;
  *   <tr><td>面板描边</td><td>白 .8 粗 + 一条随玻璃量加深的渐变描边</td><td>{@code NCMScreen#drawScreen} 末尾</td></tr>
  * </table>
  *
- * <p>只有两处是引导自己的：<b>内容区里不画任何真控件</b>（侧栏是空壳，底栏装的是引导的导航而不是
- * 播放键），以及面板之下那层「玩家此刻看到的画面」——那是 {@link OnboardingBackdrop} 抓帧糊出来的，
- * 播放器本体靠液态玻璃透游戏画面，而引导要把整屏当背景，得自己把游戏帧读回来。</p>
+ * <p>详细设置与进入播放器前的最后一帧共用这副骨架。背景由 FirstLightFlow 独立绘制。</p>
  */
 public final class OnboardingChrome {
 

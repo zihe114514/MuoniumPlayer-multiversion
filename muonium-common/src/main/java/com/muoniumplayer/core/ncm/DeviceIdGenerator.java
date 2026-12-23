@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.ncm;
 
 import com.sun.jna.platform.win32.Advapi32Util;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 
 import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;

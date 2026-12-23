@@ -46,7 +46,8 @@ final class SidebarLayoutMotion {
     private final long delayMillis;
     private final double maxTravel;
     private final EntranceStyle entranceStyle;
-    private long startedAt = -1L;
+    private long startedAt;
+    private boolean started;
     private double residual;
     private double offset;
     private double offsetX;
@@ -70,7 +71,8 @@ final class SidebarLayoutMotion {
 
     void tick(long now, double targetY, double durationMillis) {
         if (finished) return;
-        if (startedAt < 0L) {
+        if (!started) {
+            started = true;
             startedAt = now;
             residual = entering ? entranceStyle.initialOffsetY
                     : Math.max(-maxTravel, Math.min(maxTravel, previous.y - targetY));

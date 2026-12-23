@@ -24,10 +24,15 @@ class AuthenticatedSourceHomeStaticTest {
     @DisplayName("主页展示 YouTube、Spotify 与 Apple 的推荐歌曲，而非账号歌单集合")
     void authenticatedHomeProvidersAreWired() throws IOException {
         String home = read("com/muoniumplayer/core/screens/ncm/panels/HomePanel.java");
-        assertTrue(home.contains("loadYouTubeHome()") && home.contains("accountRecommendations(60)"));
-        assertTrue(home.contains("loadSpotifyHome()") && home.contains("accountHomeShelves()"));
-        assertTrue(home.contains("recommendationSongShelves()") && home.contains("AppleChartsService")
-                && home.contains("chartTracks("));
+        String providers = read("com/muoniumplayer/core/ncm/music/HomeRecommendations.java");
+        assertTrue(home.contains("HomeRecommendations.subscribe(platform,"));
+        assertFalse(home.contains("Thread.sleep("));
+        assertTrue(home.contains("recommendations.close()"));
+        assertTrue(home.contains("recommendations.invalidated()"));
+        assertTrue(providers.contains("case YOUTUBE -> youtube()") && providers.contains("accountRecommendations(60)"));
+        assertTrue(providers.contains("case SPOTIFY -> spotify()") && providers.contains("accountHomeShelves()"));
+        assertTrue(providers.contains("recommendationSongShelves()") && providers.contains("AppleChartsService.chartTracks("));
+        assertFalse(providers.contains("getUserPlaylistsSnapshot()") || providers.contains("refreshUserPlaylists()"));
         assertTrue(home.contains("singleTrackFeed(displayedPlayLists)")
                 && home.contains("new MusicWidget(this.pendingHomeTracks.get(index)")
                 && home.contains("ScrollPanel.Alignment.VERTICAL"),
@@ -39,7 +44,7 @@ class AuthenticatedSourceHomeStaticTest {
     @Test
     @DisplayName("三家海外音源都接入搜索或收藏入口")
     void sourceActionsAreWired() throws IOException {
-        String navigation = read("com/muoniumplayer/core/screens/ncm/panels/NavigateBar.java");
+        String navigation = read("com/muoniumplayer/core/screens/ncm/panels/SidebarSections.java");
         String heart = read("com/muoniumplayer/core/screens/ncm/panels/LikeButton.java");
         assertTrue(navigation.contains("MusicPlatform.SPOTIFY") && navigation.contains("MusicPlatform.APPLE"));
         assertTrue(heart.contains("SpotifyMusicService.setTrackLiked"));

@@ -255,6 +255,16 @@ public final class ViperPresetEditor {
         return preset.text(groupKey(groupIndex), fieldKey(groupIndex, fieldIndex), fallback);
     }
 
+    /** 列表每帧检查当前启用的频段，不复制数组，也不计入隐藏频段。 */
+    boolean hasBandGain(int group, String key) {
+        int count = getInt(group, fieldIndex(group, "bandCount"), 0);
+        JsonArray gains = arrayBody(group, numericArrayField(group, fieldIndex(group, key)));
+        for (int i = 0; i < count && i < gains.size(); i++) {
+            if (gains.get(i).getAsDouble() != 0) return true;
+        }
+        return false;
+    }
+
     /** 数值数组的独立副本；BOOL_ARRAY 请使用 {@link #getBooleanArray(int, int)}。 */
     public double[] getArray(int groupIndex, int fieldIndex) {
         ViperPresetSchema.Field field = numericArrayField(groupIndex, fieldIndex);

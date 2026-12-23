@@ -133,7 +133,7 @@ class StudioPanelTest {
                 // 滑条：轨道在左、数值框在右，互不相交且都在控件列里。
                 assertTrue(row.track.right() <= row.field.x, "数值框压到了轨道");
                 assertTrue(row.field.right() <= row.control.right() + .001, "数值框跑出了控件列");
-                assertEquals(StudioSkin.FIELD_W, row.field.width, 1e-9, "数值框宽 72");
+                assertEquals(72, row.field.width, 1e-9, "数值框宽 72");
             }
             if (previous != null) {
                 assertTrue(row.box.y >= previous.box.bottom(), "上下两行重叠了");
@@ -185,6 +185,24 @@ class StudioPanelTest {
     }
 
     @Test
+    void rawWheelTracksOneNotchReversesAndStopsOnPress() {
+        StudioPanel panel = new StudioPanel();
+        Layout page = panel.layout(HudItem.LYRICS, new Rect(0, 0, 372, 200));
+        panel.advanceWheel(page, -120, 16, false);
+        double first = panel.scroll();
+        assertTrue(first > 0 && first < StudioSkin.u(48));
+        panel.advanceWheel(page, 120, 16, false);
+        assertTrue(panel.scroll() < first);
+        panel.resetScroll();
+        panel.advanceWheel(page, -120, 16, false);
+        for (int i = 0; i < 40; i++) panel.advanceWheel(page, 0, 16, false);
+        assertEquals(StudioSkin.u(48), panel.scroll(), .01);
+        panel.advanceWheel(page, -120, 16, true);
+        panel.advanceWheel(page, 0, 16, false);
+        assertEquals(StudioSkin.u(48), panel.scroll(), .01);
+    }
+
+    @Test
     void aTapOnAToggleFlipsItOnce() {
         Layout layout = new StudioPanel().layout(HudItem.SPECTRUM, BODY);
         StudioEdit edit = new StudioEdit();
@@ -197,6 +215,10 @@ class StudioPanelTest {
             assertTrue(edit.step(layout, true, x, y), "开关是瞬时动作：按下的那一帧就写值并落盘");
             assertFalse(edit.step(layout, false, x, y), "松手不该再触发一次");
             assertEquals(!before, entry.isOn(), "点一下应当只翻一次");
+            double labelX = mid(toggle.label.x, toggle.label.width);
+            assertTrue(edit.step(layout, true, labelX, y));
+            assertFalse(edit.step(layout, false, labelX, y));
+            assertEquals(before, entry.isOn(), "点开关标题也应只翻一次");
         } finally {
             if (entry.isOn() != before) entry.activate();
         }
@@ -229,8 +251,9 @@ class StudioPanelTest {
             String[] options = entry.getChoices();
             int index = -1;
             for (int i = 0; i < options.length; i++) if (options[i].equals(target)) index = i;
-            Rect item = StudioPopup.menu(entry, row.control, layout.body).items.get(index);
-            assertTrue(edit.step(layout, true, mid(item.x, item.width), mid(item.y, item.height)), "选档要落盘");
+            var menu = StudioPopup.menu(options.length, row.control, layout.body);
+            assertTrue(edit.step(layout, true, mid(menu.itemX(), menu.itemWidth()),
+                    mid(menu.itemY(index), menu.rowHeight())), "选档要落盘");
             assertEquals(target, entry.getValueText());
             assertNull(edit.openChoice(), "选完菜单要关");
         } finally {

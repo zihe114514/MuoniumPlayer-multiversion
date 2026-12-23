@@ -852,6 +852,39 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     @Override
+    public void beginTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.beginOffscreenBatch();
+    }
+
+    @Override
+    public void endTrailBatch() {
+        com.muoniumplayer.render.skija.SkijaHost.endOffscreenBatch();
+    }
+
+    @Override
+    public boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                    float planeW, float planeH, float alpha, int slot) {
+        if (poseStack == null || buffers == null || trailCanvasError
+                || w <= 0 || h <= 0 || alpha <= 0.01f
+                || slot < 0 || slot >= trailCanvasRl.length) return false;
+        ResourceLocation rl = trailCanvasRl[slot];
+        TrailTexture tex = trailCanvasTex[slot];
+        if (rl == null || tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h) return false;
+        int argb = Math.min(255, (int) (alpha * 255f)) << 24 | 0xFFFFFF;
+        RenderType type = currentGlyphType(rl);
+        VertexConsumer vc = buffers.getBuffer(type);
+        Matrix4f mat = poseStack.last().pose();
+        float uMax = (float) w / trailCanvasW[slot];
+        float vMax = (float) h / trailCanvasH[slot];
+        putHaloVertex(vc, mat, planeX, planeY, 0f, 0f, argb);
+        putHaloVertex(vc, mat, planeX, planeY + planeH, 0f, vMax, argb);
+        putHaloVertex(vc, mat, planeX + planeW, planeY + planeH, uMax, vMax, argb);
+        putHaloVertex(vc, mat, planeX + planeW, planeY, uMax, 0f, argb);
+        flushEffectBatch(rl);
+        return true;
+    }
+
+    @Override
     public boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                     float x, float y, float width, float height, float alpha) {
         if (picture == null) return false;
@@ -860,11 +893,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     }
 
     /**
-     * 绘光拖尾画布上屏：渲染层用 Skija 在 CPU 端光栅化整句径迹（多层辉光 +
-     * 沿程渐变 + 圆头圆接 + 超采样 AA），这里把像素灌进一张动态纹理、以一个
-     * quad 覆盖句字面区域 —— 整帧径迹一条纹理一次收批，圆滑无锯齿。
-     * 尺寸不变时复用纹理只重传像素（尺寸有 8px 网格量化，换行才重建）；
-     * slot 是行槽位（active 0、淡出行 1 起），各槽独立纹理互不覆盖。
+     * 绘光的 CPU 画布在这里同步上传，文字与拖尾使用同一帧的公告牌变换。
+     * 商籁使用独立槽位，走自己的 GPU 录制回放。
+     * 槽位按可见行的提交顺序分配，淡出行先于当前行，当前行不固定在第 0 槽。
+     * 各行分开存放，避免同帧上传覆盖其他行的纹理。
+     * 纹理容量不足时才扩容，实际采样范围按本次画布尺寸计算。
      */
     @Override
     public boolean drawTrailCanvas(int[] px, int w, int h,
@@ -961,17 +994,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (haloError) return null;
         if (haloRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 128, false);
-                for (int y = 0; y < 128; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float dx = (x + 0.5f) / 64f - 1f;
-                        float dy = (y + 0.5f) / 64f - 1f;
-                        float r2 = dx * dx + dy * dy;
-                        int a = (int) (255 * ((float) Math.exp(-r2 * 9f) * 0.85f
-                                + (float) Math.exp(-r2 * 2.8f) * 0.15f));
-                        img.setPixelRGBA(x, y, 0xFFFFFF | (a << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.HALO;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.20.1 没有 ResourceLocation.fromNamespaceAndPath，只有公开构造器（javap 核对）。
                 haloRl = new ResourceLocation("muoniumplayer",
@@ -1020,39 +1045,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (starError) return null;
         if (starRl == null) {
             try {
-                int size = 256;
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, size, size, false);
-                float half = size * 0.5f;
-                for (int y = 0; y < size; y++) {
-                    for (int x = 0; x < size; x++) {
-                        float nx = (x + 0.5f - half) / half;
-                        float ny = (y + 0.5f - half) / half;
-                        float r2 = nx * nx + ny * ny;
-                        // 热核：中心锐高斯亮点 + 柔和星体底光
-                        float v = (float) Math.exp(-r2 * 22f)
-                                + (float) Math.exp(-r2 * 4.5f) * 0.22f;
-                        // 4 条长轴射线：沿轴指数衰减，垂直高斯收腰且向尖端渐细
-                        float ax = Math.abs(nx);
-                        float ay = Math.abs(ny);
-                        float rayX = (float) Math.exp(-ax * 4.2f)
-                                * (float) Math.exp(-(ny * ny) * (90f + 260f * ax));
-                        float rayY = (float) Math.exp(-ay * 4.2f)
-                                * (float) Math.exp(-(nx * nx) * (90f + 260f * ay));
-                        v += (rayX + rayY) * 0.85f;
-                        // 4 条短对角芒（45°，更短更细更淡）
-                        float d45x = (nx + ny) * 0.7071f;
-                        float d45y = (ny - nx) * 0.7071f;
-                        float adx = Math.abs(d45x);
-                        float ady = Math.abs(d45y);
-                        float rayD = (float) Math.exp(-adx * 9f)
-                                * (float) Math.exp(-(d45y * d45y) * (160f + 380f * adx))
-                                + (float) Math.exp(-ady * 9f)
-                                * (float) Math.exp(-(d45x * d45x) * (160f + 380f * ady));
-                        v += rayD * 0.4f;
-                        int a = Math.min(255, (int) (255 * Math.min(1f, v)));
-                        img.setPixelRGBA(x, y, 0xFFFFFF | (a << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STAR;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.20.1 没有 ResourceLocation.fromNamespaceAndPath，只有公开构造器（javap 核对）。
                 starRl = new ResourceLocation("muoniumplayer",
@@ -1132,16 +1127,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (streakError) return null;
         if (streakRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 32, false);
-                for (int y = 0; y < 32; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float u = (x + 0.5f) / 128f * 2f - 1f;
-                        float v = (y + 0.5f) / 32f * 2f - 1f;
-                        float a = (float) Math.exp(-u * u * 3.2f)
-                                * (float) Math.exp(-v * v * 3.5f);
-                        img.setPixelRGBA(x, y, 0xFFFFFF | ((int) (255 * a) << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.STREAK;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.20.1 没有 ResourceLocation.fromNamespaceAndPath，只有公开构造器（javap 核对）。
                 streakRl = new ResourceLocation("muoniumplayer",
@@ -1180,16 +1168,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         if (ringError) return null;
         if (ringRl == null) {
             try {
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, 128, 128, false);
-                for (int y = 0; y < 128; y++) {
-                    for (int x = 0; x < 128; x++) {
-                        float dx = (x + 0.5f) / 64f - 1f;
-                        float dy = (y + 0.5f) / 64f - 1f;
-                        float r = (float) Math.sqrt(dx * dx + dy * dy);
-                        float band = (float) Math.exp(-((r - 0.62f) * (r - 0.62f)) / (2f * 0.05f * 0.05f));
-                        img.setPixelRGBA(x, y, 0xFFFFFF | ((int) (255 * band) << 24));
-                    }
-                }
+                var mask = com.muoniumplayer.core.lyrics3d.HuiguangMask.RING;
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, mask.width, mask.height, false);
+                mask.writeTo(img::setPixelRGBA);
                 DynamicTexture tex = new TrailTexture(img);
                 // 1.20.1 没有 ResourceLocation.fromNamespaceAndPath，只有公开构造器（javap 核对）。
                 ringRl = new ResourceLocation("muoniumplayer",

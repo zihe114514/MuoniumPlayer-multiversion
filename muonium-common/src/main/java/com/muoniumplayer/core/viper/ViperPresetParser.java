@@ -111,7 +111,7 @@ public final class ViperPresetParser {
             JsonObject output = new JsonObject();
             for (ViperPresetSchema.Field field : group.fields) {
                 String sourceKey = speaker ? field.spkKey : field.v1Key;
-                JsonElement raw = toElement(flat.get(sourceKey));
+                JsonElement raw = sourceKey == null ? null : toElement(flat.get(sourceKey));
                 output.add(field.key, normalizeField(field, raw, true));
             }
             body.add(group.key, output);

@@ -10,6 +10,10 @@ final class SpectrumVisualMath {
         double dt=Double.isFinite(seconds)?Math.max(0.0,Math.min(.10,seconds)):0.0;
         return target+(current-target)*(float)Math.exp(-dt*(target>current?23.0:9.0));
     }
+    static float ease(float current,float target,float attack,float release) {
+        target=finite01(target); current=finite01(current);
+        return target+(current-target)*(target>current?attack:release);
+    }
     static float finite01(float value) { return Float.isFinite(value)?Math.max(0f,Math.min(1f,value)):0f; }
     static int bars(float width,int maximum) { return Math.max(1,Math.min(maximum,(int)(width/5f))); }
     /** modernMP's logical HUD geometry: baseline at the bottom, 120px cap / 35% on short screens. */

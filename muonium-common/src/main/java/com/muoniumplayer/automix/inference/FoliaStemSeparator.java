@@ -2,20 +2,16 @@ package com.muoniumplayer.automix.inference;
 
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.ncm.music.AnalysisAudio;
+import com.muoniumplayer.core.ncm.music.acoustics.PortableStemCache;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CancellationException;
 
 /** HTDemucs ONNX 适配器。它把繁重的分离保留在下载的 Folia Python 运行时中。 */
 public final class FoliaStemSeparator {
@@ -25,82 +21,84 @@ public final class FoliaStemSeparator {
     private static final int FLOAT_BYTES = 4;
     private static final long TIMEOUT_SECONDS = 180L;
 
+    public static final class Busy extends CancellationException {}
+
     private FoliaStemSeparator() {}
 
     public static FoliaStemProfile analyse(File source, long startMillis, long lengthMillis,
                                     AnalysisAudio audio, float[] decodedMono, boolean outgoing, File material) {
         if (source == null || audio == null || lengthMillis <= 0L
-                || !FoliaModelManager.isInstalled(FoliaModelManager.Kind.HTDEMUCS)) return null;
+                || !FoliaModelManager.hasStemModel()) return null;
         File materialPart = material == null ? null : new File(material.getAbsolutePath() + ".part");
         // 推理引擎按平台各一条：安卓走进程内 ONNX Runtime，桌面走 Python 子进程。
         if (FoliaModelManager.preferOnnxInference()) {
             if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.ONNX_RUNTIME)) {
                 System.err.println("[Automix/Folia] HTDemucs ONNX 不可用: 运行包不完整（"
                         + FoliaModelManager.onnxRuntimeStatus() + "）");
-                delete(materialPart);
+                FoliaRunner.delete(materialPart);
                 return null;
             }
             if (!FoliaOnnx.available()) {
-                delete(materialPart);
+                FoliaRunner.delete(materialPart);
                 return null;   // 具体失败原因已由 FoliaOnnx 打印
             }
             try {
                 float[] mono = decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis);
                 if (mono.length < MODEL_RATE / 2) return null;
-                float[] samples = resample(mono, audio.sampleRate(), MODEL_RATE);
+                float[] samples = FoliaRunner.resample(mono, audio.sampleRate(), MODEL_RATE);
                 FoliaStemProfile profile = FoliaStemOnnx.analyse(samples, startMillis, lengthMillis,
-                        outgoing ? false : true, materialPart);
-                if (profile == null || !profile.isUsable()) {
-                    delete(materialPart);
+                        !outgoing, materialPart);
+                if (Thread.currentThread().isInterrupted() || profile == null || !profile.isUsable()) {
+                    FoliaRunner.delete(materialPart);
                     return null;
                 }
                 if (materialPart == null) {
                     profile.materialFrames = 0L;          // 出场侧只要时间戳，没有素材可发布
                 } else if (!publishMaterial(materialPart, material, profile)) {
-                    delete(materialPart);
+                    FoliaRunner.delete(materialPart);
                     profile.materialFrames = 0L;
                 }
                 return profile;
+            } catch (CancellationException cancelled) {
+                FoliaRunner.delete(materialPart);
+                return null;
             } catch (Throwable failure) {
                 System.err.println("[Automix/Folia] HTDemucs unavailable: " + failure.getMessage());
-                delete(materialPart);
+                FoliaRunner.delete(materialPart);
                 return null;
             }
         }
         if (!FoliaModelManager.isInstalled(FoliaModelManager.Kind.RUNTIME)) return null;
         File input = null, output = null, script = null;
         try {
-            float[] mono = audio.readMono(startMillis, lengthMillis);
+            float[] mono = decodedMono != null ? decodedMono : audio.readMono(startMillis, lengthMillis);
             if (mono.length < MODEL_RATE / 2) return null;
-            float[] samples = resample(mono, audio.sampleRate(), MODEL_RATE);
+            float[] samples = FoliaRunner.resample(mono, audio.sampleRate(), MODEL_RATE);
+            var kind = FoliaModelManager.stemKind();
+            if (PortablePlatform.SUPPORTED) {
+                var type = kind == FoliaModelManager.Kind.HTDEMUCS_6S
+                        ? FoliaMusicSeparator.Profile.SIX : FoliaMusicSeparator.Profile.FOUR;
+                float[][] cached = PortableStemCache.analysisWindow(source.toPath(), type, startMillis, samples.length);
+                AutomixWork.checkCancelled();
+                if (cached == null) {
+                    try (var session = new StemSession(type, new com.muoniumplayer.core.audio.ffmpeg.CancellationToken(), true)) {
+                        session.open();
+                        cached = analyseWindows(type, samples, session);
+                    }
+                }
+                AutomixWork.checkCancelled();
+                FoliaStemProfile hit = FoliaStemOnnx.evidence(samples, cached, startMillis, lengthMillis,
+                        materialPart != null, materialPart);
+                if (!hit.isUsable() || Thread.currentThread().isInterrupted()) return null;
+                if (materialPart != null && !publishMaterial(materialPart, material, hit)) hit.materialFrames = 0;
+                return hit;
+            }
             input = File.createTempFile("folia-stems-", ".f32");
             output = File.createTempFile("folia-stems-", ".json");
-            ByteBuffer bytes = ByteBuffer.allocate(samples.length * 8).order(ByteOrder.LITTLE_ENDIAN);
-            // 模型是立体声的。分析输入为单声道，因此两侧携带相同的证据；
-            // 这保留了中人声分离效果，而不会假装凭空构建立体声影像。
-            for (float value : samples) bytes.putFloat(value);
-            for (float value : samples) bytes.putFloat(value);
-            Files.write(input.toPath(), bytes.array());
-            script = materialiseScript();
-            Process process = new ProcessBuilder(FoliaModelManager.pythonExecutable().getAbsolutePath(),
-                    script.getAbsolutePath(), input.getAbsolutePath(), output.getAbsolutePath(),
-                    FoliaModelManager.path(FoliaModelManager.Kind.HTDEMUCS).getAbsolutePath(),
-                    materialPart == null ? "-" : materialPart.getAbsolutePath())
-                    .redirectErrorStream(true).start();
-            boolean exited = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            if (!exited) {
-                process.destroyForcibly();
-                process.waitFor(5L, TimeUnit.SECONDS);
-                readAll(process.getInputStream());
-                System.err.println("[Automix/Folia] HTDemucs timed out after " + TIMEOUT_SECONDS + "s");
-                return null;
-            }
-            byte[] log = readAll(process.getInputStream());
-            if (process.exitValue() != 0) {
-                System.err.println("[Automix/Folia] HTDemucs failed: "
-                        + new String(log, StandardCharsets.UTF_8));
-                return null;
-            }
+            FoliaRunner.writePlanes(input, samples, 2);
+            script = FoliaRunner.script("folia_htdemucs.py");
+            FoliaRunner.run(output, FoliaRunner.stemCommand(FoliaModelManager.pythonExecutable(),
+                    script, input, FoliaModelManager.path(kind), materialPart), TIMEOUT_SECONDS);
             JsonObject root = JsonParser.parseString(new String(Files.readAllBytes(output.toPath()),
                     StandardCharsets.UTF_8)).getAsJsonObject();
             FoliaStemProfile profile = new FoliaStemProfile();
@@ -116,26 +114,66 @@ public final class FoliaStemSeparator {
             // 时间戳证据照旧。不必为此作废整份缓存、把每首歌重新推理一遍。
             profile.vocalProjection = number(root, "vocal_projection");
             profile.materialFrames = longOr(root, "samples", -1L);
-            if (!profile.isUsable()) {
-                delete(materialPart);
+            if (Thread.currentThread().isInterrupted() || !profile.isUsable()) {
                 return null;
             }
             if (materialPart == null) {
                 profile.materialFrames = 0L;              // 出场侧只要时间戳，没有素材可发布
             } else if (!publishMaterial(materialPart, material, profile)) {
-                delete(materialPart);
                 profile.materialFrames = 0L;
             }
             return profile;
+        } catch (Busy busy) {
+            throw busy;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (CancellationException cancelled) {
+            return null;
         } catch (Throwable failure) {
             System.err.println("[Automix/Folia] HTDemucs unavailable: " + failure.getMessage());
-            delete(materialPart);
             return null;
         } finally {
-            delete(input);
-            delete(output);
-            delete(script);
+            FoliaRunner.delete(materialPart);
+            FoliaRunner.delete(input);
+            FoliaRunner.delete(output);
+            FoliaRunner.delete(script);
         }
+    }
+
+    /** 与桌面窗口分析相同的 1/4 交叠及首尾权重。管道已经将左右预测取均值。 */
+    static float[][] analyseWindows(FoliaMusicSeparator.Profile profile, float[] mono, FoliaMusicSeparator.Model model)
+            throws Exception {
+        int size = profile.size, overlap = size / 4, hop = size - overlap;
+        float[] batch = new float[2 * size];
+        float[][] prediction = new float[profile.channels][size];
+        float[][] out = new float[3][mono.length];
+        int[] stems = {0, 1, 3};
+        for (int start = 0; start < mono.length; start += hop) {
+            AutomixWork.checkCancelled();
+            int count = Math.min(size, mono.length - start);
+            boolean last = start + count == mono.length;
+            for (int c = 0; c < 2; c++) {
+                System.arraycopy(mono, start, batch, c * size, count);
+                if (last) java.util.Arrays.fill(batch, c * size + count, (c + 1) * size, 0);
+            }
+            model.infer(batch, prediction, last);
+            for (int s = 0; s < stems.length; s++) {
+                float[] values = prediction[stems[s]];
+                for (int f = 0; f < count; f++) {
+                    float v = values[f];
+                    if (!Float.isFinite(v)) throw new java.io.IOException("分轨模型电平异常");
+                    if (start != 0 && f < overlap) {
+                        float old = out[s][start + f];
+                        v = old + (v - old) * (f / (float) (overlap - 1));
+                    }
+                    out[s][start + f] = v;
+                }
+            }
+            if (last) break;
+            FoliaInferenceBudget.yieldToGame();
+        }
+        return out;
     }
 
     /**
@@ -170,44 +208,5 @@ public final class FoliaStemSeparator {
 
     private static float number(JsonObject root, String name) {
         return root.has(name) && !root.get(name).isJsonNull() ? root.get(name).getAsFloat() : -1f;
-    }
-
-    private static float[] resample(float[] input, int from, int to) {
-        if (from == to) return input;
-        int length = Math.max(1, (int) Math.round(input.length * (double) to / from));
-        float[] output = new float[length];
-        for (int i = 0; i < length; i++) {
-            double position = i * (double) from / to;
-            int a = Math.min(input.length - 1, (int) position);
-            int b = Math.min(input.length - 1, a + 1);
-            double t = position - a;
-            output[i] = (float) (input[a] * (1.0 - t) + input[b] * t);
-        }
-        return output;
-    }
-
-    private static File materialiseScript() throws Exception {
-        File file = File.createTempFile("folia-htdemucs-", ".py");
-        try (InputStream input = FoliaStemSeparator.class.getResourceAsStream(
-                "/muonium/automix/folia_htdemucs.py");
-             FileOutputStream output = new FileOutputStream(file)) {
-            if (input == null) throw new IllegalStateException("missing HTDemucs runner resource");
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        }
-        return file;
-    }
-
-    private static byte[] readAll(InputStream input) throws Exception {
-        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int read;
-        while ((read = input.read(buffer)) >= 0) output.write(buffer, 0, read);
-        return output.toByteArray();
-    }
-
-    private static void delete(File file) {
-        if (file != null) try { Files.deleteIfExists(file.toPath()); } catch (Throwable ignored) {}
     }
 }

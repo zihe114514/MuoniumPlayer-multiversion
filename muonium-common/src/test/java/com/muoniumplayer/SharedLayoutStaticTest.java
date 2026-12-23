@@ -80,11 +80,6 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/render/skija/SkijaHost.java",
             "com/muoniumplayer/api/impl/GLStateManagerImpl.java",
             "com/muoniumplayer/api/impl/OpenAPIImpl.java",
-            // --- 功能集还没对齐的（差异是历史欠账，不是 API 逼的）---
-            // HudConfig / HudSetting / HudSettingsModel 曾列在这里，2026-11-28 起七树共用共享根的一份：
-            // 三者的七份副本之间没有任何版本能力差异，只有摆放位置、注释和两处 MC 屏幕调用不同；
-            // 后者收进了各树的 compat/mc/SettingsHostAccess。新增设置项从此只改共享根一处。
-            "com/muoniumplayer/core/screens/ncm/CoverflowOverlay.java",
             // --- 26.x 改了取当前屏幕的方法名 ---
             "com/muoniumplayer/core/rendering/IslandAmbientStatus.java",
             "com/muoniumplayer/core/rendering/IslandVisibilityGate.java",
@@ -97,8 +92,23 @@ class SharedLayoutStaticTest {
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
+            // --- 播放快捷键：六树用 KeyboardHandler#keyPress 注入；1.20.1 的 Forge 生产环境
+            //     不加载本树 mixin（Forge 47 不读 mods.toml 的 [[mixins]]、发布 jar 无
+            //     MixinConfigs 清单属性），那棵树改用 compat/mc/MusicKeyPolling 键态轮询 ---
+            "com/muoniumplayer/mixin/MusicKeybindMixin.java",
+            "com/muoniumplayer/compat/mc/MusicKeyPolling.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
+            "com/muoniumplayer/mixin/DxWindowMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
+            "com/muoniumplayer/mixin/FrontendDeviceAccessor.java",
+            "com/muoniumplayer/mixin/GlDeviceAccessor.java",
+            "com/muoniumplayer/mixin/GlTextureAccessor.java",
+            // 26.2 Blaze3D / 26.3 RenderPearl window, command encoder and texture APIs.
+            "com/muoniumplayer/mixin/VulkanSurfaceMixin.java",
+            "com/muoniumplayer/compat/vulkan/SkijaVulkanLayer.java",
+            "com/muoniumplayer/compat/vulkan/VulkanLyricCanvas.java",
+            "com/muoniumplayer/compat/mc/LyricTexture.java",
+            "com/muoniumplayer/compat/vulkan/VulkanProbe.java",
             "com/muoniumplayer/mixin/RenderTargetPresentMixin.java",
             "com/muoniumplayer/mixin/MouseScrollMixin.java",
             "com/muoniumplayer/mixin/MouseButtonStateMixin.java",
@@ -164,14 +174,18 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/Port1211StaticTest.java",
             "com/muoniumplayer/Port12110StaticTest.java",
             "com/muoniumplayer/render/skija/Port2612StaticTest.java",
-            "com/muoniumplayer/core/rendering/animation/AnimationSpeedStaticTest.java",
-            "com/muoniumplayer/core/settings/PlayerFadeSpeedProbeTest.java",
             "com/muoniumplayer/render/skija/Port121StaticTest.java",
             "com/muoniumplayer/render/skija/Port262StaticTest.java",
             "com/muoniumplayer/render/skija/Port263StaticTest.java",
+            "com/muoniumplayer/render/skija/Port264StaticTest.java",
             // 26.x present/NativeImage 接口不同于旧树，仅主开发树运行真实版本探针。
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
+            "com/muoniumplayer/compat/d3d12/DxInteropTest.java",
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPixelsTest.java",
+            // 26.3 树内字形图集页的像素/上传守卫：直接构造原版 NativeImage，并钉住 26.x
+            // writeToTexture 子矩形重载的调用形态；NativeImage 接口与各树的 Bridge 实现都不同，
+            // 只在主开发树运行。2026-12-11 文件已入库但漏登记，守卫一直红；2026-12-12 补登。
+            "com/muoniumplayer/compat/mc/LyricGlyphAtlasBridgePixelsTest.java",
             // 并行用户测试：只依赖 26.3 树内包可见的 WorldBillboard.CanvasPictureCache；
             // 其余六树未定义该内部 API。检查 Picture/纹理身份、像素尺寸及失效契约。
             // 仅登记版本归属，不代表本次已运行，也不属于设置中心验证成果。
@@ -201,6 +215,22 @@ class SharedLayoutStaticTest {
 
     private static final List<String> LOADER_SYMBOLS = Arrays.asList(
             "net.fabricmc.", "net.neoforged.", "net.minecraftforge.", "cpw.mods.");
+
+    @Test
+    @DisplayName("Coverflow 界面、专辑分组和淡入速度契约由七树共享")
+    void coverflowAndAnimationTestsAreShared() {
+        for (String name : List.of("CoverflowOverlay.java", "CoverflowAlbums.java")) {
+            Path relative = Paths.get("com/muoniumplayer/core/screens/ncm", name);
+            assertTrue(Files.isRegularFile(ProjectPaths.sharedJava().resolve(relative)), name);
+            assertFalse(Files.exists(ProjectPaths.versionJava().resolve(relative)), name);
+        }
+        for (String name : List.of("settings/PlayerFadeSpeedProbeTest.java",
+                "rendering/animation/AnimationSpeedStaticTest.java", "screens/ncm/CoverflowAlbumsTest.java")) {
+            Path relative = Paths.get("com/muoniumplayer/core", name);
+            assertTrue(Files.isRegularFile(commonTestJava().resolve(relative)), name);
+            assertFalse(Files.exists(testJavaRoot().resolve(relative)), name);
+        }
+    }
 
     @Test
     @DisplayName("共享根与本树根没有同名文件 —— 类重复不该等到编译才发现")

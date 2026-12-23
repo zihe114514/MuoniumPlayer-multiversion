@@ -22,6 +22,9 @@ public final class ConfirmationOverlay extends NCMPanel {
     private final boolean consent;
     /** 只读信息面板（如播放栏的「输出信息」）：正文按给定行原样排，底部只有「关闭」，不触发回调。 */
     private final String[] infoLines;
+    private final java.util.BitSet noticeHeaders = new java.util.BitSet();
+    private boolean noticeHistory;
+    private int labelCount;
     private boolean resolved;
     private final NcmExpressiveLayout layout = new NcmExpressiveLayout();
     private final SheetClock clock = new SheetClock();
@@ -46,10 +49,13 @@ public final class ConfirmationOverlay extends NCMPanel {
         this.infoLines = infoLines;
     }
 
-    /**
-     * 只读信息面板。{@code lines} 每一项就是一行，不自动折行——一行一个「名称：值」，自动折行
-     * 反而会让上下两行的值对不齐。底部只有「关闭」。
-     */
+    static ConfirmationOverlay notices(List<String> notices) {
+        ConfirmationOverlay overlay = info("最近提醒", notices);
+        overlay.noticeHistory = true;
+        return overlay;
+    }
+
+    /** 只读信息默认按原行展示，最近提醒另按可用宽度排版。 */
     public static ConfirmationOverlay info(String title, List<String> lines) {
         return new ConfirmationOverlay(title, "", "关闭", null,
                 lines == null ? new String[0] : lines.toArray(new String[0]));
@@ -88,9 +94,12 @@ public final class ConfirmationOverlay extends NCMPanel {
 
     @Override
     public void onInit() {
+        Panel content = new Panel();
+        labelCount = 0;
         setBeforeRenderCallback(() -> {
             presentation = TransitionCurveCache.MOTION.at(clock.tick());
             wrapMessage(Math.max(1, NcmExpressive.dialogWidth(this, 560) - MESSAGE_INSET * 2));
+            if (noticeHistory) ensureLabels(content, messageLines.length);
         });
         Panel dialog = NcmExpressive.shell(this, 560,
                 () -> MESSAGE_TOP + messageBlockHeight + actionReserve(NcmExpressive.dialogWidth(this, 560)) + 20,
@@ -109,20 +118,13 @@ public final class ConfirmationOverlay extends NCMPanel {
                     Math.max(1, available - (messageBlockHeight > available ? 40 : 0)));
             body.setPosition(24, top);
         });
-        Panel content = new Panel();
         body.addChild(content);
         content.setBeforeRenderCallback(() -> content.setBounds(Math.max(1, body.getWidth()), messageBlockHeight));
         NcmExpressive.surface(content, 0, 0,
                 content::getWidth, () -> messageBlockHeight, 20, () -> NcmExpressivePalette.live().container());
         // 信息面板的行数由调用方决定，不设 8 行上限；正文区本来就可滚动。
         int rowCount = this.infoLines == null ? MAX_MESSAGE_LINES : this.infoLines.length;
-        for (int index = 0; index < rowCount; index++) {
-            final int lineIndex = index;
-            NcmExpressive.label(content,
-                    () -> lineIndex < messageLines.length ? messageLines[lineIndex] : "", FontManager.pf32,
-                    () -> 16, () -> 20 + lineIndex * lineHeight(), () -> content.getWidth() - 32,
-                    () -> NcmExpressivePalette.live().containerInk());
-        }
+        ensureLabels(content, rowCount);
         Panel readControls = new Panel() {
             @Override
             protected boolean shouldClickChildren(double mouseX, double mouseY) {
@@ -170,12 +172,32 @@ public final class ConfirmationOverlay extends NCMPanel {
                 () -> NcmExpressive.BUTTON_HEIGHT, () -> resolve(true));
     }
 
+    private void ensureLabels(Panel content, int count) {
+        while (labelCount < count) {
+            final int lineIndex = labelCount++;
+            NcmExpressive.label(content,
+                    () -> lineIndex < messageLines.length ? messageLines[lineIndex] : "", FontManager.pf32,
+                    () -> 16, () -> 20 + lineIndex * lineHeight() + noticeSpacing(lineIndex),
+                    () -> content.getWidth() - 32,
+                    () -> noticeHeaders.get(lineIndex) ? NcmExpressivePalette.live().primary()
+                            : NcmExpressivePalette.live().containerInk());
+        }
+    }
+
+    private double noticeSpacing(int index) {
+        if (!noticeHistory) return 0;
+        int gaps = -1;
+        for (int i = noticeHeaders.nextSetBit(0); i >= 0 && i <= index; i = noticeHeaders.nextSetBit(i + 1)) gaps++;
+        return Math.max(0, gaps) * 14.0;
+    }
+
     private static double actionReserve(double width) {
         return width < 420 ? 156 : 98;
     }
 
     /** 抬头那一行小字：信息面板、授权说明、普通确认各说各的。 */
     private String kickerLabel() {
+        if (noticeHistory) return "本次运行 · 最近 12 条";
         if (this.infoLines != null) return "播放与输出";
         return this.consent ? "账号与隐私" : "操作确认";
     }
@@ -185,9 +207,25 @@ public final class ConfirmationOverlay extends NCMPanel {
     }
 
     private void wrapMessage(double contentWidth) {
+        if (noticeHistory) {
+            long revision = FontManager.pf32 == null ? -1 : FontManager.pf32.metricsRevision();
+            if (wrappedFontRevision != revision || Math.abs(contentWidth - wrappedForWidth) >= .5) {
+                wrappedForWidth = contentWidth;
+                wrappedFontRevision = revision;
+                noticeHeaders.clear();
+                List<String> lines = new ArrayList<>();
+                for (String notice : infoLines) {
+                    if (notice.contains("\n")) noticeHeaders.set(lines.size());
+                    Collections.addAll(lines, NcmExpressive.wrap(FontManager.pf32, notice, contentWidth));
+                }
+                messageLines = lines.toArray(new String[0]);
+            }
+            messageBlockHeight = messageLines.length * lineHeight() + noticeSpacing(messageLines.length) + 20;
+            return;
+        }
         if (this.infoLines != null) {
             // 信息面板：行由调用方断好，这里只量高度；行数不设上限，正文区本来就可滚动。
-            messageLines = this.infoLines.clone();
+            messageLines = this.infoLines;
             messageBlockHeight = Math.max(48, messageLines.length * lineHeight() + 16);
             return;
         }

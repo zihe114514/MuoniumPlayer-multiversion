@@ -1,0 +1,67 @@
+package com.muoniumplayer.core.settings;
+
+import com.google.gson.JsonObject;
+import com.muoniumplayer.core.screens.hud.HudSettingsModel;
+import com.muoniumplayer.render.d3d12.RenderMode;
+import java.util.Arrays;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RenderModeTest {
+    private final String backend = RenderMode.key();
+    private final int fps = RenderMode.fps();
+
+    @AfterEach
+    void restore() {
+        RenderMode.stopped();
+        RenderMode.load(backend, fps);
+    }
+
+    @Test
+    void rendererIsLocalOnlyAndDoesNotTravelWithPresets() {
+        var page = Arrays.stream(HudSettingsModel.categories())
+                .filter(category -> category.title.equals("渲染方式")).findFirst().orElseThrow();
+        var controls = page.groups[0].entries;
+        controls[0].setChoice("跟随游戏");
+        assertFalse(RenderMode.requested());
+        assertFalse(controls[1].isVisible());
+        controls[0].setChoice("Direct3D 12");
+        assertTrue(controls[1].isVisible());
+        controls[1].setChoice("90 FPS");
+        JsonObject local = HudConfig.localSnapshot();
+        assertEquals("dx12", local.get("renderBackend").getAsString());
+        assertEquals(90, local.get("dx12Fps").getAsInt());
+        JsonObject preset = HudConfig.toJson();
+        assertFalse(preset.has("renderBackend"));
+        assertFalse(preset.has("dx12Fps"));
+        RenderMode.load("host", 60);
+        HudConfig.applyJson(local);
+        assertEquals("host", RenderMode.key());
+        assertEquals(60, RenderMode.fps());
+        RenderMode.load(local.get("renderBackend").getAsString(), local.get("dx12Fps").getAsInt());
+        assertEquals("Direct3D 12", controls[0].getValueText());
+        assertEquals("90 FPS", controls[1].getValueText());
+        if (RenderMode.eligible()) {
+            RenderMode.running(1280, 720, false);
+            var info = page.groups[1].entries;
+            assertTrue(info[0].getValueText().contains("1280 × 720"));
+            assertTrue(info[2].getValueText().contains("独立线程"));
+            RenderMode.fallback(new IllegalStateException(new UnsatisfiedLinkError("ABI mismatch")));
+            assertTrue(info[0].getValueText().contains("未启用"));
+            assertTrue(info[2].getValueText().contains("不匹配"));
+        }
+    }
+
+    @Test
+    void invalidPreferencesKeepRendererAndSubmissionPeriodSafe() {
+        RenderMode.load("unknown", 500);
+        assertFalse(RenderMode.requested());
+        assertEquals(240, RenderMode.fps());
+        RenderMode.load("host", -1);
+        assertTrue(RenderMode.fps() >= 1 && RenderMode.fps() <= 240);
+        RenderMode.limit(0);
+        assertEquals(1, RenderMode.fps());
+    }
+}

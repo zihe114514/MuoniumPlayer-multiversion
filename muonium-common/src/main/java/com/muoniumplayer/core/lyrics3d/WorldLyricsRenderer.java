@@ -1,9 +1,10 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import com.muoniumplayer.core.rendering.font.GpuTextGlow;
+import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.logging.LogManager;
-import com.muoniumplayer.core.utils.logging.Logger;
+import com.muoniumplayer.render.skija.GlGlyphWorker;
 
 import java.util.List;
 
@@ -12,14 +13,9 @@ import java.util.List;
  *
  * <p>与宿主的契约（树侧 WorldBillboard 实现）：</p>
  * <ul>
- *   <li>{@link Host#pushBillboard(rx, ry, rz, yaw, pitch, scale)} —— 公告牌矩阵：
- *       translate → rotateY(-yaw) → rotateX(pitch)
- *       → scale(-s,-s,s)。之后宿主按「MC 字体坐标」画字（x 右、y 下、原点是平面中心）；</li>
- *   <li>{@link Host#drawPixelText(text, x, y, argb, shadow)} —— 原版字体一批
- *       （原版 vanillaText 口径：阴影单独画在字前，SEE_THROUGH + FULL_BRIGHT）；</li>
- *   <li>{@link Host#drawSmoothGlyph(c, x, y, baselinePx, sizePx, rgb, alpha, rot, dx, dy, sc)}
- *       —— 平滑字体单字（纹理烘焙档）；</li>
- *   <li>{@link Host#popBillboard()}。</li>
+ *   <li>{@link Host#pushBillboard} 建立相机相对的公告牌平面；</li>
+ *   <li>{@link Host#drawPixelText} 提交像素字，{@link Host#drawSmoothGlyph} 分别指定墨色与晕色；</li>
+ *   <li>{@link Host#popBillboard()} 还原矩阵。合批和最终提交时机由各树宿主负责。</li>
  * </ul>
  *
  * <p>坐标口径：push 之后画的是「文字像素坐标」，一行字的 y 是
@@ -27,7 +23,7 @@ import java.util.List;
  */
 public final class WorldLyricsRenderer {
 
-    /** 诊断开关（与树侧同一个 -D 属性）。trace 每帧最多一行，避免刷爆日志。 */
+    /** 与树侧共用的诊断开关。无可见行提示由 traceThrottled 限频。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
     private static long lastTraceNanos;
 
@@ -42,7 +38,7 @@ public final class WorldLyricsRenderer {
         return false;
     }
 
-    /** 宿主能力。树侧实现（1.21.1 的 WorldBillboard）。 */
+    /** 七棵版本树各自的 WorldBillboard 实现此契约。 */
     public interface Host {
         /**
          * 公告牌矩阵 push：移到镜头相对坐标 (rx,ry,rz)，
@@ -57,18 +53,14 @@ public final class WorldLyricsRenderer {
         void drawPixelText(String text, float x, float y, int argb, boolean shadow);
 
         /**
-         * 原版样式的行级光晕（辉光开关开 + 现代档关时由渲染层调用）：
-         * 在当前公告牌平面内、文字之前画一个光晕 quad 垫底。
-         *
+         * 像素字和行级辉光模式使用的垫底光晕。宿主必须提供四参数入口，
+         * 需要独立纹理槽时再覆写带槽位的入口。
          * @param text      已显现前缀（逐字渐显期间光晕跟着已出的字走）
          * @param widthPx   行宽（设计像素，MC 字体量）
          * @param glowColor 光晕颜色（低 24 位）
          * @param alpha     整行 alpha（进出场乘数）
          */
-        default void drawGlowBackdrop(String text, float widthPx,
-                                      int glowColor, float alpha) {
-            drawGlowBackdrop(text, widthPx, glowColor, alpha, 0);
-        }
+        void drawGlowBackdrop(String text, float widthPx, int glowColor, float alpha);
 
         /**
          * 带槽位的行级光晕。26.x 的几何提交是延迟展开的，同一帧可能有多行
@@ -90,14 +82,14 @@ public final class WorldLyricsRenderer {
         /**
          * 平滑字体单字（纹理烘焙档）。(x, y) 是字的顶部；rot/dx/dy/sc 是姿态
          * 四量（0/0/0/1 = 不动），宿主在纹理四边形上实现旋转/位移/缩放；
-         * glowMul 是发光强度乘数（简洁模式恒 1；心象模式下正在唱的块 1、
-         * 其余块 0.35 —— 宿主据此选发光烘焙档），alpha 是顶点透明度。
+         * glowMul 是发光强度乘数，包含动效及环境亮度的调制。
+         * alpha 是顶点透明度。
          *
-         * @param glowColorRgb 晕格的发光颜色（低 24 位）——由渲染层按发光颜色
-         *                     模式逐字解析后传入（跟随字色/自定义色板），
-         *                     宿主不再读全局设置
-         * @param glowOn       本字是否画晕层。false = 宿主零开销跳过晕格
-         *                     （发光关/强度≈0/未唱字压晕档），墨格照画
+         * 简写入口使用白色晕格和传入的墨色，按强度阈值决定是否绘制晕层。
+         * 完整入口由渲染层逐字传入以下参数：
+         * glowOn 决定是否绘制晕层，关闭时仍画墨格；
+         * glowColorRgb 指定晕色，inkRgb 指定墨色。
+         * 两者都使用低 24 位颜色。
          */
         default void drawSmoothGlyph(char c, float x, float y, float sizePx,
                                      int rgb, float alpha, float rot, float dx, float dy, float sc,
@@ -111,13 +103,13 @@ public final class WorldLyricsRenderer {
                              int rgb, float alpha, float rot, float dx, float dy, float sc,
                              float glowMul, boolean glowOn, int glowColorRgb, int inkRgb);
 
-        /** Hollow glyph outline from the cached Skija stroke atlas; optional typography accent. */
+        /** 使用描边图集绘制空心装饰字。 */
         default void drawOutlinedGlyph(char c, float x, float y, float sizePx,
                                        int rgb, float alpha, float rot, float dx, float dy, float sc,
                                        float strokeWidthPx) {
         }
 
-        /** Vertex-tinted filled glyph mask for chromatic fringe copies. */
+        /** 用顶点颜色给字形遮罩着色，绘制色散副本。 */
         default void drawTintedGlyph(char c, float x, float y, float sizePx,
                                      int rgb, float alpha, float rot, float dx, float dy, float sc) {
         }
@@ -136,21 +128,10 @@ public final class WorldLyricsRenderer {
         }
 
         /**
-         * 绘光拖尾画布上屏（Skija 光栅化版拖尾的首选通路）：渲染层把整句所有
-         * 飞行径迹用 Skija Path 画进一块 CPU 位图（三层辉光 + 沿程渐变 + 圆头
-         * 圆接 + 超采样 AA），每帧把像素交给宿主上传纹理、以<b>一个 quad</b> 覆盖
-         * 句字面区域 —— 取代逐字 {@link #drawTrail} quad 带的硬边锯齿。
+         * CPU 拖尾上传入口。GPU 不可用或拒绝本帧时，整行四层描边合成一张位图提交。
          *
-         * <p>px 是直通 ARGB（a&lt;&lt;24|r&lt;&lt;16|g&lt;&lt;8|b）行主序、尺寸 w×h；
-         * (planeX, planeY) 是该区域左上角的文字像素坐标（公告牌平面系）、
-         * planeW/planeH 是区域尺寸（设计像素，= w/h ÷ 超采样倍率）；alpha 是
-         * 整体透明度乘子（径迹各自的 alpha 已烘进像素，通常传 1）。
-         * <b>slot</b> 是本行画布槽位（active 行 0、淡出行 1、2、…按淡出行序号）：
-         * 同一帧可能有两行都处于拖尾窗口（短句/seek），而 26 系宿主的几何提交
-         * 是延迟展开的 —— 若所有行共用一张纹理，后上传的行会覆盖先提交 quad
-         * 的像素，拖尾整块串位。宿主按 slot 各持一张纹理（或忽略 slot ——
-         * 即时发射顶点的实现不受影响）。</p>
-         *
+         * <p>px 为按行连续的直通 ABGR，尺寸为 w×h。planeX、planeY 和宽高使用公告牌设计像素。
+         * slot 按可见行提交顺序分配，不固定绑定当前行；同帧不同槽不能相互覆盖。</p>
          * <p>宿主实现：尺寸不变时复用纹理只重传像素；<b>吃下了本帧像素（quad
          * 已提交）返回 true</b>，纹理创建失败/熔断/暂不支持返回 false —— 渲染层
          * 据此降级：连续失败时停用画布通路、退回 {@link #drawTrail} quad 带，
@@ -163,7 +144,7 @@ public final class WorldLyricsRenderer {
             return false;
         }
 
-        /** True only when GPU execution and same-frame CPU replay are available. */
+        /** 宿主是否能同步消费 GPU 拖尾录制结果。 */
         default boolean supportsGpuTrailCanvas() {
             return false;
         }
@@ -172,13 +153,25 @@ public final class WorldLyricsRenderer {
             return false;
         }
 
-        /** Synchronously consumes the full Sonnet scene; the host owns the destination texture. */
+        /** 同步消费商籁场景，目标纹理由宿主持有。 */
         default boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                          float x, float y, float width, float height, float alpha) {
             return false;
         }
 
-        /** Picture is consumed synchronously; the caller closes it after this method returns. */
+        default void beginTrailBatch() {
+        }
+
+        default void endTrailBatch() {
+        }
+
+        /** 用原绘制矩形提交上次成功上传的拖尾纹理，公告牌变换仍跟随当前相机。 */
+        default boolean reuseTrailCanvas(int w, int h, float planeX, float planeY,
+                                         float planeW, float planeH, float alpha, int slot) {
+            return false;
+        }
+
+        /** 宿主必须同步使用绘图命令，返回后调用方立即关闭。 */
         default boolean drawGpuTrailCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                            float planeX, float planeY, float planeW, float planeH,
                                            float alpha, int slot) {
@@ -227,10 +220,7 @@ public final class WorldLyricsRenderer {
         }
 
         /**
-         * 歌词公告牌所在环境的感知亮度 0..1（1 = 明亮白天/有光源，0 = 漆黑深夜）。
-         * 绘光模式用它调制未唱字的可见性：白天冷暗档靠暗度对比，夜晚切自发光
-         * 冰蓝靠亮度对比（folia 里未唱字被光场照亮的 3D 等价物）。
-         * 宿主按各自版本的 API 采样（天空暗度 + 公告牌处方块光）；默认 1 = 白天。
+         * 相机位置的环境亮度，范围 0..1。整帧共用一次采样；默认值表示明亮环境。
          */
         default float worldLightLevel() {
             return 1f;
@@ -238,16 +228,6 @@ public final class WorldLyricsRenderer {
 
         /** 平滑字体的单字宽（同字号）。 */
         float smoothCharWidth(char c, float sizePx);
-
-        /**
-         * 同页字形合批（性能）：flush 前的 drawSmoothGlyph 只入缓冲不收批，
-         * flush 时把同一图集页的字形一次 endBatch —— 一句 40 字从 ~120 次
-         * flush 降到每页 1 次。宿主不实现时 drawSmoothGlyph 仍逐字收批
-         * （行为不变，只是慢）。pageKey 由宿主定义（页句柄即可）。
-         */
-        default void flushGlyphBatch(Object pageKey) {
-        }
-
     }
 
     /** 连续绘制失败熔断阈值；只锁定当前共享渲染样式，不触碰宿主的独立锁。 */
@@ -255,7 +235,6 @@ public final class WorldLyricsRenderer {
     private static int consecutiveFailures;
     private static int lastStyle = -1;
     private static boolean sonnetCanvasFailed;
-    private static final Logger LOGGER = LogManager.getLogger("MuoniumPlayer/WorldLyrics");
 
     /**
      * 每帧入口。连续 {@value #MAX_CONSECUTIVE_FAILURES} 帧失败时暂停当前样式，
@@ -280,7 +259,7 @@ public final class WorldLyricsRenderer {
             return true;
         } catch (Throwable t) {
             if (consecutiveFailures == 0) {
-                LOGGER.warn("3D 歌词渲染失败，本帧跳过", t);
+                LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("3D 歌词渲染失败，本帧跳过", t);
             }
             consecutiveFailures++;
             if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
@@ -307,20 +286,107 @@ public final class WorldLyricsRenderer {
         sonnetCanvasFailed = false;
     }
 
-    /** Render-thread teardown before Skija shutdown, on world exit, or when lyrics are disabled. */
+    /** 渲染线程在退出世界、禁用歌词或关闭 Skija 前释放资源。 */
     public static void releaseResources() {
         clearBrokenLatch();
+        releaseTrails();
+        trailCanvasDisabled = false;
+        trailCanvasFailStreak = 0;
+        cachedPalette = cachedCoverLut = null;
+        LyricGlyphAtlas.cancelPrewarm();
+        GpuTextGlow.releaseGlFields();
+        RowGlowSprite.close();
         SonnetCanvasRenderer.release();
     }
 
-    /** GUI heartbeat releases the word plane after world rendering has stopped (e.g. title screen). */
+    private static final long TRAIL_INTERVAL_NANOS = animationIntervalNanos("muonium.lyrics3d.trailFps");
+
+    /** 默认跟随游戏渲染帧。只在用户显式指定正数时限制离屏画布的更新频率。 */
+    static long animationIntervalNanos(String property) {
+        int fps = Integer.getInteger(property, 0);
+        return fps > 0 ? 1_000_000_000L / fps : 0L;
+    }
+
+    /** 同一播放时刻可以复用。回拖、跳转与时钟倒退不应等到下个刷新周期。 */
+    static boolean reuseAnimationTime(long previousMs, long currentMs, long previousNanos,
+                                      long nowNanos, long intervalNanos) {
+        if (currentMs == previousMs) return true;
+        return intervalNanos > 0 && currentMs > previousMs && currentMs - previousMs < 100
+                && nowNanos >= previousNanos && nowNanos - previousNanos < intervalNanos;
+    }
+
+    // 缓存只登记成功提交的纹理。位置与尺寸必须来自同一帧，否则网格原点变化会让旧图整块跳动。
+    private static final class TrailSlot {
+        Host host;
+        WorldLyricsState.SpawnedLine owner;
+        int fontGeneration;
+        long nanos, elapsedMs;
+        float alpha;
+        int inkRgb, glowMode, glowRgb;
+        int[] palette;
+        String keywords;
+        float x, y, width, height;
+        int pixelWidth, pixelHeight;
+
+        void clear() {
+            host = null;
+            owner = null;
+            palette = null;
+            keywords = null;
+        }
+
+        boolean reuse(Host current, WorldLyricsState.Row row, int index, long now, long elapsed,
+                      WorldLyricsSettings settings, int ink) {
+            return host == current && owner == row.floating
+                    && reuseAnimationTime(elapsedMs, elapsed, nanos, now, TRAIL_INTERVAL_NANOS)
+                    && fontGeneration == LyricGlyphAtlas.fontGeneration() && alpha == row.alpha
+                    && inkRgb == ink && glowMode == (settings.glowEnabled ? settings.glowColorMode : -1)
+                    && glowRgb == settings.glowColorRgb && keywords == settings.keywordColors
+                    && palette == (settings.coverColorGradient ? settings.coverPalette() : null)
+                    && current.reuseTrailCanvas(pixelWidth, pixelHeight, x, y, width, height, 1f, index);
+        }
+    }
+
+    private static final TrailSlot[] TRAIL_SLOTS = {new TrailSlot(), new TrailSlot(), new TrailSlot(), new TrailSlot()};
+
+    private static boolean trailCanvasUsed;
+
+    private static void releaseTrails() {
+        // 未启用绘光时不触发画布类的原生画笔初始化。
+        if (trailCanvasUsed) {
+            HuiguangTrailCanvas.close();
+            trailCanvasUsed = false;
+        }
+        for (TrailSlot slot : TRAIL_SLOTS) slot.clear();
+        spotRow = null;
+        spotLastElapsedMs = Long.MIN_VALUE;
+    }
+
+    /** 离开世界后仍由 GUI 心跳回收闲置资源。 */
     public static void releaseIdleResources() {
-        SonnetCanvasRenderer.releaseIfIdle(System.nanoTime());
+        long now = System.nanoTime();
+        LyricGlyphAtlas.releaseIfIdle(now);
+        RowGlowSprite.releaseIfIdle(now);
+        GpuTextGlow.releaseIdleGlFields(now);
+        SonnetCanvasRenderer.releaseIfIdle(now);
+        preparePlaybackWorkers();
+        if (GlGlyphWorker.available()) LyricGlyphAtlas.prepareWindow(now);
+    }
+
+    /** The HUD can be cached or hidden for the entire intro. Advance worker startup from
+     * the empty world pass too, without allocating atlas pages or priming the window GL pipeline. */
+    public static void preparePlaybackWorkers() {
+        var atlas = LyricGlyphAtlas.host();
+        if (atlas != null && WorldLyricsSettings.prepareTrails()) LyricGlyphAtlas.prepareEffectMasks();
+        if (atlas != null && WorldLyricsSettings.prepareEffects() && atlas.supportsGpuGlow()) {
+            GlGlyphWorker.tick();
+        } else GlGlyphWorker.stop();
     }
 
     private static void renderGuarded(WorldLyricsState state, WorldLyricsState.CameraView camera,
                                       WorldLyricsSettings settings, Host host, long nowNanos) {
         if (broken || !settings.enabled || !WorldLyricsState.hasLyrics() || camera == null || host == null) {
+            LyricGlyphAtlas.cancelPrewarm();
             SonnetCanvasRenderer.release();
             return;
         }
@@ -331,52 +397,107 @@ public final class WorldLyricsRenderer {
         renderSnapshot(state, camera, settings, host, nowNanos, snap);
     }
 
-    /** The live dispatch after the track/snapshot gate; also exercised by the native integration probe. */
+    /** 当前曲目校验后的实际渲染入口，所有行使用同一份播放快照。 */
     static void renderSnapshot(WorldLyricsState state, WorldLyricsState.CameraView camera,
                                WorldLyricsSettings settings, Host host, long nowNanos,
                                com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot snap) {
         WorldLyricsState.Frame frame = state.update(camera, settings, nowNanos,
                 snap.playing, snap.positionMs);
-        // Sonnet owns a multi-line scene, including guides BEFORE its first lyric and cleanup AFTER
-        // the last line. The legacy active/fading-row gate must never truncate that scene timeline.
-        if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
-            HuiguangTrailCanvas.close();
-            return;
-        }
-        if (frame == null || frame.rows.isEmpty()) {
-            if (TRACE && !traceThrottled()) {
-                System.out.println("[WorldLyrics/trace] hasLyrics=true 但本帧无行可画"
-                        + "（playing=" + snap.playing + " posMs=" + snap.positionMs + "）");
+        boolean async = snap.playing && settings.styleModern && !settings.sonnet
+                && (settings.huiguang || settings.cadenza) && settings.glowEnabled && settings.glowStrength > .02f
+                && settings.glowMode() == WorldLyricsState.GLOW_CLASSIC
+                && settings.glowTier == TextGlow.GLOW_TIER_ULTRA;
+        var atlas = LyricGlyphAtlas.host();
+        if (async && atlas != null && atlas.supportsGpuGlow()) GlGlyphWorker.tick();
+        host.beginTrailBatch();
+        try {
+            // 商籁有独立的前导和收尾，即使没有活动行也必须先处理完整场景。
+            if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
+                LyricGlyphAtlas.cancelPrewarm();
+                releaseTrails();
+                return;
             }
+            LyricLine upcoming = settings.styleModern ? state.upcomingLyric() : null;
+            // 前奏或间奏没有可见行时，照常分帧准备即将显示的字。暂停和远期歌词不占用预算。
+            boolean early = snap.playing && !settings.sonnet && upcoming != null
+                    && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
+            if (frame == null || frame.rows.isEmpty()) {
+                if (early) prewarmNextLine(upcoming, settings, inkColor(settings), nightLevel(host),
+                        upcoming.timestamp - snap.positionMs, state.upcomingEndMs());
+                else LyricGlyphAtlas.cancelPrewarm();
+                releaseTrails();
+                if (TRACE && !traceThrottled()) {
+                    System.out.println("[WorldLyrics/trace] hasLyrics=true 但本帧无行可画"
+                            + "（playing=" + snap.playing + " posMs=" + snap.positionMs + "）");
+                }
+                return;
+            }
+
+            // 亮度来自相机而非公告牌。各行及预热用同一套环境和配色，避免换行时重复查世界。
+            int inkRgb = inkColor(settings);
+            int[] coverLut = settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null;
+            LyricLine live = async && GlGlyphWorker.available() ? state.justStarted(snap.positionMs) : null;
+            float night = 0f;
+            int canvasSlot = 0;
+            for (int i = 0; i < frame.rows.size(); i++) {
+                WorldLyricsState.Row row = frame.rows.get(i);
+                if (row.alpha <= 0.01f) continue;
+                if (canvasSlot == 0) {
+                    night = nightLevel(host);
+                    if (live != null) LyricGlyphAtlas.acceptVisible(live, state.activeEndMs(), settings,
+                            inkRgb, night, coverLut);
+                }
+                drawRow(row, settings, host, snap.positionMs, nowNanos, canvasSlot++, inkRgb, coverLut, night);
+            }
+            boolean anyDrawn = canvasSlot != 0;
+            // No intro or a seek can leave the current line only partially warm. Visible draws
+            // have first claim on the frame budget. Never steal the next line's short lead.
+            if (live == null || !anyDrawn || early || !LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings,
+                    inkRgb, night, coverLut)) {
+                prewarmNextLine(anyDrawn || early ? upcoming : null,
+                        settings, inkRgb, !anyDrawn && early ? nightLevel(host) : night,
+                        early && !anyDrawn ? upcoming.timestamp - snap.positionMs : 0, state.upcomingEndMs());
+            }
+            if (!anyDrawn || !settings.styleModern || !settings.huiguang || settings.sonnet) {
+                releaseTrails();
+            } else {
+                for (int i = canvasSlot; i < TRAIL_SLOTS.length; i++) TRAIL_SLOTS[i].clear();
+            }
+        } finally {
+            host.endTrailBatch();
+        }
+    }
+
+    private static int inkColor(WorldLyricsSettings settings) {
+        int[] palette = settings.coverPalette();
+        return palette != null ? palette[0] & 0xFFFFFF
+                : settings.colorCustom ? settings.colorRgb : WorldLyricsState.TEXT_RGB;
+    }
+
+    private static float nightLevel(Host host) {
+        float light = Math.max(0f, Math.min(1f, host.worldLightLevel()));
+        return Math.round((1f - light) * 4f) / 4f;
+    }
+
+    static float ambientGlow(float night) {
+        return 0.45f + 0.55f * night;
+    }
+
+    static void prewarmNextLine(LyricLine next, WorldLyricsSettings settings, int inkRgb, float night, long leadMs,
+                                long endMs) {
+        String text = next == null ? null : next.lyric;
+        if (text == null || text.isEmpty()) {
+            LyricGlyphAtlas.cancelPrewarm();
             return;
         }
-
-        long songNowMs = snap.positionMs;
-
-        // 淡出中的先画（下层），active 后画（上层）。
-        // 画布槽位：active 行 0、淡出行从 1 起 —— 同帧两行都进拖尾窗口时
-        //（短句/seek），26 系延迟提交的宿主按槽位各持纹理，后上传不串位。
-        boolean anyDrawn = false;
-        int canvasSlot = 0;
-        for (int i = 0; i < frame.rows.size(); i++) {
-            WorldLyricsState.Row row = frame.rows.get(i);
-            if (row.alpha <= 0.01f) continue;
-            anyDrawn = true;
-            drawRow(row, settings, host, songNowMs, canvasSlot);
-            canvasSlot++;
-        }
-        // Same gate as the per-glyph Ultra glow cells (drawRow: modern style, glow on, not the
-        // row-level bloom form). The atlas itself skips frames that already baked anything.
-        if (anyDrawn && settings.styleModern && settings.glowEnabled && settings.glowStrength > 0.02f
-                && settings.glowTier == com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA
-                && settings.glowMode() != WorldLyricsState.GLOW_BLOOM) {
-            LyricGlyphAtlas.prewarmBloomFields(state.upcomingLyricText(), settings.glowSpread);
-        }
-        if (!anyDrawn || !settings.huiguang) {
-            // 拖尾画布生命周期回收：本帧无行可画或绘光已关，Skija 位图
-            // 不再留着常驻（64KB~几百 KB），下一帧需要时 begin 会重建
-            HuiguangTrailCanvas.close();
-        }
+        // 与正式绘制的亮档使用同一环境系数。行级辉光只预热墨格。
+        boolean glowOn = settings.glowEnabled && settings.glowStrength > 0.02f
+                && settings.glowMode() != WorldLyricsState.GLOW_BLOOM;
+        int rgb = glowOn ? resolveGlowColor(settings, inkRgb, 0, 0) : 0;
+        LyricGlyphAtlas.prewarmUpcomingCells(text, inkRgb, glowOn,
+                settings.glowStrength * ambientGlow(night), settings.glowSpread, rgb, settings.glowTier,
+                settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null,
+                settings, night, next, endMs, leadMs);
     }
 
     private static boolean renderSonnetCanvas(WorldLyricsState.Frame frame, WorldLyricsState.CameraView camera,
@@ -398,17 +519,18 @@ public final class WorldLyricsRenderer {
             } catch (RuntimeException | LinkageError cleanup) {
                 if (cleanup != failure) failure.addSuppressed(cleanup);
             }
-            LOGGER.warn("商籁 GPU 画布失败，改用逐字商籁（切换样式后可重试）", failure);
+            LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("商籁 GPU 画布失败，改用逐字商籁（切换样式后可重试）", failure);
             return false;
         }
     }
 
     /** 画一句（帧布局 + 逐字形布局的精化版）。canvasSlot 是拖尾画布槽位。 */
     private static void drawRow(WorldLyricsState.Row row, WorldLyricsSettings settings,
-                                Host host, long songNowMs, int canvasSlot) {
+                                Host host, long songNowMs, long nowNanos, int canvasSlot,
+                                int inkRgb, int[] coverLut, float huiguangNight) {
         // 镜头相对坐标 rx/ry/rz = 世界坐标 − 相机位置。
-        // 视图矩阵已被 Bridge 换成单位矩阵、相机旋转在 basePose 里，所以顶点必须
-        // 用「相对眼睛、未旋转」的坐标 —— 传世界坐标就是几万格外的视锥外。
+        // 共享层只减去相机位置。具体矩阵和提交阶段由各树宿主处理，
+        // 此处不能再将相机旋转施加到相对坐标上。
         host.pushBillboard(
                 row.x - row.camX, row.y - row.camY, row.z - row.camZ,
                 row.yawDeg, row.pitchDeg, row.scale);
@@ -438,33 +560,10 @@ public final class WorldLyricsRenderer {
             boolean sonnet = settings.sonnet && smooth;
             boolean huiguang = settings.huiguang && smooth && !sonnet;
             boolean cadenza = settings.cadenza && smooth && !huiguang && !sonnet;
-            // 关键字表解析（按设置字符串缓存）+ 本句匹配（folia
-            // resolveGlyphKeywordColors 的字符区间精确命中）
-            parseKeywordTable(settings.keywordColors);
-            int[] keywordMatch = huiguang ? matchKeywords(f) : null;
-            // 封面取色/渐变（每帧一次组装，帧内共享）：主色/渐变 LUT 均为 null 时
-            // 走原配色。快照空（封面未就绪/提取为空）回落原配置色。
-            int[] coverLut = coverGradientLut(settings);
-            int coverMain = coverMainColor(settings);
+            int[] keywordMatch = huiguang && coverLut == null ? matchKeywords(f, settings.keywordColors) : null;
             WorldLyricsState.LyricGlyphs glyphs = WorldLyricsState.buildGlyphsForRender(
                     f, songNowMs, row.alpha, settings.wordPop, !row.active, widthOf,
                     cadenza, huiguang, sonnet, keywordMatch, coverLut);
-            // 心象模式的分块配色基准色：取色器自定义过的色原样用，没动过时纯白
-            //（TEXT_RGB）—— 块的 hero/柔色/白三层关系在 CadenzaMotion.tokenColor
-            // 里按基准色派生。
-            int baseRgb = settings.colorCustom
-                    ? settings.colorRgb
-                    : WorldLyricsState.TEXT_RGB;
-
-                // 文字颜色：取色器自定义过的色原样显示；没动过取色器时用默认纯白。
-                // 「是否自定义」必须是独立旗标 —— 0xFFFFFF 本身是合法的自定义色，
-                // 以前拿值当旗标会丢失「自定义白」与「默认白」的区分。
-                int inkRgb = baseRgb;
-                if (coverMain >= 0) inkRgb = coverMain;
-            // 夜色系数 0..1（4 档量化）：宿主采样世界亮度，调制未唱字的
-            // 冷暗档（白天暗墨 / 夜晚自发光冰蓝）与发光档
-            float huiguangNight = 1f - Math.max(0f, Math.min(1f, host.worldLightLevel()));
-            huiguangNight = Math.round(huiguangNight * 4f) / 4f;
             if (huiguang) {
                 // 十字爆闪提亮的预计算（folia burstLightBoost，叠加封顶 0.45）：
                 // 光斑/光晕 alpha 都会吃到它
@@ -507,8 +606,8 @@ public final class WorldLyricsRenderer {
                         float t = bAt > aAt ? (spotElapsed - aAt) / (bAt - aAt) : 0f;
                         t = Math.max(0f, Math.min(1f, t));
                         // 排版路径坐标（layout 中心 + 整句绕行；不含逐字微动）
-                        float wA = host.smoothCharWidth(a.c, WorldLyricsState.LYRIC_SIZE) * layoutScaleOf(glyphs, gi);
-                        float wB = host.smoothCharWidth(b.c, WorldLyricsState.LYRIC_SIZE) * layoutScaleOf(glyphs, Math.min(gi + 1, spotCount - 1));
+                        float wA = widthOf.charWidth(a.c) * layoutScaleOf(glyphs, gi);
+                        float wB = widthOf.charWidth(b.c) * layoutScaleOf(glyphs, Math.min(gi + 1, spotCount - 1));
                         float tx = (a.x + wA * 0.5f) + ((b.x + wB * 0.5f) - (a.x + wA * 0.5f)) * t
                                 + glyphs.huiguangDriftX;
                         float ty = (a.y + WorldLyricsState.LYRIC_SIZE * 0.5f)
@@ -535,8 +634,7 @@ public final class WorldLyricsRenderer {
                         float spotA = row.alpha * (0.10f + 0.5f * burstBoost) * fadeIn * fadeOut;
                         if (spotA > 0.008f) {
                             // 光斑跟随发光颜色模式（跟随字色档：光斑跟着当前字走）
-                            int aInk = a.rgbOverride != 0 ? a.rgbOverride
-                                    : (a.tokenRgb != 0 ? a.tokenRgb & 0xFFFFFF : (inkRgb & 0xFFFFFF));
+                            int aInk = a.ink(inkRgb);
                             int glowColor = settings.glowEnabled
                                     ? resolveGlowColor(settings, aInk, a.keywordRgb, a.rgbOverride)
                                     : aInk;
@@ -560,7 +658,7 @@ public final class WorldLyricsRenderer {
                         if (ageS < 0f || ageS > HuiguangMotion.BURST_DURATION_S) continue;
                         if (charIdx >= glyphs.glyphs.size()) continue;
                         WorldLyricsState.LyricGlyph anchor = glyphs.glyphs.get(charIdx);
-                        float anchorW = host.smoothCharWidth(anchor.c, WorldLyricsState.LYRIC_SIZE);
+                        float anchorW = widthOf.charWidth(anchor.c);
                         float length = WorldLyricsState.LYRIC_SIZE * bursts[bi * 4 + 2]
                                 * layoutScaleOf(glyphs, charIdx);
                         // anchor.x/y 已含 orbit+breath+崩解（buildGlyphs 加过）——
@@ -571,8 +669,7 @@ public final class WorldLyricsRenderer {
                         HuiguangMotion.burstPose(ageS, length, BURST_POSE);
                         float env = BURST_POSE[0];
                         if (env < 0.01f) continue;
-                        int anchorInk = anchor.rgbOverride != 0 ? anchor.rgbOverride
-                                : (anchor.tokenRgb != 0 ? anchor.tokenRgb & 0xFFFFFF : (inkRgb & 0xFFFFFF));
+                        int anchorInk = anchor.ink(inkRgb);
                         int glowColor = settings.glowEnabled
                                 ? resolveGlowColor(settings, anchorInk, anchor.keywordRgb, anchor.rgbOverride)
                                 : anchorInk;
@@ -620,142 +717,17 @@ public final class WorldLyricsRenderer {
                         }
                     }
                 }
-                // ---- 拖尾画布包围盒（帧内定长）：覆盖落点排版 + 各字飞行起点
-                //      （旧句位/预摆槽位 —— 径迹回溯最远可达 from 点）+ 笔画 blur
-                //      外扩。尺寸帧内不变 → Skija 位图与宿主纹理只重绘不重建；
-                //      8px 网格量化吸收呼吸/绕行的亚像素抖动，避免逐帧 resize。
-                //      只在径迹存活窗口内分配/上传（folia drawTracks 的「彻底消失」
-                //      条款同样约束画布：窗口外整帧零成本，不画空气 quad）。
-                boolean trailCanvasActive = false;
-                boolean gpuTrailCanvas = false;
-                boolean trailWindow = glyphs.huiguangElapsedMs
-                        <= HuiguangMotion.ENTRY_WINDOW_MS
-                                + HuiguangMotion.TRACK_TIME_S * 1000f;
-                if (trailWindow && !trailCanvasDisabled
-                        && !glyphs.huiguangFlights.isEmpty()) {
-                    float tMinX = Float.MAX_VALUE, tMinY = Float.MAX_VALUE;
-                    float tMaxX = -Float.MAX_VALUE, tMaxY = -Float.MAX_VALUE;
-                    for (int gi = 0; gi < glyphs.glyphs.size(); gi++) {
-                        WorldLyricsState.LyricGlyph g = glyphs.glyphs.get(gi);
-                        float gw = host.smoothCharWidth(g.c, WorldLyricsState.LYRIC_SIZE);
-                        tMinX = Math.min(tMinX, g.x);
-                        tMinY = Math.min(tMinY, g.y);
-                        tMaxX = Math.max(tMaxX, g.x + gw);
-                        tMaxY = Math.max(tMaxY, g.y + WorldLyricsState.LYRIC_SIZE);
-                        if (gi < glyphs.huiguangFlights.size()) {
-                            HuiguangMotion.Flight fl = glyphs.huiguangFlights.get(gi);
-                            if (fl != null && fl.valid) {
-                                tMinX = Math.min(tMinX, fl.fromX);
-                                tMinY = Math.min(tMinY, fl.fromY);
-                                tMaxX = Math.max(tMaxX, fl.fromX);
-                                tMaxY = Math.max(tMaxY, fl.fromY);
-                                // 贝塞尔控制点一并纳入：曲线可越过 from∪to 凸包
-                                // 外最多 ~4.8 字号（c1 lobe），只兜 from 点 + 2 字号
-                                // pad 的话弧线拖尾会被画布平口裁掉
-                                tMinX = Math.min(tMinX, fl.c1x);
-                                tMinY = Math.min(tMinY, fl.c1y);
-                                tMaxX = Math.max(tMaxX, fl.c1x);
-                                tMaxY = Math.max(tMaxY, fl.c1y);
-                                tMinX = Math.min(tMinX, fl.c2x);
-                                tMinY = Math.min(tMinY, fl.c2y);
-                                tMaxX = Math.max(tMaxX, fl.c2x);
-                                tMaxY = Math.max(tMaxY, fl.c2y);
-                            }
-                        }
-                    }
-                    float pad = WorldLyricsState.LYRIC_SIZE * 2f;
-                    float bx0 = (float) Math.floor((tMinX - pad) / 8f) * 8f;
-                    float by0 = (float) Math.floor((tMinY - pad) / 8f) * 8f;
-                    float bw = (float) Math.ceil((tMaxX + pad - bx0) / 8f) * 8f;
-                    float bh = (float) Math.ceil((tMaxY + pad - by0) / 8f) * 8f;
-                    // 尺寸安全阀按**画布设备像素**（设计×2 超采样）封顶：SS=2 下
-                    // 1600 设计 px 是 3200² 设备 = 10.2M px ≈ 40MB 纹理 + 单帧
-                    // 上百 MB 瞬时分配，必须拦；正常句 ≤600 设计 → 1200² 设备
-                    if (bw * HuiguangTrailCanvas.superSample() <= 1600f
-                            && bh * HuiguangTrailCanvas.superSample() <= 1600f) {
-                        gpuTrailCanvas = host.supportsGpuTrailCanvas()
-                                && HuiguangTrailCanvas.beginRecording(bw, bh, bx0, by0);
-                        trailCanvasActive = gpuTrailCanvas || HuiguangTrailCanvas.begin(bw, bh, bx0, by0);
-                    }
-                }
-                // ---- 绘光预通道：径迹 + 逐字光晕（folia 层序 spots<track<halos<glyphs：
-                //      两层都垫在所有字的下面，跨字重叠时光晕不会盖住相邻字形）----
+                // 新画布与复用画布都在逐字光晕之后、文字之前提交，保持混合次序。
                 for (int gi = 0; gi < glyphs.glyphs.size(); gi++) {
                     WorldLyricsState.LyricGlyph g = glyphs.glyphs.get(gi);
-                    HuiguangMotion.Flight fl = !glyphs.huiguangFlights.isEmpty()
-                            ? glyphs.huiguangFlights.get(gi) : null;
-                    // 径迹只在飞行窗口内 + 收拢等待期（TRACK_TIME）内存在 ——
-                    // folia drawTracks 的「彻底消失」条款：超出后即使 wobble 还在
-                    // 微振也整条不画（否则折线底噪让 strength 恒 >0.05，径迹永不清除）。
-                    boolean trailAlive = glyphs.huiguangElapsedMs
-                            <= HuiguangMotion.ENTRY_WINDOW_MS
-                                    + HuiguangMotion.TRACK_TIME_S * 1000f;
-                        if (fl != null && fl.valid && trailAlive) {
-                            int n = HuiguangMotion.TRACK_SAMPLES + 1;
-                            // 一次采样同时得到绘制点和无抖动路径强度：原先这里先
-                            // 求 21 点拖尾，再用同一时刻完整回溯 21 点算强度，换句时
-                            // 每个飞行字重复做一遍贝塞尔求值。
-                            float strength = HuiguangMotion.trailPointsAndStrength(fl,
-                                    glyphs.huiguangElapsedMs, HuiguangMotion.ENTRY_WINDOW_MS,
-                                    WorldLyricsState.LYRIC_SIZE, TRAIL_XS, TRAIL_YS);
-                            // 径迹点补上本句恒定绕行 + 本字呼吸（与字形同一套微动）——
-                            // 拖尾才能一直连着正在漂移的字
-                            float[] br = TRAIL_BREATH;
-                            HuiguangMotion.glyphBreathInto(glyphs.huiguangElapsedMs / 1000f,
-                                    WorldLyricsState.LYRIC_SIZE, fl.wobblePhase, br);
-                            for (int ti = 0; ti < n; ti++) {
-                                TRAIL_XS[ti] += glyphs.huiguangDriftX + br[0];
-                                TRAIL_YS[ti] += glyphs.huiguangDriftY + br[1];
-                            }
-                            if (n > 1) {
-                            // 强度按无 wobble 的 pose 折线判定（静止字恒 0、收尾自然
-                            // 衰减归零）；带 wobble 的 TRAIL_XS/YS 只用于绘制顶点。
-                            if (strength > HuiguangMotion.TRAIL_MIN_STRENGTH) {
-                                // Skija 光栅化：折线进共享画布（多层辉光 + 沿程渐变 +
-                                // 圆头圆接，Skija AA 无锯齿），帧尾整块上屏
-                                // 拖尾色：跟随发光颜色模式（发光关则跟随字色）
-                                int gTrailInk = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
-                                int trailBase = settings.glowEnabled
-                                        ? resolveGlowColor(settings, gTrailInk, g.keywordRgb, g.rgbOverride)
-                                        : gTrailInk;
-                                int trailRgb = HuiguangMotion.dimRgb(trailBase, 1.3f);
-                                float trailA = Math.min(1f,
-                                        row.alpha * HuiguangMotion.TRAIL_ALPHA * strength);
-                                if (trailCanvasActive) {
-                                    HuiguangTrailCanvas.strokeTrail(TRAIL_XS, TRAIL_YS, n,
-                                            trailRgb, trailA, WorldLyricsState.LYRIC_SIZE);
-                                } else {
-                                    // 画布不可用（宿主未实现上屏 / 超尺寸安全阀）→
-                                    // 退回逐字 quad 带通路（保底有拖尾，只是硬边）。
-                                    // 宽度对齐画布中间层（0.18×字号），不能用
-                                    // TRAIL_WIDTH_PX —— 那是相对字高的 0.32px 口径，
-                                    // 乘出来 3.2px 是胖带子，降级观感跳变
-                                    host.drawTrail(TRAIL_XS, TRAIL_YS, n,
-                                            ((int) (trailA * 255f) << 24) | (trailRgb & 0xFFFFFF),
-                                            WorldLyricsState.LYRIC_SIZE * 0.18f);
-                                }
-                            }
-                        }
-                    }
-                    // 逐字光晕（folia halos：每字一枚径向渐变柔光点垫在字下）。
-                    // folia haloAlpha = glyphAlpha × lit × (0.03 + 0.14illum + 0.08flash)、
-                    // size = fontPx × (2.2 + 0.8illum)；本仓库无光场，illumination 以
-                    // 点亮进度 lit、闪点以 flash 代入 —— 未唱字留底晕，唱到时晕随点亮
-                    // 涨大变亮、闪点瞬间再增亮一拍。
-                    // folia haloAlpha = glyphAlpha × lit × (0.03+0.14illum+0.08flash)：
-                    // 满打满算 ~0.25 且通常远低，未唱字（lit=0）无光晕。本仓库贴图
-                    // 无 bloom 加持取同档下限：lit 满时 ~0.14、闪点 +0.12。尺寸收紧
-                    // 到 1.7~2.4 字号 —— 早期 0.22 常驻底晕 + 3.5 字号大圆盘，相邻
-                    // 字的光晕叠成一层奶雾盖住字形（用户反馈的观感问题）。
                     float haloA = Math.min(1f, g.alpha)
                             * g.huiguangLit * (0.10f + 0.12f * g.huiguangFlash)
                             + Math.min(1f, g.alpha) * burstBoost * 0.3f;
                     if (haloA > 0.012f) {
-                        float w = host.smoothCharWidth(g.c, WorldLyricsState.LYRIC_SIZE);
+                        float w = widthOf.charWidth(g.c);
                         float haloSize = WorldLyricsState.LYRIC_SIZE
                                 * (1.7f + 0.5f * g.huiguangLit + 0.4f * g.huiguangFlash);
-                        int gInk = g.rgbOverride != 0 ? g.rgbOverride
-                                : (g.tokenRgb != 0 ? g.tokenRgb & 0xFFFFFF : (inkRgb & 0xFFFFFF));
+                        int gInk = g.ink(inkRgb);
                         int glowColor = settings.glowEnabled
                                 ? resolveGlowColor(settings, gInk, g.keywordRgb, g.rgbOverride)
                                 : gInk;
@@ -764,33 +736,7 @@ public final class WorldLyricsRenderer {
                                 haloSize, argb);
                     }
                 }
-                // ---- 拖尾画布上屏：整块位图作为一个 quad 铺在句字面上
-                //      （folia trackLayer 一次收批的等价物 —— 一条纹理一次收批，
-                //      取代逐字 quad 带的几十次收批；各径迹的 alpha 已烘进像素）。
-                //      宿主不吃下（未实现/熔断）→ 累计失败并停用画布通路：
-                //      之后整帧直接走 quad 带，不再每帧白做光栅化与像素拷贝。
-                if (trailCanvasActive) {
-                    boolean accepted;
-                    if (gpuTrailCanvas) {
-                        try (io.github.humbleui.skija.Picture picture = HuiguangTrailCanvas.finishRecording()) {
-                            accepted = presentTrailCanvas(host, picture, canvasSlot);
-                        }
-                    } else {
-                        accepted = presentTrailCanvas(host, null, canvasSlot);
-                    }
-                    if (accepted) {
-                        trailCanvasFailStreak = 0;
-                    } else if (++trailCanvasFailStreak >= 30) {
-                        // 约 0.5s 内一次都没上屏成功 → 宿主不支持/已熔断，
-                        // 停用画布通路（ quad 带接管），避免每帧白做光栅化
-                        trailCanvasDisabled = true;
-                        trailCanvasFailStreak = 0;
-                        if (TRACE) {
-                            System.out.println("[WorldLyrics/trace] 拖尾画布连续上屏失败，"
-                                    + "停用画布通路并退回 quad 带");
-                        }
-                    }
-                }
+                drawTrails(host, row, glyphs, widthOf, settings, inkRgb, nowNanos, canvasSlot);
             }
             // ---- 行级光晕垫底 ----
             // 两种发光形态共用「已显现前缀」的收集：
@@ -801,30 +747,18 @@ public final class WorldLyricsRenderer {
             boolean wantBackdrop = settings.glowEnabled && settings.glowStrength > 0.02f
                     && glyphs.glyphs.size() > 0 && (bloomGlow || !smooth);
             if (wantBackdrop) {
-                // 前缀按可见字形的 x 顺序拼，出现间隙（逐字点亮中段未出）即停 ——
-                // 否则会画出「真空带」。
-                StringBuilder vis = new StringBuilder();
-                float right = 0f;
-                int count = 0;
-                for (WorldLyricsState.LyricGlyph g : glyphs.glyphs) {
-                    if (g.alpha <= 0.02f) continue;
-                    if (count > 0 && g.x > right + 0.5f) break;
-                    vis.append(g.c);
-                    right = g.x + widthOf.widthOf(String.valueOf(g.c));
-                    count++;
-                }
-                if (count > 0) {
+                float right = updateBackdropPrefix(f, glyphs.glyphs, widthOf);
+                if (!f.backdropText.isEmpty()) {
                     // 行级晕跟随发光颜色模式；跟随字色档用行首字的墨色派生
                     // （无关键字/渐变的像素档够用）。
                     // 行级垫底同样吃白天过曝抑制（白天 0.45 倍、夜晚全量）——
                     // 它是辉光形态下唯一的晕层，不吃调制白天整团白得更狠。
-                    int backdropInk = glyphs.glyphs.get(0).rgbOverride != 0
-                            ? glyphs.glyphs.get(0).rgbOverride : (inkRgb & 0xFFFFFF);
-                    host.drawGlowBackdrop(vis.toString(), right,
+                    int backdropInk = glyphs.glyphs.get(0).ink(inkRgb);
+                    host.drawGlowBackdrop(f.backdropText, right,
                             resolveGlowColor(settings, backdropInk,
                                     glyphs.glyphs.get(0).keywordRgb,
                                     glyphs.glyphs.get(0).rgbOverride) & 0xFFFFFF,
-                            row.alpha * (0.45f + 0.55f * huiguangNight), canvasSlot);
+                            row.alpha * ambientGlow(huiguangNight), canvasSlot);
                 }
             }
             for (int gi = 0; gi < glyphs.glyphs.size(); gi++) {
@@ -832,14 +766,12 @@ public final class WorldLyricsRenderer {
                 // g.pop 恒生效的弹性缩放（入场飞入回弹 / word pop 回弹 / 出场收拢），
                 // 宿主绕字中心应用 —— withWiggle 的 pop 通路。
                 if (smooth) {
-                    // 封面渐变覆盖优先（含心象块色/关键字/主行统一墨色——色相已由封面决定）。
-                    int rgb = g.rgbOverride != 0 ? g.rgbOverride : inkRgb;
-                    float glowMul = 1f;
+                    // 心象保留唱到时提亮，开启渐变时不再用固定块色覆盖封面。
+                    int rgb = g.ink(inkRgb);
+                    float glowMul = cadenza && g.tokenRgb != 0 ? CadenzaMotion.glowMultiplier(g.tokenActive) : 1f;
                     if (g.tokenRgb != 0) {
-                        // 心象：块墨色 + 正在唱的块提亮（心象 ACTIVE_BRIGHTEN 一比一）。
-                        rgb = g.tokenActive
-                                ? CadenzaMotion.brighten(g.tokenRgb & 0xFFFFFF, CadenzaMotion.ACTIVE_BRIGHTEN)
-                                : g.tokenRgb & 0xFFFFFF;
+                        if (!g.gradient) rgb = g.tokenRgb & 0xFFFFFF;
+                        if (g.tokenActive) rgb = CadenzaMotion.brighten(rgb, CadenzaMotion.ACTIVE_BRIGHTEN);
                     }
                     // 本字晕层颜色：跟随字色档 = 字墨色提亮（晕比墨亮一档，光从字里
                     // 长出来）；自定义色板档 = 设置色原样。晕开关 = 发光总开关 && 强度>0
@@ -852,32 +784,21 @@ public final class WorldLyricsRenderer {
                     int glowColor = glowOn
                             ? resolveGlowColor(settings, rgb, g.keywordRgb, g.rgbOverride)
                             : 0;
-                    if (g.cadenzaGlow > 0f) {
-                        // 心象：唱到的块用满档发光（块脉冲走 alpha 顶点色通道，
-                        // 发光烘焙按两档强度分格 —— 见 drawSmoothGlyph 宿主侧）。
-                        glowMul = 1f;
-                    } else if (cadenza && g.tokenRgb != 0) {
-                        // 心象下不在唱的块压低发光（与简洁模式「整行恒定发光」区分）。
-                        glowMul = 0.35f;
-                    }
                     // 白天过曝抑制：加色晕在亮天空上把亮度加到饱和（整团白）。
-                    // 夜色系数（白天≈0 夜晚≈1，4 档量化）反相调制晕能量 ——
+                    // 夜色系数从 0 到 1 按 0.25 量化，调制晕能量 ——
                     // 白天 0.45 倍收敛、夜晚全量，黄昏/黎明随档平滑。
                     // 放在心象分档之后：任何分支定下的基础能量统一吃环境调制。
-                    glowMul *= 0.45f + 0.55f * huiguangNight;
+                    glowMul *= ambientGlow(huiguangNight);
                     if (huiguang) {
                         // ---- 卡拉OK双色：冷暗档 / 暖亮档两张烘焙格，顶点 alpha 交叉淡化
                         //      （folia tint 混色的 alpha 通道等价物）。每字恰好两格 ——
                         //      早期按点亮进度量化 9 档墨色，一次换句要烘几十格、烘焙
                         //      预算撑不住时肉眼可见地退回原版像素字，已废弃。
                         //      冷暗档随环境光调制：白天暗墨（亮背景靠暗度对比），
-                        //      夜晚自发光冰蓝（暗背景靠亮度对比）—— 夜色系数 4 档量化，
+                        //      夜晚自发光冰蓝（暗背景靠亮度对比）—— 夜色系数取五个值，
                         //      黄昏/黎明平滑过渡且图集缓存键不抖动。
                         float lit = g.huiguangLit;
-                        // 预摆预览（下一句未开唱，整行 elapsed<0）：lit 恒 0 会全走
-                        // 暗档 —— 白天是 0.45 亮度墨色字挂在视野下方跟着视角走，
-                        // 观感是「黑色透明影子」。folia 的邻行槽位是可见的亮字，
-                        // 这里同样直接画亮档满色；唱到转正后照常走卡拉OK双色
+                        // 回拖至淡出句起点之前，旧句不再参与未唱压暗。
                         if (glyphs.huiguangElapsedMs < 0f) lit = 1f;
                         // 翻译副行（k<0）：特效开 = 走自身 lit（卡拉OK扫光爬进副行，
                         // 与主行同步推进，扫光经过就是暖白满亮）；关 = 恒走暗档
@@ -886,19 +807,19 @@ public final class WorldLyricsRenderer {
                         // 关键字着色（folia keywordLight）：点亮后字身按 0.6 混入
                         // 关键字色相（先拉满亮度只取色相，再归一回光色亮度），保证
                         // 「仍是发光体」
-                        int full = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
+                        int full = rgb;
                         // 渐变时色相已由封面决定，关键字不再叠加染色。
-                        if (g.keywordRgb != 0 && g.rgbOverride == 0) {
+                        if (g.keywordRgb != 0 && !g.gradient) {
                             full = keywordLight(full, g.keywordRgb, 0.6f);
                         }
                         // folia「未点亮的字保持冷色」：暗档从未混色 inkRgb 派生，
                         // 只有亮档走关键字混色 —— 未唱关键字字不带淡色相
-                        int dim = huiguangUnlitInk(inkRgb & 0xFFFFFF, huiguangNight);
+                        int dim = huiguangUnlitInk(rgb, huiguangNight);
                         // 翻译副行特效关时豁免「未唱压暗」（UNLIT_DIM 0.45 会把
                         // 副行压成看不清，用户实测）：只取夜色冰蓝成分保色调对比。
                         // 特效开时走正常暗档 —— 扫光经过前是未唱冷色，语义完整。
                         if (g.k < 0 && !f.transEffects) {
-                            dim = mixRgb(inkRgb & 0xFFFFFF, HUIGUANG_ICE_RGB, huiguangNight * 0.55f);
+                            dim = mixRgb(rgb, HUIGUANG_ICE_RGB, huiguangNight * 0.55f);
                         }
                         if (lit < 0.999f) {
                             float da = Math.min(1f, g.alpha * (1f + 0.45f * huiguangNight)) * (1f - lit);
@@ -919,21 +840,21 @@ public final class WorldLyricsRenderer {
                                 // 跟随字色档的晕要跟着它走。
                                 // 同样吃白天过曝抑制（与暗档同一环境调制口径）。
                                 float glow = (1f + (g.flyingWhite ? 0.25f : 0f))
-                                        * (0.45f + 0.55f * huiguangNight);
+                                        * ambientGlow(huiguangNight);
                                 boolean on = glowOn && glowMul > 0.02f;
-                                int litGlow = on
-                                        ? resolveGlowColor(settings, full, g.keywordRgb, g.rgbOverride)
-                                        : 0;
+                                int litGlow = !on ? 0 : full == rgb ? glowColor
+                                        : resolveGlowColor(settings, full, g.keywordRgb, g.rgbOverride);
                                 host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                                         full, fa, g.rot, g.dx, g.dy, g.pop, glow, on, litGlow,
-                                        g.rgbOverride != 0 ? g.rgbOverride : full);
+                                        full);
                             }
                         }
                         // ---- 四芒闪点（folia stars 一比一校准）：逐字大小差
                         //      0.65~1.35 字号 ×(0.8+0.5flash)、静态转角 ±0.25rad +
                         //      随包络旋转（熄得越快转得越多）、位置上偏（多在字上半）。
                         if (g.huiguangFlash > 0.02f) {
-                            float u = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed) * 0.5f + 0.5f;
+                            float jitter = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed);
+                            float u = jitter * 0.5f + 0.5f;
                             float starBase = 0.65f + u * 0.7f;
                             float starSize = WorldLyricsState.LYRIC_SIZE * starBase
                                     * (0.8f + 0.5f * g.huiguangFlash);
@@ -941,15 +862,12 @@ public final class WorldLyricsRenderer {
                                     WorldLyricsState.seededJitter(g.k, 0L, 85, glyphs.seed) * 0.25f)
                                     * (1f + (1f - g.huiguangFlash) * 0.6f);
                             float cx = g.x + WorldLyricsState.LYRIC_SIZE * 0.5f
-                                    + WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed)
-                                            * 0.22f * WorldLyricsState.LYRIC_SIZE;
+                                    + jitter * 0.22f * WorldLyricsState.LYRIC_SIZE;
                             float u2 = WorldLyricsState.seededJitter(g.k, 0L, 71, glyphs.seed + 1) * 0.5f + 0.5f;
                             float cy = g.y + WorldLyricsState.LYRIC_SIZE * 0.5f
                                     + (-0.62f + (float) Math.pow(u2, 1.4f) * 0.9f) * WorldLyricsState.LYRIC_SIZE;
-                            int starInk = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
-                            int starGlow = settings.glowEnabled
-                                    ? resolveGlowColor(settings, starInk, g.keywordRgb, g.rgbOverride)
-                                    : starInk;
+                            int starGlow = glowOn ? glowColor : settings.glowEnabled
+                                    ? resolveGlowColor(settings, rgb, g.keywordRgb, g.rgbOverride) : rgb;
                             int argb = ((int) (Math.min(1f, row.alpha * g.huiguangFlash * 0.55f) * 255f) << 24)
                                     | (starGlow & 0xFFFFFF);
                             host.drawStar(cx, cy, starSize, rotDeg, argb);
@@ -957,7 +875,7 @@ public final class WorldLyricsRenderer {
                         continue;
                     }
                     if (sonnet) {
-                        if (g.rgbOverride == 0 && g.sonnetHero && g.sonnetActive) {
+                        if (!g.gradient && g.sonnetHero && g.sonnetActive) {
                             rgb = CadenzaMotion.brighten(rgb, 0.18);
                         }
                         float sonnetGlowMul = glowMul * g.sonnetGlow;
@@ -966,7 +884,7 @@ public final class WorldLyricsRenderer {
                                 ? resolveGlowColor(settings, rgb, g.keywordRgb, g.rgbOverride)
                                 : 0;
                         int sonnetAccent = mixRgb(rgb, 0x8DEBFF, 0.52f) & 0xFFFFFF;
-                        float centerX = g.x + host.smoothCharWidth(g.c, WorldLyricsState.LYRIC_SIZE)
+                        float centerX = g.x + widthOf.charWidth(g.c)
                                 * g.pop * 0.5f;
                         float centerY = g.y + WorldLyricsState.LYRIC_SIZE * g.pop * 0.5f;
 
@@ -978,8 +896,7 @@ public final class WorldLyricsRenderer {
                         }
 
                         if (settings.sonnetDecorations && g.sonnetDecorationOwner
-                                && ((g.sonnetGuideAlpha > 0.02f && g.sonnetGuideProgress > 0.01f)
-                                || (g.sonnetFrameAlpha > 0.02f && g.sonnetFrameProgress > 0.01f))) {
+                                && g.sonnetGuideAlpha > 0.02f && g.sonnetGuideProgress > 0.01f) {
                             drawSonnetDecorations(host, g, sonnetAccent);
                         }
 
@@ -1018,15 +935,15 @@ public final class WorldLyricsRenderer {
                         host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                                 rgb, g.alpha, g.rot, g.dx, g.dy, g.pop, sonnetGlowMul,
                                 sonnetGlowOn, sonnetGlowColor,
-                                g.rgbOverride != 0 ? g.rgbOverride : (rgb & 0xFFFFFF));
+                                rgb & 0xFFFFFF);
                         continue;
                     }
                     host.drawSmoothGlyph(g.c, g.x, g.y, WorldLyricsState.LYRIC_SIZE,
                             rgb, g.alpha, g.rot, g.dx, g.dy, g.pop, glowMul,
                             glowOn && glowMul > 0.02f, glowColor,
-                            g.rgbOverride != 0 ? g.rgbOverride : (rgb & 0xFFFFFF));
+                            rgb & 0xFFFFFF);
                 } else {
-                    int pxRgb = g.rgbOverride != 0 ? g.rgbOverride : (inkRgb & 0xFFFFFF);
+                    int pxRgb = g.ink(inkRgb);
                     int argb = ((int) (g.alpha * 255f) << 24) | pxRgb;
                     // 阴影由宿主按原版规则拆开画（原版 pixelText 的做法）
                     host.drawPixelText(String.valueOf(g.c), g.x, g.y, argb, true);
@@ -1037,7 +954,142 @@ public final class WorldLyricsRenderer {
         }
     }
 
-    /** GPU consumes no pixels; a rejected Picture is replayed by CPU in this same frame. */
+    /** 每帧复核显现、间隙与右缘；只有内容变化才分配字符串，不借用可变的字形 scratch。 */
+    static float updateBackdropPrefix(WorldLyricsState.SpawnedLine line, List<WorldLyricsState.LyricGlyph> glyphs,
+                                      WorldLyricsState.PixelWidthOf metrics) {
+        String previous = line.backdropText;
+        StringBuilder changed = null;
+        float right = 0;
+        int count = 0;
+        for (int i = 0; i < glyphs.size(); i++) {
+            WorldLyricsState.LyricGlyph glyph = glyphs.get(i);
+            if (glyph.alpha <= .02f) continue;
+            if (count > 0 && glyph.x > right + .5f) break;
+            if (changed == null && (count >= previous.length() || previous.charAt(count) != glyph.c)) {
+                changed = new StringBuilder(glyphs.size()).append(previous, 0, count);
+            }
+            if (changed != null) changed.append(glyph.c);
+            right = glyph.x + metrics.charWidth(glyph.c);
+            count++;
+        }
+        if (changed != null) line.backdropText = changed.toString();
+        else if (count < previous.length()) line.backdropText = previous.substring(0, count);
+        return right;
+    }
+
+    /** 只给有可见笔画的行分配画布。复用时连包围盒和轨迹都不必重算。 */
+    static void drawTrails(Host host, WorldLyricsState.Row row, WorldLyricsState.LyricGlyphs glyphs,
+                           WorldLyricsState.PixelWidthOf metrics, WorldLyricsSettings settings,
+                           int inkRgb, long nowNanos, int canvasSlot) {
+        long elapsed = glyphs.huiguangElapsedMs;
+        TrailSlot slot = canvasSlot >= 0 && canvasSlot < TRAIL_SLOTS.length ? TRAIL_SLOTS[canvasSlot] : null;
+        if (elapsed <= 0 || elapsed > HuiguangMotion.ENTRY_WINDOW_MS + HuiguangMotion.TRACK_TIME_S * 1000f
+                || glyphs.huiguangFlights.isEmpty()) {
+            if (slot != null) slot.clear();
+            return;
+        }
+        if (slot != null) {
+            if (!trailCanvasDisabled && slot.reuse(host, row, canvasSlot, nowNanos, elapsed, settings, inkRgb)) return;
+            // 本轮可能没有有效笔画或上传失败，不能继续引用之前的纹理。
+            slot.clear();
+        }
+
+        boolean attempted = false, canvas = false, gpu = false;
+        int count = HuiguangMotion.TRACK_SAMPLES + 1;
+        float fontPx = WorldLyricsState.LYRIC_SIZE;
+        for (int gi = 0; gi < glyphs.huiguangFlights.size(); gi++) {
+            HuiguangMotion.Flight flight = glyphs.huiguangFlights.get(gi);
+            if (!HuiguangMotion.hasTrailMotion(flight, elapsed)) continue;
+            float strength = HuiguangMotion.trailPointsAndStrength(flight, elapsed,
+                    HuiguangMotion.ENTRY_WINDOW_MS, fontPx, TRAIL_XS, TRAIL_YS);
+            if (strength <= HuiguangMotion.TRAIL_MIN_STRENGTH) continue;
+            float alpha = Math.min(1f, row.alpha * HuiguangMotion.TRAIL_ALPHA * strength);
+            if (!attempted && !trailCanvasDisabled && slot != null) {
+                if (alpha <= 0.01f) continue;
+                attempted = true;
+                if (fitTrailCanvas(slot, glyphs, metrics)) {
+                    trailCanvasUsed = true;
+                    gpu = host.supportsGpuTrailCanvas() && HuiguangTrailCanvas.beginRecording(
+                            slot.width, slot.height, slot.x, slot.y);
+                    canvas = gpu || HuiguangTrailCanvas.begin(slot.width, slot.height, slot.x, slot.y);
+                }
+            }
+            WorldLyricsState.LyricGlyph glyph = glyphs.glyphs.get(gi);
+            float dx = glyph.trailShiftX, dy = glyph.trailShiftY;
+            // The main line already evaluated this motion. Translation has a separate flight.
+            if (glyph.k < 0) {
+                HuiguangMotion.glyphBreathInto(elapsed / 1000f, fontPx, flight.wobblePhase, TRAIL_BREATH);
+                dx = glyphs.huiguangDriftX + TRAIL_BREATH[0];
+                dy = glyphs.huiguangDriftY + TRAIL_BREATH[1];
+            }
+            for (int i = 0; i < count; i++) {
+                TRAIL_XS[i] += dx;
+                TRAIL_YS[i] += dy;
+            }
+            int ink = glyph.ink(inkRgb);
+            int base = settings.glowEnabled ? resolveGlowColor(settings, ink, glyph.keywordRgb, glyph.rgbOverride) : ink;
+            int rgb = HuiguangMotion.dimRgb(base, 1.3f);
+            if (canvas) {
+                HuiguangTrailCanvas.strokeTrail(TRAIL_XS, TRAIL_YS, count, rgb, alpha, fontPx);
+            } else {
+                host.drawTrail(TRAIL_XS, TRAIL_YS, count, ((int) (alpha * 255f) << 24) | rgb, fontPx * 0.18f);
+            }
+        }
+        if (!canvas) return;
+        boolean accepted;
+        try (io.github.humbleui.skija.Picture picture = gpu ? HuiguangTrailCanvas.finishRecording() : null) {
+            accepted = presentTrailCanvas(host, picture, canvasSlot);
+        }
+        if (accepted) {
+            slot.host = host;
+            slot.owner = row.floating;
+            slot.fontGeneration = LyricGlyphAtlas.fontGeneration();
+            slot.alpha = row.alpha;
+            slot.inkRgb = inkRgb;
+            slot.glowMode = settings.glowEnabled ? settings.glowColorMode : -1;
+            slot.glowRgb = settings.glowColorRgb;
+            slot.keywords = settings.keywordColors;
+            slot.palette = settings.coverColorGradient ? settings.coverPalette() : null;
+            slot.nanos = nowNanos;
+            slot.elapsedMs = elapsed;
+            trailCanvasFailStreak = 0;
+        } else if (++trailCanvasFailStreak >= 30) {
+            trailCanvasDisabled = true;
+            trailCanvasFailStreak = 0;
+            if (TRACE) System.out.println("[WorldLyrics/trace] 拖尾画布连续上屏失败，改用逐字带状几何");
+        }
+    }
+
+    /** 字框、起点及两个贝塞尔控制点共同定界，预留描边和微动的外扩空间。 */
+    private static boolean fitTrailCanvas(TrailSlot slot, WorldLyricsState.LyricGlyphs glyphs,
+                                          WorldLyricsState.PixelWidthOf metrics) {
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (int i = 0; i < glyphs.glyphs.size(); i++) {
+            WorldLyricsState.LyricGlyph g = glyphs.glyphs.get(i);
+            minX = Math.min(minX, g.x);
+            minY = Math.min(minY, g.y);
+            maxX = Math.max(maxX, g.x + metrics.charWidth(g.c));
+            maxY = Math.max(maxY, g.y + WorldLyricsState.LYRIC_SIZE);
+            HuiguangMotion.Flight f = glyphs.huiguangFlights.get(i);
+            if (f == null || !f.valid) continue;
+            minX = Math.min(minX, Math.min(f.fromX, Math.min(f.c1x, f.c2x)));
+            minY = Math.min(minY, Math.min(f.fromY, Math.min(f.c1y, f.c2y)));
+            maxX = Math.max(maxX, Math.max(f.fromX, Math.max(f.c1x, f.c2x)));
+            maxY = Math.max(maxY, Math.max(f.fromY, Math.max(f.c1y, f.c2y)));
+        }
+        float pad = WorldLyricsState.LYRIC_SIZE * 2f;
+        slot.x = (float) Math.floor((minX - pad) / 8f) * 8f;
+        slot.y = (float) Math.floor((minY - pad) / 8f) * 8f;
+        slot.width = (float) Math.ceil((maxX + pad - slot.x) / 8f) * 8f;
+        slot.height = (float) Math.ceil((maxY + pad - slot.y) / 8f) * 8f;
+        float ss = HuiguangTrailCanvas.superSample();
+        slot.pixelWidth = (int) Math.ceil(slot.width * ss);
+        slot.pixelHeight = (int) Math.ceil(slot.height * ss);
+        return slot.pixelWidth > 0 && slot.pixelHeight > 0 && slot.pixelWidth <= 1600 && slot.pixelHeight <= 1600;
+    }
+
+    /** GPU 拒绝时，同帧将同一份绘图命令回放到 CPU 位图。 */
     static boolean presentTrailCanvas(Host host, io.github.humbleui.skija.Picture picture, int slot) {
         int width = HuiguangTrailCanvas.canvasWidth();
         int height = HuiguangTrailCanvas.canvasHeight();
@@ -1047,7 +1099,7 @@ public final class WorldLyricsRenderer {
                         HuiguangTrailCanvas.offX(), HuiguangTrailCanvas.offY(),
                         HuiguangTrailCanvas.planeW(), HuiguangTrailCanvas.planeH(), 1f, slot)) return true;
             } catch (Throwable failure) {
-                // Failure is local to GPU acceleration; preserve this frame via the raster path.
+                // 仅 GPU 加速失败，本帧仍可回放原始命令。
             }
             if (!HuiguangTrailCanvas.rasterize(picture)) return false;
         }
@@ -1098,7 +1150,7 @@ public final class WorldLyricsRenderer {
      * 被光场照亮的等价物）。night 已 4 档量化 —— 图集缓存键含颜色，量化保证
      * 黄昏/黎明平滑过渡时缓存键不抖动（每字 ≤5 档冷暗格 + 1 档暖亮格）。
      */
-    private static int huiguangUnlitInk(int ink, float night) {
+    static int huiguangUnlitInk(int ink, float night) {
         int dim = HuiguangMotion.dimRgb(ink, HuiguangMotion.UNLIT_DIM);
         if (night <= 0.01f) return dim;
         // 夜色冰蓝：冷色为主、混入少量墨色保色调（亮度 ≈0.76，暗夜里清晰可读）
@@ -1133,10 +1185,6 @@ public final class WorldLyricsRenderer {
         if (glyph.sonnetGuideAlpha > 0.02f && glyph.sonnetGuideProgress > 0.01f) {
             drawSonnetGuide(host, glyph, accentRgb, centerX, centerY, cos, sin,
                     halfWidth, halfHeight, pad);
-        }
-        if (glyph.sonnetFrameAlpha > 0.02f && glyph.sonnetFrameProgress > 0.01f) {
-            drawSonnetFrame(host, glyph, accentRgb, centerX, centerY, cos, sin,
-                    halfWidth + pad, halfHeight + pad);
         }
     }
 
@@ -1213,37 +1261,6 @@ public final class WorldLyricsRenderer {
                 withAlpha(0xFFFFFF, particleAlpha * 0.82f));
     }
 
-    private static void drawSonnetFrame(Host host, WorldLyricsState.LyricGlyph glyph,
-                                        int accentRgb, float centerX, float centerY,
-                                        float cos, float sin, float halfWidth, float halfHeight) {
-        int count = writeSonnetFrame(centerX, centerY, cos, sin, halfWidth, halfHeight,
-                glyph.sonnetFrameProgress);
-        host.drawTrail(SONNET_DECOR_XS, SONNET_DECOR_YS, count,
-                withAlpha(accentRgb, glyph.sonnetFrameAlpha),
-                WorldLyricsState.LYRIC_SIZE * 0.065f);
-        int variant = Math.floorMod(glyph.k, 4);
-        float ornamentSize = WorldLyricsState.LYRIC_SIZE * (variant == 1 ? 0.22f : 0.16f);
-        float cornerAlpha = glyph.sonnetFrameAlpha * 0.9f;
-        for (int i = 0; i < 4; i++) {
-            float cornerX = i == 0 || i == 3 ? -halfWidth : halfWidth;
-            float cornerY = i < 2 ? -halfHeight : halfHeight;
-            drawSonnetParticle(host, centerX, centerY, cos, sin, cornerX, cornerY,
-                    ornamentSize, glyph.rot + (variant == 3 ? 45f : i * 90f),
-                    withAlpha(accentRgb, cornerAlpha));
-        }
-        if (variant == 2) {
-            float sideSize = WorldLyricsState.LYRIC_SIZE * 0.12f;
-            for (int i = 0; i < 4; i++) {
-                float angle = (float) (Math.PI * 0.5 * i);
-                drawSonnetParticle(host, centerX, centerY, cos, sin,
-                        (float) Math.cos(angle) * halfWidth,
-                        (float) Math.sin(angle) * halfHeight,
-                        sideSize, glyph.rot + 45f,
-                        withAlpha(0xFFFFFF, cornerAlpha * 0.8f));
-            }
-        }
-    }
-
     private static int writeSonnetCurve(float centerX, float centerY, float cos, float sin,
                                         float x0, float y0, float x1, float y1,
                                         float x2, float y2, float x3, float y3,
@@ -1265,46 +1282,6 @@ public final class WorldLyricsRenderer {
         float u = 1f - t;
         return u * u * u * a + 3f * u * u * t * b + 3f * u * t * t * c + t * t * t * d;
     }
-
-    private static int writeSonnetFrame(float centerX, float centerY, float cos, float sin,
-                                        float halfWidth, float halfHeight, float progress) {
-        float distance = Math.max(0f, Math.min(1f, progress)) * 4f;
-        int completedSides = Math.min(4, (int) distance);
-        int count = 0;
-        setSonnetFrameCorner(count++, 0, centerX, centerY, cos, sin, halfWidth, halfHeight);
-        for (int i = 1; i <= completedSides; i++) {
-            setSonnetFrameCorner(count++, i, centerX, centerY, cos, sin, halfWidth, halfHeight);
-        }
-        if (completedSides < 4) {
-            float partial = distance - completedSides;
-            if (partial > 0.001f) {
-                float x0 = sonnetFrameX(completedSides, halfWidth);
-                float y0 = sonnetFrameY(completedSides, halfHeight);
-                float x1 = sonnetFrameX(completedSides + 1, halfWidth);
-                float y1 = sonnetFrameY(completedSides + 1, halfHeight);
-                float x = x0 + (x1 - x0) * partial;
-                float y = y0 + (y1 - y0) * partial;
-                setSonnetPoint(count++, centerX, centerY, cos, sin, x, y);
-            }
-        }
-        return count;
-    }
-
-    private static void setSonnetFrameCorner(int index, int corner,
-                                             float centerX, float centerY, float cos, float sin,
-                                             float halfWidth, float halfHeight) {
-        setSonnetPoint(index, centerX, centerY, cos, sin,
-                sonnetFrameX(corner, halfWidth), sonnetFrameY(corner, halfHeight));
-    }
-
-    private static float sonnetFrameX(int corner, float halfWidth) {
-        return corner == 0 || corner == 3 || corner == 4 ? -halfWidth : halfWidth;
-    }
-
-    private static float sonnetFrameY(int corner, float halfHeight) {
-        return corner <= 1 || corner == 4 ? -halfHeight : halfHeight;
-    }
-
     private static void drawSonnetParticle(Host host, float centerX, float centerY,
                                            float cos, float sin, float x, float y,
                                            float size, float rotation, int argb) {
@@ -1352,45 +1329,20 @@ public final class WorldLyricsRenderer {
     private static final float GLOW_FROM_INK_T = 0.62f;
     // ==================== 封面取色 / 封面渐变 ====================
 
-    /** 渐变 LUT 缓存（按快照 version + 档位组合；渲染线程单线程）。 */
-    private static int cachedCoverVersion = -1;
-    private static int cachedCoverMode = -1;
-    private static boolean cachedCoverGradient;
-    private static int[] cachedCoverLut;
-    /** 主色缓存（同键）；-1 = 无封面色可用。 */
-    private static int cachedCoverMain = -1;
+    // 色板快照变更时才重算 32 档渐变；手动改色不依赖后台封面的版本号。
+    private static int[] cachedPalette, cachedCoverLut;
 
-    /**
-     * 生效色板（4 色 0xRRGGBB，主色在前）：来源档为「自动提取」走封面快照，
-     * 「手动」走 HudConfig 的 4 个手动 RGB 字段。快照/手动都不可用时返回 null。
-     */
-    static int[] effectiveCoverPalette(WorldLyricsSettings settings) {
-        if (settings.coverColorMode == 0) return null;
-        if (settings.coverColorMode == 1) {
-            int[] snap = com.muoniumplayer.core.ncm.music.CoverGradientColors.snapshot();
-            return snap != null && snap.length > 0 ? snap : null;
+    static int[] coverGradientLut(int[] palette) {
+        if (palette == null || palette.length == 0) return null;
+        if (cachedPalette != palette) {
+            cachedCoverLut = buildCoverLut(palette);
+            cachedPalette = palette;
         }
-        int[] manual = new int[] {
-                HudConfig.worldLyricsCoverPaletteRgb0,
-                HudConfig.worldLyricsCoverPaletteRgb1,
-                HudConfig.worldLyricsCoverPaletteRgb2,
-                HudConfig.worldLyricsCoverPaletteRgb3,
-        };
-        return manual;
+        return cachedCoverLut;
     }
-
-    /**
-     * 色板 → 32 级渐变查找表：position∈[0,1] 在色序列上线性插值，单色直返。
-     * 级数 = 同句 rgb 去重后的图集烘焙键数（缓存键含字色）——64 级会让一句话
-     * 产生几十个新烘焙格，4 格/帧预算下后到的字要等好几帧才亮（渐变首帧的
-     * 「逐字延迟」）。16→32 级：HDR bloom 晕格的晕色跟字色走，16 级下相邻字
-     * 的晕色差被晕的可见半径放大出"色块接缝"；32 级减半且烘焙键仍受控
-     * （晕格另有 4ms 毫秒闸 + LRU 兜底）。
-     */
     private static int[] buildCoverLut(int[] colors) {
         int levels = 32;
         int[] lut = new int[levels];
-        if (colors == null || colors.length == 0) return lut;
         if (colors.length == 1) {
             java.util.Arrays.fill(lut, colors[0] & 0xFFFFFF);
             return lut;
@@ -1409,29 +1361,6 @@ public final class WorldLyricsRenderer {
         return lut;
     }
 
-    /** 封面渐变 LUT（按快照 version+档位缓存；不可用时 null）。 */
-    private static int[] coverGradientLut(WorldLyricsSettings settings) {
-        if (!settings.coverColorGradient || settings.coverColorMode == 0) return null;
-        int version = settings.coverColorMode == 1
-                ? com.muoniumplayer.core.ncm.music.CoverGradientColors.version() : 0;
-        if (version == cachedCoverVersion && cachedCoverMode == settings.coverColorMode
-                && cachedCoverGradient && cachedCoverLut != null) {
-            return cachedCoverLut;
-        }
-        int[] palette = effectiveCoverPalette(settings);
-        cachedCoverLut = palette != null ? buildCoverLut(palette) : null;
-        cachedCoverVersion = version;
-        cachedCoverMode = settings.coverColorMode;
-        cachedCoverGradient = true;
-        return cachedCoverLut;
-    }
-
-    /** 封面主色（取色开、渐变关时的整句单色；不可用返回 -1 走原配色）。 */
-    private static int coverMainColor(WorldLyricsSettings settings) {
-        if (settings.coverColorMode == 0) return -1;
-        int[] palette = effectiveCoverPalette(settings);
-        return palette != null && palette.length > 0 ? palette[0] & 0xFFFFFF : -1;
-    }
 
     // ==================== 绘光关键字着色（folia keywordColors 完整版） ====================
 
@@ -1441,8 +1370,7 @@ public final class WorldLyricsRenderer {
     private static int[] cachedKeywordColors = new int[0];
 
     /** 解析「词:RRGGBB,词:RRGGBB,…」设置串；非法项跳过，最多 12 项（烘焙预算护栏）。 */
-    private static Object parseKeywordTable(String spec) {
-        if (spec == null) spec = "";
+    private static void parseKeywordTable(String spec) {
         if (!spec.equals(cachedKeywordSpec)) {
             java.util.ArrayList<String> words = new java.util.ArrayList<>();
             java.util.ArrayList<Integer> colors = new java.util.ArrayList<>();
@@ -1467,20 +1395,14 @@ public final class WorldLyricsRenderer {
             cachedKeywordColors = new int[colors.size()];
             for (int i = 0; i < colors.size(); i++) cachedKeywordColors[i] = colors.get(i);
         }
-        return new Object[] {cachedKeywordWords, cachedKeywordColors};
     }
 
-    /**
-     * 本句的关键字逐字匹配（folia resolveGlyphKeywordColors 的字符区间版）：
-     * 整句非空白字符流上找关键字的完整命中（前后不能再与任何关键字续成更长
-     * 命中——「花火」不染「火车」的火），命中区间按关键字色标记。
-     */
-    private static int[] matchKeywords(WorldLyricsState.SpawnedLine f) {
-        String[] words = cachedKeywordWords;
-        int[] colors = cachedKeywordColors;
-        if (words.length == 0) return null;
-        // 句身缓存（结果 = (lines, 表) 的纯函数）：每帧重建 StringBuilder/int[]
-        // 是 R6 指出的可免分配 —— 表串引用不同或句不同才重算
+    /** 在非空白字符流上匹配，优先保留长词，同长优先靠左，再按配置顺序决定。 */
+    static int[] matchKeywords(WorldLyricsState.SpawnedLine f, String spec) {
+        if (spec == null || spec.isEmpty()) return null;
+        parseKeywordTable(spec);
+        if (cachedKeywordWords.length == 0) return null;
+        // 句身文本不变，只有换表才需要重新匹配。
         if (f.cachedKeywordResult != null && f.cachedKeywordSpecRef == cachedKeywordSpec) {
             return f.cachedKeywordResult;
         }
@@ -1492,12 +1414,19 @@ public final class WorldLyricsRenderer {
                 if (!Character.isWhitespace(c)) text.append(c);
             }
         }
-        String flat = text.toString();
+        f.cachedKeywordSpecRef = cachedKeywordSpec;
+        f.cachedKeywordResult = matchKeywords(text.toString(), spec);
+        return f.cachedKeywordResult;
+    }
+
+    static int[] matchKeywords(String flat, String spec) {
+        if (spec == null || spec.isEmpty()) return null;
+        parseKeywordTable(spec);
+        String[] words = cachedKeywordWords;
+        int[] colors = cachedKeywordColors;
+        if (words.length == 0) return null;
         int[] out = new int[flat.length()];
-        // 区间语义（folia wordColoring）：先收集每个词的全部出现区间，命中区间
-        // 被拒仅当存在「另一词」的出现与它相交（长词优先覆盖短词）—— 命中自身
-        // 不参与相交判定（旧版的自我匹配让 ≥2 字词句中永不染色）。
-        // words/colors 按「长度降序 + 原序稳定」排列调用（解析层已保证）。
+        // 先保留重叠候选，再按区间排序裁决；不能在扫描单个词时就占用字符。
         java.util.ArrayList<int[]> spans = new java.util.ArrayList<>();   // {start, end, colorIdx}
         for (int w = 0; w < words.length; w++) {
             String word = words[w];
@@ -1526,8 +1455,6 @@ public final class WorldLyricsRenderer {
                 out[i] = colors[span[2]];
             }
         }
-        f.cachedKeywordSpecRef = cachedKeywordSpec;
-        f.cachedKeywordResult = out;
         return out;
     }
 
@@ -1535,7 +1462,7 @@ public final class WorldLyricsRenderer {
      * folia keywordLight 一比一：关键字色先拉到满亮度只取色相，与光色按 amount
      * 混，再把混合结果归一回光色亮度——「关键字染色后仍是发光体」。
      */
-    private static int keywordLight(int light, int keyword, float amount) {
+    static int keywordLight(int light, int keyword, float amount) {
         int kr = (keyword >> 16) & 0xFF, kg = (keyword >> 8) & 0xFF, kb = keyword & 0xFF;
         int peak = Math.max(kr, Math.max(kg, kb));
         float hr = peak > 0 ? kr / (float) peak : 1f;

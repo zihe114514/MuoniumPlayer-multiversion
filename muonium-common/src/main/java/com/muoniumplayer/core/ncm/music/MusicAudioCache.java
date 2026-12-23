@@ -97,6 +97,23 @@ public final class MusicAudioCache {
         return DIRECTORY;
     }
 
+    public record StemOrigin(File file, String sha256) {}
+
+    /** 仅在受管目录查找首播时已落盘的压缩源。摘要只用于查找候选，命中后再核对源内容。 */
+    public static StemOrigin stemOrigin(File decoded) {
+        String suffix = ".native-f32.decoded.wav";
+        String name = decoded.getName();
+        if (!name.endsWith(suffix) || !AudioCacheFiles.isManagedCacheFile(decoded)) return null;
+        File raw = new File(decoded.getParentFile(), name.substring(0, name.length() - suffix.length()));
+        if (!raw.isFile() || !AudioCacheFiles.isManagedCacheFile(raw)) return null;
+        try {
+            String hash = NativeAudioPreparation.stemOriginHash(raw, decoded);
+            return hash == null ? null : new StemOrigin(raw, hash);
+        } catch (java.io.IOException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
     /** 当前缓存目录占用。目录不存在时返回 0。 */
     public static long totalBytes() {
         return totalBytes(DIRECTORY);
@@ -153,6 +170,7 @@ public final class MusicAudioCache {
         if (cacheFile == null) return;
         String group = groupOf(cacheFile.getName());
         if (group.isEmpty()) return;
+        MediaCache.touched(ConfigPaths.CACHE_DIR.toPath(), CacheGuard.key(cacheFile.toPath()));
         synchronized (LOCK) {
             RECENT.remove(group);
             RECENT.put(group, Long.valueOf(System.currentTimeMillis()));
@@ -178,11 +196,13 @@ public final class MusicAudioCache {
      *
      * <p>上限为 0（不限制）时仍然会清掉过期残片：那些文件任何情况下都没有价值。</p>
      */
-    public static Sweep enforceLimit() {
+    public static synchronized Sweep enforceLimit() {
         if (sweeping) return new Sweep(0L, totalBytes(), 0, 0);
         sweeping = true;
         try {
-            Sweep result = sweep(DIRECTORY, configuredLimitBytes(), System.currentTimeMillis(),
+            long now = System.currentTimeMillis();
+            long budget = MediaCache.audioBudget(ConfigPaths.CACHE_DIR.toPath(), configuredLimitBytes(), now);
+            Sweep result = sweep(DIRECTORY, budget, now,
                     snapshotRecent(), PROTECTED_RECENT_GROUPS, PARTIAL_MAX_AGE_MILLIS);
             publishMeasuredBytes(result.remainingBytes);
             if (result.freedBytes > 0L) {
@@ -224,19 +244,25 @@ public final class MusicAudioCache {
      */
     static Sweep sweep(File directory, long limitBytes, long now,
                        Map<String, Long> recent, int protectedGroups, long partialMaxAge) {
-        File[] files = directory == null ? null : directory.listFiles();
+        File[] files = directory == null || java.nio.file.Files.isSymbolicLink(directory.toPath()) ? null : directory.listFiles();
         if (files == null) return new Sweep(0L, 0L, 0, 0);
 
         long freed = 0L;
         Map<String, GroupState> groups = new LinkedHashMap<String, GroupState>();
         for (File file : files) {
-            if (!file.isFile()) continue;
+            if (!file.isFile() || java.nio.file.Files.isSymbolicLink(file.toPath())) continue;
             String name = file.getName();
+            if (name.endsWith(".stream") || CloudMusic.audioCacheInUse(file.toPath())) {
+                GroupState busy = group(groups, name);
+                busy.busy = true;
+                busy.bytes += file.length();
+                continue;
+            }
 
             // 上一轮改名到一半被打断留下的文件，任何情况下都是垃圾。
             if (name.endsWith(EVICT_SUFFIX)) {
                 long size = file.length();
-                if (file.delete()) freed += size;
+                if (CacheGuard.delete(directory.toPath().toAbsolutePath().getParent(), file.toPath())) freed += size;
                 continue;
             }
 
@@ -244,7 +270,7 @@ public final class MusicAudioCache {
                 long age = now - file.lastModified();
                 if (age > partialMaxAge) {
                     long size = file.length();
-                    if (file.delete()) {
+                    if (CacheGuard.delete(directory.toPath().toAbsolutePath().getParent(), file.toPath())) {
                         freed += size;
                         continue;
                     }
@@ -290,7 +316,10 @@ public final class MusicAudioCache {
         int skipped = 0;
         for (int index = 0; index < evictable && total > limitBytes; index++) {
             GroupState state = candidates.get(index);
-            long released = evictGroup(state);
+            long[] removedBytes = {0L};
+            CacheGuard.exclusive(directory.toPath().toAbsolutePath().getParent(), CacheGuard.key(state.files.get(0).toPath()),
+                    () -> (removedBytes[0] = evictGroup(state)) > 0);
+            long released = removedBytes[0];
             if (released <= 0L) {
                 skipped++;
                 continue;

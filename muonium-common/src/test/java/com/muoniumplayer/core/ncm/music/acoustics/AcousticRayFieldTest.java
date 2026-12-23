@@ -3,13 +3,135 @@ package com.muoniumplayer.core.ncm.music.acoustics;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.function.IntPredicate;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 用合成体素世界(无游戏依赖)验证射线场的统计物理。 */
 class AcousticRayFieldTest {
+    private static AcousticRayField.Stats doorway(boolean open, int width, int rays) {
+        Voxels.Solid room = (x, y, z) -> {
+            if (x > 9 && open) return false;
+            if (x < 0 || x > 21 || y < 0 || y > 6 || z < 0 || z > 8) return true;
+            return x == 9 && (Math.abs(z - 4) >= width || y > 4);
+        };
+        return AcousticRayField.cast(new Voxels(room, STONE), 5.5, 2.5, 4.5, 5.5, 2.5, 4.5, rays);
+    }
+
+    @Test void apertureCouplesTheNextRoomButAnOutdoorOpeningLeaksEnergy() {
+        var sealed = doorway(false, 0, 384);
+        var joined = doorway(false, 2, 384);
+        var small = doorway(true, 1, 384);
+        var large = doorway(true, 3, 384);
+        assertEquals(0, sealed.flow.coupled());
+        assertEquals(0, sealed.flow.indirectReturns());
+        assertTrue(joined.flow.indirectReturns() > 0);
+        assertEquals(0, sealed.flow.outside());
+        assertTrue(joined.flow.coupled() > 0 && joined.flow.extraMeters() > 0);
+        assertEquals(0, joined.flow.outside());
+        assertTrue(joined.segMean > sealed.segMean);
+        assertTrue(small.flow.outside() > 0 && large.flow.outside() > small.flow.outside());
+        assertTrue(large.escape > small.escape && small.escape > sealed.escape);
+        assertTrue(large.trapped < sealed.trapped);
+    }
+
+    @Test void orangeSegmentsComeFromVerifiedOpeningsAndVanishAfterSealing() {
+        AcousticRayDebug.setEnabled(true);
+        try {
+            for (int width : new int[]{2, 0}) {
+                var room = doorway(false, width, 384);
+                AcousticRayDebug.publish(room.debugPaths);
+                int[] orange = {0};
+                AcousticRayDebug.current().draw(0, 0, 0, (ax, ay, az, bx, by, bz, rgb, alpha) -> {
+                    if (rgb == 0xFF902B) orange[0]++;
+                });
+                assertTrue(orange[0] <= 48);
+                assertEquals(width > 0, orange[0] > 0);
+            }
+        } finally {
+            AcousticRayDebug.setEnabled(false);
+        }
+    }
+
+    @Test void stationaryBatchesAccumulateAndForgetChangedGeometry() {
+        var cache = new AcousticSampling<Integer, Integer>();
+        var room = new Voxels((x,y,z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7, STONE);
+        var context = new Object();
+        java.util.function.IntFunction<AcousticRayField.Stats> sample = epoch ->
+                cache.sample(context, epoch, room, (key, value) -> value == 1,
+                        3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 256);
+        sample.apply(0);
+        var first = sample.apply(0);
+        assertTrue(first == sample.apply(0));
+        assertTrue(first == sample.apply(0));
+        var second = sample.apply(0);
+        assertTrue(first.tapDelays == second.tapDelays);
+        var rotated = AcousticRayField.cast(room, 3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 1);
+        assertEquals(first.histogram.totalEnergy(1) + rotated.histogram.totalEnergy(1),
+                second.histogram.totalEnergy(1), 1e-6);
+        for (int i = 0; i < 4; i++) cache.remember(i, 0);
+        assertEquals(first.histogram.totalEnergy(1), sample.apply(0).histogram.totalEnergy(1), 1e-6);
+        assertTrue(cache.cell(0) == null);
+        cache.remember(0, 1);
+        sample.apply(1);
+        assertTrue(cache.cell(0) == null);
+        for (int i = 0; i < 2200; i++) cache.remember(i, i);
+        assertTrue(!cache.hasSpace() && cache.cell(2199) == null);
+        var empty = new Voxels((x,y,z) -> false, STONE);
+        assertTrue(cache.sample(new Object(), 1, empty, (k, v) -> true,
+                3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 256) == AcousticRayField.Stats.NONE);
+        assertTrue(cache.hasSpace());
+    }
+
+
+    @Test void adaptiveBudgetSeparatesMotionAndRequiresSustainedRecovery() {
+        var budget = new AcousticRayField.Budget();
+        for (int i = 0; i < 5; i++) budget.record(true, 30_000_000);
+        assertEquals(96, budget.count(true, 384));
+        assertEquals(1024, budget.count(false, 1024));
+        budget.record(false, 70_000_000);
+        assertEquals(512, budget.count(false, 1024));
+        budget.record(true, 3_000_000);
+        budget.record(true, 15_000_000);
+        for (int i = 0; i < 2; i++) budget.record(true, 3_000_000);
+        assertEquals(96, budget.count(true, 384));
+        budget.record(true, 3_000_000);
+        assertEquals(192, budget.count(true, 384));
+        budget.reset();
+        assertEquals(384, budget.count(true, 384));
+        assertEquals(1024, budget.count(false, 1024));
+    }
+
+    @Test void sealingADoorInvalidatesStationaryBatchesEvenOutsideCellCache() {
+        var cache = new AcousticSampling<Integer, Integer>();
+        var context = new Object();
+        var room = new Voxels((x,y,z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7, STONE);
+        java.util.function.Supplier<AcousticRayField.Stats> sample = () ->
+                cache.sample(context, 0, room, (key, value) -> true,
+                        3.5, 1.6, 3.5, 3.5, 1.6, 3.5, 64, 256);
+        cache.observePath(new AcousticPassage.Transmission(0, 0), null);
+        sample.get();
+        var open = sample.get();
+        assertTrue(open == sample.get());
+        cache.observePath(new AcousticPassage.Transmission(16, 1), null);
+        var sealed = sample.get();
+        assertTrue(sealed != open);
+        cache.observePath(new AcousticPassage.Transmission(0, 0), null);
+        assertTrue(sample.get() != sealed);
+    }
+
+    @Test void imageReflectionUsesActualFaceAndDoesNotBridgeAnOpening() {
+        // 声源和耳位距平面各三格，相距四格，交点在 z=2.5。
+        for (boolean hole : new boolean[]{false, true}) {
+            var wall = new Voxels((x, y, z) -> x == 4 && (!hole || z != 2), STONE);
+            var s = AcousticRayField.cast(wall, 1, 1.5, .5, 1, 1.5, 4.5, 96);
+            boolean found = false;
+            for (int i = 0; i < s.tapCount; i++) {
+                if (Math.abs(s.tapDelays[i] - (Math.sqrt(52) - 4) / 343) < 1e-7
+                        && Math.abs(s.tapArrZ[i] - 2) < .0001 && Math.abs(s.tapArrX[i] + 3) < .0001) found = true;
+            }
+            assertEquals(!hole, found);
+        }
+    }
 
     private static final float[] STONE = {1.5f, 1.5f, 1.45f};
     private static final float[] WOOL = {0.2f, 0.1f, 0.03f};
@@ -170,5 +292,58 @@ class AcousticRayFieldTest {
     void noHitsGivesNone() {
         final AcousticRayField.Stats s = cast((x, y, z) -> false, STONE, 0.5, 1.6, 0.5);
         assertEquals(AcousticRayField.Stats.NONE, s);
+    }
+
+    @Test
+    void debugShowsSampledSegmentsWithoutChangingTheField() {
+        final Voxels.Solid room = (x, y, z) -> x < 0 || x > 7 || y < 0 || y > 5 || z < 0 || z > 7;
+        final AcousticRayField.Stats plain = cast(room, STONE, 3.5, 1.6, 3.5);
+        assertTrue(plain.debugPaths == null);
+        AcousticRayDebug.setEnabled(true);
+        try {
+            assertTrue(AcousticRayDebug.needsCapture(null));
+            final AcousticRayField.Stats traced = cast(room, STONE, 3.5, 1.6, 3.5);
+            assertEquals(plain.histogram.totalEnergy(1), traced.histogram.totalEnergy(1));
+            assertEquals(128, traced.tapCount);
+            assertEquals(128, traced.tapGains.length);
+            assertTrue(traced.tapHighRatio[0] < 1, "石材高频与中频应保留差异");
+            assertTrue(!AcousticRayDebug.needsCapture(traced.debugPaths));
+            AcousticRayDebug.publish(traced.debugPaths);
+            int[] counts = new int[2];
+            AcousticRayDebug.current().draw(3.5, 1.6, 3.5, (ax, ay, az, bx, by, bz, rgb, alpha) -> {
+                counts[0]++;
+                if (rgb == 0x65F49A) {
+                    counts[1]++;
+                    assertEquals(0f, Math.abs(bx) + Math.abs(by) + Math.abs(bz));
+                }
+            });
+            assertTrue(counts[0] <= 24 * (4 * 4 + 1));
+            assertEquals(24, counts[1]);
+            AcousticRayDebug.setEnabled(false);
+            AcousticRayDebug.setEnabled(true);
+            AcousticRayDebug.publish(traced.debugPaths);
+            assertTrue(AcousticRayDebug.current() == null, "重新开启后不能显示旧快照");
+            assertTrue(AcousticRayDebug.needsCapture(traced.debugPaths));
+        } finally {
+            AcousticRayDebug.setEnabled(false);
+        }
+    }
+
+    @Test
+    void aBackFacingWallCannotReturnSoundThroughItsSurface() {
+        final AcousticRayField.Tracer wall = new AcousticRayField.Tracer() {
+            public Object blockKeyAt(double x, double y, double z) { return null; }
+            public AcousticRayField.Hit cast(double x, double y, double z,
+                                             double tx, double ty, double tz, Object ignore) {
+                return x == 0 && tx > 1 ? new AcousticRayField.Hit(1, 0, 0, -1, 0, 0, 1) : null;
+            }
+        };
+        final var front = AcousticRayField.cast(wall, 0, 0, 0, 0, 0, 0, 32);
+        final var grazing = AcousticRayField.cast(wall, 0, 0, 0, 0.9, Math.sqrt(0.99), 0, 32);
+        final var back = AcousticRayField.cast(wall, 0, 0, 0, 2, 0, 0, 32);
+        assertTrue(front.tapCount > 0 && grazing.tapCount > 0);
+        assertEquals(Math.sqrt(0.1), grazing.tapGains[0] / front.tapGains[0], 1e-6);
+        assertEquals(0, back.tapCount);
+        assertTrue(back.histogram.isEmpty());
     }
 }

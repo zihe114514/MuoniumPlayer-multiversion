@@ -1,6 +1,5 @@
 package com.muoniumplayer.core.widget.impl;
 
-import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.render.skija.SkijaGfx;
 
 import io.github.humbleui.skija.BlendMode;
@@ -30,17 +29,14 @@ import io.github.humbleui.types.Rect;
  * 然后用一条横向 alpha 渐变以 {@code DST_IN} 把填涂进度乘上去，
  * 前沿是解析求值的、不受整像素约束。
  *
- * <p>与上一版相比，这里不再需要两张离屏帧缓冲纹理和一个自写的合成着色器：
- * {@code canvas.saveLayer} 就是「离屏一层再合回来」，而且是<b>按需大小</b>的，
- * 不像帧缓冲那样只能整屏分配。{@code superSample} 参数因此失去意义——
- * Skia 直接在设备分辨率上光栅化，本来就没有「先超采样再缩小」这一步。
- * 参数保留是为了不动调用方（那是业务代码）。
+ * <p>只在填涂前沿使用 Skia 的局部图层，不持有离屏纹理或自定义着色器。</p>
  *
  * <h2>兜底</h2>
  * 整段包了 {@code Throwable} 捕获，一旦出错就永久置 {@link #unavailable}，
  * 调用方会回到逐条羽化的兜底路径，画质回到改动之前，功能不会丢。
  */
-final class KaraokeTextCompositor implements SharedConstants {
+final class KaraokeTextCompositor {
+    private KaraokeTextCompositor() {}
 
     /** 在图层的局部坐标系（左上角 0,0，单位与逻辑像素一致）里画字形与光晕。 */
     interface InkPainter {
@@ -61,17 +57,13 @@ final class KaraokeTextCompositor implements SharedConstants {
      * @param y             合成区左上角的屏幕（HUD 逻辑）坐标 Y
      * @param logicalWidth  合成区的逻辑宽度
      * @param logicalHeight 合成区的逻辑高度
-     * @param superSample   历史参数，Skia 下无意义（见类注释），保留以免改动调用方
-     * @param inkRgb        墨色的 RGB。历史参数：旧实现要用它当清屏色，
-     *                      否则字形边缘的抗锯齿会混进清屏色给彩色歌词描一圈白边。
-     *                      图层天生是透明的，不存在这个问题
      * @param solidRight    实心已唱段的右边界（局部坐标）
      * @param frontRight    真实播放前沿（局部坐标）；{@code solidRight}~{@code frontRight} 之间是羽化渐变
      * @param painter       字形与光晕的绘制回调
      * @return {@code true} 表示已经合成完毕；{@code false} 表示这条路径不可用，调用方需要走兜底绘制
      */
-    boolean composite(double x, double y, int logicalWidth, int logicalHeight, int superSample,
-                      int inkRgb, double solidRight, double frontRight, InkPainter painter) {
+    static boolean composite(double x, double y, int logicalWidth, int logicalHeight,
+                             double solidRight, double frontRight, InkPainter painter) {
         if (unavailable || logicalWidth <= 0 || logicalHeight <= 0 || painter == null) {
             return false;
         }
@@ -84,8 +76,22 @@ final class KaraokeTextCompositor implements SharedConstants {
             double solid = Math.max(0.0, Math.min(logicalWidth, solidRight));
             double front = Math.max(solid, Math.min(logicalWidth, frontRight));
 
-            Rect bounds = Rect.makeXYWH((float) x, (float) y,
-                    (float) logicalWidth, (float) logicalHeight);
+            // 全字词尚未唱到时无需创建离屏图层，直接跳过。
+            if (front <= .001) {
+                return true;
+            }
+            // 全字词已完全实心唱过时无需遮罩，直接绘制免去 saveLayer 离屏合成开销。
+            if (solid >= logicalWidth - .001) {
+                SkijaGfx.pushMatrix();
+                try {
+                    SkijaGfx.translate(x, y);
+                    painter.paint();
+                } finally {
+                    SkijaGfx.popMatrix();
+                }
+                return true;
+            }
+            Rect bounds = Rect.makeXYWH((float) x, (float) y, logicalWidth, logicalHeight);
             int layer = canvas.saveLayer(bounds, null);
             try {
                 // painter 按局部坐标绘制（左上角 0,0），所以先把原点搬过去。
@@ -124,18 +130,24 @@ final class KaraokeTextCompositor implements SharedConstants {
                 (float) x, (float) y, (float) (x + width), (float) y,
                 new int[]{0xFFFFFFFF, 0x00FFFFFF})) {
             Paint paint = SkijaGfx.fillShader(gradient);
-            paint.setBlendMode(BlendMode.DST_IN);
-            canvas.drawRect(Rect.makeXYWH((float) x, (float) y, (float) width, (float) height), paint);
-            paint.setShader(null);
-            paint.setBlendMode(SkijaGfx.blendMode());
+            try {
+                paint.setBlendMode(BlendMode.DST_IN);
+                canvas.drawRect(Rect.makeXYWH((float) x, (float) y, (float) width, (float) height), paint);
+            } finally {
+                paint.setShader(null);
+                paint.setBlendMode(SkijaGfx.blendMode());
+            }
         }
     }
 
     /** 把图层这一块的 alpha 乘成 0。 */
     private static void erase(Canvas canvas, double x, double y, double width, double height) {
         Paint paint = SkijaGfx.fill(0x00000000);
-        paint.setBlendMode(BlendMode.DST_IN);
-        canvas.drawRect(Rect.makeXYWH((float) x, (float) y, (float) width, (float) height), paint);
-        paint.setBlendMode(SkijaGfx.blendMode());
+        try {
+            paint.setBlendMode(BlendMode.DST_IN);
+            canvas.drawRect(Rect.makeXYWH((float) x, (float) y, (float) width, (float) height), paint);
+        } finally {
+            paint.setBlendMode(SkijaGfx.blendMode());
+        }
     }
 }

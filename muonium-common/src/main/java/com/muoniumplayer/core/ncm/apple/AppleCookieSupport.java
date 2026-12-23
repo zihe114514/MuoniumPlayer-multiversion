@@ -79,7 +79,7 @@ public final class AppleCookieSupport {
         if (!file.getParentFile().isDirectory() && !file.getParentFile().mkdirs()) {
             throw new IOException("无法创建凭据目录: " + file.getParentFile());
         }
-        Files.write(file.toPath(), normalizeNetscapeColumnOrder(cookiesTxt).getBytes(StandardCharsets.UTF_8));
+        com.muoniumplayer.core.settings.AccountStorage.save(file.toPath(), normalizeNetscapeColumnOrder(cookiesTxt));
         String token = parse(cookiesTxt).mediaUserToken;
         AppleConfigStore.saveMediaUserToken(token);
         return token;
@@ -135,7 +135,7 @@ public final class AppleCookieSupport {
     /** 退出登录：删 cookies 文件 + 清配置里的账号态。 */
     public static void clear() {
         try {
-            Files.deleteIfExists(cookiesFile().toPath());
+            com.muoniumplayer.core.settings.AccountStorage.remove(cookiesFile().toPath());
         } catch (IOException throwable) {
             System.err.println("[Music/Apple] cookies 删除失败: " + throwable);
         }

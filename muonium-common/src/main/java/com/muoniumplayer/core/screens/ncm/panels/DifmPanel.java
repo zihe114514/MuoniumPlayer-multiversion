@@ -2,7 +2,7 @@ package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.api.CloudMusicApi;
+import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.DjRadioService;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
@@ -276,9 +276,7 @@ public final class DifmPanel extends NCMPanel {
                         () -> playChannel(channel),
                         () -> toggleCollect(channel));
                 card.setGridContainer(this.grid);
-                if (!com.muoniumplayer.core.screens.ncm.NCMPlayerConfig.isSPlayerUiEnabled()) {
-                    card.setEntranceAnimation(this.revealQueue);
-                }
+                card.setEntranceAnimation(this.revealQueue);
                 this.cardWidgets.add(card);
                 batch.add(card);
             }

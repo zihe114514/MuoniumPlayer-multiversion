@@ -55,6 +55,9 @@ public final class AnimatedIcons {
      */
     private static final double LIKE_END_PHASE = .47;
 
+    /** 实心帧的可见范围在 128 格画布的第 33..87 行，按轮廓中心校正整段爆心。 */
+    public static final double LIKE_CENTER_SHIFT = 3.5 / 128.0;
+
     /**
      * hello 该在哪儿收手。
      *

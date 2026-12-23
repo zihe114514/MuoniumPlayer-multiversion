@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AcousticsWiringStaticTest {
 
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3",
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4",
     };
 
     private static Path repoRoot() {
@@ -99,22 +99,26 @@ class AcousticsWiringStaticTest {
     }
 
     @Test
-    @DisplayName("七树声源状态先于声学采样,GUI 不停 tick,音箱键不嵌在环境选曲键里")
+    @DisplayName("七树声源状态先于声学采样,GUI 不停 tick,音箱键经共享分派独立于环境选曲键")
     void speakerLifecycleAndKeysAreIndependent() throws IOException {
         for (String tree : TREES) {
             String src = read(repoRoot().resolve(tree)
                     .resolve("src/main/java/com/muoniumplayer/MuoniumPlayerClient.java"));
             int tick = src.indexOf("com.muoniumplayer.compat.mc.SpeakerManager.tick();");
             int capture = src.indexOf("AcousticsRuntime.onClientTick(");
-            int keyGate = src.indexOf("if (keyOpenMusic == null)");
-            assertTrue(tick >= 0 && tick < capture && tick < keyGate,
-                    tree + " 音箱状态必须在采样及GUI按键闸之前更新");
+            assertTrue(tick >= 0 && tick < capture,
+                    tree + " 音箱状态必须在采样之前更新");
             assertTrue(src.indexOf("SpeakerManager.tick();",
                             tick + "com.muoniumplayer.compat.mc.SpeakerManager.tick();".length()) < 0,
-                    tree + " 不应在GUI按键分支重复tick");
-            int ambient = src.indexOf("if (keyAmbientNow.consumeClick())");
-            int speaker = src.indexOf("if (keySpeakerPlace.consumeClick())");
-            assertTrue(ambient >= 0 && speaker > ambient);
+                    tree + " 不应重复 tick");
+
+            // 2026-12：快捷键改由树内原始输入消费（六树是 MusicKeybindMixin，1.20.1 是键态轮询）、
+            // 经共享 MusicKeybindDispatch 分派（原版只在没有界面打开时喂 consumeClick，菜单里拿不到按键）。
+            // 两条绑定必须各自独立注册，不能把声源放置嵌进环境选曲的分支里。
+            int ambient = src.indexOf("MusicKeybindDispatch.Action.AMBIENT_NOW");
+            int speaker = src.indexOf("MusicKeybindDispatch.Action.SPEAKER_PLACE");
+            assertTrue(ambient >= 0 && speaker > ambient,
+                    tree + " 环境选曲与声源放置必须各自注册一条分派绑定");
             String between = src.substring(ambient, speaker);
             int balance = 0;
             for (char c : between.toCharArray()) {
@@ -129,8 +133,31 @@ class AcousticsWiringStaticTest {
                             && probe.contains("world != expectedWorld"),
                     tree + " 没有过期世界采样隔离");
             assertTrue(probe.contains("DirectPath.arrivalPan"), tree + " 来声投影没有统一符号");
-            assertTrue(probe.contains("shape.clip(from, to, pos) != null"),
-                    tree + " 仍把仅经过体素当成命中遮挡");
+            assertTrue(probe.contains("class Snapshot extends AcousticGeometry")
+                            && probe.contains("world.directOcclusion(origin, eye)")
+                            && probe.contains("world.findDiffraction(barrier)"),
+                    tree + " 没有按快照校验透射和绕射");
+        }
+        Path acoustics = repoRoot().resolve("muonium-common/src/main/java/com/muoniumplayer/core/ncm/music/acoustics");
+        String geometry = read(acoustics.resolve("AcousticGeometry.java"));
+        assertTrue(geometry.contains("if (!world.known(pos)) return Boolean.FALSE")
+                        && geometry.contains("shape.clip(from, to, pos) == null ? null : Boolean.FALSE"),
+                "绕射段必须拒绝未加载区段和实际碰撞");
+        assertTrue(geometry.contains("shape.forAllBoxes(measurement::box)")
+                        && geometry.contains("measurement.cell(pos.getX(), pos.getY(), pos.getZ(), world.sounds().material(state))"),
+                "直达透射必须逐盒测量实际厚度并区分材质");
+        for (String tree : TREES) {
+            String probe = read(repoRoot().resolve(tree)
+                    .resolve("src/main/java/com/muoniumplayer/compat/mc/ListenerProbe.java"));
+            boolean keyed = tree.equals("26.4");
+            assertTrue(probe.contains(keyed ? "state -> state.getSounds().orElse(null)" : "BlockState::getSoundType"), tree);
+            String prefix = keyed ? "BlockSoundSets." : "SoundType.";
+            String table = probe.substring(probe.indexOf("new Sounds<>("), probe.indexOf(";", probe.indexOf("new Sounds<>(")));
+            int offset = 0;
+            for (String name : "WOOD STEM GLASS METAL COPPER WOOL SNOW MOSS GRASS".split(" ")) {
+                offset = table.indexOf(prefix + name, offset);
+                assertTrue(offset >= 0, tree + " 缺少材质映射 " + name);
+            }
         }
     }
 
@@ -146,7 +173,8 @@ class AcousticsWiringStaticTest {
                 .resolve("src/main/java/com/muoniumplayer/MuoniumPlayerClient.java"));
         // 26.3 的 MuoniumPlayerClient 是 FORK:字段/构造/tick 消费都断言
         assertTrue(client.contains("keySpeakerPlace"), "26.3 缺声源按键定义");
-        assertTrue(client.contains("SpeakerManager.toggle()"), "26.3 tick 没消费声源放置键");
+        assertTrue(client.contains("MusicKeybindDispatch.Action.SPEAKER_PLACE"),
+                "26.3 没把声源放置键注册进共享分派表");
         assertTrue(client.contains("SpeakerManager.tick()"), "26.3 tick 没跑声源降级判定");
         assertTrue(client.contains("SpeakerManager.init()"), "26.3 init 没恢复声源锚点");
 

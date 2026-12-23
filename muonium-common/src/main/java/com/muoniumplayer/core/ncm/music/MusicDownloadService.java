@@ -2,8 +2,9 @@ package com.muoniumplayer.core.ncm.music;
 
 import lombok.SneakyThrows;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
-import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
+import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.network.HttpUtils;
 import com.muoniumplayer.core.utils.other.WrappedInputStream;
 

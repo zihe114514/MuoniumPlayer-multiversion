@@ -42,7 +42,13 @@ class DetailPagesStaticTest {
         assertTrue(header.contains("COVER_EXPANDED = SPlayerStyle.px(160)"));
         assertTrue(header.contains("COVER_COLLAPSED = SPlayerStyle.px(80)"));
         // 标题 text-3xl → text-xl 是连续过渡的：按比例缩放，不在两档字体间瞬切。
-        assertTrue(header.contains("SPlayerStyle.textScaled(SPlayerStyle.text3xl()"), "标题字号又瞬切了");
+        String line = read("DetailTextLine.java");
+        assertTrue(header.contains("CFontRenderer titleFont = SPlayerStyle.text3xl()")
+                && header.contains("titleLine.draw(titleFont, rawTitle")
+                && header.contains("LINE_EXPANDED * scale, scale,")
+                && line.contains("SPlayerStyle.textScaled(font, preview, x, centerY, width, color, scale)")
+                && line.contains("SPlayerStyle.textScaled(font, line, x - shift, centerY, 0, color, scale)"),
+                "省略和悬停滚动时都要保留标题的连续缩放");
         // 可折叠区 overflow-hidden：收起途中从底部裁掉，不是整块一起淡掉。
         String clip = body(header, "protected void beforeRenderChildren(double mouseX, double mouseY)");
         assertTrue(clip.contains("SkijaClip.scissorBegin("), "收起的那一段没有裁切，会盖到下面的操作栏上");
@@ -58,7 +64,7 @@ class DetailPagesStaticTest {
         String init = body(panel, "public void onInit()");
         assertTrue(panel.contains("final DetailHeader header = searchLayout ? null : this.buildHeader();"));
         assertTrue(panel.contains("header.cover(cover, false)"), "歌单页头的封面是方的，没有接进页头");
-        assertTrue(panel.contains(".collapsible(new PlaylistFacts(), PlaylistFacts.HEIGHT)"), "简介与元信息没有接进页头");
+        assertTrue(panel.contains(".collapsible(new PlaylistFacts(() -> this.playList), PlaylistFacts.HEIGHT)"), "简介与元信息没有接进页头");
         // 页头盯着歌曲列表的滚动位置。
         assertTrue(panel.contains("if (header != null) header.watch(musicsPanel);"));
         // 列表容器读页头此刻的高度：页头在两个档位之间连续变化，列表跟着让位。
@@ -78,10 +84,10 @@ class DetailPagesStaticTest {
     @DisplayName("歌曲条目不变：歌单页仍是紧凑口径的那一行，歌手页仍是它原来的那一行")
     void songRowsAreUntouched() throws IOException {
         String playlist = read("PlaylistPanel.java");
-        // 歌单页：行高 30、间距 0、封面左缩进 20，与重做之前逐字相同。
+        // 歌单页与搜索单曲共享紧凑行首，歌单保持行高 30、间距 0。
         assertTrue(playlist.contains("musicsPanel.setSpacing(0)"));
         assertTrue(playlist.contains(".setUniformVerticalItemHeight(30.0);"));
-        assertTrue(playlist.contains("TRACK_ROW_COVER_LEFT_INSET = 20.0"));
+        assertTrue(playlist.contains("MusicWidget.RowLayout.COMPACT"));
         assertTrue(playlist.contains("new MusicWidget(this.pendingMusicBuild.get(index), this.playList, index,"));
         assertTrue(playlist.contains("musicsPanel.setGlassFusion(GlassLook.Surface.PLAYER)"));
         // 歌手页：还是三参的那一行，没有换成别的列口径。
@@ -93,7 +99,7 @@ class DetailPagesStaticTest {
             assertFalse(source.contains("MusicWidget(") && source.contains("SPLAYER_"),
                     page + " 的歌曲行换了列口径");
         }
-        // 行控件自己这次没有被改：它的行高与封面尺寸还是原值。
+        // 行高与封面尺寸保持原值。
         String row = read("MusicWidget.java");
         assertTrue(row.contains("this.setBounds(this.getParentWidth(), 30);"));
         assertTrue(row.contains("cover.setBounds(24, 24);"));

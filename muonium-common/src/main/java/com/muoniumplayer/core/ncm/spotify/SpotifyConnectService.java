@@ -40,7 +40,7 @@ public final class SpotifyConnectService {
      *
      * <p>位置的外推在这里做：轮询是 3 秒一拍，直接把 {@code progressMs} 画到进度条上会
      * 三秒一跳；{@link #positionMsNow()} 用「快照位置 + 正在播期间的墙钟」补出逐帧连续的
-     * 读数，与 {@code CloudMusic.smoothPositionMs} 的锚定外推恰好衔接。</p>
+     * 读数，与 {@code PlaybackClock.position} 的锚定外推恰好衔接。</p>
      */
     public static final class PlaybackState {
         public final String deviceId;

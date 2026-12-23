@@ -14,14 +14,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * issue #11 的「缓存 + 凭据迁出 config/muonium」迁移语义。
- *
- * <p>核心承诺是<b>老用户无感</b>：旧位置有什么就搬什么，搬不动就留着，已有的新文件
- * 永不被覆盖。ConfigPaths 的迁移跑在静态块里（进程内只此一次、路径写死在游戏目录），
- * 所以这里直接用临时目录驱动参数化的 {@link ConfigPaths#migrateDataOut}。</p>
- */
+/** Media survives a failed move. Secrets may only survive in the encrypted vault. */
 class ConfigPathsDataRootMigrationTest {
+    private final StoragePathsTest sandbox = new StoragePathsTest();
+
+    @org.junit.jupiter.api.BeforeEach void bind() throws Exception {
+        Class.forName(ConfigPaths.class.getName());
+        sandbox.bind(temp.toPath().resolve("MuoniumPlayer/auth/vault-v1"));
+    }
+    @org.junit.jupiter.api.AfterEach void restore() throws Exception { sandbox.restoreVault(); }
+
+    private String secret(String name) throws IOException {
+        return AccountStorage.text(new File(authRoot, name).toPath());
+    }
 
     @TempDir
     File temp;
@@ -34,7 +39,7 @@ class ConfigPathsDataRootMigrationTest {
     private LinkedHashMap<File, File> givenLegacyUser() throws IOException {
         configDir = new File(temp, "config/muonium");
         cacheDir = new File(temp, "MuoniumPlayer/cache");
-        authRoot = new File(temp, "MuoniumPlayer/auth");
+        authRoot = new File(temp, "MuoniumPlayer/auth/vault-v1");
 
         write(new File(configDir, "cache/music/abc.flac"), "AUDIO");
         write(new File(configDir, "cache/lyrics/1.json"), "{}");
@@ -59,33 +64,32 @@ class ConfigPathsDataRootMigrationTest {
 
         assertEquals("AUDIO", read(new File(cacheDir, "music/abc.flac")));
         assertEquals("{}", read(new File(cacheDir, "lyrics/1.json")));
-        assertEquals("{\"netease\":\"cookie\"}", read(new File(authRoot, "music_auth.json")));
-        assertEquals("{\"kg\":\"token\"}", read(new File(authRoot, "kugou_auth.json")));
-        assertEquals("{\"mt\":\"x\"}", read(new File(authRoot, "apple_music_auth.json")));
-        assertEquals("# Netscape HTTP Cookie File", read(new File(authRoot, "apple-music/cookies.txt")));
+        assertEquals("{\"netease\":\"cookie\"}", secret("music_auth.json"));
+        assertEquals("{\"kg\":\"token\"}", secret("kugou_auth.json"));
+        assertEquals("{\"mt\":\"x\"}", secret("apple_music_auth.json"));
+        assertEquals("# Netscape HTTP Cookie File", secret("apple-music/cookies.txt"));
         // 旧位置不再有任何缓存内容
         assertFalse(new File(configDir, "cache").exists(), "cache 空壳应被清掉");
         assertFalse(new File(configDir, "music_auth.json").exists());
-        assertFalse(new File(configDir, "apple-music").exists());
+        assertFalse(new File(configDir, "apple-music/cookies.txt").exists());
     }
 
     @Test
-    @DisplayName("新位置已有数据：旧文件原样保留，绝不覆盖（重复启动/备份并存都安全）")
+    @DisplayName("已有密文优先，清除旧明文，保留媒体冲突项")
     void 已有新文件优先() throws IOException {
         LinkedHashMap<File, File> authMap = givenLegacyUser();
         // 新位置已经有另一份凭据（比如用户手动放的新登录）
         String existingAuth = "{\"netease\":\"NEW\"}";
-        write(new File(authRoot, "music_auth.json"), existingAuth);
+        AccountStorage.save(new File(authRoot, "music_auth.json").toPath(), existingAuth);
         write(new File(cacheDir, "music/abc.flac"), "NEW_AUDIO");
 
         ConfigPaths.migrateDataOut(configDir, cacheDir, authRoot, authMap);
 
-        assertEquals(existingAuth, read(new File(authRoot, "music_auth.json")), "已有凭据不被覆盖");
+        assertEquals(existingAuth, secret("music_auth.json"), "已有凭据不被覆盖");
         assertEquals("NEW_AUDIO", read(new File(cacheDir, "music/abc.flac")));
-        // 旧文件留在原地（尽力而为语义），没被删掉
-        assertEquals("{\"netease\":\"cookie\"}", read(new File(configDir, "music_auth.json")));
+        assertFalse(new File(configDir, "music_auth.json").exists());
         // 其余没有冲突的照常迁移
-        assertEquals("{\"kg\":\"token\"}", read(new File(authRoot, "kugou_auth.json")));
+        assertEquals("{\"kg\":\"token\"}", secret("kugou_auth.json"));
         assertTrue(new File(cacheDir, "lyrics/1.json").isFile());
     }
 
@@ -94,7 +98,7 @@ class ConfigPathsDataRootMigrationTest {
     void 全新安装空操作() throws IOException {
         configDir = new File(temp, "config/muonium");
         cacheDir = new File(temp, "MuoniumPlayer/cache");
-        authRoot = new File(temp, "MuoniumPlayer/auth");
+        authRoot = new File(temp, "MuoniumPlayer/auth/vault-v1");
         assertTrue(configDir.mkdirs());
 
         ConfigPaths.migrateDataOut(configDir, cacheDir, authRoot, new LinkedHashMap<>());
@@ -105,7 +109,7 @@ class ConfigPathsDataRootMigrationTest {
     }
 
     @Test
-    @DisplayName("部分失败：锁死的文件留在原地，其余照常迁移")
+    @DisplayName("无法建立保险库时清除明文，保留媒体")
     void 部分失败不拖累其余() throws IOException {
         LinkedHashMap<File, File> authMap = givenLegacyUser();
         // 目标根造成 move 必败：把 MuoniumPlayer/ 本身建成一个「文件」，authRoot 与
@@ -118,22 +122,22 @@ class ConfigPathsDataRootMigrationTest {
 
         ConfigPaths.migrateDataOut(configDir, cacheDir, authRoot, authMap);
 
-        // 凭据迁移全部失败 → 原文件还在 config 下（用户下次启动重试；期间凭据未丢）
-        assertTrue(new File(configDir, "music_auth.json").isFile(), "凭据搬不动就留在原地");
+        assertFalse(new File(configDir, "music_auth.json").exists(), "迁移失败禁止保留明文");
         assertTrue(new File(configDir, "cache/music/abc.flac").isFile(), "缓存同样留原地，内容未丢");
         // 迁移函数没有抛异常就是胜利：老用户照常进游戏，下次启动再试
     }
 
     @Test
-    @DisplayName("常量布局：凭据与缓存都指向 MuoniumPlayer/，config 下不再有 cache")
+    @DisplayName("常量布局：凭据使用系统共享保险库，媒体缓存保持独立")
     void 常量指向新根() {
         assertTrue(ConfigPaths.CACHE_DIR.getPath().replace('\\', '/').startsWith("MuoniumPlayer/cache"),
                 "CACHE_DIR 必须指向游戏根 MuoniumPlayer/cache：" + ConfigPaths.CACHE_DIR);
         assertTrue(ConfigPaths.MUSIC_CACHE.getPath().replace('\\', '/').startsWith("MuoniumPlayer/cache/"));
-        assertTrue(ConfigPaths.MUSIC_AUTH.toFile().getPath().replace('\\', '/').startsWith("MuoniumPlayer/auth/"),
-                "凭据必须在 MuoniumPlayer/auth 下：" + ConfigPaths.MUSIC_AUTH);
-        assertTrue(ConfigPaths.NETEASE_COOKIE.getPath().replace('\\', '/').startsWith("MuoniumPlayer/auth/"));
-        assertTrue(ConfigPaths.APPLE_MUSIC_DIR.getPath().replace('\\', '/').startsWith("MuoniumPlayer/auth/"));
+        var vault = UserStorage.SYSTEM_HOME.resolve("auth/vault-v1");
+        assertTrue(vault.isAbsolute());
+        assertEquals(vault.resolve("music_auth.json"), ConfigPaths.MUSIC_AUTH);
+        assertEquals(vault.resolve("netease_cookie.txt"), ConfigPaths.NETEASE_COOKIE.toPath());
+        assertEquals(vault.resolve("apple-music"), ConfigPaths.APPLE_MUSIC_DIR.toPath());
         assertFalse(new File("config/muonium/cache").getPath()
                         .equals(ConfigPaths.CACHE_DIR.getPath()),
                 "CACHE_DIR 不许再指向 config/muonium/cache");

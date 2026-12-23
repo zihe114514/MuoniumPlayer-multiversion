@@ -102,15 +102,15 @@ public final class ViPERParams {
 
     public static final class FetCompressorParams {
         public boolean enable = false;
-        public float threshold = 0.0f; // 0..1
-        public float ratio = 0.0f;     // 0..1
-        public float knee = 0.0f;      // 0..1
+        public float threshold = 0.0f; // 自然对数幅度
+        public float ratio = 0.0f;     // -2..0
+        public float knee = 0.0f;      // 自然对数幅度
         public boolean kneeAuto = false;
-        public float gain = 0.0f; // 0..1
+        public float gain = 0.0f; // 自然对数幅度
         public boolean gainAuto = false;
-        public float attack = 0.0f; // 0..1
+        public float attack = 0.0f; // 秒
         public boolean attackAuto = false;
-        public float release = 0.0f; // 0..1
+        public float release = 0.0f; // 秒
         public boolean releaseAuto = false;
         public float kneeMulti = 0.0f;
         public float maxAttack = 0.0f;

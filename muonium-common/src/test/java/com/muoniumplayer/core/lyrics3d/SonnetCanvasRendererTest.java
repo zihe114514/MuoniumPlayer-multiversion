@@ -18,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 @RequiresSkijaNative
@@ -42,7 +44,7 @@ class SonnetCanvasRendererTest {
             settings.sonnetGlyphEffects = false;
             int[] core = render(renderer, raster, now, settings);
             assertTrue(visible(core) > 100, "Disabling optional effects must keep the animated lyric body");
-            assertFalse(Arrays.equals(full, withoutDecor), "Guide/frame/particle switch must change production pixels");
+            assertFalse(Arrays.equals(full, withoutDecor), "Guide/particle switch must change production pixels");
             assertFalse(Arrays.equals(core, withoutDecor), "Typography switch must remove outline/SCREEN/echo pixels");
             settings.sonnetDecorations = settings.sonnetGlyphEffects = true;
             assertArrayEquals(full, render(renderer, raster, now, settings), "A direct seek must reproduce the same frame");
@@ -117,24 +119,26 @@ class SonnetCanvasRendererTest {
                  SonnetCanvasRenderer live = new SonnetCanvasRenderer(liveFonts)) {
                 cached.updateProgram(lines, 1, seed);
                 live.updateProgram(lines, 1, seed);
-                for (int tier : new int[]{com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA,
-                        com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_HIGH}) {
-                    WorldLyricsSettings settings = settings();
-                    settings.glowEnabled = true;
-                    settings.glowStrength = 0.45f;
-                    settings.glowSpread = 1.0f;
-                    settings.glowTier = tier;
-                    WorldLyricsSettings dark = settings();
-                    for (double now : new double[]{1480, 2300, 3100}) {
-                        int[] cold = render(cached, raster, now, settings);
-                        int[] reference = render(live, raster, now, settings);
-                        double glowWeight = premultipliedMeanError(reference, render(live, raster, now, dark));
-                        double error = premultipliedMeanError(cold, reference);
-                        assertTrue(glowWeight > 0.5, "Fixture glow must be visible to compare; weight=" + glowWeight);
-                        assertTrue(error < glowWeight * 0.05, "Cached wide glow drifted from the live blur at "
-                                + now + "ms tier " + tier + ": error=" + error + ", glow weight=" + glowWeight);
-                        assertArrayEquals(cold, render(cached, raster, now, settings),
-                                "A frame must not depend on whether its glow masks were already baked");
+                for (float spread : new float[]{0.5f, 1.0f, 1.6f}) {
+                    for (int tier : new int[]{com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA,
+                            com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_HIGH}) {
+                        WorldLyricsSettings settings = settings();
+                        settings.glowEnabled = true;
+                        settings.glowStrength = 0.45f;
+                        settings.glowSpread = spread;
+                        settings.glowTier = tier;
+                        WorldLyricsSettings dark = settings();
+                        for (double now : new double[]{1480, 2300, 3100}) {
+                            int[] cold = render(cached, raster, now, settings);
+                            int[] reference = render(live, raster, now, settings);
+                            double glowWeight = premultipliedMeanError(reference, render(live, raster, now, dark));
+                            double error = premultipliedMeanError(cold, reference);
+                            assertTrue(glowWeight > 0.5, "Fixture glow must be visible to compare; weight=" + glowWeight);
+                            assertTrue(error < glowWeight * 0.05, "Cached wide glow drifted from the live blur at "
+                                    + now + "ms spread " + spread + " tier " + tier + ": error=" + error + ", glow weight=" + glowWeight);
+                            assertArrayEquals(cold, render(cached, raster, now, settings),
+                                    "A frame must not depend on whether its glow masks were already baked");
+                        }
                     }
                 }
             }
@@ -170,6 +174,172 @@ class SonnetCanvasRendererTest {
             assertFalse(java.util.Arrays.equals(old, refreshed));
             assertArrayEquals(render(reference, raster, 2350, options), refreshed);
         } finally { SonnetDecorations.close(); }
+    }
+
+    private static Object maskField(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    private static CompletableFuture<?> pendingMasks(Object masks) throws ReflectiveOperationException {
+        Object batch = maskField(masks, "pending");
+        assertNotNull(batch);
+        return (CompletableFuture<?>) maskField(batch, "result");
+    }
+
+    @Test void maskWorkerPublishesOnlyCompleteBatchesAndMatchesSynchronousPixels() throws Exception {
+        Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
+        var lyrics = fixture();
+        var seed = seedFor(lyrics, SonnetTypography.Kind.TYPE_IMPACT);
+        try (CFontRenderer source = new CFontRenderer(latin, 25, cjk);
+             SonnetFrameSurface raster = new SonnetFrameSurface()) {
+            for (int tier = 0; tier <= 2; tier++) {
+                var settings = settings();
+                settings.glowEnabled = true;
+                settings.glowStrength = .6f;
+                settings.glowSpread = 1.3f;
+                settings.glowTier = tier;
+                SonnetTextFonts fonts = new SonnetTextFonts(source, source);
+                try (var warm = new SonnetCanvasRenderer(fonts);
+                     var cold = new SonnetCanvasRenderer(new SonnetTextFonts(source, source))) {
+                    warm.updateProgram(lyrics, 1, seed);
+                    cold.updateProgram(lyrics, 1, seed);
+                    Object masks = maskField(fonts, "glowMasks");
+                    var entries = (java.util.Map<?, ?>) maskField(masks, "masks");
+                    try (Picture ignored = warm.record(0, 620, settings, WIDTH, HEIGHT)) {
+                        assertFalse(fonts.canPrewarm());
+                        assertNotNull(pendingMasks(masks).get(10, TimeUnit.SECONDS));
+                        assertTrue(entries.isEmpty(), "工作线程不得直接修改渲染缓存");
+                    }
+                    fonts.beginFrame();
+                    assertEquals(new int[] {1, 2, 4}[tier], entries.size());
+                    settings.glowColorRgb = 0xED9B23;
+                    settings.keywordColors = "微光:123456";
+                    assertArrayEquals(render(cold, raster, 1120, settings), render(warm, raster, 1120, settings));
+                    assertArrayEquals(render(cold, raster, 1000, settings), render(warm, raster, 1000, settings));
+                }
+            }
+        } finally { SonnetDecorations.close(); }
+    }
+
+    @Test void simultaneousNewGlyphsCanPrewarmPastTheFirstTwelveCandidates() throws Exception {
+        var line = new LyricLine(1000, "微光 穿过 漫长 夜色 落在 你的 肩上");
+        line.duration = 3200;
+        for (String word : line.lyric.split(" ")) line.words.add(new LyricLine.Word(word, 1000, 280));
+        var lyrics = List.of(line);
+        var options = settings();
+        options.glowEnabled = true;
+        options.glowStrength = .6f;
+        options.glowSpread = 1;
+        options.glowTier = 2;
+        try (var source = new CFontRenderer(font("/muonium/fonts/sfregular.otf"), 25,
+                font("/muonium/fonts/pf_normal.ttf"))) {
+            var fonts = new SonnetTextFonts(source, source);
+            try (var warm = new SonnetCanvasRenderer(fonts);
+                 var cold = new SonnetCanvasRenderer(new SonnetTextFonts(source, source));
+                 var raster = new SonnetFrameSurface()) {
+                String seed = seedFor(lyrics, SonnetTypography.Kind.TYPE_IMPACT);
+                warm.updateProgram(lyrics, 1, seed);
+                cold.updateProgram(lyrics, 1, seed);
+                var masks = maskField(fonts, "glowMasks");
+                for (int t = 750; t < 950; t += 10) {
+                    try (Picture ignored = warm.record(0, t, options, WIDTH, HEIGHT)) {
+                        if (maskField(masks, "pending") != null)
+                            pendingMasks(masks).get(10, TimeUnit.SECONDS);
+                    }
+                }
+                fonts.beginFrame();
+                assertTrue(fonts.canPrewarm());
+                for (char c : line.lyric.replace(" ", "").toCharArray()) {
+                    assertFalse(fonts.prewarmGlyph(String.valueOf(c), options), "漏预热 " + c);
+                }
+                assertArrayEquals(render(cold, raster, 1150, options), render(warm, raster, 1150, options));
+            }
+        } finally { SonnetDecorations.close(); }
+    }
+
+    @Test void aFullMaskCacheCanKeepPrewarmingWithoutEvictingRecentGlyphs() throws Exception {
+        Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
+        try (CFontRenderer source = new CFontRenderer(latin, 25, cjk);
+             SonnetTextFonts fonts = new SonnetTextFonts(source, source)) {
+            var settings = settings();
+            settings.glowEnabled = true;
+            settings.glowStrength = .6f;
+            settings.glowSpread = 1f;
+            settings.glowTier = 2;
+            var masks = (SonnetTextFonts.GlowMasks) maskField(fonts, "glowMasks");
+            var entries = (java.util.Map<?, ?>) maskField(masks, "masks");
+            var bold = (CFontRenderer) maskField(fonts, "bold");
+            var hot = masks.glyph(bold, false, "0", 1.25f, 1f);
+            var cold = masks.glyph(bold, false, "1", 1.25f, 1f);
+            for (int i = 2; i < 512; i++) {
+                assertNotNull(masks.glyph(bold, false, Integer.toString(i), 1.25f, 1f));
+            }
+            assertEquals(512, entries.size());
+            fonts.beginFrame();
+            assertFalse(fonts.prewarmGlyph("光", settings), "满缓存中所有遮罩仍在使用");
+            assertNull(maskField(masks, "pending"));
+            for (int i = 0; i < 32; i++) {
+                fonts.beginFrame();
+                assertSame(hot, masks.glyph(bold, false, "0", 1.25f, 1f));
+            }
+            assertTrue(fonts.prewarmGlyph("光", settings));
+            assertNotNull(pendingMasks(masks).get(10, TimeUnit.SECONDS));
+            fonts.beginFrame();
+            assertTrue(cold.image.isClosed());
+            assertFalse(hot.image.isClosed());
+            assertEquals(512, entries.size());
+            assertTrue((long) maskField(masks, "bytes") <= (24L << 20));
+            assertFalse(fonts.prewarmGlyph("光", settings), "新字所有层都应命中");
+        }
+    }
+
+    @Test void retiredPrefixesAndCancelledMasksCannotEnterTheCache() throws Exception {
+        Font latin = font("/muonium/fonts/sfregular.otf"), cjk = font("/muonium/fonts/pf_normal.ttf");
+        try (CFontRenderer source = new CFontRenderer(latin, 25, cjk);
+             SonnetTextFonts fonts = new SonnetTextFonts(source, source)) {
+            var settings = settings();
+            settings.glowEnabled = true;
+            settings.glowTier = 2;
+            settings.glowSpread = 1.3f;
+            settings.glowStrength = .5f;
+            Object masks = maskField(fonts, "glowMasks");
+            var entries = (java.util.Map<?, ?>) maskField(masks, "masks");
+            var program = SonnetProgram.compile(fixture(), seedFor(fixture(), SonnetTypography.Kind.TYPE_IMPACT));
+            SonnetTextScene scene = new SonnetTextScene(program.shots.get(0), fonts, 1280, 720);
+            try {
+                var segment = scene.segments.stream().filter(s -> !s.staff && s.glyphs.size() >= 2
+                        && s.box.role != SonnetTypography.Role.DECORATION).findFirst().orElseThrow();
+                var blob = segment.prewarmStableBlob(fonts, 2);
+                assertNotNull(blob);
+                assertTrue(fonts.prewarm(segment.box.role, blob, settings));
+                var work = pendingMasks(masks);
+                segment.close();
+                assertTrue(blob.isClosed());
+                assertNotNull(work.get(10, TimeUnit.SECONDS));
+                fonts.beginFrame();
+                assertTrue(entries.isEmpty());
+                assertTrue(fonts.prewarmGlyph("A", settings));
+                assertFalse(fonts.prewarmGlyph("B", settings));
+                fonts.cancelPrewarm();
+                assertNull(maskField(masks, "pending"));
+                fonts.beginFrame();
+                assertTrue(entries.isEmpty());
+                assertTrue(fonts.canPrewarm());
+                assertTrue(fonts.prewarmGlyph("C", settings));
+                var ready = (SonnetTextFonts.GlowMasks.Mask[]) pendingMasks(masks).get(10, TimeUnit.SECONDS);
+                assertTrue(ready.length > 0);
+                assertFalse(ready[0].image.isClosed());
+                fonts.cancelPrewarm();
+                for (var mask : ready) {
+                    assertTrue(mask.image.isClosed());
+                    assertTrue(mask.bitmap.isClosed());
+                }
+                fonts.beginFrame();
+                assertTrue(entries.isEmpty(), "取消后不能领取已交付的原生遮罩");
+            } finally { scene.close(); }
+        }
     }
 
     @Test void prewarmedStableBlobIsPromotedWithoutRebuildingAtTheRevealBoundary() throws Exception {
@@ -239,7 +409,7 @@ class SonnetCanvasRendererTest {
              SonnetCanvasRenderer renderer = new SonnetCanvasRenderer(new SonnetTextFonts(bold, regular));
              SonnetFrameSurface raster = new SonnetFrameSurface()) {
             WorldLyricsSettings options = settings();
-            options.sonnetDecorations = false; // Artwork may breathe; settled text and outline copies may not move.
+            options.sonnetDecorations = false;
             BufferedImage contact = new BufferedImage(WIDTH * 4, HEIGHT * 2, BufferedImage.TYPE_INT_ARGB);
             Graphics2D graphics = contact.createGraphics();
             int index = 0;
@@ -267,6 +437,10 @@ class SonnetCanvasRendererTest {
                 assertEquals(scale, scene.layoutScale, "Placement is determined once from the complete layout");
                 renderer.updateProgram(lyrics, 1, seed);
                 int[] settled = render(renderer, raster, 4000, options);
+                options.sonnetDecorations = true;
+                assertArrayEquals(settled, render(renderer, raster, 4000, options),
+                        kind + " must leave no frames or geometry after the guide fades");
+                options.sonnetDecorations = false;
                 assertTrue(visible(settled) > 100, kind + " must keep the whole core layout visible");
                 assertArrayEquals(settled, render(renderer, raster, 8000, options),
                         kind + " pixels must not drift as playback advances after entry");
@@ -336,6 +510,7 @@ class SonnetCanvasRendererTest {
             com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.addAll(fixture());
             com.muoniumplayer.core.ncm.music.CloudMusic.lyricsRevision++;
             final float[] values = new float[2];
+            final Picture[] submitted = new Picture[1];
             final int[] pushes = new int[1], pops = new int[1];
             WorldLyricsRenderer.Host host = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
                     WorldLyricsRenderer.Host.class.getClassLoader(), new Class<?>[]{WorldLyricsRenderer.Host.class},
@@ -344,7 +519,7 @@ class SonnetCanvasRendererTest {
                             case "supportsSonnetCanvas": return true;
                             case "pushBillboard": values[0] = (float) args[5]; pushes[0]++; return null;
                             case "popBillboard": pops[0]++; return null;
-                            case "drawSonnetCanvas": values[1] = (float) args[7]; return true;
+                            case "drawSonnetCanvas": submitted[0] = (Picture) args[0]; values[1] = (float) args[7]; return true;
                             default: return null;
                         }
                     });
@@ -355,15 +530,54 @@ class SonnetCanvasRendererTest {
             WorldLyricsSettings settings = settings(); settings.keepDistance = false;
             com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot snap =
                     new com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot(1, 1, 1500, 5000, true, null, null);
-            assertTrue(renderer.draw(new WorldLyricsState.Frame(List.of(first), true), settings, host, snap));
+            long now = 1_000_000_000L;
+            assertTrue(renderer.draw(new WorldLyricsState.Frame(List.of(first), true), null, settings, host, snap, now));
+            Picture original = submitted[0];
+            assertNotNull(original);
             float expectedScale = values[0];
             assertEquals(1, values[1], 1e-6);
             WorldLyricsState.Row next = new WorldLyricsState.Row(line, 8, 0, 20, 0, 0, 0,
                     0, 0, 73, 0.15f, 0, true, 0.5f);
-            assertTrue(renderer.draw(new WorldLyricsState.Frame(List.of(next), true), settings, host, snap));
+            var nextFrame = new WorldLyricsState.Frame(List.of(next), true);
+            assertTrue(renderer.draw(nextFrame, null, settings, host, snap, now + 4_166_666L));
+            assertSame(original, submitted[0], "播放位置未变，仍提交同一份录制");
+            var forward = new com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot(
+                    1, 1, 1508, 5000, true, null, null);
+            assertTrue(renderer.draw(nextFrame, null, settings, host, forward, now + 8_333_333L));
+            int cap = Integer.getInteger("muonium.lyrics3d.sonnetFps", 0);
+            if (cap <= 0) assertNotSame(original, submitted[0], "120 Hz 下前进一帧就重录");
+            if (cap == 60) assertSame(original, submitted[0], "显式 60 FPS 时保留选定的间隔");
             assertEquals(expectedScale, values[0], 1e-6, "Another row must not resize a fixed shot plane");
             assertEquals(1f, values[1], 1e-6,
                     "Single-row fades cannot dim or truncate the independently animated shot");
+            assertEquals(pushes[0], pops[0], "The production host stack must be balanced");
+            var held = new LyricLine(1000, "微光 穿过 夜色");
+            held.duration = 10000;
+            for (String word : held.lyric.split(" ")) held.words.add(new LyricLine.Word(word, 1000, 300));
+            com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.clear();
+            com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.add(held);
+            com.muoniumplayer.core.ncm.music.CloudMusic.lyricsRevision++;
+            var steady = new com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot(
+                    1, 1, 4500, 12000, true, null, null);
+            var later = new com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot(
+                    1, 1, 4850, 12000, true, null, null);
+            assertTrue(renderer.draw(nextFrame, null, settings, host, steady, now + 100_000_000L));
+            Picture heldPicture = submitted[0];
+            assertTrue(renderer.draw(nextFrame, null, settings, host, later, now + 450_000_000L));
+            assertSame(heldPicture, submitted[0], "落位后应沿用纹理，继续提交公告牌");
+            settings.glowEnabled = true;
+            settings.glowTier = 1;
+            settings.glowColorRgb = 0x336699;
+            assertTrue(renderer.draw(nextFrame, null, settings, host, later, now + 460_000_000L));
+            assertNotSame(heldPicture, submitted[0]);
+            Picture beforeEdit = submitted[0];
+            settings.glowTier++;
+            settings.glowColorRgb--;
+            assertTrue(renderer.draw(nextFrame, null, settings, host, later, now + 470_000_000L));
+            assertNotSame(beforeEdit, submitted[0], "质量和颜色的旧哈希值相同也必须重画");
+            Picture beforeSeek = submitted[0];
+            assertTrue(renderer.draw(nextFrame, null, settings, host, forward, now + 480_000_000L));
+            assertNotSame(beforeSeek, submitted[0], "回拖至入场中途必须重画");
             assertEquals(pushes[0], pops[0], "The production host stack must be balanced");
         } finally {
             com.muoniumplayer.core.ncm.music.CloudMusic.lyrics.clear();

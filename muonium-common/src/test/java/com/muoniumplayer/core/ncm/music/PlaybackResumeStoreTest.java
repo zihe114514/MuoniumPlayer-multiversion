@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.library.LibraryTrackJson;
+import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * 「上次播放到哪」快照的行为测试：round-trip、损坏容错、边界 clamp。
@@ -117,7 +120,7 @@ class PlaybackResumeStoreTest {
         assertEquals(track.getCoverUrl(256), restored.getCoverUrl(256));
         assertTrue(restored.isForeignCover());
         assertNull(restored.getPartyStreamUrl(), "临时音频链接不属于恢复元数据");
-        Music playlistCopy = LocalPlaylistStore.deserializeTrack(LocalPlaylistStore.serializeTrack(track));
+        Music playlistCopy = LibraryTrackJson.deserializeTrack(LibraryTrackJson.serializeTrack(track));
         assertEquals(0L, playlistCopy.getDuration(), "会话元数据不能改变普通歌单存档的契约");
     }
 
@@ -130,7 +133,7 @@ class PlaybackResumeStoreTest {
         root.addProperty("index", 0);
         root.addProperty("positionMillis", 12_000L);
         com.google.gson.JsonArray tracks = new com.google.gson.JsonArray();
-        JsonObject track = LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 7L, "legacy"));
+        JsonObject track = LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 7L, "legacy"));
         tracks.add(track);
         root.add("queue", tracks);
         JsonConfigStorage.writeObject(file, GSON, root);
@@ -200,8 +203,8 @@ class PlaybackResumeStoreTest {
         JsonObject root = new JsonObject();
         root.addProperty("version", 1);
         com.google.gson.JsonArray tracks = new com.google.gson.JsonArray();
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 7L, "唯一的歌")));
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 8L, "第二首")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 7L, "唯一的歌")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 8L, "第二首")));
         root.add("queue", tracks);
         root.addProperty("index", 99);
         root.addProperty("positionMillis", -50);
@@ -222,9 +225,9 @@ class PlaybackResumeStoreTest {
         JsonObject root = new JsonObject();
         root.addProperty("version", 1);
         com.google.gson.JsonArray tracks = new com.google.gson.JsonArray();
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 1L, "好歌")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 1L, "好歌")));
         tracks.add(GSON.toJsonTree("一个字符串，不是歌"));
-        tracks.add(LocalPlaylistStore.serializeTrack(makeMusic("NETEASE", 2L, "另一首好歌")));
+        tracks.add(LibraryTrackJson.serializeTrack(makeMusic("NETEASE", 2L, "另一首好歌")));
         root.add("queue", tracks);
         root.addProperty("index", 1);
         JsonConfigStorage.writeObject(file, GSON, root);
@@ -248,7 +251,7 @@ class PlaybackResumeStoreTest {
         for (long id = 1; id <= PlaybackResumeStore.MAX_QUEUE + 50; id++) {
             Music music = makeMusic("NETEASE", id, "歌" + id);
             big.add(music);
-            tracks.add(LocalPlaylistStore.serializeTrack(music));
+            tracks.add(LibraryTrackJson.serializeTrack(music));
         }
         root.add("queue", tracks);
         root.addProperty("index", 0);
@@ -296,6 +299,29 @@ class PlaybackResumeStoreTest {
                 null, PlaybackResumeStore.MIN_INTERVAL_MILLIS);
         PlaybackResumeStore.flushPending();
         assertEquals(3_000L, PlaybackResumeStore.read().positionMillis);
+    }
+
+    @Test
+    void resumeWindowKeepsCurrentSongNeighboursAndPositionAcrossQueueChanges() throws Exception {
+        pointStoreAt(temp.resolve("large.json").toFile());
+        List<Music> tracks = new ArrayList<>();
+        for (int i = 0; i < 5000; i++) tracks.add(makeMusic("NETEASE", i + 1, "song" + i));
+        PlaybackQueue queue = new PlaybackQueue(tracks);
+        for (int index : new int[]{0, 999, 1000, 3456, 4999}) {
+            PlaybackResumeStore.Snapshot saved = PlaybackResumeStore.capture(queue, index, 123L, null, null);
+            assertEquals(PlaybackResumeStore.MAX_QUEUE, saved.queue.size());
+            assertSame(queue.get(index), saved.queue.get(saved.index));
+            if (index > 0) assertSame(queue.get(index - 1), saved.queue.get(saved.index - 1));
+            if (index < 4999) assertSame(queue.get(index + 1), saved.queue.get(saved.index + 1));
+        }
+        queue.set(3455, null);
+        PlaybackResumeStore.requestSave(queue, 3456, 17777, CloudMusic.PlayMode.Sequential, null, 0);
+        queue.clear();
+        PlaybackResumeStore.flushPending();
+        PlaybackResumeStore.Snapshot restored = PlaybackResumeStore.read();
+        assertNotNull(restored);
+        assertEquals(3457, restored.queue.get(restored.index).getId());
+        assertEquals(17777, restored.positionMillis);
     }
 
     // ─────────────────────────── 工具 ───────────────────────────

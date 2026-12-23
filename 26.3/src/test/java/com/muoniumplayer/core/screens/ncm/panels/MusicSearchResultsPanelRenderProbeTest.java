@@ -9,6 +9,10 @@ import com.muoniumplayer.api.interfaces.render.GLStateManager;
 import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -41,7 +45,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,7 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
    <li>{@code STabs type="bar"}：页签宽度随文字自适应、指示条是 24×3 的胶囊落在当前项中心，
        切换时 320ms 滑过去（不是旧的消失、新的出现）；</li>
-   <li>{@code SongList} 的序号列 {@code w-8 justify-center}：一位数与两位数的序号墨迹中心同 x，
+   <li>紧凑歌曲行的序号列：一位数与两位数的序号墨迹中心同 x，
        之前是右对齐贴着封面，一位数左边空出一大截。</li>
  * </ul>
  *
@@ -118,21 +121,24 @@ class MusicSearchResultsPanelRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/music-search-results-probe");
         Files.createDirectories(output);
 
-        // 不出网：直接把固定歌曲塞进 results 列表，绕开 panel.load() 的异步搜索。
+        // 固定数据走生产结果排版，确保行距、序号列与实际搜索页一致。
         MusicSearchResultsPanel panel = new MusicSearchResultsPanel("东北爱情故事",
                 com.muoniumplayer.core.ncm.music.MusicPlatform.NETEASE,
                 com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService.Category.SONG);
         panel.onInit();
         ScrollPanel results = (ScrollPanel) get(panel, "results");
-        results.getChildren().clear();
-        PlayList playlist = new PlayList(0L, "东北爱情故事", "", 12, 0L, null, "搜索结果", 0L);
-        playlist.musics = new CopyOnWriteArrayList<>();
-        for (int i = 0; i < 12; i++) playlist.musics.add(track("歌曲 " + (i + 1), "歌手 " + (i + 1)));
-        for (int i = 0; i < playlist.musics.size(); i++) {
-            results.addChild(new MusicWidget(playlist.musics.get(i), playlist, i,
-                    MusicWidget.SPLAYER_COVER_LEFT_INSET, MusicWidget.SPLAYER_INDEX_COLUMN));
-        }
-        results.invalidateLayout();
+        List<Music> songs = new ArrayList<>();
+        for (int i = 1; i <= 12; i++) songs.add(track("歌曲 " + i, "歌手 " + i));
+        var songItems = UnifiedMusicSearchService.class.getDeclaredMethod("songItems", List.class);
+        songItems.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var items = (List<UnifiedMusicSearchService.Item>) get(panel, "items");
+        @SuppressWarnings("unchecked")
+        var fixedSongs = (List<UnifiedMusicSearchService.Item>) songItems.invoke(null, songs);
+        items.addAll(fixedSongs);
+        var rebuild = MusicSearchResultsPanel.class.getDeclaredMethod("renderResults");
+        rebuild.setAccessible(true);
+        rebuild.invoke(panel);
         // onInit 会真的发一次搜索，把内容槽切进「搜索中」态：状态层盖在上面，
         // 行就算塞进 results 也画不出来。探针自己把内容层切成可见。
         ((com.muoniumplayer.core.screens.ncm.panels.SPlayerContentSlot) get(panel, "contentSlot"))
@@ -144,7 +150,7 @@ class MusicSearchResultsPanelRenderProbeTest {
             Canvas canvas = surface.getCanvas();
             assertTrue(SkijaGfx.renderTo(canvas, () -> {
                 for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
-                    canvas.clear(0xFFFAF2E0);
+                    canvas.clear(0xFF17171A);
                     panel.renderWidget(-1e6, -1e6, 0);
                     sleep();
                 }
@@ -154,10 +160,61 @@ class MusicSearchResultsPanelRenderProbeTest {
             byte[] pixels = readPixels(surface);
             assertIndexColumnIsCentered(pixels, panel);
             assertTabGeometry(panel);
+            var font = SPlayerStyle.text3xl();
+            String longTitle = "夜间公路 · 城市与海岸\n" + "听见风的声音".repeat(20);
+            String fitted = SPlayerStyle.fitTitle(font, longTitle, 160);
+            assertTrue(fitted.endsWith("…") && !fitted.endsWith("...…") && !fitted.contains("\n"));
+            assertTrue(font.getStringWidthD(fitted) <= 160);
+            assertEquals("", SPlayerStyle.fitTitle(font, longTitle, 1));
+
+            Panel host = new Panel();
+            DetailHeader header = new DetailHeader().title(() -> longTitle)
+                    .titleIcons(SPlayerIcons.MUSIC, SPlayerIcons.MUSIC)
+                    .cover(new RoundedImageWidget(0, 0, 1, 1), false);
+            host.addChild(header);
+            for (int width : new int[]{350, WIDTH}) {
+                host.setBounds(0, 0, width, HEIGHT);
+                header.resetCollapse();
+                assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                    canvas.clear(0xFF17171A);
+                    host.renderWidget(-1e6, -1e6, 0);
+                }));
+                assertEquals(width < DetailHeader.COMPACT_BELOW ? 1.0 : 0.0, (Double) get(header, "t"), .001);
+                Object titleLine = get(header, "titleLine");
+                String actual = (String) get(titleLine, "preview");
+                assertTrue(actual.endsWith("…") && !actual.contains("\n"));
+                assertTrue(font.getStringWidthD(actual) <= (Double) get(titleLine, "budget"));
+                write(surface, output.resolve("detail-" + width + ".png"));
+            }
+
+            var category = MusicSearchResultsPanel.class.getDeclaredField("category");
+            category.setAccessible(true);
+            category.set(panel, UnifiedMusicSearchService.Category.PLAYLIST);
+            var factory = UnifiedMusicSearchService.class.getDeclaredMethod("fromPlayList",
+                    MusicPlatform.class, UnifiedMusicSearchService.Category.class, PlayList.class);
+            factory.setAccessible(true);
+            items.clear();
+            for (int i = 1; i <= 20; i++) {
+                PlayList sample = new PlayList(i, i % 2 == 0 ? longTitle : "午后散步 " + i,
+                        "", 32, 0L, null, "城市电台", 0L);
+                items.add((UnifiedMusicSearchService.Item) factory.invoke(null, MusicPlatform.NETEASE,
+                        UnifiedMusicSearchService.Category.PLAYLIST, sample));
+            }
+            rebuild.invoke(panel);
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
+                    canvas.clear(0xFF17171A);
+                    panel.renderWidget(-1e6, -1e6, 0);
+                    sleep();
+                }
+            }));
+            assertTrue(results.getChildren().get(1).getX() >= results.getChildren().get(0).getX()
+                    + results.getChildren().get(0).getWidth());
+            write(surface, output.resolve("playlists.png"));
         }
     }
 
-    /** 一位数与两位数的序号，墨迹中心要落在同一个 x 上（{@code w-8 justify-center}）。 */
+    /** 一位数与两位数的序号，墨迹中心要落在同一个 x 上。 */
     private static void assertIndexColumnIsCentered(byte[] pixels, MusicSearchResultsPanel panel) throws Exception {
         ScrollPanel results = (ScrollPanel) get(panel, "results");
         List<AbstractWidget<?>> rows = results.getChildren();
@@ -171,9 +228,10 @@ class MusicSearchResultsPanelRenderProbeTest {
     /** 量某一行的序号墨迹（行内最左侧那段有颜色的像素）的水平中心。 */
     private static double inkCenterX(byte[] pixels, AbstractWidget<?> row) {
         int x0 = (int) Math.floor(row.getX());
-        int x1 = x0 + (int) Math.round(SPlayerStyle.px(48));
+        int x1 = x0 + (int) MusicWidget.TRACK_ROW_COVER_LEFT_INSET;
         int y0 = (int) Math.round(row.getY());
         int y1 = y0 + (int) Math.round(row.getHeight());
+        assertTrue(y0 >= 0 && y1 <= HEIGHT, "待测序号必须整行落在截图内，实际 y=" + y0 + ".." + y1);
         int background = rgb(pixels, x0 + 2, y0 + 2);
         int left = -1, right = -1;
         for (int x = x0; x < x1; x++) {

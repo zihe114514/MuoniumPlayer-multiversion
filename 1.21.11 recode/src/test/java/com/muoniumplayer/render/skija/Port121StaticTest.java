@@ -38,6 +38,8 @@ class Port121StaticTest {
     private static final Path MAIN_RESOURCES = ProjectPaths.sharedResources();
     private static final Path SKIJA_HOST =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "render", "skija", "SkijaHost.java"));
+    private static final Path WORLD_BILLBOARD =
+            ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "compat", "mc", "WorldBillboard.java"));
     private static final Path COMPOSITE_MIXIN =
             ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "mixin", "FramebufferMixin.java"));
     // mixin 配置与 access widener 是 Fabric 侧独有的资源，多加载器化之后从共享的
@@ -91,7 +93,7 @@ class Port121StaticTest {
                         + "「当前绑定」在帧末不携带任何有用信息");
         assertTrue(host.contains("composite(WINDOW_FRAMEBUFFER)"),
                 "compositeFrame 必须把目标显式传给 composite(int)");
-        // 只看 composite(int) 的方法体：beginDirect（A/B 对比用的调试路径）仍然合法地用 savedFbo。
+        // 只看 composite(int) 的方法体：beginDirect 调试路径仍然可以使用快照。
         int begin = host.indexOf("private static void composite(int targetFbo)");
         assertTrue(begin > 0, "找不到 composite(int targetFbo)");
         int end = host.indexOf("private static final class GlSnapshot", begin);
@@ -99,6 +101,7 @@ class Port121StaticTest {
         assertFalse(host.substring(begin, end).contains("savedFbo"),
                 "composite 不能再拿 savedFbo 当目标 FBO：那个字段的职责是「还原时写回什么」，"
                         + "兼任合成目标正是贴错目标的原因");
+        assertFalse(host.substring(begin, end).contains("SNAPSHOT.drawFramebuffer"));
     }
 
     @Test
@@ -169,6 +172,49 @@ class Port121StaticTest {
         assertTrue(host.contains("org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0)"),
                 "bindTextureExactly 在快照值为 0 时必须用裸 glBindTexture 兜底："
                         + "此时缓存可能已经是 0 而被跳过");
+    }
+
+    @Test
+    void trailStateIsRestoredBeforeImmediateWorldDraws() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertFalse(billboard.contains("beginOffscreenBatch("), "世界收批不能发生在离屏状态内");
+        int start = host.indexOf("static boolean renderOffscreen(Runnable draw)");
+        String method = host.substring(start, host.indexOf("static DirectContext context()", start));
+        int capture = method.indexOf("SNAPSHOT.capture()");
+        int draw = method.indexOf("draw.run()");
+        int cleanup = method.indexOf("finally");
+        assertTrue(capture >= 0 && capture < method.indexOf("try {") && method.indexOf("try {") < draw
+                && draw == method.lastIndexOf("draw.run()") && draw < cleanup
+                && cleanup < method.indexOf("restoreMinecraftState()"));
+        String snapshot = host.substring(host.indexOf("void capture()"), host.indexOf("void restore()"));
+        assertTrue(snapshot.contains("GL_VIEWPORT, viewport") && host.contains("SNAPSHOT.viewport"));
+        assertTrue(host.contains("setViewportExactly(vp[0], vp[1], vp[2], vp[3])")
+                && host.contains("GlStateManager._viewport(x, y, width, height)")
+                && host.contains("GL11.glViewport(x, y, width, height)"),
+                "Sodium 会跳过缓存命中的 _viewport，必须写回真实视口");
+    }
+
+    @Test
+    @DisplayName("缓冲失效名与特效批次身份都有防线")
+    void 动态缓冲与特效批次不留下幽灵顶点() throws IOException {
+        String host = stripComments(read(SKIJA_HOST));
+        assertTrue(host.contains("glIsVertexArray(vertexArray)")
+                        && host.contains("glIsBuffer(buffer)")
+                        && host.contains("restoreArrayBuffer(arrayBuffer)")
+                        && host.contains("GL_DRAW_FRAMEBUFFER_BINDING")
+                        && host.contains("restoreFramebuffer(SNAPSHOT.drawFramebuffer)"),
+                "1.21.11 的瞬时 buffer 可能在快照后失效；恢复前必须验证 VAO/ARRAY_BUFFER 名字");
+        String billboard = stripComments(read(WORLD_BILLBOARD));
+        assertTrue(billboard.contains("buffers.endBatch(pendingEffectType)")
+                        && billboard.contains("buffers.endBatch(pendingGlyphType)")
+                        && billboard.contains("prepareEffectBatch("),
+                "特效批次必须记录实际取批的 RenderType，不能收批时重新计算类型");
+        int upload = billboard.indexOf("glowTex.getTexture(), img");
+        int flush = billboard.lastIndexOf("flushPendingEffect(glowRl)", upload);
+        int release = billboard.indexOf("release(glowRl)", flush);
+        assertTrue(flush > billboard.indexOf("void drawGlowBackdrop(") && flush < release && release < upload,
+                "行级辉光刷新纹理前必须先收掉引用旧像素的挂起批次");
     }
 
     @Test

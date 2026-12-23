@@ -303,6 +303,7 @@ public final class GlassRefraction {
      * 编译好的程序对象与上下文无关，留着可以省掉重载后第一帧的编译。</p>
      */
     public static void release() {
+        GlassEdgeBatch.releaseBackdrop();
         if (backdropShader != null) {
             try {
                 backdropShader.close();

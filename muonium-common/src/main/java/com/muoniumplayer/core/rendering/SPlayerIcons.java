@@ -2,11 +2,16 @@ package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.Image;
+import io.github.humbleui.skija.ImageInfo;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.PaintStrokeCap;
 import io.github.humbleui.skija.PaintStrokeJoin;
 import io.github.humbleui.skija.Path;
 import io.github.humbleui.skija.PathBuilder;
+import io.github.humbleui.skija.SamplingMode;
+import io.github.humbleui.skija.Surface;
+import io.github.humbleui.types.Rect;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,9 +21,7 @@ import java.util.Set;
 /**
  * SPlayer 风格主界面的矢量图标入口。
  *
- * <p>几何数据在 {@link SPlayerIconData}（lucide 生成表）；这里只负责解析一次、缓存 Skija
- * {@link Path}，每帧直接在 GPU 画布上描边/填充。与 {@link FoliaLucideIcons} 同一套绘制口径：
- * 按目标边长等比缩放整张 24 网格，描边宽度也随之缩放，观感等同网页上的 {@code stroke-width:2}。</p>
+ * <p>路径来自 {@link SPlayerIconData}。播放器的小图标复用单通道覆盖率，颜色和透明度由当前帧给出。</p>
  */
 public final class SPlayerIcons {
 
@@ -37,6 +40,9 @@ public final class SPlayerIcons {
     public static final String DOWNLOAD = "download";
     public static final String CLOUD = "cloud";
     public static final String LIST_MUSIC = "list-music";
+    public static final String SORT_ORIGINAL = "sort-original";
+    public static final String SORT_REVERSE = "sort-reverse";
+    public static final String SORT_NAME = "sort-name";
     public static final String LIST_PLUS = "list-plus";
     public static final String PLUS = "plus";
     public static final String MINUS = "minus";
@@ -135,7 +141,53 @@ public final class SPlayerIcons {
 
     private static final Map<String, Path> STROKE_CACHE = new HashMap<>();
     private static final Map<String, Path> FILL_CACHE = new HashMap<>();
-    private static final Set<String> FAILED = new HashSet<>();
+
+    // Only the player render pass borrows these masks. No GL texture or host snapshot is retained.
+    // 每个图标仅按需生成 18、24、30、36、42、48 px 六档，动画跨档后可复用。
+    private static final Map<String, Mask[]> MASKS = new HashMap<>();
+    private static double playerScale;
+    private static boolean masksUnavailable;
+
+    public static void beginPlayer(double pixelsPerUnit) {
+        playerScale = pixelsPerUnit;
+    }
+
+    public static void endPlayer() {
+        playerScale = 0;
+    }
+
+    public static void clearPlayerMasks() {
+        for (Mask[] sizes : MASKS.values()) {
+            for (Mask mask : sizes) if (mask != null) mask.image.close();
+        }
+        MASKS.clear();
+        masksUnavailable = false;
+    }
+
+    private record Mask(Image image, Rect source) {
+        static Mask create(Path path, double grid, int pixels) {
+            int pad = (pixels + 5) / 6;
+            int side = pixels + pad * 2;
+            try (Surface surface = Surface.makeRaster(ImageInfo.makeA8(side, side));
+                 Paint paint = new Paint()) {
+                Canvas canvas = surface.getCanvas();
+                float scale = (float) (pixels / grid);
+                canvas.clear(0).translate(pad, pad).scale(scale, scale);
+                canvas.drawPath(path, paint.setAntiAlias(true).setColor(-1).setStroke(true)
+                        .setStrokeWidth((float) (STROKE_WIDTH * grid / GRID))
+                        .setStrokeCap(PaintStrokeCap.ROUND).setStrokeJoin(PaintStrokeJoin.ROUND));
+                Image image = surface.makeImageSnapshot();
+                if (image == null) throw new IllegalStateException("Empty icon snapshot");
+                return new Mask(image, Rect.makeXYWH(0, 0, side, side));
+            }
+        }
+
+        void draw(Canvas canvas, double x, double y, double size, int argb) {
+            float side = (float) (size * 4 / 3);
+            Rect dst = Rect.makeXYWH((float) x - side * .5f, (float) y - side * .5f, side, side);
+            canvas.drawImageRect(image, source, dst, SamplingMode.LINEAR, SkijaGfx.fill(argb), true);
+        }
+    }
 
     private SPlayerIcons() {
     }
@@ -179,6 +231,14 @@ public final class SPlayerIcons {
         if (canvas == null) {
             return false;
         }
+        double pixels = size * playerScale;
+        int bucket = !solid && !masksUnavailable && pixels > 0 && pixels <= 48
+                ? Math.max(0, (int) Math.ceil(pixels / 6) - 3) : -1;
+        Mask[] sizes = bucket >= 0 ? MASKS.get(name) : null;
+        if (sizes != null && sizes[bucket] != null) {
+            sizes[bucket].draw(canvas, centerX, centerY, size, argb);
+            return true;
+        }
         Path stroked = pathOf(name, SPlayerIconData.STROKE, STROKE_CACHE);
         Path filled = pathOf(name, SPlayerIconData.FILL, FILL_CACHE);
         if (stroked == null && filled == null) {
@@ -186,6 +246,23 @@ public final class SPlayerIcons {
         }
         Double customGrid = SPlayerIconData.GRID.get(name);
         double grid = customGrid == null ? GRID : customGrid.doubleValue();
+        // Keep multiple paint operations separate for translucent filled / solid icons.
+        if (bucket >= 0 && filled == null) {
+            if (sizes == null) {
+                sizes = new Mask[6];
+                MASKS.put(name, sizes);
+            }
+            try {
+                sizes[bucket] = Mask.create(stroked, grid, 18 + 6 * bucket);
+            } catch (RuntimeException failure) {
+                masksUnavailable = true;
+                System.err.println("[MuoniumPlayer] Icon masks unavailable: " + failure);
+            }
+            if (sizes[bucket] != null) {
+                sizes[bucket].draw(canvas, centerX, centerY, size, argb);
+                return true;
+            }
+        }
         SkijaGfx.pushMatrix();
         try {
             SkijaGfx.translate(centerX - size * .5, centerY - size * .5);
@@ -230,24 +307,16 @@ public final class SPlayerIcons {
     }
 
     private static Path pathOf(String name, Map<String, String[]> table, Map<String, Path> cache) {
-        if (name == null) {
+        if (name == null || !table.containsKey(name)) {
             return null;
         }
         synchronized (cache) {
             Path cached = cache.get(name);
-            if (cached != null || FAILED.contains(table == SPlayerIconData.STROKE ? name : "fill:" + name)) {
+            if (cached != null || cache.containsKey(name)) {
                 return cached;
             }
-            String[] parts = table.get(name);
-            if (parts == null) {
-                return null;
-            }
-            cached = build(parts);
-            if (cached == null) {
-                FAILED.add(table == SPlayerIconData.STROKE ? name : "fill:" + name);
-            } else {
-                cache.put(name, cached);
-            }
+            cached = build(table.get(name));
+            cache.put(name, cached); // null 也记住，避免每帧重试损坏的路径。
             return cached;
         }
     }

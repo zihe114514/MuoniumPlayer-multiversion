@@ -30,12 +30,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import sun.misc.Unsafe;
@@ -131,7 +133,7 @@ class SPlayerSettingsRenderProbeTest {
 
     /**
      * 进场动画必须是 SPlayer 的 {@code dialog-in}：200ms、{@code scale .96 → 1}、expo 曲线；
-     * 条目按 30ms 错峰、250ms 滑入。用可控时钟逐毫秒采样，不依赖机器快慢。
+     * 条目每档错开 18ms，第六项起同档，滑入历时 210ms。用可控时钟采样。
      */
     @Test
     void dialogEntersWithSPlayerTiming() throws Exception {
@@ -237,6 +239,82 @@ class SPlayerSettingsRenderProbeTest {
             canvas.clear(0xFF101014);
             sheet.renderWidget(-1e6, -1e6, 0);
         }), "renderTo rejected the canvas");
+    }
+
+    /** 只安装命中区域，不初始化联网表单。检查布局坐标派发、遮挡和退场期间的独占。 */
+    @Test
+    void cloudPlaylistModalOwnsClicksUntilRemoved() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        NCMScreen screen = new NCMScreen();
+        List<String> clicks = new ArrayList<>();
+        screen.addToPlaylistOverlay = new AddToPlaylistOverlay(null) {
+            @Override
+            public void onMouseClickReceived(double x, double y, int button) {
+                clicks.add("lower");
+            }
+        };
+        QishuiCloudPlaylistSheet form = new QishuiCloudPlaylistSheet();
+        screen.qishuiCloudPlaylistSheet = form;
+        form.setBounds(0, 0, WIDTH, HEIGHT);
+        form.setOnClickCallback((x, y, button) -> clicks.add("form"));
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> form.renderWidget(40, 50, 0)));
+        }
+        Method dispatch = NCMScreen.class.getDeclaredMethod("dispatchClick", double.class, double.class,
+                int.class, boolean.class, int.class);
+        dispatch.setAccessible(true);
+        assertTrue(screen.isModalOverlayActive());
+        dispatch.invoke(screen, 40d, 50d, 0, false, -1);
+        assertEquals(List.of("form"), clicks);
+        form.dispose();
+        dispatch.invoke(screen, 40d, 50d, 0, false, -1);
+        assertEquals(List.of("form"), clicks);
+        screen.qishuiCloudPlaylistSheet = null;
+        dispatch.invoke(screen, 40d, 50d, 0, false, -1);
+        assertEquals(List.of("form", "lower"), clicks);
+    }
+
+    /** 单独运行以比较同机前后差异。只测 raster 帧，不含 PNG 编码或游戏宿主。 */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "MUONIUM_SETTINGS_BENCH", matches = "1")
+    void measureSettledSettingsFrames() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
+        seedApi();
+        FontManager.loadFonts();
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            for (int category = 0; category < HudSettingsModel.categories().length; category++) {
+                SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+                sheet.onInit();
+                sheet.setBounds(WIDTH, HEIGHT);
+                selectCategory(sheet, category);
+                measureCategory(canvas, sheet, clock, category);
+                assertRowsDoNotOverlap(sheet);
+            }
+        } finally {
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    private static void measureCategory(Canvas canvas, SPlayerSettingsSheet sheet, long[] clock, int category) {
+        var bean = ManagementFactory.getThreadMXBean();
+        var memory = bean instanceof com.sun.management.ThreadMXBean m && m.isThreadAllocatedMemoryEnabled() ? m : null;
+        long[] samples = new long[100];
+        long start = clock[0] / 1_000_000L;
+        for (int frame = 1; frame <= 60; frame++) renderAt(canvas, sheet, clock, start + frame * 16L);
+        long before = memory == null ? -1 : memory.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < samples.length; i++) {
+            long t = System.nanoTime();
+            renderAt(canvas, sheet, clock, start + (61 + i) * 16L);
+            samples[i] = System.nanoTime() - t;
+        }
+        long bytes = before < 0 ? -1 : (memory.getCurrentThreadAllocatedBytes() - before) / samples.length;
+        Arrays.sort(samples);
+        System.out.printf("[settings-raster] category=%d p50_ns=%d p95_ns=%d bytes_per_frame=%d%n",
+                category, samples[49], samples[94], bytes);
     }
 
     private static double scale(SPlayerSettingsSheet sheet) throws Exception {
@@ -480,9 +558,14 @@ class SPlayerSettingsRenderProbeTest {
             double trackX = (Double) invoke(slider, "getX") + (Double) invoke(slider, "getWidth") * .25;
             double midY = (Double) invoke(slider, "getY") + (Double) invoke(slider, "getHeight") * .5;
             sheet.renderWidget(trackX, midY, 0);
-            sheet.onMouseClickReceived(trackX, midY, 0);
-            assertFalse((Boolean) field(slider, "editing"), "点轨道不应进入编辑态");
-            assertTrue((Boolean) field(slider, "dragging"), "点轨道应开始拖动滑条");
+            try {
+                sheet.onMouseClickReceived(trackX, midY, 0);
+                assertFalse((Boolean) field(slider, "editing"), "点轨道不应进入编辑态");
+                assertTrue((Boolean) field(slider, "dragging"), "点轨道应开始拖动滑条");
+            } finally {
+                // 轨道按下立即写入全局设置，同一 JVM 中的后续用例必须看到原值。
+                setting.setValue(before);
+            }
         } finally {
             SPlayerSettingsMotion.clock(null);
         }

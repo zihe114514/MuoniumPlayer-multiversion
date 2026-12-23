@@ -2,7 +2,6 @@ package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -10,9 +9,7 @@ import org.junit.jupiter.api.condition.OS;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledOnOs(OS.WINDOWS)
-class MusicCapsuleLyricsTest {
-    @BeforeAll
-    static void fonts() { MusicCardRenderTest.fonts(); }
+class MusicCapsuleLyricsTest extends MusicCardRenderFixture {
 
     private static LyricLine timed(String text) {
         LyricLine line = new LyricLine(10_000L, text);

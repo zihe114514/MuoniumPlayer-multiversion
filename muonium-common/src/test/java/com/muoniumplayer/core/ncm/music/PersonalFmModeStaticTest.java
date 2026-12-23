@@ -37,7 +37,7 @@ class PersonalFmModeStaticTest {
     private static final Path MUSIC_DIR = ProjectPaths.sharedJava()
             .resolve(path("com/muoniumplayer/core/ncm/music"));
     private static final Path API_DIR = ProjectPaths.sharedJava()
-            .resolve(path("com/muoniumplayer/core/ncm/api"));
+            .resolve(path("com/muoniumplayer/core/ncm/netease"));
     private static final Path SETTINGS_DIR = ProjectPaths.sharedJava()
             .resolve(path("com/muoniumplayer/core/settings"));
 

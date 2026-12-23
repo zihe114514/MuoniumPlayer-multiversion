@@ -63,13 +63,7 @@ public final class FontAssetDownload {
      */
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/fonts/",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/fonts/",
-            "http://muoniummc.cc.cd/dl/fonts/",
-            "https://melodifymc.cc.cd/dl/fonts/",
-            "https://ghfast.top/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/fonts/",
-            "https://gcore.jsdelivr.net/gh/zihe114514/MuoniumPlayer-updates@main/fonts/",
-            "https://ghproxy.net/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/fonts/",
-            "https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/fonts/");
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/fonts/");
 
     /** 关闭自动下载的开关（默认开，只有显式 {@code =false} 才关）。包级可见：静态测试要读它。 */
     static final String PROP_ENABLED = "muonium.fonts.autoDownload";
@@ -171,7 +165,7 @@ public final class FontAssetDownload {
 
     /** 字体缓存目录，与模型目录（{@code config/muonium/models}）同一层级约定。 */
     public static File fontCacheDir() {
-        return new File(new File("config", "muonium"), "fonts");
+        return com.muoniumplayer.core.settings.ConfigPaths.FONT_DIR;
     }
 
     /** 某份字体在缓存目录里的正式落点。 */
@@ -211,11 +205,18 @@ public final class FontAssetDownload {
     }
 
     /**
-     * 缓存没满时起一次后台下载。启动时由 {@link FontManager#init()} 调；
+     * 缓存没满时起一次后台下载。缺少韩文字形或用户选择安装时触发；
      * 失败后的会话内重试由 {@link #pollFromRenderThread()} 节流驱动。
      * 只做判断就走，绝不在这里等网络。
      */
+    private static volatile boolean requested;
+    private static final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean();
+
+    public static void requestKorean() { requested = true; }
+
     public static void ensureFonts() {
+        if (com.muoniumplayer.core.download.ComponentRemoval.disabled("fonts")) return;
+        requested = true;
         if (!enabled() || isCacheComplete()) {
             return;
         }
@@ -251,9 +252,12 @@ public final class FontAssetDownload {
                 swappedThisSession = applySwapped();
             }
             long now = System.nanoTime();
-            if (now - lastPollNanos >= REPOLL_INTERVAL_NANOS) {
+            if (requested && !swappedThisSession && (lastPollNanos == 0 || now - lastPollNanos >= REPOLL_INTERVAL_NANOS)
+                    && checking.compareAndSet(false, true)) {
                 lastPollNanos = now;
-                ensureFonts();
+                com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
+                    try { ensureFonts(); } finally { checking.set(false); }
+                });
             }
         } catch (Throwable failure) {
             // 钩子挂在每帧渲染路径上，任何异常都不许向上冒——最坏情况是本会话没有韩文回退，
@@ -307,8 +311,13 @@ public final class FontAssetDownload {
      * 单份失败不回滚另一份；任何一份最终没到齐算整体失败，冷却后重评时只补缺的。
      */
     private static void run() {
-        try {
-            Files.createDirectories(fontCacheDir().toPath());
+        try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(fontCacheDir(), "noto-kr")) {
+            for (Pack pack : PACKS) {
+                File previous = new File("config/muonium/fonts", pack.fileName());
+                if (!com.muoniumplayer.core.download.ComponentStorage.reuse(previous, cachedFile(pack.fileName()),
+                        pack.bytes(), pack.sha256()) && cachedFile(pack.fileName()).exists())
+                    throw new IOException("字体校验失败，请检查字体目录");
+            }
             long totalBytes = 0L;
             long doneBytes = 0L;
             for (Pack pack : PACKS) {
@@ -324,6 +333,7 @@ public final class FontAssetDownload {
                 preparePendingFonts();
                 return;
             }
+            totalBytes += doneBytes;
             state = new State(Phase.DOWNLOADING, null);
             System.out.println("[MuoniumPlayer/FontAsset] 开始自动下载完整字体（镜像链 "
                     + MIRRORS.size() + " 条，共 " + (totalBytes / 1024 / 1024) + " MB）");

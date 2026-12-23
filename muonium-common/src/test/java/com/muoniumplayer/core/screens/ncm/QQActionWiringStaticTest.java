@@ -30,7 +30,7 @@ class QQActionWiringStaticTest {
     @Test
     @DisplayName("QQ 侧栏 exposes both private FM and radio hub")
     void qqDiscoveryHasFmAndRadioEntries() throws IOException {
-        String source = read("com/muoniumplayer/core/screens/ncm/panels/NavigateBar.java");
+        String source = read("com/muoniumplayer/core/screens/ncm/panels/SidebarSections.java");
         String qq = method(source, "if (qqMode) {", "if (qishuiMode) {");
         assertTrue(qq.contains("nav:fm") && qq.contains("new PersonalFmPanel()"));
         assertTrue(qq.contains("nav:radio") && qq.contains("new RadioHubPanel()"));
@@ -65,9 +65,9 @@ class QQActionWiringStaticTest {
         assertTrue(overlay.contains("ensureQQUserPlaylistsAsync"));
         assertTrue(overlay.contains("updateQQPlaylistTrack"));
 
-        String service = read("com/muoniumplayer/core/ncm/music/NeteaseMusicService.java");
-        String writable = method(service, "public static List<PlayList> getQQWritableUserPlaylistsSnapshot()",
-                "public static boolean areQQUserPlaylistsLoaded()");
+        String service = read("com/muoniumplayer/core/ncm/qq/QQMusicService.java");
+        String writable = method(service, "public List<PlayList> getQQWritableUserPlaylistsSnapshot()",
+                "public boolean areQQUserPlaylistsLoaded()");
         assertTrue(writable.contains("playlist.isSubscribed()) continue"));
         assertTrue(writable.contains("getPlatformPlaylistId()"));
     }
@@ -75,13 +75,13 @@ class QQActionWiringStaticTest {
     @Test
     @DisplayName("QQ write actions use the source song ID, not the player's synthetic stable ID")
     void qqWritesUseOriginalSongId() throws IOException {
-        String source = read("com/muoniumplayer/core/ncm/music/NeteaseMusicService.java");
-        String add = method(source, "public static boolean updateQQPlaylistTrack(",
-                "public static boolean setQQLike(");
-        String like = method(source, "public static boolean setQQLike(",
-                "private static long parseQQSongId(");
-        String parser = method(source, "private static long parseQQSongId(",
-                "private static long parseQQPlaylistId(");
+        String source = read("com/muoniumplayer/core/ncm/qq/QQMusicService.java");
+        String add = method(source, "public boolean updateQQPlaylistTrack(",
+                "public boolean setQQLike(");
+        String like = method(source, "public boolean setQQLike(",
+                "private long parseQQSongId(");
+        String parser = method(source, "private long parseQQSongId(",
+                "private long parseQQPlaylistId(");
         assertTrue(add.contains("parseQQSongId(music)"));
         assertTrue(like.contains("parseQQSongId(music)"));
         assertTrue(parser.contains("music.getSourceId()"));
@@ -91,13 +91,13 @@ class QQActionWiringStaticTest {
     @Test
     @DisplayName("QQ favorite writes use the raw QQ song ID")
     void qqLikeUsesOriginalSongId() throws IOException {
-        String source = read("com/muoniumplayer/core/ncm/music/NeteaseMusicService.java");
-        String like = method(source, "public static boolean setQQLike(",
-                "private static long parseQQSongId(");
+        String source = read("com/muoniumplayer/core/ncm/qq/QQMusicService.java");
+        String like = method(source, "public boolean setQQLike(",
+                "private long parseQQSongId(");
         assertTrue(like.contains("parseQQSongId(music)"));
         assertTrue(like.contains("music.getSourceMid()"));
         assertTrue(!like.contains("setLike(songId, music.getSourceId(), liked)"));
         String widget = read("com/muoniumplayer/core/screens/ncm/panels/LikeButton.java");
-        assertTrue(widget.contains("if (music.isQQ()) return NeteaseMusicService.setQQLike(music, liked)"));
+        assertTrue(widget.contains("if (music.isQQ()) return MusicServices.QQ.setQQLike(music, liked)"));
     }
 }

@@ -15,6 +15,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FoliaAutomixNumericTest {
 
     @Test
+    void boundedLoudnessAndRmsUseOnlyTheirOwnWindow() {
+        float[] samples = new float[84000];
+        java.util.Random noise = new java.util.Random(146L);
+        for (int i = 0; i < samples.length; i++) samples[i] = noise.nextFloat() - .5f;
+        for (int n : new int[]{1, 8192, 17640, 44100, 80001}) {
+            float[] copy = java.util.Arrays.copyOfRange(samples, 99, 99 + n);
+            assertEquals(AutomixAnalyzer.rms(copy), AutomixAnalyzer.rms(samples, 99, 99 + n));
+            assertEquals(AutomixAnalyzer.kWeightedLoudness(copy, 44100),
+                    AutomixAnalyzer.kWeightedLoudness(samples, 99, 99 + n, 44100));
+        }
+        assertTrue(Float.isNaN(AutomixAnalyzer.kWeightedLoudness(new float[48000], 48000)));
+    }
+
+    @Test
     void outgoingCutFloorUsesCeilingRoundedFiveSevenths() {
         assertEquals(0L, FoliaAutomixPlanner.minimumPlayedMillis(0L));
         assertEquals(71_429L, FoliaAutomixPlanner.minimumPlayedMillis(100_000L));

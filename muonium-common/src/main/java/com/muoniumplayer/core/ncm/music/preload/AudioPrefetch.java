@@ -1,0 +1,106 @@
+package com.muoniumplayer.core.ncm.music.preload;
+
+import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * 只下载下一首的后台任务。播放器提供状态锁和有效性检查，缓存与实际取流仍走播放链路。
+ * 撤销只让本次任务失效，不打断可能已由其他消费者共用的下载。
+ */
+public final class AudioPrefetch {
+    private static final long AUDIO_PREFETCH_AFTER_MILLIS = 3_000L;
+    private static final long AUDIO_PREFETCH_RETRY_MILLIS = 60_000L;
+    private static final int MAX_AUDIO_PREFETCH_ATTEMPTS = 2;
+
+    private final RetryWindow budget = new RetryWindow(MAX_AUDIO_PREFETCH_ATTEMPTS, AUDIO_PREFETCH_RETRY_MILLIS);
+    private final Object stateLock;
+    private final Function<Runnable, CompletableFuture<Void>> submit;
+    private volatile Attempt active;
+
+    public AudioPrefetch(Object stateLock) {
+        this(stateLock, BackgroundWork::submit);
+    }
+
+    AudioPrefetch(Object stateLock, Function<Runnable, CompletableFuture<Void>> submit) {
+        this.stateLock = stateLock;
+        this.submit = submit;
+    }
+
+    public boolean running() {
+        return active != null;
+    }
+
+    public boolean ready(long now) {
+        return !running() && budget.ready(now);
+    }
+
+    public boolean due(long position, long duration) {
+        return duration > 0 && position >= AUDIO_PREFETCH_AFTER_MILLIS;
+    }
+
+    /** 先登记再投递。拒绝、异常和正常结束都只释放本次占用的槽位。 */
+    public void start(long now, BooleanSupplier valid, Consumer<Attempt> work) {
+        synchronized (stateLock) {
+            if (!ready(now) || !valid.getAsBoolean()) return;
+            budget.defer(now);
+            Attempt attempt = new Attempt(valid);
+            active = attempt;
+            try {
+                attempt.job = submit.apply(() -> {
+                    if (attempt.current()) work.accept(attempt);
+                });
+                attempt.job.whenComplete((unused, failure) -> {
+                    synchronized (stateLock) {
+                        if (active == attempt) active = null;
+                    }
+                });
+            } catch (RuntimeException rejected) {
+                if (active == attempt) active = null;
+                throw rejected;
+            }
+        }
+    }
+
+    public void cancel() {
+        synchronized (stateLock) {
+            Attempt previous = active;
+            active = null;
+            if (previous != null && previous.job != null) previous.job.cancel(false);
+        }
+    }
+
+    public void reset() {
+        synchronized (stateLock) {
+            cancel();
+            budget.reset();
+        }
+    }
+
+    public final class Attempt {
+        private final BooleanSupplier valid;
+        private CompletableFuture<Void> job;
+        private boolean charged;
+
+        private Attempt(BooleanSupplier valid) {
+            this.valid = valid;
+        }
+
+        public boolean current() {
+            return active == this && valid.getAsBoolean();
+        }
+
+        /** 只有后台探测到缓存未命中，才消耗一次解析预算。 */
+        public boolean claimMiss() {
+            synchronized (stateLock) {
+                if (charged || !current()) return false;
+                charged = true;
+                budget.charge();
+                return true;
+            }
+        }
+    }
+}

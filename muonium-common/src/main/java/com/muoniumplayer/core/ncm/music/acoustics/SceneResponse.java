@@ -41,11 +41,17 @@ public final class SceneResponse {
     public static final float NEUTRAL_TONE = 0.28f;
 
     public static RoomPlan respond(ListenerSample sample, float strength) {
+        return respond(sample, strength, null);
+    }
+
+    static RoomPlan respond(ListenerSample sample, float strength, SpeakerState emitter) {
         if (sample == null) {
             return RoomPlan.idle();
         }
         final float s = clamp01(strength);
-        if (s <= 0f) {
+        final AcousticPassage.Transmission transmission = sample.transmission();
+        final AcousticPassage.Route route = sample.passage();
+        if (s <= 0f && !sample.hasDirectSource()) {
             return RoomPlan.idle();
         }
 
@@ -67,7 +73,8 @@ public final class SceneResponse {
         float tone = NEUTRAL_TONE;
         // 反射率(方法级:直射链的 EAX 参数推导在块外也要读;块内更新)
         float rho = DEFAULT_REFLECTIVITY;
-        int tapCount = 0;
+        final AcousticRayField.View view = sample.reflectionView();
+        float[] lateral = EMPTY;
         float[] tapDelay = EMPTY;
         float[] tapGainL = EMPTY;
         float[] tapGainR = EMPTY;
@@ -195,6 +202,14 @@ public final class SceneResponse {
                 final double spread = 1.0 / (1.0 + over / 64.0)
                         * Math.exp(-over / 128.0);
                 wet *= (float) Math.min(1.0, spread);
+                // 源房间完全封闭时，不能让扩散尾绕过墙体直接出现在听者房间。
+                // 可达反射和已验证的开口分别提供回传证据。早反射本身已逐条回测。
+                if (transmission != null && transmission.lossDb() > 0) {
+                    double returned = Math.sqrt(clamp01(sample.reachableFraction()));
+                    double opening = route == null ? 0 : .55 * Math.exp(-route.excess() / 8);
+                    double coupling = Math.max(returned, opening);
+                    wet *= (float) (coupling + (1 - coupling) * Math.sqrt(transmission.amplitude()));
+                }
             }
             // 长尾场景不再额外压低湿声:真实 T60 和路径能量已经决定尾部衰减。
             tone = TONE_MIN + TONE_SPAN * (Math.min(rho, 1.5f) / 1.5f);
@@ -209,19 +224,18 @@ public final class SceneResponse {
 
             // ---- 早期反射抽头:定标 + 强度 + 等功率声像 ----
             final int[] picked = pickTaps(sample);
-            tapCount = picked.length;
+            int tapCount = picked.length;
             if (tapCount > 0) {
+                if (view != null) lateral = new float[Math.min(RoomPlan.DIRECTIONAL_TAPS, tapCount)];
                 tapDelay = new float[tapCount];
                 tapGainL = new float[tapCount];
                 tapGainR = new float[tapCount];
                 tapHighRatio = new float[tapCount];
-                float maxGain = 0f;
                 for (int i = 0; i < tapCount; i++) {
                     tapDelay[i] = sample.tapDelaysSec()[picked[i]];
                     tapHighRatio[i] = sample.tapHighRatios() != null
                             && picked[i] < sample.tapHighRatios().length
                             ? clamp01(sample.tapHighRatios()[picked[i]]) : 1f;
-                    maxGain = Math.max(maxGain, sample.tapGains()[picked[i]]);
                 }
                 // 归一撤销(材质区分的根本修复):raw gain = √ρ×2/path 已经
                 // 是材质的真实响度(石头 0.38 vs 羊毛 0.12,3 倍)。此前
@@ -241,34 +255,46 @@ public final class SceneResponse {
                 float sumR = 0f;
                 for (int i = 0; i < tapCount; i++) {
                     final float gain = sample.tapGains()[picked[i]] * norm * s;
-                    final double angle = (Math.max(-1f, Math.min(1f,
-                            sample.tapPans()[picked[i]])) + 1f) * (Math.PI / 4.0);
-                    sumL += (float) (gain * Math.cos(angle));
-                    sumR += (float) (gain * Math.sin(angle));
+                    // 按到达方向分耳。可达路径增减会改变数组下标，不能用下标扰动声像。
+                    float pan = sample.tapPans()[picked[i]];
+                    if (i < lateral.length) {
+                        // 留出远耳的低频。真实侧向分量另用于耳间时差和高频头影。
+                        int path = picked[i];
+                        lateral[i] = pan;
+                        pan *= .62f;
+                        tapHighRatio[i] *= 1f + .16f * Math.min(0f, view.forward[path])
+                                + .08f * Math.min(0f, view.height[path]);
+                    }
+                    tapGainL[i] = (float) (gain * DirectPath.gainL(pan));
+                    tapGainR[i] = (float) (gain * DirectPath.gainR(pan));
+                    sumL += tapGainL[i];
+                    sumR += tapGainR[i];
                 }
                 final float worstSum = Math.max(sumL, sumR);
                 final float sumCeil = AcousticsDebugTuning.tapSumCeil(TAP_SUM_CEIL);
                 final float sumNorm = worstSum > sumCeil ? sumCeil / worstSum : 1f;
                 for (int i = 0; i < tapCount; i++) {
-                    final float gain = sample.tapGains()[picked[i]] * norm * s * sumNorm;
-                    // 声像微抖:确定性 ±0.06,防多条反射对齐成同一个幻像点
-                    final float pan = Math.max(-1f, Math.min(1f,
-                            sample.tapPans()[picked[i]] + 0.06f * (float) Math.sin(picked[i] * 2.399)));
-                    // 等功率律:pan −1..1 → 左右能量互补
-                    final double angle = (pan + 1f) * (Math.PI / 4.0);
-                    tapGainL[i] = (float) (gain * Math.cos(angle));
-                    tapGainR[i] = (float) (gain * Math.sin(angle));
+                    tapGainL[i] *= sumNorm;
+                    tapGainR[i] *= sumNorm;
+                }
+                if (view != null && tapCount > lateral.length) {
+                    int kept = mergeDiffuse(view, picked, lateral.length, tapDelay, tapGainL, tapGainR, tapHighRatio);
+                    if (kept < tapCount) {
+                        tapDelay = java.util.Arrays.copyOf(tapDelay, kept);
+                        tapGainL = java.util.Arrays.copyOf(tapGainL, kept);
+                        tapGainR = java.util.Arrays.copyOf(tapGainR, kept);
+                        tapHighRatio = java.util.Arrays.copyOf(tapHighRatio, kept);
+                    }
                 }
             }
 
             // 强度插值:频带走对数域(见类注释),其余线性。
         }
 
-        // 强度插值(湿声/衰减/预延迟/响度;抽头增益已在上面乘过 s)
+        // 强度只改变混响量和衰减，不缩放几何时序。
         final double logBand = Math.log10(SceneAcoustics.bandOpenHz())
                 + (Math.log10(Math.max(SceneAcoustics.bandFloorHz(), band)) - Math.log10(SceneAcoustics.bandOpenHz())) * s;
         wet *= s;
-        predelay *= s;
         decay *= s;
         decayLow *= s;
         decayHigh *= s;
@@ -301,24 +327,21 @@ public final class SceneResponse {
             reverbDiff = 0.5f;
             directDist = Math.max(0f, sample.directDistanceMeters());
             final double occl = Math.max(0.0, sample.directOcclusion());
-            // 一阶绕射:直达被挡但存在「源→遮挡边缘→耳」的折线路径时,
-            // 走这条路径听感才对 —— 实心墙穿透把中高频闷死,而绕射保留
-            // 相当一段中频,「从墙角/门缝过来」而不是「突然变小」。
-            final boolean hasDiff = sample.hasDiffraction();
-            final double diffPath = Math.max(0.0, sample.diffractionPathMeters());
-            final double diffExcess = Math.max(0.0, sample.diffractionExcessMeters());
-            final double bendDeg = Math.max(0.0, Math.min(180.0, sample.diffractionBendDegrees()));
-            diffracted = hasDiff && DirectPath.prefersDiffraction(directDist, occl,
-                    diffPath, diffExcess, bendDeg);
+            double straightGain = transmission == null ? DirectPath.directGain(directDist, occl)
+                    : DirectPath.distanceAttenuation(directDist) * transmission.amplitude();
+            double straightFc = transmission == null ? DirectPath.totalCutoffHz(occl, directDist)
+                    : Math.min(DirectPath.airAbsorptionFc(directDist), transmission.cutoff());
+            final double diffPath = route == null ? Math.max(0.0, sample.diffractionPathMeters()) : route.meters();
+            double around = !sample.hasDiffraction() ? 0 : route == null ? DirectPath.distanceAttenuation(diffPath)
+                    * DirectPath.diffractionGain(sample.diffractionExcessMeters(), sample.diffractionBendDegrees())
+                    : route.amplitude();
+            diffracted = around > straightGain;
             directPath = diffracted ? (float) diffPath : directDist;
-            directGain = (float) (diffracted
-                    ? DirectPath.distanceAttenuation(diffPath)
-                            * DirectPath.diffractionGain(diffExcess, bendDeg)
-                    : DirectPath.directGain(directDist, occl));
+            directGain = (float) (diffracted ? around : straightGain);
             directCutoff = diffracted
-                    ? Math.min(DirectPath.airAbsorptionFc(diffPath),
-                            DirectPath.diffractionCutoffHz(diffExcess))
-                    : DirectPath.totalCutoffHz(occl, directDist);
+                    ? Math.min(DirectPath.airAbsorptionFc(diffPath), route == null
+                            ? DirectPath.diffractionCutoffHz(sample.diffractionExcessMeters()) : route.cutoff())
+                    : straightFc;
             // 到达方向、谱与延迟必须来自同一条获选路径。
             directPan = DirectPath.clampPan(diffracted
                     ? sample.diffractionPan() : sample.directPan());
@@ -336,7 +359,42 @@ public final class SceneResponse {
                 directGain, directCutoff, directPan, directDist,
                 useEax, reverbHfRatio, reverbDiff,
                 sample.hasDirectSource(), arrivalX, arrivalY, arrivalZ,
-                0f, diffracted, directPath);
+                0f, diffracted, directPath, emitter, diffracted && route != null ? route.launch() : null,
+                lateral, view == null ? RoomOpenings.Flow.NONE : view.flow);
+    }
+
+    /** 只在弱路径之间合并。保留组内最强路径的固定到达时间和方向，两耳各自按能量求和。 */
+    static int mergeDiffuse(AcousticRayField.View view, int[] paths, int protectedCount,
+                            float[] delay, float[] left, float[] right, float[] high) {
+        int count = protectedCount;
+        for (int i = protectedCount; i < paths.length; i++) {
+            int a = paths[i];
+            int j = protectedCount;
+            for (; j < count; j++) {
+                if (Math.abs(delay[j] - delay[i]) > .0015f || Math.abs(high[j] - high[i]) > .12f) continue;
+                int b = paths[j];
+                float dot = view.pans[a] * view.pans[b] + view.height[a] * view.height[b]
+                        + view.forward[a] * view.forward[b];
+                if (dot >= .95f) break;
+            }
+            if (j == count) {
+                paths[j] = a;
+                delay[j] = delay[i];
+                left[j] = left[i];
+                right[j] = right[i];
+                high[j] = high[i];
+                count++;
+            } else {
+                float old = left[j] * left[j] + right[j] * right[j];
+                float add = left[i] * left[i] + right[i] * right[i];
+                if (old + add > 0) {
+                    high[j] = (float) Math.sqrt((old * high[j] * high[j] + add * high[i] * high[i]) / (old + add));
+                }
+                left[j] = (float) Math.hypot(left[j], left[i]);
+                right[j] = (float) Math.hypot(right[j], right[i]);
+            }
+        }
+        return count;
     }
 
     /**
@@ -496,9 +554,8 @@ public final class SceneResponse {
 
     // ---- 早期反射抽头 ----
 
-    /** 抽头上限(超出按能量截断):实机日志显示密集房间可测到 74-83 条可达反射,
-     *  只交付 128 条会肉眼可见地「稀」—— 早声场密度就是细腻感的本体。 */
-    private static final int TAP_MAX = 128;
+    /** 几何缓存与计划共用相同的早反射预算。 */
+    static final int TAP_MAX = 128;
     /** 单耳抽头幅度和上限:密集房间几十条相近抽头同时叠加会周期性超 1.0
      *  (DJ 满幅音乐下直接削波炸耳);超出整体等比压缩 —— 扩散场能量守恒。
      *  1.1 = 原 0.9 × 1.22:小空间的混响密度感主要来自早反射能量和,
@@ -509,7 +566,7 @@ public final class SceneResponse {
      *  一起削掉。过密的能量由这条和约束整体摊薄。</p> */
     private static final float TAP_SUM_CEIL = 1.5f;
     /** 抽头延迟上限:更晚的反射归尾部管。 */
-    private static final float ER_MAX_SEC = 0.24f;
+    static final float ER_MAX_SEC = 0.24f;
     /** 低于此能量的抽头直接丢弃。 */
-    private static final float TAP_GAIN_FLOOR = 1e-4f;
+    static final float TAP_GAIN_FLOOR = 1e-4f;
 }

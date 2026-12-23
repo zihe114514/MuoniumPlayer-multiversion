@@ -145,7 +145,8 @@ class KuGouAuthStreamTest {
         String api = read("KuGouMusicApi.java");
         assertTrue(api.contains("KuGouProfile.active() == KuGouProfile.CONCEPT"),
                 "auth 主路径只在概念版身份下生效");
-        assertTrue(api.contains("NCMPlayerConfig.isKuGouAuthStreamEnabled()"),
+        assertTrue(read("KuGouMusicService.java").contains("probeQualities(track), NCMPlayerConfig.isKuGouAuthStreamEnabled())")
+                && api.contains("boolean authFirst = authEnabled && KuGouProfile.active() == KuGouProfile.CONCEPT"),
                 "开关要真的接进阶梯判定");
         assertTrue(api.contains("KuGouAuth::resolveViaAuth"), "概念版 auth 路线接入取流阶梯");
         assertTrue(api.contains("isVipLockedForCurrentAccount(track, quality)"),

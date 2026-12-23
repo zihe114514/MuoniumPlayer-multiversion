@@ -16,7 +16,17 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 可控时钟与提交队列覆盖采样生命周期;不读配置、不启动引擎、不访问 Minecraft。 */
-class AcousticsRuntimeTest {
+public class AcousticsRuntimeTest {
+
+    /** 离屏工作台使用与调度器相同的发布路径。 */
+    public static void publishDebugPair() {
+        var round = new SceneRayBudget().begin(3);
+        round.left().allocate(true, 384, 1024);
+        round.right().allocate(true, 384, 1024);
+        var plan = RoomPlan.idle();
+        AcousticRayDebug.publishFrame(new Sample(false), new Sample(false), plan, StereoPlan.of(plan, plan),
+                round, 1_200_000, 10_800_000, 19_400_000);
+    }
 
     @Test
     @DisplayName("关闭后迟到的水下结果不得恢复目标或续投旧待办")
@@ -560,6 +570,50 @@ class AcousticsRuntimeTest {
         }
     }
 
+    @Test void frozenPairCanBeInspectedPerChannelWithoutStoppingLiveSound() {
+        AcousticRayDebug.setEnabled(true);
+        try {
+            var left = new Sample(false);
+            var right = new Sample(false);
+            var round = new SceneRayBudget().begin(3);
+            round.left().allocate(true, 384, 1024);
+            var plan = RoomPlan.idle();
+            var pair = StereoPlan.of(plan, plan);
+            AcousticRayDebug.publishFrame(left, right, plan, pair, round, 500, 800, 1200);
+            var report = AcousticRayDebug.report();
+            assertEquals(192, report.left().rays());
+            assertEquals(0, report.right().rays());
+            assertEquals(400, report.right().nanos());
+            AcousticRayDebug.toggleFreeze();
+            assertNull(AcousticRayDebug.begin(384));
+            assertFalse(AcousticRayDebug.needsCapture(null));
+            AcousticRayDebug.publishFrame(null, null, plan, null, round, 0, 0, 0);
+            assertSame(report, AcousticRayDebug.report());
+            for (var scope : AcousticRayDebug.Scope.values()) {
+                AcousticRayDebug.select(scope);
+                int[] drawn = new int[2];
+                AcousticRayDebug.current().draw(0, 0, 0, (ax, ay, az, bx, by, bz, rgb, alpha) -> {
+                    if (rgb == 0x47CEFF) drawn[0]++;
+                    if (rgb == 0xFF778F) drawn[1]++;
+                });
+                assertEquals(scope != AcousticRayDebug.Scope.RIGHT, drawn[0] == 1);
+                assertEquals(scope != AcousticRayDebug.Scope.LEFT, drawn[1] == 1);
+            }
+            AcousticRayDebug.toggleFreeze();
+            assertNull(AcousticRayDebug.current());
+            assertTrue(AcousticRayDebug.needsCapture(left.debugPaths()));
+            AcousticRayDebug.publishFrame(left, right, plan, pair, round, 0, 0, 0);
+            assertNull(AcousticRayDebug.current());
+            AcousticRayDebug.publishFrame(new Sample(false), null, plan, null, round, 1, 2, 2);
+            AcousticRayDebug.toggleFreeze();
+            new Harness().scheduler.invalidate();
+            assertFalse(AcousticRayDebug.frozen());
+            assertNull(AcousticRayDebug.current());
+        } finally {
+            AcousticRayDebug.setEnabled(false);
+        }
+    }
+
     private static final class Harness {
         final AtomicLong now = new AtomicLong(1000);
         final AtomicInteger activeCaptures = new AtomicInteger();
@@ -614,10 +668,16 @@ class AcousticsRuntimeTest {
     private static final class Sample implements ListenerSample {
         private static final float[] EMPTY = new float[0];
         private final boolean submerged;
+        private final AcousticRayDebug.Paths paths;
 
         Sample(boolean submerged) {
             this.submerged = submerged;
+            var recorder = AcousticRayDebug.begin(32);
+            if (recorder != null) recorder.hit(0, 0, 0, 0, 1, 0, 0, 0, 0, 0, false, .5);
+            paths = recorder == null ? null : recorder.finish();
         }
+
+        @Override public AcousticRayDebug.Paths debugPaths() { return paths; }
 
         @Override public boolean submerged() { return submerged; }
         @Override public boolean openSky() { return true; }
