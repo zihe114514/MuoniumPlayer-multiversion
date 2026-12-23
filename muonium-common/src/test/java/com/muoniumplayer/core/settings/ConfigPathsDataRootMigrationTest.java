@@ -128,15 +128,16 @@ class ConfigPathsDataRootMigrationTest {
     }
 
     @Test
-    @DisplayName("常量布局：凭据与缓存都指向 MuoniumPlayer/，config 下不再有 cache")
+    @DisplayName("常量布局：凭据使用系统共享保险库，媒体缓存保持独立")
     void 常量指向新根() {
         assertTrue(ConfigPaths.CACHE_DIR.getPath().replace('\\', '/').startsWith("MuoniumPlayer/cache"),
                 "CACHE_DIR 必须指向游戏根 MuoniumPlayer/cache：" + ConfigPaths.CACHE_DIR);
         assertTrue(ConfigPaths.MUSIC_CACHE.getPath().replace('\\', '/').startsWith("MuoniumPlayer/cache/"));
-        assertTrue(ConfigPaths.MUSIC_AUTH.toFile().getPath().replace('\\', '/').startsWith("MuoniumPlayer/auth/"),
-                "凭据必须在 MuoniumPlayer/auth 下：" + ConfigPaths.MUSIC_AUTH);
-        assertTrue(ConfigPaths.NETEASE_COOKIE.getPath().replace('\\', '/').startsWith("MuoniumPlayer/auth/"));
-        assertTrue(ConfigPaths.APPLE_MUSIC_DIR.getPath().replace('\\', '/').startsWith("MuoniumPlayer/auth/"));
+        var vault = UserStorage.SYSTEM_HOME.resolve("auth/vault-v1");
+        assertTrue(vault.isAbsolute());
+        assertEquals(vault.resolve("music_auth.json"), ConfigPaths.MUSIC_AUTH);
+        assertEquals(vault.resolve("netease_cookie.txt"), ConfigPaths.NETEASE_COOKIE.toPath());
+        assertEquals(vault.resolve("apple-music"), ConfigPaths.APPLE_MUSIC_DIR.toPath());
         assertFalse(new File("config/muonium/cache").getPath()
                         .equals(ConfigPaths.CACHE_DIR.getPath()),
                 "CACHE_DIR 不许再指向 config/muonium/cache");

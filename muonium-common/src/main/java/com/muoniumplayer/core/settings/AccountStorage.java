@@ -14,17 +14,14 @@ public final class AccountStorage {
     private AccountStorage() {}
 
     static File directory(File local) {
-        if (UserStorage.localOnly()) return local;
-        try {
-            Path target = resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
-                    System.getenv(), new File("/system/build.prop").isFile());
-            if (target == null) return local;
-            privateDirectory(target);
-            return target.toFile();
-        } catch (IOException | RuntimeException unavailable) {
-            System.err.println("[Music] User account directory unavailable, using instance storage.");
-            return local;
-        }
+        Path target = resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
+                System.getenv(), Files.exists(Path.of("/system/build.prop")));
+        // This legacy source is never a destination. The vault disables I/O without a system home.
+        return target == null ? local : target.toFile();
+    }
+
+    static Path sharedVault(Path systemHome) {
+        return systemHome.resolve("auth").resolve("vault-v1");
     }
 
     static Path resolve(String osName, String home, Map<String, String> env, boolean android) {
@@ -70,18 +67,14 @@ public final class AccountStorage {
 
     static File vault(File old) {
         originalRoot = old.toPath().toAbsolutePath().normalize();
-        File parent = old;
-        if (UserStorage.ROOT != null) {
-            Path auth = UserStorage.ROOT.resolve("auth");
-            // An untrusted pack must never gain access to the shared login by being copied.
-            parent = (old.isAbsolute() ? auth : auth.resolve("isolated").resolve(UserStorage.instanceScope())).toFile();
-        }
-        File vault = new File(parent, "vault-v1");
+        File vault = UserStorage.SYSTEM_HOME == null
+                ? new File(old, "unavailable") : sharedVault(UserStorage.SYSTEM_HOME).toFile();
         protectedRoot = vault.toPath().toAbsolutePath().normalize();
         return vault;
     }
 
     public static String status() {
+        if (UserStorage.SYSTEM_HOME == null) return "系统用户目录不可用，已停止账号读写";
         if (failed) return "凭据保护异常或其他实例已更新，请重启后检查";
         if (protectedRoot == null) return "凭据保险库尚未初始化，禁止写入";
         String platform = WINDOWS ? "Windows 用户级加密" : System.getProperty("os.name").startsWith("Mac")
@@ -127,6 +120,7 @@ public final class AccountStorage {
     }
 
     private static void checkDirectory(Path file) throws IOException {
+        if (UserStorage.SYSTEM_HOME == null) throw new IOException("System account directory unavailable");
         Path dir = file.toAbsolutePath().normalize().getParent();
         privateDirectory(dir);
         if (!dir.toRealPath().equals(dir)) throw new IOException("Unsafe vault directory");
@@ -261,6 +255,7 @@ public final class AccountStorage {
     }
 
     private static synchronized void importProtected(Path target, Path[] candidates) {
+        if (UserStorage.SYSTEM_HOME == null) return;
         Path relative = protectedRoot.relativize(target.toAbsolutePath().normalize());
         Path old = originalRoot.resolve(relative);
         Path oldMarker = old.resolveSibling("." + old.getFileName() + ".imported");
@@ -273,6 +268,8 @@ public final class AccountStorage {
         if (candidates.length > 0 && (candidates[0].startsWith(Path.of("MuoniumPlayer", "auth")) || relative.startsWith("instances")))
             oldVault = Path.of("MuoniumPlayer", "auth", "vault-v1").toAbsolutePath().normalize().resolve(relative);
         final Path legacyVault = oldVault;
+        Path isolated = protectedRoot.getParent().resolve("isolated").resolve(UserStorage.instanceScope())
+                .resolve("vault-v1").resolve(relative);
         boolean previousVault = !oldVault.equals(target.toAbsolutePath().normalize());
         try {
             checkDirectory(target);
@@ -294,7 +291,8 @@ public final class AccountStorage {
                 }
                 if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) return;
                 byte[] value = null;
-                if (previousVault && WINDOWS && regular(legacyVault)) value = crypt(Files.readAllBytes(legacyVault), false);
+                if (WINDOWS && regular(isolated)) value = crypt(Files.readAllBytes(isolated), false);
+                if (value == null && previousVault && WINDOWS && regular(legacyVault)) value = crypt(Files.readAllBytes(legacyVault), false);
                 if (value == null) for (Path source : plainSources) {
                     if (!source.equals(old) && Files.exists(oldMarker)) continue;
                     if (regular(source)) { value = Files.readAllBytes(source); break; }

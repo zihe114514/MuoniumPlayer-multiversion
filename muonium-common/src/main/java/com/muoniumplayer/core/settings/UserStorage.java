@@ -9,50 +9,20 @@ import com.muoniumplayer.core.utils.logging.PrivateData;
 
 /** Only explicitly listed data files are eligible for migration. */
 public final class UserStorage {
-    private static final Path MODE = Path.of("config", "muonium", "storage", "instance-only");
-    static final Path MEDIA_HOME = Boolean.getBoolean("muonium.storage.instanceOnly") ? null : root();
+    // Account persistence always follows the OS user, even with instance-only media.
+    static final Path SYSTEM_HOME = root();
+    static final Path MEDIA_HOME = Boolean.getBoolean("muonium.storage.instanceOnly") ? null : SYSTEM_HOME;
     private static final InstanceProfile PROFILE = new InstanceProfile(MEDIA_HOME, Path.of(""));
-    private static final boolean LOCAL_ONLY = !PROFILE.shared || Boolean.getBoolean("muonium.storage.instanceOnly")
-            || Boolean.getBoolean("muonium.accounts.instanceOnly") || Files.isRegularFile(MODE);
-    private static volatile boolean nextLocal = LOCAL_ONLY;
-    public static boolean localOnly() { return LOCAL_ONLY; }
-    public static boolean nextLocal() { return nextLocal; }
 
     public static final int GUIDE_VERSION = InstanceProfile.GUIDE_VERSION;
     public static String receipt() { return PROFILE.receipt; }
     public static String instanceScope() { return PROFILE.id + (MEDIA_HOME == null ? "-local" : "-shared"); }
     public static boolean usingSharedSettings() { return ROOT != null; }
     public static boolean hasSharedSettings() { return PROFILE.sharedData; }
-    public static boolean canShare() {
-        return MEDIA_HOME != null && !Boolean.getBoolean("muonium.accounts.instanceOnly");
-    }
-    public static boolean recommendShared() {
-        return canShare() && (!nextLocal || (!Files.isRegularFile(MODE) && !PROFILE.explicitLocal));
-    }
     public static boolean savingChoice() { return busy.get(); }
 
-    public static void toggleIsolation() {
-        if (Boolean.getBoolean("muonium.storage.instanceOnly") || Boolean.getBoolean("muonium.accounts.instanceOnly")) {
-            message = "启动参数已锁定隔离模式";
-            return;
-        }
-        if (!busy.compareAndSet(false, true)) return;
-        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            try {
-                Files.createDirectories(MODE.getParent());
-                PROFILE.choose(!nextLocal);
-                if (nextLocal) Files.deleteIfExists(MODE);
-                else publish(MODE, new byte[]{1});
-                nextLocal = !nextLocal;
-                message = "存储模式已保存，重启后生效";
-            } catch (IOException | RuntimeException failure) {
-                message = "无法保存实例隔离模式";
-            } finally { busy.set(false); }
-        });
-    }
-
     private static final Path LOCAL = Path.of("config", "muonium");
-    // Account consent is independent of shared preferences.
+    // The instance override applies only to preferences and media.
     static final Path ROOT = MEDIA_HOME;
     private static final Map<Path, JsonObject> snapshots = new HashMap<>();
 

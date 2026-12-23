@@ -98,6 +98,7 @@
 1 × INFO | 提交方式 | setting=- | 线程、缓冲与兼容性
 1 × INFO | 旧凭据清理 | setting=- | 启动时自动清除旧凭据及历史副本
 1 × INFO | 窗口与显卡 | setting=- | 游戏图形设备
+1 × INFO | 账号存储 | setting=- | 同一系统用户的所有实例共用加密账号
 1 × INFO | 跨实例退出 | setting=- | 当前登录状态同步方式
 1 × SLIDER | 3D歌词 发光强度 | setting=WORLD_LYRICS_GLOW_STRENGTH | 发光强度。
 1 × SLIDER | 3D歌词 发光扩散 | setting=WORLD_LYRICS_GLOW_SPREAD | 光散开多远。
@@ -168,7 +169,6 @@
 1 × TOGGLE | OSD 逐字强调 | setting=- | 桌面歌词跟着演唱进度逐字变大变亮。
 1 × TOGGLE | 不沉入地面 | setting=- | 歌词不会沉进地面和方块里。
 1 × TOGGLE | 仅内存播放 | setting=- | 下次取流生效。按内存余量预加载并混音，部分音源需等整首准备完毕。长曲或内存不足时请关闭。歌词和封面仍可缓存。
-1 × TOGGLE | 仅此实例保存账号 | setting=- | 只切换账号存储范围，重启生效。播放器偏好仍使用系统共享目录。
 1 × TOGGLE | 低频交换 | setting=- | 交接时压掉其中一首的鼓和贝斯，两首叠在一起不会闷成一团。
 1 × TOGGLE | 分割歌词行 | setting=- | 一句歌词里挤着两句时，拆成两行显示。
 1 × TOGGLE | 切点标记 | setting=- | 在进度条上标出两首歌从哪里开始交接、哪一段是叠在一起的。

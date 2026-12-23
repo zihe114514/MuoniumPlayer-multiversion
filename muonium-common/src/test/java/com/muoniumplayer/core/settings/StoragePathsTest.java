@@ -39,6 +39,20 @@ class StoragePathsTest {
         for (var entry : saved.entrySet()) entry.getKey().set(null, entry.getValue());
     }
 
+    @Test void accountVaultIsIndependentOfBothInstanceFlags() {
+        if (UserStorage.SYSTEM_HOME == null) {
+            assertFalse(ConfigPaths.sharedAccounts());
+            return;
+        }
+        Path expected = UserStorage.SYSTEM_HOME.resolve("auth/vault-v1");
+        assertTrue(ConfigPaths.sharedAccounts());
+        assertEquals(expected, ConfigPaths.MUSIC_AUTH.getParent());
+        assertEquals(expected, ConfigPaths.NETEASE_COOKIE.toPath().getParent());
+        assertEquals(expected, ConfigPaths.QISHUI_AUTH.toPath().getParent());
+        assertEquals(expected, ConfigPaths.SPOTIFY_AUTH.toPath().getParent());
+        assertEquals(expected, ConfigPaths.APPLE_MUSIC_DIR.toPath().getParent());
+    }
+
     @Test void refusesPlaintextOutsideVault() throws Exception {
         temporaryVault();
         Path path = home.resolve("auth.json");

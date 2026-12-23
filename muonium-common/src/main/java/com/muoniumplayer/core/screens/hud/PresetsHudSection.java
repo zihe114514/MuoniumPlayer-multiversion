@@ -70,9 +70,9 @@ final class PresetsHudSection {
 
     static Category security() {
         return new Category("security", "账号安全", "登录保护、退出同步与自动清理", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
-            new Group("会话与隔离", HudSettingsIcons.VISIBILITY,
+            new Group("账号与会话", HudSettingsIcons.VISIBILITY,
                 info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.core.ncm.music.MusicServices::syncStatus),
-            toggle("仅此实例保存账号", "只切换账号存储范围，重启生效。播放器偏好仍使用系统共享目录。", UserStorage::nextLocal, UserStorage::toggleIsolation),
+                info("账号存储", "同一系统用户的所有实例共用加密账号", () -> com.muoniumplayer.core.settings.ConfigPaths.sharedAccounts() ? "系统共享目录" : "系统目录不可用"),
                 info("凭据加密", "账号和 Cookie 仅以密文保存", com.muoniumplayer.core.settings.AccountStorage::status),
                 info("旧凭据清理", "启动时自动清除旧凭据及历史副本", com.muoniumplayer.core.settings.AccountStorage::cleanupStatus)),
             new Group("隐私", HudSettingsIcons.INFO,

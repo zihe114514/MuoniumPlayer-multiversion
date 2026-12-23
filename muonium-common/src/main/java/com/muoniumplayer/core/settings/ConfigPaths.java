@@ -20,7 +20,7 @@ public final class ConfigPaths {
     private static final File DEFAULT_CACHE = new File(DATA_ROOT, "cache");
     private static final File CACHE_ROOT = MediaStorage.root(DEFAULT_CACHE);
 
-    public static boolean sharedAccounts() { return !OLD_AUTH.equals(LOCAL_AUTH_ROOT); }
+    public static boolean sharedAccounts() { return UserStorage.SYSTEM_HOME != null; }
 
     public static final File SEARCH_HISTORY = UserStorage.file("userdata", "search_history.json");
     public static final File HUD = UserStorage.file("config", "hud.json");
