@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 
 /** User preferences are shared; host state stays local. Account data and disposable media have separate roots. */
 public final class ConfigPaths {
@@ -20,7 +19,15 @@ public final class ConfigPaths {
     private static final File DEFAULT_CACHE = new File(DATA_ROOT, "cache");
     private static final File CACHE_ROOT = MediaStorage.root(DEFAULT_CACHE);
 
-    public static boolean sharedAccounts() { return UserStorage.SYSTEM_HOME != null; }
+    public static String accountLocation() {
+        if (UserStorage.SYSTEM_HOME == null) return "系统目录不可用";
+        return switch (UserStorage.LAYOUT.mode) {
+            case SHARED -> "系统共享目录";
+            case ISOLATED -> "实例独立保险库";
+            case PORTABLE -> "便携保险库";
+        };
+    }
+    public static boolean sharedAccounts() { return UserStorage.LAYOUT.sharedAccounts; }
 
     public static final File SEARCH_HISTORY = UserStorage.file("userdata", "search_history.json");
     public static final File HUD = UserStorage.file("config", "hud.json");
@@ -28,10 +35,9 @@ public final class ConfigPaths {
     public static final File THEME = UserStorage.file("config", "theme.json");
 
     /**
-     * 触屏手势层（拖动滚动 / 松手触发）的旋钮。
+     * 触屏手势层（拖动滚动 / 松手触发）的配置。
      *
-     * <p>刻意不塞进 {@link #HUD}：手势实现全在共享层，而 HudConfig 是五棵版本树各自一份的
-     * FORK——设置跟着实现走才能保持「零跨树复制」。参见 {@code TouchSettings}。</p>
+     * 与 HUD 布局分开保存，参见 {@code TouchSettings}。</p>
      */
     public static final File TOUCH = UserStorage.file("config", "touch.json");
 
@@ -637,6 +643,10 @@ public final class ConfigPaths {
     }
 
     static void migrate(File legacy, File target) {
+        if (legacy != null && target != null && (target == HUD || target == PLAYER || target == THEME)) {
+            StorageMigration.preferences(legacy.toPath(), target.toPath());
+            return;
+        }
         if (legacy == null || target == null || !legacy.isFile() || target.exists()) {
             return;
         }
@@ -651,7 +661,8 @@ public final class ConfigPaths {
      * 冲突项保留在旧位置而不是被覆盖。
      */
     static void migrateDirectory(File legacy, File target) {
-        if (legacy == null || target == null || !legacy.isDirectory()) {
+        if (legacy == null || target == null || Files.isSymbolicLink(legacy.toPath())
+                || Files.isSymbolicLink(target.toPath()) || !legacy.isDirectory()) {
             return;
         }
         if (!target.exists()) {
@@ -687,13 +698,9 @@ public final class ConfigPaths {
 
     static void move(File legacy, File target) {
         try {
-            Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException atomicMoveUnsupported) {
-            try {
-                Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException ignored) {
-                // 只读/锁定的旧文件不应阻止 mod 加载。
-            }
+            if (!Files.isSymbolicLink(legacy.toPath())) Files.move(legacy.toPath(), target.toPath());
+        } catch (IOException deferred) {
+            System.err.println("[Muonium] Legacy data retained after migration conflict or I/O failure");
         }
     }
 

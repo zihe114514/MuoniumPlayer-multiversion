@@ -68,7 +68,7 @@ public final class AccountStorage {
     static File vault(File old) {
         originalRoot = old.toPath().toAbsolutePath().normalize();
         File vault = UserStorage.SYSTEM_HOME == null
-                ? new File(old, "unavailable") : sharedVault(UserStorage.SYSTEM_HOME).toFile();
+                ? new File(old, "unavailable") : UserStorage.LAYOUT.vault.toFile();
         protectedRoot = vault.toPath().toAbsolutePath().normalize();
         return vault;
     }
@@ -256,6 +256,16 @@ public final class AccountStorage {
 
     private static synchronized void importProtected(Path target, Path[] candidates) {
         if (UserStorage.SYSTEM_HOME == null) return;
+        // A new isolated scope must never consume or purge another scope’s credentials.
+        if (!UserStorage.LAYOUT.sharedAccounts) {
+            try {
+                checkDirectory(target);
+                UserStorage.locked(target, () -> {
+                    if (regular(target)) versions.put(target, Files.readAllBytes(target));
+                });
+            } catch (IOException error) { failed = true; }
+            return;
+        }
         Path relative = protectedRoot.relativize(target.toAbsolutePath().normalize());
         Path old = originalRoot.resolve(relative);
         Path oldMarker = old.resolveSibling("." + old.getFileName() + ".imported");

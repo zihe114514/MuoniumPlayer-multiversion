@@ -120,6 +120,10 @@ public final class ClosureCompilerDownload {
     }
 
     /** 文件是否就位：只看字节数（sha256 在下载时校验过；启动/进页面路径不重算 13 MB 哈希）。 */
+    public static boolean catalogVerified() {
+        return com.muoniumplayer.core.download.ComponentManager.inspect(cachedFile(), BYTES, SHA256);
+    }
+
     public static boolean isDownloaded() {
         File file = cachedFile();
         return file.isFile() && file.length() == BYTES;
@@ -137,7 +141,7 @@ public final class ClosureCompilerDownload {
      */
     public static void ensureDownload() {
         if (com.muoniumplayer.core.download.ComponentRemoval.disabled("closure")) return;
-        if (!enabled() || isDownloaded()) {
+        if (!enabled() || (isDownloaded() && state.phase() == Phase.DONE)) {
             return;
         }
         synchronized (LOCK) {
@@ -222,7 +226,7 @@ public final class ClosureCompilerDownload {
     /** 下载 → 校验 → 并入缓存目录。全程后台线程。 */
     private static void run() {
         try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(libCacheDir(), FILE_NAME)) {
-            File previous = new File("config/muonium/libs", FILE_NAME);
+            File previous = new File(com.muoniumplayer.core.download.ComponentStorage.state("libs"), FILE_NAME);
             if (com.muoniumplayer.core.download.ComponentStorage.reuse(previous, cachedFile(), BYTES, SHA256)) {
                 state = new State(Phase.DONE, 100, null);
                 return;
@@ -271,7 +275,7 @@ public final class ClosureCompilerDownload {
             for (String mirror : MIRRORS) {
                 urls.add(mirror + FILE_NAME);
             }
-            HttpDownloadRace.fetch(urls, BYTES, SHA256, part, ClosureCompilerDownload::announceProgress);
+            HttpDownloadRace.fetch("closure", urls, BYTES, SHA256, part, ClosureCompilerDownload::announceProgress);
             verify(part);
             Files.move(part.toPath(), cachedFile().toPath(),
                     StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

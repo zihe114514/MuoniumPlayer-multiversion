@@ -120,6 +120,21 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 - 从仓库根用完整 JDK 17 或更高版本执行 `java '-Dfile.encoding=UTF-8' muonium-common/src/test/java/com/muoniumplayer/testsupport/ArchitectureScan.java`。输出在根 `build/architecture/`。超过 600 行的文件、超过 80 行的方法按相对基线的增量审查，尺寸本身不判失败。测试实际执行时还写入各树 `build/architecture/increases.txt`。按职责判断是否拆分，勿为缩行压代码。
 - 组件与页面测试优先验证输入、状态、输出及释放次数。固定时间用例不能用休眠代替。调整旧静态守卫前须有覆盖相同风险的测试，保留加载器隔离和布局检查。内部执行细则见仓库的《实现约定-共享架构与重构验收》。
 
+### 存储边界（2026-12-24）
+
+- 存储布局由共享层 StorageManager 解析，配置和用户数据通过 ConfigPaths、UserStorage 登记。业务代码不得自行拼接用户根、实例根或运行库路径。旧组件候选文件使用 ComponentStorage.state，校验后再复用。
+- HUD 坐标、个人设置、主题、预设和歌单用明文 UTF-8 JSON。账号、Cookie、代理密钥及可能内嵌凭据的脚本集合走 AccountStorage，不混入普通配置备份。
+- 迁移应保留用户已修改的目标文件。新布局及历史路径变动须补 StorageManagerTest 与迁移测试，涉及登录的进程级测试使用独立的系统用户数据目录。
+
+### 组件与缓存（2026-12-24）
+
+- 新增可下载组件通过 ComponentManager 登记目录提供者。默认网络传输传入与下载页一致的组件 ID，复用统一队列、断点和镜像校验。耗时校验只在后台运行，锁内复核现有文件后才可下载。受管文件删除须验证归属，不能递归清理用户选择的目录。
+- 新增媒体类型时同步 MediaCache 分类、CacheManager 回收保护和 CacheGuard 使用锁测试。诊断结果不得直接授权删除。组件、凭据、个人配置和本地原曲不进入媒体缓存额度。
+
+### 存储设置界面（2026-12-24）
+
+- 入口保持 PresetsHudSection 的 presets 分类。配置模式和外部组件路径经 StoragePreferences 存在用户根的实例偏好文件中。禁止从整合包自动采纳可执行组件路径。诊断与目录访问在后台执行，设置页只消费统计结果。用户主动选择的模式与目录下次启动生效。
+
 ## 7. 验收与交付
 
 从仓库根执行：

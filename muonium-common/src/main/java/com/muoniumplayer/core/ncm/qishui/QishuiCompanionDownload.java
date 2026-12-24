@@ -816,7 +816,7 @@ public final class QishuiCompanionDownload {
             for (String mirror : MIRRORS) {
                 urls.add(mirror + pack.fileName());
             }
-            HttpDownloadRace.fetch(urls, pack.bytes(), pack.sha256(), archive, QishuiCompanionDownload::announceProgress);
+            HttpDownloadRace.fetch("qishui", urls, pack.bytes(), pack.sha256(), archive, QishuiCompanionDownload::announceProgress);
             return;
         }
         Exception last = null;

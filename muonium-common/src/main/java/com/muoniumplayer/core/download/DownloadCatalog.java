@@ -113,13 +113,7 @@ public final class DownloadCatalog {
     /** Inventory queries must never perform a download, process launch or network probe. */
     public static List<Item> snapshot() {
         List<Item> items = new ArrayList<Item>();
-        addQishui(items);
-        addClosure(items);
-        addFonts(items);
-        addZstd(items);
-        addSkija(items);
-        addFfmpegNative(items);
-        addFolia(items);
+        for (var provider : ComponentManager.REGISTRY) provider.accept(items);
         return Collections.unmodifiableList(items);
     }
 
@@ -135,7 +129,7 @@ public final class DownloadCatalog {
         return HttpDownloadRace.networkState().lastFailure();
     }
 
-    private static void addSkija(List<Item> items) {
+    static void addSkija(List<Item> items) {
         SkijaNatives.Status nativeStatus = SkijaNatives.status();
         SkijaNatives.DownloadSnapshot state = SkijaNatives.companionDownloadSnapshot();
         Status status;
@@ -152,8 +146,8 @@ public final class DownloadCatalog {
                 status, state.percent(), message, false, "", null));
     }
 
-    private static void addFonts(List<Item> items) {
-        boolean complete = FontAssetDownload.isCacheComplete();
+    static void addFonts(List<Item> items) {
+        boolean complete = FontAssetDownload.catalogVerified();
         boolean downloading = FontAssetDownload.isDownloading();
         Status status = complete ? Status.INSTALLED : downloading
                 ? (HttpDownloadRace.networkState().waitingTasks() > 0 ? Status.WAITING_NETWORK : Status.DOWNLOADING)
@@ -164,7 +158,7 @@ public final class DownloadCatalog {
                 complete || downloading ? null : FontAssetDownload::ensureFonts));
     }
 
-    private static void addQishui(List<Item> items) {
+    static void addQishui(List<Item> items) {
         if (!QishuiCompanionDownload.supportedPlatform()) {
             items.add(item("qishui", "汽水签名后端", "Windows x64 专用", "", Group.AUDIO,
                     Status.UNSUPPORTED, -1, "当前平台不支持", true, "", null));
@@ -185,9 +179,9 @@ public final class DownloadCatalog {
                         ? QishuiCompanionDownload::requestInstall : null));
     }
 
-    private static void addZstd(List<Item> items) {
+    static void addZstd(List<Item> items) {
         String phase = ZstdNativeDownload.catalogPhase();
-        Status status = ZstdNativeDownload.isDownloaded() ? Status.INSTALLED
+        Status status = ZstdNativeDownload.catalogVerified() ? Status.INSTALLED
                 : "DOWNLOADING".equals(phase)
                 ? (HttpDownloadRace.networkState().waitingTasks() > 0 ? Status.WAITING_NETWORK : Status.DOWNLOADING)
                 : "FAILED".equals(phase) ? Status.FAILED : Status.NOT_INSTALLED;
@@ -198,9 +192,9 @@ public final class DownloadCatalog {
                 status == Status.NOT_INSTALLED || status == Status.FAILED ? ZstdNativeDownload::ensureJar : null));
     }
 
-    private static void addClosure(List<Item> items) {
+    static void addClosure(List<Item> items) {
         String phase = ClosureCompilerDownload.catalogPhase();
-        Status status = ClosureCompilerDownload.isDownloaded() ? Status.INSTALLED
+        Status status = ClosureCompilerDownload.catalogVerified() ? Status.INSTALLED
                 : "DOWNLOADING".equals(phase)
                 ? (HttpDownloadRace.networkState().waitingTasks() > 0 ? Status.WAITING_NETWORK : Status.DOWNLOADING)
                 : "FAILED".equals(phase) ? Status.FAILED : Status.NOT_INSTALLED;
@@ -213,7 +207,7 @@ public final class DownloadCatalog {
                         ? ClosureCompilerDownload::ensureDownload : null));
     }
 
-    private static void addFfmpegNative(List<Item> items) {
+    static void addFfmpegNative(List<Item> items) {
         FfmpegNativeAssets.Snapshot state = FfmpegNativeAssets.snapshot();
         Status status;
         boolean embedded = FfmpegRuntime.hasEmbeddedNative();
@@ -239,13 +233,13 @@ public final class DownloadCatalog {
                 canPrepare ? FfmpegNativeAssets::retryAsync : null));
     }
 
-    private static void addFolia(List<Item> items) {
+    static void addFolia(List<Item> items) {
         for (FoliaModelManager.Kind kind : FoliaModelManager.Kind.values()) {
             boolean six = kind == FoliaModelManager.Kind.HTDEMUCS_6S;
             if (six && !com.muoniumplayer.automix.inference.PortablePlatform.SUPPORTED) continue;
             if (kind == FoliaModelManager.Kind.RUNTIME && FoliaModelManager.isAndroidPlatform()) continue;
             if (kind == FoliaModelManager.Kind.ONNX_RUNTIME && !FoliaModelManager.isAndroidPlatform()) continue;
-            boolean installed = FoliaModelManager.isInstalled(kind);
+            boolean installed = FoliaModelManager.catalogVerified(kind);
             if (kind == FoliaModelManager.Kind.HTDEMUCS && !installed && !ComponentRemoval.disabled(ComponentRemoval.modelId(kind))
                     && com.muoniumplayer.automix.inference.PortablePlatform.SUPPORTED) continue;
             boolean downloading = FoliaModelManager.isDownloading(kind);
@@ -267,6 +261,29 @@ public final class DownloadCatalog {
                     installed || downloading || installing ? "" : "安装",
                     installed || downloading || installing
                             ? null : () -> FoliaModelManager.downloadAsync(kind, null)));
+        }
+    }
+
+    static void addEmbedded(List<Item> items) {
+        if (!System.getProperty("os.name", "").startsWith("Windows")) return;
+        var dx = com.muoniumplayer.core.settings.UserStorage.component("runtime/dx12",
+                ComponentStorage.state("native/dx12"));
+        embedded(items, "dx12", "Direct3D 12", Group.GRAPHICS, dx, "muonium_d3d12.dll");
+        embedded(items, "smtc", "系统媒体控制", Group.AUDIO, ConfigPaths.SMTC_DIR, "MuoniumMedia-*.dll");
+    }
+
+    private static void embedded(List<Item> items, String id, String title, Group group,
+                                 java.io.File folder, String glob) {
+        var root = folder.toPath();
+        if (!java.nio.file.Files.isDirectory(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        var matcher = root.getFileSystem().getPathMatcher("glob:" + glob);
+        try (var files = java.nio.file.Files.walk(root, 2)) {
+            var dll = files.filter(p -> matcher.matches(p.getFileName())
+                    && java.nio.file.Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)).findFirst();
+            dll.ifPresent(p -> items.add(item(id, title, "内置组件 · 宿主加载时校验",
+                    p.toAbsolutePath().toString(), group, Status.INSTALLED, 100, "", false, "", null)));
+        } catch (java.io.IOException | java.io.UncheckedIOException unavailable) {
+            items.add(item(id, title, "无法读取本地组件", "", group, Status.FAILED, 0, "", false, "", null));
         }
     }
 

@@ -9,9 +9,10 @@ import com.muoniumplayer.core.utils.logging.PrivateData;
 
 /** Only explicitly listed data files are eligible for migration. */
 public final class UserStorage {
-    // Account persistence always follows the OS user, even with instance-only media.
+    // Resolve before registering paths. Legacy instanceOnly retains its media-only semantics.
     static final Path SYSTEM_HOME = root();
-    static final Path MEDIA_HOME = Boolean.getBoolean("muonium.storage.instanceOnly") ? null : SYSTEM_HOME;
+    static final StorageManager LAYOUT = StorageManager.current(SYSTEM_HOME);
+    static final Path MEDIA_HOME = LAYOUT.settings;
     private static final InstanceProfile PROFILE = new InstanceProfile(MEDIA_HOME, Path.of(""));
 
     public static final int GUIDE_VERSION = InstanceProfile.GUIDE_VERSION;
@@ -29,6 +30,11 @@ public final class UserStorage {
     private static final Set<Path> registered = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.concurrent.atomic.AtomicBoolean busy = new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile String message;
+    private static final Set<Path> preferences = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public static Path backupDirectory() {
+        return ROOT == null ? LOCAL.resolve("storage/backups").toAbsolutePath() : ROOT.resolve("backups");
+    }
 
     public static String managementStatus() {
         if (ROOT == null) return message == null ? "当前使用实例目录" : message;
@@ -53,15 +59,20 @@ public final class UserStorage {
     public static boolean hasInstanceSettings() { return legacySettings; }
 
     public static void manage(Action action) {
-        if (ROOT == null || !busy.compareAndSet(false, true)) return;
+        if (ROOT == null && (action == Action.IMPORT || action == Action.IMPORT_SETTINGS)) {
+            message = "实例模式已使用本地文件";
+            return;
+        }
+        if (!busy.compareAndSet(false, true)) return;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
             try {
-                Path backups = ROOT.resolve("backups");
+                Path backups = backupDirectory();
                 Files.createDirectories(backups);
                 if (!backups.toRealPath().equals(backups)) throw new IOException("Unsafe backup path");
                 Path manual = backups.resolve("manual.json");
                 locked(manual, () -> {
                     Gson gson = new Gson();
+                    if (Files.isSymbolicLink(manual)) throw new IOException("Linked backup");
                     JsonObject archive = action == Action.RESTORE
                             ? gson.fromJson(Files.readString(manual), JsonObject.class) : new JsonObject();
                     if (archive == null) throw new IOException("Invalid backup");
@@ -71,7 +82,7 @@ public final class UserStorage {
                         if (action == Action.IMPORT_SETTINGS && !legacySetting(ROOT, target, LOCAL.resolve(name))) continue;
                         JsonObject data;
                         if (action == Action.RESET) {
-                            if (!target.startsWith(ROOT.resolve("config"))) continue;
+                            if (!preferences.contains(target)) continue;
                             data = new JsonObject();
                         } else if (action == Action.RESTORE) {
                             if (!archive.has(name)) continue;
@@ -143,15 +154,17 @@ public final class UserStorage {
     }
 
     public static File file(String group, String name) {
+        if (!(group.equals("config") || group.equals("userdata")) || !name.endsWith(".json")
+                || name.contains("/") || name.contains("\\") || name.contains(":")) throw new IllegalArgumentException();
         Path old = LOCAL.resolve(name);
-        if (ROOT == null) return old.toFile();
-        Path target = ROOT.resolve(group).resolve(name);
-        if (!(group.equals("config") || group.equals("userdata")) || !name.endsWith(".json") || !target.normalize().startsWith(ROOT) || name.contains("/") || name.contains("\\")) throw new IllegalArgumentException();
+        if (ROOT != null && group.equals("config")) StorageMigration.stageLegacy(name, old);
+        Path target = ROOT == null ? old : ROOT.resolve(group).resolve(name);
         try {
             Files.createDirectories(target.getParent());
-            if (!target.getParent().toRealPath().equals(target.getParent()) || Files.isSymbolicLink(target))
+            if (!target.getParent().toRealPath().equals(target.getParent().toAbsolutePath().normalize()) || Files.isSymbolicLink(target))
                 throw new IOException("Unsafe data path");
             registered.add(target);
+            if (group.equals("config")) preferences.add(target);
             if (legacySetting(ROOT, target, old)) legacySettings = true;
             Path pending = target.resolveSibling("." + name + ".pending");
             if (Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)) {
@@ -183,22 +196,34 @@ public final class UserStorage {
     public static String componentScope(String location) {
         try {
             Path p = Path.of(location).toAbsolutePath().normalize();
-            if (ROOT != null && p.startsWith(ROOT)) return "共享";
+            if (SYSTEM_HOME != null && p.startsWith(SYSTEM_HOME)
+                    || LAYOUT.runtime != null && p.startsWith(LAYOUT.runtime)
+                    || LAYOUT.models != null && p.startsWith(LAYOUT.models)) return "共享";
             return p.startsWith(LOCAL.toAbsolutePath().normalize()) ? "本实例" : "自定义";
         } catch (InvalidPathException invalid) { return ""; }
     }
 
+    /** Read candidates only. Callers must verify the pinned length and digest before promotion. */
+    public static List<Path> previousComponents(Path target) {
+        if (SYSTEM_HOME == null || LAYOUT.mode == StorageManager.Mode.PORTABLE) return List.of();
+        Path path = target.toAbsolutePath().normalize();
+        Path base = SYSTEM_HOME.resolve("runtime");
+        if (LAYOUT.models != null && path.startsWith(LAYOUT.models)
+                && LAYOUT.models.relativize(path).toString().startsWith("models-v1-"))
+            return List.of(base.resolve(LAYOUT.models.relativize(path)));
+        if (LAYOUT.runtime != null && path.startsWith(LAYOUT.runtime))
+            return List.of(base.resolve(LAYOUT.runtime.relativize(path)));
+        return List.of();
+    }
+
     public static File component(String name, File fallback) {
-        if (ROOT == null) return fallback;
-        Path path = ROOT.resolve(name).normalize();
-        if (!path.startsWith(ROOT.resolve("runtime")) && !path.startsWith(ROOT.resolve("assets")))
-            throw new IllegalArgumentException("Invalid component root");
-        return path.toFile();
+        Path path = LAYOUT.component(name);
+        return path == null ? fallback : path.toFile();
     }
 
     public static File runtime(String name, File fallback) {
-        if (ROOT == null) return fallback;
-        Path dir = ROOT.resolve("runtime").resolve(name);
+        Path dir = LAYOUT.component("runtime/" + name);
+        if (dir == null) return fallback;
         try {
             Files.createDirectories(dir);
             if (dir.equals(dir.toRealPath())) return dir.toFile();
@@ -248,13 +273,15 @@ public final class UserStorage {
         return ROOT != null && (path.startsWith(ROOT.resolve("config")) || path.startsWith(ROOT.resolve("userdata")));
     }
 
+    static boolean managed(Path path) { return registered.contains(path) || shared(path); }
+
     static synchronized JsonObject remember(Path path, JsonObject value) {
-        if (shared(path) && value != null) snapshots.put(path, value.deepCopy());
+        if (managed(path) && value != null) snapshots.put(path, value.deepCopy());
         return value;
     }
 
     public static void clearResume(Path path) throws IOException {
-        if (!shared(path)) { Files.deleteIfExists(path); return; }
+        if (!managed(path)) { Files.deleteIfExists(path); return; }
         locked(path, () -> {
             JsonObject known = snapshots.get(path);
             if (known != null && Files.exists(path) && known.equals(new Gson().fromJson(Files.readString(path), JsonObject.class))) {
@@ -277,8 +304,8 @@ public final class UserStorage {
             if (resume && disk.has("savedAt") && local.has("savedAt")
                     && disk.get("savedAt").getAsLong() > local.get("savedAt").getAsLong()) return;
             JsonObject result = resume ? local : merge(base, local, disk, path.endsWith("listening_stats.json"), "");
-            if (Files.isRegularFile(path) && shared(path)) {
-                Path backups = ROOT.resolve("backups");
+            if (Files.isRegularFile(path) && managed(path)) {
+                Path backups = shared(path) ? ROOT.resolve("backups") : LOCAL.resolve("storage/backups").toAbsolutePath();
                 Files.createDirectories(backups);
                 if (!backups.toRealPath().equals(backups)) throw new IOException("Unsafe backup path");
                 Path previous = backups.resolve(path.getFileName());

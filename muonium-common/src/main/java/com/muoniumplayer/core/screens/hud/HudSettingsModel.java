@@ -1194,10 +1194,25 @@ public final class HudSettingsModel {
         });
     }
 
+    private static long modelRemovalDeadline;
+
     static void deleteModels() {
+        long now = System.nanoTime();
+        if (modelRemovalDeadline == 0 || now - modelRemovalDeadline >= 0) {
+            modelRemovalDeadline = now + 5_000_000_000L;
+            DownloadDynamicIsland.showModelOperationResult("确认卸载受管模型", "影响共享实例，5 秒内再次点击确认", false);
+            return;
+        }
+        modelRemovalDeadline = 0;
         MultiThreadingUtil.runAsync(() -> {
-            FoliaModelManager.deleteAll();
-            DownloadDynamicIsland.showModelOperationResult("模型已删除", "Folia 模型与运行组件已删除", true);
+            try {
+                int count = FoliaModelManager.deleteAll();
+                DownloadDynamicIsland.showModelOperationResult("模型卸载",
+                        count == 0 ? "没有可卸载的受管组件，自定义目录和无收据环境已保留"
+                                : count + " 项已登记，全部实例退出后下次启动卸载，可在下载管理撤销", count > 0);
+            } catch (java.io.IOException failure) {
+                DownloadDynamicIsland.showModelOperationResult("卸载登记未完成", "请检查下载管理及目录权限", false);
+            }
         });
     }
 

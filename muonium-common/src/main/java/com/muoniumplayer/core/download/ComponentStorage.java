@@ -55,7 +55,16 @@ public final class ComponentStorage {
     }
 
     public static File state(String name) {
-        return new File("config/muonium", name);
+        Path root = Path.of("config", "muonium");
+        Path file = root.resolve(name).normalize();
+        if (!file.startsWith(root) || file.equals(root)) throw new IllegalArgumentException("Invalid instance path");
+        return file.toFile();
+    }
+
+    /** Only for manual discovery of downloaded model files. */
+    public static File[] importFolders() {
+        String home = System.getProperty("user.home", "");
+        return new File[]{new File(home, "Downloads"), new File(home, "下载"), new File("."), new File(home, "Desktop")};
     }
 
     public static CacheGuard lock(File folder, String component) throws IOException {
@@ -81,8 +90,19 @@ public final class ComponentStorage {
     public static boolean reuse(File local, File destination, long bytes, String sha) throws IOException {
         Path target = destination.toPath().toAbsolutePath().normalize();
         if (verified(target, bytes, sha)) return true;
-        Path source = local.toPath().toAbsolutePath().normalize();
-        if (source.equals(target) || !verified(source, bytes, sha)) return false;
+        var candidates = new java.util.LinkedHashSet<>(UserStorage.previousComponents(target));
+        candidates.add(local.toPath().toAbsolutePath().normalize());
+        candidates.remove(target);
+        for (Path source : candidates) {
+            if (verified(source, bytes, sha)) {
+                promote(source, target, bytes, sha);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void promote(Path source, Path target, long bytes, String sha) throws IOException {
         Path temp = Files.createTempFile(target.getParent(), ".import-", ".tmp");
         try {
             Files.copy(source, temp, StandardCopyOption.REPLACE_EXISTING);
@@ -91,7 +111,6 @@ public final class ComponentStorage {
             catch (AtomicMoveNotSupportedException unsupported) {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
-            return true;
         } finally { Files.deleteIfExists(temp); }
     }
 }

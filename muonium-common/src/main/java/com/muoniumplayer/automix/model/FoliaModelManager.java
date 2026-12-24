@@ -82,7 +82,7 @@ public final class FoliaModelManager {
             "389a074e6783a0cc97f05cf2d7fe20711f624c0365160ce9328362f9e4fc6de0";
     private static final File DEFAULT_DIR = com.muoniumplayer.core.settings.UserStorage.runtime(
             "models-v1-" + System.getProperty("os.arch", "").replaceAll("[^a-zA-Z0-9_-]", ""),
-            new File(new File("config", "muonium"), "models"));
+            com.muoniumplayer.core.download.ComponentStorage.state("models"));
     private static volatile File modelsDir = initialDirectory();
     private static volatile File cachedPython;
     private static volatile File cachedPythonRuntime;
@@ -217,6 +217,11 @@ public final class FoliaModelManager {
     }
 
     public static boolean hasStemModel() { return isInstalled(stemKind()); }
+
+    public static boolean catalogVerified(Kind kind) {
+        if (kind.file == null || kind.sha256 == null || !modelsDir.equals(DEFAULT_DIR)) return isInstalled(kind);
+        return com.muoniumplayer.core.download.ComponentManager.inspect(path(kind), kind.bytes, kind.sha256);
+    }
 
     public static boolean isInstalled(Kind kind) {
         if (kind == Kind.ONNX_RUNTIME) return isOnnxRuntimeInstalled();
@@ -362,14 +367,13 @@ public final class FoliaModelManager {
 
     /** Local-only upgrade. Never execute or copy an unpacked Python runtime from a modpack. */
     public static void importLegacyModels() {
-        File previous = new File("config/muonium/models");
-        if (!previous.isDirectory() || !modelsDir.equals(DEFAULT_DIR)
-                || previous.getAbsoluteFile().equals(DEFAULT_DIR.getAbsoluteFile())) return;
+        File previous = com.muoniumplayer.core.download.ComponentStorage.state("models");
+        if (!modelsDir.equals(DEFAULT_DIR)) return;
         for (Kind kind : Kind.values()) {
             if (kind.sha256 == null || kind.file == null
                     || com.muoniumplayer.core.download.ComponentRemoval.disabled(com.muoniumplayer.core.download.ComponentRemoval.modelId(kind))) continue;
             File old = new File(previous, kind.file);
-            if (!old.isFile() || new File(DEFAULT_DIR, kind.file).exists()) continue;
+            if (new File(DEFAULT_DIR, kind.file).exists()) continue;
             try (var lock = com.muoniumplayer.core.download.ComponentStorage.lock(DEFAULT_DIR, kind.name())) {
                 if (!modelsDir.equals(DEFAULT_DIR)) return;
                 com.muoniumplayer.core.download.ComponentStorage.reuse(old, new File(DEFAULT_DIR, kind.file),
@@ -398,52 +402,73 @@ public final class FoliaModelManager {
         try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(selected.toPath(), kind.name())) {
             if (!selected.equals(modelsDir)) throw new java.io.IOException("Model directory changed");
             invalidatePythonCache();
-            if (kind.file != null && kind.sha256 != null && selected.equals(DEFAULT_DIR)
-                    && com.muoniumplayer.core.download.ComponentStorage.reuse(new File("config/muonium/models", kind.file),
-                            path(kind), kind.bytes, kind.sha256)) return;
-            if (!isInstalled(kind)) downloadLocked(kind, progress);
+            if (kind.file != null && kind.sha256 != null) {
+                File target = new File(selected, kind.file);
+                if (!selected.equals(DEFAULT_DIR) && target.exists()) {
+                    if (verify(target, kind)) return;
+                    throw new java.io.IOException("自定义目录中已有不同的同名文件，已保留原文件");
+                }
+                File legacy = new File(com.muoniumplayer.core.download.ComponentStorage.state("models"), kind.file);
+                if (com.muoniumplayer.core.download.ComponentStorage.reuse(legacy, target, kind.bytes, kind.sha256)) return;
+                if (!selected.equals(DEFAULT_DIR) && com.muoniumplayer.core.download.ComponentStorage.reuse(
+                        new File(DEFAULT_DIR, kind.file), target, kind.bytes, kind.sha256)) return;
+            } else if (isInstalled(kind)) return;
+            downloadLocked(selected, kind, progress);
         }
     }
 
-    private static void downloadLocked(Kind kind, Progress progress) throws Exception {
-        if (!modelsDir.exists() && !modelsDir.mkdirs() && !modelsDir.isDirectory()) {
+    private static void downloadLocked(File selected, Kind kind, Progress progress) throws Exception {
+        if (!selected.exists() && !selected.mkdirs() && !selected.isDirectory()) {
             throw new IllegalStateException("cannot create " + modelsDir);
         }
         if (kind == Kind.ONNX_RUNTIME) {
             OnnxEntry entry = onnxEntry();
-            File archive = new File(modelsDir, entry.file() + ".part");
-            downloadBytes(entry.file(), archive, entry.bytes(), entry.sha256(), progress);
-            File unpacked = new File(modelsDir, "onnx-rt.part");
-            deleteTree(unpacked);
-            unzip(archive, unpacked);
-            com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
-            Files.deleteIfExists(archive.toPath());
-            File target = onnxRuntimeDir();
-            deleteTree(target);
-            try { Files.move(unpacked.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING); }
-            catch (Exception failure) { deleteTree(unpacked); throw failure; }
+            File archive = new File(selected, entry.file() + ".part");
+            downloadBytes(kind, entry.file(), archive, entry.bytes(), entry.sha256(), progress);
+            File unpacked = Files.createTempDirectory(selected.toPath(), ".onnx-").toFile();
+            try {
+                unzip(archive, unpacked);
+                if (!hasRuntimeFiles(unpacked)) throw new java.io.IOException("ONNX 运行包不完整");
+                publishRuntime(selected, unpacked, "onnx-rt", archive);
+            } finally { discardStage(unpacked); }
             return;
         }
         if (kind == Kind.RUNTIME) {
             RuntimeEntry runtime = runtimeEntry();
-            File archive = new File(modelsDir, runtime.file + ".part");
-            downloadBytes(runtime.file, archive, runtime.bytes, runtime.sha256, progress);
-            File unpacked = new File(modelsDir, "runtime.part");
-            deleteTree(unpacked);
-            unzip(archive, unpacked);
-            com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
-            Files.deleteIfExists(archive.toPath());
-            File runtimeDir = path(Kind.RUNTIME);
-            deleteTree(runtimeDir);
-            try { Files.move(unpacked.toPath(), runtimeDir.toPath(), StandardCopyOption.REPLACE_EXISTING); }
-            catch (Exception failure) { deleteTree(unpacked); throw failure; }
+            File archive = new File(selected, runtime.file + ".part");
+            downloadBytes(kind, runtime.file, archive, runtime.bytes, runtime.sha256, progress);
+            File unpacked = Files.createTempDirectory(selected.toPath(), ".runtime-").toFile();
+            try {
+                unzip(archive, unpacked);
+                String python = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")
+                    ? "python.exe" : "python3";
+                if (findPython(unpacked, python, 0) == null) throw new java.io.IOException("Python 运行包不完整");
+                publishRuntime(selected, unpacked, "runtime", archive);
+            } finally { discardStage(unpacked); }
             // 运行组件刚落地，之前缓存的「找不到 python」必须作废，否则装完仍显示未安装。
             invalidatePythonCache();
             return;
         }
-        File part = new File(modelsDir, kind.file + ".part");
-        downloadBytes(kind.file, part, kind.bytes, kind.sha256, progress);
-        Files.move(part.toPath(), path(kind).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        File part = new File(selected, kind.file + ".part");
+        downloadBytes(kind, kind.file, part, kind.bytes, kind.sha256, progress);
+        if (!modelsDir.equals(selected)) throw new java.io.IOException("模型目录已切换，保留下载文件");
+        Files.move(part.toPath(), new File(selected, kind.file).toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static void discardStage(File unpacked) {
+        if (!unpacked.exists()) return;
+        try (var paths = Files.walk(unpacked.toPath())) {
+            for (var file : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
+        } catch (java.io.IOException deferred) {
+            System.err.println("[Music] Could not discard temporary runtime directory");
+        }
+    }
+
+    private static void publishRuntime(File selected, File unpacked, String name, File archive) throws Exception {
+        if (!modelsDir.equals(selected)) throw new java.io.IOException("模型目录已切换，保留下载文件");
+        com.muoniumplayer.core.download.ComponentRemoval.recordRuntime(unpacked.toPath());
+        com.muoniumplayer.core.download.ComponentRemoval.installRuntime(unpacked.toPath(), selected.toPath().resolve(name));
+        Files.deleteIfExists(archive.toPath());
     }
 
     /**
@@ -456,14 +481,14 @@ public final class FoliaModelManager {
      * 喂给调用方（设置页与灵动岛都按字节显示），percentToBytes 乘回去即可——display 的
      * 数字本来就是钉死字节数算出来的，误差不超过一个百分点。</p>
      */
-    private static void downloadBytes(String name, File part, long expectedBytes, String expectedHash,
+    private static void downloadBytes(Kind kind, String name, File part, long expectedBytes, String expectedHash,
                                       Progress progress) throws Exception {
         if (expectedBytes <= 0L || expectedHash == null) {
             throw new IllegalStateException("下载条目缺字节数或 sha256 钉值：" + name);
         }
         List<String> urls = downloadSources(name);
         if (HttpDownloadRace.enabled()) {
-            HttpDownloadRace.fetch(urls, expectedBytes, expectedHash, part, percent -> {
+            HttpDownloadRace.fetch(com.muoniumplayer.core.download.ComponentRemoval.modelId(kind), urls, expectedBytes, expectedHash, part, percent -> {
                 if (progress != null) {
                     progress.onProgress(percent * expectedBytes / 100L, expectedBytes);
                 }
@@ -657,27 +682,12 @@ public final class FoliaModelManager {
         Files.delete(old.toPath());
     }
 
-    public static void deleteAll() {
-        invalidatePythonCache();
-        for (Kind kind : Kind.values()) {
-            File target = path(kind);
-            if (kind == Kind.RUNTIME || kind == Kind.ONNX_RUNTIME) {
-                // 两者都是目录树；Files.deleteIfExists 删不掉非空目录，必须走递归删除。
-                deleteTree(target);
-            } else {
-                try { Files.deleteIfExists(target.toPath()); } catch (Throwable ignored) {}
-                try { Files.deleteIfExists(new File(modelsDir, kind.file + ".part").toPath()); } catch (Throwable ignored) {}
-            }
-        }
-        // 手动解压到模型根目录的那份运行包也一并清掉（resolveOnnxRuntimeDir 认这种布局）。
-        for (String name : new String[] {"classes.jar", "libonnxruntime.so", "libonnxruntime4j_jni.so"}) {
-            try { Files.deleteIfExists(new File(modelsDir, name).toPath()); } catch (Throwable ignored) {}
-        }
+    public static int deleteAll() throws java.io.IOException {
+        return com.muoniumplayer.core.download.ComponentRemoval.scheduleModels();
     }
 
     public static String scanKnownFolders() {
-        String home = System.getProperty("user.home", "");
-        File[] roots = { new File(home, "Downloads"), new File(home, "下载"), new File("."), new File(home, "Desktop") };
+        File[] roots = com.muoniumplayer.core.download.ComponentStorage.importFolders();
         int found = 0;
         for (File root : roots) {
             if (root == null || !root.isDirectory()) continue;
@@ -740,14 +750,6 @@ public final class FoliaModelManager {
             }
             return kind.sha256.equalsIgnoreCase(hex(digest.digest()));
         } catch (Throwable ignored) { return false; }
-    }
-
-    private static void deleteTree(File file) {
-        if (file == null) return;
-        if (file.isDirectory()) {
-            File[] children = file.listFiles(); if (children != null) for (File child : children) deleteTree(child);
-        }
-        try { Files.deleteIfExists(file.toPath()); } catch (Throwable ignored) {}
     }
 
     private static String hex(byte[] bytes) {

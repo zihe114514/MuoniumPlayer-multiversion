@@ -110,4 +110,17 @@ class CacheGuardTest {
         assertFalse(Files.exists(pcm));
         assertEquals("compressed", Files.readString(song));
     }
+
+    @Test void evictionRechecksFileAfterScan() throws Exception {
+        Path file = Files.writeString(root.resolve("abc.json"), "old");
+        var info = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+        var item = new CacheManager.Candidate(file, info, 0);
+        Files.writeString(file, "replacement");
+        assertFalse(item.retire(root));
+        assertEquals("replacement", Files.readString(file));
+        Path pcm = Files.writeString(root.resolve("song.mp3.native-f32.decoded.wav"), "decoded");
+        assertTrue(CacheManager.orphan(pcm));
+        Files.writeString(root.resolve("song.mp3"), "song");
+        assertFalse(CacheManager.orphan(pcm));
+    }
 }

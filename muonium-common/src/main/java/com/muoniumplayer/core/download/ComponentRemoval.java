@@ -73,6 +73,10 @@ public final class ComponentRemoval {
                         try {
                             List<Path> files = targets(id);
                             if (files.isEmpty()) continue;
+                            Path request = STATE.resolve(id + ".pending");
+                            if (!Files.isRegularFile(request, LinkOption.NOFOLLOW_LINKS) || Files.size(request) > 8192) continue;
+                            String saved = Files.readString(request);
+                            if (!saved.equals("1") && !saved.equals(scope(files))) continue;
                             for (Path target : files) remove(target.toAbsolutePath().normalize(), id);
                             Files.deleteIfExists(STATE.resolve(id + ".pending"));
                             pending.remove(id);
@@ -101,6 +105,7 @@ public final class ComponentRemoval {
         if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) throw new IOException("No installation receipt");
         List<String> entries = new ArrayList<>(Files.readAllLines(manifest));
         if (id.equals("qishui")) entries.addAll(List.of("server-memory-v1.mjs", "pack.version"));
+        List<Path> validated = new ArrayList<>();
         for (String entry : entries) {
             if (entry.isBlank()) continue;
             Path file = path.resolve(entry).normalize();
@@ -108,9 +113,33 @@ public final class ComponentRemoval {
             if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue;
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !file.toRealPath().equals(file))
                 throw new IOException("Unsafe component file");
-            Files.delete(file);
+            validated.add(file);
         }
+        for (Path file : validated) Files.deleteIfExists(file);
         Files.deleteIfExists(manifest);
+    }
+
+    /** Preserve an existing installation until the staged one has been fully checked. */
+    public static void installRuntime(Path staged, Path target) throws IOException {
+        if (!staged.getParent().equals(target.getParent()) || Files.isSymbolicLink(staged)
+                || Files.isSymbolicLink(target) || !Files.isRegularFile(staged.resolve(".mp-files"), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Invalid runtime staging directory");
+        Path previous = target.resolveSibling("." + target.getFileName() + ".previous-" + UUID.randomUUID());
+        boolean replacing = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
+        if (replacing) Files.move(target, previous);
+        try {
+            Files.move(staged, target);
+        } catch (IOException failure) {
+            if (replacing) {
+                try { Files.move(previous, target); }
+                catch (IOException restore) { failure.addSuppressed(restore); }
+            }
+            throw failure;
+        }
+        if (replacing && Files.isRegularFile(previous.resolve(".mp-files"), LinkOption.NOFOLLOW_LINKS)) {
+            try { remove(previous, "folia-runtime"); }
+            catch (IOException deferred) { System.err.println("[Music] Previous runtime retained"); }
+        }
     }
 
     public static void recordRuntime(Path root) throws IOException {
@@ -121,8 +150,24 @@ public final class ComponentRemoval {
         }
     }
 
-    static void toggle(String id) throws IOException {
-        if (!removable(id)) throw new IOException("Component is managed externally");
+    public static synchronized int scheduleModels() throws IOException {
+        int count = 0;
+        for (var kind : FoliaModelManager.Kind.values()) {
+            String id = modelId(kind);
+            if (disabled(id) || !removable(id) || !FoliaModelManager.path(kind).exists()) continue;
+            toggle(id);
+            count++;
+        }
+        return count;
+    }
+
+    private static String scope(List<Path> paths) {
+        return paths.stream().map(p -> p.toAbsolutePath().normalize().toString())
+                .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    static synchronized void toggle(String id) throws IOException {
+        if (!disabled(id) && !removable(id)) throw new IOException("Component is managed externally");
         try (var lease = CacheGuard.writer(STATE, KEY)) {
             Path request = STATE.resolve(id + ".pending");
             Path off = STATE.resolve(id + ".disabled");
@@ -133,7 +178,7 @@ public final class ComponentRemoval {
                 pending.remove(id);
             } else {
                 Files.writeString(off, "1", StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
-                Files.writeString(request, "1", StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+                Files.writeString(request, scope(targets(id)), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
                 pending.add(id);
                 disabled.add(id);
             }

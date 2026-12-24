@@ -1,5 +1,8 @@
 package com.muoniumplayer.core.utils.network;
 
+import com.muoniumplayer.core.download.ComponentStorage;
+import com.muoniumplayer.core.download.ComponentTransfers;
+
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -63,7 +66,24 @@ public final class HttpDownloadRace {
      */
     public static Winner fetch(List<String> urls, long expectedBytes, String expectedSha256,
                                File target, IntConsumer onProgress) throws IOException {
+        return fetch("other", urls, expectedBytes, expectedSha256, target, onProgress);
+    }
+
+    public static Winner fetch(String id, List<String> urls, long expectedBytes, String expectedSha256,
+                               File target, IntConsumer onProgress) throws IOException {
         validate(urls, expectedBytes, expectedSha256, target);
+        try (var ticket = ComponentTransfers.acquire(id, target.toPath())) {
+            if (Files.isSymbolicLink(target.toPath())) throw new IOException("Unsafe download target");
+            if (ComponentStorage.reuse(target, target, expectedBytes, expectedSha256)) {
+                if (onProgress != null) onProgress.accept(100);
+                return new Winner(target.toURI().toString(), expectedBytes);
+            }
+            return transfer(urls, expectedBytes, expectedSha256, target, onProgress);
+        }
+    }
+
+    private static Winner transfer(List<String> urls, long expectedBytes, String expectedSha256,
+                                   File target, IntConsumer onProgress) throws IOException {
         ACTIVE_DOWNLOADS.incrementAndGet();
         AtomicLong leaderBytes = new AtomicLong(0L);
         int retry = 0;
@@ -82,7 +102,12 @@ public final class HttpDownloadRace {
                     lastNetworkFailure = safeMessage(transientFailure);
                     ACTIVE_NETWORK_RETRIES.incrementAndGet();
                     try {
-                        Thread.sleep(delay);
+                        while (delay > 0) {
+                            ComponentTransfers.check();
+                            long slice = Math.min(delay, 200L);
+                            Thread.sleep(slice);
+                            delay -= slice;
+                        }
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                         throw new IOException("下载已停止；已收数据保留供下次继续", interrupted);
@@ -107,24 +132,30 @@ public final class HttpDownloadRace {
             if (!Files.isSymbolicLink(old.toPath()) && old.isFile() && old.length() <= bytes && old.length() > part.length())
                 Files.move(old.toPath(), part.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
+        long missing = bytes - resumeBytes(part, bytes);
+        long space = part.getAbsoluteFile().getParentFile().getUsableSpace();
+        if (space > 0 && space < missing) throw new IOException("磁盘空间不足，已保留断点");
         String retry = null;
         IOException last = null;
         for (String url : unique) {
-            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("下载已取消");
+            ComponentTransfers.check();
             try {
                 downloadOne(url, part, bytes, sha, leader, progress);
             } catch (IOException | IllegalArgumentException failure) {
+                ComponentTransfers.check();
                 String reason = failure.getClass().getSimpleName() + ": " + safeMessage(failure);
                 if (isRetryable(reason) && !isReservedInvalidHost(url)) retry = reason;
                 last = new IOException("镜像不可用：" + hostOf(url), failure);
                 continue;
             }
+            ComponentTransfers.check();
             try {
                 Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
                 Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             for (int i = 1; i < urls.size(); i++) deleteQuietly(partFile(target, i));
+            reportProgress(bytes, leader, bytes, progress);
             return new Winner(url, bytes);
         }
         if (retry != null) throw new RetryableDownloadException(retry);
@@ -166,8 +197,9 @@ public final class HttpDownloadRace {
                                     IntConsumer onProgress) throws IOException {
         long already = resumeBytes(part, expectedBytes);
         if (already == expectedBytes) {
-            verifyCompletePart(part, expectedBytes, expectedSha256);
-            return;
+            if (ComponentStorage.verified(part.toPath(), expectedBytes, expectedSha256)) return;
+            Files.delete(part.toPath());
+            already = 0L;
         }
         HttpURLConnection connection = openFollowing(URI.create(url).toURL(), 0, already);
         try {
@@ -194,6 +226,7 @@ public final class HttpDownloadRace {
             if (already > 0L && code != 206) {
                 throw new IOException("续传未生效：HTTP " + code);
             }
+            ComponentTransfers.check();
             long contentLength = connection.getContentLengthLong();
             if (contentLength > 0 && contentLength != expectedBytes - already) {
                 throw new IOException("Content-Length 不符：得到 " + contentLength
@@ -215,7 +248,7 @@ public final class HttpDownloadRace {
                 byte[] buffer = new byte[64 * 1024];
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
-                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("下载已取消");
+                    ComponentTransfers.check();
                     output.write(buffer, 0, read);
                     digest.update(buffer, 0, read);
                     done += read;

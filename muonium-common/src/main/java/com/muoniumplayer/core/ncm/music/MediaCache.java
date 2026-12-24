@@ -5,6 +5,7 @@ import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 
 import java.io.IOException;
+import com.muoniumplayer.core.ncm.music.CacheManager.Candidate;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -102,8 +103,9 @@ public final class MediaCache {
         BackgroundWork.submit(() -> {
             try {
                 Snapshot result;
+                Scan scan;
                 synchronized (MusicAudioCache.class) {
-                    Scan scan = new Scan(ConfigPaths.CACHE_DIR.toPath(), kind, track, CloudMusic::audioCacheInUse, System.currentTimeMillis());
+                    scan = new Scan(ConfigPaths.CACHE_DIR.toPath(), kind, track, CloudMusic::audioCacheInUse, System.currentTimeMillis());
                     scan.decodedOnly = age == -1;
                     if (age > 0) scan.before = scan.now - age * 86400000L;
                     result = scan.collect();
@@ -113,6 +115,7 @@ public final class MediaCache {
                 latest = result;
                 status = (kind == null && age == 0 ? "媒体缓存 · " + size(result.total) + " · " + result.tracks.size() + " 首"
                         : "已释放 " + size(result.freed) + " · 剩余 " + size(result.total))
+                        + (scan.suspect > 0 ? " · 空文件或孤立解码 " + scan.suspect + " 项" : "")
                         + (result.skipped > 0 ? " · 跳过 " + result.skipped + " 项" : "");
                 if (age > 0 || kind == Kind.AUDIO) MusicAudioCache.publishMeasuredBytes(MusicAudioCache.totalBytes());
             } catch (IOException | RuntimeException failure) {
@@ -138,7 +141,7 @@ public final class MediaCache {
         }
     }
 
-    private record Candidate(Path path, long bytes, long timestamp) {}
+
 
     /** Count sidecars and media outside music/ against the same configured budget. */
     static long audioBudget(Path root, long limit, long now) throws IOException {
@@ -147,25 +150,24 @@ public final class MediaCache {
         scan.disposable = new ArrayList<>();
         scan.collect();
         // Rebuildable PCM gets at most a quarter of the media budget, up to one GiB.
-        long pcmExcess = Math.max(scan.decodedBytes - Math.min(limit / 4, 1L << 30), scan.total - limit);
+        long pcmExcess = Math.max(scan.decodedBytes - CacheManager.decodedBudget(limit), scan.total - limit);
         scan.decoded.sort(Comparator.comparingLong(Candidate::timestamp));
         for (Candidate item : scan.decoded) {
-            if (pcmExcess <= 0 || now - item.timestamp < 60_000L) break;
-            if (CacheGuard.delete(root, item.path)) {
-                pcmExcess -= item.bytes;
-                scan.total -= item.bytes;
-                if (!item.path.getParent().equals(root.resolve("music"))) scan.outsideMusic -= item.bytes;
+            if (pcmExcess <= 0 || now - item.timestamp() < 60_000L) break;
+            if (item.retire(root)) {
+                pcmExcess -= item.bytes();
+                scan.total -= item.bytes();
+                if (!item.path().getParent().equals(root.resolve("music"))) scan.outsideMusic -= item.bytes();
             }
         }
         long excess = scan.total - limit;
         if (excess > 0) {
             scan.disposable.sort(Comparator.comparingLong(Candidate::timestamp));
             for (Candidate item : scan.disposable) {
-                if (excess <= 0 || now - item.timestamp < 60_000L) break;
-                if (Files.getLastModifiedTime(item.path).toMillis() == item.timestamp
-                        && CacheGuard.delete(root, item.path)) {
-                    excess -= item.bytes;
-                    scan.outsideMusic -= item.bytes;
+                if (excess <= 0 || now - item.timestamp() < 60_000L) break;
+                if (item.retire(root)) {
+                    excess -= item.bytes();
+                    scan.outsideMusic -= item.bytes();
                 }
             }
         }
@@ -181,7 +183,7 @@ public final class MediaCache {
         final EnumMap<Kind, Usage> usage = new EnumMap<>(Kind.class);
         final Map<String, Long> songs = new HashMap<>();
         final Set<String> busy = new HashSet<>();
-        int skipped;
+        int skipped, suspect;
         long total, freed, outsideMusic;
         List<Candidate> disposable;
         final List<Candidate> decoded = new ArrayList<>();
@@ -290,13 +292,14 @@ public final class MediaCache {
                     times.merge(key, accessed, Math::max);
                 }
                 boolean pcm = kind == Kind.AUDIO && file.getFileName().toString().endsWith(".decoded.wav");
+                if (info.size() == 0 || pcm && key != null && CacheManager.orphan(file)) suspect++;
                 if ((clear == kind && (!decodedOnly || pcm) && (selected == null || selected.equals(id))) || (before > 0 && accessed < before)) {
                     boolean protectedFile = kind == Kind.TEMP && (inUse.test(file)
                             || now - info.lastModifiedTime().toMillis() < MusicAudioCache.PARTIAL_MAX_AGE_MILLIS)
                             || kind == Kind.AUDIO && (busy.contains(MusicAudioCache.groupOf(file.getFileName().toString())) || inUse.test(file))
                             || kind == Kind.ANALYSIS && file.toString().endsWith(".voc.f32") && inUse.test(file);
                     if (!protectedFile && !Files.isSymbolicLink(file.getParent())) {
-                        if (CacheGuard.delete(root, file)) {
+                        if (new Candidate(file, info, accessed).retire(root)) {
                             freed += info.size();
                             return;
                         }
@@ -306,12 +309,12 @@ public final class MediaCache {
                 if (pcm) {
                     decodedBytes += info.size();
                     if (disposable != null && !inUse.test(file) && !busy.contains(MusicAudioCache.groupOf(file.getFileName().toString())))
-                        decoded.add(new Candidate(file, info.size(), Math.max(accessed, info.lastModifiedTime().toMillis())));
+                        decoded.add(new Candidate(file, info, accessed));
                 }
                 if (disposable != null && !file.getParent().equals(root.resolve("music"))) {
                     outsideMusic += info.size();
                     if (!pcm && !inUse.test(file) && kind != Kind.TEMP)
-                        disposable.add(new Candidate(file, info.size(), info.lastModifiedTime().toMillis()));
+                        disposable.add(new Candidate(file, info, accessed));
                 }
                 Usage old = usage.get(kind);
                 usage.put(kind, new Usage(old.bytes + info.size(), old.files + 1));

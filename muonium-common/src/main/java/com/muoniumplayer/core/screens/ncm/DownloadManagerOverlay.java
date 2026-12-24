@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.download.DownloadCatalog;
+import com.muoniumplayer.core.download.ComponentTransfers;
 import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.download.DownloadCatalog.Group;
 import com.muoniumplayer.core.download.DownloadCatalog.Item;
@@ -46,6 +47,7 @@ public final class DownloadManagerOverlay extends NCMPanel {
     private String actionText(Item item) {
         if (item == null) return "";
         if (pendingId.equals(item.id())) return "处理中";
+        if (ComponentTransfers.active(item.id())) return "取消下载";
         if (item.disabled()) return item.pendingRemoval() ? "撤销卸载" : "重新启用";
         if (item.removable()) return item.id().equals(confirmation) && System.nanoTime() < confirmUntil ? "确认卸载" : "卸载";
         return item.canStart() ? item.actionLabel() : "";
@@ -53,6 +55,7 @@ public final class DownloadManagerOverlay extends NCMPanel {
 
     private void manage(Item item) {
         if (item == null || closing || !pendingId.isEmpty()) return;
+        if (ComponentTransfers.cancel(item.id())) { notice("正在取消，已保留下载断点"); return; }
         if (!item.disabled() && !item.removable()) { install(item); return; }
         if (!item.disabled() && (!item.id().equals(confirmation) || System.nanoTime() >= confirmUntil)) {
             confirmation = item.id();
@@ -381,6 +384,8 @@ public final class DownloadManagerOverlay extends NCMPanel {
 
     private String networkLine() {
         if (System.nanoTime() < feedbackUntil) return feedback;
+        int queued = ComponentTransfers.queued();
+        if (queued > 0) return queued + " 个组件排队中";
         int waiting = DownloadCatalog.waitingTasks();
         if (waiting > 0) return waiting + " 个任务等待网络恢复 · 部分数据已保留，可继续下载";
         String failure = DownloadCatalog.lastNetworkFailure();

@@ -132,6 +132,10 @@ public final class MediaStorage {
 
     static File root(File fallback) {
         try {
+            if (UserStorage.LAYOUT.mode == StorageManager.Mode.PORTABLE) {
+                loadedChoice = "MC";
+                return reserve(fallback.toPath());
+            }
             loadedChoice = currentChoice();
             if (loadedChoice.isEmpty()) {
                 String legacy = oldChoice();
@@ -167,7 +171,9 @@ public final class MediaStorage {
         Path userAuth = AccountStorage.resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
                 System.getenv(), Files.exists(Path.of("/system/build.prop")));
         if (userAuth != null && base.startsWith(userAuth)) throw new IOException("不能在账号目录中创建缓存");
-        if ((UserStorage.MEDIA_HOME != null && base.startsWith(UserStorage.MEDIA_HOME))
+        if (UserStorage.LAYOUT.forbidden(base)
+                || (UserStorage.LAYOUT.runtime != null && base.startsWith(UserStorage.LAYOUT.runtime))
+                || (UserStorage.LAYOUT.models != null && base.startsWith(UserStorage.LAYOUT.models))
                 || base.startsWith(Path.of("MuoniumPlayer", "auth").toAbsolutePath().normalize())
                 || base.startsWith(Path.of("config", "muonium").toAbsolutePath().normalize()))
             throw new IOException("不能在凭据或配置目录中创建缓存");
@@ -207,27 +213,32 @@ public final class MediaStorage {
     public static boolean picking() { return PICKING.get(); }
 
     public static void browse() {
+        browseFolder("选择 MuoniumPlayer 缓存所在文件夹", MediaStorage::select, text -> notice = text);
+    }
+
+    static void browseFolder(String title, java.util.function.Consumer<Path> accept,
+                             java.util.function.Consumer<String> feedback) {
         if (SAVING.get() || !PICKING.compareAndSet(false, true)) return;
         Thread picker = new Thread(() -> {
             try {
                 if (System.getProperty("os.name", "").startsWith("Windows")) {
                     Path path = WindowsFolderPicker.choose();
-                    if (path != null) select(path);
-                    else notice = "已取消，缓存位置未变";
+                    if (path != null) accept.accept(path);
+                    else feedback.accept("已取消，位置未变");
                     return;
                 }
                 // LWJGL exposes the platform folder dialog even in headless game JVMs.
                 var dialog = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs")
                         .getMethod("tinyfd_selectFolderDialog", CharSequence.class, CharSequence.class);
-                String selected = (String) dialog.invoke(null, "选择 MuoniumPlayer 缓存所在文件夹",
+                String selected = (String) dialog.invoke(null, title,
                         ConfigPaths.CACHE_DIR.getAbsoluteFile().getParent());
                 if (selected == null || selected.isBlank()) {
-                    notice = "已取消，缓存位置未变";
+                    feedback.accept("已取消，位置未变");
                     return;
                 }
-                select(Path.of(selected));
+                accept.accept(Path.of(selected));
             } catch (IOException | ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                notice = "系统文件夹选择器不可用，原位置已保留";
+                feedback.accept("系统文件夹选择器不可用，原位置已保留");
             } finally { PICKING.set(false); }
         }, "Muonium-FolderPicker");
         picker.setDaemon(true);
@@ -238,6 +249,10 @@ public final class MediaStorage {
     public static void select(Path parent) { choose(parent, false); }
 
     private static void choose(Path parent, boolean user) {
+        if (UserStorage.LAYOUT.mode == StorageManager.Mode.PORTABLE) {
+            notice = "便携模式使用游戏目录";
+            return;
+        }
         if (!SAVING.compareAndSet(false, true)) return;
         MultiThreadingUtil.runAsync(() -> {
             try {

@@ -312,7 +312,7 @@ final class SkijaCompanionDownload {
             for (String mirror : MIRRORS) {
                 urls.add(mirror + pack.fileName());
             }
-            HttpDownloadRace.fetch(urls, pack.bytes(), pack.sha256(), archive, percent ->
+            HttpDownloadRace.fetch("skija", urls, pack.bytes(), pack.sha256(), archive, percent ->
                     state = new State(Phase.DOWNLOADING, percent, null));
             verify(archive, pack);
             return;
