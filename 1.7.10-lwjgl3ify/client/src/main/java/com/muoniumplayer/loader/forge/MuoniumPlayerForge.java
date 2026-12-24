@@ -59,6 +59,7 @@ public final class MuoniumPlayerForge {
             chat = java.util.ServiceLoader.load(ChatHost.class, ChatHost.class.getClassLoader()).findFirst().orElse(null);
             if (chat != null) {
                 chat.initialize();
+                MuoniumPlayerClient.setExternalChatScreenMatcher(screen -> chat != null && chat.ownsScreen(screen));
                 System.getLogger("MuoniumPlayer").log(System.Logger.Level.INFO, "IRC host initialized");
             }
         } catch (java.util.ServiceConfigurationError | LinkageError | RuntimeException failure) {
@@ -136,6 +137,7 @@ public final class MuoniumPlayerForge {
 
     private void disableChat(Throwable failure) {
         chat = null;
+        MuoniumPlayerClient.setExternalChatScreenMatcher(null);
         System.getLogger("MuoniumPlayer").log(System.Logger.Level.WARNING, "IRC disabled for this session", failure);
     }
 

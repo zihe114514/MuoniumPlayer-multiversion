@@ -114,6 +114,9 @@ public final class MusicKeyPolling {
                 || screen instanceof GuiScreenServerList) {
             return true;
         }
+        if (MuoniumPlayerClient.isExternalChatScreen(screen)) {
+            return true;
+        }
         // 兼容 NEI / AE2 / Controlling 等模组改键或文本界面
         String simple = screen.getClass().getSimpleName();
         return simple.contains("Controls") || simple.contains("KeyBind");
