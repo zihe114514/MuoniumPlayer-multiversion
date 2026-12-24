@@ -53,6 +53,7 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
 import com.muoniumplayer.core.ncm.music.cover.MusicCoverService;
+import com.muoniumplayer.core.music.source.SongUrl;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
@@ -868,7 +869,8 @@ public class CloudMusic implements SharedConstants {
                 if (expected != null && (playThread != expected || expected.playListChanged()
                         || expected.manualSelection != null || !expected.isSessionUsable(expected.session))) return;
                 queue = playList;
-                target = QueueNavigation.manual(curIdx, queue.size(), direction, playMode);
+                int base = playThread instanceof PlayThread owner ? owner.navigationBase(queue) : curIdx;
+                target = QueueNavigation.manual(base, queue.size(), direction, playMode);
                 if (target < 0) return;
                 restart = awaitingPlaybackAction;
                 active = player;
@@ -1500,6 +1502,23 @@ public class CloudMusic implements SharedConstants {
         private final PlaybackTransfer startupIO = new PlaybackTransfer();
         private final SelectionSignal selectionSignal = new SelectionSignal();
         private volatile ManualSelection manualSelection;
+        // Keep the audible session intact. Another step starts at the unavailable row, even after the deck ends.
+        private record FailedRow(int index, Music song, long revision, PlaybackSession session) {}
+        private FailedRow failedRow;
+
+        private void rememberUnavailable(ManualSelection selection) {
+            if (selection.failure instanceof QqUnavailable && selection.songs == songs && !selection.replaceQueue) {
+                failedRow = new FailedRow(selection.index, selection.selectedSong, selection.queueRevision, selection.session);
+            }
+        }
+
+        // Called under PLAYER_STATE_LOCK and playNextLedger.
+        private int navigationBase(List<Music> queue) {
+            FailedRow row = failedRow;
+            if (row == null || row.session != session || row.revision != queueRevision || queue != songs
+                    || row.index < 0 || row.index >= queue.size() || queue.get(row.index) != row.song) return curIdx;
+            return row.index;
+        }
         private volatile ManualSelection naturalSelection;
         private final PreparationSchedule schedule = new PreparationSchedule();
         private volatile boolean preparingSong;
@@ -2255,6 +2274,7 @@ public class CloudMusic implements SharedConstants {
                         boolean ended = activePlayer.isFinished() || !playing.get();
                         synchronized (PLAYER_STATE_LOCK) {
                             if (manualSelection != failed) continue;
+                            rememberUnavailable(failed);
                             cancelManualSelection();
                             if (ended) {
                                 awaitingPlaybackAction = true;
@@ -2394,7 +2414,8 @@ public class CloudMusic implements SharedConstants {
                 natural = null;
             }
             checkPreparation(natural);
-            if (natural != null && natural.failure != null && MediaStorage.memoryOnly()) {
+            if (natural != null && natural.failure != null && !(natural.failure instanceof QqUnavailable)
+                    && MediaStorage.memoryOnly()) {
                 // Optional preloading can lose a memory reservation to a manual selection.
                 cancelNaturalSelection();
                 schedule.deferNatural(System.currentTimeMillis());
@@ -2406,6 +2427,7 @@ public class CloudMusic implements SharedConstants {
                     synchronized (PLAYER_STATE_LOCK) {
                         if (naturalSelection != natural || manualSelection != null
                                 || natural.queueRevision != queueRevision) return NaturalStep.RETRY;
+                        rememberUnavailable(natural);
                         cancelNaturalSelection();
                         awaitingPlaybackAction = true;
                         playing.set(false);
@@ -2414,7 +2436,7 @@ public class CloudMusic implements SharedConstants {
                     return NaturalStep.STOP;
                 }
                 // 可重试的预备失败不打断当前歌曲。最后一次失败留到真正需要交接时再提示。
-                if (!schedule.naturalExhausted()) {
+                if (!(natural.failure instanceof QqUnavailable) && !schedule.naturalExhausted()) {
                     cancelNaturalSelection();
                     schedule.deferNatural(System.currentTimeMillis());
                 }
@@ -2481,7 +2503,16 @@ public class CloudMusic implements SharedConstants {
             if (previousPlayer != null) AudioPlayer.releaseLater(() -> PlaybackDeckFactory.closeQuietly(previousPlayer));
         }
 
+        private static final class QqUnavailable extends IllegalStateException {
+            static final String HINT = "QQ 音乐暂无播放权限，可能受版权或账号权益限制";
+            QqUnavailable() { super(HINT); }
+        }
+
         private void handleUnplayableSong(Music song) {
+            if (song.isQQ() && song.getQqResultCode() == SongUrl.RESULT_NO_PERMISSION) {
+                DownloadDynamicIsland.showPlaybackFailure(song.getName(), QqUnavailable.HINT);
+                return;
+            }
             if (song.isKuGou()) {
                 DownloadDynamicIsland.showPlaybackFailure(song.getName(), song.kuGouPlaybackFailureHint());
                 return;
@@ -2498,6 +2529,10 @@ public class CloudMusic implements SharedConstants {
         }
 
         private void handlePlayerInitializationError(Music song, Throwable e) {
+            if (e instanceof QqUnavailable) {
+                DownloadDynamicIsland.showPlaybackFailure(song.getName(), e.getMessage());
+                return;
+            }
             e.printStackTrace();
             String message = rootCauseMessage(e);
             DownloadDynamicIsland.showPlaybackFailure(song == null ? "当前歌曲" : song.getName(),
@@ -3923,7 +3958,7 @@ public class CloudMusic implements SharedConstants {
                     ArmedTrack skip = manualSkipRequested ? armed : skipInFlight;
                     if (skip != null && skip.generation != generation.get()) skip = null;
                     int base = pending != null ? findQueueEntry(queue, pending.index, pending.selectedSong)
-                            : skip != null && skip.queueRevision == queueRevision ? skip.index : curIdx;
+                            : skip != null && skip.queueRevision == queueRevision ? skip.index : navigationBase(queue);
                     if (base < 0) base = curIdx;
                     if (queue.isEmpty()) return false;
                     int index = QueueNavigation.manual(base, queue.size(), direction, playMode);
@@ -4207,13 +4242,22 @@ public class CloudMusic implements SharedConstants {
                     }
                     selection.stage = "fallback";
                     CrossSourceSwitcher.Match replacement = null;
-                    if (attempt == 0 && CrossSourceSwitcher.canAutoSwitch(song)) {
+                    boolean denied = song.isQQ() && url == null && song.getQqResultCode() == SongUrl.RESULT_NO_PERMISSION;
+                    if (attempt == 0 && denied) {
+                        replacement = CrossSourceSwitcher.resolveMissingStream(song, selection.requestedQuality,
+                                () -> selectionCurrent(selection, natural));
+                        if (replacement == null && !selection.naturalAdvance && selectionCurrent(selection, natural)
+                                && com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings.isEnabled()) {
+                            replacement = CrossSourceSwitcher.retryWithQueuedStandIn(selection.songs, selection.index, song);
+                        }
+                    } else if (attempt == 0 && CrossSourceSwitcher.canAutoSwitch(song)) {
                         replacement = CrossSourceSwitcher.findReplacementForAuto(song, CloudMusic.quality);
                     } else if (attempt == 0 && !selection.naturalAdvance) {
                         replacement = CrossSourceSwitcher.retryWithQueuedStandIn(selection.songs, selection.index, song);
                     }
                     if (replacement == null) {
                         if (streamFailure != null) throw streamFailure;
+                        if (denied) throw new QqUnavailable();
                         if (song.isKuGou()) throw new KuGouNoStream(song.kuGouPlaybackFailureHint());
                         throw new IllegalStateException("没有可用音频源");
                     }
@@ -4353,6 +4397,9 @@ public class CloudMusic implements SharedConstants {
             if (doBreak || isPlaybackCancelled() || !isSessionUsable(session)) return false;
             // 已经请求过了；待处理请求将在下一个 tick 被服务。
             if (finishingTrack || manualSkipRequested || manualSelection != null || skipInFlight != null) return false;
+            synchronized (playNextLedger) {
+                if (navigationBase(songs) != curIdx) return false;
+            }
             if (MpPartyClient.inRoom() || NeteaseListenTogetherService.isActive()
                     || KuGouListenTogetherService.isActive()) return false;
             // 混音仍在进行。现在提升第三个播放牌会让两首曲目与新的一首同时可闻，

@@ -35,6 +35,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class CrossSourceSwitcherStaticTest {
 
+    @Test
+    void cancelledValidationStopsWaitingAndPreservesInterrupt() {
+        var blocked = new java.util.concurrent.FutureTask<String>(() -> "unused") {
+            @Override public String get(long timeout, java.util.concurrent.TimeUnit unit)
+                    throws InterruptedException {
+                throw new InterruptedException();
+            }
+        };
+        var next = new java.util.concurrent.FutureTask<String>(() -> "unused");
+        try {
+            assertNull(CrossSourceSwitcher.await(blocked, 1000));
+            assertTrue(blocked.isCancelled());
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertNull(CrossSourceSwitcher.await(next, 1000));
+            assertTrue(next.isCancelled());
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals("new", CrossSourceSwitcher.await(
+                java.util.concurrent.CompletableFuture.completedFuture("new"), 0));
+    }
+
     private static final double EPS = 1e-9;
 
     // ── 归一化与相似度 ──────────────────────────────────────────────────────

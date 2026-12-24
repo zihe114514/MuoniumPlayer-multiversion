@@ -362,11 +362,16 @@ public final class CrossSourceSwitcher {
     /** 自动路径：记一次「试过」，再跑流水线。只能在 {@link #canAutoSwitch} 为 true 后调用。 */
     public static Match findReplacementForAuto(Music current, Quality quality) {
         String key = current == null ? null : current.getStableKey();
+        long attemptedAt = System.currentTimeMillis();
         if (key != null && !key.isEmpty()) {
             if (AUTO_ATTEMPTED.size() > GUARD_SET_LIMIT) AUTO_ATTEMPTED.clear();
-            AUTO_ATTEMPTED.put(key, System.currentTimeMillis());
+            AUTO_ATTEMPTED.put(key, attemptedAt);
         }
         Match match = findReplacement(current, quality);
+        if (Thread.currentThread().isInterrupted()) {
+            if (key != null) AUTO_ATTEMPTED.remove(key, attemptedAt);
+            return null;
+        }
         if (!SwitchSourceSettings.isEnabled() || manualSwitchInFlight(current)) return null;
         // 成功也要落账：重播这首歌（用户从歌单点的是原曲对象）时账本会拦住重搜，
         // 没有这份成功账，「明明换过源的重播却报无音频源」就是必然。
@@ -549,6 +554,15 @@ public final class CrossSourceSwitcher {
         }
 
         List<Candidate> pool = new ArrayList<Candidate>();
+        try {
+            return collectMatches(current, requestedQuality, durationMillis, deadline, futures, pool);
+        } finally {
+            for (Future<SourceHits> search : futures) if (!search.isDone()) search.cancel(true);
+        }
+    }
+
+    private static Match collectMatches(Music current, Quality requestedQuality, long durationMillis,
+                                        long deadline, List<Future<SourceHits>> futures, List<Candidate> pool) {
         // 按完成顺序收割：哪个源先回来就先拿它的头部候选做高置信判定，慢源不拖全场。
         // 实现用「轮询全部 future」而不是按提交顺序逐个 get——原来的写法是注释的反面：
         // 排在最前的源一慢，后面早已完成的（含高置信候选）必须干等它，
@@ -567,6 +581,7 @@ public final class CrossSourceSwitcher {
             if (remaining <= 0L) break;
             boolean progressed = false;
             for (int index = 0; index < futures.size(); index++) {
+                if (Thread.currentThread().isInterrupted()) return null;
                 if (settled[index]) continue;
                 SourceHits hits = awaitHits(futures.get(index), 0L);
                 if (hits == null) {
@@ -586,7 +601,9 @@ public final class CrossSourceSwitcher {
 
                 Candidate best = hits.candidates.get(0);
                 if (isHighConfidence(best, durationMillis)) {
-                    Tuple<String, String> stream = tryPlayable(best.music, requestedQuality);
+                    long budget = deadline - System.currentTimeMillis();
+                    if (budget <= 0 || Thread.currentThread().isInterrupted()) return null;
+                    Tuple<String, String> stream = await(POOL.submit(() -> tryPlayable(best.music, requestedQuality)), budget);
                     if (stream != null) {
                         return new Match(best.music, stream, best.score, platformLabel(best.platform));
                     }
@@ -603,14 +620,14 @@ public final class CrossSourceSwitcher {
             }
         }
 
-        if (interrupted) return null;
+        if (interrupted || Thread.currentThread().isInterrupted()) return null;
         if (pool.isEmpty()) {
             markNegative(current);
             return null;
         }
         sortCandidates(pool);
         Match match = validateInRankOrder(pool, requestedQuality, deadline);
-        if (match == null) markNegative(current);
+        if (match == null && !Thread.currentThread().isInterrupted()) markNegative(current);
         return match;
     }
 
@@ -622,11 +639,11 @@ public final class CrossSourceSwitcher {
 
         LinkedList<WindowedCheck> window = new LinkedList<WindowedCheck>();
         for (int index = 0; index < limit; index++) {
-            if (System.currentTimeMillis() > deadline) break;
+            if (Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= deadline) break;
             final Music candidate = head.get(index).music;
             window.add(new WindowedCheck(index, POOL.submit(() -> tryPlayable(candidate, quality))));
             // 领先出队只限流并发，不改变录取：等来的结果按名次回填，最后仍从头名往后收。
-            if (window.size() > VALIDATION_PARALLELISM) {
+            if (window.size() >= VALIDATION_PARALLELISM) {
                 settle(window.poll(), streams, deadline);
             }
         }
@@ -634,6 +651,7 @@ public final class CrossSourceSwitcher {
             settle(window.poll(), streams, deadline);
         }
 
+        if (Thread.currentThread().isInterrupted()) return null;
         for (int index = 0; index < limit; index++) {
             if (streams[index] == null) continue;
             Candidate winner = head.get(index);
@@ -644,7 +662,7 @@ public final class CrossSourceSwitcher {
 
     private static void settle(WindowedCheck check, Tuple<String, String>[] streams, long deadline) {
         Tuple<String, String> stream = await(check.future,
-                Math.max(1L, deadline - System.currentTimeMillis()));
+                deadline - System.currentTimeMillis());
         if (stream != null) streams[check.index] = stream;
     }
 
@@ -709,14 +727,20 @@ public final class CrossSourceSwitcher {
         }
     }
 
-    private static <T> T await(Future<T> future, long timeoutMillis) {
+    static <T> T await(Future<T> future, long timeoutMillis) {
         if (future == null) return null;
         try {
-            return future.get(Math.max(1L, timeoutMillis), java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (Throwable failure) {
-            future.cancel(true);
-            return null;
+            if (!Thread.currentThread().isInterrupted()) {
+                return future.get(Math.max(0L, timeoutMillis), java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.CancellationException
+                 | java.util.concurrent.ExecutionException failed) {
+            // A failed candidate does not invalidate other sources.
         }
+        future.cancel(true);
+        return null;
     }
     // ── 打分与候选过滤 ──────────────────────────────────────────────────────
 

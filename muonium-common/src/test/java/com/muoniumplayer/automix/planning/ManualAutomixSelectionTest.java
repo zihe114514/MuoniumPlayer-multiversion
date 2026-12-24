@@ -83,6 +83,49 @@ class ManualAutomixSelectionTest {
     }
 
     @Test
+    void nextAfterUnavailableQqRowKeepsAudibleTrackAndRespectsQueueChanges() throws Exception {
+        Music unavailable = new StubSong() {
+            @Override public boolean isQQ() { return true; }
+            @Override public Tuple<String, String> getPlayUrl() {
+                setQqResultCode(104003);
+                return null;
+            }
+        };
+        WaitingSong next = new WaitingSong();
+        try (Active active = new Active(new StubSong(), unavailable, next)) {
+            var ctor = selectionType.getDeclaredConstructor(List.class, int.class, boolean.class, PlaybackSession.class);
+            ctor.setAccessible(true);
+            Object failed = ctor.newInstance(CloudMusic.playList, 1, false, session);
+            set(failed, "queueRevision", CloudMusic.queueRevision);
+            set(owner, "manualSelection", failed);
+            set(failed, "cacheChecked", true);
+            var settings = com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings.class;
+            Field enabled = settings.getDeclaredField("enabled");
+            enabled.setAccessible(true);
+            boolean previous = com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings.isEnabled();
+            try {
+                enabled.setBoolean(null, false);
+                prepare(failed);
+            } finally {
+                enabled.setBoolean(null, previous);
+            }
+            assertEquals("QqUnavailable", get(failed, "failure").getClass().getSimpleName());
+            call(owner, "cancelManualSelection");
+            Method remember = ownerType.getDeclaredMethod("rememberUnavailable", selectionType);
+            remember.setAccessible(true);
+            remember.invoke(owner, failed);
+            assertEquals(0, CloudMusic.curIdx);
+            assertSame(next, get(active.move(1), "selectedSong"));
+            assertEquals(0, CloudMusic.curIdx);
+            call(owner, "cancelManualSelection");
+            CloudMusic.queueRevision++;
+            assertSame(unavailable, get(active.move(1), "selectedSong"));
+        } finally {
+            next.release.countDown();
+        }
+    }
+
+    @Test
     void failureIsPublishedWithoutReplacingOldQueueOrSession() throws Exception {
         RuntimeException failure = new IllegalStateException("controlled resolver failure");
         Music song = new StubSong() {
