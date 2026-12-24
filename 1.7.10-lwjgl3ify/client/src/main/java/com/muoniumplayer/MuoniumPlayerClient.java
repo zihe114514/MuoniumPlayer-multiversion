@@ -178,11 +178,26 @@ public final class MuoniumPlayerClient {
         return this.api != null;
     }
 
+    private static volatile java.util.function.Predicate<net.minecraft.client.gui.GuiScreen> externalChatScreenMatcher;
+
+    public static void setExternalChatScreenMatcher(
+            java.util.function.Predicate<net.minecraft.client.gui.GuiScreen> matcher) {
+        externalChatScreenMatcher = matcher;
+    }
+
+    public static boolean isExternalChatScreen(net.minecraft.client.gui.GuiScreen screen) {
+        if (screen == null) {
+            return false;
+        }
+        java.util.function.Predicate<net.minecraft.client.gui.GuiScreen> matcher = externalChatScreenMatcher;
+        return matcher != null && matcher.test(screen);
+    }
+
     public void onClientTick(Minecraft mc) {
         if (this.api == null || mc == null) {
             return;
         }
-        if (!(mc.currentScreen instanceof HostGuiScreen)) {
+        if (!(mc.currentScreen instanceof HostGuiScreen) && !isExternalChatScreen(mc.currentScreen)) {
             Lwjgl3ifyTextInput.release();
         }
 

@@ -1,6 +1,7 @@
 package com.muoniumplayer.compat.mc;
 
 import com.muoniumplayer.compat.lwjgl2.Mouse;
+import com.muoniumplayer.core.input.TextInputFocus;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.render.skija.SkijaHost;
 
@@ -55,7 +56,7 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
     @Override
     public void initGui() {
-        Lwjgl3ifyTextInput.ensureActive();
+        Lwjgl3ifyTextInput.ensureActive(this);
         delegate.width = this.width;
         delegate.height = this.height;
         delegate.buttonList.clear();
@@ -67,7 +68,7 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
         try {
             delegate.onGuiClosed();
         } finally {
-            Lwjgl3ifyTextInput.release();
+            Lwjgl3ifyTextInput.release(this);
         }
     }
 
@@ -78,14 +79,23 @@ public final class HostGuiScreen extends net.minecraft.client.gui.GuiScreen {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-        Lwjgl3ifyTextInput.ensureActive();
+        Lwjgl3ifyTextInput.ensureActive(this);
         updateScreenFrameDelta();
         delegate.width = this.width;
         delegate.height = this.height;
         boolean skijaFrame = SkijaHost.beginFrame() != null;
         try {
             if (skijaFrame) {
-                delegate.drawScreen(mouseX, mouseY, partialTicks);
+                TextInputFocus.beginFrame();
+                TextInputFocus.Caret caret;
+                try {
+                    delegate.drawScreen(mouseX, mouseY, partialTicks);
+                } finally {
+                    caret = TextInputFocus.endFrame();
+                }
+                if (caret != null) {
+                    Lwjgl3ifyTextInput.updateCaretArea(caret);
+                }
             }
         } finally {
             if (skijaFrame) {
