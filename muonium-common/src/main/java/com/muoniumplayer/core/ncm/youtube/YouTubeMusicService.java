@@ -387,7 +387,15 @@ public final class YouTubeMusicService {
         private long waitedMillis;
         /** 当前在这一段的档位上（0 = 最大档），被拒就往下缩。 */
         private int windowStep;
-        private InputStream current;
+        private final byte[] single = new byte[1];
+        private volatile boolean closed;
+        private volatile InputStream current;
+
+        private void checkOpen() throws IOException {
+            if (closed || Thread.currentThread().isInterrupted()) {
+                throw new java.io.InterruptedIOException("YouTube transfer cancelled");
+            }
+        }
 
         ChunkedAudioStream(String videoId, int itag, String url, long total) {
             this.videoId = videoId;
@@ -398,7 +406,6 @@ public final class YouTubeMusicService {
 
         @Override
         public int read() throws IOException {
-            byte[] single = new byte[1];
             int read = read(single, 0, 1);
             return read < 0 ? -1 : (single[0] & 0xFF);
         }
@@ -407,12 +414,14 @@ public final class YouTubeMusicService {
         public int read(byte[] buffer, int off, int length) throws IOException {
             if (length == 0) return 0;
             while (true) {
-                if (current == null || windowLeft <= 0) {
+                checkOpen();
+                InputStream window = current;
+                if (window == null || windowLeft <= 0) {
                     if (!nextWindow()) return -1;
                     continue;
                 }
                 int wanted = (int) Math.min((long) length, windowLeft);
-                int read = current.read(buffer, off, wanted);
+                int read = window.read(buffer, off, wanted);
                 if (read < 0) {
                     // 这一段还没读完服务端就先断了：换下一条链接从当前偏移续，不算失败。
                     closeWindow();
@@ -431,6 +440,7 @@ public final class YouTubeMusicService {
 
         @Override
         public void close() throws IOException {
+            closed = true;
             closeWindow();
         }
 
@@ -451,12 +461,14 @@ public final class YouTubeMusicService {
 
             IOException last = null;
             for (int attempt = 0; attempt <= MAX_WINDOW_WAITS; attempt++) {
+                checkOpen();
                 try {
                     openWindow(high);
                     // 这一段拿到了：下一段重新从最大档试起，反正余额又攒回来一点了。
                     windowStep = 0;
                     return true;
                 } catch (IOException rejected) {
+                    checkOpen();
                     last = rejected;
                     if (attempt == MAX_WINDOW_WAITS) break;
                     if (windowStep < WINDOW_LADDER.length - 1) {
@@ -481,6 +493,7 @@ public final class YouTubeMusicService {
                         throw new IOException("YouTube 字节窗口太慢（已等 " + waitedMillis / 1000
                                 + " 秒，读到 " + offset + " 字节），交给跨源换轨", rejected);
                     }
+                    checkOpen();
                     String refreshed = refreshStreamUrl(videoId, itag);
                     if (refreshed.isEmpty()) throw rejected;
                     url = refreshed;
@@ -514,14 +527,15 @@ public final class YouTubeMusicService {
             if (declared > 0) total = declared;
             if (status == 200 && total <= 0) total = offset + body.length;
             if (body.length == 0) throw new IOException("YouTube 音频段是空的 (offset " + offset + ")");
+            checkOpen();
             current = new ByteArrayInputStream(body);
             windowLeft = body.length;
         }
 
         private void closeWindow() throws IOException {
             windowLeft = 0;
-            if (current == null) return;
             InputStream stream = current;
+            if (stream == null) return;
             current = null;
             stream.close();
         }

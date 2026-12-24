@@ -29,6 +29,10 @@ final class MusicCardMotionBlur {
         }
 
         double dtMillis = Math.max(1.0, (nowNanos - timeNanos) / 1_000_000.0);
+        if (centerX == x && centerY == y && frame.width() == width && frame.height() == height) {
+            timeNanos = nowNanos;
+            return Sample.STILL;
+        }
         double vx = (centerX - x) / dtMillis;
         double vy = (centerY - y) / dtMillis;
         double centerSpeed = Math.hypot(vx, vy);
@@ -77,33 +81,35 @@ final class MusicCardMotionBlur {
     }
 
     static float[] directionalKernel(double directionX, double directionY, double speed, double mix) {
+        return directionalKernel(directionX, directionY, speed, mix, 3);
+    }
+
+    static float[] directionalKernel(double directionX, double directionY, double speed, double mix, int radius) {
+        int side = 2 * radius + 1;
+        float[] kernel = new float[side * side];
         double magnitude = Math.hypot(directionX, directionY);
-        if (!Double.isFinite(magnitude) || magnitude <= 1e-6) return identityKernel();
+        if (!Double.isFinite(magnitude) || magnitude <= 1e-6) {
+            kernel[kernel.length / 2] = 1f;
+            return kernel;
+        }
         double dx = directionX / magnitude, dy = directionY / magnitude;
         double sigmaLong = Math.min(2.2, Math.max(.45, speed * 1.55));
         double sigmaShort = .50;
-        float[] kernel = new float[49];
         double total = 0.0;
-        for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+        for (int y = -radius; y <= radius; y++) for (int x = -radius; x <= radius; x++) {
             double along = x * dx + y * dy;
             double across = -x * dy + y * dx;
             double weight = Math.exp(-.5 * (along * along / (sigmaLong * sigmaLong)
                     + across * across / (sigmaShort * sigmaShort)));
-            kernel[(y + 3) * 7 + x + 3] = (float) weight;
+            kernel[(y + radius) * side + x + radius] = (float) weight;
             total += weight;
         }
         for (int i = 0; i < kernel.length; i++) kernel[i] /= (float) total;
         if (mix > 0.0) {
             float strength = (float) clamp(mix, 0.0, .20);
             for (int i = 0; i < kernel.length; i++) kernel[i] *= strength;
-            kernel[24] += 1f - strength;
+            kernel[kernel.length / 2] += 1f - strength;
         }
-        return kernel;
-    }
-
-    private static float[] identityKernel() {
-        float[] kernel = new float[49];
-        kernel[24] = 1f;
         return kernel;
     }
 

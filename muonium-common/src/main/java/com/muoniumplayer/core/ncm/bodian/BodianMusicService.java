@@ -666,6 +666,7 @@ public final class BodianMusicService {
         if (blank(trackId)) return null;
         int[] bitrates = bitrateLadder(quality);
         for (int bitrate : bitrates) {
+            if (Thread.currentThread().isInterrupted()) return null;
             try {
                 JsonObject data = request("play/music/v2/audioUrl", mapOf("devId", BodianSessionStore.deviceId(),
                         "musicId", trackId.trim(), "br", String.valueOf(bitrate), "freeSign", ""),

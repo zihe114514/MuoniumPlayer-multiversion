@@ -51,6 +51,7 @@ final class StreamResolver {
     }
 
     static <T> T await(Callable<T> resolver, String resolverName, long timeoutSeconds, String key) {
+        if (Thread.currentThread().isInterrupted()) return null;
         Future<T> future = URL_RESOLVER.submit(resolver);
         try {
             return future.get(Math.max(1L, timeoutSeconds), TimeUnit.SECONDS);
@@ -62,9 +63,6 @@ final class StreamResolver {
             System.err.println("[Music] " + resolverName + " URL resolver timed out for " + key);
         } catch (InterruptedException interrupted) {
             future.cancel(true);
-            if ("GD Studio".equals(resolverName)) {
-                DownloadDynamicIsland.showGdSourceFailure("GD音乐台", "获取播放链接被中断");
-            }
             Thread.currentThread().interrupt();
         } catch (ExecutionException failure) {
             future.cancel(true);

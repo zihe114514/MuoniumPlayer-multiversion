@@ -28,6 +28,18 @@ final class MusicDownloadService {
     private static final int STREAM_CONNECT_TIMEOUT_MILLIS = 15_000;
     private static final int STREAM_READ_TIMEOUT_MILLIS = 45_000;
 
+    // A slow, cancelled response must not complete or dismiss the next download's progress.
+    private static final Object PROGRESS = new Object();
+    private static long generation;
+
+    static void resetProgress() {
+        synchronized (PROGRESS) {
+            generation++;
+            MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
+            DownloadDynamicIsland.cancelDownload();
+        }
+    }
+
     private MusicDownloadService() {
     }
 
@@ -51,12 +63,17 @@ final class MusicDownloadService {
         // 房间的提前下载：不碰 musicInfo.downloading（那是当前曲目的下载进度面板的数据源），
         // 也不弹下载卡片。见 CloudMusic#quietDownload 为什么必须按线程记。
         final boolean quiet = CloudMusic.quietDownload();
+        final long ticket;
         if (!quiet) {
-            MuoniumPlayerExtension.getInstance().musicInfo.downloading = true;
-            MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 0;
-            MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = "0 b/s";
-            DownloadDynamicIsland.beginDownload();
-        }
+            synchronized (PROGRESS) {
+                if (PlaybackTransfer.cancelled()) throw new java.io.InterruptedIOException("Music download cancelled");
+                ticket = ++generation;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloading = true;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 0;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = "0 b/s";
+                DownloadDynamicIsland.beginDownload();
+            }
+        } else ticket = 0;
 
         long started = System.nanoTime();
         try {
@@ -64,13 +81,14 @@ final class MusicDownloadService {
                     ? YouTubeMusicService.openStream(song.getSourceId(), playUrl)
                     : HttpUtils.get(playUrl, null, streamHeaders,
                             STREAM_CONNECT_TIMEOUT_MILLIS, STREAM_READ_TIMEOUT_MILLIS, proxy);
-            InputStream stream = new WrappedInputStream(transfer,
+            InputStream stream = new WrappedInputStream(PlaybackTransfer.watch(transfer),
                     new WrappedInputStream.ProgressListener() {
                         com.muoniumplayer.core.utils.timing.Timer timer = new com.muoniumplayer.core.utils.timing.Timer();
 
                         @Override
                         public void onProgress(double progress) {
-                            if (!quiet) {
+                            if (!quiet) synchronized (PROGRESS) {
+                                if (ticket != generation || PlaybackTransfer.cancelled()) return;
                                 MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = progress;
                                 DownloadDynamicIsland.updateProgress(progress);
                                 if (progress >= 1) {
@@ -112,8 +130,9 @@ final class MusicDownloadService {
                             if (timer.isDelayed(checkDelay)) {
                                 timer.reset();
                                 int diff = (bytesRead - lastBytesRead) * (1000 / checkDelay);
-                                String speed = getSize(diff) + "/s";
-                                if (!quiet) {
+                                if (!quiet) synchronized (PROGRESS) {
+                                    if (ticket != generation || PlaybackTransfer.cancelled()) return;
+                                    String speed = getSize(diff) + "/s";
                                     MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = speed;
                                     DownloadDynamicIsland.updateSpeed(speed);
                                 }
@@ -126,16 +145,17 @@ final class MusicDownloadService {
                     StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
                 writeTo(stream, output, started, System::nanoTime);
             }
-            if (!quiet) {
+            if (PlaybackTransfer.cancelled()) throw new java.io.InterruptedIOException("Music download cancelled");
+            if (!quiet) synchronized (PROGRESS) {
+                if (ticket != generation) return;
                 MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 1.0;
                 MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
                 DownloadDynamicIsland.finishDownload();
             }
         } catch (Throwable throwable) {
-            throwable.printStackTrace();
-            if (!quiet) {
-                MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
-                DownloadDynamicIsland.cancelDownload();
+            if (!PlaybackTransfer.cancelled()) throwable.printStackTrace();
+            if (!quiet) synchronized (PROGRESS) {
+                if (ticket == generation) resetProgress();
             }
             music.delete();
         }

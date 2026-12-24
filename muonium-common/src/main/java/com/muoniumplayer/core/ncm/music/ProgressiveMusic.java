@@ -20,6 +20,7 @@ final class ProgressiveMusic implements AutoCloseable {
     private final boolean preview;
     private static final Semaphore ACTIVE = new Semaphore(3);
     private final CancellationToken cancel = new CancellationToken();
+    private final PlaybackTransfer transport = new PlaybackTransfer();
     private final CompletableFuture<ProgressiveMusic> ready = new CompletableFuture<>();
     private final ProgressivePcmSample pcm;
     private final int estimatedFrames;
@@ -80,7 +81,7 @@ final class ProgressiveMusic implements AutoCloseable {
                              Path directory, Publish publish) throws IOException {
         memory = directory == null;
         var song = source.song();
-        preview = song != null && (song.isApplePreviewOnly() || song.isQishuiTrialResolve() || song.isQqTrialResolve());
+        preview = song != null && song.isProviderPreview();
         if (memory) {
             pcm = ProgressivePcmSample.inMemory(durationMillis);
         } else {
@@ -137,6 +138,13 @@ final class ProgressiveMusic implements AutoCloseable {
         };
     }
 
+    /** Keep the normal reserve for slow sources, accelerated playback and unverified durations. */
+    static boolean readyForStart(long frames, long elapsedNanos, float speed, boolean trustedDuration) {
+        if (frames >= START_FRAMES) return true;
+        return trustedDuration && speed > 0f && speed <= 1f && frames >= START_FRAMES * 2 / 3
+                && elapsedNanos >= 0L && elapsedNanos <= 100_000_000L;
+    }
+
     private String decode(AudioInput input, long expectedMillis, long start, long headersAt) throws IOException {
         var options = DecodeOptions.builder()
                 .openTimeout(Duration.ofSeconds(5)).readTimeout(Duration.ofSeconds(10))
@@ -157,11 +165,15 @@ final class ProgressiveMusic implements AutoCloseable {
             for (int frames; (frames = decoder.read(block)) >= 0; ) {
                 cancel.throwIfCancelled();
                 pcm.append(block.samples(), frames);
-                if (expectedMillis > 0 && first == 0 && pcm.availableFrames() >= START_FRAMES) {
+                if (expectedMillis > 0 && first == 0 && readyForStart(pcm.availableFrames(),
+                        System.nanoTime() - headersAt, PlaybackSpeed.speed(),
+                        !preview && info.durationMicros() > 0)) {
                     first = System.nanoTime();
                     ready.complete(this);
-                    System.out.printf("[MuoniumPlayer/Stream] HTTP headers %d ms, playable PCM %d ms%n",
-                            (headersAt - start) / 1_000_000, (first - start) / 1_000_000);
+                    if (Boolean.getBoolean("muonium.playback.profile")) {
+                        System.out.println("[MuoniumPlayer/Stream] HTTP headers " + (headersAt - start) / 1_000_000
+                                + " ms, playable PCM " + (first - start) / 1_000_000 + " ms");
+                    }
                 }
             }
             return detected;
@@ -202,7 +214,7 @@ final class ProgressiveMusic implements AutoCloseable {
     private void transfer(OnlineAudio source, long expectedMillis, Path directory, Publish publish) {
         long start = System.nanoTime();
         Path raw = null;
-        try (var guard = streamWriter(source, directory)) {
+        try (var binding = transport.bind(); var guard = streamWriter(source, directory)) {
             if (!memory && source.song() != null && guard == null) publish = null;
             if (publish != null && publish.cached()) throw new IOException("Another instance published this track");
             if (!memory && source.song() != null) retain(directory.getParent(), guard == null ? null : source.song().getStableKey());
@@ -259,6 +271,7 @@ final class ProgressiveMusic implements AutoCloseable {
         closed = true;
         cancel.cancel();
         worker.interrupt();
+        transport.cancel();
         if (playing != null) playing.close();
         if (spool != null) spool.close();
         try { pcm.close(); } catch (IOException | RuntimeException ignored) {}
@@ -270,6 +283,7 @@ final class ProgressiveMusic implements AutoCloseable {
         private final int expected;
         private final CancellationToken cancel;
         private long count;
+        private final byte[] one = new byte[1];
         SpoolingInput(InputStream source, OutputStream spool, int expected, CancellationToken cancel) {
             this.source = source;
             this.spool = spool;
@@ -278,7 +292,6 @@ final class ProgressiveMusic implements AutoCloseable {
         }
 
         @Override public int read() throws IOException {
-            byte[] one = new byte[1];
             return read(one, 0, 1) < 0 ? -1 : one[0] & 255;
         }
 

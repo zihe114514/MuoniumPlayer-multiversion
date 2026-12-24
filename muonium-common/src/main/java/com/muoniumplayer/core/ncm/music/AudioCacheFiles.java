@@ -9,13 +9,25 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.HexFormat;
-import java.util.List;
+import java.util.regex.Pattern;
 
 /** Managed audio-cache paths and explicit group invalidation; local music is always read-only. */
 final class AudioCacheFiles {
     private AudioCacheFiles() {}
+
+    private static final Pattern TRACK = Pattern.compile("[a-z0-9_]+_[0-9]+");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+    private record Slot(File directory, String key, String reported) {}
+    private record Hint(String type, long modified) {}
+    // Hints never prove a hit: validate the actual file every time, and never cache a miss.
+    private static final Map<Slot, Hint> TYPES = new LinkedHashMap<>(256, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Slot, Hint> eldest) {
+            return size() > 256;
+        }
+    };
 
     static File getDecodedWavFile(File source) {
         File parent = source.getAbsoluteFile().getParentFile();
@@ -59,7 +71,7 @@ final class AudioCacheFiles {
 
     /** Keep the stable key before the first dot for eviction, sidecars and quality changes. */
     static String namedKey(File directory, String key, String stableKey, String name) {
-        if (!stableKey.matches("[a-z0-9_]+_[0-9]+")) return key;
+        if (!TRACK.matcher(stableKey).matches()) return key;
         String stored = MediaCache.title(directory.toPath().toAbsolutePath().getParent(), stableKey);
         return readableKey(key, stored.equals(stableKey) ? name : stored);
     }
@@ -71,7 +83,7 @@ final class AudioCacheFiles {
             if (Character.isISOControl(cp) || "<>:\"/\\|?*.【】".indexOf(cp) >= 0) title.append(' ');
             else title.appendCodePoint(cp);
         });
-        String clean = title.toString().strip().replaceAll("\\s+", " ");
+        String clean = SPACES.matcher(title.toString().strip()).replaceAll(" ");
         return clean.isBlank() ? key : key + ".【" + clean + "】";
     }
 
@@ -81,30 +93,40 @@ final class AudioCacheFiles {
     }
 
     static File findCachedAudioFile(File directory, String key, String reportedType) {
-        List<String> types = new ArrayList<>();
         String reported = AudioContainerSupport.normalizeReportedContainer(reportedType);
-        if (reported != null) types.add(reported);
-        for (String type : AudioContainerSupport.getSupportedContainers()) {
-            if (!types.contains(type)) types.add(type);
-        }
-        for (String type : types) {
-            File candidate = new File(directory, key + "." + type);
-            if (!candidate.isFile()) continue;
-            if (isReusableDecodedWavFast(candidate, getDecodedWavFile(candidate))) {
-                return candidate;
+        Slot slot = new Slot(directory, key, reported);
+        long modified = directory.lastModified();
+        Hint prior;
+        synchronized (TYPES) { prior = TYPES.get(slot); }
+        String hint = prior != null && modified != 0 && prior.modified == modified ? prior.type : null;
+        File hit = reported == null ? null : candidate(directory, key, reported);
+        if (hit == null && hint != null && !hint.equals(reported)) hit = candidate(directory, key, hint);
+        if (hit == null) {
+            for (String type : AudioContainerSupport.getSupportedContainers()) {
+                if (type.equals(reported) || type.equals(hint)) continue;
+                hit = candidate(directory, key, type);
+                if (hit != null) break;
             }
-            String actual = AudioContainerSupport.detectContainer(candidate);
-            // A failed native load/probe must not turn cache lookup into destructive cleanup.
-            if (!AudioContainerSupport.isSupportedContainer(actual)) continue;
-            File normalized = new File(directory, key + "." + actual);
-            if (candidate.equals(normalized)) return candidate;
-            if (normalized.isFile() && actual.equals(AudioContainerSupport.detectContainer(normalized))) {
-                return normalized;
-            }
-            moveCacheFile(candidate, normalized);
-            return normalized;
         }
-        return null;
+        synchronized (TYPES) {
+            if (hit != null) TYPES.put(slot, new Hint(PlaybackFiles.audioFileExtension(hit.getName()), modified));
+            else TYPES.remove(slot);
+        }
+        return hit;
+    }
+
+    private static File candidate(File directory, String key, String type) {
+        File candidate = new File(directory, key + "." + type);
+        if (!candidate.isFile() || Files.isSymbolicLink(candidate.toPath())) return null;
+        if (isReusableDecodedWavFast(candidate, getDecodedWavFile(candidate))) return candidate;
+        String actual = AudioContainerSupport.detectContainer(candidate);
+        if (!AudioContainerSupport.isSupportedContainer(actual)) return null;
+        File normalized = new File(directory, key + "." + actual);
+        if (candidate.equals(normalized)) return candidate;
+        if (Files.isSymbolicLink(normalized.toPath())) return null;
+        if (normalized.isFile() && actual.equals(AudioContainerSupport.detectContainer(normalized))) return normalized;
+        moveCacheFile(candidate, normalized);
+        return normalized;
     }
 
     /** Explicit retry / rejected preview invalidates raw source and all products of this managed key. */

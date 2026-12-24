@@ -28,14 +28,18 @@ final class PlaybackWarmup {
     /** 只有缓存未命中才解析地址，失败留给实播端的换源与提示处理。 */
     static void prefetchTrackAudio(Music song, AudioPrefetch.Attempt attempt) {
         beginQuietDownload();
+        File playable = null;
+        Quality requested = quality;
         try {
             if (!attempt.current()) return;
             if (cachedAudioFileFor(song) != null) return;
             if (!attempt.claimMiss()) return;
             Tuple<String, String> playUrl = song.getPlayUrl();
             if (playUrl == null || !attempt.current()) return;
+            if (requested != quality || !attempt.beginTransfer(song, requested)) return;
             File file = PlaybackDeckFactory.getMusicFile(playUrl, song);
             if (file != null && file.isFile()) {
+                if (quality == requested) playable = file;
                 System.out.println("[Music/Prefetch] 已提前取满 " + song.getName()
                         + "：" + PlaybackMemoryLimits.megabytes(file.length()) + "MB");
             }
@@ -43,6 +47,7 @@ final class PlaybackWarmup {
             System.out.println("[Music/Prefetch] 提前取流未命中 " + song.getName() + "：" + failure);
         } finally {
             endQuietDownload();
+            attempt.finishTransfer(playable);
         }
     }
 

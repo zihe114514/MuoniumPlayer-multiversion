@@ -548,6 +548,8 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             float pressTarget = pressed == t ? 1f : 0f;
             hoverAmounts[i] += (hoverTarget - hoverAmounts[i]) * (float) hoverRate;
             pressAmounts[i] += (pressTarget - pressAmounts[i]) * (float) pressRate;
+            if (Math.abs(hoverAmounts[i] - hoverTarget) < .0001f) hoverAmounts[i] = hoverTarget;
+            if (Math.abs(pressAmounts[i] - pressTarget) < .0001f) pressAmounts[i] = pressTarget;
         }
         if (confirmation != null && (confirmationSession != frameSnapshot.sessionId
                 || !key.equals(confirmationTrack))) cancelConfirmation();
@@ -719,6 +721,19 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
     }
 
     /** 表面自带真实背景高斯模糊，暗色上沿压住文字，封面色柔光停留在卡面内部。 */
+    private record Material(double x, double y, double w, double h, double radius,
+                            int accent, int secondary, boolean frosted) {}
+
+    void drawClippedSurface(io.github.humbleui.skija.Path shape, MusicCardMotion.Frame frame, float alpha) {
+        double x = frame.x(), y = frame.y(), w = frame.width(), h = frame.height();
+        boolean frost = GlassLook.paintMusicCardFrost(x, y, w, h, frame.radius(), alpha);
+        if (MusicCardLayers.enabled() && MusicCardLayers.MATERIAL.draw(
+                new Material(x, y, w, h, frame.radius(), accent, secondaryAccent, frost), x - 1, y - 1, w + 2, h + 2,
+                () -> MusicCardSurface.paintClipped(SkijaGfx.canvas(), shape, x, y, w, h,
+                        accent, secondaryAccent, alpha, frost))) return;
+        MusicCardSurface.paintClipped(SkijaGfx.canvas(), shape, x, y, w, h, accent, secondaryAccent, alpha, frost);
+    }
+
     public void drawSurface(double x, double y, double width, double height, double radius, float alpha) {
         Canvas canvas = SkijaGfx.canvas();
         if (canvas == null || width <= 0.0 || height <= 0.0 || alpha <= .001f) return;
@@ -840,15 +855,16 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         drawCoverRipple(SkijaGfx.canvas(), alpha);
         drawCover(music, alpha, rasterCover);
         if (alpha > .01f) cardTextDrawn = true;
-        drawHeadline(alpha, snapshot);
-        drawSubtitle(music, alpha);
-        drawPlatform(music.getSource(), alpha);
+        String title = snapshot.preparing ? music.getName()
+                : HudConfig.islandMusicShowsLyric ? rowText(snapshot) : music.getName();
+        String subtitle = cardSubtitle(music);
+        if (title == null) title = "";
+        if (!replayHeader(title, subtitle, music.getSource())) drawHeader(title, subtitle, music.getSource(), alpha);
         drawProgress(alpha, snapshot);
         boolean like = LikeButton.canFavourite(music);
-        drawControl(MusicCardLayout.Target.PREVIOUS, !LiveStreamSession.isActive()
-                && !CloudMusic.isPersonalFmActive(), alpha, snapshot);
-        drawControl(MusicCardLayout.Target.PLAY_PAUSE, true, alpha, snapshot);
-        drawControl(MusicCardLayout.Target.NEXT, !LiveStreamSession.isActive(), alpha, snapshot);
+        boolean next = !LiveStreamSession.isActive();
+        boolean previous = next && !CloudMusic.isPersonalFmActive();
+        if (!replayTransport(snapshot, previous, next)) drawTransport(snapshot, previous, next, alpha);
         drawControl(MusicCardLayout.Target.MODE, modeAvailable(snapshot), alpha, snapshot);
         if (like) drawControl(MusicCardLayout.Target.LIKE, true, alpha, snapshot);
         if (System.nanoTime() < hintUntil) drawHint(hint, alpha);
@@ -857,10 +873,50 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         }
     }
 
-    private void drawSubtitle(Music music, float alpha) {
+    private record Header(String title, String subtitle, MusicPlatform source, CFontRenderer bold, long boldRevision,
+                          CFontRenderer regular, long regularRevision, long textures) {}
+
+    private boolean replayHeader(String title, String subtitle, MusicPlatform source) {
+        if (!MusicCardLayers.enabled() || headlineFade < 1f) return false;
+        CFontRenderer bold = FontManager.pf28bold, regular = FontManager.pf20;
+        if (bold == null || regular == null || bold.getStringWidthD(title) > MusicCardLayout.BADGE_X - MusicCardLayout.TEXT_X - 10
+                || regular.getStringWidthD(subtitle) > CARD_WIDTH - MusicCardLayout.TEXT_X - 17) return false;
+        Header key = new Header(title, subtitle, source, bold, bold.metricsRevision(), regular,
+                regular.metricsRevision(), TextureManager.getInstance().revision());
+        return MusicCardLayers.HEADER.draw(key, 74, 12, CARD_WIDTH - 74, 56,
+                () -> drawHeader(title, subtitle, source, 1f));
+    }
+
+    private void drawHeader(String title, String subtitle, MusicPlatform source, float alpha) {
+        drawHeadline(alpha, title);
+        drawSubtitle(subtitle, alpha);
+        drawPlatform(source, alpha);
+    }
+
+    private record Transport(boolean previous, boolean next, boolean preparing, double pause, int accent) {}
+
+    private boolean replayTransport(CloudMusic.PlaybackSnapshot snapshot, boolean previous, boolean next) {
+        if (!MusicCardLayers.enabled() || effects.previous.amount() != 0 || effects.next.amount() != 0
+                || effects.playPause.amount() != 0) return false;
+        for (MusicCardLayout.Target t : CONTROL_TARGETS) {
+            if (hoverAmounts[t.ordinal()] != 0 || pressAmounts[t.ordinal()] != 0) return false;
+        }
+        double pause = snapshot.preparing ? 0 : effects.playback.pauseAmount(snapshot.playing);
+        if (pause != 0 && pause != 1) return false;
+        Transport key = new Transport(previous, next, snapshot.preparing, pause, accent);
+        return MusicCardLayers.TRANSPORT.draw(key, 77, CONTROLS_Y - 30, CARD_WIDTH - 154, 60,
+                () -> drawTransport(snapshot, previous, next, 1f));
+    }
+
+    private void drawTransport(CloudMusic.PlaybackSnapshot snapshot, boolean previous, boolean next, float alpha) {
+        drawControl(MusicCardLayout.Target.PREVIOUS, previous, alpha, snapshot);
+        drawControl(MusicCardLayout.Target.PLAY_PAUSE, true, alpha, snapshot);
+        drawControl(MusicCardLayout.Target.NEXT, next, alpha, snapshot);
+    }
+
+    private void drawSubtitle(String text, float alpha) {
         CFontRenderer font = FontManager.pf20;
         if (font == null) return;
-        String text = cardSubtitle(music);
         double width = CARD_WIDTH - MusicCardLayout.TEXT_X - 17.0;
         double measured = font.getStringWidthD(text);
         double gap = 28.0;
@@ -880,24 +936,16 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         }
     }
 
-    private void drawHeadline(float alpha, CloudMusic.PlaybackSnapshot snapshot) {
+    private void drawHeadline(float alpha, String text) {
         CFontRenderer font = FontManager.pf28bold;
         if (font == null) return;
-        String text = snapshot.preparing ? (snapshot.music == null ? "" : snapshot.music.getName())
-                : HudConfig.islandMusicShowsLyric ? rowText(snapshot)
-                : snapshot.music == null || snapshot.music.getName() == null ? "" : snapshot.music.getName();
         double max = MusicCardLayout.BADGE_X - MusicCardLayout.TEXT_X - 10.0;
-        int save = SkijaGfx.canvas().save();
-        try {
-            float t = headlineFade;
-            if (t < .999f && !previousHeadline.isEmpty()) drawMarquee(font, previousHeadline,
-                    MusicCardLayout.TEXT_X, 22.0 - 5.0 * t, max, 17.0, 25.0,
-                    alpha * (1f - t), previousHeadlineMillis);
-            drawMarquee(font, text, MusicCardLayout.TEXT_X, 22.0 + 5.0 * (1f - t), max,
-                    17.0, 25.0, alpha * t, headlineMillis);
-        } finally {
-            SkijaGfx.canvas().restoreToCount(save);
-        }
+        float t = headlineFade;
+        if (t < .999f && !previousHeadline.isEmpty()) drawMarquee(font, previousHeadline,
+                MusicCardLayout.TEXT_X, 22.0 - 5.0 * t, max, 17.0, 25.0,
+                alpha * (1f - t), previousHeadlineMillis);
+        drawMarquee(font, text, MusicCardLayout.TEXT_X, 22.0 + 5.0 * (1f - t), max,
+                17.0, 25.0, alpha * t, headlineMillis);
     }
 
     private static void drawMarquee(CFontRenderer font, String text, double x, double y, double width,
@@ -965,7 +1013,12 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             int save = canvas.save();
             try {
                 canvas.clipPath(coverShape, true);
-                drawCoverFallback(canvas, coverShape, COVER_X, COVER_Y, COVER_SIZE, alpha);
+                // Cache only the opaque backing and note. The live cover may update in place with the same GL id.
+                if (!MusicCardLayers.enabled() || !MusicCardLayers.COVER.draw(accent, COVER_X - 1, COVER_Y - 1,
+                        COVER_SIZE + 2, COVER_SIZE + 2, () -> drawCoverFallback(SkijaGfx.canvas(), coverShape,
+                                COVER_X, COVER_Y, COVER_SIZE, 1f))) {
+                    drawCoverFallback(canvas, coverShape, COVER_X, COVER_Y, COVER_SIZE, alpha);
+                }
                 if (rasterCover != null) {
                     drawCoverImage(canvas, rasterCover, alpha, 1.0, 0.0);
                 } else {
@@ -974,7 +1027,8 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
                             ? flipCoverLocation : coverLocationFor(music);
                     ITextureObject currentTexture = coverTextureObject(music, currentLocation);
                     int currentId = currentTexture == null ? 0 : currentTexture.getGlTextureId();
-                    boolean oldReady = validTexture(previousCoverTextureId, SkijaImages.sizeOf(previousCoverTextureId));
+                    boolean oldReady = previousCoverTextureId > 0 && (trackFlipPending || coverFlipProgress < 1.0)
+                            && validTexture(previousCoverTextureId, SkijaImages.sizeOf(previousCoverTextureId));
                     boolean canFlip = !trackFlipPending && coverFlipProgress < 1.0 && oldReady
                             && validTexture(currentId, SkijaImages.sizeOf(currentId)) && !previousTrackKey.isEmpty()
                             && heldSessionId == coverTrackSession && heldTrack;
@@ -1155,6 +1209,9 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         drawGlyph(font, glyph, x + size * .5, COVER_Y + size * .5, 16.0, ink);
     }
 
+    private final MusicCardTimeLabel elapsedLabel = new MusicCardTimeLabel();
+    private final MusicCardTimeLabel durationLabel = new MusicCardTimeLabel();
+
     private void drawProgress(float alpha, CloudMusic.PlaybackSnapshot snapshot) {
         if (snapshot.preparing) {
             if (FontManager.pf12 != null) FontManager.pf12.drawString("正在准备播放", PROGRESS_X,
@@ -1168,12 +1225,13 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         if (font == null) return;
         long shownPosition = Math.round(fraction * snapshot.durationMs);
         if (snapshot.durationMs <= 0L) shownPosition = snapshot.positionMs;
-        String current = formatTime(shownPosition);
-        String total = snapshot.durationMs <= 0L ? "LIVE" : formatTime(snapshot.durationMs);
-        double timeScale = Math.min(1.0, 36.0 / Math.max(1.0, Math.max(font.getStringWidthD(current), font.getStringWidthD(total))));
+        String current = elapsedLabel.at(shownPosition);
+        String total = snapshot.durationMs <= 0L ? "LIVE" : durationLabel.at(snapshot.durationMs);
+        double totalWidth = font.getStringWidthD(total);
+        double timeScale = Math.min(1.0, 36.0 / Math.max(1.0, Math.max(font.getStringWidthD(current), totalWidth)));
         double timeY = PROGRESS_Y - font.getFontHeight() * timeScale * .5;
         font.drawString(current, COVER_X, timeY, timeScale, RenderSystem.reAlpha(0xAFB0BB, alpha));
-        font.drawString(total, CARD_WIDTH - COVER_X - font.getStringWidthD(total) * timeScale, timeY,
+        font.drawString(total, CARD_WIDTH - COVER_X - totalWidth * timeScale, timeY,
                 timeScale, RenderSystem.reAlpha(0xAFB0BB, alpha));
     }
 
@@ -1197,12 +1255,15 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
                     new Color(MusicCardSurface.color(0xFFFFFF, opacity * (.10 * hover + .15 * Math.max(press, feedback))), true),
                     new Color(MusicCardSurface.color(accent, opacity * (.045 * hover + .065 * Math.max(press, feedback))), true));
         }
-        SkijaGfx.pushMatrix();
+        boolean transform = hover != 0 || press != 0 || tap != null && tap.amount() != 0;
+        if (transform) SkijaGfx.pushMatrix();
         try {
-            double scale = (1.0 + .045 * hover - .12 * press) * (tap == null ? 1.0 : tap.scale());
-            SkijaGfx.translate(centerX + (tap == null ? 0.0 : tap.offsetX()), CONTROLS_Y);
-            SkijaGfx.scale(scale, scale);
-            SkijaGfx.translate(-centerX, -CONTROLS_Y);
+            if (transform) {
+                double scale = (1.0 + .045 * hover - .12 * press) * (tap == null ? 1.0 : tap.scale());
+                SkijaGfx.translate(centerX + (tap == null ? 0.0 : tap.offsetX()), CONTROLS_Y);
+                SkijaGfx.scale(scale, scale);
+                SkijaGfx.translate(-centerX, -CONTROLS_Y);
+            }
             if (target == MusicCardLayout.Target.LIKE) {
                 drawLike(centerX, CONTROLS_Y, opacity, snapshot.music);
             } else if (target == MusicCardLayout.Target.MODE) {
@@ -1217,7 +1278,7 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
                         RenderSystem.reAlpha(0xF7F7FA, opacity));
             }
         } finally {
-            SkijaGfx.popMatrix();
+            if (transform) SkijaGfx.popMatrix();
         }
     }
 

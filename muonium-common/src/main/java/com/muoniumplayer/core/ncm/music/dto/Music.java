@@ -1163,7 +1163,8 @@ public class Music {
      * 走的是它自己平台的官方链路，恢复旧落点只会让徽标归因到本次根本没参与供流的平台。</p>
      */
     public Tuple<String, String> getPlayUrl() {
-        return requests().resolve(this::resolvePlayUrlWithBadge,
+        var scope = new ResolutionScope(getSource(), getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
+        return requests().resolve(scope, this::resolvePlayUrlWithBadge,
                 PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
     }
 
@@ -1172,6 +1173,11 @@ public class Music {
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private transient volatile PlayUrlRequests playUrlRequests;
+
+    private record ResolutionScope(MusicPlatform platform, String id, Quality quality,
+                                   String partyUrl, String partyType) {
+        @Override public String toString() { return platform + "/" + quality; }
+    }
 
     private PlayUrlRequests requests() {
         PlayUrlRequests current = playUrlRequests;
@@ -1239,9 +1245,11 @@ public class Music {
         //   ② 没给出来，或只给了一段试听（无会员点 VIP 歌时官方就这么回）→ 问自定义源
         //   ③ 自定义源也没给出来 → 试听那段仍然比没歌强，交回试听；否则走灰色歌解灰
         Tuple<String, String> own = resolveOwnPlayUrl();
+        if (Thread.currentThread().isInterrupted()) return null;
         if (own != null && !ownTrialOnly) return own;
 
         Tuple<String, String> custom = resolveLxSource();
+        if (Thread.currentThread().isInterrupted()) return null;
         if (custom != null) return custom;
 
         if (own != null) return own;
@@ -1349,6 +1357,23 @@ public class Music {
     private Tuple<String, String> resolveLocalPlayUrl() {
         playbackQuality = PlaybackQuality.UNKNOWN;
         return new Tuple<>(LOCAL_PSEUDO_URL_PREFIX + Long.toUnsignedString(id), "");
+    }
+
+    public boolean isProviderPreview() {
+        return isApplePreviewOnly() || isQishuiTrialResolve() || isQqTrialResolve()
+                || ownTrialOnly && nonNull(unblockedSourceLabel).isBlank();
+    }
+
+    /** Tracks whose next resolution can change entitlement, origin or the preview label need a fresh result. */
+    public boolean allowsCachedStart() {
+        return (partyStreamUrl == null || partyStreamUrl.isBlank()) && !isCloudSong()
+                && !hasVipRestriction() && !ownTrialOnly && !isQqTrialResolve() && !isQishuiTrialResolve()
+                && !isApplePreviewOnly() && !isGreyDetected() && !isCrossSourceSwitched()
+                && nonNull(unblockedSourceLabel).isBlank() && getQishuiPlayAuth().isEmpty()
+                && switch (getSource()) {
+                    case NETEASE, QQ, KUGOU, YOUTUBE, BILIBILI, QISHUI, GD, BODIAN -> true;
+                    case KUWO, MIGU, APPLE, SPOTIFY, SMTC, LOCAL -> false;
+                };
     }
 
     /** 一起听房间下发的链接，没有则返回 null（照常走本机解析链路）。 */

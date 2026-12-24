@@ -230,6 +230,7 @@ public final class BilibiliMusicService {
             // Bilibili 纯音频 DASH 是分片 MP4；返回来源提示，真实容器由统一 native 核心探测。
             return new ResolveResult(urlValue, "mp4", bandwidth, track);
         } catch (Throwable throwable) {
+            synchronized (VIEWS) { VIEWS.remove(new PageKey(direct.bvid, direct.page)); }
             System.err.println("[Music/Bilibili] Song URL failed for " + nonBlank(sourceId) + ": "
                     + describe(throwable));
             return null;
@@ -374,10 +375,33 @@ public final class BilibiliMusicService {
         return tracks;
     }
 
+    // Only page metadata is shared. Every resolution still requests a fresh playurl.
+    private record PageKey(String id, int page) {}
+    private record ViewEntry(Track track, long at) {}
+    private static final java.util.LinkedHashMap<PageKey, ViewEntry> VIEWS = new java.util.LinkedHashMap<>();
+    private static long viewGeneration;
+
     private static Track loadVideo(String videoId, int page) throws Exception {
+        if (Thread.currentThread().isInterrupted()) return null;
+        PageKey key = new PageKey(videoId, page);
+        long generation;
+        synchronized (VIEWS) {
+            generation = viewGeneration;
+            ViewEntry entry = VIEWS.get(key);
+            if (entry != null && System.nanoTime() - entry.at < 60_000_000_000L) return entry.track;
+        }
         JsonObject response = getJson(API_ROOT + "/view?" + viewIdQuery(videoId));
         requireSuccessful(response, "view");
-        return trackFromViewData(object(response, "data"), videoId, page);
+        Track track = trackFromViewData(object(response, "data"), videoId, page);
+        if (Thread.currentThread().isInterrupted()) return null;
+        synchronized (VIEWS) {
+            if (generation != viewGeneration) return null;
+            if (track != null && !track.aid.isBlank() && !track.cid.isBlank()) {
+                VIEWS.put(key, new ViewEntry(track, System.nanoTime()));
+                if (VIEWS.size() > 64) VIEWS.remove(VIEWS.keySet().iterator().next());
+            }
+        }
+        return track;
     }
 
     static Track trackFromViewData(JsonObject data, String videoId, int page) {
@@ -739,6 +763,7 @@ public final class BilibiliMusicService {
 
     /** 换账号或退出登录时作废会员缓存，避免新账号沿用旧账号的档位判断。 */
     static void invalidateVipCache() {
+        synchronized (VIEWS) { viewGeneration++; VIEWS.clear(); }
         vipAccountCache = null;
         vipAccountCacheOwner = "";
     }

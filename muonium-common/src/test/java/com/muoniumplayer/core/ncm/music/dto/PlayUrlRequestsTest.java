@@ -10,6 +10,34 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlayUrlRequestsTest {
+    @Test void differentQualityCannotBorrowInflightUrl() throws Exception {
+        var requests = new PlayUrlRequests();
+        var entered = new CountDownLatch(1);
+        var waiting = new CountDownLatch(1);
+        var first = new FutureTask<>(() -> requests.resolve("low", () -> {
+            entered.countDown();
+            try { assertTrue(waiting.await(5, TimeUnit.SECONDS)); }
+            catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
+            return new Tuple<>("low", "mp3");
+        }, 5));
+        new Thread(first).start();
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        var high = new Tuple<>("high", "flac");
+        waiting.countDown();
+        assertSame(high, requests.resolve("high", () -> high, 5));
+        assertNotNull(first.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test void cancelledCallerDoesNotStartResolution() throws Exception {
+        var task = new FutureTask<>(() -> {
+            Thread.currentThread().interrupt();
+            assertNull(new PlayUrlRequests().resolve("high", () -> fail("unexpected work"), 1));
+            return Thread.currentThread().isInterrupted();
+        });
+        new Thread(task).start();
+        assertTrue(task.get(5, TimeUnit.SECONDS));
+    }
+
     @Test
     void waiterTimeoutDoesNotCancelOwnerOrCacheItsResult() throws Exception {
         var requests = new PlayUrlRequests();

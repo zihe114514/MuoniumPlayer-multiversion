@@ -38,6 +38,13 @@ class BackgroundWorkTest {
             BackgroundWork.submitPlayback(() -> dirty.set(Thread.currentThread().isInterrupted()))
                     .get(5, TimeUnit.SECONDS);
             assertFalse(dirty.get());
+            var promotedCalls = new java.util.concurrent.atomic.AtomicInteger();
+            FutureTask<Void> promoted = BackgroundWork.submitCancellable(promotedCalls::incrementAndGet,
+                    BackgroundWork.Priority.PREPARE);
+            BackgroundWork.promotePlayback(promoted);
+            BackgroundWork.promotePlayback(promoted);
+            promoted.get(5, TimeUnit.SECONDS);
+            assertEquals(1, promotedCalls.get());
             FutureTask<Void> obsolete = BackgroundWork.submitCancellable(() -> stale.set(true));
             assertTrue(obsolete.cancel(true));
             FutureTask<Void> next = BackgroundWork.submitCancellable(

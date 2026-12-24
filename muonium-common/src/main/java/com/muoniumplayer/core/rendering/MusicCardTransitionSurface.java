@@ -21,26 +21,29 @@ final class MusicCardTransitionSurface {
         Canvas canvas = SkijaGfx.canvas();
         float opacity = (float) (alpha * frame.alpha());
         if (canvas == null || opacity <= .001f || snapshot == null || snapshot.music == null) return;
+        long start = MusicCardLayers.clock(), contentStart = 0;
+        boolean filtered = false;
+        MusicCardLayers.begin(opacity == 1f && frame.contentReveal() == 1.0 && (motion == null || !motion.active()));
         try (Path shape = MusicCardShape.outline(frame.x(), frame.y(), frame.width(), frame.height(), frame.radius())) {
             drawMotionTrails(canvas, shape, frame, opacity, motion);
+            if (!MusicCardLayers.enabled() || !MusicCardLayers.SHADOW.draw(
+                    new Shadow(frame.x(), frame.y(), frame.width(), frame.height(), frame.radius()),
+                    frame.x() - 14, frame.y() - 12, frame.width() + 28, frame.height() + 28,
+                    () -> shadow(SkijaGfx.canvas(), shape, opacity))) shadow(canvas, shape, opacity);
             int save = canvas.save();
             try {
-                canvas.translate(0f, 2f);
-                canvas.drawPath(shape, SkijaGfx.fillBlurred(MusicCardSurface.color(0x000000, opacity * .22), 3.2f));
-            } finally {
-                canvas.restoreToCount(save);
-            }
-            MusicCapsuleCard.INSTANCE.drawSurface(frame.x(), frame.y(), frame.width(), frame.height(), frame.radius(), opacity);
-            save = canvas.save();
-            try {
                 canvas.clipPath(shape, true);
+                MusicCapsuleCard.INSTANCE.drawClippedSurface(shape, frame, opacity);
                 float contentAlpha = (float) (opacity * frame.contentReveal());
-                if (contentAlpha <= .001f) return;
-                if (motion == null || !motion.active() || motion.blurMix() < .012
+                if (contentAlpha <= .01f) return;
+                contentStart = MusicCardLayers.clock();
+                if (motion == null || !motion.active() || motion.blurMix() * .20 * contentAlpha < .004
                         || SkijaGfx.context() == null) {
                     drawContent(frame, contentAlpha, snapshot);
                 } else {
-                    float pad = (float) (motion.sigmaLong() * 3.0 + motion.trailDistance() + 1.0);
+                    filtered = true;
+                    // Only the 3x3 content kernel samples outside the card. Trails are already composited.
+                    float pad = 2f;
                     Rect bounds = Rect.makeXYWH((float) frame.x() - pad, (float) frame.y() - pad,
                             (float) frame.width() + pad * 2f, (float) frame.height() + pad * 2f);
                     drawDirectionalContent(canvas, frame, contentAlpha, snapshot, motion, bounds);
@@ -48,6 +51,20 @@ final class MusicCardTransitionSurface {
             } finally {
                 canvas.restoreToCount(save);
             }
+        } finally {
+            MusicCardLayers.end(start, contentStart, filtered);
+        }
+    }
+
+    private record Shadow(double x, double y, double width, double height, double radius) {}
+
+    private static void shadow(Canvas canvas, Path shape, float opacity) {
+        int save = canvas.save();
+        try {
+            canvas.translate(0f, 2f);
+            canvas.drawPath(shape, SkijaGfx.fillBlurred(MusicCardSurface.color(0x000000, opacity * .22), 3.2f));
+        } finally {
+            canvas.restoreToCount(save);
         }
     }
 
@@ -60,13 +77,15 @@ final class MusicCardTransitionSurface {
                     (float) (frame.width() + 24.0), (float) (frame.height() + 24.0));
             canvas.clipRect(clip);
             for (float[] layer : TRAIL_LAYERS) {
+                int color = MusicCardSurface.color(MusicCapsuleCard.motionTrailColor(),
+                        opacity * motion.trailOpacity() * layer[1]);
+                if ((color >>> 24) == 0) continue;
                 double offset = motion.trailDistance() * layer[0];
                 int save = canvas.save();
                 try {
                     canvas.translate((float) (-motion.trailDirectionX() * offset),
                             (float) (-motion.trailDirectionY() * offset));
-                    canvas.drawPath(shape, SkijaGfx.fill(MusicCardSurface.color(
-                            MusicCapsuleCard.motionTrailColor(), opacity * motion.trailOpacity() * layer[1])));
+                    canvas.drawPath(shape, SkijaGfx.fill(color));
                 } finally {
                     canvas.restoreToCount(save);
                 }
@@ -80,9 +99,9 @@ final class MusicCardTransitionSurface {
                                                CloudMusic.PlaybackSnapshot snapshot,
                                                MusicCardMotionBlur.Sample motion, Rect bounds) {
         float[] kernel = MusicCardMotionBlur.directionalKernel(motion.directionX(), motion.directionY(), motion.speed(),
-                motion.blurMix() * .20);
-        try (ImageFilter directionalBlur = ImageFilter.makeMatrixConvolution(7, 7, kernel,
-                1f, 0f, 3, 3, FilterTileMode.DECAL, false, null);
+                motion.blurMix() * .20, 1);
+        try (ImageFilter directionalBlur = ImageFilter.makeMatrixConvolution(3, 3, kernel,
+                1f, 0f, 1, 1, FilterTileMode.DECAL, false, null);
              Paint paint = new Paint().setAlphaf(1f).setImageFilter(directionalBlur)) {
             int layer = canvas.saveLayer(bounds, paint);
             try {

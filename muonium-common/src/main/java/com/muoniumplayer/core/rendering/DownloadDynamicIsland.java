@@ -375,6 +375,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                 IslandVisibilityGate.isChatOpen(), playerSurfaceTransition)
                 && MusicCapsuleCard.frameHasMusic();
         if (!valid) {
+            if (INSTANCE.previousMusicCardOwnsSurface) MusicCardLayers.clear();
             INSTANCE.musicCardInteraction.reset();
             INSTANCE.cardOpen = 0.0;
             INSTANCE.cardOpenTarget = false;
@@ -1910,6 +1911,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     private void resetBlockedSurface() {
+        if (previousMusicCardOwnsSurface) MusicCardLayers.clear();
         LANDING.cancel();
         visibility = 0f;
         expansion = 0.0;
@@ -2301,6 +2303,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean motionBlurEligible = !preview && !bounce && !liquidGlass && mixFrame == null
                 && !noticeMode && !cardTransitionActive && !playerSurfaceTransition;
         if (cardTransitionActive != previousMusicCardOwnsSurface) {
+            if (!cardTransitionActive) MusicCardLayers.clear();
             resetMotionBlur();
             musicCardMotionBlur.reset();
         }

@@ -82,6 +82,17 @@ final class PlaybackFiles {
         }
     }
 
+    /** Snapshot the source identity and entitlement generation across asynchronous work. */
+    static CacheIdentity cacheIdentity(Music song) {
+        return new CacheIdentity(audioCachePrefix(song), CloudMusic.quality);
+    }
+
+    record CacheIdentity(String prefix, Quality quality) {
+        boolean current(Music song) {
+            return quality == CloudMusic.quality && prefix.equals(audioCachePrefix(song));
+        }
+    }
+
     /** 音质在请求开始时确定。探测不下载、不解码，缺失时返回 null。 */
     static File cachedAudioFile(String playUrl, String type, Music song, Quality quality,
                                 boolean downloadIfMissing) {
@@ -165,11 +176,15 @@ final class PlaybackFiles {
                                               boolean downloadIfMissing, boolean forceReload, String isolatedQuality,
                                               File publishRaw) {
         File musicCacheDir = MusicAudioCache.directory();
-        if (!musicCacheDir.exists() && !musicCacheDir.mkdirs()) {
+        if (!downloadIfMissing && !musicCacheDir.isDirectory()) return null;
+        if (!musicCacheDir.exists() && !musicCacheDir.mkdirs() && !musicCacheDir.isDirectory()) {
             throw new IllegalStateException("Unable to create music cache directory: " + musicCacheDir.getAbsolutePath());
         }
 
         String cacheKey = audioCacheKey(song, isolatedQuality == null ? quality.getQuality() : isolatedQuality);
+        if (song.isLocal() && playUrl != null && playUrl.startsWith(Music.LOCAL_PSEUDO_URL_PREFIX)) {
+            return prepareLocal(song, cacheKey);
+        }
         if ((downloadIfMissing || publishRaw != null) && !song.isLocal()) MediaCache.remember(musicCacheDir.toPath().getParent(), song);
         String namedKey = AudioCacheFiles.namedKey(musicCacheDir, cacheKey, song.getStableKey(), song.getName());
         if (publishRaw != null) {
@@ -180,7 +195,10 @@ final class PlaybackFiles {
             }
             if (!AudioContainerSupport.isSupportedContainer(actualType)) return null;
             File music = new File(musicCacheDir, namedKey + "." + actualType);
-            if (!music.exists()) AudioCacheFiles.moveCacheFile(publishRaw, music);
+            if (!music.exists()) {
+                AudioCacheFiles.moveCacheFile(publishRaw, music);
+                CachedStart.published(music, song);
+            }
             if (isolatedQuality == null) removeOtherQualityCaches(musicCacheDir, song, quality.getQuality());
             MusicAudioCache.touch(music);
             MusicAudioCache.enforceLimitAsync();
@@ -189,7 +207,7 @@ final class PlaybackFiles {
         File cachedMusic = forceReload ? null
                 : AudioCacheFiles.findCachedAudioFile(musicCacheDir, cacheKey, type, namedKey);
         if (cachedMusic != null) {
-            MediaCache.remember(musicCacheDir.toPath().getParent(), song);
+            if (!downloadIfMissing) MediaCache.remember(musicCacheDir.toPath().getParent(), song);
             // 命中也要记一笔：容量淘汰只看 lastModified 的话，一首常听但下载得早的歌
             // 会被当成最冷的缓存删掉。
             MusicAudioCache.touch(cachedMusic);
@@ -207,15 +225,6 @@ final class PlaybackFiles {
             return prepareApple(musicCacheDir, namedKey, song, quality, cacheKey);
         }
 
-        // 本地文件直读：muonium-local:// 伪 URL 兑换成用户磁盘上的原文件。
-        // 不下载、不进音频缓存（容量淘汰动用户的音乐文件是荒谬的）、不写缓存键位 ——
-        // 每次点播都从原文件现读，文件本身就是那份「缓存」。文件缺失携带归因抛出，
-        // 但 LOCAL 行 canAutoSwitch 为 false（没有候选替身），上层只会如实报错，
-        // 绝不会悄悄换成在线平台的同名歌。
-        if (playUrl != null && playUrl.startsWith(
-                com.muoniumplayer.core.ncm.music.dto.Music.LOCAL_PSEUDO_URL_PREFIX)) {
-            return prepareLocal(song, cacheKey);
-        }
         return download(playUrl, song, quality, forceReload, isolatedQuality, musicCacheDir, cacheKey, namedKey);
     }
 
@@ -241,6 +250,8 @@ final class PlaybackFiles {
             throw new IllegalStateException("本地文件已移动或删除: "
                     + (song == null ? cacheKey : song.getName()));
         }
+        File decoded = AudioCacheFiles.getDecodedWavFile(localFile);
+        if (AudioCacheFiles.isReusableDecodedWavFast(localFile, decoded)) return localFile;
         // 扩展名可以骗人（.ogg 改名 .mp3 混进来），字节不会。坏容器在这里拦下，
         // 归因说清是「文件本身不是受支持的音频」，与下载链的容器校验同一立场。
         final String container = AudioContainerSupport.detectContainer(localFile);
@@ -305,9 +316,11 @@ final class PlaybackFiles {
             } else {
                 music.delete();
                 AudioCacheFiles.moveCacheFile(temporaryMusic, music);
+                CachedStart.published(music, song);
             }
         } else {
             AudioCacheFiles.moveCacheFile(temporaryMusic, music);
+            CachedStart.published(music, song);
         }
 
         if (isolatedQuality == null) removeOtherQualityCaches(musicCacheDir, song, quality.getQuality());
@@ -357,7 +370,7 @@ final class PlaybackFiles {
                 if (!quietTranscode) {
                     DownloadDynamicIsland.beginTranscode(trackName, container, targetFormat);
                 }
-            }, new com.muoniumplayer.core.audio.ffmpeg.CancellationToken());
+            }, PlaybackTransfer.decodeToken());
         } catch (IOException | LinkageError failure) {
             if (!quietTranscode) {
                 if (openedContainer[0] != null) {

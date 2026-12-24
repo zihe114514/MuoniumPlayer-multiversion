@@ -12,6 +12,9 @@ public final class ArmPreparation {
     private volatile FutureTask<Void> transfer;
     private volatile CompletableFuture<Void> analysis;
 
+    /** The transfer can be promoted only before ownership passes to analysis. */
+    public FutureTask<Void> transferTask() { return transfer; }
+
     public boolean cancelled() { return cancelled; }
 
     public void attach(FutureTask<Void> task) {

@@ -27,6 +27,10 @@ record OnlineAudio(String url, Map<String, String> headers, String type, Music s
     @Override public String toString() { return "OnlineAudio[" + type + "]"; }
 
     boolean apple() {
+        return apple(song, url);
+    }
+
+    static boolean apple(Music song, String url) {
         return song != null && song.isApple() && url.startsWith(ApplePlaybackResolver.PSEUDO_URL_PREFIX);
     }
 
@@ -41,7 +45,7 @@ record OnlineAudio(String url, Map<String, String> headers, String type, Music s
         if (song != null && song.isYouTube()) return YouTubeMusicService.openStream(song.getSourceId(), url);
         InputStream input = HttpUtils.get(url, null, headers, 5_000, 12_000);
         if (input == null) throw new IOException("音源未返回音频");
-        return input;
+        return PlaybackTransfer.watch(input);
     }
 
     /** Container indexes may be at EOF. Keep one complete encoded entity only during decoding. */

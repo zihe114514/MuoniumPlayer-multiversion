@@ -40,7 +40,7 @@ final class PlaybackDeckFactory {
             return getCachedOrTempFile(url, reportedType, song);
         } catch (RuntimeException primaryFailure) {
             for (Tuple<String, String> backup : Music.kuGouBackupUrls(playUrl)) {
-                if (Thread.currentThread().isInterrupted()) throw primaryFailure;
+                if (PlaybackTransfer.cancelled()) throw primaryFailure;
                 try {
                     return getCachedOrTempFile(backup.getA(),
                             AudioContainerSupport.normalizeReportedContainer(backup.getB()), song, true);
@@ -48,6 +48,7 @@ final class PlaybackDeckFactory {
                     primaryFailure.addSuppressed(backupFailure);
                 }
             }
+            if (PlaybackTransfer.cancelled()) throw primaryFailure;
             Tuple<String, String> recovery = song.kuGouStandardRecoveryUrl(playUrl);
             if (recovery != null) {
                 try {
@@ -56,6 +57,7 @@ final class PlaybackDeckFactory {
                     primaryFailure.addSuppressed(recoveryFailure);
                 }
             }
+            if (PlaybackTransfer.cancelled()) throw primaryFailure;
             return getValidationFallbackFile(song, url, primaryFailure);
         }
     }
@@ -65,7 +67,7 @@ final class PlaybackDeckFactory {
             return prepareKuGouRecoveryAddress(song, recovery, false);
         } catch (RuntimeException primaryFailure) {
             for (Tuple<String, String> backup : Music.kuGouBackupUrls(recovery)) {
-                if (Thread.currentThread().isInterrupted()) break;
+                if (PlaybackTransfer.cancelled()) break;
                 try {
                     return prepareKuGouRecoveryAddress(song, backup, true);
                 } catch (RuntimeException backupFailure) {
@@ -141,28 +143,33 @@ final class PlaybackDeckFactory {
         if (url == null || url.isBlank()) return null;
         String type = AudioContainerSupport.normalizeReportedContainer(address.getB());
         boolean memory = MediaStorage.memoryOnly();
-        OnlineAudio source = OnlineAudio.resolve(url, type, song);
-        boolean preview = song.isApplePreviewOnly() || song.isQqTrialResolve() || song.isQishuiTrialResolve();
+        Quality requested = quality;
+        boolean preview = song.isProviderPreview();
         long duration = song.getDuration();
         if (memory) {
-            if (!source.apple() && !url.startsWith("http://") && !url.startsWith("https://")) return null;
+            if (!OnlineAudio.apple(song, url) && !url.startsWith("http://") && !url.startsWith("https://")) return null;
             if (preview && !song.isApplePreviewOnly() && CrossSourceSwitcher.canAutoSwitch(song)) return null;
             duration = Math.max(0, duration);
         } else {
             if (preload || MpPartyClient.inRoom() || NeteaseListenTogetherService.isActive()
-                    || !(song.isNetease() || song.isQQ() || song.isGd() || song.isKuwo())
+                    || !(song.isNetease() || song.isQQ() || song.isGd() || song.isKuwo() || song.isMigu()
+                    || song.isBodian() && ("mp3".equals(type) || "flac".equals(type)))
                     || song.isCloudSong() || preview
                     || !Boolean.parseBoolean(System.getProperty("muonium.progressivePlayback", "true"))
                     || !ProgressiveMusic.supports(url, type, duration)
-                    || PlaybackFiles.progressiveCacheProbe(song, quality) != null) return null;
+                    || PlaybackFiles.progressiveCacheProbe(song, requested) != null) return null;
         }
 
+        OnlineAudio source = OnlineAudio.resolve(url, type, song);
         ProgressiveMusic stream = null;
         try {
             ProgressiveMusic.Publish publish = memory ? null : new ProgressiveMusic.Publish() {
-                @Override public boolean cached() { return PlaybackFiles.progressiveCacheProbe(song, quality) != null; }
+                private final PlaybackFiles.CacheIdentity identity = PlaybackFiles.cacheIdentity(song);
+                @Override public boolean cached() { return PlaybackFiles.progressiveCacheProbe(song, requested) != null; }
                 @Override public File publish(java.nio.file.Path raw, String container) {
-                    return PlaybackFiles.progressivePublisher(song, quality).publish(raw, container);
+                    if (quality != requested || MediaStorage.memoryOnly()
+                            || !identity.current(song)) return null;
+                    return PlaybackFiles.progressivePublisher(song, requested).publish(raw, container);
                 }
             };
             stream = ProgressiveMusic.open(source, duration,

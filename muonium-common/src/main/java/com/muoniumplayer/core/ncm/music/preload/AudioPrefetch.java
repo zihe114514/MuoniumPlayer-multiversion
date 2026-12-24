@@ -1,7 +1,10 @@
 package com.muoniumplayer.core.ncm.music.preload;
 
+import com.muoniumplayer.core.ncm.music.Quality;
+import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 
+import java.io.File;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -65,6 +68,15 @@ public final class AudioPrefetch {
         }
     }
 
+    /** Only an actual download can be joined. URL resolution already shares its own in-flight request. */
+    public CompletableFuture<File> transferring(Music song, Quality quality) {
+        synchronized (stateLock) {
+            Attempt current = active;
+            return current != null && current.current() && current.song == song && current.quality == quality
+                    ? current.transfer : null;
+        }
+    }
+
     public void cancel() {
         synchronized (stateLock) {
             Attempt previous = active;
@@ -84,6 +96,23 @@ public final class AudioPrefetch {
         private final BooleanSupplier valid;
         private CompletableFuture<Void> job;
         private boolean charged;
+        private Music song;
+        private Quality quality;
+        private CompletableFuture<File> transfer;
+
+        public boolean beginTransfer(Music selected, Quality requested) {
+            synchronized (stateLock) {
+                if (!current() || !charged || transfer != null) return false;
+                song = selected;
+                quality = requested;
+                transfer = new CompletableFuture<>();
+                return true;
+            }
+        }
+
+        public void finishTransfer(File playable) {
+            if (transfer != null) transfer.complete(playable);
+        }
 
         private Attempt(BooleanSupplier valid) {
             this.valid = valid;
