@@ -423,7 +423,11 @@ public class AudioSample extends SoundObject {
 //	public void loopSection(float start, float duration, int循环) {
 //	}
 
-	Runnable onFinish = null;
+	volatile Runnable onFinish = null;
+    private volatile long firstReadNanos;
+    private volatile long lastEndNanos;
+    public long firstReadNanos() { return firstReadNanos; }
+    public long lastEndNanos() { return lastEndNanos; }
 
 	public void setOnFinished(Runnable onFinish) {
 		this.onFinish = onFinish;
@@ -442,6 +446,7 @@ public class AudioSample extends SoundObject {
 
 	private class PlaybackFinishedCallback implements UnitDataQueueCallback {
 		public void finished(QueueDataEvent event) {
+			lastEndNanos = System.nanoTime();
 			stop();
 
 			if (onFinish != null) {
@@ -451,6 +456,7 @@ public class AudioSample extends SoundObject {
 		public void looped(QueueDataEvent event) {
 		}
 		public void started(QueueDataEvent event) {
+			if (firstReadNanos == 0L) firstReadNanos = System.nanoTime();
 		}
 	}
 

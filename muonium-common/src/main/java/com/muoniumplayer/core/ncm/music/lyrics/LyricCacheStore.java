@@ -233,7 +233,11 @@ final class LyricCacheStore {
         } catch (IndexOutOfBoundsException queueChanged) {
             return;
         }
-        if (next == null || next.isCloudSong() || next.isLocal()) return;
+        prefetch(next, () -> true);
+    }
+
+    static void prefetch(Music next, java.util.function.BooleanSupplier valid) {
+        if (next == null || next.isCloudSong() || next.isLocal() || !valid.getAsBoolean()) return;
         String key = next.getStableKey();
         if (key == null || key.isEmpty()) return;
 
@@ -243,7 +247,8 @@ final class LyricCacheStore {
             PREFETCH.submit(ticket -> {
                 try {
                     // load 自己检查磁盘缓存，避免在提交方重复读取和解析。
-                    LyricLoadService.load(next, next.getId(), 0L, null, ticket::current);
+                    if (valid.getAsBoolean()) LyricLoadService.load(next, next.getId(), 0L, null,
+                            () -> ticket.current() && valid.getAsBoolean());
                 } catch (Throwable failure) {
                     System.err.println("[Music/LyricCache] 预取失败 " + key + ": " + failure.getMessage());
                 } finally {

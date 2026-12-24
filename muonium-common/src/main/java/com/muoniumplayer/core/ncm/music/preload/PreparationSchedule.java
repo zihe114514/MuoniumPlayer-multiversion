@@ -58,6 +58,21 @@ public final class PreparationSchedule {
         fm.start(now);
     }
 
+    /** Only share the connection with a second track when the first can coast or is gaining ground. */
+    public static boolean hasReserve(long buffered, long position, long duration, double feed, float speed) {
+        if (duration <= 0 || position < 0 || buffered <= position || !(speed > 0)) return false;
+        double ahead = (buffered - position) / (double) speed;
+        return (ahead >= 6_000 && buffered >= duration && position < duration)
+                || (ahead >= 25_000 && feed >= speed * 1.5);
+    }
+
+    /** Slower recent preparations and fast playback need more lead in source time. */
+    public static boolean earlyStart(long position, long duration, long prepareMillis, float speed) {
+        if (duration <= 0 || position < 0 || !(speed > 0)) return false;
+        long settle = Math.max(3_000L, 7_000L - Math.min(4_000L, prepareMillis));
+        return position >= settle * speed || duration - position <= (10_000L + Math.min(20_000L, prepareMillis)) * speed;
+    }
+
     public boolean naturalReady(long now) {
         return natural.ready(now);
     }

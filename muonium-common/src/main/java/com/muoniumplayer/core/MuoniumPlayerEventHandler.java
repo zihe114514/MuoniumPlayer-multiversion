@@ -100,6 +100,7 @@ public class MuoniumPlayerEventHandler implements EventHandler {
     @Override
     public void onRender2D(EventRender2D event) {
         Interpolations.calcFrameDelta();
+        com.muoniumplayer.core.ncm.music.PlaybackPerformance.frame(com.muoniumplayer.core.ncm.music.CloudMusic.player != null);
         PlayerWarmup.prepareHud();
 
         MusicSpectrumRenderer.renderHud();

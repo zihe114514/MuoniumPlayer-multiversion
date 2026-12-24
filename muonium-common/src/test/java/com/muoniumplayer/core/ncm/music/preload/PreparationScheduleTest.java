@@ -5,6 +5,24 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PreparationScheduleTest {
+    @Test void incrementalPlaybackMustHaveHeadroomBeforeStartingAnotherTransfer() {
+        assertFalse(PreparationSchedule.hasReserve(8000, 7000, 180000, 20, 1));
+        assertFalse(PreparationSchedule.hasReserve(45000, 7000, 180000, .8, 1));
+        assertTrue(PreparationSchedule.hasReserve(45000, 7000, 180000, 2, 1));
+        assertFalse(PreparationSchedule.hasReserve(45000, 7000, 180000, 2, 2));
+        assertTrue(PreparationSchedule.hasReserve(180000, 160000, 180000, .8, 1));
+        assertFalse(PreparationSchedule.hasReserve(0, 0, 0, 1, 1));
+    }
+
+    @Test void slowHistoryAdvancesTheWindowWithoutStartingDuringASelectionBurst() {
+        assertFalse(PreparationSchedule.earlyStart(2900, 180000, 40000, 1));
+        assertTrue(PreparationSchedule.earlyStart(3000, 180000, 40000, 1));
+        assertFalse(PreparationSchedule.earlyStart(3000, 180000, 100, 1));
+        assertTrue(PreparationSchedule.earlyStart(7000, 180000, 0, 1));
+        assertTrue(PreparationSchedule.earlyStart(500, 12000, 0, 2));
+        assertFalse(PreparationSchedule.earlyStart(7000, 0, 100, 1));
+    }
+
     private final PreparationSchedule schedule = new PreparationSchedule();
 
     @Test

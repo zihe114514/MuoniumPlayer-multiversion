@@ -1503,6 +1503,12 @@ public class CloudMusic implements SharedConstants {
         private boolean finishingTrack;
         private ArmedTrack skipInFlight;
         private long preparingRequestNanos;
+        private final PlaybackPerformance performance = new PlaybackPerformance();
+        private long firstRequest = System.nanoTime();
+        private volatile long recentPreparationMillis;
+        private long presentationRevision = Long.MIN_VALUE;
+        private long presentationAfter;
+        private volatile Quality scheduledQuality = quality;
         private volatile long islandRequestNanos;
         private volatile long islandRequestSession = Long.MIN_VALUE;
         /** 后台预备任务运行期间为 true，确保同一时间只有一次预备在进行。 */
@@ -1710,7 +1716,6 @@ public class CloudMusic implements SharedConstants {
 
                     awaitingPlaybackAction = false;
                     resetArmState();
-                    preloadNextCover();
                 }
 
                 waitForPlaybackCompletion();
@@ -1867,7 +1872,8 @@ public class CloudMusic implements SharedConstants {
         }
 
         private boolean playSong(Music song) {
-            preparingRequestNanos = System.nanoTime();
+            preparingRequestNanos = firstRequest != 0L ? firstRequest : System.nanoTime();
+            firstRequest = 0L;
             preparingSong = true;
             try (var binding = startupIO.bind()) {
                 return prepareAndPlaySong(song);
@@ -2223,6 +2229,7 @@ public class CloudMusic implements SharedConstants {
 
                 AudioPlayer activePlayer = ownedPlayer;
                 if (activePlayer == null) break;
+                performance.observe(activePlayer);
                 observePlayback(activePlayer);
 
                 // 10 ms 监督 tick 兼任交叉淡化时钟：粒度足以
@@ -2265,6 +2272,7 @@ public class CloudMusic implements SharedConstants {
                 maybeArmNextTrack(activePlayer);
                 maybePrepareNextForCrossfade(activePlayer);
                 maybePrefetchNextTrackAudio(activePlayer);
+                maybeWarmPresentation(activePlayer);
                 // 包络预热排在所有预备之后：它只服务于下一次交接，不该抢在真正要出声的那一张牌前面。
                 PlaybackWarmup.flushPairSearchEnvelopeWarmup(activePlayer);
                 // 复查接缝必须排在预卷之前：它可能在这一个 tick 里换掉入点，而预卷是按
@@ -2302,7 +2310,7 @@ public class CloudMusic implements SharedConstants {
         private boolean waitForNextTick() {
             ManualSelection pending = manualSelection;
             if (pending == null || !pending.deferred) return selectionSignal.awaitTick();
-            return selectionSignal.awaitTick(SelectionSignal.QUIET_TIME - (System.nanoTime() - pending.requestNanos));
+            return selectionSignal.awaitTick(pending.quietNanos - (System.nanoTime() - pending.requestNanos));
         }
 
         private void observePlayback(AudioPlayer activePlayer) {
@@ -2350,14 +2358,15 @@ public class CloudMusic implements SharedConstants {
                     if (selection.prefetch.isDone()) {
                         selection.prefetchedFile = selection.prefetch.getNow(null);
                         selection.prefetch = null;
-                        dispatchManual(selection);
+                        if (selection.naturalAdvance) dispatchNatural(selection);
+                        else dispatchManual(selection);
                         return;
                     }
                     selection.failure = new IllegalStateException("播放准备超时 (prefetch)");
                     return;
                 }
                 if (selection.deferred) {
-                    if (elapsed < SelectionSignal.QUIET_TIME) return;
+                    if (elapsed < selection.quietNanos && playing.get()) return;
                     dispatchManual(selection);
                     return;
                 }
@@ -2375,7 +2384,7 @@ public class CloudMusic implements SharedConstants {
         private NaturalStep advanceNaturalSelection(AudioPlayer activePlayer) {
             if (manualSelection != null) return NaturalStep.RETRY;
             ManualSelection natural = naturalSelection;
-            if (natural != null && (natural.queueRevision != queueRevision
+            if (natural != null && (natural.queueRevision != queueRevision || natural.requestedQuality != quality
                     || manualSelection != null || armed != null)) {
                 cancelNaturalSelection();
                 natural = null;
@@ -2575,6 +2584,7 @@ public class CloudMusic implements SharedConstants {
             }
 
             if (!isSessionUsable(targetSession)) return false;
+            performance.begin(PlaybackPerformance.Metric.START, preparingRequestNanos, 0L);
             CloudMusic.notePlaybackEvent();
             // 出场侧整曲包络从 Folia 普通模式起播时异步预热，给下一次配对规划留出整首歌的时间。
             warmPairSearchEnvelope(activePlayer);
@@ -2596,13 +2606,30 @@ public class CloudMusic implements SharedConstants {
             return true;
         }
 
-        private void preloadNextCover() {
+        // The audio, artwork and lyric predictions must agree, including a queued insert and list wrap.
+        private void maybeWarmPresentation(AudioPlayer active) {
+            long revision = queueRevision;
+            if (presentationRevision == revision || System.nanoTime() < presentationAfter
+                    || active.isPausing() || manualSelection != null || manualSkipRequested
+                    || awaitingPlaybackAction || !isSessionUsable(session)) return;
+            if (active.streamPending() && !active.permitsPreload((long) active.getCurrentTimeMillis(),
+                    (long) active.getTotalTimeMillis())) return;
             Music next;
             synchronized (playNextLedger) {
-                if (playListChanged() || curIdx < 0 || curIdx + 1 >= songs.size()) return;
-                next = songs.get(curIdx + 1);
+                if (revision != queueRevision || playListChanged()) return;
+                presentationRevision = revision;
+                int index = peekNextIndex();
+                if (index < 0 || index >= songs.size()) return;
+                next = songs.get(index);
             }
-            loadMusicCover(next);
+            if (next == null || next == currentlyPlaying) return;
+            PlaybackSession owner = session;
+            try {
+                MusicCoverService.preloadSelection(next, () -> owner.isActive() && revision == queueRevision);
+                LyricRequests.preload(next, owner, () -> revision == queueRevision);
+            } catch (RuntimeException failure) {
+                System.err.println("[Music] Metadata preload skipped: " + failure.getClass().getSimpleName());
+            }
         }
 
         private void updateCurrentIndex() {
@@ -2738,12 +2765,12 @@ public class CloudMusic implements SharedConstants {
             return !Thread.currentThread().isInterrupted() && !isPlaybackCancelled()
                     && !playListChanged() && !doBreak && manualSelection == null
                     && generation.get() == armGeneration
-                    && CloudMusic.queueRevision == armRevision
+                    && CloudMusic.queueRevision == armRevision && scheduledQuality == quality
                     && AutomixSettings.isEnabled();
         }
 
         private void maybePrepareNextForCrossfade(AudioPlayer activePlayer) {
-            if (arming || (activePlayer != null && activePlayer.streamPending())) return;
+            if (arming) return;
             if (manualSelection != null || naturalSelection != null || armed != null || automixPlayback.isActive()) return;
             if (schedule.yieldToAutomix(AutomixSettings.isEnabled())) return;
             if (awaitingPlaybackAction || dontAdd || personalFmActive || activePlayer == null
@@ -2755,7 +2782,10 @@ public class CloudMusic implements SharedConstants {
             if (!schedule.naturalReady(now)) return;
             long duration = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
-            if (!schedule.naturalDue(position, duration, audioPrefetch.running())) return;
+            if (!activePlayer.permitsPreload(position, duration)) return;
+            if (!schedule.naturalDue(position, duration, audioPrefetch.running())
+                    && (audioPrefetch.running() || !PreparationSchedule.earlyStart(position, duration,
+                    recentPreparationMillis, PlaybackSpeed.speed()))) return;
             ManualSelection selection;
             synchronized (playNextLedger) {
                 int nextIndex = peekNextIndex();
@@ -2770,17 +2800,30 @@ public class CloudMusic implements SharedConstants {
                 if (manualSelection != null || naturalSelection != null || !isSessionUsable(selection.session)
                         || selection.songs != playList || selection.queueRevision != queueRevision) return;
                 schedule.naturalStarted(now);
+                // Capture the transfer before publishing the new owner invalidates the prefetch ticket.
+                selection.prefetch = audioPrefetch.transferring(selection.selectedSong, selection.requestedQuality);
                 naturalSelection = selection;
-                try {
-                    selection.preparation = BackgroundWork.submitCancellable(
-                            () -> prepareNaturalSelection(selection), BackgroundWork.Priority.PREPARE);
-                } catch (RuntimeException rejected) {
-                    selection.failure = rejected;
-                }
+                if (selection.prefetch != null) {
+                    selection.stage = "prefetch";
+                    PlaybackPerformance.Count.JOINED.mark();
+                    selection.prefetch.thenRun(selectionSignal::signal);
+                } else dispatchNatural(selection);
+            }
+        }
+
+        private void dispatchNatural(ManualSelection selection) {
+            try {
+                selection.preparation = BackgroundWork.submitCancellable(
+                        () -> prepareNaturalSelection(selection), BackgroundWork.Priority.PREPARE);
+            } catch (RuntimeException rejected) {
+                selection.failure = rejected;
             }
         }
 
         private void resetArmState() {
+            presentationRevision = Long.MIN_VALUE;
+            presentationAfter = System.nanoTime() + 1_250_000_000L;
+            scheduledQuality = quality;
             audioPrefetch.reset();
             schedule.trackChanged();
             if (naturalSelection != null) cancelNaturalSelection();
@@ -2837,7 +2880,7 @@ public class CloudMusic implements SharedConstants {
 
             long total = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
-            if (!audioPrefetch.due(position, total)) return;
+            if (!audioPrefetch.due(position, total) || !activePlayer.permitsPreload(position, total)) return;
 
             final Music song;
             final long armRevision;
@@ -2876,7 +2919,9 @@ public class CloudMusic implements SharedConstants {
 
         private void maybeArmNextTrack(AudioPlayer activePlayer) {
             long revision = CloudMusic.queueRevision;
-            if (revision != seenQueueRevision) {
+            if (revision != seenQueueRevision || scheduledQuality != quality) {
+                scheduledQuality = quality;
+                cancelNaturalSelection();
                 // 用户改变了接下来要播放的内容。之前预备的东西解码的是错误的曲目，而且
                 // 尝试预算属于旧的预测，因此两者都被重置。
                 seenQueueRevision = revision;
@@ -2885,7 +2930,6 @@ public class CloudMusic implements SharedConstants {
                 cancelArmedTrack();
             }
             if (armed != null || arming || naturalSelection != null || manualSelection != null) return;
-            if (activePlayer != null && activePlayer.streamPending()) return;
             if (!AutomixSettings.isEnabled() || awaitingPlaybackAction) return;
             if (activePlayer == null || !isSessionUsable(session)) return;
 
@@ -2895,7 +2939,9 @@ public class CloudMusic implements SharedConstants {
             long total = (long) activePlayer.getTotalTimeMillis();
             long position = (long) activePlayer.getCurrentTimeMillis();
             long lead = AutomixSettings.getOverlapMillis() + AutomixSettings.ARM_LEAD_MILLIS;
-            if (!schedule.armDue(position, total, lead)) return;
+            if (!activePlayer.permitsPreload(position, total)) return;
+            if (!schedule.armDue(position, total, lead)
+                    && !PreparationSchedule.earlyStart(position, total, recentPreparationMillis, PlaybackSpeed.speed())) return;
 
             final int nextIndex;
             final Music nextSong;
@@ -3189,6 +3235,10 @@ public class CloudMusic implements SharedConstants {
                 synchronized (PLAYER_STATE_LOCK) {
                     if (!preparationStillValid(preparation, armGeneration, armRevision)) return;
                     armed = track;
+                    long elapsed = System.nanoTime() - preparation.startedNanos();
+                    PlaybackPerformance.Metric.ARM.add(elapsed);
+                    recentPreparationMillis = elapsed / 1_000_000L;
+                    PlaybackPerformance.Count.PREPARED.mark();
                     transferred = true;
                     deck = null; // 在取消路径可见之前完成所有权交接。
                 }
@@ -3802,6 +3852,9 @@ public class CloudMusic implements SharedConstants {
             volatile boolean naturalAdvance;
             final Quality requestedQuality = quality;
             volatile boolean deferred;
+            long quietNanos = SelectionSignal.QUIET_TIME;
+            boolean repeating;
+            boolean cacheChecked;
             boolean coverRequested;
             ArmPreparation adoptedArm;
             PlaybackTransfer io = new PlaybackTransfer();
@@ -3914,17 +3967,24 @@ public class CloudMusic implements SharedConstants {
                     if (selection.replaceQueue) pending.songs = selection.songs;
                     return true;
                 }
-                boolean burst = pending != null && pending.failure == null && pending.ready == null
-                        && selection.requestNanos - pending.requestNanos < SelectionSignal.QUIET_TIME;
+                boolean unresolved = pending != null && pending.failure == null && pending.ready == null;
+                long interval = unresolved ? selection.requestNanos - pending.requestNanos : Long.MAX_VALUE;
+                boolean burst = interval < SelectionSignal.QUIET_TIME;
+                selection.repeating = interval >= 0 && interval < SelectionSignal.REPEAT_LIMIT;
+                if (selection.repeating && !selection.selectedSong.isLocal() && !outgoing.isFinished()) {
+                    selection.quietNanos = SelectionSignal.networkWindow(interval, pending.repeating);
+                }
                 CompletableFuture<File> transfer = audioPrefetch.transferring(selection.selectedSong,
                         selection.requestedQuality);
                 audioPrefetch.cancel();
                 ManualSelection natural = naturalSelection;
                 boolean sameNatural = matchesRequest(natural, selection);
+                if (sameNatural && natural.prefetch != null) transfer = natural.prefetch;
                 if (sameNatural && natural.ready == null && natural.preparation != null
                         && !natural.preparation.isDone()) {
                     // Preserve the exact worker, including a download or decoder already in progress.
                     naturalSelection = null;
+                    PlaybackPerformance.Count.JOINED.mark();
                     natural.requestNanos = selection.requestNanos;
                     natural.naturalAdvance = false;
                     manualSelection = natural;
@@ -3936,6 +3996,7 @@ public class CloudMusic implements SharedConstants {
                 if (sameNatural && natural.ready != null
                         && natural.ready.deck.isUsable() && natural.ready.deck.isPrepared()) {
                     // 已在 0 处预备好的普通下一首也可以直接交接，避免先关闭再取流。
+                    PlaybackPerformance.Count.REUSED.mark();
                     selection.ready = natural.ready;
                     // Natural selection is always primed at zero, unlike an analyzed AUTOMIX cue.
                     selection.ready.plan = manualSelectionPlan();
@@ -3953,6 +4014,7 @@ public class CloudMusic implements SharedConstants {
                         && armStillValid(ready.generation, ready.queueRevision)) {
                     armed = null;
                     cancelTrackAnalysis(ready);
+                    PlaybackPerformance.Count.REUSED.mark();
                     selection.ready = ready;
                 } else {
                     synchronized (playNextLedger) { queueRevision++; }
@@ -3974,6 +4036,7 @@ public class CloudMusic implements SharedConstants {
                 // starts work after the quiet interval. A ready deck always bypasses that interval.
                 if (transfer != null && selection.ready == null) {
                     selection.stage = "prefetch";
+                    PlaybackPerformance.Count.JOINED.mark();
                     selection.prefetch = transfer;
                     transfer.thenRun(selectionSignal::signal);
                 } else {
@@ -4005,6 +4068,7 @@ public class CloudMusic implements SharedConstants {
             selection.adoptedArm = transfer.owner;
             selection.io = transfer.io;
             selection.preparation = task;
+            PlaybackPerformance.Count.JOINED.mark();
             selection.stage = "transfer";
             manualSelection = selection;
             manualSkipRequested = false;
@@ -4047,11 +4111,24 @@ public class CloudMusic implements SharedConstants {
                     if (raw == null || !prefetched.equals(AudioCacheFiles.getDecodedWavFile(raw))
                             || !AudioCacheFiles.isReusableDecodedWavFast(raw, prefetched)) prefetched = null;
                 }
-                if (prefetched == null) {
+                if (prefetched == null && !selection.cacheChecked) {
                     selection.stage = "cache";
                     CachedStart cached = CachedStart.find(song);
                     if (!selectionCurrent(selection, natural)) return;
                     if (cached != null) prefetched = cached.file();
+                    else if (!natural && selection.quietNanos > SelectionSignal.QUIET_TIME
+                            && System.nanoTime() - selection.requestNanos < selection.quietNanos) {
+                        synchronized (PLAYER_STATE_LOCK) {
+                            if (!manualSelectionCurrent(selection)) return;
+                            // Return this worker to the pool. The owner tick dispatches the remaining URL stage.
+                            selection.cacheChecked = true;
+                            selection.stage = "repeat";
+                            selection.preparation = null;
+                            selection.deferred = true;
+                            selectionSignal.signal();
+                            return;
+                        }
+                    }
                 }
                 selection.stage = "url";
                 Tuple<String, String> url = prefetched == null ? song.getPlayUrl() : null;
@@ -4101,6 +4178,10 @@ public class CloudMusic implements SharedConstants {
                                 if (!selectionCurrent(selection, natural)) return;
                                 if (natural && !selection.naturalAdvance) ready.plan = manualSelectionPlan();
                                 selection.ready = ready;
+                                long took = System.nanoTime() - selection.requestNanos;
+                                PlaybackPerformance.Metric.PREPARE.add(took);
+                                recentPreparationMillis = took / 1_000_000L;
+                                if (selection.naturalAdvance) PlaybackPerformance.Count.PREPARED.mark();
                                 selection.preparation = null;
                                 deck = null;
                                 selectionSignal.signal();
@@ -4139,6 +4220,7 @@ public class CloudMusic implements SharedConstants {
             } catch (Throwable failure) {
                 synchronized (PLAYER_STATE_LOCK) {
                     if (selectionCurrent(selection, natural)) {
+                        PlaybackPerformance.Count.FAILED.mark();
                         selection.failure = failure;
                         selectionSignal.signal();
                     }
@@ -4179,7 +4261,7 @@ public class CloudMusic implements SharedConstants {
         }
 
         private boolean tryNaturalSelectionHandover(AudioPlayer outgoing, ManualSelection selection) {
-            if (selection == null) return false;
+            if (selection == null || selection.requestedQuality != quality) return false;
             ArmedTrack track = selection.ready;
             if (!selection.naturalAdvance || naturalSelection != selection || automixPlayback.isActive()
                     || manualSelection != null || selection.queueRevision != queueRevision
@@ -4193,6 +4275,7 @@ public class CloudMusic implements SharedConstants {
                 ManualSelection selection = naturalSelection;
                 naturalSelection = null;
                 if (selection == null) return;
+                PlaybackPerformance.Count.CANCELLED.mark();
                 selection.io.cancel();
                 if (selection.preparation != null) selection.preparation.cancel(true);
                 ArmedTrack ready = selection.ready;
@@ -4213,7 +4296,7 @@ public class CloudMusic implements SharedConstants {
             // Start the audio immediately. Only speculative artwork waits out key-repeat bursts.
             // A ready deck always requests its artwork during handover.
             if (!selection.deferred && !selection.coverRequested && selection.ready == null
-                    && System.nanoTime() - selection.requestNanos >= SelectionSignal.QUIET_TIME
+                    && System.nanoTime() - selection.requestNanos >= selection.quietNanos
                     && manualSelectionCurrent(selection)) {
                 selection.coverRequested = true;
                 try {
@@ -4233,6 +4316,8 @@ public class CloudMusic implements SharedConstants {
                 ManualSelection selection = manualSelection;
                 manualSelection = null;
                 if (selection == null) return;
+                if (selection.deferred) PlaybackPerformance.Count.MERGED.mark();
+                PlaybackPerformance.Count.CANCELLED.mark();
                 selection.io.cancel();
                 if (selection.preparation != null) selection.preparation.cancel(true);
                 ArmedTrack ready = selection.ready;
@@ -4535,7 +4620,17 @@ public class CloudMusic implements SharedConstants {
             }
 
             // 统计可能首次读取文件，不能占用播放控制锁或待播账本。
-            AutomixHandover.finishOutgoing(outgoing, previousPlaylist, previousSong);
+            boolean direct = effectiveOverlap == 0L;
+            if (selection != null) {
+                long ended = direct && outgoing.player != null ? outgoing.player.lastEndNanos() : 0L;
+                performance.begin(natural ? PlaybackPerformance.Metric.GAP : PlaybackPerformance.Metric.SWITCH,
+                        selection.requestNanos, ended);
+            } else performance.begin(null, 0L, 0L);
+            try {
+                AutomixHandover.finishOutgoing(outgoing, previousPlaylist, previousSong);
+            } finally {
+                if (direct) AudioPlayer.releaseLater(() -> releaseFadedDeck(outgoing));
+            }
             if (isSessionUsable(nextSession) && ownedPlayer == incoming) {
                 publishHandover(track, nextSession, selection, handover);
             }
@@ -4600,8 +4695,13 @@ public class CloudMusic implements SharedConstants {
             nextSession.audioActive = true;
             player = incoming;
             ownedPlayer = incoming;
-            fadingOutPlayer = outgoing;
-            automixPlayback.start(outgoing, incoming, plan, effectiveOverlap);
+            if (effectiveOverlap > 0L) {
+                fadingOutPlayer = outgoing;
+                automixPlayback.start(outgoing, incoming, plan, effectiveOverlap);
+            } else {
+                fadingOutPlayer = null;
+                PlaybackPerformance.Count.DIRECT.mark();
+            }
             playing.set(true);
             return nextSession;
         }

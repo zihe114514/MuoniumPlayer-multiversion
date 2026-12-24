@@ -277,7 +277,9 @@ final class PlaybackFiles {
             throw new IllegalStateException("Unable to replace incomplete music download: " + temporaryMusic.getName());
         }
 
+        long downloadStart = System.nanoTime();
         downloadMusic(playUrl, temporaryMusic, song);
+        PlaybackPerformance.elapsed(PlaybackPerformance.Metric.DOWNLOAD, downloadStart);
         // 汽水 DRM：房间队列里的曲目是从协议元数据重造出来的 Music，playAuth 是 transient
         // 字段，压根不会随队列下发 —— 这个分支对提前下载天然不成立，留着是因为实播要它。
         if (song != null && song.isQishui() && !song.getQishuiPlayAuth().isEmpty()) {
@@ -364,6 +366,7 @@ final class PlaybackFiles {
             };
             // Open, probe and decode in one native session without a duplicate upfront probe.
             CacheMigration.requireSpace(MusicAudioCache.directory().toPath(), song == null ? 0L : Math.max(0L, song.getDuration()) * 384L);
+            long decodeStart = System.nanoTime();
             NativeAudioPreparation.decodeToWav(sourceFile, decodedFile, transcodeProgress, info -> {
                 String container = AudioContainerSupport.containerFromDemuxer(info.container());
                 openedContainer[0] = container;
@@ -371,6 +374,7 @@ final class PlaybackFiles {
                     DownloadDynamicIsland.beginTranscode(trackName, container, targetFormat);
                 }
             }, PlaybackTransfer.decodeToken());
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.DECODE, decodeStart);
         } catch (IOException | LinkageError failure) {
             if (!quietTranscode) {
                 if (openedContainer[0] != null) {

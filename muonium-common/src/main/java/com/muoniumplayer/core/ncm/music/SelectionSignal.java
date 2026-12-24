@@ -7,6 +7,14 @@ import java.util.concurrent.TimeUnit;
 final class SelectionSignal {
     private static final long TICK = TimeUnit.MILLISECONDS.toNanos(10);
     static final long QUIET_TIME = TimeUnit.MILLISECONDS.toNanos(24);
+    static final long REPEAT_LIMIT = TimeUnit.MILLISECONDS.toNanos(135);
+
+    /** After two unresolved steps, keep only network work behind the repeat interval. */
+    static long networkWindow(long interval, boolean repeating) {
+        if (!repeating || interval < QUIET_TIME || interval >= REPEAT_LIMIT) return QUIET_TIME;
+        return Math.min(TimeUnit.MILLISECONDS.toNanos(145), interval + TimeUnit.MILLISECONDS.toNanos(15));
+    }
+
     private final Semaphore pending = new Semaphore(0);
 
     void signal() {

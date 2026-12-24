@@ -28,6 +28,10 @@ public class SoundFile extends AudioSample {
 	private final VocalMaterialSample vocalMaterial;
     private final repackage.com.jsyn.data.ProgressivePcmSample progressive;
     private final int estimatedFrames;
+    private boolean fastInitialBuffer;
+    private volatile int rebufferCount;
+    public int rebufferCount() { return rebufferCount; }
+    public void useFastInitialBuffer() { fastInitialBuffer = true; }
 
     public SoundFile(String path) {
         this(SampleLoader.loadStreamedFloatSample(new File(path)), null, 0);
@@ -65,6 +69,8 @@ public class SoundFile extends AudioSample {
 
     @Override protected void configurePlaybackCommand(repackage.com.jsyn.ports.QueueDataCommand command) {
         if (progressive == null) return;
+        final int initial = fastInitialBuffer && startFrame == 0 ? 19_200 : 24_000;
+        fastInitialBuffer = false;
         command.setFrameAvailability(new java.util.function.IntUnaryOperator() {
             private boolean buffering = true;
             private boolean started;
@@ -76,7 +82,8 @@ public class SoundFile extends AudioSample {
                 boolean ended = progressive.ended();
                 int ahead = progressive.availableFrames() - feedFrame;
                 if (ended) return ahead > 0 ? 1 : -1;
-                int minimum = buffering ? 24_000 : 8_192;
+                int minimum = buffering ? (started ? 24_000 : initial) : 8_192;
+                if (started && !buffering && ahead < minimum) rebufferCount++;
                 buffering = ahead < minimum;
                 if (!buffering) started = true;
                 return buffering ? 0 : 1;

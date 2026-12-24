@@ -41,6 +41,8 @@ record CachedStart(File file, String format) {
 
     static CachedStart find(Music song) {
         if (!eligible(song)) return null;
+        long started = System.nanoTime();
+        PlaybackPerformance.Count.CACHE_PROBE.mark();
         Quality requested = CloudMusic.quality;
         if (requested == null) return null;
         try {
@@ -65,11 +67,14 @@ record CachedStart(File file, String format) {
                     return null;
                 }
                 song.setPlaybackQuality(origin == null ? Music.PlaybackQuality.UNKNOWN : origin.quality);
+                PlaybackPerformance.Count.CACHE_HIT.mark();
                 return new CachedStart(decoded, PlaybackFiles.audioFileExtension(raw.getName()));
             }
         } catch (RuntimeException | LinkageError unavailable) {
             // A failed cache probe is never a provider failure. Leave the ordinary resolver in charge.
             return null;
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.CACHE, started);
         }
     }
 

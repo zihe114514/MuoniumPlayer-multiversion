@@ -15,6 +15,7 @@ import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
 import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
 import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
@@ -1164,8 +1165,13 @@ public class Music {
      */
     public Tuple<String, String> getPlayUrl() {
         var scope = new ResolutionScope(getSource(), getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
-        return requests().resolve(scope, this::resolvePlayUrlWithBadge,
-                PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+        long started = System.nanoTime();
+        try {
+            return requests().resolve(scope, this::resolvePlayUrlWithBadge,
+                    PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.URL, started);
+        }
     }
 
     // Gson 分配的对象可能没有执行字段初始化。运行态不参加序列化和数据访问器生成。

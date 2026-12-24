@@ -32,6 +32,11 @@ final class ProgressiveMusic implements AutoCloseable {
     private volatile boolean closed;
     private volatile File published;
     private volatile boolean transferDone;
+    private volatile boolean fastStart;
+    private volatile double feedRate;
+
+    long bufferedMillis() { return pcm.availableFrames() * 1000L / ProgressivePcmSample.RATE; }
+    double feedRate() { return feedRate; }
 
     File stemSource() { return closed ? null : published; }
     boolean awaitingStemSource() { return !closed && !memory && !transferDone; }
@@ -101,7 +106,11 @@ final class ProgressiveMusic implements AutoCloseable {
         }
     }
 
-    SoundFile soundFile() { return new SoundFile(pcm, estimatedFrames); }
+    SoundFile soundFile() {
+        SoundFile sound = new SoundFile(pcm, estimatedFrames);
+        if (fastStart) sound.useFastInitialBuffer();
+        return sound;
+    }
     IOException failure() { return failure; }
     boolean pending() { return !pcm.ended(); }
 
@@ -151,6 +160,8 @@ final class ProgressiveMusic implements AutoCloseable {
                 .option("probesize", "65536").option("analyzeduration", "500000")
                 .option("max_probe_packets", "32").build();
         long first = 0;
+        long sampleAt = headersAt;
+        int sampledFrames = 0;
         try (var decoder = FfmpegAudioDecoder.open(input.withOptions(options),
                 OutputSpec.stereo(ProgressivePcmSample.RATE), cancel)) {
             AudioInfo info = decoder.info();
@@ -165,10 +176,20 @@ final class ProgressiveMusic implements AutoCloseable {
             for (int frames; (frames = decoder.read(block)) >= 0; ) {
                 cancel.throwIfCancelled();
                 pcm.append(block.samples(), frames);
+                int published = pcm.availableFrames();
+                if (published - sampledFrames >= ProgressivePcmSample.RATE) {
+                    long now = System.nanoTime();
+                    feedRate = (published - sampledFrames) * 1e9 / ProgressivePcmSample.RATE
+                            / Math.max(1L, now - sampleAt);
+                    sampleAt = now;
+                    sampledFrames = published;
+                }
                 if (expectedMillis > 0 && first == 0 && readyForStart(pcm.availableFrames(),
                         System.nanoTime() - headersAt, PlaybackSpeed.speed(),
                         !preview && info.durationMicros() > 0)) {
                     first = System.nanoTime();
+                    fastStart = published < START_FRAMES;
+                    PlaybackPerformance.elapsed(PlaybackPerformance.Metric.STREAM, start);
                     ready.complete(this);
                     if (Boolean.getBoolean("muonium.playback.profile")) {
                         System.out.println("[MuoniumPlayer/Stream] HTTP headers " + (headersAt - start) / 1_000_000

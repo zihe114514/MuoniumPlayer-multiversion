@@ -126,6 +126,14 @@ public class AudioPlayer {
         return stream != null && stream.pending();
     }
 
+    boolean permitsPreload(long position, long duration) {
+        ProgressiveMusic stream = progressive;
+        if (stream == null || !stream.pending()) return true;
+        return !com.muoniumplayer.core.settings.MediaStorage.memoryOnly()
+                && com.muoniumplayer.core.ncm.music.preload.PreparationSchedule.hasReserve(
+                        stream.bufferedMillis(), position, duration, stream.feedRate(), PlaybackSpeed.speed());
+    }
+
     boolean isProgressive() { return progressive != null; }
     java.io.IOException progressiveFailure() { return progressive == null ? null : progressive.failure(); }
     /** 供非音频状态界面使用的、人类可读的曲目元数据。 */

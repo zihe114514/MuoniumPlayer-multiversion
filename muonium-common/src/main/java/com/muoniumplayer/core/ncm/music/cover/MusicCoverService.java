@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
 import com.muoniumplayer.core.ncm.music.ExternalArtwork;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.kuwo.KuwoMusicService;
@@ -739,6 +740,7 @@ public final class MusicCoverService {
 
     private static void submitCover(Music song, CoverRequests.Ticket main, CoverRequests.Ticket small,
                                     Location cover, Location thumbnail, Location blurred) {
+        long started = System.nanoTime();
         CoverRequests.Ticket owner = main == null ? small : main;
         MultiThreadingUtil.runAsync(() -> {
             if (!owner.current() && (small == null || !small.current())) return;
@@ -754,7 +756,7 @@ public final class MusicCoverService {
                     }
                     if (main != null) {
                         if (data == null || !main.current()) main.finish();
-                        else loadCoverTextures(song, data, main, cover, blurred);
+                        else loadCoverTextures(song, data, main, cover, blurred, started);
                     }
                 }).whenComplete((ignored, error) -> finishFailed(main, small, error));
             } catch (IOException failure) {
@@ -792,7 +794,7 @@ public final class MusicCoverService {
     }
 
     private static void loadCoverTextures(Music owner, CoverCache.Cover data, CoverRequests.Ticket ticket,
-                                          Location musicCover, Location musicCoverBlur) {
+                                          Location musicCover, Location musicCoverBlur, long started) {
         var coverImage = data.pixels();
         CoverColors colors = data.colors();
         ticket.publish(music -> {
@@ -804,6 +806,7 @@ public final class MusicCoverService {
         Textures.enqueueUpload(() -> ticket.upload(() -> {
             Textures.loadTexture(musicCover, coverImage);
             rememberPalette(musicCover, colors);
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.COVER, started);
         }), playing(owner));
         data.background().thenAccept(background -> {
             if (!blur.current()) return;
