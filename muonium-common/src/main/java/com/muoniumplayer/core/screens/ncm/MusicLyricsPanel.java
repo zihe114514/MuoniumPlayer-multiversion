@@ -5,6 +5,7 @@ import com.muoniumplayer.automix.ui.AutomixCuePainter;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.input.TouchGestures;
+import com.muoniumplayer.core.screens.ncm.panels.PlaybackBarFrame;
 import com.muoniumplayer.core.settings.TouchSettings;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
@@ -58,7 +59,11 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     double coverSize = CloudMusic.isAudibleNow() ? this.getCoverSizeMax() : this.getCoverSizeMin();
     float coverAlpha = 1f;
 
-    boolean progressBarDragging = false;
+    private PlaybackBarFrame dragOrigin;
+    private boolean progressBarDragging;
+    private boolean releasedPreview;
+    private static volatile long seekRevision;
+    private long displayedSeekRevision;
     double progressBarProgressOverride = 0;
     double progressBarHeight = 8, volumeBarHeight = 8;
     private final VolumeControl volumeControl = new VolumeControl();
@@ -369,7 +374,9 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     }
 
     static void relayoutAfterSeek() {
-        updateLyricPositionsImmediate(getCurrentLyricViewportWidth());
+        // The visible panel already measures the anchor window with the actual viewport.
+        // Never measure off-screen lyrics or initialize the screen from a playback callback.
+        seekRevision++;
     }
 
     public static double getLyricWidthFactor() {
@@ -416,22 +423,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         LyricLineLayout.place(width, getCurrentViewportAnchorY(), CloudMusic.findCurrentLyric(playbackProgress), getLyricLineSpacing());
     }
 
-    /**
-     * 拖动进度条时用的硬吸附。阅读位置必须由调用方按<b>本帧实际绘制的面板矩形</b>给出，而不是
-     * 走 {@link #getCurrentViewportAnchorY()}：那个读的是 {@code NCMScreen} 算出来的目标矩形，
-     * 与面板 widget 的动画值不是同一个数。两者差一点，这里按 A 硬吸附、每帧滚动按 B 拉回，
-     * 每帧一来一回就是肉眼可见的抖动。
-     */
-    private static void updateLyricPositionsImmediate(double width, double anchorY, double playbackProgress) {
-        LyricLineLayout.place(width, anchorY, CloudMusic.findCurrentLyric(playbackProgress), getLyricLineSpacing());
-    }
-
-    private static double getCurrentLyricViewportWidth() {
-        NCMScreen screen = NCMScreen.getInstance();
-        return createLyricViewport(screen.getPanelX(), screen.getPanelY(),
-                screen.getPanelWidth(), screen.getPanelHeight()).width;
-    }
-
     private static double getCurrentViewportAnchorY() {
         NCMScreen screen = NCMScreen.getInstance();
         return screen.getPanelY() + screen.getPanelHeight() * lyricFraction();
@@ -441,7 +432,30 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         CloudMusic.resetLyricStatus();
     }
 
+    private void updateScrub(PlaybackPresentation presentation, CloudMusic.PlaybackSnapshot snapshot,
+                             boolean clockReady, boolean lmbDown, double offset, double width) {
+        if (!clockReady || !PlaybackBarFrame.forDrag(presentation, snapshot).continues(dragOrigin)) {
+            cancelScrub();
+        } else {
+            // Sample even on mouse-up. The last motion and release can share a frame.
+            progressBarProgressOverride = dragOrigin.fractionAt(offset, width);
+            if (!lmbDown) {
+                var expected = dragOrigin.expectedSession();
+                cancelScrub();
+                releasedPreview = CloudMusic.seekToMillis(
+                        (float) (progressBarProgressOverride * snapshot.durationMs), expected);
+                if (releasedPreview) browse.reset();
+            }
+        }
+    }
+
+    private void cancelScrub() {
+        progressBarDragging = releasedPreview = false;
+        dragOrigin = null;
+    }
+
     public void onInit() {
+        cancelScrub();
         invalidateLyricPointers();
         fluidLyricBackground.reset();
         foliaBackground.reset();
@@ -495,6 +509,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     public void close() {
         invalidateLyricPointers();
         closing = true;
+        cancelScrub();
         CoverHeroTransition.beginClose();
     }
 
@@ -555,8 +570,11 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         if (alpha > .012f) {
             this.renderBackground(posX, posY, width, height, alpha, snapshot);
         }
+        releasedPreview = false;
         if (CoverHeroTransition.chromeFade() > .004) {
             this.renderControlsPart(mouseX, mouseY, posX, posY, width, height, alpha, snapshot, presentation);
+        } else {
+            cancelScrub();
         }
 
         // 歌词整列在转场里最后入场，除了 alpha 还带一小段自下而上的浮起：位移与 lyricsFade
@@ -624,7 +642,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // 「有没有可用的播放时钟」不能问 snapshot.player：镜像态下出声的是外部播放器，
         // player 恒为 null，而进度与歌词都要照常走。
         double songProgress = LyricTimeline.position(snapshot, CloudMusic.hasPlaybackClock(),
-                progressBarDragging, progressBarProgressOverride);
+                progressBarDragging || releasedPreview, progressBarProgressOverride);
 
         LyricViewport lyricViewport = createLyricViewport(posX, posY, width, height);
         if (lyricViewport.width <= .5 || lyricViewport.height <= .5) {
@@ -653,9 +671,13 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
         appleRenderer().invalidateLyricPointer();
         applePressTrack = null;
+        long revision = seekRevision;
+        boolean snap = displayedSeekRevision != revision || progressBarDragging || releasedPreview;
+        displayedSeekRevision = revision;
+        if (snap) scrollMotion.snapToPlayhead();
         boolean lyricManualScroll = browse.manual();
         updateLyricPositions(posY, height, lyricsWidth, displayedCurrentLyric,
-                songProgress, lyricManualScroll);
+                songProgress, lyricManualScroll || snap);
 
         boolean hoveringLyrics = isHovered(mouseX, mouseY, lyricViewport.left, lyricViewport.top,
                 lyricViewport.width, lyricViewport.height);
@@ -849,7 +871,6 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // Mirrored playback has no local player/session to satisfy the local seek guard.
         // Its identity was already checked against the captured frame before dispatch.
         if (millis >= 0 && CloudMusic.seekToMillis(millis, snapshot.player == null ? null : snapshot)) {
-            resetLyricStatus();
             browse.follow();
         }
     }
@@ -1706,12 +1727,18 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         double totalTimeMillis = snapshot.durationMs;
         // 「有没有可用的播放时钟」不能问 snapshot.player：镜像态下出声的是外部播放器，
         // player 恒为 null，而进度条会因此整条停在 0、拖动也没反应。
-        boolean clockReady = !presentation.preparing && CloudMusic.hasPlaybackClock();
+        boolean clockReady = !presentation.preparing && CloudMusic.hasPlaybackClock()
+                && !closing && progressBarWidth > 0 && totalTimeMillis > 0
+                && !NCMScreen.getInstance().isModalOverlayActive() && !TouchGestures.get().isVerticalDrag();
+        boolean lmbDown = Mouse.isButtonDown(0);
+        if (progressBarDragging) {
+            updateScrub(presentation, snapshot, clockReady, lmbDown, mouseX - elementsXOffset, progressBarWidth);
+        }
         // 直播态 durationMs=0、positionMs=已收听时长：总时长没落地时进度比例必须归 0，
         // 否则 elapsed/0 会被 Math.max(1.0, 0) 放大成巨数，进度条画出一个溢出的巨块。
         // 恢复态仍展示记忆比例；clockReady 只约束后面的拖动/seek，不清空显示。
         double perc = presentation.preparing || totalTimeMillis <= 0.0 ? 0
-                : Math.max(0.0, Math.min(1.0, clockReady && progressBarDragging
+                : Math.max(0.0, Math.min(1.0, clockReady && (progressBarDragging || releasedPreview)
                         ? progressBarProgressOverride : currentTimeMillis / totalTimeMillis));
 
         // 播放进度条填充：MC 1.8.9 主 framebuffer 无 stencil，stencil 裁剪失效，改为按 perc 直接画 partial 宽度圆角矩形。
@@ -1737,51 +1764,17 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         boolean hoveringProgressBar = progressBarDragging || this.isHovered(mouseX, mouseY, elementsXOffset, progressBarYOffset - progressBarHeight * .5, progressBarWidth, 8);
         this.progressBarHeight = Interpolations.interpolate(this.progressBarHeight, hoveringProgressBar ? 8 : 5, 0.3f);
 
-        boolean lmbDown = Mouse.isButtonDown(0);
-        // 模态浮层（选词、建单等）打开时这一帧的按住不属于进度条：点遮罩会同时把
-        // 底下的进度条当成拖到起点。
-        if (NCMScreen.getInstance().isModalOverlayActive()) {
-            lmbDown = false;
-            progressBarDragging = false;
-        }
-        // 纵向拖动已锁定时这一按属于滚动（滚歌词列），不属于进度条：横向 seek 让位，
-        // 已起的 seek 预览一并撤掉。横向拖动不受影响——进度条本来就是横着拖的。
-        if (TouchGestures.get().isVerticalDrag()) {
-            lmbDown = false;
-            progressBarDragging = false;
-        }
         if (clockReady && hoveringProgressBar && lmbDown && lmbPressEdge) {
-            progressBarDragging = true;
-
-            double xDelta = Math.max(0, Math.min(progressBarWidth, (mouseX - elementsXOffset)));
-            this.progressBarProgressOverride = xDelta / progressBarWidth;
-            updateLyricPositionsImmediate(createLyricViewport(posX, posY, width, height).width,
-                    posY + height * lyricFraction(), progressBarProgressOverride * totalTimeMillis);
-        }
-
-        if (!clockReady) progressBarDragging = false;
-        if (progressBarDragging) {
-            if (!lmbDown) {
-                progressBarDragging = false;
-
-                double percent = this.progressBarProgressOverride;
-
-                if (clockReady) {
-                    // 与控制栏共用 CloudMusic.seekToMillis()：房间拦截与歌词对齐都在那里统一处理。
-                    if (CloudMusic.seekToMillis((float) (percent * totalTimeMillis))) {
-                        browse.reset();
-                    }
-                }
-            } else {
-                double xDelta = Math.max(0, Math.min(progressBarWidth, (mouseX - elementsXOffset)));
-                this.progressBarProgressOverride = xDelta / progressBarWidth;
-                updateLyricPositionsImmediate(createLyricViewport(posX, posY, width, height).width,
-                        posY + height * lyricFraction(), progressBarProgressOverride * totalTimeMillis);
+            PlaybackBarFrame frame = PlaybackBarFrame.forDrag(presentation, snapshot);
+            if (frame.seekable()) {
+                dragOrigin = frame;
+                progressBarDragging = true;
+                progressBarProgressOverride = frame.fractionAt(mouseX - elementsXOffset, progressBarWidth);
             }
         }
 
         // curTime
-        float curTime = progressBarDragging ? (float) (progressBarProgressOverride * totalTimeMillis) : (float) currentTimeMillis;
+        float curTime = progressBarDragging || releasedPreview ? (float) (progressBarProgressOverride * totalTimeMillis) : (float) currentTimeMillis;
         FontManager.pf12bold.drawString(presentation.preparing ? "准备中" : formatDuration(curTime), elementsXOffset, progressBarYOffset + 8, hexColor(1, 1, 1, alpha * .5f));
         String remainingTime = presentation.preparing ? "--:--" : "-" + formatDuration((float) (totalTimeMillis - curTime));
         FontManager.pf12bold.drawString(remainingTime, elementsXOffset + progressBarWidth - FontManager.pf12bold.getStringWidthD(remainingTime), progressBarYOffset + 8, hexColor(1, 1, 1, alpha * .5f));

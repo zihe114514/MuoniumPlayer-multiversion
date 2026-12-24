@@ -25,7 +25,7 @@ final class LyricLineLayout {
             int anchorIndex = CloudMusic.lyrics.indexOf(anchorLyric);
             if (anchorIndex < 0 || anchorIndex >= CloudMusic.lyrics.size()) return;
 
-            // Explicit seeks still align the entire document. Track changes use the reading window.
+            // Full layout is opt-in. Interactive jumps use the visible reading window.
             for (LyricLine lyric : CloudMusic.lyrics) {
                 lyric.computeHeight(wrapWidth(
                         LyricDuetGroups.columnWidth(width, lyric.duetSlot)));

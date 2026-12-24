@@ -8,7 +8,7 @@ import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConnectMirror;
 
 /** 时间标与进度条共用一次校时。准备中或采样时正好切曲时，不借用另一首歌的进度。 */
-record PlaybackBarFrame(PlaybackSnapshot clock, boolean live, boolean mirrored, boolean audible, boolean seekable) {
+public record PlaybackBarFrame(PlaybackSnapshot clock, boolean live, boolean mirrored, boolean audible, boolean seekable) {
     static final PlaybackBarFrame EMPTY = new PlaybackBarFrame(null, false, false, false, false);
 
     static PlaybackBarFrame sample(PlaybackPresentation presentation) {
@@ -33,12 +33,23 @@ record PlaybackBarFrame(PlaybackSnapshot clock, boolean live, boolean mirrored, 
         return clock == null ? 0 : clock.positionMs;
     }
 
-    boolean continues(PlaybackBarFrame press) {
-        return seekable && press != null && press.seekable && mirrored == press.mirrored
-                && clock.sessionId == press.clock.sessionId && clock.music == press.clock.music;
+    /** Reuse the lyric panel's clock. Do not sample a second playhead during a drag. */
+    public static PlaybackBarFrame forDrag(PlaybackPresentation presentation, PlaybackSnapshot clock) {
+        return from(presentation, clock, CloudMusic.hasPlaybackClock(), LiveStreamSession.isActive(),
+                ExternalPlayback.isMirroring() || SpotifyConnectMirror.isMirroring(), false);
     }
 
-    PlaybackSnapshot expectedSession() {
+    public double fractionAt(double offset, double width) {
+        return seekable && width > 0 && Double.isFinite(offset)
+                ? Math.max(0, Math.min(1, offset / width)) : 0;
+    }
+
+    public boolean continues(PlaybackBarFrame press) {
+        return seekable && press != null && press.seekable && mirrored == press.mirrored
+                && clock.player == press.clock.player && clock.sessionId == press.clock.sessionId && clock.music == press.clock.music;
+    }
+
+    public PlaybackSnapshot expectedSession() {
         // 镜像由外部设备负责，没有本地播放会话可供 PlaybackControls 校验。
         return mirrored ? null : clock;
     }

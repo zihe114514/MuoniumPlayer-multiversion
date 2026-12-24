@@ -238,3 +238,11 @@ CloudMusic 保留普通起播、手动交接和监督入口。PairEnvelopeWarmup
 Engine.stop 先提交断线，再主动注销该来源。非音频线程发出的断线命令可能尚在队列内，不能用 isConnected 的旧值决定是否释放登记。合成器与宿主各自的登记采用并发集合。重启时清理登记，播放同一实例时重新加入，已排队的命令仍由原线程按序消费。此注销只影响登记，实际信号连接仍由端口命令处理。
 
 FilterLowShelf 与 VocalDuckFilter 仅在当前值和目标值都处于直通时略过平滑系数计算。帧数改变时重新计算平滑系数，分频系数沿原采样率初始化，增益、历史清理和对输出的运算顺序维持原契约。验证入口为 SteadyPlaybackTest、AutomixAudioThreadExecutionStaticTest、AutomixHandoverTest 和音效测试。离线引擎统计不含真实游戏、声卡驱动及图形负载。
+
+## 2026-12-24 手动交互与输出队列
+
+共享层 PlaybackControls 完成暂停或恢复后唤醒播放监督线程，记忆快照在释放播放器锁后捕获。跳转沿用原有交叠收尾标志并唤醒监督线程，音频端口仍由原所有者写入。AudioSample 以当前排队命令的回调身份过滤已被替换的完成通知。暂停中只 cue，播放中才 jump，进度末端按采样帧边界限制。
+
+连续手动请求覆盖尚未完成的请求时，关闭 AUTOMIX 的普通交接采用 180 ms。启用 AUTOMIX 和普通单次交接保留原策略。手动交接时若上曲已结束，直接以完整增益开始，不启用需要淡化过程恢复的入场滤波。自动分析计划迟触发仍走原有策略。
+
+OpenALAudioDevice 只对 JSyn 音乐流启用 OpenAlPcmSink 的排队上限。写入方把环形缓存、传输中和设备排队帧数合计，正常预算按 100 ms 向上取整到 1024 帧块，至少 5 块。每次观察到驱动耗尽后重启增加 2 块余量，最多增加 8 块，受原物理容量约束。计数沿用 sink 生命周期，重建 sink 后重置。等待沿用原状态锁与停止、清空、关闭通知，不在交互线程清空 PCM。多声道直出等其他写入方保持原容量。验收入口为 AutomixHandoverTest、OpenAlPcmSinkTest、ManualAutomixSelectionStaticTest 与 PlaybackControlsTest。

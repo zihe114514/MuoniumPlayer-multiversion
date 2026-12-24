@@ -59,6 +59,28 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     public Diagnostics diagnostics() {
         return new Diagnostics(contextRate, float32, queueFrames, drainedRestarts, reopenCount);
     }
+    private boolean musicOutput;
+
+    /** Configure the JSyn stream before publishing it to the producer. Other sinks keep full capacity. */
+    public static OpenAlPcmSink openMusic(int sampleRate, int channels) throws IOException {
+        OpenAlPcmSink sink = open(sampleRate, channels);
+        sink.enableMusicPacing();
+        return sink;
+    }
+
+    void enableMusicPacing() {
+        synchronized (state) {
+            musicOutput = true;
+        }
+    }
+
+    // Account for all three stages together. Leave at least four driver blocks and one
+    // refill block. Each observed drain restores two blocks of headroom for this device.
+    static int musicBudget(int rate, long restarts) {
+        int blocks = Math.max(5, (rate + 10 * BLOCK_FRAMES - 1) / (10 * BLOCK_FRAMES));
+        return (blocks + 2 * (int) Math.min(4L, restarts)) * BLOCK_FRAMES;
+    }
+
     private int readSample;
     private int writeSample;
     private int bufferedFrames;
@@ -227,7 +249,12 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                     ensureWritable();
                     if (generation != epoch) throw interrupted("PCM write cancelled by stop/flush", null);
                     if (clearApplied != clearRequested) { awaitState(0L); continue; }
-                    int count = Math.min(remaining, RING_FRAMES - bufferedFrames);
+                    int room = RING_FRAMES - bufferedFrames;
+                    if (musicOutput) {
+                        int pending = bufferedFrames + nativeFrames + inFlightFrames;
+                        room = Math.min(room, Math.max(0, musicBudget(sampleRate, drainedRestarts) - pending));
+                    }
+                    int count = Math.min(remaining, room);
                     if (count == 0) {
                         awaitState(0L);
                         continue;

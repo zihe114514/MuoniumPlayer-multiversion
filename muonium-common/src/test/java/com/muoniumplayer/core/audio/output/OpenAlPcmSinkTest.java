@@ -43,6 +43,34 @@ class OpenAlPcmSinkTest {
         assertThrows(IOException.class, () -> sink.write(new float[2], 0, 1));
     }
 
+    @Test void musicPacingCountsNativeFramesAndReleasesTheWriterWithoutDroppingSamples() throws Exception {
+        FakeDriver driver = new FakeDriver();
+        driver.consume = false;
+        try (OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, driver)) {
+            sink.enableMusicPacing();
+            int budget = OpenAlPcmSink.musicBudget(48000, 0);
+            assertEquals(5120, budget);
+            assertEquals(7168, OpenAlPcmSink.musicBudget(48000, 1));
+            assertTrue(OpenAlPcmSink.musicBudget(96000, 0) >= 9600);
+            float[] pcm = new float[2 * (budget + 1024)];
+            pcm[pcm.length - 1] = .125f;
+            var writer = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    sink.write(pcm, 0, pcm.length / 2);
+                } catch (IOException error) {
+                    throw new AssertionError(error);
+                }
+            });
+            await(() -> sink.diagnostics().queueFrames() == budget && driver.pending == 4);
+            assertFalse(writer.isDone());
+            driver.consume = true;
+            writer.get(3, TimeUnit.SECONDS);
+            sink.drain();
+            assertEquals(pcm.length, driver.received.size());
+            assertEquals(.125f, driver.received.get(pcm.length - 1));
+        }
+    }
+
     @Test void copiesCallerDataAndReusesOneUploadBlockAcrossRingWrap() throws Exception {
         FakeDriver driver = new FakeDriver();
         try (OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, driver)) {
@@ -346,13 +374,13 @@ class OpenAlPcmSinkTest {
         volatile boolean paused;
         volatile Health health = Health.OK;
         String deviceName = "";
-        boolean consume = true;
+        volatile boolean consume = true;
         boolean failOpen;
         boolean failSubmit;
         int opens;
         int closes;
         int channels;
-        int pending;
+        volatile int pending;
         int pendingFrames;
         int maximumPending;
         volatile float gain = 1f;

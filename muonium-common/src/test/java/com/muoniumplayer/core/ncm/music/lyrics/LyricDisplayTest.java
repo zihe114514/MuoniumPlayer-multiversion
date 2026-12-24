@@ -23,6 +23,20 @@ class LyricDisplayTest {
     }
 
     @Test
+    void playbackSeekClearsMotionAndHighlightsTogether() {
+        var line = new LyricLine(0, "abc");
+        var word = new LyricLine.Word("abc", 0, 200);
+        line.words.add(word);
+        word.progress = word.emphasizes[0] = word.alpha = 1;
+        line.shouldUpdatePosition = true;
+        LyricDisplay.resetForSeek(List.of(line), true);
+        assertFalse(line.shouldUpdatePosition);
+        assertEquals(0, word.emphasizes[0]);
+        assertEquals(0, word.progress);
+        assertEquals(0, word.alpha);
+    }
+
+    @Test
     void seekAndLayoutResetRetainSeparateResponsibilities() {
         LyricLine line = new LyricLine(0, "abc");
         var word = new LyricLine.Word("abc", 0, 200);

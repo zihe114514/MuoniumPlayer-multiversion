@@ -89,7 +89,7 @@ public final class OpenALAudioDevice implements AudioDeviceManager {
             synchronized (lifecycle) {
                 if (sink != null) return;
                 try {
-                    OpenAlPcmSink opened = OpenAlPcmSink.open(rate, channels);
+                    OpenAlPcmSink opened = OpenAlPcmSink.openMusic(rate, channels);
                     synchronized (failureState) { terminalFailure = null; sink = opened; }
                     MUSIC.set(opened);
                 }

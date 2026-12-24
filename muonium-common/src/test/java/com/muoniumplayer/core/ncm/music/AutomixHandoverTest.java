@@ -12,6 +12,20 @@ class AutomixHandoverTest {
     private static final AutomixPlan ANALYZED = new AutomixPlan(12000L, 8000L, 4000L,
             1f, false, false, 1f, false, 0L, 0f, "test");
 
+    @Test void rapidPlainSkipStaysShortAndAnEndedDeckNeverMutesTheNewAttack() throws Exception {
+        assertEquals(180L, AutomixHandover.resolve(ANALYZED, 180, false, false, false, 300).overlapMillis());
+        for (boolean enabled : new boolean[]{false, true}) {
+            var ended = AutomixHandover.resolve(ANALYZED, 1200, false, enabled, true, 0);
+            assertTrue(ended.manual());
+            assertFalse(ended.processing());
+            assertEquals(0, ended.overlapMillis());
+            Deck incoming = deck();
+            assertTrue(ended.prepare(incoming));
+            assertTrue(ended.start(deck(), incoming, false, false));
+            assertEquals(1f, incoming.gain);
+        }
+    }
+
     @Test void endedNaturalStartsAtFullGainWithoutAnArtificialFade() throws Exception {
         Deck outgoing = deck(), incoming = deck();
         for (boolean enabled : new boolean[]{false, true}) {

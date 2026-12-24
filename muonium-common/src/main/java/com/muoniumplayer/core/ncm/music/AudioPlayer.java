@@ -329,8 +329,10 @@ public class AudioPlayer {
         if (total <= 0.0f)
             return;
 
-        float safeMillis = Math.max(0.0f, Math.min(total, millis));
+        if (!Float.isFinite(millis)) return;
         try {
+            float seconds = seekSeconds(millis, total, this.player.frames(), this.player.sampleRate());
+            if (!Float.isFinite(seconds)) return;
             // 暂停中挪进度只许挪读头，绝不许出声。AudioSample.jump() 的契约是
             // 「跳转并继续播放，没在播就开播」：暂停时它会把这一路重新接回引擎开始出声，
             // 而播放意图（playRequested）仍是 false —— 界面照旧画着播放键，用户再按一下
@@ -339,9 +341,9 @@ public class AudioPlayer {
             // 从那里续上。判据用播放意图而不是引擎瞬时状态：play() 命令排队后到引擎真正
             // 开播之间有一个窗口，那里意图已是要播、引擎还没动，此时拖动进度条必须继续播。
             if (this.playRequested) {
-                this.player.jump(safeMillis / 1000F);
+                this.player.jump(seconds);
             } else {
-                this.player.cue(safeMillis / 1000F);
+                this.player.cue(seconds);
             }
             this.player.resyncTimeStretch();
             this.player.amp(effectiveAmp());
@@ -350,6 +352,17 @@ public class AudioPlayer {
         } catch (RuntimeException ignored) {
             // 定位是尽力而为。畸形流绝不能让界面崩溃。
         }
+    }
+
+    // The displayed duration is rounded to milliseconds. At 100% it can exceed the
+    // last sample. Use the same float multiplication and rounding as AudioSample.
+    static float seekSeconds(float millis, float total, int frames, int rate) {
+        if (frames <= 0 || rate <= 0) return Float.NaN;
+        float seconds = Math.max(0f, Math.min(millis, total)) / 1000F;
+        if (Math.round(seconds * rate) < frames) return seconds;
+        seconds = (frames - 1) / (float) rate;
+        while (Math.round(seconds * rate) >= frames) seconds = Math.nextDown(seconds);
+        return seconds;
     }
 
     /**

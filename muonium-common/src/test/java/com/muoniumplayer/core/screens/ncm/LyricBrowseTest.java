@@ -21,6 +21,18 @@ class LyricBrowseTest {
         assertEquals(0, visible.offset());
     }
 
+    @Test void directScrubCancelsAnInFlightClockSpringOnTheSameFrame() {
+        var motion = new LyricScrollMotion();
+        var lines = java.util.List.of(new LyricLine(0, "a"), new LyricLine(10000, "b"));
+        double[] top = {0, 100};
+        motion.apply(lines, top, 20, 0, 0, false, false);
+        motion.apply(lines, top, -80, 1, 10000, false, false);
+        motion.snapToPlayhead();
+        motion.apply(lines, top, 45, 0, 0, false, true);
+        assertEquals(45, lines.get(0).posY);
+        assertEquals(145, lines.get(1).posY);
+    }
+
     @Test void pausedClockAndDragPreviewUseSeparateInputs() {
         var paused = new PlaybackSnapshot(1, 1, 100, 2000, false, null, null);
         assertEquals(0, LyricTimeline.position(paused, false, false, .8));

@@ -8,6 +8,20 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlaybackControlsTest {
+    @Test void seekAtRightEdgeAlwaysMapsToAPlayableFrame() {
+        for (int rate : new int[]{44100, 48000, 96000, 192000}) {
+            for (int frames : new int[]{rate - 1, rate, 1800 * rate, Integer.MAX_VALUE}) {
+                float duration = Math.round((float) frames / rate * 1000);
+                float seconds = AudioPlayer.seekSeconds(duration, duration, frames, rate);
+                int frame = Math.round(seconds * rate);
+                assertTrue(frame >= 0 && frame < frames);
+                assertTrue(frames - frame < 512);
+            }
+        }
+        assertEquals(.25f, AudioPlayer.seekSeconds(250, 1000, 48000, 48000));
+        assertEquals(0f, AudioPlayer.seekSeconds(-1, 1000, 48000, 48000));
+    }
+
     @Test void invalidValuesNeverReachTransport() {
         assertFalse(CloudMusic.seekByMillis(Float.NaN));
         assertFalse(CloudMusic.seekToMillis(Float.POSITIVE_INFINITY));

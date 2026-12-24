@@ -278,6 +278,7 @@ public class AudioSample extends SoundObject {
 		// FIXME 这目前仅适用于*播放*文件，如果
 		// @param time 要跳到的位置，单位秒
 		if (this.setStartTime(time)) {
+			activeCallback = null;
 			this.player.dataQueue.clear();
 			// 如果调用jump()时文件没有播放，只需启动
 			// 当前播放为循环，则所有循环信息都会丢失
@@ -335,7 +336,9 @@ public class AudioSample extends SoundObject {
 		QueueDataCommand cmd = this.player.dataQueue.createQueueDataCommand(this.sample, startFrame, numFrames);
 		// TODO setAutoStop(true) ?
 		// 始终使用当前采样播放器
-		cmd.setCallback(new PlaybackFinishedCallback());
+		PlaybackFinishedCallback callback = new PlaybackFinishedCallback();
+		activeCallback = callback;
+		cmd.setCallback(callback);
 		// TODO how to loop indefinitely??
 		// TODO 如何无限循环？？
 		// 首次播放之后*重复*的次数
@@ -444,8 +447,13 @@ public class AudioSample extends SoundObject {
 	 * cue) {this.cue(cue); this.loop(rate, pos, amp, add);}
 	 */
 
+	// Queue clear is asynchronous. A finish already pending on the engine must not
+	// stop a replacement command, or turn a paused seek into end-of-track.
+	private volatile PlaybackFinishedCallback activeCallback;
+
 	private class PlaybackFinishedCallback implements UnitDataQueueCallback {
 		public void finished(QueueDataEvent event) {
+			if (activeCallback != this) return;
 			lastEndNanos = System.nanoTime();
 			stop();
 
@@ -456,7 +464,7 @@ public class AudioSample extends SoundObject {
 		public void looped(QueueDataEvent event) {
 		}
 		public void started(QueueDataEvent event) {
-			if (firstReadNanos == 0L) firstReadNanos = System.nanoTime();
+			if (activeCallback == this && firstReadNanos == 0L) firstReadNanos = System.nanoTime();
 		}
 	}
 
@@ -473,7 +481,9 @@ public class AudioSample extends SoundObject {
 		// 只有queueImmediate()保证对.hasMore()的直接后续调用返回true
 		QueueDataCommand cmd = this.player.dataQueue.createQueueDataCommand(this.sample, startFrame, numFrames);
 		configurePlaybackCommand(cmd);
-		cmd.setCallback(new PlaybackFinishedCallback());
+		PlaybackFinishedCallback callback = new PlaybackFinishedCallback();
+		activeCallback = callback;
+		cmd.setCallback(callback);
 		this.player.getSynthesizer().queueCommand(cmd);
 		this.isPlayingAtLeastUntil = System.currentTimeMillis() + 50;
 		this.isPlaying = true;
@@ -681,6 +691,7 @@ public class AudioSample extends SoundObject {
 	 * 一次性设置多个参数。
 	 **/
 	public void stop() {
+		activeCallback = null;
 		super.stop();
 		this.player.dataQueue.clear();
 		this.isPlaying = false;

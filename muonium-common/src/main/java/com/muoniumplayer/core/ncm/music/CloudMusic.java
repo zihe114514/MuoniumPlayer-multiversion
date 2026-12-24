@@ -821,6 +821,10 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
+    static void wakePlaybackOwner() {
+        if (playThread instanceof PlayThread owner) owner.selectionSignal.signal();
+    }
+
     /** 切歌/队列推进等终态边界：无条件落盘。任何线程可调，store 内部自锁。 */
     static void notePlaybackEvent() {
         PlaybackResumeStore.requestSave(playList, curIdx, currentPlaybackPositionMillis(),
@@ -3660,6 +3664,7 @@ public class CloudMusic implements SharedConstants {
          */
         void recordSeek() {
             if (automixPlayback.isActive()) seekDuringFadeRequested = true;
+            selectionSignal.signal();
         }
 
         /**
@@ -4308,7 +4313,10 @@ public class CloudMusic implements SharedConstants {
             ArmedTrack track = selection.ready;
             if (track == null || track.deck == null || !track.deck.isPrepared()) return false;
             if (outgoing.isPausing() && !outgoing.isFinished()) return false;
-            return performAutomixHandover(outgoing, track, MANUAL_SKIP_FADE_MILLIS, selection);
+            // Only shorten plain repeated skips. Keep analyzed transitions and manual DSP intact.
+            long fade = selection.repeating && !AutomixSettings.isEnabled()
+                    ? 180L : MANUAL_SKIP_FADE_MILLIS;
+            return performAutomixHandover(outgoing, track, fade, selection);
         }
 
         private void cancelManualSelection() {
