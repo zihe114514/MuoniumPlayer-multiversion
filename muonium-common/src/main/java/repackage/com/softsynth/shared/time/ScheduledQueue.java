@@ -26,18 +26,30 @@ import java.util.TreeMap;
  */
 public class ScheduledQueue<T> {
     private final SortedMap<TimeStamp, List<T>> timeNodes;
+    private volatile TimeStamp earliest;
+
+    /** A negative result needs neither a timestamp allocation nor the producer monitor. */
+    public boolean due(double now) {
+        TimeStamp head = earliest;
+        return head != null && Double.compare(head.getTime(), now) <= 0;
+    }
+
+    private void refreshHead() {
+        earliest = timeNodes.isEmpty() ? null : timeNodes.firstKey();
+    }
 
     public ScheduledQueue() {
         timeNodes = new TreeMap<>();
     }
 
     public boolean isEmpty() {
-        return timeNodes.isEmpty();
+        return earliest == null;
     }
 
     public synchronized void add(TimeStamp time, T obj) {
         List<T> timeList = timeNodes.computeIfAbsent(time, k -> new LinkedList<>());
         timeList.add(obj);
+        if (earliest == null || time.compareTo(earliest) < 0) earliest = time;
     }
 
     public synchronized List<T> removeNextList(TimeStamp time) {
@@ -47,6 +59,7 @@ public class ScheduledQueue<T> {
             // 为指定时间之前的最低时间或等于指定时间。
             if (lowestTime.compareTo(time) <= 0) {
                 timeList = timeNodes.remove(lowestTime);
+                refreshHead();
             }
         }
         return timeList;
@@ -63,6 +76,7 @@ public class ScheduledQueue<T> {
                     next = timeList.remove(0);
                     if (timeList.isEmpty()) {
                         timeNodes.remove(lowestTime);
+                        refreshHead();
                     }
                 }
             }
@@ -72,9 +86,10 @@ public class ScheduledQueue<T> {
 
     public synchronized void clear() {
         timeNodes.clear();
+        earliest = null;
     }
 
-    public TimeStamp getNextTime() {
+    public synchronized TimeStamp getNextTime() {
         return timeNodes.firstKey();
     }
 

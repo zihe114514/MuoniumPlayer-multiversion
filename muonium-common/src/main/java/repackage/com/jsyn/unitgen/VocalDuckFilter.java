@@ -75,6 +75,9 @@ public class VocalDuckFilter extends FilterLowShelf {
     private double lowState;
     private double midState;
     private int cachedRate;
+    private int slewFrames;
+    private double slew;
+    private double manualLowAlpha, manualMidAlpha, lowAlphaNormal, midAlphaNormal;
     private int computedRate;
 
     private double highB0 = 1.0, highB1, highB2, highA1, highA2;
@@ -146,11 +149,20 @@ public class VocalDuckFilter extends FilterLowShelf {
             if (rate <= 0) rate = 44_100;
             this.cachedRate = rate;
         }
-        double coefficient = 1.0 - Math.exp(-frames / (SLEW_SECONDS * rate));
         double target = this.targetDepth;
+        double targetMid = this.targetMidGainDb, targetHigh = this.targetHighGainDb;
+        if (target == 0.0 && currentDepth == 0.0 && targetMid == 0.0 && currentMidGainDb == 0.0
+                && targetHigh == 0.0 && currentHighGainDb == 0.0) {
+            clearBandState();
+            return;
+        }
+        if (slewFrames != frames) {
+            slewFrames = frames;
+            slew = 1.0 - Math.exp(-frames / (SLEW_SECONDS * rate));
+        }
+        double coefficient = slew;
         this.currentDepth += (target - this.currentDepth) * coefficient;
         if (Math.abs(target - this.currentDepth) < DEPTH_EPSILON) this.currentDepth = target;
-        double targetMid = this.targetMidGainDb, targetHigh = this.targetHighGainDb;
         this.currentMidGainDb += (targetMid - this.currentMidGainDb) * coefficient;
         this.currentHighGainDb += (targetHigh - this.currentHighGainDb) * coefficient;
         boolean toneFlat = Math.abs(this.currentMidGainDb) < .002 && Math.abs(this.currentHighGainDb) < .002
@@ -166,12 +178,8 @@ public class VocalDuckFilter extends FilterLowShelf {
         boolean mono = this.monoFallback;
         double depth = this.currentDepth;
         boolean manualBands = this.transitionToneBands;
-        double lowAlpha = manualBands
-                ? 1.0 - Math.exp(-2.0 * Math.PI * Math.min(4_200.0, rate * .45) / rate)
-                : 1.0 - Math.exp(-1.0 / (.004 * rate));
-        double midAlpha = manualBands
-                ? 1.0 - Math.exp(-2.0 * Math.PI * Math.min(280.0, rate * .20) / rate)
-                : 1.0 - Math.exp(-1.0 / (.012 * rate));
+        double lowAlpha = manualBands ? manualLowAlpha : lowAlphaNormal;
+        double midAlpha = manualBands ? manualMidAlpha : midAlphaNormal;
         double midGain = Math.pow(10.0, this.currentMidGainDb / 20.0);
         double highGain = Math.pow(10.0, this.currentHighGainDb / 20.0);
         for (int i = start; i < limit; i++) {
@@ -224,6 +232,10 @@ public class VocalDuckFilter extends FilterLowShelf {
 
     /** Robert Bristow-Johnson 配方书中的高通和低通，按实际帧速率推导。 */
     private void updateBand(int rate) {
+        manualLowAlpha = 1.0 - Math.exp(-2.0 * Math.PI * Math.min(4_200.0, rate * .45) / rate);
+        manualMidAlpha = 1.0 - Math.exp(-2.0 * Math.PI * Math.min(280.0, rate * .20) / rate);
+        lowAlphaNormal = 1.0 - Math.exp(-1.0 / (.004 * rate));
+        midAlphaNormal = 1.0 - Math.exp(-1.0 / (.012 * rate));
         double highHz = Math.max(20.0, Math.min(rate * .45, HIGH_PASS_HZ));
         double w0 = 2.0 * Math.PI * highHz / rate;
         double cos = Math.cos(w0);

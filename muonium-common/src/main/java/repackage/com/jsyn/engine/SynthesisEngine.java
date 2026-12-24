@@ -156,7 +156,7 @@ public class SynthesisEngine implements Synthesizer {
     private InterleavingBuffer inputBuffer;
     private InterleavingBuffer outputBuffer;
     private double inverseNyquist;
-    private long frameCount;
+    private volatile long frameCount;
     private boolean pullDataEnabled = true;
     private boolean useRealTime = true;
     private boolean started;
@@ -164,7 +164,7 @@ public class SynthesisEngine implements Synthesizer {
     private double framePeriod = 1.0 / frameRate;
 
     // 添加到合成器的所有单元的列表。
-    private final ArrayList<UnitGenerator> allUnitList = new ArrayList<>();
+    private final java.util.Set<UnitGenerator> allUnitList = java.util.concurrent.ConcurrentHashMap.newKeySet();
     // 运行单元列表。
     private final ArrayList<UnitGenerator> runningUnitList = new ArrayList<>();
     // 由于自动停止而停止的设备列表。
@@ -244,6 +244,7 @@ public class SynthesisEngine implements Synthesizer {
         }
 
         int deinterleave(int inIndex) {
+            if (blockBuffers.length == 0) return inIndex;
             for (int jf = 0; jf < Synthesizer.FRAMES_PER_BLOCK; jf++) {
                 for (ChannelBlockBuffer buffer : blockBuffers) {
                     buffer.values[jf] = interleavedBuffer[inIndex++];
@@ -253,6 +254,15 @@ public class SynthesisEngine implements Synthesizer {
         }
 
         int interleave(int outIndex) {
+            if (blockBuffers.length == 2) {
+                double[] left = blockBuffers[0].values;
+                double[] right = blockBuffers[1].values;
+                for (int i = 0; i < Synthesizer.FRAMES_PER_BLOCK; i++) {
+                    interleavedBuffer[outIndex++] = left[i];
+                    interleavedBuffer[outIndex++] = right[i];
+                }
+                return outIndex;
+            }
             for (int jf = 0; jf < Synthesizer.FRAMES_PER_BLOCK; jf++) {
                 for (ChannelBlockBuffer buffer : blockBuffers) {
                     interleavedBuffer[outIndex++] = buffer.values[jf];
@@ -520,10 +530,9 @@ public class SynthesisEngine implements Synthesizer {
                 inIndex = inputBuffer.deinterleave(inIndex);
             }
 
-            TimeStamp timeStamp = createTimeStamp();
             // 请尝试将此内容放在这里，以便收到带有时间戳的事件
             // 稍后计划
-            processScheduledCommands(timeStamp);
+            if (commandQueue.due(getCurrentTime())) processScheduledCommands(createTimeStamp());
             clearBlockBuffers();
             synthesizeBuffer();
 
@@ -555,7 +564,8 @@ public class SynthesisEngine implements Synthesizer {
         while (timeList != null) {
             while (!timeList.isEmpty()) {
                 ScheduledCommand command = timeList.remove(0);
-                logger.fine("repackage/processing " + command + ", at time " + timeStamp.getTime());
+                if (logger.isLoggable(java.util.logging.Level.FINE))
+                    logger.fine("repackage/processing " + command + ", at time " + timeStamp.getTime());
                 command.run();
             }
             // 获取给定时刻的下一组命令。
@@ -568,7 +578,8 @@ public class SynthesisEngine implements Synthesizer {
         if ((Thread.currentThread() == engineThread) && (timeStamp.getTime() <= getCurrentTime())) {
             command.run();
         } else {
-            logger.fine("scheduling " + command + ", at time " + timeStamp.getTime());
+            if (logger.isLoggable(java.util.logging.Level.FINE))
+                logger.fine("scheduling " + command + ", at time " + timeStamp.getTime());
             commandQueue.add(timeStamp, command);
         }
     }

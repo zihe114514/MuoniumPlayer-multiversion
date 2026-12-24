@@ -25,6 +25,10 @@ final class SpectrumCapture {
 
     boolean hasFrame() { return slot.get() == READY; }
 
+    void acceptLive(double[] pcm, int channels, int rate) {
+        if (leaseUntil != 0L) accept(pcm, channels, rate, System.nanoTime());
+    }
+
     void accept(double[] pcm, int channels, int rate, long now) {
         if (!requested(now) || pcm == null || channels < 1 || rate < 8000) return;
         if (lastAccepted == 0L || now - lastAccepted > 250_000_000L || ringRate != rate) {

@@ -1039,8 +1039,39 @@ public class Music {
         return isNetease() && fee == 4;
     }
 
+    // UI and playback ticks repeatedly read the same identity. Bound storage per thread,
+    // independent of playlist length, without retaining a Music, image or texture handle.
+    private static final ThreadLocal<RecentKey> RECENT_KEY = ThreadLocal.withInitial(RecentKey::new);
+    private static final class RecentKey {
+        MusicPlatform platform;
+        Locale locale;
+        long id;
+        String key;
+        String coverKey;
+        Location main, small, blurred, dynamic;
+    }
+
     public String getStableKey() {
-        return getSource().name().toLowerCase() + '_' + Long.toUnsignedString(id);
+        RecentKey last = RECENT_KEY.get();
+        MusicPlatform platform = getSource();
+        Locale locale = Locale.getDefault();
+        if (last.platform != platform || last.id != id || last.locale != locale) {
+            last.key = platform.name().toLowerCase(locale) + '_' + Long.toUnsignedString(id);
+            last.platform = platform;
+            last.id = id;
+            last.locale = locale;
+        }
+        return last.key;
+    }
+
+    private RecentKey artwork() {
+        String key = getStableKey();
+        RecentKey last = RECENT_KEY.get();
+        if (!key.equals(last.coverKey)) {
+            last.coverKey = key;
+            last.main = last.small = last.blurred = last.dynamic = null;
+        }
+        return last;
     }
 
     /**
@@ -1062,19 +1093,27 @@ public class Music {
     }
 
     public final Location getCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover.png");
+        RecentKey last = artwork();
+        if (last.main == null) last.main = Location.of("muonium/textures/music/" + last.coverKey + "/cover.png");
+        return last.main;
     }
 
     public final Location getBlurredCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover_blurred.png");
+        RecentKey last = artwork();
+        if (last.blurred == null) last.blurred = Location.of("muonium/textures/music/" + last.coverKey + "/cover_blurred.png");
+        return last.blurred;
     }
 
     /** 网易云提供受支持的动态图时为动画封面纹理；否则不存在。 */
     public final Location getDynamicCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover_dynamic.png");
+        RecentKey last = artwork();
+        if (last.dynamic == null) last.dynamic = Location.of("muonium/textures/music/" + last.coverKey + "/cover_dynamic.png");
+        return last.dynamic;
     }
     public final Location getSmallCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover_small.png");
+        RecentKey last = artwork();
+        if (last.small == null) last.small = Location.of("muonium/textures/music/" + last.coverKey + "/cover_small.png");
+        return last.small;
     }
 
     public String getArtistsName() {

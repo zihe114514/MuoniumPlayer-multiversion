@@ -24,6 +24,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CoverPipelineTest {
+    @Test void repeatedIdentityReadsObservePlatformChangesAndQueueCopies() {
+        Music song = copy();
+        String original = song.getStableKey();
+        Location originalCover = song.getCoverLocation();
+        assertSame(original, song.getStableKey());
+        assertSame(originalCover, song.getCoverLocation());
+        song.setSource(com.muoniumplayer.core.ncm.music.MusicPlatform.QQ);
+        assertNotEquals(original, song.getStableKey());
+        assertNotEquals(originalCover, song.getCoverLocation());
+        assertEquals(originalCover, copy().getCoverLocation());
+        assertNotEquals(song.getCoverLocation(), song.getSmallCoverLocation());
+        assertNotEquals(song.getDynamicCoverLocation(), song.getBlurredCoverLocation());
+    }
+
     @Test void rapidSelectionsDropOldArtworkButAllowAnActualConsumerToAdoptThePair() {
         var requests = new CoverRequests();
         var selected = new java.util.concurrent.atomic.AtomicInteger();

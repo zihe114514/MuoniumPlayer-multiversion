@@ -44,7 +44,7 @@ public class RafFloatSample extends FloatSample {
         return prefetch.read(index);
     }
 
-    boolean closed = false;
+    private volatile boolean closed;
 
     @Override
     @SneakyThrows
@@ -52,8 +52,7 @@ public class RafFloatSample extends FloatSample {
 
         closed = true;
 
-        // 先让预取线程停下再去关 RAF：shutdown 会取一次 SYNC 锁，
-        // 返回之后预取线程不可能再碰那个文件句柄（见 PrefetchRing.loop 的双重 running 核对）。
+        // Wake the parked worker and wait for it before releasing the file.
         prefetch.shutdown();
 
         if (this.reader != null)
@@ -122,9 +121,9 @@ public class RafFloatSample extends FloatSample {
      *
      * <h3>正确性骨架</h3>
      * <ul>
-     *   <li><b>单字段有效性</b>：数据先落入 {@code ring}，随后才 volatile 发布 {@code written}。
-     *       读侧只依赖这一个锚点判定「index 落在 [written-VALID_SPAN, written)」。
-     *       只用一个 volatile，基址/长度各读到一半的撕裂组合从根上不存在。</li>
+     *   <li>The volatile end publishes completed copies. A seek outside the ring also sets a
+     *       new lower bound, so a second seek cannot expose older, unrelated sample slots.
+     *       A full spare window protects the consumer while the next window is copied.</li>
      *   <li><b>掩码防乒乓撕裂</b>：{@code VALID_SPAN = RING - WINDOW} 保证生产者写入
      *       [written, written+WINDOW) 时触碰的槽位只别名到 written-RING 之前的旧位置——
      *       按上面的判据那些位置一律无效，消费者读不到正被覆写的槽。</li>
@@ -148,14 +147,13 @@ public class RafFloatSample extends FloatSample {
         static final int RING = 64 * 1024;
         /** 单字段有效半径；留一个窗口的掩码余量防乒乓撕裂（见类注释）。 */
         static final int VALID_SPAN = RING - WINDOW;
-        /** 预取线程的歇拍时长；也是流控已满／EOF 之后的轮询间隔。 */
-        private static final long IDLE_POLL_MILLIS = 20L;
-
         private final RafWAVEFileParser.StreamedByteDataReader reader;
         private final float[] ring = new float[RING];
 
         /** 数据先落 ring、再发布到这里；读侧唯一的有效性锚点。 */
         private volatile long written;
+        // Only a reposition by the single consumer (or a silent prepare) starts a new span.
+        private long contiguousStart;
         /** 消费者的粗略位置（仅流控用；窗口边界处顺手刷一次，一次 volatile 写）。 */
         private volatile long consumed;
 
@@ -165,7 +163,7 @@ public class RafFloatSample extends FloatSample {
 
         private final Object SYNC = new Object();
         private boolean failureLogged;
-        private Thread worker;
+        private volatile Thread worker;
 
         PrefetchRing(RafWAVEFileParser.StreamedByteDataReader reader) {
             this.reader = reader;
@@ -217,7 +215,10 @@ public class RafFloatSample extends FloatSample {
                 try {
                     long cursor = base;
                     long preparedUntil = (long) interleavedIndex + PREPARED_STARTUP_SPAN;
-                    boolean containsCue = false;
+                    long end = written;
+                    boolean containsCue = interleavedIndex >= contiguousStart && interleavedIndex < end
+                            && interleavedIndex >= end - VALID_SPAN;
+                    if (containsCue) cursor = end;
                     while (cursor < preparedUntil) {
                         float[] got = reader.read(cursor * reader.getSampleSizeInBytes());
                         if (got == null || got.length == 0) break;
@@ -230,6 +231,7 @@ public class RafFloatSample extends FloatSample {
                     }
                     if (!containsCue) return false;
                     consumed = base;
+                    java.util.concurrent.locks.LockSupport.unpark(worker);
                     return true;
                 } catch (Throwable t) {
                     logFailure(t);
@@ -243,9 +245,11 @@ public class RafFloatSample extends FloatSample {
             if (index < 0)
                 return 0.0;
             long w = written;
-            if (index < w && index >= w - VALID_SPAN) {
-                if ((index & (WINDOW - 1)) == 0)
+            if (index < w && index >= w - VALID_SPAN && index >= contiguousStart) {
+                if ((index & (WINDOW - 1)) == 0 && consumed != index) {
                     consumed = index;
+                    java.util.concurrent.locks.LockSupport.unpark(worker);
+                }
                 return ring[index & (RING - 1)];
             }
             return slow(index);
@@ -259,10 +263,12 @@ public class RafFloatSample extends FloatSample {
             synchronized (SYNC) {
                 slowReads++;
                 long w = written;
-                if (index < w && index >= w - VALID_SPAN) {
+                if (index < w && index >= w - VALID_SPAN && index >= contiguousStart) {
                     // 进锁之前预取线程刚好发布：命中即可，不必再读。
-                    if ((index & (WINDOW - 1)) == 0)
+                    if ((index & (WINDOW - 1)) == 0 && consumed != index) {
                         consumed = index;
+                        java.util.concurrent.locks.LockSupport.unpark(worker);
+                    }
                     return ring[index & (RING - 1)];
                 }
                 float[] got;
@@ -280,8 +286,9 @@ public class RafFloatSample extends FloatSample {
                 publish(index, got);
                 // 跳变后的消费位置必须由读线程自己登记，预取线程不会替它知道。
                 consumed = index;
+                java.util.concurrent.locks.LockSupport.unpark(worker);
                 w = written;
-                if (index < w && index >= w - VALID_SPAN) {
+                if (index < w && index >= w - VALID_SPAN && index >= contiguousStart) {
                     return ring[index & (RING - 1)];
                 }
                 return 0.0;
@@ -302,8 +309,8 @@ public class RafFloatSample extends FloatSample {
             if (len > first) {
                 System.arraycopy(got, first, ring, 0, len - first);
             }
+            if (base != written) contiguousStart = base;
             written = base + len;
-            SYNC.notifyAll();
         }
 
         /** 预取线程主循环：领先消费位置不足一个有效半径就补读一个窗口。 */
@@ -314,25 +321,18 @@ public class RafFloatSample extends FloatSample {
                         if (!running)
                             return;
                         long w = written;
-                        if (w - consumed >= VALID_SPAN) {
-                            // 领先量已够（或播放暂停/慢于预取）：歇一拍再看。
-                            SYNC.wait(IDLE_POLL_MILLIS);
-                            continue;
+                        if (w - consumed < VALID_SPAN) {
+                            float[] got = reader.read(w * reader.getSampleSizeInBytes());
+                            if (got != null && got.length != 0) {
+                                publish(w, got);
+                                continue;
+                            }
                         }
-                        // 读盘与解码都在锁内：StreamedByteDataReader 的文件指针与
-                        // 解码缓冲不是线程安全的，读侧应急读靠同一把锁与这里串行。
-                        float[] got = reader.read(w * reader.getSampleSizeInBytes());
-                        if (got == null || got.length == 0) {
-                            // EOF：数据不会凭空多出来，歇一拍等可能的 seek。
-                            SYNC.wait(IDLE_POLL_MILLIS);
-                            continue;
-                        }
-                        publish(w, got);
                     }
-                } catch (InterruptedException ie) {
-                    // shutdown() 的 notify 或 spurious wake：回外层核对 running。
-                    if (!running)
-                        return;
+                    // Park outside the reader lock. A consumer crossing a window, a new cue,
+                    // or shutdown leaves a permit even if it raced this transition.
+                    if (running) java.util.concurrent.locks.LockSupport.park(this);
+                    if (Thread.interrupted() && !running) return;
                 } catch (Throwable t) {
                     // 熄火即退：之后所有 miss 由读侧自己应急读，等价旧行为。
                     logFailure(t);
@@ -343,17 +343,15 @@ public class RafFloatSample extends FloatSample {
 
         /**
          * 停预取线程。返回语义是「线程已退出或无法等待」：
-         * 先置标志、取锁唤醒，再带超时 join（cleanUp 走的是释放路径，
+         * 先置标志、送达唤醒许可，再带超时 join（cleanUp 走的是释放路径，
          * 等这一两毫秒换「返回后绝无可能再碰文件句柄」的确定性是划算的；
          * 等不到也只是极小概率漏等一个已无关紧要的守护线程——RAF 由调用方随后关闭，
          * 预取线程此后至多再空转一次循环即退出）。
          */
         void shutdown() {
             running = false;
-            synchronized (SYNC) {
-                SYNC.notifyAll();
-            }
             Thread thread = worker;
+            java.util.concurrent.locks.LockSupport.unpark(thread);
             worker = null;
             if (thread == null) return;
             try {

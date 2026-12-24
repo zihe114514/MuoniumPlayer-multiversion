@@ -202,6 +202,14 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     @Override public int outputChannels() { return outputChannels; }
     @Override public boolean usesFloat32() { return float32; }
 
+    // Writers and all control changes signal state. While queued, discount the whole current
+    // native buffer (possibly almost consumed) and wake well before the remaining audio runs out.
+    static long pollMillis(boolean inactive, int queued, int buffered, int rate) {
+        if (inactive || (queued == 0 && buffered == 0)) return 32L;
+        if (queued <= BLOCK_FRAMES || rate <= 0) return 2L;
+        return Math.min(6L, Math.max(2L, (queued - BLOCK_FRAMES) * 1000L / rate / 8L));
+    }
+
     @Override
     public void write(float[] samples, int offset, int frames) throws IOException {
         Objects.requireNonNull(samples, "samples");
@@ -462,7 +470,7 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                     if (!needStallReopen && frames == 0 && !closing
                             && controlApplied == controlRequested
                             && reopenApplied == reopenRequested) {
-                        state.wait(2L);
+                        state.wait(pollMillis(paused || !accepting, queued, bufferedFrames, sampleRate));
                     }
                 }
                 if (needStallReopen) {

@@ -68,6 +68,26 @@ class RafFloatSampleTest {
     }
 
     @Test
+    void repeatedShortReverseSeekDoesNotExposeSlotsFromThePreviousSpan() throws Exception {
+        Path path = temp.resolve("reverse.wav");
+        writeWav(path, 200_000, 2, 48000);
+        RafFloatSample sample = load(path, 200_000, 2);
+        try {
+            assertTrue(sample.preparePlaybackAt(0));
+            long misses = sample.slowReadCount();
+            for (int i = 0; i < 8192; i++) assertEquals(valueAt(i), sample.readDouble(i), 2e-4);
+            assertEquals(misses, sample.slowReadCount());
+            for (int position : new int[]{398000, 392000, 381000, 165000, 155000, 5000, 0}) {
+                assertEquals(valueAt(position), sample.readDouble(position), 2e-4);
+                assertEquals(valueAt(position + 1), sample.readDouble(position + 1), 2e-4);
+            }
+        } finally {
+            sample.cleanUp();
+        }
+        assertFalse(sample.prefetchAlive());
+    }
+
+    @Test
     void sequentialReadsHitPrefetchAfterWarmup() throws Exception {
         // 覆盖多个环深：跨过 64K 边界后靠的是预取线程持续补窗，不是初始命中。
         Path file = temp.resolve("seq.wav");

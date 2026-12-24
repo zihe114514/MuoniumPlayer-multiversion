@@ -230,3 +230,11 @@ CloudMusic 保留普通起播、手动交接和监督入口。PairEnvelopeWarmup
 连续点击在 24 毫秒内仍沿用原合并策略。两次连续替换未完成的目标后，若相邻操作间隔为 24 至不足 135 毫秒，非本地目标先探测完整缓存，未命中时才把取址留到间隔加 15 毫秒、最多 145 毫秒后。等待从点击时起计，未占用选曲池。当前歌曲结束可提前唤醒。已取得的预备牌、在途移交和正常单击沿用直接路径。
 
 验证入口为 PreparationScheduleTest、ManualAutomixSelectionTest、AutomixHandoverTest、PlaybackPerformanceTest、ProgressiveQueueTest。手动连按探针使用受控阻塞的假音源，不能用于推断真实网络起播耗时。
+
+## 2026-12-24 持续播放与引擎登记
+
+适用于共享 JSyn 及 processing.sound 代码。按 SynthesisEngine.generateNextBuffer 的原顺序生成，每块仍为 8 帧，每次写出 8 块。ScheduledQueue 在锁内维护下一时间戳，合成线程仅在命令到期时获取队列锁。双声道使用同序交错写入，其他布局沿用通用循环。UnitGenerator 在端口注册时按命名表顺序保留上游输入。重复注册同名端口需重建输入顺序。getPorts 交付可变视图后沿用原表遍历，确保外部移除端口后仍能正确拉取。反馈环的帧号检查、输出观察与完成屏障顺序不变。
+
+Engine.stop 先提交断线，再主动注销该来源。非音频线程发出的断线命令可能尚在队列内，不能用 isConnected 的旧值决定是否释放登记。合成器与宿主各自的登记采用并发集合。重启时清理登记，播放同一实例时重新加入，已排队的命令仍由原线程按序消费。此注销只影响登记，实际信号连接仍由端口命令处理。
+
+FilterLowShelf 与 VocalDuckFilter 仅在当前值和目标值都处于直通时略过平滑系数计算。帧数改变时重新计算平滑系数，分频系数沿原采样率初始化，增益、历史清理和对输出的运算顺序维持原契约。验证入口为 SteadyPlaybackTest、AutomixAudioThreadExecutionStaticTest、AutomixHandoverTest 和音效测试。离线引擎统计不含真实游戏、声卡驱动及图形负载。

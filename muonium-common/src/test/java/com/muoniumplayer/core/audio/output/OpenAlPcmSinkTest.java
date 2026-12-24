@@ -20,6 +20,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(15)
 class OpenAlPcmSinkTest {
+    @Test void pollPacingStaysResponsiveAtLowHeadroom() {
+        assertEquals(2, OpenAlPcmSink.pollMillis(false, 0, 128, 48000));
+        assertEquals(2, OpenAlPcmSink.pollMillis(false, 1024, 8192, 48000));
+        assertEquals(2, OpenAlPcmSink.pollMillis(false, 4096, 8192, 192000));
+        assertEquals(6, OpenAlPcmSink.pollMillis(false, 4096, 8192, 48000));
+        assertEquals(32, OpenAlPcmSink.pollMillis(false, 0, 0, 48000));
+        assertEquals(32, OpenAlPcmSink.pollMillis(true, 2048, 512, 48000));
+    }
+
     @Test void ownsEveryDriverCallOnOneDedicatedThreadAndClosesOnce() throws Exception {
         FakeDriver driver = new FakeDriver();
         OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, driver);

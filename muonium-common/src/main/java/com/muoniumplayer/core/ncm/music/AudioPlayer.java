@@ -1366,6 +1366,9 @@ public class AudioPlayer {
                 throw new IllegalStateException("音频声道布局不受支持（" + channels
                         + " 声道）：" + file.getName());
             }
+            // Cold starts enter play() without the prepared-deck cue path. Seed the file on
+            // this loading worker. Non-streamed samples need no window and return false.
+            candidate.preparePlaybackWindowAt(0);
             return candidate;
         }
 
