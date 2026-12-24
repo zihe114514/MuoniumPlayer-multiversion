@@ -524,6 +524,9 @@ public final class YouTubeMusicService {
             byte[] body = response.body() == null ? new byte[0] : response.body();
             String range = response.headers().firstValue("content-range").orElse("");
             long declared = contentRangeTotal(range);
+            if (!matchesWindow(status, offset, total, range, body.length)) {
+                throw new IOException("YouTube 音频分段位置或长度变化");
+            }
             if (declared > 0) total = declared;
             if (status == 200 && total <= 0) total = offset + body.length;
             if (body.length == 0) throw new IOException("YouTube 音频段是空的 (offset " + offset + ")");
@@ -552,6 +555,15 @@ public final class YouTubeMusicService {
     static int availableTotal(long total) {
         if (total <= 0L) return 0;
         return (int) Math.min(total, (long) Integer.MAX_VALUE);
+    }
+
+    static boolean matchesWindow(int status, long offset, long total, String range, int length) {
+        if (length <= 0 || offset < 0) return false;
+        if (status == 200) return offset == 0 && (total <= 0 || length == total);
+        if (status != 206 || range == null) return false;
+        long declared = contentRangeTotal(range);
+        return declared >= offset + length && (total <= 0 || total == declared)
+                && ("bytes " + offset + "-" + (offset + length - 1) + "/" + declared).equalsIgnoreCase(range.trim());
     }
 
     /** {@code Content-Range: bytes 0-1048575/4524128} 里的总长度；解析不出时为 0。 */

@@ -48,9 +48,15 @@ public final class AudioInput {
         return sequential(new BufferedAudio(contents), contents.length);
     }
 
-    public boolean buffered() { return sequential instanceof BufferedAudio; }
+    /** Random access within a single verified entity. Native callbacks may only set the cursor. */
+    public interface SeekableEntity {
+        long seek(long offset, int origin);
+    }
+
+    public boolean buffered() { return sequential instanceof BufferedAudio || sequential instanceof SeekableEntity; }
 
     public long seekBuffered(long offset, int origin) {
+        if (sequential instanceof SeekableEntity entity) return entity.seek(offset, origin);
         return sequential instanceof BufferedAudio buffer ? buffer.seek(offset, origin) : -1;
     }
 

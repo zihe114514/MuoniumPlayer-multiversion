@@ -114,6 +114,10 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
             throw new IOException("Could not open progressive PCM storage", failure);
         }
     }
+    // One producer publishes a contiguous prefix plus at most one out-of-order seek window.
+    // Pack the bounds so the real-time reader never observes a new start with an old end.
+    private volatile long window;
+    private volatile int tailEnd;
     private volatile int published;
     private volatile boolean ended;
     private volatile boolean closed;
@@ -139,6 +143,36 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
 
     public int availableFrames() { return published; }
     public boolean ended() { return ended; }
+
+    public int availableEnd(int frame) {
+        int prefix = published;
+        long span = window;
+        int first = (int) (span >>> 32);
+        return frame >= first || prefix >= first ? Math.max(prefix, (int) span) : prefix;
+    }
+
+    public int playableFrames() { return Math.max(published, (int) window); }
+    public boolean tailComplete(int frame) {
+        int end = tailEnd;
+        long span = window;
+        return end > 0 && end == (int) span && frame >= (int) (span >>> 32);
+    }
+
+    public synchronized void finishWindow(int end) {
+        if (end == (int) window) tailEnd = end;
+    }
+
+    public synchronized void appendWindow(int start, int at, float[] samples, int frames) throws IOException {
+        if (start < published || at < start || at > MAX_FRAMES - frames
+                || at != start && window != (((long) start << 32) | (at & 0xffffffffL))) {
+            throw new IOException("Non-contiguous seek window");
+        }
+        if (at == start) window = 0;
+        store(at, samples, frames);
+        tailEnd = 0;
+        window = ((long) start << 32) | (at + frames);
+    }
+
     public synchronized void finish() {
         if (ended) return;
         // 解码结束后只为实际保留的块记账。短流、时长高估和末尾保护量不能一直挤占下一首。
@@ -154,12 +188,18 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
     }
 
     public synchronized void append(float[] samples, int frames) throws IOException {
-        if (closed || ended || frames < 1 || frames > MAX_FRAMES - published) {
+        store(published, samples, frames);
+        published += frames;
+        if (published >= (int) window) window = 0;
+    }
+
+    private void store(int at, float[] samples, int frames) throws IOException {
+        if (closed || ended || frames < 1 || frames > MAX_FRAMES - at) {
             throw new IOException("Progressive PCM is closed or exceeds its recording limit");
         }
-        if (storage == null && (published + (long) frames) * FRAME_BYTES > reservation) {
+        if (storage == null && (at + (long) frames) * FRAME_BYTES > reservation) {
             if (!unknownDuration) throw new IOException("音频超过内存播放预算");
-            long bytes = (published + (long) frames) * FRAME_BYTES;
+            long bytes = (at + (long) frames) * FRAME_BYTES;
             long region = FRAMES_PER_REGION * FRAME_BYTES;
             long extra = (bytes + region - 1) / region * region - reservation;
             if (!reserve(extra)) {
@@ -167,7 +207,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
             }
             reservation += extra;
         }
-        int cursor = published;
+        int cursor = at;
         for (int offset = 0; offset < frames; ) {
             int index = cursor / FRAMES_PER_REGION;
             int relative = cursor % FRAMES_PER_REGION;
@@ -178,16 +218,23 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
                         FRAMES_PER_REGION * FRAME_BYTES);
                 regions[index] = region;
             }
-            region.write(samples, offset * 2, relative * FRAME_BYTES, count * 2);
+            // Backfill only holes. A verified seek window may still be read by JSyn.
+            int existingStart = (int) (window >>> 32);
+            int existingEnd = (int) window;
+            if (cursor < existingStart) count = Math.min(count, existingStart - cursor);
+            if (cursor >= existingStart && cursor < existingEnd) {
+                count = Math.min(count, existingEnd - cursor);
+            } else {
+                region.write(samples, offset * 2, relative * FRAME_BYTES, count * 2);
+            }
             offset += count;
             cursor += count;
         }
-        published = cursor;
     }
 
     @Override public double readDouble(int interleavedIndex) {
         int frame = interleavedIndex >>> 1;
-        if (closed || frame >= published) return 0;
+        if (closed || frame >= published && frame >= availableEnd(frame)) return 0;
         Region region = regions[frame / FRAMES_PER_REGION];
         if (region == null) return 0;
         try {

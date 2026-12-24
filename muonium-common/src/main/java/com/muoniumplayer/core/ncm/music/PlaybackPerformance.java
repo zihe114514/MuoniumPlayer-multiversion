@@ -41,7 +41,8 @@ public final class PlaybackPerformance {
     }
 
     public enum Count {
-        CACHE_HIT, CACHE_PROBE, PREPARED, REUSED, JOINED, CANCELLED, FAILED, REBUFFER, DIRECT, MERGED;
+        CACHE_HIT, CACHE_PROBE, PREPARED, REUSED, JOINED, CANCELLED, FAILED, REBUFFER, DIRECT, MERGED,
+        RECONNECT, RECOVERED, RANGE_READY, RANGE_FALLBACK, REFRESHED;
         private final LongAdder value = new LongAdder();
         void mark() { value.increment(); }
         public long total() { return value.sum(); }

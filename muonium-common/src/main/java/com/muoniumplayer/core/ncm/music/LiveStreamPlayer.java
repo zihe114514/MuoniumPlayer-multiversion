@@ -211,6 +211,7 @@ public class LiveStreamPlayer {
 
     private void runLoop() {
         int failures = 0;
+        int shortAttempts = 0;
         boolean announcedStart = false;
         String terminalReason = null;
         try {
@@ -221,6 +222,7 @@ public class LiveStreamPlayer {
                 StreamingPcmSink sink = null;
                 Throwable failure = null;
                 boolean cleanupFailed = false;
+                long supplied = 0;
                 try {
                     decoder = services.backend().open(streamUrl, attempt.token);
                     if (current(attempt)) {
@@ -237,6 +239,8 @@ public class LiveStreamPlayer {
                             sink.write(block.samples(), 0, frames);
                             if (!current(attempt)) break;
                             failures = 0;
+                            supplied += frames;
+                            if (supplied >= 3L * info.outputSampleRate()) shortAttempts = 0;
                             playing = true;
                             if (!announcedStart) {
                                 announcedStart = true;
@@ -263,6 +267,11 @@ public class LiveStreamPlayer {
                 }
                 if (!current(attempt)) continue;
                 if (failure == null) continue;
+                // A server returning just a few frames and EOF forever must not reset every retry budget.
+                if (supplied > 0 && ++shortAttempts > services.maxFailures() * 2L) {
+                    terminalReason = "直播音频反复中断";
+                    break;
+                }
                 boolean interrupted = failure instanceof InterruptedIOException && !(failure instanceof SocketTimeoutException);
                 if (interrupted || failure instanceof RuntimeException || failure instanceof LinkageError
                         || RadioStreamPolicy.channelGone(failure) || ++failures >= services.maxFailures()) {
@@ -270,7 +279,11 @@ public class LiveStreamPlayer {
                     break;
                 }
                 synchronized (control) {
-                    if (current(attempt) && services.retryMillis() > 0) control.wait(services.retryMillis());
+                    if (current(attempt) && services.retryMillis() > 0) {
+                        long wait = services.retryMillis();
+                        if (failures >= 4 || shortAttempts >= 4) wait = Math.min(4000L, wait * 2);
+                        control.wait(wait);
+                    }
                 }
             }
         } catch (InterruptedException interrupted) {

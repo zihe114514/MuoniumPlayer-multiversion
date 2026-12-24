@@ -6,7 +6,6 @@ import com.muoniumplayer.core.ncm.apple.ApplePlaybackResolver;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.qishui.QishuiAudioDecryptor;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
-import com.muoniumplayer.core.utils.network.HttpUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,9 +42,7 @@ record OnlineAudio(String url, Map<String, String> headers, String type, Music s
 
     InputStream open() throws IOException {
         if (song != null && song.isYouTube()) return YouTubeMusicService.openStream(song.getSourceId(), url);
-        InputStream input = HttpUtils.get(url, null, headers, 5_000, 12_000);
-        if (input == null) throw new IOException("音源未返回音频");
-        return PlaybackTransfer.watch(input);
+        return ResumableAudio.open(url, headers, null, 5_000, 6_000, song);
     }
 
     /** Container indexes may be at EOF. Keep one complete encoded entity only during decoding. */
@@ -66,7 +63,7 @@ record OnlineAudio(String url, Map<String, String> headers, String type, Music s
                     throw new IOException("Apple 音频准备失败", failure);
                 }
             }
-            try (InputStream input = open()) {
+            try (InputStream input = PlaybackTransfer.watch(open())) {
                 // Both provider streams expose declared total bytes via available(), or <1 if unknown.
                 byte[] data = readEntity(input, input.available(), cancel);
                 return authorization.isEmpty() ? data : QishuiAudioDecryptor.decodeAuthorizedAudio(data, authorization);

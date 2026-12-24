@@ -30,6 +30,11 @@ public class SoundFile extends AudioSample {
     private final int estimatedFrames;
     private boolean fastInitialBuffer;
     private volatile int rebufferCount;
+    private volatile long waitStarted;
+    public boolean waitingForData() {
+        long start = waitStarted;
+        return start != 0 && System.nanoTime() - start >= 180_000_000L;
+    }
     public int rebufferCount() { return rebufferCount; }
     public void useFastInitialBuffer() { fastInitialBuffer = true; }
 
@@ -53,7 +58,7 @@ public class SoundFile extends AudioSample {
 
     @Override public int frames() {
         if (progressive == null) return super.frames();
-        if (progressive.ended()) return Math.max(1, progressive.availableFrames());
+        if (progressive.ended()) return Math.max(1, progressive.playableFrames());
         return Math.min(progressive.getNumFrames(), Math.max(estimatedFrames, progressive.availableFrames() + 1));
     }
 
@@ -69,22 +74,42 @@ public class SoundFile extends AudioSample {
 
     @Override protected void configurePlaybackCommand(repackage.com.jsyn.ports.QueueDataCommand command) {
         if (progressive == null) return;
+        waitStarted = 0;
         final int initial = fastInitialBuffer && startFrame == 0 ? 19_200 : 24_000;
         fastInitialBuffer = false;
         command.setFrameAvailability(new java.util.function.IntUnaryOperator() {
             private boolean buffering = true;
             private boolean started;
+            private int refill = 24_000;
+            private boolean waiting, stalled;
             @Override public int applyAsInt(int frame) {
                 int feedFrame = frame;
                 if (started && sample instanceof WsolaStretchSample stretch && stretch.isEngaged()) {
                     feedFrame = (int) Math.ceil(stretch.sourceFrameAt(frame * 2));
                 }
-                boolean ended = progressive.ended();
-                int ahead = progressive.availableFrames() - feedFrame;
-                if (ended) return ahead > 0 ? 1 : -1;
-                int minimum = buffering ? (started ? 24_000 : initial) : 8_192;
-                if (started && !buffering && ahead < minimum) rebufferCount++;
+                boolean ended = progressive.ended() || progressive.tailComplete(feedFrame);
+                int ahead = progressive.availableEnd(feedFrame) - feedFrame;
+                if (ended) {
+                    if (waiting) waitStarted = 0;
+                    waiting = false;
+                    return ahead > 0 ? 1 : -1;
+                }
+                int minimum = buffering ? (started ? refill : initial) : 8_192;
+                if (started && !buffering && ahead < minimum) {
+                    rebufferCount++;
+                    // One isolated stall retains the original half-second gate. Repeated
+                    // stalls need more headroom. A stable five seconds resets the gate.
+                    if (stalled) refill = Math.min(96_000, refill + 12_000);
+                    stalled = true;
+                } else if (stalled && ahead >= 240_000) {
+                    refill = 24_000;
+                    stalled = false;
+                }
                 buffering = ahead < minimum;
+                if (waiting != buffering) {
+                    waiting = buffering;
+                    waitStarted = waiting ? System.nanoTime() : 0;
+                }
                 if (!buffering) started = true;
                 return buffering ? 0 : 1;
             }

@@ -36,8 +36,13 @@ final class PlaybackWarmup {
             if (!attempt.claimMiss()) return;
             Tuple<String, String> playUrl = song.getPlayUrl();
             if (playUrl == null || !attempt.current()) return;
-            if (requested != quality || !attempt.beginTransfer(song, requested)) return;
-            File file = PlaybackDeckFactory.getMusicFile(playUrl, song);
+            PlaybackTransfer transfer = new PlaybackTransfer(attempt::noteProgress);
+            if (requested != quality || !attempt.beginTransfer(song, requested, transfer::cancel)) return;
+            File file;
+            try (var binding = transfer.bind()) {
+                if (PlaybackTransfer.cancelled()) return;
+                file = PlaybackDeckFactory.getMusicFile(playUrl, song);
+            }
             if (file != null && file.isFile()) {
                 if (quality == requested) playable = file;
                 System.out.println("[Music/Prefetch] 已提前取满 " + song.getName()

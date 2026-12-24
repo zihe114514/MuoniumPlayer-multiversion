@@ -5,7 +5,6 @@ import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.utils.network.HttpUtils;
 import com.muoniumplayer.core.utils.other.WrappedInputStream;
 
 import java.io.File;
@@ -25,8 +24,8 @@ import java.util.Map;
 final class MusicDownloadService {
 
     /** 音频载荷很大；停滞的 CDN 读取在 8 秒后不得视为失败。 */
-    private static final int STREAM_CONNECT_TIMEOUT_MILLIS = 15_000;
-    private static final int STREAM_READ_TIMEOUT_MILLIS = 45_000;
+    private static final int STREAM_CONNECT_TIMEOUT_MILLIS = 5_000;
+    private static final int STREAM_READ_TIMEOUT_MILLIS = 10_000;
 
     // A slow, cancelled response must not complete or dismiss the next download's progress.
     private static final Object PROGRESS = new Object();
@@ -79,8 +78,8 @@ final class MusicDownloadService {
         try {
             InputStream transfer = song != null && song.isYouTube()
                     ? YouTubeMusicService.openStream(song.getSourceId(), playUrl)
-                    : HttpUtils.get(playUrl, null, streamHeaders,
-                            STREAM_CONNECT_TIMEOUT_MILLIS, STREAM_READ_TIMEOUT_MILLIS, proxy);
+                    : ResumableAudio.open(playUrl, streamHeaders, proxy,
+                            STREAM_CONNECT_TIMEOUT_MILLIS, STREAM_READ_TIMEOUT_MILLIS, song);
             InputStream stream = new WrappedInputStream(PlaybackTransfer.watch(transfer),
                     new WrappedInputStream.ProgressListener() {
                         com.muoniumplayer.core.utils.timing.Timer timer = new com.muoniumplayer.core.utils.timing.Timer();
@@ -189,6 +188,7 @@ final class MusicDownloadService {
             if (now - start >= 180_000_000_000L) throw new java.net.SocketTimeoutException("音频下载超时");
             if (length == -1) break;
             bytes += length;
+            PlaybackTransfer.reportProgress();
             if (now - window >= 45_000_000_000L) {
                 if (bytes < 16 * 1024) throw new java.net.SocketTimeoutException("音频下载持续无有效进展");
                 window = now;

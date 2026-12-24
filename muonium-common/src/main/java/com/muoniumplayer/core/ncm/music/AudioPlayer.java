@@ -131,7 +131,18 @@ public class AudioPlayer {
         if (stream == null || !stream.pending()) return true;
         return !com.muoniumplayer.core.settings.MediaStorage.memoryOnly()
                 && com.muoniumplayer.core.ncm.music.preload.PreparationSchedule.hasReserve(
-                        stream.bufferedMillis(), position, duration, stream.feedRate(), PlaybackSpeed.speed());
+                        stream.bufferedAt(position), position, duration, stream.feedRate(), PlaybackSpeed.speed());
+    }
+
+    public boolean waitingForNetwork() {
+        SoundFile sound = player;
+        return playRequested && !finished && !closed && sound != null && sound.waitingForData();
+    }
+
+    /** Only expose the contiguous prefix. A distant seek window can have a hole before it. */
+    public long bufferedPrefixMillis() {
+        ProgressiveMusic stream = progressive;
+        return stream == null || !stream.pending() ? 0 : stream.bufferedMillis();
     }
 
     boolean isProgressive() { return progressive != null; }
@@ -333,6 +344,8 @@ public class AudioPlayer {
         try {
             float seconds = seekSeconds(millis, total, this.player.frames(), this.player.sampleRate());
             if (!Float.isFinite(seconds)) return;
+            ProgressiveMusic stream = progressive;
+            if (stream != null) stream.prioritize(seconds);
             // 暂停中挪进度只许挪读头，绝不许出声。AudioSample.jump() 的契约是
             // 「跳转并继续播放，没在播就开播」：暂停时它会把这一路重新接回引擎开始出声，
             // 而播放意图（playRequested）仍是 false —— 界面照旧画着播放键，用户再按一下

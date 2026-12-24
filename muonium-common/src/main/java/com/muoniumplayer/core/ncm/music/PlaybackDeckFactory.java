@@ -173,8 +173,8 @@ final class PlaybackDeckFactory {
                 }
             };
             stream = ProgressiveMusic.open(source, duration,
-                    memory ? null : MusicAudioCache.directory().toPath(), publish);
-            if (memory && (preload || preview || duration == 0 || startOffsetMillis > 0 || MpPartyClient.inRoom())) {
+                    memory ? null : MusicAudioCache.directory().toPath(), publish, startOffsetMillis);
+            if (memory && (preload || preview || duration == 0 || MpPartyClient.inRoom())) {
                 stream.awaitDecoded();
             }
             AudioPlayer deck = new AudioPlayer(stream);

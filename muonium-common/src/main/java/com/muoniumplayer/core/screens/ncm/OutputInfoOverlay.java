@@ -84,8 +84,9 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 new Field("预备 / 直连", Count.PREPARED.total() + " / " + Count.DIRECT.total()),
                 new Field("复用 / 接管", Count.REUSED.total() + " / " + Count.JOINED.total()),
                 new Field("取消 / 失败", Count.CANCELLED.total() + " / " + Count.FAILED.total()),
-                new Field("重新缓冲", Long.toString(Count.REBUFFER.total())),
-                new Field("连切合并", Long.toString(Count.MERGED.total())))));
+                new Field("重缓冲 / 重连成功 / 尝试", Count.REBUFFER.total() + " / "
+                        + Count.RECOVERED.total() + " / " + Count.RECONNECT.total()),
+                new Field("连切合并 / 跳转加速", Count.MERGED.total() + " / " + Count.RANGE_READY.total()))));
         return readings;
     }
 

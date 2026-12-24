@@ -12,7 +12,7 @@ import java.util.function.Function;
 
 /**
  * 只下载下一首的后台任务。播放器提供状态锁和有效性检查，缓存与实际取流仍走播放链路。
- * 撤销只让本次任务失效，不打断可能已由其他消费者共用的下载。
+ * 未交接的专属下载随预取撤销。接管后只有新所有者能撤销传输。
  */
 public final class AudioPrefetch {
     private static final long AUDIO_PREFETCH_AFTER_MILLIS = 3_000L;
@@ -72,8 +72,10 @@ public final class AudioPrefetch {
     public CompletableFuture<File> transferring(Music song, Quality quality) {
         synchronized (stateLock) {
             Attempt current = active;
-            return current != null && current.current() && current.song == song && current.quality == quality
-                    ? current.transfer : null;
+            if (current == null || !current.current() || current.song != song
+                    || current.quality != quality || current.transfer == null) return null;
+            current.claimed = true;
+            return current.transfer;
         }
     }
 
@@ -81,7 +83,10 @@ public final class AudioPrefetch {
         synchronized (stateLock) {
             Attempt previous = active;
             active = null;
-            if (previous != null && previous.job != null) previous.job.cancel(false);
+            if (previous != null) {
+                if (!previous.claimed && previous.transfer != null) previous.transfer.cancel(false);
+                if (previous.job != null) previous.job.cancel(false);
+            }
         }
     }
 
@@ -92,22 +97,50 @@ public final class AudioPrefetch {
         }
     }
 
+    private static final class Transfer extends CompletableFuture<File> {
+        volatile long progress;
+    }
+
+    /** A slow but progressing download retains its slot. A stalled one yields to interactive playback. */
+    public static boolean waiting(CompletableFuture<File> future, boolean natural, long elapsed, long now) {
+        if (future.isDone() || elapsed >= 90_000_000_000L) return false;
+        long idle = elapsed;
+        if (future instanceof Transfer tracked) {
+            long last = tracked.progress;
+            if (last != 0) idle = Math.min(idle, now - last);
+        }
+        return idle < (natural ? 25_000_000_000L : 6_000_000_000L);
+    }
+
     public final class Attempt {
         private final BooleanSupplier valid;
         private CompletableFuture<Void> job;
         private boolean charged;
+        private boolean claimed;
         private Music song;
         private Quality quality;
-        private CompletableFuture<File> transfer;
+        private Transfer transfer;
 
         public boolean beginTransfer(Music selected, Quality requested) {
+            return beginTransfer(selected, requested, null);
+        }
+
+        public boolean beginTransfer(Music selected, Quality requested, Runnable abort) {
             synchronized (stateLock) {
                 if (!current() || !charged || transfer != null) return false;
                 song = selected;
                 quality = requested;
-                transfer = new CompletableFuture<>();
+                transfer = new Transfer();
+                if (abort != null) transfer.whenComplete((file, error) -> {
+                    if (transfer.isCancelled()) abort.run();
+                });
                 return true;
             }
+        }
+
+        public void noteProgress() {
+            Transfer current = transfer;
+            if (current != null) current.progress = System.nanoTime();
         }
 
         public void finishTransfer(File playable) {

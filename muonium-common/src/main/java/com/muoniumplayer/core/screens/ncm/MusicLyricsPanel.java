@@ -1775,7 +1775,8 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
         // curTime
         float curTime = progressBarDragging || releasedPreview ? (float) (progressBarProgressOverride * totalTimeMillis) : (float) currentTimeMillis;
-        FontManager.pf12bold.drawString(presentation.preparing ? "准备中" : formatDuration(curTime), elementsXOffset, progressBarYOffset + 8, hexColor(1, 1, 1, alpha * .5f));
+        boolean buffering = !progressBarDragging && snapshot.player != null && snapshot.player.waitingForNetwork();
+        FontManager.pf12bold.drawString(presentation.preparing ? "准备中" : buffering ? "缓冲中" : formatDuration(curTime), elementsXOffset, progressBarYOffset + 8, hexColor(1, 1, 1, alpha * .5f));
         String remainingTime = presentation.preparing ? "--:--" : "-" + formatDuration((float) (totalTimeMillis - curTime));
         FontManager.pf12bold.drawString(remainingTime, elementsXOffset + progressBarWidth - FontManager.pf12bold.getStringWidthD(remainingTime), progressBarYOffset + 8, hexColor(1, 1, 1, alpha * .5f));
 

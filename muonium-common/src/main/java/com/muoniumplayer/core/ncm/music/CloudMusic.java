@@ -255,12 +255,19 @@ public class CloudMusic implements SharedConstants {
             List<Music> queue = new PlaybackQueue(snapshot.queue);
             int index = Math.max(0, Math.min(snapshot.index, queue.size() - 1));
 
-            installQueue(queue, index);
-            playMode = snapshot.playMode == null ? PlayMode.Sequential : snapshot.playMode;
-            currentPlaylistContext = snapshot.context;
-            currentlyPlaying = queue.get(index);
-            PlaybackResumePoint resume = new PlaybackResumePoint(currentlyPlaying, snapshot.positionMillis);
-            pendingResume.set(resume);
+            PlaybackResumePoint resume = new PlaybackResumePoint(queue.get(index), snapshot.positionMillis);
+            synchronized (PLAYER_STATE_LOCK) {
+                // Account initialization may finish after the user has already started another queue.
+                if (generation.get() != 0L || playThread != null || player != null || currentlyPlaying != null
+                        || !playList.isEmpty() || personalFmActive || MpPartyClient.inRoom()
+                        || LiveStreamSession.isActive() || ExternalPlayback.isMirroring()
+                        || SpotifyConnectMirror.isMirroring()) return;
+                installQueue(queue, index);
+                playMode = snapshot.playMode == null ? PlayMode.Sequential : snapshot.playMode;
+                currentPlaylistContext = snapshot.context;
+                currentlyPlaying = queue.get(index);
+                pendingResume.set(resume);
+            }
             System.out.println("[NCM] Restored last session: " + queue.size() + " tracks, at "
                     + queue.get(index).getName() + " (" + resume.positionMillis + " ms)");
             // 播放条的大封面/总时长都来自「当前歌的资源预载」，正常点歌路径由 prepareForPlayback
@@ -2129,8 +2136,8 @@ public class CloudMusic implements SharedConstants {
             File selectedFile = cachedFile;
             final AudioPlayer preparedPlayer;
             try {
-                // Saved resumes and synchronized rooms still use the established seekable path.
-                AudioPlayer progressivePlayer = cachedFile != null || startOffsetMillis > 0L && !MediaStorage.memoryOnly()
+                // An eligible stream now prepares the resume position before handing off the deck.
+                AudioPlayer progressivePlayer = cachedFile != null
                         ? null : PlaybackDeckFactory.tryProgressivePlayer(playUrl, song, false, startOffsetMillis);
                 if (progressivePlayer != null) {
                     preparedPlayer = progressivePlayer;
@@ -2378,15 +2385,14 @@ public class CloudMusic implements SharedConstants {
                 long elapsed = System.nanoTime() - selection.requestNanos;
                 if (selection.prefetch != null) {
                     // Never occupy a playback worker waiting for the shared download or its cache lock.
-                    if (!selection.prefetch.isDone() && elapsed < 90_000_000_000L) return;
-                    if (selection.prefetch.isDone()) {
+                    if (AudioPrefetch.waiting(selection.prefetch, selection.naturalAdvance, elapsed, System.nanoTime())) return;
+                    if (!selection.prefetch.isDone()) selection.prefetch.cancel(false);
+                    if (!selection.prefetch.isCompletedExceptionally()) {
                         selection.prefetchedFile = selection.prefetch.getNow(null);
-                        selection.prefetch = null;
-                        if (selection.naturalAdvance) dispatchNatural(selection);
-                        else dispatchManual(selection);
-                        return;
                     }
-                    selection.failure = new IllegalStateException("播放准备超时 (prefetch)");
+                    selection.prefetch = null;
+                    if (selection.naturalAdvance) dispatchNatural(selection);
+                    else dispatchManual(selection);
                     return;
                 }
                 if (selection.deferred) {
@@ -4019,7 +4025,10 @@ public class CloudMusic implements SharedConstants {
                 audioPrefetch.cancel();
                 ManualSelection natural = naturalSelection;
                 boolean sameNatural = matchesRequest(natural, selection);
-                if (sameNatural && natural.prefetch != null) transfer = natural.prefetch;
+                if (sameNatural && natural.prefetch != null) {
+                    transfer = natural.prefetch;
+                    natural.prefetch = null;
+                }
                 if (sameNatural && natural.ready == null && natural.preparation != null
                         && !natural.preparation.isDone()) {
                     // Preserve the exact worker, including a download or decoder already in progress.
@@ -4326,6 +4335,7 @@ public class CloudMusic implements SharedConstants {
                 if (selection == null) return;
                 PlaybackPerformance.Count.CANCELLED.mark();
                 selection.io.cancel();
+                if (selection.prefetch != null) selection.prefetch.cancel(false);
                 if (selection.preparation != null) selection.preparation.cancel(true);
                 ArmedTrack ready = selection.ready;
                 selection.ready = null;
@@ -4371,6 +4381,7 @@ public class CloudMusic implements SharedConstants {
                 if (selection.deferred) PlaybackPerformance.Count.MERGED.mark();
                 PlaybackPerformance.Count.CANCELLED.mark();
                 selection.io.cancel();
+                if (selection.prefetch != null) selection.prefetch.cancel(false);
                 if (selection.preparation != null) selection.preparation.cancel(true);
                 ArmedTrack ready = selection.ready;
                 selection.ready = null;

@@ -12,7 +12,18 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Lifetime of one exclusive preparation. Shared downloads and room warmups do not bind a transfer. */
 final class PlaybackTransfer {
     private static final ThreadLocal<PlaybackTransfer> CURRENT = new ThreadLocal<>();
+    private final Runnable progress;
+
+    PlaybackTransfer() { this(null); }
+    PlaybackTransfer(Runnable progress) { this.progress = progress; }
+
+    static void reportProgress() {
+        PlaybackTransfer owner = CURRENT.get();
+        if (owner != null && owner.progress != null) owner.progress.run();
+    }
+
     private final CancellationToken token = new CancellationToken();
+    private final AtomicReference<java.net.HttpURLConnection> connecting = new AtomicReference<>();
     private final AtomicReference<Stream> reading = new AtomicReference<>();
 
     interface Binding extends AutoCloseable {
@@ -52,8 +63,22 @@ final class PlaybackTransfer {
         }
     }
 
+    /** Covers the interval before an HTTP response body is available to watch(). */
+    static Binding connecting(java.net.HttpURLConnection connection) throws IOException {
+        PlaybackTransfer owner = CURRENT.get();
+        if (owner == null) return () -> {};
+        owner.connecting.set(connection);
+        if (owner.token.isCancelled()) {
+            owner.connecting.compareAndSet(connection, null);
+            throw new java.io.InterruptedIOException("Audio connection cancelled");
+        }
+        return () -> owner.connecting.compareAndSet(connection, null);
+    }
+
     void cancel() {
         token.cancel();
+        var opening = connecting.getAndSet(null);
+        if (opening != null) BackgroundWork.submit(opening::disconnect);
         Stream stream = reading.getAndSet(null);
         if (stream != null) {
             // HttpURLConnection.close may block. Never run it under the player lock or on the client.
