@@ -8,6 +8,22 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TextureUploadQueueTest {
+    @Test void activeCoversShareBudgetWithoutStarvingListOrBreakingOrder() {
+        var queue = new TextureUploadQueue(() -> 0);
+        List<Integer> order = new ArrayList<>();
+        queue.submit(() -> order.add(0));
+        queue.submit(() -> order.add(1));
+        for (int i = 2; i < 6; i++) {
+            int id = i;
+            queue.submitPlaying(() -> order.add(id));
+            assertEquals(1, queue.drain(1000, 1));
+        }
+        assertEquals(List.of(2, 3, 0, 4), order);
+        assertEquals(2, queue.pending());
+        assertEquals(2, queue.drain(1000, 5));
+        assertEquals(List.of(2, 3, 0, 4, 5, 1), order);
+    }
+
     @Test void stopsBeforeNextUploadWhenTimeBudgetIsSpent() {
         AtomicLong now = new AtomicLong();
         TextureUploadQueue queue = new TextureUploadQueue(now::get);

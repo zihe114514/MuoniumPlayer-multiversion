@@ -57,6 +57,27 @@ final class LyricCacheStore {
     private static final LatestWork PREFETCH = new LatestWork("Muonium-Lyric-Prefetch", 1);
     private static String prefetchingKey;
 
+    // Reuse parsed JSON only for byte-identical cache entries. Mutable line and word animation
+    // state belongs to a single presentation, so every hit still creates fresh line instances.
+    private record Parsed(byte[] bytes, JsonObject root) {}
+    private static final java.util.LinkedHashMap<String, Parsed> RECENT =
+            new java.util.LinkedHashMap<>(4, .75f, true);
+
+    private static synchronized void remember(String key, byte[] bytes, JsonObject root) {
+        if (bytes.length > 96 * 1024) {
+            RECENT.remove(key);
+            return;
+        }
+        RECENT.put(key, new Parsed(bytes, root));
+        if (RECENT.size() > 4) RECENT.remove(RECENT.keySet().iterator().next());
+    }
+
+    private static JsonObject recent(String key, byte[] bytes) {
+        Parsed hit;
+        synchronized (LyricCacheStore.class) { hit = RECENT.get(key); }
+        return hit != null && Arrays.equals(hit.bytes, bytes) ? hit.root : null;
+    }
+
     private LyricCacheStore() {
     }
 
@@ -79,13 +100,14 @@ final class LyricCacheStore {
             root.addProperty("source", source);
             root.addProperty("confidence", confidence.name());
             if (rawJson != null && rawJson.size() > 0 && rawJson.toString().length() <= 256_000) {
-                root.add("raw", rawJson);
+                root.add("raw", rawJson.deepCopy());
             }
             if (ttlMillis != Long.MAX_VALUE) root.addProperty("expires", System.currentTimeMillis() + ttlMillis);
             File target = fileFor(stableKey);
             // Playback and prefetch can arrive simultaneously; use an exclusive staging path per writer.
             temporary = Files.createTempFile(directory.toPath(), target.getName(), ".tmp");
-            Files.write(temporary, root.toString().getBytes(StandardCharsets.UTF_8));
+            byte[] encoded = root.toString().getBytes(StandardCharsets.UTF_8);
+            Files.write(temporary, encoded);
             synchronized (CACHE_WRITE_LOCK) {
                 CachedLyrics previous = loadEntry(stableKey);
                 if (previous != null && priority(previous.lines, previous.source, previous.confidence)
@@ -96,6 +118,7 @@ final class LyricCacheStore {
                 } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
                     Files.move(temporary, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 }
+                remember(stableKey, encoded, root);
             }
             if (WRITES_SINCE_PRUNE.incrementAndGet() >= PRUNE_INTERVAL) {
                 WRITES_SINCE_PRUNE.set(0);
@@ -146,13 +169,17 @@ final class LyricCacheStore {
         File source = fileFor(stableKey);
         if (!source.isFile()) return null;
         try {
-            String text = new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8);
-            JsonElement parsed = new JsonParser().parse(text);
-            if (parsed == null || !parsed.isJsonObject()) {
-                invalidate(stableKey);
-                return null;
+            byte[] bytes = Files.readAllBytes(source.toPath());
+            JsonObject root = recent(stableKey, bytes);
+            boolean fresh = root == null;
+            if (fresh) {
+                JsonElement parsed = new JsonParser().parse(new String(bytes, StandardCharsets.UTF_8));
+                if (parsed == null || !parsed.isJsonObject()) {
+                    invalidate(stableKey);
+                    return null;
+                }
+                root = parsed.getAsJsonObject();
             }
-            JsonObject root = parsed.getAsJsonObject();
             if (!stableKey.equals(stringOf(root, "key"))) return null;
             if (intOf(root, "version", -1) != FORMAT_VERSION
                     || longOf(root, "expires", Long.MAX_VALUE) <= System.currentTimeMillis()) {
@@ -160,9 +187,10 @@ final class LyricCacheStore {
             }
             LyricLoadService.Confidence confidence = LyricLoadService.Confidence.valueOf(
                     stringOf(root, "confidence"));
+            if (fresh) remember(stableKey, bytes, root);
             JsonElement raw = root.get("raw");
             return new CachedLyrics(deserialize(root), intOf(root, "source", -1),
-                    raw != null && raw.isJsonObject() ? raw.getAsJsonObject() : new JsonObject(), confidence);
+                    raw != null && raw.isJsonObject() ? raw.getAsJsonObject().deepCopy() : new JsonObject(), confidence);
         } catch (Throwable failure) {
             invalidate(stableKey);
             return null;
@@ -173,12 +201,21 @@ final class LyricCacheStore {
     static void invalidate(String stableKey) {
         if (stableKey == null || stableKey.trim().isEmpty()) return;
         File source = fileFor(stableKey);
+        synchronized (LyricCacheStore.class) { RECENT.remove(stableKey); }
         if (source.isFile() && !source.delete()) {
             System.err.println("[Music/LyricCache] 删除失败 " + source.getName());
         }
     }
 
     // ── 预取 ────────────────────────────────────────────────────────────────
+
+    static void cancelObsoletePrefetch(String playingKey) {
+        synchronized (PREFETCH) {
+            if (prefetchingKey == null || prefetchingKey.equals(playingKey)) return;
+            PREFETCH.invalidate();
+            prefetchingKey = null;
+        }
+    }
 
     /**
      * 预取播放队列里当前曲目的下一首。

@@ -96,10 +96,43 @@ public final class MusicCoverService {
     private static final Set<String> PALETTE_REFRESH_ATTEMPTS = new HashSet<String>();
     private static final int MAX_PALETTE_REFRESH_ATTEMPTS = 512;
 
+    // Queue copies can outlive the original Music. Only reuse the palette of the exact installed texture.
+    private record Installed(java.lang.ref.WeakReference<ITextureObject> texture, CoverColors colors) {}
+    private static final java.util.LinkedHashMap<Location, Installed> PALETTES =
+            new java.util.LinkedHashMap<>(128, .75f, true);
+
+    private static void rememberPalette(Location location, CoverColors colors) {
+        var texture = TextureManager.getInstance().getTexture(location);
+        if (texture == null) return;
+        synchronized (PALETTES) {
+            PALETTES.put(location, new Installed(new java.lang.ref.WeakReference<>(texture), colors));
+            if (PALETTES.size() > 128) PALETTES.remove(PALETTES.keySet().iterator().next());
+        }
+    }
+
+    private static void restorePalette(Music music, Location location) {
+        if (music.getCoverPalette() != null && music.getCoverPalette().length != 0) return;
+        Installed entry;
+        synchronized (PALETTES) { entry = PALETTES.get(location); }
+        if (entry == null) return;
+        ITextureObject texture = entry.texture.get();
+        if (texture != null && TextureManager.getInstance().getTexture(location) == texture) {
+            entry.colors.applyTo(music);
+        }
+    }
+
     private MusicCoverService() {
     }
 
     public static void loadMusicCover(Music music, boolean forceReload) {
+        loadMusicCover(music, forceReload, null);
+    }
+
+    public static void preloadSelection(Music music, java.util.function.BooleanSupplier selected) {
+        loadMusicCover(music, false, () -> selected.getAsBoolean() || playing(music));
+    }
+
+    private static void loadMusicCover(Music music, boolean forceReload, java.util.function.BooleanSupplier wanted) {
         Location musicCover = music.getCoverLocation();
         Location musicCoverSmall = music.getSmallCoverLocation();
         Location musicCoverBlur = music.getBlurredCoverLocation();
@@ -109,16 +142,17 @@ public final class MusicCoverService {
         // 只判纹理会让这首歌的歌词渐变与频谱永远只有上一首的封面色可用（set 对空数组静默忽略），
         // 所以这里要为「缺色板」单独补一次完整提取——顺带把 320 的那张重新装上。
         boolean coverMissing = shouldLoadCover(textureManager, musicCover, forceReload);
+        if (!coverMissing) restorePalette(music, musicCover);
         CoverRequests.Ticket main = null;
         CoverRequests.Ticket small = null;
         String largeUrl = "", smallUrl = "";
         if (coverMissing || needsPaletteExtraction(music)) {
             largeUrl = music.getCoverUrl(320);
-            main = REQUESTS.begin(musicCover, music, forceReload, largeUrl);
+            main = REQUESTS.begin(musicCover, music, forceReload, largeUrl, wanted);
         }
         if (shouldLoadCover(textureManager, musicCoverSmall, forceReload)) {
             smallUrl = music.getCoverUrl(128);
-            small = REQUESTS.begin(musicCoverSmall, null, forceReload, smallUrl);
+            small = REQUESTS.begin(musicCoverSmall, null, forceReload, smallUrl, wanted);
         }
         boolean share = main != null && small != null
                 && (music.isLocal() || (!largeUrl.isBlank() && largeUrl.equals(smallUrl)));
@@ -164,56 +198,86 @@ public final class MusicCoverService {
      * 不影响播放,也不会重试到打爆接口。</p>
      */
     public static void loadDynamicMusicCover(final Music music) {
-        if (!supportsDynamicCover(music)) {
-            return;
+        if (music == null || !playing(music)) return;
+        String key = music.getStableKey();
+        boolean enabled = supportsDynamicCover(music) && isDynamicCoverEnabled();
+        Location location = music.getDynamicCoverLocation();
+        boolean missing = enabled && TextureManager.getInstance().getTexture(location) == null;
+        synchronized (DYNAMIC_COVER_ATTEMPTS) {
+            if (!playing(music)) return;
+            if (dynamicJob != null) {
+                if (missing && dynamicJob.key.equals(key)) return;
+                DYNAMIC_COVER_ATTEMPTS.remove(dynamicJob.key);
+                dynamicJob.task.cancel(true);
+                dynamicJob = null;
+            }
+            if (!missing || !markAttempted(music)) return;
+            DynamicJob job = new DynamicJob(key);
+            dynamicJob = job;
+            job.task = BackgroundWork.submitCancellable(() -> loadAnimation(job, music, location));
         }
-        if (!isDynamicCoverEnabled()) {
-            return;
-        }
-        final Location dynamicLocation = music.getDynamicCoverLocation();
-        final TextureManager textureManager = TextureManager.getInstance();
-        if (textureManager.getTexture(dynamicLocation) != null) {
-            return;
-        }
-        if (!markAttempted(music)) {
-            return;
+    }
+
+    private static volatile DynamicJob dynamicJob;
+
+    private static final class DynamicJob {
+        final String key;
+        java.util.concurrent.FutureTask<Void> task;
+        DynamicJob(String key) { this.key = key; }
+
+        boolean current() {
+            Music current = CloudMusic.currentlyPlaying;
+            return dynamicJob == this && current != null && key.equals(current.getStableKey())
+                    && isDynamicCoverEnabled() && !Thread.currentThread().isInterrupted();
         }
 
-        // 低优先级池：这条链要下载一段视频再用 ffmpeg 抽成几十张 256×256 的 PNG，是纯装饰性开销，
-        // 没有任何理由和渲染线程争 CPU。
-        BackgroundWork.submit(() -> {
-            try {
-                // 三级优先级的取址；网易云与酷狗拿「有没有动态封面 / 在哪」的方式完全不同，
-                // 只有后面的解码与安装是共用的。
-                CoverSources sources = resolveCoverSources(music);
-                if (sources.isEmpty()) {
-                    // 绝大多数曲目本来就没有动态封面(接口返回 data:{}),这不是失败,但日志里必须能和
-                    // "取到了却用不上"区分开,否则无法判断是曲目问题还是功能坏了。链尾记的是走到哪一级
-                    // 落的空，songId 只有在「已经配到一条网易云曲目、它确实没发封面」时才会出现。
-                    System.out.println("[Music/Cover] No dynamic cover published for " + music.getStableKey()
-                            + " (优先级链止于 " + sources.channel
-                            + (sources.songId > 0L ? ", songId=" + sources.songId : "") + ")");
-                    return;
-                }
-                ITextureObject texture = decodeImageCover(sources.imageUrl);
-                if (!isAnimated(texture)) {
-                    // 图片分支拿到的是单帧(等于静态封面)或什么都没拿到,这时视频才是真正的动态封面。
-                    ITextureObject video = decodeVideoCover(music, sources.videoUrl);
-                    if (video != null) {
-                        discard(texture);
-                        texture = video;
-                    }
-                }
-                if (texture == null) {
-                    return;
-                }
-                install(music, dynamicLocation, texture);
-            } catch (Exception failure) {
-                // 动态封面纯属装饰,静态封面始终是保底;但静默失败会让问题无法定位,所以留一行。
-                System.err.println("[Music/Cover] Dynamic cover lookup failed for " + music.getStableKey()
-                        + ": " + failure);
+        void finish() {
+            synchronized (DYNAMIC_COVER_ATTEMPTS) {
+                if (dynamicJob != this) return;
+                if (!current()) DYNAMIC_COVER_ATTEMPTS.remove(key);
+                dynamicJob = null;
             }
-        });
+        }
+    }
+
+    private static void loadAnimation(DynamicJob job, Music music, Location dynamicLocation) {
+        boolean handedOff = false;
+        try {
+            if (!job.current()) return;
+            // 三级优先级的取址；网易云与酷狗拿「有没有动态封面 / 在哪」的方式完全不同，
+            // 只有后面的解码与安装是共用的。
+            CoverSources sources = resolveCoverSources(music);
+            if (!job.current()) return;
+            if (sources.isEmpty()) {
+                // 绝大多数曲目本来就没有动态封面(接口返回 data:{}),这不是失败,但日志里必须能和
+                // "取到了却用不上"区分开,否则无法判断是曲目问题还是功能坏了。链尾记的是走到哪一级
+                // 落的空，songId 只有在「已经配到一条网易云曲目、它确实没发封面」时才会出现。
+                System.out.println("[Music/Cover] No dynamic cover published for " + music.getStableKey()
+                        + " (优先级链止于 " + sources.channel
+                        + (sources.songId > 0L ? ", songId=" + sources.songId : "") + ")");
+                return;
+            }
+            ITextureObject texture = decodeImageCover(sources.imageUrl);
+            if (job.current() && !isAnimated(texture)) {
+                // 图片分支拿到的是单帧(等于静态封面)或什么都没拿到,这时视频才是真正的动态封面。
+                ITextureObject video = decodeVideoCover(music, sources.videoUrl);
+                if (video != null) {
+                    discard(texture);
+                    texture = video;
+                }
+            }
+            if (texture == null) {
+                return;
+            }
+            install(job, dynamicLocation, texture);
+            handedOff = true;
+        } catch (Exception failure) {
+            // 动态封面纯属装饰,静态封面始终是保底;但静默失败会让问题无法定位,所以留一行。
+            if (job.current()) System.err.println("[Music/Cover] Dynamic cover lookup failed for " + music.getStableKey()
+                    + ": " + failure);
+        } finally {
+            if (!handedOff) job.finish();
+        }
     }
 
     /**
@@ -249,7 +313,7 @@ public final class MusicCoverService {
         if (!netease.isEmpty()) {
             return netease;
         }
-        if (!hasPlatformNativeDynamicCover(music)) {
+        if (Thread.currentThread().isInterrupted() || !hasPlatformNativeDynamicCover(music)) {
             return new CoverSources(netease.channel + "，本平台无动态封面", netease.songId);
         }
         // 酷狗只给视频，没有图片型动态封面这一支。
@@ -265,7 +329,7 @@ public final class MusicCoverService {
     /** 优先链第 1 级：网易云那条曲目（可能是匹配出来的另一首歌）的动态封面地址。 */
     private static CoverSources neteaseCoverSources(Music music) {
         long songId = resolveNeteaseCoverId(music);
-        if (songId <= 0L) {
+        if (Thread.currentThread().isInterrupted() || songId <= 0L) {
             return new CoverSources("no-netease-id");
         }
         try {
@@ -319,7 +383,7 @@ public final class MusicCoverService {
             return cached;
         }
         long matched = searchNeteaseCoverId(music);
-        rememberNeteaseCoverId(key, matched);
+        if (!Thread.currentThread().isInterrupted()) rememberNeteaseCoverId(key, matched);
         return matched;
     }
 
@@ -395,6 +459,7 @@ public final class MusicCoverService {
     /** 匹配结论与尝试记录的测试钩子：让单测能清账。 */
     static void clearCachesForTests() {
         NETEASE_COVER_IDS.clear();
+        synchronized (PALETTES) { PALETTES.clear(); }
         synchronized (DYNAMIC_COVER_ATTEMPTS) {
             DYNAMIC_COVER_ATTEMPTS.clear();
         }
@@ -500,7 +565,7 @@ public final class MusicCoverService {
             try (InputStream stream = HttpUtils.downloadStream(videoUrl, 2)) {
                 written = writeAtMost(stream, temporary, MAX_DYNAMIC_COVER_VIDEO_BYTES);
             }
-            if (written <= 0L) {
+            if (written <= 0L || Thread.currentThread().isInterrupted() || !playing(music)) {
                 return null;
             }
 
@@ -531,20 +596,18 @@ public final class MusicCoverService {
      * 装载纹理。解码期间用户可能已经换歌了,这种情况下必须把已经分配的 GL 纹理删掉而不是留着——它不在
      * TextureManager 里,没人再有机会回收它。
      */
-    private static void install(final Music music, final Location dynamicLocation, final ITextureObject texture) {
-        final String cacheKey = music.getStableKey();
+    private static void install(DynamicJob job, Location dynamicLocation, ITextureObject texture) {
         MultiThreadingUtil.runOnMainThread(() -> {
-            // 比 stableKey 而不是比引用:歌单重载、automix 交接都可能让"同一首歌"换成另一个 Music 实例,
-            // 而纹理位置本来就是按 stableKey 生成的。
-            Music playing = CloudMusic.currentlyPlaying;
-            if (playing == null || !cacheKey.equals(playing.getStableKey())) {
-                // 解码期间换歌了:纹理没进 TextureManager,不删就再没人有机会删。
-                discard(texture);
-                System.out.println("[Music/Cover] Dropped dynamic cover for " + cacheKey + ": track changed");
-                return;
+            try {
+                if (!job.current()) {
+                    discard(texture);
+                    return;
+                }
+                TextureManager.getInstance().loadTexture(dynamicLocation, texture);
+                trimLiveDynamicCovers(new LiveDynamicCover(job.key, dynamicLocation));
+            } finally {
+                job.finish();
             }
-            TextureManager.getInstance().loadTexture(dynamicLocation, texture);
-            trimLiveDynamicCovers(new LiveDynamicCover(cacheKey, dynamicLocation));
         });
     }
 
@@ -606,6 +669,7 @@ public final class MusicCoverService {
             byte[] buffer = new byte[16 * 1024];
             int read;
             while ((read = stream.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) return 0L;
                 total += read;
                 if (total > maxBytes) {
                     return 0L;
@@ -682,7 +746,11 @@ public final class MusicCoverService {
                 readCover(song, main == null ? 128 : 320, owner.reload).thenAccept(data -> {
                     if (small != null) {
                         if (data == null || !small.current()) small.finish();
-                        else Textures.enqueueUpload(() -> small.upload(() -> Textures.loadTexture(thumbnail, data.image)));
+                        else {
+                            var pixels = data.pixels();
+                            Textures.enqueueUpload(() -> small.upload(() -> Textures.loadTexture(thumbnail, pixels)),
+                                    playing(song));
+                        }
                     }
                     if (main != null) {
                         if (data == null || !main.current()) main.finish();
@@ -718,9 +786,14 @@ public final class MusicCoverService {
         return CoverCache.shared(coverUrl(song, size), song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null, reload);
     }
 
+    private static boolean playing(Music song) {
+        Music active = CloudMusic.currentlyPlaying;
+        return active != null && (active == song || active.getStableKey().equals(song.getStableKey()));
+    }
+
     private static void loadCoverTextures(Music owner, CoverCache.Cover data, CoverRequests.Ticket ticket,
                                           Location musicCover, Location musicCoverBlur) {
-        BufferedImage coverImage = data.image;
+        var coverImage = data.pixels();
         CoverColors colors = data.colors();
         ticket.publish(music -> {
             colors.applyTo(music);
@@ -730,15 +803,18 @@ public final class MusicCoverService {
         if (blur == null) return;
         Textures.enqueueUpload(() -> ticket.upload(() -> {
             Textures.loadTexture(musicCover, coverImage);
-        }));
+            rememberPalette(musicCover, colors);
+        }), playing(owner));
         data.background().thenAccept(background -> {
-            if (blur.current()) Textures.enqueueUpload(() -> blur.upload(() -> Textures.loadTexture(musicCoverBlur, background)));
+            if (!blur.current()) return;
+            var pixels = Textures.Pixels.read(background);
+            Textures.enqueueUpload(() -> blur.upload(() -> Textures.loadTexture(musicCoverBlur, pixels)));
         }).exceptionally(failure -> {
             blur.finish();
             reportCoverFailure(failure);
             return null;
         });
-        CoverBackdropArtwork.publish(owner.getStableKey(), coverImage);
+        CoverBackdropArtwork.publish(owner.getStableKey(), data.image);
     }
 
     /**
@@ -786,6 +862,7 @@ public final class MusicCoverService {
                 List<BufferedImage> frames = new ArrayList<BufferedImage>(count);
                 List<Long> durations = new ArrayList<Long>(count);
                 for (int index = 0; index < count; index++) {
+                    if (Thread.currentThread().isInterrupted()) return null;
                     BufferedImage frame = reader.read(index);
                     if (frame == null) {
                         continue;
@@ -854,6 +931,7 @@ public final class MusicCoverService {
         int total = 0;
         int read;
         while ((read = stream.read(buffer)) != -1) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
             total += read;
             if (total > maxBytes) {
                 throw new IOException("dynamic cover exceeds size limit");

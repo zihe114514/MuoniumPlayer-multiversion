@@ -4210,11 +4210,14 @@ public class CloudMusic implements SharedConstants {
                 if (armed != null || armPreparation != null) cancelArmedTrack();
             }
             if (selection.failure != null) return false;
+            // Start the audio immediately. Only speculative artwork waits out key-repeat bursts.
+            // A ready deck always requests its artwork during handover.
             if (!selection.deferred && !selection.coverRequested && selection.ready == null
+                    && System.nanoTime() - selection.requestNanos >= SelectionSignal.QUIET_TIME
                     && manualSelectionCurrent(selection)) {
                 selection.coverRequested = true;
                 try {
-                    loadMusicCover(selection.selectedSong);
+                    MusicCoverService.preloadSelection(selection.selectedSong, () -> manualSelection == selection);
                 } catch (RuntimeException failure) {
                     System.err.println("[Music] 手动切歌封面预取失败: " + failure);
                 }
@@ -4905,8 +4908,11 @@ public class CloudMusic implements SharedConstants {
     }
 
     private static long installLyrics(JsonObject rawLyricData, Music music, List<LyricLine> parsedLyrics) {
+        return installTimeline(music, LyricTimelineSupport.prepare(rawLyricData, parsedLyrics));
+    }
+
+    private static long installTimeline(Music music, LyricTimelineSupport.PreparedTimeline timeline) {
         synchronized (lyrics) {
-            var timeline = LyricTimelineSupport.prepare(rawLyricData, parsedLyrics);
             hasTransLyrics = timeline.translated;
             hasRomanization = timeline.romanized;
             lyrics.clear();
@@ -4937,6 +4943,17 @@ public class CloudMusic implements SharedConstants {
         }
 
         long revision = installLyrics(rawLyricData, current, parsedLyrics);
+        alignLyrics(session, current, revision);
+    }
+
+    /** Prepared on the lyric worker. Only publication, clock alignment and view notification run here. */
+    public static void applyPreparedLyrics(PlaybackSession session, LyricTimelineSupport.PreparedTimeline timeline) {
+        Music current = currentlyPlaying;
+        if (!session.isActive() || current == null || !session.trackKey.equals(current.getStableKey())) return;
+        alignLyrics(session, current, installTimeline(current, timeline));
+    }
+
+    private static void alignLyrics(PlaybackSession session, Music current, long revision) {
         restoreLyricOffsetFor(current);
 
         AudioPlayer p = session.player != null ? session.player : player;

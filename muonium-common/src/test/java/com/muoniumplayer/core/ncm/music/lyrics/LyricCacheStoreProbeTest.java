@@ -26,6 +26,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 用 {@code invalidate} 把自己的那份删掉。</p>
  */
 class LyricCacheStoreProbeTest {
+    @Test void hotEntriesKeepAnimationStatePrivateAndObserveSameLengthReplacements() throws Exception {
+        String key = "probe:cache:hot-replacement";
+        LyricCacheStore.invalidate(key);
+        try {
+            var line = new LyricLine(0L, "alpha");
+            line.words.add(new LyricLine.Word("alpha", 0L, 500L));
+            var raw = new com.google.gson.JsonObject();
+            raw.addProperty("value", "original");
+            LyricCacheStore.store(key, List.of(line), 1, Long.MAX_VALUE, raw, LyricLoadService.Confidence.EXACT);
+            raw.addProperty("value", "outside");
+            var a = LyricCacheStore.loadEntry(key);
+            assertEquals("original", a.rawJson.get("value").getAsString());
+            a.rawJson.addProperty("value", "changed");
+            a.lines.get(0).words.clear();
+            var b = LyricCacheStore.loadEntry(key);
+            assertEquals(1, b.lines.get(0).words.size());
+            assertEquals("original", b.rawJson.get("value").getAsString());
+            var path = cacheFileFor(key).toPath();
+            var modified = Files.getLastModifiedTime(path);
+            Files.writeString(path, Files.readString(path).replace("alpha", "bravo"));
+            Files.setLastModifiedTime(path, modified);
+            assertEquals("bravo", LyricCacheStore.load(key).get(0).lyric);
+            Files.delete(path);
+            assertTrue(LyricCacheStore.load(key).isEmpty());
+        } finally {
+            LyricCacheStore.invalidate(key);
+        }
+    }
+
 
     /** 拿私有 {@code fileFor} 得到缓存文件，避免在测试里重抄一遍 FNV 文件名推导。 */
     private static File cacheFileFor(String key) throws Exception {

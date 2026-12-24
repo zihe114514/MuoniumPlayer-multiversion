@@ -24,6 +24,53 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CoverPipelineTest {
+    @Test void rapidSelectionsDropOldArtworkButAllowAnActualConsumerToAdoptThePair() {
+        var requests = new CoverRequests();
+        var selected = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 100; i++) {
+            int index = i;
+            var song = copy();
+            var main = requests.begin(song.getCoverLocation(), song, false, "", () -> selected.get() == index);
+            var blur = main.replaceIfCurrent(song.getBlurredCoverLocation());
+            selected.incrementAndGet();
+            main.publish(target -> fail("stale colors"));
+            main.upload(() -> fail("stale upload"));
+            blur.upload(() -> fail("stale blur"));
+        }
+        var song = copy();
+        var main = requests.begin(song.getCoverLocation(), song, false, "", () -> selected.get() == 100);
+        var blur = main.replaceIfCurrent(song.getBlurredCoverLocation());
+        assertNull(requests.begin(song.getCoverLocation(), song, false));
+        selected.incrementAndGet();
+        AtomicInteger count = new AtomicInteger();
+        main.upload(count::incrementAndGet);
+        blur.upload(count::incrementAndGet);
+        assertEquals(2, count.get());
+    }
+
+    @Test void packedUploadAndPaletteShareOneUnchangedPixelSnapshot() {
+        for (int type : new int[]{BufferedImage.TYPE_3BYTE_BGR, BufferedImage.TYPE_INT_ARGB_PRE,
+                BufferedImage.TYPE_INT_ARGB, BufferedImage.TYPE_BYTE_GRAY}) {
+            var image = new BufferedImage(37, 41, type);
+            for (int y = 0; y < 41; y++) for (int x = 0; x < 37; x++)
+                image.setRGB(x, y, ((x * 7) << 24) | (x << 16) | (y << 8) | (x + y));
+            int[] expected = image.getRGB(0, 0, 37, 41, null, 0, 37);
+            var shared = new CoverCache.Cover(null, image);
+            var packed = shared.pixels();
+            shared.colors();
+            assertSame(packed, shared.pixels());
+            assertArrayEquals(expected, packed.argb());
+            assertEquals(37, packed.width());
+            assertEquals(41, packed.height());
+            var first = copy();
+            var second = copy();
+            shared.colors().applyTo(first);
+            CoverColors.extract(image).applyTo(second);
+            assertArrayEquals(first.getCoverPalette(), second.getCoverPalette());
+            assertArrayEquals(first.getRepresentativeColors(), second.getRepresentativeColors());
+        }
+    }
+
     private static Music copy() {
         return new Music("A", "A", "", 42L, List.of(), List.of(), null, 1000L, 0L, 0L, List.of());
     }

@@ -157,3 +157,11 @@ SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来�
 - VulkanLyricCanvas.Batch 先提交 Skia 绘制，再把各个不同源图的布局转换分别合并到采样前后两条 vkCmdPipelineBarrier 调用。每张图仍有独立 VkImageMemoryBarrier。命令按原序进入同一设备的 VulkanCommandEncoder，逐个完成直通 alpha 转换与图集复制。重复使用同一源图先排空，失败时在 finally 恢复布局并丢弃待处理引用。
 - SkijaVulkanLayer 的私有画布源图及 UI 图层，在 MC 端仅由片段着色器采样，因此该端使用 FRAGMENT_SHADER 和 SHADER_READ。首次初始化、Skia 端及游戏背景采集保留原来的宽同步范围。首次使用、同帧覆盖和销毁的提交或等待规则不变。
 - 依据为两树 Fabric 与 NeoForge 实际依赖中的 VulkanDevice.createCommandEncoder()、VulkanCommandEncoder.execute(VkCommandBuffer)、LWJGL VK10.vkCmdPipelineBarrier 及 GL.getCapabilities()。26.2 使用 Blaze3D 与 LWJGL 3.4.1，26.3 使用 RenderPearl 与 LWJGL 3.4.3。验证查看 SkijaTrailGpuTest、两版的 Port 静态守卫与客户端采样，不能从构建结果推断驱动行为。
+
+## 2026-12-24 切歌封面
+
+共享播放线程对手动选择使用与连续输入相同的 24 ms 安静时间控制推测性封面请求。已完成交接的歌曲直接走正式加载。CoverRequests 通过可撤销票据区分推测性加载和正常请求，正式起播、列表及其他使用者可以接管同一位置的请求。过期时在读图前、返回后、发布或上传前退出。主图与模糊图共享需求状态，开始安装后允许同组另一张完成。动态封面在 BackgroundWork 中只保留当前任务，换歌时撤销旧任务并允许再试。取址、下载、解帧和主线程安装分段检查，未安装的旧纹理按原有生命周期释放。
+
+CoverCache.Cover 在后台按 BufferedImage.getRGB 的 ARGB 语义生成像素，同一份封面共享给取色、主图和缩略图。模糊图仍使用原卷积和裁切。Textures.Pixels 只在上传结束前保留，DynamicTexture 仍由渲染线程创建并经过已有 OpenGL 或栅格上传路径，静态过滤方式不变。当前曲目主图与缩略图优先，普通队列有积压时最多连续优先两项，所有任务共享原 tick 限额。色板按纹理位置最多记录 128 项，只有弱引用的纹理仍是管理器内的同一实例时才交给新队列对象，强制刷新跳过复用。删除、替换或重载导致实例失配，退出释放记录。
+
+验证入口为 CoverPipelineTest、TextureUploadQueueTest、CoverColorPublicationStaticTest、VideoCoverFramesTest。无游戏窗口的栅格探针仅验证安装与队列行为，游戏端 Vulkan 与 OpenGL 的帧时间和动效仍需单独实测。

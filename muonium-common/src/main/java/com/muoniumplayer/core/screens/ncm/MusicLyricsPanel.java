@@ -262,14 +262,19 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         this.music = music;
         if (!prepareOnly) {
             CoverHeroTransition.ensureOpen();
-            // Cold fallback remains correct, while the cooperative path normally removes this work
-            // from the click entirely. The immediate layout only measures the reading window.
-            updateLyricPositionsImmediate(getCurrentLyricViewportWidth());
+            // The first visible frame lays out its reading window using the animated viewport.
         }
     }
 
     private static boolean sameTrack(Music a, Music b) {
         return a != null && b != null && a.getStableKey().equals(b.getStableKey());
+    }
+
+    /** A hidden page needs no font measurement. Active panels consume lyricsRevision in prepareFrame. */
+    static void timelineChanged() {
+        if (preparedPanel != null && preparedPanel.preparedRevision != CloudMusic.lyricsRevision) {
+            preparedPanel = null;
+        }
     }
 
     public static void prewarm(Music target) {
@@ -1339,7 +1344,8 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             if (lyricDocTop.length != size) lyricDocTop = new double[size];
             double[] docTop = lyricDocTop;
 
-            int anchorIndex = Math.max(0, lines.indexOf(currentLyric));
+            int anchorIndex = preparedAnchor >= 0 && preparedAnchor < size && lines.get(preparedAnchor) == currentLyric
+                    ? preparedAnchor : Math.max(0, lines.indexOf(currentLyric));
             int visibleStart = Math.max(0, LyricDuetGroups.groupStart(lines, anchorIndex) - LyricPreparationQueue.RADIUS);
             int visibleEnd = Math.min(size, LyricDuetGroups.groupEnd(lines, anchorIndex) + LyricPreparationQueue.RADIUS + 1);
             // Far-away heights are filled cooperatively by prepareFrame. Their prefix contribution
