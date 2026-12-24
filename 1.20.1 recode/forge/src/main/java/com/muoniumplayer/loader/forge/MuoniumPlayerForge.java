@@ -89,6 +89,8 @@ public final class MuoniumPlayerForge {
         event.enqueueWork(() -> {
             // 加载器 id 必须在 init() 之前登记：更新检查按「MC 版本 + 加载器」查清单。
             MuoniumPlayerClient.setLoaderId("forge");
+            com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                    net.minecraftforge.fml.ModList.get().isLoaded("muoniumconfigv1"));
             MuoniumPlayerClient.getInstance().init();
         });
     }

@@ -87,6 +87,8 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/mixin/ChatIslandMouseMixin.java",
             "com/muoniumplayer/core/screens/GuiAnnouncements.java",
             "com/muoniumplayer/core/screens/GuiUpdateNotice.java",
+            "com/muoniumplayer/core/screens/StartupScreen.java",
+            "com/muoniumplayer/mixin/StartupGateMixin.java",
             "com/muoniumplayer/core/screens/RenderLayerNotice.java",
             "com/muoniumplayer/core/screens/TitleMenuAnnouncementButton.java"));
 

@@ -53,7 +53,13 @@ public final class MuoniumPlayerForge {
             ClientRegistry.registerKeyBinding(key);
         }
         MuoniumPlayerClient.setLoaderId("forge-lwjgl3ify");
+        com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                cpw.mods.fml.common.Loader.isModLoaded("muoniumconfigv1"));
         MuoniumPlayerClient.getInstance().init();
+        // FML takes the --server branch immediately after finishMinecraftLoading.
+        if (!com.muoniumplayer.render.skija.SkijaNatives.status().loaded()) {
+            Minecraft.getMinecraft().setServer(null, 0);
+        }
 
         try {
             chat = java.util.ServiceLoader.load(ChatHost.class, ChatHost.class.getClassLoader()).findFirst().orElse(null);
@@ -76,6 +82,14 @@ public final class MuoniumPlayerForge {
     @Mod.EventHandler
     public void onServerStopped(FMLServerStoppedEvent event) {
         LanNetForge.onServerStopped();
+    }
+
+    @SubscribeEvent
+    public void onStartupMenu(net.minecraftforge.client.event.GuiOpenEvent event) {
+        if (event.gui instanceof net.minecraft.client.gui.GuiMainMenu
+                && com.muoniumplayer.render.skija.StartupRecovery.required()) {
+            event.gui = new com.muoniumplayer.core.screens.StartupScreen(event.gui);
+        }
     }
 
     @SubscribeEvent

@@ -257,6 +257,10 @@ public final class MuoniumPlayerClient {
         if (this.api == null) {
             return;
         }
+        if (com.muoniumplayer.core.screens.StartupScreen.hold(mc)) {
+            com.muoniumplayer.core.update.GameRestart.tick(mc::stop, true);
+            return;
+        }
 
 
         // ---- 播放快捷键的排队动作 ----
@@ -427,6 +431,7 @@ public final class MuoniumPlayerClient {
      * 关掉提示就行，不能把「还活着的 HUD」一起带走。
      */
     public void onRenderLayerNotice(net.minecraft.client.gui.GuiGraphicsExtractor graphics, boolean onScreen) {
+        if (onScreen && Minecraft.getInstance().gui.screen() instanceof com.muoniumplayer.core.screens.StartupScreen) return;
         if (noticeRenderDisabled || graphics == null) {
             return;
         }

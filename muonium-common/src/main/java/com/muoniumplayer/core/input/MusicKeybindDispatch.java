@@ -222,6 +222,7 @@ public final class MusicKeybindDispatch {
         if (screen == null) {
             return false;
         }
+        if (screen instanceof com.muoniumplayer.core.screens.StartupScreen) return true;
         String name = screen.getClass().getName();
         if (!name.startsWith("net.minecraft.client.gui.screens.")) {
             return false;

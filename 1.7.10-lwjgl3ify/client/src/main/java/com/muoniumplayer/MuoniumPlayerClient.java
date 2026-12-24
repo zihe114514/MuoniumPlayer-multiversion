@@ -182,6 +182,10 @@ public final class MuoniumPlayerClient {
         if (this.api == null || mc == null) {
             return;
         }
+        if (com.muoniumplayer.core.screens.StartupScreen.hold(mc)) {
+            com.muoniumplayer.core.update.GameRestart.tick(mc::shutdown, true);
+            return;
+        }
         if (!(mc.currentScreen instanceof HostGuiScreen)) {
             Lwjgl3ifyTextInput.release();
         }
@@ -302,6 +306,7 @@ public final class MuoniumPlayerClient {
     }
 
     public void onRenderLayerNotice(boolean onScreen) {
+        if (onScreen && Minecraft.getMinecraft().currentScreen instanceof com.muoniumplayer.core.screens.StartupScreen) return;
         if (noticeRenderDisabled) {
             return;
         }

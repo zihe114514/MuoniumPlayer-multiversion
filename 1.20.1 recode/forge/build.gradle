@@ -313,6 +313,8 @@ java {
 }
 
 jar {
+    // Forge 47 discovers only this dedicated SRG-aware startup hook via the manifest.
+    manifest.attributes('MixinConfigs': 'muonium.startup.mixins.json')
     from(rootProject.file('LICENSE.txt')) {
         rename { "${it}_${project.archives_base_name}" }
     }

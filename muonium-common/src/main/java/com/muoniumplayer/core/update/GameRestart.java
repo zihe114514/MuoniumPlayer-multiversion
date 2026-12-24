@@ -164,16 +164,7 @@ public final class GameRestart {
 
             // ② 取消闸：ESC 在任何状态下都能按停这出戏
             if (Keyboard.isKeyDown(Keyboard.KEY_ESCAPE)) {
-                stage = Stage.CANCELLED;
-                // 拆雷：看守脚本见「没有标记」就不拉起游戏。不删标记的话用户 ESC 之后
-                // 再关掉游戏，看守还会把游戏拉起来——那是违背取消意图的复活。
-                try {
-                    Files.deleteIfExists(markerFile().toPath());
-                } catch (Throwable ignored) {
-                }
-                System.out.println("[MuoniumPlayer/GameRestart] 用户已取消自动重启（ESC）；"
-                        + "脚本保留在 " + new File(cacheDir(), scriptName()).getAbsolutePath()
-                        + "，想重启时双击它即可");
+                cancel();
                 return;
             }
 
@@ -207,6 +198,20 @@ public final class GameRestart {
                 System.out.println("[MuoniumPlayer/GameRestart] 自动重启失败，回落到手动指引："
                         + failure.getClass().getName() + ": " + failure.getMessage());
             }
+        }
+    }
+
+    /** 手动退出和 ESC 都须撤掉看守标记，避免用户关掉后又被重启。 */
+    public static void cancel() {
+        if (stage == Stage.STOPPING) return;
+        boolean armed = stage == Stage.ARMED;
+        stage = Stage.CANCELLED;
+        if (!armed) return;
+        try {
+            Files.deleteIfExists(markerFile().toPath());
+            System.out.println("[MuoniumPlayer/GameRestart] 用户已取消自动重启");
+        } catch (java.io.IOException failure) {
+            System.err.println("[MuoniumPlayer/GameRestart] 无法撤销重启标记：" + failure);
         }
     }
 

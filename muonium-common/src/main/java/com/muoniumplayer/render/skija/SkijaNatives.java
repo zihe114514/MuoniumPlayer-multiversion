@@ -171,9 +171,9 @@ public final class SkijaNatives {
 
     public static Rescue rescue() {
         Status current = status;
-        if (current.loaded() || current.nativeFound()) return null;
+        if (current.loaded()) return null;
         SkijaCompanionDownload.State state = SkijaCompanionDownload.state();
-        if (state.phase() == SkijaCompanionDownload.Phase.IDLE && loaded == null) return null;
+        if (state.phase() == SkijaCompanionDownload.Phase.IDLE && (loaded == null || current.nativeFound())) return null;
         return describeRescue(current, state, state.phase() == SkijaCompanionDownload.Phase.DONE
                 ? com.muoniumplayer.core.update.GameRestart.statusLine() : null);
     }
