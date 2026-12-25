@@ -209,6 +209,7 @@ public class CloudMusic implements SharedConstants {
 
     @SneakyThrows
     public static void initNCM() {
+        long started = System.nanoTime();
         String cookie = NeteaseAccountSession.getCookieFromFileOrOptions();
         MusicServices.initialize(cookie);
         // 内置音源层的凭证存储可能持有从新版账号管理中保存的网易云 Cookie。
@@ -217,26 +218,31 @@ public class CloudMusic implements SharedConstants {
             cookie = OptionsUtil.getCookie();
         }
 
+        PlaybackPerformance.elapsed(PlaybackPerformance.Metric.SERVICES, started);
         if (cookie.isEmpty()) {
-            System.out.println("[NCM] Not logged in.");
+            restoreLocalPlayback();
         } else {
-            loadNCM(cookie);
+            NeteaseAccountSession.loadNCM(cookie, CloudMusic::restoreLocalPlayback);
         }
+    }
+
+    private static void restoreLocalPlayback() {
 
         // 酷狗的红心索引是「可再生缓存」：启动时先从磁盘恢复（一次文件读、不发请求），
         // 已登录时再在后台把服务端那份拉全。少了这一步，重启后所有已收藏的歌都会画成未收藏，
         // 用户再点一次就是重复收藏——网易云那边由 likeList 天然不会有这个问题，这是酷狗补齐的对等项。
         KuGouLikedCache.restoreFromDisk();
         KuGouMusicService.warmLikedSongsAsync();
+        long started = System.nanoTime();
         restoreLastSession();
+        PlaybackPerformance.elapsed(PlaybackPerformance.Metric.RESTORE, started);
     }
 
     /**
      * 恢复「上次播放到哪」：队列、当前歌、播放模式、歌单上下文全部就位，但<b>不出声</b>——
      * 不起 PlayThread、不碰音频、不解析音频 URL；封面沿用后台缓存/加载链路。
-     * 用户点播放时才从上次的位置继续（见 {@link #pendingResume}）。挂在 {@link #initNCM()} 最末，
-     * 必须在 {@link #loadNCM} 里的 {@code onStop()} <b>之后</b>执行——那条登录收尾链路
-     * 会清掉进行中的播放，恢复放它前面等于白做。
+     * 用户点播放时才从上次的位置继续（见 {@link #pendingResume}）。本地账号状态就绪后、远端资料请求之前恢复。
+     * 登录收尾只写入凭据，恢复时仍须验证当前播放所有权。
      *
      * <p>防御性要点（这一功能的不确定因素全在这里被兜住）：</p>
      * <ul>

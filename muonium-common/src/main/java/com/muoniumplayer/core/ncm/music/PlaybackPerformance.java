@@ -10,7 +10,8 @@ public final class PlaybackPerformance {
     PlaybackPerformance() {}
 
     public enum Metric {
-        START, SWITCH, GAP, CACHE, URL, DOWNLOAD, DECODE, STREAM, PREPARE, ARM, COVER, LYRICS, FRAME;
+        START, SWITCH, GAP, CACHE, URL, DOWNLOAD, DECODE, STREAM, PREPARE, ARM, COVER, LYRICS, FRAME,
+        SERVICES, RESTORE, OPEN, REOPEN, INTERACTIVE, HOME, PAGE, UPLOAD;
 
         private final AtomicLongArray nanos = new AtomicLongArray(128);
         private final AtomicLong cursor = new AtomicLong();

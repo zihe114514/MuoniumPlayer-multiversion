@@ -52,6 +52,10 @@ public class HomePanel extends NCMPanel {
     // 推荐缓存重发同一份只读列表，固定页则在换源后替换列表。只复用真正落地的那一份。
     private List<PlayList> laidOutPlaylists;
     private boolean hostClosed;
+    private HomeRequests.Subscription retainedSource;
+    private List<PlayList> pausedCards;
+    private int pausedIndex;
+    private long firstResultStarted;
     private boolean prewarming;
     /** The host pumps even when it draws a cached page; onRender must not spend a second batch. */
     private boolean pumpedBeforeRender;
@@ -311,7 +315,13 @@ public class HomePanel extends NCMPanel {
     public void onHostClosed() {
         this.hostClosed = true;
         // 关屏会丢弃尚未构建的行，下一次必须重新补全，不能把半页当成完整缓存。
-        if (this.pendingCards != null || this.pendingHomeTracks != null) this.laidOutPlaylists = null;
+        if (recommendations != null) retainedSource = recommendations;
+        if (recommendations != null && this.pendingCards != null) {
+            pausedCards = this.pendingCards;
+            pausedIndex = this.pendingCardIndex;
+        } else if (this.pendingCards != null || this.pendingHomeTracks != null) {
+            this.laidOutPlaylists = null;
+        }
         closeRecommendations();
         this.pendingUi.close();
         this.pendingCards = null;
@@ -325,6 +335,20 @@ public class HomePanel extends NCMPanel {
 
     /** Only a real host reopen refreshes the retained page; history navigation does not re-request. */
     public void onHostOpened() {
+        if (hostClosed && retainedSource != null) {
+            if (retainedSource.invalidated() || platform != MusicServices.getCurrentPlatform()) {
+                getChildren().clear();
+                laidOutPlaylists = null;
+                scrollPanel = cardsPanel = null;
+                restoreScroll = 0;
+            } else if (pausedCards != null) {
+                pendingCards = pausedCards;
+                pendingCardIndex = pausedIndex;
+                pendingCardActions = fixedPlaylistActions;
+            }
+            pausedCards = null;
+            retainedSource = null;
+        }
         if (this.hostClosed) this.onInit();
     }
 
@@ -386,9 +410,12 @@ public class HomePanel extends NCMPanel {
                 DailyRecommendService.ensureLoaded(platform, () -> NCMScreen.getInstance().invalidateTransitionContent());
             }
             return;
-        } else if (data.progressive && this.cardsPanel != null
-                && this.layoutRequestGeneration == this.requestTicket.generation) {
+        } else if (cardsPanel != null && directFeedHeader == null && fixedPlaylists == null
+                && (data.progressive && this.layoutRequestGeneration == this.requestTicket.generation
+                    || extendsGrid(laidOutPlaylists, data.playlists))) {
             appendQishuiCards(data.playlists);
+            this.recommendationsText = data.title;
+            this.layoutRequestGeneration = requestTicket.generation;
             this.laidOutPlaylists = data.playlists;
         } else {
             layout(data.playlists, data.title);
@@ -425,6 +452,11 @@ public class HomePanel extends NCMPanel {
             this.onInit();
         }
         if (screen.isContentLayoutReady()) applyPendingLayout();
+        else if (laidOutPlaylists == null && pendingUi.pending != null && pendingUi.pending.playlists != null
+                && screen.isOpeningSurfaceReady() && !com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.isBusy()
+                && !com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()) {
+            applyPendingLayout();
+        }
         this.refreshGridLayout();
         this.reshape.tick();
         buildPendingCards();
@@ -620,9 +652,15 @@ public class HomePanel extends NCMPanel {
     private void loadRecommendations() {
         UiTicket ticket = requestTicket;
         if (platform == MusicPlatform.BODIAN) platformAccountId = BodianMusicService.getAccountId();
-        requestPlaceholder("正在获取" + platform.getDisplayName() + "推荐…", true);
+        firstResultStarted = System.nanoTime();
+        if (laidOutPlaylists == null) requestPlaceholder("正在获取" + platform.getDisplayName() + "推荐…", true);
         recommendations = HomeRecommendations.subscribe(platform,
                 task -> publishCallback(ticket, task), page -> {
+                    if (firstResultStarted != 0 && !page.playlists().isEmpty()) {
+                        com.muoniumplayer.core.ncm.music.PlaybackPerformance.elapsed(
+                                com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric.HOME, firstResultStarted);
+                        firstResultStarted = 0;
+                    }
                     if (page.failed()) requestFailure(page.title());
                     else if (platform == MusicPlatform.QISHUI) requestQishuiProgress(page.playlists());
                     else if (page.placeholder()) requestPlaceholder(page.title(), false);
@@ -661,6 +699,12 @@ public class HomePanel extends NCMPanel {
             this.pendingCards = new ArrayList<>(fresh);
             this.pendingCardIndex = 0;
         }
+    }
+
+    static boolean extendsGrid(List<PlayList> old, List<PlayList> next) {
+        if (old == null || old.isEmpty() || next.size() < old.size()) return false;
+        for (int i = 0; i < old.size(); i++) if (old.get(i) != next.get(i)) return false;
+        return true;
     }
 
     private static String qishuiRecommendationTitle(int count) {

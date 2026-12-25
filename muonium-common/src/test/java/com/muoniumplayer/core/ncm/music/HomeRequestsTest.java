@@ -39,6 +39,26 @@ class HomeRequestsTest {
     }
 
     @Test
+    void openingRequestWithoutAViewKeepsRunningAndHandsItsFirstBatchToTheNextSubscriber() {
+        List<Runnable> jobs = new ArrayList<>();
+        List<Page> seen = new ArrayList<>();
+        Page early = page("early", false);
+        Page done = page("done", true);
+        HomeRequests[] owner = new HomeRequests[1];
+        owner[0] = new HomeRequests((source, old, publish) -> {
+            publish.accept(early);
+            // The home page joins while the first batch is already published and the worker still runs.
+            owner[0].subscribe(source, Runnable::run, seen::add);
+            return done;
+        }, jobs::add, 5000);
+        owner[0].subscribe(QQ, Runnable::run, ignored -> {}).close();
+        assertEquals(1, jobs.size());
+        jobs.remove(0).run();
+        assertEquals(List.of(early, done), seen);
+        assertTrue(jobs.isEmpty(), "the joining subscriber must reuse the running worker");
+    }
+
+    @Test
     void switchingAccountsDropsQueuedCallbacksAndLateCompletion() {
         List<Runnable> jobs = new ArrayList<>();
         List<Runnable> main = new ArrayList<>();

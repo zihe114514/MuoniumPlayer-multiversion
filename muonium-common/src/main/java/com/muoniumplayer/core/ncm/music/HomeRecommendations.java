@@ -53,6 +53,12 @@ public final class HomeRecommendations {
         return REQUESTS.subscribe(source(platform), dispatch, display);
     }
 
+    /** Only a real cold open may start the request. It remains shared if that screen closes. */
+    public static void beginOpening() {
+        MusicPlatform platform = MusicServices.getCurrentPlatform();
+        REQUESTS.subscribe(source(platform), Runnable::run, ignored -> {}).close();
+    }
+
     public static void invalidate(MusicPlatform platform) {
         MusicSourceIdentity.invalidate(platform);
         REQUESTS.invalidate(source(platform));
@@ -65,23 +71,35 @@ public final class HomeRecommendations {
         };
     }
 
-    private static Page netease(Page previous) {
+    private static Page netease(Page previous, Consumer<Page> progress) {
         Map<Long, PlayList> merged = new LinkedHashMap<>();
         if (previous != null) {
             for (PlayList playlist : previous.playlists()) merged.put(playlist.getId(), playlist);
         }
+        if (previous == null) {
+            List<PlayList> preview = HomePreview.read();
+            if (!preview.isEmpty()) progress.accept(batch(preview, "热门歌单"));
+        }
         appendNeteasePlaylists(merged, CloudMusicApi.recommendResource(), "recommend");
+        int sent = publishBatch(merged, previous == null ? 0 : previous.playlists().size(), progress);
 
         boolean personalizedLoaded = appendNeteasePlaylists(
                 merged, CloudMusicApi.personalizedPlaylists(100), "result");
 
+        sent = publishBatch(merged, sent, progress);
         boolean publicPagesLoaded = true;
         int offset = 0;
         int pagesWithoutNewItems = 0;
         while (merged.size() < NETEASE_HOME_TARGET && offset < NETEASE_HOME_TARGET * 3) {
             int previousSize = merged.size();
+            Map<Long, PlayList> charts = new LinkedHashMap<>();
             boolean pageLoaded = appendNeteasePlaylists(
-                    merged, CloudMusicApi.topPlaylists(NETEASE_PAGE_SIZE, offset), "playlists");
+                    charts, CloudMusicApi.topPlaylists(NETEASE_PAGE_SIZE, offset), "playlists");
+            charts.forEach(merged::putIfAbsent);
+            if (offset == 0) {
+                publishBatch(merged, sent, progress);
+                HomePreview.save(charts.values());
+            }
             if (!pageLoaded) {
                 publicPagesLoaded = false;
                 break;
@@ -102,6 +120,14 @@ public final class HomeRecommendations {
 
         if (result.isEmpty()) return failure(MusicPlatform.NETEASE);
         return new Page(result, "推荐歌单 · " + result.size(), personalizedLoaded && publicPagesLoaded, false, true);
+    }
+
+    private static int publishBatch(Map<Long, PlayList> cards, int sent, Consumer<Page> progress) {
+        int size = Math.min(cards.size(), NETEASE_HOME_TARGET);
+        if (size > sent) {
+            progress.accept(batch(new ArrayList<>(cards.values()).subList(0, size), "推荐歌单 · " + size));
+        }
+        return size;
     }
 
     private static boolean appendNeteasePlaylists(Map<Long, PlayList> destination,
@@ -209,15 +235,15 @@ public final class HomeRecommendations {
 
     private static Page load(MusicPlatform platform, Page previous, Consumer<Page> progress) {
         return switch (platform) {
-            case QQ -> qq();
-            case BODIAN -> bodian();
+            case QQ -> qq(progress);
+            case BODIAN -> bodian(progress);
             case KUGOU -> kugou();
             case YOUTUBE -> youtube();
             case SPOTIFY -> spotify();
             case BILIBILI -> bilibili();
             case APPLE -> apple();
             case QISHUI -> qishui(progress);
-            default -> netease(previous);
+            default -> netease(previous, progress);
         };
     }
 
@@ -246,7 +272,12 @@ public final class HomeRecommendations {
         return new Page(playlists, title, true, false, !playlists.isEmpty());
     }
 
-    private static Page qq() {
+    /** 中间页必须自带快照：后台随后还会往自己的累积列表追加，客户端线程只读拿到的这一份。 */
+    private static Page batch(List<PlayList> cards, String title) {
+        return new Page(new ArrayList<>(cards), title, false, false, true);
+    }
+
+    private static Page qq(Consumer<Page> progress) {
         List<PlayList> result = new ArrayList<>(MusicServices.QQ.getQQRecommendPlaylists(240));
         if (result.isEmpty()) {
             List<Music> tracks = MusicServices.QQ.getQQTopTracks(50);
@@ -263,6 +294,7 @@ public final class HomeRecommendations {
             result.add(top);
         }
         if (MusicServices.isLoggedIn(MusicPlatform.QQ)) {
+            progress.accept(batch(result, "QQ 音乐 · 推荐歌单"));
             try {
                 appendQQTrackShelf(result, -260027L, "每日歌曲", "qq-daily", "QQ 音乐每日推荐");
             } catch (RuntimeException unavailable) {
@@ -277,9 +309,12 @@ public final class HomeRecommendations {
         return ready(result, result.size() > 1 ? "QQ 音乐 · 推荐歌单 · " + result.size() : "QQ 音乐 · 巅峰榜");
     }
 
-    private static Page bodian() {
+    private static Page bodian(Consumer<Page> progress) {
         List<PlayList> result = new ArrayList<>(BodianMusicService.recommendPlaylists(120));
-        if (!BodianMusicService.getAccountId().isEmpty()) appendBodianPersonalizedTracks(result);
+        if (!BodianMusicService.getAccountId().isEmpty()) {
+            if (!result.isEmpty()) progress.accept(batch(result, "波点音乐 · 推荐歌单"));
+            appendBodianPersonalizedTracks(result);
+        }
         return result.isEmpty() ? failure(MusicPlatform.BODIAN) : ready(result, "波点音乐 · 推荐与个性化 · " + result.size());
     }
 

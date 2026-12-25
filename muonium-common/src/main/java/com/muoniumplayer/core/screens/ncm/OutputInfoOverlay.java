@@ -79,6 +79,11 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 timing("整曲下载", Metric.DOWNLOAD), timing("文件解码", Metric.DECODE),
                 timing("流式就绪", Metric.STREAM), timing("封面上传", Metric.COVER),
                 timing("歌词交付", Metric.LYRICS), new Field("堆峰值", PlaybackPerformance.peakHeapMiB() + " MiB"))),
+                new Section("启动与界面 · 中位数 / P95 · 毫秒", List.of(
+                timing("本地服务", Metric.SERVICES), timing("播放记忆", Metric.RESTORE),
+                timing("冷开首帧", Metric.OPEN), timing("重开首帧", Metric.REOPEN),
+                timing("交互就绪", Metric.INTERACTIVE), timing("首页首批", Metric.HOME),
+                timing("换页完成", Metric.PAGE), timing("纹理上传批次", Metric.UPLOAD))),
                 new Section("本次运行 · 次数", List.of(
                 new Field("缓存命中 / 探测", Count.CACHE_HIT.total() + " / " + Count.CACHE_PROBE.total()),
                 new Field("预备 / 直连", Count.PREPARED.total() + " / " + Count.DIRECT.total()),

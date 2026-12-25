@@ -138,6 +138,14 @@ SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来�
 首个请求的发布时限为 120 秒。无缓存时中途加入的页面单独等待 20 秒。超时或账号切换撤销对应发布权，底层网络调用仍可能持续到音源自己的超时。保留客户端按帧创建卡片的预算，渲染和纹理的创建、释放仍归原有宿主。见 `HomeRequestsTest`、`ScrollPanelTraversalTest`、`PlayNextLedgerTest` 和[多版本性能报告](审查报告-多版本渲染播放与AUTOMIX性能-20261214.md)。
 
 
+2026-12-26 补充（首页分批与公开榜单预览）：
+
+- `HomeRecommendations` 的网易云、QQ、波点三路会先发布 `complete=false, cacheable=true` 的中间页。网易云依次是公开榜单预览、推荐歌单、个性化歌单、第一页热门歌单；第一页之后的翻页只出现在最终页。QQ、波点在个性化曲目行加入之前先发推荐歌单。中间页同样进入来源缓存，请求失败或超时且已有可用部分时沿用它。
+- 后台在发布之后仍会继续修改自己的累积列表，所以交给页面的列表必须是快照（`HomeRecommendations.batch`），客户端线程不得遍历正在变化的列表。
+- `HomeRecommendations.beginOpening` 在冷开的第一个表面帧订阅后立即关闭，只为提前启动请求。关闭订阅不取消在途工作，首页随后加入时直接拿到已缓存的中间页；来源失效规则不变。见 `HomeRequestsTest`。
+- `HomePanel` 对新到的批次先判断 `extendsGrid`：已布局的卡片按对象身份是新列表的前缀时，只把新增卡片排进分批队列，不重建网格。预览页和第一个线上批次不是同一批对象，此时正常整页布局一次。关屏时若推荐订阅仍在，保留已布局列表和未建完的卡片，重开后接着建；来源失效或平台变化时清空重排。见 `HomeGridExtensionTest`。
+- `HomePreview` 是可再生缓存 `ConfigPaths.HOME_PUBLIC_CACHE`（缓存根下的 `home-public-v1.json`）。只保存公开榜单的 id、名称、封面地址、曲目数与播放数，封面地址只接受网易云 CDN 且不带查询串；最多 24 张，24 小时过期；文件超过 128 KiB、损坏、时间超前或超龄都按空处理。纯内存存储模式不读不写。推荐歌单、账号标识和签名地址不落盘，删除该文件只会让冷开首页晚一点出现内容。见 `HomePreviewTest`。
+
 ## 26.2 与 26.3 的双后端增量（2026-12-18）
 
 - 两树各自的 CineHudMixin 在 extractRenderState 尾部登记回调。Vulkan 由 SkijaHost.drawVulkanFrame 依次消费 HUD、主界面、灵动岛与电影转场／黑边。没有前两层也能仅凭覆盖层启动合成。电影帧不复用静止 HUD 的顶层快照，关闭、提交失败和每次帧末都清掉待执行任务。OpenGL 保持已有帧末消费路径。

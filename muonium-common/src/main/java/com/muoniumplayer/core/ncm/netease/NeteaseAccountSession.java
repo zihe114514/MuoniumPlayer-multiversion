@@ -74,12 +74,18 @@ public final class NeteaseAccountSession {
     }
 
     public static void loadNCM(String cookie) {
+        loadNCM(cookie, () -> {});
+    }
+
+    public static void loadNCM(String cookie, Runnable localReady) {
         final long request;
         synchronized (NeteaseAccountSession.class) {
             clearAccount();
             OptionsUtil.setCookie(cookie);
             request = generation;
         }
+        localReady.run();
+        if (request != currentGeneration()) return;
         User user = NeteaseAccountRepository.getUserProfile();
         if (user == null || request != currentGeneration()) return;
 

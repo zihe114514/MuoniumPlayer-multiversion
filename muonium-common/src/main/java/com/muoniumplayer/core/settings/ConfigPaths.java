@@ -359,6 +359,12 @@ public final class ConfigPaths {
     public static final File MUSIC_CACHE = new File(CACHE_DIR, "music");
 
     /**
+     * 首页公开榜单预览（{@code HomePreview}）：冷开时先于网络结果铺一版卡片。只存公开榜单的
+     * id、名称、封面地址和计数，不含推荐歌单、账号标识或签名地址；删掉只会让首页晚一点出内容。
+     */
+    public static final File HOME_PUBLIC_CACHE = new File(CACHE_DIR, "home-public-v1.json");
+
+    /**
      * 已解析歌词时间轴的落盘缓存。
      *
      * <p>一首歌一个 JSON，按歌曲稳定键的哈希命名，<b>可以随时整个删掉</b>——删掉只会让下次播放

@@ -56,6 +56,7 @@ import com.muoniumplayer.party.ui.MpPartyOverlay;
 import java.awt.Color;
 import java.util.List;
 import java.util.function.Supplier;
+import com.muoniumplayer.core.ncm.music.StartupPerformance;
 import com.muoniumplayer.render.skija.SkijaGfx;
 
 /**
@@ -223,6 +224,26 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * 然后会自动进行重新布局并设为 false
      */
     private boolean dirty = true;
+    private boolean libraryDirty;
+
+    public void markLibraryDirty() {
+        libraryDirty = true;
+        keepAliveFavorites = null;
+        invalidateTransitionContent();
+    }
+
+    private void refreshNavigation() {
+        int index = basePanel.getChildren().indexOf(playlistsPanel);
+        if (index < 0) { dirty = true; return; }
+        cancelPointer();
+        NavigateBar replacement = new NavigateBar(playlistsPanel);
+        replacement.setParent(basePanel);
+        basePanel.getChildren().set(index, replacement);
+        playlistsPanel = replacement;
+        if (currentPanel != null) replacement.selectCurrentPanel(currentPanel);
+        invalidateTransitionContent();
+    }
+
     private boolean hostOpen;
     private long contentHostGeneration;
     private long transitionContentGeneration;
@@ -246,6 +267,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         cancelPointer();
         boolean reopening = !this.hostOpen;
         if (reopening) {
+            StartupPerformance.player().open(System.nanoTime(), this.currentPanel == null);
             this.sponsorDeferredForHost = false;
             this.initialLayoutStage = PlayerOpeningReveal.nextStage(prewarmStage, this.currentPanel != null);
         }
@@ -380,8 +402,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 重活挪到画面完全停稳之后。
         boolean settled = settleGraceElapsed();
         if (this.initialLayoutStage != 0 || !this.hostOpen || !this.openingReveal.isComplete()) return;
-        if (this.dirty && (PlayerIslandTransition.isRunning() || !settled)) {
+        if ((this.dirty || libraryDirty) && (PlayerIslandTransition.isRunning() || !settled)) {
             return;
+        }
+        if (libraryDirty) {
+            libraryDirty = false;
+            if (!dirty) refreshNavigation();
         }
         if (this.dirty) {
             this.dirty = false;
@@ -441,6 +467,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             ((HomePanel) this.currentPanel).onHostClosed();
         }
         this.transitionMetrics.end();
+        StartupPerformance.player().close();
         this.transitionContent.clear();
         this.transitionWasRunning = false;
         this.contentHitStateStale = false;
@@ -550,7 +577,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private void advanceInitialLayout() {
         if (this.initialLayoutStage == 0 || this.closing || !this.hostOpen) return;
         // 首个表面帧只画轮廓。装配留到后续帧，且不同时补多个阶段。
-        if (++this.initialSurfaceFrames <= 1) return;
+        if (++this.initialSurfaceFrames <= 1) {
+            if (initialLayoutStage < 5) com.muoniumplayer.core.ncm.music.HomeRecommendations.beginOpening();
+            return;
+        }
         long started = this.transitionMetrics.start();
         switch (this.initialLayoutStage) {
             case 1: this.layoutSurface(); break;
@@ -921,6 +951,15 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         } finally {
             PlayerBarCache.end();
             PlayerMotionPaint.end(motionRunning);
+        }
+        if (!closing && alpha > .01f) {
+            StartupPerformance.player().surface(System.nanoTime());
+            if (initialLayoutStage == 0 && openingReveal.isComplete() && !motionRunning) {
+                StartupPerformance.player().interactive(System.nanoTime());
+                if (prevAnimatingPanel == null && !splayerRouteTransition.isRunning()) {
+                    StartupPerformance.player().settled(System.nanoTime());
+                }
+            }
         }
         drawLyricsAndTheme(mouseX, mouseY, input.forTarget(Target.LYRICS), cornerRadius);
         layers.draw(input.forTarget(Target.MODAL),
@@ -1406,6 +1445,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
+        StartupPerformance.player().navigate(System.nanoTime());
         this.contentHitStateStale = true;
         cancelPointer();
         if (this.currentPanel != null) {
