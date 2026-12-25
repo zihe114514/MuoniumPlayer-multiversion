@@ -76,6 +76,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private boolean submitRejected;
     private int introStep;
     private int warmShot, warmGlyph;
+    private SonnetProgram.Shot measuredNext;
+    private int measuredGlyph;
     private float warmStrength;
 
     SonnetCanvasRenderer(SonnetTextFonts fonts) { this.fonts = fonts; }
@@ -364,6 +366,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         trackKey = key;
         program = ready;
         introStep = 0;
+        measuredNext = null;
         warmShot = warmGlyph = 0;
         int placementSeed = SonnetTypography.hash(key == null ? "sonnet" : key);
         placementYawSign = (placementSeed & 1) == 0 ? -1 : 1;
@@ -484,6 +487,20 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     // 单字先于稳定批次出现。帧内有正式烘焙或已预热批次时不再分配遮罩。
     // 跨镜头只借用纯文本，不提前构造下一整幕，避免一次性量宽和建立原生字形。
     private void prewarmGlyphs(int index, double timeMs, WorldLyricsSettings settings) {
+        // 不构建下一幕或借用它的动画状态。每个稳定帧至多准备两个字，关闭辉光也生效。
+        if (index + 1 < program.shots.size()) {
+            SonnetProgram.Shot next = program.shots.get(index + 1);
+            if (next != measuredNext) {
+                measuredNext = next;
+                measuredGlyph = 0;
+            }
+            if (next.startMs - timeMs <= 1400 && timeMs < next.startMs) {
+                int end = Math.min(next.glowOrder.length, measuredGlyph + 2);
+                while (measuredGlyph < end) {
+                    fonts.geometry(next.glowOrder[measuredGlyph++].text, SonnetTypography.Role.SUPPORT);
+                }
+            }
+        }
         if (!settings.glowEnabled || settings.glowStrength <= 0.004f || !fonts.canPrewarm()) return;
         // 同一时刻可能出现十几个新字。跨帧接着上次的位置查，避免前十二个命中挡住后面的字。
         if (warmShot < index) {
@@ -659,7 +676,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                             outline.setColor(argb(segment.accentRgb, glyph.alpha * 0.2f));
                             outline.setStrokeWidth(segment.outlineWidth);
                             SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
-                            fonts.drawVector(canvas, glyph, role, outline);
+                            fonts.drawStroke(canvas, glyph, role, outline);
                             continue;
                         }
                         if (settings.sonnetGlyphEffects && role == SonnetTypography.Role.SEMI_HERO) {
@@ -671,7 +688,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                         // sky, snow and dark terrain, without a background panel or permanent blur.
                         readableEdge.setColor(argb(segment.edgeRgb, glyph.alpha * 0.86f));
                         readableEdge.setStrokeWidth(edgeWidth / segment.box.fontSize);
-                        fonts.drawVector(canvas, glyph, role, readableEdge);
+                        fonts.drawStroke(canvas, glyph, role, readableEdge);
                         fill.setColor(argb(segment.bodyRgb, glyph.alpha));
                         fonts.drawVector(canvas, glyph, role, fill);
                     } finally { canvas.restore(); }
@@ -743,7 +760,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                 outline.setColor(argb(segment.glowRgb, glyph.alpha * envelope * (layer == 0 ? 0.3f : 0.16f)));
                 outline.setStrokeWidth(segment.outlineWidth);
                 SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
-                fonts.drawVector(canvas, glyph, segment.box.role, outline);
+                fonts.drawStroke(canvas, glyph, segment.box.role, outline);
             } finally { canvas.restore(); }
         }
     }
