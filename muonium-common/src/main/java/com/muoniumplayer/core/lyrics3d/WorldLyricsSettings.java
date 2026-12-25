@@ -73,6 +73,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean huiguang;
     /** 商籁文字 PV：海报构图、词块动入场、字面回声与 hero 闪点；不绘制背景。 */
     public boolean sonnet;
+    public boolean blossom;
     /** 商籁文字装饰：词块引导线、丝带和粒子。 */
     public boolean sonnetDecorations = true;
     /** 商籁字形特效：描边装饰字、空心回声与色散边缘。 */
@@ -190,6 +191,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         s.cadenza = HudConfig.worldLyricsCadenza;
         s.huiguang = HudConfig.worldLyricsHuiguang;
         s.sonnet = HudConfig.worldLyricsSonnet;
+        s.blossom = HudConfig.worldLyricsBlossom && !s.sonnet && !s.huiguang && !s.cadenza;
         s.sonnetDecorations = HudConfig.worldLyricsSonnetDecorations;
         s.sonnetGlyphEffects = HudConfig.worldLyricsSonnetGlyphEffects;
         s.stayOnScreen = HudConfig.worldLyricsStayOnScreen;

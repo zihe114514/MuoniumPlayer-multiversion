@@ -12,6 +12,7 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.ImageInfo;
 import io.github.humbleui.skija.MaskFilter;
 import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.PaintMode;
 import io.github.humbleui.skija.Picture;
 import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.skija.SamplingMode;
@@ -72,7 +73,8 @@ final class SonnetTextFonts implements AutoCloseable {
     }
 
     float width(String text, float fontSize, SonnetTypography.Role role) {
-        return (float) font(role).getStringWidthD(text) * fontSize / VECTOR_SIZE;
+        // 同一镜头的试排、定稿和逐字动画使用同一个字体度量。
+        return geometry(text, role).width * fontSize / VECTOR_SIZE;
     }
 
     Geometry geometry(String text, SonnetTypography.Role role) {
@@ -97,6 +99,55 @@ final class SonnetTextFonts implements AutoCloseable {
 
     void drawVector(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role, Paint paint) {
         font(role).drawPlainTextWithPaintOn(canvas, glyph.text, glyph.geometry.originX, glyph.geometry.originY, paint);
+    }
+
+    // 旋转、缩放和重影共用同一个局部轮廓。只缓存描边，不把字身、滤色或入场透明度烘入。
+    private record StrokeKey(boolean thin, String text, float width) {}
+    private record Stroke(GlowMasks.Mask mask, Rect target) {}
+    private final Map<StrokeKey, Stroke> outlines = new LinkedHashMap<>(64, .75f, true);
+    private int outlineBytes;
+    private static final int OUTLINE_LIMIT = 8 * 1024 * 1024;
+    private static final int SAMPLE = 2;
+
+    void drawStroke(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role, Paint paint) {
+        StrokeKey key = new StrokeKey(role == SonnetTypography.Role.DECORATION, glyph.text, paint.getStrokeWidth());
+        Stroke stroke = outlines.get(key);
+        if (stroke == null) {
+            stroke = rasterStroke(font(role), key, glyph.geometry);
+            if (stroke == null) {
+                drawVector(canvas, glyph, role, paint);
+                return;
+            }
+            outlines.put(key, stroke);
+            outlineBytes += stroke.mask.width * stroke.mask.height;
+            while (outlineBytes > OUTLINE_LIMIT || outlines.size() > 256) {
+                var iterator = outlines.values().iterator();
+                var retired = iterator.next().mask;
+                iterator.remove();
+                outlineBytes -= retired.width * retired.height;
+                retired.close();
+            }
+        }
+        canvas.drawImageRect(stroke.mask.image, stroke.mask.source, stroke.target, SamplingMode.LINEAR, paint, true);
+    }
+
+    private static Stroke rasterStroke(CFontRenderer font, StrokeKey key, Geometry geometry) {
+        Rect bounds = font.getGlyphBounds(key.text);
+        if (bounds == null || key.width <= 0 || key.width > 16) return null;
+        int pad = 3 + (int) Math.ceil(2 * key.width);
+        int left = (int) Math.floor(bounds.getLeft()) - pad;
+        int top = (int) Math.floor(bounds.getTop()) - pad;
+        int w = (int) Math.ceil(bounds.getRight()) + pad - left;
+        int h = (int) Math.ceil(bounds.getBottom()) + pad - top;
+        if (w <= 0 || h <= 0 || w > 192 || h > 192) return null;
+        GlowMasks.Mask mask = GlowMasks.rasterMask(0, 0, w * SAMPLE, h * SAMPLE, target -> {
+            target.scale(SAMPLE, SAMPLE);
+            try (Paint ink = new Paint().setAntiAlias(true).setColor(-1)
+                    .setMode(PaintMode.STROKE).setStrokeWidth(key.width)) {
+                return font.drawPlainTextWithPaintOn(target, key.text, -left, -top, ink);
+            }
+        });
+        return mask == null ? null : new Stroke(mask, Rect.makeXYWH(geometry.originX + left, geometry.originY + top, w, h));
     }
 
     void glowVector(Canvas canvas, SonnetTextScene.Segment segment, SonnetTextScene.Glyph glyph,
@@ -645,6 +696,9 @@ final class SonnetTextFonts implements AutoCloseable {
 
     @Override public void close() {
         glowMasks.close();
+        for (Stroke stroke : outlines.values()) stroke.mask.close();
+        outlines.clear();
+        outlineBytes = 0;
         geometry.clear();
         bold.close();
         regular.close();

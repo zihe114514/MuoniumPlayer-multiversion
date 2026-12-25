@@ -85,6 +85,13 @@ public final class WorldLyricsState {
 
     long upcomingEndMs() { return upcomingEndMs; }
 
+    /** 新旧行正交接时让首帧独占预算。短句和间奏不缩短下一句的预热窗口。 */
+    boolean deferNextWarmup(long positionMs, long nextStartMs) {
+        if (active == null || fading.isEmpty() || nextStartMs - positionMs < 1000) return false;
+        long age = positionMs - active.startMs;
+        return age >= 0 && age < 120;
+    }
+
     /** Only offer the actual active timeline entry during its first second. */
     LyricLine justStarted(long positionMs) {
         if (active == null || lastIndex < 0 || lastIndex != lastSpawnedIdx || lastTimelineLines == null
@@ -1879,11 +1886,16 @@ public final class WorldLyricsState {
      */
     private static List<String> translationLinesOf(LyricLine line, Params params) {
         if (params.translationMode() == TRANSLATION_OFF) return null;
+        String sec = secondaryText(line);
+        if (sec == null || sec.trim().isEmpty()) return null;
+        return wrap(sec, WRAP_WIDTH);
+    }
+
+    static String secondaryText(LyricLine line) {
         try {
-            String sec = CloudMusic.getSecondaryLyrics(line);
-            if (sec == null || sec.trim().isEmpty()) return null;
-            return wrap(sec, WRAP_WIDTH);
+            return CloudMusic.getSecondaryLyrics(line);
         } catch (Throwable t) {
+            // 宿主尚未装配时，正式布局与提前准备都只处理主行。
             return null;
         }
     }
@@ -2435,6 +2447,8 @@ public final class WorldLyricsState {
                     cadenza, huiguang, sonnet, keywordMatch, gradientLut, reuse);
         }
         LineGeometry geometry = f.textMetrics.geometry(f);
+        // 换句时新旧两行交替提交。只在稳定度量的生命周期内分开保存姿态。
+        reuse = geometry.scratch;
         long elapsedMs = songNowMs - f.startMs;
         int flags = (wordPop ? 1 : 0) | (exiting ? 2 : 0) | (cadenza ? 4 : 0)
                 | (huiguang ? 8 : 0) | (sonnet ? 16 : 0) | (huiguang && exiting && f.huiguangLinger ? 32 : 0);
@@ -3093,6 +3107,10 @@ public final class WorldLyricsState {
         final float[] widths, advances, appearAt;
         final float settledAt;
 
+        final LyricGlyphs scratch = new LyricGlyphs(0, 0f, true);
+        private LyricGlyphs flower;
+        private int[] flowerPalette;
+
         LineGeometry(SpawnedLine line, TextMetrics metrics) {
             seed = line.lines.hashCode();
             widths = new float[line.lines.size()];
@@ -3126,6 +3144,49 @@ public final class WorldLyricsState {
             }
             settledAt = last + Math.max(ENTER_MS, Math.max(160f, HuiguangMotion.LIGHT_UP_MS));
         }
+    }
+
+    /** 花信先显示未唱的字。排版与点亮分离，换字体、换行或换色才重新排版。 */
+    static LyricGlyphs blossomLayout(SpawnedLine line, PixelWidthOf metrics, int[] palette) {
+        if (metrics != line.textMetrics || line.textMetrics == null) return null;
+        LineGeometry layout = line.textMetrics.geometry(line);
+        if (layout.flower != null && layout.flowerPalette == palette) return layout.flower;
+        float y = -line.lines.size() * LINE_H * .5f;
+        LyricGlyphs out = new LyricGlyphs(layout.seed, -2 * y, true);
+        int k = 0, row = 0;
+        for (String text : line.lines) {
+            float width = layout.widths[row++], x = -width * .5f;
+            for (int j = 0; j < text.length(); j++, k++) {
+                char ch = text.charAt(j);
+                if (!Character.isWhitespace(ch)) {
+                    out.addGlyph(ch, x, y, 1, k, 1).setColorPosition(x, width, palette);
+                    out.addAppearAt(layout.appearAt[k]);
+                }
+                x += layout.advances[k];
+            }
+            y += LINE_H;
+        }
+        if (line.translationLines != null) {
+            y += LINE_H * TRANSLATION_GAP_LINES;
+            int index = 0;
+            for (String text : line.translationLines) {
+                float width = metrics.widthOf(text), x = -width * .5f;
+                for (int j = 0; j < text.length(); j++) {
+                    char ch = text.charAt(j);
+                    if (!Character.isWhitespace(ch)) {
+                        out.addGlyph(ch, x, y, .95f, TRANSLATION_KEY_BASE + index, .72f)
+                                .setColorPosition(x, width, palette);
+                        out.addAppearAt(line.transKaraokeMode ? line.translationCharTimes[
+                                Math.min(index, line.translationCharTimes.length - 1)] : 0);
+                        index++;
+                    }
+                    x += metrics.charWidth(ch);
+                }
+                y += LINE_H;
+            }
+        }
+        layout.flowerPalette = palette;
+        return layout.flower = out;
     }
 
     /** 句内度量只在宿主和字体代数都未改变时可复用。 */

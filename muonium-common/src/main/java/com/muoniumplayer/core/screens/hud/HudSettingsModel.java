@@ -1261,15 +1261,16 @@ public final class HudSettingsModel {
 
     // ==================== HUD 设置界面样式 ====================
 
-    // ---------- 3D 歌词动效风格（五档单选） ----------
+    // ---------- 3D 歌词动效风格（六档单选） ----------
 
-    private static final String[] WORLD_EFFECTS = { "无", "逐词弹出", "心象", "绘光", "商籁" };
+    static final String[] WORLD_EFFECTS = { "无", "逐词弹出", "心象", "绘光", "商籁", "花信" };
 
     /** 老配置异常多开时按商籁 > 绘光 > 心象 > 逐词弹出读取；新界面写入时保持互斥。 */
     static String worldEffectName() {
         if (HudConfig.worldLyricsSonnet) return WORLD_EFFECTS[4];
         if (HudConfig.worldLyricsHuiguang) return WORLD_EFFECTS[3];
         if (HudConfig.worldLyricsCadenza) return WORLD_EFFECTS[2];
+        if (HudConfig.worldLyricsBlossom) return WORLD_EFFECTS[5];
         if (HudConfig.worldLyricsWordPop) return WORLD_EFFECTS[1];
         return WORLD_EFFECTS[0];
     }
@@ -1284,12 +1285,14 @@ public final class HudSettingsModel {
         setWorldEffect(WORLD_EFFECTS[0]);
     }
 
-    /** 单选写入：先清三个布尔再点亮选中的那档 —— 互斥由这里保证，不再依赖用户自己记得「别同时开」。 */
+    /** 单选写入：只点亮选中的那档 —— 互斥由这里保证，不再依赖用户自己记得「别同时开」。 */
     static void setWorldEffect(String value) {
         HudConfig.worldLyricsWordPop = WORLD_EFFECTS[1].equals(value);
         HudConfig.worldLyricsCadenza = WORLD_EFFECTS[2].equals(value);
         HudConfig.worldLyricsHuiguang = WORLD_EFFECTS[3].equals(value);
         HudConfig.worldLyricsSonnet = WORLD_EFFECTS[4].equals(value);
+        HudConfig.worldLyricsBlossom = WORLD_EFFECTS[5].equals(value);
+        if (HudConfig.worldLyricsBlossom) HudConfig.worldLyricsModernStyle = true;
         saveNow();
     }
 

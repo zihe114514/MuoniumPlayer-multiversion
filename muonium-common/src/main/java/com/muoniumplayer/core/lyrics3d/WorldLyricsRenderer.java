@@ -289,6 +289,8 @@ public final class WorldLyricsRenderer {
     /** 渲染线程在退出世界、禁用歌词或关闭 Skija 前释放资源。 */
     public static void releaseResources() {
         clearBrokenLatch();
+        BlossomCanvas.release();
+        warmMain = warmSecondary = warmCombined = null;
         releaseTrails();
         trailCanvasDisabled = false;
         trailCanvasFailStreak = 0;
@@ -367,6 +369,7 @@ public final class WorldLyricsRenderer {
         long now = System.nanoTime();
         LyricGlyphAtlas.releaseIfIdle(now);
         RowGlowSprite.releaseIfIdle(now);
+        BlossomCanvas.releaseIdle(now);
         GpuTextGlow.releaseIdleGlFields(now);
         SonnetCanvasRenderer.releaseIfIdle(now);
         preparePlaybackWorkers();
@@ -409,6 +412,7 @@ public final class WorldLyricsRenderer {
                 && settings.glowTier == TextGlow.GLOW_TIER_ULTRA;
         var atlas = LyricGlyphAtlas.host();
         if (async && atlas != null && atlas.supportsGpuGlow()) GlGlyphWorker.tick();
+        if (!settings.blossom || !settings.styleModern) BlossomCanvas.release();
         host.beginTrailBatch();
         try {
             // 商籁有独立的前导和收尾，即使没有活动行也必须先处理完整场景。
@@ -418,6 +422,13 @@ public final class WorldLyricsRenderer {
                 return;
             }
             LyricLine upcoming = settings.styleModern ? state.upcomingLyric() : null;
+            if (settings.styleModern && settings.blossom && host.supportsGpuTrailCanvas()) {
+                if (snap.playing && upcoming != null && upcoming.timestamp - snap.positionMs <= 1800
+                        && !state.deferNextWarmup(snap.positionMs, upcoming.timestamp)) {
+                    BlossomCanvas.prewarm(warmText(upcoming, settings), nowNanos);
+                }
+                upcoming = null;
+            }
             // 前奏或间奏没有可见行时，照常分帧准备即将显示的字。暂停和远期歌词不占用预算。
             boolean early = snap.playing && !settings.sonnet && upcoming != null
                     && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
@@ -452,7 +463,11 @@ public final class WorldLyricsRenderer {
             boolean anyDrawn = canvasSlot != 0;
             // No intro or a seek can leave the current line only partially warm. Visible draws
             // have first claim on the frame budget. Never steal the next line's short lead.
-            if (live == null || !anyDrawn || early || !LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings,
+            boolean deferNext = anyDrawn && upcoming != null
+                    && state.deferNextWarmup(snap.positionMs, upcoming.timestamp);
+            if (deferNext) {
+                if (live != null) LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings, inkRgb, night, coverLut);
+            } else if (live == null || !anyDrawn || early || !LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings,
                     inkRgb, night, coverLut)) {
                 prewarmNextLine(anyDrawn || early ? upcoming : null,
                         settings, inkRgb, !anyDrawn && early ? nightLevel(host) : night,
@@ -483,9 +498,31 @@ public final class WorldLyricsRenderer {
         return 0.45f + 0.55f * night;
     }
 
+    private static String warmMain, warmSecondary, warmCombined;
+
+    /** 淡入译文会在同一帧出现整行新字。纯色模式统一分帧预热，逐字布局仍只读原始主行。 */
+    static String warmText(LyricLine next, WorldLyricsSettings settings) {
+        String text = next == null ? null : next.lyric;
+        if (text == null || text.isEmpty() || settings.translation == WorldLyricsState.TRANSLATION_OFF
+                || settings.huiguang || settings.cadenza || settings.sonnet
+                || (!settings.blossom && settings.coverColorGradient && settings.coverPalette() != null)) return text;
+        String secondary = WorldLyricsState.secondaryText(next);
+        return warmText(text, secondary);
+    }
+
+    static String warmText(String text, String secondary) {
+        if (secondary == null || secondary.isBlank() || text.length() + secondary.length() > 512) return text;
+        if (text != warmMain || !secondary.equals(warmSecondary)) {
+            warmMain = text;
+            warmSecondary = secondary;
+            warmCombined = text + secondary;
+        }
+        return warmCombined;
+    }
+
     static void prewarmNextLine(LyricLine next, WorldLyricsSettings settings, int inkRgb, float night, long leadMs,
                                 long endMs) {
-        String text = next == null ? null : next.lyric;
+        String text = warmText(next, settings);
         if (text == null || text.isEmpty()) {
             LyricGlyphAtlas.cancelPrewarm();
             return;
@@ -560,6 +597,9 @@ public final class WorldLyricsRenderer {
             boolean sonnet = settings.sonnet && smooth;
             boolean huiguang = settings.huiguang && smooth && !sonnet;
             boolean cadenza = settings.cadenza && smooth && !huiguang && !sonnet;
+            if (smooth && settings.blossom && !huiguang && !sonnet && !cadenza
+                    && BlossomCanvas.render(host, row, widthOf, settings, inkRgb, coverLut,
+                            huiguangNight, songNowMs, nowNanos, canvasSlot)) return;
             int[] keywordMatch = huiguang && coverLut == null ? matchKeywords(f, settings.keywordColors) : null;
             WorldLyricsState.LyricGlyphs glyphs = WorldLyricsState.buildGlyphsForRender(
                     f, songNowMs, row.alpha, settings.wordPop, !row.active, widthOf,
@@ -819,7 +859,7 @@ public final class WorldLyricsRenderer {
                         // 副行压成看不清，用户实测）：只取夜色冰蓝成分保色调对比。
                         // 特效开时走正常暗档 —— 扫光经过前是未唱冷色，语义完整。
                         if (g.k < 0 && !f.transEffects) {
-                            dim = mixRgb(rgb, HUIGUANG_ICE_RGB, huiguangNight * 0.55f);
+                            dim = translationInk(rgb, huiguangNight);
                         }
                         if (lit < 0.999f) {
                             float da = Math.min(1f, g.alpha * (1f + 0.45f * huiguangNight)) * (1f - lit);
@@ -1150,6 +1190,10 @@ public final class WorldLyricsRenderer {
      * 被光场照亮的等价物）。night 已 4 档量化 —— 图集缓存键含颜色，量化保证
      * 黄昏/黎明平滑过渡时缓存键不抖动（每字 ≤5 档冷暗格 + 1 档暖亮格）。
      */
+    static int translationInk(int ink, float night) {
+        return mixRgb(ink, HUIGUANG_ICE_RGB, night * .55f);
+    }
+
     static int huiguangUnlitInk(int ink, float night) {
         int dim = HuiguangMotion.dimRgb(ink, HuiguangMotion.UNLIT_DIM);
         if (night <= 0.01f) return dim;

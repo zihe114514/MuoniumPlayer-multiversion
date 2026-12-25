@@ -14,14 +14,15 @@ final class WorldLyricsHudSection {
 
     static Category create() {
         Entry worldEffectChoice = choice("动效风格", "给歌词加动画。心象、绘光、商籁要先开「现代化渲染」。",
-                () -> worldEffectName(), () -> cycleWorldEffect(), new String[] {"无", "逐词弹出", "心象", "绘光", "商籁"},
+                () -> worldEffectName(), () -> cycleWorldEffect(), WORLD_EFFECTS,
                 HudSettingsModel::setWorldEffect,
                 () -> HudConfig.worldLyricsEnabled,
                 new String[] {"不加动画。",
                         "唱到的词弹一下。",
                         "整行分成几块，带呼吸感地进出。",
                         "换句时文字飞起来重新排好，带光迹。",
-                        "词块飞入，外加描边大字和镜头转场。"});
+                        "词块飞入，外加描边大字和镜头转场。",
+                        "藤蔓随歌声生长，花朵逐字绽开。选择时会开启现代化渲染。"});
         Entry sonnetDecorationsToggle = toggle("商籁文字装饰",
                 "商籁风格里的曲线、丝带和粒子。关掉更省性能，文字动画还在。",
                 () -> HudConfig.worldLyricsSonnetDecorations,
@@ -50,6 +51,18 @@ final class WorldLyricsHudSection {
                     }),
             // 动效风格紧跟总开关（换得最多）；两个商籁子开关跟着它。
             worldEffectChoice,
+            toggle("花信飘瓣", "花开时洒落花瓣，换句时随风散去。",
+                    () -> HudConfig.worldLyricsBlossomPetals,
+                    () -> { HudConfig.worldLyricsBlossomPetals = !HudConfig.worldLyricsBlossomPetals; saveNow(); },
+                    WorldLyricsHudSection::blossomActive),
+            toggle("花信蝴蝶", "让蝴蝶沿着花藤飞过。",
+                    () -> HudConfig.worldLyricsBlossomButterfly,
+                    () -> { HudConfig.worldLyricsBlossomButterfly = !HudConfig.worldLyricsBlossomButterfly; saveNow(); },
+                    WorldLyricsHudSection::blossomActive),
+            toggle("极光天幕", "播放音乐时在天空绘制随节拍起伏的极光。独立于歌词开关，需宿主支持天幕。",
+                    () -> HudConfig.worldLyricsAurora,
+                    () -> { HudConfig.worldLyricsAurora = !HudConfig.worldLyricsAurora; saveNow(); })
+                    .lockedWhen(() -> !com.muoniumplayer.core.lyrics3d.AuroraSky.available()),
             sonnetDecorationsToggle,
             sonnetGlyphEffectsToggle,
             // 3D 歌词关着时，下面的参数置灰保留（而不是收起）：先看得到能调什么，再决定开不开。
@@ -91,6 +104,10 @@ final class WorldLyricsHudSection {
                     .lockedWhen(() -> !HudConfig.worldLyricsEnabled),
             slider(HudSetting.WORLD_LYRICS_SCALE, "歌词整体大小。")
                     .lockedWhen(() -> !HudConfig.worldLyricsEnabled));
+    }
+
+    private static boolean blossomActive() {
+        return HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle && HudConfig.worldLyricsBlossom;
     }
 
     private static Group text() {

@@ -2362,7 +2362,15 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
             onSwitch.run();
             return true;
         });
-        stroke(card, 12.0, platform::getBrandColor, () -> current ? .5 : 0.0);
+        card.outlined = false;
+        if (current) {
+            RoundedRectWidget marker = new RoundedRectWidget();
+            card.addChild(marker);
+            marker.setClickable(false).setRadius(1.5).setBeforeRenderCallback(() -> {
+                marker.setBounds(0, 14, 2.5, 24);
+                marker.setColor(platform.getBrandColor());
+            });
+        }
 
         savedAvatar(card, platform, displayName, avatarUrl, avatarLocation);
 
@@ -2386,10 +2394,10 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 () -> remove.isHovering() ? 0xFFFFFF : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
 
         final Panel currentLayer = veil(card, () -> current ? 1.0 : 0.0);
-        final RoundedRectWidget flag = pill(currentLayer, () -> PartyIcons.CHECK, () -> "当前",
+        final RoundedRectWidget flag = pill(currentLayer, () -> PartyIcons.CHECK, () -> "使用中",
                 () -> OK_COLOR, () -> currentLayer.getWidth() - 46, () -> currentLayer.getHeight() * .5);
 
-        final LabelWidget name = label(card, () -> displayName, FontManager.pf12bold);
+        final LabelWidget name = label(card, () -> displayName, FontManager.pf16bold);
         name.setBeforeRenderCallback(() -> {
             name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             name.setMaxWidth(Math.max(1, card.getWidth() - 58 - 54 - (current ? flag.getWidth() : 0)));
