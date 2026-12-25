@@ -245,6 +245,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                       double camX, double camY, double camZ) {
         this.poseStack = poseStack;
         this.collector = collector;
+        glowSlotsUsed = 0;
         this.camX = camX;
         this.camY = camY;
         this.camZ = camZ;
@@ -299,14 +300,21 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     /**
      * 行光晕纹理池。同一帧里可能有活跃行 + 若干淡出行同时要垫光晕，而 26.x 的
      * 几何提交是<b>延迟展开</b>的 —— 若共用一张纹理，后一行的像素会覆盖先提交
-     * quad 的内容，光晕整块串到别的行上。按槽位各持一张，槽位按活跃行序号轮转。
+     * quad 的内容，光晕整块串到别的行上。每帧优先保留已命中纹理，旧行退场后新行不用因序号变化而重做卷积。
      */
     private static final int GLOW_SLOTS = 4;
     private static final Identifier[] glowRl = new Identifier[GLOW_SLOTS];
     private static final TrailTexture[] glowTex = new TrailTexture[GLOW_SLOTS];
     private static final int[] glowW = new int[GLOW_SLOTS];
     private static final int[] glowH = new int[GLOW_SLOTS];
-    private static final String[] glowKey = new String[GLOW_SLOTS];
+    private record GlowContent(String text, int rgb, float strength, float spread, int generation,
+                               int width, int height, float textWidth) {
+        boolean matches(String value, int color, float amount, float radius, int font) {
+            return rgb == color && strength == amount && spread == radius && generation == font && text.equals(value);
+        }
+    }
+    private static final GlowContent[] glowKey = new GlowContent[GLOW_SLOTS];
+    private int glowSlotsUsed;
     private static boolean glowError;
 
     /** 光晕 sprite 的设计像素尺寸（padPx 外扩后），对位 quad 用。 */
@@ -327,48 +335,61 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 WorldLyricsBridge.currentSettings;
         float strength = settings != null ? settings.glowStrength : 0f;
         float spread = settings != null ? settings.glowSpread : 1f;
-        String key = text + "|" + Integer.toHexString(glowColor & 0xFFFFFF)
-                + "|" + Math.round(strength * 64f) + "|" + Math.round(spread * 16f)
-                + "|" + LyricGlyphAtlas.fontGeneration();
-
-        // 槽位由渲染层给（同 trailCanvas 口径）：延迟提交下每行必须
-        // 有独立纹理，否则后一行像素会盖掉先提交 quad 的内容。
-        int s = slot % GLOW_SLOTS;
-        var gpuGlow = LyricGlyphAtlasBridge.INSTANCE.supportsGpuGlow()
-                ? com.muoniumplayer.core.lyrics3d.RowGlowSprite.prepareGpu(text, glowColor, strength, spread) : null;
-        int[] px = gpuGlow == null ? com.muoniumplayer.core.lyrics3d.RowGlowSprite.bake(
-                text, glowColor, strength, spread) : null;
-        if (gpuGlow == null && px == null) return;
-        glowPad = com.muoniumplayer.core.lyrics3d.RowGlowSprite.padPx(strength, spread);
-        int w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
-        int h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
-        if (w <= 0 || h <= 0 || (px != null && px.length < w * h)) return;
-        try {
-            // 纹理按容量分配（宽高向上取 2 的幂、封顶上限）：卡拉OK逐字点亮中
-            // 行宽逐帧增长，若按精确尺寸建纹理就会每帧 release+重建 —— 延迟提交
-            // 下更早提交的 quad 还握着旧 rl，纹理已删，绘制读空 → 黑紫方块闪帧。
-            // 容量余量让「行变长」落在已有纹理内，只重传像素，重建只发生在
-            // 跨容量级（罕见）。
-            int capW = nextPow2(w), capH = nextPow2(h);
-            TrailTexture tex = glowTex[s];
-            if (tex == null || glowW[s] < w || glowH[s] < h) {
-                if (glowRl[s] != null) {
-                    retiredTextures.add(glowRl[s]);
-                    glowRl[s] = null;
-                    glowTex[s] = null;
-                }
-                NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
-                tex = new TrailTexture(img);
-                Identifier rl = Identifier.fromNamespaceAndPath("muoniumplayer",
-                        "dynamic/worldlyrics_rowglow_" + s + "_" + (rlCounter++));
-                Minecraft.getInstance().getTextureManager().register(rl, tex);
-                glowRl[s] = rl;
-                glowTex[s] = tex;
-                glowW[s] = capW;
-                glowH[s] = capH;
-                glowKey[s] = null;
+        int generation = LyricGlyphAtlas.fontGeneration();
+        int s = -1;
+        for (int i = 0; i < GLOW_SLOTS; i++) {
+            if ((glowSlotsUsed & (1 << i)) != 0) continue;
+            if (glowKey[i] != null && glowKey[i].matches(text, glowColor, strength, spread, generation)) {
+                s = i;
+                break;
             }
-            if (!key.equals(glowKey[s])) {
+            if (s < 0 || i == slot) s = i;
+        }
+        // 本帧已经提交的纹理在延迟回调结束之前不能覆盖。
+        if (s < 0) return;
+        glowSlotsUsed |= 1 << s;
+        glowPad = com.muoniumplayer.core.lyrics3d.RowGlowSprite.padPx(strength, spread);
+        int w, h;
+        float textW;
+        GlowContent cached = glowKey[s];
+        if (cached != null && cached.matches(text, glowColor, strength, spread, generation)) {
+            w = cached.width;
+            h = cached.height;
+            textW = cached.textWidth;
+        } else {
+            var gpuGlow = LyricGlyphAtlasBridge.INSTANCE.supportsGpuGlow()
+                    ? com.muoniumplayer.core.lyrics3d.RowGlowSprite.prepareGpu(text, glowColor, strength, spread) : null;
+            int[] px = gpuGlow == null ? com.muoniumplayer.core.lyrics3d.RowGlowSprite.bake(
+                    text, glowColor, strength, spread) : null;
+            if (gpuGlow == null && px == null) return;
+            w = com.muoniumplayer.core.lyrics3d.RowGlowSprite.width();
+            h = com.muoniumplayer.core.lyrics3d.RowGlowSprite.height();
+            if (w <= 0 || h <= 0 || (px != null && px.length < w * h)) return;
+            try {
+                // 纹理按容量分配（宽高向上取 2 的幂、封顶上限）：卡拉OK逐字点亮中
+                // 行宽逐帧增长，若按精确尺寸建纹理就会每帧 release+重建 —— 延迟提交
+                // 下更早提交的 quad 还握着旧 rl，纹理已删，绘制读空 → 黑紫方块闪帧。
+                // 容量余量让「行变长」落在已有纹理内，只重传像素，重建只发生在
+                // 跨容量级（罕见）。
+                int capW = nextPow2(w), capH = nextPow2(h);
+                TrailTexture tex = glowTex[s];
+                if (tex == null || glowW[s] < w || glowH[s] < h) {
+                    if (glowRl[s] != null) {
+                        retiredTextures.add(glowRl[s]);
+                        glowRl[s] = null;
+                        glowTex[s] = null;
+                    }
+                    NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
+                    tex = new TrailTexture(img);
+                    Identifier rl = Identifier.fromNamespaceAndPath("muoniumplayer",
+                            "dynamic/worldlyrics_rowglow_" + s + "_" + (rlCounter++));
+                    Minecraft.getInstance().getTextureManager().register(rl, tex);
+                    glowRl[s] = rl;
+                    glowTex[s] = tex;
+                    glowW[s] = capW;
+                    glowH[s] = capH;
+                    glowKey[s] = null;
+                }
                 // 内容变了才重传；只灌 w×h 实际区域（纹理尾部容量区透明，UV 不采到）
                 if (gpuGlow == null || !LyricGlyphAtlasBridge.renderGlow(tex, 0, 0, gpuGlow)) {
                     if (px == null) px = com.muoniumplayer.core.lyrics3d.RowGlowSprite.bake(
@@ -376,19 +397,19 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                     if (px == null || px.length != w * h) return;
                     tex.uploadSub(px, w, h);
                 }
-                glowKey[s] = key;
+                textW = com.muoniumplayer.core.lyrics3d.RowGlowSprite.textWidth();
+                glowKey[s] = new GlowContent(text, glowColor, strength, spread, generation, w, h, textW);
+            } catch (Throwable t) {
+                glowError = true;
+                if (TRACE) System.out.println("[WorldLyrics/trace] 行光晕纹理失败: " + t);
+                return;
             }
-        } catch (Throwable t) {
-            glowError = true;
-            if (TRACE) System.out.println("[WorldLyrics/trace] 行光晕纹理失败: " + t);
-            return;
         }
 
         // 对位：sprite 位图含 pad 外扩（设计像素），quad 覆盖「pad 外扩后的行 bbox」，
         // 中心原点坐标系（公告牌平面）。文字宽用 sprite 自量（bakeFont 口径）——
         // 与晕逐像素对上；公告牌平面中心对齐由调用方保证（渲染层按行居中排版）。
         // UV 按实际内容 w×h 归一（纹理是容量尺寸，尾部区域透明不采到）。
-        float textW = com.muoniumplayer.core.lyrics3d.RowGlowSprite.textWidth();
         float planeW = textW + glowPad * 2f;
         float planeH = com.muoniumplayer.core.lyrics3d.WorldLyricsState.LINE_H + glowPad * 2f;
         glowPlaneW = planeW;
@@ -1176,7 +1197,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                     argb);
             return true;
         }
-        RenderType renderType = sonnet && !ShaderPackProbe.isActive() ? sonnetCanvasType(rl) : currentWorldTextType(rl);
+        // 花信的 A8 字形边缘、光晕和花瓣淡出也需要保留低于 0.1 的透明度。
+        boolean blossom = WorldLyricsBridge.currentSettings != null && WorldLyricsBridge.currentSettings.blossom;
+        RenderType renderType = sonnet || blossom ? sonnetCanvasType(rl) : currentWorldTextType(rl);
         // 提交进 alwaysOnTop 相位（submit 拷走提交时的 pose，pushPose/popPose
         // 维持栈平衡；回调在世界渲染的稍后阶段才被调用，四角全部在回调里展开）。
         // 渲染层先逐字 halo、再整块画布、最后字形 —— submit 顺序即绘制顺序，

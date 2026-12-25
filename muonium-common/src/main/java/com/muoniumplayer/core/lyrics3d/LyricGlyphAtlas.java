@@ -740,6 +740,14 @@ public final class LyricGlyphAtlas {
 
     // ==================== 内部 ====================
 
+    /** 花信在渲染线程同步录制，字体的所有权仍归图集。 */
+    static CFontRenderer canvasFont() {
+        synchronized (LOCK) {
+            ensureBakeFontLocked();
+            return bakeFont;
+        }
+    }
+
     /** 懒建烘焙字体：界面正文字体（pf25bold 槽）的 {@code DESIGN_SIZE × bakeScale} 派生档，
      * 随字体切换或画质档切换重建（档位变化时 bakeFont 已被 invalidateAll 清空）。 */
     private static void ensureBakeFontLocked() {
@@ -989,7 +997,8 @@ public final class LyricGlyphAtlas {
         final String characters;
         int measured;
         int[] lut;
-        boolean huiguang, cadenza, followInk;
+        boolean huiguang, cadenza, followInk, transEffects;
+        String secondary;
         LyricLine source;
         long endMs;
         int wordCount;
@@ -1032,6 +1041,12 @@ public final class LyricGlyphAtlas {
             boolean cadenza = settings != null && settings.cadenza && !huiguang && !settings.sonnet;
             boolean followInk = settings != null && settings.glowColorMode == 0;
             String keywords = huiguang && lut == null ? settings.keywordColors : null;
+            String secondary = huiguang && lut == null && next != null
+                    && settings.translation != WorldLyricsState.TRANSLATION_OFF
+                    ? WorldLyricsState.secondaryText(next) : null;
+            if (secondary != null && (secondary.isBlank() || secondary.length() + text.length() > 512)) secondary = null;
+            boolean transEffects = secondary != null && settings.translation == WorldLyricsState.TRANSLATION_KARAOKE
+                    && settings.translationEffects;
             LyricLine source = cadenza || huiguang ? next : null;
             int wordCount = source == null ? 0 : source.words.size();
             if (this.ink == ink && this.glowOn == glowOn && (!glowOn || (this.glow == glow
@@ -1040,6 +1055,7 @@ public final class LyricGlyphAtlas {
                     && this.lut == lut && this.huiguang == huiguang && this.cadenza == cadenza
                     && this.followInk == followInk && (!huiguang || this.night == night)
                     && this.source == source && (source == null || this.endMs == endMs && this.wordCount == wordCount)
+                    && this.transEffects == transEffects && java.util.Objects.equals(this.secondary, secondary)
                     && java.util.Objects.equals(this.keywords, keywords)) return;
             BLOOM_PREWARM.cancel();
             cancelTicket();
@@ -1051,8 +1067,11 @@ public final class LyricGlyphAtlas {
             this.wordCount = wordCount;
             this.endMs = endMs;
             this.keywords = keywords;
+            this.secondary = secondary;
+            this.transEffects = transEffects;
             this.night = night;
             variants = null;
+            variantStride = 0;
             this.ink = ink;
             this.glowOn = glowOn;
             this.strength = strength;
@@ -1087,11 +1106,21 @@ public final class LyricGlyphAtlas {
             long[] times = source == null ? null : WorldLyricsState.charTimesOf(source, endMs);
             var line = WorldLyricsState.planLine(text, lut, huiguang, PREWARM_METRICS, ink, cadenza ? times : null);
             int[] matches = WorldLyricsRenderer.matchKeywords(line.characters(), keywords);
-            int n = line.characters().length();
+            int mainCount = line.characters().length();
+            int n = mainCount + (secondary == null ? 0 : secondary.length());
             int groups = huiguang ? (glowOn ? 3 : 2) : cadenza ? 2 : 1;
             variants = new WarmCell[n * groups];
             variantStride = groups > 1 ? n : 0;
-            for (int i = 0; i < n; i++) {
+            // 副行追加在各档位的末尾，不改变主行的关键词下标、分词或飞行种子。
+            for (int i = mainCount; i < n; i++) {
+                char ch = secondary.charAt(i - mainCount);
+                if (Character.isWhitespace(ch) || Character.isSurrogate(ch)) continue;
+                int dim = transEffects ? WorldLyricsRenderer.huiguangUnlitInk(ink, night)
+                        : WorldLyricsRenderer.translationInk(ink, night);
+                variants[n + i] = new WarmCell(ch, dim, glow, settings.glowStrength * (.06f * night));
+                if (transEffects) variants[i] = new WarmCell(ch, ink, glow, strength);
+            }
+            for (int i = 0; i < mainCount; i++) {
                 char ch = line.characters().charAt(i);
                 // 与正式绘制按同一 UTF-16 下标读时间和关键字，但不预烘半个代理对。
                 if (Character.isSurrogate(ch)) continue;

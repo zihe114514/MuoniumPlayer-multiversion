@@ -224,6 +224,10 @@ public abstract class NcmSheet extends NCMPanel {
      * 而那正是「高度变化直接跳会咔一下」这句话要避免的东西。让它从上一版的高度补间过去。</p>
      */
     protected Panel sheet(final double preferredWidth, final DoubleSupplier preferredHeight) {
+        return sheet(preferredWidth, preferredHeight, () -> NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
+    }
+
+    protected Panel sheet(final double preferredWidth, final DoubleSupplier preferredHeight, IntSupplier surface) {
         final RectWidget mask = new RectWidget();
         addChild(mask);
         mask.setClickable(false);
@@ -267,8 +271,7 @@ public abstract class NcmSheet extends NCMPanel {
         shadow.setClickable(false);
         shadow.setBeforeRenderCallback(() -> shadow.setBounds(0, 0, dialog.getWidth(), dialog.getHeight()));
 
-        final RoundedRectWidget background = DialogWidgets.background(dialog, SHEET_RADIUS,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
+        final RoundedRectWidget background = DialogWidgets.background(dialog, SHEET_RADIUS, surface);
 
         // border-outline-variant/30：SPlayer 的对话框是平的，没有顶部高光，只有一圈很淡的边。
         stroke(background, SHEET_RADIUS, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), () -> .10);
