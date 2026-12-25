@@ -1,6 +1,14 @@
 package com.muoniumplayer.compat.mc;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.renderpearl.api.pipeline.*;
+import com.muoniumplayer.core.lyrics3d.AuroraSky;
+import com.muoniumplayer.mixin.RenderTypeAccessors;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.resources.Identifier;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsSettings;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsState;
@@ -99,6 +107,7 @@ public final class WorldLyricsBridge {
     public static void install() {
         if (hostInstalled) return;
         hostInstalled = true;
+        AuroraSky.install();
         try {
             com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.setHost(LyricGlyphAtlasBridge.INSTANCE);
         } catch (Throwable t) {
@@ -117,6 +126,15 @@ public final class WorldLyricsBridge {
      * @param collector 本帧的世界 submit 收集器（原版 submitFeatures 同款）
      */
     public static void collectWorldLyrics(SubmitNodeCollector collector) {
+        if (collector != null && HudConfig.worldLyricsAurora && !skyBroken) {
+            try {
+                AuroraSky sky = AuroraSky.capture(System.nanoTime());
+                if (sky != null) SkyLayers.submit(collector, sky);
+            } catch (RuntimeException | LinkageError failure) {
+                skyBroken = true;
+                logger.error("极光天幕提交失败，本次运行停用天幕", failure);
+            }
+        }
         if (!HudConfig.worldLyricsEnabled) {
             WorldLyricsHudDraw.beginWorldFrame();
             WorldLyricsRenderer.releaseResources();
@@ -180,6 +198,48 @@ public final class WorldLyricsBridge {
         } catch (Throwable t) {
             broken = true;
             logger.error("3D 歌词渲染失败，已整体停用（重启游戏恢复）", t);
+        }
+    }
+
+    private static boolean skyBroken;
+
+    /** 只读世界深度，不能经过歌词的置顶或最后合成通路。 */
+    private static final class SkyLayers {
+        private static final RenderType SKY = layer("dream_sky", true);
+        private static final RenderType CURTAIN = layer("dream_aurora", false);
+        private static final RenderType STARS = layer("dream_lights", false);
+        private static final RenderType RING = layer("dream_spectrum", false);
+
+        static void submit(SubmitNodeCollector collector, AuroraSky sky) {
+            PoseStack root = new PoseStack();
+            submit(collector, root, -2, SKY, sky::sky);
+            submit(collector, root, -1, CURTAIN, sky::aurora);
+            submit(collector, root, -1, STARS, sky::stars);
+            submit(collector, root, -1, RING, sky::spectrum);
+        }
+
+        private static void submit(SubmitNodeCollector collector, PoseStack root, int order, RenderType type,
+                                   java.util.function.Consumer<AuroraSky.Vertex> geometry) {
+            collector.order(order).submitCustomGeometry(root, type, (pose, out) ->
+                    geometry.accept((x, y, z, u, v, color) -> out.addVertex(x, y, z).setUv(u, v).setColor(color)));
+        }
+
+        private static RenderType layer(String name, boolean sky) {
+            var pipeline = RenderPipeline.builder()
+                    .withLocation(Identifier.fromNamespaceAndPath("muonium", name))
+                    .withBindGroupLayout(BindGroupLayouts.GLOBALS)
+                    .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                    .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                    .withVertexShader(Identifier.fromNamespaceAndPath("muonium", sky ? "core/dream_sky" : "core/dream_layer"))
+                    .withFragmentShader(Identifier.fromNamespaceAndPath("muonium", "core/" + name))
+                    .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                    .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                    .withColorTargetState(new ColorTargetState(sky ? BlendFunction.TRANSLUCENT : BlendFunction.LIGHTNING))
+                    .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))
+                    .withCull(false);
+            if (sky) pipeline.withShaderDefine("YOUSA_JAVA_DOME");
+            return RenderTypeAccessors.muonium$create("muonium_" + name,
+                    RenderSetup.builder(pipeline.build()).createRenderSetup());
         }
     }
 
