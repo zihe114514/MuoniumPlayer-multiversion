@@ -37,7 +37,7 @@ public final class HudPresetDomain implements PresetDomain {
                     "worldLyricsScreenAnchor",
                     "worldLyricsModernStyle", "worldLyricsSplitLines", "worldLyricsGlowEnabled", "worldLyricsGlowStrength", "worldLyricsGlowSpread",
                     "worldLyricsGlowColorRgb", "worldLyricsGlowColorMode", "worldLyricsColorRgb", "worldLyricsColorCustom", "worldLyricsWordPop",
-                    "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsSonnet", "worldLyricsSonnetDecorations", "worldLyricsSonnetGlyphEffects", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
+                    "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsSonnet", "worldLyricsBlossom", "worldLyricsBlossomPetals", "worldLyricsBlossomButterfly", "worldLyricsAurora", "worldLyricsSonnetDecorations", "worldLyricsSonnetGlyphEffects", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
                     "worldLyricsKeepDistance", "worldLyricsAboveGround", "worldLyricsTranslation", "worldLyricsTransEffects", "worldLyricsCoverColorMode",
                     "worldLyricsCoverGradient", "worldLyricsCoverPaletteRgb0", "worldLyricsCoverPaletteRgb1", "worldLyricsCoverPaletteRgb2",
                     "worldLyricsCoverPaletteRgb3", "worldLyricsGlowMode")
@@ -142,7 +142,8 @@ public final class HudPresetDomain implements PresetDomain {
             /* 176 */ "worldLyricsRandomDistance",
             /* 177 */ "worldLyricsDistanceMin",
             /* 178 */ "worldLyricsDistanceMax",
-            /* 179 */ "worldLyricsDistanceStepPercent"));
+            /* 179 */ "worldLyricsDistanceStepPercent",
+            /* 180 */ "worldLyricsBlossom", "worldLyricsBlossomPetals", "worldLyricsBlossomButterfly", "worldLyricsAurora"));
     public String id() { return ID; }
     public String displayName() { return "HUD 与歌词"; }
     public int fragmentVersion() { return 1; }
