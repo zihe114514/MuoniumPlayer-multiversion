@@ -85,7 +85,7 @@ import org.joml.Matrix4f;
  * 且执行前清深度（远平面 = 无深度测试），歌词永远可见。submit 节点仍用原版
  * {@code CustomFeatureRenderer.Submit} record，特征渲染器与顶点发射路径不变。</p>
  */
-public final class WorldBillboard implements WorldLyricsRenderer.Host {
+public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyricsRenderer.BlossomHost {
 
     /** 一次性诊断开关。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
@@ -1062,7 +1062,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                     argb);
             return true;
         }
-        RenderType renderType = currentWorldTextType(rl);
+        boolean flower = WorldLyricsBridge.currentSettings != null && WorldLyricsBridge.currentSettings.blossom;
+        RenderType renderType = flower ? sonnetCanvasType(rl) : currentWorldTextType(rl);
         poseStack.pushPose();
         try {
             LyricOnTopSubmitter.submitCustomGeometry(collector, poseStack, renderType, (pose, vc) -> {
@@ -1082,14 +1083,22 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     public boolean drawSonnetCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                     float x, float y, float width, float height, float alpha) {
         return drawTrailCanvas(null, picture, w, h, x, y, width, height, alpha,
-                com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT);
+                com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT, null);
     }
 
     @Override
     public boolean drawGpuTrailCanvas(io.github.humbleui.skija.Picture picture, int w, int h,
                                       float planeX, float planeY, float planeW, float planeH,
                                       float alpha, int slot) {
-        return drawTrailCanvas(null, picture, w, h, planeX, planeY, planeW, planeH, alpha, slot);
+        return drawTrailCanvas(null, picture, w, h, planeX, planeY, planeW, planeH, alpha, slot, null);
+    }
+
+    @Override
+    public boolean drawBlossomCanvas(WorldLyricsRenderer.BlossomDraw draw, int w, int h,
+                                     float x, float y, float width, float height, float alpha, int slot) {
+        if (slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT
+                || (!SkijaImages.usesRasterTextures() && com.muoniumplayer.render.skija.DxSession.active())) return false;
+        return drawTrailCanvas(null, null, w, h, x, y, width, height, alpha, slot, draw);
     }
 
     @Override
@@ -1097,17 +1106,17 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                                    float planeX, float planeY,
                                    float planeW, float planeH, float alpha,
                                    int slot) {
-        return drawTrailCanvas(px, null, w, h, planeX, planeY, planeW, planeH, alpha, slot);
+        return drawTrailCanvas(px, null, w, h, planeX, planeY, planeW, planeH, alpha, slot, null);
     }
 
     private boolean drawTrailCanvas(int[] px, io.github.humbleui.skija.Picture picture, int w, int h,
                                     float planeX, float planeY, float planeW, float planeH,
-                                    float alpha, int slot) {
+                                    float alpha, int slot, WorldLyricsRenderer.BlossomDraw blossom) {
         boolean sonnet = slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT;
-        boolean vk = picture != null && SkijaImages.usesRasterTextures();
+        boolean vk = (picture != null || blossom != null) && SkijaImages.usesRasterTextures();
         if (vk && !SkijaVulkanLayer.lyricsReady()) return false;
         if (poseStack == null || collector == null || (!sonnet && trailCanvasError)
-                || (px == null && picture == null) || w <= 0 || h <= 0 || alpha <= 0.01f
+                || (px == null && picture == null && blossom == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
         Identifier rl = trailCanvasRl[slot];
         AbstractTexture tex = trailCanvasTex[slot];
@@ -1146,7 +1155,18 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 trailCanvasW[slot] = capW;
                 trailCanvasH[slot] = capH;
             }
-            if (tex instanceof VulkanLyricCanvas canvas) {
+            if (blossom != null) {
+                trailCanvasPictureCache[slot].invalidate();
+                canvasReady[slot] = false;
+                if (tex instanceof VulkanLyricCanvas canvas) {
+                    if (!canvas.renderBlossom(blossom, w, h)) return false;
+                } else {
+                    var gpuTexture = tex.getTexture();
+                    int glId = ((com.mojang.renderpearl.backend.opengl.GlTexture) gpuTexture).glId();
+                    if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderBlossom(blossom, w, h,
+                            glId, trailCanvasW[slot], trailCanvasH[slot], slot, gpuTexture)) return false;
+                }
+            } else if (tex instanceof VulkanLyricCanvas canvas) {
                 if (!canvas.render(picture, w, h)) return false;
             } else if (sonnet && !com.muoniumplayer.render.skija.DxSession.ready()) {
                 trailCanvasPictureCache[slot].invalidate();
@@ -1172,6 +1192,13 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             }
             canvasReady[slot] = true;
         } catch (Throwable t) {
+            if (blossom != null) {
+                trailCanvasPictureCache[slot].invalidate();
+                canvasReady[slot] = false;
+                if (t instanceof RuntimeException || t instanceof LinkageError)
+                    throw new WorldLyricsRenderer.BlossomHost.DrawFailed(t);
+                throw t;
+            }
             if (vk) SkijaVulkanLayer.disableLyricCanvas(t);
             if (sonnet) throw t;
             if (picture != null) {
@@ -1198,8 +1225,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             return true;
         }
         // 花信的 A8 字形边缘、光晕和花瓣淡出也需要保留低于 0.1 的透明度。
-        boolean blossom = WorldLyricsBridge.currentSettings != null && WorldLyricsBridge.currentSettings.blossom;
-        RenderType renderType = sonnet || blossom ? sonnetCanvasType(rl) : currentWorldTextType(rl);
+        boolean flower = blossom != null || WorldLyricsBridge.currentSettings != null && WorldLyricsBridge.currentSettings.blossom;
+        RenderType renderType = sonnet || flower ? sonnetCanvasType(rl) : currentWorldTextType(rl);
         // 提交进 alwaysOnTop 相位（submit 拷走提交时的 pose，pushPose/popPose
         // 维持栈平衡；回调在世界渲染的稍后阶段才被调用，四角全部在回调里展开）。
         // 渲染层先逐字 halo、再整块画布、最后字形 —— submit 顺序即绘制顺序，

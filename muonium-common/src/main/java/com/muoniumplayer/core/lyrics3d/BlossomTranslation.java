@@ -12,6 +12,7 @@ final class BlossomTranslation {
     private static final float SWAG = 10.4f, SAG = 1.5f, HANG = 5.5f, LEAF = 1.55f, BELL = 1.6f;
     private static final float SING_MIN_MS = 300f, SING_MAX_MS = 900f;
     private static final int CURL = 26;
+    private static final int[] HIGHLIGHT = new int[BlossomRenderer.INK.length];
 
     private static float left, right, y, head, shown, elapsed, exitMs, exitTotal, night;
     private static int swags;
@@ -28,6 +29,7 @@ final class BlossomTranslation {
         exitMs = exit;
         // Gone before the next line needs its place.
         exitTotal = exitTotalMs * 0.7f;
+        if (exitMs >= exitTotal) return;
         night = dark;
         int from = 0;
         while (from < glyphs.size() && glyphs.get(from).k >= 0) from++;
@@ -109,24 +111,26 @@ final class BlossomTranslation {
         int[] ink = BlossomRenderer.INK;
         BlossomRenderer.colors(first, night);
         int n = Math.max(2, Math.min(xs.length, (int) ((head - left) / 0.8f) + 2));
-        for (int pass = 0; pass < 2; pass++) {
-            for (int i = 0; i < n; i++) {
-                float x = left + (head - left) * i / (n - 1f), away = gone(x);
-                xs[i] = x;
-                ys[i] = swag(Math.min(x, right - 0.01f)) - 1.4f * away;
-                ink[i] = BlossomRenderer.argb(pass == 0 ? BlossomRenderer.stemDark : BlossomRenderer.mix(BlossomRenderer.stem, BlossomRenderer.leaf, 0.5f),
-                        shown * (pass == 0 ? 0.7f : 0.98f) * (1f - BlossomMotion.smooth(away)));
-            }
-            host.drawStrip(xs, ys, ink, n, pass == 0 ? 0.30f : 0.16f);
+        int light = BlossomRenderer.mix(BlossomRenderer.stem, BlossomRenderer.leaf, 0.5f);
+        for (int i = 0; i < n; i++) {
+            float x = left + (head - left) * i / (n - 1f), away = gone(x);
+            xs[i] = x;
+            ys[i] = swag(Math.min(x, right - 0.01f)) - 1.4f * away;
+            float opacity = 1f - BlossomMotion.smooth(away);
+            ink[i] = BlossomRenderer.argb(BlossomRenderer.stemDark, shown * 0.7f * opacity);
+            HIGHLIGHT[i] = BlossomRenderer.argb(light, shown * 0.98f * opacity);
         }
+        host.drawStrip(xs, ys, ink, n, 0.30f);
+        host.drawStrip(xs, ys, HIGHLIGHT, n, 0.16f);
         flourish(host, -1f);
         flourish(host, 1f);
         float density = 1f;
         int leaves = density <= 0.02f ? 0 : (int) ((right - left) / LEAF * Math.min(1f, density));
         for (int k = 0; k < leaves; k++) {
             float x = left + (right - left) * (k + 0.5f) / leaves, age = since(x);
-            if (age <= 0f) continue;
+            if (age <= 0f) break;
             float away = gone(x);
+            if (away >= 1f) continue;
             colorsAt(x, glyphs, from, to, inkRgb, plain);
             BlossomRenderer.leaf(host, x + 12f * away * away, swag(x) - 5.5f * away * away, (0.78f + 0.3f * BlossomMotion.random(k * 3.3f)) * BlossomMotion.unfold(age / 600f),
                     90f + (k % 2 == 0 ? -52f : 46f) + 8f * BlossomRenderer.breeze(x, k) + 200f * away, (float) Math.exp(-age * 0.001f),
@@ -138,7 +142,9 @@ final class BlossomTranslation {
             for (int b = -1; b <= 1; b++) {
                 float x = at + (right - left) / swags * (0.5f + b * 0.2f), age = since(x) - 250f - 60f * (b + 1);
                 if (age <= 0f) continue;
-                float away = gone(x), alpha = shown * (1f - BlossomMotion.smooth(away)), drop = (b == 0 ? 1.8f : 1.1f) * BlossomMotion.settle(BlossomMotion.clamp01(age / 600f));
+                float away = gone(x);
+                if (away >= 1f) continue;
+                float alpha = shown * (1f - BlossomMotion.smooth(away)), drop = (b == 0 ? 1.8f : 1.1f) * BlossomMotion.settle(BlossomMotion.clamp01(age / 600f));
                 float ring = 20f * (float) (Math.exp(-age * 0.0015) * Math.sin(age * 0.009));
                 float turn = 9f * BlossomRenderer.breeze(x, 7f + b) + ring + 60f * away, c = (float) Math.cos(Math.toRadians(turn)), s = (float) Math.sin(Math.toRadians(turn));
                 float px = x + 9.5f * away * away, py = swag(x) - 4f * away * away;
@@ -157,6 +163,8 @@ final class BlossomTranslation {
         }
         for (int k = 0; k <= swags; k++) {
             float x = left + (right - left) * k / swags, age = since(x) - 100f, away = gone(x);
+            if (age <= 0f) break;
+            if (away >= 1f) continue;
             colorsAt(x, glyphs, from, to, inkRgb, plain);
             BlossomRenderer.flower(host, x + 9.5f * away * away, y + 0.12f * BlossomRenderer.breeze(x, 5f) - 0.1f - 4f * away * away, 0.95f, age, k * 31f + 140f * away,
                     shown * (1f - BlossomMotion.smooth(away)), k % 2 == 0);

@@ -101,8 +101,8 @@ final class BlossomRenderer {
             leaves(host, shown, density);
             for (int i = 0; i < n; i++) if (branches(i)) shoulder(host, i, order + i, density);
             if (HudConfig.worldLyricsBlossomPetals) {
-                for (int i = 0; i < n; i++) scatter(host, i, order + i, glyphs.get(ROW[i]).c);
-                drift(host, shown);
+                if (exitMs < 0f) drift(host, shown);
+                else for (int i = 0; i < n; i++) scatter(host, i, order + i);
             }
             tipLight(host, shown);
             if (HudConfig.worldLyricsBlossomButterfly) butterfly(host, order == 0, at >= mains);
@@ -284,7 +284,9 @@ final class BlossomRenderer {
                 float x = left + 1.9f + k * pitch + 1.2f * (BlossomMotion.random(k * 2.3f + phase) - 0.5f);
                 float age = since(x) - 60f - 120f * BlossomMotion.random(k * 4.7f);
                 if (age <= 0f) continue;
-                float side = k % 2 == 0 ? -1f : 1f, away = gone(x), p = BlossomMotion.unfold(age / 750f) * near(x);
+                float away = gone(x);
+                if (away >= 1f) continue;
+                float side = k % 2 == 0 ? -1f : 1f, p = BlossomMotion.unfold(age / 750f) * near(x);
                 colorsAt(x);
                 float turn = 90f + side * (38f + 26f * BlossomMotion.random(k * 8.1f)) * (0.35f + 0.65f * p) + 7f * breeze(x, k) + 260f * away * (BlossomMotion.random(k * 2.2f) - 0.3f);
                 leaf(host, x + away * away * (17f + 12f * BlossomMotion.random(k)), stem(x) + side * 0.2f - away * (4f + 10f * BlossomMotion.random(k * 1.3f)) * (0.3f + away),
@@ -297,7 +299,9 @@ final class BlossomRenderer {
                 float x = left + 4.2f + k * pitch + 3.3f * (BlossomMotion.random(k * 6.1f + phase) - 0.5f);
                 float age = since(x) - 320f;
                 if (age <= 0f || x > right - 2.2f) continue;
-                float away = gone(x), up = (1.25f + 0.55f * BlossomMotion.random(k * 3.9f)) * BlossomMotion.settle(BlossomMotion.clamp01(age / 500f));
+                float away = gone(x);
+                if (away >= 1f) continue;
+                float up = (1.25f + 0.55f * BlossomMotion.random(k * 3.9f)) * BlossomMotion.settle(BlossomMotion.clamp01(age / 500f));
                 float sway = 0.2f * breeze(x, k * 2f), alpha = shown * (1f - BlossomMotion.smooth(away));
                 colorsAt(x);
                 flower(host, x + sway + 8f * away * away, stem(x) + up - 5.5f * away * away, 1.2f + 0.42f * BlossomMotion.random(k * 1.9f), age - 120f,
@@ -498,17 +502,17 @@ final class BlossomRenderer {
     // ------------------------------------------------------------------ on the wind
 
     /** At the end of a line the wind takes the words apart into petals. */
-    private static void scatter(BlossomCanvas host, int i, int order, char c) {
-        if (exitMs < 0f) return;
+    private static void scatter(BlossomCanvas host, int i, int order) {
         float start = 0.36f * (CX[i] - left) / Math.max(1f, right - left);
         float since = exitMs / exitTotal - start;
-        if (since <= 0f || elapsed < START[i]) return;
+        if (since <= 0f || since > 0.76f || elapsed < START[i]) return;
         colors(RGB[i], night);
         int petals = wide(i) ? 16 : 5;
         for (int n = 0; n < petals; n++) {
-            float r = BlossomMotion.random(order * 3.7f + n * 1.9f + phase), r2 = BlossomMotion.random(order * 7.1f + n * 5.3f), r3 = BlossomMotion.random(order * 1.3f + n * 8.9f);
+            float r = BlossomMotion.random(order * 3.7f + n * 1.9f + phase), r2 = BlossomMotion.random(order * 7.1f + n * 5.3f);
             float a = (since - 0.12f * r) / (0.5f + 0.14f * r2);
             if (a <= 0f || a >= 1f) continue;
+            float r3 = BlossomMotion.random(order * 1.3f + n * 8.9f);
             float px = WIDE[i] * r2, py = TOP[i] + (BOTTOM[i] - TOP[i]) * r;
 
             float x = LEFT[i] + px + (9f + 24f * r2) * a * a + 9f * a * r3 + 2f * (float) Math.sin(a * 6f + n);
@@ -590,6 +594,11 @@ final class BlossomRenderer {
     static void quad(BlossomCanvas host, int sprite, float x, float y, float ax, float ay, float w, float h, float rot, int top, int bottom) {
         if ((top >>> 24) + (bottom >>> 24) < 8 || w < 0.02f || h < 0.02f) return;
         float c = (float) Math.cos(Math.toRadians(rot)), s = (float) Math.sin(Math.toRadians(rot));
+        rotated(host, sprite, x, y, ax, ay, w, h, c, s, top, bottom);
+    }
+
+    private static void rotated(BlossomCanvas host, int sprite, float x, float y, float ax, float ay,
+                                float w, float h, float c, float s, int top, int bottom) {
         float l = -ax * w, r = l + w, t = -ay * h, b = t + h;
         host.sprite(sprite, x + l * c - t * s, y + l * s + t * c, x + l * c - b * s, y + l * s + b * c,
                 x + r * c - b * s, y + r * s + b * c, x + r * c - t * s, y + r * s + t * c, top, bottom);
@@ -607,10 +616,15 @@ final class BlossomRenderer {
         float angle = turn + 40f * (1f - shown);
         host.drawHalo(x, y, r * 4.2f, argb(rose, 0.24f * alpha * shown));
         int edge = argb(pale ? mix(blush, WHITE, 0.5f) : mix(pink, rose, 0.25f), alpha);
-        sprite(host, BlossomSprites.FLOWER, true, x, y, 0.5f, 0.5f, side, side, angle, edge, edge);
         int core = argb(pale ? rose : deep, alpha * 0.8f), heart = argb(GOLD, alpha);
-        sprite(host, BlossomSprites.CORE, true, x, y, 0.5f, 0.5f, side, side, angle, core, core);
-        sprite(host, BlossomSprites.HEART, true, x, y, 0.5f, 0.5f, side * 0.42f, side * 0.42f, angle, heart, heart);
+        float c = (float) Math.cos(Math.toRadians(angle)), s = (float) Math.sin(Math.toRadians(angle));
+        if ((edge >>> 24) >= 4 && side >= .02f)
+            rotated(host, BlossomSprites.FLOWER, x, y, .5f, .5f, side, side, c, s, edge, edge);
+        if ((core >>> 24) >= 4 && side >= .02f)
+            rotated(host, BlossomSprites.CORE, x, y, .5f, .5f, side, side, c, s, core, core);
+        float inner = side * .42f;
+        if ((heart >>> 24) >= 4 && inner >= .02f)
+            rotated(host, BlossomSprites.HEART, x, y, .5f, .5f, inner, inner, c, s, heart, heart);
     }
 
     /** A loose petal, tumbling. */

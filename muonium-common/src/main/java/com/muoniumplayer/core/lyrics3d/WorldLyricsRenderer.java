@@ -38,7 +38,23 @@ public final class WorldLyricsRenderer {
         return false;
     }
 
-    /** 七棵版本树各自的 WorldBillboard 实现此契约。 */
+    /** 同步绘入当前槽的 Skia 表面，返回转换区域。调用结束后不得再使用借来的画布。 */
+    @FunctionalInterface
+    public interface BlossomDraw {
+        HuiguangTrailCanvas.InkBounds draw(io.github.humbleui.skija.Canvas canvas);
+    }
+
+    /** 在原线程立即执行绘制。只有尚未提交世界几何时才能返回 false 或抛出 DrawFailed，允许当帧改用 Picture。 */
+    public interface BlossomHost {
+        final class DrawFailed extends RuntimeException {
+            public DrawFailed(Throwable cause) { super(cause); }
+        }
+
+        boolean drawBlossomCanvas(BlossomDraw draw, int w, int h, float planeX, float planeY,
+                                  float planeW, float planeH, float alpha, int slot);
+    }
+
+    /** 各版本树的 WorldBillboard 实现此契约。 */
     public interface Host {
         /**
          * 公告牌矩阵 push：移到镜头相对坐标 (rx,ry,rz)，

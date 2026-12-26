@@ -92,7 +92,9 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 
 本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对了实际游戏 JAR。两端的 `com.mojang.renderpearl.api.commands.RenderPass.enableScissor(int,int,int,int)` 返回 void。FrontendRenderPass 校验正尺寸与区域边界，VulkanRenderPass.setScissor 将偏移和尺寸原序传给 VkRect2D。若升级后改变原点或窗口翻转逻辑，须重新验证源图与直通 alpha 目标的坐标。
 
-VulkanLyricCanvas 在入队前记下花信或绘光当前 Picture 的保守整数范围，批末不读取已关闭的 Picture。局部转换先清空旧目标，采样范围与输出纹理容量保持原样。整图、辉光与无有效范围时继续按完整尺寸处理。批末失败也要清掉暂存区域。对照须从同一张 Skia 源纹理分别转换全图和局部，交替长短句、移动位置并比较整张 RGBA，包括旧笔迹区域。普通窗口探针只覆盖合成和呈现，不能单独证明歌词像素一致。
+花信由 WorldBillboard 在当前渲染线程同步调用 BlossomDraw，借用 OpenGL 或 Vulkan 的 Skia 表面。两端分别核对了 AbstractTexture.getTexture() 返回 GpuTexture、GlTexture.glId() 返回 int、VulkanCommandEncoder.submit() 返回 void。沿用原纹理所有者、批末提交和同帧覆盖前的提交顺序。直绘前清除该槽的 Picture 命中与就绪标记，拒绝或在提交世界几何前报告 DrawFailed 时当帧回到录制路径。DX12 仍走 Picture。
+
+VulkanLyricCanvas 在入队前记下花信直绘返回的保守整数范围，或从花信、绘光的当前 Picture 取得范围，批末不读取已关闭的 Picture。局部转换先清空旧目标，采样范围与输出纹理容量保持原样。整图、辉光与无有效范围时继续按完整尺寸处理。批末失败也要清掉暂存区域。对照须从同一张 Skia 源纹理分别转换全图和局部，交替长短句、移动位置并比较整张 RGBA，包括旧笔迹区域。普通窗口探针只覆盖合成和呈现，不能单独证明歌词像素一致。
 
 ### 商籁文字平面验证（2026-12-19）
 

@@ -5,7 +5,6 @@ import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import io.github.humbleui.skija.*;
 import io.github.humbleui.types.Rect;
-import java.util.LinkedHashMap;
 
 /** 花信沿用世界歌词逐行画布。缓存花叶图集和无色字形遮罩，字体与目标纹理分别借自图集和宿主。 */
 final class BlossomCanvas {
@@ -19,31 +18,32 @@ final class BlossomCanvas {
     private static final float[][] CORNERS = new float[HALO + 1][4];
     private static final float[] WHITE = {2, 2, 2, 2};
     private int used;
-    private static boolean failed;
+    private static boolean failed, directFailed;
     // 旋转和逐字缩放时靠仅含覆盖率的字形图复用描边，渐变、亮度和透明度仍逐帧计算。
-    private record Mask(Image image, Rect source, Rect target, int width, int height, int pad) {}
-    private static final LinkedHashMap<Integer, Mask> MASKS = new LinkedHashMap<>(128, .75f, true);
+    private static final BlossomMasks MASKS = new BlossomMasks();
     private record Gradient(int high, int middle, int low, Shader shader) {}
     private static final Gradient[] GRADIENTS = new Gradient[128];
+    private record Band(int top, int bottom, float y0, float y1, Shader shader) {}
+    private static final Band[] BANDS = new Band[256];
     private static boolean haveGradients;
     private static final ActiveCanvas ACTIVE = new ActiveCanvas();
     private static int generation = -1;
-    private static String upcoming;
-    private static int warmIndex, warmOutlined;
     private static long lastUse;
 
     private static void clearMasks() {
-        for (Mask mask : MASKS.values()) mask.image.close();
         MASKS.clear();
+        for (int i = 0; i < BANDS.length; i++) {
+            if (BANDS[i] != null) BANDS[i].shader.close();
+            BANDS[i] = null;
+        }
         for (int i = 0; i < GRADIENTS.length; i++) {
             Gradient g = GRADIENTS[i];
             if (g != null) g.shader.close();
             GRADIENTS[i] = null;
         }
         haveGradients = false;
+        directFailed = false;
         ACTIVE.clear();
-        upcoming = null;
-        warmIndex = 0;
     }
 
     private static void checkFont() {
@@ -54,43 +54,11 @@ final class BlossomCanvas {
         }
     }
 
-    private static Mask mask(CFontRenderer font, char c, boolean outline, float bake) {
-        int key = c + (outline ? 65536 : 0);
-        Mask cached = MASKS.get(key);
-        if (cached != null) return cached;
-        int pad = (int) Math.ceil(3 * bake);
-        int width = (int) Math.ceil(font.getStringWidthD(String.valueOf(c))) + 2 * pad;
-        int height = (int) Math.ceil(WorldLyricsState.LYRIC_SIZE * bake) + 2 * pad;
-        if (width > 256 || height > 256) return null;
-        try (Bitmap bitmap = new Bitmap(); Paint ink = new Paint().setColor(-1).setAntiAlias(true)) {
-            if (!bitmap.allocPixels(ImageInfo.makeA8(width, height))) return null;
-            if (outline) ink.setMode(PaintMode.STROKE).setStrokeWidth(.16f * bake);
-            try (Canvas target = new Canvas(bitmap)) {
-                target.clear(0);
-                if (!font.drawPlainTextWithPaintOn(target, String.valueOf(c), pad, pad + 2, ink)) return null;
-            }
-            bitmap.setImmutable();
-            Image image = Image.makeRasterFromBitmap(bitmap);
-            if (image == null) return null;
-            Mask result = new Mask(image, Rect.makeWH(width, height), Rect.makeXYWH(-pad, -pad, width, height),
-                    width, height, pad);
-            MASKS.put(key, result);
-            if (MASKS.size() > 256) MASKS.remove(MASKS.keySet().iterator().next()).image.close();
-            return result;
-        }
-    }
-
     /** 普通译文只用填充。正文和特效译文还要描边，按显示次序分帧准备。 */
     static void prewarm(String text, int outlined, long now) {
         if (failed || text == null || text.length() > 512) return;
         lastUse = now;
         checkFont();
-        if (text != upcoming || outlined != warmOutlined) {
-            upcoming = text;
-            warmOutlined = outlined;
-            warmIndex = 0;
-        }
-        if (warmIndex >= text.length() + outlined) return;
         CFontRenderer font = LyricGlyphAtlas.canvasFont();
         if (font == null) return;
         try {
@@ -98,18 +66,7 @@ final class BlossomCanvas {
                 prepareAtlas();
                 return;
             }
-            long start = System.nanoTime();
-            int made = 0;
-            for (int i = 0; i < 32 && warmIndex < text.length() + outlined; i++) {
-                int index = warmIndex++;
-                char c = text.charAt(index < 2 * outlined ? index / 2 : index - outlined);
-                if (Character.isWhitespace(c) || Character.isSurrogate(c)) continue;
-                boolean outline = index < 2 * outlined && index % 2 != 0;
-                if (MASKS.containsKey((int) c + (outline ? 65536 : 0))) continue;
-                if (!outline) LyricGlyphAtlas.designAdvance(c);
-                mask(font, c, outline, LyricGlyphAtlas.bakeScale());
-                if (++made >= 2 || System.nanoTime() - start >= 250_000L) break;
-            }
+            MASKS.prewarm(font, text, outlined);
         } catch (RuntimeException | LinkageError error) {
             disable(error);
         }
@@ -131,6 +88,9 @@ final class BlossomCanvas {
     private final float bake;
     private final Paint paint;
     private final WorldLyricsSettings settings;
+    private boolean glyphOpen, scaled;
+    private char currentChar;
+    private float currentX, currentY, currentAngle, currentScale;
     private float left = Float.POSITIVE_INFINITY, top = Float.POSITIVE_INFINITY;
     private float right = Float.NEGATIVE_INFINITY, bottom = Float.NEGATIVE_INFINITY;
     private boolean unbounded;
@@ -171,11 +131,12 @@ final class BlossomCanvas {
     }
 
     static void release() {
-        if (atlas != null || !MASKS.isEmpty() || upcoming != null || haveGradients || ACTIVE.host != null) clearMasks();
+        if (atlas != null || !MASKS.isEmpty() || haveGradients || ACTIVE.host != null) clearMasks();
         if (texture != null) texture.close();
         if (atlas != null) atlas.close();
         texture = null;
         atlas = null;
+        directFailed = false;
         failed = false;
     }
 
@@ -222,6 +183,7 @@ final class BlossomCanvas {
         if (failed || slot >= 4 || !host.supportsGpuTrailCanvas()) return false;
         lastUse = now;
         checkFont();
+        MASKS.collect();
         var line = row.floating;
         var glyphs = WorldLyricsState.blossomLayout(line, widths, palette);
         if (glyphs == null || glyphs.glyphs.isEmpty() || line.lines.size() > 16) return false;
@@ -247,29 +209,50 @@ final class BlossomCanvas {
         if (row.active && ACTIVE.matches(host, glyphs, position, slot, rgb, flags, night, settings)
                 && host.reuseTrailCanvas(w, h, -x, -y, x * 2, height, row.alpha, slot)) return true;
         if (slot == ACTIVE.slot) ACTIVE.clear();
-        try (PictureRecorder recorder = new PictureRecorder(); Paint paint = new Paint().setAntiAlias(true)) {
-            Canvas canvas = recorder.beginRecording(Rect.makeWH(w, h));
-            canvas.scale(scale, scale);
-            canvas.translate(x, y);
-            BlossomCanvas painter = new BlossomCanvas(canvas, font, widths, LyricGlyphAtlas.bakeScale(), paint, settings);
-            BlossomRenderer.draw(painter, glyphs, widths, settings, rgb, plain, night, 1f, exit,
-                    line.huiguangLinger ? BlossomMotion.EXIT_MS : BlossomMotion.EXIT_QUICK_MS);
-            painter.flush();
+        try {
+            WorldLyricsRenderer.BlossomDraw draw = canvas -> {
+                canvas.scale(scale, scale);
+                canvas.translate(x, y);
+                try (Paint paint = new Paint().setAntiAlias(true)) {
+                    BlossomCanvas painter = new BlossomCanvas(canvas, font, widths, LyricGlyphAtlas.bakeScale(), paint, settings);
+                    BlossomRenderer.draw(painter, glyphs, widths, settings, rgb, plain, night, 1f, exit,
+                            line.huiguangLinger ? BlossomMotion.EXIT_MS : BlossomMotion.EXIT_QUICK_MS);
+                    painter.flush();
+                    return painter.bounds(x, y, scale, w, h);
+                }
+            };
+            boolean accepted = false;
+            if (!directFailed && host instanceof WorldLyricsRenderer.BlossomHost direct) {
+                try {
+                    accepted = direct.drawBlossomCanvas(draw, w, h, -x, -y, x * 2, height, row.alpha, slot);
+                } catch (WorldLyricsRenderer.BlossomHost.DrawFailed error) {
+                    directFailed = true;
+                    LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("花信直绘失败，改用录制画布", error);
+                }
+            }
+            if (!accepted) accepted = record(host, draw, w, h, x, y, height, row.alpha, slot);
+            if (accepted && row.active) ACTIVE.store(host, glyphs, position, slot, rgb, flags, night, settings);
+            return accepted;
+        } catch (RuntimeException | LinkageError error) {
+            disable(error);
+            return false;
+        }
+    }
+
+    private static boolean record(WorldLyricsRenderer.Host host, WorldLyricsRenderer.BlossomDraw draw, int w, int h,
+                                  int x, int y, int height, float alpha, int slot) {
+        try (PictureRecorder recorder = new PictureRecorder()) {
+            var bounds = draw.draw(recorder.beginRecording(Rect.makeWH(w, h)));
             try (Picture picture = recorder.finishRecordingAsPicture()) {
                 submittedWidth = w;
                 submittedHeight = h;
-                submittedBounds = painter.bounds(x, y, scale, w, h);
+                submittedBounds = bounds;
                 submitted = picture;
-                boolean accepted = host.drawGpuTrailCanvas(picture, w, h, -x, -y, x * 2, height, row.alpha, slot);
-                if (accepted && row.active) ACTIVE.store(host, glyphs, position, slot, rgb, flags, night, settings);
-                return accepted;
+                return host.drawGpuTrailCanvas(picture, w, h, -x, -y, x * 2, height, alpha, slot);
             } finally {
                 submitted = null;
                 submittedBounds = null;
             }
-        } catch (RuntimeException | LinkageError error) {
-            disable(error);
-            return false;
         }
     }
 
@@ -341,6 +324,10 @@ final class BlossomCanvas {
 
     // 遇到文字时先发出之前的装饰，保持遮挡顺序。
     private void flush() {
+        if (glyphOpen) {
+            canvas.restore();
+            glyphOpen = false;
+        }
         if (used == 0) return;
         paint.setColor(-1).setShader(texture);
         // 大尾批次只保留 64 的倍数，零头最多再提交一次。含索引合计不超过 245 KiB。
@@ -422,34 +409,58 @@ final class BlossomCanvas {
 
     private void glyph(char c, float x, float y, float rot, float scale, int color, Shader shader,
                        boolean outline, Rect clip) {
-        flush();
         float half = widths.charWidth(c) * .5f, mid = WorldLyricsState.LYRIC_SIZE * .5f;
-        canvas.save();
-        try {
+        // 相邻的填充、点亮和描边常用同一个变换。装饰插入时必须先结束当前字。
+        // 裁剪框按设计坐标计算，不能挪到烘焙像素变换之后。
+        if (!glyphOpen || used != 0 || currentChar != c || currentX != x || currentY != y
+                || currentAngle != rot || currentScale != scale || (clip != null && scaled)) {
+            flush();
+            currentChar = c;
+            currentX = x;
+            currentY = y;
+            currentAngle = rot;
+            currentScale = scale;
+            canvas.save();
             canvas.translate(x + half, y + mid);
-            canvas.rotate(rot);
-            canvas.scale(scale, scale);
+            if (rot != 0) canvas.rotate(rot);
+            if (scale != 1f) canvas.scale(scale, scale);
             canvas.translate(-half, -mid);
-            if (clip != null) canvas.clipRect(clip);
+            glyphOpen = true;
+            scaled = false;
+        }
+        if (clip != null) {
+            canvas.save();
+            canvas.clipRect(clip);
             canvas.scale(1 / bake, 1 / bake);
-            paint.setColor(color).setShader(shader);
-            Mask mask = mask(font, c, outline, bake);
+        } else if (!scaled) {
+            canvas.scale(1 / bake, 1 / bake);
+            scaled = true;
+        }
+        try {
+            paint.setColor(color);
+            if (shader != null) paint.setShader(shader);
+            var mask = MASKS.get(font, c, outline, bake);
             if (mask != null) {
                 // The rotated A8 rectangle stays inside the circle through its furthest corner.
-                float dx = Math.max(half + mask.pad / bake, (mask.width - mask.pad) / bake - half);
-                float dy = Math.max(mid + mask.pad / bake, (mask.height - mask.pad) / bake - mid);
+                float dx = Math.max(half + mask.pad() / bake, (mask.width() - mask.pad()) / bake - half);
+                float dy = Math.max(mid + mask.pad() / bake, (mask.height() - mask.pad()) / bake - mid);
                 float radius = (float) Math.sqrt(dx * dx + dy * dy) * Math.abs(scale);
                 include(x + half - radius, y + mid - radius);
                 include(x + half + radius, y + mid + radius);
-                canvas.drawImageRect(mask.image, mask.source, mask.target, SamplingMode.LINEAR, paint, true);
+                // Each mask occupies the entire A8 image, including its transparent padding.
+                canvas.drawImageRect(mask.image(), mask.source(), mask.target(), SamplingMode.LINEAR, paint, false);
             } else {
                 unbounded = true;
                 paint.setMode(outline ? PaintMode.STROKE : PaintMode.FILL).setStrokeWidth(.16f * bake);
-                font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 0, 2, paint);
+                try {
+                    font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 0, 2, paint);
+                } finally {
+                    paint.setMode(PaintMode.FILL);
+                }
             }
         } finally {
-            paint.setShader(null).setMode(PaintMode.FILL);
-            canvas.restore();
+            if (shader != null) paint.setShader(null);
+            if (clip != null) canvas.restore();
         }
     }
 
@@ -466,9 +477,18 @@ final class BlossomCanvas {
 
     void drawGlyphPart(char c, float x, float y, int top, int bottom, float rot, float scale,
                        float left, float upper, float right, float lower) {
-        try (Shader shade = Shader.makeLinearGradient(0, upper * bake, 0, lower * bake, new int[]{top, bottom}, null)) {
-            glyph(c, x, y, rot, scale, -1, shade, false, Rect.makeLTRB(left, upper, right, lower));
+        if (((top | bottom) >>> 24) == 0) return;
+        float y0 = upper * bake, y1 = lower * bake;
+        int hash = ((top * 31 + bottom) * 31 + Float.floatToIntBits(y0)) * 31 + Float.floatToIntBits(y1);
+        int slot = (hash ^ (hash >>> 13) ^ (hash >>> 24)) & (BANDS.length - 1);
+        Band band = BANDS[slot];
+        if (band == null || band.top != top || band.bottom != bottom || band.y0 != y0 || band.y1 != y1) {
+            Shader shade = Shader.makeLinearGradient(0, y0, 0, y1, new int[]{top, bottom}, null);
+            if (band != null) band.shader.close();
+            BANDS[slot] = band = new Band(top, bottom, y0, y1, shade);
+            haveGradients = true;
         }
+        glyph(c, x, y, rot, scale, -1, band.shader, false, Rect.makeLTRB(left, upper, right, lower));
     }
 
     void bloomGlyph(char c, float x, float y, float rot, float scale, float progress, float alpha,

@@ -11,6 +11,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.vulkan.VulkanConst;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
+import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.BlossomDraw;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 import io.github.humbleui.skija.BackendRenderTarget;
@@ -140,16 +141,20 @@ public final class VulkanLyricCanvas extends AbstractTexture {
     }
 
     public boolean render(Picture picture, int width, int height) {
-        return render(picture, null, width, height, null, 0, 0);
+        return render(picture, null, null, width, height, null, 0, 0);
+    }
+
+    public boolean renderBlossom(BlossomDraw draw, int width, int height) {
+        return render(null, null, draw, width, height, null, 0, 0);
     }
 
     public static boolean renderGlow(GpuTextGlow glow, GpuTexture destination, int x, int y) {
         if (!SkijaVulkanLayer.lyricsReady() || !GpuTextGlow.enabled()) return false;
         VulkanLyricCanvas scratch = SkijaVulkanLayer.current().glowTarget(glow.width(), glow.height());
-        return scratch.render(null, glow, glow.width(), glow.height(), destination, x, y);
+        return scratch.render(null, glow, null, glow.width(), glow.height(), destination, x, y);
     }
 
-    private boolean render(Picture picture, GpuTextGlow glow, int width, int height,
+    private boolean render(Picture picture, GpuTextGlow glow, BlossomDraw blossom, int width, int height,
                            GpuTexture output, int x, int y) {
         if (!currentWindow() || !SkijaVulkanLayer.lyricsReady()) return false;
         if (picture != null && lastPicture == picture && width == lastWidth && height == lastHeight && !queued) return true;
@@ -163,12 +168,15 @@ public final class VulkanLyricCanvas extends AbstractTexture {
             encoder.submit();
         }
         lastFrame = owner.frame();
-        if (glow == null) SkijaTrailRenderer.replay(surface, picture, width, height);
-        else glow.draw(owner.context(), surface);
+        pendingInk = null;
+        if (blossom != null) {
+            pendingInk = SkijaTrailRenderer.drawBlossom(surface, blossom, width, height);
+        } else if (glow == null) {
+            SkijaTrailRenderer.replay(surface, picture, width, height);
+            pendingInk = HuiguangTrailCanvas.inkBounds(picture, width, height);
+        } else glow.draw(owner.context(), surface);
         pendingWidth = width;
         pendingHeight = height;
-        // Capture now. By drain time the picture may be closed and another row recorded.
-        pendingInk = picture == null ? null : HuiguangTrailCanvas.inkBounds(picture, width, height);
         destination = output;
         dstX = x;
         dstY = y;

@@ -1,6 +1,7 @@
 package com.muoniumplayer.render.skija;
 
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
+import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.BlossomDraw;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import io.github.humbleui.skija.BackendRenderTarget;
 import io.github.humbleui.skija.Canvas;
@@ -130,6 +131,26 @@ public final class SkijaTrailRenderer {
         }
     }
 
+    /** Both devices keep the original pixel grid. Never let a glyph transform escape the row. */
+    public static HuiguangTrailCanvas.InkBounds drawBlossom(Surface surface, BlossomDraw draw, int width, int height) {
+        Canvas canvas = surface.getCanvas();
+        int save = canvas.save();
+        try {
+            canvas.clipRect(Rect.makeWH(width, height));
+            canvas.clear(0);
+            return draw.draw(canvas);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
+
+    public static boolean renderBlossom(BlossomDraw draw, int width, int height, int texture,
+                                        int textureWidth, int textureHeight, int slot, Object textureOwner) {
+        if (!available() || DxSession.active()) return false;
+        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, null, draw,
+                width, height, texture, textureWidth, textureHeight, slot, 0, 0, null, textureOwner));
+    }
+
     /** False means the caller must replay the Picture through the CPU fallback this frame. */
     public static boolean render(Picture picture, int width, int height,
                                  int texture, int textureWidth, int textureHeight, int slot) {
@@ -143,7 +164,7 @@ public final class SkijaTrailRenderer {
         if (DxSession.page(picture, null, texture, 0, 0, width, height)) return true;
         DirectContext context = SkijaHost.context();
         try {
-            return SkijaHost.renderOffscreen(() -> renderRegion(context, picture, null,
+            return SkijaHost.renderOffscreen(() -> renderRegion(context, picture, null, null,
                     width, height, texture, textureWidth, textureHeight, slot, 0, 0, null, textureOwner));
         } catch (Throwable failure) {
             unavailable = true;
@@ -187,7 +208,7 @@ public final class SkijaTrailRenderer {
     /** Optional phase timings are supplied only by the native GPU test probe. */
     static void renderOn(DirectContext context, Picture picture, int width, int height,
                          int texture, int textureWidth, int textureHeight, int slot, long[] phaseNanos) {
-        renderRegion(context, picture, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos, null);
+        renderRegion(context, picture, null, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos, null);
     }
 
     /** Render to an existing MC dynamic texture, including a subrectangle of a glyph page. */
@@ -195,7 +216,7 @@ public final class SkijaTrailRenderer {
         if (!available() || !GpuTextGlow.enabled()) return false;
         if (DxSession.page(null, glow, texture, x, y, glow.width(), glow.height())) return true;
         if (GlGlyphWorker.copy(glow, texture, x, y, capacityW, capacityH)) return true;
-        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow,
+        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow, null,
                 glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null, null));
     }
 
@@ -338,10 +359,12 @@ public final class SkijaTrailRenderer {
         });
     }
 
-    private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, int width, int height,
+    private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, BlossomDraw blossom,
+                                     int width, int height,
                                      int texture, int textureWidth, int textureHeight, int slot,
                                      int x, int y, long[] phaseNanos, Object textureOwner) {
-        if (context == null || (picture == null && glow == null) || texture <= 0 || slot < 0 || slot > SONNET_SLOT
+        if (context == null || (picture == null && glow == null && blossom == null)
+                || texture <= 0 || slot < 0 || slot > SONNET_SLOT
                 || width <= 0 || height <= 0 || width > 2048 || height > 1600
                 || x < 0 || y < 0 || textureWidth < width + x || textureHeight < height + y
                 || phaseNanos != null && phaseNanos.length < 3) {
@@ -351,10 +374,10 @@ public final class SkijaTrailRenderer {
         bindContext(context);
         cancelWindowPreparation();
         ensureProgram();
-        // 花信交接时两行各有一张画布。允许第二个槽同时容纳大图，避免在两行之间
-        // 强制刷新、转换和重置上下文。字形、计时探针和后续槽沿用原有上限。
-        boolean pair = queued == 1 && picture != null && slot < SONNET_SLOT && !group[0].glyph && height <= 1024;
-        if (queued > 0 && (queued == group.length || (!pair && (width > 1024 || height > 512)) || phaseNanos != null)) {
+        // 快歌换句可同时有两行淡出和一行入场。只对花信的第三行按需扩容，避免行间提交并重置上下文。
+        boolean largeRow = (queued == 1 || (queued == 2 && blossom != null && !group[1].glyph))
+                && glow == null && slot < SONNET_SLOT && !group[0].glyph && height <= 1024;
+        if (queued > 0 && (queued == group.length || (!largeRow && (width > 1024 || height > 512)) || phaseNanos != null)) {
             submitGroup();
             context.resetAll();
         }
@@ -363,7 +386,9 @@ public final class SkijaTrailRenderer {
         target.ink = picture != null && slot < SONNET_SLOT
                 ? HuiguangTrailCanvas.inkBounds(picture, width, height) : null;
         long phaseStart = phaseNanos == null ? 0 : System.nanoTime();
-        if (glow != null) {
+        if (blossom != null) {
+            target.ink = drawBlossom(target.surface, blossom, width, height);
+        } else if (glow != null) {
             glow.drawGl(context, target.surface);
             if (!glow.row()) glyphPipelineStarted = true;
         }
@@ -479,7 +504,7 @@ public final class SkijaTrailRenderer {
     }
 
     // Deferred batches share one submission. Beyond the primary surface the grow-only
-    // RGBA8 targets are bounded by one 2048x1024 and two 1024x512 surfaces.
+    // RGBA8 targets are bounded by two 2048x1024 and one 1024x512 surfaces.
     private static final Target[] group = {TARGET, new Target(), new Target(), new Target()};
     private static boolean batching;
     private static int queued;

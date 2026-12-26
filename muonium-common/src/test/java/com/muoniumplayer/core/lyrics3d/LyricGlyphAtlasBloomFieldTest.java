@@ -8,8 +8,13 @@ import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaText;
+import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Picture;
+import io.github.humbleui.skija.Surface;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -634,6 +639,98 @@ class LyricGlyphAtlasBloomFieldTest {
         LyricGlyphAtlas.beginFrame();
         WorldLyricsRenderer.prewarmNextLine(next, settings, 0xffffff, 1, 0, 5000);
         assertEquals(1, host.gpuJobs);
+    }
+
+    @Test
+    void flowerPrewarmsExactCoverageAndDoesNotPublishCancelledOrDuplicateMasks() throws Exception {
+        LyricGlyphAtlas.beginFrame();
+        var font = LyricGlyphAtlas.canvasFont();
+        assertNotNull(font);
+        int bake = LyricGlyphAtlas.bakeScale();
+        var warm = new BlossomMasks();
+        var cold = new BlossomMasks();
+        var field = BlossomMasks.class.getDeclaredField("masks");
+        field.setAccessible(true);
+        var ready = (Map<?, ?>) field.get(warm);
+        try {
+            warm.prewarm(font, "XYZ", 3);
+            warm.clear();
+            assertTrue(warm.isEmpty());
+            warm.prewarm(font, "AAB", 2);
+            var visible = warm.get(font, 'A', false, bake);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (ready.size() < 3 && System.nanoTime() < deadline) {
+                warm.prewarm(font, "AAB", 2);
+                Thread.sleep(1);
+            }
+            assertEquals(3, ready.size(), "正文重复字只做一套遮罩，普通译文只做填充");
+            assertSame(visible, warm.get(font, 'A', false, bake));
+            for (var outline : new boolean[]{false, true}) {
+                char c = outline ? 'A' : 'B';
+                try (var expected = Bitmap.makeFromImage(cold.get(font, c, outline, bake).image());
+                     var actual = Bitmap.makeFromImage(warm.get(font, c, outline, bake).image())) {
+                    assertArrayEquals(expected.readPixels(), actual.readPixels());
+                }
+            }
+            assertEquals(3, ready.size());
+        } finally {
+            warm.clear();
+            cold.clear();
+        }
+    }
+
+    @Test
+    void flowerDirectDrawRestoresTheSurfaceAndMatchesThePictureFallback() {
+        var frames = new ArrayList<byte[]>();
+        int[] attempts = {0};
+        var presenter = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
+                WorldLyricsRenderer.Host.class.getClassLoader(),
+                new Class<?>[]{WorldLyricsRenderer.Host.class, WorldLyricsRenderer.BlossomHost.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("supportsGpuTrailCanvas")) return true;
+                    if (method.getName().equals("reuseTrailCanvas")) return false;
+                    boolean direct = method.getName().equals("drawBlossomCanvas");
+                    if (direct) {
+                        int attempt = ++attempts[0];
+                        if (attempt == 2) return false;
+                        if (attempt == 3) throw new WorldLyricsRenderer.BlossomHost.DrawFailed(
+                                new IllegalStateException("test surface unavailable"));
+                        assertEquals(1, attempt);
+                    }
+                    if (!direct) assertEquals("drawGpuTrailCanvas", method.getName());
+                    int w = (int) args[1], h = (int) args[2];
+                    try (var surface = Surface.makeRasterN32Premul(w, h); Bitmap bitmap = new Bitmap()) {
+                        int saves = surface.getCanvas().getSaveCount();
+                        if (direct) {
+                            SkijaTrailRenderer.drawBlossom(surface, (WorldLyricsRenderer.BlossomDraw) args[0], w, h);
+                        } else {
+                            SkijaTrailRenderer.replay(surface, (Picture) args[0], w, h);
+                        }
+                        assertEquals(saves, surface.getCanvas().getSaveCount());
+                        assertTrue(bitmap.allocPixels(ImageInfo.makeN32Premul(w, h)));
+                        assertTrue(surface.readPixels(bitmap, 0, 0));
+                        frames.add(bitmap.readPixels());
+                    }
+                    return true;
+                });
+        var settings = WorldLyricsSettings.defaults();
+        settings.blossom = true;
+        var line = new WorldLyricsState.SpawnedLine(List.of("A B"), 0, 600, 0, 0, 0, 0, 0, null);
+        var widths = WorldLyricsState.cachedTextMetrics(line, s -> 10f * s.length(), presenter,
+                LyricGlyphAtlas.fontGeneration());
+        var row = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, true);
+        try {
+            for (int i = 0; i < 4; i++) {
+                assertTrue(BlossomCanvas.render(presenter, row, widths, settings, 0xff1234, null,
+                        1, 480, 480_000_000L, 0));
+            }
+            assertEquals(3, attempts[0], "直绘失败后本代画布只走录制路径");
+            assertEquals(4, frames.size());
+            assertFalse(java.util.Arrays.equals(new byte[frames.get(0).length], frames.get(0)));
+            for (int i = 1; i < frames.size(); i++) assertArrayEquals(frames.get(0), frames.get(i));
+        } finally {
+            BlossomCanvas.release();
+        }
     }
 
     @Test
