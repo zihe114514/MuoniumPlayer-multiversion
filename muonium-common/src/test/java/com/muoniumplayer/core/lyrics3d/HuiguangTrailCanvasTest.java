@@ -20,6 +20,98 @@ import com.muoniumplayer.testsupport.RequiresSkijaNative;
 class HuiguangTrailCanvasTest {
 
     @Test
+    void borrowedTrailsPreserveEveryLayerAcrossClippingClosedPathsAndRejection() {
+        float[] x = new float[21], y = new float[21];
+        assertNull(HuiguangTrailCanvas.beginStrokes(80, 48, -10, -8, 65));
+        assertNull(HuiguangTrailCanvas.beginStrokes(810, 48, -10, -8, 1));
+        for (int count : new int[]{1, 8, 9, 64}) {
+            int[] expected = null;
+            for (int pass = 0; pass < 2; pass++) {
+                HuiguangTrailCanvas.Strokes strokes = null;
+                if (pass == 0) assertTrue(HuiguangTrailCanvas.beginRecording(80, 48, -10, -8));
+                else {
+                    strokes = HuiguangTrailCanvas.beginStrokes(80, 48, -10, -8, count);
+                    assertNotNull(strokes);
+                    assertNull(HuiguangTrailCanvas.readPixelsAbgr());
+                }
+                for (int i = 0; i < count; i++) {
+                    float dx = i == 1 ? -130 : .375f + i % 6, dy = i % 13 - .125f;
+                    int color = (i & 1) == 0 ? 0x30bdff : 0xe98522;
+                    float alpha = .23f + (i % 7) * .1f;
+                    for (int j = 0; j <= 20; j++) {
+                        x[j] = -15 + j * 4f;
+                        y[j] = j * .75f + (j % 4);
+                    }
+                    if (i == 5) {
+                        x[20] = x[0];
+                        y[20] = y[0];
+                    }
+                    if (pass == 0) {
+                        for (int j = 0; j <= 20; j++) {
+                            x[j] += dx;
+                            y[j] += dy;
+                        }
+                        HuiguangTrailCanvas.strokeTrail(x, y, 21, color, alpha, 10f);
+                    } else HuiguangTrailCanvas.appendStroke(x, y, dx, dy, color, alpha);
+                }
+                java.util.Arrays.fill(x, 0f);
+                java.util.Arrays.fill(y, 0f);
+                if (pass == 1) assertEquals(count == 1 ? 1 : -1, strokes.count());
+                try (var picture = pass == 0 ? HuiguangTrailCanvas.finishRecording() : strokes.fallbackPicture()) {
+                    assertTrue(HuiguangTrailCanvas.rasterize(picture));
+                    if (pass == 0) {
+                        expected = HuiguangTrailCanvas.readPixelsAbgr().clone();
+                        assertTrue(java.util.Arrays.stream(expected).anyMatch(pixel -> pixel != 0));
+                    } else assertArrayEquals(expected, HuiguangTrailCanvas.readPixelsAbgr());
+                }
+            }
+        }
+    }
+
+    @Test
+    void synchronousHostCanDeclineAndReplayTheSameRowBeforeReturning() {
+        var line = new WorldLyricsState.SpawnedLine(java.util.List.of("光"), 0, 700, 0, 0, 0, 0, 0, null);
+        var row = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1f, 1f, 0, true);
+        WorldLyricsState.PixelWidthOf metrics = s -> 10f * s.length();
+        var glyphs = WorldLyricsState.buildGlyphsForRender(line, 350, 1f, false, false,
+                metrics, false, true, null, null);
+        var flight = HuiguangMotion.flight(1, 44, -40f, 5f, 20f, 5f, 10f, false);
+        flight.delay = .2f;
+        flight.duration = .6f;
+        glyphs.huiguangFlights.set(0, flight);
+        glyphs.huiguangElapsedMs = 350;
+        var calls = new java.util.ArrayList<String>();
+        var host = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
+                WorldLyricsRenderer.Host.class.getClassLoader(),
+                new Class<?>[]{WorldLyricsRenderer.Host.class, WorldLyricsRenderer.StrokeHost.class},
+                (proxy, method, args) -> {
+                    calls.add(method.getName());
+                    return switch (method.getName()) {
+                        case "supportsGpuTrailCanvas", "reuseTrailCanvas" -> true;
+                        case "drawTrailStrokes" -> {
+                            assertEquals(1, ((HuiguangTrailCanvas.Strokes) args[0]).count());
+                            yield false;
+                        }
+                        case "drawGpuTrailCanvas" -> false;
+                        case "drawTrailCanvas" -> {
+                            assertTrue(java.util.Arrays.stream((int[]) args[0]).anyMatch(p -> p != 0));
+                            yield true;
+                        }
+                        default -> throw new AssertionError(method.getName());
+                    };
+                });
+        try {
+            var settings = WorldLyricsSettings.defaults();
+            for (int i = 0; i < 2; i++)
+                WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xffffff, 1000 + i, 0);
+            assertEquals(java.util.List.of("supportsGpuTrailCanvas", "drawTrailStrokes", "drawGpuTrailCanvas",
+                    "drawTrailCanvas", "reuseTrailCanvas"), calls);
+        } finally {
+            WorldLyricsRenderer.releaseResources();
+        }
+    }
+
+    @Test
     void directStrokesRespectTheWholePictureAndNeverTrimOverflow() {
         float[] x = new float[21], y = new float[21];
         for (int i = 0; i < 21; i++) {

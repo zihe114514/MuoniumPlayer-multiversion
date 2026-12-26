@@ -335,17 +335,57 @@ class LyricGlyphAtlasBloomFieldTest {
         ((java.util.concurrent.ExecutorService) executor.get(null)).submit(() -> {}).get(5, TimeUnit.SECONDS);
         assertEquals(2, host.pixels.size(), "后台不能分配图集格或执行上传");
         var queue = (InkPrewarm) field("INK_PREWARM").get(null);
+        assertFalse(queue.ready('A'));
+        assertTrue(queue.ready('B'));
         int[] ready = queuedInk(queue, 'B');
         assertNotNull(ready);
         assertNotNull(queuedInk(queue, 'C'));
         LyricGlyphAtlas.beginFrame();
         assertNotNull(LyricGlyphAtlas.getInkCell('B', 0xabcdef));
         assertSame(ready, host.lastInput);
+        assertFalse(queue.ready('B'));
         assertArrayEquals(expected, host.pixels.get(2));
         assertTrue(host.uploads.stream().allMatch(thread -> thread == Thread.currentThread()));
         LyricGlyphAtlas.onFontChanged();
         assertNull(queuedInk(queue, 'C'));
+        assertFalse(queue.ready('C'));
         assertTrue(queue.hasRoom());
+    }
+
+    @Test
+    void shortHuiguangLeadNeverWaitsForBusyInkOrRastersASecondCharacter() throws Exception {
+        host.tint = host.borrow = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.sonnet = false;
+        settings.huiguang = true;
+        settings.glowEnabled = false;
+        settings.translation = WorldLyricsState.TRANSLATION_OFF;
+        var line = new LyricLine(1000, "ABCDE");
+        var executor = InkPrewarm.class.getDeclaredField("RASTER");
+        executor.setAccessible(true);
+        var worker = (java.util.concurrent.ExecutorService) executor.get(null);
+        var gate = new CountDownLatch(1);
+        var busy = worker.submit(() -> gate.await(5, TimeUnit.SECONDS));
+        try {
+            LyricGlyphAtlas.beginFrame();
+            WorldLyricsRenderer.prewarmNextLine(line, settings, 0x123456, 1f, 200, 4000);
+            assertEquals(1, host.pixels.size());
+            assertFalse(((InkPrewarm) field("INK_PREWARM").get(null)).ready('B'));
+        } finally {
+            gate.countDown();
+        }
+        assertTrue(busy.get(5, TimeUnit.SECONDS));
+        worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        var queue = (InkPrewarm) field("INK_PREWARM").get(null);
+        assertTrue(queue.ready('B'));
+        assertTrue(queue.ready('C'));
+        int[] b = queuedInk(queue, 'B'), c = queuedInk(queue, 'C');
+        LyricGlyphAtlas.beginFrame();
+        WorldLyricsRenderer.prewarmNextLine(line, settings, 0x123456, 1f, 180, 4000);
+        // 机器繁忙时可能先撞到时间预算，只提交第一份后台结果。
+        assertTrue(host.pixels.size() == 2 || host.pixels.size() == 3);
+        assertSame(host.pixels.size() == 2 ? b : c, host.lastInput);
+        assertTrue(host.uploads.stream().allMatch(thread -> thread == Thread.currentThread()));
     }
 
     private static int[] queuedInk(InkPrewarm queue, char c) throws Exception {
@@ -907,7 +947,7 @@ class LyricGlyphAtlasBloomFieldTest {
                     try (var surface = Surface.makeRasterN32Premul(w, h); Bitmap bitmap = new Bitmap()) {
                         int saves = surface.getCanvas().getSaveCount();
                         if (direct) {
-                            SkijaTrailRenderer.drawBlossom(surface, (WorldLyricsRenderer.BlossomDraw) args[0], w, h);
+                            SkijaTrailRenderer.drawCanvas(surface, (WorldLyricsRenderer.BlossomDraw) args[0], w, h);
                         } else {
                             SkijaTrailRenderer.replay(surface, (Picture) args[0], w, h);
                         }

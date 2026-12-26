@@ -100,6 +100,12 @@ VulkanLyricCanvas 在入队前记下花信直绘返回的保守整数范围，�
 
 花信首次采样用的 8×1 表面从本槽源图按需派生。OpenGL 随 SkijaTrailRenderer.Target，Vulkan 随 VulkanLyricCanvas 管理，关闭时先释放采样表面再释放源图。两端只在直绘前消费已就绪的遮罩键，调用 WorldLyricsRenderer.BlossomDraw.primeMasks(Surface, Surface) 后必须保存返回的 Surface，不能把跨上下文的临时表面放进共享字体缓存。空批次不新建表面。
 
+### 绘光拖尾提交与预热（2026-12-26）
+
+26.3 Fabric Loader 0.19.5（Fabric API 0.161.0+26.3）和 NeoForge 26.3.0.16-beta 沿用下节的收集阶段。WorldBillboard 实现 StrokeHost，同步消费一行数据后才能返回。OpenGL 和 Vulkan 暂存目标只保留本次转换所需的整数范围、尺寸和目标，不能把笔画数组交给延迟执行的几何回调。绘光仍使用原来的文字混合方式，花信的透明度规则只用于花信。
+
+两端实际游戏 JAR 均核对了 Minecraft.isGameLoadFinished() 返回 boolean、Minecraft.level 是 ClientLevel、RenderSystem.getCompiledPipeline(RenderPipeline) 返回 CompiledRenderPipeline，Skija 0.143.17 的 DirectContext.flushAndSubmit(Surface) 返回 DirectContext。Vulkan 在窗口呈现前经 SkijaVulkanLayer.renderUi 和 WorldBillboard.releaseIdleVulkanCanvases 进入菜单预热。只在游戏已加载、没有世界、已选绘光且启用世界歌词时推进。每个窗口分别准备管线、辉光暂存图、画笔和首次转换，进入世界后不再主动编译。暂存图由窗口管理，不分配图集格，不发布世界行槽。窗口销毁时连同预热进度失效。
+
 ### 3D 歌词可见性与墨格交接（2026-12-26）
 
 26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的游戏字节码分别核对。GameRenderer.renderLevel() 调用 ProjectionMatrixBuffer.getBuffer(Matrix4f) 后进入 LevelRenderer.render，视图乘入模型视图栈后进入 submitFeatures。Fabric rendering-v1 27.0.14 的 LevelRendererMixin 在该方法返回时触发 COLLECT_SUBMITS，NeoForge 由该方法派发 SubmitCustomGeometryEvent。沿用现有投影捕获和收集入口，不新增注入。

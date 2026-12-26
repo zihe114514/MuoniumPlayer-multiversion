@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.muoniumplayer.core.lyrics3d.HuiguangMotion;
+import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
 import com.muoniumplayer.core.lyrics3d.HuiguangMask;
 import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
 import com.muoniumplayer.core.rendering.font.TextGlow;
@@ -20,6 +21,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
 import com.muoniumplayer.compat.vulkan.VulkanLyricCanvas;
+import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.render.skija.SkijaImages;
 import net.minecraft.resources.Identifier;
 
@@ -86,7 +88,7 @@ import org.joml.Matrix4f;
  * {@code CustomFeatureRenderer.Submit} record，特征渲染器与顶点发射路径不变。</p>
  */
 public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyricsRenderer.BlossomHost,
-        WorldLyricsRenderer.BlossomWarmup, WorldLyricsRenderer.CanvasVisibility {
+        WorldLyricsRenderer.BlossomWarmup, WorldLyricsRenderer.CanvasVisibility, WorldLyricsRenderer.StrokeHost {
 
     /** 一次性诊断开关。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
@@ -951,10 +953,18 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
 
     private static boolean vulkanCanvases;
     private static final boolean[] canvasReady = new boolean[trailCanvasRl.length];
+    private static final boolean[] strokeFailed = new boolean[trailCanvasRl.length];
 
     public static void releaseIdleVulkanCanvases() {
-        if (vulkanCanvases && (!com.muoniumplayer.core.settings.HudConfig.worldLyricsEnabled
-                || Minecraft.getInstance().level == null)) releaseVulkanCanvases();
+        boolean enabled = HudConfig.worldLyricsEnabled;
+        if (!enabled && !vulkanCanvases) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (vulkanCanvases && (!enabled || mc.level == null)) releaseVulkanCanvases();
+        // 首次编译管线与描边程序可能占用数十毫秒。进入世界后，即使暂无歌词也不再主动触发。
+        if (enabled && mc.level == null && mc.isGameLoadFinished() && HudConfig.worldLyricsModernStyle
+                && HudConfig.worldLyricsHuiguang && !HudConfig.worldLyricsSonnet) {
+            VulkanLyricCanvas.prepareTrails(System.nanoTime());
+        }
     }
 
     /** TextureManager owns the textures. Drop them before the window's DirectContext. */
@@ -1109,6 +1119,19 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
     }
 
     @Override
+    public void prepareTrailStrokes() {
+        prepareEffects();
+    }
+
+    @Override
+    public boolean drawTrailStrokes(HuiguangTrailCanvas.Strokes strokes, int w, int h,
+                                    float x, float y, float width, float height, int slot) {
+        if (slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT
+                || (!SkijaImages.usesRasterTextures() && com.muoniumplayer.render.skija.DxSession.active())) return false;
+        return drawTrailCanvas(null, null, w, h, x, y, width, height, 1f, slot, strokes);
+    }
+
+    @Override
     public boolean drawTrailCanvas(int[] px, int w, int h,
                                    float planeX, float planeY,
                                    float planeW, float planeH, float alpha,
@@ -1148,8 +1171,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
                 tex = new VulkanLyricCanvas(capW, capH);
                 vulkanCanvases = true;
             } else {
-                capW = nextPow2(w);
-                capH = nextPow2(h);
+                // 宽句和高句交替时不能反复缩小另一轴，保留同一槽位已经申请的容量。
+                boolean reuseSize = tex instanceof TrailTexture && slot < com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT;
+                capW = Math.max(reuseSize ? trailCanvasW[slot] : 0, nextPow2(w));
+                capH = Math.max(reuseSize ? trailCanvasH[slot] : 0, nextPow2(h));
                 NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
                 tex = new TrailTexture(img);
             }
@@ -1160,6 +1185,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
             if (previous != null) retiredTextures.add(previous);
             trailCanvasPictureCache[slot].invalidate();
             canvasReady[slot] = false;
+            strokeFailed[slot] = false;
             trailCanvasRl[slot] = rl;
             trailCanvasTex[slot] = tex;
             trailCanvasW[slot] = capW;
@@ -1169,27 +1195,28 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
 
     private boolean drawTrailCanvas(int[] px, io.github.humbleui.skija.Picture picture, int w, int h,
                                     float planeX, float planeY, float planeW, float planeH,
-                                    float alpha, int slot, WorldLyricsRenderer.BlossomDraw blossom) {
+                                    float alpha, int slot, WorldLyricsRenderer.CanvasDraw draw) {
         boolean sonnet = slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT;
-        boolean vk = (picture != null || blossom != null) && SkijaImages.usesRasterTextures();
+        boolean vk = (picture != null || draw != null) && SkijaImages.usesRasterTextures();
         if (vk && !SkijaVulkanLayer.lyricsReady()) return false;
         if (poseStack == null || collector == null || (!sonnet && trailCanvasError)
-                || (px == null && picture == null && blossom == null) || w <= 0 || h <= 0 || alpha <= 0.01f
+                || (px == null && picture == null && draw == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
         Identifier rl;
         try {
             ensureTrailTarget(w, h, slot, vk);
             rl = trailCanvasRl[slot];
             AbstractTexture tex = trailCanvasTex[slot];
-            if (blossom != null) {
+            if (draw != null) {
+                if (draw instanceof HuiguangTrailCanvas.Strokes && strokeFailed[slot]) return false;
                 trailCanvasPictureCache[slot].invalidate();
                 canvasReady[slot] = false;
                 if (tex instanceof VulkanLyricCanvas canvas) {
-                    if (!canvas.renderBlossom(blossom, w, h)) return false;
+                    if (!canvas.renderCanvas(draw, w, h)) return false;
                 } else {
                     var gpuTexture = tex.getTexture();
                     int glId = ((com.mojang.renderpearl.backend.opengl.GlTexture) gpuTexture).glId();
-                    if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderBlossom(blossom, w, h,
+                    if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderCanvas(draw, w, h,
                             glId, trailCanvasW[slot], trailCanvasH[slot], slot, gpuTexture)) return false;
                 }
             } else if (tex instanceof VulkanLyricCanvas canvas) {
@@ -1218,11 +1245,17 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
             }
             canvasReady[slot] = true;
         } catch (Throwable t) {
-            if (blossom != null) {
+            if (draw != null) {
                 trailCanvasPictureCache[slot].invalidate();
                 canvasReady[slot] = false;
-                if (t instanceof RuntimeException || t instanceof LinkageError)
+                if (t instanceof RuntimeException || t instanceof LinkageError) {
+                    if (draw instanceof HuiguangTrailCanvas.Strokes) {
+                        strokeFailed[slot] = true;
+                        System.err.println("[MuoniumPlayer/WorldLyrics] 绘光直绘失败，当前纹理改用 Picture 回放 " + t);
+                        return false;
+                    }
                     throw new WorldLyricsRenderer.BlossomHost.DrawFailed(t);
+                }
                 throw t;
             }
             if (vk) SkijaVulkanLayer.disableLyricCanvas(t);
@@ -1251,7 +1284,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
             return true;
         }
         // 花信的 A8 字形边缘、光晕和花瓣淡出也需要保留低于 0.1 的透明度。
-        boolean flower = blossom != null || WorldLyricsBridge.currentSettings != null && WorldLyricsBridge.currentSettings.blossom;
+        boolean flower = draw instanceof WorldLyricsRenderer.BlossomDraw
+                || WorldLyricsBridge.currentSettings != null && WorldLyricsBridge.currentSettings.blossom;
         RenderType renderType = sonnet || flower ? sonnetCanvasType(rl) : currentWorldTextType(rl);
         // 提交进 alwaysOnTop 相位（submit 拷走提交时的 pose，pushPose/popPose
         // 维持栈平衡；回调在世界渲染的稍后阶段才被调用，四角全部在回调里展开）。
@@ -1392,7 +1426,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
     private static final HuiguangMask.Warmup effectWarmup = new HuiguangMask.Warmup();
 
     static void prepareEffects() {
-        HuiguangMask mask = effectWarmup.next(System.nanoTime());
+        boolean vk = SkijaImages.usesRasterTextures();
+        if (vk ? !SkijaVulkanLayer.lyricsReady() : !com.muoniumplayer.render.skija.GlGlyphWorker.available()) return;
+        long now = System.nanoTime();
+        HuiguangMask mask = effectWarmup.next(now);
         if (mask == HuiguangMask.HALO) haloTexture();
         else if (mask == HuiguangMask.STREAK) streakTexture();
         else if (mask == HuiguangMask.RING) ringTexture();

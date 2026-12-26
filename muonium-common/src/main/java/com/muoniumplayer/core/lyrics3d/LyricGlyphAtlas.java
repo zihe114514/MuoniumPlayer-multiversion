@@ -1317,7 +1317,7 @@ public final class LyricGlyphAtlas {
         }
     }
 
-    /** 每个空闲帧最多推进一个字。GL 分组可顺带合成同字另一档，CPU 卷积不等待。 */
+    /** 通常每个空闲帧推进一个字。短窗口可在剩余预算内多上传一份墨格，CPU 卷积不等待。 */
     public static void prewarmUpcomingCells(String text, int inkRgb,
                                             boolean glowOn, float glowStrength, float glowSpread,
                                             int glowColorRgb, int tier) {
@@ -1364,13 +1364,17 @@ public final class LyricGlyphAtlas {
                     plan.cancelTicket();
                 }
             }
+            // 绘光的整行译文与正文同时出现。没有后台 GL 票据也可消化第二份已完成的白墨，
+            // 仅限短窗口和同步借用的宿主，不能在渲染线程补做第二次光栅化。
+            boolean pairReadyInk = overlap && plan.huiguang && leadMs > 0 && leadMs < 1000
+                    && host.acceptsBorrowedPixels() && host.supportsInkTint();
             // 通常交替预热墨格和晕格。后台尚忙时继续预热后面的正文，不能让光晕挡住字。
             // 渐变先让所有正文就绪。每帧限制连续命中检查次数，长串重复字也不会独占渲染线程。
             for (int checks = 0; checks < 32; checks++) {
                 if (plan.glowOn && plan.glowIndex < plan.inkIndex && (cells == null || plan.inkIndex == count)) {
                     // The final ink variants can all be cache hits within this loop. Keep their
                     // already scheduled GPU job instead of also starting a synchronous bake.
-                    if (plan.ticket != null) return;
+                    if (plan.ticket != null || inkBakesThisFrame != 0) return;
                     int i = plan.glowIndex;
                     if (cells != null && cells[i] == null) {
                         plan.glowIndex++;
@@ -1418,7 +1422,12 @@ public final class LyricGlyphAtlas {
                 if (cells != null && cells[i] == null) continue;
                 char ch = cells == null ? plan.characters.charAt(i) : cells[i].ch;
                 int ink = cells == null ? plan.ink : cells[i].ink;
-                if (CELLS.containsKey(inkKey(ch, bakedInkRgb(host, ch, ink)))) continue;
+                int baked = bakedInkRgb(host, ch, ink);
+                if (CELLS.containsKey(inkKey(ch, baked))) continue;
+                if (inkBakesThisFrame != 0 && plan.ticket == null && (baked != 0xffffff || !INK_PREWARM.ready(ch))) {
+                    plan.inkIndex--;
+                    return;
+                }
                 prewarmedThisFrame = true;
                 waitingForPage = false;
                 if (getInkCell(ch, ink) == null) {
@@ -1427,7 +1436,7 @@ public final class LyricGlyphAtlas {
                 }
                 // 绘光的整行译文和未唱正文同时上屏。仅在它的短窗口中放宽追赶条件，
                 // 逐块出现的心象保留原来的 400 微秒阈值。两者都不超出剩余预算。
-                if (overlap && plan.ticket != null && inkBakesThisFrame == 1 && plan.inkIndex < count) {
+                if (overlap && (plan.ticket != null || pairReadyInk) && inkBakesThisFrame == 1 && plan.inkIndex < count) {
                     long allowance = plan.huiguang && leadMs > 0 && leadMs < 1000
                             ? Math.min(INK_BAKE_NANOS_BUDGET, TOTAL_BAKE_NANOS_BUDGET) / 2
                             : Math.min(400_000L, TOTAL_BAKE_NANOS_BUDGET / 2);

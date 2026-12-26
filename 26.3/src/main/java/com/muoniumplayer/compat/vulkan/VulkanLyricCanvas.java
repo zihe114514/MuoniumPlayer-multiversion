@@ -15,6 +15,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanConst;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.BlossomDraw;
+import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.CanvasDraw;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 import io.github.humbleui.skija.BackendRenderTarget;
@@ -97,6 +98,8 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         private int count;
         private boolean active;
         private Throwable failure;
+        private int warmupStep;
+        private long warmupAfter;
 
         void drain() {
             if (count == 0) return;
@@ -161,8 +164,44 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         return render(picture, null, null, width, height, null, 0, 0);
     }
 
-    public boolean renderBlossom(BlossomDraw draw, int width, int height) {
+    public boolean renderCanvas(CanvasDraw draw, int width, int height) {
         return render(null, null, draw, width, height, null, 0, 0);
+    }
+
+    /** 菜单期间分开准备转换管线、暂存图、四层画笔和首次转换。只用窗口的辉光暂存槽。 */
+    public static void prepareTrails(long now) {
+        if (!SkijaVulkanLayer.lyricsReady()) return;
+        var window = SkijaVulkanLayer.current();
+        Batch batch = window.lyricBatch;
+        if (batch.active || batch.count != 0 || batch.warmupStep >= 4
+                || (batch.warmupStep != 0 && now < batch.warmupAfter)) return;
+        batch.warmupAfter = now + 80_000_000L;
+        try {
+            switch (batch.warmupStep++) {
+                case 0 -> RenderSystem.getCompiledPipeline(STRAIGHT);
+                case 1 -> window.glowTarget(64, 64).prepareSource();
+                case 2 -> {
+                    // 先只让 Ganesh 编译渐变和描边程序。
+                    VulkanLyricCanvas scratch = window.glowTarget(64, 64);
+                    scratch.prepareSource();
+                    try (Picture sample = HuiguangTrailCanvas.prepareStroke()) {
+                        SkijaTrailRenderer.replay(scratch.surface, sample, 64, 64);
+                        window.context().flushAndSubmit(scratch.surface);
+                    }
+                }
+                case 3 -> {
+                    VulkanLyricCanvas scratch = window.glowTarget(64, 64);
+                    try (Picture sample = HuiguangTrailCanvas.prepareStroke()) {
+                        scratch.render(sample, 64, 64);
+                    } finally {
+                        scratch.lastPicture = null;
+                    }
+                }
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            batch.warmupStep = 4;
+            System.err.println("[MuoniumPlayer/WorldLyrics] Vulkan 拖尾预热失败，保留按需绘制 " + failure);
+        }
     }
 
     public static boolean renderGlow(GpuTextGlow glow, GpuTexture destination, int x, int y) {
@@ -171,7 +210,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         return scratch.render(null, glow, null, glow.width(), glow.height(), destination, x, y);
     }
 
-    private boolean render(Picture picture, GpuTextGlow glow, BlossomDraw blossom, int width, int height,
+    private boolean render(Picture picture, GpuTextGlow glow, CanvasDraw draw, int width, int height,
                            GpuTexture output, int x, int y) {
         if (!currentWindow() || !SkijaVulkanLayer.lyricsReady()) return false;
         if (picture != null && lastPicture == picture && width == lastWidth && height == lastHeight && !queued) return true;
@@ -183,9 +222,10 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         else if (lastFrame == owner.frame()) owner.encoder().submit();
         lastFrame = owner.frame();
         pendingInk = null;
-        if (blossom != null) {
-            blossomScratch = BlossomDraw.primeMasks(surface, blossomScratch);
-            pendingInk = SkijaTrailRenderer.drawBlossom(surface, blossom, width, height);
+        if (draw != null) {
+            if (draw instanceof BlossomDraw) blossomScratch = BlossomDraw.primeMasks(surface, blossomScratch);
+            if (draw instanceof HuiguangTrailCanvas.Strokes) batch.warmupStep = 4;
+            pendingInk = SkijaTrailRenderer.drawCanvas(surface, draw, width, height);
         } else if (glow == null) {
             SkijaTrailRenderer.replay(surface, picture, width, height);
             pendingInk = HuiguangTrailCanvas.inkBounds(picture, width, height);

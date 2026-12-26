@@ -137,6 +137,14 @@ final class InkPrewarm {
         LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("墨格预热失败，改为按需生成", error);
     }
 
+    /** 图集锁下只读检查，不等后台任务，不取走像素。更换字体、缩放或页代次时整队失效。 */
+    boolean ready(char ch) {
+        for (Job job : jobs) {
+            if (job != null && job.ch == ch) return job.done && job.success && job.failure == null;
+        }
+        return false;
+    }
+
     /** 只取已完成且尺寸相符的结果。未完成的数组仍归任务独占，不能提前放回池中。 */
     int[] take(char ch, int width, int height, int pad) {
         for (int i = 0; i < jobs.length; i++) {

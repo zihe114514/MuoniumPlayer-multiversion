@@ -40,9 +40,21 @@ public final class WorldLyricsRenderer {
 
     /** 同步绘入当前槽的 Skia 表面，返回转换区域。调用结束后不得再使用借来的画布。 */
     @FunctionalInterface
-    public interface BlossomDraw {
+    public interface CanvasDraw {
         HuiguangTrailCanvas.InkBounds draw(io.github.humbleui.skija.Canvas canvas);
+    }
 
+    /** 同步消费本行的数值副本。返回 false 时不得已提交几何，共享层会改用完整 Picture。 */
+    public interface StrokeHost {
+        /** 只在有足够前奏且没有可见行时调用。每次最多推进一项，不得发布画布。 */
+        default void prepareTrailStrokes() {}
+
+        boolean drawTrailStrokes(HuiguangTrailCanvas.Strokes strokes, int w, int h,
+                                 float planeX, float planeY, float planeW, float planeH, int slot);
+    }
+
+    @FunctionalInterface
+    public interface BlossomDraw extends CanvasDraw {
         /** 返回值归当前 GPU 行槽所有，随该槽的源表面关闭。 */
         static io.github.humbleui.skija.Surface primeMasks(io.github.humbleui.skija.Surface surface,
                                                            io.github.humbleui.skija.Surface scratch) {
@@ -479,6 +491,8 @@ public final class WorldLyricsRenderer {
                 early = false;
             }
             if (frame == null || frame.rows.isEmpty()) {
+                if (early && settings.huiguang && upcoming.timestamp - snap.positionMs > 600
+                        && host instanceof StrokeHost strokes) strokes.prepareTrailStrokes();
                 if (early) prewarmNextLine(upcoming, settings, inkColor(settings), nightLevel(host),
                         upcoming.timestamp - snap.positionMs, state.upcomingEndMs());
                 else LyricGlyphAtlas.cancelPrewarm();
@@ -1087,16 +1101,18 @@ public final class WorldLyricsRenderer {
             if (!trailCanvasDisabled && slot.reuse(host, row, canvasSlot, nowNanos, elapsed, settings, inkRgb)) return;
             // 本轮可能没有有效笔画或上传失败，不能继续引用之前的纹理。
             slot.clear();
+            if (!trailCanvasDisabled && row.alpha * HuiguangMotion.TRAIL_ALPHA <= .01f) return;
         }
 
         boolean attempted = false, canvas = false, gpu = false;
+        HuiguangTrailCanvas.Strokes strokes = null;
         int count = HuiguangMotion.TRACK_SAMPLES + 1;
         float fontPx = WorldLyricsState.LYRIC_SIZE;
+        TRAIL_SAMPLES.prepare(elapsed, HuiguangMotion.ENTRY_WINDOW_MS);
         for (int gi = 0; gi < glyphs.huiguangFlights.size(); gi++) {
             HuiguangMotion.Flight flight = glyphs.huiguangFlights.get(gi);
-            if (!HuiguangMotion.hasTrailMotion(flight, elapsed)) continue;
-            float strength = HuiguangMotion.trailPointsAndStrength(flight, elapsed,
-                    HuiguangMotion.ENTRY_WINDOW_MS, fontPx, TRAIL_XS, TRAIL_YS);
+            if (!TRAIL_SAMPLES.moving(flight)) continue;
+            float strength = TRAIL_SAMPLES.sample(flight, fontPx, TRAIL_XS, TRAIL_YS);
             if (strength <= HuiguangMotion.TRAIL_MIN_STRENGTH) continue;
             float alpha = Math.min(1f, row.alpha * HuiguangMotion.TRAIL_ALPHA * strength);
             if (!attempted && !trailCanvasDisabled && slot != null) {
@@ -1106,7 +1122,12 @@ public final class WorldLyricsRenderer {
                     if (host instanceof CanvasVisibility view
                             && view.outsideCanvas(slot.x, slot.y, slot.width, slot.height)) return;
                     trailCanvasUsed = true;
-                    gpu = host.supportsGpuTrailCanvas() && HuiguangTrailCanvas.beginRecording(
+                    boolean accelerated = host.supportsGpuTrailCanvas();
+                    if (accelerated && host instanceof StrokeHost) {
+                        strokes = HuiguangTrailCanvas.beginStrokes(slot.width, slot.height, slot.x, slot.y,
+                                glyphs.huiguangFlights.size());
+                    }
+                    gpu = strokes != null || accelerated && HuiguangTrailCanvas.beginRecording(
                             slot.width, slot.height, slot.x, slot.y);
                     canvas = gpu || HuiguangTrailCanvas.begin(slot.width, slot.height, slot.x, slot.y);
                 }
@@ -1119,13 +1140,17 @@ public final class WorldLyricsRenderer {
                 dx = glyphs.huiguangDriftX + TRAIL_BREATH[0];
                 dy = glyphs.huiguangDriftY + TRAIL_BREATH[1];
             }
+            int ink = glyph.ink(inkRgb);
+            int base = settings.glowEnabled ? resolveGlowColor(settings, ink, glyph.keywordRgb, glyph.rgbOverride) : ink;
+            int rgb = HuiguangMotion.dimRgb(base, 1.3f);
+            if (strokes != null) {
+                HuiguangTrailCanvas.appendStroke(TRAIL_XS, TRAIL_YS, dx, dy, rgb, alpha);
+                continue;
+            }
             for (int i = 0; i < count; i++) {
                 TRAIL_XS[i] += dx;
                 TRAIL_YS[i] += dy;
             }
-            int ink = glyph.ink(inkRgb);
-            int base = settings.glowEnabled ? resolveGlowColor(settings, ink, glyph.keywordRgb, glyph.rgbOverride) : ink;
-            int rgb = HuiguangMotion.dimRgb(base, 1.3f);
             if (canvas) {
                 HuiguangTrailCanvas.strokeTrail(TRAIL_XS, TRAIL_YS, count, rgb, alpha, fontPx);
             } else {
@@ -1133,9 +1158,13 @@ public final class WorldLyricsRenderer {
             }
         }
         if (!canvas) return;
-        boolean accepted;
-        try (io.github.humbleui.skija.Picture picture = gpu ? HuiguangTrailCanvas.finishRecording() : null) {
-            accepted = presentTrailCanvas(host, picture, canvasSlot);
+        boolean accepted = strokes != null && ((StrokeHost) host).drawTrailStrokes(strokes, slot.pixelWidth,
+                slot.pixelHeight, slot.x, slot.y, slot.width, slot.height, canvasSlot);
+        if (!accepted) {
+            try (io.github.humbleui.skija.Picture picture = strokes != null ? strokes.fallbackPicture()
+                    : gpu ? HuiguangTrailCanvas.finishRecording() : null) {
+                accepted = presentTrailCanvas(host, picture, canvasSlot);
+            }
         }
         if (accepted) {
             slot.host = host;
@@ -1214,6 +1243,7 @@ public final class WorldLyricsRenderer {
     // ==================== 绘光（Huiguang）渲染辅助 ====================
 
     /** 径迹折线的采样缓冲（TRACK_SAMPLES+1 点；渲染线程单线程使用）。 */
+    private static final HuiguangMotion.TrailSamples TRAIL_SAMPLES = new HuiguangMotion.TrailSamples();
     private static final float[] TRAIL_XS = new float[HuiguangMotion.TRACK_SAMPLES + 1];
     /** 逐字呼吸的复用输出（glyphBreathInto；渲染线程单线程）。 */
     private static final float[] TRAIL_BREATH = new float[2];

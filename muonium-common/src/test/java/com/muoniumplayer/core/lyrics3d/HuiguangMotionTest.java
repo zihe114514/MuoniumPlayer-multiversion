@@ -180,12 +180,15 @@ class HuiguangMotionTest {
     @Test
     void stationaryWindowCanBeSkippedWithoutLosingAnyMovingSample() {
         float[] xs = new float[21], ys = new float[21], refX = new float[21], refY = new float[21];
+        var samples = new HuiguangMotion.TrailSamples();
         int skipped = 0, moving = 0;
         for (int k = 0; k < 12; k++) {
             // 起点与终点相同也可能绕出一条可见曲线。
             var flight = HuiguangMotion.flight(k, 39, 7f, 14f, k == 0 ? 7f : -20f, 14f, 10, k % 2 == 0);
             for (int ms = -50; ms <= 1200; ms += 5) {
                 float expected = HuiguangMotion.trailPoseStrength(flight, ms, 700, 10);
+                samples.prepare(ms, 700);
+                assertEquals(HuiguangMotion.hasTrailMotion(flight, ms), samples.moving(flight));
                 if (!HuiguangMotion.hasTrailMotion(flight, ms)) {
                     assertEquals(0f, expected);
                     skipped++;
@@ -194,6 +197,9 @@ class HuiguangMotionTest {
                 moving++;
                 HuiguangMotion.trailPoints(flight, ms, 700, 10, refX, refY);
                 assertEquals(expected, HuiguangMotion.trailPointsAndStrength(flight, ms, 700, 10, xs, ys));
+                assertArrayEquals(refX, xs, 0f);
+                assertArrayEquals(refY, ys, 0f);
+                assertEquals(expected, samples.sample(flight, 10f, xs, ys));
                 assertArrayEquals(refX, xs, 0f);
                 assertArrayEquals(refY, ys, 0f);
             }

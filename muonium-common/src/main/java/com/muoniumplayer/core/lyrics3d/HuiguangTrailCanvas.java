@@ -18,7 +18,7 @@ import java.lang.ref.WeakReference;
 
 /**
  * 绘光拖尾画布：同一套四层描边、圆头圆接、沿程渐变和 2× 超采样。
- * CPU 路径直接光栅化；GPU 路径只录制命令，宿主执行或失败后原样回放到位图。
+ * CPU 路径直接光栅化；支持同步提交的 GPU 宿主借用整行数值，其他宿主沿用 Picture 回放。
  * 只在飞行窗口内工作，所有方法由渲染线程串行调用。
  */
 public final class HuiguangTrailCanvas {
@@ -42,19 +42,25 @@ public final class HuiguangTrailCanvas {
     private static WeakReference<Picture> lastPicture;
     private static Strokes strokes;
 
-    /** Borrowed only during this Picture's immediate GL replay. The Picture remains the
-     * complete fallback for other backends, large batches, or any later replay. */
-    public static final class Strokes {
+    /** 同步借用的单行轨迹。原始笔画全部保留，GL 可见索引不参与 Skia 的绘制或回退。 */
+    public static final class Strokes implements WorldLyricsRenderer.CanvasDraw {
         private static final int LIMIT = 64;
         private final float[][] paths = new float[LIMIT][];
         private final int[] colors = new int[LIMIT];
+        private final int[] visible = new int[LIMIT];
         private final int[] bounds = new int[LIMIT * 4];
-        private int count;
+        private int count, total;
         private int pixels;
 
+        private Strokes() {}
+
+        private void reset() {
+            count = total = pixels = 0;
+        }
+
         public int count() { return count; }
-        public int argb(int index) { return colors[index]; }
-        public float[] points(int index) { return paths[index]; }
+        public int argb(int index) { return colors[visible[index]]; }
+        public float[] points(int index) { return paths[visible[index]]; }
         public int left(int index) { return bounds[index * 4]; }
         public int top(int index) { return bounds[index * 4 + 1]; }
         public int right(int index) { return bounds[index * 4 + 2]; }
@@ -62,12 +68,20 @@ public final class HuiguangTrailCanvas {
 
         private void record(float[] xy, int rgb, float alpha, float fontPx,
                             float x0, float y0, float x1, float y1) {
+            if (total == LIMIT || xy.length != TRACK.length || fontPx != 10f) {
+                count = -1;
+                return;
+            }
+            int path = total++;
+            if (paths[path] == null) paths[path] = new float[xy.length];
+            if (paths[path] != xy) System.arraycopy(xy, 0, paths[path], 0, xy.length);
+            colors[path] = ((int) (Math.min(1f, alpha) * 255f) << 24) | (rgb & 0xffffff);
             if (count < 0) return;
             // Keep the general Skia stroker for unusual widths, invalid samples or
             // excessive fragment work. Never truncate a path or a partially filled batch.
             // Coincident endpoints select the solid, white-core brush in drawStroke.
             // That distinct brush always goes through Skia, including closed loops.
-            if (count == LIMIT || xy.length != 42 || fontPx != 10f || SS != 2f
+            if (xy.length != 42 || SS != 2f
                     || (Math.abs(xy[40] - xy[0]) < .01f && Math.abs(xy[41] - xy[1]) < .01f)
                     || !(x1 - x0 < 1600 && y1 - y0 < 1600)
                     || !Float.isFinite(x0 + y0 + x1 + y1)) {
@@ -85,10 +99,45 @@ public final class HuiguangTrailCanvas {
                 count = -1;
                 return;
             }
-            if (paths[count] == null) paths[count] = new float[xy.length];
-            System.arraycopy(xy, 0, paths[count], 0, xy.length);
-            colors[count++] = ((int) (Math.min(1f, alpha) * 255f) << 24) | (rgb & 0xffffff);
+            visible[count++] = path;
         }
+
+        /** 与普通 Picture 录制使用同一个 Skia 笔刷。闭合曲线和超出 GL 像素预算的行也完整绘制。 */
+        @Override public InkBounds draw(Canvas target) {
+            if (this != strokes) throw new IllegalStateException("Expired trail batch");
+            for (int i = 0; i < total; i++) {
+                prepareBrush();
+                drawStroke(target, stroke, builder, paths[i], colors[i], WorldLyricsState.LYRIC_SIZE, COLORS);
+            }
+            return currentBounds();
+        }
+
+        public InkBounds inkBounds() { return currentBounds(); }
+
+        /** 只有同步提交被拒绝时才创建完整 Picture，不重新计算运动或渐变端点。 */
+        Picture fallbackPicture() {
+            if (this != strokes) throw new IllegalStateException("Expired trail batch");
+            if (recorder == null) recorder = new PictureRecorder();
+            canvas = recorder.beginRecording(Rect.makeWH(width, height));
+            recording = true;
+            try {
+                draw(canvas);
+                return finishRecording();
+            } finally {
+                if (recording) abandonRecording();
+            }
+        }
+    }
+
+    /** 只有已知整行都能容纳的标准笔画才进入批次。长行从第一笔起就用普通录制。 */
+    static Strokes beginStrokes(float w, float h, float x, float y, int maximum) {
+        if (maximum < 1 || maximum > Strokes.LIMIT || WorldLyricsState.LYRIC_SIZE != 10f
+                || !setBounds(w, h, x, y)) return null;
+        abandonRecording();
+        rasterReady = false;
+        if (strokes == null) strokes = new Strokes();
+        strokes.reset();
+        return strokes;
     }
 
     public static Strokes strokes(Picture picture, int w, int h) {
@@ -103,14 +152,19 @@ public final class HuiguangTrailCanvas {
     public static InkBounds inkBounds(Picture picture, int w, int h) {
         if (picture == null) return null;
         if (lastPicture == null || picture != lastPicture.get()) return BlossomCanvas.inkBounds(picture, w, h);
-        if (w != width || h != height || !(left < right && top < bottom)) return null;
+        if (w != width || h != height) return null;
+        return currentBounds();
+    }
+
+    private static InkBounds currentBounds() {
+        if (!(left < right && top < bottom)) return null;
         int x = Math.max(0, (int) Math.floor(left));
         int y = Math.max(0, (int) Math.floor(top));
-        int r = Math.min(w, (int) Math.ceil(right));
-        int b = Math.min(h, (int) Math.ceil(bottom));
+        int r = Math.min(width, (int) Math.ceil(right));
+        int b = Math.min(height, (int) Math.ceil(bottom));
         // 小图或密集笔画不值得为局部转换多做一次清屏。
         int area = (r - x) * (b - y);
-        if (r <= x || b <= y || area > w * h / 2 || w * h - area < MIN_SAVED_PIXELS) return null;
+        if (r <= x || b <= y || area > width * height / 2 || width * height - area < MIN_SAVED_PIXELS) return null;
         return new InkBounds(x, y, r - x, b - y);
     }
 
@@ -133,7 +187,7 @@ public final class HuiguangTrailCanvas {
             if (recorder == null) recorder = new PictureRecorder();
             canvas = recorder.beginRecording(Rect.makeWH(width, height));
             if (strokes == null) strokes = new Strokes();
-            strokes.count = strokes.pixels = 0;
+            strokes.reset();
             recording = true;
             rasterReady = false;
             // GPU replay 和 CPU rasterize 都在回放前清空目标，命令中无需再清一次。
@@ -252,7 +306,7 @@ public final class HuiguangTrailCanvas {
         try (var recording = new PictureRecorder(); var paint = strokePaint(); var path = new PathBuilder()) {
             Canvas target = recording.beginRecording(Rect.makeWH(64, 64));
             drawStroke(target, paint, path, new float[]{8, 36, 17, 14, 36, 27, 55, 48},
-                    0x80C0FF, .6f, 10f, new int[2]);
+                    0x9980C0FF, 10f, new int[2]);
             return recording.finishRecordingAsPicture();
         }
     }
@@ -261,18 +315,36 @@ public final class HuiguangTrailCanvas {
     public static void strokeTrail(float[] xs, float[] ys, int count,
                                    int rgb, float alpha, float fontPx) {
         if (canvas == null || count < 2 || alpha <= 0.01f) return;
+        prepareBrush();
+        float[] points = count * 2 == TRACK.length ? TRACK : new float[count * 2];
+        transform(xs, ys, count, rgb, alpha, fontPx, points, recording, 0, 0);
+        int argb = (int) (Math.min(1f, alpha) * 255f) << 24 | rgb & 0xffffff;
+        drawStroke(canvas, stroke, builder, points, argb, fontPx, COLORS);
+    }
+
+    private static void prepareBrush() {
         if (stroke == null) stroke = strokePaint();
         if (builder == null) builder = new PathBuilder();
         else builder.reset();
+    }
 
-        // addPolygon(..., false) 一次提交开放折线，保留每个采样点和原始连接顺序。
-        float[] points = count * 2 == TRACK.length ? TRACK : new float[count * 2];
-        boolean measure = recording || width * height >= MIN_SAVED_PIXELS;
+    static void appendStroke(float[] xs, float[] ys, float dx, float dy, int rgb, float alpha) {
+        if (alpha <= .01f) return;
+        int index = strokes.total;
+        if (index >= Strokes.LIMIT) throw new IllegalStateException("Too many strokes in one trail batch");
+        float[] points = strokes.paths[index];
+        if (points == null) strokes.paths[index] = points = new float[TRACK.length];
+        transform(xs, ys, TRACK.length / 2, rgb, alpha, WorldLyricsState.LYRIC_SIZE, points, true, dx, dy);
+    }
+
+    private static void transform(float[] xs, float[] ys, int count, int rgb, float alpha, float fontPx,
+                                  float[] points, boolean collect, float dx, float dy) {
+        boolean measure = collect || width * height >= MIN_SAVED_PIXELS;
         float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY;
         float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
         for (int i = 0; i < count; i++) {
-            float cx = (xs[i] - offX) * SS;
-            float cy = (ys[i] - offY) * SS;
+            float cx = (xs[i] + dx - offX) * SS;
+            float cy = (ys[i] + dy - offY) * SS;
             points[2 * i] = cx;
             points[2 * i + 1] = cy;
             if (measure) {
@@ -290,18 +362,17 @@ public final class HuiguangTrailCanvas {
             right = Math.max(right, maxX + pad);
             bottom = Math.max(bottom, maxY + pad);
         }
-        if (recording) strokes.record(points, rgb, alpha, fontPx, minX, minY, maxX, maxY);
-        drawStroke(canvas, stroke, builder, points, rgb, alpha, fontPx, COLORS);
+        if (collect) strokes.record(points, rgb, alpha, fontPx, minX, minY, maxX, maxY);
     }
 
     private static void drawStroke(Canvas canvas, Paint stroke, PathBuilder builder, float[] points,
-                                   int rgb, float alpha, float fontPx, int[] colors) {
+                                   int argb, float fontPx, int[] colors) {
         float tailX = points[0], tailY = points[1];
         float headX = points[points.length - 2], headY = points[points.length - 1];
         boolean flat = Math.abs(headX - tailX) < 0.01f && Math.abs(headY - tailY) < 0.01f;
-        int ai = (int) (Math.min(1f, alpha) * 255f);
-        rgb &= 0xFFFFFF;
-        colors[1] = (ai << 24) | rgb;
+        int ai = argb >>> 24;
+        int rgb = argb & 0xffffff;
+        colors[1] = argb;
         try (Shader grad = flat ? null : Shader.makeLinearGradient(tailX, tailY, headX, headY, colors, STOPS);
              Path path = builder.addPolygon(points, false).snapshot()) {
             stroke.setShader(grad);
